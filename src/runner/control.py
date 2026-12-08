@@ -27,6 +27,8 @@ EVENTS_LOG = "events.jsonl"
 GIT_FILE = "git.json"
 PLUGIN_DIR = "plugin"
 STORAGE_PLUGIN_DIR = "storage-plugin"
+# The run's own TMPDIR: a login node's shared /tmp can run out of inodes.
+TMP_DIR = "tmp"
 HEARTBEAT_FILE = "heartbeat"
 CANCELLED_FILE = "cancelled"
 CONFIG_FILE = "config.yaml"

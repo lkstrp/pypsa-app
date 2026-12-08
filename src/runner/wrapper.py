@@ -50,6 +50,7 @@ from runner.control import (
     SNAPSHOT_DIR,
     STORAGE_PLUGIN_DIR,
     STORE_TOKEN_FILE,
+    TMP_DIR,
 )
 from runner.git import hardened_prefix
 from runner.sitetier import (
@@ -346,6 +347,7 @@ def build_wrapper_script(  # noqa: PLR0913 keyword-only knobs of one builder
         )
 
     cleanup_lines = "SNAKEMAKE_EXIT=$?\n"
+    cleanup_lines += 'rm -rf "$TMPDIR"\n'
     if storage_prefix is not None:
         cleanup_lines += f"rm -rf {storage_prefix}\n"
     cleanup_lines += site_exit
@@ -364,7 +366,9 @@ def build_wrapper_script(  # noqa: PLR0913 keyword-only knobs of one builder
 #!/bin/bash
 CTL={ctl}
 echo $$ > "$CTL/{PID_FILE}"
-{heartbeat_setup}ORIG_PYTHONPATH="${{PYTHONPATH:-}}"
+{heartbeat_setup}export TMPDIR="$CTL/{TMP_DIR}"
+mkdir -p "$TMPDIR"
+ORIG_PYTHONPATH="${{PYTHONPATH:-}}"
 export PYTHONPATH="$CTL/{PLUGIN_DIR}${{PYTHONPATH:+:$PYTHONPATH}}"
 {setup_block}{probe_block}{site_setup}{cache_setup}{unlock_line}
 {snakemake_line} \\

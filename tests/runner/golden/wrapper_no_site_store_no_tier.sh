@@ -3,6 +3,8 @@ CTL=/work/p/.pypsa-app/runs/job-1
 echo $$ > "$CTL/pid"
 ( while kill -0 "$$" 2>/dev/null; do touch "$CTL/heartbeat"; sleep 5; done ) </dev/null >/dev/null 2>&1 &
 HEARTBEAT_PID=$!
+export TMPDIR="$CTL/tmp"
+mkdir -p "$TMPDIR"
 ORIG_PYTHONPATH="${PYTHONPATH:-}"
 export PYTHONPATH="$CTL/plugin${PYTHONPATH:+:$PYTHONPATH}"
 if ! /opt/pixi install >> "$CTL/stdout.log" 2>&1; then
@@ -25,5 +27,6 @@ LOGGER_ARGS=(
 /opt/pixi run --no-install snakemake "${LOGGER_ARGS[@]}" --configfile cfg.yaml --rerun-incomplete --cores 2 \
     >> "$CTL/stdout.log" 2>&1
 SNAKEMAKE_EXIT=$?
+rm -rf "$TMPDIR"
 kill "$HEARTBEAT_PID" 2>/dev/null || true
 echo "$SNAKEMAKE_EXIT" > "$CTL/exitcode"

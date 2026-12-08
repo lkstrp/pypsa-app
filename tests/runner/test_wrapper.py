@@ -49,6 +49,13 @@ class TestBuildWrapperScript:
         script = self._build()
         assert 'echo "$SNAKEMAKE_EXIT" > "$CTL/exitcode"' in script
 
+    def test_tmpdir_is_the_runs_own_and_removed_after(self):
+        script = self._build()
+        export = script.index('export TMPDIR="$CTL/tmp"')
+        assert export < script.index("/opt/pixi")
+        assert 'mkdir -p "$TMPDIR"' in script
+        assert script.index('rm -rf "$TMPDIR"') > script.index("SNAKEMAKE_EXIT=$?")
+
     def test_exports_pythonpath_for_the_plugin(self):
         script = self._build()
         assert 'export PYTHONPATH="$CTL/plugin${PYTHONPATH:+:$PYTHONPATH}"' in script
@@ -156,7 +163,7 @@ class TestBuildWrapperScript:
     def test_probe_gates_everything_after_it(self):
         script = self._build(site_tier="/data/cache")
         gate = script.index("import snakemake_logger_plugin_pypsa_app")
-        assert gate < script.index("mkdir -p")
+        assert gate < script.index("mkdir -p /data/cache")
         assert gate < script.index("--unlock")
         assert gate < script.index('"${LOGGER_ARGS[@]}"')
 
@@ -298,7 +305,9 @@ class TestBuildWrapperScript:
 
     def test_no_rm_rf_when_site_tier_unset(self):
         script = self._build()
-        assert "rm -rf" not in script
+        assert [line for line in script.splitlines() if "rm -rf" in line] == [
+            'rm -rf "$TMPDIR"'
+        ]
 
     def test_unlock_runs_before_the_main_invocation(self):
         script = self._build()
