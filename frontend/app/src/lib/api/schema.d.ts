@@ -4915,6 +4915,11 @@ export interface components {
         };
         /** NumberPreset */
         NumberPreset: {
+            /**
+             * Default
+             * @default false
+             */
+            default: boolean;
             /** Tag */
             tag?: string | null;
             /** Value */

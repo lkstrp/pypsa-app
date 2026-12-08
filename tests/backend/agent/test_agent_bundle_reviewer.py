@@ -133,7 +133,7 @@ def test_the_toolset_holds_no_delegating_or_user_facing_tool() -> None:
         "read_file",
         "run_shell",
         "dry_run",
-        "get_topic_card",
+        "get_topic_approach",
         "get_carrier",
         "get_method",
     } <= held

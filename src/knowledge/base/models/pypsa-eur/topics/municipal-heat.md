@@ -30,23 +30,6 @@ defaults:
   note: 'a source question lists the sources first; geothermal''s potential (geology-based
     by default, source: geology) is built from the subsurface temperature model but
     reaches the model only through that list'
-plots:
-- id: capacity_mix
-  role: district-heat supply capacity by carrier per scenario, and the decentral heat
-    pump build
-- id: dispatch_weeks
-  role: a winter week of the urban central heat balance — sources, storage, venting
-- id: compare_system_cost
-  role: expand vs hold the network, with vs without storage, source sets
-- id: district_heating_areas
-  role: where heat networks run today and how much heat they deliver, the areas urban
-    central heat serves, before a run
-- id: geothermal_temperature
-  role: how hot the rock is at 2, 3 and 5 km, where hydrothermal wells can feed the
-    networks, before a run
-- id: energy_balance
-  role: 'today''s final energy use of households and services by carrier: the gas
-    and oil heating to replace'
 ---
 
 ## Approach

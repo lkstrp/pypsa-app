@@ -15,6 +15,7 @@ class ChoiceOption(BaseModel):
 class NumberPreset(BaseModel):
     value: float
     tag: str | None = None
+    default: bool = False
 
 
 class NumberField(BaseModel):

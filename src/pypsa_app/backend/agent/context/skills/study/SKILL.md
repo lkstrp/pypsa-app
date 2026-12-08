@@ -37,11 +37,11 @@ The decision tree, in order, loading only what the next step needs:
    phase-outs, never "how do I model X"), call `get_policy_coverage` first;
    query a table with `query_policy`, one per call, only once its verdict is
    partial or complete.
-3. With topic_card settled, skip `list_topics` and open that card with
-   `get_topic_card`; the first reply affirms its approach and asks the first
-   scoping questions, and `drop_spec` takes the pick back if the user changes
-   course. Otherwise `list_topics`, then open exactly one `get_topic_card`
-   and relay its approach before going further.
+3. With topic_card settled, skip `list_topics` and open that topic with
+   `get_topic_card` and `get_topic_approach`; the first reply affirms its
+   approach and asks the first scoping questions, and `drop_spec` takes the
+   pick back if the user changes course. Otherwise `list_topics`, then open
+   exactly one topic the same way and relay its approach before going further.
 4. `list_carriers`, then open with `get_carrier` only those touching the
    study's sectors. Fetch a method with `get_method` once the conversation
    reaches what it does.

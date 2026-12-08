@@ -59,7 +59,7 @@ def test_reference_errors_name_each_broken_reference(tmp_path: Path) -> None:
     )
     run = base / "runs" / "alpha-base.yaml"
     run.write_text(run.read_text().replace("config: alpha-base", "config: gone"))
-    topic = handle.root / "general" / "topics" / "alpha.md"
+    topic = handle.root / "general" / "topics" / "beta.md"
     topic.write_text(
         topic.read_text().replace(
             "when_to_use:",
@@ -68,8 +68,8 @@ def test_reference_errors_name_each_broken_reference(tmp_path: Path) -> None:
     )
 
     assert reference_errors(handle) == [
-        "topics/alpha: quantity nope is not a quantity",
-        "topics/alpha: analysis gone is not a method",
+        "topics/beta: quantity nope is not a quantity",
+        "topics/beta: analysis gone is not a method",
         "configs/alpha-base/alpha: provides wind-share, which has no recipe",
         "configs/alpha-base/alpha: provides nope, not a quantity",
         "configs/alpha-variant/alpha: based_on gone is not a config",

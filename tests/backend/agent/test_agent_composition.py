@@ -440,6 +440,8 @@ async def test_registered_tool_names_are_pinned(
         "list_models",
         "get_method",
         "get_topic_card",
+        "get_topic_approach",
+        "find_runs",
         "list_carriers",
         "list_topics",
         # policy
@@ -851,7 +853,9 @@ KNOWLEDGE_TOOLS = {
     "get_carrier",
     "get_data_quality",
     "get_method",
+    "find_runs",
     "get_quantity",
+    "get_topic_approach",
     "get_topic_card",
     "list_carriers",
     "list_topics",

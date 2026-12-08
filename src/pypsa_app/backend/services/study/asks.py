@@ -50,6 +50,9 @@ def _check_draft(draft: QuestionDraft) -> None:
         if draft.presets and draft.fields:
             msg = f"{draft.key}: a number takes presets or fields, not both"
             raise BatchError(msg)
+        if sum(preset.default for preset in draft.presets) > 1:
+            msg = f"{draft.key}: a number has at most one default preset"
+            raise BatchError(msg)
     elif isinstance(draft, TextDraft) and len(draft.readings) > MAX_READINGS:
         msg = f"{draft.key}: a question has at most {MAX_READINGS} readings"
         raise BatchError(msg)

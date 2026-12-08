@@ -10,6 +10,7 @@ Approach, Mechanism and Not covered for a carrier; What and Notes for a method.
 
 import logging
 import re
+from pathlib import Path
 from typing import Any
 
 from pydantic_ai import ModelRetry, RunContext
@@ -19,16 +20,29 @@ from knowledge import (
     CARRIER_BOOKS,
     Carrier,
     CarrierBook,
+    Deliverable,
     Knowledge,
     KnowledgeError,
     Method,
     Registry,
     Topic,
+    UserInput,
+    anchor_matches,
 )
+from knowledge.runs import SUMMARY_FIELDS, ConfigEntry, RunEntry, config_status
 from pypsa_app.backend.agent import effects, family
 from pypsa_app.backend.agent.deps import TurnDeps
 from pypsa_app.backend.agent.family import model_facing
 from pypsa_app.backend.agent.tree import TREE
+from pypsa_app.backend.schemas.questions import (
+    ChoiceDraft,
+    ChoiceOption,
+    NumberDraft,
+    NumberField,
+    NumberPreset,
+    QuestionDraft,
+    TextDraft,
+)
 from pypsa_app.backend.services.charts.presets import PRESETS
 from pypsa_app.backend.services.models import model_listing
 
@@ -175,45 +189,301 @@ def _uncovered(knowledge: Knowledge, text: str) -> dict[str, Any]:
             f"{knowledge.model} has no section for this card; answer from the "
             "concept and say the model has no specifics."
         )
-    return {"card": text, "presets": [], "note": note}
+    return {"card": text, "note": note}
 
 
-async def get_topic_card_impl(deps: TurnDeps, topic_id: str) -> dict[str, Any]:
-    """The body of `get_topic_card`, shared with the bundle reviewer."""
-    knowledge = _handle(deps)
-    with family.model_facing():
-        topic, section = knowledge.topic(topic_id, strict=False)
-    if section is None:
-        return _uncovered(knowledge, topic.text)
-    presets = [
-        {
-            "id": plot.id,
-            "role": plot.role,
+TYPICAL = "typical"
+
+
+def _deliverable(item: Deliverable) -> dict[str, Any] | None:
+    """A deliverable as the chart or table the assistant produces from it.
+
+    A preset figure carries the preset's definition, a file figure a ready
+    table chart `definition`, a table its `file` and `columns`. A figure whose
+    preset the app does not have is left out.
+    """
+    found: dict[str, Any] = {
+        "id": item.id,
+        "kind": item.kind,
+        "title": item.title,
+        "shows": item.shows,
+    }
+    if item.preset is not None:
+        preset = PRESETS.get(item.preset)
+        if preset is None:
+            return None
+        return {
+            **found,
+            "preset": preset.id,
             "purpose": preset.purpose,
             "source": preset.source,
             "form": preset.form,
             "query": dict(preset.query),
         }
-        for plot in section.plots
-        if (preset := PRESETS.get(plot.id))
+    if item.chart is not None:
+        definition: dict[str, Any] = {
+            "source": "table",
+            "form": item.chart.form,
+            "files": [item.file],
+            "query": dict(item.chart.query),
+        }
+        if item.chart.facet is not None:
+            definition["facet"] = item.chart.facet
+        return {**found, "definition": definition}
+    return {**found, "file": item.file, "columns": list(item.columns)}
+
+
+def ask_draft(item: UserInput) -> QuestionDraft:
+    """A topic's user input as the question card that asks it.
+
+    The source joins the hint. A number's default is the preset the card opens
+    with: its one preset, tagged typical, or among several the one equal to it,
+    tagged typical unless the card tags it.
+    """
+    hint = " ".join(
+        part
+        for part in (item.hint, f"Source: {item.source}." if item.source else None)
+        if part
+    )
+    common: dict[str, Any] = {
+        "key": item.key,
+        "question": item.question,
+        "hint": hint or None,
+    }
+    if item.kind == "choice":
+        return ChoiceDraft(
+            kind="choice",
+            **common,
+            options=[ChoiceOption(**option.model_dump()) for option in item.options],
+            multiple=item.multiple,
+        )
+    if item.kind == "text":
+        return TextDraft(kind="text", **common, readings=list(item.readings))
+    presets = [
+        NumberPreset(
+            value=preset.value,
+            tag=preset.tag or (TYPICAL if preset.value == item.default else None),
+            default=preset.value == item.default,
+        )
+        for preset in item.presets
     ]
-    return {"card": topic.text, "presets": presets}
+    if not presets and not item.fields and item.default is not None:
+        presets = [NumberPreset(value=item.default, tag=TYPICAL, default=True)]
+    return NumberDraft(
+        kind="number",
+        **common,
+        presets=presets,
+        fields=[NumberField(**field.model_dump()) for field in item.fields],
+        unit=item.unit,
+    )
+
+
+# Frontmatter keys of a general topic that `get_topic_card` returns as data.
+_AS_DATA = frozenset({"user_inputs", "deliverables"})
+_TOP_KEY = re.compile(r"^([A-Za-z_][\w-]*):")
+
+
+def _card_text(text: str) -> str:
+    """A general topic card without the frontmatter blocks returned as data."""
+    lines = text.splitlines(keepends=True)
+    if not lines or lines[0].strip() != "---":
+        return text
+    kept, skipping = [lines[0]], False
+    for number, line in enumerate(lines[1:], 1):
+        if line.strip() == "---":
+            return "".join(kept + lines[number:])
+        key = _TOP_KEY.match(line)
+        if key:
+            skipping = key.group(1) in _AS_DATA
+        if not skipping:
+            kept.append(line)
+    return text
+
+
+def _no_section(knowledge: Knowledge) -> str:
+    if knowledge.model is None:
+        return (
+            "No model is bound, so this topic has no model approach; the "
+            "deliverables and inputs still say what an answer consists of."
+        )
+    return (
+        f"{knowledge.model} has no approach for this topic; do not carry another "
+        "model's over."
+    )
+
+
+async def get_topic_card_impl(deps: TurnDeps, topic_id: str) -> dict[str, Any]:
+    """The body of `get_topic_card`."""
+    knowledge = _handle(deps)
+    with family.model_facing():
+        topic, section = knowledge.topic(topic_id, strict=False)
+    found: dict[str, Any] = {
+        "card": _card_text(topic.general_text),
+        "deliverables": [
+            shown
+            for item in topic.deliverables
+            if (shown := _deliverable(item)) is not None
+        ],
+        "asks": [
+            ask_draft(item).model_dump(exclude_none=True) for item in topic.user_inputs
+        ],
+        "covered": section is not None,
+    }
+    if section is None:
+        found["note"] = _no_section(knowledge)
+    return found
 
 
 @effects.tool(toolset, touches=frozenset())
 async def get_topic_card(ctx: RunContext[TurnDeps], topic_id: str) -> dict[str, Any]:
-    """Open one topic card, how the model answers it, then its methods.
+    """Open one topic: the question, and what an answer to it consists of.
 
-    `card` is the composed card: the concept, then the model's frontmatter and
-    `##` prose. In the model's prose, read
-    Approach, Trade-offs and Limitations first and tell the user what the model
-    cannot do. `presets` are the plots the card names that have a preset. A topic
-    with no section for the model is not covered there, do not carry it over.
+    `card` is the general card, free of any model: the question, the `quantities`
+    that answer it, its `analysis` method and the concept; its inputs and
+    deliverables come as data beside it. `deliverables` are the
+    figures and tables of the answer: one with a `preset` is drawn from networks
+    with that preset's `source`, `form` and `query`; one with a `definition` is
+    a chart definition to pass on as it is once its file exists; a table names
+    its `file` and `columns`. `asks` are the questions only the user can
+    answer, ready to ask as they are, typical values preselected. `covered` says
+    whether the session's model has an approach for the topic.
 
     Args:
         topic_id: The topic's id from `list_topics`.
     """
     return await get_topic_card_impl(ctx.deps, topic_id)
+
+
+async def get_topic_approach_impl(deps: TurnDeps, topic_id: str) -> dict[str, Any]:
+    """The body of `get_topic_approach`, shared with the bundle reviewer."""
+    knowledge = _handle(deps)
+    with family.model_facing():
+        topic, section = knowledge.topic(topic_id, strict=False)
+    if section is None:
+        return {"card": None, "note": _no_section(knowledge)}
+    return {"card": topic.model_text}
+
+
+@effects.tool(toolset, touches=frozenset())
+async def get_topic_approach(
+    ctx: RunContext[TurnDeps], topic_id: str
+) -> dict[str, Any]:
+    """Read how this session's model answers a topic with a run of its own.
+
+    `card` is the model's side of the topic: the methods it leans on, its
+    defaults and questions, then Approach, Trade-offs and Limitations. Read the
+    three sections first and tell the user what the model cannot do. `card` is
+    null with a `note` when the model has no approach for the topic.
+
+    Args:
+        topic_id: The topic's id from `list_topics`.
+    """
+    return await get_topic_approach_impl(ctx.deps, topic_id)
+
+
+def _run_row(
+    run: RunEntry, knowledge: Knowledge, workdir: Path | None
+) -> dict[str, Any]:
+    pin = knowledge.pin
+    return {
+        "name": run.id,
+        "weather_year": run.weather_year,
+        "status": run.status,
+        "horizons": run.horizons,
+        "files": [f.path for f in run.files],
+        "files_in_project": workdir is not None
+        and bool(run.files)
+        and all(_holds(workdir / f.path, f.size) for f in run.files),
+        "known_issues": list(run.known_issues),
+        "stale_ref": run.workflow_ref is not None
+        and pin is not None
+        and not anchor_matches(pin, run.workflow_ref),
+    }
+
+
+def _holds(path: Path, size: int) -> bool:
+    """Whether `path` is a file of the size the run entry states, the cheap sign
+    that it is the solved file and not a cut-off copy or another run's output."""
+    try:
+        return path.is_file() and path.stat().st_size == size
+    except OSError:
+        return False
+
+
+def _config_row(
+    config: ConfigEntry,
+    runs: list[RunEntry],
+    wanted: list[str],
+    knowledge: Knowledge,
+    workdir: Path | None,
+) -> dict[str, Any]:
+    provides = config.provides or []
+    return {
+        "id": config.id,
+        "title": config.title,
+        "description": config.description,
+        **{name: getattr(config, name) for name in SUMMARY_FIELDS},
+        "based_on": config.based_on,
+        "changes": [change.model_dump() for change in config.changes],
+        "provides": provides,
+        "missing": [q for q in wanted if q not in provides],
+        "limitations": list(config.limitations),
+        "estimate": config.estimate.model_dump(exclude_none=True),
+        "status": config_status(runs),
+        "runs": [_run_row(run, knowledge, workdir) for run in runs],
+    }
+
+
+_STATUS_ORDER = ("solved", "solving", "proposed")
+
+
+@effects.tool(toolset, touches=frozenset())
+async def find_runs(
+    ctx: RunContext[TurnDeps], topic_id: str | None = None
+) -> list[dict[str, Any]]:
+    """List the model's registered setups and their solved runs, best fit first.
+
+    One row per config: what it is (`description`, countries, regions,
+    resolution, sectors, foresight, horizons, carbon), `based_on` and `changes`
+    for a variation of another config, the quantity ids it `provides`, its
+    `limitations`, the `estimate` of one execution and its `status`. With a
+    topic, `missing` are the topic's quantities the config does not provide, and
+    rows are sorted by fewest missing, solved first. `runs` are its executions:
+    weather year, status, horizons and solved `files` relative to the model
+    checkout; `files_in_project` says whether this project holds them;
+    `stale_ref` marks a run solved on another workflow commit than the model's
+    pin. Answer from a solved run before proposing a new one.
+
+    Args:
+        topic_id: The topic whose quantities the runs should provide, if any.
+    """
+    knowledge = _need_model(ctx.deps, "registered configs or runs")
+    workdir = Path(ctx.deps.project.workdir) if ctx.deps.project.workdir else None
+    with family.model_facing():
+        wanted: list[str] = []
+        if topic_id is not None:
+            topic, _ = knowledge.topic(topic_id, strict=False)
+            wanted = [ref.id for ref in topic.quantities]
+        configs = [knowledge.config(entry.id) for entry in knowledge.configs()]
+        runs = knowledge.runs()
+    rows = [
+        _config_row(
+            config,
+            [run for run in runs if run.config == config.id],
+            wanted,
+            knowledge,
+            workdir,
+        )
+        for config in configs
+    ]
+    return sorted(
+        rows,
+        key=lambda row: (
+            len(row["missing"]),
+            _STATUS_ORDER.index(row["status"]),
+            row["id"],
+        ),
+    )
 
 
 @effects.tool(toolset, touches=frozenset())

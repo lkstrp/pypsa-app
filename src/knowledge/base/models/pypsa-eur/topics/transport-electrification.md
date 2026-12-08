@@ -20,17 +20,6 @@ defaults:
   note: 'an uptake path is a settled assumption per scenario, never a default to fall
     into: the study names the shares per horizon and whether smart charging and V2G
     are in'
-plots:
-- id: dispatch_weeks
-  role: a week of charging, V2G discharge and the EV battery state against the power
-    balance
-- id: capacity_mix
-  role: what the system built to serve the charging load, per scenario
-- id: compare_system_cost
-  role: uptake paths, smart vs dumb charging, V2G on vs off, electric vs hydrogen
-    trucks
-- id: energy_balance
-  role: 'today''s transport energy use by carrier: the oil road transport burns'
 ---
 
 ## Approach

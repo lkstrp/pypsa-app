@@ -29,20 +29,6 @@ defaults:
     annualised cost)'
   note: merit-order prices of a FIXED fleet — the market-comparable short-term reading
     — are the operations-solve fork inside the price-formation method, not the default.
-plots:
-- id: marginal_prices
-  role: 'the level: snapshot-weighted mean price per bus carrier vs baseline'
-- id: price_duration
-  role: 'the statistics: duration curve with zero-price share, p95 and ceiling-hours
-    in its headline numbers'
-- id: price_heatmap
-  role: 'the temporal shape: hour-of-day x month chronology the duration curve destroys'
-- id: region_map
-  role: 'the spatial distribution: regional mean price as a choropleth'
-  params:
-    quantity: price
-- id: dispatch_weeks
-  role: why the price is what it is — the hourly balance behind the priced hours
 ---
 
 ## Approach

@@ -172,11 +172,11 @@ async def dry_run(ctx: RunContext[SubagentDeps]) -> dict[str, Any]:
 
 
 @effects.tool(reviewer_knowledge_toolset, touches=frozenset(), prepare=_has_knowledge)
-async def get_topic_card(
+async def get_topic_approach(
     ctx: RunContext[SubagentDeps], topic_id: str
 ) -> dict[str, Any]:
-    """Open one topic card by id."""
-    return await knowledge_tools.get_topic_card_impl(ctx.deps.turn, topic_id)
+    """Read how the model answers one topic, by id."""
+    return await knowledge_tools.get_topic_approach_impl(ctx.deps.turn, topic_id)
 
 
 @effects.tool(reviewer_knowledge_toolset, touches=frozenset(), prepare=_has_knowledge)

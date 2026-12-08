@@ -75,7 +75,7 @@ export function answeredValues(messages: AgentMessageResponse[]): Map<string, st
 /** A field value as the wire carries it. */
 export const fieldValue = (name: string, value: number | string) => `${name}=${value}`
 
-/** Defaults as picks, a choice's default options or a number whose fields all have one. */
+/** Defaults as picks: a choice's default options, a number's default preset or its fields when all have one. */
 export function seedPicks(questions: Question[]): Picks {
   const picks: Picks = {}
   for (const q of questions) {
@@ -87,10 +87,15 @@ export function seedPicks(questions: Question[]): Picks {
       }
     } else if (q.kind === "number") {
       const fields = q.fields ?? []
+      const preset = (q.presets ?? []).find((p) => p.default)
       const seeded =
-        fields.length > 0 && fields.every((f) => f.default != null)
-          ? fields.map((f) => fieldValue(f.name, f.default!))
-          : []
+        fields.length > 0
+          ? fields.every((f) => f.default != null)
+            ? fields.map((f) => fieldValue(f.name, f.default!))
+            : []
+          : preset
+            ? [String(preset.value)]
+            : []
       picks[q.id] = { values: seeded, touched: false }
     }
   }

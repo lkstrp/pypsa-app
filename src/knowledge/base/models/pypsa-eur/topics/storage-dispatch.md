@@ -43,18 +43,6 @@ defaults:
   is: no cycle limits, degradation or state-of-charge-dependent behaviour anywhere
   note: an L5 custom constraint in extra_functionality; add_battery_constraints is
     the pattern.
-plots:
-- id: dispatch_weeks
-  role: 'how the store is dispatched: the hourly balance in the weeks that set its
-    value'
-- id: price_duration
-  role: 'what it earns against: the duration curve, zero-price share and ceiling hours'
-- id: marginal_prices
-  role: 'the level: snapshot-weighted mean price per bus carrier vs baseline'
-- id: capacity_mix
-  role: 'how much and of what: optimal storage power and energy beside generation'
-- id: compare_system_cost
-  role: 'what storage saves the system: total cost across variants or with/without'
 ---
 
 ## Approach

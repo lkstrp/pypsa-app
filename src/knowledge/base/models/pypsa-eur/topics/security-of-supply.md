@@ -29,13 +29,6 @@ defaults:
 - aspect: no-outage
   is: adjustments.electricity false — nothing removed unless a scenario says so
   note: the outage is a scenario's adjustments block, the reference leaves it untouched
-plots:
-- id: dispatch_weeks
-  role: the worst week — supply, storage and shedding against demand
-- id: compare_system_cost
-  role: reference vs stressed scenarios on system cost and unserved energy
-- id: capacity_mix
-  role: the firm and storage capacity the stressed plan buys beyond the reference
 ---
 
 ## Approach

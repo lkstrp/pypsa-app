@@ -36,15 +36,6 @@ defaults:
   is: fixed shares (sector.shipping_endogenous [])
   note: listing fuels replaces their share dicts by an optimised mix; the study says
     which fuels it lists (oil, methanol, lng, hydrogen), the same for every horizon
-plots:
-- id: capacity_mix
-  role: synthesis, electrolysis and capture capacity per scenario
-- id: compare_system_cost
-  role: candidate fuel splits and make-vs-import on system cost
-- id: region_map
-  role: where synthesis sits — Fischer-Tropsch and methanolisation capacity per cluster
-- id: energy_balance
-  role: 'today''s final energy use by carrier: the oil and gas e-fuels would replace'
 ---
 
 ## Approach
