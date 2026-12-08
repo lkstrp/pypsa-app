@@ -28,7 +28,7 @@ REAL_VERSIONS_DIR = REPO_ROOT / "src" / "pypsa_app" / "backend" / "alembic" / "v
 _DROP_AVATAR = """\
 from alembic import op
 
-revision = "0087"
+revision = "{rev}"
 down_revision = "{down}"
 branch_labels = None
 depends_on = None
@@ -82,9 +82,23 @@ def _script(versions_dir: Path) -> ScriptDirectory:
     return ScriptDirectory.from_config(cfg)
 
 
+# The fixture revisions sit on the real chain's head, so a migration added to
+# the repo does not collide with them.
+_REAL = _script(REAL_VERSIONS_DIR)
+REAL_REVISIONS = {r.revision for r in _REAL.walk_revisions()}
+HEAD = _REAL.get_current_head()
+assert HEAD is not None
+NEXT = f"{int(HEAD) + 1:04d}"
+AFTER_NEXT = f"{int(HEAD) + 2:04d}"
+
+
+def _drop_avatar(rev: str, down: str) -> str:
+    return _DROP_AVATAR.format(rev=rev, down=down)
+
+
 def test_a_model_change_appends_a_revision_on_the_head(tmp_path: Path) -> None:
     versions_dir = _copy_versions_dir(tmp_path / "versions")
-    (versions_dir / "0087_drop_avatar.py").write_text(_DROP_AVATAR.format(down="0086"))
+    (versions_dir / f"{NEXT}_drop_avatar.py").write_text(_drop_avatar(NEXT, HEAD))
     before = _files(versions_dir)
 
     result = _run(versions_dir)
@@ -93,10 +107,13 @@ def test_a_model_change_appends_a_revision_on_the_head(tmp_path: Path) -> None:
     after = _files(versions_dir)
     assert {k: v for k, v in after.items() if k in before} == before
     script = _script(versions_dir)
-    assert {r.revision for r in script.walk_revisions()} == {"0086", "0087", "0088"}
-    new = script.get_revision("0088")
+    assert {r.revision for r in script.walk_revisions()} == REAL_REVISIONS | {
+        NEXT,
+        AFTER_NEXT,
+    }
+    new = script.get_revision(AFTER_NEXT)
     assert new is not None
-    assert new.down_revision == "0087"
+    assert new.down_revision == NEXT
     assert Path(result.stdout.strip()).exists()
 
 
@@ -113,10 +130,8 @@ def test_no_model_change_refuses_and_leaves_the_files(tmp_path: Path) -> None:
 
 def test_two_heads_refuse_and_leave_the_files(tmp_path: Path) -> None:
     versions_dir = _copy_versions_dir(tmp_path / "versions")
-    (versions_dir / "0087_a.py").write_text(_DROP_AVATAR.format(down="0086"))
-    (versions_dir / "0088_b.py").write_text(
-        _DROP_AVATAR.format(down="0086").replace('"0087"', '"0088"')
-    )
+    (versions_dir / f"{NEXT}_a.py").write_text(_drop_avatar(NEXT, HEAD))
+    (versions_dir / f"{AFTER_NEXT}_b.py").write_text(_drop_avatar(AFTER_NEXT, HEAD))
     before = _files(versions_dir)
 
     result = _run(versions_dir)
@@ -130,13 +145,13 @@ def test_a_generation_that_deletes_a_revision_restores_every_file(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     versions_dir = _copy_versions_dir(tmp_path / "versions")
-    (versions_dir / "0087_drop_avatar.py").write_text(_DROP_AVATAR.format(down="0086"))
+    (versions_dir / f"{NEXT}_drop_avatar.py").write_text(_drop_avatar(NEXT, HEAD))
     before = _files(versions_dir)
     real_revision = command.revision
 
     def revision_then_delete(*args: object, **kwargs: object) -> object:
         script = real_revision(*args, **kwargs)  # type: ignore[arg-type]
-        (versions_dir / "0087_drop_avatar.py").unlink()
+        (versions_dir / f"{NEXT}_drop_avatar.py").unlink()
         return script
 
     monkeypatch.setattr(new_migration.command, "revision", revision_then_delete)
