@@ -293,6 +293,33 @@ async def test_a_host_reporting_a_weaker_runtime_gets_no_work() -> None:
     assert set(seen) == {"GET /health"}
 
 
+async def test_health_reports_a_runtime_mismatch_as_degraded_with_transport_up() -> (
+    None
+):
+    def _host(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200, json={"status": "ok", "transport": True, "runtime": "unsafe-process"}
+        )
+
+    client = ExecHostClient(
+        "http://exec-host:8000",
+        "s" * 16,
+        transport=httpx.MockTransport(_host),
+        expected_runtime="microvm",
+    )
+    backend = ComputeAdapter(client)
+
+    try:
+        health = await backend.health()
+    finally:
+        await backend.stop()
+
+    assert health.status == "degraded"
+    assert health.transport is True
+    assert health.detail
+    assert "microvm" in health.detail
+
+
 async def test_client_raised_runner_busy_error_surfaces_as_a_503_compute_error() -> (
     None
 ):

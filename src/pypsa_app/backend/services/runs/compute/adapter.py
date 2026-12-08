@@ -278,10 +278,18 @@ class ComputeAdapter:
             return await self._shell.usage(job_id, workdir, final=final)
 
     async def health(self) -> HealthResponse:
-        """The surface's health payload, `degraded` when unreachable, never raises."""
+        """The health payload, `degraded` if unreachable or mismatched, never raises."""
         try:
             await self.start()
             return await self._shell.health()
+        except RuntimeUnavailableError as exc:
+            logger.warning("Exec host runtime mismatch: %s", exc)
+            return HealthResponse(
+                status="degraded",
+                transport=True,
+                runtime=settings.resolved_exec_runtime,
+                detail=str(exc),
+            )
         except (TransportError, ValueError) as exc:
             logger.warning("Exec host health probe failed", exc_info=True)
             return HealthResponse(
