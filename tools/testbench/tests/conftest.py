@@ -17,6 +17,7 @@ from testbench.client import AppClient
 from testbench.config import BenchConfig
 from testbench.evals import cli
 from testbench.evals.fidelity import MODES
+from testbench.feedback import FeedbackStore
 from testbench.store import SpanStore
 from tests.fake_app import FakeApp
 from tests.helpers.pr_remote import PrRemote, make_pr_remote
@@ -94,9 +95,12 @@ async def testbench_app(
     config = BenchConfig(results_dir=tmp_path)
     store = SpanStore(Path(":memory:"))
     batches = BatchStore(Path(":memory:"))
+    feedback = FeedbackStore(Path(":memory:"), tmp_path / "feedback")
     fake = FakeApp()
     async with AppClient(config, transport=fake.transport) as client:
-        app = create_app(config, store=store, client=client, batches=batches)
+        app = create_app(
+            config, store=store, client=client, batches=batches, feedback=feedback
+        )
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(
             transport=transport, base_url="http://test"
@@ -104,6 +108,7 @@ async def testbench_app(
             yield app, http_client, fake
     store.close()
     batches.close()
+    feedback.close()
 
 
 @pytest.fixture(autouse=True)

@@ -13,7 +13,9 @@ from testbench.client import AppClient, TokenTotals
 from testbench.config import BenchConfig
 from testbench.evals.outcome import Outcome
 from testbench.evals.report import BatchManifest
+from testbench.feedback import FeedbackStore
 from testbench.otlp import SpanRecord
+from testbench.schemas import FeedbackIn
 from testbench.store import SpanStore
 from testbench.sweep import run_evals_once, run_once
 from tests.fake_app import FakeApp
@@ -390,3 +392,51 @@ async def test_sweep_reads_a_persistent_401_as_a_failed_list_not_no_admin(
     assert store.session_ids() == ["gone-session"]
     assert "admin session list failed" in caplog.text
     assert "no admin rights" not in caplog.text
+
+
+@pytest.fixture
+def shared_stores(tmp_path: Path) -> Iterator[tuple[SpanStore, FeedbackStore]]:
+    db_path = tmp_path / "shared.sqlite"
+    store = SpanStore(db_path)
+    feedback = FeedbackStore(db_path, tmp_path / "feedback")
+    try:
+        yield store, feedback
+    finally:
+        store.close()
+        feedback.close()
+
+
+async def test_sweep_leaves_feedback_rows_and_images_in_place(
+    client_and_fake: tuple[AppClient, FakeApp],
+    shared_stores: tuple[SpanStore, FeedbackStore],
+) -> None:
+    client, _fake = client_and_fake
+    store, feedback = shared_stores
+    gone = str(uuid4())
+    store.ingest([_span("a", gone)])
+    report = FeedbackIn.model_validate(
+        {
+            "kind": "bug",
+            "comment": "broken",
+            "context": {
+                "service_name": _SERVICE,
+                "mode": "server",
+                "app_version": "1",
+                "route": "/",
+                "user_agent": "ua",
+                "session_id": gone,
+            },
+            "images": [{"name": "s", "media_type": "image/png", "data": ""}],
+        }
+    )
+    feedback_id = feedback.add(report, trusted=True, decoded_images=[b"png"])
+
+    await run_once(
+        store, client, BenchConfig(app_service_name=_SERVICE, retention_days=0)
+    )
+
+    assert store.session_ids() == []
+    assert feedback.get(feedback_id) is not None
+    path = feedback.image_path(feedback_id, 0)
+    assert path is not None
+    assert path.read_bytes() == b"png"
