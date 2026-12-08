@@ -108,7 +108,7 @@ const RELATIVE_UNITS: [label: string, seconds: number][] = [
 
 /** Detailed age like "3 days, 4 hours ago", the two largest units, "just now" under a minute. */
 export function formatRelativeDetailed(iso: string): string {
-  const date = parseISO(iso)
+  const date = parseServerDate(iso)
   if (Number.isNaN(date.getTime())) return iso
   let seconds = Math.abs(Date.now() - date.getTime()) / 1000
   if (seconds < 60) return "just now"
