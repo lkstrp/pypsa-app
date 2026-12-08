@@ -23,7 +23,7 @@ from runner.errors import EnvInstallError
 if TYPE_CHECKING:
     from collections.abc import Collection
 
-PIXI_VERSION = "0.81.0"
+PIXI_VERSION = "0.84.2"
 PIXI_RELEASE_BASE = "https://github.com/prefix-dev/pixi/releases/download"
 
 # The lock and manifest files, hashed first and in this order.

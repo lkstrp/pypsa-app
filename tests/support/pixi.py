@@ -23,7 +23,7 @@ def write_fake_pixi(
     sleep: float = 0.0,
     has_plugin: bool = True,
     argv_log: Path | None = None,
-    version: str = "0.81.0",
+    version: str = "0.84.2",
     install_exit_code: int = 0,
     python_stderr: str | None = None,
     ready_after: int = 0,
