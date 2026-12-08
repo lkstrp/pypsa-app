@@ -3,6 +3,8 @@
 > [!WARNING]
 > This project is in early development. Expect frequent breaking changes and bugs.
 
+trigger
+
 Self-hosted web application for analyzing and visualizing PyPSA networks. It runs
 workflows such as PyPSA-Eur on local or cluster compute. A built-in assistant helps with
 analysis and runs.
