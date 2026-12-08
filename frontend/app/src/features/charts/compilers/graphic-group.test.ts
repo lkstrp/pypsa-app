@@ -1,6 +1,9 @@
 import { init } from "echarts"
-import { expect, it } from "vitest"
+import { expect, it, vi } from "vitest"
 import { graphicGroup } from "./graphic-group"
+
+// Renders with the real library through the SVG/SSR renderer, which needs no canvas.
+vi.unmock("echarts")
 
 it("replaces the stored children on redraw and removes them on cleanup", () => {
   const chart = init(null, null, { renderer: "svg", ssr: true, width: 100, height: 100 })
