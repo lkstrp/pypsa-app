@@ -6,7 +6,7 @@
  * and opens the fallback link to paste it in.
  */
 
-export const GITHUB_REPO = "lkslab/pypsa-app"
+export const GITHUB_REPO = "lukas-develops/pypsa-app"
 export const GITHUB_ISSUES_URL = `https://github.com/${GITHUB_REPO}/issues`
 export const ISSUE_URL_MAX = 8000
 

@@ -5,7 +5,7 @@
 
 # VM_* env, on the exec-host only.
 x-vm-env: &vm-env
-  VM_IMAGE: ghcr.io/lkslab/pypsa-app-vm:${PYPSA_APP_TAG:-latest}
+  VM_IMAGE: ghcr.io/lukas-develops/pypsa-app-vm:${PYPSA_APP_TAG:-latest}
   VM_PIXI_DIR: /data/runner/pixi
   VM_DOWNLOAD_CACHE_DIR: /data/runner/download-cache
 

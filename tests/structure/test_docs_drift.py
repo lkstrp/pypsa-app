@@ -64,7 +64,7 @@ ALLOWED: dict[str, dict[str, str]] = {
         ".ts": "an extension",
     },
     "AGENTS.md": {
-        "lkslab/pypsa-app": "repository slug",
+        "lukas-develops/pypsa-app": "repository slug",
         "LukasFrankenQ/pypsa-eur": "repository slug",
     },
     "docs/dev/development.md": {

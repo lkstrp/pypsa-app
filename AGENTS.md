@@ -2,7 +2,7 @@
 
 dev-chain: forgejo lkstrp/pypsa-app
 
-Issues/PRs live on `lkslab/pypsa-app`; pass `--repo lkslab/pypsa-app` to `gh`.
+Issues/PRs live on `lukas-develops/pypsa-app`; pass `--repo lukas-develops/pypsa-app` to `gh`.
 
 ## Pinned trees, greenfield, versioning
 

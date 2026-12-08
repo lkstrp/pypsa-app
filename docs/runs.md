@@ -25,7 +25,7 @@ forces the base stack even on a KVM host. A device owned by the host's root grou
 `KERNEL=="kvm", GROUP="kvm", MODE="0660"`.
 
 On a KVM host `make dev` boots the local `data-exec/guest-image/guest.tar` guest tarball (the dev overlay's `VM_IMAGE` wins), while the
-self-host shape, base plus microvm, pulls `ghcr.io/lkslab/pypsa-app-vm:${PYPSA_APP_TAG}`. The
+self-host shape, base plus microvm, pulls `ghcr.io/lukas-develops/pypsa-app-vm:${PYPSA_APP_TAG}`. The
 exec-host re-pulls a registry `VM_IMAGE` at every start, so a host following the moving `main`
 tag gets the new guest with a restart.
 

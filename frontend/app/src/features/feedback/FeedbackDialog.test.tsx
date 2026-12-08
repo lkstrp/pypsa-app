@@ -73,7 +73,7 @@ describe("FeedbackDialog", { timeout: 15_000 }, () => {
 
     expect(openSpy).toHaveBeenCalledTimes(1)
     const [url] = openSpy.mock.calls[0] as [string, string, string]
-    expect(url).toMatch(/^https:\/\/github\.com\/lkslab\/pypsa-app\/issues\/new/)
+    expect(url).toMatch(/^https:\/\/github\.com\/lukas-develops\/pypsa-app\/issues\/new/)
   })
 
   it("previews an unknown mode, not a server, while /version is pending", async () => {
@@ -196,6 +196,6 @@ describe("FeedbackDialog", { timeout: 15_000 }, () => {
     await vi.waitFor(() => expect(writeText).toHaveBeenCalledTimes(1), SLOW_FIND)
     expect(openSpy).toHaveBeenCalledTimes(1)
     const [url] = openSpy.mock.calls[0] as [string, string, string]
-    expect(url).toBe("https://github.com/lkslab/pypsa-app/issues/new?template=bug.yml")
+    expect(url).toBe("https://github.com/lukas-develops/pypsa-app/issues/new?template=bug.yml")
   })
 })

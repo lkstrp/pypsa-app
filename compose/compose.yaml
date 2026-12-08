@@ -4,7 +4,7 @@
 
 name: pypsa-app
 
-x-app-image: &app-image ghcr.io/lkslab/pypsa-app:${PYPSA_APP_TAG:-latest}
+x-app-image: &app-image ghcr.io/lukas-develops/pypsa-app:${PYPSA_APP_TAG:-latest}
 
 services:
   api:
