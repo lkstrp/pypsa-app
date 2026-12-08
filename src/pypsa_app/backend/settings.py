@@ -1238,7 +1238,8 @@ class Settings(BaseSettings):
         ge=0,
         description=(
             "Price of one exec-host cpu-hour in the billing currency, for run VMs, "
-            "tool calls and dry runs alike."
+            "tool calls and dry runs alike. Run VMs are billed on their CPU count "
+            "times the wall-clock span from launch to the exit the worker sees."
         ),
         json_schema_extra={"scope": "both", "category": "Billing", "editable": "live"},
     )

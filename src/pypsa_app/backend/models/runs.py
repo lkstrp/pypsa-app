@@ -277,6 +277,12 @@ class Run(Base):
     status_reason: Mapped[str | None] = mapped_column(Text)
     started_at: Mapped[datetime | None] = mapped_column(TIMESTAMP)
     completed_at: Mapped[datetime | None] = mapped_column(TIMESTAMP)
+    # MicroVM runs only: the guest CPU count billed over launched_at..stopped_at.
+    vm_cpus: Mapped[int | None] = mapped_column(Integer)
+    # MicroVM runs only: when the worker launched the VM (naive UTC).
+    launched_at: Mapped[datetime | None] = mapped_column(TIMESTAMP)
+    # MicroVM runs only: when the worker first saw the run exited (naive UTC).
+    stopped_at: Mapped[datetime | None] = mapped_column(TIMESTAMP)
     total_job_count: Mapped[int | None] = mapped_column(Integer)
     jobs_finished: Mapped[int | None] = mapped_column(Integer)
     # The workflow's DAG, projected from the backend's `rulegraph` event.

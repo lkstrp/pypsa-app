@@ -60,3 +60,14 @@ access already implies that content. Object names are content hashes the hub ver
 (`x-amz-checksum-sha256`) and the materialiser re-checks, so a bucket cannot serve other bytes
 under a name unnoticed. Anyone with bucket access can still read every project's content and delete
 objects, which makes the bucket as sensitive as the database.
+
+## Metering
+
+Metering reads only state the host writes. A guest can write the control dir, the exit file and
+the workdir, so none of them is billing input. A microVM run's span (`vm_cpus`, `launched_at`,
+`stopped_at`) lives on the run row. The worker stamps `vm_cpus` from the exec host's
+authenticated `create` reply, `launched_at` from its own clock before it calls `create`, and
+`stopped_at` the first time it sees the run exited, with the first write winning. Usage is
+`vm_cpus` times the span from `launched_at` to `stopped_at`, capped at now. As a backstop, a usage
+sample with a negative quantity or watermark is rejected, and the ledger skips a cumulative sample
+below the sum it already recorded.

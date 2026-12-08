@@ -140,7 +140,8 @@ class ShellBackend:
         workdir = spec.workdir_path
         marker = self._marker(workdir, job_id)
         if await self._transport.file_size(marker) is not None:
-            return await self.status(job_id, workdir), False
+            existing = await self.status(job_id, workdir)
+            return existing.model_copy(update={"vm_cpus": self._vm_cpus()}), False
 
         await self._check_no_live_siblings(job_id, workdir)
 
@@ -230,10 +231,18 @@ class ShellBackend:
 
         return (
             JobStatusResponse(
-                job_id=job_id, state="queued", git_sha=git_sha, git_dirty=git_dirty
+                job_id=job_id,
+                state="queued",
+                git_sha=git_sha,
+                git_dirty=git_dirty,
+                vm_cpus=self._vm_cpus(),
             ),
             True,
         )
+
+    def _vm_cpus(self) -> int | None:
+        report = self._transport.vm_health()
+        return report.vm_cpus if report else None
 
     async def _probe_git(self, workdir: str) -> tuple[str, bool]:
         """`(sha, dirty)` of `workdir`'s checkout, or `LaunchError`."""
