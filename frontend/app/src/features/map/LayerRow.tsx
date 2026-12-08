@@ -132,7 +132,8 @@ export function LayerRow({ row, edit, onToggle, onOpacity }: LayerRowProps) {
           )}
           {row.stateText ? (
             <div className="text-xs text-muted-foreground">{row.stateText}</div>
-          ) : row.legend ? (
+          ) : null}
+          {row.legend ? (
             <div className="flex flex-col gap-1">
               <LegendBody legend={row.legend} />
             </div>

@@ -23,7 +23,17 @@ export function useLayerStates(
       Object.fromEntries(
         results.map((r, i): [string, LayerState<unknown>] => {
           const id = instances[i]!.id
-          if (r.data !== undefined) return [id, { kind: "ready", data: r.data }]
+          if (r.data !== undefined) {
+            const state = r.error ? fileState(r.error) : null
+            return [
+              id,
+              {
+                kind: "ready",
+                data: r.data,
+                ...(state ? { notice: { text: fileStateText(state), code: state.state } } : {}),
+              },
+            ]
+          }
           if (r.error) {
             const state = fileState(r.error)
             return [

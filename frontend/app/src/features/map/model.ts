@@ -59,7 +59,12 @@ export function buildRows(board: Board, resolved: ResolvedLayer[]): LayerRow[] {
         hidden: !r.instance.visible,
         opacity: r.opacity,
         legend: r.built?.legend ?? null,
-        stateText: r.state.kind === "state" ? r.state.text : null,
+        stateText:
+          r.state.kind === "state"
+            ? r.state.text
+            : r.state.kind === "ready"
+              ? (r.state.notice?.text ?? null)
+              : null,
         layer: r.built,
         instance: r.instance,
       }

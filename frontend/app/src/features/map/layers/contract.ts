@@ -22,7 +22,7 @@ export interface LayerInstance<P = unknown> {
 }
 
 export type LayerState<D> =
-  | { kind: "ready"; data: D }
+  | { kind: "ready"; data: D; notice?: { text: string; code?: string } }
   | { kind: "state"; text: string; code?: string }
   | { kind: "pending" }
 

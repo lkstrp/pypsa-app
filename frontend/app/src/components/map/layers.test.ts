@@ -1,6 +1,6 @@
 import type { Layer } from "@deck.gl/core"
 import { beforeAll, describe, expect, it } from "vitest"
-import { buildBaseLayers, buildGlyphLayers } from "./layers"
+import { buildBaseLayers, buildGlyphLayers, newShapeCache, type ShapeCache } from "./layers"
 import type { LngLat, Scene, SceneLine, ScenePoint, SceneRaster, SceneShape } from "./scene"
 
 beforeAll(() => {
@@ -19,8 +19,8 @@ beforeAll(() => {
   }
 })
 
-const base = (s: Scene, prefix = "", pickable = true): Layer[] =>
-  buildBaseLayers(s, prefix, pickable).layers
+const base = (s: Scene, prefix = "", pickable = true, shapes?: ShapeCache): Layer[] =>
+  buildBaseLayers(s, prefix, pickable, shapes).layers
 const glyphs = (s: Scene, zoom: number, theme: "light" | "dark", prefix = "", pickable = true) =>
   buildGlyphLayers(s, zoom, theme, prefix, pickable).layers
 
@@ -324,13 +324,19 @@ describe("raster and shape layers", () => {
       rasters: [{ ...raster, alpha: 0.2 }],
       shapes: a.shapes.map((s) => ({ ...s, alpha: 0.2 })),
     })
-    const first = base(a)
-    const second = base(b)
+    const cache = newShapeCache()
+    const first = base(a, "", true, cache)
+    const second = base(b, "", true, cache)
     expect(props(byId(first, "shapes")).opacity).toBe(0.5)
     expect(props(byId(second, "shapes")).opacity).toBe(0.2)
     expect(props(byId(second, "shapes")).data).toBe(props(byId(first, "shapes")).data)
     expect(props(byId(second, "raster:r1")).opacity).toBe(0.2)
     expect(props(byId(second, "raster:r1")).image).toBe(props(byId(first, "raster:r1")).image)
+  })
+
+  it("builds separate data for builds with separate shape caches", () => {
+    const s = scene({ shapes: [shape("a")] })
+    expect(props(byId(base(s), "shapes")).data).not.toBe(props(byId(base(s), "shapes")).data)
   })
 
   it("orders rasters, shapes, edges, dots", () => {
