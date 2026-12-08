@@ -293,6 +293,16 @@ async def test_real_project_pixi_dir_is_removed(
     assert not (a / ".pixi").exists()
 
 
+async def test_tracked_files_in_the_project_pixi_dir_stay(
+    tmp_path: Path, layout: PixiLayout
+) -> None:
+    a = _project(tmp_path, "a")
+    (a / ".pixi" / "envs" / "default").mkdir(parents=True)
+    (a / ".pixi" / "config.toml").write_text("[pypi-config]\n")
+    await EnvStore(layout, RecordingExecutor()).ensure_env(str(a))
+    assert sorted(p.name for p in (a / ".pixi").iterdir()) == ["config.toml"]
+
+
 async def test_symlinked_project_pixi_dir_survives(
     tmp_path: Path, layout: PixiLayout
 ) -> None:

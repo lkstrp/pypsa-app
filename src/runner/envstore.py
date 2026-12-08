@@ -50,12 +50,23 @@ class DisabledEnvs:
 
 
 def discard_project_env(workdir: Path) -> None:
-    """Remove the project's own `.pixi` directory unless it is a symlink."""
+    """Remove the project's own environments under `.pixi`, unless it is a symlink.
+
+    Only the folders go (`envs` and pixi's other state); plain files stay, since
+    a workflow may track some there (a `.gitignore`, a `config.toml`). The
+    folder itself goes once it is empty.
+    """
     pixi_dir = workdir / ".pixi"
     if pixi_dir.is_symlink():
         logger.warning("not removing %s: it is a symlink", pixi_dir)
-    elif pixi_dir.is_dir():
-        _rmtree(pixi_dir)
+        return
+    if not pixi_dir.is_dir():
+        return
+    for entry in pixi_dir.iterdir():
+        if entry.is_dir() and not entry.is_symlink():
+            _rmtree(entry)
+    with contextlib.suppress(OSError):
+        pixi_dir.rmdir()
 
 
 def _rmtree(path: Path) -> None:
