@@ -119,8 +119,8 @@ dispatch: Dispatch time series of one carrier in one network: storage charge, di
 sankey: Energy flows of one network as a sankey: carriers supplying and drawing from each bus carrier, summed over the window. bus_carrier focuses one carrier, threshold drops the smallest flows. (draws one network)
 - sankey: Energy flows of one network: carriers supplying and drawing from each bus carrier, summed over the window.
 
-cost_treemap: System cost of one network as a treemap: bus carriers outside, carriers inside, sized by cost. Revenues get a panel of their own. (draws one network)
-- cost_treemap: System cost of one network: bus carriers outside, carriers inside, sized by cost.
+cost_treemap: System cost of one network as a treemap: sectors outside, carriers inside, sized by cost. Revenues get a panel of their own. (draws one network)
+- cost_treemap: System cost of one network: sectors outside, carriers inside, sized by cost.
 
 capacity_map: Capacity of one network as a pie per bus on a map, sliced by carrier. metric picks optimal or installed capacity, carrier keeps some carriers, bus_carrier picks which buses get pies (AC by default). Buses without valid coordinates are not drawn. (draws one network)
 - capacity_map: Capacity of one network as a pie per bus on a map, sliced by carrier.

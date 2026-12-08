@@ -72,3 +72,31 @@ export function nameAmountLabel(
     return `${name}  ${amount} {share|${share}}`
   })
 }
+
+/** A share of a whole as a cell letters it: `23%`, `4.5%`. */
+const cellShare = (value: unknown, total: number): string => {
+  if (typeof value !== "number" || !(total > 0)) return ""
+  const share = value / total
+  return `${(100 * share).toFixed(share >= 0.1 ? 0 : 1)}%`
+}
+
+/** A cell's name with its amount and its share of `total` on a second `{amount|}` row. */
+export function cellLabel(
+  nameOf: (name: string) => string,
+  unit: string | null | undefined,
+  total: number,
+): (p: { name: string; value?: unknown }) => string {
+  return house((p) => {
+    const value = amountOf(p)
+    const amount = Number.isFinite(value) ? formatQuantity(value, unit) : ""
+    return `${nameOf(p.name)}\n{amount|${amount} · ${cellShare(value, total)}}`
+  })
+}
+
+/** A group header: its name and its `{share|}` of `total`. */
+export function headerLabel(
+  nameOf: (name: string) => string,
+  total: number,
+): (p: { name: string; value?: unknown }) => string {
+  return house((p) => `${nameOf(p.name)}  {share|${cellShare(amountOf(p), total)}}`)
+}

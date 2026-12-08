@@ -1,9 +1,9 @@
-/** Cost treemaps: groups with their members inside, sized by value; revenues (negative values) get a panel of their own below. */
+/** Cost treemaps: sectors with their carriers inside, sized by value; revenues (negative values) get a panel of their own below. */
 import type { TitleComponentOption, TreemapSeriesOption } from "echarts"
 import { inkOn, mix } from "@/lib/registry/colour"
 import type { ChartPalette } from "../palette"
 import { clampHeight, GRID_LEFT } from "./axes"
-import { nameAmountLabel } from "./labels"
+import { cellLabel, headerLabel } from "./labels"
 import { applyTheme, CHART_FONT, FONT, groundStyle, textStyle, titleStyle } from "./theme"
 import { escapeHtml, formatValue, itemTooltip, numberAt } from "./tooltip"
 import type { Compiled, CompileOptions, PayloadOf } from "./types"
@@ -13,7 +13,14 @@ type TreemapSeriesNodeItemOption = NonNullable<TreemapSeriesOption["data"]>[numb
 
 const BASE_HEIGHT = 340
 const PER_LEAF = 3
-const REVENUES_HEIGHT = 200
+/** The revenues panel scales with the revenues against the costs, within these bounds. */
+const REVENUES_MIN = 110
+const REVENUES_MAX = 220
+/** A cell under this share of its panel is drawn without a label: it has no room. */
+const LABEL_SHARE = 0.025
+/** The name the source gives what it summed from small members or groups. */
+const OTHER = "Other"
+const HEADER_PX = 20
 const TITLE_PX = 28
 const GAP_PX = 16
 /** Kept clear below the last panel so its bottom cells are not cut by the canvas. */
@@ -46,7 +53,11 @@ function leaves(root: TreeNode): Leaf[] {
   return out
 }
 
-/** One panel: the groups of `leaves` with their members as cells of `|value|`, coloured by dimension, leaf ink on its fill. */
+/**
+ * One panel: the groups of `leaves` with their members as cells of `|value|`, coloured by
+ * dimension, leaf ink on its fill. A lone group is drawn as its bare cells. A cell letters its
+ * name and, on a second row, its amount and share; one too small for that has no label.
+ */
 function panel(
   name: string,
   items: Leaf[],
@@ -56,18 +67,26 @@ function panel(
   top: number,
   height: number,
 ): TreemapSeriesOption {
-  const groups = new Map<string, TreemapSeriesNodeItemOption>()
+  const total = items.reduce((sum, { value }) => sum + Math.abs(value), 0)
+  const groups = new Map<
+    string,
+    TreemapSeriesNodeItemOption & { children: TreemapSeriesNodeItemOption[] }
+  >()
   for (const { group, node, value } of items) {
-    const color = palette.colorFor(node.name, node.dimension)
+    const color =
+      node.name === OTHER
+        ? palette.theme.sectors.Other
+        : palette.colorFor(node.name, node.dimension)
     const ink = inkOn(color, LABEL_DARK, LABEL_LIGHT)
+    const small = Math.abs(value) < LABEL_SHARE * total
     const leaf: TreemapSeriesNodeItemOption = {
       name: node.name,
       value: Math.abs(value),
       itemStyle: { color },
-      ...(ink && { label: { color: ink } }),
+      ...(small ? { label: { show: false } } : ink && { label: { color: ink } }),
     }
     const existing = groups.get(group.name)
-    if (existing) existing.children?.push(leaf)
+    if (existing) existing.children.push(leaf)
     else
       groups.set(group.name, {
         name: group.name,
@@ -81,24 +100,30 @@ function panel(
         children: [leaf],
       })
   }
+  const grouped = groups.size > 1
+  const data = grouped ? [...groups.values()] : [...groups.values()][0].children
   const ground = groundStyle(palette.theme)
-  const total = items.reduce((sum, { value }) => sum + Math.abs(value), 0)
-  const labelText = nameAmountLabel(nameOf, unit, { total })
   const rich = {
-    // Bottom-aligned, so the smaller segments share the name's baseline instead of floating on its centre.
-    amount: { fontFamily: CHART_FONT, fontSize: FONT.amount, verticalAlign: "bottom" as const },
+    amount: { fontFamily: CHART_FONT, fontSize: FONT.amount, fontWeight: 400 },
     share: {
       fontFamily: CHART_FONT,
       fontSize: FONT.credit,
-      verticalAlign: "bottom" as const,
-      padding: [0, 0, 0, 4],
+      color: palette.theme.muted,
     },
   }
-  const labelChrome = { ...textStyle(palette.theme), fontWeight: FONT.emphasis, rich }
+  const labelChrome = {
+    ...textStyle(palette.theme),
+    fontWeight: FONT.emphasis,
+    rich,
+  }
+  const leafLevel = {
+    upperLabel: { show: false },
+    itemStyle: { gapWidth: 0, borderWidth: 0, borderRadius: LEAF_RADIUS },
+  }
   return {
     type: "treemap",
     name,
-    data: [...groups.values()],
+    data,
     top,
     height,
     left: GRID_LEFT,
@@ -111,22 +136,53 @@ function panel(
       ...labelChrome,
       show: true,
       position: "insideTopLeft",
-      formatter: labelText,
+      overflow: "truncate",
+      formatter: cellLabel(nameOf, unit, total),
     },
     // A group header is drawn on the page ground, so it keeps the theme ink.
     upperLabel: {
       ...labelChrome,
       show: true,
-      height: 20,
+      height: HEADER_PX,
       position: "insideLeft",
+      overflow: "truncate",
       color: palette.theme.ink,
-      formatter: labelText,
+      formatter: headerLabel(nameOf, total),
     },
-    levels: [
-      { itemStyle: { gapWidth: 3, borderWidth: 0, borderRadius: GROUP_RADIUS, ...ground } },
-      { itemStyle: { gapWidth: 1, borderWidth: 0, borderRadius: GROUP_RADIUS, ...ground } },
-      { itemStyle: { gapWidth: 0, borderWidth: 0, borderRadius: LEAF_RADIUS } },
-    ],
+    // The root has no header: the panel title names it.
+    levels: grouped
+      ? [
+          {
+            upperLabel: { show: false },
+            itemStyle: {
+              gapWidth: 3,
+              borderWidth: 0,
+              borderRadius: GROUP_RADIUS,
+              ...ground,
+            },
+          },
+          {
+            itemStyle: {
+              gapWidth: 1,
+              borderWidth: 0,
+              borderRadius: GROUP_RADIUS,
+              ...ground,
+            },
+          },
+          leafLevel,
+        ]
+      : [
+          {
+            upperLabel: { show: false },
+            itemStyle: {
+              gapWidth: 1,
+              borderWidth: 0,
+              borderRadius: GROUP_RADIUS,
+              ...ground,
+            },
+          },
+          leafLevel,
+        ],
   }
 }
 
@@ -143,9 +199,21 @@ export function compileCostTreemap(payload: PayloadOf<"tree">, options: CompileO
     display.set(node.name, palette.nameFor(node.name, node.dimension))
   }
   const nameOf = (name: string) => display.get(name) ?? name
+  const costsWanted = BASE_HEIGHT + PER_LEAF * costs.length
+  const sumOf = (items: Leaf[]) => items.reduce((sum, { value }) => sum + Math.abs(value), 0)
+  const costTotal = sumOf(costs)
+  const revenuesWanted = Math.round(
+    Math.min(
+      REVENUES_MAX,
+      Math.max(
+        REVENUES_MIN,
+        costTotal > 0 ? (costsWanted * sumOf(revenues)) / costTotal : REVENUES_MAX,
+      ),
+    ),
+  )
   const panels = [
-    { title: "System cost", items: costs, wanted: BASE_HEIGHT + PER_LEAF * costs.length },
-    { title: "Revenues", items: revenues, wanted: REVENUES_HEIGHT },
+    { title: "System cost", items: costs, wanted: costsWanted },
+    { title: "Revenues", items: revenues, wanted: revenuesWanted },
   ].filter((entry) => entry.items.length > 0)
 
   if (panels.length === 1) {

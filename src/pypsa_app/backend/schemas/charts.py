@@ -505,12 +505,12 @@ class CostTreemapChart(Presentation):
     model_config = ConfigDict(extra="forbid")
 
     DESCRIPTION: ClassVar[str] = (
-        "System cost of one network as a treemap: bus carriers outside, "
+        "System cost of one network as a treemap: sectors outside, "
         "carriers inside, sized by cost. Revenues get a panel of their own."
     )
     FORMS: ClassVar[dict[str, FormRule]] = {
         "cost_treemap": FormRule(
-            description="System cost of one network: bus carriers outside, "
+            description="System cost of one network: sectors outside, "
             "carriers inside, sized by cost."
         )
     }

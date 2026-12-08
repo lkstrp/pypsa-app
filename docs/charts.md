@@ -23,8 +23,8 @@ files are drawn from the files in its workdir (see [runs.md](runs.md#input-chart
   in one network. It needs a time axis.
 - **Sankey**: the energy flows of one network, carriers supplying and drawing from each bus
   carrier.
-- **Cost treemap**: the system cost of one network, bus carriers outside and carriers inside, sized
-  by cost.
+- **Cost treemap**: the system cost of one network, sectors outside and carriers inside, sized by
+  cost. Small items are summed as Other; revenues under 1 % of the cost are a note, not a panel.
 - **Capacity map**: the capacity of one network as a pie per bus on a map, sliced by carrier.
   Buses without valid coordinates are not drawn.
 - **Conversion graph**: what converts into what in one network, bus carriers as hubs. Structure

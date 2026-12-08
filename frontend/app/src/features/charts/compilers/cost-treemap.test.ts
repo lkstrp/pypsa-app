@@ -17,7 +17,10 @@ function withRevenue(): ChartRenderResponse {
     name: "H2",
     children: [{ name: "electrolysis", dimension: "carrier", value: -250, children: [] }],
   }
-  return { ...payload, data: { ...payload.data, root: { ...root, children: [group, revenue] } } }
+  return {
+    ...payload,
+    data: { ...payload.data, root: { ...root, children: [group, revenue] } },
+  }
 }
 
 describe("compileCostTreemap", () => {
@@ -29,28 +32,35 @@ describe("compileCostTreemap", () => {
     const [panel] = series
     if (panel.type !== "treemap") throw new Error("expected a treemap series")
     expect(panel.name).toBe("System cost")
-    expect(panel.data).toHaveLength(1)
+    expect(panel.data?.map((g) => g.name)).toEqual(["Power", "Fuels"])
     const group = panel.data?.[0]
-    expect(group?.name).toBe("AC")
     expect(group?.itemStyle?.color).toBe(
-      mix(carrierColor("AC", payload.carriers ?? {}, false), chartTheme(false).surface, 0.8),
+      mix(chartTheme(false).sectors.Power, chartTheme(false).surface, 0.8),
     )
+    expect(panel.levels?.[0].upperLabel?.show).toBe(false)
+    expect(panel.levels?.[2].upperLabel?.show).toBe(false)
     expect(panel.levels?.[0].itemStyle).toMatchObject({ borderRadius: 5 })
     expect(panel.levels?.[1].itemStyle).toMatchObject({ borderRadius: 5 })
     expect(panel.levels?.[2].itemStyle).toMatchObject({ borderRadius: 3 })
-    expect(panel.label).toMatchObject({ position: "insideTopLeft", fontWeight: 500 })
+    expect(panel.label).toMatchObject({
+      position: "insideTopLeft",
+      fontWeight: 500,
+    })
     expect(panel.label?.rich).toMatchObject({
       amount: { fontSize: 9.5 },
       share: { fontSize: 8.5 },
     })
     const leaf = group?.children?.[0]
-    expect(leaf?.name).toBe("gas")
+    expect(leaf?.name).toBe("wind")
     expect(leaf?.value).toBeGreaterThan(0)
-    const fill = carrierColor("gas", payload.carriers ?? {}, false)
+    const fill = carrierColor("wind", payload.carriers ?? {}, false)
     expect(leaf?.itemStyle?.color).toBe(fill)
     expect(leaf?.label?.color).toBe(inkOn(fill, "#0b0b0b", "#ffffff"))
     const surface = chartTheme(false).surface
-    expect(panel.itemStyle).toMatchObject({ color: surface, borderColor: surface })
+    expect(panel.itemStyle).toMatchObject({
+      color: surface,
+      borderColor: surface,
+    })
     expect(panel.levels?.[0].itemStyle).toMatchObject({
       gapWidth: 3,
       borderWidth: 0,
@@ -71,10 +81,47 @@ describe("compileCostTreemap", () => {
     expect(titlesOf(option).map((t) => t.text)).toEqual(["System cost", "Revenues"])
     const [, revenues] = series
     if (revenues.type !== "treemap") throw new Error("expected a treemap series")
-    expect(revenues.data?.[0].children?.[0].value).toBe(250)
+    // one revenue group: drawn as its bare cell
+    expect(revenues.data?.[0].value).toBe(250)
     expect(typeof revenues.top).toBe("number")
     expect(typeof revenues.height).toBe("number")
-    expect(height).toBe(340 + 3 * 4 + 200 + 2 * 28 + 16 + 12)
+    // a revenue this small against the cost takes the smallest panel
+    expect(height).toBe(340 + 3 * 3 + 110 + 2 * 28 + 16 + 12)
+  })
+
+  it("draws a lone group as its bare cells, labels only cells with room, greys Other", () => {
+    const payload = fixture("cost_treemap.cost_treemap")
+    if (payload.data.kind !== "tree") throw new Error("expected a tree")
+    const lone = {
+      name: "Power",
+      dimension: "sector",
+      children: [
+        { name: "wind", dimension: "carrier", value: 900, children: [] },
+        { name: "solar", dimension: "carrier", value: 90, children: [] },
+        { name: "Other", dimension: "carrier", value: 10, children: [] },
+      ],
+    }
+    const single: ChartRenderResponse = {
+      ...payload,
+      unit: "EUR",
+      data: {
+        ...payload.data,
+        root: { ...payload.data.root, children: [lone] },
+      },
+    }
+    const [panel] = seriesOf(compileChart(single, compileOptions(single, false)).option)
+    if (panel.type !== "treemap") throw new Error("expected a treemap series")
+    expect(panel.data?.map((cell) => cell.name)).toEqual(["wind", "solar", "Other"])
+    expect(panel.levels).toHaveLength(2)
+    expect(panel.levels?.[0].upperLabel?.show).toBe(false)
+    const [wind, solar, other] = panel.data ?? []
+    expect(wind.label?.show).not.toBe(false)
+    expect(solar.label?.show).not.toBe(false)
+    expect(other.label?.show).toBe(false)
+    expect(other.itemStyle?.color).toBe(chartTheme(false).sectors.Other)
+    const format = panel.label?.formatter as (p: { name: string; value: number }) => string
+    expect(format({ name: "wind", value: 900 })).toBe("Wind\n{amount|900 EUR · 90%}")
+    expect(format({ name: "solar", value: 90 })).toBe("Solar\n{amount|90 EUR · 9.0%}")
   })
 
   it("fits both panels into a given height", () => {

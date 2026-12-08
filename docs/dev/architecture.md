@@ -534,7 +534,7 @@ Sources: one module per record-bound chart source, each exposing a `SOURCE` inst
 - `compare_measure.py`: Measuring one member of a comparison as rows of carrier, bus carrier and sector.
 - `compare_scorecard.py`: The scorecard of a comparison: eight fixed indicators down, the members across.
 - `conversion_graph.py`: The `conversion_graph` source: what converts into what, by carrier.
-- `cost_treemap.py`: The `cost_treemap` source: system cost by bus carrier, then carrier.
+- `cost_treemap.py`: The `cost_treemap` source: system cost by sector, then carrier.
 - `dispatch.py`: The `dispatch` source: one carrier's storage or generator power over time.
 - `sankey.py`: The `sankey` source: a network's energy balance as flows between carriers.
 - `sector_layout.py`: The two-pass layout of a conversion graph that spans several sectors.

@@ -27,12 +27,6 @@
       {
        "children": [],
        "dimension": "carrier",
-       "name": "gas",
-       "value": 73921.45376
-      },
-      {
-       "children": [],
-       "dimension": "carrier",
        "name": "wind",
        "value": 14099848.69
       },
@@ -49,8 +43,21 @@
        "value": 2120386.427
       }
      ],
-     "dimension": "bus_carrier",
-     "name": "AC",
+     "dimension": "sector",
+     "name": "Power",
+     "value": null
+    },
+    {
+     "children": [
+      {
+       "children": [],
+       "dimension": "carrier",
+       "name": "gas",
+       "value": 73921.45376
+      }
+     ],
+     "dimension": "sector",
+     "name": "Fuels",
      "value": null
     }
    ],
