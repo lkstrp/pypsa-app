@@ -375,7 +375,11 @@ def test_register_is_403_when_disabled(build_app: Callable[..., FastAPI]) -> Non
 def test_register_creates_a_pending_user_when_approval_is_on(
     build_app: Callable[..., FastAPI],
 ) -> None:
-    app = build_app(auth_registration_enabled=True, auth_registration_approval=True)
+    app = build_app(
+        auth_registration_enabled=True,
+        auth_registration_verify_email=False,
+        auth_registration_approval=True,
+    )
 
     res = TestClient(app).post(
         "/auth/register",
@@ -387,7 +391,7 @@ def test_register_creates_a_pending_user_when_approval_is_on(
     )
 
     assert res.status_code == 201
-    assert res.json()["status"] == "pending"
+    assert res.json() == {"outcome": "pending"}
     # No session cookie: a pending account cannot sign in.
     assert SESSION_COOKIE_NAME not in res.cookies
 
@@ -395,7 +399,11 @@ def test_register_creates_a_pending_user_when_approval_is_on(
 def test_register_creates_an_active_user_when_approval_is_off(
     build_app: Callable[..., FastAPI],
 ) -> None:
-    app = build_app(auth_registration_enabled=True, auth_registration_approval=False)
+    app = build_app(
+        auth_registration_enabled=True,
+        auth_registration_verify_email=False,
+        auth_registration_approval=False,
+    )
 
     res = TestClient(app).post(
         "/auth/register",
@@ -407,7 +415,7 @@ def test_register_creates_an_active_user_when_approval_is_off(
     )
 
     assert res.status_code == 201
-    assert res.json()["status"] == "active"
+    assert res.json() == {"outcome": "active"}
 
 
 def test_login_tier_429s_before_password_verification(
@@ -430,7 +438,9 @@ def test_login_tier_429s_before_password_verification(
 def test_register_duplicate_username_is_409(
     build_app: Callable[..., FastAPI],
 ) -> None:
-    app = build_app(auth_registration_enabled=True)
+    app = build_app(
+        auth_registration_enabled=True, auth_registration_verify_email=False
+    )
     _seed_user("taken", email="taken@example.com")
 
     res = TestClient(app).post(
@@ -445,8 +455,61 @@ def test_register_duplicate_username_is_409(
     assert res.status_code == 409
 
 
+def test_register_lowercases_the_email(build_app: Callable[..., FastAPI]) -> None:
+    app = build_app(
+        auth_registration_enabled=True, auth_registration_verify_email=False
+    )
+
+    res = TestClient(app).post(
+        "/auth/register",
+        json={"username": "bob", "email": "Bob@X.org", "password": GOOD_PASSWORD},
+    )
+
+    assert res.status_code == 201
+    with new_session() as s:
+        assert s.scalar(select(User.email).where(User.username == "bob")) == "bob@x.org"
+
+
+def test_register_mixed_case_email_collides_with_a_lowercase_user(
+    build_app: Callable[..., FastAPI],
+) -> None:
+    app = build_app(
+        auth_registration_enabled=True, auth_registration_verify_email=False
+    )
+    _seed_user("taken", email="dup@example.com")
+
+    res = TestClient(app).post(
+        "/auth/register",
+        json={
+            "username": "fresh",
+            "email": "Dup@Example.com",
+            "password": GOOD_PASSWORD,
+        },
+    )
+
+    assert res.status_code == 409
+
+
+def test_setup_lowercases_the_email(build_app: Callable[..., FastAPI]) -> None:
+    app = build_app()
+
+    res = TestClient(app).post(
+        "/auth/setup",
+        json={
+            "username": "root",
+            "email": "Root@Example.com",
+            "password": GOOD_PASSWORD,
+        },
+    )
+
+    assert res.status_code == 201
+    assert res.json()["email"] == "root@example.com"
+
+
 def test_register_duplicate_email_is_409(build_app: Callable[..., FastAPI]) -> None:
-    app = build_app(auth_registration_enabled=True)
+    app = build_app(
+        auth_registration_enabled=True, auth_registration_verify_email=False
+    )
     _seed_user("taken", email="dup@example.com")
 
     res = TestClient(app).post(
@@ -463,18 +526,14 @@ def test_register_duplicate_email_is_409(build_app: Callable[..., FastAPI]) -> N
 
 def test_register_notifies_admins_with_string_emails(
     build_app: Callable[..., FastAPI],
-    monkeypatch: pytest.MonkeyPatch,
+    mails: "_Mails",
 ) -> None:
     """The pending-signup notification carries only real admin emails, no None."""
-    app = build_app(auth_registration_enabled=True)
+    app = build_app(
+        auth_registration_enabled=True, auth_registration_verify_email=False
+    )
     _seed_user("boss", role=UserRole.ADMIN, email="boss@example.com")
     _seed_user("mute-admin", role=UserRole.ADMIN, email=None)
-
-    calls: list[tuple[list[str], str]] = []
-    monkeypatch.setattr(
-        "pypsa_app.backend.api.routes.auth.send_new_user_pending_email",
-        lambda emails, username: calls.append((emails, username)),
-    )
 
     res = TestClient(app).post(
         "/auth/register",
@@ -486,8 +545,8 @@ def test_register_notifies_admins_with_string_emails(
     )
 
     assert res.status_code == 201
-    assert len(calls) == 1
-    emails, username = calls[0]
+    assert len(mails.pending) == 1
+    emails, username = mails.pending[0]
     assert emails == ["boss@example.com"]
     assert None not in emails
     assert username == "newbie"
@@ -495,14 +554,10 @@ def test_register_notifies_admins_with_string_emails(
 
 def test_register_without_admins_sends_no_notification(
     build_app: Callable[..., FastAPI],
-    monkeypatch: pytest.MonkeyPatch,
+    mails: "_Mails",
 ) -> None:
-    app = build_app(auth_registration_enabled=True)
-
-    calls: list[object] = []
-    monkeypatch.setattr(
-        "pypsa_app.backend.api.routes.auth.send_new_user_pending_email",
-        lambda *args: calls.append(args),
+    app = build_app(
+        auth_registration_enabled=True, auth_registration_verify_email=False
     )
 
     res = TestClient(app).post(
@@ -515,7 +570,210 @@ def test_register_without_admins_sends_no_notification(
     )
 
     assert res.status_code == 201
-    assert calls == []
+    assert mails.pending == []
+
+
+# --- email verification -----------------------------------------------------
+
+_SIGNUP = {
+    "username": "newbie",
+    "email": "n@example.com",
+    "password": GOOD_PASSWORD,
+}
+_SERVICE = "pypsa_app.backend.services.accounts.auth"
+
+
+class _Mails:
+    """Records the calls of the patched send functions."""
+
+    def __init__(self) -> None:
+        self.verification: list[tuple[str, str, str]] = []
+        self.attempts: list[str] = []
+        self.pending: list[tuple[list[str], str]] = []
+
+
+@pytest.fixture
+def mails(monkeypatch: pytest.MonkeyPatch) -> _Mails:
+    """Patch the send functions on the service module, which hands them to the route."""
+    rec = _Mails()
+
+    def verification(email: str, username: str, link: str) -> None:
+        rec.verification.append((email, username, link))
+
+    def attempt(email: str) -> None:
+        rec.attempts.append(email)
+
+    monkeypatch.setattr(f"{_SERVICE}.send_verification_email", verification)
+    monkeypatch.setattr(f"{_SERVICE}.send_signup_attempt_email", attempt)
+    monkeypatch.setattr(
+        f"{_SERVICE}.send_new_user_pending_email",
+        lambda emails, username: rec.pending.append((emails, username)),
+    )
+    return rec
+
+
+def _verifying_app(build_app: Callable[..., FastAPI], **overrides: object) -> FastAPI:
+    return build_app(
+        auth_registration_enabled=True,
+        auth_registration_verify_email=True,
+        smtp_enabled=True,
+        smtp_host="smtp.example.com",
+        smtp_from_address="noreply@example.com",
+        **overrides,
+    )
+
+
+def _token(mails: _Mails) -> str:
+    return mails.verification[-1][2].split("token=")[1]
+
+
+def test_register_with_verification_is_202_and_sends_a_link(
+    build_app: Callable[..., FastAPI], mails: _Mails
+) -> None:
+    client = TestClient(_verifying_app(build_app))
+
+    res = client.post("/auth/register", json=_SIGNUP)
+
+    assert res.status_code == 202
+    assert res.json() == {"outcome": "verify_email"}
+    assert [m[:2] for m in mails.verification] == [("n@example.com", "newbie")]
+    assert mails.attempts == []
+    with new_session() as s:
+        assert s.scalar(select(func.count()).select_from(User)) == 0
+
+
+def test_register_existing_email_gets_the_same_body_and_a_notice(
+    build_app: Callable[..., FastAPI], mails: _Mails
+) -> None:
+    client = TestClient(_verifying_app(build_app))
+    _seed_user("owner", email="n@example.com")
+
+    res = client.post("/auth/register", json=_SIGNUP)
+
+    assert res.status_code == 202
+    assert res.json() == {"outcome": "verify_email"}
+    assert mails.attempts == ["n@example.com"]
+    assert mails.verification == []
+
+
+def test_register_with_verification_taken_username_is_409(
+    build_app: Callable[..., FastAPI], mails: _Mails
+) -> None:
+    client = TestClient(_verifying_app(build_app))
+    _seed_user("newbie", email="other@example.com")
+
+    assert client.post("/auth/register", json=_SIGNUP).status_code == 409
+
+
+@pytest.mark.parametrize(
+    ("approval", "status", "notified"),
+    [(False, "active", False), (True, "pending", True)],
+)
+def test_verify_creates_the_user(
+    build_app: Callable[..., FastAPI],
+    mails: "_Mails",
+    *,
+    approval: bool,
+    status: str,
+    notified: bool,
+) -> None:
+    client = TestClient(_verifying_app(build_app, auth_registration_approval=approval))
+    _seed_user("boss", role=UserRole.ADMIN, email="boss@example.com")
+    client.post("/auth/register", json=_SIGNUP)
+
+    res = client.post("/auth/verify", json={"token": _token(mails)})
+
+    assert res.status_code == 200
+    assert res.json() == {"status": status}
+    assert SESSION_COOKIE_NAME not in res.cookies
+    assert mails.pending == ([(["boss@example.com"], "newbie")] if notified else [])
+
+
+def test_verify_bad_token_is_422(
+    build_app: Callable[..., FastAPI], mails: _Mails
+) -> None:
+    client = TestClient(_verifying_app(build_app))
+
+    res = client.post("/auth/verify", json={"token": "nope"})
+
+    assert res.status_code == 422
+    assert res.json()["code"] == "verification_token_invalid"
+
+
+def test_verify_token_is_single_use(
+    build_app: Callable[..., FastAPI], mails: _Mails
+) -> None:
+    client = TestClient(_verifying_app(build_app))
+    client.post("/auth/register", json=_SIGNUP)
+    token = _token(mails)
+
+    assert client.post("/auth/verify", json={"token": token}).status_code == 200
+    assert client.post("/auth/verify", json={"token": token}).status_code == 422
+
+
+def test_verify_conflict_is_409(
+    build_app: Callable[..., FastAPI], mails: _Mails
+) -> None:
+    client = TestClient(_verifying_app(build_app))
+    client.post("/auth/register", json=_SIGNUP)
+    _seed_user("newbie", email="else@example.com")
+
+    res = client.post("/auth/verify", json={"token": _token(mails)})
+
+    assert res.status_code == 409
+    assert res.json()["code"] == "signup_conflict"
+
+
+def test_resend_answers_the_same_for_known_and_unknown_emails(
+    build_app: Callable[..., FastAPI], mails: _Mails
+) -> None:
+    client = TestClient(_verifying_app(build_app))
+    client.post("/auth/register", json=_SIGNUP)
+    first = _token(mails)
+
+    known = client.post("/auth/verify/resend", json={"email": "N@example.com"})
+    unknown = client.post("/auth/verify/resend", json={"email": "who@example.com"})
+
+    assert known.status_code == unknown.status_code == 202
+    assert known.json() == unknown.json()
+    assert len(mails.verification) == 2
+    assert mails.verification[-1][0] == "n@example.com"
+    assert client.post("/auth/verify", json={"token": first}).status_code == 422
+    assert client.post("/auth/verify", json={"token": _token(mails)}).status_code == 200
+
+
+def test_verify_and_resend_are_403_when_registration_is_disabled(
+    build_app: Callable[..., FastAPI],
+) -> None:
+    client = TestClient(build_app(auth_registration_enabled=False))
+
+    assert client.post("/auth/verify", json={"token": "x"}).status_code == 403
+    assert (
+        client.post("/auth/verify/resend", json={"email": "a@example.com"}).status_code
+        == 403
+    )
+
+
+@pytest.mark.parametrize(
+    ("path", "body"),
+    [
+        ("/auth/register", _SIGNUP),
+        ("/auth/verify", {"token": "x"}),
+        ("/auth/verify/resend", {"email": "a@example.com"}),
+    ],
+)
+def test_verification_routes_are_rate_limited(
+    build_app: Callable[..., FastAPI], mails: _Mails, path: str, body: dict
+) -> None:
+    app = _verifying_app(build_app, ratelimit_login="2/minute")
+    app.state.rate_limiter = build_rate_limiter(
+        settings_module.settings, storage=MemoryStorage()
+    )
+    client = TestClient(app)
+
+    codes = [client.post(path, json=body).status_code for _ in range(3)]
+
+    assert codes[-1] == 429, codes
 
 
 # --- login ------------------------------------------------------------------
@@ -550,6 +808,19 @@ def test_login_sets_a_session_cookie_without_max_age(
     assert SESSION_COOKIE_NAME.lower() in set_cookie
     assert "max-age" not in set_cookie
     assert "expires" not in set_cookie
+
+
+def test_login_by_mixed_case_email(build_app: Callable[..., FastAPI]) -> None:
+    app = build_app()
+    _seed_user("alice", email="alice@example.com")
+
+    res = TestClient(app).post(
+        "/auth/login",
+        json={"identifier": "Alice@Example.COM", "password": GOOD_PASSWORD},
+    )
+
+    assert res.status_code == 200
+    assert res.json()["username"] == "alice"
 
 
 def test_login_by_email(build_app: Callable[..., FastAPI]) -> None:
@@ -871,6 +1142,7 @@ def test_version_auth_disabled_is_all_false(
         "enabled": False,
         "registration_enabled": False,
         "registration_approval": False,
+        "registration_verify_email": False,
         "setup_required": False,
         "password_login_enabled": True,
         "oidc_enabled": False,
@@ -881,7 +1153,11 @@ def test_version_auth_disabled_is_all_false(
 def test_version_setup_required_when_enabled_and_empty(
     build_app: Callable[..., FastAPI],
 ) -> None:
-    app = build_app(mode="server", auth_registration_enabled=True)
+    app = build_app(
+        mode="server",
+        auth_registration_enabled=True,
+        auth_registration_verify_email=False,
+    )
 
     res = TestClient(app).get("/version/")
 
@@ -908,7 +1184,10 @@ def test_version_reports_registration_approval(
     build_app: Callable[..., FastAPI],
 ) -> None:
     app = build_app(
-        mode="server", auth_registration_enabled=True, auth_registration_approval=True
+        mode="server",
+        auth_registration_enabled=True,
+        auth_registration_verify_email=False,
+        auth_registration_approval=True,
     )
 
     res = TestClient(app).get("/version/")
@@ -920,12 +1199,32 @@ def test_version_reports_no_registration_approval_when_disabled(
     build_app: Callable[..., FastAPI],
 ) -> None:
     app = build_app(
-        mode="server", auth_registration_enabled=True, auth_registration_approval=False
+        mode="server",
+        auth_registration_enabled=True,
+        auth_registration_verify_email=False,
+        auth_registration_approval=False,
     )
 
     res = TestClient(app).get("/version/")
 
     assert res.json()["auth"]["registration_approval"] is False
+
+
+def test_version_reports_registration_verify_email(
+    build_app: Callable[..., FastAPI],
+) -> None:
+    on = build_app(
+        mode="server", auth_registration_enabled=True, smtp_host="mail.example"
+    )
+    assert TestClient(on).get("/version/").json()["auth"]["registration_verify_email"]
+
+    off = build_app(
+        mode="server",
+        auth_registration_enabled=True,
+        auth_registration_verify_email=False,
+    )
+    auth = TestClient(off).get("/version/").json()["auth"]
+    assert auth["registration_verify_email"] is False
 
 
 def test_version_advertises_oidc_when_configured(
@@ -1025,7 +1324,12 @@ def test_setup_403s_under_oidc_only(build_app: Callable[..., FastAPI]) -> None:
 
 
 def test_register_403s_under_oidc_only(build_app: Callable[..., FastAPI]) -> None:
-    app = build_app(**_OIDC, oidc_only=True, auth_registration_enabled=True)
+    app = build_app(
+        **_OIDC,
+        oidc_only=True,
+        auth_registration_enabled=True,
+        auth_registration_verify_email=False,
+    )
 
     res = TestClient(app).post(
         "/auth/register",

@@ -8,7 +8,7 @@ from fastapi.testclient import TestClient
 
 from pypsa_app.backend.api.routes import settings as settings_routes
 from pypsa_app.backend.database import new_session
-from pypsa_app.backend.models import AgentModel, RuntimeSetting
+from pypsa_app.backend.models import AgentModel, RuntimeSetting, UserRole
 from pypsa_app.backend.services import llm, runtime_settings
 from pypsa_app.backend.services.llm import catalogue
 from tests.backend.api.routes.settings.helpers import API
@@ -807,3 +807,21 @@ def test_failed_fetch_reports_error_and_keeps_enabled_models_available(
     assert "Could not list models from the endpoint" in body["error"]
     models = _by_id(body)
     assert models["llama3"]["available"] is True
+
+
+def test_live_edit_enabling_verification_without_smtp_is_422(app: FastAPI, db) -> None:
+    authenticate_as(app, add_user(db, role=UserRole.ADMIN))
+    client = TestClient(app)
+    url = f"{API}/settings/instance"
+    for name, value in (
+        ("auth_registration_verify_email", False),
+        ("auth_registration_enabled", True),
+    ):
+        assert client.put(f"{url}/{name}", json={"value": value}).status_code == 200
+
+    res = client.put(f"{url}/auth_registration_verify_email", json={"value": True})
+
+    assert res.status_code == 422
+    assert "SMTP_HOST" in res.json()["detail"]
+    stored = {r.key: r.value for r in db.query(RuntimeSetting).all()}
+    assert stored["auth_registration_verify_email"] == "false"

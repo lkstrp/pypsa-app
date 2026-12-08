@@ -48,6 +48,7 @@ The Mode column reads `both`, `server` or `local` for the app's own settings, th
 | `SESSION_TTL` | Session time-to-live in seconds (default: 7 days) | `604800` | server | live |
 | `AUTH_REGISTRATION_ENABLED` | Allow self-service account registration in server mode. | `false` | server | live |
 | `AUTH_REGISTRATION_APPROVAL` | Require admin approval before a self-registered account can sign in. Off activates new accounts immediately. | `true` | server | live |
+| `AUTH_REGISTRATION_VERIFY_EMAIL` | Require a self-registering user to confirm their email address before the account is created. Needs SMTP (SMTP_HOST). | `true` | server | live |
 | `OIDC_ISSUER_URL` | OIDC provider issuer URL (e.g. https://accounts.example.com). Enables SSO login when set together with the client id and secret. | - | server | restart |
 | `OIDC_CLIENT_ID` | OIDC client id registered with the provider. | - | server | restart |
 | `OIDC_CLIENT_SECRET` | OIDC client secret registered with the provider. | - | server | restart |

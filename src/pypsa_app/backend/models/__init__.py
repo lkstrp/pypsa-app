@@ -2,6 +2,7 @@
 
 from pypsa_app.backend.models.accounts import (
     FederatedIdentity,
+    PendingSignup,
     User,
     UserRole,
     UserStatus,
@@ -97,6 +98,7 @@ __all__ = [
     "MonitorKind",
     "MonitorState",
     "NetworkSourceVerdict",
+    "PendingSignup",
     "Project",
     "ProjectMember",
     "ProjectRole",

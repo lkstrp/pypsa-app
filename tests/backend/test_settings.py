@@ -65,8 +65,34 @@ def test_registration_without_auth_raises() -> None:
 
 
 def test_registration_with_auth_is_accepted() -> None:
-    s = Settings(**_auth_kwargs(auth_registration_enabled=True))
+    s = Settings(**_auth_kwargs(auth_registration_enabled=True, smtp_host="mail"))
     assert s.auth_registration_enabled is True
+
+
+def test_registration_with_verification_needs_smtp() -> None:
+    with pytest.raises(ValueError, match="SMTP_HOST") as exc:
+        Settings(**_auth_kwargs(auth_registration_enabled=True))
+    assert "AUTH_REGISTRATION_VERIFY_EMAIL" in str(exc.value)
+    assert "AUTH_REGISTRATION_ENABLED" in str(exc.value)
+
+
+def test_registration_without_verification_boots_without_smtp() -> None:
+    s = Settings(
+        **_auth_kwargs(
+            auth_registration_enabled=True, auth_registration_verify_email=False
+        )
+    )
+    assert s.smtp_enabled is False
+
+
+def test_verification_default_is_harmless_with_registration_off() -> None:
+    assert Settings(**_auth_kwargs()).auth_registration_verify_email is True
+
+
+def test_local_mode_ignores_the_verification_guard() -> None:
+    s = Settings()
+    assert s.auth_registration_verify_email is True
+    assert s.smtp_enabled is False
 
 
 def test_worker_defaults() -> None:

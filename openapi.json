@@ -1517,6 +1517,10 @@
       "title": "Registration Enabled",
       "type": "boolean"
      },
+     "registration_verify_email": {
+      "title": "Registration Verify Email",
+      "type": "boolean"
+     },
      "setup_required": {
       "title": "Setup Required",
       "type": "boolean"
@@ -1526,6 +1530,7 @@
      "enabled",
      "registration_enabled",
      "registration_approval",
+     "registration_verify_email",
      "setup_required",
      "password_login_enabled",
      "oidc_enabled",
@@ -8237,6 +8242,25 @@
     "title": "RegisterRequest",
     "type": "object"
    },
+   "RegisterResponse": {
+    "description": "What register did. No user data returns before the address is verified.",
+    "properties": {
+     "outcome": {
+      "enum": [
+       "verify_email",
+       "pending",
+       "active"
+      ],
+      "title": "Outcome",
+      "type": "string"
+     }
+    },
+    "required": [
+     "outcome"
+    ],
+    "title": "RegisterResponse",
+    "type": "object"
+   },
    "ReportAppend": {
     "description": "Text to append to the end of the report body.",
     "properties": {
@@ -8459,6 +8483,21 @@
      "updated_at"
     ],
     "title": "ReportUpdate",
+    "type": "object"
+   },
+   "ResendVerificationRequest": {
+    "description": "Body for asking for a fresh verification link.",
+    "properties": {
+     "email": {
+      "format": "email",
+      "title": "Email",
+      "type": "string"
+     }
+    },
+    "required": [
+     "email"
+    ],
+    "title": "ResendVerificationRequest",
     "type": "object"
    },
    "Resource": {
@@ -12489,6 +12528,40 @@
     "title": "ValidationError",
     "type": "object"
    },
+   "VerifyRequest": {
+    "description": "Body for confirming a pending signup with the emailed token.",
+    "properties": {
+     "token": {
+      "maxLength": 256,
+      "minLength": 1,
+      "title": "Token",
+      "type": "string"
+     }
+    },
+    "required": [
+     "token"
+    ],
+    "title": "VerifyRequest",
+    "type": "object"
+   },
+   "VerifyResponse": {
+    "description": "The status of the account a confirmed signup created.",
+    "properties": {
+     "status": {
+      "enum": [
+       "pending",
+       "active"
+      ],
+      "title": "Status",
+      "type": "string"
+     }
+    },
+    "required": [
+     "status"
+    ],
+    "title": "VerifyResponse",
+    "type": "object"
+   },
    "VersionResponse": {
     "properties": {
      "agent": {
@@ -15431,7 +15504,7 @@
   },
   "/api/v1/auth/register": {
    "post": {
-    "description": "Register a pending account awaiting admin approval.",
+    "description": "Register an account, or email a verification link if required.",
     "operationId": "register_api_v1_auth_register_post",
     "requestBody": {
      "content": {
@@ -15448,7 +15521,7 @@
       "content": {
        "application/json": {
         "schema": {
-         "$ref": "#/components/schemas/UserResponse"
+         "$ref": "#/components/schemas/RegisterResponse"
         }
        }
       },
@@ -15508,6 +15581,90 @@
      }
     },
     "summary": "Setup",
+    "tags": [
+     "auth"
+    ]
+   }
+  },
+  "/api/v1/auth/verify": {
+   "post": {
+    "description": "Confirm a pending signup. Opens no session, the user signs in afterwards.",
+    "operationId": "verify_api_v1_auth_verify_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/VerifyRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/VerifyResponse"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Verify",
+    "tags": [
+     "auth"
+    ]
+   }
+  },
+  "/api/v1/auth/verify/resend": {
+   "post": {
+    "description": "Send a new link for a waiting signup, answering alike whether one exists.",
+    "operationId": "resend_verification_api_v1_auth_verify_resend_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ResendVerificationRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "202": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/MessageResponse"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Resend Verification",
     "tags": [
      "auth"
     ]

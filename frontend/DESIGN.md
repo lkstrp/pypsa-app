@@ -201,7 +201,7 @@ defines or exemplifies it.
   `text-xs font-medium text-muted-foreground` (`shell/SidebarExplorer.tsx`).
 - CTAs are verb + noun with one concrete verb per action app-wide: Create (project, user, report,
   account), Import (network), Open (folder, project, run, report, chat), Start (chat), Delete, Save,
-  Rename, Cancel run, Copy, Download, Edit, Stop, Send, Browse, Reload, Retry, Sign in, Log out,
+  Rename, Cancel run, Copy, Download, Edit, Stop, Send, Browse, Reload, Retry, Confirm, Sign in, Log out,
   Change password, Reset password, Approve, Reject, Enable, Disable, Unregister. The issue that adds
   a run-start CTA adds its verb here.
   Never "New X", never "Add" as a creation verb ("Add to X" and "Add member" append and are allowed),

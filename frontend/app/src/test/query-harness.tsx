@@ -140,6 +140,7 @@ export const VERSION: components["schemas"]["VersionResponse"] = {
     enabled: true,
     registration_enabled: false,
     registration_approval: false,
+    registration_verify_email: false,
     setup_required: false,
     password_login_enabled: true,
     oidc_enabled: false,

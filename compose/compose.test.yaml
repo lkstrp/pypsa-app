@@ -15,6 +15,8 @@ services:
       # Off by default, so without this `POST /auth/register` is a flat 403 and
       # the pending-account path cannot be exercised.
       AUTH_REGISTRATION_ENABLED: "true"
+      # The stack has no SMTP server, and verification needs one to boot.
+      AUTH_REGISTRATION_VERIFY_EMAIL: "false"
       # Points the app at the dex fixture below. oidc_only stays off (unset),
       # so the password-based suites keep passing alongside it.
       OIDC_ISSUER_URL: http://dex:5556/dex

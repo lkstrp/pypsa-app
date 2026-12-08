@@ -488,6 +488,19 @@ class Settings(BaseSettings):
             "depends_on": "auth_registration_enabled",
         },
     )
+    auth_registration_verify_email: bool = Field(
+        default=True,
+        description=(
+            "Require a self-registering user to confirm their email address "
+            "before the account is created. Needs SMTP (SMTP_HOST)."
+        ),
+        json_schema_extra={
+            "scope": "server",
+            "editable": "live",
+            "category": "Authentication",
+            "depends_on": "auth_registration_enabled",
+        },
+    )
 
     oidc_issuer_url: str | None = Field(
         default=None,
@@ -1354,6 +1367,22 @@ class Settings(BaseSettings):
                 msg = f"{field.upper()} is a {scope}-mode setting and MODE={self.mode}"
                 raise ValueError(msg)
         self._check_upstream_url()
+        return self
+
+    @model_validator(mode="after")
+    def validate_registration_verification(self) -> Self:
+        if (
+            self.mode == "server"
+            and self.auth_registration_enabled
+            and self.auth_registration_verify_email
+            and not self.smtp_enabled
+        ):
+            msg = (
+                "AUTH_REGISTRATION_ENABLED with AUTH_REGISTRATION_VERIFY_EMAIL "
+                "requires SMTP_HOST to be set; configure SMTP or turn "
+                "AUTH_REGISTRATION_VERIFY_EMAIL off"
+            )
+            raise ValueError(msg)
         return self
 
     @model_validator(mode="after")

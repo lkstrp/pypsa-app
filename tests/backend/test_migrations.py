@@ -100,20 +100,28 @@ _DROP_SCRATCH = """\
         batch_op.drop_column("scratch")"""
 
 
-def _synthetic_chain(tmp_path: Path, upgrade_0088: str) -> Path:
-    """Copy the alembic dir, append 0087 (add a users column) and 0088, and
-    return the copy. 0088 dropping the column keeps head on the ORM.
+def _synthetic_ids() -> tuple[str, str]:
+    """The two revision ids after the real head, for the synthetic chain."""
+    n = int(_current_head())
+    return f"{n + 1:04d}", f"{n + 2:04d}"
+
+
+def _synthetic_chain(tmp_path: Path, upgrade_second: str) -> Path:
+    """Copy the alembic dir, append a revision adding a users column and one
+    after it, and return the copy. The second dropping the column keeps head
+    on the ORM.
     """
+    first, second = _synthetic_ids()
     alembic_dir = tmp_path / "alembic"
     shutil.copytree(
         _ALEMBIC_DIR, alembic_dir, ignore=shutil.ignore_patterns("__pycache__")
     )
     versions = alembic_dir / "versions"
-    (versions / "0087_add_scratch.py").write_text(
-        _REVISION.format(rev="0087", down="0086", upgrade=_ADD_SCRATCH)
+    (versions / f"{first}_add_scratch.py").write_text(
+        _REVISION.format(rev=first, down=_current_head(), upgrade=_ADD_SCRATCH)
     )
-    (versions / "0088_drop_scratch.py").write_text(
-        _REVISION.format(rev="0088", down="0087", upgrade=upgrade_0088)
+    (versions / f"{second}_drop_scratch.py").write_text(
+        _REVISION.format(rev=second, down=first, upgrade=upgrade_second)
     )
     return alembic_dir
 
@@ -121,8 +129,9 @@ def _synthetic_chain(tmp_path: Path, upgrade_0088: str) -> Path:
 def test_a_chained_database_upgrades_to_head_keeping_its_rows(
     db_engine: Engine, tmp_path: Path
 ) -> None:
+    first, second = _synthetic_ids()
     alembic_dir = _synthetic_chain(tmp_path, _DROP_SCRATCH)
-    command.upgrade(migrations._config(alembic_dir), "0087")
+    command.upgrade(migrations._config(alembic_dir), first)
     with new_session() as db:
         user = User(username="kept")
         project = Project(name="kept")
@@ -138,7 +147,7 @@ def test_a_chained_database_upgrades_to_head_keeping_its_rows(
     run_migrations(alembic_dir)
 
     verify_schema(db_engine)
-    assert _stamp(db_engine) == "0088"
+    assert _stamp(db_engine) == second
     with new_session() as db:
         assert db.scalar(select(User).where(User.username == "kept")) is not None
         assert db.scalar(select(Project).where(Project.name == "kept")) is not None
@@ -149,13 +158,16 @@ def test_a_chained_database_upgrades_to_head_keeping_its_rows(
 def test_a_failing_revision_stops_the_upgrade_at_the_previous_stamp(
     db_engine: Engine, tmp_path: Path
 ) -> None:
-    alembic_dir = _synthetic_chain(tmp_path, '    raise RuntimeError("0088 is broken")')
-    command.upgrade(migrations._config(alembic_dir), "0087")
+    first, _ = _synthetic_ids()
+    alembic_dir = _synthetic_chain(
+        tmp_path, '    raise RuntimeError("second is broken")'
+    )
+    command.upgrade(migrations._config(alembic_dir), first)
 
-    with pytest.raises(RuntimeError, match="0088 is broken"):
+    with pytest.raises(RuntimeError, match="second is broken"):
         run_migrations(alembic_dir)
 
-    assert _stamp(db_engine) == "0087"
+    assert _stamp(db_engine) == first
 
 
 def test_verify_schema_passes_on_a_freshly_migrated_database(

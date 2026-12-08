@@ -6,6 +6,7 @@ end-to-end by tests/backend/api/routes/test_auth_routes.py.
 """
 
 import uuid
+from datetime import timedelta
 
 import pytest
 from sqlalchemy import select
@@ -14,19 +15,23 @@ from sqlalchemy.orm import Session
 from pypsa_app.backend.auth.password import hash_password, verify_password
 from pypsa_app.backend.errors import (
     ConflictError,
+    ErrorCode,
     ForbiddenError,
     UnauthenticatedError,
 )
 from pypsa_app.backend.models import (
+    PendingSignup,
     Project,
     ProjectMember,
     ProjectRole,
     User,
     UserRole,
     UserStatus,
+    utcnow,
 )
 from pypsa_app.backend.schemas.auth import LoginRequest, RegisterRequest, SetupRequest
 from pypsa_app.backend.services.accounts import auth as auth_service
+from pypsa_app.backend.services.accounts import email as email_service
 from tests.support.settings import settings_override
 
 GOOD_PASSWORD = "correct-horse"
@@ -143,7 +148,10 @@ def test_register_enabled_creates_a_pending_user_when_approval_is_on(
     db: Session,
 ) -> None:
     settings_override(
-        mode="server", auth_registration_enabled=True, auth_registration_approval=True
+        mode="server",
+        auth_registration_enabled=True,
+        auth_registration_verify_email=False,
+        auth_registration_approval=True,
     )
 
     result = auth_service.register(
@@ -161,7 +169,10 @@ def test_register_enabled_creates_a_pending_user_when_approval_is_on(
 
 def test_register_creates_an_active_user_when_approval_is_off(db: Session) -> None:
     settings_override(
-        mode="server", auth_registration_enabled=True, auth_registration_approval=False
+        mode="server",
+        auth_registration_enabled=True,
+        auth_registration_verify_email=False,
+        auth_registration_approval=False,
     )
 
     result = auth_service.register(
@@ -176,7 +187,11 @@ def test_register_creates_an_active_user_when_approval_is_off(db: Session) -> No
 
 
 def test_register_duplicate_username_is_409(db: Session) -> None:
-    settings_override(mode="server", auth_registration_enabled=True)
+    settings_override(
+        mode="server",
+        auth_registration_enabled=True,
+        auth_registration_verify_email=False,
+    )
     _seed_user(db, "taken", email="taken@example.com")
 
     with pytest.raises(ConflictError) as exc_info:
@@ -191,7 +206,11 @@ def test_register_duplicate_username_is_409(db: Session) -> None:
 
 
 def test_register_duplicate_email_is_409(db: Session) -> None:
-    settings_override(mode="server", auth_registration_enabled=True)
+    settings_override(
+        mode="server",
+        auth_registration_enabled=True,
+        auth_registration_verify_email=False,
+    )
     _seed_user(db, "taken", email="dup@example.com")
 
     with pytest.raises(ConflictError) as exc_info:
@@ -206,7 +225,11 @@ def test_register_duplicate_email_is_409(db: Session) -> None:
 
 
 def test_register_returns_admin_emails_string_only(db: Session) -> None:
-    settings_override(mode="server", auth_registration_enabled=True)
+    settings_override(
+        mode="server",
+        auth_registration_enabled=True,
+        auth_registration_verify_email=False,
+    )
     _seed_user(db, "boss", role=UserRole.ADMIN, email="boss@example.com")
     _seed_user(db, "mute-admin", role=UserRole.ADMIN, email=None)
 
@@ -222,7 +245,11 @@ def test_register_returns_admin_emails_string_only(db: Session) -> None:
 
 def test_register_with_no_admin_emails_is_empty(db: Session) -> None:
     """The seeded system admin has no email, so no admins have one here."""
-    settings_override(mode="server", auth_registration_enabled=True)
+    settings_override(
+        mode="server",
+        auth_registration_enabled=True,
+        auth_registration_verify_email=False,
+    )
 
     result = auth_service.register(
         db,
@@ -232,6 +259,227 @@ def test_register_with_no_admin_emails_is_empty(db: Session) -> None:
     )
 
     assert result.admin_emails == []
+
+
+def test_register_mixed_case_email_collides_with_lowercase_user(db: Session) -> None:
+    settings_override(
+        mode="server",
+        auth_registration_enabled=True,
+        auth_registration_verify_email=False,
+    )
+    _seed_user(db, "taken", email="bob@x.org")
+
+    with pytest.raises(ConflictError):
+        auth_service.register(
+            db,
+            RegisterRequest(
+                username="fresh", email="Bob@X.org", password=GOOD_PASSWORD
+            ),
+        )
+
+
+# --- register with email verification ----------------------------------------
+
+
+def _verifying(*, approval: bool = True) -> None:
+    settings_override(
+        mode="server",
+        auth_registration_enabled=True,
+        auth_registration_verify_email=True,
+        auth_registration_approval=approval,
+        smtp_host="smtp.test",
+        base_url="http://app.test",
+    )
+
+
+def _signup(
+    db: Session, username: str = "newbie", email: str = "n@example.com"
+) -> auth_service.RegisterOutcome:
+    return auth_service.register(
+        db, RegisterRequest(username=username, email=email, password=GOOD_PASSWORD)
+    )
+
+
+def _token_of(outcome: auth_service.RegisterOutcome) -> str:
+    ((send, args),) = outcome.mails
+    assert send is email_service.send_verification_email
+    return args[2].split("token=")[1]
+
+
+def _pending_rows(db: Session) -> list[PendingSignup]:
+    db.expire_all()
+    return list(db.scalars(select(PendingSignup)))
+
+
+def test_register_with_verification_writes_a_pending_row_and_no_user(
+    db: Session,
+) -> None:
+    _verifying()
+
+    outcome = _signup(db)
+
+    assert outcome.kind == "verify_sent"
+    assert outcome.user is None
+    assert db.scalar(select(User).where(User.username == "newbie")) is None
+    (row,) = _pending_rows(db)
+    assert (row.username, row.email) == ("newbie", "n@example.com")
+    ((send, args),) = outcome.mails
+    assert send is email_service.send_verification_email
+    assert args[:2] == ("n@example.com", "newbie")
+    assert args[2].startswith("http://app.test/verify?token=")
+
+
+def test_register_with_verification_taken_username_is_409(db: Session) -> None:
+    _verifying()
+    _seed_user(db, "newbie", email="other@example.com")
+
+    with pytest.raises(ConflictError) as exc_info:
+        _signup(db)
+
+    assert exc_info.value.status_code == 409
+    assert "Username is already taken" in str(exc_info.value)
+    assert _pending_rows(db) == []
+
+
+def test_register_with_verification_existing_email_gets_notice_and_no_row(
+    db: Session,
+) -> None:
+    _verifying()
+    _seed_user(db, "bob", email="n@example.com")
+
+    outcome = _signup(db)
+
+    assert outcome.kind == "verify_sent"
+    assert outcome.user is None
+    assert outcome.mails == [
+        (email_service.send_signup_attempt_email, ("n@example.com",))
+    ]
+    assert _pending_rows(db) == []
+
+
+def test_register_with_verification_mixed_case_email_matches_existing_user(
+    db: Session,
+) -> None:
+    _verifying()
+    _seed_user(db, "bob", email="bob@x.org")
+
+    outcome = auth_service.register(
+        db,
+        RegisterRequest(username="fresh", email="Bob@X.org", password=GOOD_PASSWORD),
+    )
+
+    assert outcome.mails == [(email_service.send_signup_attempt_email, ("bob@x.org",))]
+    assert _pending_rows(db) == []
+
+
+def test_reregistering_replaces_the_row_and_the_old_token_fails(db: Session) -> None:
+    _verifying()
+    first = _signup(db, username="first")
+    second = _signup(db, username="second")
+
+    (row,) = _pending_rows(db)
+    assert row.username == "second"
+    with pytest.raises(auth_service.VerificationTokenInvalidError):
+        auth_service.confirm_signup(db, _token_of(first))
+    registration = auth_service.confirm_signup(db, _token_of(second))
+    assert registration.user.username == "second"
+
+
+def test_expired_token_is_refused_and_the_row_cleaned_up(db: Session) -> None:
+    _verifying()
+    token = _token_of(_signup(db))
+    (row,) = _pending_rows(db)
+    row.expires_at = utcnow() - timedelta(seconds=1)
+    db.commit()
+
+    with pytest.raises(auth_service.VerificationTokenInvalidError) as exc_info:
+        auth_service.confirm_signup(db, token)
+
+    assert exc_info.value.status_code == 422
+    assert exc_info.value.code == ErrorCode.VERIFICATION_TOKEN_INVALID
+    assert _pending_rows(db) == []
+
+
+def test_token_works_one_time(db: Session) -> None:
+    _verifying()
+    token = _token_of(_signup(db))
+
+    auth_service.confirm_signup(db, token)
+
+    with pytest.raises(auth_service.VerificationTokenInvalidError):
+        auth_service.confirm_signup(db, token)
+    assert _pending_rows(db) == []
+
+
+def test_confirm_creates_a_pending_user_and_names_admins_when_approval_is_on(
+    db: Session,
+) -> None:
+    _verifying(approval=True)
+    _seed_user(db, "boss", role=UserRole.ADMIN, email="boss@example.com")
+    token = _token_of(_signup(db))
+
+    registration = auth_service.confirm_signup(db, token)
+
+    assert registration.user.status == UserStatus.PENDING
+    assert registration.user.email == "n@example.com"
+    assert registration.admin_emails == ["boss@example.com"]
+    assert _pending_rows(db) == []
+    assert verify_password(GOOD_PASSWORD, registration.user.password_hash or "")
+
+
+def test_confirm_creates_an_active_user_without_admin_emails_when_approval_is_off(
+    db: Session,
+) -> None:
+    _verifying(approval=False)
+    _seed_user(db, "boss", role=UserRole.ADMIN, email="boss@example.com")
+    token = _token_of(_signup(db))
+
+    registration = auth_service.confirm_signup(db, token)
+
+    assert registration.user.status == UserStatus.ACTIVE
+    assert registration.admin_emails == []
+
+
+@pytest.mark.parametrize("taken", ["username", "email"])
+def test_confirm_loses_to_a_user_created_in_the_meantime(
+    db: Session, taken: str
+) -> None:
+    _verifying()
+    token = _token_of(_signup(db))
+    if taken == "username":
+        _seed_user(db, "newbie", email="else@example.com")
+    else:
+        _seed_user(db, "someone", email="n@example.com")
+
+    with pytest.raises(auth_service.SignupConflictError) as exc_info:
+        auth_service.confirm_signup(db, token)
+
+    assert exc_info.value.status_code == 409
+    assert exc_info.value.code == ErrorCode.SIGNUP_CONFLICT
+    assert _pending_rows(db) == []
+
+
+def test_resend_rotates_the_token_so_the_old_one_fails(db: Session) -> None:
+    _verifying()
+    old = _token_of(_signup(db))
+
+    outcome = auth_service.resend_verification(db, "N@Example.com")
+
+    ((send, (email, username, link)),) = outcome.mails
+    assert send is email_service.send_verification_email
+    assert (email, username) == ("n@example.com", "newbie")
+    assert link.startswith("http://app.test/verify?token=")
+    new = link.split("token=")[1]
+    assert new != old
+    with pytest.raises(auth_service.VerificationTokenInvalidError):
+        auth_service.confirm_signup(db, old)
+    assert auth_service.confirm_signup(db, new).user.username == "newbie"
+
+
+def test_resend_for_an_unknown_email_is_none(db: Session) -> None:
+    _verifying()
+
+    assert auth_service.resend_verification(db, "nobody@example.com").mails == []
 
 
 # --- login ------------------------------------------------------------------
