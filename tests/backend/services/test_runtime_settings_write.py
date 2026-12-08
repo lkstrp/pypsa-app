@@ -2,6 +2,7 @@
 
 import json
 import logging
+from pathlib import Path
 
 import pytest
 from sqlalchemy.orm import Session
@@ -12,7 +13,8 @@ from pypsa_app.backend.models import AgentModel, RuntimeSetting
 from pypsa_app.backend.services import runtime_settings
 from pypsa_app.backend.services.access.audit import AUDIT_LOGGER
 from pypsa_app.backend.settings import Settings, settings
-from tests.support.settings import settings_override
+from tests.support.knowledge import broken_manifest_tree
+from tests.support.settings import drop_knowledge_from_base, settings_override
 
 ACTOR = "tester"
 
@@ -121,6 +123,24 @@ def test_refused_writes_name_the_field_and_store_nothing(
 
     assert exc.value.detail.startswith(f"{field}: ")
     assert reason in exc.value.detail
+    assert _rows(db) == {}
+    assert settings.model_dump() == before
+
+
+def test_a_knowledge_dir_with_a_broken_manifest_is_refused(
+    db: Session, tmp_path: Path
+) -> None:
+    drop_knowledge_from_base()
+    tree = broken_manifest_tree(tmp_path, "unparseable")
+    before = settings.model_dump()
+
+    with pytest.raises(UnprocessableError) as exc:
+        runtime_settings.write(
+            db, {"knowledge_dir": str(tree), "default_model": "alpha"}, actor=ACTOR
+        )
+
+    assert exc.value.detail.startswith("knowledge_dir: ")
+    assert "models/broken/model.yaml" in exc.value.detail
     assert _rows(db) == {}
     assert settings.model_dump() == before
 

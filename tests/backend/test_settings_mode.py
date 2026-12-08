@@ -12,7 +12,7 @@ from pypsa_app.backend.settings import (
     Settings,
     out_of_scope_fields,
 )
-from tests.support.knowledge import FIXTURE_TREE
+from tests.support.knowledge import FIXTURE_TREE, broken_manifest_tree
 from tests.support.settings import BUCKET_SETTINGS
 
 POSTGRES_URL = "postgresql+psycopg2://u:p@localhost:5432/db"
@@ -249,6 +249,23 @@ def test_default_model_refuses_an_unknown_id_listing_the_known_ones() -> None:
     with pytest.raises(ValueError, match="nonsense") as exc_info:
         Settings(knowledge_dir=str(FIXTURE_TREE), default_model="nonsense")
     assert "alpha" in str(exc_info.value)
+
+
+@pytest.mark.parametrize(
+    ("kind", "manifest", "reason"),
+    [
+        ("unparseable", "models/broken/model.yaml", "invalid model manifest"),
+        ("mismatch", "models/gamma/model.yaml", "has id 'alpha', expected 'gamma'"),
+    ],
+)
+def test_default_model_refuses_a_tree_with_a_broken_manifest(
+    tmp_path: Path, kind: str, manifest: str, reason: str
+) -> None:
+    tree = broken_manifest_tree(tmp_path, kind)
+    with pytest.raises(ValidationError) as exc_info:
+        Settings(knowledge_dir=str(tree), default_model="alpha")
+    assert manifest in str(exc_info.value)
+    assert reason in str(exc_info.value)
 
 
 EXEC_HOST = {"exec_host_url": "http://exec-host:8000", "exec_host_secret": "s" * 16}

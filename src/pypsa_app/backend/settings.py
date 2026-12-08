@@ -26,7 +26,7 @@ from pydantic import (
 )
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-from knowledge import Registry, default_root
+from knowledge import KnowledgeError, Registry, default_root
 
 logger = logging.getLogger(__name__)
 
@@ -1398,7 +1398,10 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def validate_default_model(self) -> Self:
-        known = Registry.open(self.knowledge_path).ids()
+        try:
+            known = Registry.open(self.knowledge_path).ids()
+        except KnowledgeError as exc:
+            raise ValueError(str(exc)) from exc
         if self.default_model in known:
             return self
         msg = (

@@ -39,3 +39,26 @@ def two_model_tree(tmp_path: Path) -> Path:
         .replace("alpha.git", "beta.git")
     )
     return root
+
+
+def broken_manifest_tree(tmp_path: Path, kind: str) -> Path:
+    """The fixture tree copied, plus one manifest the registry refuses.
+
+    `kind="unparseable"` adds `models/broken/model.yaml` with invalid YAML,
+    `kind="mismatch"` adds `models/gamma/model.yaml` that keeps `id: alpha`.
+    """
+    root = tmp_path / "knowledge"
+    shutil.copytree(FIXTURE_TREE, root)
+    if kind == "unparseable":
+        broken = root / "models" / "broken"
+        broken.mkdir()
+        (broken / "model.yaml").write_text("id: [unclosed\n")
+    elif kind == "mismatch":
+        gamma = root / "models" / "gamma"
+        gamma.mkdir()
+        alpha = (root / "models" / "alpha" / "model.yaml").read_text()
+        (gamma / "model.yaml").write_text(alpha)
+    else:
+        msg = f"unknown broken-manifest kind {kind!r}"
+        raise ValueError(msg)
+    return root

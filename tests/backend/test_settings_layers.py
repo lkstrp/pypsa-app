@@ -1,6 +1,7 @@
 """The layered settings build: defaults, stored overrides, then the environment."""
 
 import logging
+from pathlib import Path
 
 import pytest
 
@@ -16,7 +17,12 @@ from pypsa_app.backend.settings import (
     install_layered,
     pinned_fields,
 )
-from tests.support.settings import BUCKET_ENV, settings_override
+from tests.support.knowledge import broken_manifest_tree
+from tests.support.settings import (
+    BUCKET_ENV,
+    drop_knowledge_from_base,
+    settings_override,
+)
 
 
 def test_env_pins_over_an_override(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -113,6 +119,37 @@ def test_failing_override_keeps_the_installed_model_on_rebuild(
     before = install_layered({"worker_runs": 9}, at_boot=True)
 
     after = install_layered({"oidc_only": True}, at_boot=False)
+
+    assert after is before
+    assert current() is before
+
+
+def test_broken_manifest_override_falls_back_at_boot(
+    caplog: pytest.LogCaptureFixture,
+    tmp_path: Path,
+) -> None:
+    drop_knowledge_from_base()
+    tree = broken_manifest_tree(tmp_path, "unparseable")
+
+    with caplog.at_level(logging.ERROR):
+        installed = install_layered(
+            {"knowledge_dir": str(tree), "default_model": "alpha"}, at_boot=True
+        )
+
+    assert installed.knowledge_dir != str(tree)
+    assert "models/broken/model.yaml" in caplog.text
+
+
+def test_broken_manifest_override_keeps_the_installed_model_on_rebuild(
+    tmp_path: Path,
+) -> None:
+    drop_knowledge_from_base()
+    tree = broken_manifest_tree(tmp_path, "unparseable")
+    before = install_layered({"worker_runs": 9}, at_boot=True)
+
+    after = install_layered(
+        {"knowledge_dir": str(tree), "default_model": "alpha"}, at_boot=False
+    )
 
     assert after is before
     assert current() is before
