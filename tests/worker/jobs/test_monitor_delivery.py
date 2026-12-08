@@ -502,7 +502,7 @@ async def test_a_plain_delivery_notes_every_pending_wake_in_order(
     session, run_a, run_b, monitor_a, monitor_b = _settled_pair(db)
     await evaluate_monitors(MemorySessionLog())
 
-    event_id, _reply_id = resume_module.deliver(session.id)
+    event_id, _reply_id = resume_module.deliver(session.id).ids
 
     event = db.get(AgentMessage, event_id)
     assert event is not None
@@ -523,7 +523,7 @@ async def test_a_delivery_skips_a_wake_another_writer_stamped_after_its_read(
     await evaluate_monitors(MemorySessionLog())
     stamps = _stamp_after_read(monkeypatch, settled=[monitor_a])
 
-    delivered = resume_module.deliver(session.id)
+    delivered = resume_module.deliver(session.id).ids
 
     assert len(delivered) == 2
     event = db.get(AgentMessage, delivered[0])
@@ -546,7 +546,7 @@ async def test_a_delivery_that_wins_no_wake_only_closes_its_job(
     await evaluate_monitors(MemorySessionLog())
     _stamp_after_read(monkeypatch, settled=[monitor_a, monitor_b])
 
-    assert resume_module.deliver(session.id) == []
+    assert resume_module.deliver(session.id).ids == []
 
     assert _session_rows(db, session) == []
     assert jobs_module.open_job(db, "delivery", session.id) is None
@@ -571,7 +571,7 @@ async def test_a_delivery_skips_an_early_wake_another_writer_stamped_after_its_r
     await evaluate_monitors(MemorySessionLog())
     _stamp_after_read(monkeypatch, early=[early])
 
-    event_id, _reply_id = resume_module.deliver(session.id)
+    event_id, _reply_id = resume_module.deliver(session.id).ids
 
     event = db.get(AgentMessage, event_id)
     assert event is not None
@@ -887,3 +887,32 @@ async def test_a_gone_session_publishes_nothing(app: FastAPI, db: Session) -> No
     )
 
     assert await session_frames(log, gone) == []
+
+
+async def test_a_revoked_delivery_publishes_the_emptied_monitor_list(
+    app: FastAPI, db: Session
+) -> None:
+    owner = add_user(db)
+    project = add_project(db, owner)
+    editor = add_user(db)
+    member = add_member(db, project, editor, ProjectRole.EDITOR)
+    session = add_session(db, editor, project)
+    run = add_run(db, project=project, status=RunStatus.RUNNING, exit_code=None)
+    arm_run(db, session, run)
+    db.delete(member)
+    run.status = RunStatus.FAILED
+    run.exit_code = 1
+    db.commit()
+    tick_log = MemorySessionLog()
+    await evaluate_monitors(tick_log)
+    tick_frames = await session_frames(tick_log, session.id)
+    assert json.loads(tick_frames[-1].data)["monitors"] != []
+    log = MemorySessionLog()
+
+    await run_delivery(
+        _Job(session.id), JobSignals(asyncio.Event(), asyncio.Event()), log=log
+    )
+
+    frames = await session_frames(log, session.id)
+    assert [f.event for f in frames] == ["monitors"]
+    assert json.loads(frames[0].data)["monitors"] == []
