@@ -231,7 +231,11 @@ def _nodes(topology: Topology) -> list[Key]:
         *(b for _, b in topology.storage),
         *(b for link in topology.links for b in (*link.inputs, *link.outputs)),
     ]
-    buses += [b for b in dict.fromkeys(wanted) if b not in buses]
+    seen = set(buses)
+    for b in wanted:
+        if b not in seen:
+            seen.add(b)
+            buses.append(b)
     keys: list[Key] = [("bus", b) for b in buses]
     keys += [("link", link.carrier) for link in topology.links]
     keys += [("generator", c) for c, _ in topology.generators]

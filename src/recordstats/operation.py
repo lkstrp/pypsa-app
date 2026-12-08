@@ -19,7 +19,6 @@ variable for a Line or Transformer, `e` for a Store and `p` otherwise.
 
 from __future__ import annotations
 
-import re
 from typing import TYPE_CHECKING, Literal, cast
 
 from recordstats import capacity
@@ -202,18 +201,26 @@ def energy_unit(ctx: Computation) -> str | None:
     bus_carrier = ctx.query.filters.bus_carrier
     if bus_carrier is None:
         return None
-    buses = ctx.reader.query(f"SELECT DISTINCT carrier, unit FROM {ctx.buses}")  # noqa: S608
-    carriers = set(buses["carrier"].dropna())
     if isinstance(bus_carrier, str):
-        wanted = (
-            {bus_carrier}
-            if bus_carrier in carriers
-            else {c for c in carriers if re.search(bus_carrier, c)}
+        exact = ctx.reader.query(
+            f"SELECT DISTINCT carrier, unit FROM {ctx.buses} WHERE carrier = $p",  # noqa: S608
+            {"p": bus_carrier},
         )
+        buses = (
+            exact
+            if not exact.empty
+            else ctx.reader.query(
+                f"SELECT DISTINCT carrier, unit FROM {ctx.buses} "  # noqa: S608
+                "WHERE regexp_matches(carrier, $p)",
+                {"p": bus_carrier},
+            )
+        )
+        wanted = set(buses["carrier"].dropna())
         absent = set() if wanted else {bus_carrier}
     else:
+        buses = ctx.reader.query(f"SELECT DISTINCT carrier, unit FROM {ctx.buses}")  # noqa: S608
         wanted = set(bus_carrier)
-        absent = wanted - carriers
+        absent = wanted - set(buses["carrier"].dropna())
     if absent:
         # pypsa's `bus_carrier_unit` raises ValueError for these.
         msg = f"filters.bus_carrier: {sorted(absent)} not among the bus carriers"

@@ -6,6 +6,11 @@ import { opaqueToken } from "./opaque-block"
 
 export const ROW_NAME = "rowContainer"
 
+/** Rows nested this deep or deeper stay verbatim, so `findContainer` rescans each byte a bounded number of times. */
+export const MAX_ROW_DEPTH = 4
+
+let rowDepth = 0
+
 export const containerDirectiveTokenizer: MarkdownTokenizer = {
   name: "containerDirective",
   level: "block",
@@ -24,7 +29,17 @@ export const containerDirectiveTokenizer: MarkdownTokenizer = {
     // A row has no attrs to hold them, so keep it verbatim rather than drop them.
     if (found.name !== "row" || found.attrsText) return opaqueToken(found.raw)
 
-    const tokens = found.inner.trim() ? lexer.blockTokens(found.inner) : []
+    if (rowDepth >= MAX_ROW_DEPTH) return opaqueToken(found.raw)
+
+    let tokens: MarkdownToken[] = []
+    if (found.inner.trim()) {
+      rowDepth += 1
+      try {
+        tokens = lexer.blockTokens(found.inner)
+      } finally {
+        rowDepth -= 1
+      }
+    }
     return { type: ROW_NAME, raw: found.raw, tokens }
   },
 }

@@ -23,7 +23,11 @@ from pypsa_app.backend.schemas.charts import (
 )
 from pypsa_app.backend.services.charts.aggregate import UNASSIGNED, pair_frame
 from pypsa_app.backend.services.charts.carriers import carrier_styles
-from pypsa_app.backend.services.charts.limits import require_within_row_limit
+from pypsa_app.backend.services.charts.limits import (
+    MAX_SANKEY_EDGES,
+    MAX_SANKEY_NODES,
+    require_within_row_limit,
+)
 from pypsa_app.backend.services.charts.lint import sankey_lint
 from pypsa_app.backend.services.charts.notes import carrier_ref
 from pypsa_app.backend.services.charts.quantity import format_quantity
@@ -31,6 +35,7 @@ from pypsa_app.backend.services.charts.titles import default_title
 from recordstats import COMPONENTS, is_mass_unit, open_record
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable
     from pathlib import Path
 
     from pypsa_app.backend.services.charts.bind import Bound
@@ -62,34 +67,40 @@ class Edge:
     carrier: str
 
 
-def find_cycle(edges: list[Edge]) -> list[Edge] | None:
-    """One directed cycle of `edges`, None when they form a DAG."""
+def find_cycle(
+    edges: Iterable[Edge], done: set[str] | None = None
+) -> list[Edge] | None:
+    """One directed cycle of `edges`, None when they form a DAG.
+
+    Nodes in `done` are known acyclic and are skipped, the ones finished here are added.
+    """
     out: dict[str, list[Edge]] = {}
     for edge in edges:
         out.setdefault(edge.source, []).append(edge)
-    state: dict[str, int] = {}
-    path: list[Edge] = []
-    nodes: list[str] = []
-
-    def visit(node: str) -> list[Edge] | None:
-        state[node] = 1
-        nodes.append(node)
-        for edge in out.get(node, []):
-            nxt = edge.target
-            if state.get(nxt, 0) == 1:
-                return [*path[nodes.index(nxt) :], edge]
-            if state.get(nxt, 0) == 0:
-                path.append(edge)
-                if (found := visit(nxt)) is not None:
-                    return found
-                path.pop()
-        nodes.pop()
-        state[node] = 2
-        return None
-
-    for node in list(out):
-        if state.get(node, 0) == 0 and (found := visit(node)) is not None:
-            return found
+    finished: set[str] = done if done is not None else set()
+    for root in list(out):
+        if root in finished:
+            continue
+        position = {root: 0}
+        path: list[Edge] = []
+        stack = [(root, iter(out.get(root, [])))]
+        while stack:
+            node, children = stack[-1]
+            for edge in children:
+                nxt = edge.target
+                if nxt in position:
+                    return [*path[position[nxt] :], edge]
+                if nxt not in finished:
+                    path.append(edge)
+                    position[nxt] = len(stack)
+                    stack.append((nxt, iter(out.get(nxt, []))))
+                    break
+            else:
+                stack.pop()
+                del position[node]
+                finished.add(node)
+                if path:
+                    path.pop()
     return None
 
 
@@ -112,26 +123,27 @@ def break_cycles(
     the links and returns sort the same way. Nodes in `bus_carriers` are named
     as bus carriers in the notes, the others as carriers (tokens the client labels).
     """
-    kept = list(edges)
+    kept: dict[Edge, int] = {}
+    for edge in edges:
+        kept[edge] = kept.get(edge, 0) + 1
+    finished: set[str] = set()
 
     def shown(node: str) -> str:
         return carrier_ref(node, "bus_carrier" if node in bus_carriers else "carrier")
 
     returns: list[Edge] = []
+    twins: dict[tuple[str, str, str], int] = {}
     notes: list[str] = []
-    while (cycle := find_cycle(kept)) is not None:
+    while (cycle := find_cycle(kept, finished)) is not None:
         weakest = min(cycle, key=lambda e: (_tied(e.value), e.source, e.target))
-        kept.remove(weakest)
+        if kept[weakest] > 1:
+            kept[weakest] -= 1
+        else:
+            del kept[weakest]
         key = (weakest.source, weakest.target, weakest.carrier)
-        twin = next(
-            (
-                i
-                for i, e in enumerate(returns)
-                if (e.source, e.target, e.carrier) == key
-            ),
-            None,
-        )
+        twin = twins.get(key)
         if twin is None:
+            twins[key] = len(returns)
             returns.append(weakest)
         else:
             returns[twin] = Edge(*key[:2], returns[twin].value + weakest.value, key[2])
@@ -141,7 +153,7 @@ def break_cycles(
             f"({format_quantity(weakest.value, unit)}), "
             "drawn as a return pipe below the diagram"
         )
-    return kept, returns, notes
+    return [e for e, count in kept.items() for _ in range(count)], returns, notes
 
 
 def sankey_data(
@@ -159,9 +171,11 @@ def sankey_data(
     )
     kept, returns, notes = break_cycles(edges, unit, bus_carriers)
     names: list[str] = []
+    seen: set[str] = set()
     for edge in [*kept, *returns]:
         for name in (edge.source, edge.target):
-            if name not in names:
+            if name not in seen:
+                seen.add(name)
                 names.append(name)
     nodes = [
         SankeyNode(name=name, dimension=node_keys[name][0], id=node_keys[name][1])
@@ -177,6 +191,21 @@ def sankey_data(
         ]
 
     return SankeyData(nodes=nodes, links=wire(kept), returns=wire(returns)), notes
+
+
+def _require_within_caps(edges: list[Edge]) -> None:
+    """Raise `UnprocessableError` when `edges` has too many nodes or edges to draw."""
+    nodes = {name for e in edges for name in (e.source, e.target)}
+    for what, count, limit in (
+        ("nodes", len(nodes), MAX_SANKEY_NODES),
+        ("edges", len(edges), MAX_SANKEY_EDGES),
+    ):
+        if count > limit:
+            msg = (
+                f"the sankey has {count} {what}, above the {limit} limit; "
+                "raise the threshold or narrow the filter"
+            )
+            raise UnprocessableError(msg)
 
 
 def _bus_metadata(record: Path) -> dict[str, tuple[str, str]]:
@@ -323,7 +352,8 @@ class SankeySource:
         total = sum(e.value for e in edges)
         small = [e for e in edges if e.value < params.threshold * total]
         if small or noise_count:
-            edges = [e for e in edges if e not in small]
+            dropped = set(small)
+            edges = [e for e in edges if e not in dropped]
             left_out = sum(e.value for e in small) + noise_total
             notes.append(
                 f"{len(small) + noise_count} flows under "
@@ -334,6 +364,7 @@ class SankeySource:
         if not edges:
             msg = "threshold: every flow is under it; lower the threshold"
             raise UnprocessableError(msg)
+        _require_within_caps(edges)
         keys: dict[str, NodeKey] = {}
         for e in edges:
             for node in (e.source, e.target):

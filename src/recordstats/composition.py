@@ -123,22 +123,30 @@ def _loads(reader: RecordReader) -> pd.DataFrame:
     solved = reader.has_results and "p" in reader.outputs
     view = reader.output_view("p") if solved else reader.attribute_view("p_set")
     static_p_set = not solved and _has_column(reader, "Load", "p_set")
-    default = "COALESCE(m.p_set, 0.0)" if static_p_set else "0.0"
     static = reader.static_view("Load")
     sql = f"""
         WITH m AS (SELECT name, {"p_set" if static_p_set else "NULL"} AS p_set
                    FROM {static}),
         v AS (SELECT name, snapshot, period, AVG(value) AS value FROM {view}
               WHERE name IN (SELECT name FROM m) GROUP BY name, snapshot, period),
-        w AS (SELECT period, snapshot, objective FROM {reader.snapshot_weightings})
-        SELECT m.name AS name, SUM(
-            COALESCE(per.value, bc.value, {default})
-            * w.objective) AS load
-        FROM m CROSS JOIN w
-        LEFT JOIN v per ON per.name = m.name AND per.snapshot = w.snapshot
-            AND per.period IS NOT DISTINCT FROM w.period
-        LEFT JOIN v bc ON bc.name = m.name AND bc.snapshot IS NULL
-        GROUP BY m.name
+        w AS (SELECT period, snapshot, objective FROM {reader.snapshot_weightings}),
+        total AS (SELECT COALESCE(SUM(objective), 0.0) AS weight FROM w),
+        per AS (SELECT v.name AS name,
+                       SUM(v.value * w.objective
+                           ORDER BY w.period, w.snapshot) AS weighted,
+                       SUM(w.objective ORDER BY w.period, w.snapshot) AS weight
+                FROM v JOIN w ON v.snapshot = w.snapshot
+                    AND v.period IS NOT DISTINCT FROM w.period
+                WHERE v.value IS NOT NULL GROUP BY v.name),
+        bc AS (SELECT name, AVG(value) AS value FROM v
+               WHERE snapshot IS NULL GROUP BY name)
+        SELECT m.name AS name,
+            COALESCE(per.weighted, 0.0)
+            + COALESCE(bc.value, m.p_set, 0.0)
+              * (total.weight - COALESCE(per.weight, 0.0)) AS load
+        FROM m CROSS JOIN total
+        LEFT JOIN per ON per.name = m.name
+        LEFT JOIN bc ON bc.name = m.name
     """  # noqa: S608
     totals = reader.query(sql)
     buses = reader.connections("Load")[["name", "bus"]].drop_duplicates("name")

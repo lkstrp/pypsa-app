@@ -929,6 +929,7 @@ Import from `recordstats`, not from its submodules. Names load on first use, so 
 - `engine.py`: The statistics engine: one query in, one tidy frame out.
 - `errors.py`: The exceptions `recordstats` raises, plain exceptions with no HTTP status.
 - `groupers.py`: The groupers a statistic can group by, as SQL over the asset-port rows.
+- `limits.py`: Bounds on the size of a read, checked before the read allocates.
 - `market.py`: Market metrics: revenue, market value and bus prices.
 - `operation.py`: Energy and operation metrics: balance, supply, withdrawal, transmission, curtailment and capacity factor.
 - `query.py`: The one query model every statistics consumer passes, and its validation.

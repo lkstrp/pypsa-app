@@ -36,6 +36,8 @@ from pypsa_app.backend.schemas.store import (
 from pypsa_app.backend.services.store import index
 from runner.plugin.pypsa_app_snapshot.rules import is_excluded
 
+MAX_SNAPSHOT_FILES = 100_000
+
 _FileKey = tuple[str, str, int, int | None, int | None]
 
 
@@ -61,6 +63,9 @@ def _check_path(path: str) -> None:
 
 
 def _check_files(files: list[SnapshotFile]) -> None:
+    if len(files) > MAX_SNAPSHOT_FILES:
+        msg = f"a snapshot holds at most {MAX_SNAPSHOT_FILES} files"
+        raise UnprocessableError(msg)
     paths = [f.path for f in files]
     if len(set(paths)) != len(paths):
         msg = "duplicate paths"

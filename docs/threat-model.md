@@ -60,3 +60,11 @@ access already implies that content. Object names are content hashes the hub ver
 (`x-amz-checksum-sha256`) and the materialiser re-checks, so a bucket cannot serve other bytes
 under a name unnoticed. Anyone with bucket access can still read every project's content and delete
 objects, which makes the bucket as sensitive as the database.
+
+## Availability
+
+In server mode, project write access trusts content but not capacity. Every path whose work scales
+with project data or caller input (editor uploads, records, run tokens, chart and map requests) is
+linear or has a bound that is checked before it allocates, and a request over a bound gets a 422.
+A viewer's own browser tab gets linear algorithms and a depth cap but no budget. Local mode is
+single-user and accepted as is.
