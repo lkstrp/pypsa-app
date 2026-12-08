@@ -8,18 +8,29 @@ from __future__ import annotations
 
 from typing import Annotated, Literal, Union
 
-from pydantic import BaseModel, Field, TypeAdapter
+from pydantic import AfterValidator, BaseModel, Field, TypeAdapter
+
+
+def _refuse_nul(value: str) -> str:
+    # PostgreSQL text cannot hold NUL, and psycopg2 refuses it as a bare ValueError.
+    if "\x00" in value:
+        msg = "Text must not contain a NUL character"
+        raise ValueError(msg)
+    return value
+
+
+Text = Annotated[str, AfterValidator(_refuse_nul)]
 
 
 class InNode(BaseModel):
     type: Literal["in"] = "in"
     field: str
-    values: list[str]
+    values: list[Text]
 
 
 class TextNode(BaseModel):
     type: Literal["text"] = "text"
-    value: str
+    value: Text
 
 
 class AndNode(BaseModel):

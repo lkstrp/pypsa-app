@@ -19,7 +19,7 @@ import pypsa
 import pytest
 import redis
 import sqlalchemy as sa
-from fastapi import APIRouter, FastAPI
+from fastapi import APIRouter, Depends, FastAPI
 from sqlalchemy.engine import Engine, make_url
 from sqlalchemy.orm import Session
 
@@ -29,6 +29,7 @@ from pypsa_app.backend import database
 from pypsa_app.backend.agent.deps import TurnDeps
 from pypsa_app.backend.api.deps import get_current_user_optional
 from pypsa_app.backend.api.error_handlers import install_exception_handlers
+from pypsa_app.backend.api.nul_text import refuse_nul_text
 from pypsa_app.backend.auth import session as session_module
 from pypsa_app.backend.database import build_engine, new_session
 from pypsa_app.backend.migrations import run_migrations
@@ -282,7 +283,7 @@ def app(engine_db: Session, routers: tuple[tuple[APIRouter, str], ...]) -> FastA
     """A FastAPI app over `engine_db`, mounting `routers`, as the seeded admin."""
     user_id = admin_user(engine_db).id
 
-    app = FastAPI()
+    app = FastAPI(dependencies=[Depends(refuse_nul_text)])
     install_exception_handlers(app)
     app.state.session_log = MemorySessionLog()
     for router, prefix in routers:

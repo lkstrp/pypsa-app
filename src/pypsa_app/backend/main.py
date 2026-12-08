@@ -17,6 +17,7 @@ from pypsa_app.backend import boot, spa
 from pypsa_app.backend.__version__ import __description__, __version__
 from pypsa_app.backend.api.error_handlers import install_exception_handlers
 from pypsa_app.backend.api.no_store import NoStoreMiddleware
+from pypsa_app.backend.api.nul_text import refuse_nul_text
 from pypsa_app.backend.api.openapi_merge import fold_mode_pairs
 from pypsa_app.backend.api.ratelimit import build_rate_limiter, rate_limit_default
 from pypsa_app.backend.api.routes import (
@@ -73,7 +74,9 @@ def _include_routers(app: FastAPI, settings: Settings) -> None:
 
     Everything hangs off one parent router carrying the default rate limit.
     """
-    api = APIRouter(dependencies=[Depends(rate_limit_default)])
+    api = APIRouter(
+        dependencies=[Depends(refuse_nul_text), Depends(rate_limit_default)]
+    )
     if settings.auth_enabled:
         api.include_router(auth.router, prefix=f"{API_V1_PREFIX}/auth", tags=["auth"])
         if settings.oidc_enabled:

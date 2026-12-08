@@ -265,6 +265,7 @@ The worker is trusted like the api, and the agent's own Python tools are trusted
 - `deps.py`: FastAPI dependencies
 - `error_handlers.py`: The exception handlers every deployment answers errors through.
 - `no_store.py`: API responses are never stored by a shared cache unless a route says otherwise.
+- `nul_text.py`: Refuse a NUL character in client text before it reaches the database.
 - `openapi_merge.py`: Fold `-Input`/`-Output` component pairs that recursive types split from one shape.
 - `ratelimit.py`: Per route rate limiting, dependency-injected on top of the limits library.
 - `sse.py`: Response class for server-sent event streams.
