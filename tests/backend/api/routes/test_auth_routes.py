@@ -6,6 +6,7 @@ fake_session_store standing in for Redis.
 """
 
 import threading
+import time
 from collections.abc import Callable
 from uuid import UUID
 
@@ -135,6 +136,52 @@ def test_setup_conflicts_once_a_user_exists(
     )
 
     assert res.status_code == 409
+
+
+_SETUP_BODY = {
+    "username": "root",
+    "email": "root@example.com",
+    "password": GOOD_PASSWORD,
+}
+
+
+def test_setup_conflicts_for_a_signed_in_caller(
+    build_app: Callable[..., FastAPI],
+) -> None:
+    """The login rate limit reads the optional user before setup takes the lock."""
+    app = build_app()
+    _seed_user("alice", email="alice@example.com")
+    client = TestClient(app)
+
+    login = client.post(
+        "/auth/login", json={"identifier": "alice", "password": GOOD_PASSWORD}
+    )
+    assert login.status_code == 200
+
+    assert client.post("/auth/setup", json=_SETUP_BODY).status_code == 409
+
+
+def test_closed_setup_does_not_wait_on_a_writer(
+    build_app: Callable[..., FastAPI],
+) -> None:
+    """A closed setup answers 409 without queueing behind SQLite's write lock."""
+    app = build_app()
+    _seed_user("someone")
+    holder = new_session()
+    try:
+        if holder.get_bind().dialect.name != "sqlite":
+            pytest.skip("SQLite's single write lock")
+        holder.connection().exec_driver_sql("BEGIN IMMEDIATE")
+
+        started = time.monotonic()
+        res = TestClient(app).post("/auth/setup", json=_SETUP_BODY)
+        elapsed = time.monotonic() - started
+
+        assert res.status_code == 409
+        assert elapsed < 5
+    finally:
+        holder.rollback()
+        holder.close()
 
 
 def test_setup_ignores_the_passwordless_system_user(
