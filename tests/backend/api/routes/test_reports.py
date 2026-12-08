@@ -638,6 +638,21 @@ def test_a_rename_keeps_the_slug(client: TestClient, project: Project) -> None:
     assert res.json()["slug"] == "scenario-notes"
 
 
+@pytest.mark.parametrize("name", ["", "a" * 256], ids=["empty", "too-long"])
+def test_a_rename_outside_the_name_bounds_is_rejected(
+    client: TestClient, project: Project, name: str
+) -> None:
+    report = create(client, project, name="Scenario notes")
+
+    res = client.put(
+        f"/reports/{report['id']}",
+        json={"updated_at": report["updated_at"], "name": name},
+    )
+
+    assert res.status_code == 422, res.text
+    assert client.get(f"/reports/{report['id']}").json()["name"] == "Scenario notes"
+
+
 def test_the_list_and_project_contents_carry_the_slug(
     client: TestClient, db: Session, project: Project
 ) -> None:

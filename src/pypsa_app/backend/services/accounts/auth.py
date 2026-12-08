@@ -53,6 +53,7 @@ class Registration:
 # costs the same argon2 work as a wrong password and cannot be timed apart.
 _DUMMY_HASH = hash_password("timing-equalizer")
 _INVALID_CREDENTIALS = "Invalid credentials"
+_SETUP_DONE = "Setup has already been completed"
 
 
 def login_capable_user_exists(db: Session) -> bool:
@@ -80,16 +81,21 @@ def setup(db: Session, body: SetupRequest) -> User:
     """Create the first admin while no login-capable user exists. 409 afterwards.
 
     The password-less system row from local mode does not count, so a reused
-    database still reaches setup. A federated admin does count. ``db`` must have
-    no transaction begun, setup takes the write lock up front.
+    database still reaches setup. A federated admin does count. A closed setup is
+    answered read-only, without the write lock. Otherwise setup ends any read
+    transaction on ``db`` itself, which expires whatever the session had loaded.
     """
+    if login_capable_user_exists(db):
+        raise ConflictError(_SETUP_DONE)
+    # The route's dependencies may have begun a read, and begin_write needs none.
+    if db.in_transaction():
+        db.rollback()
     # Serialize setups: a racing request waits here, then sees the first admin.
     # The unique constraints below stay as the backstop.
     begin_write(db)
     advisory_xact_lock(db, SweepLock.SETUP)
     if login_capable_user_exists(db):
-        msg = "Setup has already been completed"
-        raise ConflictError(msg)
+        raise ConflictError(_SETUP_DONE)
 
     user = User(
         username=body.username,
@@ -103,8 +109,7 @@ def setup(db: Session, body: SetupRequest) -> User:
         db.commit()
     except IntegrityError as e:
         db.rollback()
-        msg = "Setup has already been completed"
-        raise ConflictError(msg) from e
+        raise ConflictError(_SETUP_DONE) from e
     db.refresh(user)
     return user
 
