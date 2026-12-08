@@ -34,7 +34,12 @@ from tests.support.settings import BUCKET_ENV, settings_override
 def _isolate_env():
     """Fully restore os.environ, since the command writes to it directly."""
     saved = dict(os.environ)
-    for key in ("MODE", "DATA_DIR", *(f.upper() for f in out_of_scope_fields("local"))):
+    for key in (
+        "MODE",
+        "DATA_DIR",
+        "BIND_HOST",
+        *(f.upper() for f in out_of_scope_fields("local")),
+    ):
         os.environ.pop(key, None)
     yield
     os.environ.clear()
@@ -138,6 +143,34 @@ def test_explicit_host_wins_over_server_mode(cli):
 def test_explicit_host_wins_in_local(cli):
     calls = cli("--host", "192.0.2.10", "--no-browser")
     assert calls.uvicorn.call_args.kwargs["host"] == "192.0.2.10"
+
+
+@pytest.mark.parametrize(
+    ("args", "expected"), [((), "127.0.0.1"), (("--host", "192.0.2.10"), "192.0.2.10")]
+)
+def test_local_mode_hands_the_bind_host_to_the_app(cli, args, expected):
+    cli(*args, "--no-browser")
+    assert os.environ["BIND_HOST"] == expected
+
+
+def test_server_mode_hands_no_bind_host_to_the_app(cli):
+    os.environ.update(MODE="server", **BUCKET_ENV)
+    cli("--host", "192.0.2.10")
+    assert "BIND_HOST" not in os.environ
+
+
+@pytest.mark.parametrize("wildcard", ["0.0.0.0", "::"])
+def test_local_wildcard_bind_warns_and_opens_localhost(cli, wildcard):
+    calls = cli("--host", wildcard)
+    assert "accepts only localhost" in calls.result.stderr
+    assert browser_url(calls) == "http://localhost:8000/"
+    assert "App: http://localhost:8000/" in calls.result.stdout
+    assert calls.uvicorn.call_args.kwargs["host"] == wildcard
+
+
+def test_local_non_wildcard_bind_does_not_warn(cli):
+    calls = cli("--host", "192.0.2.10", "--no-browser")
+    assert "accepts only localhost" not in calls.result.stderr
 
 
 def test_port_and_reload_reach_uvicorn(cli):

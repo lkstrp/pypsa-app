@@ -17,7 +17,7 @@ from pypsa_app.backend.observability.correlation import (
     current_context,
 )
 from pypsa_app.backend.observability.logging import ContextFilter
-from tests.support.app import VERSION_PATH, build
+from tests.support.app import LOCAL_BASE_URL, VERSION_PATH, build
 from tests.support.settings import settings_override
 
 _ACCESS_LOGGER = "pypsa_app.backend.observability.correlation"
@@ -52,7 +52,7 @@ def _client_with_boom() -> TestClient:
     # present (as in CI); it would serve index.html for /__boom and mask the
     # 500 path. Move the just-added route ahead of it.
     app.router.routes.insert(0, app.router.routes.pop())
-    return TestClient(app, raise_server_exceptions=False)
+    return TestClient(app, base_url=LOCAL_BASE_URL, raise_server_exceptions=False)
 
 
 def test_a_response_carries_a_minted_32_char_hex_request_id_by_default() -> None:
@@ -117,7 +117,9 @@ def test_a_request_emits_one_access_log_line_carrying_the_request_id(
     # conftest stubs configure_logging, so attach its filter to caplog's handler.
     caplog.handler.addFilter(ContextFilter())
 
-    TestClient(build()).get(VERSION_PATH, headers={REQUEST_ID_HEADER: "acceptance-1"})
+    TestClient(build(), base_url=LOCAL_BASE_URL).get(
+        VERSION_PATH, headers={REQUEST_ID_HEADER: "acceptance-1"}
+    )
 
     records = _access_records(caplog)
     assert len(records) == 1
