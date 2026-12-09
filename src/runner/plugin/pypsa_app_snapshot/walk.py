@@ -165,6 +165,11 @@ def walk(
 
     def _scan_link(entry: os.DirEntry[str], raw_target: str, rel: str) -> None:
         link = Path(entry.path)
+        # A restore would replace the folder holding an excluded path, so the hub
+        # refuses any row there.
+        if holds_excluded(rel):
+            skipped.append(Skipped(rel, "outside_root"))
+            return
         if _tier_digest(_lexical_target(link, raw_target), objects) is not None:
             row = _link_row(link, raw_target, rel, objects, known.get(rel))
             if row is None:

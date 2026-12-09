@@ -279,6 +279,22 @@ def test_links_to_the_root_or_an_excluded_path_are_skipped(tmp_path: Path) -> No
     assert {s.reason for s in result.skipped} == {"outside_root"}
 
 
+def test_a_link_named_like_a_folder_holding_an_excluded_path_is_skipped(
+    tmp_path: Path,
+) -> None:
+    work, tier = tmp_path / "work", tmp_path / "tier"
+    put(work, "meta/log.txt", b"x")
+    (work / ".snakemake").symlink_to("meta")
+    (work / "latest").symlink_to("meta")
+
+    result = walk(work, tier)
+
+    assert [e.path for e in result.entries] == ["latest"]
+    assert {(s.path, s.reason) for s in result.skipped} == {
+        (".snakemake", "outside_root")
+    }
+
+
 def test_the_state_keeps_folders_and_links_under_other(tmp_path: Path) -> None:
     work, tier = tmp_path / "work", tmp_path / "tier"
     put(work, "a.txt", b"a")
