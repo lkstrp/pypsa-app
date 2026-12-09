@@ -1,0 +1,82 @@
+id: nwe-power-50
+title: North-West Europe and Poland, power only, 2030, today's grid
+description: The electricity system of eleven countries (AT BE CH DE DK FR GB IE LU NL PL) in 50
+  regions, one step for 2030 at 3-hourly resolution, under a carbon price of 100 EUR/t and with
+  today's grid held fixed. The workshop reference that users improve change by change.
+config:
+  run:
+    name: nwe-power-50
+    shared_resources:
+      policy: false
+    disable_progressbar: true
+  foresight: myopic
+  planning_horizons:
+  - 2030
+  countries:
+  - AT
+  - BE
+  - CH
+  - DE
+  - DK
+  - FR
+  - GB
+  - IE
+  - LU
+  - NL
+  - PL
+  sector:
+    enabled: false
+  clustering:
+    cluster_network:
+      n_clusters: 50
+    temporal:
+      averaging: 3h
+  costs:
+    emission_prices:
+      enable: true
+      co2:
+        2030: 100
+  co2_budget:
+    relative: false
+    upper: null
+    lower: null
+  electricity:
+    transmission_limit: v1.0
+  transmission_projects:
+    enable: false
+  solving:
+    solver:
+      name: gurobi
+      options: gurobi-default
+    options:
+      transmission_losses: 2
+    mem_mb: 60000
+    runtime: 12h
+    solver_options:
+      gurobi-default:
+        threads: 16
+countries: 11
+regions: 50
+resolution: 3-hourly
+sectors:
+- power
+foresight: myopic
+horizons:
+- 2030
+carbon: 'Carbon price set in the config: 100 EUR/t in 2030; no emissions cap.'
+provides:
+- optimal-capacity
+- system-cost
+- energy-balance
+- electricity-price
+limitations:
+- 'Today''s grid, fixed: lines and links do not expand (transmission_limit v1.0) and no planned
+  project is added, so there is no Germany to Great Britain link.'
+- One step (2030), weather year 2013.
+- Power only; no heat, transport or industry demand beyond today's electricity load.
+- 'Line losses by tangents (transmission_losses: 2), not the default secants.'
+- 'There is no gas price: a power-only model has no gas bus; fuel costs come from the cost tables.'
+estimate:
+  cpu_hours: 4
+  wall_hours: 0.3
+  memory_gb: 15
