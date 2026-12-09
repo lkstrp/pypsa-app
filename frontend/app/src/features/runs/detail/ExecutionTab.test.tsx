@@ -13,6 +13,7 @@ import { ScriptedEventSource } from "@/test/scripted-event-source"
 import type { RunJob, RunResponse } from "@/lib/api/types"
 import { EXECUTION_SCRATCH, type ExecutionState } from "../scratch"
 import { ExecutionTab } from "./ExecutionTab"
+import { LANE_PX } from "./timeline-model"
 
 // The Sheet asks the viewport for its animations, which jsdom lacks.
 Element.prototype.getAnimations ??= () => []
@@ -235,6 +236,31 @@ describe("ExecutionTab", () => {
     expect(new Set(bars.slice(1).map((bar) => bar.style.top)).size).toBe(3)
     expect(screen.getByRole("button", { name: /^build3$/ }).style.height).toBe("32px")
     expect(screen.getByRole("button", { name: /^fetch1$/ }).style.height).toBe("24px")
+  })
+
+  it("centres a parallel row's label on its first lane", async () => {
+    const parallel = [4, 5].map((id) =>
+      job(id, {
+        rule: "build",
+        upstream: [1],
+        started_at: "2026-01-01T00:00:02Z",
+        finished_at: "2026-01-01T00:00:05Z",
+      }),
+    )
+    http.route(`/api/v1/runs/${RUN_ID}/jobs`, { ...JOBS, jobs: [JOBS.jobs[0]!, ...parallel] })
+    renderApp(<Harness run={COMPLETED_RUN} />, { stub: http })
+    const buildBars = await Promise.all(
+      [4, 5].map((id) => screen.findByRole("button", { name: new RegExp(`\\(job ${id}\\)`) })),
+    )
+    const fetchRow = screen.getByRole("button", { name: /^fetch1$/ })
+    const buildRow = screen.getByRole("button", { name: /^build2$/ })
+    const buildRowTop = parseFloat(fetchRow.style.height)
+    const firstLaneTop = Math.min(...buildBars.map((bar) => parseFloat(bar.style.top)))
+    const firstLaneCentre = firstLaneTop + LANE_PX / 2 - buildRowTop
+    const wrapper = buildRow.firstElementChild as HTMLElement
+    expect(firstLaneCentre).toBe(8)
+    expect(parseFloat(wrapper.style.height) / 2).toBe(firstLaneCentre)
+    expect((fetchRow.firstElementChild as HTMLElement).style.height).toBe("24px")
   })
 
   describe("glance and peek", () => {

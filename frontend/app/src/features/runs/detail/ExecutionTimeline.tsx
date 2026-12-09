@@ -179,6 +179,7 @@ export function ExecutionTimeline({
       <div className="w-40 shrink-0">
         <div className={cn("sticky top-0 z-raised bg-background", headerClass)} />
         {rows.map((row, index) => {
+          const rowLayout = layout.rows[index]!
           const pressed =
             selectedRow === row.depth ||
             (picked !== null && rowIndex.get(picked.snakemake_job_id) === index)
@@ -192,10 +193,13 @@ export function ExecutionTimeline({
                     "flex w-full items-start px-2 text-left font-mono text-xs hover:bg-muted focus-visible:-outline-offset-2",
                     pressed && "bg-muted font-medium",
                   )}
-                  style={{ height: layout.rows[index]!.height }}
+                  style={{ height: rowLayout.height }}
                   onClick={() => onPickRow(row.depth)}
                 >
-                  <span className="flex h-6 w-full min-w-0 items-center justify-between gap-2">
+                  <span
+                    className="flex w-full min-w-0 items-center justify-between gap-2"
+                    style={{ height: 2 * (rowLayout.firstLaneY - rowLayout.top) }}
+                  >
                     <span className="truncate">{row.label}</span>
                     <span className="text-muted-foreground">{row.count}</span>
                   </span>
