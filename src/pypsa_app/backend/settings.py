@@ -70,6 +70,13 @@ def _limit_default(name: str) -> Any:
     return lambda data: AGENT_LIMIT_DEFAULTS[data["mode"]][name]
 
 
+def runs_enabled_for(
+    *, is_local: bool, exec_runtime: str, backends_file_present: bool
+) -> bool:
+    """Local mode always runs, server needs an exec runtime or a backends file."""
+    return is_local or exec_runtime != "disabled" or backends_file_present
+
+
 # The job kinds a worker can claim, one per business row type.
 JobKind = Literal[
     "run",
@@ -1435,9 +1442,11 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def decide_runs_enabled(self) -> Self:
-        """Local mode always runs, server needs an exec runtime or a backends file."""
-        self._runs_enabled = self.is_local or (
-            self.exec_runtime != "disabled" or self.backends_file_path.exists()
+        """Decide runs once, by `runs_enabled_for`."""
+        self._runs_enabled = runs_enabled_for(
+            is_local=self.is_local,
+            exec_runtime=self.resolved_exec_runtime,
+            backends_file_present=self.backends_file_path.exists(),
         )
         return self
 
@@ -1687,14 +1696,28 @@ class _OverridesInvalidError(Exception):
     """The stored overrides do not validate over the base."""
 
 
+def _carry_runs_decision(instance: Settings, *, carried: bool) -> None:
+    """Keep the installed runs decision on a rebuilt instance, warning when the
+    rebuild would have decided differently."""
+    if instance.runs_enabled != carried:
+        direction = "on" if instance.runs_enabled else "off"
+        logger.warning(
+            "Runs would switch %s with these settings; restart the server to apply it",
+            direction,
+        )
+    instance._runs_enabled = carried  # noqa: SLF001
+
+
 def install_layered(overrides: Mapping[str, Any], *, at_boot: bool) -> Settings:
     """Build defaults, then the overrides that may apply, then the base, and
     install the result.
 
     Unknown, `boot`, pinned and out-of-scope overrides are dropped with a warning.
     On a rebuild (`at_boot=False`) `restart` fields keep the values the process
-    started with. An override set that fails validation falls back to the base at
-    boot and leaves the installed model in place on a rebuild.
+    started with, and so does `runs_enabled`: the routes and the worker were set
+    up for it, so a differing new decision only warns that a restart applies it.
+    An override set that fails validation falls back to the base at boot and
+    leaves the installed model in place on a rebuild.
     """
     global _installed, _overrides, _boot_restart  # noqa: PLW0603
     try:
@@ -1703,6 +1726,8 @@ def install_layered(overrides: Mapping[str, Any], *, at_boot: bool) -> Settings:
         if not at_boot:
             return current()
         instance, applied = Settings(**_base), {}
+    if not at_boot:
+        _carry_runs_decision(instance, carried=current().runs_enabled)
     _installed = instance
     _overrides = applied
     if at_boot:

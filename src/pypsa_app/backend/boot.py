@@ -81,7 +81,7 @@ async def _sync_backends() -> None:
     """Sync configured backends into the DB."""
     if settings.is_local:
         logger.info("Local runs enabled, executing from the jobs table")
-    elif settings.exec_runtime != "disabled":
+    elif settings.exec_active:
         logger.info("Server-mode runs enabled, executing on the exec host")
 
     db = new_session()

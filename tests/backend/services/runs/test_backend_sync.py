@@ -9,12 +9,15 @@ The lifespan assertion (a real `create_app` run syncing the rows) lives in
 `test_run_reconcile.py`, extending its existing lifespan test.
 """
 
+from pathlib import Path
+
 import pytest
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from pypsa_app.backend.errors import UnavailableError
 from pypsa_app.backend.models import BackendType, ComputeBackendRow
+from pypsa_app.backend.services import runtime_settings
 from pypsa_app.backend.services.runs.access import default_backend
 from pypsa_app.backend.services.runs.backend_sync import (
     LOCAL_BACKEND_NAME,
@@ -259,3 +262,43 @@ def test_load_configured_backends_fails_on_an_explicit_missing_file(
 
     with pytest.raises(UnavailableError, match="does not exist"):
         load_configured_backends(db)
+
+
+@pytest.mark.parametrize(
+    ("overrides", "has_sentinel"),
+    [
+        ({"mode": "server", "exec_runtime": "disabled"}, False),
+        ({"mode": "server", "exec_runtime": "unsafe-process"}, True),
+        ({"mode": "local"}, True),
+    ],
+)
+def test_load_configured_backends_inserts_the_sentinel_with_a_local_backend(
+    db: Session, overrides: dict[str, object], *, has_sentinel: bool
+) -> None:
+    settings_override(**overrides)
+
+    names = {r.name for r in load_configured_backends(db) if r.is_active}
+
+    assert (LOCAL_BACKEND_NAME in names) is has_sentinel
+
+
+def test_load_configured_backends_follows_a_live_backends_file_edit(
+    db: Session, tmp_path: Path
+) -> None:
+    settings_override(mode="server", exec_runtime="unsafe-process")
+    first = tmp_path / "a.yaml"
+    first.write_text(
+        "backends:\n- {name: first, type: slurm-ssh, host: cluster.invalid}\n"
+    )
+    second = tmp_path / "b.yaml"
+    second.write_text(
+        "backends:\n- {name: second, type: slurm-ssh, host: cluster.invalid}\n"
+    )
+    runtime_settings.write(db, {"backends_file": str(first)}, actor="admin")
+    load_configured_backends(db)
+
+    runtime_settings.write(db, {"backends_file": str(second)}, actor="admin")
+    rows = {r.name: r for r in load_configured_backends(db)}
+
+    assert rows["first"].is_active is False
+    assert rows["second"].is_active is True

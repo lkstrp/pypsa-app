@@ -61,7 +61,7 @@ def load_configured_backends(db: Session) -> list[ComputeBackendRow]:
         msg = f"BACKENDS_FILE={settings.backends_file} does not exist"
         raise UnavailableError(msg)
     specs: list[BackendSpec] = list(load_backends_file(settings.backends_file_path))
-    if settings.resolved_exec_runtime != "disabled":
+    if settings.exec_active:
         specs.insert(0, LocalBackendSpec())
     return sync_backends(db, specs)
 

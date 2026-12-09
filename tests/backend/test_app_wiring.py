@@ -26,6 +26,7 @@ from pypsa_app.backend.jobs_nudge import MemoryJobNudge
 from pypsa_app.backend.main import create_app
 from pypsa_app.backend.migrations import run_migrations
 from pypsa_app.backend.models import Instance, User, UserRole, UserStatus
+from pypsa_app.backend.services import runtime_settings
 from pypsa_app.backend.settings import API_V1_PREFIX, Settings
 from pypsa_app.worker.loop import Worker
 from tests.support.agent_llm import forbid_http, seed_agent_models
@@ -615,3 +616,44 @@ def test_the_lifespan_builds_its_worker_through_the_app_worker_factory(
     with TestClient(app):
         assert isinstance(app.state.worker, IdleWorker)
     assert len(built) == 1
+
+
+def _runs_agree(app: FastAPI) -> tuple[bool, bool]:
+    """`/version`'s runs_enabled and whether a runs route is mounted."""
+    reported = TestClient(app).get(VERSION_PATH).json()["runs_enabled"]
+    mounted = any(p.startswith(f"{API_V1_PREFIX}/runs") for p in paths(app))
+    return reported, mounted
+
+
+def test_runs_stay_off_when_a_backends_file_appears_and_settings_reload(
+    db, tmp_path: Path
+) -> None:
+    app = build_authenticated(data_dir=str(tmp_path))
+    (tmp_path / "backends.yaml").write_text("backends: []\n")
+
+    runtime_settings.reload(db)
+
+    assert _runs_agree(app) == (False, False)
+
+
+def test_runs_stay_off_after_a_live_backends_file_write(db, tmp_path: Path) -> None:
+    app = build_authenticated(data_dir=str(tmp_path))
+    backends = tmp_path / "elsewhere.yaml"
+    backends.write_text("backends: []\n")
+
+    runtime_settings.write(db, {"backends_file": str(backends)}, actor="admin")
+
+    assert _runs_agree(app) == (False, False)
+
+
+def test_runs_stay_on_when_the_backends_file_goes_and_settings_reload(
+    db, tmp_path: Path
+) -> None:
+    backends = tmp_path / "backends.yaml"
+    backends.write_text("backends: []\n")
+    app = build_authenticated(data_dir=str(tmp_path))
+    backends.unlink()
+
+    runtime_settings.reload(db)
+
+    assert _runs_agree(app) == (True, True)
