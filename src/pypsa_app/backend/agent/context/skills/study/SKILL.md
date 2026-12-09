@@ -77,14 +77,14 @@ once whether the user wants anything else charted, then take every bundle
 (initial, fix, refinement, sensitivity) through these steps.
 1. Settle the specs.
 2. `write_bundle`, then `check_study`, fixing every fail until it is clean.
-3. Use `delegate` with agent bundle_reviewer; it reads the checkout, dry-runs
-   the config and checks the cards. Your brief adds only what it cannot see.
-   Without the reviewer (no execution here), skip steps 3-4: the bundle goes unreviewed.
-4. Resolve each blocking finding: edit the bundle, or argue it to the user
-   with the finding's evidence, then delegate again (with the argument in the
-   brief). Any bundle edit makes the review stale.
-5. Present the bundle with the review's summary and findings, `ask` to confirm it
-   as a Submit (default) or Not yet choice; `submit_bundle` only on Submit.
+3. Present the bundle and the check's verdict, and `ask` to confirm it as a
+   Submit (default) or Not yet choice. No review yet: it runs once, on Submit,
+   or earlier only when the user asks for one.
+4. On Submit, use `delegate` with agent bundle_reviewer; it reads the checkout,
+   dry-runs the config and checks the cards. Your brief adds only what it cannot
+   see. Without the reviewer (no execution here) the bundle goes unreviewed.
+5. No blocking finding: `submit_bundle` in the same turn, with the review's summary and findings.
+   A blocking one: submit nothing and say so first; edit the bundle or argue it with its evidence, then `ask` again.
 
 End the turn right after submitting: the session resumes once the run settles.
 
