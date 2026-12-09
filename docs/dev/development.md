@@ -80,22 +80,6 @@ from a spec key to its config key). Adding a model is a new `models/<id>/` direc
 its general twin. Re-anchoring after a fork bump is one line, `workflow.pinned_ref`. A workflow
 without a manifest runs with generic bundle checks.
 
-## Usage-test preflight
-
-Run `uv run python scripts/preflight.py` before a usage test. It only reads, never fixes, and
-prints one table of `ok`, `warn` and `block` rows with the fix next to each failing one. It exits
-1 when anything blocks; `--json` prints the same rows for a harness.
-
-- `repo`, always: the fork checkout, the knowledge registry and its pin, the Python env and
-  frontend bundle, the working tree and `.env`.
-- `instance`, with `--data-dir <dir>` or `--launch <name>` (an entry of the gitignored
-  `.claude/launch.json`): the Alembic revision, the LLM provider, `backends.yaml`, leftover
-  snakemake locks, and a local-mode instance already on the port.
-
-The fork checkout row compares `workflows/pypsa-eur` with the manifest's `pinned_ref`, and blocks
-when the manifest has no pin. `tests/knowledge/test_preflight_real_tree.py` enforces the same rule
-in CI against the shipped registry, while the preflight honours `KNOWLEDGE_DIR`.
-
 ## Frontend gates
 
 **Design lint.** The design system is enforced by `@shadcn/lint`, an AST-based gate folded into
