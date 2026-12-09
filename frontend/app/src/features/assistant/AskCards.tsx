@@ -333,11 +333,15 @@ function NumberBody({ q, values, live, setPick, sole, sendSole }: BodyProps<Numb
     setPick(ready.map(wire))
   }
   const preset = (value: number) => {
+    // A click wins over text typed before it.
+    setTyped(({ [""]: _lone, ...rest }) => rest)
     setPick([String(value)])
   }
   const complete = isPicked(q, { values, touched: true })
   const presets = q.presets ?? []
-  const onPreset = (value: number) => fields.length === 0 && values[0] === String(value)
+  // Typed text means the user typed the value, even when it equals a preset.
+  const onPreset = (value: number) =>
+    fields.length === 0 && !typed[""] && values[0] === String(value)
   const presetPicked = presets.some((p) => onPreset(p.value))
   return (
     <>
