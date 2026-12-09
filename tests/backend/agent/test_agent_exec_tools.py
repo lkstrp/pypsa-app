@@ -33,7 +33,7 @@ from pypsa_app.backend.services.metering.llm import UsageContext, usage_context
 from pypsa_app.backend.services.projects import files
 from pypsa_app.backend.workdir import tree
 from runner.calls.call import ExecResult
-from runner.errors import EnvInstallError
+from runner.errors import EnvInstallError, RuntimeUnavailableError, TransportError
 from tests.support.agent import (
     EXEC_TOOLS,
     deps_for,
@@ -479,6 +479,32 @@ async def test_run_shell_reports_executor_error_as_error_dict(deps: TurnDeps) ->
     result = await exec_tools.run_shell(run_context(deps), "ls")
 
     assert result == {"error": "no VM slot available, try again shortly"}
+
+
+class _RaisingExecutor(BusyExecutor):
+    def __init__(self, exc: Exception) -> None:
+        self.exc = exc
+
+    async def stream(self, call):
+        raise self.exc
+        yield
+
+
+@pytest.mark.parametrize(
+    "exc",
+    [
+        RuntimeUnavailableError("exec-host runtime mismatch"),
+        TransportError("exec-host unreachable"),
+    ],
+)
+async def test_run_shell_reports_exec_host_refusal_as_error_dict(
+    deps: TurnDeps, exc: Exception
+) -> None:
+    deps.exec = replace(deps.exec, executor=_RaisingExecutor(exc))
+
+    result = await exec_tools.run_shell(run_context(deps), "ls")
+
+    assert result == {"error": str(exc)}
 
 
 async def test_dry_run_reports_executor_error_as_error_dict(

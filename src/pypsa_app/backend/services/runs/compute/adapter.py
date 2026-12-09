@@ -206,6 +206,17 @@ class ComputeAdapter:
             raise
         self._started = True
 
+    async def _start_for_management(self) -> None:
+        """Start the shell for a verb that starts no work, past a runtime mismatch.
+
+        Status, tail, usage, cancel and delete must still reach the host that
+        owns a job. The shell stays unverified, so its work verbs re-probe.
+        """
+        try:
+            await self.start()
+        except RuntimeUnavailableError as exc:
+            logger.warning("Exec host runtime mismatch, managing jobs only: %s", exc)
+
     async def stop(self) -> None:
         """Stop the shell, also after a failed or in-flight start."""
         task, self._start_task = self._start_task, None
@@ -241,7 +252,7 @@ class ComputeAdapter:
     async def status(self, job_id: str, workdir: str) -> JobStatusResponse:
         require_valid_workdir(workdir)
         with _map_errors():
-            await self.start()
+            await self._start_for_management()
             return await self._shell.status(job_id, workdir)
 
     async def tail(
@@ -254,19 +265,19 @@ class ComputeAdapter:
     ) -> TailResponse:
         require_valid_workdir(workdir)
         with _map_errors():
-            await self.start()
+            await self._start_for_management()
             return await self._shell.tail(job_id, workdir, stream, offset, limit)
 
     async def cancel(self, job_id: str, workdir: str) -> JobStatusResponse:
         require_valid_workdir(workdir)
         with _map_errors():
-            await self.start()
+            await self._start_for_management()
             return await self._shell.cancel(job_id, workdir)
 
     async def delete(self, job_id: str, workdir: str) -> None:
         require_valid_workdir(workdir)
         with _map_errors():
-            await self.start()
+            await self._start_for_management()
             await self._shell.delete(job_id, workdir)
 
     async def usage(
@@ -274,14 +285,22 @@ class ComputeAdapter:
     ) -> list[UsageSample]:
         require_valid_workdir(workdir)
         with _map_errors():
-            await self.start()
+            await self._start_for_management()
             return await self._shell.usage(job_id, workdir, final=final)
 
     async def health(self) -> HealthResponse:
-        """The surface's health payload, `degraded` when unreachable, never raises."""
+        """The health payload, `degraded` if unreachable or mismatched, never raises."""
         try:
             await self.start()
             return await self._shell.health()
+        except RuntimeUnavailableError as exc:
+            logger.warning("Exec host runtime mismatch: %s", exc)
+            return HealthResponse(
+                status="degraded",
+                transport=True,
+                runtime=settings.resolved_exec_runtime,
+                detail=str(exc),
+            )
         except (TransportError, ValueError) as exc:
             logger.warning("Exec host health probe failed", exc_info=True)
             return HealthResponse(
