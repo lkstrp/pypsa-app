@@ -338,6 +338,23 @@ describe("FeedbackDialog", { timeout: 15_000 }, () => {
     })
   })
 
+  it("a failed transcript read keeps the form and sends without a snapshot", async () => {
+    withSession()
+    http.route(`/api/v1/agent/sessions/${SESSION}`, { detail: "boom" }, 500)
+    const user = userEvent.setup()
+    renderDialog("local")
+    await vi.waitFor(
+      () => expect(apiRequests(http).some((r) => r.path.endsWith(SESSION))).toBe(true),
+      SLOW_FIND,
+    )
+    await comment(user, "no transcript")
+    await user.click(screen.getByRole("button", { name: "Send feedback" }))
+
+    const body = await postedBody()
+    expect(body.comment).toBe("no transcript")
+    expect(body.diagnostics.snapshot).toBeNull()
+  })
+
   it("a failed send keeps the draft and shows the console's error", async () => {
     const user = userEvent.setup()
     http.route("/api/v1/feedback", { detail: "Too many reports from this address" }, 429)

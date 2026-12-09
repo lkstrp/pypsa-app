@@ -106,10 +106,12 @@ export function FeedbackDialog({ onOpenChange }: DialogProps<"feedback">) {
   const [error, setError] = useState<string | null>(null)
   const send = useSendFeedback()
   const mode = version?.mode ?? "unknown"
-  // The transcript goes only from local mode, and only when it will be sent.
+  // The transcript goes only from local mode, and only when it will be sent. It is optional:
+  // a failed read sends the report without it instead of replacing the form.
   const { data: view } = useSessionView(
     local && diagnostics ? sessionId : undefined,
     activeProjectId,
+    { throwOnError: false },
   )
 
   const appVersion = version?.version ?? "unknown"
