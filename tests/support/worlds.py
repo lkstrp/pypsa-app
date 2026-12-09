@@ -397,9 +397,7 @@ def door(
     """A project on a hub with a store, and a cluster backend named `slurm`."""
     db, _user, project = store_env
     add_backend(db, "slurm", local=False)
-    fake = install_fake_backend(
-        FakeComputeBackend(shares_storage=False, remote_files={})
-    )
+    fake = install_fake_backend(FakeComputeBackend(shares_storage=False))
     return db, project, fake
 
 

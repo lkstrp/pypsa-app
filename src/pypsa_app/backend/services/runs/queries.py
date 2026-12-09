@@ -175,14 +175,12 @@ def run_response(
         cost=CostBlock.model_validate(asdict(run_cost(db, run.id))),
         core_seconds=run_core_seconds(db, run.id),
         snakemake_args=run.snakemake_args,
-        pull=run.pull,
         keep=run.keep or [],
         callback_url=redacted_callback_url(run.callback_url),
         error=run.error,
         failed_job=(
             RunJobFailure.model_validate(failed_job) if failed_job is not None else None
         ),
-        skipped_paths=run.skipped_paths,
         work=_run_work(db, run),
     )
 

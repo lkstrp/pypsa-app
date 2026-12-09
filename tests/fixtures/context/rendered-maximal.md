@@ -22,7 +22,7 @@ never a script: dispatching runs (`run_config`), writing the
 report (`read_report`, `edit_report`, `save_report`), charts (`create_chart`)
 and refs.
 
-Files may live only on the cluster. `read_file` fetches one up to 1 MiB itself; for a larger file or a directory call `fetch_files`, which reports filling with progress for a background fetch, so call it again to check. Fetch before a script reads the path.
+Files may live only on the cluster. `read_file` fetches one itself; for a directory call `fetch_files`. Fetch before a script reads the path.
 
 Check `git status` and `git diff` first, the tree may carry edits from
 earlier turns. Validate a workflow with `dry_run`, then dispatch it with `run_config`, never the shell, where it is rejected and would time out anyway. While any run on the project is queued
@@ -234,7 +234,7 @@ CRS. band picks a band. classes groups integer codes into labelled classes
 (codes, optional colour; a missing colour takes the shared palette). Window a
 global raster: a full read is slow. Call `describe_file` before drawing a file,
 so the query uses names that exist; a file the hub does not hold yet answers
-with its state and next step (data/ on a remote backend: remote until fetch_files).
+with its state and next step.
 
 Set title, unit and credit in the query: the title says what the figure shows,
 the unit replaces a missing or wrong one, and the credit carries the data

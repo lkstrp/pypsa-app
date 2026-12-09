@@ -28,7 +28,6 @@ LEASE: dict[JobKind, timedelta] = {
     "delivery": timedelta(seconds=30),
     "reconcile": timedelta(seconds=60),
     "clone": timedelta(seconds=60),
-    "fill": timedelta(seconds=60),
     "publish": timedelta(seconds=60),
     "proposal": timedelta(seconds=60),
 }

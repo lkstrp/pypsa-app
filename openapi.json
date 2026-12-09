@@ -8702,21 +8702,6 @@
       "title": "Project Id",
       "type": "string"
      },
-     "pull": {
-      "anyOf": [
-       {
-        "items": {
-         "type": "string"
-        },
-        "type": "array"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "description": "rsync filter patterns, workdir-relative, selecting what a backend that pulls outputs back to the hub brings back. None pulls everything the backend allows.",
-      "title": "Pull"
-     },
      "snakemake_args": {
       "anyOf": [
        {
@@ -9493,34 +9478,6 @@
        }
       ],
       "title": "Published"
-     },
-     "pull": {
-      "anyOf": [
-       {
-        "items": {
-         "type": "string"
-        },
-        "type": "array"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "title": "Pull"
-     },
-     "skipped_paths": {
-      "anyOf": [
-       {
-        "items": {
-         "type": "string"
-        },
-        "type": "array"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "title": "Skipped Paths"
      },
      "snakemake_args": {
       "anyOf": [
@@ -12767,28 +12724,6 @@
    "WorkdirEntryResponse": {
     "description": "One child of a listed workdir directory, keyed by its relative path.",
     "properties": {
-     "bytes_done": {
-      "anyOf": [
-       {
-        "type": "integer"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "title": "Bytes Done"
-     },
-     "bytes_total": {
-      "anyOf": [
-       {
-        "type": "integer"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "title": "Bytes Total"
-     },
      "kind": {
       "enum": [
        "dir",
@@ -12815,27 +12750,6 @@
        }
       ],
       "title": "Size"
-     },
-     "source": {
-      "anyOf": [
-       {
-        "type": "string"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "title": "Source"
-     },
-     "state": {
-      "default": "present",
-      "enum": [
-       "present",
-       "remote",
-       "filling"
-      ],
-      "title": "State",
-      "type": "string"
      }
     },
     "required": [
@@ -12882,85 +12796,6 @@
      "entries"
     ],
     "title": "WorkdirListingResponse",
-    "type": "object"
-   },
-   "WorkdirRefreshRequest": {
-    "description": "Re-index one source's mirror, or every source when `source` is null.",
-    "properties": {
-     "source": {
-      "anyOf": [
-       {
-        "type": "string"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "title": "Source"
-     }
-    },
-    "title": "WorkdirRefreshRequest",
-    "type": "object"
-   },
-   "WorkdirRefreshResponse": {
-    "description": "The headers of the sources a refresh re-indexed.",
-    "properties": {
-     "sources": {
-      "items": {
-       "$ref": "#/components/schemas/WorkdirSourceResponse"
-      },
-      "title": "Sources",
-      "type": "array"
-     }
-    },
-    "required": [
-     "sources"
-    ],
-    "title": "WorkdirRefreshResponse",
-    "type": "object"
-   },
-   "WorkdirSourceResponse": {
-    "description": "One source's manifest header: the last collect and the last refresh.",
-    "properties": {
-     "indexed_at": {
-      "format": "date-time",
-      "title": "Indexed At",
-      "type": "string"
-     },
-     "name": {
-      "title": "Name",
-      "type": "string"
-     },
-     "refreshed_at": {
-      "anyOf": [
-       {
-        "format": "date-time",
-        "type": "string"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "title": "Refreshed At"
-     },
-     "run_id": {
-      "anyOf": [
-       {
-        "type": "string"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "title": "Run Id"
-     }
-    },
-    "required": [
-     "name",
-     "run_id",
-     "indexed_at"
-    ],
-    "title": "WorkdirSourceResponse",
     "type": "object"
    },
    "WorkflowCloneRequest": {
@@ -15523,7 +15358,7 @@
   },
   "/api/v1/charts/render": {
    "post": {
-    "description": "Draw a chart definition fresh from the networks' current records.\n\n404 for an unknown project, one the caller may not view, or a network path\nthat is no record in it (naming the path); 422 for a definition the union\nrefuses (unknown source or form, invalid query, too many networks) or a\nfacet the form does not draw. A file-bound chart answers a file the hub\ncannot serve with the files door's status and body: 409 for remote, filling\nand live, 413 for too_large, 404 for missing.",
+    "description": "Draw a chart definition fresh from the networks' current records.\n\n404 for an unknown project, one the caller may not view, or a network path\nthat is no record in it (naming the path); 422 for a definition the union\nrefuses (unknown source or form, invalid query, too many networks) or a\nfacet the form does not draw. A file-bound chart answers a file the hub\ncannot serve with the files door's status and body: 409 for live, 404 for\nmissing.",
     "operationId": "render_chart_route_api_v1_charts_render_post",
     "requestBody": {
      "content": {
@@ -17872,65 +17707,9 @@
     ]
    }
   },
-  "/api/v1/projects/{project_id}/workdir/refresh": {
-   "post": {
-    "description": "Re-index one source's files, or every source, keeping the last run's id.\n\nAnswers 409 while a run is live and 404 for an unknown or inactive source.",
-    "operationId": "refresh_project_workdir_api_v1_projects__project_id__workdir_refresh_post",
-    "parameters": [
-     {
-      "description": "Project UUID",
-      "in": "path",
-      "name": "project_id",
-      "required": true,
-      "schema": {
-       "description": "Project UUID",
-       "format": "uuid",
-       "title": "Project Id",
-       "type": "string"
-      }
-     }
-    ],
-    "requestBody": {
-     "content": {
-      "application/json": {
-       "schema": {
-        "$ref": "#/components/schemas/WorkdirRefreshRequest"
-       }
-      }
-     },
-     "required": true
-    },
-    "responses": {
-     "200": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/WorkdirRefreshResponse"
-        }
-       }
-      },
-      "description": "Successful Response"
-     },
-     "422": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/HTTPValidationError"
-        }
-       }
-      },
-      "description": "Validation Error"
-     }
-    },
-    "summary": "Refresh Project Workdir",
-    "tags": [
-     "projects"
-    ]
-   }
-  },
   "/api/v1/projects/{project_id}/workdir/{path}": {
    "get": {
-    "description": "Download a workdir file, or display inline with ?format=text.\n\nA PNG, JPEG, GIF or WebP image is served inline with its image type, so a\nreport can embed it by relative path. A directory downloads as a zip once\nevery file in it is on the hub. A file that lives only on a compute backend\nis fetched first when small. Otherwise the answer\nis an error body with `state`, `size` and `source`: 409 remote, live or filling,\n413 too_large, 404 missing. For a directory `size` is the sum.",
+    "description": "Download a workdir file, or display inline with ?format=text.\n\nA PNG, JPEG, GIF or WebP image is served inline with its image type, so a\nreport can embed it by relative path. A directory downloads as a zip once\nevery file in it is on the hub. A lazy link is fetched into the hub tier\nfirst: 404 when the blob is gone, 503 when the cluster is unreachable. Otherwise\nthe answer is an error body with `state` and `size`: 409 live, 404 missing. For a\ndirectory `size` is the sum.",
     "operationId": "download_project_workdir_file_api_v1_projects__project_id__workdir__path__get",
     "parameters": [
      {
@@ -18943,7 +18722,7 @@
   },
   "/api/v1/runs/{run_id}/outputs/{path}": {
    "get": {
-    "description": "Download an output file, or display inline with ?format=text.\n\nReads the project's current files, not a snapshot of this run. A file that lives\nonly on a compute backend is fetched first when small. Otherwise the answer is an\nerror body with `state`, `size` and `source`: 409 remote or live, 413 too_large,\n404 missing.",
+    "description": "Download an output file, or display inline with ?format=text.\n\nReads the project's current files, not a snapshot of this run. A lazy link is\nfetched into the hub tier first. Otherwise the answer is an error body with\n`state` and `size`: 409 live, 404 missing.",
     "operationId": "download_run_output_api_v1_runs__run_id__outputs__path__get",
     "parameters": [
      {

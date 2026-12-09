@@ -554,11 +554,8 @@ async def test_a_turn_end_requests_a_publish_with_its_message_id(
     turn: _Turn,
     sink: TurnSink,
     engine_db: Session,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(
-        "pypsa_app.backend.services.projects.publish.bucket", lambda: object()
-    )
+    settings_override(mode="server")
     sink.put(TextDelta("x"))
 
     await sink.finish("complete")

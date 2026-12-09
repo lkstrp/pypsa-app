@@ -3,9 +3,9 @@
 ``execute_run`` loads the run row, resolves its ``ComputeBackend`` and drives the run
 through ``prepare``, ``launch``, ``monitor`` and ``finalize``
 (``services/runs/compute/``). ``launch`` and ``monitor`` only observe, the ending is
-computed once as an ``_Outcome`` and ``finalize`` pulls the results back before it
+computed once as an ``_Outcome`` and ``finalize`` settles the outputs before it
 writes the terminal status through the guarded ``transition``, so the run reads RUNNING
-while it is pulled. The reconcile sweep, the cancel service and ``delete_run`` are the
+while they settle. The reconcile sweep, the cancel service and ``delete_run`` are the
 only other terminal writers.
 
 A cancel request is the ``cancel_requested`` flag on the run's open job row, read on
@@ -76,9 +76,9 @@ from pypsa_app.backend.services.runs.status import (
 )
 from pypsa_app.backend.services.runs.tokens import mint_run_token
 from pypsa_app.backend.settings import settings
-from pypsa_app.backend.workdir.manifest import index_source
 from pypsa_app.backend.workdir.paths import exclude_app_dir, is_checkout, project_dir
 from pypsa_app.backend.workdir.record import RECORD_SUFFIX
+from pypsa_app.backend.workflows.profile import retrieved_rows
 from pypsa_app.worker.jobs.attempts import open_attempts
 from pypsa_app.worker.scope import job_scope
 from pypsa_app.worker.timing import REAL, Timing
@@ -197,20 +197,19 @@ class RunSpec:
     workflow_url: str
     configfile: str | None
     snakemake_args: list[str] | None
-    # rsync filter patterns handed to `collect`, workdir-relative, None pulling
-    # everything the backend allows.
-    pull: list[str] | None
     # Workflow-declared cache patterns the backend's push must not delete.
     keep: list[str]
     # The run's plaintext bearer token, None for a run without store writes.
     store_token: str | None = None
-    # The site step proposes the snapshot, so the hub neither collects nor indexes it.
+    # The site step proposes the snapshot, which the hub commits.
     store_mode: bool = False
+    # The project's retrieved roots, handed to an ssh-courier run.
+    retrieved: list[str] = dataclasses.field(default_factory=list)
 
 
 def _store_mode(*, shares_storage: bool) -> bool:
     """Whether the run's outputs reach the hub as a proposal from its site."""
-    return settings.store_bucket_enabled and not shares_storage
+    return not shares_storage
 
 
 def _convert_stop(exc: BaseException) -> BaseException:
@@ -247,8 +246,8 @@ def _spec_from(run: Run) -> RunSpec:
         workflow_url=run.workflow,
         configfile=run.configfile,
         snakemake_args=run.snakemake_args,
-        pull=run.pull,
         keep=run.keep or [],
+        retrieved=list(retrieved_rows(project)),
     )
 
 
@@ -288,6 +287,8 @@ def _job_create(spec: RunSpec) -> JobCreate:
                 project_id=str(spec.project_id),
                 exclude=settings.store_exclude,
                 lazy=[f"*{RECORD_SUFFIX}"],
+                courier="bucket" if settings.store_bucket_enabled else "ssh",
+                retrieved=spec.retrieved,
             )
             if spec.store_mode
             else None
@@ -593,10 +594,10 @@ class _Ending(Enum):
     """How an ending is carried out."""
 
     SETTLE = auto()
-    # The worker is stopping, so no cancel, pull or terminal write and the job stays
-    # live for the adopter.
+    # The worker is stopping, so no cancel, output settling or terminal write and the
+    # job stays live for the adopter.
     SKIP_RELEASED = auto()
-    # A fresh run settled before launch created anything to stop or pull.
+    # A fresh run settled before launch created anything to stop or settle.
     SKIP_NOTHING_CREATED = auto()
 
 
@@ -615,13 +616,15 @@ class _Outcome:
     status: RunStatus  # target of the run's one terminal transition
     exit_code: int | None = None
     reason: str | None = None
-    stop_job: bool = False  # the job may still be live, so cancel it before the pull
+    stop_job: bool = (
+        False  # the job may still be live, so cancel it before its outputs settle
+    )
     from_job: bool = False  # backend-reported, so `started_at` is backfilled
     ending: _Ending = _Ending.SETTLE
     reraise: bool = False  # the caught exception propagates once the row is settled
     # A push could have happened (a fresh run reached `launch`, or the job was
-    # adopted), so the outputs are pulled back.
-    pull: bool = True
+    # adopted), so its outputs are settled.
+    settle_outputs: bool = True
     # Set only for a job-reported ending.
     telemetry_missing: bool | None = None
 
@@ -677,7 +680,7 @@ def _outcome_for(exc: BaseException, *, phase: _Phase, adoption: bool) -> _Outco
     return replace(
         _ending_for(exc, phase=phase, adoption=adoption),
         reraise=not swallowed,
-        pull=pushable,
+        settle_outputs=pushable,
     )
 
 
@@ -739,23 +742,6 @@ def _convert_outputs(spec: RunSpec) -> None:
         )
 
 
-async def _write_manifest(spec: RunSpec, backend: ComputeBackend) -> None:
-    """Index the backend's mirror and record it in the project's manifest.
-
-    Best effort: a failure is logged and the run settles the same.
-    """
-    try:
-        await index_source(
-            backend,
-            spec.workdir,
-            spec.backend_name,
-            str(spec.run_id),
-            settings.files_index_hash_budget,
-        )
-    except Exception:
-        logger.warning("Indexing run %s's files failed", spec.run_id, exc_info=True)
-
-
 async def _deliver_proposal(spec: RunSpec, backend: ComputeBackend) -> ProposalState:
     """Deliver the site's proposal and settle the hub's view of a delivered one.
 
@@ -778,54 +764,23 @@ async def _deliver_proposal(spec: RunSpec, backend: ComputeBackend) -> ProposalS
     return state
 
 
-async def _pull(
-    spec: RunSpec, backend: ComputeBackend, outcome: _Outcome
-) -> tuple[_Outcome, list[str] | None, str | None]:
-    """Collect, index and convert a run's outputs, returning the outcome a pull failure
-    amends, the skipped paths and the failure."""
-    pull_failure: str | None = None
-    skipped_paths: list[str] | None = None
-    try:
-        collect_result = await backend.collect(
-            str(spec.run_id), str(spec.workdir), spec.pull
-        )
-        skipped_paths = collect_result.skipped_paths
-    except DomainError as exc:
-        logger.warning("Pull failed for run %s", spec.run_id, exc_info=True)
-        pull_failure = f"pull failed: {exc.detail}"
-        if outcome.status is RunStatus.COMPLETED:
-            outcome = replace(outcome, status=RunStatus.FAILED, reason=pull_failure)
-        else:
-            reason = (
-                f"{outcome.reason}; {pull_failure}" if outcome.reason else pull_failure
-            )
-            outcome = replace(outcome, reason=reason)
-    if not backend.shares_storage:
-        await _write_manifest(spec, backend)
-    await asyncio.to_thread(_convert_outputs, spec)
-    return outcome, skipped_paths, pull_failure
-
-
 async def finalize(
     spec: RunSpec, backend: ComputeBackend, outcome: _Outcome
 ) -> RunStatus | None:
-    """Pull the run's outputs back, then write the terminal and fire the callback.
+    """Settle the run's outputs, then write the terminal and fire the callback.
 
     The one terminal writer of the run body, through a guarded `transition` so only the
     winner's callback fires. Returns the row's settled status, None if it vanished.
 
-    `backend.collect` runs first whenever `outcome.pull` is set, the run staying RUNNING
-    until it returns. A `DomainError` from it turns a COMPLETED run FAILED and is
-    appended to any other status's reason. Anything else propagates with no terminal
-    write, leaving the row RUNNING for the adopting worker.
+    Whenever `outcome.settle_outputs` is set the run stays RUNNING while its outputs
+    settle: a store-mode run delivers its site's proposal, any other converts the
+    networks in the hub workdir.
     """
-    pull_failure: str | None = None
-    skipped_paths: list[str] | None = None
     proposal: ProposalState | None = None
-    if outcome.pull and spec.store_mode:
+    if outcome.settle_outputs and spec.store_mode:
         proposal = await _deliver_proposal(spec, backend)
-    elif outcome.pull:
-        outcome, skipped_paths, pull_failure = await _pull(spec, backend, outcome)
+    elif outcome.settle_outputs:
+        await asyncio.to_thread(_convert_outputs, spec)
 
     with stop_deferred():
         with new_session() as db:
@@ -840,8 +795,6 @@ async def finalize(
                 exit_code=outcome.exit_code,
                 backfill_started=outcome.from_job,
             )
-            if skipped_paths is not None:
-                run.skipped_paths = skipped_paths
             if (
                 outcome.telemetry_missing is not None
                 and run.status is not RunStatus.CANCELLED
@@ -863,10 +816,6 @@ async def finalize(
             db.commit()
             settled = run.status
             pending = won.callback if won else None
-        if pull_failure is not None and won is None:
-            logger.warning(
-                "Run %s was settled elsewhere; its %s", spec.run_id, pull_failure
-            )
         send_pending(pending)
         _gate.settled = True
     return settled
@@ -875,17 +824,18 @@ async def finalize(
 async def _epilogue(
     spec: RunSpec, backend: ComputeBackend, outcome: _Outcome
 ) -> RunStatus | None:
-    """Carry out an ending by stopping the job if needed, pulling and writing the
-    terminal.
+    """Carry out an ending by stopping the job if needed, settling outputs and writing
+    the terminal.
 
-    The stop runs before the pull since `ComputeBackend.cancel` blocks until the job is
-    terminal.
+    The stop runs before outputs settle since `ComputeBackend.cancel` blocks until the
+    job is terminal.
     """
     if outcome.ending is not _Ending.SETTLE:
         return None
     if outcome.stop_job:
         await _best_effort_cancel(spec, backend)
-    # Before `finalize`, whose pull and teardown outlive what the final sample reads.
+    # Before `finalize`, whose output settling and teardown outlive what the final
+    # sample reads.
     with new_session() as db:
         run = db.get(Run, spec.run_id)
         if run is not None:
@@ -1040,7 +990,7 @@ def _restore_workdir(run_id: uuid.UUID, *, eager: bool, store_mode: bool) -> boo
                 db.commit()
 
     try:
-        if store_mode and unpublished:
+        if store_mode and (unpublished or not settings.store_bucket_enabled):
             # So agent edits and uploads reach the version the cluster materialises.
             publish_project(project_id)
         ensure_current(project_id, progress=progress, own_run=run_id, eager=eager)

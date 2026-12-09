@@ -51,6 +51,14 @@ project consumes the requests under the project row lock, so a change between a 
 marking done is never lost. The hub drives the snapshot library in-process; the HTTP routes under `/api/v1/store/projects/<id>/snapshots`
 exist for phase 2 and #790.
 
+**Local mode.** With no bucket the hub runs the same code over the plain directory store under
+`store_dir`. A publish copies each blob into that tier (never a hardlink, so the workdir file stays
+writable), and `ensure_current` brings a workdir to the current version: rows of at least
+`store_lazy_min_bytes` are links into the tier, smaller rows are copies. A registered folder
+gets copies only, and no file for a retrieved-root row whose blob the tier lacks; its publish
+carries such an absent row into the next version unchanged. `request_publish` stays a no-op in
+local mode, so edits between cluster runs stay unversioned.
+
 **Pending.** A change not yet published is pending. `Run.published` is `false` for a run whose
 publish is pending, `true` once it is in the snapshot, and null for a run that never touched the
 workdir, which never blocks. While a project's latest run is unpublished, creating a new run

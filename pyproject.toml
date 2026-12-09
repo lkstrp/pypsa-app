@@ -199,6 +199,7 @@ markers = [
     "integration: needs the running compose stack",
     "kvm: boots microVMs, needs /dev/kvm and a guest image",
     "slurm: needs the Slurm fixture container in the test stack",
+    "slurm_local: needs the Slurm fixture container behind a local-mode hub, STACK=slurm-local",
     "scale: statistics over a full-year hourly record, run by the nightly workflow",
     "benchmark: timed read-path cases with budgets, run by the nightly workflow",
     "slow: a correctness test too heavy for the PR gate, excluded by default",

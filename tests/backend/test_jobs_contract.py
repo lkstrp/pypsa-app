@@ -477,7 +477,7 @@ def test_a_job_with_a_future_run_after_is_not_claimable_until_it_passes(
     assert _claim(engine_db) is not None
 
 
-@pytest.mark.parametrize("kind", ["publish", "run", "fill"])
+@pytest.mark.parametrize("kind", ["publish", "run"])
 def test_backoff_doubles_from_thirty_seconds_and_caps_at_ten_minutes(kind) -> None:
     for attempts, base in [(1, 30), (2, 60), (3, 120), (5, 480), (6, 600), (12, 600)]:
         for _ in range(50):

@@ -151,15 +151,17 @@ async def test_a_run_with_cache_hit_jobs_writes_what_the_backend_reports(
 
 async def test_the_final_sample_is_taken_before_finalize(db: Session) -> None:
     run = _run(db)
-    fake = FakeComputeBackend([EXITED], usage_samples=[[_sample(7)]])
-    at_collect: list[list[str]] = []
-    fake.on_collect = lambda: at_collect.append(list(fake.events))
+    fake = FakeComputeBackend(
+        [EXITED], usage_samples=[[_sample(7)]], shares_storage=False
+    )
+    at_proposal: list[list[str]] = []
+    fake.on_proposal = lambda: at_proposal.append(list(fake.events))
     install_fake_backend(fake)
 
     await _execute(run)
 
     assert fake.usage_calls[-1][2] is True
-    assert at_collect == [["usage", "usage-final"]]
+    assert at_proposal == [["usage", "usage-final"]]
 
 
 async def test_the_final_sample_is_taken_on_cancel(db: Session) -> None:

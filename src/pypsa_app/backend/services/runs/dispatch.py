@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import logging
 import uuid
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from sqlalchemy import select
@@ -59,9 +59,6 @@ class RunCreateParams:
     workflow: str
     configfile: str | None = None
     snakemake_args: list[str] | None = None
-    pull: list[str] | None = None
-    # Appended to the layout file's `pull` when it declares one (study verify paths).
-    pull_extra: tuple[str, ...] = ()
     callback_url: str | None = None
     agent_session_id: uuid.UUID | None = None
     # A pre-minted id, for a caller that writes files keyed by it before dispatch.
@@ -152,7 +149,6 @@ def _insert_run(
         workflow=params.workflow,
         configfile=params.configfile,
         snakemake_args=params.snakemake_args,
-        pull=params.pull,
         keep=keep,
         callback_url=params.callback_url,
         config_snapshot=config_snapshot,
@@ -200,9 +196,6 @@ async def dispatch_run(
             raise WorkflowNotReadyError
     # Read before the row exists, so a malformed file refuses the create.
     layout = await run_in_threadpool(read_workflow_layout, project)
-    pull = params.pull
-    if pull is None and layout is not None and layout.pull is not None:
-        pull = [*layout.pull, *params.pull_extra]
     keep = layout.keep if layout is not None else []
 
     # Captured at dispatch so the job executes against what the user submitted.
@@ -220,7 +213,7 @@ async def dispatch_run(
         user=user,
         project=project,
         backend=backend,
-        params=replace(params, pull=pull),
+        params=params,
         config_snapshot=config_snapshot,
         keep=keep,
     )

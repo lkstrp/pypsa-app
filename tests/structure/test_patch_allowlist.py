@@ -41,7 +41,6 @@ BOUNDARY: frozenset[tuple[str, str]] = frozenset(
         ("pypsa_app.backend.utils.validation.socket", "getaddrinfo"),
         # The process-cached S3 client, swapped for a moto-backed one.
         ("pypsa_app.backend.services.store.access", "bucket"),
-        ("pypsa_app.backend.services.projects.publish", "bucket"),
     }
 )
 
@@ -110,9 +109,7 @@ GRANDFATHERED: dict[tuple[str, str], int] = {
     ("pypsa_app.backend.services.projects.publish", "publish_project"): 1,
     ("pypsa_app.backend.services.projects.workflow", "clone_state"): 1,
     ("pypsa_app.backend.services.projects.workflow", "resolve_clone"): 1,
-    ("pypsa_app.backend.services.runs.compute", "ls_files"): 1,
     ("pypsa_app.backend.services.runs.compute", "ssh_control_root"): 1,
-    ("pypsa_app.backend.services.runs.compute.adapter.ComputeAdapter", "collect"): 1,
     ("pypsa_app.backend.services.runs.dispatch", "ensure_current"): 3,
     ("pypsa_app.backend.services.runs.job_logs", "time"): 2,
     ("pypsa_app.backend.services.runs.logs", "LOG_POLL_INTERVAL"): 3,

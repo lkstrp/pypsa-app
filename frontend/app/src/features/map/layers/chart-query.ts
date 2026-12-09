@@ -4,7 +4,7 @@ import type { ChartDefinition } from "@/lib/api/types"
 import type { LayerInstance, LoadContext, QueryOptions } from "./contract"
 import type { LayerSource } from "./source"
 
-/** The 5 s re-ask while a file is still filling to the hub. */
+/** The 5 s re-ask while a run holds a file live. */
 export const POLL_MS = 5000
 
 interface ChartParams {

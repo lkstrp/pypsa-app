@@ -10,9 +10,11 @@ import pytest
 
 from runner.plugin.pypsa_app_snapshot import Producer, StoreError, publish
 from runner.plugin.pypsa_app_snapshot.__main__ import main
+from runner.plugin.pypsa_app_snapshot.client import BlobMissing, RowsFileStore
 from runner.plugin.pypsa_app_snapshot.site import deliver, materialise_site, propose
 from runner.plugin.pypsa_app_snapshot.walk import tier_object
 from tests.support.fakes.storeapi import PROJECT, TOKEN
+from tests.support.site_tier import stock
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -249,3 +251,197 @@ def test_cli_delivers_with_a_host_and_token(
 
     assert code == 0
     assert (control / "delivered.json").exists()
+
+
+def rows_file(
+    path: Path,
+    files: dict[str, bytes],
+    meta: dict[str, dict[str, int]] | None = None,
+) -> Path:
+    """A rows file with the JSON shape of `GET /projects/{id}/snapshots/current`."""
+    path.write_text(
+        json.dumps(
+            {
+                "version": 3,
+                "base_version": 2,
+                "cause": "write",
+                "files": [
+                    {
+                        "path": rel,
+                        "hash": sha(data),
+                        "size": len(data),
+                        "mtime_ns": None,
+                        "mode": None,
+                        **(meta or {}).get(rel, {}),
+                    }
+                    for rel, data in files.items()
+                ],
+            }
+        )
+    )
+    return path
+
+
+def test_rows_file_store_serves_rows_and_refuses_the_rest(
+    tmp_path: Path,
+) -> None:
+    store = RowsFileStore(rows_file(tmp_path / "rows.json", {"a.txt": b"alpha"}))
+
+    snapshot = store.snapshot(None)
+
+    assert snapshot is not None
+    assert [f.path for f in snapshot.files] == ["a.txt"]
+    with pytest.raises(BlobMissing):
+        store.fetch(sha(b"alpha"), tmp_path / "out")
+    with pytest.raises(StoreError):
+        store.request_upload(sha(b"alpha"), 5)
+    with pytest.raises(StoreError):
+        store.publish(snapshot.header, snapshot.files)
+
+
+def test_materialise_from_a_rows_file_yields_the_tree_and_the_base(
+    workdir: Path, tier: Path, tmp_path: Path
+) -> None:
+    files = {"a.txt": b"alpha", "d/b.txt": b"beta"}
+    stock(tier, b"alpha")
+    stock(tier, b"beta")
+    rows = rows_file(tmp_path / "rows.json", files)
+
+    version = materialise_site(workdir, tier, RowsFileStore(rows))
+
+    assert version == 3
+    assert (workdir / "a.txt").read_bytes() == b"alpha"
+    assert (workdir / "d/b.txt").read_bytes() == b"beta"
+    assert (workdir / ".pypsa-app" / "state" / "base.json").exists()
+
+
+def test_a_missing_blob_under_a_retrieved_prefix_leaves_the_path_absent(
+    workdir: Path, tier: Path, tmp_path: Path
+) -> None:
+    stock(tier, b"alpha")
+    rows = rows_file(tmp_path / "rows.json", {"a.txt": b"alpha", "results/o.nc": b"o"})
+
+    code = main(
+        [
+            *["materialise", "--workdir", str(workdir), "--tier", str(tier)],
+            *["--rows", str(rows), "--retrieved", "results"],
+        ]
+    )
+
+    assert code == 0
+    assert (workdir / "a.txt").read_bytes() == b"alpha"
+    assert not (workdir / "results/o.nc").is_symlink()
+    assert not (workdir / "results/o.nc").exists()
+
+
+def test_a_missing_retrieved_blob_keeps_a_copy_sharing_its_hash(
+    workdir: Path, tier: Path, tmp_path: Path
+) -> None:
+    stock(tier, b"same")
+    first = rows_file(
+        tmp_path / "rows1.json",
+        {"run.sh": b"same"},
+        {"run.sh": {"mode": 0o755, "mtime_ns": 1_000_000_000}},
+    )
+    materialise_site(workdir, tier, RowsFileStore(first))
+    tier_object(tier, sha(b"same")).unlink()
+    rows = rows_file(
+        tmp_path / "rows2.json",
+        {"run.sh": b"same", "results/o": b"same"},
+        {"run.sh": {"mode": 0o755, "mtime_ns": 1_000_000_000}},
+    )
+
+    code = main(
+        [
+            *["materialise", "--workdir", str(workdir), "--tier", str(tier)],
+            *["--rows", str(rows), "--retrieved", "results"],
+        ]
+    )
+
+    assert code == 0
+    assert (workdir / "run.sh").read_bytes() == b"same"
+    assert not (workdir / "results/o").exists()
+
+
+def test_a_kept_optional_copy_survives_its_missing_blob(
+    workdir: Path, tier: Path, tmp_path: Path
+) -> None:
+    stock(tier, b"same")
+    meta = {"results/o": {"mode": 0o755, "mtime_ns": 1_000_000_000}}
+    rows = rows_file(tmp_path / "rows.json", {"results/o": b"same"}, meta)
+    materialise_site(workdir, tier, RowsFileStore(rows), retrieved=["results"])
+    tier_object(tier, sha(b"same")).unlink()
+
+    materialise_site(workdir, tier, RowsFileStore(rows), retrieved=["results"])
+
+    assert (workdir / "results/o").read_bytes() == b"same"
+
+
+def test_the_missing_blob_error_names_the_required_path(
+    workdir: Path,
+    tier: Path,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    rows = rows_file(tmp_path / "rows.json", {"results/x": b"same", "a.txt": b"same"})
+
+    code = main(
+        [
+            *["materialise", "--workdir", str(workdir), "--tier", str(tier)],
+            *["--rows", str(rows), "--retrieved", "results"],
+        ]
+    )
+
+    assert code == 1
+    assert "for a.txt is not in the site tier" in capsys.readouterr().err
+
+
+def test_a_missing_blob_elsewhere_exits_nonzero_with_the_message(
+    workdir: Path,
+    tier: Path,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    rows = rows_file(tmp_path / "rows.json", {"a.txt": b"alpha"})
+
+    code = main(
+        [
+            *["materialise", "--workdir", str(workdir), "--tier", str(tier)],
+            *["--rows", str(rows), "--retrieved", "results"],
+        ]
+    )
+
+    assert code == 1
+    assert (
+        f"materialise: blob {sha(b'alpha')} for a.txt is not in the site tier"
+        in capsys.readouterr().err
+    )
+
+
+def test_an_existing_mirror_file_is_adopted_into_the_tier(
+    workdir: Path, tier: Path, tmp_path: Path
+) -> None:
+    put(workdir, "a.txt", b"alpha")
+    rows = rows_file(tmp_path / "rows.json", {"a.txt": b"alpha"})
+
+    materialise_site(workdir, tier, RowsFileStore(rows))
+
+    assert tier_object(tier, sha(b"alpha")).read_bytes() == b"alpha"
+    assert (workdir / "a.txt").read_bytes() == b"alpha"
+
+
+def test_propose_runs_without_a_host_or_token(
+    workdir: Path, tier: Path, tmp_path: Path
+) -> None:
+    put(workdir, "a.txt", b"alpha")
+    control = tmp_path / "control"
+
+    code = main(
+        [
+            *["propose", "--workdir", str(workdir), "--tier", str(tier)],
+            *["--control", str(control), "--project", PROJECT, "--run-id", "r1"],
+        ]
+    )
+
+    assert code == 0
+    assert (control / "proposal.json").exists()

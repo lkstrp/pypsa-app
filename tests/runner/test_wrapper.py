@@ -830,6 +830,29 @@ class TestSiteStepScript:
         assert with_tier == (GOLDEN / "wrapper_no_site_store.sh").read_text()
         assert bare == (GOLDEN / "wrapper_no_site_store_no_tier.sh").read_text()
 
+    def _ssh(self, **overrides):
+        store = SiteStore(
+            project_id="proj",
+            exclude=["tmp/*"],
+            lazy=["big/*"],
+            courier="ssh",
+            retrieved=["data", "cutouts"],
+        )
+        return self._site(site_store=store, store_host="", **overrides)
+
+    def test_the_ssh_courier_matches_its_golden(self):
+        assert self._ssh() == (GOLDEN / "wrapper_site_store_ssh.sh").read_text()
+
+    def test_the_ssh_courier_has_no_host_token_or_proposal_script(self):
+        script = self._ssh()
+        assert "--host" not in script
+        assert "--token-file" not in script
+        assert "proposal.sh" not in script
+        assert '--rows "$CTL/snapshot.json"' in script
+        assert "--retrieved data --retrieved cutouts" in script
+        assert script.count(" propose ") == 1
+        assert "|| true" in script[script.index(" propose ") :]
+
     def test_materialises_between_the_probe_and_snakemake(self):
         script = self._site()
         probe = script.index(f"import {PLUGIN_MODULE}")

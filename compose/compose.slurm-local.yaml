@@ -1,0 +1,35 @@
+# Local-mode hub on the Slurm fixture cluster, opt-in via `STACK=slurm-local`.
+# Stacks on compose.slurm.yaml. Run scripts/build_slurm_fixture.sh first, then
+# `make slurm-fixture && STACK=slurm-local make test-stack-up`.
+
+services:
+  # Local mode refuses the server-only settings the base, dev and test files set,
+  # so each is removed here. A local api binds loopback unless told otherwise.
+  api:
+    command: ["pypsa-app", "--host", "0.0.0.0", "--no-browser"]
+    # .env carries the exec host's runtime and secret, server-only settings.
+    env_file: !reset []
+    environment: !override
+      MODE: local
+      DATA_DIR: /data
+      STORE_DIR: /data/store
+      BACKENDS_FILE: /etc/pypsa-app/backends.yaml
+      SLURM_FIXTURE_USER: hpc
+      # A placeholder upstream the courier does not rely on: the hub serves no
+      # store routes in local mode, so the cluster's lookups miss and it falls
+      # back to its own tier.
+      UPSTREAM_URL: http://localhost:${APP_PORT:-8000}
+    depends_on: !override
+      slurm:
+        condition: service_healthy
+
+  # Local mode runs its worker inside the api process, so the server worker has no
+  # place here.
+  worker: !reset null
+  postgres: !reset null
+  redis: !reset null
+  garage: !reset null
+  garage-init: !reset null
+  dex: !reset null
+  fakellm: !reset null
+  exec-host: !reset null

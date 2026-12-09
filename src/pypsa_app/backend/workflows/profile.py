@@ -107,3 +107,11 @@ def result_pattern(profile: WorkflowProfile) -> re.Pattern[str] | None:
         last = match.end()
     parts.append(re.escape(template[last:]))
     return re.compile("".join(parts))
+
+
+def retrieved_rows(project: "Project") -> tuple[str, ...]:
+    """The project's retrieved roots as relative path prefixes, from its profile."""
+    profile = profile_for_project(project)
+    if profile is None:
+        return ()
+    return tuple(root.strip("/") for root in profile.retrieved_inputs)

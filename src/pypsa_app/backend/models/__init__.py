@@ -35,9 +35,6 @@ from pypsa_app.backend.models.networks import (
     VerdictKind,
 )
 from pypsa_app.backend.models.projects import (
-    OPEN_FILL_STATUSES,
-    FileFill,
-    FillStatus,
     Project,
     ProjectMember,
     ProjectRole,
@@ -70,7 +67,6 @@ from pypsa_app.backend.models.wallets import HolderKind, Wallet
 
 __all__ = [
     "DEFAULT_SESSION_NAME",
-    "OPEN_FILL_STATUSES",
     "OPEN_STATUSES",
     "AgentCatalogueState",
     "AgentMessage",
@@ -85,8 +81,6 @@ __all__ = [
     "EntryOrigin",
     "FederatedIdentity",
     "Feedback",
-    "FileFill",
-    "FillStatus",
     "HolderKind",
     "Instance",
     "Job",

@@ -16,7 +16,7 @@ export function useLayerStates(
       throwOnError: false,
       refetchInterval: (q: { state: { error: unknown } }) => {
         const state = fileState(q.state.error)?.state
-        return state === "filling" || state === "live" ? POLL_MS : false
+        return state === "live" ? POLL_MS : false
       },
     })),
     combine: (results) =>

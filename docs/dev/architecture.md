@@ -112,7 +112,7 @@ The chart pipeline end to end: [charts.md](charts.md).
 - Type: `forbidden`
 - Source: `pypsa_app`
 - Forbidden: `runner.backend`, `runner.transport`, `runner.transports`, `runner.config`, `runner.vm`, `runner.exechost.app`, `runner.exechost.settings`, `runner.exechost.__main__`
-- Open surface: `runner.calls`, `runner.contentstore`, `runner.control`, `runner.envstore`, `runner.errors`, `runner.events`, `runner.exechost`, `runner.git`, `runner.local`, `runner.mirrorfiles`, `runner.models`, `runner.pixi`, `runner.plugin`, `runner.protocols`, `runner.runstate`, `runner.sitetier`, `runner.snakemake_args`, `runner.wrapper`
+- Open surface: `runner.calls`, `runner.contentstore`, `runner.control`, `runner.envstore`, `runner.errors`, `runner.events`, `runner.exechost`, `runner.git`, `runner.local`, `runner.models`, `runner.pixi`, `runner.plugin`, `runner.protocols`, `runner.runstate`, `runner.sitetier`, `runner.snakemake_args`, `runner.wrapper`
 - Ignored imports:
   - `pypsa_app.backend.services.runs.compute -> runner.transports.slurm_ssh`
   - `pypsa_app.backend.services.runs.compute -> runner.transports.ssh`
@@ -455,7 +455,7 @@ Agent-facing services: sessions, turns, reports, artifacts.
 - `chart_readback.py`: Read back a chart's definition: a chat chart, a board figure or a report chart.
 - `exec_view.py`: The exec view a turn executes against.
 - `feedback.py`: Feedback service: rate/clear a message, submit a report, list and hydrate.
-- `files.py`: The agent's file door: implicit small reads and explicit fetches.
+- `files.py`: The agent's file door: reads and explicit fetches of project files.
 - `fork.py`: Branch a session at an earlier message into a new session on a copied project.
 - `history.py`: Turn a session's message log into the model's history entries.
 - `monitors.py`: The monitor state machine (arm, evaluate, fire, expire, clear, early wake).
@@ -602,8 +602,7 @@ Project lifecycle: listing, creation, deletion, membership, workflow and the loc
 
 - `delete.py`: Project deletion: flag live work, release runs, one row delete, then files.
 - `file_state.py`: Where one path stands at the door.
-- `files.py`: The door to a project's files that may live only on a compute backend.
-- `fill.py`: The one fetch engine and its background driver, the fill.
+- `files.py`: The door to a project's files: the hub tree, whose lazy links fetch on open.
 - `fork.py`: Copy a project for a session fork: database rows, then the working directory.
 - `listing.py`: Project listing: the member page and the admin page.
 - `local.py`: The local-mode doors: adopt a directory or open one network file as a project.
@@ -660,9 +659,10 @@ The protocol's vocabulary is runner's own pydantic models (`JobCreate`, `JobStat
 The shared content store: pointers into the bucket and upload negotiation.
 
 - `access.py`: The bucket as the store services see it.
-- `index.py`: Index objects the hub writes into the bucket next to the database rows.
+- `index.py`: Index objects the hub writes into the blob tier next to the database rows.
 - `pointers.py`: Store pointers: the name to blob mapping behind the plugin's lookups.
 - `snapshots.py`: Snapshots: versioned file sets of a project's workdir, held as pointer rows.
+- `tier.py`: The durable blob tier a commit checks and writes its index into.
 - `uploads.py`: Upload negotiation: presigned PUTs bound to the claimed sha256.
 
 ### src/pypsa_app/backend/services/study
@@ -712,8 +712,7 @@ Model-authored file writes take `services/projects/workdir.write_workdir_file` u
 A git-excluded `.pypsa-app/` inside the workdir holds `.pypsa-app/project.json` and `sessions/<sid>/runs/<run_id>/config.yaml`, the one session file snakemake reads. Only this package names its layout. The database holds every fact the app coordinates on, and the workdir holds only what another party reads as a file. For a provisioned project the `.pypsa-app/` container is created eagerly at project creation, and the session dir at session creation. The workflow checkout is cloned lazily (`clone_workflow`, an init+fetch into the pre-existing container), and only runs and config writes gate on it via `has_workflow`, never study ops. The study lives in rows (`Study`, `StudyRun`), as do reports, so the study tools work before any workflow clone. Listings and file resolution hide every dot-prefixed segment.
 
 - `git.py`: Read-only git access to a project's workflow clone.
-- `layout.py`: The workflow's declared layout: a root ``workdir-layout.yaml`` (``pull``, ``keep``).
-- `manifest.py`: The per-project manifest of backend-only files and the walk for store links.
+- `layout.py`: The workflow's declared layout: a root ``workdir-layout.yaml`` (``keep``).
 - `networks.py`: Records and the sources they convert from, as the workdir holds them.
 - `paths.py`: The project root, the app-owned dir and the files the app keeps under it.
 - `record.py`: The app's write-side door to `datarecord`.
@@ -752,7 +751,6 @@ A job kind counts under the cap of its carrier, the capacity it rides on.
 - `attempts.py`: The attempts count of a kind's open job row, shared by the child entries.
 - `clone.py`: The `clone` job entry: one project's workflow clone, settled on the project row.
 - `delivery.py`: The `delivery` job: the in-loop runner that wakes a session on its monitors.
-- `fill.py`: The `fill` job entry: one fills row run through the fetch engine.
 - `proposal.py`: The `proposal` job entry: re-deliver a cluster run's undelivered proposal.
 - `publish.py`: The `publish` job entry: snapshot a project until no request is left.
 - `reconcile.py`: The `reconcile` job entry: one project's network lifecycle pass.
@@ -796,7 +794,6 @@ VM host checks, guest image resolution, the batch wrapper script, the logger plu
 - `events.py`: Parse the JSONL event stream the logger plugin writes.
 - `git.py`: Git hardening for every git call that touches a workdir.
 - `local.py`: `LocalExec`, the one local executor: runs and tool calls share it.
-- `mirrorfiles.py`: What the mirror's `index` lists and what `fetch` takes and answers.
 - `models.py`: Pydantic models for a job's request and status shapes.
 - `pixi.py`: The pixi version the app pins, where its release assets are downloaded from, and the lock hash that identifies an installed environment.
 - `protocols.py`: The job surface a compute backend drives, SDK-free.
@@ -882,9 +879,7 @@ Transport implementations, local files and process execution exposed eagerly.
 
 The microVM transport lives in `runner.vm`, outside this package, so importing this package never loads the microVM SDK.
 
-- `cache_dedup.py`: The cluster dedup pass over Snakemake's output cache, one shell run per collect.
 - `local_files.py`: Host-side files, commands and the launch window shared by local transports.
-- `mirror_hashes.py`: Which tier serves a mirror file's hash: blob, pointer, memo, then `sha256sum`.
 - `process.py`: Transport that runs commands and touches files on the local machine.
 - `sacct.py`: Parse `sacct -P` output into the run's cumulative `UsageSample`s.
 - `slurm_envs.py`: `RemoteEnvStore`: the cluster pixi envs, installed over a `SlurmSshTransport`.

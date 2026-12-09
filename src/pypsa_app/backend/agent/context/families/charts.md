@@ -99,7 +99,7 @@ CRS. band picks a band. classes groups integer codes into labelled classes
 (codes, optional colour; a missing colour takes the shared palette). Window a
 global raster: a full read is slow. Call `describe_file` before drawing a file,
 so the query uses names that exist; a file the hub does not hold yet answers
-with its state and next step (data/ on a remote backend: remote until fetch_files).
+with its state and next step.
 
 Set title, unit and credit in the query: the title says what the figure shows,
 the unit replaces a missing or wrong one, and the credit carries the data

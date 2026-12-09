@@ -113,9 +113,6 @@ instructions = family.instructions(
 
 
 _FILE_HINTS = {
-    "filling": (
-        "A background fetch is bringing the file; call create_chart again shortly."
-    ),
     "live": (
         "A run is live; wait for the run to finish, then call create_chart again."
     ),
@@ -126,12 +123,7 @@ def _file_state_result(refusal: CallRefusal) -> dict[str, Any]:
     """The result for an input file the hub cannot serve yet, with the next step."""
     state = refusal.body["state"]
     path = refusal.body["path"]
-    if state == "remote":
-        hint = f"Fetch the file first: fetch_files(['{path}']), then call again."
-    else:
-        hint = _FILE_HINTS.get(
-            state, "The file is unavailable; explain that to the user."
-        )
+    hint = _FILE_HINTS.get(state, "The file is unavailable; explain that to the user.")
     return {"error": str(refusal), "state": state, "path": path, "hint": hint}
 
 

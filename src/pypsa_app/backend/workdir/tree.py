@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, BinaryIO, Literal, NamedTuple
 
 from pypsa_app.backend.errors import (
+    BlobGoneError,
     ForbiddenError,
     NotFoundError,
     UnprocessableError,
@@ -141,11 +142,19 @@ def visible_stat(project: Project, rel_path: str, target: Path) -> tuple[int, in
     return st.st_size, st.st_mtime_ns
 
 
-def _fetch_if_lazy(target: Path) -> None:
-    """Fetch a missing tier blob from the shared store when a fetcher is installed."""
+def _fetch_if_lazy(leaf: Path, target: Path) -> None:
+    """Fetch a missing tier blob when a fetcher is installed.
+
+    A blob gone from every source takes its dangling link with it, the one case
+    that makes the file absent in the tree.
+    """
     digest = _tier_blob_digest(target)
     if digest is not None and _tier_fetcher is not None:
-        _tier_fetcher(digest, None)
+        try:
+            _tier_fetcher(digest, None)
+        except BlobGoneError:
+            leaf.unlink(missing_ok=True)
+            raise
 
 
 def _resolve_guest_target(leaf: Path, raw_target: str) -> Path:
@@ -219,7 +228,7 @@ def resolve_visible(
     if target != leaf:
         if _is_link_root(target):
             if must_exist and fetch and not target.exists():
-                _fetch_if_lazy(target)
+                _fetch_if_lazy(leaf, target)
             if must_exist and not target.exists() and not is_lazy_link(target):
                 msg = f"File not found: {leaf.name}"
                 raise NotFoundError(msg)
@@ -231,7 +240,7 @@ def resolve_visible(
             return _resolve_pseudo_symlink(
                 root, leaf, raw_target, must_exist=must_exist
             )
-        # No second resolve, it would follow a store link a concurrent fill placed.
+        # No second resolve, it would follow a store link a concurrent fetch placed.
         path = leaf
         if must_exist and not path.exists():
             msg = f"File not found: {path.name}"

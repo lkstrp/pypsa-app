@@ -71,6 +71,9 @@ def _authenticate(client: httpx.Client) -> None:
     A warm stack (a re-run, or one the e2e suite already touched) answers 409 to
     setup, which is the expected path rather than an error.
     """
+    version = client.get("/api/v1/version/")
+    if version.status_code == 200 and not version.json()["auth_enabled"]:
+        return  # local mode: the synthetic system user is already signed in
     setup = client.post("/api/v1/auth/setup", json=BOOTSTRAP_USER)
     if setup.status_code == 201:
         return
@@ -223,6 +226,21 @@ def _slurm_backend_id(api: httpx.Client, name: str) -> str:
 @pytest.fixture(scope="session")
 def slurm_backend_id(api: httpx.Client) -> str:
     """The id of the `slurm` compute backend, present only on a `STACK=slurm` stack."""
+    return _slurm_backend_id(api, "slurm")
+
+
+@pytest.fixture(scope="session")
+def slurm_local_backend_id(api: httpx.Client) -> str:
+    """The id of `slurm` on a local-mode hub, present only on `STACK=slurm-local`.
+
+    Skips on a server-mode stack, whose `slurm` backend belongs to the `slurm` suite,
+    unless `PYPSA_APP_TEST_REQUIRE_SLURM=1` says that is itself a failure.
+    """
+    mode = api.get("/api/v1/version/").json()["mode"]
+    if mode != "local":
+        if os.environ.get("PYPSA_APP_TEST_REQUIRE_SLURM") == "1":
+            pytest.fail(f"stack runs in {mode} mode, not local")
+        pytest.skip("stack is not a local-mode hub; boot it with STACK=slurm-local")
     return _slurm_backend_id(api, "slurm")
 
 

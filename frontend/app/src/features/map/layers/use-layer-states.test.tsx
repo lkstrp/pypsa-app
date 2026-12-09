@@ -18,8 +18,7 @@ const type: LayerType<object, string> = {
       queryKey: ["layer-test", source.path],
       queryFn: async () => {
         if (source.path === "boom") throw new Error("boom")
-        if (source.path === "filling")
-          throw new ApiError(409, "", { state: "filling", path: "a.nc" })
+        if (source.path === "live") throw new ApiError(409, "", { state: "live", path: "a.nc" })
         if (source.path === "slow") return new Promise<string>(() => {})
         return `data:${source.path}`
       },
@@ -45,7 +44,7 @@ function wrapper({ children }: { children: ReactNode }) {
 
 describe("useLayerStates", () => {
   it("maps data to ready, errors to state text and the rest to pending", async () => {
-    const instances = [inst("a", "ok"), inst("b", "boom"), inst("c", "filling"), inst("d", "slow")]
+    const instances = [inst("a", "ok"), inst("b", "boom"), inst("c", "live"), inst("d", "slow")]
     const { result } = renderHook(
       () => useLayerStates(registry, instances, { projectId: "p", version: undefined }),
       { wrapper },
@@ -57,7 +56,10 @@ describe("useLayerStates", () => {
     })
     expect(result.current.a).toEqual({ kind: "ready", data: "data:ok" })
     expect(result.current.b).toMatchObject({ text: "boom" })
-    expect(result.current.c).toMatchObject({ text: "Fetching a.nc to the hub", code: "filling" })
+    expect(result.current.c).toMatchObject({
+      text: "A run is live; a.nc is not settled",
+      code: "live",
+    })
     expect(result.current.d).toEqual({ kind: "pending" })
   })
 })

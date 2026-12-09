@@ -54,7 +54,7 @@ binaries (the `backend` Dockerfile stage installs `openssh-client` and `rsync` f
 |---|---|---|
 | `name` | yes | Unique backend name. |
 | `type` | yes | `slurm-ssh`. |
-| `host` | yes | The ssh target's hostname. A pinned login node, not a round-robin alias: `status`/`cancel`/`collect` re-derive everything from that same host's own control files and clock on every call, so a different node on a later connection would see a different (or missing) state. |
+| `host` | yes | The ssh target's hostname. A pinned login node, not a round-robin alias: `status` and `cancel` re-derive everything from that same host's own control files and clock on every call, so a different node on a later connection would see a different (or missing) state. |
 | `user` | no | The ssh user. Absent, ssh's own config and default known_hosts decide, under `BatchMode`. |
 | `key_path` | no | Private key file used to authenticate. Absent, ssh's own config and default known_hosts decide, under `BatchMode`. A leading `~` expands on the app host, alongside `${VAR}`. |
 | `known_hosts` | no | A `known_hosts` file the connection is verified against (`StrictHostKeyChecking=yes`); an unknown or mismatched host key refuses the connection rather than prompting or trusting it. The hostname recorded in this file must match `host` exactly, since that is the name ssh looks up in it (for an ssh config alias, its `HostName`, see Local mode). Absent, ssh's own config and default known_hosts decide, under `BatchMode`. A leading `~` expands on the app host, alongside `${VAR}`. |
@@ -126,7 +126,7 @@ ready there, before the job starts:
 1. **Home probe.** Under the default `~/pypsa-app` root, the first ssh call of a backend is
    `printf %s "$HOME"` on the login node, once per transport, to resolve the `~`. When it prints
    nothing the run fails with `could not resolve the home directory on <host>`.
-2. **Push.** The workdir goes onto its mirror (see Sync excludes below).
+2. **Stage.** The project's current version reaches the cluster's tier (see [With a bucket configured](#with-a-bucket-configured) and [Without a bucket: the SSH courier](#without-a-bucket-the-ssh-courier)).
 3. **Profile lookup.** The Snakemake profile is resolved on the login node, so a missing profile
    fails the run before anything is installed.
 4. **pixi version check.** The binary lives at `<remote_root>/.pixi/bin/pixi`, pinned to the same
@@ -135,7 +135,7 @@ ready there, before the job starts:
    architecture (`x86_64` or `aarch64`), so a version bump in the app replaces it on the next run.
 5. **Env store.** The workflow must ship a `pixi.lock`; environments install from the lockfile
    only. Each distinct lockfile-and-manifest hash gets one directory,
-   `<remote_root>/envs/<hash>`, shared by every mirror and run with that hash. A `ready` file in
+   `<remote_root>/envs/<hash>`, shared by every run with that hash. A `ready` file in
    it marks a finished install, and a run that finds it skips the install.
 6. **Install.** Otherwise the run takes the lock by `mkdir` of `<remote_root>/envs/<hash>.lock`
    and stamps it with an owner token. The waiters poll until the `ready` file appears. The lock
@@ -152,8 +152,8 @@ ready there, before the job starts:
    symlinked lock file, a missing `pixi.lock`, a failed bootstrap command and a failed or
    timed-out install fail the run.
 7. **Control files.** The git state, the logger plugin, the optional configfile and the wrapper
-   script are written onto the mirror, under its `.pypsa-app/` control directory.
-8. **Detach.** The wrapper starts under `setsid`, in the mirror.
+   script are written into the run's `.pypsa-app/` control directory on the cluster.
+8. **Detach.** The wrapper starts under `setsid`, in the run's directory.
 
 The install is a job because a warm `pixi install` spawns enough threads to hit the login
 node's per-user task cap (`TasksMax=500` on zecm) and crash. Every `pixi run` in the wrapper
@@ -189,14 +189,11 @@ instead of syncing the workdir:
 
 1. **Materialise.** Before Snakemake the wrapper materialises the project's current version onto
    the cluster's site tier. A file already on the cluster with the right hash is adopted, so a
-   first run on an older mirror keeps its retrieved data and cutouts.
+   first run on a cluster that already holds earlier downloads keeps its retrieved data and cutouts.
 2. **Propose.** After Snakemake the wrapper walks the run's tree and writes the proposal and its
    new blobs into the control directory and the site tier. Delivery then uploads the blobs by
    presigned URL and posts the proposal to the hub, which merges it into the project's current
    version. Failed and cancelled runs propose what they produced.
-3. **No collect.** The hub pulls nothing back, so there is no rsync stage, no collect and no
-   index step, and `workdir-layout.yaml`'s `pull` is ignored.
-
 `STORE_EXCLUDE` is the one way to keep paths out of the store. It takes fnmatch patterns, matched
 as prefixes, and is added to the built-in exclusions (the engines' directories, `.pixi/` and
 the runs' control directories under `.pypsa-app/`, so a run's control directory and its token never enter the store).
@@ -211,79 +208,45 @@ run on the project. The hub takes a proposal only from a run that is live or pen
 accepts every pending run, so several runs of one project can each land, merged by path ownership.
 A token of a published run, or of a run with nothing to publish, is refused with 403.
 
-The sections below up to and including the bucket layout describe the bucket-less (local mode)
-path: rsync stage, collect and index.
+### Without a bucket: the SSH courier
 
-### Sync excludes, both directions
+Local mode has no bucket, so the hub is the store: it holds the objects of every project in a
+disk tier under `STORE_DIR` (`objects/<aa>/<sha256>`, `<aa>` the hash's first two characters), and
+the SSH connection that launches a run also carries its bytes. The cluster is given no hub URL
+and no run token.
 
-In local mode, every push (workdir to mirror) and pull (mirror back to workdir) excludes the same fixed,
-root-anchored set of paths, regardless of `pull`:
+**Before the run.** A run on a `slurm-ssh` backend first publishes a version of the project,
+version 1 from a full walk for a project that has none. The stage writes that version's rows to
+`snapshot.json` in the run's control directory and pushes the objects the cluster's tier
+(`<remote_root>/.cache`) lacks with one `rsync --ignore-existing --files-from`, listing every
+hash the hub's tier holds. Objects are immutable, so a second run of an unchanged project pushes
+nothing. Before Snakemake the cluster materialises the tree from `snapshot.json`, adopting files
+already there by hash.
 
-```
-/.pixi/
-/.pypsa-app/
-/.snakemake/conda/
-/.snakemake/conda-archive/
-/.snakemake/locks/
-/.snakemake/shadow/
-/.snakemake/auxiliary/
-/.snakemake/iocache/
-/.snakemake/source_cache/
-/.snakemake/singularity/
-/.snakemake/storage/
-/.snakemake/log/
-```
+**After the run.** The wrapper writes `proposal.json` and stops. The hub reads it over SSH and
+pulls every object it names, apart from retrieved inputs, into its tier with one
+`rsync --files-from`. It then commits the proposal in-process, the same commit the HTTP route
+runs, and writes `delivered.json` into the control directory. The hub's tier is the durable copy,
+and the cluster's tier is a cache that can be cleared. In an app-owned workdir the files come back
+as links into the tier above the lazy threshold and as copies below it. A registered directory
+gets copies only, never links, and the app never touches its git state.
 
-Only workflow content and results ever mirror; a run's own control state, caches and locks
-stay local to whichever side produced them.
+**Retrieved inputs stay on the cluster.** The app's built-in workflow profile declares the
+directories it retrieves into rather than versions (`data/` and `cutouts/` for pypsa-eur). Files
+there are rows of the version, but the hub holds them as dangling links and never pulls them
+after a run. Opening one fetches that single object from the cluster by `rsync`. If the cluster
+cannot be reached, the open fails with "The cluster that holds this file is unreachable; open it
+again once the cluster is back". If the object is gone from the cluster, it fails with "This
+file is no longer on the cluster; the next run retrieves it again", and the file leaves the
+tree. On the cluster, a missing path under a retrieved root does not fail the materialise:
+it stays absent so Snakemake's retrieve rule rebuilds it.
 
-The pull also excludes `/.git`. The push carries the workflow's `.git` so rules that call
-git on the cluster keep working, but nothing a cluster job writes there comes back to the
-hub.
+**A pending pull.** When the hub cannot reach the cluster at the end of a run, the run turns
+terminal with `published` `false`. A `proposal` worker job retries the pull with backoff, and the
+project refuses a new run until it lands, as in the bucket case above.
 
-### Retrieved inputs stay on the cluster
-
-The app's built-in workflow profile (not the Snakemake profile above) declares the directories it
-retrieves into rather than versions (`data/` and `cutouts/` for pypsa-eur), and the
-cluster owns what lands there. The roots come from the project's bound model, which the sync
-finds through the identity stamp in the workdir.
-
-- The pull excludes those roots outright, ahead of any `pull` allowlist, so a requested
-  path cannot reach around them either.
-- The push carries only tracked and untracked-not-ignored content under them. What git
-  ignores there on the hub, such as a stale or truncated download, never overwrites the
-  cluster's copy.
-- The push's `--delete` never prunes them, so the cluster keeps its downloads even when the
-  hub holds nothing under a root. A tracked file deleted on the hub therefore lingers on
-  the cluster as an unused extra.
-
-An unstamped workdir, or one whose project is bound to no model, keeps the full
-round trip.
-
-### `pull`
-
-Pulling a run's outputs back to the hub always excludes the fixed list above. When a run asks for specific paths, those turn into
-an rsync include allowlist (`--include=*/` plus one `--include=<pattern>` per requested
-path, then a trailing `--exclude=*`) layered after the exclude list, so a requested path
-still cannot reach around the fixed excludes -- earlier rsync filter
-rules win. The pull itself runs with `--update`: the hub's own copy of a path wins whenever
-it is newer than the mirror's, and every such path is left alone rather than overwritten.
-Those hub-newer paths come back as `skipped_paths` on the run, so which files were kept in
-place is visible after the fact instead of silently discarded.
-
-### What reaches the hub
-
-A collect pulls the run's outputs into the hub workdir, but a cluster mirror can hold far
-more than that: cutouts, downloads and cached rule outputs the hub never pulled. After
-every collect on a backend without shared storage, failed and cancelled runs included,
-the worker writes a manifest of the mirror into the workdir's app directory. It lists each
-file with its size, modification time and, once known, its SHA-256, and names the backend
-and run it came from. The indexing runs one `find` over the mirror, leaving out the sync
-excludes and the engines' directories. Hashing runs on the cluster and is remembered by
-path, size and modification time. `FILES_INDEX_HASH_BUDGET` caps the seconds a collect
-spends hashing, so it never waits on a large mirror. A file left unhashed is hashed on its
-first fetch. Files behind cluster symlinks, such as the shared output cache, are listed
-and fetched through the link (`rsync --copy-links`).
+The cluster's output cache reads from the hosted instance named by `UPSTREAM_URL`. Nothing in the
+courier reads a bucket.
 
 #### The shared output cache
 
@@ -309,9 +272,6 @@ without a cache and says so on the console. On a cluster only rules that run in 
 Snakemake process store, such as local rules: a job submitted to Slurm gets no bare
 `--cache`. Any cached rule still hits, since the main process looks up the cache before
 it submits a job.
-
-Hub-side hashing reads a file's pointer first, and a link into `<remote_root>/.cache/objects` names its
-own hash, so both serve the mirror links into the cache.
 
 #### The shared tier
 
@@ -355,20 +315,7 @@ with a token (`SNAKEMAKE_STORAGE_PYPSA_APP_TOKEN`) uploads each blob and writes 
 first unreachable answer (a connection error, a timeout, a 5xx or any unexpected status) logs one
 warning and the plugin stays local-only for the rest of the run; a PUT the bucket refuses counts as
 one. A `422` keeps that output local with a warning
-and the plugin stays online. It uploads nothing it fetched from a mirror.
-
-#### Cluster stage and tier links (bridge until #805)
-
-Outputs under a cluster's `.cache` tier are links, and so are the files the hub materialises from a
-snapshot. The stage (push) rule is hash-aware. A tier link is skipped only when the mirror
-manifest names its path with the link's own hash, read from the link target name with no hashing:
-the cluster already holds those bytes. Every other tier link is pushed as content, because stage
-adds `--copy-unsafe-links`, which sends absolute links as their referent and leaves git's relative
-symlinks alone. Collect still excludes every tier link. At the run-end index step the hub evicts a
-tier link whose hash equals the entry's previous hash when that entry's hash changes or the entry
-disappears, so a stale fill link never survives an index and a differing hash always means the hub
-authored the file. This is a bridge: #805 deletes the link patterns, the eviction, the rsync flag
-and the fill job.
+and the plugin stays online. It uploads nothing it fetched from the tier.
 
 #### The bucket layout
 
@@ -410,94 +357,43 @@ Snapshot index, `projects/<project_id>/snapshots/<version:010d>.json`:
 (`compose/garage/`) as this bucket, set up by the one-shot `garage-init` service. Production names
 its own through `STORE_BUCKET_*`, which server mode requires.
 
-#### The output cache dedup pass
-
-Entries that older runs left under `<remote_root>/.cache/output-cache` keep a full copy per
-cache key. The dedup pass stays on as a migration over them: each index runs it first, and
-it moves those entries into the layout above. The engine's directory keeps only what
-Snakemake wrote. Every old file becomes a hardlink of its blob, so each cache path reads the
-same bytes as before and unpatched Snakemake keeps working. The pass walks only provenance keys
-(64 hex characters), never the `tmp*` directories Snakemake is still writing. Each step
-is atomic per file, so no lock is needed. A file that fails stays as it was, and the
-pass moves on to the next one.
-
-Before touching anything, the pass hardlinks one cache file into a temporary name. If
-that fails, it skips the whole collect and logs why. The pass runs under the same
-`FILES_INDEX_HASH_BUDGET` as the mirror's hashing, which gets what the pass leaves. A
-pass cut by the budget resumes on the next collect, and a file it already linked is not
-hashed again.
-
-A manifest entry with no copy on the hub lists as `remote`, with its size and source
-backend. Downloading it through the project or run output download route fetches it on
-demand:
-
-- At or under `FILES_INLINE_FETCH_MIB`, the request fetches the file and serves its bytes.
-- Above that, the route answers 409 with state `remote`, as there is no background
-  fetch yet. A file another request has been fetching for over 30 seconds also answers
-  409 `remote`.
-- Above `FILES_FETCH_CAP_MIB`, the route answers 413 with state `too_large`. Both limits
-  apply to the summed size of the files one request brings over.
-- A file the cluster no longer has answers 404 `missing`. While a run of the project is
-  live, a file not on the hub answers 409 `live`.
+A file the hub holds only as a dangling tier link lists as a file with its size.
+Downloading it through the project or run output download route fetches it on demand,
+whatever its size. A blob gone from every source answers 404 `blob_gone`. While a run of
+the project is live, a file not on the hub answers 409 `live`.
 
 A fetched file lands in the hub's content-addressed store at
 `<STORE_DIR>/tier/objects/<aa>/<sha256>`, which defaults to a directory inside the data
-directory. Objects are immutable, and nothing deletes a store object, a
-mirror file or a cluster file. The workdir path becomes a symlink to the object, so a
+directory. Objects are immutable, and nothing deletes a store object. The workdir path becomes a symlink to the object, so a
 second project holding the same bytes links to it without another transfer. If the
 bytes that arrive differ from the recorded hash, the store keeps them under their real
 hash and the fetch reports the mismatch.
-
-Store links are hub-side state, so the sync leaves them alone. The push and the collect
-both exclude every workdir path that is a store link. The push never sends the dangling
-link, and its `--delete` keeps the mirror's real file. The collect never overwrites the
-link with a plain copy.
 
 ## Workflow layout: `workdir-layout.yaml`
 
 A workflow repo can declare which of its trees matter to the app in a root `workdir-layout.yaml`,
 tracked alongside the workflow. It is read from the project's checkout when a run is created
-and both lists are stored on the run. Two optional keys, each a list of strings; unknown keys
-and wrong types are errors.
+and the list is stored on the run. One optional key, a list of strings; unknown keys and wrong
+types are errors.
 
 ```yaml
-pull:
-  - /results/**
-  - /logs/**
 keep:
   - /benchmarks/
   - /.snakemake/
 ```
 
-- `pull`: what a remote run brings back to the hub in local mode. With a bucket configured it
-  is ignored, since the run proposes its whole tree
-  (see [With a bucket configured](#with-a-bucket-configured)). Patterns use the same syntax as a
-  run's `pull` (see [`pull`](#pull)), and the fixed sync excludes still apply first.
-- `keep`: trees the cluster owns. The push protects each from its `--delete`, so a generated
-  cache such as `benchmarks/` or `.snakemake/` survives the next push instead of being pruned
-  because the hub never pulled it.
+- `keep`: trees the cluster owns, such as a generated cache like `benchmarks/` or `.snakemake/`.
+  A run stores the list.
 
-Precedence for `pull`: the run request's own `pull`, then the file's, then everything. `keep`
-comes only from the file. With no file a run pulls everything and protects nothing. A file
-that is malformed (invalid YAML, an unknown key, a non-list or non-string entry) refuses the
-run with a 422 naming `workdir-layout.yaml` and the key, on every backend. The file is read and
-stored on every run; the local backend stores the lists but acts on neither, since it has no
-mirror to protect and nothing to pull.
-
-A file the hub deletes under a `keep` tree stays on the mirror, since the push never prunes
-there.
-
-What the app shows about a run's inputs are files that run produced and this file lists under
-`pull`. The app holds no reader keyed to a dataset and fetches no input data of its own, so a
-workflow reaches the app through its own outputs and this file, with no workflow-specific code
-in the app.
+A file that is malformed (invalid YAML, an unknown key, a non-list or non-string entry) refuses
+the run with a 422 naming `workdir-layout.yaml` and the key, on every backend. The file is read
+and stored on every run; the local backend stores the list but acts on none of it.
 
 ## Remote host requirements
 
 The login node needs: a GNU userland (the status/tail probes use GNU-specific `stat -c`,
 `find -printf` and similar, not available on BSD/macOS), `setsid`, `rsync`, `curl`, `tar`,
-GNU `find`, `sha256sum`, `timeout`, hardlinks (`ln`) within `<remote_root>/.cache` for
-the output cache dedup pass, the Slurm client commands (`srun`, `squeue`,
+GNU `find`, `sha256sum`, `timeout`, hardlinks (`ln`) within `<remote_root>/.cache`, the Slurm client commands (`srun`, `squeue`,
 `scancel`, `sinfo`), a `remote_root` writable by `user`, and the Snakemake profile
 described above. No root access on the cluster is
 needed, and pixi need not be installed: the app bootstraps it.
@@ -542,7 +438,7 @@ backends:
 ```
 
 The system `ssh` resolves user, key and host key from `~/.ssh/config` and the default
-`~/.ssh/known_hosts`, and the mirror lands under `~/pypsa-app` on the cluster. Two rules:
+`~/.ssh/known_hosts`, and the run's directory lands under `~/pypsa-app` on the cluster. Two rules:
 
 - Connect once by hand first (`ssh hpc`). The app runs ssh under `BatchMode=yes`, so an
   unknown host key refuses the connection instead of prompting.
@@ -570,12 +466,10 @@ Host hpc
   ProxyJump gateway.example.org
 ```
 
-A registered directory (`pypsa-app ~/my-study`) may run on the entry. Its working tree is
-pushed as-is, and after the run the app writes back what the cluster produced: the pull is
-newer-local-wins (`--update`), so a file changed locally since the push is left alone and
-listed as skipped, and it never deletes a local file. `.pypsa-app/` crosses in neither
-direction. Retrieved inputs stay on the cluster as described above, built in for profiled
-workflows.
+A registered directory (`pypsa-app ~/my-study`) may run on the entry. Its working tree goes to
+the cluster as a version, and what the cluster produced comes back as copies, never links. The
+app never touches the directory's git state. See
+[Without a bucket: the SSH courier](#without-a-bucket-the-ssh-courier).
 
 ### Pinning the key and host explicitly
 

@@ -54,10 +54,12 @@ def materialise_site(
     store: SnapshotStore,
     *,
     lazy: Sequence[str] = (),
+    retrieved: Sequence[str] = (),
     jobs: int = 8,
 ) -> int:
     """Bring `workdir` to the project's current snapshot and return its version, 0
-    when there is none."""
+    when there is none. A row under a `retrieved` prefix whose blob the store lacks
+    stays absent for the workflow to rebuild."""
     snapshot = store.snapshot(None)
     if snapshot is None:
         _write_json(workdir / _MARKER, {"version": 0})
@@ -75,6 +77,7 @@ def materialise_site(
         progress=progress,
         jobs=jobs,
         lazy=lambda r: matches_any(r.path, lazy),
+        optional=lambda r: matches_any(r.path, retrieved),
         prune="known",
     )
     _write_json(

@@ -19,8 +19,9 @@ from pypsa_app.backend.schemas.store import SnapshotFile, SnapshotPublish
 from pypsa_app.backend.services.projects import publish as hub
 from pypsa_app.backend.services.store import snapshots
 from pypsa_app.backend.services.store.snapshots import current_files
-from pypsa_app.backend.workdir.paths import project_dir
+from pypsa_app.backend.workdir.paths import local_store, project_dir
 from tests.support.hubstore import hub_bucket
+from tests.support.settings import settings_override
 from tests.support.workdir import put_file
 from tests.worker.jobs.run.helpers import _backend, _queued_run
 
@@ -164,3 +165,88 @@ def test_a_missing_workdir_consumes_its_requests(world) -> None:
     assert result.written is False
     db.expire_all()
     assert db.get(Run, run.id).published is True
+
+
+@pytest.fixture
+def local_world(store_env) -> tuple[Session, Project]:
+    """The hub with no bucket: the disk tier is the durable one."""
+    db, _user, project = store_env
+    assert hub.bucket() is None
+    return db, project
+
+
+def _local_publish(db: Session, project: Project) -> int:
+    hub.request_publish(db, project.id, cause="write")
+    db.commit()
+    result = hub.publish_project(project.id)
+    assert result.version is not None
+    return result.version
+
+
+def test_a_local_first_publish_is_version_one_and_the_tier_holds_copies(
+    local_world,
+) -> None:
+    db, project = local_world
+    path = put_file(project, "a.txt", b"alpha")
+
+    assert _local_publish(db, project) == 1
+
+    digest = hashlib.sha256(b"alpha").hexdigest()
+    blob = local_store().local_path(digest)
+    assert blob.read_bytes() == b"alpha"
+    assert blob.stat().st_ino != path.stat().st_ino
+    path.write_bytes(b"still writable")
+    assert blob.read_bytes() == b"alpha"
+
+
+def test_a_local_publish_from_a_marker_carries_only_the_edit(local_world) -> None:
+    db, project = local_world
+    put_file(project, "a.txt", b"alpha")
+    put_file(project, "b.txt", b"beta")
+    assert _local_publish(db, project) == 1
+    put_file(project, "a.txt", b"alpha two")
+
+    assert _local_publish(db, project) == 2
+
+    files = current_files(db, project.id)
+    assert files["a.txt"].hash == hashlib.sha256(b"alpha two").hexdigest()
+    assert files["b.txt"].hash == hashlib.sha256(b"beta").hexdigest()
+    assert local_store().has(hashlib.sha256(b"alpha two").hexdigest())
+
+
+def test_a_registered_publish_keeps_an_absent_retrieved_row(
+    registered_env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db, _user, project = registered_env
+    project.model_id = "pypsa-eur"
+    db.commit()
+    cutout = put_file(project, "cutouts/c.nc", b"cutout")
+    put_file(project, "a.txt", b"alpha")
+    assert _local_publish(db, project) == 1
+    cutout.unlink()
+    local_store().local_path(hashlib.sha256(b"cutout").hexdigest()).unlink()
+    put_file(project, "a.txt", b"alpha two")
+
+    assert _local_publish(db, project) == 2
+
+    assert "cutouts/c.nc" in current_files(db, project.id)
+
+
+def test_a_managed_publish_passes_a_dangling_retrieved_link(local_world) -> None:
+    db, project = local_world
+    settings_override(store_lazy_min_bytes=100)
+    project.model_id = "pypsa-eur"
+    db.commit()
+    root = project_dir(project)
+    put_file(project, "cutouts/c.nc", b"c" * 500)
+    put_file(project, "a.txt", b"alpha")
+    assert _local_publish(db, project) == 1
+    local_store().local_path(hashlib.sha256(b"c" * 500).hexdigest()).unlink()
+    shutil.rmtree(root)
+    assert hub.ensure_current(project.id) is not None
+    assert (root / "cutouts" / "c.nc").is_symlink()
+    put_file(project, "a.txt", b"alpha two")
+
+    assert _local_publish(db, project) == 2
+
+    assert "cutouts/c.nc" in current_files(db, project.id)

@@ -23,7 +23,6 @@ import pytest
 from pypsa_app.backend.errors import (
     ConflictError,
     NotFoundError,
-    UnavailableError,
     UnprocessableError,
 )
 from pypsa_app.backend.services.runs.compute.adapter import (
@@ -35,12 +34,10 @@ from runner.calls.executor import LocalExecutor
 from runner.calls.locks import WorkdirLocks
 from runner.calls.runtime import ProcessRuntime
 from runner.config import RunnerConfig
-from runner.contentstore import DirectoryStore
 from runner.envstore import EnvStore
 from runner.events import parse_events
 from runner.exechost.settings import VmSettings
-from runner.mirrorfiles import FetchRequest
-from runner.models import JobCreate
+from runner.models import JobCreate, SiteStore
 from runner.pixi import PixiLayout
 from runner.transports.process import ProcessTransport
 from runner.transports.slurm_ssh import SlurmSshTransport
@@ -57,6 +54,8 @@ if TYPE_CHECKING:
     from pypsa_app.backend.services.runs.compute import ComputeBackend
 
 JOB_ID = "job-1"
+
+
 MICROVM_LAUNCH_TIMEOUT = 60.0
 
 
@@ -91,6 +90,16 @@ def workdir(tmp_path: Path) -> Path:
 )
 def kind(request: pytest.FixtureRequest) -> str:
     return request.param
+
+
+@pytest.fixture
+def job(kind: str, workdir: Path) -> JobCreate:
+    """The job spec: a slurm mirror holds no checkout, the cluster materialises it."""
+    if kind == "slurm":
+        return JobCreate(
+            workdir_path=str(workdir), site_store=SiteStore(project_id="project")
+        )
+    return JobCreate(workdir_path=str(workdir))
 
 
 def _build_slurm_backend(
@@ -212,10 +221,11 @@ async def test_create_then_status_reaches_exited_with_console_tail(
     make_backend: Callable[..., Awaitable[ComputeBackend]],
     workdir: Path,
     wait_budget: float,
+    job: JobCreate,
 ) -> None:
     backend = await make_backend(lines=["line one", "line two"], sleep=0.2)
 
-    await backend.create(JOB_ID, JobCreate(workdir_path=str(workdir)))
+    await backend.create(JOB_ID, job)
     final = await wait_for_state(
         backend, JOB_ID, str(workdir), "exited", timeout=wait_budget
     )
@@ -227,10 +237,12 @@ async def test_create_then_status_reaches_exited_with_console_tail(
 
 
 async def test_create_is_idempotent_no_second_wrapper_spawn(
-    make_backend: Callable[..., Awaitable[ComputeBackend]], workdir: Path
+    make_backend: Callable[..., Awaitable[ComputeBackend]],
+    workdir: Path,
+    job: JobCreate,
 ) -> None:
     backend = await make_backend(sleep=0.2)
-    spec = JobCreate(workdir_path=str(workdir))
+    spec = job
 
     first, first_created = await backend.create(JOB_ID, spec)
     run_sh = (
@@ -249,9 +261,10 @@ async def test_events_tail_returns_the_fakes_lines_and_advances_offset(
     make_backend: Callable[..., Awaitable[ComputeBackend]],
     workdir: Path,
     wait_budget: float,
+    job: JobCreate,
 ) -> None:
     backend = await make_backend(events=[progress(1, 2)], sleep=0.1)
-    await backend.create(JOB_ID, JobCreate(workdir_path=str(workdir)))
+    await backend.create(JOB_ID, job)
     await wait_for_state(backend, JOB_ID, str(workdir), "exited", timeout=wait_budget)
 
     tail = await backend.tail(JOB_ID, str(workdir), "events", 0)
@@ -274,9 +287,10 @@ async def test_cancel_of_a_sleeping_job_ends_exited_with_no_exit_code(
     make_backend: Callable[..., Awaitable[ComputeBackend]],
     workdir: Path,
     wait_budget: float,
+    job: JobCreate,
 ) -> None:
     backend = await make_backend(sleep=30.0)
-    status, _ = await backend.create(JOB_ID, JobCreate(workdir_path=str(workdir)))
+    status, _ = await backend.create(JOB_ID, job)
     assert status.state in ("queued", "running")
     await wait_for_state(backend, JOB_ID, str(workdir), "running", timeout=wait_budget)
 
@@ -290,32 +304,15 @@ async def test_delete_removes_the_control_directory(
     make_backend: Callable[..., Awaitable[ComputeBackend]],
     workdir: Path,
     wait_budget: float,
+    job: JobCreate,
 ) -> None:
     backend = await make_backend(sleep=0.1)
-    await backend.create(JOB_ID, JobCreate(workdir_path=str(workdir)))
+    await backend.create(JOB_ID, job)
     await wait_for_state(backend, JOB_ID, str(workdir), "exited", timeout=wait_budget)
 
     await backend.delete(JOB_ID, str(workdir))
 
     assert not (workdir / ".pypsa-app" / "runs" / JOB_ID).exists()
-
-
-async def test_collect_returns_an_empty_result_after_a_clean_run(
-    make_backend: Callable[..., Awaitable[ComputeBackend]],
-    workdir: Path,
-    wait_budget: float,
-) -> None:
-    """`ComputeAdapter` already executes at the hub, so `collect` is a
-    no-op for it. The slurm transport pulls for real but a freshly
-    finished run has nothing on the hub to conflict with, so it comes back
-    empty here too."""
-    backend = await make_backend(sleep=0.1)
-    await backend.create(JOB_ID, JobCreate(workdir_path=str(workdir)))
-    await wait_for_state(backend, JOB_ID, str(workdir), "exited", timeout=wait_budget)
-
-    result = await backend.collect(JOB_ID, str(workdir), None)
-
-    assert result.skipped_paths == []
 
 
 async def test_health_reports_the_backends_own_runtime(
@@ -340,26 +337,30 @@ async def test_non_absolute_workdir_raises_422(
 
 
 async def test_create_with_invalid_job_id_raises_422(
-    make_backend: Callable[..., Awaitable[ComputeBackend]], workdir: Path
+    make_backend: Callable[..., Awaitable[ComputeBackend]],
+    workdir: Path,
+    job: JobCreate,
 ) -> None:
     backend = await make_backend()
 
     with pytest.raises(UnprocessableError):
-        await backend.create("bad/job/id", JobCreate(workdir_path=str(workdir)))
+        await backend.create("bad/job/id", job)
 
 
 async def test_create_while_a_sibling_run_is_still_running_reports_workdir_busy(
-    make_backend: Callable[..., Awaitable[ComputeBackend]], workdir: Path
+    make_backend: Callable[..., Awaitable[ComputeBackend]],
+    workdir: Path,
+    job: JobCreate,
 ) -> None:
     """runner's own `WorkdirBusyError` must surface its client-facing
     reason through either adapter, not just the HTTP one (`local.py`'s
     `_map_errors` used to leave it unmapped, escaping as an unexpected
     error)."""
     backend = await make_backend(sleep=30.0)
-    await backend.create(JOB_ID, JobCreate(workdir_path=str(workdir)))
+    await backend.create(JOB_ID, job)
 
     with pytest.raises(ConflictError) as exc:
-        await backend.create("job-2", JobCreate(workdir_path=str(workdir)))
+        await backend.create("job-2", job)
 
     assert "Another run is still active in this project" in str(exc.value)
     await backend.cancel(JOB_ID, str(workdir))
@@ -509,24 +510,10 @@ async def test_workdir_relative_maps_in_root_paths_and_refuses_others(
     assert await backend.workdir_relative(str(workdir), "/elsewhere/a.log") is None
 
 
-async def test_mirror_verbs_answer_through_the_adapter(
+async def test_a_backend_shares_storage_unless_it_is_slurm(
     kind: str,
     make_backend: Callable[..., Awaitable[ComputeBackend]],
-    workdir: Path,
-    tmp_path: Path,
 ) -> None:
-    """Local backends share storage with the hub, so `index` and `fetch` have
-    nothing to list or bring over. A mirrored backend has no staged mirror yet,
-    so indexing it raises `UnavailableError`."""
     backend = await make_backend(sleep=0.1)
 
-    if kind == "slurm":
-        with pytest.raises(UnavailableError):
-            await backend.index(str(workdir), hash_budget=1.0)
-    else:
-        assert await backend.index(str(workdir), hash_budget=1.0) == []
     assert backend.shares_storage is (kind != "slurm")
-    if kind != "slurm":
-        request = FetchRequest(path="a", hash=None, size=1)
-        store = DirectoryStore(tmp_path / "store")
-        assert await backend.fetch(str(workdir), [request], store) == []

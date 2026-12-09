@@ -7,20 +7,20 @@ import os
 import shutil
 import stat
 import tempfile
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
 from . import gitbundle
-from .client import StoreError
+from .client import BlobMissing, StoreError
 from .rules import OLD_MTIME_NS, is_copied, is_excluded
 from .walk import fs_now_ns, hash_file, load_state, save_state, tier_object
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from .client import FileRow, Snapshot, SnapshotStore
+    from .client import FileRow, Header, Snapshot, SnapshotStore
 
 _DEFAULT_MODE = 0o644
 _LINK_ENTRY = 5
@@ -62,7 +62,11 @@ def _fetch_missing(
     blobs: dict[str, int | None],
     progress: Callable[[int, int], None] | None,
     jobs: int,
+    optional: set[str],
+    paths: dict[str, str],
 ) -> int:
+    """Fetch the blobs the tier lacks. A blob in `optional` may be missing from the
+    store, any other miss raises `BlobMissing` naming its path."""
     missing = {d: n for d, n in blobs.items() if not tier_object(tier, d).exists()}
     done = 0
     if progress:
@@ -71,8 +75,14 @@ def _fetch_missing(
         futures = [
             pool.submit(fetch_blob, store, tier, d, n) for d, n in missing.items()
         ]
-        for future in as_completed(futures):
-            future.result()
+        for digest, future in zip(missing, futures, strict=True):
+            try:
+                future.result()
+            except BlobMissing as exc:
+                if digest in optional:
+                    continue
+                msg = f"blob {digest} for {paths[digest]} is not in the site tier"
+                raise BlobMissing(msg) from exc
             done += 1
             if progress:
                 progress(done, len(missing))
@@ -236,6 +246,39 @@ def _adopt(row: FileRow, workdir: Path, tier: Path) -> bool:
     return True
 
 
+def _restore_git(
+    header: Header, workdir: Path, tier: Path, store: SnapshotStore
+) -> tuple[set[str], int]:
+    """Restore the git state from the header's bundle, fetching it when the tier lacks
+    it. Returns the tracked paths and the blobs fetched."""
+    if not header.bundle_hash:
+        return set(), 0
+    bundle = tier_object(tier, header.bundle_hash)
+    fetched = 0
+    if not bundle.exists():
+        fetch_blob(store, tier, header.bundle_hash, None)
+        fetched = 1
+    tracked = gitbundle.restore(workdir, bundle, header.origin_url, header.pinned_ref)
+    return tracked, fetched
+
+
+def _absent(
+    plan: list[tuple[FileRow, bool, bool]],
+    blobs: dict[str, int | None],
+    tier: Path,
+    lazy: Callable[[FileRow], bool] | None,
+) -> set[str]:
+    """The paths whose blob was optional, not fetched and not placed dangling."""
+    return {
+        row.path
+        for row, copy, kept in plan
+        if not (kept and copy)
+        and row.hash in blobs
+        and not tier_object(tier, row.hash).exists()
+        and not (not copy and lazy is not None and lazy(row))
+    }
+
+
 def materialise(  # noqa: PLR0913
     snapshot: Snapshot,
     workdir: Path,
@@ -245,35 +288,36 @@ def materialise(  # noqa: PLR0913
     progress: Callable[[int, int], None] | None = None,
     jobs: int = 8,
     lazy: Callable[[FileRow], bool] | None = None,
+    copy_if: Callable[[FileRow], bool] | None = None,
+    optional: Callable[[FileRow], bool] | None = None,
     prune: Literal["all", "known"] = "all",
 ) -> Materialised:
     """Make `workdir` hold the snapshot's files and git state, touching only the rows
     that differ.
 
     A placed row stays, a file on disk with the row's bytes joins the tier instead of
-    being fetched, and a linked row `lazy` selects is placed dangling. `prune` is `all`
+    being fetched, a linked row `lazy` selects is placed dangling, and a row `copy_if`
+    selects is a copy instead of a link. A row `optional` selects whose blob the store
+    lacks is left absent. `prune` is `all`
     for every path outside the snapshot, `known` for those the walk state knows.
     """
     workdir.mkdir(parents=True, exist_ok=True)
     started = fs_now_ns(workdir)
     written_ns, known = load_state(workdir)
     header = snapshot.header
-    fetched = 0
-    tracked: set[str] = set()
-    if header.bundle_hash:
-        bundle = tier_object(tier, header.bundle_hash)
-        if not bundle.exists():
-            fetch_blob(store, tier, header.bundle_hash, None)
-            fetched += 1
-        tracked = gitbundle.restore(
-            workdir, bundle, header.origin_url, header.pinned_ref
-        )
+    tracked, fetched = _restore_git(header, workdir, tier, store)
 
     plan: list[tuple[FileRow, bool, bool]] = []  # row, copy, kept
     blobs: dict[str, int | None] = {}
+    paths: dict[str, str] = {}
+    required: set[str] = set()
     adopted = 0
     for row in snapshot.files:
-        copy = is_copied(row.path, tracked) or bool((row.mode or 0) & 0o111)
+        copy = (
+            is_copied(row.path, tracked)
+            or bool((row.mode or 0) & 0o111)
+            or (copy_if is not None and copy_if(row))
+        )
         kept = _is_kept(row, known.get(row.path), workdir, tier, written_ns, copy=copy)
         plan.append((row, copy, kept))
         if kept and copy:
@@ -284,11 +328,18 @@ def materialise(  # noqa: PLR0913
             adopted += 1
         elif not (not copy and lazy is not None and lazy(row)):
             blobs[row.hash] = row.size
-    fetched += _fetch_missing(store, tier, blobs, progress, jobs)
+            if optional is None or not optional(row):
+                required.add(row.hash)
+                paths.setdefault(row.hash, row.path)
+    fetched += _fetch_missing(
+        store, tier, blobs, progress, jobs, set(blobs) - required, paths
+    )
 
+    absent = _absent(plan, blobs, tier, lazy)
+    plan = [p for p in plan if p[0].path not in absent]
     _remove_stale(
         workdir,
-        {f.path for f in snapshot.files},
+        {f.path for f in snapshot.files} - absent,
         None if prune == "all" else set(known),
     )
     linked = copied = nkept = 0

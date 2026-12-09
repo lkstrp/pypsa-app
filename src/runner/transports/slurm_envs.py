@@ -28,7 +28,6 @@ from runner.pixi import (
     EnvSnapshot,
     read_env,
 )
-from runner.transports.slurm_ssh import _FAILURE_TAIL, _SSH_MARGIN, _TIMEOUT_EXIT
 
 if TYPE_CHECKING:
     from runner.transports.slurm_ssh import ProfileResources, SlurmSshTransport
@@ -43,6 +42,10 @@ REASON_PIXI_BOOTSTRAP_FAILED = (
 
 _BOOTSTRAP_TIMEOUT = 600.0
 _KILL_AFTER = 30
+_FAILURE_TAIL = 2000
+# `timeout` exits 124 on expiry. 137 is any SIGKILL, an OOM kill included.
+_TIMEOUT_EXIT = 124
+_SSH_MARGIN = 60.0
 
 
 def install_srun_args(resources: ProfileResources) -> list[str]:

@@ -5,15 +5,12 @@ import { redirectOnUnauthorized } from "./client"
 /** The door's error body, typed here because the OpenAPI schema omits it. */
 export interface DoorErrorBody {
   detail: string
-  /** Branch on this, not on `code`, which only a fill sets. */
+  /** Branch on this, not on `code`. */
   state: string
   /** The file the answer is about, on a chart render's refusal. */
   path?: string | null
   size?: number | null
-  source?: string | null
   run_id?: string | null
-  bytes_done?: number | null
-  bytes_total?: number | null
   code?: string | null
 }
 

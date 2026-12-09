@@ -15,7 +15,7 @@ import urllib.error
 import urllib.request
 from dataclasses import asdict, dataclass
 from http import HTTPStatus
-from typing import TYPE_CHECKING, Any, BinaryIO, Literal, Protocol
+from typing import TYPE_CHECKING, Any, BinaryIO, Literal, NoReturn, Protocol
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -99,7 +99,13 @@ class Upload:
 
 
 class SnapshotStore(Protocol):
-    def request_upload(self, hash: str, size: int) -> Upload: ...  # noqa: A002
+    def request_upload(
+        self,
+        hash: str,  # noqa: A002
+        size: int,
+        *,
+        source: Path | None = None,
+    ) -> Upload: ...
     def request_parts(
         self,
         hash: str,  # noqa: A002
@@ -117,6 +123,87 @@ class SnapshotStore(Protocol):
     ) -> tuple[int, bool, bool]: ...
     def snapshot(self, version: int | None) -> Snapshot | None: ...
     def fetch(self, digest: str, dest: Path) -> None: ...
+
+
+def parse_snapshot(resp: dict[str, Any]) -> Snapshot:
+    """A snapshot from the JSON of `GET /projects/{id}/snapshots/{which}`."""
+    try:
+        header = Header(
+            version=int(resp["version"]),
+            base_version=int(resp["base_version"]),
+            bundle_hash=resp.get("bundle_hash"),
+            refs_digest=resp.get("refs_digest"),
+            origin_url=resp.get("origin_url"),
+            pinned_ref=resp.get("pinned_ref"),
+            run_id=resp.get("run_id"),
+            message_id=resp.get("message_id"),
+            cause=resp["cause"],
+        )
+        files = [_row(f) for f in resp["files"]]
+    except (KeyError, TypeError, ValueError) as e:
+        msg = "malformed snapshot response"
+        raise StoreError(msg) from e
+    return Snapshot(header, files)
+
+
+class RowsFileStore:
+    """The current snapshot read from a rows file the hub wrote beside the run, with
+    no blob source: a missing blob is missing, and nothing uploads."""
+
+    def __init__(self, path: Path) -> None:
+        self.path = path
+
+    def snapshot(self, version: int | None) -> Snapshot | None:  # noqa: ARG002
+        try:
+            resp = json.loads(self.path.read_text())
+        except json.JSONDecodeError as e:
+            msg = f"rows file {self.path} is not JSON"
+            raise StoreError(msg) from e
+        if not isinstance(resp, dict):
+            msg = "malformed snapshot response"
+            raise StoreError(msg)
+        return parse_snapshot(resp)
+
+    def fetch(self, digest: str, dest: Path) -> None:  # noqa: ARG002
+        msg = f"blob {digest} is not in the site tier"
+        raise BlobMissing(msg)
+
+    def request_upload(
+        self,
+        hash: str,  # noqa: A002, ARG002
+        size: int,  # noqa: ARG002
+        *,
+        source: Path | None = None,  # noqa: ARG002
+    ) -> Upload:
+        return self._refuse()
+
+    def request_parts(
+        self,
+        hash: str,  # noqa: A002, ARG002
+        size: int,  # noqa: ARG002
+        parts: list[str],  # noqa: ARG002
+    ) -> list[str | None]:
+        return self._refuse()
+
+    def complete_upload(
+        self,
+        hash: str,  # noqa: A002, ARG002
+        size: int,  # noqa: ARG002
+        parts: list[str] | None,  # noqa: ARG002
+    ) -> None:
+        self._refuse()
+
+    def publish(
+        self,
+        header: Header,  # noqa: ARG002
+        files: list[FileRow],  # noqa: ARG002
+    ) -> tuple[int, bool, bool]:
+        return self._refuse()
+
+    @staticmethod
+    def _refuse() -> NoReturn:
+        msg = "a rows file store cannot upload or publish"
+        raise StoreError(msg)
 
 
 class _PartReader(io.BufferedIOBase):
@@ -236,7 +323,13 @@ class HttpStore:
             raise StoreError(msg)
         return out
 
-    def request_upload(self, hash: str, size: int) -> Upload:  # noqa: A002
+    def request_upload(
+        self,
+        hash: str,  # noqa: A002
+        size: int,
+        *,
+        source: Path | None = None,  # noqa: ARG002
+    ) -> Upload:
         _, payload = self._request(
             "POST",
             f"{self.base}/uploads",
@@ -327,25 +420,7 @@ class HttpStore:
         )
         if status == HTTPStatus.NOT_FOUND:
             return None
-        resp = self._json(payload)
-        try:
-            version = int(resp["version"])
-            header = Header(
-                version=version,
-                base_version=int(resp["base_version"]),
-                bundle_hash=resp.get("bundle_hash"),
-                refs_digest=resp.get("refs_digest"),
-                origin_url=resp.get("origin_url"),
-                pinned_ref=resp.get("pinned_ref"),
-                run_id=resp.get("run_id"),
-                message_id=resp.get("message_id"),
-                cause=resp["cause"],
-            )
-            files = [_row(f) for f in resp["files"]]
-        except (KeyError, TypeError, ValueError) as e:
-            msg = "malformed snapshot response"
-            raise StoreError(msg) from e
-        return Snapshot(header, files)
+        return parse_snapshot(self._json(payload))
 
     def fetch(self, digest: str, dest: Path) -> None:
         """Download the blob `digest` to `dest`, sending no credential."""

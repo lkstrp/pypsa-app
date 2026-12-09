@@ -230,10 +230,10 @@ def test_the_error_code_has_exactly_the_nine_members() -> None:
         "OIDC_FAILED",
         "PROVISIONING_DISABLED",
         "EMAIL_CONFLICT",
-        "FILE_FILLING",
         "SNAPSHOT_CONFLICT",
         "PUBLISH_PENDING",
         "BUDGET_EXHAUSTED",
+        "BLOB_GONE",
     }
 
 
@@ -293,16 +293,14 @@ def test_the_error_class_tree_is_the_ten_kinds_plus_the_survivors() -> None:
         "OIDCError",
         "ProvisioningDisabledError",
         "EmailConflictError",
-        "RemoteFileError",
         "LiveRunError",
-        "FillingFileError",
         "SnapshotConflictError",
         "PublishPendingError",
         "BudgetExhaustedError",
-        "TooLargeFileError",
         "MissingFileError",
         "NoReportTargetError",
         "ReportNotFoundError",
+        "BlobGoneError",
     }
 
 

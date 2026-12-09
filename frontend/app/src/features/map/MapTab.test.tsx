@@ -72,7 +72,7 @@ function setup(
   opts: {
     role?: "viewer" | "editor"
     runs?: boolean
-    filling?: boolean
+    live?: boolean
     fail?: boolean
   } = {},
 ) {
@@ -105,8 +105,8 @@ function setup(
     const hit = figures.find((f) => isDeepStrictEqual(f.definition, def))
     return fixture(hit?.entry_id.slice(2) ?? "")
   }
-  if (opts.filling) {
-    http.route("/api/v1/charts/render", { detail: "x", state: "filling", path: "pts.csv" }, 409)
+  if (opts.live) {
+    http.route("/api/v1/charts/render", { detail: "x", state: "live", path: "pts.csv" }, 409)
   } else http.route("/api/v1/charts/render", render)
   renderApp(<Harness />, { stub: http, auth: { version: { runs_enabled: true } } })
 }
@@ -179,9 +179,11 @@ describe("MapTab", () => {
   })
 
   it("shows a state row's text", async () => {
-    setup([figure("geometry.points", "Plants")], { filling: true })
+    setup([figure("geometry.points", "Plants")], { live: true })
     const row = (await screen.findAllByRole("listitem"))[0]
-    await waitFor(() => expect(within(row).getByText(/Fetching pts\.csv/)).toBeInTheDocument())
+    await waitFor(() =>
+      expect(within(row).getByText(/A run is live; pts\.csv/)).toBeInTheDocument(),
+    )
     expect(canvas.props!.groups).toHaveLength(0)
   })
 

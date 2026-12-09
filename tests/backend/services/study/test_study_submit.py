@@ -131,11 +131,8 @@ def _unprofiled(
 
 
 def test_a_review_fold_requests_a_publish_for_its_config_write(
-    db: Session, tmp_path: Path, pixi: None, monkeypatch: pytest.MonkeyPatch
+    db: Session, tmp_path: Path, pixi: None
 ) -> None:
-    monkeypatch.setattr(
-        "pypsa_app.backend.services.projects.publish.bucket", lambda: object()
-    )
     user, project, session, _study_row = _study(db, tmp_path)
 
     fold = fold_for_review(db, editor_access(project, user), session)
@@ -364,11 +361,11 @@ async def test_a_registered_project_with_a_missing_directory_is_refused(
         )
 
 
-async def test_pull_is_the_layout_files_pull_plus_anchored_verify_paths(
+async def test_the_run_keeps_what_the_layout_file_declares(
     db: Session, tmp_path: Path, pixi: None
 ) -> None:
     repo = local_git_repo(tmp_path)
-    (repo / "workdir-layout.yaml").write_text("pull: [logs/**]\nkeep: [/resources/]\n")
+    (repo / "workdir-layout.yaml").write_text("keep: [/resources/]\n")
     user, project, session, _ = _study(db, tmp_path, repo=repo)
 
     submitted = await submit_bundle(
@@ -379,13 +376,11 @@ async def test_pull_is_the_layout_files_pull_plus_anchored_verify_paths(
         require_review=False,
     )
 
-    verify = [v.path for v in submitted.spec.verify]
-    assert RENDERED_TARGET in verify
-    assert submitted.run.pull == ["logs/**", *(f"/{p}" for p in verify)]
+    assert RENDERED_TARGET in [v.path for v in submitted.spec.verify]
     assert submitted.run.keep == ["/resources/"]
 
 
-async def test_without_a_layout_file_the_run_pulls_everything(
+async def test_without_a_layout_file_the_run_keeps_nothing(
     db: Session, tmp_path: Path, pixi: None
 ) -> None:
     user, project, session, _ = _study(db, tmp_path)
@@ -398,7 +393,6 @@ async def test_without_a_layout_file_the_run_pulls_everything(
         require_review=False,
     )
 
-    assert submitted.run.pull is None
     assert submitted.run.keep == []
 
 

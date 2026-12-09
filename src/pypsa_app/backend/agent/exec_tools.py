@@ -335,8 +335,6 @@ def _fetched_line(f: agent_files.FetchedPath) -> str:
     line = f"{f.path}: {f.state}, {f.files} files"
     if f.size is not None:
         line += f", {f.size} bytes"
-    if f.bytes_total is not None:
-        line += f", {f.bytes_done}/{f.bytes_total} bytes fetched"
     if f.detail:
         line += f" ({f.detail})"
     return line
@@ -346,22 +344,17 @@ def _fetched_line(f: agent_files.FetchedPath) -> str:
 async def fetch_files(
     ctx: RunContext[TurnDeps],
     paths: Annotated[list[str], Field(max_length=agent_files.MAX_FETCH_PATHS)],
-    refresh: bool = False,  # noqa: FBT001, FBT002 a tool argument
 ) -> str:
-    """Bring cluster-only files to the project dir, one line per path.
+    """Bring cluster-only files into the hub tier, one line per path.
 
     A path is a file or a directory. A directory reports its file count, the size
-    sum and its worst state: live, too_large, filling, remote, missing, fetched,
-    present. Large fetches run in the background and report filling with progress, so
-    call again to check. Set refresh to re-index the cluster listing first.
+    sum and its worst state: live, missing, present.
     """
     surface, _ = await _require_project_dir(ctx.deps)
     try:
         fetched = await calls.acall(
             ctx.deps,
-            lambda db, access: agent_files.fetch_project_files(
-                db, access, paths, refresh
-            ),
+            lambda db, access: agent_files.fetch_project_files(db, access, paths),
             action="fetch_files",
         )
     except CallRefusal as e:

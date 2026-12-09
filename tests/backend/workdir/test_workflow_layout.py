@@ -9,7 +9,6 @@ from pypsa_app.backend.errors import UnprocessableError
 from pypsa_app.backend.models import Project
 from pypsa_app.backend.workdir.layout import (
     LAYOUT_FILE,
-    escape_pattern,
     parse_layout,
 )
 from pypsa_app.backend.workdir.paths import project_dir
@@ -20,31 +19,22 @@ from tests.support.settings import settings_override
 def test_empty_file_is_a_declared_empty_layout() -> None:
     layout = parse_layout("")
 
-    assert layout.pull is None
     assert layout.keep == []
 
 
-def test_keep_only_file_leaves_pull_undeclared() -> None:
+def test_keep_is_read() -> None:
     layout = parse_layout("keep:\n  - /resources/\n  - /cutouts/\n")
 
-    assert layout.pull is None
     assert layout.keep == ["/resources/", "/cutouts/"]
-
-
-def test_pull_and_keep_are_read() -> None:
-    layout = parse_layout("pull: [results/**]\nkeep: [/data/]\n")
-
-    assert layout.pull == ["results/**"]
-    assert layout.keep == ["/data/"]
 
 
 @pytest.mark.parametrize(
     ("text", "detail"),
     [
-        ("pull: [unclosed", "workdir-layout.yaml is not valid YAML"),
+        ("keep: [unclosed", "workdir-layout.yaml is not valid YAML"),
         ("- a\n- b\n", "workdir-layout.yaml must be a mapping"),
         ("pul: [a]\n", "workdir-layout.yaml: unknown key 'pul'"),
-        ("pull: results\n", "workdir-layout.yaml: 'pull' must be a list of strings"),
+        ("pull: [a]\n", "workdir-layout.yaml: unknown key 'pull'"),
         ("keep: [a, 3]\n", "workdir-layout.yaml: 'keep' must be a list of strings"),
     ],
 )
@@ -56,11 +46,6 @@ def test_malformed_file_is_a_422_naming_the_file_and_key(
 
     assert exc.value.status_code == 422
     assert exc.value.detail == detail
-
-
-def test_escape_pattern_only_escapes_wildcard_paths() -> None:
-    assert escape_pattern("results/a.nc") == "results/a.nc"
-    assert escape_pattern("results/a[1].nc") == r"results/a\[1].nc"
 
 
 @pytest.fixture
@@ -132,7 +117,7 @@ def test_layout_symlink_to_a_hidden_or_dangling_target_is_a_422(
 ) -> None:
     project, root = workdir
     (root / ".git").mkdir(exist_ok=True)
-    (root / ".git" / "config").write_text("pull: [a]\n")
+    (root / ".git" / "config").write_text("keep: [a]\n")
     (root / LAYOUT_FILE).symlink_to(root / target)
 
     with pytest.raises(UnprocessableError) as exc:

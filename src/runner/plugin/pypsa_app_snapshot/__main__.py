@@ -6,7 +6,7 @@ import argparse
 import sys
 from pathlib import Path
 
-from .client import HttpStore, StoreError
+from .client import HttpStore, RowsFileStore, SnapshotStore, StoreError
 from .gitbundle import GitError
 from .site import deliver, materialise_site, propose
 
@@ -23,6 +23,8 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--run-id", default="")
     parser.add_argument("--exclude", action="append", default=[])
     parser.add_argument("--lazy", action="append", default=[])
+    parser.add_argument("--retrieved", action="append", default=[])
+    parser.add_argument("--rows", type=Path)
     return parser
 
 
@@ -33,8 +35,14 @@ def _token(path: Path | None) -> str:
         return ""
 
 
-def _store(args: argparse.Namespace) -> HttpStore:
-    """The hub client, failing loudly when the run's token file is gone."""
+def _store(args: argparse.Namespace) -> SnapshotStore:
+    """The rows file store, else the hub client, failing loudly when the run's token
+    file is gone."""
+    if args.rows:
+        if args.host or args.token_file:
+            msg = "--rows excludes --host and --token-file"
+            raise SystemExit(msg)
+        return RowsFileStore(args.rows)
     _need(args, "host", "project")
     token = _token(args.token_file)
     if not token:
@@ -56,7 +64,13 @@ def _run(args: argparse.Namespace) -> int:
         deliver(args.control, args.tier, _store(args))
     elif args.command == "materialise":
         _need(args, "workdir")
-        materialise_site(args.workdir, args.tier, _store(args), lazy=args.lazy)
+        materialise_site(
+            args.workdir,
+            args.tier,
+            _store(args),
+            lazy=args.lazy,
+            retrieved=args.retrieved,
+        )
     else:
         _need(args, "workdir", "control", "project", "run_id")
         propose(

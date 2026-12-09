@@ -864,8 +864,8 @@ export interface paths {
          *     that is no record in it (naming the path); 422 for a definition the union
          *     refuses (unknown source or form, invalid query, too many networks) or a
          *     facet the form does not draw. A file-bound chart answers a file the hub
-         *     cannot serve with the files door's status and body: 409 for remote, filling
-         *     and live, 413 for too_large, 404 for missing.
+         *     cannot serve with the files door's status and body: 409 for live, 404 for
+         *     missing.
          */
         post: operations["render_chart_route_api_v1_charts_render_post"];
         delete?: never;
@@ -1559,28 +1559,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/projects/{project_id}/workdir/refresh": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Refresh Project Workdir
-         * @description Re-index one source's files, or every source, keeping the last run's id.
-         *
-         *     Answers 409 while a run is live and 404 for an unknown or inactive source.
-         */
-        post: operations["refresh_project_workdir_api_v1_projects__project_id__workdir_refresh_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/projects/{project_id}/workdir/{path}": {
         parameters: {
             query?: never;
@@ -1594,10 +1572,10 @@ export interface paths {
          *
          *     A PNG, JPEG, GIF or WebP image is served inline with its image type, so a
          *     report can embed it by relative path. A directory downloads as a zip once
-         *     every file in it is on the hub. A file that lives only on a compute backend
-         *     is fetched first when small. Otherwise the answer
-         *     is an error body with `state`, `size` and `source`: 409 remote, live or filling,
-         *     413 too_large, 404 missing. For a directory `size` is the sum.
+         *     every file in it is on the hub. A lazy link is fetched into the hub tier
+         *     first: 404 when the blob is gone, 503 when the cluster is unreachable. Otherwise
+         *     the answer is an error body with `state` and `size`: 409 live, 404 missing. For a
+         *     directory `size` is the sum.
          */
         get: operations["download_project_workdir_file_api_v1_projects__project_id__workdir__path__get"];
         put?: never;
@@ -1903,10 +1881,9 @@ export interface paths {
          * Download Run Output
          * @description Download an output file, or display inline with ?format=text.
          *
-         *     Reads the project's current files, not a snapshot of this run. A file that lives
-         *     only on a compute backend is fetched first when small. Otherwise the answer is an
-         *     error body with `state`, `size` and `source`: 409 remote or live, 413 too_large,
-         *     404 missing.
+         *     Reads the project's current files, not a snapshot of this run. A lazy link is
+         *     fetched into the hub tier first. Otherwise the answer is an error body with
+         *     `state` and `size`: 409 live, 404 missing.
          */
         get: operations["download_run_output_api_v1_runs__run_id__outputs__path__get"];
         put?: never;
@@ -5638,11 +5615,6 @@ export interface components {
              */
             project_id: string;
             /**
-             * Pull
-             * @description rsync filter patterns, workdir-relative, selecting what a backend that pulls outputs back to the hub brings back. None pulls everything the backend allows.
-             */
-            pull?: string[] | null;
-            /**
              * Snakemake Args
              * @description Additional snakemake arguments appended to the backend's execution defaults. No need to pass own execution defaults like `--cores` or `--profile`.
              */
@@ -5882,10 +5854,6 @@ export interface components {
             project_id: string;
             /** Published */
             published?: boolean | null;
-            /** Pull */
-            pull?: string[] | null;
-            /** Skipped Paths */
-            skipped_paths?: string[] | null;
             /** Snakemake Args */
             snakemake_args?: string[] | null;
             /** Started At */
@@ -7090,10 +7058,6 @@ export interface components {
          * @description One child of a listed workdir directory, keyed by its relative path.
          */
         WorkdirEntryResponse: {
-            /** Bytes Done */
-            bytes_done?: number | null;
-            /** Bytes Total */
-            bytes_total?: number | null;
             /**
              * Kind
              * @enum {string}
@@ -7105,14 +7069,6 @@ export interface components {
             path: string;
             /** Size */
             size?: number | null;
-            /** Source */
-            source?: string | null;
-            /**
-             * State
-             * @default present
-             * @enum {string}
-             */
-            state: "present" | "remote" | "filling";
         };
         /**
          * WorkdirListingResponse
@@ -7130,39 +7086,6 @@ export interface components {
              * @default false
              */
             stale: boolean;
-        };
-        /**
-         * WorkdirRefreshRequest
-         * @description Re-index one source's mirror, or every source when `source` is null.
-         */
-        WorkdirRefreshRequest: {
-            /** Source */
-            source?: string | null;
-        };
-        /**
-         * WorkdirRefreshResponse
-         * @description The headers of the sources a refresh re-indexed.
-         */
-        WorkdirRefreshResponse: {
-            /** Sources */
-            sources: components["schemas"]["WorkdirSourceResponse"][];
-        };
-        /**
-         * WorkdirSourceResponse
-         * @description One source's manifest header: the last collect and the last refresh.
-         */
-        WorkdirSourceResponse: {
-            /**
-             * Indexed At
-             * Format: date-time
-             */
-            indexed_at: string;
-            /** Name */
-            name: string;
-            /** Refreshed At */
-            refreshed_at?: string | null;
-            /** Run Id */
-            run_id: string | null;
         };
         /**
          * WorkflowCloneRequest
@@ -10020,42 +9943,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["WorkdirEntryResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    refresh_project_workdir_api_v1_projects__project_id__workdir_refresh_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description Project UUID */
-                project_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["WorkdirRefreshRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["WorkdirRefreshResponse"];
                 };
             };
             /** @description Validation Error */

@@ -83,11 +83,11 @@ def test_restart_override_applies_at_boot_not_on_rebuild(
     boot_base()
     install_layered({"worker_runs": 5}, at_boot=True)
 
-    install_layered({"worker_runs": 8, "files_inline_fetch_mib": 4}, at_boot=False)
+    install_layered({"worker_runs": 8, "store_lazy_min_bytes": 4}, at_boot=False)
 
     assert current().worker_runs == 5
     assert configured_value("worker_runs") == 8
-    assert current().files_inline_fetch_mib == 4
+    assert current().store_lazy_min_bytes == 4
 
 
 def test_failing_override_falls_back_at_boot(

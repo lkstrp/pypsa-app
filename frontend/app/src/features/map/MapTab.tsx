@@ -69,9 +69,7 @@ export default function MapTab() {
   )
   const rows = useMemo(() => (board ? buildRows(board, layers) : []), [board, layers])
 
-  const busy = Object.values(states).some(
-    (s) => s.kind === "state" && (s.code === "filling" || s.code === "live"),
-  )
+  const busy = Object.values(states).some((s) => s.kind === "state" && s.code === "live")
   useEffect(() => setPoll(busy), [busy])
 
   if (isPending) return <Spinner className="py-16" />
