@@ -1,13 +1,15 @@
 """Authentication request and response schemas"""
 
 from datetime import datetime
-from typing import Annotated
+from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field
+from pydantic import AfterValidator, BaseModel, ConfigDict, EmailStr, Field
 
 from pypsa_app.backend.models import UserRole
 from pypsa_app.backend.schemas.common import ListMeta
+
+NormalizedEmail = Annotated[EmailStr, AfterValidator(str.lower)]
 
 # Server-side floor, no complexity rules.
 MIN_PASSWORD_LENGTH: int = 8
@@ -57,7 +59,7 @@ class UserCreate(BaseModel):
 
     username: str = Field(..., min_length=1, max_length=255)
     password: NewPassword
-    email: EmailStr | None = None
+    email: NormalizedEmail | None = None
     role: UserRole = UserRole.MEMBER
     avatar_url: str | None = Field(None, max_length=512)
 
@@ -72,7 +74,7 @@ class AccountCreateRequest(BaseModel):
     """Credentials for creating an account, shared by /setup and /register."""
 
     username: str = Field(min_length=1, max_length=255)
-    email: EmailStr
+    email: NormalizedEmail
     password: NewPassword
 
 
@@ -82,6 +84,31 @@ class SetupRequest(AccountCreateRequest):
 
 class RegisterRequest(AccountCreateRequest):
     """Body for self-service registration."""
+
+
+class RegisterResponse(BaseModel):
+    """What register did. No user data returns before the address is verified."""
+
+    outcome: Literal["verify_email", "pending", "active"]
+
+
+class VerifyRequest(BaseModel):
+    """Body for confirming a pending signup with the emailed token and its password."""
+
+    token: str = Field(min_length=1, max_length=256)
+    password: str = Field(min_length=1, max_length=128)
+
+
+class VerifyResponse(BaseModel):
+    """The status of the account a confirmed signup created."""
+
+    status: Literal["pending", "active"]
+
+
+class ResendVerificationRequest(BaseModel):
+    """Body for asking for a fresh verification link."""
+
+    email: NormalizedEmail
 
 
 class LoginRequest(BaseModel):

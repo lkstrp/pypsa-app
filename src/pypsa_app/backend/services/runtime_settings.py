@@ -126,6 +126,19 @@ def _validation_refusal(exc: ValidationError, edits: Mapping[str, Any]) -> Excep
     return _refusal(str(field), first["msg"])
 
 
+def _candidate(merged: Mapping[str, Any], edits: Mapping[str, Any]) -> Settings:
+    """The settings the edits would give, refused when they break registration."""
+    try:
+        candidate = settings_module.build_candidate(merged)
+    except ValidationError as exc:
+        raise _validation_refusal(exc, edits) from exc
+    problem = settings_module.registration_verification_problem(candidate)
+    touched = settings_module.REGISTRATION_VERIFICATION_FIELDS.intersection(edits)
+    if problem is not None and touched:
+        raise _refusal(sorted(touched)[0], problem)
+    return candidate
+
+
 def write(db: Session, edits: Mapping[str, Any], *, actor: str) -> WriteReport:
     """Validate and store the edits, then install them in this process.
 
@@ -139,10 +152,7 @@ def write(db: Session, edits: Mapping[str, Any], *, actor: str) -> WriteReport:
             merged.pop(name, None)
         else:
             merged[name] = value
-    try:
-        candidate = settings_module.build_candidate(merged)
-    except ValidationError as exc:
-        raise _validation_refusal(exc, edits) from exc
+    candidate = _candidate(merged, edits)
 
     dumped = candidate.model_dump(mode="json")
     old = {name: settings_module.configured_value(name) for name in edits}

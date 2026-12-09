@@ -6,7 +6,11 @@ import pytest
 from pydantic import ValidationError
 
 from pypsa_app.backend.boot import check_server_infrastructure
-from pypsa_app.backend.settings import FEEDBACK_SINK_LOCAL_DEFAULT, Settings
+from pypsa_app.backend.settings import (
+    FEEDBACK_SINK_LOCAL_DEFAULT,
+    Settings,
+    registration_verification_problem,
+)
 from tests.support.settings import BUCKET_SETTINGS
 
 POSTGRES_URL = "postgresql+psycopg2://u:p@localhost:5432/db"
@@ -67,8 +71,43 @@ def test_registration_without_auth_raises() -> None:
 
 
 def test_registration_with_auth_is_accepted() -> None:
-    s = Settings(**_auth_kwargs(auth_registration_enabled=True))
+    s = Settings(**_auth_kwargs(auth_registration_enabled=True, smtp_host="mail"))
     assert s.auth_registration_enabled is True
+    assert registration_verification_problem(s) is None
+
+
+def test_registration_with_verification_needs_smtp() -> None:
+    # Builds, since a stored override may still supply SMTP.
+    s = Settings(**_auth_kwargs(auth_registration_enabled=True))
+
+    problem = registration_verification_problem(s)
+
+    assert problem is not None
+    assert "SMTP_HOST" in problem
+    assert "AUTH_REGISTRATION_VERIFY_EMAIL" in problem
+    assert "AUTH_REGISTRATION_ENABLED" in problem
+
+
+def test_registration_without_verification_needs_no_smtp() -> None:
+    s = Settings(
+        **_auth_kwargs(
+            auth_registration_enabled=True, auth_registration_verify_email=False
+        )
+    )
+    assert s.smtp_enabled is False
+    assert registration_verification_problem(s) is None
+
+
+def test_verification_default_is_harmless_with_registration_off() -> None:
+    s = Settings(**_auth_kwargs())
+    assert s.auth_registration_verify_email is True
+    assert registration_verification_problem(s) is None
+
+
+def test_local_mode_ignores_the_verification_guard() -> None:
+    s = Settings()
+    assert s.auth_registration_verify_email is True
+    assert registration_verification_problem(s) is None
 
 
 def test_worker_defaults() -> None:

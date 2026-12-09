@@ -114,11 +114,59 @@ describe("RegisterPage", () => {
   })
 
   it("swaps the form for the approval copy on 201", async () => {
-    http.route("/api/v1/auth/register", { message: "ok" }, 201)
+    http.route("/api/v1/auth/register", { outcome: "pending" }, 201)
     await setup()
     await fill()
     expect(await screen.findByText(/awaiting approval by an administrator/i)).toBeInTheDocument()
-    expect(screen.getByRole("link", { name: "Back to sign in" })).toBeInTheDocument()
+    expect(screen.getByRole("link", { name: "Sign in" })).toBeInTheDocument()
     expect(screen.queryByLabelText("Username")).not.toBeInTheDocument()
+  })
+
+  it("says check your inbox on a verify_email outcome and offers a resend", async () => {
+    http.route("/api/v1/auth/register", { outcome: "verify_email" }, 202)
+    http.route("/api/v1/auth/verify/resend", { message: "A new link has been sent." }, 202)
+    await setup()
+    await fill()
+    expect(await screen.findByRole("heading", { name: "Check your inbox" })).toBeInTheDocument()
+    expect(screen.getByText(/expires in 24 hours/)).toBeInTheDocument()
+    await userEvent.click(screen.getByRole("button", { name: "Send a new link" }))
+    expect(apiRequests(http).find((r) => r.path === "/api/v1/auth/verify/resend")?.body).toEqual({
+      email: "ada@example.org",
+    })
+    expect(await screen.findByText("A new link has been sent.")).toBeInTheDocument()
+    expect(screen.queryByText(/expires in 24 hours/)).not.toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: "Send a new link" })).not.toBeInTheDocument()
+  })
+
+  it("mentions email confirmation in the form description when verification is on", async () => {
+    renderApp(<RegisterPage />, {
+      stub: http,
+      route: "/register",
+      auth: {
+        me: null,
+        version: {
+          auth: { ...VERSION.auth, registration_enabled: true, registration_verify_email: true },
+        },
+      },
+    })
+    expect(await screen.findByText(/confirm your email/i)).toBeInTheDocument()
+  })
+
+  it("trusts the server's outcome over a cached verify_email capability", async () => {
+    http.route("/api/v1/auth/register", { outcome: "pending" }, 201)
+    renderApp(<RegisterPage />, {
+      stub: http,
+      route: "/register",
+      auth: {
+        me: null,
+        version: {
+          auth: { ...VERSION.auth, registration_enabled: true, registration_verify_email: true },
+        },
+      },
+    })
+    await screen.findByText(/confirm your email/i)
+    await fill()
+    expect(await screen.findByText(/awaiting approval by an administrator/i)).toBeInTheDocument()
+    expect(screen.queryByRole("heading", { name: "Check your inbox" })).not.toBeInTheDocument()
   })
 })

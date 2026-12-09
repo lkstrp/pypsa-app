@@ -891,16 +891,7 @@ def test_a_normal_chunked_completion_still_succeeds(
 def test_the_parts_route_is_rate_limited(
     app: FastAPI, client: TestClient, auth: dict[str, str]
 ) -> None:
-    settings_override(
-        mode="server",
-        database_url="postgresql://x/y",
-        redis_url="redis://localhost:6379/0",
-        store_part_size=PART,
-        ratelimit_expensive="1/minute",
-    )
-    app.state.rate_limiter = build_rate_limiter(
-        settings_module.settings, storage=MemoryStorage()
-    )
+    _limit_expensive(app)
     body = {"hash": "c" * 64, "size": 11, "parts": ["a" * 64, "b" * 64]}
 
     codes = [
@@ -915,16 +906,7 @@ def test_the_parts_route_is_rate_limited(
 def test_a_chunked_completion_is_rate_limited_but_a_single_one_is_not(
     app: FastAPI, client: TestClient, auth: dict[str, str]
 ) -> None:
-    settings_override(
-        mode="server",
-        database_url="postgresql://x/y",
-        redis_url="redis://localhost:6379/0",
-        store_part_size=PART,
-        ratelimit_expensive="1/minute",
-    )
-    app.state.rate_limiter = build_rate_limiter(
-        settings_module.settings, storage=MemoryStorage()
-    )
+    _limit_expensive(app)
     single = {"hash": "c" * 64, "size": 1}
     chunked = {**single, "parts": ["a" * 64]}
 
@@ -939,3 +921,96 @@ def test_a_chunked_completion_is_rate_limited_but_a_single_one_is_not(
 
     assert 429 not in singles, singles
     assert chunks[-1] == 429, chunks
+
+
+def _limit_expensive(app: FastAPI) -> None:
+    settings_override(
+        mode="server",
+        database_url="postgresql://x/y",
+        redis_url="redis://localhost:6379/0",
+        store_part_size=PART,
+        ratelimit_expensive="1/minute",
+    )
+    app.state.rate_limiter = build_rate_limiter(
+        settings_module.settings, storage=MemoryStorage()
+    )
+
+
+@pytest.mark.usefixtures("small_parts")
+def test_repro_a_refused_completion_spends_another_runs_budget(
+    app: FastAPI, client: TestClient, db: Session, auth: dict[str, str]
+) -> None:
+    _limit_expensive(app)
+    foreign = str(_run(db).project_id)
+    other = mint_run_token(db, _run(db).id)
+    db.commit()
+    body = {"hash": "c" * 64, "size": 11, "parts": ["a" * 64, "b" * 64]}
+
+    refused = client.post(
+        "/store/uploads/complete", json={**body, "project_id": foreign}, headers=auth
+    )
+    victim = client.post(
+        "/store/uploads/complete",
+        json=body,
+        headers={"Authorization": f"Bearer {other}"},
+    )
+
+    assert refused.status_code == 403, refused.status_code
+    assert victim.status_code != 429, (
+        "another run's refused call spent this run's budget"
+    )
+
+
+@pytest.mark.usefixtures("small_parts")
+def test_repro_a_refused_completion_of_another_run_spends_this_runs_budget(
+    app: FastAPI, client: TestClient, db: Session, auth: dict[str, str], run: Run
+) -> None:
+    _limit_expensive(app)
+    other = _run(db)
+    other_auth = {"Authorization": f"Bearer {mint_run_token(db, other.id)}"}
+    db.commit()
+    body = {"hash": "c" * 64, "size": 1, "parts": ["a" * 64]}
+
+    foreign = client.post(
+        "/store/uploads/complete",
+        json={**body, "project_id": str(run.project_id)},
+        headers=other_auth,
+    )
+    own = client.post("/store/uploads/complete", json=body, headers=auth)
+
+    assert foreign.status_code == 403, foreign.status_code
+    assert own.status_code != 429, "another run's refused request spent this budget"
+
+
+@pytest.mark.usefixtures("small_parts")
+def test_two_runs_from_one_ip_have_separate_parts_budgets(
+    app: FastAPI, client: TestClient, db: Session, auth: dict[str, str]
+) -> None:
+    _limit_expensive(app)
+    other_auth = {"Authorization": f"Bearer {mint_run_token(db, _run(db).id)}"}
+    db.commit()
+    body = {"hash": "c" * 64, "size": 11, "parts": ["a" * 64, "b" * 64]}
+
+    first = client.post("/store/uploads/parts", json=body, headers=auth)
+    second = client.post("/store/uploads/parts", json=body, headers=other_auth)
+
+    assert first.status_code == 200, first.status_code
+    assert second.status_code == 200, second.status_code
+
+
+@pytest.mark.usefixtures("small_parts")
+def test_a_refused_parts_call_spends_no_budget(
+    app: FastAPI, client: TestClient, db: Session, auth: dict[str, str]
+) -> None:
+    _limit_expensive(app)
+    foreign = str(_run(db).project_id)
+    db.commit()
+    body = {"hash": "c" * 64, "size": 11, "parts": ["a" * 64, "b" * 64]}
+
+    refused = client.post(
+        "/store/uploads/parts", json={**body, "project_id": foreign}, headers=auth
+    )
+    allowed = client.post("/store/uploads/parts", json=body, headers=auth)
+
+    assert refused.status_code == 403, refused.status_code
+    assert allowed.status_code == 200, allowed.status_code

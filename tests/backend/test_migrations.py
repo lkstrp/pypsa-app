@@ -78,7 +78,7 @@ def test_a_database_left_at_0086_by_the_previous_build_upgrades_to_head(
     tmp_path: Path,
 ) -> None:
     """0086 stays as released, so a deployed database gets the store-gc schema
-    from 0088 instead of failing the drift guard."""
+    from 0089 instead of failing the drift guard."""
     settings_override(mode="local", data_dir=str(tmp_path))
     command.upgrade(migrations._config(), "0086")
     tables = set(inspect(get_engine()).get_table_names())
@@ -117,31 +117,37 @@ _DROP_SCRATCH = """\
         batch_op.drop_column("scratch")"""
 
 
-def _synthetic_chain(tmp_path: Path, upgrade_second: str) -> tuple[Path, str, str]:
-    """Copy the alembic dir, append two revisions onto its head (the first adds
-    a users column, the second runs `upgrade_second`), and return the copy with
-    both ids. The second dropping the column keeps head on the ORM.
+def _synthetic_ids() -> tuple[str, str]:
+    """The two revision ids after the real head, for the synthetic chain."""
+    n = int(_current_head())
+    return f"{n + 1:04d}", f"{n + 2:04d}"
+
+
+def _synthetic_chain(tmp_path: Path, upgrade_second: str) -> Path:
+    """Copy the alembic dir, append a revision adding a users column and one
+    after it, and return the copy. The second dropping the column keeps head
+    on the ORM.
     """
-    head = _current_head()
-    first, second = f"{int(head) + 1:04d}", f"{int(head) + 2:04d}"
+    first, second = _synthetic_ids()
     alembic_dir = tmp_path / "alembic"
     shutil.copytree(
         _ALEMBIC_DIR, alembic_dir, ignore=shutil.ignore_patterns("__pycache__")
     )
     versions = alembic_dir / "versions"
     (versions / f"{first}_add_scratch.py").write_text(
-        _REVISION.format(rev=first, down=head, upgrade=_ADD_SCRATCH)
+        _REVISION.format(rev=first, down=_current_head(), upgrade=_ADD_SCRATCH)
     )
     (versions / f"{second}_drop_scratch.py").write_text(
         _REVISION.format(rev=second, down=first, upgrade=upgrade_second)
     )
-    return alembic_dir, first, second
+    return alembic_dir
 
 
 def test_a_chained_database_upgrades_to_head_keeping_its_rows(
     db_engine: Engine, tmp_path: Path
 ) -> None:
-    alembic_dir, first, second = _synthetic_chain(tmp_path, _DROP_SCRATCH)
+    first, second = _synthetic_ids()
+    alembic_dir = _synthetic_chain(tmp_path, _DROP_SCRATCH)
     command.upgrade(migrations._config(alembic_dir), first)
     with new_session() as db:
         user = User(username="kept")
@@ -169,12 +175,13 @@ def test_a_chained_database_upgrades_to_head_keeping_its_rows(
 def test_a_failing_revision_stops_the_upgrade_at_the_previous_stamp(
     db_engine: Engine, tmp_path: Path
 ) -> None:
-    alembic_dir, first, _ = _synthetic_chain(
-        tmp_path, '    raise RuntimeError("the second revision is broken")'
+    first, _ = _synthetic_ids()
+    alembic_dir = _synthetic_chain(
+        tmp_path, '    raise RuntimeError("second is broken")'
     )
     command.upgrade(migrations._config(alembic_dir), first)
 
-    with pytest.raises(RuntimeError, match="the second revision is broken"):
+    with pytest.raises(RuntimeError, match="second is broken"):
         run_migrations(alembic_dir)
 
     assert _stamp(db_engine) == first
@@ -431,3 +438,25 @@ def test_local_boot_tightens_an_existing_data_dir(tmp_path: Path) -> None:
     settings_override(mode="local", data_dir=str(data_dir))
     prepare_database()
     assert (data_dir.stat().st_mode & 0o777) == 0o700
+
+
+def test_0088_refuses_emails_that_differ_only_by_case(db_engine: Engine) -> None:
+    command.upgrade(migrations._config(), "0087")
+    with new_session() as db:
+        db.add_all(
+            [
+                User(username="a", email="Alice@example.com"),
+                User(username="b", email="alice@example.com"),
+                User(username="c", email="bob@example.com"),
+            ]
+        )
+        db.commit()
+
+    with pytest.raises(RuntimeError, match="differ only by case") as excinfo:
+        run_migrations()
+
+    message = str(excinfo.value)
+    assert "Alice@example.com" in message
+    assert "alice@example.com" in message
+    assert "bob@example.com" not in message
+    assert _stamp(db_engine) == "0087"

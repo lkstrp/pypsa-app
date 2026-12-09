@@ -1,7 +1,7 @@
 """store gc
 
-Revision ID: 0088
-Revises: 0087
+Revision ID: 0089
+Revises: 0088
 Create Date: 2026-12-09 12:02:07.780168
 
 """
@@ -13,8 +13,8 @@ import sqlalchemy as sa
 
 
 # revision identifiers, used by Alembic.
-revision: str = "0088"
-down_revision: str | Sequence[str] | None = "0087"
+revision: str = "0089"
+down_revision: str | Sequence[str] | None = "0088"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

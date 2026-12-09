@@ -6,7 +6,9 @@ from datetime import UTC, datetime
 
 from sqlalchemy import (
     TIMESTAMP,
+    ColumnElement,
     ForeignKey,
+    Index,
     String,
     UniqueConstraint,
 )
@@ -72,9 +74,17 @@ class User(Base):
         index=True,
     )
 
+    # Emails are one mailbox whatever their case, rows stored mixed-case included.
+    __table_args__ = (Index("uq_users_email_lower", func.lower(email), unique=True),)
+
     def update_last_login(self) -> None:
         """Update last login timestamp to current time"""
         self.last_login = datetime.now(UTC)
+
+
+def email_matches(email: str) -> ColumnElement[bool]:
+    """Case-insensitive match on `User.email`, so mixed-case rows still match."""
+    return func.lower(User.email) == email.lower()
 
 
 class FederatedIdentity(Base):
@@ -101,3 +111,21 @@ class FederatedIdentity(Base):
         TIMESTAMP, server_default=func.now()
     )
     last_login: Mapped[datetime | None] = mapped_column(TIMESTAMP)
+
+
+class PendingSignup(Base):
+    """A self-service signup awaiting email confirmation."""
+
+    __tablename__ = "pending_signups"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    # Not unique: the first signup to confirm wins the name.
+    username: Mapped[str] = mapped_column(String(255))
+    email: Mapped[str] = mapped_column(String(255), unique=True)
+    password_hash: Mapped[str] = mapped_column(String(255))
+    # sha256 hex of the emailed token.
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    created_at: Mapped[datetime | None] = mapped_column(
+        TIMESTAMP, server_default=func.now()
+    )
+    expires_at: Mapped[datetime] = mapped_column(TIMESTAMP, index=True)
