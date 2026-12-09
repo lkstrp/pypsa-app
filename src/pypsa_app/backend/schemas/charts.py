@@ -113,7 +113,9 @@ class DispatchQuery(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     carrier: str | None = Field(
-        default=None, description="The carrier to draw; the source picks one if unset."
+        default=None,
+        description="The carrier to draw. Unset, storage picks the one that cycles "
+        "most and generator draws every technology that feeds the power buses.",
     )
     window: SnapshotWindow | None = Field(
         default=None,
@@ -267,15 +269,16 @@ class StatisticsChart(Presentation):
     facet: str | None = Field(
         default=None,
         description="Split into small multiples, one panel per value of `network` "
-        "or a groupby column.",
+        "or a groupby column; `sector` reads bus_carrier as its sector, one "
+        "panel and value axis per sector.",
     )
     fold: int | None = Field(
         default=None,
         ge=1,
         le=MAX_SERIES - 1,
         description="Keep the top n series (or x values, without a series) by "
-        "absolute total and sum the rest into one `Other`. For additive "
-        "metrics only.",
+        "size (the sum of their magnitudes; on a facet, their largest share of "
+        "a panel) and sum the rest into one `Other`. For additive metrics only.",
     )
     marks: DurationMarks | None = Field(
         default=None,
@@ -451,9 +454,9 @@ class DispatchChart(Presentation):
     model_config = ConfigDict(extra="forbid")
 
     DESCRIPTION: ClassVar[str] = (
-        "Dispatch time series of one carrier in one network: storage charge, "
-        "discharge and state of charge, or generator output. Needs a time axis "
-        "and exactly one network."
+        "Dispatch time series in one network: one storage carrier's charge, "
+        "discharge and state of charge, or generation by technology. Needs a "
+        "time axis and exactly one network."
     )
     FORMS: ClassVar[dict[str, FormRule]] = {
         "storage": FormRule(
@@ -464,7 +467,11 @@ class DispatchChart(Presentation):
             layout=True,
         ),
         "generator": FormRule(
-            lines=True, description="Generator output per snapshot.", needs_time=True
+            lines=True,
+            description="What feeds the power buses by technology, as stacked "
+            "bands over time; with `carrier`, that carrier's summed output against "
+            "its capacity.",
+            needs_time=True,
         ),
     }
 
@@ -761,13 +768,16 @@ class Encoding(BaseModel):
 
     `series_specs` is keyed by series value, `reference_lines` draws on the
     plot, and `layout` "stacked" puts primary-axis series in an upper grid and
-    secondary-axis series in a lower one sharing x.
+    secondary-axis series in a lower one sharing x. `facet_axes` "own" gives
+    each panel its own value axis (panels of different sizes, such as sectors),
+    "shared" one axis for all so the panels compare.
     """
 
     x: str | None = None
     series: str | None = None
     time: bool = False
     facet: str | None = None
+    facet_axes: Literal["shared", "own"] = "shared"
     series_specs: dict[str, SeriesSpec] = Field(default_factory=dict)
     reference_lines: list[ReferenceLine] = Field(default_factory=list)
     layout: Literal["overlay", "stacked"] = "overlay"

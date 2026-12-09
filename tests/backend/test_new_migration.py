@@ -44,6 +44,10 @@ def downgrade() -> None:
 """
 
 
+def _next(revision: str) -> str:
+    return f"{int(revision) + 1:04d}"
+
+
 def _copy_versions_dir(dst: Path) -> Path:
     """A standalone copy of the real versions dir for the script to extend."""
     dst.mkdir(parents=True, exist_ok=True)
@@ -82,23 +86,16 @@ def _script(versions_dir: Path) -> ScriptDirectory:
     return ScriptDirectory.from_config(cfg)
 
 
-# The fixture revisions sit on the real chain's head, so a migration added to
-# the repo does not collide with them.
-_REAL = _script(REAL_VERSIONS_DIR)
-REAL_REVISIONS = {r.revision for r in _REAL.walk_revisions()}
-HEAD = _REAL.get_current_head()
-assert HEAD is not None
-NEXT = f"{int(HEAD) + 1:04d}"
-AFTER_NEXT = f"{int(HEAD) + 2:04d}"
-
-
-def _drop_avatar(rev: str, down: str) -> str:
-    return _DROP_AVATAR.format(rev=rev, down=down)
+# The real head, so the fake revisions below stack on whatever the repo ships.
+HEAD = _script(REAL_VERSIONS_DIR).get_current_head() or ""
+FAKE = _next(HEAD)
 
 
 def test_a_model_change_appends_a_revision_on_the_head(tmp_path: Path) -> None:
     versions_dir = _copy_versions_dir(tmp_path / "versions")
-    (versions_dir / f"{NEXT}_drop_avatar.py").write_text(_drop_avatar(NEXT, HEAD))
+    (versions_dir / f"{FAKE}_drop_avatar.py").write_text(
+        _DROP_AVATAR.format(rev=FAKE, down=HEAD)
+    )
     before = _files(versions_dir)
 
     result = _run(versions_dir)
@@ -107,13 +104,11 @@ def test_a_model_change_appends_a_revision_on_the_head(tmp_path: Path) -> None:
     after = _files(versions_dir)
     assert {k: v for k, v in after.items() if k in before} == before
     script = _script(versions_dir)
-    assert {r.revision for r in script.walk_revisions()} == REAL_REVISIONS | {
-        NEXT,
-        AFTER_NEXT,
-    }
-    new = script.get_revision(AFTER_NEXT)
+    real = {r.revision for r in _script(REAL_VERSIONS_DIR).walk_revisions()}
+    assert {r.revision for r in script.walk_revisions()} == real | {FAKE, _next(FAKE)}
+    new = script.get_revision(_next(FAKE))
     assert new is not None
-    assert new.down_revision == NEXT
+    assert new.down_revision == FAKE
     assert Path(result.stdout.strip()).exists()
 
 
@@ -130,8 +125,10 @@ def test_no_model_change_refuses_and_leaves_the_files(tmp_path: Path) -> None:
 
 def test_two_heads_refuse_and_leave_the_files(tmp_path: Path) -> None:
     versions_dir = _copy_versions_dir(tmp_path / "versions")
-    (versions_dir / f"{NEXT}_a.py").write_text(_drop_avatar(NEXT, HEAD))
-    (versions_dir / f"{AFTER_NEXT}_b.py").write_text(_drop_avatar(AFTER_NEXT, HEAD))
+    (versions_dir / f"{FAKE}_a.py").write_text(_DROP_AVATAR.format(rev=FAKE, down=HEAD))
+    (versions_dir / f"{_next(FAKE)}_b.py").write_text(
+        _DROP_AVATAR.format(rev=_next(FAKE), down=HEAD)
+    )
     before = _files(versions_dir)
 
     result = _run(versions_dir)
@@ -145,13 +142,15 @@ def test_a_generation_that_deletes_a_revision_restores_every_file(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     versions_dir = _copy_versions_dir(tmp_path / "versions")
-    (versions_dir / f"{NEXT}_drop_avatar.py").write_text(_drop_avatar(NEXT, HEAD))
+    (versions_dir / f"{FAKE}_drop_avatar.py").write_text(
+        _DROP_AVATAR.format(rev=FAKE, down=HEAD)
+    )
     before = _files(versions_dir)
     real_revision = command.revision
 
     def revision_then_delete(*args: object, **kwargs: object) -> object:
         script = real_revision(*args, **kwargs)  # type: ignore[arg-type]
-        (versions_dir / f"{NEXT}_drop_avatar.py").unlink()
+        (versions_dir / f"{FAKE}_drop_avatar.py").unlink()
         return script
 
     monkeypatch.setattr(new_migration.command, "revision", revision_then_delete)

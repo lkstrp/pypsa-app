@@ -97,6 +97,8 @@ export function useSaveReport() {
     onSuccess: (report) => {
       qc.setQueryData(reportKeys.detail(report.id), report)
       qc.invalidateQueries({ queryKey: reportKeys.lists() })
+      // The sidebar lists reports from the project's contents.
+      qc.invalidateQueries({ queryKey: projectKeys.contents(report.project_id) })
     },
   })
 }

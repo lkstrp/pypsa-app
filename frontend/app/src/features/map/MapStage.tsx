@@ -1,20 +1,13 @@
 /** The map stage shared by the Map tab and the Open on map dialog. */
 import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react"
-import {
-  MapCanvas,
-  type MapCanvasHandle,
-  type Bounds,
-  type SceneGroup,
-  type SceneHover,
-  type MapCanvasProps,
-  type Viewport,
-} from "@/components/map"
+import { MapCanvas, type MapCanvasHandle, type SceneHover, type Viewport } from "@/components/map"
 import { useVersion } from "@/lib/api/queries"
 import { LayersHover } from "./LayersHover"
 import { LayersPalette } from "./LayersPalette"
-import type { ResolvedLayer } from "./layers/resolve"
-import { routeHover } from "./layers/resolve"
-import type { HoverBlock, LayerRow } from "./model"
+import { clockOf, selectionOf } from "./clock/clock"
+import { TimeStrip } from "./clock/TimeStrip"
+import type { LayerMap } from "./use-layer-map"
+import type { LayerRow } from "./model"
 
 /** Tailwind `@3xl` container breakpoint, below which the panel collapses to an overlay. */
 const NARROW_PX = 768
@@ -38,27 +31,23 @@ function useNarrow(ref: { current: HTMLElement | null }) {
 
 /** Fills its nearest positioned ancestor. */
 export function MapStage({
+  map,
   rows,
-  layers,
-  groups,
-  bounds,
   viewport,
   onViewport,
-  onPick = noop,
+  onShowInTables = noop,
   panel,
   onPanel,
   renderPanel,
   empty,
 }: {
+  /** What `useLayerMap` made of the host's layers: groups, bounds, clock, selection and hover. */
+  map: LayerMap
   rows: LayerRow[]
-  /** The resolved layers behind `rows`, for routing hover. */
-  layers: ResolvedLayer[]
-  groups: SceneGroup[]
-  /** The union of the visible layers' bounds, what Fit and the first view cover. */
-  bounds: Bounds | null
   viewport: Viewport | null
   onViewport(viewport: Viewport): void
-  onPick?: MapCanvasProps["onPick"]
+  /** The active layer's inspector asks to open a table row. */
+  onShowInTables?(layerId: string, component: string, row: string): void
   /** Whether the panel is open on a wide frame, a narrow frame keeps its own sheet state. */
   panel: boolean
   onPanel(open: boolean): void
@@ -82,57 +71,90 @@ export function MapStage({
     }),
     [version?.map_style_url, version?.map_style_url_dark],
   )
-  const blocks: HoverBlock[] = hover
-    ? routeHover(layers, hover.picks).flatMap(({ id, hover: h }) => {
-        const row = rows.find((r) => r.entryId === id)
-        if (!row) throw new Error(`hover routed to unknown layer ${id}`)
-        return [{ entryId: id, title: row.title, file: row.file, hover: h }]
-      })
-    : []
+  const blocks = hover ? map.hoverBlocks(hover.picks) : []
+  const { activeView: view, activeType, merged, clock, selection } = map
+  const Legend = activeType?.Legend
+  const Inspector = activeType?.Inspector
 
   return (
-    <div ref={frame} className="isolate absolute inset-0 overflow-hidden">
-      <MapCanvas
-        interleaved
-        mode="pan"
-        viewport={viewport}
-        fitBounds={bounds}
-        groups={groups}
-        styleUrls={styleUrls}
-        onPick={onPick}
-        onLasso={noop}
-        onViewport={onViewport}
-        onHover={setHover}
-        handleRef={handle}
+    <div className="isolate absolute inset-0 flex flex-col overflow-hidden">
+      <div
+        ref={frame}
+        tabIndex={-1}
+        className="relative min-h-0 flex-1 overflow-hidden focus-visible:-outline-offset-2"
+        onPointerDown={(e) => e.currentTarget.focus({ preventScroll: true })}
+        onKeyDown={selection.onSurfaceKeyDown}
       >
-        {rows.length === 0 ? (
-          empty
-        ) : (
-          <div className="@container pointer-events-none absolute inset-0 z-raised">
-            <div className="absolute inset-y-2 right-2 z-sticky flex flex-col items-end gap-2">
-              {shown && renderPanel(() => setShown(false))}
+        <MapCanvas
+          interleaved
+          mode={map.canvas.mode}
+          viewport={viewport}
+          fitBounds={map.bounds}
+          groups={map.groups}
+          styleUrls={styleUrls}
+          onPick={map.canvas.onPick}
+          onLasso={map.canvas.onLasso}
+          onViewport={onViewport}
+          onHover={setHover}
+          handleRef={handle}
+        >
+          {rows.length === 0 ? (
+            empty
+          ) : (
+            <div className="@container pointer-events-none absolute inset-0 z-raised">
+              <div className="absolute inset-y-2 right-2 z-sticky flex flex-col items-end gap-2">
+                {view && Inspector && (
+                  <Inspector
+                    {...view}
+                    onSelection={map.setKeys}
+                    onShowInTables={(component, row) =>
+                      onShowInTables(view.instance.id, component, row)
+                    }
+                  />
+                )}
+                {shown && renderPanel(() => setShown(false))}
+              </div>
+              {hover && (
+                <LayersHover
+                  blocks={blocks}
+                  x={hover.x}
+                  y={hover.y}
+                  frame={{
+                    width: frame.current?.clientWidth ?? 0,
+                    height: frame.current?.clientHeight ?? 0,
+                  }}
+                />
+              )}
+              {view && Legend && (
+                <div className="pointer-events-auto">
+                  <Legend {...view} />
+                </div>
+              )}
+              <div className="pointer-events-auto">
+                <LayersPalette
+                  panel={shown}
+                  onShow={() => setShown(true)}
+                  onFit={() => handle.current?.fit()}
+                  mode={selection.mode}
+                  onMode={selection.setMode}
+                  lasso={!!activeType?.lasso}
+                  search={activeType?.search ? selection.search : null}
+                />
+              </div>
             </div>
-            {hover && (
-              <LayersHover
-                blocks={blocks}
-                x={hover.x}
-                y={hover.y}
-                frame={{
-                  width: frame.current?.clientWidth ?? 0,
-                  height: frame.current?.clientHeight ?? 0,
-                }}
-              />
-            )}
-            <div className="pointer-events-auto">
-              <LayersPalette
-                panel={shown}
-                onShow={() => setShown(true)}
-                onFit={() => handle.current?.fit()}
-              />
-            </div>
-          </div>
-        )}
-      </MapCanvas>
+          )}
+        </MapCanvas>
+      </div>
+      {merged && (
+        <TimeStrip
+          axis={merged}
+          value={selectionOf(clock.live, merged)}
+          onChange={(sel) => clock.setLive(clockOf(sel, merged))}
+          onCommit={(sel) => clock.commit(clockOf(sel, merged))}
+          playing={clock.playing}
+          onPlayingChange={clock.setPlaying}
+        />
+      )}
     </div>
   )
 }

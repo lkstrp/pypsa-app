@@ -25,7 +25,7 @@ from pypsa_app.backend.settings import settings
 from pypsa_app.worker.host import build_worker
 from pypsa_app.worker.jobs import Runtime
 from runner.calls.runtime import CallSurface
-from runner.errors import TransportError
+from runner.errors import RuntimeUnavailableError, TransportError
 from runner.exechost.client import ExecHostClient
 
 logger = logging.getLogger(__name__)
@@ -53,6 +53,8 @@ async def _exec_surface() -> tuple[ExecHostClient | None, CallSurface | None]:
         await client.start()
     except TransportError:
         logger.warning("exec host not reachable yet", exc_info=True)
+    except RuntimeUnavailableError as exc:
+        logger.warning("exec host runtime mismatch: %s", exc)
     return client, CallSurface(executor=client, envs=client)
 
 

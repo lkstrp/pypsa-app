@@ -12,9 +12,8 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from pypsa_app.backend.api.routes.agent import router as agent_router
-from pypsa_app.backend.api.routes.feedback import router as feedback_router
 from pypsa_app.backend.errors import ConflictError
-from pypsa_app.backend.models import AgentMessage, AgentSession, Feedback
+from pypsa_app.backend.models import AgentMessage, AgentSession
 from pypsa_app.backend.services.agent.history import build_history
 from pypsa_app.backend.services.agent.turn_open import open_regenerate_turn
 from pypsa_app.backend.settings import API_V1_PREFIX
@@ -42,10 +41,7 @@ def settings_overrides() -> dict[str, object]:
 
 @pytest.fixture
 def routers() -> tuple[tuple[APIRouter, str], ...]:
-    return (
-        (agent_router, AGENT_PREFIX),
-        (feedback_router, API_V1_PREFIX),
-    )
+    return ((agent_router, AGENT_PREFIX),)
 
 
 @pytest.fixture
@@ -251,24 +247,6 @@ def test_an_index_outside_the_versions_is_unprocessable(
 
     assert _activate(client, session_id, new_id, 3).status_code == 422
     assert _activate(client, session_id, new_id, 0).status_code == 422
-
-
-def test_a_rating_stays_with_its_version(
-    client: TestClient, db: Session, specs: list
-) -> None:
-    session_id = _chat(client, db)
-    _, reply = _pair(db, session_id)
-    rate = f"{AGENT_PREFIX}/sessions/{session_id}/messages/{{}}/feedback"
-    body = {"rating": 1, "tags": [], "comment": None}
-    assert client.put(rate.format(reply.id), json=body).status_code == 200
-
-    new_id = _regenerate(client, session_id, reply.id).json()["message_id"]
-    _settle(db, new_id, "complete", "v2")
-
-    assert db.scalars(select(Feedback.message_id)).one() == reply.id
-    assert _listed(client, session_id)[1]["rating"] is None
-    # A superseded version is no longer part of the conversation to snapshot.
-    assert client.put(rate.format(reply.id), json=body).status_code == 422
 
 
 def test_regenerating_an_event_reply_reuses_the_event_as_prompt(

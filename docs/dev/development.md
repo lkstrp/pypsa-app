@@ -112,7 +112,7 @@ barrel rule (curated named re-exports, no `export *`; intra-feature imports stay
 legitimately lazy-import deep feature paths.
 
 **API types.** Regenerate after backend route or schema changes with `uv run --no-sync pre-commit run dump-openapi --all-files; uv run --no-sync pre-commit run generate-schema-types --all-files`, both enforced by pre-commit. `tools/dump_openapi.py` merges server and local mode into repo-root
-`openapi.json` (auth, feedback and admin mount when `auth_enabled`, OIDC when `auth_enabled` and
+`openapi.json` (auth and admin mount when `auth_enabled`, OIDC when `auth_enabled` and
 `oidc_enabled`, `projects.local_router` when `is_local`, runs when `runs_enabled`, the agent and settings always); the `generate-schema-types` hook then regenerates `schema.d.ts` from it.
 
 **Typecheck.** Use `npx tsc -b`: a bare `tsc --noEmit` fails on the TS5101 deprecation of `baseUrl` in

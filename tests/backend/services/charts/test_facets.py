@@ -73,6 +73,7 @@ def test_the_facet_column_stays_in_the_table_and_the_encoding() -> None:
         "series": None,
         "time": False,
         "facet": "bus",
+        "facet_axes": "shared",
     }
     assert [row[0] for row in table.rows] == ["a", "a", "b", "b", "c", "c"]
 

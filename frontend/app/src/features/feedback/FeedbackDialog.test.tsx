@@ -1,33 +1,38 @@
 /**
- * The Send-feedback dialog: gated Send button (server mode only), the GitHub
- * fallback available in both modes, and the context the dialog assembles
- * itself (route, app version, mode, user agent, active session).
+ * The Send-feedback dialog: images by paste, drop and picker, the diagnostics
+ * switch gating what leaves, the local-only transcript snapshot, and a failed
+ * send keeping the draft.
  */
 import { fireEvent, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import type { FeedbackReport } from "@/lib/api/types"
 import { useTabStore } from "@/workspace"
 import { useActiveSessions } from "@/features/assistant"
-import {
-  apiRequests,
-  renderApp,
-  stubClipboard,
-  stubFetch,
-  type FetchStub,
-} from "@/test/query-harness"
+import { recordApiFailure, resetEvidenceForTests } from "@/lib/evidence"
+import { ScriptedEventSource } from "@/test/scripted-event-source"
+import { apiRequests, renderApp, stubFetch, toasts, type FetchStub } from "@/test/query-harness"
 import { FeedbackDialog } from "./FeedbackDialog"
 
+type PostedReport = FeedbackReport & {
+  context: { session_id?: string }
+  diagnostics: { api_failures: unknown[]; snapshot: unknown }
+  images: unknown[]
+}
+
 let http: FetchStub
+let encoded: { type: string | undefined; width: number; quality: unknown }[]
 
 const SLOW_FIND = { timeout: 5_000 }
+const SESSION = "11111111-2222-4333-8444-555555555555"
 
 // Pastes in one event, since a timed-out test's leftover keystrokes typed into the next test's field.
 async function comment(user: ReturnType<typeof userEvent.setup>, text: string) {
-  await user.click(screen.getByRole("textbox"))
+  await user.click(screen.getByLabelText(/What happened/))
   await user.paste(text)
 }
 
-function renderDialog(feedbackInbox = true, path = "/projects/p1") {
+function renderDialog(mode: "local" | "server" = "server", path = "/projects/p1/networks/n1") {
   http.route("/api/v1/feedback", { id: "f1" }, 200)
   return renderApp(<FeedbackDialog request={{ kind: "feedback" }} onOpenChange={() => {}} />, {
     stub: http,
@@ -36,166 +41,345 @@ function renderDialog(feedbackInbox = true, path = "/projects/p1") {
       version: {
         version: "2026.9.0",
         pypsa_version: "0.35",
-        feedback_inbox: feedbackInbox,
+        mode,
+        feedback_enabled: true,
       },
     },
   })
 }
 
+function withSession() {
+  useTabStore.setState({ activeProjectId: "p1" })
+  useActiveSessions.setState({ activeSessions: { p1: SESSION } })
+  http.route("/api/v1/agent/sessions/", [
+    {
+      id: SESSION,
+      name: "Chat",
+      model: "m",
+      project_id: "p1",
+      updated_at: "2025-01-01T00:00:00Z",
+    },
+  ])
+  http.route(`/api/v1/agent/sessions/${SESSION}`, {
+    id: SESSION,
+    name: "Chat",
+    model: "test-model",
+    project_id: "p1",
+    created_at: "2025-01-01T00:00:00Z",
+    updated_at: "2025-01-01T00:00:00Z",
+    seq: "0",
+    monitors: [],
+    cost: { amount: 0, currency: "EUR", unpriced: [] },
+    messages: [
+      {
+        id: "m1",
+        role: "user",
+        status: "complete",
+        active: true,
+        created_at: "2025-01-01T00:00:00Z",
+        parts_seq: "1",
+        parts: { version: 1, parts: [{ type: "text", text: "hello snapshot" }] },
+      },
+    ],
+  })
+}
+
+function png(name = "shot.png") {
+  return new File(["x"], name, { type: "image/png" })
+}
+
+async function postedBody() {
+  await vi.waitFor(
+    () => expect(apiRequests(http).some((r) => r.method === "POST")).toBe(true),
+    SLOW_FIND,
+  )
+  return apiRequests(http).find((r) => r.method === "POST")?.body as PostedReport
+}
+
+async function addViaPicker(files: File[]) {
+  const input = document.querySelector<HTMLInputElement>('input[type="file"]')!
+  fireEvent.change(input, { target: { files } })
+}
+
 beforeEach(() => {
   http = stubFetch()
+  ScriptedEventSource.reset()
+  vi.stubGlobal("EventSource", ScriptedEventSource)
+  encoded = []
+  vi.stubGlobal(
+    "createImageBitmap",
+    vi.fn(async () => ({ width: 4000, height: 2000, close: () => {} })),
+  )
+  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
+    drawImage: () => {},
+    fillRect: () => {},
+  } as unknown as CanvasRenderingContext2D)
+  vi.spyOn(HTMLCanvasElement.prototype, "toDataURL").mockImplementation(function (
+    this: HTMLCanvasElement,
+    type?: string,
+    quality?: unknown,
+  ) {
+    encoded.push({ type, width: this.width, quality })
+    return `data:${type};base64,QUJD`
+  })
 })
 
 afterEach(() => {
+  vi.restoreAllMocks()
   vi.unstubAllGlobals()
+  resetEvidenceForTests()
   useTabStore.setState({ activeProjectId: null })
   useActiveSessions.setState({ activeSessions: {} })
 })
 
 // The dialog mounts the whole app harness, which can take seconds on a loaded runner.
 describe("FeedbackDialog", { timeout: 15_000 }, () => {
-  it("no inbox: no Send button; the primary opens a github.com issues URL", async () => {
-    const openSpy = vi.fn()
-    vi.stubGlobal("open", openSpy)
+  it("sends kind, comment, contact and context", async () => {
     const user = userEvent.setup()
-    renderDialog(false)
-
-    // The dialog reads the inbox flag from the resolved version, so Send drops out once it lands.
-    await waitFor(
-      () => expect(screen.queryByRole("button", { name: "Send feedback" })).not.toBeInTheDocument(),
-      SLOW_FIND,
-    )
-    const githubButton = screen.getByRole("button", { name: "Open GitHub issue" })
-    expect(githubButton).toBeInTheDocument()
-
-    await comment(user, "Something is broken")
-    await user.click(githubButton)
-
-    expect(openSpy).toHaveBeenCalledTimes(1)
-    const [url] = openSpy.mock.calls[0] as [string, string, string]
-    expect(url).toMatch(/^https:\/\/github\.com\/lukas-develops\/pypsa-app\/issues\/new/)
-  })
-
-  it("previews an unknown mode, not a server, while /version is pending", async () => {
-    http.route("/api/v1/version/", () => new Promise(() => {}), 200)
-    renderApp(<FeedbackDialog request={{ kind: "feedback" }} onOpenChange={() => {}} />, {
-      stub: http,
-    })
-
-    fireEvent.click(await screen.findByRole("button", { name: /Preview/ }, SLOW_FIND))
-    expect(await screen.findByText(/Mode unknown/)).toBeInTheDocument()
-  })
-
-  it("inbox: Send POSTs /api/v1/feedback with kind, comment and context", async () => {
-    const user = userEvent.setup()
-    renderDialog(true, "/projects/p1/networks/n1")
+    renderDialog()
 
     await comment(user, "It crashed on load")
+    await user.type(screen.getByLabelText(/Contact/), "me@example.org")
     await user.click(screen.getByRole("button", { name: "Send feedback" }))
 
-    await vi.waitFor(
-      () => expect(apiRequests(http).some((r) => r.method === "POST")).toBe(true),
-      SLOW_FIND,
-    )
-    const post = apiRequests(http).find((r) => r.method === "POST")
-    expect(post?.path).toBe("/api/v1/feedback")
-    expect(post?.body).toMatchObject({
+    const body = await postedBody()
+    expect(body).toMatchObject({
       kind: "bug",
       comment: "It crashed on load",
+      contact: "me@example.org",
       context: {
         route: "/projects/p1/networks/n1",
-        app_version: "2026.9.0",
-        mode: "server",
         user_agent: expect.any(String),
       },
     })
   })
 
-  it("with an active project and a remembered session, the POST context carries session_id", async () => {
-    useTabStore.setState({ activeProjectId: "p1" })
-    useActiveSessions.setState({ activeSessions: { p1: "session-1234-5678" } })
-    http.route("/api/v1/agent/sessions/", [
-      {
-        id: "session-1234-5678",
-        name: "Chat",
-        model: null,
-        project_id: "p1",
-        updated_at: "2025-01-01T00:00:00Z",
-      },
-    ])
-    const user = userEvent.setup()
-    renderDialog(true, "/projects/p1/networks/n1")
-
-    await comment(user, "Session-scoped report")
-    await user.click(screen.getByRole("button", { name: "Send feedback" }))
-
-    await vi.waitFor(
-      () => expect(apiRequests(http).some((r) => r.method === "POST")).toBe(true),
-      SLOW_FIND,
-    )
-    const post = apiRequests(http).find((r) => r.method === "POST")
-    expect(post?.body).toMatchObject({ context: { session_id: "session-1234-5678" } })
+  it("shows the OS screenshot shortcut", async () => {
+    renderDialog()
+    expect(
+      await screen.findByText(/PrtSc|Win\+Shift\+S|⌘/, undefined, SLOW_FIND),
+    ).toBeInTheDocument()
   })
 
-  it("with a remembered session but no active project, the POST context omits session_id", async () => {
-    useTabStore.setState({ activeProjectId: null })
-    useActiveSessions.setState({ activeSessions: { p1: "session-1234-5678" } })
+  it("the picker adds an image, downscaled to 2000 px, PNG staying PNG", async () => {
     const user = userEvent.setup()
-    renderDialog(true, "/projects")
+    renderDialog()
+    await comment(user, "with image")
 
-    await comment(user, "Off-project report")
+    await addViaPicker([png()])
+    await screen.findByRole("button", { name: /Remove shot.png/ }, SLOW_FIND)
+    expect(encoded).toEqual([{ type: "image/png", width: 2000, quality: undefined }])
+
     await user.click(screen.getByRole("button", { name: "Send feedback" }))
-
-    await vi.waitFor(
-      () => expect(apiRequests(http).some((r) => r.method === "POST")).toBe(true),
-      SLOW_FIND,
-    )
-    const post = apiRequests(http).find((r) => r.method === "POST")
-    const context = (post?.body as { context?: Record<string, unknown> } | undefined)?.context
-    expect(context).not.toHaveProperty("session_id")
+    const body = await postedBody()
+    expect(body.images).toEqual([{ name: "shot.png", media_type: "image/png", data: "QUJD" }])
   })
 
-  it("unticking the details box sends only version and mode", async () => {
-    useTabStore.setState({ activeProjectId: "p1" })
-    useActiveSessions.setState({ activeSessions: { p1: "session-1234-5678" } })
-    http.route("/api/v1/agent/sessions/", [
-      {
-        id: "session-1234-5678",
-        name: "Chat",
-        model: null,
-        project_id: "p1",
-        updated_at: "2025-01-01T00:00:00Z",
-      },
-    ])
-    const user = userEvent.setup()
-    renderDialog(true, "/projects/p1/networks/n1")
+  it("anything but PNG becomes JPEG at 0.85", async () => {
+    renderDialog()
+    await addViaPicker([new File(["x"], "p.webp", { type: "image/webp" })])
+    await screen.findByRole("button", { name: /Remove p.webp/ }, SLOW_FIND)
+    expect(encoded).toEqual([{ type: "image/jpeg", width: 2000, quality: 0.85 }])
+  })
 
-    await user.click(screen.getByRole("checkbox", { name: "Include page and browser details" }))
+  it("paste on the dialog adds an image", async () => {
+    renderDialog()
+    const area = await screen.findByLabelText(/What happened/, undefined, SLOW_FIND)
+    fireEvent.paste(area, {
+      clipboardData: { files: [png("pasted.png")], items: [] },
+    })
+    expect(
+      await screen.findByRole("button", { name: /Remove pasted.png/ }, SLOW_FIND),
+    ).toBeInTheDocument()
+  })
+
+  it("drop adds an image", async () => {
+    renderDialog()
+    const zone = await screen.findByTestId("feedback-images", undefined, SLOW_FIND)
+    fireEvent.drop(zone, { dataTransfer: { files: [png("dropped.png")] } })
+    expect(
+      await screen.findByRole("button", { name: /Remove dropped.png/ }, SLOW_FIND),
+    ).toBeInTheDocument()
+  })
+
+  it("refuses a 4th image and a removed one frees a slot", async () => {
+    const user = userEvent.setup()
+    renderDialog()
+    await addViaPicker([png("a.png"), png("b.png"), png("c.png")])
+    await screen.findByRole("button", { name: /Remove c.png/ }, SLOW_FIND)
+
+    await addViaPicker([png("d.png")])
+    await waitFor(() =>
+      expect(toasts()).toContainEqual(
+        expect.objectContaining({
+          message: expect.stringMatching(/at most 3/),
+        }),
+      ),
+    )
+    expect(screen.queryByRole("button", { name: /Remove d.png/ })).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole("button", { name: /Remove a.png/ }))
+    await addViaPicker([png("d.png")])
+    expect(await screen.findByRole("button", { name: /Remove d.png/ })).toBeInTheDocument()
+  })
+
+  it("refuses an image over 2 MB after downscale", async () => {
+    vi.mocked(HTMLCanvasElement.prototype.toDataURL).mockImplementation(
+      () => `data:image/png;base64,${"A".repeat(3 * 1024 * 1024)}`,
+    )
+    renderDialog()
+    await addViaPicker([png("big.png")])
+    await waitFor(
+      () =>
+        expect(toasts()).toContainEqual(
+          expect.objectContaining({ message: expect.stringMatching(/2 MB/) }),
+        ),
+      SLOW_FIND,
+    )
+    expect(screen.queryByRole("button", { name: /Remove big.png/ })).not.toBeInTheDocument()
+  })
+
+  it("refuses an image that takes the attachments over 5 MB in total", async () => {
+    // 2.5M base64 characters decode to about 1.9 MB, under the per-image cap.
+    vi.mocked(HTMLCanvasElement.prototype.toDataURL).mockImplementation(
+      () => `data:image/png;base64,${"A".repeat(2_500_000)}`,
+    )
+    renderDialog()
+    await addViaPicker([png("a.png"), png("b.png"), png("c.png")])
+    await waitFor(
+      () =>
+        expect(toasts()).toContainEqual(
+          expect.objectContaining({ message: expect.stringMatching(/5 MB in total/) }),
+        ),
+      SLOW_FIND,
+    )
+    expect(screen.getByRole("button", { name: /Remove b.png/ })).toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: /Remove c.png/ })).not.toBeInTheDocument()
+  })
+
+  it("logs an unexpected image failure besides the generic toast", async () => {
+    const failure = new DOMException("tainted canvas", "SecurityError")
+    vi.mocked(HTMLCanvasElement.prototype.toDataURL).mockImplementation(() => {
+      throw failure
+    })
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {})
+    renderDialog()
+    await addViaPicker([png("odd.png")])
+    await waitFor(
+      () =>
+        expect(toasts()).toContainEqual(
+          expect.objectContaining({ message: "odd.png could not be added." }),
+        ),
+      SLOW_FIND,
+    )
+    expect(logged).toHaveBeenCalledWith(failure)
+  })
+
+  it("diagnostics on sends route, errors, failures and session", async () => {
+    withSession()
+    recordApiFailure({
+      method: "GET",
+      path: "/x",
+      status: 500,
+      request_id: null,
+    })
+    const user = userEvent.setup()
+    renderDialog("server")
+    await comment(user, "details")
+    await user.click(screen.getByRole("button", { name: "Send feedback" }))
+
+    const body = await postedBody()
+    expect(body.context.session_id).toBe(SESSION)
+    expect(body.diagnostics.api_failures).toHaveLength(1)
+    expect(body.diagnostics.snapshot).toBeNull()
+  })
+
+  it("diagnostics off blanks route, user agent, session, errors, failures and snapshot", async () => {
+    withSession()
+    recordApiFailure({
+      method: "GET",
+      path: "/x",
+      status: 500,
+      request_id: null,
+    })
+    const user = userEvent.setup()
+    renderDialog("local")
+    await user.click(screen.getByRole("switch", { name: /Include diagnostics/ }))
     await comment(user, "Private report")
     await user.click(screen.getByRole("button", { name: "Send feedback" }))
 
-    await vi.waitFor(
-      () => expect(apiRequests(http).some((r) => r.method === "POST")).toBe(true),
-      SLOW_FIND,
-    )
-    const post = apiRequests(http).find((r) => r.method === "POST")
-    const context = (post?.body as { context?: Record<string, unknown> } | undefined)?.context
-    expect(context).toEqual({ route: "", app_version: "2026.9.0", mode: "server", user_agent: "" })
+    const body = await postedBody()
+    expect(body.context).toEqual({ route: "", user_agent: "" })
+    expect(body.diagnostics).toEqual({
+      client_errors: [],
+      api_failures: [],
+      snapshot: null,
+    })
   })
 
-  it("a 9000-character comment routes through the clipboard and opens the bare template URL", async () => {
-    const openSpy = vi.fn()
-    vi.stubGlobal("open", openSpy)
-    renderDialog()
-    const { writeText } = stubClipboard()
+  it("local mode attaches the transcript snapshot", async () => {
+    withSession()
+    const user = userEvent.setup()
+    renderDialog("local")
+    await comment(user, "local report")
+    await user.click(screen.getByRole("button", { name: /Preview/ }))
+    await screen.findByText(/Chat transcript/, undefined, SLOW_FIND)
+    await user.click(screen.getByRole("button", { name: "Send feedback" }))
 
-    const textarea = screen.getByRole("textbox")
-    fireEvent.change(textarea, { target: { value: "x".repeat(9000) } })
-    fireEvent.click(await screen.findByRole("button", { name: "GitHub issue instead" }, SLOW_FIND))
+    const body = await postedBody()
+    expect(body.diagnostics.snapshot).toMatchObject({
+      version: 1,
+      model: "test-model",
+      messages: [
+        {
+          role: "user",
+          status: "complete",
+          parts: { version: 1, parts: [{ type: "text", text: "hello snapshot" }] },
+        },
+      ],
+    })
+  })
 
-    await vi.waitFor(() => expect(writeText).toHaveBeenCalledTimes(1), SLOW_FIND)
-    expect(openSpy).toHaveBeenCalledTimes(1)
-    const [url] = openSpy.mock.calls[0] as [string, string, string]
-    expect(url).toBe("https://github.com/lukas-develops/pypsa-app/issues/new?template=bug.yml")
+  it("a failed transcript read keeps the form and sends without a snapshot", async () => {
+    withSession()
+    http.route(`/api/v1/agent/sessions/${SESSION}`, { detail: "boom" }, 500)
+    const user = userEvent.setup()
+    renderDialog("local")
+    await vi.waitFor(
+      () => expect(apiRequests(http).some((r) => r.path.endsWith(SESSION))).toBe(true),
+      SLOW_FIND,
+    )
+    await comment(user, "no transcript")
+    await user.click(screen.getByRole("button", { name: "Send feedback" }))
+
+    const body = await postedBody()
+    expect(body.comment).toBe("no transcript")
+    expect(body.diagnostics.snapshot).toBeNull()
+  })
+
+  it("a failed send keeps the draft and shows the console's error", async () => {
+    const user = userEvent.setup()
+    http.route("/api/v1/feedback", { detail: "Too many reports from this address" }, 429)
+    renderApp(<FeedbackDialog request={{ kind: "feedback" }} onOpenChange={() => {}} />, {
+      stub: http,
+      auth: {
+        version: {
+          version: "1",
+          pypsa_version: "1",
+          mode: "server",
+          feedback_enabled: true,
+        },
+      },
+    })
+    await comment(user, "keep me")
+    await addViaPicker([png("keep.png")])
+    await screen.findByRole("button", { name: /Remove keep.png/ }, SLOW_FIND)
+    await user.click(screen.getByRole("button", { name: "Send feedback" }))
+
+    expect(
+      await screen.findByText(/Too many reports from this address/, undefined, SLOW_FIND),
+    ).toBeInTheDocument()
+    expect(screen.getByLabelText(/What happened/)).toHaveValue("keep me")
+    expect(screen.getByRole("button", { name: /Remove keep.png/ })).toBeInTheDocument()
   })
 })

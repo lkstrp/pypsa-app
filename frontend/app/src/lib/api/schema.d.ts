@@ -121,23 +121,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/admin/feedback": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** List Feedback */
-        get: operations["list_feedback_api_v1_admin_feedback_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/admin/projects": {
         parameters: {
             query?: never;
@@ -583,24 +566,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/agent/sessions/{session_id}/messages/{message_id}/feedback": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        /** Rate */
-        put: operations["rate_api_v1_agent_sessions__session_id__messages__message_id__feedback_put"];
-        post?: never;
-        /** Clear */
-        delete: operations["clear_api_v1_agent_sessions__session_id__messages__message_id__feedback_delete"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/agent/sessions/{session_id}/messages/{message_id}/regenerate": {
         parameters: {
             query?: never;
@@ -883,7 +848,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Submit */
+        /**
+         * Submit
+         * @description Forward the report to the console; its status and JSON body come back as-is.
+         */
         post: operations["submit_api_v1_feedback_post"];
         delete?: never;
         options?: never;
@@ -2458,8 +2426,6 @@ export interface components {
             parts_seq: string;
             /** Prompt Id */
             prompt_id?: string | null;
-            /** Rating */
-            rating?: (1 | -1) | null;
             /**
              * Role
              * @enum {string}
@@ -2698,6 +2664,19 @@ export interface components {
             type: "answer";
             /** Values */
             values: string[];
+        };
+        /** ApiFailure */
+        ApiFailure: {
+            /** At */
+            at: string;
+            /** Method */
+            method: string;
+            /** Path */
+            path: string;
+            /** Request Id */
+            request_id?: string | null;
+            /** Status */
+            status: number;
         };
         /**
          * AskPart
@@ -3289,6 +3268,15 @@ export interface components {
             /** Message */
             message: string;
         };
+        /** ClientError */
+        ClientError: {
+            /** At */
+            at: string;
+            /** Kind */
+            kind: string;
+            /** Message */
+            message: string;
+        };
         /**
          * CloneRefPart
          * @description A watched workflow clone's settled outcome, as the parent session
@@ -3704,7 +3692,7 @@ export interface components {
         DispatchQuery: {
             /**
              * Carrier
-             * @description The carrier to draw; the source picks one if unset.
+             * @description The carrier to draw. Unset, storage picks the one that cycles most and generator draws every technology that feeds the power buses.
              */
             carrier?: string | null;
             /**
@@ -3744,11 +3732,19 @@ export interface components {
          *
          *     `series_specs` is keyed by series value, `reference_lines` draws on the
          *     plot, and `layout` "stacked" puts primary-axis series in an upper grid and
-         *     secondary-axis series in a lower one sharing x.
+         *     secondary-axis series in a lower one sharing x. `facet_axes` "own" gives
+         *     each panel its own value axis (panels of different sizes, such as sectors),
+         *     "shared" one axis for all so the panels compare.
          */
         Encoding: {
             /** Facet */
             facet?: string | null;
+            /**
+             * Facet Axes
+             * @default shared
+             * @enum {string}
+             */
+            facet_axes: "shared" | "own";
             /**
              * Layout
              * @default overlay
@@ -3773,127 +3769,62 @@ export interface components {
         };
         /** @enum {string} */
         FailureKind: "budget" | "provider" | "timeout" | "refused" | "workdir";
-        /**
-         * FeedbackAdminResponse
-         * @description One feedback row as the admin listing sees it, with the rater's
-         *     username and the ratings-only conversation snapshot.
-         */
-        FeedbackAdminResponse: {
-            /** Comment */
-            comment: string | null;
-            /** Context */
-            context: {
-                [key: string]: unknown;
-            };
-            /**
-             * Created At
-             * Format: date-time
-             */
-            created_at: string;
-            /**
-             * Id
-             * Format: uuid
-             */
-            id: string;
-            /**
-             * Kind
-             * @enum {string}
-             */
-            kind: "rating" | "bug" | "idea" | "other";
-            /** Message Id */
-            message_id: string | null;
-            /** Rating */
-            rating: number | null;
+        /** FeedbackDiagnostics */
+        FeedbackDiagnostics: {
+            /** Api Failures */
+            api_failures?: components["schemas"]["ApiFailure"][];
+            /** Client Errors */
+            client_errors?: components["schemas"]["ClientError"][];
             /** Snapshot */
-            snapshot: {
+            snapshot?: {
                 [key: string]: unknown;
             } | null;
-            /** Tags */
-            tags: string[];
-            /**
-             * User Id
-             * Format: uuid
-             */
-            user_id: string;
-            /** Username */
-            username: string;
         };
         /**
-         * FeedbackContext
-         * @description Where feedback was raised from, captured client-side at submit time.
+         * FeedbackImage
+         * @description One screenshot: base64 `data`, capped at the dialog's 2 MiB per image.
          */
-        FeedbackContext: {
-            /** App Version */
-            app_version: string;
+        FeedbackImage: {
+            /** Data */
+            data: string;
             /**
-             * Mode
+             * Media Type
              * @enum {string}
              */
-            mode: "local" | "server";
-            /** Route */
-            route: string;
-            /** Session Id */
-            session_id?: string | null;
-            /** User Agent */
-            user_agent: string;
+            media_type: "image/png" | "image/jpeg";
+            /** Name */
+            name: string;
         };
         /**
-         * FeedbackCreate
-         * @description A general report (bug, idea, or other), not tied to a message.
+         * FeedbackReport
+         * @description The body of the app's `POST /feedback`, sent by the Send feedback dialog.
          */
-        FeedbackCreate: {
+        FeedbackReport: {
             /** Comment */
             comment: string;
-            context: components["schemas"]["FeedbackContext"];
+            /** Contact */
+            contact?: string | null;
+            context: components["schemas"]["FeedbackReportContext"];
+            diagnostics?: components["schemas"]["FeedbackDiagnostics"];
+            /** Images */
+            images?: components["schemas"]["FeedbackImage"][];
             /**
              * Kind
              * @enum {string}
              */
             kind: "bug" | "idea" | "other";
         };
-        /** FeedbackListResponse */
-        FeedbackListResponse: {
-            /** Data */
-            data: components["schemas"]["FeedbackAdminResponse"][];
-            meta: components["schemas"]["ListMeta"];
-        };
         /**
-         * FeedbackResponse
-         * @description One feedback row as its own author sees it, no snapshot or username.
+         * FeedbackReportContext
+         * @description Where the report came from, as the client states it.
          */
-        FeedbackResponse: {
-            /** Comment */
-            comment: string | null;
-            /** Context */
-            context: {
-                [key: string]: unknown;
-            };
-            /**
-             * Created At
-             * Format: date-time
-             */
-            created_at: string;
-            /**
-             * Id
-             * Format: uuid
-             */
-            id: string;
-            /**
-             * Kind
-             * @enum {string}
-             */
-            kind: "rating" | "bug" | "idea" | "other";
-            /** Message Id */
-            message_id: string | null;
-            /** Rating */
-            rating: number | null;
-            /** Tags */
-            tags: string[];
-            /**
-             * User Id
-             * Format: uuid
-             */
-            user_id: string;
+        FeedbackReportContext: {
+            /** Route */
+            route: string;
+            /** Session Id */
+            session_id?: string | null;
+            /** User Agent */
+            user_agent: string;
         };
         /** @enum {string} */
         FigureOrigin: "catalogue" | "asked" | "adjusted" | "added";
@@ -5295,25 +5226,6 @@ export interface components {
             values: string[];
         };
         /**
-         * RatingRequest
-         * @description A thumbs rating on one assistant message. The message and rater come
-         *     from the route path and session, never the body.
-         */
-        RatingRequest: {
-            /** Comment */
-            comment?: string | null;
-            /**
-             * Rating
-             * @enum {integer}
-             */
-            rating: 1 | -1;
-            /**
-             * Tags
-             * @default []
-             */
-            tags: ("not_factual" | "ignored_instructions" | "wrong_data" | "too_long" | "other")[];
-        };
-        /**
          * RecordProfile
          * @description What a record holds, as far as choosing charts for it needs.
          */
@@ -6404,12 +6316,12 @@ export interface components {
             } | null;
             /**
              * Facet
-             * @description Split into small multiples, one panel per value of `network` or a groupby column.
+             * @description Split into small multiples, one panel per value of `network` or a groupby column; `sector` reads bus_carrier as its sector, one panel and value axis per sector.
              */
             facet?: string | null;
             /**
              * Fold
-             * @description Keep the top n series (or x values, without a series) by absolute total and sum the rest into one `Other`. For additive metrics only.
+             * @description Keep the top n series (or x values, without a series) by size (the sum of their magnitudes; on a facet, their largest share of a panel) and sum the rest into one `Other`. For additive metrics only.
              */
             fold?: number | null;
             /**
@@ -7025,8 +6937,8 @@ export interface components {
             billing: boolean;
             /** Currency */
             currency: string;
-            /** Feedback Inbox */
-            feedback_inbox: boolean;
+            /** Feedback Enabled */
+            feedback_enabled: boolean;
             /** Instance Settings */
             instance_settings: ("admin_page" | "settings_dialog") | null;
             /** Local Files */
@@ -7355,43 +7267,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RedisStatsResponse"];
-                };
-            };
-        };
-    };
-    list_feedback_api_v1_admin_feedback_get: {
-        parameters: {
-            query?: {
-                offset?: number;
-                limit?: number;
-                sort_by?: string | null;
-                sort_dir?: ("asc" | "desc") | null;
-                /** @description JSON-encoded FilterAst (see backend.listing). */
-                filter_q?: string | null;
-                after?: string | null;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["FeedbackListResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -8294,72 +8169,6 @@ export interface operations {
             };
         };
     };
-    rate_api_v1_agent_sessions__session_id__messages__message_id__feedback_put: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                session_id: string;
-                message_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["RatingRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["FeedbackResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    clear_api_v1_agent_sessions__session_id__messages__message_id__feedback_delete: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                session_id: string;
-                message_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
     regenerate_message_api_v1_agent_sessions__session_id__messages__message_id__regenerate_post: {
         parameters: {
             query?: never;
@@ -8748,17 +8557,17 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["FeedbackCreate"];
+                "application/json": components["schemas"]["FeedbackReport"];
             };
         };
         responses: {
             /** @description Successful Response */
-            201: {
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["FeedbackResponse"];
+                    "application/json": unknown;
                 };
             };
             /** @description Validation Error */
