@@ -8,14 +8,20 @@ import pytest
 
 from runner import control
 from runner.backend import ShellBackend
+from runner.config import RunnerConfig
 from runner.errors import LaunchError
 from runner.models import JobCreate
 from runner.transport import CommandResult
-from tests.runner.test_backend_fake import JOB_ID, _config
 from tests.support.fakes.transport import FakeTransport
 
 if TYPE_CHECKING:
     from pathlib import Path
+
+JOB_ID = "job-1"
+
+
+def _config() -> RunnerConfig:
+    return RunnerConfig(local_runtime="unsafe-process")
 
 
 def _transport() -> FakeTransport:

@@ -45,8 +45,13 @@ pytestmark = pytest.mark.skipif(
 
 @pytest.fixture
 def settings_overrides() -> dict[str, object]:
-    """Local mode, so outputs come home through `collect`, not a store proposal."""
+    """Local mode, so outputs come home through `collect`, not a store proposal.
+
+    Server mode, the postgres leg, requires a store bucket, which routes a slurm run's
+    outputs through the site's proposal instead.
+    """
     return {
+        "mode": "local",
         "knowledge_dir": str(FIXTURE_TREE),
         "default_model": "alpha",
     }
