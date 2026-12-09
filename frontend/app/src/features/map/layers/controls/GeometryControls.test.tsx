@@ -37,6 +37,20 @@ describe("GeometryControls", () => {
     expect(onParams).toHaveBeenLastCalledWith(geometryParams.parse({ form: "points" }))
   })
 
+  it("offers the file's numeric properties the drawn features do not carry", async () => {
+    // A fresh layer draws no value, so its features keep only `name`.
+    const fresh = {
+      data: {
+        kind: "geometry",
+        features: [{ type: "Feature", geometry: null, properties: { name: "A" } }],
+        numeric: ["mw"],
+      },
+    } as unknown as GeometryPayload
+    render(<GeometryControls params={geometryParams.parse({})} data={fresh} onParams={vi.fn()} />)
+    await userEvent.click(screen.getByRole("combobox", { name: "Value" }))
+    expect(await screen.findByRole("option", { name: "mw" })).toBeInTheDocument()
+  })
+
   it("offers the payload's numeric properties as the value", async () => {
     const onParams = setup()
     await userEvent.click(screen.getByRole("combobox", { name: "Value" }))

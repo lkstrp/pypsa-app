@@ -70,6 +70,17 @@ def _check_kinds(features: gpd.GeoDataFrame, form: str, filename: str) -> None:
         raise UnprocessableError(msg)
 
 
+def _numeric_columns(features: gpd.GeoDataFrame) -> list[str]:
+    """The property columns holding numbers, booleans left out."""
+    return [
+        str(name)
+        for name, dtype in features.dtypes.items()
+        if name != features.geometry.name
+        and pd.api.types.is_numeric_dtype(dtype)
+        and not pd.api.types.is_bool_dtype(dtype)
+    ]
+
+
 def _numeric(values: pd.Series, column: str) -> pd.Series:
     if not pd.api.types.is_numeric_dtype(values) or pd.api.types.is_bool_dtype(values):
         msg = f"column {column!r} is not numeric"
@@ -240,6 +251,7 @@ class GeometrySource:
         _check_columns(features, value, query.category)
         if value is not None:
             _numeric(features[value], value)
+        numeric = _numeric_columns(features)
 
         default: Bbox = tuple(float(v) for v in features.total_bounds)  # type: ignore[assignment]
         frame = resolve_window(query.window, resolved, default)
@@ -277,6 +289,7 @@ class GeometrySource:
                 simplified=tolerance,
                 bbox=frame.bbox,
                 context=frame.context,
+                numeric=numeric,
             ),
             unit=query.unit,
             title=title,

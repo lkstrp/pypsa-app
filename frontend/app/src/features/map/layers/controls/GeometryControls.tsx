@@ -18,9 +18,9 @@ const FORMS = (["choropleth", "points", "lines"] satisfies GeometryParams["form"
   (value) => ({ value, label: cap(value) }),
 )
 
-/** The feature properties that hold numbers, in first-seen order. */
+/** The file's numeric properties, then any drawn feature property holding a number. */
 function numericProperties(data: GeometryPayload["data"]): string[] {
-  const names = new Set<string>()
+  const names = new Set<string>(data.numeric ?? [])
   for (const feature of data.features as {
     properties?: Record<string, unknown> | null
   }[])

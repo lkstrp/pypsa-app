@@ -4591,6 +4591,14 @@
       "title": "Name",
       "type": "string"
      },
+     "numeric": {
+      "description": "The file's numeric properties, joined value included, in file order; `features` carry only the drawn ones.",
+      "items": {
+       "type": "string"
+      },
+      "title": "Numeric",
+      "type": "array"
+     },
      "simplified": {
       "anyOf": [
        {

@@ -4149,6 +4149,11 @@ export interface components {
             kind: "geometry";
             /** Name */
             name: string;
+            /**
+             * Numeric
+             * @description The file's numeric properties, joined value included, in file order; `features` carry only the drawn ones.
+             */
+            numeric?: string[];
             /** Simplified */
             simplified?: number | null;
             /** Value */
