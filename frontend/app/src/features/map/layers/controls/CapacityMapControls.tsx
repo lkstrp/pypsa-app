@@ -38,6 +38,12 @@ export function CapacityMapControls({
   // A saved carrier the payload no longer carries stays listed.
   const names = [...new Set([...labels.keys(), ...chosen])]
 
+  // Committed on blur or Enter: a half-typed carrier would render (and fail) per keystroke.
+  const commitBus = () => {
+    const next = bus.trim() || null
+    if (next !== (params.query.bus_carrier ?? null)) query({ bus_carrier: next })
+  }
+
   const toggle = (name: string, on: boolean) => {
     const next = on ? [...chosen, name] : chosen.filter((c) => c !== name)
     query({ carrier: next.length ? next : null })
@@ -69,10 +75,9 @@ export function CapacityMapControls({
             aria-label="Bus carrier"
             className="h-7 text-xs"
             value={bus}
-            onChange={(e) => {
-              setBus(e.target.value)
-              query({ bus_carrier: e.target.value || null })
-            }}
+            onChange={(e) => setBus(e.target.value)}
+            onBlur={commitBus}
+            onKeyDown={(e) => e.key === "Enter" && commitBus()}
           />
         </Field>
       </Section>

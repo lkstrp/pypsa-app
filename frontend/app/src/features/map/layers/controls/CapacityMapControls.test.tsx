@@ -44,11 +44,30 @@ describe("CapacityMapControls", () => {
     expect(onParams).toHaveBeenLastCalledWith(capacityMapParams.parse({ query: { carrier: null } }))
   })
 
-  it("writes the bus carrier", async () => {
+  it("writes the bus carrier on Enter, not per keystroke", async () => {
     const onParams = setup()
     await userEvent.type(screen.getByLabelText("Bus carrier"), "AC")
+    expect(onParams).not.toHaveBeenCalled()
+    await userEvent.keyboard("{Enter}")
+    expect(onParams).toHaveBeenCalledOnce()
     expect(onParams).toHaveBeenLastCalledWith(
       capacityMapParams.parse({ query: { bus_carrier: "AC" } }),
     )
+  })
+
+  it("writes the bus carrier on blur and clears it when emptied", async () => {
+    const onParams = setup(capacityMapParams.parse({ query: { bus_carrier: "AC" } }))
+    await userEvent.clear(screen.getByLabelText("Bus carrier"))
+    await userEvent.tab()
+    expect(onParams).toHaveBeenLastCalledWith(
+      capacityMapParams.parse({ query: { bus_carrier: null } }),
+    )
+  })
+
+  it("does not rewrite an unchanged bus carrier on blur", async () => {
+    const onParams = setup()
+    await userEvent.click(screen.getByLabelText("Bus carrier"))
+    await userEvent.tab()
+    expect(onParams).not.toHaveBeenCalled()
   })
 })
