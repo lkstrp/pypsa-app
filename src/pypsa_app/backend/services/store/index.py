@@ -17,10 +17,13 @@ Snapshot index, ``projects/<project_id>/snapshots/<version:010d>.json``::
      "message_id": "<uuid>" | null, "cause": "run|turn|upload|write|backfill",
      "created_at": "<iso8601>",
      "files": [{"path": "<relpath>", "hash": "<sha256>", "size": <int>,
-                "mtime_ns": <int> | null, "mode": <int> | null}]}
+                "mtime_ns": <int> | null, "mode": <int> | null}],
+     "entries": [{"path": "<relpath>", "kind": "dir|link",
+                  "target": "<relative to the link's directory>" | null,
+                  "mtime_ns": <int> | null, "mode": <int> | null}]}
 
-Keys are sorted and files are ordered by path, so equal content serialises to
-equal bytes.
+Keys are sorted and files and entries are ordered by path, so equal content
+serialises to equal bytes.
 """
 
 import json
@@ -75,9 +78,10 @@ def write_snapshot_index(
     bucket: Bucket,
     header: Mapping[str, object],
     files: Sequence[Mapping[str, object]],
+    entries: Sequence[Mapping[str, object]],
 ) -> None:
     """Write a snapshot index object, ``header`` carrying the header fields."""
-    doc = {**header, "files": _sorted(files)}
+    doc = {**header, "files": _sorted(files), "entries": _sorted(entries)}
     key = snapshot_index_key(str(header["project_id"]), int(str(header["version"])))
     bucket.put_bytes(key, _dump(doc))
 
@@ -89,6 +93,17 @@ class IndexFile:
     path: str
     hash: str
     size: int
+    mtime_ns: int | None = None
+    mode: int | None = None
+
+
+@dataclass(frozen=True)
+class IndexEntry:
+    """One folder or link entry of a snapshot index object."""
+
+    path: str
+    kind: str
+    target: str | None = None
     mtime_ns: int | None = None
     mode: int | None = None
 
@@ -120,6 +135,7 @@ class SnapshotDoc:
     cause: str
     created_at: datetime
     files: list[IndexFile]
+    entries: list[IndexEntry]
 
 
 def _opt_uuid(value: object) -> uuid.UUID | None:
@@ -157,6 +173,22 @@ def _files(raw: object) -> list[IndexFile]:
     ]
 
 
+def _entries(raw: object) -> list[IndexEntry]:
+    if not isinstance(raw, list):
+        msg = "entries is not a list"
+        raise TypeError(msg)
+    return [
+        IndexEntry(
+            path=str(e["path"]),
+            kind=str(e["kind"]),
+            target=_opt_str(e.get("target")),
+            mtime_ns=_opt_int(e.get("mtime_ns")),
+            mode=_opt_int(e.get("mode")),
+        )
+        for e in raw
+    ]
+
+
 def parse_pointer_index(data: bytes) -> PointerDoc:
     """Parse a pointer index object, raising ``ValueError`` when it is malformed."""
     try:
@@ -189,6 +221,7 @@ def parse_snapshot_index(data: bytes) -> SnapshotDoc:
             cause=str(doc["cause"]),
             created_at=_utc_naive(doc["created_at"]),
             files=_files(doc["files"]),
+            entries=_entries(doc.get("entries", [])),
         )
     except (KeyError, TypeError, AttributeError) as exc:
         raise ValueError(str(exc)) from exc

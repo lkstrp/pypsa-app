@@ -54,8 +54,9 @@ const figures = NAMES.map((n, i) =>
 const states = Object.fromEntries(NAMES.map((n) => [`e-${n}`, ready(n)]))
 const ctx = {
   isDark: false,
-  time: null,
-  selection: new Set<string>(),
+  times: {},
+  selection: [],
+  viewBounds: null,
   interaction: "pan",
 } as const
 
@@ -183,6 +184,30 @@ describe("buildRows", () => {
     const out = rows([], {}, { ...states, "e-grid.cells": { kind: "pending" } })
     const row = out.find((r) => r.entryId === "e-grid.cells")
     expect(row).toMatchObject({ stateText: null, legend: null, layer: null })
+  })
+
+  it("gives a ready layer with a notice its text and keeps legend and layer", () => {
+    const out = rows(
+      [],
+      {},
+      {
+        ...states,
+        "e-grid.cells": {
+          kind: "ready",
+          data: fixture("grid.cells") as unknown as MapPayload,
+          notice: { text: "filling", code: "filling" },
+        },
+      },
+    )
+    const row = out.find((r) => r.entryId === "e-grid.cells")
+    expect(row?.stateText).toBe("filling")
+    expect(row?.legend).not.toBeNull()
+    expect(row?.layer).not.toBeNull()
+  })
+
+  it("gives a plain ready layer no state text", () => {
+    const row = rows().find((r) => r.entryId === "e-grid.cells")
+    expect(row?.stateText).toBeNull()
   })
 
   it("keeps the panel order equal to the reversed group order after a reorder", () => {

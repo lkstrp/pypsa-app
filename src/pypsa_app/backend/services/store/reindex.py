@@ -18,10 +18,12 @@ from pypsa_app.backend.models import (
     Project,
     Run,
     SnapshotCause,
+    SnapshotEntryKind,
     StoreName,
     StoreNamespace,
     StorePointer,
     StoreSnapshot,
+    StoreSnapshotEntry,
     StoreTier,
 )
 from pypsa_app.backend.services.store import index
@@ -96,6 +98,7 @@ def _restore_snapshots(db: Session, bucket: Bucket, report: ReindexReport) -> No
                 raise ValueError(obj.key)  # noqa: TRY301
             doc = index.parse_snapshot_index(data)
             cause = SnapshotCause(doc.cause)
+            kinds = [SnapshotEntryKind(e.kind) for e in doc.entries]
             if (str(doc.project_id), doc.version) != (
                 match["project"],
                 int(match["version"]),
@@ -147,6 +150,17 @@ def _restore_snapshots(db: Session, bucket: Bucket, report: ReindexReport) -> No
                 created_at=doc.created_at,
             )
             for f in doc.files
+        )
+        db.add_all(
+            StoreSnapshotEntry(
+                snapshot_id=snapshot.id,
+                path=e.path,
+                kind=kind,
+                target=e.target,
+                mtime_ns=e.mtime_ns,
+                mode=e.mode,
+            )
+            for e, kind in zip(doc.entries, kinds, strict=True)
         )
         db.commit()
         report.snapshots += 1

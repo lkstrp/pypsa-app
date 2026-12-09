@@ -11,7 +11,7 @@ from collections.abc import AsyncGenerator, AsyncIterator, Awaitable
 from pathlib import Path
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, FastAPI, Query, Request, Response
+from fastapi import APIRouter, Depends, FastAPI, Query, Request, Response, params
 from fastapi.responses import JSONResponse, StreamingResponse
 
 from runner.backend import ShellBackend, build_backend
@@ -179,8 +179,8 @@ RuntimeDep = Annotated[ExecRuntime, Depends(_get_runtime)]
 WorkdirQuery = Annotated[str, Depends(_confined_workdir)]
 
 
-def _job_routes(secured: APIRouter) -> None:
-    @secured.put("/jobs/{job_id}", status_code=201)
+def _job_routes(secured: APIRouter, guard: params.Depends) -> None:
+    @secured.put("/jobs/{job_id}", status_code=201, dependencies=[guard])
     async def create_job(
         job_id: str,
         spec: JobCreate,
@@ -241,8 +241,8 @@ def _refuse_reserved(call: Call) -> None:
         raise ExecutorError(_JOB_RESERVED.format(job=call.job))
 
 
-def _env_routes(secured: APIRouter) -> None:
-    @secured.post("/envs/ensure")
+def _env_routes(secured: APIRouter, guard: params.Depends) -> None:
+    @secured.post("/envs/ensure", dependencies=[guard])
     async def ensure_env(
         body: EnsureEnvRequest, request: Request, backend: ShellDep, root: RootDep
     ) -> EnvRef:
@@ -254,8 +254,8 @@ def _env_routes(secured: APIRouter) -> None:
         return ref
 
 
-def _call_routes(secured: APIRouter) -> None:
-    @secured.post("/calls/stream")
+def _call_routes(secured: APIRouter, guard: params.Depends) -> None:
+    @secured.post("/calls/stream", dependencies=[guard])
     async def call_stream(
         body: Call, request: Request, active: RuntimeDep, root: RootDep
     ) -> StreamingResponse:
@@ -310,15 +310,12 @@ def _call_routes(secured: APIRouter) -> None:
 
 
 def _secured_router(settings: ExecHostSettings) -> APIRouter:
-    secured = APIRouter(
-        dependencies=[
-            Depends(bearer_dependency(settings.secret)),
-            Depends(runtime_dependency(settings.runtime)),
-        ]
-    )
-    _job_routes(secured)
-    _call_routes(secured)
-    _env_routes(secured)
+    secured = APIRouter(dependencies=[Depends(bearer_dependency(settings.secret))])
+    # Only work-starting routes refuse a runtime mismatch, reads and cleanup stay open.
+    guard = Depends(runtime_dependency(settings.runtime))
+    _job_routes(secured, guard)
+    _call_routes(secured, guard)
+    _env_routes(secured, guard)
     return secured
 
 

@@ -93,7 +93,7 @@ def _include_routers(app: FastAPI, settings: Settings) -> None:
         api.include_router(
             admin.router, prefix=f"{API_V1_PREFIX}/admin", tags=["admin"]
         )
-    if settings.feedback_inbox_enabled:
+    if settings.feedback_enabled:
         api.include_router(feedback.router, prefix=API_V1_PREFIX, tags=["feedback"])
     # Before the main projects router, whose /{project_id} would otherwise claim
     # /browse and answer a bad-UUID error.

@@ -78,7 +78,7 @@ def test_a_database_left_at_0086_by_the_previous_build_upgrades_to_head(
     tmp_path: Path,
 ) -> None:
     """0086 stays as released, so a deployed database gets the store-gc schema
-    from 0087 instead of failing the drift guard."""
+    from 0088 instead of failing the drift guard."""
     settings_override(mode="local", data_dir=str(tmp_path))
     command.upgrade(migrations._config(), "0086")
     tables = set(inspect(get_engine()).get_table_names())

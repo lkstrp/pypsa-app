@@ -713,3 +713,48 @@ describe("MapCanvas readiness", () => {
     expect(idleOf(container)).toBe("false")
   })
 })
+
+describe("MapCanvas shapes cache", () => {
+  const geometry = (x: number) => ({ type: "Point" as const, coordinates: [x, 0] })
+  const shape = (id: string, geom: ReturnType<typeof geometry>, alpha: number) => ({
+    id,
+    geometry: geom,
+    fill: [1, 2, 3] as [number, number, number],
+    stroke: null,
+    widthPx: 1,
+    radiusPx: 1,
+    alpha,
+  })
+  const shapesData = () =>
+    (fake.overlayProps.layers as { id: string; props: { data: unknown } }[]).find((l) =>
+      l.id.endsWith("shapes"),
+    )!.props.data
+
+  it("keeps the data across an alpha-only change", () => {
+    const geom = geometry(1)
+    const { rerender } = canvas({ groups: [group("g", "top", { shapes: [shape("a", geom, 1)] })] })
+    const before = shapesData()
+    rerender({ groups: [group("g", "top", { shapes: [shape("a", geom, 0.3)] })] })
+    expect(shapesData()).toBe(before)
+  })
+
+  it("drops a group's cache when the group leaves", () => {
+    const geom = geometry(1)
+    const withG = () => [group("g", "top", { shapes: [shape("a", geom, 1)] })]
+    const { rerender } = canvas({ groups: withG() })
+    const before = shapesData()
+    rerender({ groups: [group("h", "top")] })
+    rerender({ groups: withG() })
+    expect(shapesData()).not.toBe(before)
+  })
+
+  it("keeps separate caches per canvas", () => {
+    const geom = geometry(1)
+    const groups = () => [group("g", "top", { shapes: [shape("a", geom, 1)] })]
+    const a = canvas({ groups: groups() })
+    const dataA = shapesData()
+    a.unmount()
+    canvas({ groups: groups() })
+    expect(shapesData()).not.toBe(dataA)
+  })
+})

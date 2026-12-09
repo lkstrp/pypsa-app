@@ -10,11 +10,11 @@ import stat
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
-from .client import FileRow
+from .client import EntryRow, FileRow
 from .guest_stat import MAX_TARGET_BYTES, guest_symlink_target
-from .rules import is_excluded, matches_any
+from .rules import holds_excluded, is_excluded, link_destination, matches_any
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
@@ -27,6 +27,8 @@ _CHUNK = 1 << 20
 # The mode a link into the tier reports: the blob is shared, so it carries none.
 LINK_MODE = 0o644
 _LINK_ENTRY = 5
+# The kernel's own limit on links followed in one lookup.
+_MAX_HOPS = 40
 
 
 @dataclass(frozen=True)
@@ -34,6 +36,21 @@ class Walked(FileRow):
     """A row with the file its bytes are read from."""
 
     source: Path
+
+
+@dataclass(frozen=True)
+class Skipped:
+    """A path the snapshot cannot hold, with why."""
+
+    path: str
+    reason: Literal["outside_root", "dangling", "special"]
+
+
+@dataclass(frozen=True)
+class WalkResult:
+    files: list[Walked]
+    entries: list[EntryRow]
+    skipped: list[Skipped]
 
 
 def hash_file(path: Path) -> str:
@@ -57,11 +74,26 @@ def load_state(workdir: Path) -> tuple[int, dict[str, list[Any]]]:
         return 0, {}
 
 
-def save_state(workdir: Path, written_ns: int, entries: dict[str, list[Any]]) -> None:
+def load_other(workdir: Path) -> dict[str, list[Any]]:
+    """The saved folder and link rows, `{path: ["dir"] | ["link", target]}`, empty when
+    absent or unreadable."""
+    try:
+        return dict(json.loads((workdir / WALK_STATE).read_text())["other"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return {}
+
+
+def save_state(
+    workdir: Path,
+    written_ns: int,
+    entries: dict[str, list[Any]],
+    other: dict[str, list[Any]] | None = None,
+) -> None:
     path = workdir / WALK_STATE
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps({"written_ns": written_ns, "entries": entries}))
+    state = {"written_ns": written_ns, "entries": entries, "other": other or {}}
+    tmp.write_text(json.dumps(state))
     tmp.replace(path)
 
 
@@ -91,17 +123,23 @@ def walk(
     *,
     hasher: Callable[[Path], str] | None = None,
     exclude: Sequence[str] = (),
-) -> list[Walked]:
-    """Every file of `workdir` outside the excludes, sorted by path, rehashing only
-    what changed since the saved state."""
+) -> WalkResult:
+    """Every file, empty folder and in-project link of `workdir` outside the excludes,
+    sorted by path, rehashing only what changed since the saved state. What the
+    snapshot cannot hold is listed as skipped."""
     hasher = hasher or hash_file
     started = fs_now_ns(workdir)
     written_ns, known = load_state(workdir)
     objects = Path(os.path.normpath(tier.absolute() / "objects"))
+    roots = (os.path.normpath(workdir.absolute()), os.path.realpath(workdir))
     rows: list[Walked] = []
     entries: dict[str, list[Any]] = {}
+    other: list[EntryRow] = []
+    skipped: list[Skipped] = []
 
-    def scan(directory: Path, prefix: str) -> None:
+    def scan(directory: Path, prefix: str) -> bool:
+        """Whether the directory yielded a file row or an entry."""
+        before = len(rows) + len(other)
         with os.scandir(directory) as it:
             children = sorted(it, key=lambda e: e.name)
         for entry in children:
@@ -110,40 +148,139 @@ def walk(
                 continue
             raw_target = _raw_link_target(entry)
             if raw_target is not None:
-                row = _link_row(
-                    Path(entry.path), raw_target, rel, objects, known.get(rel)
-                )
-                if row is not None:
-                    rows.append(row)
-                    entries[rel] = [0, row.size, row.mtime_ns, row.hash, row.mode]
+                _scan_link(entry, raw_target, rel)
             elif entry.is_dir(follow_symlinks=False):
-                scan(Path(entry.path), f"{rel}/")
-            elif entry.is_file(follow_symlinks=False):
-                st = entry.stat(follow_symlinks=False)
-                cached = known.get(rel)
-                if (
-                    cached is not None
-                    and cached[:3] == [st.st_ino, st.st_size, st.st_mtime_ns]
-                    and st.st_mtime_ns < written_ns
-                ):
-                    digest = cached[3]
-                else:
-                    digest = hasher(Path(entry.path))
-                entries[rel] = [st.st_ino, st.st_size, st.st_mtime_ns, digest]
-                rows.append(
-                    Walked(
-                        rel,
-                        digest,
-                        st.st_size,
-                        st.st_mtime_ns,
-                        stat.S_IMODE(st.st_mode),
-                        Path(entry.path),
+                if not scan(Path(entry.path), f"{rel}/") and not holds_excluded(rel):
+                    st = entry.stat(follow_symlinks=False)
+                    other.append(
+                        EntryRow(
+                            rel, "dir", None, st.st_mtime_ns, stat.S_IMODE(st.st_mode)
+                        )
                     )
-                )
+            elif entry.is_file(follow_symlinks=False):
+                row, state = _file_row(entry, rel, known.get(rel), written_ns, hasher)
+                rows.append(row)
+                entries[rel] = state
+            else:
+                skipped.append(Skipped(rel, "special"))
+        return len(rows) + len(other) > before
+
+    def _scan_link(entry: os.DirEntry[str], raw_target: str, rel: str) -> None:
+        link = Path(entry.path)
+        # A restore would replace the folder holding an excluded path, so the hub
+        # refuses any row there.
+        if holds_excluded(rel):
+            skipped.append(Skipped(rel, "outside_root"))
+            return
+        if _tier_digest(_lexical_target(link, raw_target), objects) is not None:
+            row = _link_row(link, raw_target, rel, objects, known.get(rel))
+            if row is None:
+                skipped.append(Skipped(rel, "dangling"))
+                return
+            rows.append(row)
+            entries[rel] = [0, row.size, row.mtime_ns, row.hash, row.mode]
+            return
+        outcome = _link_outcome(link, raw_target, rel, roots, objects)
+        if isinstance(outcome, Skipped):
+            skipped.append(outcome)
+        else:
+            other.append(outcome)
 
     scan(workdir, "")
-    save_state(workdir, started, entries)
-    return rows
+    other.sort(key=lambda e: e.path)
+    save_state(
+        workdir,
+        started,
+        entries,
+        {e.path: ["dir"] if e.kind == "dir" else ["link", e.target] for e in other},
+    )
+    return WalkResult(rows, other, skipped)
+
+
+def _lexical_target(link: Path, raw_target: str) -> Path:
+    return Path(os.path.normpath(link.absolute().parent / raw_target))
+
+
+def _under(path: str, root: str) -> str | None:
+    """`path` relative to `root`, None when it is not below it."""
+    rel = os.path.relpath(path, root)
+    return None if rel == ".." or rel.startswith("../") else rel
+
+
+def _link_outcome(
+    link: Path, raw_target: str, rel: str, roots: tuple[str, str], objects: Path
+) -> EntryRow | Skipped:
+    """The row of a link that resolves to an existing path inside the project, else
+    why it is skipped. A target that is a blob link into the tier counts as inside."""
+    absolute = _lexical_target(link, raw_target)
+    if not any(_under(str(absolute), root) for root in roots):
+        return Skipped(rel, "outside_root")
+    target = os.path.normpath(raw_target)
+    if raw_target.startswith("/"):
+        target = os.path.relpath(absolute, link.absolute().parent)
+    if link_destination(rel, target) is None:
+        return Skipped(rel, "outside_root")
+    if not absolute.exists():
+        # A lazy row is a tier link whose blob is not fetched yet, so it still counts.
+        if not _ends_in_tier(absolute, objects):
+            return Skipped(rel, "dangling")
+        return EntryRow(rel, "link", target, link.lstat().st_mtime_ns, None)
+    resolved = absolute.resolve()
+    in_tier = (
+        _under(str(resolved), os.path.realpath(objects)) is not None
+        and resolved.is_file()
+    )
+    if not in_tier:
+        real = _under(str(resolved), roots[1])
+        if real is None or real == "." or is_excluded(real):
+            return Skipped(rel, "outside_root")
+    return EntryRow(rel, "link", target, link.lstat().st_mtime_ns, None)
+
+
+def _ends_in_tier(path: Path, objects: Path) -> bool:
+    """Whether the link chain from `path` ends at a tier object, giving up on a cycle
+    or after `_MAX_HOPS` links."""
+    seen: set[Path] = set()
+    for _ in range(_MAX_HOPS):
+        if path in seen or not path.is_symlink():
+            return False
+        seen.add(path)
+        try:
+            path = _lexical_target(path, str(path.readlink()))
+        except OSError:
+            return False
+        if _tier_digest(path, objects) is not None:
+            return True
+    return False
+
+
+def _file_row(
+    entry: os.DirEntry[str],
+    rel: str,
+    cached: list[Any] | None,
+    written_ns: int,
+    hasher: Callable[[Path], str],
+) -> tuple[Walked, list[Any]]:
+    """The row of a regular file and its walk state entry, rehashing only when it
+    changed since the last walk."""
+    st = entry.stat(follow_symlinks=False)
+    if (
+        cached is not None
+        and cached[:3] == [st.st_ino, st.st_size, st.st_mtime_ns]
+        and st.st_mtime_ns < written_ns
+    ):
+        digest = cached[3]
+    else:
+        digest = hasher(Path(entry.path))
+    row = Walked(
+        rel,
+        digest,
+        st.st_size,
+        st.st_mtime_ns,
+        stat.S_IMODE(st.st_mode),
+        Path(entry.path),
+    )
+    return row, [st.st_ino, st.st_size, st.st_mtime_ns, digest]
 
 
 def _raw_link_target(entry: os.DirEntry[str]) -> str | None:
@@ -165,10 +302,9 @@ def _link_row(
 ) -> Walked | None:
     """The row of a tier link, taking size and mode from its walk state entry `known`
     when the blob cannot show them."""
-    target = Path(os.path.normpath(link.absolute().parent / raw_target))
+    target = _lexical_target(link, raw_target)
     digest = _tier_digest(target, objects)
     if digest is None:
-        log.info("skipping symlink %s: it does not point into the tier", rel)
         return None
     same = known if known is not None and known[3:4] == [digest] else None
     mode = same[4] if same is not None and len(same) == _LINK_ENTRY else LINK_MODE

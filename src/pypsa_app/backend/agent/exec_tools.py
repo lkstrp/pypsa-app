@@ -23,7 +23,7 @@ from pypsa_app.backend.services.metering.exec_calls import record_exec_call
 from pypsa_app.backend.services.projects.workdir import write_workdir_file
 from pypsa_app.backend.utils.uploads import max_upload_bytes
 from runner.calls.call import Call, ExecResult, JobClass, collect
-from runner.errors import ExecutorError
+from runner.errors import ExecutorError, RuntimeUnavailableError, TransportError
 from runner.snakemake_args import SnakemakeArgsError, parse_client_args, render
 
 toolset: FunctionToolset[TurnDeps] = FunctionToolset(id="exec")
@@ -85,7 +85,7 @@ async def _run_exec(
     job: JobClass = "tool",
     stdin: str | None = None,
 ) -> dict[str, Any]:
-    """Run one exec-tool command, reporting an `ExecutorError` as `{"error": ...}`.
+    """Run one exec-tool command, executor and host failures as `{"error": ...}`.
 
     `timeout` defaults to the tool-call timeout.
     """
@@ -109,6 +109,8 @@ async def _run_exec(
         )
     except ExecutorError as e:
         return {"error": e.detail}
+    except (RuntimeUnavailableError, TransportError) as e:
+        return {"error": str(e)}
     await record_exec_call(job, result, str(uuid.uuid4()))
     return _exec_result(result)
 
@@ -131,6 +133,8 @@ async def dry_run_impl(
         ref = await surface.envs.ensure_env(str(root))
     except ExecutorError as e:
         return {"error": e.detail}
+    except (RuntimeUnavailableError, TransportError) as e:
+        return {"error": str(e)}
     argv = [
         surface.executor.pixi,
         "run",
@@ -272,7 +276,10 @@ async def edit_file_impl(
 
 @effects.tool(toolset, touches=frozenset({"workdir", "networks"}))
 async def run_python(ctx: RunContext[TurnDeps], script: str) -> dict[str, Any]:
-    """Run a Python script in the project dir. Returns stdout, stderr and exit code."""
+    """Run a Python script in the project dir. Returns stdout, stderr and exit code.
+
+    Run outputs and data files in the project are read-only links into the store, so
+    code that changes one must write a new file instead of editing in place."""
     surface, root = await _require_project_dir(ctx.deps)
     return await _run_exec(
         ctx.deps, surface, [surface.config.python, "-"], root, stdin=script
@@ -281,7 +288,10 @@ async def run_python(ctx: RunContext[TurnDeps], script: str) -> dict[str, Any]:
 
 @effects.tool(toolset, touches=frozenset({"workdir", "networks"}))
 async def run_shell(ctx: RunContext[TurnDeps], command: str) -> dict[str, Any]:
-    """Run a shell command in the project dir. Returns stdout, stderr and exit code."""
+    """Run a shell command in the project dir. Returns stdout, stderr and exit code.
+
+    Run outputs and data files in the project are read-only links into the store, so
+    code that changes one must write a new file instead of editing in place."""
     return await run_shell_impl(ctx.deps, command)
 
 

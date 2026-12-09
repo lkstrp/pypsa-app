@@ -16,10 +16,12 @@ from pypsa_app.backend.bucket.client import Bucket
 from pypsa_app.backend.models import (
     Project,
     SnapshotCause,
+    SnapshotEntryKind,
     StoreName,
     StoreNamespace,
     StorePointer,
     StoreSnapshot,
+    StoreSnapshotEntry,
     StoreTier,
 )
 from pypsa_app.backend.models.base import utcnow
@@ -89,6 +91,23 @@ def _snapshot(
             mode=0o644,
         )
     )
+    db.add_all(
+        [
+            StoreSnapshotEntry(
+                snapshot_id=snap.id,
+                path="empty",
+                kind=SnapshotEntryKind.DIR,
+                mode=0o755,
+            ),
+            StoreSnapshotEntry(
+                snapshot_id=snap.id,
+                path="link",
+                kind=SnapshotEntryKind.LINK,
+                target=path,
+                mtime_ns=7,
+            ),
+        ]
+    )
     project.snapshot_version = version
     db.commit()
     header = {
@@ -108,6 +127,22 @@ def _snapshot(
         bkt,
         header,
         [{"path": path, "hash": H, "size": 3, "mtime_ns": 5, "mode": 0o644}],
+        [
+            {
+                "path": "empty",
+                "kind": "dir",
+                "target": None,
+                "mtime_ns": None,
+                "mode": 0o755,
+            },
+            {
+                "path": "link",
+                "kind": "link",
+                "target": path,
+                "mtime_ns": 7,
+                "mode": None,
+            },
+        ],
     )
 
 
@@ -163,15 +198,27 @@ def _state(db: Session):
         )
         for s in db.scalars(select(StoreSnapshot))
     )
+    entries = sorted(
+        (
+            db.get(StoreSnapshot, e.snapshot_id).version,
+            e.path,
+            e.kind.value,
+            e.target,
+            e.mtime_ns,
+            e.mode,
+        )
+        for e in db.scalars(select(StoreSnapshotEntry))
+    )
     versions = sorted(
         (str(p.id), p.snapshot_version) for p in db.scalars(select(Project))
     )
-    return pointers, names, snaps, versions
+    return pointers, names, snaps, entries, versions
 
 
 def _wipe(db: Session) -> None:
     db.execute(delete(StorePointer))
     db.execute(delete(StoreName))
+    db.execute(delete(StoreSnapshotEntry))
     db.execute(delete(StoreSnapshot))
     for p in db.scalars(select(Project)):
         p.snapshot_version = None
@@ -217,7 +264,9 @@ def test_an_index_object_without_a_row_is_adopted(world) -> None:
         "cause": "turn",
         "created_at": utcnow().isoformat(),
     }
-    index.write_snapshot_index(bkt, header, [{"path": "c.txt", "hash": H, "size": 3}])
+    index.write_snapshot_index(
+        bkt, header, [{"path": "c.txt", "hash": H, "size": 3}], []
+    )
 
     report = reindex(db, bkt)
 
@@ -266,6 +315,7 @@ def test_orphans_and_unparseable_objects_are_reported(world) -> None:
             "cause": "run",
             "created_at": utcnow().isoformat(),
         },
+        [],
         [],
     )
     bkt.put_bytes("index/pointers/public/broken.json", b"{not json")

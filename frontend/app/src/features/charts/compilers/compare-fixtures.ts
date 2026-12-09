@@ -36,7 +36,13 @@ export function comparePayload(spec: Spec): TablePayload {
       ...base.data,
       columns: spec.columns,
       rows: spec.rows,
-      encoding: { time: false, facet: null, layout: "overlay", ...spec.encoding },
+      encoding: {
+        time: false,
+        facet: null,
+        facet_axes: "shared",
+        layout: "overlay",
+        ...spec.encoding,
+      },
     },
   }
 }

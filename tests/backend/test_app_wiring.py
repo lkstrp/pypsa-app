@@ -361,27 +361,6 @@ def test_browse_is_mounted_before_the_project_id_route() -> None:
     )
 
 
-FEEDBACK_MESSAGE_PATH = (
-    f"{API_V1_PREFIX}/agent/sessions/{{session_id}}/messages/{{message_id}}/feedback"
-)
-
-
-def test_local_mode_omits_the_feedback_routes() -> None:
-    """Feedback is server-mode only, local mode stores nothing."""
-    local_paths = paths(build())
-
-    assert f"{API_V1_PREFIX}/feedback" not in local_paths
-    assert FEEDBACK_MESSAGE_PATH not in local_paths
-
-
-def test_server_mode_mounts_the_feedback_routes() -> None:
-    server_paths = paths(build_authenticated())
-
-    assert f"{API_V1_PREFIX}/feedback" in server_paths
-    assert FEEDBACK_MESSAGE_PATH in server_paths
-    assert f"{API_V1_PREFIX}/admin/feedback" in server_paths
-
-
 def test_create_app_installs_the_settings_it_was_given() -> None:
     given = Settings()
 

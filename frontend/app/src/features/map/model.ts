@@ -1,8 +1,14 @@
+import type { ComponentType } from "react"
 import type { Board, BoardFigure } from "@/lib/api/types"
-import type { BuiltLayer, LayerInstance } from "./layers/contract"
+import type { BuiltLayer, HoverProps, LayerInstance, LayerView } from "./layers/contract"
 import type { LayerHover, LayerLegend } from "./layers/presentation"
 import type { ResolvedLayer } from "./layers/resolve"
 import { instanceOfDefinition } from "./layers/chart-query"
+
+function stateTextOf(state: ResolvedLayer["state"]): string | null {
+  if (state.kind === "state") return state.text
+  return state.kind === "ready" ? (state.notice?.text ?? null) : null
+}
 
 export interface LayerRow {
   entryId: string
@@ -16,6 +22,8 @@ export interface LayerRow {
   layer: BuiltLayer | null
   /** The instance behind the row, for the type's controls. */
   instance: LayerInstance
+  /** Set when the layer is not drawn at the clock's time: "No data at <clock>, showing <shown>". */
+  note?: string
 }
 
 export interface HoverBlock {
@@ -23,6 +31,11 @@ export interface HoverBlock {
   title: string
   file: string
   hover: LayerHover
+  /** The type's own hover body and the view it reads, when the type has one. */
+  custom?: {
+    Body: ComponentType<HoverProps<unknown, unknown, unknown>>
+    view: LayerView<unknown, unknown, unknown>
+  }
 }
 
 function originText(figure: BoardFigure): string {
@@ -45,7 +58,11 @@ export function boardInstances(
 }
 
 /** The board's layers as panel rows, top-first (the reverse of position order). */
-export function buildRows(board: Board, resolved: ResolvedLayer[]): LayerRow[] {
+export function buildRows(
+  board: Board,
+  resolved: ResolvedLayer[],
+  notes: Record<string, string> = {},
+): LayerRow[] {
   const byId = new Map(resolved.map((r) => [r.instance.id, r]))
   return board.figures
     .map((figure): LayerRow => {
@@ -59,9 +76,10 @@ export function buildRows(board: Board, resolved: ResolvedLayer[]): LayerRow[] {
         hidden: !r.instance.visible,
         opacity: r.opacity,
         legend: r.built?.legend ?? null,
-        stateText: r.state.kind === "state" ? r.state.text : null,
+        stateText: stateTextOf(r.state),
         layer: r.built,
         instance: r.instance,
+        ...(notes[figure.entry_id] ? { note: notes[figure.entry_id] } : {}),
       }
     })
     .reverse()

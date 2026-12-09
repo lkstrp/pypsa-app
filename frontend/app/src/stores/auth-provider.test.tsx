@@ -221,7 +221,7 @@ describe("AuthProvider server capabilities", () => {
     const {
       authEnabled,
       localFiles,
-      feedbackInbox,
+      feedbackEnabled,
       modelManagement,
       canConfigureModels,
       pixiAvailable,
@@ -231,7 +231,7 @@ describe("AuthProvider server capabilities", () => {
         {[
           authEnabled,
           localFiles,
-          feedbackInbox,
+          feedbackEnabled,
           modelManagement,
           canConfigureModels,
           pixiAvailable,
@@ -249,7 +249,7 @@ describe("AuthProvider server capabilities", () => {
       {
         ...versionWith({ enabled: false }),
         local_files: true,
-        feedback_inbox: false,
+        feedback_enabled: false,
         model_management: "settings_dialog",
         pixi_available: false,
       },

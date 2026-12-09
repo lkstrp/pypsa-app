@@ -92,6 +92,23 @@ class SnapshotFile(BaseModel):
     mode: int | None = None
 
 
+class SnapshotEntry(BaseModel):
+    """An empty folder or an in-project symlink of a snapshot, no blob behind it."""
+
+    path: str = Field(max_length=512)
+    kind: Literal["dir", "link"]
+    target: str | None = None
+    mtime_ns: int | None = None
+    mode: int | None = None
+
+    @model_validator(mode="after")
+    def _target_fits_kind(self) -> Self:
+        if (self.kind == "link") != (self.target is not None):
+            msg = "a link needs a target and a dir has none"
+            raise ValueError(msg)
+        return self
+
+
 class SnapshotPublish(BaseModel):
     """A snapshot request, exactly one of ``version`` and ``base_version``.
 
@@ -109,6 +126,7 @@ class SnapshotPublish(BaseModel):
     message_id: uuid.UUID | None = None
     cause: SnapshotCauseName
     files: list[SnapshotFile]
+    entries: list[SnapshotEntry] = []
 
     @model_validator(mode="after")
     def _one_of_version_and_base(self) -> Self:
@@ -124,6 +142,8 @@ class SnapshotPublished(BaseModel):
     version: int
     written: bool
     merged: bool = False
+    # Paths where the proposal overwrote a different change made on the hub.
+    conflicts: list[str] = []
 
 
 class SnapshotResponse(BaseModel):
@@ -139,3 +159,4 @@ class SnapshotResponse(BaseModel):
     cause: SnapshotCauseName
     created_at: datetime
     files: list[SnapshotFile]
+    entries: list[SnapshotEntry]

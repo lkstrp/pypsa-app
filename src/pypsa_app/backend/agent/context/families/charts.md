@@ -36,17 +36,19 @@ you: set it deliberately, and read lint (x, series, series_count, points,
 unit) after each call to confirm the chart says what you mean.
 
 A question about sectors (heating, transport, industry) groups by
-bus_carrier; there is no sector grouper.
+bus_carrier; there is no sector grouper, but there is a sector facet (below).
 
 Facets. Pass facet to `create_chart` to split a statistics chart into small
 multiples, one panel per value of a dimension, each with x and series chosen
 as usual. Facet by network to compare scenarios over time and carrier, or
 by a groupby column; the catalog flags the forms that facet and caps the
-panels. Read the lint's panels and its note to confirm the split. A refusal
-for more than two dimensions is fixed by a facet on one of them.
+panels. The sector facet (with bus_carrier in groupby, additive metrics only)
+reads each bus carrier as its sector, sums within it, and gives each panel its
+own value axis. Read the lint's panels and its note to confirm the split. A
+refusal for more than two dimensions is fixed by a facet on one of them.
 
 Fold. A balance with many carriers can exceed the series cap. Pass fold to
-`create_chart` to keep the top n series by absolute total and sum the rest into
+`create_chart` to keep the top n series by size and sum the rest into
 one Other series (the x values, when the chart has no series). Additive metrics
 only; prices and other intensive metrics are refused. The lint note says how
 many were folded; name the folded count when you quote the chart.

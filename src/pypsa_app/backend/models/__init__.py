@@ -15,7 +15,6 @@ from pypsa_app.backend.models.agent import (
     AgentMonitor,
     AgentRun,
     AgentSession,
-    Feedback,
     MessageStatus,
     MonitorKind,
     MonitorState,
@@ -58,6 +57,7 @@ from pypsa_app.backend.models.runs import (
 )
 from pypsa_app.backend.models.store import (
     SnapshotCause,
+    SnapshotEntryKind,
     StoreGcCandidate,
     StoreGcState,
     StoreName,
@@ -66,6 +66,7 @@ from pypsa_app.backend.models.store import (
     StorePointer,
     StorePublishRequest,
     StoreSnapshot,
+    StoreSnapshotEntry,
     StoreTier,
 )
 from pypsa_app.backend.models.study import Study, StudyRun
@@ -87,7 +88,6 @@ __all__ = [
     "ComputeBackendRow",
     "EntryOrigin",
     "FederatedIdentity",
-    "Feedback",
     "FileFill",
     "FillStatus",
     "HolderKind",
@@ -112,6 +112,7 @@ __all__ = [
     "RunStatus",
     "RuntimeSetting",
     "SnapshotCause",
+    "SnapshotEntryKind",
     "SourceOrigin",
     "StoreGcCandidate",
     "StoreGcState",
@@ -121,6 +122,7 @@ __all__ = [
     "StorePointer",
     "StorePublishRequest",
     "StoreSnapshot",
+    "StoreSnapshotEntry",
     "StoreTier",
     "Study",
     "StudyRun",
