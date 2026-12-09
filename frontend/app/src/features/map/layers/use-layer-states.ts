@@ -26,6 +26,8 @@ function sameState(a: LayerState<unknown>, b: LayerState<unknown>): boolean {
   if (a.kind === "ready" && b.kind === "ready") {
     return (
       a.data === b.data &&
+      a.notice?.text === b.notice?.text &&
+      a.notice?.code === b.notice?.code &&
       a.frames?.length === b.frames?.length &&
       (a.frames ?? []).every((f, k) => f === b.frames?.[k])
     )
@@ -38,7 +40,15 @@ type Loaded = readonly LayerState<unknown>[]
 
 function combineLoaded(results: { data?: unknown; error: Error | null }[]): LayerState<unknown>[] {
   return results.map((r): LayerState<unknown> => {
-    if (r.data !== undefined) return { kind: "ready", data: r.data }
+    if (r.data !== undefined) {
+      // A failed refetch over retained data keeps the data and surfaces the file state as a notice.
+      const state = r.error ? fileState(r.error) : null
+      return {
+        kind: "ready",
+        data: r.data,
+        ...(state ? { notice: { text: fileStateText(state), code: state.state } } : {}),
+      }
+    }
     if (r.error) return stateOf(r.error)
     return { kind: "pending" }
   })

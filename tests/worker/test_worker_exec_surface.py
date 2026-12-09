@@ -4,7 +4,7 @@ import pytest
 from sqlalchemy.orm import Session
 
 from pypsa_app.worker import __main__ as worker_main
-from runner.errors import TransportError
+from runner.errors import RuntimeUnavailableError, TransportError
 from runner.exechost.client import ExecHostClient
 from tests.support.settings import settings_override
 
@@ -79,21 +79,34 @@ async def test_surface_runs_through_the_started_client(
     await client.stop()
 
 
-async def test_an_unreachable_exec_host_warns_and_still_hands_the_surface_out(
-    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+@pytest.mark.parametrize(
+    ("error", "logged"),
+    [
+        (TransportError("connection refused"), "exec host not reachable yet"),
+        (
+            RuntimeUnavailableError("host runs microvm, expected unsafe-process"),
+            "exec host runtime mismatch",
+        ),
+    ],
+    ids=["unreachable", "runtime-mismatch"],
+)
+async def test_a_failed_start_warns_and_still_hands_the_surface_out(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    error: Exception,
+    logged: str,
 ) -> None:
-    async def refuse(self: ExecHostClient) -> None:
-        msg = "connection refused"
-        raise TransportError(msg)
+    async def fail(self: ExecHostClient) -> None:
+        raise error
 
-    monkeypatch.setattr(ExecHostClient, "start", refuse)
+    monkeypatch.setattr(ExecHostClient, "start", fail)
     _settings(active=True)
 
     client, surface = await worker_main._exec_surface()
 
     assert client is not None
     assert surface is not None
-    assert "exec host not reachable yet" in caplog.text
+    assert logged in caplog.text
     await client.stop()
 
 

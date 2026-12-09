@@ -1,7 +1,7 @@
 import type { ReactNode } from "react"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { renderHook, waitFor } from "@testing-library/react"
-import { describe, expect, it } from "vitest"
+import { beforeEach, describe, expect, it } from "vitest"
 import { z } from "zod"
 import { ApiError } from "@/lib/api/errors"
 import type { LayerInstance, LayerRegistry, LayerTime, LayerType, LoadContext } from "./contract"
@@ -28,6 +28,9 @@ const type: LayerType<object, string> = {
     ({
       queryKey: ["layer-test", source.path],
       queryFn: async () => {
+        const next = responses[source.path]
+        if (next instanceof Error) throw next
+        if (next !== undefined) return next
         if (source.path === "boom") throw new Error("boom")
         if (source.path === "live") throw new ApiError(409, "", { state: "live", path: "a.nc" })
         if (source.path === "slow") return new Promise<string>(() => {})
@@ -39,6 +42,7 @@ const type: LayerType<object, string> = {
     throw new Error("unused")
   },
 }
+const responses: Record<string, string | Error> = {}
 const registry = createRegistry([type])
 const inst = (id: string, path: string): LayerInstance => ({
   id,
@@ -71,12 +75,59 @@ const framed: LayerType<object, string, string> = {
 const framedRegistry = createRegistry([framed as never])
 const framedInst: LayerInstance = { ...inst("a", "ok"), type: "f" }
 
+let client: QueryClient
 function wrapper({ children }: { children: ReactNode }) {
-  const client = new QueryClient()
   return <QueryClientProvider client={client}>{children}</QueryClientProvider>
 }
 
 describe("useLayerStates", () => {
+  beforeEach(() => {
+    client = new QueryClient()
+    for (const k of Object.keys(responses)) delete responses[k]
+  })
+
+  const render = (instances: LayerInstance[]) =>
+    renderHook(
+      () => useLayerStates(registry, instances, { projectId: "p", version: undefined }, {}),
+      {
+        wrapper,
+      },
+    )
+
+  it("keeps data as ready with a notice when a refetch hits a file state", async () => {
+    const { result } = render([inst("a", "k")])
+    await waitFor(() => expect(result.current.a!.kind).toBe("ready"))
+    responses.k = new ApiError(409, "", { state: "filling", path: "a.nc" })
+    await client.refetchQueries()
+    await waitFor(() =>
+      expect(result.current.a).toMatchObject({
+        kind: "ready",
+        data: "data:k",
+        notice: { code: "filling", text: "Fetching a.nc to the hub" },
+      }),
+    )
+  })
+
+  it("stays plain ready when a refetch fails with a non-file-state error", async () => {
+    const { result } = render([inst("a", "k")])
+    await waitFor(() => expect(result.current.a!.kind).toBe("ready"))
+    responses.k = new Error("nope")
+    await client.refetchQueries()
+    await waitFor(() => expect(client.getQueryState(["layer-test", "k"])?.error).toBeTruthy())
+    expect(result.current.a).toEqual({ kind: "ready", data: "data:k" })
+  })
+
+  it("clears the notice when a later refetch succeeds", async () => {
+    const { result } = render([inst("a", "k")])
+    await waitFor(() => expect(result.current.a!.kind).toBe("ready"))
+    responses.k = new ApiError(409, "", { state: "filling", path: "a.nc" })
+    await client.refetchQueries()
+    await waitFor(() => expect(result.current.a).toHaveProperty("notice"))
+    delete responses.k
+    await client.refetchQueries()
+    await waitFor(() => expect(result.current.a).toEqual({ kind: "ready", data: "data:k" }))
+  })
+
   it("maps data to ready, errors to state text and the rest to pending", async () => {
     const instances = [inst("a", "ok"), inst("b", "boom"), inst("c", "live"), inst("d", "slow")]
     const { result } = renderHook(

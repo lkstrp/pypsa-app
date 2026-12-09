@@ -1,22 +1,17 @@
 import { describe, expect, expectTypeOf, it } from "vitest"
 import type { z } from "zod"
 import { radiusFor } from "@/components/map"
-import { isMapPayload, type MapPayload } from "@/features/charts"
+import type { MapPayload } from "@/features/charts"
 import { valueScale } from "@/features/charts/compilers/maps"
 import { INK } from "@/features/charts/compilers/theme"
 import type { PayloadOf } from "@/features/charts/compilers/types"
-import { compileOptions, fixture } from "@/features/charts/compilers/test-fixtures"
+import { compileOptions } from "@/features/charts/compilers/test-fixtures"
 import { POINT_MIN_RADIUS_PX, lineWidths } from "@/features/charts/geo-style"
 import { parseColor } from "@/lib/registry/colour"
 import type { ChartDefinition, Schemas } from "@/lib/api/types"
 import { definitionOf, instanceOfDefinition } from "./chart-query"
 import { geometryQuery, geometryType } from "./geometry"
-
-function payloadOf(name: string): MapPayload {
-  const payload = fixture(name)
-  if (!isMapPayload(payload)) throw new Error(`${name} is not a map payload`)
-  return payload
-}
+import { payloadOf, payloadOfKind } from "@/features/charts/compilers/map-payloads"
 
 const paletteFor = (payload: MapPayload) => compileOptions(payload, false).palette
 const ctx = { isDark: false, time: null, selection: [], viewBounds: null, frames: [] }
@@ -32,7 +27,7 @@ function build(payload: PayloadOf<"geometry">) {
 }
 
 function geometry(name: string, edit?: (d: GeometryData) => GeometryData) {
-  const base = payloadOf(name) as PayloadOf<"geometry">
+  const base = payloadOfKind(name, "geometry")
   const payload = edit ? { ...base, data: edit(base.data) } : base
   return { payload, layer: build(payload) }
 }
@@ -130,7 +125,7 @@ describe("geometry layer type", () => {
   })
 
   it("maps its file source to files and round-trips a definition", () => {
-    const { definition } = payloadOf("geometry.points") as PayloadOf<"geometry">
+    const { definition } = payloadOfKind("geometry.points", "geometry")
     const instance = instanceOfDefinition("a", definition)
     expect(instance.source).toEqual({
       kind: "file",
@@ -145,12 +140,13 @@ describe("geometry layer type", () => {
       form: "choropleth",
       files: ["geo/regions.geojson", "tables/values.csv"],
       query: { join: { file: "tables/values.csv", on: "id", value: "v", aggregate: "sum" } },
-    } as unknown as ChartDefinition
+    } satisfies ChartDefinition
     expect(definitionOf(instanceOfDefinition("a", definition))).toEqual(definition)
   })
 
   it("refuses a payload of another kind", () => {
-    const other = payloadOf("grid.cells") as unknown as PayloadOf<"geometry">
+    // Deliberately the wrong kind: build must refuse it.
+    const other = payloadOf("grid.cells") as PayloadOf<"geometry">
     expect(() => geometryType.build(other, geometryType.params.parse({}), ctx)).toThrow(
       /geometry layer got a grid payload/,
     )

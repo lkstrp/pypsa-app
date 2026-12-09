@@ -460,15 +460,21 @@ async def test_a_new_start_stops_and_destroys_an_orphan_missing_its_control_dir(
     )
     await backend1.stop()
 
-    shutil.rmtree(_control_dir(workdir))
+    # The guest still writes into the control dir, so a recursive delete races
+    # it (ENOTEMPTY); a rename on the same filesystem is atomic. It lands
+    # outside `runs/` so the live-siblings scan never sees it.
+    orphaned = workdir / control.APP_DIR / f"{JOB_ID}-orphaned"
+    _control_dir(workdir).rename(orphaned)
 
-    backend2 = await _backend(workdir, pixi, guest_image, tmp_path)
-    await backend2.start()
+    backend2 = None
     try:
+        backend2 = await _backend(workdir, pixi, guest_image, tmp_path)
+        await backend2.start()
         page = await Sandbox.list_with(labels={LABEL_KIND: "run"})
         assert vm_name(JOB_ID) not in {h.name for h in page.sandboxes}
     finally:
-        await backend2.stop()
+        if backend2 is not None:
+            await backend2.stop()
 
 
 async def test_max_vms_one_blocks_a_second_workdirs_run(

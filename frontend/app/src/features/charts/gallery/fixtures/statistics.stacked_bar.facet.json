@@ -26,6 +26,7 @@
   ],
   "encoding": {
    "facet": "network",
+   "facet_axes": "shared",
    "layout": "overlay",
    "reference_lines": [],
    "series": null,

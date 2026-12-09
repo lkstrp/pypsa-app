@@ -112,9 +112,9 @@ attribute: Any numeric attribute of a component type (static, input or output). 
 - line: The attribute aggregated over components per step. [lines]
 - heatmap: The top `limit` components per step, colour by value.
 
-dispatch: Dispatch time series of one carrier in one network: storage charge, discharge and state of charge, or generator output. Needs a time axis and exactly one network. (draws one network)
+dispatch: Dispatch time series in one network: one storage carrier's charge, discharge and state of charge, or generation by technology. Needs a time axis and exactly one network. (draws one network)
 - storage: Discharge and charge per snapshot with the state of charge; `layout` picks stacked panels or one. [needs time, lines]
-- generator: Generator output per snapshot. [needs time, lines]
+- generator: What feeds the power buses by technology, as stacked bands over time; with `carrier`, that carrier's summed output against its capacity. [needs time, lines]
 
 sankey: Energy flows of one network as a sankey: carriers supplying and drawing from each bus carrier, summed over the window. bus_carrier focuses one carrier, threshold drops the smallest flows. (draws one network)
 - sankey: Energy flows of one network: carriers supplying and drawing from each bus carrier, summed over the window.
@@ -171,17 +171,19 @@ you: set it deliberately, and read lint (x, series, series_count, points,
 unit) after each call to confirm the chart says what you mean.
 
 A question about sectors (heating, transport, industry) groups by
-bus_carrier; there is no sector grouper.
+bus_carrier; there is no sector grouper, but there is a sector facet (below).
 
 Facets. Pass facet to `create_chart` to split a statistics chart into small
 multiples, one panel per value of a dimension, each with x and series chosen
 as usual. Facet by network to compare scenarios over time and carrier, or
 by a groupby column; the catalog flags the forms that facet and caps the
-panels. Read the lint's panels and its note to confirm the split. A refusal
-for more than two dimensions is fixed by a facet on one of them.
+panels. The sector facet (with bus_carrier in groupby, additive metrics only)
+reads each bus carrier as its sector, sums within it, and gives each panel its
+own value axis. Read the lint's panels and its note to confirm the split. A
+refusal for more than two dimensions is fixed by a facet on one of them.
 
 Fold. A balance with many carriers can exceed the series cap. Pass fold to
-`create_chart` to keep the top n series by absolute total and sum the rest into
+`create_chart` to keep the top n series by size and sum the rest into
 one Other series (the x values, when the chart has no series). Additive metrics
 only; prices and other intensive metrics are refused. The lint note says how
 many were folded; name the folded count when you quote the chart.
@@ -280,7 +282,7 @@ These are the catalogue slugs a network board may carry; `describe_network` says
 - commodity-prices: Commodity prices. What each energy carrier is worth at its buses, weighted by load.
 - price-duration: Electricity price duration. How often the electricity price is high or low, and what it averages.
 - storage-dispatch: Storage dispatch and state of charge. When storage charges and discharges, and how full it is over time.
-- generator-dispatch: Generator dispatch. How one generator runs against its capacity over time.
+- generator-dispatch: Generator dispatch. Which technologies generate the electricity, and when.
 - capacity-map: Capacity map. Where the optimised capacity sits, by carrier, across the network.
 
 `list_networks` lists the project's networks; `describe_network` profiles one (solved, periods, horizon, step, bus carriers, storage, CO₂ bus and limit) and lists chart entries, each a definition or a skip reason: copy or edit a definition into `create_chart`. Open a network as `pypsa.Network("<path>")`, where `<path>` is the project-relative record path `list_networks` returns. The code runs in the project directory, so that path resolves as written, not as a filesystem path of your own.

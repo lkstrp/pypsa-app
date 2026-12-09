@@ -1,4 +1,4 @@
-"""Agent sessions, messages, runs, monitors, feedback and the model catalogue."""
+"""Agent sessions, messages, runs, monitors and the model catalogue."""
 
 import enum
 import uuid
@@ -14,7 +14,6 @@ from sqlalchemy import (
     Integer,
     String,
     Text,
-    UniqueConstraint,
 )
 from sqlalchemy.orm import (
     Mapped,
@@ -322,44 +321,6 @@ class AgentMonitor(Base):
     # The event message carrying the early wake, no FK for the same reason.
     early_delivered_message_id: Mapped[uuid.UUID | None] = mapped_column(
         index=True, default=None
-    )
-
-
-class Feedback(Base):
-    """One rating or report, with a plain string ``kind`` like ``AgentMessage.role``.
-
-    Only a rating carries ``rating`` and ``snapshot``, and ``message_id`` goes null
-    when its message is deleted. One row per user per message.
-    """
-
-    __tablename__ = "feedback"
-    __table_args__ = (
-        UniqueConstraint("user_id", "message_id", name="uq_feedback_user_message"),
-    )
-
-    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
-    user_id: Mapped[uuid.UUID] = mapped_column(
-        ForeignKey("users.id", ondelete="CASCADE"),
-        index=True,
-    )
-    kind: Mapped[str] = mapped_column(String(16))
-    message_id: Mapped[uuid.UUID | None] = mapped_column(
-        ForeignKey("agent_messages.id", ondelete="SET NULL"),
-        index=True,
-        default=None,
-    )
-    rating: Mapped[int | None] = mapped_column(Integer, default=None)
-    tags: Mapped[Any] = mapped_column(JSON, default=list)
-    comment: Mapped[str | None] = mapped_column(Text, default=None)
-    context: Mapped[Any] = mapped_column(JSON, default=dict)
-    snapshot: Mapped[Any | None] = mapped_column(JSON, default=None)
-
-    created_at: Mapped[datetime] = mapped_column(
-        TIMESTAMP,
-        default=utcnow,
-        server_default=func.now(),
-        nullable=False,
-        index=True,
     )
 
 

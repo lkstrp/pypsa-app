@@ -321,12 +321,19 @@ describe("Sidebar footer", SLOW, () => {
     expect(screen.queryByRole("link", { name: "Runs" })).not.toBeInTheDocument()
   })
 
-  it("shows Send feedback without a feedback inbox", async () => {
-    routeSession({ feedback_inbox: false })
+  it("shows Send feedback when feedback is enabled", async () => {
+    routeSession({ feedback_enabled: true })
     renderSidebar("/projects")
     expect(
       await screen.findByRole("button", { name: "Send feedback" }, SLOW_FIND),
     ).toBeInTheDocument()
+  })
+
+  it("hides Send feedback when feedback is disabled", async () => {
+    routeSession({ feedback_enabled: false })
+    renderSidebar("/projects")
+    await accountReady()
+    expect(screen.queryByRole("button", { name: "Send feedback" })).not.toBeInTheDocument()
   })
 })
 

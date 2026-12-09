@@ -28,8 +28,10 @@ export interface AuthState {
   authEnabled: boolean
   /** Project files can be browsed and added from the server's disk. */
   localFiles: boolean
-  /** The feedback inbox is available to the current user. */
-  feedbackInbox: boolean
+  /** The server names a feedback sink, so the Send feedback entry exists. */
+  feedbackEnabled: boolean
+  /** A feedback report may carry the chat transcript: local mode only. */
+  feedbackTranscript: boolean
   /** Where the current user configures models, or null when they may not. */
   modelManagement: ModelManagement
   /** Where the instance settings page lives for the current user, or null when they may not open it. */
@@ -65,7 +67,8 @@ export const AuthContext = createContext<AuthState>({
   mode: "loading",
   authEnabled: false,
   localFiles: false,
-  feedbackInbox: false,
+  feedbackEnabled: false,
+  feedbackTranscript: false,
   modelManagement: null,
   instanceSettings: null,
   pixiAvailable: true,

@@ -1,59 +1,61 @@
-"""HTTP-seam tests for feedback: message rating (PUT/DELETE), general reports
-(POST), the admin listing (GET), and rating hydration on the messages list.
-"""
+"""HTTP-seam tests for the feedback relay: the dialog's report goes to the
+console sink with the server-side context added, and the sink's answer comes back."""
 
-import uuid
+import re
+import socket
+from collections.abc import Callable
 
 import pytest
 from fastapi import APIRouter, FastAPI
 from fastapi.testclient import TestClient
-from sqlalchemy import func, select
-from sqlalchemy.orm import Session
 
-from pypsa_app.backend.api.routes.agent import router as agent_router
+from pypsa_app.backend.__version__ import __version__
 from pypsa_app.backend.api.routes.feedback import router as feedback_router
-from pypsa_app.backend.database import new_session
-from pypsa_app.backend.models import (
-    AgentMessage,
-    AgentSession,
-    Feedback,
-    Project,
-    ProjectRole,
-    User,
-)
-from pypsa_app.backend.services.accounts import users as users_service
 from pypsa_app.backend.settings import API_V1_PREFIX
-from tests.support.users import (
-    add_member,
-    add_project,
-    add_user,
-    admin_user,
-    authenticate_as,
-)
+from tests.support.app import LOCAL_BASE_URL, build, paths
+from tests.support.feedback_sink import StubSink
+from tests.support.settings import settings_override
 
-AGENT_PREFIX = f"{API_V1_PREFIX}/agent"
+PATH = f"{API_V1_PREFIX}/feedback"
 
-CONTEXT = {
-    "route": "/chat",
-    "app_version": "2026.9.0",
-    "mode": "server",
-    "user_agent": "pytest",
-    "session_id": None,
+REPORT = {
+    "kind": "bug",
+    "comment": "the map is blank",
+    "contact": "me@example.org",
+    "context": {
+        "route": "/chat",
+        "user_agent": "pytest",
+        "session_id": "5f0c1c3e-6c0a-4a43-9d3e-0d7d3e0f9a11",
+    },
+    "diagnostics": {
+        "client_errors": [{"at": "t", "kind": "error", "message": "boom"}],
+        "api_failures": [
+            {
+                "at": "t",
+                "method": "GET",
+                "path": "/x",
+                "status": 500,
+                "request_id": None,
+            }
+        ],
+        "snapshot": {"messages": []},
+    },
+    "images": [{"name": "a.png", "media_type": "image/png", "data": "AAAA"}],
 }
 
 
 @pytest.fixture
-def settings_overrides() -> dict[str, object]:
-    """Applied on both database legs, so `db`-only tests run in this mode too."""
-    return {"mode": "server"}
+def settings_overrides(stub_sink: StubSink) -> dict[str, object]:
+    return {
+        "mode": "server",
+        "feedback_sink": stub_sink.url,
+        "telemetry_salt": "test-salt",
+    }
 
 
 @pytest.fixture
 def routers() -> tuple[tuple[APIRouter, str], ...]:
-    return (
-        (agent_router, AGENT_PREFIX),
-        (feedback_router, API_V1_PREFIX),
-    )
+    return ((feedback_router, API_V1_PREFIX),)
 
 
 @pytest.fixture
@@ -61,293 +63,192 @@ def client(app: FastAPI) -> TestClient:
     return TestClient(app)
 
 
-def add_session(
-    db: Session, project: Project, user: User, name: str = "chat"
-) -> AgentSession:
-    session = AgentSession(user_id=user.id, project_id=project.id, name=name)
-    db.add(session)
-    db.commit()
-    db.refresh(session)
-    return session
-
-
-def add_message(
-    db: Session,
-    session: AgentSession,
-    *,
-    role: str = "assistant",
-    status: str = "complete",
-    parts: dict | None = None,
-) -> AgentMessage:
-    message = AgentMessage(
-        session_id=session.id, role=role, parts=parts or {}, status=status
-    )
-    db.add(message)
-    db.commit()
-    db.refresh(message)
-    return message
-
-
-def feedback_url(session_id: uuid.UUID, message_id: uuid.UUID) -> str:
-    return f"{AGENT_PREFIX}/sessions/{session_id}/messages/{message_id}/feedback"
-
-
-# --- PUT (rate) ----------------------------------------------------------
-
-
-def test_put_on_complete_assistant_message_stores_one_row_with_a_snapshot(
-    client: TestClient, db: Session
+def test_forwarded_body_matches_the_contract(
+    client: TestClient,
+    stub_sink: StubSink,
 ) -> None:
-    user = add_user(db)
-    authenticate_as(client.app, user)
-    session = add_session(db, add_project(db, user), user)
-    add_message(db, session, role="user", parts={"text": "hi"})
-    assistant = add_message(db, session, role="assistant", parts={"text": "hello"})
+    response = client.post(PATH, json=REPORT)
 
-    res = client.put(feedback_url(session.id, assistant.id), json={"rating": 1})
-
-    assert res.status_code == 200, res.text
-    body = res.json()
-    assert body["rating"] == 1
-    assert body["message_id"] == str(assistant.id)
-    with new_session() as fresh:
-        [row] = list(fresh.scalars(select(Feedback)))
-        assert row.snapshot["messages"][-1]["parts"]["text"] == "hello"
-
-
-def test_second_put_with_the_other_rating_flips_the_same_row(
-    client: TestClient, db: Session
-) -> None:
-    user = add_user(db)
-    authenticate_as(client.app, user)
-    session = add_session(db, add_project(db, user), user)
-    assistant = add_message(db, session)
-    url = feedback_url(session.id, assistant.id)
-
-    first = client.put(url, json={"rating": 1})
-    second = client.put(url, json={"rating": -1})
-
-    assert first.status_code == 200
-    assert second.status_code == 200
-    assert second.json()["id"] == first.json()["id"]
-    assert second.json()["rating"] == -1
-    with new_session() as fresh:
-        assert fresh.scalar(select(func.count()).select_from(Feedback)) == 1
-
-
-def test_put_on_a_streaming_message_is_422(client: TestClient, db: Session) -> None:
-    user = add_user(db)
-    authenticate_as(client.app, user)
-    session = add_session(db, add_project(db, user), user)
-    streaming = add_message(db, session, status="streaming")
-
-    res = client.put(feedback_url(session.id, streaming.id), json={"rating": 1})
-
-    assert res.status_code == 422
-
-
-def test_put_on_a_user_message_is_422(client: TestClient, db: Session) -> None:
-    user = add_user(db)
-    authenticate_as(client.app, user)
-    session = add_session(db, add_project(db, user), user)
-    user_msg = add_message(db, session, role="user")
-
-    res = client.put(feedback_url(session.id, user_msg.id), json={"rating": 1})
-
-    assert res.status_code == 422
-
-
-def test_put_on_a_message_in_another_users_session_is_404(
-    client: TestClient, db: Session
-) -> None:
-    owner = add_user(db)
-    session = add_session(db, add_project(db, owner), owner)
-    assistant = add_message(db, session)
-    stranger = add_user(db)
-    authenticate_as(client.app, stranger)
-
-    res = client.put(feedback_url(session.id, assistant.id), json={"rating": 1})
-
-    assert res.status_code == 404
-
-
-def test_body_with_user_id_is_422(client: TestClient, db: Session) -> None:
-    user = add_user(db)
-    authenticate_as(client.app, user)
-    session = add_session(db, add_project(db, user), user)
-    assistant = add_message(db, session)
-
-    res = client.put(
-        feedback_url(session.id, assistant.id),
-        json={"rating": 1, "user_id": str(uuid.uuid4())},
-    )
-
-    assert res.status_code == 422
-
-
-def test_body_with_an_extra_key_is_422(client: TestClient, db: Session) -> None:
-    user = add_user(db)
-    authenticate_as(client.app, user)
-    session = add_session(db, add_project(db, user), user)
-    assistant = add_message(db, session)
-
-    res = client.put(
-        feedback_url(session.id, assistant.id),
-        json={"rating": 1, "bogus": "nope"},
-    )
-
-    assert res.status_code == 422
-
-
-def test_an_unknown_tag_is_422(client: TestClient, db: Session) -> None:
-    user = add_user(db)
-    authenticate_as(client.app, user)
-    session = add_session(db, add_project(db, user), user)
-    assistant = add_message(db, session)
-
-    res = client.put(
-        feedback_url(session.id, assistant.id),
-        json={"rating": 1, "tags": ["bogus"]},
-    )
-
-    assert res.status_code == 422
-
-
-# --- DELETE (clear) --------------------------------------------------------
-
-
-def test_delete_removes_the_row_and_a_second_delete_is_still_204(
-    client: TestClient, db: Session
-) -> None:
-    user = add_user(db)
-    authenticate_as(client.app, user)
-    session = add_session(db, add_project(db, user), user)
-    assistant = add_message(db, session)
-    url = feedback_url(session.id, assistant.id)
-    client.put(url, json={"rating": 1})
-
-    first = client.delete(url)
-    second = client.delete(url)
-
-    assert first.status_code == 204
-    assert second.status_code == 204
-    with new_session() as fresh:
-        assert fresh.scalar(select(func.count()).select_from(Feedback)) == 0
-
-
-def test_delete_for_a_message_of_another_session_of_the_same_caller_is_404(
-    client: TestClient, db: Session
-) -> None:
-    user = add_user(db)
-    authenticate_as(client.app, user)
-    project = add_project(db, user)
-    other_session = add_session(db, project, user, name="other")
-    other_message = add_message(db, other_session)
-    unrelated_session = add_session(db, project, user, name="mine")
-
-    res = client.delete(feedback_url(unrelated_session.id, other_message.id))
-
-    assert res.status_code == 404
-
-
-def test_deleting_the_session_keeps_the_row_with_message_id_null(
-    client: TestClient, db: Session
-) -> None:
-    user = add_user(db)
-    authenticate_as(client.app, user)
-    session = add_session(db, add_project(db, user), user)
-    assistant = add_message(db, session)
-    put_res = client.put(feedback_url(session.id, assistant.id), json={"rating": 1})
-    feedback_id = uuid.UUID(put_res.json()["id"])
-    session_id = session.id
-
-    res = client.delete(f"{AGENT_PREFIX}/sessions/{session_id}")
-
-    assert res.status_code == 204
-    with new_session() as fresh:
-        row = fresh.get(Feedback, feedback_id)
-        assert row is not None
-        assert row.message_id is None
-        assert row.snapshot is not None
-
-
-def test_deleting_the_user_removes_the_feedback_rows(
-    client: TestClient, db: Session
-) -> None:
-    owner = add_user(db)
-    project = add_project(db, owner)
-    rater = add_user(db)
-    add_member(db, project, rater, ProjectRole.EDITOR)
-    session = add_session(db, project, rater)
-    assistant = add_message(db, session)
-    authenticate_as(client.app, rater)
-    client.put(feedback_url(session.id, assistant.id), json={"rating": 1})
-    rater_id = rater.id
-
-    admin = admin_user(db)
-    users_service.delete_user(db, db.get(User, rater_id), actor=admin)
-
-    with new_session() as fresh:
-        count = fresh.scalar(
-            select(func.count())
-            .select_from(Feedback)
-            .where(Feedback.user_id == rater_id)
-        )
-        assert count == 0
-
-
-# --- GET messages, hydrated rating -----------------------------------------
-
-
-def test_the_view_carries_rating_on_the_rated_message_and_null_elsewhere(
-    client: TestClient, db: Session
-) -> None:
-    user = add_user(db)
-    authenticate_as(client.app, user)
-    session = add_session(db, add_project(db, user), user)
-    other = add_message(db, session, role="user", parts={"text": "hi"})
-    assistant = add_message(db, session, role="assistant", parts={"text": "hello"})
-    client.put(feedback_url(session.id, assistant.id), json={"rating": -1})
-
-    res = client.get(f"{AGENT_PREFIX}/sessions/{session.id}")
-
-    assert res.status_code == 200
-    by_id = {m["id"]: m["rating"] for m in res.json()["messages"]}
-    assert by_id[str(assistant.id)] == -1
-    assert by_id[str(other.id)] is None
-
-
-# --- POST /feedback (general reports) --------------------------------------
-
-
-def test_post_feedback_stores_kind_comment_and_context_under_the_caller(
-    client: TestClient, db: Session
-) -> None:
-    user = add_user(db)
-    authenticate_as(client.app, user)
-
-    res = client.post(
-        f"{API_V1_PREFIX}/feedback",
-        json={"kind": "bug", "comment": "it broke", "context": CONTEXT},
-    )
-
-    assert res.status_code == 201, res.text
-    body = res.json()
+    assert response.status_code == 201
+    assert response.json() == {"id": "11111111-1111-1111-1111-111111111111"}
+    (request,) = stub_sink.requests
+    body = request.body
     assert body["kind"] == "bug"
-    assert body["comment"] == "it broke"
-    assert body["context"] == CONTEXT
-    assert body["user_id"] == str(user.id)
-
-
-def test_post_feedback_with_kind_rating_is_rejected(
-    client: TestClient, db: Session
-) -> None:
-    user = add_user(db)
-    authenticate_as(client.app, user)
-
-    res = client.post(
-        f"{API_V1_PREFIX}/feedback",
-        json={"kind": "rating", "comment": "x", "context": CONTEXT},
+    assert body["comment"] == REPORT["comment"]
+    assert body["contact"] == REPORT["contact"]
+    assert body["images"] == REPORT["images"]
+    assert (
+        body["diagnostics"]["client_errors"] == REPORT["diagnostics"]["client_errors"]
     )
+    context = body["context"]
+    assert context["route"] == "/chat"
+    assert context["user_agent"] == "pytest"
+    assert context["session_id"] == REPORT["context"]["session_id"]
+    assert context["service_name"] == "pypsa-app"
+    assert context["mode"] == "server"
+    assert context["app_version"] == __version__
 
-    assert res.status_code == 422
+
+def test_service_name_follows_otel_service_name(
+    client: TestClient,
+    stub_sink: StubSink,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("OTEL_SERVICE_NAME", "pypsa-app-staging")
+
+    client.post(PATH, json=REPORT)
+
+    assert stub_sink.requests[0].body["context"]["service_name"] == "pypsa-app-staging"
+
+
+def test_server_mode_adds_a_hash_and_drops_the_snapshot(
+    client: TestClient,
+    stub_sink: StubSink,
+) -> None:
+    client.post(PATH, json=REPORT)
+
+    body = stub_sink.requests[0].body
+    assert re.fullmatch(r"[0-9a-f]{32}", body["context"]["user_hash"])
+    assert body["diagnostics"]["snapshot"] is None
+
+
+def test_hash_is_null_without_a_salt(
+    client: TestClient,
+    stub_sink: StubSink,
+) -> None:
+    settings_override(telemetry_salt=None)
+
+    client.post(PATH, json=REPORT)
+
+    assert stub_sink.requests[0].body["context"]["user_hash"] is None
+
+
+def test_bearer_is_sent_when_configured(
+    client: TestClient,
+    stub_sink: StubSink,
+) -> None:
+    client.post(PATH, json=REPORT)
+    settings_override(feedback_sink_token="receiver-token")
+    client.post(PATH, json=REPORT)
+
+    first, second = stub_sink.requests
+    assert "authorization" not in first.headers
+    assert second.headers["authorization"] == "Bearer receiver-token"
+
+
+def test_console_429_passes_through_with_retry_after(
+    client: TestClient,
+    stub_sink: StubSink,
+) -> None:
+    stub_sink.status = 429
+    stub_sink.headers = {"Retry-After": "120"}
+    stub_sink.body = b'{"detail": "slow down"}'
+
+    response = client.post(PATH, json=REPORT)
+
+    assert response.status_code == 429
+    assert response.json() == {"detail": "slow down"}
+    assert response.headers["retry-after"] == "120"
+
+
+def test_console_401_becomes_502(
+    client: TestClient,
+    stub_sink: StubSink,
+) -> None:
+    """A 401 would read as an expired session and send the browser to /login."""
+    stub_sink.status = 401
+    stub_sink.body = b'{"detail": "unauthorized"}'
+
+    response = client.post(PATH, json=REPORT)
+
+    assert response.status_code == 502
+    assert "detail" in response.json()
+
+
+def test_a_non_json_console_body_gets_a_fallback(
+    client: TestClient,
+    stub_sink: StubSink,
+) -> None:
+    stub_sink.status = 500
+    stub_sink.body = b"<html>oops</html>"
+
+    response = client.post(PATH, json=REPORT)
+
+    assert response.status_code == 500
+    assert "detail" in response.json()
+
+
+def test_unreachable_sink_is_502(client: TestClient) -> None:
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    settings_override(feedback_sink=f"http://127.0.0.1:{port}/api/feedback")
+
+    response = client.post(PATH, json=REPORT)
+
+    assert response.status_code == 502
+    assert "detail" in response.json()
+
+
+@pytest.mark.parametrize(
+    "mutate",
+    [
+        lambda r: r.update(extra="x"),
+        lambda r: r["context"].update(user_hash="a" * 32),
+        lambda r: r["diagnostics"].update(extra=1),
+        lambda r: r["images"][0].update(extra=1),
+        lambda r: r.update(comment=""),
+        lambda r: r.update(images=[REPORT["images"][0]] * 4),
+    ],
+)
+def test_bad_shapes_are_422(
+    client: TestClient,
+    stub_sink: StubSink,
+    mutate: Callable[[dict], object],
+) -> None:
+    import copy
+
+    report = copy.deepcopy(REPORT)
+    mutate(report)
+
+    assert client.post(PATH, json=report).status_code == 422
+    assert stub_sink.requests == []
+
+
+def test_route_is_absent_when_the_sink_is_unset() -> None:
+    app = build(feedback_sink="")
+
+    client = TestClient(app, base_url=LOCAL_BASE_URL)
+    assert PATH not in paths(app)
+    # The static catch-all answers every unrouted POST the same way.
+    unrouted = client.post(f"{API_V1_PREFIX}/no-such-route", json=REPORT)
+    assert client.post(PATH, json=REPORT).status_code == unrouted.status_code
+    assert unrouted.status_code in (404, 405)
+
+
+def test_route_is_mounted_when_the_sink_is_set() -> None:
+    app = build(feedback_sink="http://127.0.0.1:1/api/feedback")
+
+    assert PATH in paths(app)
+
+
+class TestLocalMode:
+    @pytest.fixture
+    def settings_overrides(self, stub_sink: StubSink) -> dict[str, object]:
+        return {
+            "mode": "local",
+            "feedback_sink": stub_sink.url,
+            "telemetry_salt": "test-salt",
+        }
+
+    def test_local_mode_adds_no_hash_and_keeps_the_snapshot(
+        self,
+        client: TestClient,
+        stub_sink: StubSink,
+    ) -> None:
+        client.post(PATH, json=REPORT)
+
+        body = stub_sink.requests[0].body
+        assert body["context"]["mode"] == "local"
+        assert body["context"]["user_hash"] is None
+        assert body["diagnostics"]["snapshot"] == {"messages": []}

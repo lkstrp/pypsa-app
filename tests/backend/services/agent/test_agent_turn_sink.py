@@ -546,7 +546,6 @@ async def test_the_settled_frame_is_last_and_carries_the_change_card(
     assert isinstance(last, MessageFrame)
     assert last.message.id == turn.id
     assert last.message.parts.parts == [TextPart(type="text", text="x"), card]
-    assert last.message.rating is None
     assert last.message.parts_seq == (await _ids(log, turn))[0][0]
 
 
