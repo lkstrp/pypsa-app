@@ -1,5 +1,5 @@
 /** The project's Map tab: the board's layers stacked over the shared basemap. */
-import { useEffect, useMemo, useState } from "react"
+import { useCallback, useEffect, useMemo, useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty"
 import { Spinner } from "@/components/ui/spinner"
@@ -13,17 +13,17 @@ import {
 import { canEdit } from "@/lib/roles"
 import { useIsDark } from "@/lib/theme"
 import { useAuth } from "@/stores/auth"
-import { useDescriptor, useTabField } from "@/workspace"
+import { useDescriptor, useScratch, useTabField } from "@/workspace"
 import { EmptyMap } from "./EmptyMap"
 import { LayerPanel } from "./LayerPanel"
 import { MapStage } from "./MapStage"
 import { POLL_MS } from "./layers/chart-query"
-import { resolveLayers } from "./layers/resolve"
 import { LAYER_TYPES } from "./layers/registry"
-import { useLayerStates } from "./layers/use-layer-states"
+import { formatClock, parseClock, type ClockValue } from "./clock/clock"
+import type { MapSelection } from "./selection/selection"
 import { boardInstances, buildRows } from "./model"
-
-const NO_SELECTION: ReadonlySet<string> = new Set()
+import { showInTables } from "./show-in-tables"
+import { useLayerMap } from "./use-layer-map"
 
 export default function MapTab() {
   const { projectId } = useDescriptor("map")
@@ -34,6 +34,8 @@ export default function MapTab() {
   const [off, setOff] = useTabField("off")
   const [alpha, setAlpha] = useTabField("alpha")
   const [panel, setPanel] = useTabField("panel")
+  const [t, setT] = useTabField("t")
+  const [stored, setStored] = useScratch("layers")
   const [poll, setPoll] = useState(false)
   const {
     data: board,
@@ -56,20 +58,35 @@ export default function MapTab() {
     () => (board ? boardInstances(board, off, alpha) : []),
     [board, off, alpha],
   )
-  const states = useLayerStates(LAYER_TYPES, instances, { projectId, version: board?.version })
-  const { layers, groups, bounds } = useMemo(
-    () =>
-      resolveLayers(LAYER_TYPES, instances, states, {
-        isDark,
-        time: null,
-        selection: NO_SELECTION,
-        interaction: "pan",
-      }),
-    [instances, states, isDark],
+  const titles = useMemo(
+    () => Object.fromEntries((board?.figures ?? []).map((f) => [f.entry_id, f.title])),
+    [board],
   )
-  const rows = useMemo(() => (board ? buildRows(board, layers) : []), [board, layers])
+  const clockValue = useMemo(() => parseClock(t), [t])
+  const onClock = useCallback((v: ClockValue) => setT(formatClock(v)), [setT])
+  const selectionValue = useMemo<MapSelection>(
+    () => ({ active: stored.active || null, keys: stored.keys }),
+    [stored.active, stored.keys],
+  )
+  const onSelection = useCallback(
+    (next: MapSelection) => setStored({ active: next.active ?? "", keys: next.keys }),
+    [setStored],
+  )
+  const map = useLayerMap({
+    registry: LAYER_TYPES,
+    instances,
+    ctx: { projectId, version: board?.version },
+    clock: { value: clockValue, onValue: onClock },
+    selection: { value: selectionValue, onValue: onSelection },
+    isDark,
+    titles,
+  })
+  const rows = useMemo(
+    () => (board ? buildRows(board, map.layers, map.notes) : []),
+    [board, map.layers, map.notes],
+  )
 
-  const busy = Object.values(states).some((s) => s.kind === "state" && s.code === "live")
+  const busy = Object.values(map.states).some((s) => s.kind === "state" && s.code === "live")
   useEffect(() => setPoll(busy), [busy])
 
   if (isPending) return <Spinner className="py-16" />
@@ -89,12 +106,14 @@ export default function MapTab() {
 
   return (
     <MapStage
+      map={map}
       rows={rows}
-      layers={layers}
-      groups={groups}
-      bounds={bounds}
       viewport={cam}
       onViewport={setCam}
+      onShowInTables={(id, component, row) => {
+        const path = instances.find((i) => i.id === id)?.source.path
+        if (path) showInTables(projectId, path, component, row)
+      }}
       panel={panel}
       onPanel={setPanel}
       empty={<EmptyMap projectId={projectId} runId={runs?.data[0]?.id} />}

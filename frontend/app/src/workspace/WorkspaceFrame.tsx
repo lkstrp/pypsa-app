@@ -85,7 +85,15 @@ export function WorkspaceFrame({
         {split && <ResizableHandle key="handle" />}
         {chat && (
           <Activity key="chat" mode={chatVisible ? "visible" : "hidden"}>
-            <ResizablePanel id="chat" defaultSize="50%" minSize="220px" collapsible>
+            {/* The chat pane brings its own scroller, so the panel's wrapper must not scroll.
+                The `!` beats the library's inline `overflow: auto` on that wrapper. */}
+            <ResizablePanel
+              id="chat"
+              defaultSize="50%"
+              minSize="220px"
+              collapsible
+              className="overflow-hidden!"
+            >
               <Suspense fallback={<Spinner />}>{chat({ fill: !split })}</Suspense>
             </ResizablePanel>
           </Activity>

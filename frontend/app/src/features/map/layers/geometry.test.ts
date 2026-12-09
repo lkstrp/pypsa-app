@@ -19,7 +19,7 @@ function payloadOf(name: string): MapPayload {
 }
 
 const paletteFor = (payload: MapPayload) => compileOptions(payload, false).palette
-const ctx = { isDark: false, time: null, selection: new Set<string>() }
+const ctx = { isDark: false, time: null, selection: [], viewBounds: null, frames: [] }
 
 type GeometryData = PayloadOf<"geometry">["data"]
 

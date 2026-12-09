@@ -24,7 +24,11 @@ export function LayersHover({
             <span className="truncate">{b.title}</span>
             {b.file && <span className="truncate font-mono">{b.file}</span>}
           </div>
-          <HoverBody hover={b.hover} />
+          {b.custom ? (
+            <b.custom.Body {...b.custom.view} hover={b.hover} />
+          ) : (
+            <HoverBody hover={b.hover} />
+          )}
         </div>
       ))}
     </HoverShell>

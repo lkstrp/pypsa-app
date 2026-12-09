@@ -4,9 +4,20 @@ import { renderHook, waitFor } from "@testing-library/react"
 import { describe, expect, it } from "vitest"
 import { z } from "zod"
 import { ApiError } from "@/lib/api/errors"
-import type { LayerInstance, LayerType } from "./contract"
+import type { LayerInstance, LayerRegistry, LayerTime, LayerType, LoadContext } from "./contract"
 import { createRegistry } from "./registry-core"
-import { useLayerStates } from "./use-layer-states"
+import { useFrameStage, useLoadStage } from "./use-layer-states"
+
+/** Both stages, as `useLayerMap` runs them. */
+function useLayerStates(
+  registry: LayerRegistry,
+  instances: LayerInstance[],
+  ctx: LoadContext,
+  times: Record<string, LayerTime | null>,
+) {
+  const loaded = useLoadStage(registry, instances, ctx)
+  return useFrameStage(registry, instances, loaded, times)
+}
 
 const type: LayerType<object, string> = {
   id: "t",
@@ -37,6 +48,29 @@ const inst = (id: string, path: string): LayerInstance => ({
   visible: true,
 })
 
+const timeOf = (label: string): LayerTime => ({
+  request: { step: "D", window: null },
+  shown: 0,
+  exact: true,
+  label,
+})
+
+const framed: LayerType<object, string, string> = {
+  ...(type as unknown as LayerType<object, string, string>),
+  id: "f",
+  frames: (_data, _p, ctx) => [
+    {
+      queryKey: ["frame-test", ctx.time?.label],
+      queryFn: async () => {
+        if (ctx.time?.label === "w2") await new Promise((r) => setTimeout(r, 50))
+        return `frame:${ctx.time?.label}`
+      },
+    } as never,
+  ],
+}
+const framedRegistry = createRegistry([framed as never])
+const framedInst: LayerInstance = { ...inst("a", "ok"), type: "f" }
+
 function wrapper({ children }: { children: ReactNode }) {
   const client = new QueryClient()
   return <QueryClientProvider client={client}>{children}</QueryClientProvider>
@@ -46,7 +80,7 @@ describe("useLayerStates", () => {
   it("maps data to ready, errors to state text and the rest to pending", async () => {
     const instances = [inst("a", "ok"), inst("b", "boom"), inst("c", "live"), inst("d", "slow")]
     const { result } = renderHook(
-      () => useLayerStates(registry, instances, { projectId: "p", version: undefined }),
+      () => useLayerStates(registry, instances, { projectId: "p", version: undefined }, {}),
       { wrapper },
     )
     await waitFor(() => {
@@ -61,5 +95,140 @@ describe("useLayerStates", () => {
       code: "live",
     })
     expect(result.current.d).toEqual({ kind: "pending" })
+  })
+
+  it("gives a frames query the layer's time and keeps the previous frame while the next loads", async () => {
+    const { result, rerender } = renderHook(
+      ({ label }: { label: string }) =>
+        useLayerStates(
+          framedRegistry,
+          [framedInst],
+          { projectId: "p", version: undefined },
+          { a: timeOf(label) },
+        ),
+      { wrapper, initialProps: { label: "w1" } },
+    )
+    await waitFor(() => expect(result.current.a).toMatchObject({ frames: ["frame:w1"] }))
+    rerender({ label: "w2" })
+    expect(result.current.a).toMatchObject({ kind: "ready", frames: ["frame:w1"] })
+    await waitFor(() => expect(result.current.a).toMatchObject({ frames: ["frame:w2"] }))
+  })
+
+  it("never carries a slot's previous frame across a different binding", async () => {
+    const slotted: LayerType<object, string, string> = {
+      ...(type as unknown as LayerType<object, string, string>),
+      id: "s",
+      frames: (_data, _p, ctx) => {
+        const label = ctx.time?.label ?? ""
+        return [
+          {
+            queryKey: ["slot-test", label],
+            queryFn: async () => {
+              if (label === "b2") await new Promise((r) => setTimeout(r, 50))
+              return `frame:${label}`
+            },
+            binding: label.slice(0, 1),
+          } as never,
+        ]
+      },
+    }
+    const reg = createRegistry([slotted as never])
+    const instance: LayerInstance = { ...inst("a", "ok"), type: "s" }
+    const { result, rerender } = renderHook(
+      ({ label }: { label: string }) =>
+        useLayerStates(
+          reg,
+          [instance],
+          { projectId: "p", version: undefined },
+          {
+            a: timeOf(label),
+          },
+        ),
+      { wrapper, initialProps: { label: "a1" } },
+    )
+    await waitFor(() => expect(result.current.a).toMatchObject({ frames: ["frame:a1"] }))
+    rerender({ label: "a2" })
+    expect(result.current.a).toMatchObject({ frames: ["frame:a1"] })
+    await waitFor(() => expect(result.current.a).toMatchObject({ frames: ["frame:a2"] }))
+    rerender({ label: "b2" })
+    expect((result.current.a as unknown as { frames: unknown[] }).frames).toEqual([undefined])
+    await waitFor(() => expect(result.current.a).toMatchObject({ frames: ["frame:b2"] }))
+  })
+
+  it("surfaces a failed frames query as the layer's state", async () => {
+    const failing: LayerType<object, string, string> = {
+      ...(type as unknown as LayerType<object, string, string>),
+      id: "x",
+      frames: () => [
+        {
+          queryKey: ["frame-fail"],
+          queryFn: async () => {
+            throw new Error("values boom")
+          },
+          retry: false,
+        } as never,
+      ],
+    }
+    const reg = createRegistry([failing as never])
+    const instance: LayerInstance = { ...inst("a", "ok"), type: "x" }
+    const { result } = renderHook(
+      () => useLayerStates(reg, [instance], { projectId: "p", version: undefined }, {}),
+      { wrapper },
+    )
+    await waitFor(() => expect(result.current.a!.kind).toBe("state"))
+    expect(result.current.a).toMatchObject({ text: "values boom" })
+  })
+
+  it("keeps the last good frame across a failed window until the next one arrives", async () => {
+    const flaky: LayerType<object, string, string> = {
+      ...(type as unknown as LayerType<object, string, string>),
+      id: "k",
+      frames: (_data, _p, ctx) => [
+        {
+          queryKey: ["flaky-test", ctx.time?.label],
+          queryFn: async () => {
+            if (ctx.time?.label === "w2") throw new Error("w2 boom")
+            if (ctx.time?.label === "w3") await new Promise((r) => setTimeout(r, 50))
+            return `frame:${ctx.time?.label}`
+          },
+          retry: false,
+        } as never,
+      ],
+    }
+    const reg = createRegistry([flaky as never])
+    const instance: LayerInstance = { ...inst("a", "ok"), type: "k" }
+    const { result, rerender } = renderHook(
+      ({ label }: { label: string }) =>
+        useLayerStates(
+          reg,
+          [instance],
+          { projectId: "p", version: undefined },
+          {
+            a: timeOf(label),
+          },
+        ),
+      { wrapper, initialProps: { label: "w1" } },
+    )
+    await waitFor(() => expect(result.current.a).toMatchObject({ frames: ["frame:w1"] }))
+    rerender({ label: "w2" })
+    await waitFor(() => expect(result.current.a!.kind).toBe("state"))
+    rerender({ label: "w3" })
+    expect(result.current.a).toMatchObject({ kind: "ready", frames: ["frame:w1"] })
+    await waitFor(() => expect(result.current.a).toMatchObject({ frames: ["frame:w3"] }))
+  })
+
+  it("returns the same record and entries across a re-render with nothing changed", async () => {
+    const instances = [inst("a", "ok"), inst("b", "boom")]
+    const { result, rerender } = renderHook(
+      () => useLayerStates(registry, instances, { projectId: "p", version: undefined }, {}),
+      { wrapper },
+    )
+    await waitFor(() => {
+      expect(result.current.a!.kind).toBe("ready")
+      expect(result.current.b!.kind).toBe("state")
+    })
+    const first = result.current
+    rerender()
+    expect(result.current).toBe(first)
   })
 })

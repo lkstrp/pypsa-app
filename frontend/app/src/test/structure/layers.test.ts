@@ -138,9 +138,7 @@ const ALLOWED_THROW_OPT_OUT = [
   "features/runs/RunChip.tsx",
   "components/references/kinds.tsx",
   // Overlays and partial-failure surfaces that render their own inline state beside the working part.
-  "features/networks/map/MapView.tsx",
-  "features/networks/map/data/use-data.ts",
-  "features/networks/map/time/use-time.ts",
+  "features/networks/map/NetworkPreview.tsx",
   "features/charts/ChartView.tsx",
   "features/map/MapStage.tsx",
   "features/boards/BoardView.tsx",
