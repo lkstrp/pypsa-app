@@ -26,6 +26,7 @@ import pytest
 from tests.integration.helpers import (
     BOOTSTRAP_USER,
     REQUEST_TIMEOUT,
+    find_user_id,
     is_sandboxed,
     stack_health,
 )
@@ -134,7 +135,7 @@ def member(api: httpx.Client, base_url: str) -> Iterator[httpx.Client]:
                 f"POST /api/v1/auth/register answered {registered.status_code}: "
                 f"{registered.text[:500]}"
             )
-        user_id = registered.json()["id"]
+        user_id = find_user_id(api, credentials["email"])
 
         approved = api.post(f"/api/v1/admin/users/{user_id}/approve")
         if approved.status_code != 200:

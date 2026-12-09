@@ -214,3 +214,51 @@ def send_new_user_pending_email(
         action_url=admin_url,
         action_label="Review user",
     )
+
+
+def send_verification_email(email: str, username: str, link: str) -> bool:
+    """Send the signup verification link. True if it was delivered."""
+    safe_name = escape(username)
+    return _send_notification(
+        to=email,
+        subject="Verify your email address",
+        content=(
+            f"<p>Hi {safe_name},</p>"
+            f"<p>Please confirm your email address to finish creating your "
+            f"PyPSA App account. The link is valid for 24 hours.</p>"
+            f"<p>If you did not sign up, you can ignore this email.</p>"
+        ),
+        body_text=(
+            f"Hi {username},\n\n"
+            f"Please confirm your email address to finish creating your "
+            f"PyPSA App account. The link is valid for 24 hours.\n\n"
+            f"Verify your email at: {link}\n\n"
+            f"If you did not sign up, you can ignore this email.\n\n"
+        ),
+        action_url=link,
+        action_label="Verify email",
+    )
+
+
+def send_signup_attempt_email(email: str) -> bool:
+    """Tell an address that someone tried to sign up with it. True if delivered."""
+    safe_email = escape(email)
+    login_url = f"{settings.base_url}/login"
+    return _send_notification(
+        to=email,
+        subject="Sign-up attempt for your account",
+        content=(
+            f"<p>Someone tried to sign up for PyPSA App with {safe_email}, "
+            f"but an account with this address already exists.</p>"
+            f"<p>If this was you, you can sign in instead. "
+            f"Otherwise, you can ignore this email.</p>"
+        ),
+        body_text=(
+            f"Someone tried to sign up for PyPSA App with {email}, "
+            f"but an account with this address already exists.\n\n"
+            f"If this was you, sign in at: {login_url}\n"
+            f"Otherwise, you can ignore this email.\n\n"
+        ),
+        action_url=login_url,
+        action_label="Sign in",
+    )

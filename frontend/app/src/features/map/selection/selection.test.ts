@@ -75,17 +75,17 @@ describe("applyPick", () => {
 describe("applyLasso", () => {
   it("selects through the active layer and ignores hits on others", () => {
     const hits = [pt("x", "a"), pt("y", "b")]
-    expect(applyLasso(sel("a", []), hits, layers)).toEqual(sel("a", ["a:x"]))
+    expect(applyLasso(sel("a", []), hits, layers, false)).toEqual(sel("a", ["a:x"]))
   })
 
   it("does nothing without an active layer", () => {
     const before = sel(null, [])
-    expect(applyLasso(before, [pt("x", "a")], layers)).toBe(before)
+    expect(applyLasso(before, [pt("x", "a")], layers, false)).toBe(before)
   })
 
   it("does nothing when the active type has no lasso", () => {
     const before = sel("plain", [])
-    expect(applyLasso(before, [pt("x", "plain")], layers)).toBe(before)
+    expect(applyLasso(before, [pt("x", "plain")], layers, false)).toBe(before)
   })
 })
 

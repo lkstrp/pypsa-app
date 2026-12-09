@@ -4,6 +4,7 @@ import { MapCanvas, type MapCanvasHandle, type SceneHover, type Viewport } from 
 import { useVersion } from "@/lib/api/queries"
 import { LayersHover } from "./LayersHover"
 import { LayersPalette } from "./LayersPalette"
+import { SEARCH_MIN_ZOOM } from "./selection/selection"
 import { clockOf, selectionOf } from "./clock/clock"
 import { TimeStrip } from "./clock/TimeStrip"
 import type { LayerMap } from "./use-layer-map"
@@ -76,13 +77,26 @@ export function MapStage({
   const Legend = activeType?.Legend
   const Inspector = activeType?.Inspector
 
+  const onSearchPick = (id: string) => {
+    selection.search.onPick(id)
+    const at = activeType?.locate?.(view?.data, id)
+    if (at) handle.current?.flyTo(at, Math.max(viewport?.zoom ?? 0, SEARCH_MIN_ZOOM))
+  }
+
   return (
     <div className="isolate absolute inset-0 flex flex-col overflow-hidden">
       <div
         ref={frame}
         tabIndex={-1}
         className="relative min-h-0 flex-1 overflow-hidden focus-visible:-outline-offset-2"
-        onPointerDown={(e) => e.currentTarget.focus({ preventScroll: true })}
+        onPointerDown={(e) => {
+          // A prevented press, such as a slider thumb that already has focus, stays put.
+          if (e.defaultPrevented) return
+          // A portaled popover bubbles here through React but sits outside the frame in the DOM.
+          if (!(e.target instanceof Element) || !e.currentTarget.contains(e.target)) return
+          if (e.target.closest("[data-map-chrome]")) return
+          e.currentTarget.focus({ preventScroll: true })
+        }}
         onKeyDown={selection.onSurfaceKeyDown}
       >
         <MapCanvas
@@ -102,7 +116,10 @@ export function MapStage({
             empty
           ) : (
             <div className="@container pointer-events-none absolute inset-0 z-raised">
-              <div className="absolute inset-y-2 right-2 z-sticky flex flex-col items-end gap-2">
+              <div
+                data-map-chrome
+                className="absolute inset-y-2 right-2 z-sticky flex flex-col items-end gap-2"
+              >
                 {view && Inspector && (
                   <Inspector
                     {...view}
@@ -126,11 +143,11 @@ export function MapStage({
                 />
               )}
               {view && Legend && (
-                <div className="pointer-events-auto">
+                <div data-map-chrome className="pointer-events-auto">
                   <Legend {...view} />
                 </div>
               )}
-              <div className="pointer-events-auto">
+              <div data-map-chrome className="pointer-events-auto">
                 <LayersPalette
                   panel={shown}
                   onShow={() => setShown(true)}
@@ -138,7 +155,7 @@ export function MapStage({
                   mode={selection.mode}
                   onMode={selection.setMode}
                   lasso={!!activeType?.lasso}
-                  search={activeType?.search ? selection.search : null}
+                  search={activeType?.search ? { ...selection.search, onPick: onSearchPick } : null}
                 />
               </div>
             </div>

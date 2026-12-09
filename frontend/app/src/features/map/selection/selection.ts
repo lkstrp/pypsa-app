@@ -2,6 +2,9 @@
 import type { ScenePick } from "@/components/map"
 import type { LayerType } from "../layers/contract"
 
+/** The minimum zoom a search pick flies in to. */
+export const SEARCH_MIN_ZOOM = 7
+
 export interface MapSelection {
   active: string | null
   keys: string[]
@@ -32,16 +35,22 @@ export function applyPick(
   return { active: layer.id, keys }
 }
 
-/** Replaces the active layer's keys with its type's reading of the hits that landed on it. */
+/** Adds the type's reading of the hits that landed on the active layer to its keys, or removes them with Shift. */
 export function applyLasso(
   sel: MapSelection,
   hits: ScenePick[],
   layers: readonly SelectionLayer[],
+  shift: boolean,
 ): MapSelection {
   const layer = layers.find((l) => l.id === sel.active)
   if (!layer?.type.lasso) return sel
   const own = hits.filter((h) => h.layer === layer.id).map(bare)
-  return { active: layer.id, keys: layer.type.lasso(layer.data, own) }
+  const found = layer.type.lasso(layer.data, own)
+  if (shift) {
+    const drop = new Set(found)
+    return { active: layer.id, keys: sel.keys.filter((k) => !drop.has(k)) }
+  }
+  return { active: layer.id, keys: [...new Set([...sel.keys, ...found])] }
 }
 
 export function clearSelection(sel: MapSelection): MapSelection {

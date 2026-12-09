@@ -17,6 +17,7 @@ import {
   renderApp,
   stubFetch,
 } from "@/test/query-harness"
+import { networkKeys } from "@/lib/api/queries/networks"
 import { TabProvider, useTabStore, type TabEntry } from "@/workspace"
 import NetworkPreview from "./NetworkPreview"
 
@@ -151,7 +152,7 @@ function mountTab(fields: TabEntry["state"]["fields"] = {}) {
       p1: { groups: [{ id: "g1", entries: [entry], activeKey: KEY }], focusedGroupId: "g1" },
     },
   })
-  renderApp(<Harness />, { stub: http })
+  return renderApp(<Harness />, { stub: http })
 }
 
 async function setup(fields: TabEntry["state"]["fields"] = {}) {
@@ -215,10 +216,11 @@ describe("NetworkPreview", () => {
     expect(await screen.findByText(/needs WebGL2/)).toBeInTheDocument()
   })
 
-  it("shows a notice when the sources read fails", async () => {
+  it("still draws the geometry when the sources read fails", async () => {
     http.route("/api/v1/projects/p1/networks/map/sources", { detail: "Sources unavailable" }, 500)
     mountTab()
-    expect(await screen.findByText(/sources unavailable/i)).toBeInTheDocument()
+    await waitFor(() => expect(scene().points.map((p) => p.id)).toEqual(["A", "B"]))
+    expect(screen.queryByText(/sources unavailable/i)).not.toBeInTheDocument()
   })
 
   it("shows a notice when a channel's values read fails", async () => {
@@ -339,5 +341,16 @@ describe("NetworkPreview", () => {
     const frame = cover.parentElement!.querySelector(".\\@container")!
     expect(frame).toHaveClass("z-raised")
     expect(cover.compareDocumentPosition(frame) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
+  it("keeps the loaded map after a background listing refetch fails", async () => {
+    http.route("/api/v1/projects/p1/networks", { data: [{ ...NETWORK_ENTRY, path: "n1" }] })
+    const { client } = mountTab()
+    await waitFor(() => expect(canvas.props?.groups?.[0]?.scene.points).toHaveLength(2))
+    http.route("/api/v1/projects/p1/networks", { detail: "boom" }, 500)
+    await act(() => client.refetchQueries({ queryKey: networkKeys.list("p1") }).catch(() => {}))
+    await waitFor(() => expect(client.getQueryState(networkKeys.list("p1"))?.status).toBe("error"))
+    expect(client.getQueryData(networkKeys.list("p1"))).toBeTruthy()
+    expect(scene().points).toHaveLength(2)
   })
 })

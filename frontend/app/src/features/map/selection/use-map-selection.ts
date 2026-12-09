@@ -17,7 +17,7 @@ export interface MapSelectionApi {
   selection: MapSelection
   /** Picks arrive topmost first; ignored outside pan mode. */
   onPick(picks: ScenePick[], mods: { shift: boolean }): void
-  onLasso(hits: ScenePick[]): void
+  onLasso(hits: ScenePick[], mods: { shift: boolean }): void
   search: {
     query: string
     onQuery(q: string): void
@@ -53,7 +53,8 @@ export function useMapSelection(
   )
 
   const onLasso = useCallback(
-    (hits: ScenePick[]) => onValue(applyLasso(value, hits, layers)),
+    (hits: ScenePick[], mods: { shift: boolean }) =>
+      onValue(applyLasso(value, hits, layers, mods.shift)),
     [value, layers, onValue],
   )
 

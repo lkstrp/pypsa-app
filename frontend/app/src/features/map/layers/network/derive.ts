@@ -1,6 +1,6 @@
 /** What the network layer's build and its components share: the tables its frames fill and the selection keys. */
 import type { SourceValuesResponse } from "@/lib/api/types"
-import { frameIndex } from "../../clock/axis"
+import { epochOf, frameIndex } from "../../clock/axis"
 import type { BuildContext } from "../contract"
 import { CHANNELS, type NetworkEncoding } from "./encoding"
 import type { MapData, MapGlyphs } from "./glyphs"
@@ -20,7 +20,10 @@ export interface NetworkDetail {
   tables: MapData
 }
 
-/** The payload frame index at the shown bucket, 0 for a static payload, null while the bucket is not covered. */
+/**
+ * The payload frame index at the shown bucket, 0 for a static payload, null while nothing is drawable.
+ * A carried payload that misses `shown` falls back to its nearest step.
+ */
 function frameKey(
   values: SourceValuesResponse,
   shown: number | undefined,
@@ -28,7 +31,19 @@ function frameKey(
 ): number | null {
   if (values.steps === null) return 0
   if (shown === undefined || !axis) return null
-  return frameIndex(values.steps, shown, axis.datetime)
+  const exact = frameIndex(values.steps, shown, axis.datetime)
+  if (exact !== null) return exact
+  let best: number | null = null
+  let gap = Infinity
+  values.steps.start.forEach((start, k) => {
+    const value = axis.datetime ? epochOf(start) : Number(start)
+    const d = Math.abs(value - shown)
+    if (d < gap) {
+      gap = d
+      best = k
+    }
+  })
+  return best
 }
 
 export function tablesOf(data: NetworkData, ctx: Pick<BuildContext, "frames" | "time">): MapData {

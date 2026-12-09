@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import tomllib
+from pathlib import Path
+
 import pytest
 from pydantic import ValidationError
 
@@ -250,7 +253,7 @@ def test_the_folded_eval_cases_are_network_personas() -> None:
     }
     for slug, charts in families.items():
         persona = by_name[f"network-chart-{slug}"]
-        assert persona.network == "scripts/seed-networks/eur-validation-run.nc"
+        assert persona.network == "eur-validation-run"
         assert persona.expect.charts == charts
         assert persona.expect.max_charts is None
     figure = by_name["network-figure-question"]
@@ -277,3 +280,16 @@ def test_pick_by_tier_keeps_only_that_tier() -> None:
 def test_pick_rejects_an_unknown_tier() -> None:
     with pytest.raises(ValueError, match="tier 'flaky'"):
         pick(load_personas(), tiers=["flaky"])
+
+
+def test_every_persona_network_is_a_pinned_key_or_a_tracked_file() -> None:
+    repo = Path(__file__).resolve().parents[3]
+    pins = tomllib.loads(
+        (repo / "tests/fixtures/networks/remote.toml").read_text(encoding="utf-8")
+    )
+    for persona in load_personas():
+        if persona.network is None:
+            continue
+        assert persona.network in pins or (repo / persona.network).is_file(), (
+            f"{persona.name}: {persona.network}"
+        )
