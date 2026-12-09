@@ -18,6 +18,7 @@ from pypsa_app.backend.errors import (
     ErrorCode,
     ForbiddenError,
     UnauthenticatedError,
+    UnavailableError,
 )
 from pypsa_app.backend.models import (
     PendingSignup,
@@ -328,6 +329,16 @@ def test_register_with_verification_writes_a_pending_row_and_no_user(
     assert send is email_service.send_verification_email
     assert args[:2] == ("n@example.com", "newbie")
     assert args[2].startswith("http://app.test/verify?token=")
+
+
+def test_register_with_verification_but_no_smtp_is_refused(db: Session) -> None:
+    _verifying()
+    settings_override(smtp_host=None)
+
+    with pytest.raises(UnavailableError):
+        _signup(db)
+
+    assert _pending_rows(db) == []
 
 
 def test_register_with_verification_taken_username_is_409(db: Session) -> None:

@@ -825,3 +825,15 @@ def test_live_edit_enabling_verification_without_smtp_is_422(app: FastAPI, db) -
     assert "SMTP_HOST" in res.json()["detail"]
     stored = {r.key: r.value for r in db.query(RuntimeSetting).all()}
     assert stored["auth_registration_verify_email"] == "false"
+
+
+def test_unrelated_live_edit_is_not_refused_over_missing_smtp(app: FastAPI, db) -> None:
+    authenticate_as(app, add_user(db, role=UserRole.ADMIN))
+    client = TestClient(app)
+    url = f"{API}/settings/instance"
+    db.add(RuntimeSetting(key="auth_registration_enabled", value="true"))
+    db.commit()
+
+    res = client.put(f"{url}/worker_runs", json={"value": 5})
+
+    assert res.status_code == 200

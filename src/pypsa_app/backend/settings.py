@@ -1370,22 +1370,6 @@ class Settings(BaseSettings):
         return self
 
     @model_validator(mode="after")
-    def validate_registration_verification(self) -> Self:
-        if (
-            self.mode == "server"
-            and self.auth_registration_enabled
-            and self.auth_registration_verify_email
-            and not self.smtp_enabled
-        ):
-            msg = (
-                "AUTH_REGISTRATION_ENABLED with AUTH_REGISTRATION_VERIFY_EMAIL "
-                "requires SMTP_HOST to be set; configure SMTP or turn "
-                "AUTH_REGISTRATION_VERIFY_EMAIL off"
-            )
-            raise ValueError(msg)
-        return self
-
-    @model_validator(mode="after")
     def validate_oidc_matrix(self) -> Self:
         oidc_parts = (
             self.oidc_issuer_url,
@@ -1613,6 +1597,32 @@ def boot_base() -> Settings:
     return instance
 
 
+# The fields `registration_verification_problem` reads.
+REGISTRATION_VERIFICATION_FIELDS = frozenset(
+    {"auth_registration_enabled", "auth_registration_verify_email", "smtp_host"}
+)
+
+
+def registration_verification_problem(instance: Settings) -> str | None:
+    """Why verified self-registration cannot send its links, None when it can.
+
+    Not a model validator: SMTP may come from a stored override, so only the
+    layered settings can tell.
+    """
+    if (
+        instance.mode == "server"
+        and instance.auth_registration_enabled
+        and instance.auth_registration_verify_email
+        and not instance.smtp_enabled
+    ):
+        return (
+            "AUTH_REGISTRATION_ENABLED with AUTH_REGISTRATION_VERIFY_EMAIL "
+            "requires SMTP_HOST to be set; configure SMTP or turn "
+            "AUTH_REGISTRATION_VERIFY_EMAIL off"
+        )
+    return None
+
+
 def _base_mode(base: Mapping[str, Any]) -> Literal["local", "server"]:
     default = Settings.model_fields["mode"].get_default()
     return cast("Literal['local', 'server']", base.get("mode", default))
@@ -1693,6 +1703,9 @@ def install_layered(overrides: Mapping[str, Any], *, at_boot: bool) -> Settings:
         _boot_restart = {
             k: v for k, v in applied.items() if FIELD_EDITABLE[k] == "restart"
         }
+        problem = registration_verification_problem(instance)
+        if problem is not None:
+            logger.error("Self-registration is refused until fixed: %s", problem)
     return instance
 
 

@@ -20,6 +20,7 @@ from pypsa_app.backend.errors import (
     ErrorCode,
     ForbiddenError,
     UnauthenticatedError,
+    UnavailableError,
     UnprocessableError,
 )
 from pypsa_app.backend.models import (
@@ -44,7 +45,11 @@ from pypsa_app.backend.services.accounts.email import (
     send_signup_attempt_email,
     send_verification_email,
 )
-from pypsa_app.backend.settings import settings
+from pypsa_app.backend.settings import (
+    current,
+    registration_verification_problem,
+    settings,
+)
 
 VERIFICATION_TTL = timedelta(hours=24)
 
@@ -261,6 +266,9 @@ def register(db: Session, body: RegisterRequest) -> RegisterOutcome:
     require_registration_enabled()
 
     if settings.auth_registration_verify_email:
+        if registration_verification_problem(current()) is not None:
+            msg = "Registration is unavailable: the instance cannot send email"
+            raise UnavailableError(msg)
         return _register_unverified(db, body)
     return _register_direct(db, body)
 
