@@ -11,7 +11,7 @@ condition holds, so the list a session sees depends on the mode and the project.
 
 | Family | Tools | Available when |
 | --- | --- | --- |
-| `exec` | run Python and shell, read, write and edit files, fetch cluster files, dry-run a workflow | execution is active |
+| `exec` | run Python and shell, read, write and edit files, copy a knowledge card's analysis code into the project, fetch cluster files, dry-run a workflow | execution is active |
 | `runs` | start a run from a config, cancel a run, clone the workflow, read a run's status, monitor a run or clone | always |
 | `reports` | read, edit and save a report | always |
 | `charts` | create a chart | always |

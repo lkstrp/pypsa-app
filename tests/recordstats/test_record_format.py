@@ -31,6 +31,7 @@ from recordstats.record import (
     record_name,
 )
 from recordstats.views import LONG_COLUMNS
+from tests.recordstats.fixtures import _scigrid
 from tests.recordstats.networks import (
     dispatch_network,
     solved,
@@ -41,8 +42,6 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
 EUR_MINI = Path(__file__).parents[1] / "fixtures" / "networks" / "eur_mini.nc"
-
-SCIGRID_SEED = Path(__file__).parents[2] / "scripts" / "seed-networks" / "scigrid-de.nc"
 
 
 def _record(n: pypsa.Network, tmp_path: Path) -> Path:
@@ -206,8 +205,18 @@ def test_eur_mini_imports_with_the_names_pypsa_gives_on_load(tmp_path: Path) -> 
     assert list(load_network(path).buses.index) == list(n.buses.index)
 
 
-def test_the_committed_scigrid_seed_round_trips(tmp_path: Path) -> None:
-    n = pypsa.Network(SCIGRID_SEED)
+def test_a_solved_scigrid_network_round_trips(tmp_path: Path) -> None:
+    n = _scigrid()
+    # The example reuses bus names for lines, loads and transformers, which a record
+    # rejects as labels claimed by more than one category.
+    for component in ("Line", "Load", "Transformer"):
+        c = n.components[component]
+        suffix = f"-{component}"
+        c.static = c.static.rename(index=lambda name, suffix=suffix: f"{name}{suffix}")
+        for attr, frame in c.dynamic.items():
+            c.dynamic[attr] = frame.rename(
+                columns=lambda name, suffix=suffix: f"{name}{suffix}"
+            )
     path = _record(n, tmp_path)
 
     back = load_network(path)

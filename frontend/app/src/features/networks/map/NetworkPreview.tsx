@@ -26,6 +26,7 @@ import {
   LAYER_TYPES,
   NetworkToolbar,
   parseClock,
+  SEARCH_MIN_ZOOM,
   seedNetworkMap,
   selectionOf,
   TimeStrip,
@@ -41,8 +42,6 @@ import { fieldsFromParams, paramsFromFields, type PreviewFields } from "./previe
 
 const LAYER_ID = "network"
 const TITLES = { [LAYER_ID]: "" }
-/** A search pick flies in to at least this zoom, so a hit found from a world view lands on something readable. */
-const SEARCH_MIN_ZOOM = 7
 
 const FIELD_NAMES = Object.keys(
   fieldsFromParams(paramsFromFields({} as PreviewFields)),
@@ -134,10 +133,13 @@ export default function NetworkPreview({
     [params, setFields],
   )
 
-  const { ready, version } = useRecordVersion(projectId, path, { throwOnError: false })
+  const { version } = useRecordVersion(projectId, path, { throwOnError: false })
+  const { data: listing } = useProjectNetworks(projectId, { throwOnError: false })
+  // A failed background refetch must not tear the layer down.
+  const listed = listing !== undefined
   const instances = useMemo(
     () =>
-      ready
+      listed
         ? [
             {
               id: LAYER_ID,
@@ -148,11 +150,10 @@ export default function NetworkPreview({
             },
           ]
         : [],
-    [ready, path, params],
+    [listed, path, params],
   )
   const clockValue = useMemo(() => parseClock(t), [t])
   const openAsMap = useOpenAsMap()
-  const { data: listing } = useProjectNetworks(projectId, { throwOnError: false })
   const name = listing?.data.find((n) => n.path === path)?.name ?? path
   const onClock = useCallback((v: ClockValue) => setT(formatClock(v)), [setT])
   const selectionValue = useMemo(
@@ -208,21 +209,19 @@ export default function NetworkPreview({
   const notice =
     state?.kind === "state"
       ? { text: state.text, destructive: !state.code }
-      : geo && geo.dropped > 0
-        ? {
-            text: `${geo.dropped} buses without coordinates are not on the map`,
-            destructive: false,
-          }
-        : null
+      : state?.kind === "ready" && state.notice
+        ? { text: state.notice.text, destructive: true }
+        : geo && geo.dropped > 0
+          ? {
+              text: `${geo.dropped} buses without coordinates are not on the map`,
+              destructive: false,
+            }
+          : null
 
   const onSearchPick = (location: string) => {
     selection.search.onPick(BUS_PREFIX + location)
-    const at = geo?.locations.name.indexOf(location) ?? -1
-    if (!geo || at < 0) return
-    handle.current?.flyTo(
-      [geo.locations.x[at], geo.locations.y[at]],
-      Math.max(viewport?.zoom ?? 0, SEARCH_MIN_ZOOM),
-    )
+    const at = activeType?.locate?.(view?.data, BUS_PREFIX + location)
+    if (at) handle.current?.flyTo(at, Math.max(viewport?.zoom ?? 0, SEARCH_MIN_ZOOM))
   }
 
   return (

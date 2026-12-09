@@ -5,6 +5,7 @@ import uuid
 from datetime import datetime
 
 from sqlalchemy import (
+    JSON,
     TIMESTAMP,
     BigInteger,
     ForeignKey,
@@ -44,6 +45,13 @@ class SnapshotCause(enum.StrEnum):
     BACKFILL = "backfill"
 
 
+class SnapshotEntryKind(enum.StrEnum):
+    """A snapshot row that holds no blob."""
+
+    DIR = "dir"
+    LINK = "link"
+
+
 class StoreSnapshot(Base):
     """One header row per published version of a project's workdir."""
 
@@ -73,9 +81,36 @@ class StoreSnapshot(Base):
     cause: Mapped[SnapshotCause] = mapped_column(
         str_enum(SnapshotCause), nullable=False
     )
+    # Paths where this version's proposal overwrote a different hub change.
+    conflicts: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
     created_at: Mapped[datetime] = mapped_column(
         TIMESTAMP, default=utcnow, server_default=func.now(), nullable=False
     )
+
+
+class StoreSnapshotEntry(Base):
+    """An empty folder or a symlink of a snapshot.
+
+    Kept apart from ``store_pointers`` so blob readers never meet a row without one.
+    """
+
+    __tablename__ = "store_snapshot_entries"
+    __table_args__ = (
+        UniqueConstraint("snapshot_id", "path", name="uq_store_snapshot_entries_path"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    snapshot_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("store_snapshots.id", ondelete="CASCADE"), nullable=False
+    )
+    path: Mapped[str] = mapped_column(String(512), nullable=False)
+    kind: Mapped[SnapshotEntryKind] = mapped_column(
+        str_enum(SnapshotEntryKind), nullable=False
+    )
+    # A link's target, relative to the link's directory.
+    target: Mapped[str | None] = mapped_column(Text)
+    mtime_ns: Mapped[int | None] = mapped_column(BigInteger)
+    mode: Mapped[int | None] = mapped_column(Integer)
 
 
 class StorePublishRequest(Base):

@@ -59,7 +59,21 @@ def _loop(project_id: uuid.UUID) -> bool:
     while True:
         if _waiting_for_live_run(project_id):
             return False
-        publish_project(project_id)
+        result = publish_project(project_id)
+        if result.conflicts:
+            logger.warning(
+                "Publish of project %s merged %d path(s) changed by both sides: %s",
+                project_id,
+                len(result.conflicts),
+                ", ".join(result.conflicts),
+            )
+        if result.skipped:
+            logger.warning(
+                "Publish of project %s skipped %d path(s): %s",
+                project_id,
+                len(result.skipped),
+                ", ".join(f"{s.path} ({s.reason})" for s in result.skipped),
+            )
         if _settled(project_id):
             return True
 

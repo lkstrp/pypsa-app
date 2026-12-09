@@ -12,7 +12,7 @@ import type {
   FrameQuery,
 } from "./contract"
 
-function stateOf(error: Error): LayerState<unknown> {
+function stateOf(error: Error): Extract<LayerState<unknown>, { kind: "state" }> {
   const state = fileState(error)
   return {
     kind: "state",
@@ -147,23 +147,28 @@ export function useFrameStage(
     let entry: LayerState<unknown> = state
     if (state.kind === "ready" && own) {
       const failed = own.find((f) => f.data === undefined && f.error)
+      const bindings = planned.find((p) => p.index === i)!.queries.map((q) => q.binding)
+      const prev = last.current.get(instance.id)
+      const same = prev && prev.data === state.data
+      const before = same ? prev.frames : []
+      let merged: readonly unknown[] = own.map(
+        (f, k) => f.data ?? (same && prev.bindings[k] === bindings[k] ? before[k] : undefined),
+      )
+      if (before.length === merged.length && merged.every((f, k) => f === before[k])) {
+        merged = before
+      }
+      kept.set(instance.id, { data: state.data, frames: merged, bindings })
       if (failed?.error) {
-        entry = stateOf(failed.error)
-        // The last good frames outlive the error, for the next window to carry from.
-        const prev = last.current.get(instance.id)
-        if (prev && prev.data === state.data) kept.set(instance.id, prev)
-      } else {
-        const bindings = planned.find((p) => p.index === i)!.queries.map((q) => q.binding)
-        const prev = last.current.get(instance.id)
-        const same = prev && prev.data === state.data
-        const before = same ? prev.frames : []
-        let merged: readonly unknown[] = own.map(
-          (f, k) => f.data ?? (same && prev.bindings[k] === bindings[k] ? before[k] : undefined),
-        )
-        if (before.length === merged.length && merged.every((f, k) => f === before[k])) {
-          merged = before
+        // A failed slot is an undefined frame, its last good frame stays in `kept`.
+        const failure = stateOf(failed.error)
+        entry = {
+          ...state,
+          frames: merged.map((f, k) =>
+            own[k]!.data === undefined && own[k]!.error ? undefined : f,
+          ),
+          notice: { text: failure.text, ...(failure.code ? { code: failure.code } : {}) },
         }
-        kept.set(instance.id, { data: state.data, frames: merged, bindings })
+      } else {
         entry = { ...state, frames: merged }
       }
     }

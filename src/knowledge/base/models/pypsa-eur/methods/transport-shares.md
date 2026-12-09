@@ -7,15 +7,17 @@ execution:
     2040: 0.7
     2050: 1.0
   note: share of land-transport energy served by battery-electric vehicles (the shipped
-    trajectory at those years). Zero skips the EV components entirely. Per horizon,
-    scenario-safe.
+    trajectory at those years); set the years the run has. Zero skips the EV components
+    entirely. Per horizon, scenario-safe. Applies to a run in sector mode; a power-only
+    run gets there by the first route on carriers/land-transport-demand.
 - kind: config
   key: sector.land_transport_fuel_cell_share
   value:
     2030: 0.0
     2040: 0.0
     2050: 0.0
-  note: shipped default zero; raise it for a hydrogen-trucks scenario.
+  note: shipped default zero; raise it for a hydrogen-trucks scenario. Set the years
+    the run has.
 - kind: config
   key: sector.land_transport_ice_share
   value:
@@ -23,7 +25,7 @@ execution:
     2040: 0.3
     2050: 0.0
   note: the remainder on oil; the three shares should sum to 1 per year. Set all three
-    together in every scenario.
+    together in every scenario, for the years the run has.
 - kind: config
   key: sector.bev_dsm
   value: true
@@ -72,8 +74,8 @@ success_metric:
 
 ## What
 
-pypsa-eur takes the drivetrain split of land transport as an input per horizon and optimises how the electric share interacts with the grid. scripts/prepare_sector_network.py:add_land_transport splits the transport demand (rules/build_sector.smk:build_transport_demand, hourly from BASt mobility profiles with temperature-dependent efficiency) by sector.land_transport_electric_share, land_transport_fuel_cell_share and land_transport_ice_share, {year: share} dicts that should sum to 1 (the script only warns and scales). The electric share is where the modelling is: scripts/prepare_sector_network.py:add_EVs adds per cluster one "BEV charger" Link sized by the fleet (sector.bev_charge_rate per car, the availability profile from build_transport_demand), and with sector.bev_dsm true a battery Store (sector.bev_energy per car, sector.bev_dsm_availability the share of the fleet that shifts) that lets charging move within the day; with sector.v2g true on top, a "V2G" Link lets that battery discharge back. The fuel-cell share becomes an "H2 for land transport" load, the ICE share an oil load. All of these are read in compose_network, so a scenario may vary them: smart-vs-dumb charging is bev_dsm, V2G value is v2g, the electrification pace is the share dict. The fleet behaviour behind the profile (sector.bev_avail_max, bev_avail_mean, bev_dsm_restriction_time and _value) is read by the horizon-free transport demand rule and holds for the whole submission.
+pypsa-eur takes the drivetrain split of land transport as an input per horizon and optimises how the electric share interacts with the grid. This applies to a run in sector mode; a power-only run has no land transport and gets it by the power-only route on carriers/land-transport-demand. scripts/prepare_sector_network.py:add_land_transport splits the transport demand (rules/build_sector.smk:build_transport_demand, hourly from BASt mobility profiles with temperature-dependent efficiency) by sector.land_transport_electric_share, land_transport_fuel_cell_share and land_transport_ice_share, {year: share} dicts that should sum to 1 (the script only warns and scales). The electric share is where the modelling is: scripts/prepare_sector_network.py:add_EVs adds per cluster one "BEV charger" Link sized by the fleet (sector.bev_charge_rate per car, the availability profile from build_transport_demand), and with sector.bev_dsm true a battery Store (sector.bev_energy per car, sector.bev_dsm_availability the share of the fleet that shifts) that lets charging move within the day; with sector.v2g true on top, a "V2G" Link lets that battery discharge back. The fuel-cell share becomes an "H2 for land transport" load, the ICE share an oil load. All of these are read in compose_network, so a scenario may vary them: smart-vs-dumb charging is bev_dsm, V2G value is v2g, the electrification pace is the share dict. The fleet behaviour behind the profile (sector.bev_avail_max, bev_avail_mean, bev_dsm_restriction_time and _value) is read by the horizon-free transport demand rule and holds for the whole submission.
 
 ## Notes
 
-One aggregate fleet per cluster: there is no charger siting, no distribution-grid effect beyond the single "electricity distribution grid" Link, and no distinction between cars, vans and trucks inside the share (the fuel-cell share is the only heavy-duty proxy). The drivetrain split is a decision the model prices, not one it takes, so a "which drivetrain" question is a scenario set. Pair with [[co2-budget]] for the target, [[h2-network-expansion]] when the hydrogen trucks need a supply answer, [[pathway-myopic]] for the timing. The carrier cards battery-electric-cars, smart-ev-chargers, vehicle-to-grid, hydrogen-fuel-cell-trucks, electric-heavy-trucks and land-transport-demand carry the levers.
+One aggregate fleet per cluster: there is no charger siting, no distribution-grid effect beyond the single "electricity distribution grid" Link, and no distinction between cars, vans and trucks inside the share (the fuel-cell share is the only heavy-duty proxy). The drivetrain split is a decision the model prices, not one it takes, so a "which drivetrain" question is a scenario set. Pair with [[co2-budget]] for the target, [[h2-network-expansion]] when the hydrogen trucks need a supply answer, [[pathway-myopic]] for the timing. The carrier card land-transport-demand carries the levers and the ladder, the power-only route among them.

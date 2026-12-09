@@ -36,7 +36,8 @@ export function parseClock(raw: string): ClockValue {
   const rest = raw.slice(colon + 1).trim()
   if (!rest) return { ...ALL_CLOCK }
   const at = NUMBER.test(rest) ? Number(rest) : Date.parse(rest)
-  return Number.isNaN(at) ? { ...ALL_CLOCK } : { step, at }
+  // Past the Date range nothing can format the value.
+  return !Number.isFinite(at) || Math.abs(at) > MAX_DATE_MS ? { ...ALL_CLOCK } : { step, at }
 }
 
 /** The `t` field for a clock, `<step>:<ISO>` on a datetime clock, `<step>:<index>` otherwise, `all` for the whole horizon. */
@@ -45,6 +46,9 @@ export function formatClock(v: ClockValue): string {
   // An epoch-ms value is far above any index position.
   return `${v.step}:${Math.abs(v.at) >= EPOCH_FLOOR ? new Date(v.at).toISOString() : v.at}`
 }
+
+/** The largest magnitude a Date can hold. */
+const MAX_DATE_MS = 8.64e15
 
 /** Below this an `at` is an index, not epoch ms (about 1970-01-12). */
 const EPOCH_FLOOR = 1e9
@@ -76,26 +80,41 @@ export function mergeAxes(axes: Axis[]): Axis | null {
   }
 }
 
-/** The index in ascending `starts` of the bucket containing `at`, and whether `at` lies inside the layer's span. */
+/** The index in ascending `starts` of the bucket containing `at`, the nearest when none does, and whether one contains it. */
 function pick(
   starts: number[],
   at: number,
   axis: Axis,
   step: Step,
 ): { index: number; exact: boolean } {
-  if (step === "snapshot") {
+  const nearest = () => {
     let best = 0
     for (let i = 1; i < starts.length; i++) {
       if (Math.abs(starts[i]! - at) < Math.abs(starts[best]! - at)) best = i
     }
+    return best
+  }
+  if (step === "snapshot") {
+    const best = nearest()
     return { index: best, exact: starts[best] === at }
   }
   if (at < starts[0]!) return { index: 0, exact: false }
   if (at >= axis.end) return { index: starts.length - 1, exact: false }
   let index = 0
   for (let i = 0; i < starts.length; i++) if (starts[i]! <= at) index = i
-  return { index, exact: true }
+  if (at < calendarEnd(step, starts[index]!)) return { index, exact: true }
+  // The axis lacks the bucket holding `at`, so the nearest one stands in.
+  return { index: nearest(), exact: false }
 }
+
+/** The end of the calendar bucket starting at `start`: the next UTC day, week or month. */
+function calendarEnd(step: Step, start: number): number {
+  const d = new Date(start)
+  if (step === "M") return Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, d.getUTCDate())
+  return start + (step === "W" ? 7 : 1) * DAY_MS
+}
+
+const DAY_MS = 86_400_000
 
 /** What one layer draws at the clock value, its own whole window, its containing bucket or snapshot, or the nearest one. */
 export function layerTime(axis: Axis, clock: ClockValue, merged: Axis): LayerTime {

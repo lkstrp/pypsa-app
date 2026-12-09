@@ -92,7 +92,15 @@ function frames(
         step,
         window,
       ),
-      binding: JSON.stringify([channel, res.entry.kind, res.entry.ref, useCarrier ?? "", varying]),
+      // A step change drops the retained frame, a window move keeps it.
+      binding: JSON.stringify([
+        channel,
+        res.entry.kind,
+        res.entry.ref,
+        useCarrier ?? "",
+        varying,
+        ctx.time?.request.step ?? "all",
+      ]),
     } as FrameQuery<SourceValuesResponse>
   })
 }
@@ -183,6 +191,15 @@ function select(
   return [...current]
 }
 
+const NO_SOURCES: MapSourcesResponse = { statistics: {}, attributes: {} }
+const NO_SNAPSHOTS: MapSnapshotsResponse = {
+  datetime: false,
+  horizon: null,
+  offered: ["all"],
+  snapshots: [],
+  steps: {},
+}
+
 export const networkType: LayerType<NetworkParams, NetworkData, SourceValuesResponse> = {
   id: "network",
   label: "Network",
@@ -196,8 +213,9 @@ export const networkType: LayerType<NetworkParams, NetworkData, SourceValuesResp
     return {
       queryKey: ["network-data", projectId, path, version, "map-layer", carrier],
       queryFn: async ({ client }): Promise<NetworkData> => {
-        const [geo, sources, snapshots, detail, table] = await Promise.all([
-          client.fetchQuery(mapGeoQuery(projectId, path, version, carrier)),
+        // Geo is the only required read.
+        const geoRead = client.fetchQuery(mapGeoQuery(projectId, path, version, carrier))
+        const rest = Promise.allSettled([
           client.fetchQuery(mapSourcesQuery(projectId, path, version, carrier)),
           client.fetchQuery(mapSnapshotsQuery(projectId, path, version)),
           client.fetchQuery(networkDetailQuery(projectId, path, version)),
@@ -205,6 +223,12 @@ export const networkType: LayerType<NetworkParams, NetworkData, SourceValuesResp
             componentDataQuery(projectId, path, version, "Carrier", { limit: 500 }),
           ),
         ])
+        const geo = await geoRead
+        const [sourcesRead, snapshotsRead, detailRead, tableRead] = await rest
+        const sources = sourcesRead.status === "fulfilled" ? sourcesRead.value : NO_SOURCES
+        const snapshots = snapshotsRead.status === "fulfilled" ? snapshotsRead.value : NO_SNAPSHOTS
+        const detail = detailRead.status === "fulfilled" ? detailRead.value : undefined
+        const table = tableRead.status === "fulfilled" ? tableRead.value : undefined
         const map = buildCarrierMap(detail, table)
         return {
           geo,
@@ -236,5 +260,11 @@ export const networkType: LayerType<NetworkParams, NetworkData, SourceValuesResp
   },
   search: (data, query) => {
     return searchHits(data.geo, query).map((name) => ({ id: BUS_PREFIX + name, label: name }))
+  },
+  locate: (data, id) => {
+    if (!id.startsWith(BUS_PREFIX)) return null
+    const { name, x, y } = data.geo.locations
+    const at = name.indexOf(id.slice(BUS_PREFIX.length))
+    return at < 0 ? null : [x[at]!, y[at]!]
   },
 }
