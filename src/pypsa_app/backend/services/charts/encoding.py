@@ -119,7 +119,7 @@ def assign_encoding(
         )
         raise UnprocessableError(msg)
     if fold is not None:
-        data = _fold_chosen(data, query, fold, series or x, notes)
+        data = _fold_chosen(data, query, fold, series or x, notes, facet)
     if series is not None:
         count = len(data[series].unique())
         if count > MAX_SERIES:
@@ -138,22 +138,34 @@ def fold_series(
     keep: int,
     *,
     rank_within: str | None = None,
+    share_within: str | None = None,
     drop_rest: bool = False,
 ) -> tuple[pd.DataFrame, str | None]:
     """`frame` with all but the top `keep` values of `column` summed into `Other`.
 
-    Values rank by absolute total over the whole frame, so every facet panel
-    keeps the same set. With `rank_within` they rank by their largest absolute
-    value inside any one group of that column instead, so a value that is large
-    in one member only is kept. With `drop_rest` the rest are dropped, not
-    summed. `Other` is drawn last. A no-op when `column` has `keep` values or
-    fewer.
+    Values rank by the sum of their magnitudes over the whole frame, so a
+    store that charges as much as it discharges still counts, and every facet
+    panel keeps the same set. With `rank_within` they rank by their largest
+    absolute value inside any one group of that column instead, so a value
+    that is large in one member only is kept. With `share_within` they rank by
+    the largest share they take of any one group's magnitude, so a panel of
+    small flows keeps its own main series beside a panel of large ones. With
+    `drop_rest` the rest are dropped, not summed. `Other` is drawn last. A
+    no-op when `column` has `keep` values or fewer.
     """
-    if rank_within is None:
-        totals = frame.groupby(column, observed=True)[VALUE].sum().abs()
-    else:
+    magnitude = frame[VALUE].abs()
+    if rank_within is not None:
         per_group = frame.groupby([column, rank_within], observed=True)[VALUE].sum()
         totals = per_group.abs().groupby(level=column, observed=True).max()
+    elif share_within is not None:
+        per_group = magnitude.groupby(
+            [frame[share_within], frame[column]], observed=True
+        ).sum()
+        whole = per_group.groupby(level=0, observed=True).transform("sum")
+        share = (per_group / whole.where(whole > 0)).fillna(0.0)
+        totals = share.groupby(level=1, observed=True).max()
+    else:
+        totals = magnitude.groupby(frame[column], observed=True).sum()
     if len(totals) <= keep:
         return frame, None
     ranked = totals.sort_values(ascending=False, kind="stable")
@@ -182,8 +194,10 @@ def _fold_chosen(
     fold: int,
     column: str | None,
     notes: list[str],
+    facet: str | None = None,
 ) -> pd.DataFrame:
-    """Fold `column` (the series, else a categorical x), noting how many."""
+    """Fold `column` (the series, else a categorical x), noting how many; with
+    a `facet`, by the largest share a value takes of any one panel."""
     if not METRICS[query.metric].additive:
         msg = (
             f"{query.metric} cannot be folded: its values do not add up; "
@@ -192,7 +206,7 @@ def _fold_chosen(
         raise UnprocessableError(msg)
     if column is None or column in TIME_COLUMNS:
         return data
-    data, note = fold_series(data, column, fold)
+    data, note = fold_series(data, column, fold, share_within=facet)
     if note:
         notes.append(note)
     return data

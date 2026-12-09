@@ -212,7 +212,12 @@ describe("facets of lone bars", () => {
       ],
       {
         columns: ["network", "carrier", "kind", "value"],
-        encoding: { facet: "network", series: "kind", time: false, x: "carrier" },
+        encoding: {
+          facet: "network",
+          series: "kind",
+          time: false,
+          x: "carrier",
+        },
       },
     )
     const { option } = compileChart(payload, compileOptions(payload, false))
@@ -226,8 +231,17 @@ describe("facets of a duration curve", () => {
     if (base.data.kind !== "table") throw new Error("expected a table")
     const faceted = {
       ...base,
-      lint: { ...base.lint, facet: "network", panels: 2, series: null, series_count: 1 },
-      data: { ...base.data, encoding: { ...base.data.encoding, series: null, facet: "network" } },
+      lint: {
+        ...base.lint,
+        facet: "network",
+        panels: 2,
+        series: null,
+        series_count: 1,
+      },
+      data: {
+        ...base.data,
+        encoding: { ...base.data.encoding, series: null, facet: "network" },
+      },
     }
     const { option } = compileChart(faceted, compileOptions(faceted, false))
     const xs = xAxesOf(option)
@@ -245,5 +259,37 @@ describe("facets of a duration curve", () => {
     expect(ys[0].max).toBe(ys[1].max)
     expect(ys[0].max).toBeGreaterThan(0)
     expect(option.legend).toBeUndefined()
+  })
+
+  it("gives each sector panel its own value axis and unit, panels in sector order", () => {
+    const base = tableFixture("statistics.stacked_bar.facet")
+    const rows = [
+      ["Heat", "a", "boiler", 3],
+      ["Power", "a", "wind", 4000],
+      ["Power", "b", "wind", 5000],
+      ["Heat", "b", "boiler", 2],
+    ]
+    const sectors: TablePayload = {
+      ...base,
+      unit: "MW",
+      data: {
+        ...base.data,
+        columns: ["sector", "x", "carrier", "value"],
+        rows,
+        encoding: {
+          ...base.data.encoding,
+          x: "x",
+          series: "carrier",
+          facet: "sector",
+          facet_axes: "own",
+        },
+      },
+    }
+    const { option } = compileChart(sectors, compileOptions(sectors, false))
+    expect(titlesOf(option).map((title) => title.text)).toEqual(["Power", "Heat"])
+    const [power, heat] = yAxesOf(option)
+    expect(power.name).toBe("GW")
+    expect(heat.name).toBe("MW")
+    expect(Number(power.max)).toBeGreaterThan(Number(heat.max))
   })
 })

@@ -267,15 +267,16 @@ class StatisticsChart(Presentation):
     facet: str | None = Field(
         default=None,
         description="Split into small multiples, one panel per value of `network` "
-        "or a groupby column.",
+        "or a groupby column; `sector` reads bus_carrier as its sector, one "
+        "panel and value axis per sector.",
     )
     fold: int | None = Field(
         default=None,
         ge=1,
         le=MAX_SERIES - 1,
         description="Keep the top n series (or x values, without a series) by "
-        "absolute total and sum the rest into one `Other`. For additive "
-        "metrics only.",
+        "size (the sum of their magnitudes; on a facet, their largest share of "
+        "a panel) and sum the rest into one `Other`. For additive metrics only.",
     )
     marks: DurationMarks | None = Field(
         default=None,
@@ -761,13 +762,16 @@ class Encoding(BaseModel):
 
     `series_specs` is keyed by series value, `reference_lines` draws on the
     plot, and `layout` "stacked" puts primary-axis series in an upper grid and
-    secondary-axis series in a lower one sharing x.
+    secondary-axis series in a lower one sharing x. `facet_axes` "own" gives
+    each panel its own value axis (panels of different sizes, such as sectors),
+    "shared" one axis for all so the panels compare.
     """
 
     x: str | None = None
     series: str | None = None
     time: bool = False
     facet: str | None = None
+    facet_axes: Literal["shared", "own"] = "shared"
     series_specs: dict[str, SeriesSpec] = Field(default_factory=dict)
     reference_lines: list[ReferenceLine] = Field(default_factory=list)
     layout: Literal["overlay", "stacked"] = "overlay"

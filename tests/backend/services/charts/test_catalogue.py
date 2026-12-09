@@ -7,18 +7,28 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from pypsa_app.backend.schemas.charts import MAX_SERIES
 from pypsa_app.backend.services.charts import catalogue as catalogue_module
 from pypsa_app.backend.services.charts import limits
-from pypsa_app.backend.services.charts.catalogue import ENTRIES, catalogue
+from pypsa_app.backend.services.charts.catalogue import (
+    ENTRIES,
+    catalogue,
+    sector_bus_carriers,
+)
 from pypsa_app.backend.services.charts.definition import parse_definition
 from pypsa_app.backend.services.charts.profile import record_profile
 from pypsa_app.backend.services.charts.registry import render_definition
+from pypsa_app.backend.services.charts.sources import statistics as statistics_source
 from tests.backend.services.charts.helpers import bound_over
 from tests.recordstats.fixtures import group_of
 from tests.support.catalogue import MONDAY, bus, make
 
 if TYPE_CHECKING:
-    from pypsa_app.backend.schemas.catalogue import CatalogueEntry, RecordProfile
+    from pypsa_app.backend.schemas.catalogue import (
+        BusCarrierProfile,
+        CatalogueEntry,
+        RecordProfile,
+    )
     from tests.recordstats.fixtures import FixtureStore
 
 pytestmark = group_of("ac_dc_meshed")
@@ -115,7 +125,7 @@ def test_max_panels_matches_the_render_limit() -> None:
     assert catalogue_module.MAX_PANELS == limits.MAX_PANELS
 
 
-def test_weighted_snapshots_draw_totals() -> None:
+def test_weighted_snapshots_draw_each_as_it_is() -> None:
     profile = make(
         snapshot_count=100,
         weighted_hours=4800.0,
@@ -124,8 +134,8 @@ def test_weighted_snapshots_draw_totals() -> None:
     entries = by_slug(catalogue(profile, "n"))
     assert entries["balance-week"].skipped == "NO_WEEK"
     horizon = entries["balance-horizon"].definition
-    assert horizon.form == "bar"
-    assert horizon.query.groupby_time == "sum"
+    assert horizon.form == "area"
+    assert horizon.query.groupby_time == "none"
 
 
 def test_no_time_axis() -> None:
@@ -170,23 +180,48 @@ def test_no_full_week_after_a_monday() -> None:
     assert by_slug(catalogue(profile, "n"))["balance-week"].skipped == "NO_WEEK"
 
 
-def sector(count: int) -> RecordProfile:
-    carriers = [bus("AC", count=5)] + [bus(f"h{i}", count=2) for i in range(count - 1)]
-    return make(bus_carriers=carriers)
+def coupled(*buses: BusCarrierProfile) -> RecordProfile:
+    return make(bus_carriers=[bus("AC", count=5), *buses])
 
 
-def test_sector_coupled_facets_by_bus_carrier() -> None:
-    week = by_slug(catalogue(sector(3), "n"))["balance-week"].definition
-    assert week.facet == "bus_carrier"
-    assert week.query.groupby == ["carrier", "bus_carrier"]
-    assert week.query.filters.bus_carrier == ["AC", "h0", "h1"]
+def test_sector_coupled_facets_by_sector() -> None:
+    profile = coupled(
+        bus("low voltage", count=5),
+        bus("urban central heat", count=2),
+        bus("H2", count=2, load=0.0),
+        bus("gas", count=1, load=0.0),
+        bus("co2 atmosphere", count=1, load=0.0, mass=True, unit="t_co2"),
+        bus("misc", count=1),
+    )
+    assert sector_bus_carriers(profile) == {
+        "Power": ["AC", "low voltage"],
+        "Heat": ["urban central heat"],
+    }
+    entries = by_slug(catalogue(profile, "n"))
+    for slug in ("balance-week", "balance-horizon"):
+        chart = entries[slug].definition
+        assert chart.facet == "sector"
+        assert chart.fold == MAX_SERIES - 1
+        assert chart.query.groupby == ["carrier", "bus_carrier"]
+        assert chart.query.filters.bus_carrier == [
+            "AC",
+            "low voltage",
+            "urban central heat",
+        ]
 
 
-def test_sector_coupled_beyond_the_cap_falls_back() -> None:
-    week = by_slug(catalogue(sector(10), "n"))["balance-week"].definition
-    assert week.facet is None
-    assert week.query.groupby == ["carrier"]
-    assert week.query.filters.bus_carrier == "AC"
+def test_one_sector_draws_the_electricity_bus() -> None:
+    week = by_slug(catalogue(coupled(bus("low voltage")), "n"))["balance-week"]
+    assert week.definition.facet is None
+    assert week.definition.query.groupby == ["carrier"]
+    assert week.definition.query.filters.bus_carrier == "AC"
+    assert week.definition.fold == 12
+
+
+def test_a_sector_without_load_has_no_panel() -> None:
+    profile = coupled(bus("H2", count=2, load=0.0))
+    assert sector_bus_carriers(profile) == {"Power": ["AC"]}
+    assert by_slug(catalogue(profile, "n"))["balance-week"].definition.facet is None
 
 
 def test_no_emissions() -> None:
@@ -299,3 +334,16 @@ def test_skip_order_puts_time_axis_before_not_flat() -> None:
 
 def test_max_rows_matches_the_render_limit() -> None:
     assert catalogue_module.MAX_ROWS == limits.MAX_ROWS
+
+
+def test_max_area_points_matches_the_render_limit() -> None:
+    assert catalogue_module.MAX_AREA_POINTS == statistics_source.MAX_AREA_POINTS
+
+
+def test_balances_stay_within_the_area_limit() -> None:
+    fine = make(snapshot_step=timedelta(minutes=10), snapshot_count=52_560)
+    week = by_slug(catalogue(fine, "n"))["balance-week"].definition
+    assert (week.query.groupby_time, week.query.step) == ("mean", "D")
+    coarse = make(snapshot_count=1001, weighted_hours=1001 * 48.0)
+    horizon = by_slug(catalogue(coarse, "n"))["balance-horizon"].definition
+    assert (horizon.form, horizon.query.groupby_time) == ("bar", "sum")

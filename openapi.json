@@ -3902,7 +3902,7 @@
     "type": "object"
    },
    "Encoding": {
-    "description": "Which table column sits on x, which splits series, whether x is time, and\nwhich column splits the chart into panels.\n\n`series_specs` is keyed by series value, `reference_lines` draws on the\nplot, and `layout` \"stacked\" puts primary-axis series in an upper grid and\nsecondary-axis series in a lower one sharing x.",
+    "description": "Which table column sits on x, which splits series, whether x is time, and\nwhich column splits the chart into panels.\n\n`series_specs` is keyed by series value, `reference_lines` draws on the\nplot, and `layout` \"stacked\" puts primary-axis series in an upper grid and\nsecondary-axis series in a lower one sharing x. `facet_axes` \"own\" gives\neach panel its own value axis (panels of different sizes, such as sectors),\n\"shared\" one axis for all so the panels compare.",
     "properties": {
      "facet": {
       "anyOf": [
@@ -3914,6 +3914,15 @@
        }
       ],
       "title": "Facet"
+     },
+     "facet_axes": {
+      "default": "shared",
+      "enum": [
+       "shared",
+       "own"
+      ],
+      "title": "Facet Axes",
+      "type": "string"
      },
      "layout": {
       "default": "overlay",
@@ -10975,7 +10984,7 @@
         "type": "null"
        }
       ],
-      "description": "Split into small multiples, one panel per value of `network` or a groupby column.",
+      "description": "Split into small multiples, one panel per value of `network` or a groupby column; `sector` reads bus_carrier as its sector, one panel and value axis per sector.",
       "title": "Facet"
      },
      "fold": {
@@ -10989,7 +10998,7 @@
         "type": "null"
        }
       ],
-      "description": "Keep the top n series (or x values, without a series) by absolute total and sum the rest into one `Other`. For additive metrics only.",
+      "description": "Keep the top n series (or x values, without a series) by size (the sum of their magnitudes; on a facet, their largest share of a panel) and sum the rest into one `Other`. For additive metrics only.",
       "title": "Fold"
      },
      "form": {

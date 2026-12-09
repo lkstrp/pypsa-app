@@ -432,10 +432,12 @@ def test_no_task_rows_remain() -> None:
 
 _CATALOGUE = SRC_ROOT / "pypsa_app/backend/services/charts/catalogue.py"
 _CATALOGUE_RECORDSTATS = {"StatisticsParams", "StatisticsFilters", "SnapshotWindow"}
+# Name tables that open nothing: the sector a carrier's name places it in.
+_CATALOGUE_VOCABULARY = {"pypsa_app.backend.services.charts.sectors"}
 
 
 def _catalogue_offenders(path: Path) -> set[str]:
-    """Imports of `path` beyond recordstats' vocabulary and the backend schemas."""
+    """Imports of `path` beyond the vocabularies and the backend schemas."""
     offenders = set()
     for node in ast.walk(parse(path)):
         if not isinstance(node, ast.ImportFrom | ast.Import):
@@ -453,8 +455,10 @@ def _catalogue_offenders(path: Path) -> set[str]:
             module == "recordstats" and names <= _CATALOGUE_RECORDSTATS
         ):
             offenders.add(module)
-        elif module.split(".")[0] == "pypsa_app" and not module.startswith(
-            "pypsa_app.backend.schemas"
+        elif (
+            module.split(".")[0] == "pypsa_app"
+            and not module.startswith("pypsa_app.backend.schemas")
+            and module not in _CATALOGUE_VOCABULARY
         ):
             offenders.add(module)
     return offenders

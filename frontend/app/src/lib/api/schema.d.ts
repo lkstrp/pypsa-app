@@ -3744,11 +3744,19 @@ export interface components {
          *
          *     `series_specs` is keyed by series value, `reference_lines` draws on the
          *     plot, and `layout` "stacked" puts primary-axis series in an upper grid and
-         *     secondary-axis series in a lower one sharing x.
+         *     secondary-axis series in a lower one sharing x. `facet_axes` "own" gives
+         *     each panel its own value axis (panels of different sizes, such as sectors),
+         *     "shared" one axis for all so the panels compare.
          */
         Encoding: {
             /** Facet */
             facet?: string | null;
+            /**
+             * Facet Axes
+             * @default shared
+             * @enum {string}
+             */
+            facet_axes: "shared" | "own";
             /**
              * Layout
              * @default overlay
@@ -6404,12 +6412,12 @@ export interface components {
             } | null;
             /**
              * Facet
-             * @description Split into small multiples, one panel per value of `network` or a groupby column.
+             * @description Split into small multiples, one panel per value of `network` or a groupby column; `sector` reads bus_carrier as its sector, one panel and value axis per sector.
              */
             facet?: string | null;
             /**
              * Fold
-             * @description Keep the top n series (or x values, without a series) by absolute total and sum the rest into one `Other`. For additive metrics only.
+             * @description Keep the top n series (or x values, without a series) by size (the sum of their magnitudes; on a facet, their largest share of a panel) and sum the rest into one `Other`. For additive metrics only.
              */
             fold?: number | null;
             /**

@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Any
 
 from pypsa_app.backend.schemas.catalogue import CatalogueEntry
 from pypsa_app.backend.schemas.charts import (
+    MAX_SERIES,
     CapacityMapChart,
     CapacityMapQuery,
     CostTreemapChart,
@@ -20,6 +21,7 @@ from pypsa_app.backend.schemas.charts import (
     SankeyChart,
     StatisticsChart,
 )
+from pypsa_app.backend.services.charts.sectors import sector_of
 from recordstats import SnapshotWindow, StatisticsFilters, StatisticsParams
 
 if TYPE_CHECKING:
@@ -31,8 +33,12 @@ if TYPE_CHECKING:
 # Panels a facet may have, and the series a balance keeps before folding.
 MAX_PANELS = 9
 FOLD = 12
+# A balance per sector keeps as many series as a chart draws, Other included.
+SECTOR_FOLD = MAX_SERIES - 1
 # Rows a dispatch chart may return, pinned to `limits.MAX_ROWS` by a test.
 MAX_ROWS = 100_000
+# Snapshots an area may draw, pinned to the statistics source's limit by a test.
+MAX_AREA_POINTS = 1000
 _WEEK = timedelta(days=7)
 _DAY_HOURS = 24
 _WEEKLY_FROM = timedelta(days=28)
@@ -52,6 +58,25 @@ class Entry:
 def loaded_carriers(profile: RecordProfile) -> list[str]:
     """The non-mass bus carriers with a load, in profile order."""
     return [b.name for b in profile.bus_carriers if not b.mass and b.load > 0]
+
+
+def sector_bus_carriers(profile: RecordProfile) -> dict[str, list[str]]:
+    """The energy bus carriers of each sector that serves a load, in profile order.
+
+    A sector that only supplies the others (fuels, with their vents) shows in
+    the panels of what it feeds, as their boilers, turbines and synthesis
+    plants; mass and what no rule places are left out.
+    """
+    by_sector: dict[str, list[str]] = {}
+    loaded: set[str] = set()
+    for b in profile.bus_carriers:
+        sector = sector_of(b.name)
+        if b.mass or sector is None:
+            continue
+        by_sector.setdefault(sector, []).append(b.name)
+        if b.load > 0:
+            loaded.add(sector)
+    return {s: names for s, names in by_sector.items() if s in loaded}
 
 
 def _statistics(
@@ -94,26 +119,31 @@ def _balance(
     form: str,
     **query: Any,
 ) -> ChartDefinition | SkipReason:
-    """An energy balance by carrier, faceted per bus carrier or period."""
+    """An energy balance by carrier: a panel per sector when one period couples
+    two or more sectors with a load, else the electricity bus, a panel per
+    period on a multi-period record."""
     if profile.electricity is None:
         return "NO_ELECTRICITY"
     if _too_many_periods(profile):
         return "TOO_MANY_PERIODS"
-    loaded = loaded_carriers(profile)
-    coupled = not profile.multi_period and 1 < len(loaded) <= MAX_PANELS
-    if coupled:
+    sectors = sector_bus_carriers(profile)
+    if not profile.multi_period and len(sectors) >= 2:  # noqa: PLR2004 one is no coupling
         groupby = ["carrier", "bus_carrier"]
-        filters = StatisticsFilters(bus_carrier=loaded)
-        facet: str | None = "bus_carrier"
+        filters = StatisticsFilters(
+            bus_carrier=[name for names in sectors.values() for name in names]
+        )
+        facet: str | None = "sector"
+        fold = SECTOR_FOLD
     else:
         groupby = ["carrier"]
         filters = StatisticsFilters(bus_carrier=profile.electricity)
         facet = _period_facet(profile)
+        fold = FOLD
     return _statistics(
         network,
         form,
         facet=facet,
-        fold=FOLD,
+        fold=fold,
         metric="energy_balance",
         groupby=groupby,
         filters=filters,
@@ -180,13 +210,15 @@ def _balance_week(profile: RecordProfile, network: str) -> ChartDefinition | Ski
         )
         if window is None:
             return "NO_WEEK"
-    return _balance(
-        profile,
-        network,
-        "area",
-        groupby_time="none",
-        window=window,
+    step = profile.snapshot_step
+    # ponytail: a week too fine to draw raw reads as daily means, an hourly
+    # step in recordstats would keep its shape
+    time: dict[str, Any] = (
+        {"groupby_time": "mean", "step": "D"}
+        if step and _WEEK / step > MAX_AREA_POINTS
+        else {"groupby_time": "none"}
     )
+    return _balance(profile, network, "area", window=window, **time)
 
 
 def _balance_horizon(
@@ -194,8 +226,12 @@ def _balance_horizon(
 ) -> ChartDefinition | SkipReason:
     if not profile.solved:
         return "UNSOLVED"
-    if not _daily_or_finer(profile):
+    fits = profile.snapshot_count <= MAX_AREA_POINTS
+    if profile.snapshot_start is None or (not _daily_or_finer(profile) and not fits):
         return _balance(profile, network, "bar", groupby_time="sum")
+    if not _daily_or_finer(profile):
+        # each snapshot stands for its own stretch of the year: drawn as it is
+        return _balance(profile, network, "area", groupby_time="none")
     horizon = profile.horizon
     assert horizon is not None  # noqa: S101 - a timestamped axis always has a horizon
     if horizon >= _WEEKLY_FROM:
@@ -203,7 +239,7 @@ def _balance_horizon(
     elif horizon >= _DAILY_FROM:
         step = "D"
     else:
-        step = "snapshot"
+        step = "snapshot" if fits else "D"
     return _balance(profile, network, "area", groupby_time="mean", step=step)
 
 
