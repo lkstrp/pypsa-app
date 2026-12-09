@@ -520,7 +520,7 @@ describe("explorer contract", () => {
         group: "folder:",
         minor: false,
         title: "x.nc",
-        status: "active",
+        status: "running",
         note: "Converting…",
         links: [],
       })
@@ -565,10 +565,11 @@ describe("explorer contract", () => {
       expect(explorer.rowOf(listedRun("RUNNING"), "p1")).toMatchObject({
         desc: { kind: "run", runId: "r1", projectId: "p1" },
         label: "test.yaml",
-        status: "active",
+        status: "running",
         links: [],
       })
       expect(explorer.rowOf(listedRun("FAILED"), "p1").status).toBe("failed")
+      expect(explorer.rowOf(listedRun("QUEUED"), "p1").status).toBe("queued")
       expect(explorer.rowOf(listedRun("CRASHED"), "p1").status).toBe("failed")
       expect(explorer.rowOf(listedRun("COMPLETED"), "p1").status).toBeUndefined()
       expect(explorer.empty).toBe("The assistant starts runs.")
