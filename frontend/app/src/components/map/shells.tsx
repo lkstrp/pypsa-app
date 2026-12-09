@@ -64,6 +64,8 @@ export function HoverShell({
 }) {
   const left = frame.width > 0 && x > frame.width / 2
   const top = frame.height > 0 && y > frame.height / 2
+  /** The card shrinks to the room on its side of the cursor (less its offset and an edge gap) instead of running off the map. */
+  const room = left ? x : frame.width - x
   return (
     <div
       data-testid="map-hover"
@@ -73,7 +75,13 @@ export function HoverShell({
         top ? "-mt-3 -translate-y-full" : "mt-3",
         className,
       )}
-      style={{ "--x": `${x}px`, "--y": `${y}px` } as CSSProperties}
+      style={
+        {
+          "--x": `${x}px`,
+          "--y": `${y}px`,
+          ...(frame.width > 0 && { maxWidth: `${Math.max(room - 20, 0)}px` }),
+        } as CSSProperties
+      }
     >
       {children}
     </div>

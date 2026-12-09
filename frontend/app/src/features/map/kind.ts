@@ -2,7 +2,7 @@ import { createElement, lazy, useMemo } from "react"
 import { Layers } from "lucide-react"
 import { useBoard } from "@/lib/api/queries"
 import type { TabKind } from "@/workspace"
-import { MAP_TAB_FIELDS } from "./fields"
+import { MAP_TAB_FIELDS, MAP_TAB_SCRATCH } from "./fields"
 
 export type MapDescriptor = { kind: "map"; projectId: string }
 
@@ -27,6 +27,7 @@ export const MAP_KIND = {
       label: "Layers",
       unseenLabel: "New layers",
       fields: MAP_TAB_FIELDS,
+      scratch: MAP_TAB_SCRATCH,
       component: lazy(() => import("./MapTab")),
     },
   ],
