@@ -12,6 +12,7 @@ from pypsa_app.backend.errors import (
     BlobGoneError,
     ForbiddenError,
     NotFoundError,
+    UnavailableError,
     UnprocessableError,
 )
 from pypsa_app.backend.utils.uploads import stream_to_file_with_limit
@@ -354,6 +355,8 @@ def walk_visible(
                 target = resolve_visible(
                     project, child.path, must_exist=True, fetch=fetch
                 )
+            except (BlobGoneError, UnavailableError):
+                raise
             except (NotFoundError, ForbiddenError, FileNotFoundError):
                 continue
             if target.is_file() or is_lazy_link(target):

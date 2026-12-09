@@ -9,10 +9,12 @@ from typing import TYPE_CHECKING
 import pytest
 import sqlalchemy as sa
 
-from pypsa_app.backend.errors import NotFoundError
+from pypsa_app.backend.errors import BlobGoneError, NotFoundError
 from pypsa_app.backend.models import StorePublishRequest
 from pypsa_app.backend.services.projects import files
 from pypsa_app.backend.services.projects import publish as hub
+from pypsa_app.backend.services.projects import workdir as wd
+from pypsa_app.backend.workdir import tree
 from pypsa_app.backend.workdir.paths import project_dir, store_dir
 from runner.plugin.pypsa_app_snapshot.walk import tier_object
 from runner.sitetier import tier_root
@@ -119,6 +121,38 @@ async def test_materialize_of_a_blob_the_store_lacks_is_not_found(door) -> None:
 
     with pytest.raises(NotFoundError):
         await files.materialize(db, project, ["results/gone.nc"])
+
+
+def gone_link(project, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A dangling tier link whose blob every source reports gone."""
+    link = project_dir(project) / "results/gone.nc"
+    link.symlink_to(tier_object(Path(tier_root(str(store_dir()))), "f" * 64))
+
+    def gone(_digest: str, _size: int | None) -> Path:
+        msg = "This file is no longer on the cluster"
+        raise BlobGoneError(msg)
+
+    monkeypatch.setattr(tree, "_tier_fetcher", gone)
+
+
+async def test_materialize_of_a_directory_holding_a_gone_blob_fails_blob_gone(
+    door, monkeypatch
+) -> None:
+    db, project = door
+    gone_link(project, monkeypatch)
+
+    with pytest.raises(BlobGoneError):
+        await files.materialize(db, project, ["results"])
+
+
+async def test_download_of_a_directory_holding_a_gone_blob_fails_blob_gone(
+    door, monkeypatch
+) -> None:
+    db, project = door
+    gone_link(project, monkeypatch)
+
+    with pytest.raises(BlobGoneError):
+        await wd.workdir_download(db, project, "results")
 
 
 async def test_materialize_of_no_file_is_missing(door) -> None:
