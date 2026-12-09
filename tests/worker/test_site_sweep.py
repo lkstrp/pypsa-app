@@ -212,9 +212,9 @@ def _env(digest: str) -> Path:
     return env
 
 
+@pytest.mark.parametrize("settings_overrides", [{"mode": "local"}])
 def test_local_mode_keeps_objects_but_prunes_envs(world) -> None:
     _db, project = world
-    settings_override(mode="local")
     digest = _linked(project, "a.nc", b"local")
     stale = _env("e" * 64)
 
