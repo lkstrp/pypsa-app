@@ -528,7 +528,7 @@ def _materialise_locked(
         progress=progress,
         lazy=lazy,
         copy_if=copy_if,
-        prune="known" if registered else "all",
+        prune="none" if registered else "all",
         keep_local=registered,
     )
 

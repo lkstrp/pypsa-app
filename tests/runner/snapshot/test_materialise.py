@@ -433,7 +433,7 @@ def _two_versions(
     return src, work, tier, first
 
 
-REGISTERED = {"prune": "known", "keep_local": True}
+REGISTERED = {"prune": "none", "keep_local": True}
 
 
 def test_a_registered_file_edited_after_the_walk_survives_settlement(
@@ -456,3 +456,19 @@ def test_a_registered_file_edited_after_the_walk_survives_settlement(
     assert (work / "results/out.csv").read_bytes() == b"result"
     assert (work / "config.yaml").read_bytes() == b"scenario: edited\n"
     assert result.skipped == 1
+
+
+def test_a_registered_file_the_run_dropped_is_not_deleted_locally(
+    tmp_path: Path, store: HttpStore
+) -> None:
+    src, work, tier, first = _two_versions(
+        tmp_path, store, {"results/old.csv": b"old", "config.yaml": b"c"}
+    )
+    (src / "results/old.csv").unlink()
+    publish(src, tmp_path / "src-tier", store, base=first, producer=Producer("run"))
+    second = store.snapshot(None)
+    assert second is not None
+
+    materialise(second, work, tier, store, copy_if=lambda _r: True, **REGISTERED)
+
+    assert (work / "results/old.csv").read_bytes() == b"old"
