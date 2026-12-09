@@ -94,6 +94,10 @@ REASON_PIXI_INSTALL_FAILED = (
 
 
 REASON_MATERIALISE_FAILED = "materialising the project's current version failed"
+REASON_PROPOSE_FAILED = (
+    "the workflow finished but its outputs could not be recorded on the cluster "
+    "(see the run log)"
+)
 SNAPSHOT_MODULE = "pypsa_app_snapshot"
 # The login node may lack coreutils' `timeout`, delivery then runs unbounded.
 PROPOSAL_TIMEOUT = 900
@@ -320,7 +324,13 @@ def build_wrapper_script(  # noqa: PLR0913 keyword-only knobs of one builder
             site_exit = (
                 f'PYTHONPATH="$CTL/{SNAPSHOT_DIR}" {pixi_run} {run_module} '
                 f'propose {site_flags["propose"]} >> "$CTL/{CONSOLE_LOG}" 2>&1 '
-                "|| true\n"
+                "|| {\n"
+                '    if [ "$SNAKEMAKE_EXIT" -eq 0 ]; then\n'
+                f"        printf '%s\\n' {shlex.quote(REASON_PROPOSE_FAILED)} "
+                f'> "$CTL/{REASON_FILE}"\n'
+                "        SNAKEMAKE_EXIT=1\n"
+                "    fi\n"
+                "}\n"
             )
         else:
             site_setup += (
