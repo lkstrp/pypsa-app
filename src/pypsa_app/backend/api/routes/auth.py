@@ -24,11 +24,15 @@ from pypsa_app.backend.schemas.auth import (
     LoginRequest,
     PasswordChangeRequest,
     RegisterRequest,
+    RegisterResponse,
+    ResendVerificationRequest,
     SetupRequest,
     UserResponse,
+    VerifyRequest,
+    VerifyResponse,
 )
+from pypsa_app.backend.schemas.common import MessageResponse
 from pypsa_app.backend.services.accounts import auth as auth_service
-from pypsa_app.backend.services.accounts.email import send_new_user_pending_email
 from pypsa_app.backend.services.accounts.password_login import password_login_enabled
 from pypsa_app.backend.services.accounts.users import user_response
 
@@ -79,21 +83,54 @@ def setup(
 )
 def register(
     body: RegisterRequest,
+    response: Response,
     background: BackgroundTasks,
     db: Annotated[Session, Depends(get_db)],
-) -> UserResponse:
-    """Register a pending account awaiting admin approval."""
+) -> RegisterResponse:
+    """Register an account, or email a verification link if required."""
     _require_password_login()
     result = auth_service.register(db, body)
 
-    # Notify admins out of band. A failed send must not fail the signup, so it
-    # runs after the response and swallows its own errors.
-    if result.admin_emails:
-        background.add_task(
-            send_new_user_pending_email, result.admin_emails, result.user.username
-        )
+    # Each send swallows its own errors so a failed mail cannot fail the signup.
+    for send, args in result.mails:
+        background.add_task(send, *args)
+    response.status_code = result.status_code
+    return result.response
 
-    return user_response(result.user)
+
+@router.post("/verify", dependencies=[Depends(rate_limit_login)])
+def verify(
+    body: VerifyRequest,
+    background: BackgroundTasks,
+    db: Annotated[Session, Depends(get_db)],
+) -> VerifyResponse:
+    """Confirm a pending signup. Opens no session, the user signs in afterwards."""
+    _require_password_login()
+    auth_service.require_registration_enabled()
+    result = auth_service.confirm_signup(db, body.token, body.password)
+
+    for send, args in result.mails:
+        background.add_task(send, *args)
+    return result.response
+
+
+@router.post(
+    "/verify/resend",
+    status_code=202,
+    dependencies=[Depends(rate_limit_login)],
+)
+def resend_verification(
+    body: ResendVerificationRequest,
+    background: BackgroundTasks,
+    db: Annotated[Session, Depends(get_db)],
+) -> MessageResponse:
+    """Send a new link for a waiting signup, answering alike whether one exists."""
+    _require_password_login()
+    auth_service.require_registration_enabled()
+    result = auth_service.resend_verification(db, body.email)
+    for send, args in result.mails:
+        background.add_task(send, *args)
+    return result.response
 
 
 @router.post("/login", dependencies=[Depends(rate_limit_login)])

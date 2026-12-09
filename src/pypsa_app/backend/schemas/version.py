@@ -16,6 +16,8 @@ class AuthCapabilities(BaseModel):
     # True when a self-registered account lands PENDING instead of ACTIVE, so
     # the register page can word its success message accordingly.
     registration_approval: bool
+    # True when a self-registered account must confirm its email first.
+    registration_verify_email: bool
     # True only while auth is on and no user exists yet, i.e. first-run bootstrap.
     setup_required: bool
     password_login_enabled: bool

@@ -209,6 +209,20 @@ def test_admin_creates_a_regular_user_active_by_default(app: FastAPI) -> None:
     assert body["status"] == "active"
 
 
+def test_admin_create_lowercases_the_email_and_needs_no_verification(
+    app: FastAPI,
+) -> None:
+    res = TestClient(app).post(
+        "/admin/users",
+        json={"username": "human", "email": "Human@X.org", "password": GOOD_PASSWORD},
+    )
+
+    assert res.status_code == 201
+    body = res.json()
+    assert body["email"] == "human@x.org"
+    assert body["status"] == "active"
+
+
 def test_create_defaults_to_member_role(app: FastAPI) -> None:
     res = TestClient(app).post(
         "/admin/users",
