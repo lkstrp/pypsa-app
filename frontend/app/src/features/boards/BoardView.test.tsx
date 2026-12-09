@@ -90,7 +90,8 @@ describe("BoardView", () => {
     await screen.findByRole("heading", { name: "First" })
     const sections = document.querySelectorAll("section[id^='board-']")
     expect([...sections].map((s) => s.id)).toEqual(["board-a", "board-b", "board-c"])
-    expect(screen.getByText("From the catalogue")).toBeInTheDocument()
+    // A default figure carries no origin line; one from chat says so.
+    expect(sections[0]!.querySelectorAll("header p")).toHaveLength(1)
     expect(screen.getByText("Asked for in chat")).toBeInTheDocument()
     expect(screen.getByText("Adjusted in chat")).toBeInTheDocument()
   })
