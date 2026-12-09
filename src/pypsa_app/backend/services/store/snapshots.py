@@ -2,7 +2,7 @@
 
 import uuid
 from datetime import datetime
-from posixpath import dirname, join, normpath
+from posixpath import normpath
 
 from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
@@ -41,6 +41,7 @@ from runner.plugin.pypsa_app_snapshot.rules import (
     climbs_after_name,
     holds_excluded,
     is_excluded,
+    link_destination,
 )
 
 MAX_SNAPSHOT_FILES = 100_000
@@ -80,12 +81,11 @@ def _check_link_target(path: str, target: str) -> None:
     ):
         msg = f"invalid link target {target!r} for {path!r}"
         raise UnprocessableError(msg)
-    resolved = normpath(join(dirname(path), target))
-    try:
-        _check_path(resolved)
-    except UnprocessableError:
+    # A link replaces nothing at its target, so a folder holding an excluded path is
+    # a valid one; only the excluded path itself and what lies under it are not.
+    if link_destination(path, target) is None:
         msg = f"link {path!r} targets {target!r}, outside the project or excluded"
-        raise UnprocessableError(msg) from None
+        raise UnprocessableError(msg)
 
 
 def _check_files(files: list[SnapshotFile], entries: list[SnapshotEntry]) -> None:

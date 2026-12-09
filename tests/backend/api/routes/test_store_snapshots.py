@@ -1042,6 +1042,7 @@ def test_a_run_folder_below_a_hub_file_drops_the_file(
         "x/..",
         "x/../a",
         "a/./../a",
+        ".snakemake/conda",
     ],
 )
 def test_a_bad_link_target_is_422(
@@ -1052,6 +1053,15 @@ def test_a_bad_link_target_is_422(
     res = client.post(_url(project), json=body, headers=editor)
 
     assert res.status_code == 422
+
+
+def test_a_link_to_a_folder_holding_an_excluded_path_is_published(
+    client: TestClient, project: Project, editor: dict[str, str]
+) -> None:
+    files = [_entry(".snakemake/log/x.log", b"x")]
+    body = _with_entries(_body(1, files), [_link("engine", ".snakemake")])
+
+    assert client.post(_url(project), json=body, headers=editor).status_code == 200
 
 
 def test_an_escaping_link_below_a_folder_is_422(
