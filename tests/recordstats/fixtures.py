@@ -13,7 +13,6 @@ import uuid
 import warnings
 from contextlib import ExitStack
 from dataclasses import dataclass
-from pathlib import Path
 from typing import TYPE_CHECKING
 
 import numpy as np
@@ -36,15 +35,15 @@ from tests.recordstats.sector_networks import (
     PATHWAY_PRICES,
     sector_network,
 )
+from tests.support.remote_networks import remote_network
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Sequence
+    from pathlib import Path
 
     from recordstats.query import StatisticsFrame, StatisticsQuery
     from recordstats.reader import RecordReader
 
-REPO_ROOT = Path(__file__).resolve().parents[2]
-EUR_VALIDATOR = REPO_ROOT / "scripts" / "seed-networks" / "eur-validation-run.nc"
 
 # Fixtures the full case set runs on, and the two that run the defaults only.
 SMALL_FIXTURES = (
@@ -540,7 +539,7 @@ def _price_buses() -> pypsa.Network:
 
 
 def _eur() -> pypsa.Network:
-    return pypsa.Network(str(EUR_VALIDATOR))
+    return pypsa.Network(str(remote_network("eur-validation-run")))
 
 
 def _scaled_ac_dc_meshed(factor: float) -> pypsa.Network:
