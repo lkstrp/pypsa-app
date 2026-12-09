@@ -33,6 +33,7 @@ class Materialised:
     fetched: int
     kept: int = 0
     adopted: int = 0
+    skipped: int = 0
 
 
 def fetch_blob(store: SnapshotStore, tier: Path, digest: str, size: int | None) -> None:
@@ -214,6 +215,38 @@ def _is_kept(
     )
 
 
+def _edited_since_walk(path: Path, entry: list[Any] | None) -> bool:
+    """Whether the regular file at `path` differs from its walk state entry."""
+    if entry is None:
+        return False
+    try:
+        st = path.lstat()
+    except OSError:
+        return False
+    return stat.S_ISREG(st.st_mode) and entry[:3] != [
+        st.st_ino,
+        st.st_size,
+        st.st_mtime_ns,
+    ]
+
+
+def _edited_paths(
+    snapshot: Snapshot, workdir: Path, known: dict[str, list[Any]]
+) -> set[str]:
+    return {
+        row.path
+        for row in snapshot.files
+        if _edited_since_walk(workdir / row.path, known.get(row.path))
+    }
+
+
+def _write_marker(workdir: Path, version: int) -> None:
+    marker = workdir / ".pypsa-app" / "state" / "snapshot.json"
+    tmp = marker.with_suffix(".tmp")
+    tmp.write_text(json.dumps({"version": version}))
+    tmp.replace(marker)
+
+
 def _adopt(row: FileRow, workdir: Path, tier: Path) -> bool:
     """Hardlink the on-disk file of `row` into the tier when it holds the row's bytes,
     copying across filesystems."""
@@ -279,6 +312,36 @@ def _absent(
     }
 
 
+def _place_plan(
+    plan: list[tuple[FileRow, bool, bool]],
+    known: dict[str, list[Any]],
+    edited: set[str],
+    workdir: Path,
+    tier: Path,
+    tracked: set[str],
+) -> tuple[int, int, int, dict[str, list[Any]]]:
+    """Place the rows that are not kept. Returns the linked, copied and kept counts and
+    the walk state entries."""
+    linked = copied = nkept = 0
+    entries: dict[str, list[Any]] = {path: known[path] for path in edited}
+    first_copy: dict[tuple[str, int | None, int | None], Path] = {}
+    for row, copy, kept in plan:
+        if kept:
+            nkept += 1
+            entries[row.path] = known[row.path]
+            continue
+        _place_shared(row, workdir, tier, first_copy, tracked, copy=copy)
+        if copy:
+            copied += 1
+            st = (workdir / row.path).stat()
+            entries[row.path] = [st.st_ino, st.st_size, st.st_mtime_ns, row.hash]
+        else:
+            linked += 1
+            mtime = (workdir / row.path).lstat().st_mtime_ns
+            entries[row.path] = [0, row.size, mtime, row.hash, row.mode]
+    return linked, copied, nkept, entries
+
+
 def materialise(  # noqa: PLR0913
     snapshot: Snapshot,
     workdir: Path,
@@ -290,7 +353,8 @@ def materialise(  # noqa: PLR0913
     lazy: Callable[[FileRow], bool] | None = None,
     copy_if: Callable[[FileRow], bool] | None = None,
     optional: Callable[[FileRow], bool] | None = None,
-    prune: Literal["all", "known"] = "all",
+    prune: Literal["all", "known", "none"] = "all",
+    keep_local: bool = False,
 ) -> Materialised:
     """Make `workdir` hold the snapshot's files and git state, touching only the rows
     that differ.
@@ -299,7 +363,9 @@ def materialise(  # noqa: PLR0913
     being fetched, a linked row `lazy` selects is placed dangling, and a row `copy_if`
     selects is a copy instead of a link. A row `optional` selects whose blob the store
     lacks is left absent. `prune` is `all`
-    for every path outside the snapshot, `known` for those the walk state knows.
+    for every path outside the snapshot, `known` for those the walk state knows, `none`
+    for no path. `keep_local` leaves a file edited since the last walk in place and
+    counts it as skipped.
     """
     workdir.mkdir(parents=True, exist_ok=True)
     started = fs_now_ns(workdir)
@@ -312,7 +378,10 @@ def materialise(  # noqa: PLR0913
     paths: dict[str, str] = {}
     required: set[str] = set()
     adopted = 0
+    edited = _edited_paths(snapshot, workdir, known) if keep_local else set()
     for row in snapshot.files:
+        if row.path in edited:
+            continue
         copy = (
             is_copied(row.path, tracked)
             or bool((row.mode or 0) & 0o111)
@@ -337,31 +406,15 @@ def materialise(  # noqa: PLR0913
 
     absent = _absent(plan, blobs, tier, lazy)
     plan = [p for p in plan if p[0].path not in absent]
-    _remove_stale(
-        workdir,
-        {f.path for f in snapshot.files} - absent,
-        None if prune == "all" else set(known),
+    if prune != "none":
+        _remove_stale(
+            workdir,
+            {f.path for f in snapshot.files} - absent,
+            None if prune == "all" else set(known),
+        )
+    linked, copied, nkept, entries = _place_plan(
+        plan, known, edited, workdir, tier, tracked
     )
-    linked = copied = nkept = 0
-    entries: dict[str, list[Any]] = {}
-    first_copy: dict[tuple[str, int | None, int | None], Path] = {}
-    for row, copy, kept in plan:
-        if kept:
-            nkept += 1
-            entries[row.path] = known[row.path]
-            continue
-        _place_shared(row, workdir, tier, first_copy, tracked, copy=copy)
-        if copy:
-            copied += 1
-            st = (workdir / row.path).stat()
-            entries[row.path] = [st.st_ino, st.st_size, st.st_mtime_ns, row.hash]
-        else:
-            linked += 1
-            mtime = (workdir / row.path).lstat().st_mtime_ns
-            entries[row.path] = [0, row.size, mtime, row.hash, row.mode]
     save_state(workdir, started, entries)
-    marker = workdir / ".pypsa-app" / "state" / "snapshot.json"
-    tmp = marker.with_suffix(".tmp")
-    tmp.write_text(json.dumps({"version": header.version}))
-    tmp.replace(marker)
-    return Materialised(linked, copied, fetched, nkept, adopted)
+    _write_marker(workdir, header.version)
+    return Materialised(linked, copied, fetched, nkept, adopted, len(edited))

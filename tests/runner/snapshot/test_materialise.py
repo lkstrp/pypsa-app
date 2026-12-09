@@ -415,3 +415,44 @@ def test_executable_copies_fall_back_to_copying_when_linking_fails(
         assert p.lstat().st_nlink == 1
         assert p.read_bytes() == b"#!/bin/sh\n"
         assert p.stat().st_mode & 0o777 == 0o755
+
+
+def _two_versions(
+    tmp_path: Path, store: HttpStore, files: dict[str, bytes]
+) -> tuple[Path, Path, Path, object]:
+    """Publish `files` as a first version, materialise it with the registered
+    arguments, and return the source, workdir, tier and first snapshot."""
+    src = tmp_path / "src"
+    for rel, data in files.items():
+        put(src, rel, data, 1_600_000_001)
+    publish(src, tmp_path / "src-tier", store, base=None, producer=Producer("run"))
+    first = store.snapshot(None)
+    assert first is not None
+    work, tier = tmp_path / "dst", tmp_path / "dst-tier"
+    materialise(first, work, tier, store, copy_if=lambda _r: True, **REGISTERED)
+    return src, work, tier, first
+
+
+REGISTERED = {"prune": "known", "keep_local": True}
+
+
+def test_a_registered_file_edited_after_the_walk_survives_settlement(
+    tmp_path: Path, store: HttpStore
+) -> None:
+    src, work, tier, first = _two_versions(
+        tmp_path, store, {"config.yaml": b"scenario: a\n"}
+    )
+    # The run adds a result while the user edits config.yaml.
+    put(src, "results/out.csv", b"result", 1_600_000_002)
+    publish(src, tmp_path / "src-tier", store, base=first, producer=Producer("run"))
+    second = store.snapshot(None)
+    assert second is not None
+    (work / "config.yaml").write_bytes(b"scenario: edited\n")
+
+    result = materialise(
+        second, work, tier, store, copy_if=lambda _r: True, **REGISTERED
+    )
+
+    assert (work / "results/out.csv").read_bytes() == b"result"
+    assert (work / "config.yaml").read_bytes() == b"scenario: edited\n"
+    assert result.skipped == 1
