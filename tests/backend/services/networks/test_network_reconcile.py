@@ -708,15 +708,6 @@ def test_a_second_claimant_with_a_stale_scan_is_refused(env) -> None:
     assert verdicts(db, project)["study.nc"].attempts == 1
 
 
-@pytest.fixture
-def short_watchdog(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Fire the download watchdog after 0.5 s, whatever the deadline."""
-    real = reconcile_module._Watchdog
-    monkeypatch.setattr(
-        reconcile_module, "_Watchdog", lambda _deadline: real(time.monotonic() + 0.5)
-    )
-
-
 def test_the_watchdog_shuts_down_the_socket_a_tls_wrap_returns() -> None:
     shut: list[str] = []
 
@@ -749,24 +740,37 @@ def test_the_watchdog_shuts_down_the_socket_a_tls_wrap_returns() -> None:
     assert shut == ["tcp", "tls", "late"]
 
 
-@pytest.mark.usefixtures("short_watchdog")
-def test_a_slow_header_drip_is_bounded_by_the_deadline(env) -> None:
-    _db, project, _root = env
-    settings_override(mode="server", network_import_timeout=60)
+def test_a_slow_header_drip_is_bounded_by_the_deadline(tmp_path: Path) -> None:
+    deadline = time.monotonic() + 0.5
+    timeout = httpx.Timeout(connect=10, read=30, write=None, pool=5)
     with header_drip_server() as base:
-        url = f"{base}/grid.nc"
-        upload_id = stage_url(project, url)
         started = time.monotonic()
-        with pytest.raises(UnprocessableError, match="did not finish within 60 s"):
-            reconcile_module._download(project, upload_id, url)
+        with (
+            reconcile_module._Watchdog(deadline) as watchdog,
+            pytest.raises(httpx.TransportError),
+        ):
+            reconcile_module._fetch(
+                f"{base}/grid.nc",
+                tmp_path / "grid.nc.partial",
+                timeout,
+                watchdog,
+                deadline,
+                60,
+                1 << 20,
+            )
         elapsed = time.monotonic() - started
+    assert watchdog.fired
     assert elapsed < 3
 
 
-@pytest.mark.usefixtures("short_watchdog")
-def test_a_header_drip_past_the_deadline_is_recorded_as_a_final_failure(env) -> None:
+def test_a_header_drip_past_the_deadline_is_recorded_as_a_final_failure(
+    env, monkeypatch: pytest.MonkeyPatch
+) -> None:
     db, project, _root = env
     settings_override(mode="server", network_import_timeout=60)
+    # Every reading moves 61 s on, so the watchdog fires as soon as it starts.
+    clock = itertools.count(0.0, 61.0)
+    monkeypatch.setattr(time, "monotonic", lambda: next(clock))
     with header_drip_server() as base:
         stage_url(project, f"{base}/grid.nc")
         reconcile(project)
