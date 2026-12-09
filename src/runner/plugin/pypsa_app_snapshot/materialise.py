@@ -144,12 +144,14 @@ def _place_shared(
     tracked: set[str],
     *,
     copy: bool,
+    independent: bool,
 ) -> None:
     """Link an executable copy to the first copy of its blob, mode and mtime.
 
-    Tracked and `.snakemake` copies stay independent, as they are rewritten in place.
+    Tracked and `.snakemake` copies stay independent, as they are rewritten in place,
+    and so does a copy the caller asked for with `copy_if`.
     """
-    if not copy or is_copied(row.path, tracked):
+    if not copy or independent or is_copied(row.path, tracked):
         _place(row, workdir, tier, copy=copy)
         return
     key = (row.hash, row.mode, row.mtime_ns)
@@ -319,6 +321,7 @@ def _place_plan(
     workdir: Path,
     tier: Path,
     tracked: set[str],
+    copy_if: Callable[[FileRow], bool] | None,
 ) -> tuple[int, int, int, dict[str, list[Any]]]:
     """Place the rows that are not kept. Returns the linked, copied and kept counts and
     the walk state entries."""
@@ -330,7 +333,10 @@ def _place_plan(
             nkept += 1
             entries[row.path] = known[row.path]
             continue
-        _place_shared(row, workdir, tier, first_copy, tracked, copy=copy)
+        independent = copy_if is not None and copy_if(row)
+        _place_shared(
+            row, workdir, tier, first_copy, tracked, copy=copy, independent=independent
+        )
         if copy:
             copied += 1
             st = (workdir / row.path).stat()
@@ -413,7 +419,7 @@ def materialise(  # noqa: PLR0913
             None if prune == "all" else set(known),
         )
     linked, copied, nkept, entries = _place_plan(
-        plan, known, edited, workdir, tier, tracked
+        plan, known, edited, workdir, tier, tracked, copy_if
     )
     save_state(workdir, started, entries)
     _write_marker(workdir, header.version)

@@ -472,3 +472,14 @@ def test_a_registered_file_the_run_dropped_is_not_deleted_locally(
     materialise(second, work, tier, store, copy_if=lambda _r: True, **REGISTERED)
 
     assert (work / "results/old.csv").read_bytes() == b"old"
+
+
+def test_registered_copies_are_not_hardlinked_to_each_other(
+    tmp_path: Path, store: HttpStore
+) -> None:
+    _src, work, _tier, _first = _two_versions(
+        tmp_path, store, {"a/__init__.py": b"", "b/__init__.py": b""}
+    )
+
+    a, b = work / "a/__init__.py", work / "b/__init__.py"
+    assert a.lstat().st_ino != b.lstat().st_ino
