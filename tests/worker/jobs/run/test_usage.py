@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING
 
 from sqlalchemy import select
 
+from pypsa_app.backend import jobs
 from pypsa_app.backend.database import new_session
 from pypsa_app.backend.errors import UnavailableError
 from pypsa_app.backend.models import (
@@ -281,3 +282,36 @@ async def test_a_slurm_backend_meters_on_the_slurm_interval(db: Session) -> None
     )
 
     assert len([call for call in fake.usage_calls if not call[2]]) == 2
+
+
+async def test_an_unconfirmed_cancel_hands_the_job_to_a_stop_job(db: Session) -> None:
+    run = _run(db, backend_type=BackendType.LOCAL)
+    clock = FakeClock()
+    fake = _RouteCancelsAfterFirstTick([RUNNING], run.id)
+
+    async def unreachable_cancel(job_id: str, workdir: str) -> JobStatusResponse:
+        fake.cancelled.append(job_id)
+        raise UnavailableError("exec host unreachable")
+
+    fake.cancel = unreachable_cancel  # type: ignore[method-assign]
+    install_fake_backend(fake)
+
+    await _execute(run, fast_timing(clock, monitor_interval=10.0))
+
+    # The monitor's cancel and the epilogue's retry both failed.
+    assert fake.cancelled == [str(run.id)] * 2
+    with new_session() as peek:
+        assert jobs.open_job(peek, "stop", run.id) is not None
+
+
+async def test_a_confirmed_cancel_opens_no_stop_job(db: Session) -> None:
+    run = _run(db, backend_type=BackendType.LOCAL)
+    clock = FakeClock()
+    fake = _RouteCancelsAfterFirstTick([RUNNING], run.id)
+    install_fake_backend(fake)
+
+    await _execute(run, fast_timing(clock, monitor_interval=10.0))
+
+    assert fake.cancelled == [str(run.id)]
+    with new_session() as peek:
+        assert jobs.open_job(peek, "stop", run.id) is None

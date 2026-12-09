@@ -31,6 +31,7 @@ LEASE: dict[JobKind, timedelta] = {
     "fill": timedelta(seconds=60),
     "publish": timedelta(seconds=60),
     "proposal": timedelta(seconds=60),
+    "stop": timedelta(seconds=60),
 }
 """How long a claim or renewal holds a job; a lapsed lease is what marks it stale."""
 BACKOFF_BASE = timedelta(seconds=30)

@@ -11,7 +11,9 @@ only other terminal writers.
 A cancel request is the ``cancel_requested`` flag on the run's open job row, read on
 every monitor tick and during the busy poll, and a row settled by anyone else also stops
 the job. ``WorkerStopping`` leaves the job live and the row untouched for the adopting
-worker, which resumes at ``monitor`` from the app-side console offset.
+worker, which resumes at ``monitor`` from the app-side console offset. A stop the
+backend never confirms is handed to a ``stop`` job, which keeps cancelling and metering
+the job after the row settles.
 """
 
 from __future__ import annotations
@@ -425,6 +427,8 @@ class MonitorResult:
     events_seen: int  # parsed events across every tick of this monitor
     schema_mismatch: bool = False  # the header carried another schema version
     cancel_requested: bool = False  # the job row carried the cancel flag
+    # The monitor gave up waiting on a stop the backend never confirmed.
+    unstopped: bool = False
 
 
 async def monitor(
@@ -454,6 +458,7 @@ async def monitor(
     cancel_requested = False
     stop_deadline: float | None = None
     last_usage: float | None = None
+    stopped = False
     soft_warning = SoftWarning()
     while True:
         try:
@@ -476,7 +481,11 @@ async def monitor(
                 raise _BackendUnreachableError from exc
             if stop_deadline is not None and timing.monotonic() >= stop_deadline:
                 return MonitorResult(
-                    status, events_seen, events_stopped, cancel_requested
+                    status,
+                    events_seen,
+                    events_stopped,
+                    cancel_requested,
+                    unstopped=not stopped,
                 )
             await timing.sleep(timing.monitor_interval)
             continue
@@ -511,12 +520,18 @@ async def monitor(
             and status.state != "exited"
             and stop_deadline is None
         ):
-            await _best_effort_cancel(spec, backend)
+            stopped = await _best_effort_cancel(spec, backend)
             stop_deadline = timing.monotonic() + timing.settled_exit_timeout
         if status.state == "exited":
             return MonitorResult(status, events_seen, events_stopped, cancel_requested)
         if stop_deadline is not None and timing.monotonic() >= stop_deadline:
-            return MonitorResult(status, events_seen, events_stopped, cancel_requested)
+            return MonitorResult(
+                status,
+                events_seen,
+                events_stopped,
+                cancel_requested,
+                unstopped=not stopped,
+            )
         await timing.sleep(timing.monitor_interval)
 
 
@@ -579,14 +594,33 @@ def _stop_requested(run_id: uuid.UUID) -> RuntimeError | None:
     return None
 
 
-async def _best_effort_cancel(spec: RunSpec, backend: ComputeBackend) -> None:
-    """Ask the backend to stop the job, swallowing (and logging) failure."""
+async def _best_effort_cancel(spec: RunSpec, backend: ComputeBackend) -> bool:
+    """Ask the backend to stop the job, False when the stop is unconfirmed, the failure
+    logged.
+
+    `ComputeBackend.cancel` returns once the job is terminal, and a job the backend
+    does not know is not running either.
+    """
     try:
         await backend.cancel(str(spec.run_id), str(spec.workdir))
+    except NotFoundError:
+        return True
     except DomainError:
         logger.warning(
             "Best-effort cancel failed for run %s", spec.run_id, exc_info=True
         )
+        return False
+    return True
+
+
+def _hand_over_stop(run_id: uuid.UUID) -> None:
+    """Open a `stop` job that retries the cancel and meters the job until it ends,
+    since the run settles terminal and nothing else watches it then.
+    """
+    with new_session() as db:
+        jobs.enqueue(db, "stop", run_id, group_key=f"run:{run_id}", wake=True)
+        db.commit()
+    logger.warning("Run %s settles with its job unconfirmed stopped", run_id)
 
 
 class _Ending(Enum):
@@ -627,9 +661,9 @@ class _Outcome:
 
     @classmethod
     def for_job(cls, result: MonitorResult) -> _Outcome:
-        """The outcome for a job that has exited."""
+        """The outcome for a job that exited, or whose stop the monitor gave up on."""
         if result.cancel_requested:
-            return cls(RunStatus.CANCELLED)
+            return cls(RunStatus.CANCELLED, stop_job=result.unstopped)
         status = result.status
         missing = result.events_seen == 0 or result.schema_mismatch
         if status.exit_code == 0:
@@ -638,6 +672,7 @@ class _Outcome:
                 exit_code=0,
                 from_job=True,
                 telemetry_missing=missing,
+                stop_job=result.unstopped,
             )
         if status.exit_code is not None:
             reason = status.reason or REASON_NONZERO_EXIT.format(code=status.exit_code)
@@ -647,12 +682,14 @@ class _Outcome:
                 reason=reason,
                 from_job=True,
                 telemetry_missing=missing,
+                stop_job=result.unstopped,
             )
         return cls(
             RunStatus.FAILED,
             reason=REASON_PROCESS_DIED,
             from_job=True,
             telemetry_missing=missing,
+            stop_job=result.unstopped,
         )
 
 
@@ -883,8 +920,8 @@ async def _epilogue(
     """
     if outcome.ending is not _Ending.SETTLE:
         return None
-    if outcome.stop_job:
-        await _best_effort_cancel(spec, backend)
+    if outcome.stop_job and not await _best_effort_cancel(spec, backend):
+        _hand_over_stop(spec.run_id)
     # Before `finalize`, whose pull and teardown outlive what the final sample reads.
     with new_session() as db:
         run = db.get(Run, spec.run_id)
