@@ -523,3 +523,32 @@ async def test_deliver_proposal_asks_the_mirror_and_a_hub_run_has_none() -> None
     hub = ComputeAdapter(shell)
     hub._started = True
     assert await hub.deliver_proposal(JOB_ID, WORKDIR) == "none"
+
+
+async def test_a_runtime_mismatch_still_lets_a_fresh_adapter_cancel() -> None:
+    seen: list[str] = []
+    health = {"status": "ok", "transport": True, "runtime": "unsafe-process"}
+
+    def _host(request: httpx.Request) -> httpx.Response:
+        seen.append(f"{request.method} {request.url.path}")
+        if request.url.path == "/health":
+            return httpx.Response(200, json=health)
+        return httpx.Response(
+            200, json={"job_id": JOB_ID, "state": "cancelled", "workdir": WORKDIR}
+        )
+
+    client = ExecHostClient(
+        "http://exec-host:8000",
+        "s" * 16,
+        transport=httpx.MockTransport(_host),
+        expected_runtime="microvm",
+    )
+    backend = ComputeAdapter(client)
+
+    try:
+        await backend.cancel(JOB_ID, WORKDIR)
+    except UnavailableError:
+        pass
+    finally:
+        await backend.stop()
+    assert f"POST /jobs/{JOB_ID}/cancel" in seen
