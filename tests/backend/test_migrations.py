@@ -31,6 +31,7 @@ from pypsa_app.backend.migrations import (
     verify_schema,
 )
 from pypsa_app.backend.models import Project, ProjectMember, ProjectRole, User
+from tests.support.app import LOCAL_BASE_URL
 from tests.support.settings import settings_override
 from tests.support.worker import IdleWorker
 
@@ -355,7 +356,9 @@ def test_startup_creates_a_missing_data_dir(tmp_path) -> None:
     data_dir = tmp_path / "missing" / "data"
     _point_settings_at(data_dir)
 
-    with TestClient(create_app(worker_factory=IdleWorker)) as client:
+    with TestClient(
+        create_app(worker_factory=IdleWorker), base_url=LOCAL_BASE_URL
+    ) as client:
         body = client.get("/health").json()
         assert body["checks"]["database"]["status"] == "healthy"
 
@@ -367,7 +370,9 @@ def test_startup_boots_over_a_clean_database(
 ) -> None:
     _point_settings_at(tmp_path)
 
-    with TestClient(create_app(worker_factory=IdleWorker)) as client:
+    with TestClient(
+        create_app(worker_factory=IdleWorker), base_url=LOCAL_BASE_URL
+    ) as client:
         # IdleWorker runs no serve loops, so overall status never reads healthy here.
         body = client.get("/health").json()
         assert body["checks"]["database"]["status"] == "healthy"

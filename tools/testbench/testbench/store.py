@@ -257,6 +257,14 @@ class SpanStore:
             ).fetchall()
         return [row["session_id"] for row in rows]
 
+    def has_session(self, session_id: str) -> bool:
+        """True when any span of `session_id` is stored."""
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT 1 FROM spans WHERE session_id = ? LIMIT 1", (session_id,)
+            ).fetchone()
+        return row is not None
+
     def last_received_ns(self) -> int | None:
         with self._lock:
             row = self._conn.execute(

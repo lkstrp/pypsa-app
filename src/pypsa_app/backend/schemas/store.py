@@ -30,6 +30,10 @@ class PointerWritten(BaseModel):
     written: bool
 
 
+# S3's multipart part limit.
+MAX_UPLOAD_PARTS = 10_000
+
+
 class UploadRequest(BaseModel):
     hash: Digest
     size: int = Field(ge=0)
@@ -56,7 +60,7 @@ class UploadParts(BaseModel):
 
     hash: Digest
     size: int = Field(ge=0)
-    parts: list[Digest]
+    parts: list[Digest] = Field(max_length=MAX_UPLOAD_PARTS)
     project_id: uuid.UUID | None = None
 
 
@@ -71,7 +75,7 @@ class UploadComplete(BaseModel):
 
     hash: Digest
     size: int = Field(ge=0)
-    parts: list[Digest] | None = None
+    parts: list[Digest] | None = Field(default=None, max_length=MAX_UPLOAD_PARTS)
     project_id: uuid.UUID | None = None
 
 

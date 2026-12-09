@@ -29,6 +29,7 @@ from pypsa_app.backend.services.runs.compute.adapter import slurm_backend
 from pypsa_app.backend.settings import settings
 from pypsa_app.backend.workdir.manifest import index_source
 from pypsa_app.backend.workdir.paths import project_dir, store_dir
+from tests.support.app import LOCAL_BASE_URL
 from tests.support.flows import create_project_full
 from tests.support.settings import settings_override
 from tests.support.slurm_shim import write_slurm_shims
@@ -57,7 +58,9 @@ def cluster(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 @pytest.fixture
 def client(tmp_path: Path, cluster: Path) -> TestClient:
     settings_override(mode="local", data_dir=str(tmp_path))
-    with TestClient(create_app(worker_factory=IdleWorker)) as test_client:
+    with TestClient(
+        create_app(worker_factory=IdleWorker), base_url=LOCAL_BASE_URL
+    ) as test_client:
         yield test_client
 
 

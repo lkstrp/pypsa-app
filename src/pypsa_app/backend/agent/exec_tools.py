@@ -7,8 +7,9 @@ import re
 import uuid
 from dataclasses import replace
 from pathlib import Path, PurePosixPath
-from typing import Any
+from typing import Annotated, Any
 
+from pydantic import Field
 from pydantic_ai import ModelRetry, RunContext
 from pydantic_ai.toolsets import FunctionToolset
 
@@ -344,7 +345,7 @@ def _fetched_line(f: agent_files.FetchedPath) -> str:
 @effects.tool(toolset, touches=frozenset({"workdir"}))
 async def fetch_files(
     ctx: RunContext[TurnDeps],
-    paths: list[str],
+    paths: Annotated[list[str], Field(max_length=agent_files.MAX_FETCH_PATHS)],
     refresh: bool = False,  # noqa: FBT001, FBT002 a tool argument
 ) -> str:
     """Bring cluster-only files to the project dir, one line per path.

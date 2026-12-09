@@ -36,6 +36,7 @@ from pypsa_app.backend.workdir.record import write_network_record
 from recordstats import (
     METRICS,
     ComponentNotFoundError,
+    StatisticsQueryError,
     compute_statistics,
     open_record,
 )
@@ -379,3 +380,16 @@ def test_parse_source_splits_on_the_first_dot() -> None:
 def test_parse_source_refuses_anything_else(text: str) -> None:
     with pytest.raises(UnprocessableError, match="source must be"):
         parse_source(text)
+
+
+def test_an_over_budget_stepped_map_read_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "budget"
+    write_network_record(solved(dispatch_network()), path)
+    monkeypatch.setattr("recordstats.limits.MAX_STEP_CELLS", 1)
+
+    with pytest.raises(StatisticsQueryError, match="coarser step"):
+        network_source_values(
+            path, None, "bus", "s:energy_balance", step="snapshot", start=None, end=None
+        )

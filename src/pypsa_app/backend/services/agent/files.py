@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import asyncio
-from dataclasses import dataclass
+from bisect import bisect_left
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
-from pypsa_app.backend.errors import ConflictError
+from pypsa_app.backend.errors import ConflictError, UnprocessableError
 from pypsa_app.backend.models import ProjectRole
 from pypsa_app.backend.services.access.policy import require
 from pypsa_app.backend.services.projects import files
@@ -19,6 +20,8 @@ if TYPE_CHECKING:
     from pypsa_app.backend.services.projects.file_state import FileState
 
 READ_FETCH_CAP = 1024 * 1024
+# Most paths one fetch_files call may name.
+MAX_FETCH_PATHS = 100
 
 # Worst first, the state a path reports when its files differ.
 _WORST_FIRST = (
@@ -124,11 +127,35 @@ async def fetch_project_files(
     project = access.project
     if refresh:
         await files.refresh_sources(db, project, None)
+    if len(paths) > MAX_FETCH_PATHS:
+        msg = f"At most {MAX_FETCH_PATHS} paths per fetch, got {len(paths)}"
+        raise UnprocessableError(msg)
     wanted = [files.normalize(p) for p in paths]
-    states = await files.materialize(db, project, wanted)
-    return [
-        _aggregate(
-            path, [s for s in states if s.path == w or files.is_beneath(s.path, w)]
-        )
-        for path, w in zip(paths, wanted, strict=True)
-    ]
+    states = await files.materialize(db, project, list(dict.fromkeys(wanted)))
+    return await asyncio.to_thread(_aggregate_paths, paths, wanted, states)
+
+
+def _aggregate_paths(
+    paths: list[str], wanted: list[str], states: list[FileState]
+) -> list[FetchedPath]:
+    """One result per requested path, in order, each state is indexed once."""
+    ordered = sorted(states, key=lambda s: s.path)
+    keys = [s.path for s in ordered]
+    cache: dict[str, FetchedPath] = {}
+    out = []
+    for path, w in zip(paths, wanted, strict=True):
+        if w not in cache:
+            group = []
+            if w == "":
+                group = ordered
+            else:
+                lo = bisect_left(keys, w)
+                while lo < len(keys) and keys[lo] == w:
+                    group.append(ordered[lo])
+                    lo += 1
+                start = bisect_left(keys, w + "/")
+                end = bisect_left(keys, w + "0")  # "0" is the char after "/"
+                group.extend(ordered[start:end])
+            cache[w] = _aggregate(w, group)
+        out.append(replace(cache[w], path=path))
+    return out

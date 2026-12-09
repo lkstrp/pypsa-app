@@ -21,6 +21,7 @@ from recordstats.errors import (
     ComponentNotFoundError,
     FlatRecordRequired,
     RecordReadError,
+    StatisticsQueryError,
 )
 from recordstats.reader import sliced
 from recordstats.time import Window
@@ -836,3 +837,26 @@ def test_range_of_a_varying_attribute_nothing_stores_is_none(reader_of: Any) -> 
     reader = reader_of(_link_network())
 
     assert reader.attribute_range("Link", "p_min_pu") == (None, None)
+
+
+def test_an_over_budget_stepped_read_is_refused_with_a_coarser_step_hint(
+    reader_of: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    reader = reader_of(_link_network())
+    monkeypatch.setattr("recordstats.limits.MAX_STEP_CELLS", 10)
+
+    with pytest.raises(StatisticsQueryError, match="coarser step") as raised:
+        reader.attribute_values("Link", "p_max_pu", step="snapshot")
+
+    assert "18 cells exceed the limit of 10" in raised.value.detail
+
+
+def test_an_under_budget_stepped_read_is_unchanged(
+    reader_of: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    reader = reader_of(_link_network())
+    monkeypatch.setattr("recordstats.limits.MAX_STEP_CELLS", 18)
+
+    result = reader.attribute_values("Link", "p_max_pu", step="snapshot")
+
+    assert len(result.values) == 6

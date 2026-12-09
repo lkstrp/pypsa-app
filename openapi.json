@@ -2017,6 +2017,7 @@
      "bus_carrier": {
       "anyOf": [
        {
+        "maxLength": 256,
         "type": "string"
        },
        {
@@ -3085,10 +3086,12 @@
      "bus_carrier": {
       "anyOf": [
        {
+        "maxLength": 256,
         "type": "string"
        },
        {
         "items": {
+         "maxLength": 256,
          "type": "string"
         },
         "type": "array"
@@ -8439,6 +8442,8 @@
      "name": {
       "anyOf": [
        {
+        "maxLength": 255,
+        "minLength": 1,
         "type": "string"
        },
        {
@@ -10031,6 +10036,7 @@
      "bus_carrier": {
       "anyOf": [
        {
+        "maxLength": 256,
         "type": "string"
        },
        {
@@ -11075,10 +11081,12 @@
      "bus_carrier": {
       "anyOf": [
        {
+        "maxLength": 256,
         "type": "string"
        },
        {
         "items": {
+         "maxLength": 256,
          "type": "string"
         },
         "type": "array"
@@ -12079,6 +12087,7 @@
          "pattern": "^[0-9a-f]{64}$",
          "type": "string"
         },
+        "maxItems": 10000,
         "type": "array"
        },
        {
@@ -12149,6 +12158,7 @@
        "pattern": "^[0-9a-f]{64}$",
        "type": "string"
       },
+      "maxItems": 10000,
       "title": "Parts",
       "type": "array"
      },

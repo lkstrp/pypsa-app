@@ -32,6 +32,7 @@ import {
 } from "@/lib/api/queries"
 import type { WalletResponse } from "@/lib/api/types"
 import type { DialogProps } from "@/stores/dialogs"
+import { fromMicros, toMicros } from "./amount"
 
 export function CreateUserDialog({ onOpenChange }: DialogProps<"create-user">) {
   const [username, setUsername] = useState("")
@@ -167,18 +168,6 @@ export function ResetPasswordDialog({ request, onOpenChange }: DialogProps<"rese
     </Dialog>
   )
 }
-
-const MICRO = 1_000_000
-
-/** Currency text to micro-units. Blank is `null`, anything unparseable or negative is `undefined`. */
-function toMicros(text: string): number | null | undefined {
-  if (!text.trim()) return null
-  const value = Number(text)
-  if (!Number.isFinite(value) || value < 0) return undefined
-  return Math.round(value * MICRO)
-}
-
-const fromMicros = (micros: number | null) => (micros === null ? "" : String(micros / MICRO))
 
 export function UserWalletDialog({ request, onOpenChange }: DialogProps<"user-wallet">) {
   const { data: wallet } = useAdminWallet(request.id)

@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import logging
 import uuid
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, cast
 
 from sqlalchemy import delete, select, update
@@ -157,25 +158,33 @@ def _stamp_and_note(
     return won_settled, notes
 
 
-def deliver(session_id: uuid.UUID) -> list[uuid.UUID]:
+@dataclass(frozen=True)
+class Delivery:
+    """What ``deliver`` wrote: the event and reply ids, and whether monitors went."""
+
+    ids: list[uuid.UUID]
+    monitors_dropped: bool = False
+
+
+def deliver(session_id: uuid.UUID) -> Delivery:
     """Carry ``session_id``'s pending wakes into it as one event message, and close
     its ``delivery`` job.
 
     The event notes only the wakes this call stamped; a wake another writer stamped
     after the read is left out. A gone session, nothing pending, an open row already
-    in the session, or no wake won only closes the job and returns ``[]``: the
+    in the session, or no wake won only closes the job and returns no ids: the
     queued turn's fold carries the notes. An owner no longer at least an editor of
-    the project has the session's monitors dropped and gets nothing. Any other
-    failure propagates (leaving the session rolls back), so the lapsed lease
-    retries.
+    the project has the session's monitors dropped and gets no ids, with
+    ``monitors_dropped`` set. Any other failure propagates (leaving the session
+    rolls back), so the lapsed lease retries.
     Returns the event row's id and the queued reply's id once delivered.
     """
     with new_session() as db:
 
-        def close() -> list[uuid.UUID]:
+        def close(*, monitors_dropped: bool = False) -> Delivery:
             jobs.mark_done(db, "delivery", session_id)
             db.commit()
-            return []
+            return Delivery([], monitors_dropped)
 
         session = db.get(AgentSession, session_id)
         wakes = pending_wakes(db, session_id)
@@ -198,7 +207,7 @@ def deliver(session_id: uuid.UUID) -> list[uuid.UUID]:
             db.execute(
                 delete(AgentMonitor).where(AgentMonitor.session_id == session.id)
             )
-            return close()
+            return close(monitors_dropped=True)
 
         # An "event" turn, a system-styled chat row the model still reads as user.
         # Its parts are filled once the stamp says which wakes it carries.
@@ -225,7 +234,7 @@ def deliver(session_id: uuid.UUID) -> list[uuid.UUID]:
         event_row.parts = {"version": 1, "parts": parts}
         jobs.mark_done(db, "delivery", session_id)
         db.commit()
-        return [event_row.id, reply_id]
+        return Delivery([event_row.id, reply_id])
 
 
 def monitor_context(

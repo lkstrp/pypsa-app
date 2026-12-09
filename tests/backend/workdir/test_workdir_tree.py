@@ -568,6 +568,33 @@ def test_write_creates_parents_and_reports_the_entry(store_env) -> None:
     assert written.read_bytes() == b"abcd"
 
 
+def test_write_breaks_a_hardlink_instead_of_rewriting_its_sibling(store_env) -> None:
+    _db, _user, project = store_env
+    write_workdir_file(project, "bin/a.sh", [b"same"], max_bytes=100)
+    root = project_dir(project)
+    (root / "bin" / "b.sh").hardlink_to(root / "bin" / "a.sh")
+
+    write_workdir_file(project, "bin/a.sh", [b"edited"], max_bytes=100)
+
+    assert (root / "bin" / "a.sh").read_bytes() == b"edited"
+    assert (root / "bin" / "b.sh").read_bytes() == b"same"
+
+
+def test_write_keeps_the_mode_of_an_executable_hardlinked_file(store_env) -> None:
+    _db, _user, project = store_env
+    write_workdir_file(project, "bin/a.sh", [b"same"], max_bytes=100)
+    root = project_dir(project)
+    (root / "bin" / "a.sh").chmod(0o755)
+    (root / "bin" / "b.sh").hardlink_to(root / "bin" / "a.sh")
+
+    write_workdir_file(project, "bin/a.sh", [b"edited"], max_bytes=100)
+
+    assert (root / "bin" / "a.sh").read_bytes() == b"edited"
+    assert (root / "bin" / "a.sh").stat().st_mode & 0o777 == 0o755
+    assert (root / "bin" / "b.sh").read_bytes() == b"same"
+    assert (root / "bin" / "b.sh").stat().st_mode & 0o777 == 0o755
+
+
 def test_write_accepts_a_networks_key_as_repo_content(store_env) -> None:
     _db, _user, project = store_env
 

@@ -11,6 +11,7 @@ The Mode column reads `both`, `server` or `local` for the app's own settings, th
 | `MODE` | Deployment mode. local is single-user on SQLite, server is multi-user on PostgreSQL. | `local` | both | boot |
 | `UPSTREAM_URL` | URL of the hosted pypsa-app instance this local install consumes services from (today: shared content store reads). | `` | local | live |
 | `BASE_URL` | Publicly accessible URL of the application | `http://localhost:5173` | server | live |
+| `BIND_HOST` | Host the CLI bound to, set by `--host`. Local mode also accepts requests addressed to it, unless it is a wildcard. | - | local | boot |
 | `DATA_DIR` | File storage directory to store application data and network files | - | both | boot |
 | `PROJECTS_ROOT` | Root directory for project workdirs. Defaults to a directory inside data_dir. | - | server | live |
 | `STORE_DIR` | Directory of the content-addressed store for run files fetched from compute backends. Defaults to a directory inside data_dir. | - | server | live |
@@ -61,6 +62,7 @@ The Mode column reads `both`, `server` or `local` for the app's own settings, th
 | Variable | Description | Default | Mode | Editable |
 |----------|-------------|---------|------|----------|
 | `MAX_UPLOAD_SIZE_MB` | Maximum network file upload size in megabytes | `2000` | server | live |
+| `NETWORK_IMPORT_TIMEOUT` | Seconds a network import from a URL may take in total before it is abandoned | `1800` | server | live |
 | `RECORD_CACHE_SIZE` | Open network records kept per process; eviction drops the least recently opened one, closing it once idle. | `8` | both | boot |
 
 ## Worker

@@ -19,6 +19,7 @@ from pypsa_app.backend.schemas.directive import (
     directive_networks,
     parse_chart_directives,
 )
+from pypsa_app.backend.services.charts.sources import sankey as sankey_source
 from pypsa_app.backend.workdir.paths import content_store, project_dir
 from tests.backend.services.charts.inputs import write_grid
 from tests.support.door import add_live_run, index_remote, open_fill_row
@@ -345,3 +346,21 @@ def test_a_present_file_renders_with_credit_and_no_networks(
     assert body["networks"] == []
     assert body["credit"] == "ERA5"
     assert body["data"]["kind"] == "grid"
+
+
+def test_an_oversized_sankey_is_a_422(
+    app: FastAPI, db: Session, solved_network, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(sankey_source, "MAX_SANKEY_EDGES", 1)
+    project = add_project(db, add_user(db))
+    path = _row(project, solved_network)
+    viewer = add_user(db)
+    add_member(db, project, viewer, ProjectRole.VIEWER)
+    authenticate_as(app, viewer)
+    body = {
+        "project_id": str(project.id),
+        "definition": {"source": "sankey", "networks": [path]},
+    }
+    res = TestClient(app).post("/charts/render", json=body)
+    assert res.status_code == 422, res.text
+    assert "limit" in res.text

@@ -264,7 +264,9 @@ The worker is trusted like the api, and the agent's own Python tools are trusted
 - `cookies.py`: The session and OIDC state cookies, the HTTP face of identity.
 - `deps.py`: FastAPI dependencies
 - `error_handlers.py`: The exception handlers every deployment answers errors through.
+- `local_host.py`: Local mode answers only requests addressed to a local host name.
 - `no_store.py`: API responses are never stored by a shared cache unless a route says otherwise.
+- `nul_text.py`: Refuse a NUL character in client text before it reaches the database.
 - `openapi_merge.py`: Fold `-Input`/`-Output` component pairs that recursive types split from one shape.
 - `ratelimit.py`: Per route rate limiting, dependency-injected on top of the limits library.
 - `sse.py`: Response class for server-sent event streams.
@@ -928,6 +930,7 @@ Import from `recordstats`, not from its submodules. Names load on first use, so 
 - `engine.py`: The statistics engine: one query in, one tidy frame out.
 - `errors.py`: The exceptions `recordstats` raises, plain exceptions with no HTTP status.
 - `groupers.py`: The groupers a statistic can group by, as SQL over the asset-port rows.
+- `limits.py`: Bounds on the size of a read, checked before the read allocates.
 - `market.py`: Market metrics: revenue, market value and bus prices.
 - `operation.py`: Energy and operation metrics: balance, supply, withdrawal, transmission, curtailment and capacity factor.
 - `query.py`: The one query model every statistics consumer passes, and its validation.

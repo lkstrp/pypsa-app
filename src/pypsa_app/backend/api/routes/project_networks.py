@@ -161,7 +161,10 @@ def get_network_map_sources(
     return network_map_sources(record, carrier)
 
 
-@router.get("/{project_id}/networks/map/values")  # noqa: FAST003
+@router.get(
+    "/{project_id}/networks/map/values",  # noqa: FAST003
+    dependencies=[Depends(rate_limit_expensive)],
+)
 def get_network_map_values(
     record: RecordDir,
     target: Annotated[MapTarget, Query()],

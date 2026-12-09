@@ -21,9 +21,10 @@ if TYPE_CHECKING:
 async def run_delivery(job: JobRef, signals: JobSignals, *, log: SessionLog) -> None:
     """The in-loop runner of a claimed ``delivery`` job, publishing what it wrote."""
     del signals
-    ids = await asyncio.to_thread(deliver, job.ref_id)
-    if ids:
-        await announce_messages(log, ids)
+    result = await asyncio.to_thread(deliver, job.ref_id)
+    if result.ids:
+        await announce_messages(log, result.ids)
+    if result.ids or result.monitors_dropped:
         await announce_monitors(log, job.ref_id)
 
 

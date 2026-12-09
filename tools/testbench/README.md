@@ -89,6 +89,33 @@ manifest, so there is no what-if override.
 - With gating on, the testbench account's wallet needs its hard limit off, or a monthly credit
   sized for the schedules; otherwise the app refuses a batch as `budget` without a named cause.
 
+## Feedback route
+
+`POST /api/feedback` takes user reports from the app. It is public: no cookie or SSO.
+The proxy bypass is exactly this one route; inbox reads and writes live under `/api/inbox`, which stays behind SSO.
+
+- **Request:** JSON body, `Content-Type: application/json`.
+- **Token:** `Authorization: Bearer <receiver token>` is optional.
+  A bearer that matches `TESTBENCH_RECEIVER_TOKEN` stores the report `trusted`; no header stores it untrusted.
+  Any other bearer is a 401, including any bearer when `TESTBENCH_RECEIVER_TOKEN` is unset (no right token exists then).
+- **Body:**
+  - `kind`: `bug`, `idea` or `other`.
+  - `comment`: 1 to 4000 characters.
+  - `contact`: optional, up to 128 characters.
+  - `context`: `service_name`, `mode` (`local` or `server`), `app_version`, `route`, `user_agent`, `session_id` (UUID or null), `user_hash` (32 hex characters or null).
+  - `diagnostics`: optional object with `client_errors` (list of `{at, kind, message}`, at most 50), `api_failures` (list of `{at, method, path, status, request_id}`, at most 50) and `snapshot` (the conversation object the app builds, or null).
+  - `images`: 0 to 3 entries of `{name, media_type, data}`; `media_type` is `image/png` or `image/jpeg`, `data` is base64, each decoded image at most 2 MB, and the bytes must match the media type.
+- **Responses:**
+  - `201 {"id": "<uuid4 hex>"}`.
+  - `401` for a wrong bearer.
+  - `413` when the whole body exceeds 8 MB or an image exceeds 2 MB. Three 2 MB images base64-encode to about 8 MB, so the body cap can win before the image cap.
+  - `422` on a shape error, a non-JSON content type, undecodable base64 or image bytes that do not match `media_type`.
+  - `429` with `Retry-After` (seconds) when the per-IP limit of 10 reports per hour (sliding window) is hit.
+- **Rate limit:** keyed on the client IP from `request.client.host`, which uvicorn resolves from `X-Forwarded-For` (`forwarded_allow_ips`); the route never parses the header.
+  It is checked before the body is read, and only a 201 uses up a slot.
+- **Retention:** the span sweeper never deletes reports; the operator deletes them from the inbox.
+- There is no CORS middleware.
+
 ## Deployment
 
 `testbench serve` can run as a shared console (for example testbench.pypsa.org) next to a

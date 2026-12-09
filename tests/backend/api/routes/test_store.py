@@ -15,14 +15,18 @@ import requests
 from botocore.exceptions import ClientError
 from fastapi import APIRouter, FastAPI
 from fastapi.testclient import TestClient
+from limits.aio.storage import MemoryStorage
 from moto import mock_aws
 from sqlalchemy import event, false
 from sqlalchemy.orm import ORMExecuteState, Session
 
+from pypsa_app.backend import settings as settings_module
+from pypsa_app.backend.api.ratelimit import build_rate_limiter
 from pypsa_app.backend.api.routes.store import router as store_router
 from pypsa_app.backend.bucket.client import Bucket
 from pypsa_app.backend.models import Project, Run, RunStatus, StorePointer
 from pypsa_app.backend.models.base import utcnow
+from pypsa_app.backend.schemas.store import MAX_UPLOAD_PARTS
 from pypsa_app.backend.services.runs.tokens import mint_run_token
 from pypsa_app.backend.services.store import access
 from tests.support.settings import settings_override
@@ -757,3 +761,99 @@ def test_racing_identical_rewrite_is_not_written(
 
     assert r.status_code == 200
     assert r.json() == {"written": False}
+
+
+@pytest.mark.usefixtures("small_parts")
+def test_a_blob_of_identical_parts_completes(
+    client: TestClient, auth: dict[str, str]
+) -> None:
+    data = b"\0" * PART * 3 + b"tail"
+    digest, hashes = _put_parts(client, auth, data)
+    assert len(set(hashes)) == 2
+
+    r = _complete(client, auth, digest, len(data), hashes)
+
+    assert r.json() == {"state": "present"}
+    _publish(client, auth, digest, len(data))
+    assert client.get(f"/store/objects/{digest}").content == data
+
+
+@pytest.mark.usefixtures("small_parts")
+def test_a_part_list_over_the_cap_is_422(
+    client: TestClient, auth: dict[str, str]
+) -> None:
+    parts = [f"{i:064x}" for i in range(MAX_UPLOAD_PARTS + 1)]
+
+    done = _complete(client, auth, "c" * 64, PART * len(parts), parts)
+    listed = client.post(
+        "/store/uploads/parts",
+        json={"hash": "c" * 64, "size": PART * len(parts), "parts": parts},
+        headers=auth,
+    )
+
+    assert done.status_code == 422
+    assert listed.status_code == 422
+
+
+@pytest.mark.usefixtures("small_parts")
+def test_a_normal_chunked_completion_still_succeeds(
+    client: TestClient, auth: dict[str, str]
+) -> None:
+    data = bytes(range(25))
+    digest, hashes = _put_parts(client, auth, data)
+
+    assert _complete(client, auth, digest, len(data), hashes).status_code == 200
+
+
+@pytest.mark.usefixtures("small_parts")
+def test_the_parts_route_is_rate_limited(
+    app: FastAPI, client: TestClient, auth: dict[str, str]
+) -> None:
+    settings_override(
+        mode="server",
+        database_url="postgresql://x/y",
+        redis_url="redis://localhost:6379/0",
+        store_part_size=PART,
+        ratelimit_expensive="1/minute",
+    )
+    app.state.rate_limiter = build_rate_limiter(
+        settings_module.settings, storage=MemoryStorage()
+    )
+    body = {"hash": "c" * 64, "size": 11, "parts": ["a" * 64, "b" * 64]}
+
+    codes = [
+        client.post("/store/uploads/parts", json=body, headers=auth).status_code
+        for _ in range(2)
+    ]
+
+    assert codes[-1] == 429, codes
+
+
+@pytest.mark.usefixtures("small_parts")
+def test_a_chunked_completion_is_rate_limited_but_a_single_one_is_not(
+    app: FastAPI, client: TestClient, auth: dict[str, str]
+) -> None:
+    settings_override(
+        mode="server",
+        database_url="postgresql://x/y",
+        redis_url="redis://localhost:6379/0",
+        store_part_size=PART,
+        ratelimit_expensive="1/minute",
+    )
+    app.state.rate_limiter = build_rate_limiter(
+        settings_module.settings, storage=MemoryStorage()
+    )
+    single = {"hash": "c" * 64, "size": 1}
+    chunked = {**single, "parts": ["a" * 64]}
+
+    singles = [
+        client.post("/store/uploads/complete", json=single, headers=auth).status_code
+        for _ in range(3)
+    ]
+    chunks = [
+        client.post("/store/uploads/complete", json=chunked, headers=auth).status_code
+        for _ in range(2)
+    ]
+
+    assert 429 not in singles, singles
+    assert chunks[-1] == 429, chunks

@@ -41,7 +41,7 @@ class ReportUpdate(BaseModel):
     """
 
     updated_at: datetime
-    name: str | None = None
+    name: str | None = Field(default=None, min_length=1, max_length=255)
     markdown: str | None = Field(default=None, max_length=REPORT_TEXT_MAX)
 
 

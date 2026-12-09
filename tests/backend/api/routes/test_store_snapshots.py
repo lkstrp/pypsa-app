@@ -26,7 +26,7 @@ from pypsa_app.backend.models import (
 from pypsa_app.backend.models.base import utcnow
 from pypsa_app.backend.schemas.store import SnapshotPublish
 from pypsa_app.backend.services.runs.tokens import mint_run_token
-from pypsa_app.backend.services.store import access
+from pypsa_app.backend.services.store import access, snapshots
 from pypsa_app.backend.services.store.snapshots import commit_proposal
 from tests.support.users import add_member, add_user, authenticate_as
 
@@ -218,6 +218,21 @@ def test_a_missing_blob_is_422_naming_the_path(
 
     assert res.status_code == 422
     assert "gone.txt" in res.text
+
+
+def test_more_rows_than_the_cap_is_422_naming_the_limit(
+    client: TestClient,
+    project: Project,
+    editor: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(snapshots, "MAX_SNAPSHOT_FILES", 2)
+    files = [_entry(f"f{i}.txt", b"same") for i in range(3)]
+
+    res = client.post(_url(project), json=_body(1, files), headers=editor)
+
+    assert res.status_code == 422
+    assert "2" in res.text
 
 
 @pytest.mark.parametrize(

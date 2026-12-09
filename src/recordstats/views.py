@@ -520,6 +520,8 @@ class RecordViews:
                         f"{_INTERNAL_PREFIX}{attribute}",
                         self._record.attributes[attribute],
                         "SELECT snapshot, value",
+                        key=("snapshot",),
+                        label=attribute,
                     )
                     joins.append(
                         f"LEFT JOIN {raw} {column} ON {column}.snapshot = a.snapshot"
@@ -720,8 +722,16 @@ class RecordViews:
 
     def _attribute_frame(self, record: str) -> str:
         """The internal view of attribute `record`'s long relation."""
+        spec = self._record.schema.attributes[record]
+        owner = _attribute_owner(spec)
+        key: tuple[str, ...] = ()
+        if owner is not None and "snapshot" not in spec.dims:
+            key = (owner, "scenario") if "scenario" in spec.dims else (owner,)
         return self._frame(
-            f"{_INTERNAL_PREFIX}at_{record}", self._record.attributes[record]
+            f"{_INTERNAL_PREFIX}at_{record}",
+            self._record.attributes[record],
+            key=key,
+            label=record,
         )
 
     def _port_labels(self) -> tuple[str, ...]:
@@ -761,7 +771,14 @@ class RecordViews:
         self._views.add(view)
 
     def _frame(
-        self, view: str, relation: object, select: str = "SELECT *", tail: str = ""
+        self,
+        view: str,
+        relation: object,
+        select: str = "SELECT *",
+        tail: str = "",
+        *,
+        key: tuple[str, ...] = (),
+        label: str = "",
     ) -> str:
         """The quoted internal view `view` over a record frame, made once.
 
@@ -769,6 +786,9 @@ class RecordViews:
         snapshots, so it is copied into a table: DuckDB would otherwise
         re-bind the record's relation tree at every reference, which costs a
         statistics query most of its time.
+
+        With `key`, the frame is refused unless it has one row per key; `label`
+        names the record table in that error.
         """
         if view not in self._internal:
             native = cast("DuckDBPyRelation", relation)
@@ -782,8 +802,24 @@ class RecordViews:
                     f"CREATE OR REPLACE VIEW {_quoted(view)} AS "
                     f"{select} FROM {_quoted(raw)} {tail}"
                 )
+                if key:
+                    self._require_unique(raw, key, label)
             self._internal.add(view)
         return _quoted(view)
+
+    def _require_unique(self, raw: str, key: tuple[str, ...], label: str) -> None:
+        """Refuse the frame `raw` if two of its rows share one `key`."""
+        columns = ", ".join(_quoted(c) for c in key)
+        row = self.con.execute(
+            f"SELECT {columns} FROM {_quoted(raw)} "  # noqa: S608
+            f"GROUP BY {columns} HAVING count(*) > 1 LIMIT 1"
+        ).fetchone()
+        if row is not None:
+            msg = (
+                f"the stored record is malformed: table '{label}' has more than "
+                f"one row for {dict(zip(key, row, strict=True))}"
+            )
+            raise CorruptRecordError(msg)
 
     def _snapshot_count(self) -> int:
         relation = self._record.dimensions["snapshot"]

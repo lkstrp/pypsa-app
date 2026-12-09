@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import sys
+import time
 from datetime import UTC, datetime, timedelta
 from pathlib import PurePosixPath
 from typing import TYPE_CHECKING
@@ -54,7 +55,7 @@ from pypsa_app.backend.workdir.record import (
 from pypsa_app.backend.workflows.profile import profile_for_project
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Iterable, Iterator, Sequence
     from pathlib import Path
 
     from sqlalchemy.orm import Session
@@ -357,6 +358,17 @@ def _convert_due(
             _log_failure(project, "Network reconcile failed", source_path=source.path)
 
 
+def _within_deadline(
+    chunks: Iterable[bytes], deadline: float, limit: int
+) -> Iterator[bytes]:
+    """Yield `chunks`, refusing the next one once `deadline` has passed."""
+    for chunk in chunks:
+        if time.monotonic() > deadline:
+            msg = f"the download did not finish within {limit} s"
+            raise UnprocessableError(msg)
+        yield chunk
+
+
 def _download(project: Project, upload_id: str, url: str) -> None:
     """Download `url` into the staged upload, refusing redirects and oversize bodies."""
     try:
@@ -367,6 +379,8 @@ def _download(project: Project, upload_id: str, url: str) -> None:
     path = workdir_uploads.staged_upload_path(project, upload_id)
     partial = workdir_uploads.partial_upload_path(path)
     timeout = httpx.Timeout(connect=10, read=30, write=None, pool=5)
+    limit = settings.network_import_timeout
+    deadline = time.monotonic() + limit
     with httpx.stream("GET", url, follow_redirects=False, timeout=timeout) as resp:
         if resp.is_redirect:
             msg = "URL returned a redirect. Provide a direct download link."
@@ -378,7 +392,12 @@ def _download(project: Project, upload_id: str, url: str) -> None:
         if content_length and int(content_length) > max_bytes:
             msg = f"Remote file too large. Maximum: {settings.max_upload_size_mb} MB"
             raise UnprocessableError(msg)
-        stream_to_file_with_limit(resp.iter_bytes(), partial, max_bytes)
+        chunks = _within_deadline(resp.iter_bytes(), deadline, limit)
+        try:
+            stream_to_file_with_limit(chunks, partial, max_bytes)
+        except BaseException:
+            partial.unlink(missing_ok=True)
+            raise
     workdir_uploads.finish_staged_upload(path)
 
 

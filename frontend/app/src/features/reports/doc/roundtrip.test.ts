@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest"
 import { editorMarkdown, newReportEditor } from "./editor"
 import { ENTITY_REF_NAME } from "./entity-ref-node"
 import { CHART_NAME } from "./chart-node"
-import { ROW_NAME } from "./row-node"
+import { MAX_ROW_DEPTH, ROW_NAME } from "./row-node"
 import { OPAQUE_NAME } from "./opaque-block"
 
 /** The seam every test in this file exercises, markdown in, markdown out. */
@@ -521,6 +521,23 @@ describe("fidelity regressions (review findings)", () => {
   it("a row nested inside a row round trips", () => {
     const md = ":::row\n\n:::row\n\nInner prose.\n\n:::\n\nOuter prose.\n\n:::"
     expect(roundtrip(md)).toBe(md)
+  })
+
+  it("round trips rows nested to the depth cap", () => {
+    let md = "Leaf."
+    for (let i = 0; i < MAX_ROW_DEPTH; i++) md = `:::row\n\n${md}\n\n:::`
+    expect(roundtrip(md)).toBe(md)
+  })
+
+  it("keeps rows nested past the cap as one opaque block, written back verbatim", () => {
+    let md = "Leaf."
+    for (let i = 0; i < 2000; i++) md = `:::row\n\n${md}\n\n:::`
+    const start = performance.now()
+    const editor = newReportEditor({ content: md, editable: true })
+    const out = editorMarkdown(editor)
+    editor.destroy()
+    expect(performance.now() - start).toBeLessThan(3000)
+    expect(out).toBe(md)
   })
 
   it("CRLF input round trips as LF", () => {

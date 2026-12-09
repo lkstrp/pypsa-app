@@ -16,6 +16,8 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import pandas as pd
+import pyarrow as pa
+import pyarrow.parquet as pq
 import pypsa
 import pytest
 
@@ -424,3 +426,32 @@ def test_descriptions_pass_through_the_reader(tmp_path: Path) -> None:
     assert component == registry.description
     assert missing is None
     assert bus.description
+
+
+def _duplicate_first_row(parquet: Path) -> None:
+    table = pq.read_table(parquet)
+    pq.write_table(pa.concat_tables([table, table.slice(0, 1)]), parquet)
+
+
+def test_a_duplicate_static_row_is_refused_naming_the_table(tmp_path: Path) -> None:
+    n = _sited()
+    n.buses["v_nom"] = 110.0
+    path = _record(n, tmp_path)
+    _duplicate_first_row(path / "attributes" / "v_nom.parquet")
+
+    with (
+        open_record(path) as reader,
+        pytest.raises(CorruptRecordError, match="v_nom"),
+    ):
+        reader.query(f"SELECT * FROM {reader.static_view('Bus')}")
+
+
+def test_a_duplicate_snapshot_weighting_row_is_refused(tmp_path: Path) -> None:
+    path = _record(_sited(), tmp_path)
+    _duplicate_first_row(path / "attributes" / "snapshot_weighting_generators.parquet")
+
+    with (
+        open_record(path) as reader,
+        pytest.raises(CorruptRecordError, match="snapshot_weighting_generators"),
+    ):
+        reader.query(f"SELECT * FROM {reader.snapshot_weightings}")

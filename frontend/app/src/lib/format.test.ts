@@ -117,6 +117,15 @@ describe("formatRelativeDetailed", () => {
   it("returns the input when it is not a date", () => {
     expect(formatRelativeDetailed("not-a-date")).toBe("not-a-date")
   })
+
+  it("reads a naive server timestamp as UTC, not local time", () => {
+    vi.stubEnv("TZ", "Asia/Tokyo")
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date("2026-01-01T02:00:00Z"))
+    expect(formatRelativeDetailed("2026-01-01T00:00:00")).toBe("2 hours ago")
+    vi.useRealTimers()
+    vi.unstubAllEnvs()
+  })
 })
 
 describe("relativeDateGroup", () => {
