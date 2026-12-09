@@ -13,6 +13,7 @@ from fastapi.testclient import TestClient
 
 from pypsa_app.backend import spa
 from pypsa_app.backend.main import create_app
+from tests.support.app import LOCAL_BASE_URL
 from tests.support.settings import settings_override
 from tests.support.worker import IdleWorker
 
@@ -31,7 +32,9 @@ def spa_client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(spa, "SPA_INDEX", spa_dir / "index.html")
 
     settings_override(mode="local", data_dir=str(tmp_path / "data"))
-    with TestClient(create_app(worker_factory=IdleWorker)) as client:
+    with TestClient(
+        create_app(worker_factory=IdleWorker), base_url=LOCAL_BASE_URL
+    ) as client:
         yield client, spa_dir
 
 

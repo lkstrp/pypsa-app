@@ -154,6 +154,16 @@ ending in `value`); a model's `quantities.yaml` holds a recipe per id (how, the 
 quantity ids its runs yield. The `get_quantity` tool returns a quantity with the bound
 model's recipe.
 
+A general topic states what answers its question, free of any model: the `quantities` (with the
+dimensions to use in full under `across`), the `analysis` method, the `user_inputs` only the user
+knows (shaped like the three question card kinds) and the `deliverables` (a figure from a chart
+preset, a figure from a CSV under `analysis/` with its table chart, or a table of such a file).
+`get_topic_card` returns the general card with the deliverables as ready chart definitions and
+the user inputs as question drafts for `ask`; `get_topic_approach` returns the model's side
+(methods, defaults, questions, Approach, Trade-offs, Limitations); `find_runs` lists the bound
+model's configs with their runs, ranked by the quantities a topic needs, solved first, and says
+whether the project holds a run's files.
+
 `src/knowledge/` is the reader. `Registry.open(root)` lists the model ids and
 `.knowledge(id | None)` returns a handle; `Policy.open(root)` is the policy door. Each returns nothing
 when its tree is absent, and a registry that fails its checks raises at open. A session binds one

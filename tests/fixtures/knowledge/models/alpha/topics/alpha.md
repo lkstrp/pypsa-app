@@ -8,11 +8,6 @@ defaults:
 - aspect: carrier
   is: onwind
   note: the statistic is optimal_capacity
-plots:
-- id: capacity_mix
-  role: the onshore wind build next to the other carriers
-- id: not_a_preset
-  role: a plot id with no preset
 ---
 
 ## Approach

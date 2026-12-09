@@ -9,7 +9,10 @@ from typing import TYPE_CHECKING, Any
 import pandas as pd
 import pytest
 from fastapi.testclient import TestClient
+from limits.aio.storage import MemoryStorage
 
+from pypsa_app.backend import settings as settings_module
+from pypsa_app.backend.api.ratelimit import build_rate_limiter
 from pypsa_app.backend.api.routes.project_networks import router as networks_router
 from pypsa_app.backend.services.map.catalog import (
     network_map_sources,
@@ -25,6 +28,7 @@ from tests.support.networks import (
     solved,
     write_record_network,
 )
+from tests.support.settings import settings_override
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -216,3 +220,19 @@ def test_an_attribute_entry_has_a_description_and_no_label(
     v_nom = next(entry for entry in entries if entry["name"] == "v_nom")
     assert v_nom["description"]
     assert v_nom["label"] is None
+
+
+def test_a_rate_limited_map_values_read_is_429(
+    app: FastAPI, http_client: SourcesClient
+) -> None:
+    settings_override(mode="server", ratelimit_expensive="1/minute")
+    app.state.rate_limiter = build_rate_limiter(
+        settings_module.settings, storage=MemoryStorage()
+    )
+
+    codes = [
+        http_client.values(target="bus", source="a:Bus.marginal_price").status_code
+        for _ in range(2)
+    ]
+
+    assert codes[-1] == 429, codes

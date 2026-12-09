@@ -67,43 +67,6 @@ defaults:
 - aspect: industry-load-profiles
   is: flat (industry.temporal_electricity_industry_load false)
   note: industry-load-profiles gives industry electricity the hourly FfE branch shape
-plots:
-- id: capacity_mix
-  role: hydrogen, electricity and capture capacity the industry demand pulls in, per
-    scenario
-- id: compare_system_cost
-  role: route pathways against each other on system cost and hydrogen need
-- id: region_map
-  role: industrial hydrogen and electricity demand per cluster
-- id: industrial_sites
-  role: where today's steelworks, cement kilns, refineries and chemical plants stand
-    and what they emit, before a run
-- id: emission_history
-  role: the emissions since 1990 by sector, industrial processes and manufacturing
-    among them
-- id: energy_balance
-  role: 'today''s industrial energy use by carrier: the gas, coal and oil to switch'
-- id: industry_heat_demand
-  role: today's process heat per temperature band (below 100, 100-200, 200-500, above
-    500 °C), the demand each band's supply options compete for, before a run
-- id: geothermal_temperature
-  query:
-    depth_km: 5
-  role: 'how hot the rock is 5 km down and where it reaches the 150 °C wellhead floor
-    (sector.enhanced_geothermal.min_temperature) enhanced geothermal needs: the regions
-    whose 100-200 °C and low-temperature industry heat can draw on EGS, before a geothermal
-    sensitivity; the 3 km view with the 70 °C hydrothermal floor belongs to the heat-network
-    topics, nothing above 200 °C sees geothermal'
-- id: technology_costs
-  query:
-    family: industry_steam
-  role: 'what the steam band''s options cost, 100-200 °C: gas, electric and biomass
-    boilers against the high-temperature heat pump'
-- id: technology_costs
-  query:
-    family: industry_firing
-  role: 'what direct firing above 200 °C costs: gas against solid fuels, hydrogen
-    a placeholder at ten times gas'
 ---
 
 ## Approach

@@ -32,6 +32,24 @@ LLM key and database URL never reach a run or a tool call. Each turn also has a 
 budget, a per-call and per-turn time limit and an output cap, which bound a runaway
 script but are not a boundary.
 
+## Local mode
+
+Local mode is single-user and has no authentication: every request acts as the
+built-in administrator. The trust boundary is the loopback interface, so the app
+answers only requests whose Host header names `localhost`, `127.0.0.1`, `[::1]` or
+the explicit `--host` the CLI bound to, unless that is a wildcard. Any other Host
+gets a 400 before routing or identity resolution runs.
+
+The check is what stops DNS rebinding. A page whose domain is re-pointed at
+127.0.0.1 shares an origin with the API after the rebind, so CORS lets its requests
+through, but they still carry the page's own hostname. A wildcard bind (`0.0.0.0`,
+`::`) admits only the loopback names, and the CLI warns that LAN clients get a 400.
+Binding beyond loopback is not a supported way to share an instance; sharing needs
+server mode.
+
+Server mode has no Host check. Its session cookies are bound to the real origin, so
+a rebound page carries no identity.
+
 ## Run token
 
 When a bucket is configured, each run gets a bearer token minted at submit. It
@@ -60,3 +78,11 @@ access already implies that content. Object names are content hashes the hub ver
 (`x-amz-checksum-sha256`) and the materialiser re-checks, so a bucket cannot serve other bytes
 under a name unnoticed. Anyone with bucket access can still read every project's content and delete
 objects, which makes the bucket as sensitive as the database.
+
+## Availability
+
+In server mode, project write access trusts content but not capacity. Every path whose work scales
+with project data or caller input (editor uploads, records, run tokens, chart and map requests) is
+linear or has a bound that is checked before it allocates, and a request over a bound gets a 422.
+A viewer's own browser tab gets linear algorithms and a depth cap but no budget. Local mode is
+single-user and accepted as is.

@@ -38,16 +38,6 @@ defaults:
   note: the installed baseline sets solving.options.custom_extra_functionality to
     ""; the zygon_cfe solve rule passes its own hook, so no config edit turns the
     rule on outside that rule.
-plots:
-- id: price_duration
-  role: 'who pays: the duration curve per matching regime, the result Schumm 2025
-    leads with'
-- id: dispatch_weeks
-  role: 'what the rule buys: the hourly balance in the weeks where matching binds'
-- id: compare_system_cost
-  role: 'what the rule costs the system: total cost per regime beside the premium'
-- id: emission_history
-  role: the emissions since 1990 by sector, the energy industries' share among them
 ---
 
 ## Approach

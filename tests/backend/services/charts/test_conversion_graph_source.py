@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import time
 import uuid
 from typing import TYPE_CHECKING, Any
 
@@ -159,3 +160,18 @@ def test_node_named_like_its_hub_is_qualified() -> None:
     assert [(e.source, e.target, e.bus_carrier) for e in data.edges] == [
         ("gas (generator)", "gas", "gas")
     ]
+
+
+def test_many_distinct_bus_carriers_stay_linear_and_capped() -> None:
+    count = 5000
+    topology = graph.Topology(
+        buses=["AC"],
+        generators=[(f"gen{i}", f"bus{i}") for i in range(count)],
+    )
+    start = time.perf_counter()
+    nodes = graph._nodes(topology)
+    assert time.perf_counter() - start < 2.0
+    assert nodes[0] == ("bus", "AC")
+    assert len(nodes) == 1 + 2 * count
+    data, _ = graph.graph_data(topology)
+    assert len(data.nodes) == graph.MAX_NODES

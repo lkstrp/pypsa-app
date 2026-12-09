@@ -5,7 +5,8 @@ import { Header } from "@/components/shell/Header"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Switch } from "@/components/ui/switch"
-import { ApiError, type BatchRow, type Trigger } from "@/lib/api/client"
+import type { BatchRow, Trigger } from "@/lib/api/client"
+import { errorText, formatTimestamp } from "@/lib/format"
 import {
   useBatches,
   useCancelBatch,
@@ -36,12 +37,6 @@ function StateBadge({ state }: { state: string | null }) {
   return <Badge variant={STATE_VARIANT[state] ?? "outline"}>{state}</Badge>
 }
 
-/** ISO timestamp as `YYYY-MM-DD HH:MM:SS` (UTC), without fractional seconds. */
-function formatTimestamp(value: string | null | undefined): string {
-  if (!value) return "–"
-  return value.replace("T", " ").replace(/(\.\d+)?(Z|[+-]00:00)?$/, "")
-}
-
 function filterSummary(trigger: Trigger): string {
   const parts = [
     trigger.tier && `tier ${trigger.tier}`,
@@ -62,10 +57,6 @@ function capsSummary(trigger: Trigger): string {
 const PR_ACCESS_VARS: Record<string, string> = {
   repo_url: "TESTBENCH_REPO_URL",
   repo_token: "TESTBENCH_REPO_TOKEN",
-}
-
-function errorText(error: unknown): string {
-  return error instanceof ApiError ? error.message : "Something went wrong."
 }
 
 export function TriggersPage() {

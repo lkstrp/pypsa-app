@@ -204,3 +204,78 @@ class SimReplyRequest(BaseModel):
     """Which persona should draft the next user reply."""
 
     persona: str
+
+
+class FeedbackContext(BaseModel):
+    """Where a report came from, as the app's client states it."""
+
+    service_name: str
+    mode: Literal["local", "server"]
+    app_version: str
+    route: str
+    user_agent: str
+    session_id: UUID | None = None
+    user_hash: str | None = Field(default=None, pattern=r"^[0-9a-f]{32}$")
+
+
+class ClientError(BaseModel):
+    at: str
+    kind: str
+    message: str
+
+
+class ApiFailure(BaseModel):
+    at: str
+    method: str
+    path: str
+    status: int
+    request_id: str | None = None
+
+
+class FeedbackDiagnostics(BaseModel):
+    client_errors: list[ClientError] = Field(default_factory=list, max_length=50)
+    api_failures: list[ApiFailure] = Field(default_factory=list, max_length=50)
+    snapshot: dict[str, Any] | None = None
+
+
+class FeedbackImage(BaseModel):
+    """One screenshot: base64 `data`, decoded by the route."""
+
+    name: str
+    media_type: Literal["image/png", "image/jpeg"]
+    data: str
+
+
+class FeedbackIn(BaseModel):
+    """The body of `POST /api/feedback`."""
+
+    kind: Literal["bug", "idea", "other"]
+    comment: str = Field(min_length=1, max_length=4000)
+    contact: str | None = Field(default=None, max_length=128)
+    context: FeedbackContext
+    diagnostics: FeedbackDiagnostics = Field(default_factory=FeedbackDiagnostics)
+    images: list[FeedbackImage] = Field(default_factory=list, max_length=3)
+
+
+class FeedbackRow(BaseModel):
+    """A report as the inbox list shows it."""
+
+    id: str
+    received_at: str
+    service_name: str
+    trusted: bool
+    kind: Literal["bug", "idea", "other"]
+    comment: str
+    contact: str | None = None
+    session_id: str | None = None
+    image_count: int = 0
+    seen: bool = False
+
+
+class FeedbackDetail(FeedbackRow):
+    """A full report; `has_spans` says whether the session link resolves."""
+
+    context: FeedbackContext
+    diagnostics: FeedbackDiagnostics
+    has_spans: bool = False
+    image_urls: list[str] = Field(default_factory=list)

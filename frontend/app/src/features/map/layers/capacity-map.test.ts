@@ -12,7 +12,7 @@ import { capacityMapQuery, capacityMapType } from "./capacity-map"
 import { payloadOf, payloadOfKind } from "@/features/charts/compilers/map-payloads"
 
 const paletteFor = (payload: MapPayload) => compileOptions(payload, false).palette
-const ctx = { isDark: false, time: null, selection: new Set<string>() }
+const ctx = { isDark: false, time: null, selection: [], viewBounds: null, frames: [] }
 
 describe("capacity map layer", () => {
   const payload = payloadOfKind("capacity_map.capacity_map", "geo")

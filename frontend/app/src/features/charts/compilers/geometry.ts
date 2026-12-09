@@ -128,13 +128,14 @@ export const compileGeometry: Compiler<"geometry"> = (payload, options) => {
     })
     const values = located.map(({ feature }) => numberProp(feature, data.value) ?? 0)
     const largest = values.reduce((m, v) => Math.max(m, Math.abs(v)), 0)
-    const categories = data.category
-      ? [
-          ...new Set(
-            located.map(({ feature }) => String(feature.properties?.[data.category!] ?? "")),
-          ),
-        ]
-      : [TOTAL]
+    const byCategory = new Map<string, number[]>()
+    located.forEach(({ feature }, i) => {
+      const key = data.category ? String(feature.properties?.[data.category] ?? "") : TOTAL
+      const indices = byCategory.get(key)
+      if (indices) indices.push(i)
+      else byCategory.set(key, [i])
+    })
+    const categories = data.category ? [...byCategory.keys()] : [TOTAL]
     const size = (value: unknown): number => {
       const v = Array.isArray(value) ? Number(value[2]) : 0
       if (!data.value || !(largest > 0)) return POINT_PX
@@ -165,11 +166,10 @@ export const compileGeometry: Compiler<"geometry"> = (payload, options) => {
         borderWidth: INK.mark,
       },
       emphasis: { disabled: true },
-      data: located.flatMap(({ feature, at }, i) =>
-        !data.category || String(feature.properties?.[data.category] ?? "") === category
-          ? [{ name: nameOf(feature, i), value: [at[0], at[1], values[i]!] }]
-          : [],
-      ),
+      data: (byCategory.get(category) ?? []).map((i) => {
+        const { feature, at } = located[i]!
+        return { name: nameOf(feature, i), value: [at[0], at[1], values[i]!] }
+      }),
     }))
     extra.tooltip = itemTooltip((p) => {
       const value = data.value ? ` ${formatValue(numberAt(p, 2), unit)}` : ""

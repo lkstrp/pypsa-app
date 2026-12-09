@@ -37,6 +37,10 @@ SESSION_COOKIE_NAME = "pypsa_session"
 DERIVED_DATABASE_URL = "__derived_from_data_dir__"
 
 
+# Host names local mode always answers; a wildcard bind adds nothing to them.
+LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "[::1]"})
+WILDCARD_HOSTS = frozenset({"0.0.0.0", "[::]"})  # noqa: S104 names, not a bind
+
 Scope = Literal["both", "server", "local"]
 SCOPES: tuple[Scope, ...] = ("both", "server", "local")
 
@@ -160,6 +164,18 @@ class Settings(BaseSettings):
         json_schema_extra={
             "scope": "server",
             "editable": "live",
+            "category": "Application",
+        },
+    )
+    bind_host: str | None = Field(
+        default=None,
+        description=(
+            "Host the CLI bound to, set by `--host`. Local mode also accepts "
+            "requests addressed to it, unless it is a wildcard."
+        ),
+        json_schema_extra={
+            "scope": "local",
+            "editable": "boot",
             "category": "Application",
         },
     )
@@ -601,6 +617,22 @@ class Settings(BaseSettings):
         return self.mode == "server"
 
     @property
+    def allowed_hosts(self) -> frozenset[str] | None:
+        """Host names local mode answers, or None in server mode (no check).
+
+        IPv6 names are bracketed, as they appear in a Host header.
+        """
+        if self.mode != "local":
+            return None
+        hosts = set(LOOPBACK_HOSTS)
+        bind = (self.bind_host or "").strip().lower()
+        if bind and not bind.startswith("[") and ":" in bind:
+            bind = f"[{bind}]"
+        if bind and bind not in WILDCARD_HOSTS:
+            hosts.add(bind)
+        return frozenset(hosts)
+
+    @property
     def local_files_enabled(self) -> bool:
         """The app may browse and register directories on the user's disk."""
         return self.mode == "local"
@@ -631,6 +663,19 @@ class Settings(BaseSettings):
     max_upload_size_mb: int = Field(
         default=2000,
         description="Maximum network file upload size in megabytes",
+        json_schema_extra={
+            "scope": "server",
+            "editable": "live",
+            "category": "Networks",
+        },
+    )
+    network_import_timeout: int = Field(
+        default=1800,
+        ge=60,
+        description=(
+            "Seconds a network import from a URL may take in total "
+            "before it is abandoned"
+        ),
         json_schema_extra={
             "scope": "server",
             "editable": "live",

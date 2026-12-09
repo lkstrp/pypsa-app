@@ -11,6 +11,7 @@ import time
 from dataclasses import dataclass
 from math import ceil
 
+import anyio.from_thread
 from fastapi import Depends, Request
 from limits import RateLimitItem, parse_many
 from limits.aio.storage import RedisStorage, Storage
@@ -121,3 +122,8 @@ async def rate_limit_expensive(
     request: Request, user: User | None = Depends(get_current_user_optional)
 ) -> None:
     await _enforce(request, user, "expensive")
+
+
+def enforce_expensive(request: Request, user: User | None) -> None:
+    """Count one request against the expensive tier from a sync route body."""
+    anyio.from_thread.run(_enforce, request, user, "expensive")

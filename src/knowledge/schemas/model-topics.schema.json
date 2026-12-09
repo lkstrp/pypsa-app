@@ -20,52 +20,6 @@
       "title": "MethodRef",
       "type": "object"
     },
-    "PlotRef": {
-      "additionalProperties": false,
-      "description": "A plot a topic cites by id, and what it shows here.",
-      "properties": {
-        "id": {
-          "title": "Id",
-          "type": "string"
-        },
-        "role": {
-          "default": "",
-          "title": "Role",
-          "type": "string"
-        },
-        "query": {
-          "anyOf": [
-            {
-              "additionalProperties": true,
-              "type": "object"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Query"
-        },
-        "params": {
-          "anyOf": [
-            {
-              "additionalProperties": true,
-              "type": "object"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Params"
-        }
-      },
-      "required": [
-        "id"
-      ],
-      "title": "PlotRef",
-      "type": "object"
-    },
     "Question": {
       "additionalProperties": false,
       "description": "A choice a topic asks the user to make.",
@@ -151,14 +105,6 @@
         "type": "object"
       },
       "title": "Defaults",
-      "type": "array"
-    },
-    "plots": {
-      "default": [],
-      "items": {
-        "$ref": "#/$defs/PlotRef"
-      },
-      "title": "Plots",
       "type": "array"
     },
     "questions": {

@@ -39,17 +39,6 @@ defaults:
     changes the flows the model computed it from
   note: skip_iterations false + max_iterations >= 5 + track_iterations true is the
     defensible expansion setting, and the gate for post_discretization.
-plots:
-- id: network_map
-  role: 'where: the grid with built capacity per corridor'
-- id: flow_map
-  role: 'how it is used: flows and congestion on the corridors'
-- id: region_map
-  role: 'the locational signal: regional mean price as a choropleth'
-  params:
-    quantity: price
-- id: compare_system_cost
-  role: 'the cost of not building: total cost across cap values or with/without'
 ---
 
 ## Approach

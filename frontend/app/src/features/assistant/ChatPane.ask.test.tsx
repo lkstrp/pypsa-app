@@ -369,7 +369,7 @@ describe("ChatPane ask cards", () => {
               total: null,
               kind: "number",
               fields: [],
-              presets: [{ value: 100, tag: null }],
+              presets: [{ value: 100, tag: null, default: false }],
             },
           ]),
         ],

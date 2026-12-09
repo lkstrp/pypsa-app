@@ -6,20 +6,20 @@ import { cn } from "@/lib/utils"
 import { PEEK_HEIGHT_PX } from "./JobPeek"
 import { RowHoverCard } from "./RowHoverCard"
 import {
-  assignLanes,
   axisTicks,
   barGeometry,
   formatWildcards,
   isCached,
+  LANE_PX,
   maxTicksFor,
+  timelineLayout,
   type TimeDomain,
 } from "./timeline-model"
 import { lastInput, ms, neighbours, tickLabels, type TimelineRow } from "./timeline-model"
 
-const ROW_PX = 24
 const HEADER_PX = 24 // the sticky axis header, h-6
 const FAILURE_LINE_PX = 16 // the failure label's own line under the ticks, h-4
-const BAR_PX = 16 // bar height; overlapping jobs split it into lanes
+const BAR_GAP_PX = 1 // keeps parallel bars apart inside their 8 px lanes
 
 // Status is never color alone: failed bars carry diagonal stripes, running bars pulse.
 const FAILED_STRIPES =
@@ -58,7 +58,7 @@ interface ExecutionTimelineProps {
 
 interface Point {
   x: number // percent of the time domain
-  y: number // row index plus a half
+  y: number // px from the chart top
 }
 
 /** A cubic from the producer's end to the consumer's start, with horizontal tangents. */
@@ -86,21 +86,27 @@ export function ExecutionTimeline({
 
   const picked = selectedJob === null ? null : (byId.get(selectedJob) ?? null)
   const peekIndex = picked && peek ? (rowIndex.get(picked.snakemake_job_id) ?? null) : null
-  const rowTop = (i: number) =>
-    i * ROW_PX + (peekIndex !== null && i > peekIndex ? PEEK_HEIGHT_PX : 0)
-  const chartHeight = rows.length * ROW_PX + (peekIndex !== null ? PEEK_HEIGHT_PX : 0)
+  const layout = timelineLayout(rows, now, peekIndex, PEEK_HEIGHT_PX)
+  const chartHeight = layout.height
 
   const pct = (t: number) => ((t - domain.start) / domain.span) * 100
-  const startOf = (job: RunJob): Point | null => {
-    const t = ms(job.started_at)
+  // Active curves end on the job's own lane; faint ones bundle on its row's first lane.
+  const yOf = (job: RunJob, lane: "own" | "first"): number | null => {
     const i = rowIndex.get(job.snakemake_job_id)
-    return t === null || i === undefined ? null : { x: pct(t), y: rowTop(i) + ROW_PX / 2 }
+    if (i === undefined) return null
+    if (lane === "first") return layout.rows[i]!.firstLaneY
+    return layout.jobs.get(job.snakemake_job_id)?.y ?? null
   }
-  const endOf = (job: RunJob): Point | null => {
-    const i = rowIndex.get(job.snakemake_job_id)
-    if (!job.started_at || i === undefined) return null
+  const startOf = (job: RunJob, lane: "own" | "first"): Point | null => {
+    const t = ms(job.started_at)
+    const y = yOf(job, lane)
+    return t === null || y === null ? null : { x: pct(t), y }
+  }
+  const endOf = (job: RunJob, lane: "own" | "first"): Point | null => {
+    const y = yOf(job, lane)
+    if (!job.started_at || y === null) return null
     const t = job.finished_at ? ms(job.finished_at) : now
-    return t === null ? null : { x: pct(t), y: rowTop(i) + ROW_PX / 2 }
+    return t === null ? null : { x: pct(t), y }
   }
 
   const near = picked ? neighbours(picked.snakemake_job_id, jobs) : null
@@ -124,8 +130,8 @@ export function ExecutionTimeline({
     ]
     for (const [producer, consumer] of pairs) {
       if (!producer || !consumer) continue
-      const from = endOf(producer)
-      const to = startOf(consumer)
+      const from = endOf(producer, "own")
+      const to = startOf(consumer, "own")
       if (!from || !to) continue
       const key = `${producer.snakemake_job_id}-${consumer.snakemake_job_id}`
       segments.push({ key, from, to, active: true })
@@ -136,8 +142,8 @@ export function ExecutionTimeline({
   for (const job of jobs) {
     const input = lastInput(job, byId)
     if (!input) continue
-    const from = endOf(input)
-    const to = startOf(job)
+    const from = endOf(input, "first")
+    const to = startOf(job, "first")
     if (!from || !to) continue
     const key = `${input.snakemake_job_id}-${job.snakemake_job_id}`
     if (!segmentKeys.has(key)) {
@@ -162,7 +168,10 @@ export function ExecutionTimeline({
       {peekIndex !== null && (
         <div
           className="absolute inset-x-0 z-raised bg-background"
-          style={{ top: headerPx + (peekIndex + 1) * ROW_PX, height: PEEK_HEIGHT_PX }}
+          style={{
+            top: headerPx + layout.rows[peekIndex]!.top + layout.rows[peekIndex]!.height,
+            height: PEEK_HEIGHT_PX,
+          }}
         >
           {peek}
         </div>
@@ -180,13 +189,16 @@ export function ExecutionTimeline({
                   type="button"
                   aria-pressed={pressed}
                   className={cn(
-                    "flex h-6 w-full items-center justify-between gap-2 px-2 text-left font-mono text-xs hover:bg-muted focus-visible:-outline-offset-2",
+                    "flex w-full items-start px-2 text-left font-mono text-xs hover:bg-muted focus-visible:-outline-offset-2",
                     pressed && "bg-muted font-medium",
                   )}
+                  style={{ height: layout.rows[index]!.height }}
                   onClick={() => onPickRow(row.depth)}
                 >
-                  <span className="truncate">{row.label}</span>
-                  <span className="text-muted-foreground">{row.count}</span>
+                  <span className="flex h-6 w-full min-w-0 items-center justify-between gap-2">
+                    <span className="truncate">{row.label}</span>
+                    <span className="text-muted-foreground">{row.count}</span>
+                  </span>
                 </button>
               </RowHoverCard>
               {index === peekIndex && <div style={{ height: PEEK_HEIGHT_PX }} />}
@@ -269,12 +281,11 @@ export function ExecutionTimeline({
               style={{ left: `${dot.point.x}%`, top: dot.point.y }}
             />
           ))}
-          {rows.map((row, i) => {
-            const { lanes, count: laneCount } = assignLanes(row.jobs, now)
-            const barPx = BAR_PX / laneCount
-            return row.jobs.map((job) => {
+          {rows.map((row) =>
+            row.jobs.map((job) => {
               const geometry = barGeometry(job, domain, now)
-              if (!geometry) return null
+              const lane = layout.jobs.get(job.snakemake_job_id)
+              if (!geometry || !lane) return null
               const label = [
                 job.rule,
                 formatWildcards(job.wildcards),
@@ -299,11 +310,8 @@ export function ExecutionTimeline({
                   style={{
                     left: `${geometry.left}%`,
                     width: `${geometry.width}%`,
-                    height: barPx,
-                    top:
-                      rowTop(i) +
-                      (ROW_PX - BAR_PX) / 2 +
-                      (lanes.get(job.snakemake_job_id) ?? 0) * barPx,
+                    height: LANE_PX - BAR_GAP_PX,
+                    top: lane.top,
                     backgroundImage:
                       job.status === "FAILED" && !isCached(job) ? FAILED_STRIPES : undefined,
                   }}
@@ -313,8 +321,8 @@ export function ExecutionTimeline({
                   onClick={() => onPickJob(job.snakemake_job_id)}
                 />
               )
-            })
-          })}
+            }),
+          )}
         </div>
       </div>
     </div>

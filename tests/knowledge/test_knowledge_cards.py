@@ -154,9 +154,9 @@ when_to_use:"""
 def test_a_topic_carries_the_quantities_inputs_and_deliverables_of_its_answer(
     tree: Path,
 ):
-    edit(tree, "general/topics/alpha.md", "when_to_use:", ANSWER)
+    edit(tree, "general/topics/beta.md", "when_to_use:", ANSWER)
 
-    topic, _ = alpha(tree).topic("alpha")
+    topic, _ = alpha(tree).topic("beta", strict=False)
 
     assert topic.analysis == "flat"
     assert topic.quantities[0].across == ["horizon", "weather_year"]
@@ -203,11 +203,11 @@ def test_a_topic_carries_the_quantities_inputs_and_deliverables_of_its_answer(
 def test_a_topic_answer_that_breaks_a_rule_names_the_rule(
     tree: Path, old: str, new: str, message: str
 ):
-    edit(tree, "general/topics/alpha.md", "when_to_use:", ANSWER)
-    edit(tree, "general/topics/alpha.md", old, new)
+    edit(tree, "general/topics/beta.md", "when_to_use:", ANSWER)
+    edit(tree, "general/topics/beta.md", old, new)
 
     with pytest.raises(KnowledgeError, match=message):
-        alpha(tree).topic("alpha")
+        alpha(tree).topic("beta", strict=False)
 
 
 def test_an_uncovered_topic_is_flagged_and_its_door_refuses_a_carry_over():
@@ -350,7 +350,9 @@ def test_method_resolves_the_flattened_spec():
 
 
 def test_method_unknown_slug_raises():
-    with pytest.raises(KnowledgeError, match="No method 'nope'; call get_topic_card"):
+    with pytest.raises(
+        KnowledgeError, match="No method 'nope'; call get_topic_approach"
+    ):
         fixture_knowledge().method("nope")
 
 
@@ -474,7 +476,7 @@ def test_a_malformed_input_card_raises(tree: Path, text: str):
             "unknown_key: 1\nsummary:",
         ),
         ("general/methods/flat.md", "family:", "unknown_key: 1\nfamily:"),
-        ("models/alpha/topics/alpha.md", "plots:", "unknown_key: 1\nplots:"),
+        ("models/alpha/topics/alpha.md", "defaults:", "unknown_key: 1\ndefaults:"),
         (
             "models/alpha/carriers/generation_conversion/wind.md",
             "boundary:",
@@ -502,23 +504,6 @@ def test_an_unknown_key_fails_in_every_card_kind(
 
     with pytest.raises(KnowledgeError, match="unknown_key"):
         listing()
-
-
-def test_a_plot_ref_carries_its_params_and_query(tree: Path):
-    edit(
-        tree,
-        "models/alpha/topics/alpha.md",
-        "- id: not_a_preset\n",
-        "- id: not_a_preset\n  params:\n    quantity: price\n"
-        "  query:\n    depth_km: 5\n",
-    )
-
-    _, section = alpha(tree).topic("alpha")
-
-    plot = section.plots[1]
-    assert plot.params == {"quantity": "price"}
-    assert plot.query == {"depth_km": 5}
-    assert section.plots[0].params is None
 
 
 @pytest.mark.parametrize(

@@ -10,13 +10,17 @@ import shutil
 from pathlib import Path
 
 import pytest
+from pydantic import TypeAdapter
 from pydantic_ai import ModelRetry
 
 from knowledge import Registry
 from pypsa_app.backend.agent import knowledge_tools
 from pypsa_app.backend.agent.deps import TurnDeps
 from pypsa_app.backend.schemas.models import ModelSummary
+from pypsa_app.backend.schemas.questions import QuestionDraft
+from pypsa_app.backend.schemas.turn import ProjectDirInfo
 from pypsa_app.backend.services.charts.presets import PRESETS
+from pypsa_app.backend.services.study.asks import _check_draft
 from tests.support.agent import (
     bare_deps,
     instructions_text,
@@ -29,6 +33,8 @@ from tests.support.settings import settings_override
 KNOWLEDGE_TOOLS = {
     "list_topics",
     "get_topic_card",
+    "get_topic_approach",
+    "find_runs",
     "list_carriers",
     "get_carrier",
     "get_method",
@@ -156,32 +162,41 @@ async def test_list_topics_without_a_model_lists_the_general_tree(
     ]
 
 
-async def test_topic_card_is_the_file_text_and_its_presets(deps: TurnDeps) -> None:
+GENERAL_ALPHA = FIXTURE_TREE / "general" / "topics" / "alpha.md"
+MODEL_ALPHA = FIXTURE_TREE / "models" / "alpha" / "topics" / "alpha.md"
+
+
+async def test_topic_card_is_the_general_card_and_what_an_answer_consists_of(
+    deps: TurnDeps,
+) -> None:
     card = await knowledge_tools.get_topic_card(run_context(deps), "alpha")
 
-    assert list(card) == ["card", "presets"]
-    assert card["card"] == composed("topics/alpha.md")
-    assert "## Limitations" in card["card"]
+    assert list(card) == ["card", "deliverables", "asks", "covered"]
+    # the card as written, minus the blocks that come as data beside it
+    general = GENERAL_ALPHA.read_text()
+    head, body = general.split("deliverables:\n", 1)
+    assert card["card"] == head + body[body.index("---\n") :]
+    assert "quantities:\n- id: system-cost" in card["card"]
+    assert "## Concept" in card["card"]
+    assert "## Limitations" not in card["card"]
+    assert card["covered"] is True
+    assert card["asks"] == []
 
 
-async def test_topic_card_is_the_general_card_then_the_models_own(
-    deps: TurnDeps, tmp_path: Path
+async def test_topic_card_draws_a_preset_deliverable_from_the_preset(
+    deps: TurnDeps,
 ) -> None:
-    card = await knowledge_tools.get_topic_card(
-        run_context(bind(deps, tmp_path, "beta")), "alpha"
-    )
-
-    assert card["card"] == composed("topics/alpha.md", "beta", tmp_path / "registry")
-
-
-async def test_topic_card_carries_the_presets_its_plots_name(deps: TurnDeps) -> None:
     card = await knowledge_tools.get_topic_card(run_context(deps), "alpha")
 
     preset = PRESETS["capacity_mix"]
-    assert card["presets"] == [
+    # `not_a_preset` names no preset the app has, so it is left out
+    assert card["deliverables"] == [
         {
             "id": "capacity_mix",
-            "role": "the onshore wind build next to the other carriers",
+            "kind": "figure",
+            "title": "Capacity by carrier",
+            "shows": "the onshore wind build next to the other carriers",
+            "preset": "capacity_mix",
             "purpose": preset.purpose,
             "source": preset.source,
             "form": preset.form,
@@ -190,22 +205,178 @@ async def test_topic_card_carries_the_presets_its_plots_name(deps: TurnDeps) -> 
     ]
 
 
+ANSWER = """user_inputs:
+- kind: number
+  key: site_heat
+  question: How much heat does the site need?
+  hint: Steam, all hours.
+  default: 40
+  unit: MW
+  source: a typical mill
+- kind: number
+  key: hp_cop
+  question: Which efficiency?
+  default: 2.3
+  presets: [{value: 1.8}, {value: 2.3}, {value: 3.0, tag: best}]
+- kind: number
+  key: loan
+  question: Which loan?
+  fields:
+  - {name: share, label: Share, default: 0.6}
+- kind: choice
+  key: support
+  question: Which support applies?
+  options:
+  - {value: none, label: None}
+  - {value: grant, label: Grant, default: true}
+- kind: text
+  key: site_location
+  question: Where is the site?
+  readings: [a town, a postcode]
+deliverables:
+- id: verdict
+  kind: table
+  title: Verdict
+  shows: whether it pays
+  file: analysis/results/verdict.csv
+  columns: [metric, value]
+- id: cash
+  kind: figure
+  title: Cash flow
+  shows: the running total
+  file: analysis/results/cash_flow.csv
+  chart:
+    form: line
+    query: {x: year, value: total}
+    facet: case
+"""
+
+
+def with_answer(deps: TurnDeps, tmp_path: Path) -> TurnDeps:
+    root = tmp_path / "registry"
+    shutil.copytree(FIXTURE_TREE, root)
+    path = root / "general" / "topics" / "beta.md"
+    path.write_text(path.read_text().replace("when_to_use:", f"{ANSWER}when_to_use:"))
+    deps.knowledge = Registry.open(root).knowledge("alpha")
+    return deps
+
+
+async def test_topic_card_text_leaves_out_what_comes_as_data(
+    deps: TurnDeps, tmp_path: Path
+) -> None:
+    card = await knowledge_tools.get_topic_card(
+        run_context(with_answer(deps, tmp_path)), "beta"
+    )
+
+    assert card["card"] == (FIXTURE_TREE / "general" / "topics" / "beta.md").read_text()
+    assert len(card["asks"]) == 5
+    assert len(card["deliverables"]) == 2
+
+
+async def test_topic_card_turns_user_inputs_into_question_drafts(
+    deps: TurnDeps, tmp_path: Path
+) -> None:
+    card = await knowledge_tools.get_topic_card(
+        run_context(with_answer(deps, tmp_path)), "beta"
+    )
+
+    assert card["asks"] == [
+        {
+            "kind": "number",
+            "key": "site_heat",
+            "question": "How much heat does the site need?",
+            "hint": "Steam, all hours. Source: a typical mill.",
+            "presets": [{"value": 40.0, "tag": "typical", "default": True}],
+            "fields": [],
+            "unit": "MW",
+        },
+        {
+            "kind": "number",
+            "key": "hp_cop",
+            "question": "Which efficiency?",
+            "presets": [
+                {"value": 1.8, "default": False},
+                {"value": 2.3, "tag": "typical", "default": True},
+                {"value": 3.0, "tag": "best", "default": False},
+            ],
+            "fields": [],
+        },
+        {
+            "kind": "number",
+            "key": "loan",
+            "question": "Which loan?",
+            "presets": [],
+            "fields": [{"name": "share", "label": "Share", "default": 0.6}],
+        },
+        {
+            "kind": "choice",
+            "key": "support",
+            "question": "Which support applies?",
+            "options": [
+                {"value": "none", "label": "None", "default": False},
+                {"value": "grant", "label": "Grant", "default": True},
+            ],
+            "multiple": False,
+        },
+        {
+            "kind": "text",
+            "key": "site_location",
+            "question": "Where is the site?",
+            "readings": ["a town", "a postcode"],
+        },
+    ]
+    adapter: TypeAdapter[QuestionDraft] = TypeAdapter(QuestionDraft)
+    for ask in card["asks"]:
+        _check_draft(adapter.validate_python(ask))
+
+
+async def test_topic_card_gives_a_file_deliverable_as_a_chart_definition_or_a_table(
+    deps: TurnDeps, tmp_path: Path
+) -> None:
+    card = await knowledge_tools.get_topic_card(
+        run_context(with_answer(deps, tmp_path)), "beta"
+    )
+
+    assert card["deliverables"] == [
+        {
+            "id": "verdict",
+            "kind": "table",
+            "title": "Verdict",
+            "shows": "whether it pays",
+            "file": "analysis/results/verdict.csv",
+            "columns": ["metric", "value"],
+        },
+        {
+            "id": "cash",
+            "kind": "figure",
+            "title": "Cash flow",
+            "shows": "the running total",
+            "definition": {
+                "source": "table",
+                "form": "line",
+                "files": ["analysis/results/cash_flow.csv"],
+                "query": {"x": "year", "value": "total"},
+                "facet": "case",
+            },
+        },
+    ]
+
+
 async def test_topic_card_unknown_slug_is_retryable(deps: TurnDeps) -> None:
     with pytest.raises(ModelRetry, match="No topic 'gamma'"):
         await knowledge_tools.get_topic_card(run_context(deps), "gamma")
 
 
-async def test_an_uncovered_topic_returns_the_concept_and_a_note(
-    deps: TurnDeps,
-) -> None:
+async def test_an_uncovered_topic_is_flagged_with_a_note(deps: TurnDeps) -> None:
     card = await knowledge_tools.get_topic_card(run_context(deps), "beta")
 
     assert card == {
         "card": (FIXTURE_TREE / "general" / "topics" / "beta.md").read_text(),
-        "presets": [],
+        "deliverables": [],
+        "asks": [],
+        "covered": False,
         "note": (
-            "alpha has no section for this card; answer from the concept and "
-            "say the model has no specifics."
+            "alpha has no approach for this topic; do not carry another model's over."
         ),
     }
 
@@ -217,8 +388,110 @@ async def test_a_card_read_without_a_model_says_no_model_is_bound(
 
     card = await knowledge_tools.get_topic_card(run_context(deps), "alpha")
 
-    assert card["presets"] == []
+    assert card["covered"] is False
     assert card["note"].startswith("No model is bound")
+
+
+async def test_topic_approach_is_the_models_side_of_the_topic(deps: TurnDeps) -> None:
+    found = await knowledge_tools.get_topic_approach(run_context(deps), "alpha")
+
+    assert found == {"card": MODEL_ALPHA.read_text()}
+    assert "## Limitations" in found["card"]
+
+
+async def test_topic_approach_of_an_uncovered_topic_is_a_note(deps: TurnDeps) -> None:
+    found = await knowledge_tools.get_topic_approach(run_context(deps), "beta")
+
+    assert found["card"] is None
+    assert found["note"].startswith("alpha has no approach for this topic")
+
+
+# --- runs -------------------------------------------------------------------
+
+
+async def test_find_runs_lists_each_config_with_its_runs(deps: TurnDeps) -> None:
+    rows = await knowledge_tools.find_runs(run_context(deps))
+
+    assert [row["id"] for row in rows] == ["alpha-base", "alpha-variant"]
+    base, variant = rows
+    assert base["status"] == "solved"
+    assert base["missing"] == []
+    assert base["estimate"] == {"cpu_hours": 10.0, "wall_hours": 2.0}
+    assert base["runs"] == [
+        {
+            "name": "alpha-base",
+            "weather_year": 2013,
+            "status": "solved",
+            "horizons": [2030],
+            "files": ["results/alpha-base/networks/solved_2030.nc"],
+            "files_in_project": False,
+            "known_issues": ["One horizon only."],
+            "stale_ref": False,
+        }
+    ]
+    # a variation shows the fields it leaves out as its root has them
+    assert variant["status"] == "proposed"
+    assert variant["based_on"] == "alpha-base"
+    assert variant["regions"] == 5
+    assert variant["countries"] == 2
+    assert variant["provides"] == ["system-cost"]
+    assert variant["estimate"] == {"cpu_hours": 8.0, "wall_hours": 2.0}
+    assert variant["changes"][0]["key"] == "run.name"
+
+
+async def test_find_runs_ranks_by_the_quantities_a_topic_needs(
+    deps: TurnDeps, tmp_path: Path
+) -> None:
+    root = tmp_path / "registry"
+    shutil.copytree(FIXTURE_TREE, root)
+    topic = root / "general" / "topics" / "alpha.md"
+    topic.write_text(
+        topic.read_text().replace(
+            "- id: system-cost\n", "- id: system-cost\n- id: wind-share\n"
+        )
+    )
+    variant = root / "models" / "alpha" / "configs" / "alpha-variant.yaml"
+    variant.write_text(variant.read_text() + "provides: [system-cost, wind-share]\n")
+    deps.knowledge = Registry.open(root).knowledge("alpha")
+
+    rows = await knowledge_tools.find_runs(run_context(deps), "alpha")
+
+    assert [(row["id"], row["missing"]) for row in rows] == [
+        ("alpha-variant", []),
+        ("alpha-base", ["wind-share"]),
+    ]
+
+
+async def test_find_runs_sees_the_files_a_project_holds_and_a_stale_ref(
+    deps: TurnDeps, tmp_path: Path
+) -> None:
+    root = tmp_path / "registry"
+    shutil.copytree(FIXTURE_TREE, root)
+    run = root / "models" / "alpha" / "runs" / "alpha-base.yaml"
+    run.write_text(
+        run.read_text().replace(
+            "workflow_ref: ee7c6d86e475ee17a6af6d49ebf5ba8118b16723",
+            "workflow_ref: 0123456789abcdef0123456789abcdef01234567",
+        )
+    )
+    deps.knowledge = Registry.open(root).knowledge("alpha")
+    workdir = tmp_path / "project"
+    solved = workdir / "results" / "alpha-base" / "networks" / "solved_2030.nc"
+    solved.parent.mkdir(parents=True)
+    solved.write_bytes(b"abc")
+    deps.project = ProjectDirInfo(
+        project_id=deps.project.project_id, workdir=str(workdir)
+    )
+
+    rows = await knowledge_tools.find_runs(run_context(deps))
+
+    assert rows[0]["runs"][0]["files_in_project"] is True
+    assert rows[0]["runs"][0]["stale_ref"] is True
+
+    solved.write_bytes(b"ab")
+    rows = await knowledge_tools.find_runs(run_context(deps))
+
+    assert rows[0]["runs"][0]["files_in_project"] is False
 
 
 # --- carriers ---------------------------------------------------------------
@@ -279,7 +552,6 @@ async def test_carrier_without_a_section_returns_the_concept_and_a_note(
         FIXTURE_TREE / "general" / "carriers" / "generation_conversion" / "hydro.md"
     )
     assert card["card"] == general.read_text()
-    assert card["presets"] == []
     assert card["note"].startswith("beta has no section for this card")
 
 
@@ -309,7 +581,7 @@ async def test_method_reads_a_flattened_spec(deps: TurnDeps) -> None:
 
 
 async def test_unknown_method_points_at_the_topic_card(deps: TurnDeps) -> None:
-    with pytest.raises(ModelRetry, match="get_topic_card"):
+    with pytest.raises(ModelRetry, match="get_topic_approach"):
         await knowledge_tools.get_method(run_context(deps), "old")
 
 
@@ -601,7 +873,8 @@ async def test_index_drops_with_a_warning_on_a_malformed_card(
 
 
 @pytest.mark.parametrize(
-    ("name", "args"), [("get_data_quality", ("DE",)), ("get_input_figures", ())]
+    ("name", "args"),
+    [("get_data_quality", ("DE",)), ("get_input_figures", ()), ("find_runs", ())],
 )
 async def test_per_model_tools_error_without_a_model(
     deps: TurnDeps, name: str, args: tuple[str, ...]

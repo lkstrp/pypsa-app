@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import itertools
 import os
+import time
 import uuid
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING
@@ -41,6 +43,7 @@ from pypsa_app.backend.workdir.uploads import (
     list_staged_uploads,
     partial_upload_path,
     stage_upload,
+    staged_upload_path,
 )
 from pypsa_app.worker.jobs import reconcile as worker_reconcile
 from pypsa_app.worker.jobs.reconcile import entry
@@ -578,6 +581,35 @@ def test_a_chunked_oversize_download_fails_for_good_with_its_detail(env) -> None
     verdict = verdicts(db, project)["networks/grid.nc"]
     assert (verdict.kind, verdict.transient) == (VerdictKind.FAILED, False)
     assert verdict.detail == "File too large. Maximum: 1 MB"
+    assert list_staged_uploads(project) == []
+    assert not (root / "networks" / "grid.record").exists()
+
+
+def test_a_slow_drip_download_fails_past_the_deadline_and_drops_the_partial(
+    env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db, project, root = env
+    settings_override(mode="server", network_import_timeout=60)
+    upload_id = stage_url(project, "https://example.com/grid.nc")
+    partial = partial_upload_path(staged_upload_path(project, upload_id))
+    # Each read moves 35 s on: the first chunk lands in time, the second past 60 s.
+    clock = itertools.count(0.0, 35.0)
+    monkeypatch.setattr(time, "monotonic", lambda: next(clock))
+
+    def drip():
+        for _ in range(3):
+            yield b"x" * 10
+
+    with respx.mock as mock:
+        mock.get("https://example.com/grid.nc").mock(
+            return_value=httpx.Response(200, content=drip())
+        )
+        reconcile(project)
+
+    verdict = verdicts(db, project)["networks/grid.nc"]
+    assert (verdict.kind, verdict.transient) == (VerdictKind.FAILED, False)
+    assert verdict.detail == "the download did not finish within 60 s"
+    assert not partial.exists()
     assert list_staged_uploads(project) == []
     assert not (root / "networks" / "grid.record").exists()
 

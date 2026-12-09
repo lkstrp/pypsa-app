@@ -30,6 +30,7 @@ from pypsa_app.backend.services.projects.workflow import clone_workflow
 from pypsa_app.backend.workdir import git as workdir_git
 from pypsa_app.backend.workdir.paths import project_dir
 from runner.models import JobStatusResponse
+from tests.support.app import LOCAL_BASE_URL
 from tests.support.fakes.compute import FakeComputeBackend, install_fake_backend
 from tests.support.flows import create_project, create_project_full, local_git_origin
 from tests.support.git import mark_checkout
@@ -633,7 +634,9 @@ def local_app(tmp_path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setenv("PATH", f"{bindir}{os.pathsep}{os.environ['PATH']}")
 
     settings_override(mode="local", data_dir=str(tmp_path))
-    with TestClient(create_app(worker_factory=IdleWorker)) as client:
+    with TestClient(
+        create_app(worker_factory=IdleWorker), base_url=LOCAL_BASE_URL
+    ) as client:
         yield client
 
 

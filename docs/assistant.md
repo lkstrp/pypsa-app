@@ -16,7 +16,7 @@ condition holds, so the list a session sees depends on the mode and the project.
 | `reports` | read, edit and save a report | always |
 | `charts` | create a chart | always |
 | `networks` | list the project's networks | always |
-| `knowledge` | list topics, read a topic card, data quality, a method or a carrier, list carriers, list the registry's models | the knowledge base is present |
+| `knowledge` | list topics, read a topic card or how the model answers it, find the model's solved runs, read a quantity, data quality, a method or a carrier, list carriers, list the registry's models | the knowledge base is present |
 | `policy` | policy coverage and policy queries | the knowledge base is present |
 | `backends` | register a cluster from an ssh alias | local mode |
 | `study` | settle or drop a spec, write, check and submit a bundle, close the study | the study skill is loaded |

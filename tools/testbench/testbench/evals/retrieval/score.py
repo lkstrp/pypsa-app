@@ -21,6 +21,7 @@ ENUMERATION_LIMIT = 12
 _QUERY_POLICY = "query_policy"
 _SIMPLE_OPENS = {
     "get_topic_card": ("topics", "topic_id"),
+    "get_topic_approach": ("topics", "topic_id"),
     "get_carrier": ("carriers", "carrier_id"),
     "get_method": ("methods", "method_id"),
 }

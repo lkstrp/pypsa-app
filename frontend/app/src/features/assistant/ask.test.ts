@@ -180,6 +180,28 @@ describe("seedPicks", () => {
     expect(seedPicks([q]).n).toEqual({ values: [], touched: false })
   })
 
+  it("seeds a number with its default preset", () => {
+    const q: NumberQ = {
+      ...numberQ(undefined),
+      presets: [
+        { value: 1.8, default: false },
+        { value: 2.3, tag: "typical", default: true },
+      ],
+    }
+    expect(seedPicks([q]).n).toEqual({ values: ["2.3"], touched: false })
+  })
+
+  it("seeds a number whose presets have no default as empty", () => {
+    const q: NumberQ = {
+      ...numberQ(undefined),
+      presets: [
+        { value: 1.8, default: false },
+        { value: 2.3, default: false },
+      ],
+    }
+    expect(seedPicks([q]).n).toEqual({ values: [], touched: false })
+  })
+
   it("gives a text question no pick", () => {
     expect(seedPicks([text])).toEqual({})
   })

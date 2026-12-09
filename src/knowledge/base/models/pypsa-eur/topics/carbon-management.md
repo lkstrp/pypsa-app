@@ -27,19 +27,6 @@ defaults:
     net zero
   note: a removal question states its cap explicitly (co2-budget); below zero for
     net-negative, with capture options off for a residual-emissions question
-plots:
-- id: capacity_mix
-  role: capture and removal capacity by kind (point-source CC, DAC, BECCS) per scenario
-- id: compare_system_cost
-  role: storage potentials and caps against each other, the cost of a tonne removed
-- id: network_map
-  role: CO2 pipelines and sequestration per cluster
-- id: industrial_sites
-  role: the industrial point sources capture would serve, sized by their CO2, before
-    a run
-- id: emission_history
-  role: the emissions since 1990 by sector, the history a cap or budget is measured
-    against
 ---
 
 ## Approach

@@ -32,7 +32,7 @@ from pypsa_app.backend.services.execution.local import (
 )
 from pypsa_app.backend.services.runs.exec_host import ExecHostHealthProbe
 from pypsa_app.worker.tick import ReconcileProbe
-from tests.support.app import build
+from tests.support.app import LOCAL_BASE_URL, build
 from tests.support.app import build_authenticated as _build_authenticated
 from tests.support.fakes.probe import FakeProbe
 from tests.support.pixi import write_fake_pixi
@@ -174,7 +174,7 @@ def test_health_route_answers_503_on_unhealthy_database() -> None:
         FakeProbe("cache"),
     ]
 
-    response = TestClient(app).get("/health")
+    response = TestClient(app, base_url=LOCAL_BASE_URL).get("/health")
 
     assert response.status_code == 503
     body = response.json()
@@ -189,7 +189,7 @@ def test_health_route_answers_200_degraded_otherwise() -> None:
         FakeProbe("cache", unhealthy("redis")),
     ]
 
-    response = TestClient(app).get("/health")
+    response = TestClient(app, base_url=LOCAL_BASE_URL).get("/health")
 
     assert response.status_code == 200
     assert response.json()["status"] == "degraded"
@@ -270,7 +270,7 @@ class TestLocalSmoke:
     def test_local_health_over_real_probes(self, engine_db) -> None:
         app = create_app(worker_factory=IdleWorker)
 
-        with TestClient(app) as client:
+        with TestClient(app, base_url=LOCAL_BASE_URL) as client:
             response = client.get("/health")
 
         assert response.status_code == 200

@@ -11,7 +11,7 @@ import { gridType, gridQuery } from "./grid"
 import { payloadOf, payloadOfKind } from "@/features/charts/compilers/map-payloads"
 
 const paletteFor = (payload: MapPayload) => compileOptions(payload, false).palette
-const ctx = { isDark: false, time: null, selection: new Set<string>() }
+const ctx = { isDark: false, time: null, selection: [], viewBounds: null, frames: [] }
 
 function grid(edit?: (p: PayloadOf<"grid">) => PayloadOf<"grid">) {
   const base = payloadOfKind("grid.cells", "grid")

@@ -82,15 +82,6 @@ class MethodRef(_Card):
     role: str = ""
 
 
-class PlotRef(_Card):
-    """A plot a topic cites by id, and what it shows here."""
-
-    id: str
-    role: str = ""
-    query: dict[str, Any] | None = None
-    params: dict[str, Any] | None = None
-
-
 class QuestionOption(_Card):
     """One answer to a topic's question, and the methods it brings in."""
 
@@ -262,7 +253,6 @@ class TopicSection(_Card):
 
     methods: list[MethodRef] = []
     defaults: list[dict[str, Any]] = []
-    plots: list[PlotRef] = []
     questions: list[Question] = []
 
 
@@ -533,7 +523,8 @@ class Knowledge:
         path = _first(base, base / f"{slug}.md")
         if path is None:
             msg = (
-                f"No method '{slug}'; call get_topic_card for the methods a topic names"
+                f"No method '{slug}'; call get_topic_approach for the methods a "
+                "topic names"
             )
             raise KnowledgeError(msg)
         method = self._compose(Method, path)

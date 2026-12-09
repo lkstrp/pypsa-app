@@ -65,6 +65,13 @@ def test_right_cards_pass_both_layers() -> None:
     assert exp["citations"].result == "pass"
 
 
+def test_a_topic_opened_for_its_approach_counts_as_opened() -> None:
+    parts = [topic("a"), call("get_topic_approach", topic_id="b"), topic("c")]
+    score, exp = run(case(), parts, "[topics/a]")
+    assert score.recall == 1.0
+    assert exp["cards"].result == "pass"
+
+
 def test_missed_card_fails_cards_naming_it() -> None:
     score, exp = run(case(), [topic("a"), topic("b")], "[topics/a]")
     assert round(score.recall, 2) == 0.67

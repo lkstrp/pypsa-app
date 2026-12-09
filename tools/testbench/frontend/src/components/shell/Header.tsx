@@ -49,6 +49,7 @@ function useTheme() {
 
 const NAV = [
   { to: "/", label: "Sessions", end: true },
+  { to: "/inbox", label: "Inbox", end: false },
   { to: "/triggers", label: "Triggers", end: false },
 ]
 

@@ -9,6 +9,7 @@ from pypsa_app.backend.settings import EDITABLE_CLASSES, FIELD_EDITABLE, Setting
 
 BOOT = {
     "mode",
+    "bind_host",
     "database_url",
     "data_dir",
     "db_reset_on_drift",

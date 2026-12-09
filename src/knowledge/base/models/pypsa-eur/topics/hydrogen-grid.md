@@ -46,13 +46,6 @@ defaults:
 - aspect: industry-load-profiles
   is: flat (industry.temporal_electricity_industry_load false)
   note: the hourly FfE industry electricity shape is method industry-load-profiles
-plots:
-- id: network_map
-  role: the backbone on the map — pipeline capacity per corridor, storage per node
-- id: capacity_mix
-  role: electrolysis, storage and import capacity per scenario
-- id: compare_system_cost
-  role: backbone vs no backbone, repurposed vs new-build, import vs domestic
 ---
 
 ## Approach
