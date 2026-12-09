@@ -1084,7 +1084,7 @@ def test_an_entry_path_clashing_with_a_file_or_an_excluded_path_is_422(
 ) -> None:
     files = [_entry("a", b"a")]
 
-    for bad in (_dir("a"), _dir(".git/x"), _dir("/abs")):
+    for bad in (_dir("a"), _dir(".git/x"), _dir("/abs"), _link(".pypsa-app", "a")):
         res = client.post(
             _url(project), json=_with_entries(_body(1, files), [bad]), headers=editor
         )

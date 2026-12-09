@@ -37,7 +37,11 @@ from pypsa_app.backend.schemas.store import (
     SnapshotResponse,
 )
 from pypsa_app.backend.services.store import index
-from runner.plugin.pypsa_app_snapshot.rules import climbs_after_name, is_excluded
+from runner.plugin.pypsa_app_snapshot.rules import (
+    climbs_after_name,
+    holds_excluded,
+    is_excluded,
+)
 
 MAX_SNAPSHOT_FILES = 100_000
 
@@ -62,7 +66,7 @@ def _check_path(path: str) -> None:
     ):
         msg = f"invalid snapshot path {path!r}"
         raise UnprocessableError(msg)
-    if is_excluded(path):
+    if is_excluded(path) or holds_excluded(path):
         msg = f"excluded snapshot path {path!r}"
         raise UnprocessableError(msg)
 

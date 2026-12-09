@@ -14,7 +14,13 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from . import gitbundle
 from .client import StoreError
-from .rules import OLD_MTIME_NS, is_copied, is_excluded, link_destination
+from .rules import (
+    OLD_MTIME_NS,
+    holds_excluded,
+    is_copied,
+    is_excluded,
+    link_destination,
+)
 from .walk import (
     fs_now_ns,
     hash_file,
@@ -280,7 +286,7 @@ def _parent_is_plain(workdir: Path, path: str) -> bool:
 def _place_entry(entry: EntryRow, workdir: Path) -> bool:
     """Create the folder or relative link `entry` names, False when it is refused."""
     dest = workdir / entry.path
-    if not _parent_is_plain(workdir, entry.path):
+    if holds_excluded(entry.path) or not _parent_is_plain(workdir, entry.path):
         return False
     if entry.kind == "dir":
         if dest.is_symlink() or (dest.exists() and not dest.is_dir()):
@@ -291,16 +297,17 @@ def _place_entry(entry: EntryRow, workdir: Path) -> bool:
         return True
     target = entry.target
     resolved = None if target is None else link_destination(entry.path, target)
-    if target is None or resolved is None:
-        return False
-    if not _inside(workdir, resolved):
+    if target is None or resolved is None or not _inside(workdir, resolved):
         return False
     if dest.is_symlink() and str(dest.readlink()) == target:
         return True
     if dest.is_symlink() or dest.is_file():
         dest.unlink()
     elif dest.exists():
-        shutil.rmtree(dest)
+        # What is left in the folder is what the prune kept, never ours to delete.
+        if any(dest.iterdir()):
+            return False
+        dest.rmdir()
     dest.parent.mkdir(parents=True, exist_ok=True)
     dest.symlink_to(target)
     return True

@@ -564,6 +564,43 @@ def test_a_row_beneath_a_placed_link_is_refused(tmp_path: Path) -> None:
     assert not (work / "x" / "l").is_symlink()
 
 
+def test_a_link_over_a_folder_holding_excluded_state_is_refused(
+    tmp_path: Path,
+) -> None:
+    work = tmp_path / "work"
+    (work / "results").mkdir(parents=True)
+    state = work / ".pypsa-app" / "state" / "walk.json"
+    state.parent.mkdir(parents=True)
+    state.write_text("{}")
+
+    _, refused = _place_entries(
+        [EntryRow(".pypsa-app", "link", "results", None, None)], work
+    )
+
+    assert refused == 1
+    assert state.exists()
+
+
+def test_a_link_over_a_folder_with_kept_contents_is_refused(tmp_path: Path) -> None:
+    work = tmp_path / "work"
+    (work / "results").mkdir(parents=True)
+    (work / "d").mkdir()
+    (work / "d" / "untracked.txt").write_text("u")
+    (work / "e").mkdir()
+
+    _, refused = _place_entries(
+        [
+            EntryRow("d", "link", "results", None, None),
+            EntryRow("e", "link", "results", None, None),
+        ],
+        work,
+    )
+
+    assert refused == 1
+    assert (work / "d" / "untracked.txt").exists()
+    assert (work / "e").is_symlink()
+
+
 @pytest.mark.parametrize("prune", ["all", "known"])
 def test_a_later_version_without_the_folder_or_link_removes_them(
     tmp_path: Path, store: HttpStore, prune: Literal["all", "known"]
