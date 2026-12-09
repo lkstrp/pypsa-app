@@ -123,6 +123,33 @@ def test_propose_after_a_lazy_materialise_skips_the_unfetched_rows(
     assert "data/big.bin" in [f["path"] for f in doc["files"]]
 
 
+def test_propose_puts_a_rebuilt_retrieved_file_into_the_tier(tmp_path: Path) -> None:
+    workdir = tmp_path / "work"
+    workdir.mkdir()
+    tier = tmp_path / "tier"
+    digest = hashlib.sha256(b"cutout").hexdigest()
+    rows = tmp_path / "rows.json"
+    row = {"path": "cutouts/c.nc", "hash": digest, "size": 6}
+    rows.write_text(
+        json.dumps(
+            {
+                "version": 3,
+                "base_version": 2,
+                "cause": "write",
+                "files": [{**row, "mtime_ns": None, "mode": None}],
+            }
+        )
+    )
+    materialise_site(workdir, tier, RowsFileStore(rows), retrieved=["cutouts"])
+    assert not (workdir / "cutouts" / "c.nc").exists()
+    put(workdir, "cutouts/c.nc", b"cutout")
+
+    path = propose(workdir, tier, tmp_path / "control", run_id="r1", project_id="p")
+
+    assert tier_object(tier, digest).exists()
+    assert json.loads(path.read_text())["blobs"] == []
+
+
 def run_and_propose(
     workdir: Path, tier: Path, tmp_path: Path, store: HttpStore
 ) -> Path:

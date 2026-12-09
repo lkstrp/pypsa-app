@@ -136,8 +136,10 @@ def propose(
     base = _base(workdir)
     walked = walk(workdir, tier, exclude=exclude)
     known = {f.hash for f in base.files} if base else set()
-    for w in (w for w in walked if w.hash not in known):
-        _into_tier(w.source, tier_object(tier, w.hash))
+    for w in walked:
+        # A lazy link whose blob left the tier has no bytes to put back.
+        if w.source.exists():
+            _into_tier(w.source, tier_object(tier, w.hash))
 
     digest = gitbundle.refs_digest(workdir)
     header = base.header if base else None
