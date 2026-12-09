@@ -477,6 +477,43 @@ def test_a_registered_file_the_run_dropped_is_not_deleted_locally(
     assert (work / "results/old.csv").read_bytes() == b"old"
 
 
+def test_a_local_file_created_after_the_walk_survives_settlement(
+    tmp_path: Path, store: HttpStore
+) -> None:
+    src, work, tier, first = _two_versions(tmp_path, store, {"config.yaml": b"c"})
+    put(src, "results/new.csv", b"remote", 1_600_000_002)
+    publish(src, tmp_path / "src-tier", store, base=first, producer=Producer("run"))
+    second = store.snapshot(None)
+    assert second is not None
+    (work / "results").mkdir()
+    (work / "results/new.csv").write_bytes(b"user's own")
+
+    result = materialise(
+        second, work, tier, store, copy_if=lambda _r: True, **REGISTERED
+    )
+
+    assert (work / "results/new.csv").read_bytes() == b"user's own"
+    assert result.skipped == 1
+
+
+def test_a_local_file_with_the_rows_bytes_is_adopted_at_settlement(
+    tmp_path: Path, store: HttpStore
+) -> None:
+    src, work, tier, first = _two_versions(tmp_path, store, {"config.yaml": b"c"})
+    put(src, "results/new.csv", b"remote", 1_600_000_002)
+    publish(src, tmp_path / "src-tier", store, base=first, producer=Producer("run"))
+    second = store.snapshot(None)
+    assert second is not None
+    put(work, "results/new.csv", b"remote", 1_600_000_009)
+
+    result = materialise(
+        second, work, tier, store, copy_if=lambda _r: True, **REGISTERED
+    )
+
+    assert (work / "results/new.csv").read_bytes() == b"remote"
+    assert result.skipped == 0
+
+
 def test_registered_copies_are_not_hardlinked_to_each_other(
     tmp_path: Path, store: HttpStore
 ) -> None:

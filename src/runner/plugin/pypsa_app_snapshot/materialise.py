@@ -219,14 +219,21 @@ def _is_kept(
     )
 
 
-def _edited_since_walk(path: Path, entry: list[Any] | None) -> bool:
-    """Whether the regular file at `path` differs from its walk state entry."""
-    if entry is None:
-        return False
+def _edited_since_walk(
+    row: FileRow, workdir: Path, tier: Path, entry: list[Any] | None
+) -> bool:
+    """Whether the path of `row` holds something the user changed since the walk.
+
+    A path the walk never saw counts as changed when it holds anything but the row's
+    bytes, so it is not overwritten.
+    """
+    path = workdir / row.path
     try:
         st = path.lstat()
     except OSError:
         return False
+    if entry is None:
+        return not _holds_row(path, st, row, tier)
     return stat.S_ISREG(st.st_mode) and entry[:3] != [
         st.st_ino,
         st.st_size,
@@ -234,13 +241,25 @@ def _edited_since_walk(path: Path, entry: list[Any] | None) -> bool:
     ]
 
 
+def _holds_row(path: Path, st: os.stat_result, row: FileRow, tier: Path) -> bool:
+    """Whether `path` is a file with the row's bytes or a link to its tier blob."""
+    if stat.S_ISLNK(st.st_mode):
+        blob = tier_object(tier, row.hash).absolute()
+        return Path(os.path.normpath(path.absolute().parent / path.readlink())) == blob
+    return (
+        stat.S_ISREG(st.st_mode)
+        and st.st_size == row.size
+        and hash_file(path) == row.hash
+    )
+
+
 def _edited_paths(
-    snapshot: Snapshot, workdir: Path, known: dict[str, list[Any]]
+    snapshot: Snapshot, workdir: Path, tier: Path, known: dict[str, list[Any]]
 ) -> set[str]:
     return {
         row.path
         for row in snapshot.files
-        if _edited_since_walk(workdir / row.path, known.get(row.path))
+        if _edited_since_walk(row, workdir, tier, known.get(row.path))
     }
 
 
@@ -334,7 +353,7 @@ def _place_plan(
     """Place the rows that are not kept. Returns the linked, copied and kept counts and
     the walk state entries."""
     linked = copied = nkept = 0
-    entries: dict[str, list[Any]] = {path: known[path] for path in edited}
+    entries: dict[str, list[Any]] = {p: known[p] for p in edited if p in known}
     first_copy: dict[tuple[str, int | None, int | None], Path] = {}
     for row, copy, kept in plan:
         if kept:
@@ -378,8 +397,8 @@ def materialise(  # noqa: PLR0913
     selects is a copy instead of a link. A row `optional` selects whose blob the store
     lacks is left absent. `prune` is `all`
     for every path outside the snapshot, `known` for those the walk state knows, `none`
-    for no path. `keep_local` leaves a file edited since the last walk in place and
-    counts it as skipped.
+    for no path. `keep_local` leaves a path edited since the last walk, or one the walk
+    never saw that holds other bytes, in place and counts it as skipped.
     """
     workdir.mkdir(parents=True, exist_ok=True)
     started = fs_now_ns(workdir)
@@ -392,7 +411,7 @@ def materialise(  # noqa: PLR0913
     paths: dict[str, str] = {}
     required: set[str] = set()
     adopted = 0
-    edited = _edited_paths(snapshot, workdir, known) if keep_local else set()
+    edited = _edited_paths(snapshot, workdir, tier, known) if keep_local else set()
     for row in snapshot.files:
         if row.path in edited:
             continue
