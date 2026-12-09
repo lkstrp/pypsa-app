@@ -35,12 +35,12 @@ export function GeometryControls({
   onParams,
 }: {
   params: GeometryParams
-  data: GeometryPayload
+  data: GeometryPayload | null
   onParams(next: GeometryParams): void
 }) {
   const write = (next: unknown) => writeParams(geometryParams, next, onParams)
   const current = params.query.value
-  const properties = numericProperties(data.data)
+  const properties = data ? numericProperties(data.data) : []
   // A saved value the payload no longer carries stays selectable.
   const names = current && !properties.includes(current) ? [current, ...properties] : properties
   const values = [{ value: NONE, label: "None" }, ...names.map((n) => ({ value: n, label: n }))]

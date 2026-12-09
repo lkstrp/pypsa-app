@@ -11,6 +11,7 @@ import {
 } from "@/components/ui/select"
 import { Slider } from "@/components/ui/slider"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { useState } from "react"
 import { useMapDoc } from "./doc"
 import type { LayerState } from "./layers/contract"
 import { Field, Section } from "./layers/controls/parts"
@@ -37,6 +38,13 @@ export function LayerSheet({
   const { source } = row.instance
   const Controls = type.Controls
   const { onMarkSeen, onRepair } = sourceActions(row, state)
+  // The last ready payload of this layer and type, so a pending or failed render keeps the
+  // controls that can repair the params.
+  const [last, setLast] = useState<{ key: string; data: unknown } | null>(null)
+  const key = `${row.id}:${row.type}`
+  if (state.kind === "ready" && (last?.key !== key || last.data !== state.data))
+    setLast({ key, data: state.data })
+  const data = state.kind === "ready" ? state.data : last?.key === key ? last.data : null
 
   const typeIds = LAYER_TYPES.typesFor(source)
   if (!typeIds.includes(row.type)) typeIds.unshift(row.type)
@@ -65,10 +73,10 @@ export function LayerSheet({
                 </div>
               </Section>
             )}
-            {Controls && state.kind === "ready" && (
+            {Controls && (
               <Controls
                 params={row.instance.params}
-                data={state.data}
+                data={data}
                 onParams={(params) => update((s) => patchLayer(s, row.id, { params } as never))}
               />
             )}

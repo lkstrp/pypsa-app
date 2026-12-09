@@ -65,8 +65,11 @@ export interface LayerType<P, D> {
   pickMode?(interaction: "pan" | "lasso"): PickMode
   /** ISO timestamps. */
   timeAxis?(data: D, params: P): readonly string[] | null
-  /** Hand-written params editor; `data` is the loaded payload, for options the schema leaves open. */
-  Controls?: ComponentType<{ params: P; data: D; onParams(next: P): void }>
+  /**
+   * Hand-written params editor; `data` is the last loaded payload, for options the schema leaves
+   * open, and null while the layer has not rendered (pending, or failed on these params).
+   */
+  Controls?: ComponentType<{ params: P; data: D | null; onParams(next: P): void }>
   Inspector?: ComponentType<{ data: D; params: P; selection: ReadonlySet<string> }>
 }
 

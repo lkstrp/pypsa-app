@@ -46,7 +46,7 @@ export function GridControls({
   onParams,
 }: {
   params: GridParams
-  data: GridPayload
+  data: GridPayload | null
   onParams(next: GridParams): void
 }) {
   const write = (next: unknown) => writeParams(gridParams, next, onParams)
@@ -64,7 +64,7 @@ export function GridControls({
       setHigh(saved ? String(saved[1]) : "")
     }
   }
-  const span = extent(data.data)
+  const span = data ? extent(data.data) : null
   const colormap = params.style?.colormap ?? AUTO
 
   // A half-filled range is not written.

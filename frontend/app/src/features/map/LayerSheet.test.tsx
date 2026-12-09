@@ -132,6 +132,23 @@ describe("LayerSheet", () => {
     expect(useMapUiStore.getState().byMap.m1?.picker).toEqual({ mode: "repair", layerId: "l1" })
   })
 
+  it("keeps the controls after the params fail to render", () => {
+    const params = { ...gridParams, query: { band: 2 } }
+    setup(row({ instance: { ...row().instance, params } }), {
+      kind: "state",
+      text: "band 2 is out of range; the file has 1 band",
+    })
+    expect(screen.getByLabelText("Band")).toHaveValue(2)
+  })
+
+  it("keeps the last loaded payload while the next render is pending", () => {
+    const view = setup()
+    view.rerender(
+      <LayerSheet mapId="m1" row={row()} state={{ kind: "pending" }} onClose={vi.fn()} />,
+    )
+    expect(screen.getByLabelText("Range min")).toHaveAttribute("placeholder", "1")
+  })
+
   it("is read-only for a viewer", async () => {
     doc.editable = false
     setup(row({ status: "changed" }))

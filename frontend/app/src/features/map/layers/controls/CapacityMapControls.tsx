@@ -25,7 +25,7 @@ export function CapacityMapControls({
   onParams,
 }: {
   params: CapacityMapParams
-  data: GeoPayload
+  data: GeoPayload | null
   onParams(next: CapacityMapParams): void
 }) {
   const query = (patch: Partial<CapacityMapParams["query"]>) =>
@@ -33,7 +33,7 @@ export function CapacityMapControls({
   const [bus, setBus] = useState(params.query.bus_carrier ?? "")
   const chosen = params.query.carrier ?? []
   const labels = new Map(
-    Object.entries(data.carriers ?? {}).map(([name, c]) => [name, c.nice_name || name]),
+    Object.entries(data?.carriers ?? {}).map(([name, c]) => [name, c.nice_name || name]),
   )
   // A saved carrier the payload no longer carries stays listed.
   const names = [...new Set([...labels.keys(), ...chosen])]
