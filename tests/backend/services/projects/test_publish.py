@@ -279,6 +279,45 @@ def test_an_undelivered_executable_retrieved_row_is_left_absent(local_world) -> 
 
 
 @pytest.mark.parametrize("settings_overrides", [{"mode": "local"}])
+def test_an_absent_undelivered_retrieved_row_survives_the_next_publish(
+    local_world,
+) -> None:
+    db, project = local_world
+    settings_override(store_lazy_min_bytes=100)
+    project.model_id = "pypsa-eur"
+    db.commit()
+    root = project_dir(project)
+    body = b"#!/bin/sh\necho hi\n"
+    put_file(project, "cutouts/helper.sh", body).chmod(0o755)
+    assert _local_publish(db, project) == 1
+    local_store().local_path(hashlib.sha256(body).hexdigest()).unlink()
+    shutil.rmtree(root)
+    assert hub.ensure_current(project.id) is not None
+    put_file(project, "notes.txt", b"unrelated edit")
+
+    _local_publish(db, project)
+
+    assert "cutouts/helper.sh" in current_files(db, project.id)
+
+
+@pytest.mark.parametrize("settings_overrides", [{"mode": "local"}])
+def test_a_deleted_delivered_retrieved_row_leaves_the_next_publish(
+    local_world,
+) -> None:
+    db, project = local_world
+    project.model_id = "pypsa-eur"
+    db.commit()
+    cutout = put_file(project, "cutouts/c.nc", b"cutout")
+    put_file(project, "a.txt", b"alpha")
+    assert _local_publish(db, project) == 1
+    cutout.unlink()
+
+    assert _local_publish(db, project) == 2
+
+    assert "cutouts/c.nc" not in current_files(db, project.id)
+
+
+@pytest.mark.parametrize("settings_overrides", [{"mode": "local"}])
 def test_a_local_upload_is_refused_while_a_proposal_is_pending_then_allowed(
     local_world,
 ) -> None:

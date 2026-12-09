@@ -286,7 +286,7 @@ def publish_project(
             return PublishResult(None, written=False, uploaded=0)
         workdir = project_dir(project)
         held = retrieved_rows(project)
-        keep = held if project.path is not None else ()
+        registered = project.path is not None
         requests = list(
             db.scalars(
                 select(StorePublishRequest)
@@ -313,8 +313,8 @@ def publish_project(
                     run_id=None if run_id is None else str(run_id),
                     message_id=None if message_id is None else str(message_id),
                 ),
-                keep,
                 held,
+                registered=registered,
             )
             if result.version is not None and not result.merged:
                 _write_marker(workdir, result.version)
@@ -335,18 +335,30 @@ def _publish(
     project_id: uuid.UUID,
     workdir: Path,
     producer: Producer,
-    keep_absent: Sequence[str],
     held: Sequence[str],
+    *,
+    registered: bool,
 ) -> PublishResult:
+    """Publish `workdir`. A registered folder keeps every absent retrieved row, a
+    provisioned one those whose blob the tier lacks, as materialise left them absent:
+    a retrieved row deleted from disk otherwise leaves the snapshot."""
     from pypsa_app.backend.database import new_session  # noqa: PLC0415
 
     store = HubStore(new_session, durable_tier(), project_id, held=held)
     tier = Path(tier_root(str(store_dir())))
+    base = store.snapshot(_marker_version(workdir))
+    keep_absent: Sequence[str] = held
+    if not registered:
+        keep_absent = [
+            f.path
+            for f in (base.files if base is not None else [])
+            if _under(f.path, held) and not tier_object(tier, f.hash).exists()
+        ]
     return publish(
         workdir,
         tier,
         store,
-        base=store.snapshot(_marker_version(workdir)),
+        base=base,
         producer=producer,
         exclude=settings.store_exclude,
         keep_absent=keep_absent,
