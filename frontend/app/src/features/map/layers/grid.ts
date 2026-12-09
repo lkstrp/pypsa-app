@@ -1,6 +1,6 @@
 /** The grid raster layer type: a gridded input file drawn as one coloured raster. */
 import { z } from "zod"
-import type { Bounds } from "@/components/map"
+import { COLORMAPS, type Bounds, type Colormap } from "@/components/map"
 import {
   categoryColors,
   cellStep,
@@ -11,7 +11,9 @@ import {
 } from "@/features/charts/geo-style"
 import { chartPalette, type ChartPalette } from "@/features/charts/palette"
 import { parseColor } from "@/lib/registry/colour"
-import { chartLoad } from "./chart-query"
+import { layerLoad } from "./chart-query"
+import { GridControls } from "./controls/GridControls"
+import { GRID_EXTENSIONS, hasExtension } from "./source"
 import type { BuiltLayer, LayerType } from "./contract"
 import { emptyScene, geoWindow, hoverValue, legendScale } from "./geo-parts"
 import type { LegendItem } from "./presentation"
@@ -20,7 +22,10 @@ import { fileSource } from "./source"
 const GRID_OPACITY = 0.8
 
 const bands = z.union([z.number(), z.array(z.number())]).nullish()
-const range = z.tuple([z.number(), z.number()]).nullish()
+const range = z
+  .tuple([z.number(), z.number()])
+  .refine(([low, high]) => low <= high, "range min is above its max")
+  .nullish()
 
 export const gridQuery = z.strictObject({
   band: z.number().nullish(),
@@ -50,7 +55,9 @@ export const gridQuery = z.strictObject({
 export const gridParams = z.strictObject({
   form: z.literal("cells").default("cells"),
   query: gridQuery.default(() => ({})),
-  style: z.record(z.string(), z.unknown()).nullish(),
+  style: z
+    .looseObject({ colormap: z.enum(COLORMAPS as [Colormap, ...Colormap[]]).nullish() })
+    .nullish(),
   echarts: z.record(z.string(), z.unknown()).nullish(),
 })
 export type GridParams = z.output<typeof gridParams>
@@ -61,6 +68,7 @@ const degrees = (step: number): string => String(Number(Math.abs(step).toFixed(3
 function buildGrid(
   payload: GridPayload,
   query: GridParams["query"],
+  colormap: Colormap | null,
   palette: ChartPalette,
 ): BuiltLayer {
   const { data } = payload
@@ -102,6 +110,7 @@ function buildGrid(
         unit,
         bands: query.bands,
         range: query.range,
+        colormap,
       })
   const categoryAt = (value: number): LegendItem => {
     const item = items[Math.round(value)]
@@ -158,10 +167,17 @@ export const gridType: LayerType<GridParams, GridPayload> = {
   label: "Grid raster",
   source: fileSource,
   params: gridParams,
-  load: (source, params, ctx) => chartLoad<GridPayload>({ type: "grid", source, params }, ctx),
+  accepts: (source) => source.kind === "file" && hasExtension(source.path, GRID_EXTENSIONS),
+  Controls: GridControls,
+  load: (source, params, ctx) => layerLoad<GridPayload>({ type: "grid", source, params }, ctx),
   build(payload, params, ctx) {
     if (payload.data.kind !== "grid")
       throw new Error(`grid layer got a ${payload.data.kind} payload`)
-    return buildGrid(payload, params.query, chartPalette(payload, ctx.isDark))
+    return buildGrid(
+      payload,
+      params.query,
+      params.style?.colormap ?? null,
+      chartPalette(payload, ctx.isDark),
+    )
   },
 }

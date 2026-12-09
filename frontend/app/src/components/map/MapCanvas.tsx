@@ -17,15 +17,16 @@ import { useIsDark } from "@/lib/theme"
 import { useBasemapStyle, type StyleUrls } from "./basemap"
 import { useMapHost } from "./host"
 import { buildBaseLayers, buildGlyphLayers, type BuiltLayers, type LayerTarget } from "./layers"
-import type {
-  Bounds,
-  LngLat,
-  PickMode,
-  Scene,
-  SceneGroup,
-  SceneHover,
-  ScenePick,
-  Viewport,
+import {
+  sameViewport,
+  type Bounds,
+  type LngLat,
+  type PickMode,
+  type Scene,
+  type SceneGroup,
+  type SceneHover,
+  type ScenePick,
+  type Viewport,
 } from "./scene"
 
 type ClickHandler = NonNullable<MapboxOverlayProps["onClick"]>
@@ -118,9 +119,6 @@ function checkGroups(groups: readonly SceneGroup[], allowEmpty: boolean): void {
     seen.add(g.id)
   }
 }
-
-const sameViewport = (a: Viewport, b: Viewport | null): boolean =>
-  b !== null && a.zoom === b.zoom && a.center[0] === b.center[0] && a.center[1] === b.center[1]
 
 /** The latest value of a prop, for effects that must not re-run when the caller passes a fresh callback. */
 function useLatest<T>(value: T): { readonly current: T } {

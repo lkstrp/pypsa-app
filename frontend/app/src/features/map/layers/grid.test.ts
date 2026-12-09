@@ -6,7 +6,6 @@ import type { PayloadOf } from "@/features/charts/compilers/types"
 import { compileOptions, fixture } from "@/features/charts/compilers/test-fixtures"
 import { parseColor } from "@/lib/registry/colour"
 import type { Schemas } from "@/lib/api/types"
-import { definitionOf, instanceOfDefinition } from "./chart-query"
 import { gridType, gridQuery } from "./grid"
 
 function payloadOf(name: string): MapPayload {
@@ -56,6 +55,20 @@ describe("grid layer", () => {
     expect(layer.hover({ kind: "cell", id: "grid", column: 0, row: 0 })).toMatchObject({
       where: "6.50°E, 52.50°N",
     })
+  })
+
+  it("paints with the colormap the style names", () => {
+    const { payload } = grid()
+    const query = payload.definition.query
+    const pixels = (style?: Record<string, unknown>) =>
+      gridType.build(payload, gridType.params.parse({ query, style }), ctx).scene.rasters[0]!.pixels
+    expect(pixels({ colormap: "magma" })).not.toEqual(pixels())
+  })
+
+  it("refuses an unknown colormap and an inverted range", () => {
+    expect(() => gridType.params.parse({ style: { colormap: "unknown" } })).toThrow()
+    expect(() => gridType.params.parse({ query: { range: [10, 5] } })).toThrow()
+    expect(gridType.params.parse({ query: { range: [5, 5] } }).query.range).toEqual([5, 5])
   })
 
   it("makes masked cells transparent", () => {
@@ -186,16 +199,6 @@ describe("grid layer type", () => {
     )
     expect(gridType.params.safeParse({ query: { nope: 1 } }).success).toBe(false)
     expect(gridType.params.safeParse({ form: "choropleth" }).success).toBe(false)
-  })
-
-  it("maps its file source to files and round-trips a definition", () => {
-    const { definition } = payloadOf("grid.cells") as PayloadOf<"grid">
-    const instance = instanceOfDefinition("a", definition)
-    expect(instance.source).toEqual({
-      kind: "file",
-      path: "files" in definition ? definition.files[0] : undefined,
-    })
-    expect(definitionOf(instance)).toEqual(definition)
   })
 
   it("refuses a payload of another kind", () => {

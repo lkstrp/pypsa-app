@@ -1,81 +1,49 @@
-/** The project's Map tab: the board's layers stacked over the shared basemap. */
-import { useEffect, useMemo, useState } from "react"
+/** A map document's tab: its layers stacked, bottom-first, over the shared basemap. */
+import { useMemo, useRef } from "react"
+import { sameViewport, type Viewport } from "@/components/map"
 import { Button } from "@/components/ui/button"
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty"
 import { Spinner } from "@/components/ui/spinner"
-import {
-  useBoard,
-  useProject,
-  useProjectRuns,
-  useRemoveBoardEntry,
-  useReorderBoard,
-} from "@/lib/api/queries"
-import { canEdit } from "@/lib/roles"
-import { useIsDark } from "@/lib/theme"
-import { useAuth } from "@/stores/auth"
+import { useMap } from "@/lib/api/queries"
 import { useDescriptor, useTabField } from "@/workspace"
+import { useMapDoc } from "./doc"
+import { AddLayerPicker } from "./AddLayerPicker"
 import { EmptyMap } from "./EmptyMap"
-import { LayerPanel } from "./LayerPanel"
+import { LayerSheet } from "./LayerSheet"
+import { LegendCard } from "./LegendCard"
 import { MapStage } from "./MapStage"
-import { POLL_MS } from "./layers/chart-query"
-import { resolveLayers } from "./layers/resolve"
-import { LAYER_TYPES } from "./layers/registry"
-import { useLayerStates } from "./layers/use-layer-states"
-import { boardInstances, buildRows } from "./model"
-
-const NO_SELECTION: ReadonlySet<string> = new Set()
+import { useHasLayersView, useMapUi } from "./ui"
+import { useMapLayers } from "./use-map-layers"
 
 export default function MapTab() {
-  const { projectId } = useDescriptor("map")
-  const isDark = useIsDark()
-  const { data: project } = useProject(projectId)
-  const editable = !!project && canEdit(project.effective_role)
+  const { projectId, mapId } = useDescriptor("map")
+  const { error, isPending, refetch } = useMap(mapId, { throwOnError: false })
+  const { spec, editable, update } = useMapDoc(mapId)
+  const { openPicker, selected, sheet, legend, pick, setSheet, setLegend } = useMapUi(mapId)
+  const hasLayersView = useHasLayersView(mapId)
+  const addButton = useRef<HTMLButtonElement>(null)
   const [cam, setCam] = useTabField("cam")
-  const [off, setOff] = useTabField("off")
-  const [alpha, setAlpha] = useTabField("alpha")
-  const [panel, setPanel] = useTabField("panel")
-  const [poll, setPoll] = useState(false)
-  const {
-    data: board,
-    error,
-    isPending,
-    refetch,
-  } = useBoard(projectId, "map", projectId, {
-    throwOnError: false,
-    refetchInterval: poll ? POLL_MS : false,
-  })
-  const { runsEnabled } = useAuth()
-  const { data: runs } = useProjectRuns(projectId, {
-    enabled: runsEnabled,
-    throwOnError: false,
-  })
-  const remove = useRemoveBoardEntry(projectId, "map", projectId)
-  const reorder = useReorderBoard(projectId, "map", projectId)
+  // The engine's first report is its own fit, never a user move.
+  const reported = useRef(false)
 
-  const instances = useMemo(
-    () => (board ? boardInstances(board, off, alpha) : []),
-    [board, off, alpha],
+  const { layers, groups, bounds, rows, states } = useMapLayers(
+    spec,
+    projectId,
+    editable ? update : undefined,
   )
-  const states = useLayerStates(LAYER_TYPES, instances, { projectId, version: board?.version })
-  const { layers, groups, bounds } = useMemo(
+  const selectedRow = rows.find((r) => r.id === selected)
+  const stageRows = useMemo(
     () =>
-      resolveLayers(LAYER_TYPES, instances, states, {
-        isDark,
-        time: null,
-        selection: NO_SELECTION,
-        interaction: "pan",
-      }),
-    [instances, states, isDark],
+      rows.map((r) => ({
+        entryId: r.id,
+        title: r.name,
+        file: r.instance.source.path,
+      })),
+    [rows],
   )
-  const rows = useMemo(() => (board ? buildRows(board, layers) : []), [board, layers])
 
-  const busy = Object.values(states).some(
-    (s) => s.kind === "state" && (s.code === "filling" || s.code === "live"),
-  )
-  useEffect(() => setPoll(busy), [busy])
-
-  if (isPending) return <Spinner className="py-16" />
-  if (!board) {
+  if (!spec) {
+    if (isPending) return <Spinner className="py-16" />
     return (
       <Empty>
         <EmptyHeader>
@@ -89,28 +57,71 @@ export default function MapTab() {
     )
   }
 
+  const given = cam ?? spec.camera ?? null
+  const onViewport = (view: Viewport) => {
+    setCam(view)
+    const first = !reported.current
+    reported.current = true
+    // A report equal to the viewport we passed is the engine landing on it, not a user move.
+    if (
+      editable &&
+      !first &&
+      !sameViewport(view, given) &&
+      !sameViewport(view, spec.camera ?? null)
+    )
+      update((s) => ({
+        ...s,
+        camera: { center: [view.center[0], view.center[1]], zoom: view.zoom },
+      }))
+  }
+
+  const sheetOpen = sheet && !!selectedRow
+  const legendCard =
+    selectedRow?.legend && !sheetOpen ? (
+      <LegendCard
+        name={selectedRow.name}
+        legend={selectedRow.legend}
+        open={legend}
+        onOpenChange={setLegend}
+      />
+    ) : undefined
+
   return (
-    <MapStage
-      rows={rows}
-      layers={layers}
-      groups={groups}
-      bounds={bounds}
-      viewport={cam}
-      onViewport={setCam}
-      panel={panel}
-      onPanel={setPanel}
-      empty={<EmptyMap projectId={projectId} runId={runs?.data[0]?.id} />}
-      renderPanel={(close) => (
-        <LayerPanel
-          rows={rows}
-          editable={editable}
-          onToggle={(id) => setOff(off.includes(id) ? off.filter((o) => o !== id) : [...off, id])}
-          onOpacity={(id, v) => setAlpha({ ...alpha, [id]: v })}
-          onRemove={(id) => remove.mutate(id)}
-          onReorder={(topFirst) => reorder.mutate({ entry_ids: [...topFirst].reverse() })}
-          onClose={close}
-        />
-      )}
-    />
+    <>
+      <div className="@container absolute inset-0 flex">
+        <div className="relative min-w-0 flex-1">
+          <MapStage
+            rows={stageRows}
+            layers={layers}
+            groups={groups}
+            bounds={bounds}
+            viewport={given}
+            onViewport={onViewport}
+            onPick={pick}
+            onShowSheet={selectedRow && !sheetOpen ? () => setSheet(true) : undefined}
+            legendCard={legendCard}
+            empty={<EmptyMap buttonRef={addButton} onAdd={() => openPicker({ mode: "add" })} />}
+          />
+        </div>
+        {/* Beside the map from @3xl; narrower, it floats inset and ends above the bottom-centre pill.
+            A split pane can be 511.5px wide, so a 512px (@lg) threshold is missed by half a pixel. */}
+        {sheetOpen && (
+          <div
+            data-slot="layer-sheet"
+            className="absolute top-2 right-2 bottom-20 z-sticky w-72 max-w-full overflow-hidden bg-popover @3xl:static @3xl:z-auto @3xl:m-2 @3xl:ml-0 @3xl:shrink-0"
+          >
+            <LayerSheet
+              key={selectedRow.id}
+              mapId={mapId}
+              row={selectedRow}
+              state={states[selectedRow.id] ?? { kind: "pending" }}
+              onClose={() => setSheet(false)}
+            />
+          </div>
+        )}
+      </div>
+      {/* The Layers view hosts the picker when it is mounted; with the sidebar collapsed the tab does. */}
+      {!hasLayersView && <AddLayerPicker projectId={projectId} mapId={mapId} anchor={addButton} />}
+    </>
   )
 }

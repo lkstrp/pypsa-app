@@ -8,8 +8,7 @@ import type { PayloadOf } from "@/features/charts/compilers/types"
 import { compileOptions, fixture } from "@/features/charts/compilers/test-fixtures"
 import { POINT_MIN_RADIUS_PX, lineWidths } from "@/features/charts/geo-style"
 import { parseColor } from "@/lib/registry/colour"
-import type { ChartDefinition, Schemas } from "@/lib/api/types"
-import { definitionOf, instanceOfDefinition } from "./chart-query"
+import type { Schemas } from "@/lib/api/types"
 import { geometryQuery, geometryType } from "./geometry"
 
 function payloadOf(name: string): MapPayload {
@@ -127,26 +126,6 @@ describe("geometry layer type", () => {
       expect(geometryType.params.safeParse({ form }).success).toBe(true)
     expect(geometryType.params.safeParse({ form: "cells" }).success).toBe(false)
     expect(geometryType.params.safeParse({ query: { nope: 1 } }).success).toBe(false)
-  })
-
-  it("maps its file source to files and round-trips a definition", () => {
-    const { definition } = payloadOf("geometry.points") as PayloadOf<"geometry">
-    const instance = instanceOfDefinition("a", definition)
-    expect(instance.source).toEqual({
-      kind: "file",
-      path: "files" in definition ? definition.files[0] : undefined,
-    })
-    expect(definitionOf(instance)).toEqual(definition)
-  })
-
-  it("round-trips a joined geometry definition with the join file as files[1]", () => {
-    const definition = {
-      source: "geometry",
-      form: "choropleth",
-      files: ["geo/regions.geojson", "tables/values.csv"],
-      query: { join: { file: "tables/values.csv", on: "id", value: "v", aggregate: "sum" } },
-    } as unknown as ChartDefinition
-    expect(definitionOf(instanceOfDefinition("a", definition))).toEqual(definition)
   })
 
   it("refuses a payload of another kind", () => {

@@ -7,7 +7,8 @@ import type { ChartRefPart } from "@/lib/api/types"
 import { kindOf, tabHref } from "@/workspace"
 
 export function ChartRefCard({ part }: { part: ChartRefPart }) {
-  const { desc, section } = scopeTab(part.scope_kind, part.project_id, part.scope_id)
+  const tab = scopeTab(part.scope_kind, part.project_id, part.scope_id)
+  const { desc, section } = tab
   const href = tabHref(desc, { section })
   const label = kindOf(desc).sections.find((s) => s.id === section)?.label ?? section
   return (

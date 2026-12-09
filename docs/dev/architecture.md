@@ -283,6 +283,7 @@ Queries, commits and refusals belong to a service; a route returns what one serv
 - `boards.py`: A project's boards: read, add a figure, reorder, hide a figure, restore a slot.
 - `charts.py`: Charts: stateless renders of an inline definition over a project's networks.
 - `feedback.py`: User-facing feedback routes: rate/clear a message's thumb, submit a report.
+- `maps.py`: Map document CRUD.
 - `me.py`: The current user's wallet and usage.
 - `models.py`: The model registry: the registered models and their card metadata.
 - `project_members.py`: Project-membership routes: list, add, change role, remove, and search for a user to add. Mounted alongside `projects.router`, so the guard ladder and 404-before-403 semantics come from the same `require_project` dependency; the owner gate sits in each service.
@@ -351,6 +352,7 @@ SQLAlchemy tables, their enums and the declarative base, one module per domain.
 - `base.py`: The declarative base and the column helpers every table module shares.
 - `boards.py`: Board entries: the figures a user pinned or hid on a record's board.
 - `infra.py`: The job queue, worker instances and runtime settings.
+- `maps.py`: Map documents.
 - `metering.py`: The usage ledger.
 - `networks.py`: Conversion verdicts on a project's network source files.
 - `projects.py`: Projects and their members.
@@ -393,6 +395,7 @@ Pydantic schemas for API request/response models.
 - `exec.py`: Models for per-call execution: exec limits, records and the project payload.
 - `feedback.py`: Feedback request and response schemas: turn ratings and general reports.
 - `json_value.py`: The JSON value type shared by the study and chart schemas.
+- `maps.py`: Map document schemas: a named, stored layer stack and its camera.
 - `models.py`: The registry listing's wire shape, shared by the models route and the agent tool.
 - `network.py`: Network response schemas
 - `project.py`: Project request and response schemas
@@ -569,6 +572,14 @@ Nothing here is per-metric. A new engine metric reaches the map without a change
 - `geo.py`: The map's payload, one bus carrier's locations, branches, units and conversions.
 - `snapshots.py`: The whole snapshot axis the map's time strip scrubs over.
 - `values.py`: One map source's numbers: a statistic (`s:<metric>`) or an attribute.
+
+### src/pypsa_app/backend/services/maps
+
+Map documents: the row, its lock and the layer validation.
+
+- `document.py`: The map document: its row, its lock and its responses.
+- `layers.py`: Layer validation: each layer becomes a chart definition, the Python mirror of the frontend ``definitionOf`` in ``features/map/layers/chart-query.ts``.
+- `render.py`: Rendering a map layer: its chart, the hash of what it read, or the source that is gone, and the sources a layer can be pointed at.
 
 ### src/pypsa_app/backend/services/metering
 
@@ -949,7 +960,7 @@ Import from `recordstats`, not from its submodules. Names load on first use, so 
 - `charts`: The chart feature: `ChartView` posts a definition to the stateless render route and compiles the typed payload into an ECharts option; `ChartPill` and `ChartFrame` wrap it for a report node or chat part.
 - `feedback`: The feedback domain's public surface: the turn thumbs, embedded in ChatMessage's action row, and the admin Feedback tab, embedded in AdminPage like every other resource tab. The Send-feedback dialog is reached only through the shell's own dynamic import() instead, so that lazy chunk keeps splitting.
 - `instance-settings`: The instance settings page, one component mounted by the admin page and the settings dialog.
-- `map`: The map feature: the project Map tab's explorer kind, the stage, the "Open on map" dialog and the input-layer scene converter. This barrel exports the kind, `AddToMap`, `OpenOnMap` and `MapActions`. The stage, the dialog and the scene stay out of it so maplibre stays out of the eager chunks.
+- `map`: The map feature: the project Map tab's explorer kind, the stage and the input-layer scene converter. This barrel exports only the kind; the stage and the scene stay out of it so maplibre stays out of the eager chunks.
 - `projects`: The projects domain's public surface is the routed list page, the workdir tree, and the new-project hook. The project dialogs and the shell's project confirm stay off this barrel, reached only through the shell's own dynamic import() (shell/AppDialogs.tsx), so that lazy chunk keeps splitting.
 - `reports`: The reports domain's public surface is the tab. The shell's report confirms stay off this barrel, reached only through shell/AppDialogs.tsx's own dynamic import(), so that lazy chunk keeps splitting.
 - `runs`: The runs domain's public surface is the chip other domains embed and run-completion notices. RunPage and the shell's run confirms stay off this barrel, reached only through their own dynamic import() so those lazy chunks keep splitting (RunPage is the run tab's content).

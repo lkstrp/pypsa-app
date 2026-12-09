@@ -17,6 +17,7 @@ export function createRegistry(types: LayerType<any, any>[]): LayerRegistry {
       params: type.params,
       visible: z.boolean(),
       opacity: z.number().min(0).max(1).optional(),
+      name: z.string().optional(),
     }),
   )
   if (branches.length === 0) throw new Error("A layer registry needs at least one type")
@@ -33,6 +34,8 @@ export function createRegistry(types: LayerType<any, any>[]): LayerRegistry {
 
   return {
     get,
+    typesFor: (source) => types.filter((t) => t.accepts(source)).map((t) => t.id),
+    inferType: (source) => types.find((t) => t.accepts(source))?.id ?? null,
     defaults: (type) => get(type).params.parse({}),
     parse: (raw) => instanceSchema.parse(raw),
     instanceSchema,

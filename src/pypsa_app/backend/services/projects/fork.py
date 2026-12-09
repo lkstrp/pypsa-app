@@ -13,6 +13,7 @@ from sqlalchemy import select
 
 from pypsa_app.backend.models import (
     BoardEntry,
+    MapDocument,
     NetworkSourceVerdict,
     Report,
 )
@@ -85,10 +86,17 @@ def copy_project(
     id_map.add(source.id, project.id)
 
     reports = db.scalars(select(Report).where(Report.project_id == source.id)).all()
+    maps = db.scalars(
+        select(MapDocument).where(MapDocument.project_id == source.id)
+    ).all()
     entries = db.scalars(
         select(BoardEntry).where(BoardEntry.project_id == source.id)
     ).all()
-    for row_id in (*(r.id for r in reports), *(e.id for e in entries)):
+    for row_id in (
+        *(r.id for r in reports),
+        *(m.id for m in maps),
+        *(e.id for e in entries),
+    ):
         id_map.add(row_id, uuid.uuid4())
 
     for report in reports:
@@ -101,6 +109,17 @@ def copy_project(
                 markdown=id_map.remap(report.markdown),
                 created_at=report.created_at,
                 updated_at=report.updated_at,
+            )
+        )
+    for doc in maps:
+        db.add(
+            MapDocument(
+                id=_as_uuid(id_map.get(doc.id)),
+                project_id=project.id,
+                name=doc.name,
+                spec=id_map.remap(doc.spec),
+                created_at=doc.created_at,
+                updated_at=doc.updated_at,
             )
         )
     for entry in entries:

@@ -3,14 +3,19 @@ import { z } from "zod"
 import { queryOptions } from "@tanstack/react-query"
 import { createRegistry } from "./registry-core"
 import { fileSource } from "./source"
-import type { LayerType } from "./contract"
+import type { LayerLoad, LayerType } from "./contract"
 
 const fake: LayerType<{ gain: number; label: string }, number> = {
   id: "fake",
   label: "Fake",
   source: fileSource,
   params: z.strictObject({ gain: z.number().default(2), label: z.string().default("x") }),
-  load: (_s, _p, ctx) => queryOptions({ queryKey: ["fake", ctx.projectId], queryFn: () => 1 }),
+  accepts: (s) => s.path.endsWith(".nc"),
+  load: (_s, _p, ctx) =>
+    queryOptions<LayerLoad<number>>({
+      queryKey: ["fake", ctx.projectId],
+      queryFn: () => ({ state: "ready", hash: "h", data: 1 }),
+    }),
   build: () => ({
     scene: { kind: "raster" } as never,
     bounds: null,
@@ -37,6 +42,11 @@ describe("layer registry", () => {
 
   it("accepts a valid instance", () => {
     expect(registry.parse(valid).params).toEqual({ gain: 3, label: "x" })
+  })
+
+  it("accepts a name on the instance but not in params", () => {
+    expect(registry.parse({ ...valid, name: "Wind" }).name).toBe("Wind")
+    expect(() => registry.parse({ ...valid, params: { name: "Wind" } })).toThrow(z.ZodError)
   })
 
   it("rejects bad instances", () => {

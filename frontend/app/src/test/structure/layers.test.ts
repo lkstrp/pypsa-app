@@ -132,7 +132,7 @@ const ALLOWED_THROW_OPT_OUT = [
   "features/networks/kind.ts",
   "features/runs/kind.ts",
   "features/map/kind.ts",
-  "features/map/MapWatch.tsx",
+  "features/map/doc.ts",
   "features/reports/kind.ts",
   "features/runs/RunStatusGlyph.tsx",
   "features/runs/RunChip.tsx",

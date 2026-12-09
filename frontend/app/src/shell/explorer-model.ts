@@ -8,6 +8,7 @@ import {
   type ExplorerCtx,
   type ExplorerGroupSpec,
   type LinkRef,
+  type Renaming,
   type RowMenuItem,
   type TabDescriptor,
   type TabKind,
@@ -35,6 +36,7 @@ export interface ExplorerInput {
   foldedGroups: Readonly<Record<string, boolean>>
   canEdit: boolean
   open(desc: TabDescriptor): void
+  startRename(renaming: Renaming): void
   queryClient: QueryClient
   activeKey: string | undefined
   source: LinkSource | null
@@ -87,7 +89,7 @@ export interface ExplorerSectionModel {
   badge: { active: number; failed: boolean } | null
   actions: RowMenuItem[]
   body:
-    | { state: "empty"; message: string }
+    | { state: "empty"; message: string; action?: { label: string; run(): void } }
     | { state: "loading" }
     | {
         state: "rows"
@@ -115,6 +117,7 @@ export function buildExplorer(input: ExplorerInput): ExplorerSectionModel[] {
     projectId: input.projectId,
     canEdit: input.canEdit,
     open: input.open,
+    startRename: input.startRename,
     queryClient: input.queryClient,
   }
 
@@ -225,7 +228,17 @@ export function buildExplorer(input: ExplorerInput): ExplorerSectionModel[] {
       actions: explorer.categoryActions(ctx),
       body:
         items && items.length === 0 && explorer.empty
-          ? { state: "empty" as const, message: explorer.empty }
+          ? {
+              state: "empty" as const,
+              message: explorer.empty,
+              action:
+                explorer.emptyAction && input.canEdit
+                  ? {
+                      label: explorer.emptyAction.label,
+                      run: () => explorer.emptyAction!.run(ctx),
+                    }
+                  : undefined,
+            }
           : specs === null
             ? { state: "loading" as const }
             : {

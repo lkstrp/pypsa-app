@@ -407,6 +407,7 @@ describe("key structure over lib/api/queries sources", () => {
       "boardKeys",
       "chartKeys",
       "feedbackKeys",
+      "mapKeys",
       "meKeys",
       "modelKeys",
       "networkKeys",

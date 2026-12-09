@@ -47,6 +47,7 @@ export {
   type FieldPatch,
   type ResolvedTab,
 } from "./codec"
+export { finishRename, useRenameStore, type Renaming } from "./rename"
 export {
   activeEntry,
   focusedGroup,

@@ -1,12 +1,11 @@
-/** The map stage shared by the Map tab and the Open on map dialog. */
-import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react"
+/** The map stage of the Map tab. */
+import { useMemo, useRef, useState, type ReactNode } from "react"
 import {
   MapCanvas,
   type MapCanvasHandle,
   type Bounds,
   type SceneGroup,
   type SceneHover,
-  type MapCanvasProps,
   type Viewport,
 } from "@/components/map"
 import { useVersion } from "@/lib/api/queries"
@@ -14,26 +13,15 @@ import { LayersHover } from "./LayersHover"
 import { LayersPalette } from "./LayersPalette"
 import type { ResolvedLayer } from "./layers/resolve"
 import { routeHover } from "./layers/resolve"
-import type { HoverBlock, LayerRow } from "./model"
-
-/** Tailwind `@3xl` container breakpoint, below which the panel collapses to an overlay. */
-const NARROW_PX = 768
+import type { HoverBlock } from "./model"
 
 const noop = () => {}
 
-/** True while the element is narrower than the `@3xl` breakpoint. */
-function useNarrow(ref: { current: HTMLElement | null }) {
-  const [narrow, setNarrow] = useState(false)
-  useLayoutEffect(() => {
-    const el = ref.current
-    if (!el) return
-    const measure = () => setNarrow(el.clientWidth > 0 && el.clientWidth < NARROW_PX)
-    measure()
-    const observer = new ResizeObserver(measure)
-    observer.observe(el)
-    return () => observer.disconnect()
-  }, [ref])
-  return narrow
+/** What the stage needs of a layer to title its hover block. */
+export interface StageRow {
+  entryId: string
+  title: string
+  file: string
 }
 
 /** Fills its nearest positioned ancestor. */
@@ -44,13 +32,12 @@ export function MapStage({
   bounds,
   viewport,
   onViewport,
-  onPick = noop,
-  panel,
-  onPanel,
-  renderPanel,
+  onPick,
+  onShowSheet,
+  legendCard,
   empty,
 }: {
-  rows: LayerRow[]
+  rows: StageRow[]
   /** The resolved layers behind `rows`, for routing hover. */
   layers: ResolvedLayer[]
   groups: SceneGroup[]
@@ -58,23 +45,19 @@ export function MapStage({
   bounds: Bounds | null
   viewport: Viewport | null
   onViewport(viewport: Viewport): void
-  onPick?: MapCanvasProps["onPick"]
-  /** Whether the panel is open on a wide frame, a narrow frame keeps its own sheet state. */
-  panel: boolean
-  onPanel(open: boolean): void
-  /** The panel to show, given the callback that closes it. */
-  renderPanel(close: () => void): ReactNode
-  /** Shown instead of the overlay when `rows` is empty. */
+  /** A click on a drawn element, with the layer it belongs to. */
+  onPick(layerId: string): void
+  /** Opens the properties sheet; the palette shows its button only while this is given. */
+  onShowSheet?(): void
+  /** The selected layer's legend card, shown bottom-left on the canvas. */
+  legendCard?: ReactNode
+  /** Shown over the canvas when `rows` is empty; the basemap controls stay. */
   empty?: ReactNode
 }) {
   const { data: version } = useVersion({ throwOnError: false })
   const [hover, setHover] = useState<SceneHover | null>(null)
   const handle = useRef<MapCanvasHandle>(null)
   const frame = useRef<HTMLDivElement>(null)
-  const narrow = useNarrow(frame)
-  const [sheet, setSheet] = useState(false)
-  const shown = narrow ? sheet : panel
-  const setShown = narrow ? setSheet : onPanel
   const styleUrls = useMemo(
     () => ({
       light: version?.map_style_url || null,
@@ -99,39 +82,37 @@ export function MapStage({
         fitBounds={bounds}
         groups={groups}
         styleUrls={styleUrls}
-        onPick={onPick}
+        onPick={(pick) => {
+          if (pick?.layer !== undefined) onPick(pick.layer)
+        }}
         onLasso={noop}
         onViewport={onViewport}
         onHover={setHover}
         handleRef={handle}
       >
-        {rows.length === 0 ? (
-          empty
-        ) : (
-          <div className="@container pointer-events-none absolute inset-0 z-raised">
-            <div className="absolute inset-y-2 right-2 z-sticky flex flex-col items-end gap-2">
-              {shown && renderPanel(() => setShown(false))}
-            </div>
-            {hover && (
-              <LayersHover
-                blocks={blocks}
-                x={hover.x}
-                y={hover.y}
-                frame={{
-                  width: frame.current?.clientWidth ?? 0,
-                  height: frame.current?.clientHeight ?? 0,
-                }}
-              />
-            )}
-            <div className="pointer-events-auto">
-              <LayersPalette
-                panel={shown}
-                onShow={() => setShown(true)}
-                onFit={() => handle.current?.fit()}
-              />
-            </div>
+        {rows.length === 0 && empty}
+        <div className="@container pointer-events-none absolute inset-0 z-raised">
+          {legendCard && (
+            <div className="absolute bottom-16 left-2 z-sticky max-md:bottom-20">{legendCard}</div>
+          )}
+          {hover && (
+            <LayersHover
+              blocks={blocks}
+              x={hover.x}
+              y={hover.y}
+              frame={{
+                width: frame.current?.clientWidth ?? 0,
+                height: frame.current?.clientHeight ?? 0,
+              }}
+            />
+          )}
+          <div className="pointer-events-auto">
+            <LayersPalette
+              onShowSheet={onShowSheet}
+              onFit={rows.length > 0 ? () => handle.current?.fit() : undefined}
+            />
           </div>
-        )}
+        </div>
       </MapCanvas>
     </div>
   )

@@ -1,12 +1,20 @@
 /** The Map tab composed over a recording stand-in for the engine. */
-import { isDeepStrictEqual } from "node:util"
-import { act, screen, waitFor, within } from "@testing-library/react"
+import { act, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { MapCanvasProps, ScenePick } from "@/components/map"
-import type { Board, BoardFigure, ChartRenderResponse } from "@/lib/api/types"
-import { PROJECT, RUN, LIST_META, renderApp, stubFetch, type FetchStub } from "@/test/query-harness"
+import type { ChartRenderResponse, MapLayerSpec, MapResponse, MapSpec } from "@/lib/api/types"
+import {
+  PROJECT,
+  renderApp,
+  stubFetch,
+  testQueryClient,
+  type FetchStub,
+} from "@/test/query-harness"
 import { TabProvider, useTabStore, type TabEntry } from "@/workspace"
+import { useMapDocStore } from "./doc"
+import { layerSpecOf } from "./layer-fixture"
+import { useMapUiStore } from "./ui"
 import MapTab from "./MapTab"
 
 const canvas = vi.hoisted(() => ({ props: null as MapCanvasProps | null }))
@@ -32,25 +40,20 @@ const fixture = (name: string): ChartRenderResponse => {
   return hit[1]
 }
 
-const KEY = "map:p1"
+const KEY = "m1"
+const FIXTURES = ["grid.cells", "geometry.points"]
+const BOUNDS = { west: 0, south: 0, east: 1, north: 1 }
 
-const figure = (name: string, title: string): BoardFigure => ({
-  entry_id: `e-${name}`,
-  title,
-  gist: null,
-  origin: "asked",
-  slug: null,
-  definition: fixture(name).definition,
-})
+const layer = (name: string, extra: Partial<MapLayerSpec> = {}): MapLayerSpec =>
+  layerSpecOf(`e-${name}`, fixture(name).definition, extra)
 
-const board = (figures: BoardFigure[]): Board => ({
-  figures,
-  hidden: [],
-  name: "Map",
-  scope_id: "p1",
-  scope_kind: "map",
-  skipped: [],
-  version: "v1",
+const mapOf = (spec: Partial<MapSpec> = {}): MapResponse => ({
+  id: "m1",
+  name: "Plan",
+  project_id: "p1",
+  spec: { version: 1, layers: [], ...spec },
+  created_at: "2026-08-04T10:00:00",
+  updated_at: "2026-08-04T10:00:00",
 })
 
 const stored = () =>
@@ -66,20 +69,21 @@ function Harness() {
 }
 
 let http: FetchStub
+const puts = () => http.requests.filter((r) => r.method === "PUT")
 
 function setup(
-  figures: BoardFigure[],
+  spec: Partial<MapSpec> = {},
   opts: {
     role?: "viewer" | "editor"
-    runs?: boolean
-    filling?: boolean
     fail?: boolean
+    missing?: string[] /* fixture names */
+    fields?: Record<string, string>
   } = {},
 ) {
   const entry: TabEntry = {
     key: KEY,
-    desc: { kind: "map", projectId: "p1" },
-    state: { fields: {}, scratch: {} },
+    desc: { kind: "map", projectId: "p1", mapId: "m1" },
+    state: { fields: opts.fields ?? {}, scratch: {} },
   }
   useTabStore.setState({
     activeProjectId: "p1",
@@ -92,62 +96,71 @@ function setup(
   })
   http.route("/api/v1/projects/p1", {
     ...PROJECT,
+    id: "p1",
     effective_role: opts.role ?? "editor",
   })
-  if (opts.fail) http.route("/api/v1/projects/p1/boards/map", { detail: "boom" }, 500)
-  else http.route("/api/v1/projects/p1/boards/map", board(figures))
-  http.route("/api/v1/runs/", {
-    data: opts.runs ? [{ ...RUN, id: "r9" }] : [],
-    meta: { ...LIST_META },
+  if (opts.fail) http.route("/api/v1/maps/m1", { detail: "boom" }, 500)
+  else
+    http.route("/api/v1/maps/m1", (req: { method: string }) =>
+      req.method === "PUT" ? { ...mapOf(spec), updated_at: "2026-08-04T10:00:05" } : mapOf(spec),
+    )
+  http.route("/api/v1/maps/layers/render", (req: { body: unknown }) => {
+    // The render body carries the source, not the layer id, so a fixture is found by its path.
+    const { source } = (req.body as { layer: MapLayerSpec }).layer
+    const name = FIXTURES.find((n) => layer(n).source.path === source.path)!
+    if (opts.missing?.includes(name)) return { state: "missing", path: source.path }
+    return { state: "ready", hash: "h", chart: fixture(name) }
   })
-  const render = (req: { body: unknown }) => {
-    const def = (req.body as { definition: BoardFigure["definition"] }).definition
-    const hit = figures.find((f) => isDeepStrictEqual(f.definition, def))
-    return fixture(hit?.entry_id.slice(2) ?? "")
-  }
-  if (opts.filling) {
-    http.route("/api/v1/charts/render", { detail: "x", state: "filling", path: "pts.csv" }, 409)
-  } else http.route("/api/v1/charts/render", render)
-  renderApp(<Harness />, { stub: http, auth: { version: { runs_enabled: true } } })
+  renderApp(<Harness />, { stub: http, client: testQueryClient() })
 }
 
 beforeEach(() => {
   canvas.props = null
   useTabStore.setState(useTabStore.getInitialState())
+  useMapDocStore.setState(useMapDocStore.getInitialState())
+  useMapUiStore.setState(useMapUiStore.getInitialState())
   http = stubFetch()
 })
 
 describe("MapTab", () => {
-  it("names the action in the empty state and links the latest run", async () => {
-    setup([], { runs: true })
-    expect(await screen.findByText(/Add to map/)).toBeInTheDocument()
-    expect(await screen.findByRole("link", { name: /Open the latest run/ })).toHaveAttribute(
-      "href",
-      expect.stringContaining("r9"),
-    )
+  it("opens the add-layer picker from the empty map when no Layers view is mounted", async () => {
+    http.route("/api/v1/maps/sources", {
+      networks: [{ name: "base", path: "networks/base.nc" }],
+      run_files: [],
+      project_files: [],
+    })
+    setup({ layers: [] })
+    await userEvent.click(await screen.findByRole("button", { name: "Add a layer" }))
+    expect(await screen.findByPlaceholderText("Search sources…")).toBeInTheDocument()
+    expect(await screen.findByText("base")).toBeInTheDocument()
+    expect(useMapUiStore.getState().byMap.m1?.picker).toEqual({ mode: "add" })
   })
 
-  it("has no run button when the project has no run", async () => {
-    setup([])
-    await screen.findByText(/Add to map/)
-    expect(screen.queryByRole("link", { name: /latest run/ })).not.toBeInTheDocument()
+  it("keeps the basemap control on an empty map, without Fit", async () => {
+    setup({ layers: [] })
+    expect(await screen.findByRole("button", { name: "Basemap" })).toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: "Fit" })).not.toBeInTheDocument()
   })
 
-  it("renders layers top-first with file chips", async () => {
-    setup([figure("grid.cells", "Wind"), figure("geometry.points", "Plants")])
-    const rows = await screen.findAllByRole("listitem")
-    expect(rows).toHaveLength(2)
-    expect(rows[0]).toHaveTextContent("Plants")
-    expect(rows[1]).toHaveTextContent("Wind")
-    expect(rows[1]).toHaveTextContent("cells.nc")
-    await waitFor(() => expect(canvas.props!.groups![0]!.scene.rasters).toHaveLength(1))
+  it("draws a stored spec's layers bottom-first", async () => {
+    setup({ layers: [layer("grid.cells"), layer("geometry.points")] })
+    await waitFor(() => expect(canvas.props?.groups).toHaveLength(2))
+    expect(canvas.props!.groups!.map((g) => g.id)).toEqual(["e-grid.cells", "e-geometry.points"])
     expect(canvas.props!.interleaved).toBe(true)
     expect(canvas.props!.groups![0]!.pick).toBe("stack")
   })
 
+  it("does not draw a layer whose source is missing", async () => {
+    setup({ layers: [layer("grid.cells"), layer("geometry.points")] }, { missing: ["grid.cells"] })
+    await waitFor(() => expect(canvas.props?.groups).toHaveLength(1))
+    expect(canvas.props!.groups![0]!.id).toBe("e-geometry.points")
+  })
+
   it("shows one hover block per layer where two overlap", async () => {
-    setup([figure("grid.cells", "Wind"), figure("geometry.points", "Plants")])
-    await waitFor(() => expect(canvas.props!.groups).toHaveLength(2))
+    setup({
+      layers: [layer("grid.cells", { name: "Wind" }), layer("geometry.points", { name: "Plants" })],
+    })
+    await waitFor(() => expect(canvas.props?.groups).toHaveLength(2))
     const picks = [
       { kind: "shape", id: "0", layer: "e-geometry.points" },
       { kind: "cell", id: "grid", layer: "e-grid.cells", column: 0, row: 0 },
@@ -158,66 +171,156 @@ describe("MapTab", () => {
     expect(card).toHaveTextContent("Wind")
   })
 
-  it("writes off when the eye is pressed", async () => {
-    setup([figure("grid.cells", "Wind")])
-    await userEvent.click(await screen.findByRole("button", { name: "Hide Wind" }))
-    expect(stored().state.fields.off).toBe("e-grid.cells")
-    expect(await screen.findByRole("button", { name: "Show Wind" })).toBeInTheDocument()
+  describe("selection", () => {
+    const pickOf = (id: string) =>
+      ({ kind: "cell", id: "grid", layer: id, column: 0, row: 0 }) as ScenePick
+    const two = () => setup({ layers: [layer("grid.cells"), layer("geometry.points")] })
+
+    it("selects the layer a canvas pick belongs to and shows its legend card", async () => {
+      two()
+      await waitFor(() => expect(canvas.props?.groups).toHaveLength(2))
+      expect(screen.queryByRole("region", { name: "Legend card" })).not.toBeInTheDocument()
+      act(() => canvas.props!.onPick(pickOf("e-grid.cells"), { shift: false }))
+      expect(useMapUiStore.getState().byMap.m1?.selected).toBe("e-grid.cells")
+      expect(await screen.findByRole("region", { name: "Legend card" })).toBeInTheDocument()
+    })
+
+    it("ignores a click on empty canvas", async () => {
+      two()
+      await waitFor(() => expect(canvas.props?.groups).toHaveLength(2))
+      act(() => canvas.props!.onPick(null, { shift: false }))
+      expect(useMapUiStore.getState().byMap.m1?.selected ?? null).toBeNull()
+    })
+
+    it("reopens a collapsed legend card on a pick and leaves the sheet as it was", async () => {
+      two()
+      await waitFor(() => expect(canvas.props?.groups).toHaveLength(2))
+      act(() => canvas.props!.onPick(pickOf("e-grid.cells"), { shift: false }))
+      await userEvent.click(await screen.findByRole("button", { name: "Collapse legend" }))
+      expect(screen.getByRole("button", { name: "Expand legend" })).toBeInTheDocument()
+      act(() => canvas.props!.onPick(pickOf("e-geometry.points"), { shift: false }))
+      expect(await screen.findByRole("button", { name: "Collapse legend" })).toBeInTheDocument()
+      expect(useMapUiStore.getState().byMap.m1?.sheet).toBe(false)
+      expect(screen.queryByRole("complementary", { name: "Layer properties" })).toBeNull()
+    })
+
+    it("overlays the sheet on a narrow frame instead of squeezing the map", async () => {
+      two()
+      await waitFor(() => expect(canvas.props?.groups).toHaveLength(2))
+      act(() => canvas.props!.onPick(pickOf("e-grid.cells"), { shift: false }))
+      await userEvent.click(await screen.findByRole("button", { name: "Show properties" }))
+      const wrapper = (await screen.findByRole("complementary", { name: "Layer properties" }))
+        .parentElement!
+      expect(wrapper).toHaveClass("absolute", "@3xl:static")
+    })
+
+    it("hides the legend card while the sheet is open", async () => {
+      two()
+      await waitFor(() => expect(canvas.props?.groups).toHaveLength(2))
+      act(() => canvas.props!.onPick(pickOf("e-grid.cells"), { shift: false }))
+      await screen.findByRole("region", { name: "Legend card" })
+      await userEvent.click(screen.getByRole("button", { name: "Show properties" }))
+      expect(
+        await screen.findByRole("complementary", { name: "Layer properties" }),
+      ).toBeInTheDocument()
+      expect(screen.queryByRole("region", { name: "Legend card" })).not.toBeInTheDocument()
+      act(() => canvas.props!.onPick(pickOf("e-geometry.points"), { shift: false }))
+      expect(useMapUiStore.getState().byMap.m1?.sheet).toBe(true)
+      await userEvent.click(screen.getByRole("button", { name: "Close properties" }))
+      expect(await screen.findByRole("region", { name: "Legend card" })).toBeInTheDocument()
+    })
   })
 
-  it("shows no grip or remove to a viewer", async () => {
-    setup([figure("grid.cells", "Wind")], { role: "viewer" })
-    await screen.findByRole("button", { name: "Hide Wind" })
-    expect(screen.queryByRole("button", { name: /Reorder/ })).not.toBeInTheDocument()
-    expect(screen.queryByRole("button", { name: /Remove/ })).not.toBeInTheDocument()
+  it("mounts no floating layer panel", async () => {
+    setup({ layers: [layer("grid.cells")] })
+    await waitFor(() => expect(canvas.props?.groups).toHaveLength(1))
+    expect(
+      screen.queryByRole("button", { name: /Close layers|Show layers/ }),
+    ).not.toBeInTheDocument()
+    expect(screen.queryByRole("listitem")).not.toBeInTheDocument()
   })
 
-  it("shows the grip and remove to an editor", async () => {
-    setup([figure("grid.cells", "Wind")])
-    expect(await screen.findByRole("button", { name: "Reorder Wind" })).toBeInTheDocument()
-    expect(screen.getByRole("button", { name: "Remove Wind" })).toBeInTheDocument()
+  it("starts from the spec's camera and prefers the URL cam", async () => {
+    setup({
+      layers: [layer("grid.cells")],
+      camera: { center: [5, 6], zoom: 4 },
+    })
+    await waitFor(() => expect(canvas.props?.viewport).toEqual({ center: [5, 6], zoom: 4 }))
   })
 
-  it("shows a state row's text", async () => {
-    setup([figure("geometry.points", "Plants")], { filling: true })
-    const row = (await screen.findAllByRole("listitem"))[0]
-    await waitFor(() => expect(within(row).getByText(/Fetching pts\.csv/)).toBeInTheDocument())
-    expect(canvas.props!.groups).toHaveLength(0)
+  it("prefers the URL cam over the spec's camera", async () => {
+    setup(
+      { layers: [layer("grid.cells")], camera: { center: [5, 6], zoom: 4 } },
+      { fields: { cam: "1.000,2.000,3.0" } },
+    )
+    await waitFor(() => expect(canvas.props?.viewport).toEqual({ center: [1, 2], zoom: 3 }))
   })
 
-  it("shows an error state, not the empty state, when the board fails to load", async () => {
-    setup([], { fail: true })
+  it("fits to bounds on first open when there is no camera", async () => {
+    setup({ layers: [layer("grid.cells")] })
+    await waitFor(() => expect(canvas.props?.groups).toHaveLength(1))
+    expect(canvas.props!.viewport).toBeNull()
+    expect(canvas.props!.fitBounds).not.toBeNull()
+  })
+
+  it("saves an editor's camera move to the spec and the URL", async () => {
+    setup({ layers: [layer("grid.cells")] })
+    await waitFor(() => expect(canvas.props?.groups).toHaveLength(1))
+    // Wait until the project role has arrived, so the move counts as an editor's.
+    await waitFor(() => expect(useMapDocStore.getState().drafts.m1).toBeTruthy())
+    await new Promise((r) => setTimeout(r, 50))
+    // The first report is the engine's own fit, not a user move.
+    act(() => canvas.props!.onViewport({ center: [0.5, 0.5], zoom: 2 }, BOUNDS))
+    act(() => canvas.props!.onViewport({ center: [1, 2], zoom: 3 }, BOUNDS))
+    expect(stored().state.fields.cam).toBe("1.000,2.000,3.0")
+    await waitFor(() => expect(puts()).toHaveLength(1), { timeout: 3000 })
+    expect((puts()[0]!.body as { spec: MapSpec }).spec.camera).toEqual({
+      center: [1, 2],
+      zoom: 3,
+    })
+  })
+
+  it("sends no PUT for the first fit, then saves a later user move", async () => {
+    setup({ layers: [layer("grid.cells")] })
+    await waitFor(() => expect(canvas.props?.groups).toHaveLength(1))
+    await new Promise((r) => setTimeout(r, 50))
+    act(() => canvas.props!.onViewport({ center: [0.5, 0.5], zoom: 2 }, BOUNDS))
+    await new Promise((r) => setTimeout(r, 900))
+    expect(puts()).toHaveLength(0)
+    act(() => canvas.props!.onViewport({ center: [1, 2], zoom: 3 }, BOUNDS))
+    await waitFor(() => expect(puts()).toHaveLength(1), { timeout: 3000 })
+  })
+
+  it("does not save a URL cam that differs from the saved camera", async () => {
+    setup(
+      { layers: [layer("grid.cells")], camera: { center: [5, 6], zoom: 4 } },
+      { fields: { cam: "1.000,2.000,3.0" } },
+    )
+    await waitFor(() => expect(canvas.props?.viewport).toEqual({ center: [1, 2], zoom: 3 }))
+    await new Promise((r) => setTimeout(r, 50))
+    // The engine jumps to the given viewport and reports where it landed.
+    act(() => canvas.props!.onViewport({ center: [1, 2], zoom: 3 }, BOUNDS))
+    act(() => canvas.props!.onViewport({ center: [1, 2], zoom: 3 }, BOUNDS))
+    await new Promise((r) => setTimeout(r, 900))
+    expect(puts()).toHaveLength(0)
+    act(() => canvas.props!.onViewport({ center: [7, 8], zoom: 5 }, BOUNDS))
+    await waitFor(() => expect(puts()).toHaveLength(1), { timeout: 3000 })
+  })
+
+  it("keeps a viewer's camera move out of the document", async () => {
+    setup({ layers: [layer("grid.cells")] }, { role: "viewer" })
+    await waitFor(() => expect(canvas.props?.groups).toHaveLength(1))
+    await new Promise((r) => setTimeout(r, 50))
+    act(() => canvas.props!.onViewport({ center: [1, 2], zoom: 3 }, BOUNDS))
+    expect(stored().state.fields.cam).toBe("1.000,2.000,3.0")
+    await new Promise((r) => setTimeout(r, 900))
+    expect(puts()).toHaveLength(0)
+  })
+
+  it("shows an error state with Retry when the map fails to load", async () => {
+    setup({}, { fail: true })
     expect(await screen.findByText("The map could not be loaded")).toBeInTheDocument()
     expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument()
-    expect(screen.queryByText(/Add to map/)).not.toBeInTheDocument()
-  })
-
-  it("keeps the panel open with a single opener on a wide container", async () => {
-    setup([figure("grid.cells", "Wind")])
-    await userEvent.click(await screen.findByRole("button", { name: "Close layers" }))
-    expect(await screen.findAllByRole("button", { name: "Show layers" })).toHaveLength(1)
-  })
-
-  describe("narrow container", () => {
-    const original = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "clientWidth")
-    beforeEach(() => {
-      Object.defineProperty(HTMLElement.prototype, "clientWidth", {
-        configurable: true,
-        get: () => 500,
-      })
-    })
-    afterEach(() => {
-      if (original) Object.defineProperty(HTMLElement.prototype, "clientWidth", original)
-      else delete (HTMLElement.prototype as { clientWidth?: number }).clientWidth
-    })
-
-    it("collapses the panel to the Layers button and opens it as an overlay", async () => {
-      setup([figure("grid.cells", "Wind")])
-      const open = await screen.findByRole("button", { name: "Show layers" })
-      expect(screen.queryByRole("button", { name: "Close layers" })).not.toBeInTheDocument()
-      await userEvent.click(open)
-      expect(await screen.findByRole("button", { name: "Close layers" })).toBeInTheDocument()
-      expect(screen.queryByRole("button", { name: "Show layers" })).not.toBeInTheDocument()
-    })
+    expect(screen.queryByRole("button", { name: "Add a layer" })).not.toBeInTheDocument()
   })
 })

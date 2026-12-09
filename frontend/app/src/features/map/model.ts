@@ -1,8 +1,8 @@
-import type { Board, BoardFigure } from "@/lib/api/types"
-import type { BuiltLayer, LayerInstance } from "./layers/contract"
+import type { MapSpec } from "@/lib/api/types"
+import type { BuiltLayer, LayerInstance, LayerSource } from "./layers/contract"
 import type { LayerHover, LayerLegend } from "./layers/presentation"
 import type { ResolvedLayer } from "./layers/resolve"
-import { instanceOfDefinition } from "./layers/chart-query"
+import { layerName } from "./spec"
 
 export interface LayerRow {
   entryId: string
@@ -25,42 +25,64 @@ export interface HoverBlock {
   hover: LayerHover
 }
 
-function originText(figure: BoardFigure): string {
-  if (figure.origin === "asked") return "Asked for in chat"
-  if (figure.origin === "adjusted") return "Adjusted in chat"
-  return `Added from ${figure.gist ?? "a figure"}`
+/** One row of the layers list, top-first. */
+export interface LayerRowModel {
+  id: string
+  name: string
+  type: string
+  hidden: boolean
+  /** `changed`: the source's hash differs from the one saved with the layer. */
+  status: "ok" | "changed" | "missing"
+  stateText: string | null
+  /** The opacity drawn: the layer's own, else its type's default. */
+  opacity: number
+  legend: LayerLegend | null
+  instance: LayerInstance
 }
 
-/** The board's figures as layer instances, bottom-first, with visibility and opacity from the URL. */
-export function boardInstances(
-  board: Board,
-  off: string[],
-  alpha: Record<string, number>,
-): LayerInstance[] {
-  return board.figures.map((figure) => ({
-    ...instanceOfDefinition(figure.entry_id, figure.definition),
-    visible: !off.includes(figure.entry_id),
-    opacity: alpha[figure.entry_id],
+/** The spec's layers as instances, bottom-first. */
+export function specInstances(spec: MapSpec): LayerInstance[] {
+  return (spec.layers ?? []).map((layer) => ({
+    id: layer.id,
+    type: layer.type,
+    // The saved hash is left out, so marking a change seen does not refetch the layer.
+    source: { kind: layer.source.kind, path: layer.source.path } as LayerSource,
+    params: layer.params,
+    visible: layer.visible,
+    opacity: layer.opacity ?? undefined,
+    name: layer.name ?? undefined,
   }))
 }
 
-/** The board's layers as panel rows, top-first (the reverse of position order). */
-export function buildRows(board: Board, resolved: ResolvedLayer[]): LayerRow[] {
+/** The spec's layers as list rows, top-first (the reverse of draw order). */
+export function layerRows(spec: MapSpec, resolved: ResolvedLayer[]): LayerRowModel[] {
   const byId = new Map(resolved.map((r) => [r.instance.id, r]))
-  return board.figures
-    .map((figure): LayerRow => {
-      const r = byId.get(figure.entry_id)
-      if (!r) throw new Error(`board entry ${figure.entry_id} has no resolved layer`)
+  return (spec.layers ?? [])
+    .map((layer): LayerRowModel => {
+      const r = byId.get(layer.id)
+      if (!r) throw new Error(`layer ${layer.id} has no resolved layer`)
+      const { state } = r
+      const saved = layer.source.hash
+      const status =
+        state.kind === "missing"
+          ? "missing"
+          : state.kind === "ready" && saved && state.hash !== saved
+            ? "changed"
+            : "ok"
       return {
-        entryId: figure.entry_id,
-        title: figure.title,
-        file: r.instance.source.path,
-        origin: originText(figure),
-        hidden: !r.instance.visible,
+        id: layer.id,
+        name: layerName(layer),
+        type: layer.type,
+        hidden: !layer.visible,
+        status,
+        stateText:
+          state.kind === "state"
+            ? state.text
+            : state.kind === "missing"
+              ? `${state.path} is missing`
+              : null,
         opacity: r.opacity,
         legend: r.built?.legend ?? null,
-        stateText: r.state.kind === "state" ? r.state.text : null,
-        layer: r.built,
         instance: r.instance,
       }
     })

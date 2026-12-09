@@ -21,13 +21,14 @@ from pypsa_app.backend.models.agent import (
     MonitorState,
     TitleSource,
 )
-from pypsa_app.backend.models.base import Base, str_enum, utcnow
+from pypsa_app.backend.models.base import Base, stamp_matches, str_enum, utcnow
 from pypsa_app.backend.models.boards import BoardEntry, EntryOrigin
 from pypsa_app.backend.models.infra import (
     Instance,
     Job,
     RuntimeSetting,
 )
+from pypsa_app.backend.models.maps import MapDocument
 from pypsa_app.backend.models.metering import LedgerEntry, LedgerKind, Meter
 from pypsa_app.backend.models.networks import (
     NetworkSourceVerdict,
@@ -92,6 +93,7 @@ __all__ = [
     "Job",
     "LedgerEntry",
     "LedgerKind",
+    "MapDocument",
     "MessageStatus",
     "Meter",
     "MonitorKind",
@@ -125,6 +127,7 @@ __all__ = [
     "VerdictKind",
     "Wallet",
     "backend_allowlist",
+    "stamp_matches",
     "str_enum",
     "utcnow",
 ]

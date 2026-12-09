@@ -29,6 +29,7 @@ from pypsa_app.backend.api.routes import (
     boards,
     charts,
     feedback,
+    maps,
     me,
     models,
     project_members,
@@ -120,6 +121,7 @@ def _include_routers(app: FastAPI, settings: Settings) -> None:
     api.include_router(
         reports.router, prefix=f"{API_V1_PREFIX}/reports", tags=["reports"]
     )
+    api.include_router(maps.router, prefix=f"{API_V1_PREFIX}/maps", tags=["maps"])
     api.include_router(charts.router, prefix=API_V1_PREFIX, tags=["charts"])
     api.include_router(models.router, prefix=f"{API_V1_PREFIX}/models", tags=["models"])
     api.include_router(me.router, prefix=f"{API_V1_PREFIX}/me", tags=["me"])

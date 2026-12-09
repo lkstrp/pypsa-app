@@ -9,7 +9,7 @@ import {
 } from "@/components/map"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Spinner } from "@/components/ui/spinner"
-import { useMapGeo, useMapSources, useVersion } from "@/lib/api/queries"
+import { useMapGeo, useNetworkMapSources, useVersion } from "@/lib/api/queries"
 import { useCarrierColors } from "@/lib/registry/carriers"
 import { useIsDark } from "@/lib/theme"
 import { useTabField } from "@/workspace"
@@ -39,7 +39,7 @@ export default function MapView({ projectId, path }: { projectId: string; path: 
     isLoading,
     error,
   } = useMapGeo(projectId, path, carrier, { throwOnError: false })
-  const { data: sources, error: sourcesError } = useMapSources(projectId, path, carrier, {
+  const { data: sources, error: sourcesError } = useNetworkMapSources(projectId, path, carrier, {
     throwOnError: false,
   })
   const { colorFor, nameFor } = useCarrierColors(projectId, path)

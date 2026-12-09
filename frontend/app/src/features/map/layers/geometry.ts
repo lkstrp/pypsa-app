@@ -20,7 +20,9 @@ import {
 } from "@/features/charts/geo-style"
 import { chartPalette, type ChartPalette } from "@/features/charts/palette"
 import { parseColor } from "@/lib/registry/colour"
-import { chartLoad } from "./chart-query"
+import { layerLoad } from "./chart-query"
+import { GeometryControls } from "./controls/GeometryControls"
+import { GEOMETRY_EXTENSIONS, hasExtension } from "./source"
 import type { BuiltLayer, LayerType } from "./contract"
 import { emptyScene, geoWindow, hoverValue, legendScale } from "./geo-parts"
 import type { LayerLegend, LegendItem } from "./presentation"
@@ -199,8 +201,10 @@ export const geometryType: LayerType<GeometryParams, GeometryPayload> = {
   label: "Geometry",
   source: fileSource,
   params: geometryParams,
+  Controls: GeometryControls,
+  accepts: (source) => source.kind === "file" && hasExtension(source.path, GEOMETRY_EXTENSIONS),
   load: (source, params, ctx) =>
-    chartLoad<GeometryPayload>({ type: "geometry", source, params }, ctx),
+    layerLoad<GeometryPayload>({ type: "geometry", source, params }, ctx),
   build(payload, params, ctx) {
     if (payload.data.kind !== "geometry")
       throw new Error(`geometry layer got a ${payload.data.kind} payload`)

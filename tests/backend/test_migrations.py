@@ -6,6 +6,7 @@ database and the startup refusal `create_app` wires into its lifespan.
 """
 
 import shutil
+import uuid
 from pathlib import Path
 
 import pytest
@@ -30,7 +31,20 @@ from pypsa_app.backend.migrations import (
     run_migrations,
     verify_schema,
 )
-from pypsa_app.backend.models import Project, ProjectMember, ProjectRole, User
+from pypsa_app.backend.models import (
+    AgentMessage,
+    AgentSession,
+    BoardEntry,
+    EntryOrigin,
+    MapDocument,
+    Project,
+    ProjectMember,
+    ProjectRole,
+    User,
+)
+from pypsa_app.backend.schemas.agent import AgentMessageParts
+from pypsa_app.backend.schemas.maps import MapSpec
+from pypsa_app.backend.services.maps.layers import validate_spec
 from tests.support.app import LOCAL_BASE_URL
 from tests.support.settings import settings_override
 from tests.support.worker import IdleWorker
@@ -101,20 +115,28 @@ _DROP_SCRATCH = """\
         batch_op.drop_column("scratch")"""
 
 
-def _synthetic_chain(tmp_path: Path, upgrade_0088: str) -> Path:
-    """Copy the alembic dir, append 0087 (add a users column) and 0088, and
-    return the copy. 0088 dropping the column keeps head on the ORM.
+def _next_ids() -> tuple[str, str]:
+    """The two revision ids after the real head."""
+    head = int(_current_head())
+    return f"{head + 1:04d}", f"{head + 2:04d}"
+
+
+def _synthetic_chain(tmp_path: Path, upgrade_second: str) -> Path:
+    """Copy the alembic dir, append a revision adding a users column and one
+    running ``upgrade_second``, and return the copy. Dropping the column in the
+    second keeps head on the ORM.
     """
+    first, second = _next_ids()
     alembic_dir = tmp_path / "alembic"
     shutil.copytree(
         _ALEMBIC_DIR, alembic_dir, ignore=shutil.ignore_patterns("__pycache__")
     )
     versions = alembic_dir / "versions"
-    (versions / "0087_add_scratch.py").write_text(
-        _REVISION.format(rev="0087", down="0086", upgrade=_ADD_SCRATCH)
+    (versions / f"{first}_add_scratch.py").write_text(
+        _REVISION.format(rev=first, down=_current_head(), upgrade=_ADD_SCRATCH)
     )
-    (versions / "0088_drop_scratch.py").write_text(
-        _REVISION.format(rev="0088", down="0087", upgrade=upgrade_0088)
+    (versions / f"{second}_drop_scratch.py").write_text(
+        _REVISION.format(rev=second, down=first, upgrade=upgrade_second)
     )
     return alembic_dir
 
@@ -123,7 +145,8 @@ def test_a_chained_database_upgrades_to_head_keeping_its_rows(
     db_engine: Engine, tmp_path: Path
 ) -> None:
     alembic_dir = _synthetic_chain(tmp_path, _DROP_SCRATCH)
-    command.upgrade(migrations._config(alembic_dir), "0087")
+    first, second = _next_ids()
+    command.upgrade(migrations._config(alembic_dir), first)
     with new_session() as db:
         user = User(username="kept")
         project = Project(name="kept")
@@ -139,7 +162,7 @@ def test_a_chained_database_upgrades_to_head_keeping_its_rows(
     run_migrations(alembic_dir)
 
     verify_schema(db_engine)
-    assert _stamp(db_engine) == "0088"
+    assert _stamp(db_engine) == second
     with new_session() as db:
         assert db.scalar(select(User).where(User.username == "kept")) is not None
         assert db.scalar(select(Project).where(Project.name == "kept")) is not None
@@ -150,13 +173,14 @@ def test_a_chained_database_upgrades_to_head_keeping_its_rows(
 def test_a_failing_revision_stops_the_upgrade_at_the_previous_stamp(
     db_engine: Engine, tmp_path: Path
 ) -> None:
-    alembic_dir = _synthetic_chain(tmp_path, '    raise RuntimeError("0088 is broken")')
-    command.upgrade(migrations._config(alembic_dir), "0087")
+    alembic_dir = _synthetic_chain(tmp_path, '    raise RuntimeError("it is broken")')
+    first, _ = _next_ids()
+    command.upgrade(migrations._config(alembic_dir), first)
 
-    with pytest.raises(RuntimeError, match="0088 is broken"):
+    with pytest.raises(RuntimeError, match="it is broken"):
         run_migrations(alembic_dir)
 
-    assert _stamp(db_engine) == "0087"
+    assert _stamp(db_engine) == first
 
 
 def test_verify_schema_passes_on_a_freshly_migrated_database(
@@ -409,3 +433,107 @@ def test_local_boot_tightens_an_existing_data_dir(tmp_path: Path) -> None:
     settings_override(mode="local", data_dir=str(data_dir))
     prepare_database()
     assert (data_dir.stat().st_mode & 0o777) == 0o700
+
+
+def _map_entry(project_id: uuid.UUID, position: int, definition: dict) -> BoardEntry:
+    return BoardEntry(
+        project_id=project_id,
+        scope_kind="map",
+        scope_id="",
+        position=position,
+        definition=definition,
+        origin=EntryOrigin.ADDED,
+    )
+
+
+def test_map_board_entries_become_one_map_document_per_project(
+    db_engine: Engine,
+) -> None:
+    command.upgrade(migrations._config(), "0087")
+    with new_session() as db:
+        user = User(username="mapper")
+        with_map = Project(name="with map")
+        without = Project(name="without")
+        db.add_all([user, with_map, without])
+        db.flush()
+        grid = {
+            "source": "grid",
+            "files": ["inputs/grid.nc"],
+            "form": "cells",
+            "query": {"variable": "t2m"},
+        }
+        capacity = {
+            "source": "capacity_map",
+            "networks": ["runs/a/n.nc"],
+            "form": "capacity_map",
+            "query": {},
+        }
+        db.add_all(
+            [
+                _map_entry(with_map.id, 1, capacity),
+                _map_entry(with_map.id, 0, grid),
+                _map_entry(with_map.id, 2, {"source": "table", "networks": ["x.nc"]}),
+                BoardEntry(
+                    project_id=with_map.id,
+                    scope_kind="network",
+                    scope_id="runs/a/n.nc",
+                    position=0,
+                    definition=capacity,
+                    origin=EntryOrigin.ADDED,
+                ),
+            ]
+        )
+        session = AgentSession(user_id=user.id, project_id=with_map.id)
+        db.add(session)
+        db.flush()
+        message = AgentMessage(
+            session_id=session.id,
+            role="assistant",
+            parts={
+                "version": 1,
+                "parts": [
+                    {"type": "text", "text": "hi"},
+                    {
+                        "type": "chart-ref",
+                        "project_id": str(with_map.id),
+                        "scope_kind": "map",
+                        "scope_id": "",
+                        "entry_id": "e1",
+                        "title": "Lines",
+                    },
+                ],
+            },
+        )
+        db.add(message)
+        db.commit()
+        with_map_id, without_id, message_id = with_map.id, without.id, message.id
+
+    run_migrations()
+
+    verify_schema(db_engine)
+    with new_session() as db:
+        docs = db.scalars(select(MapDocument)).all()
+        assert [(d.project_id, d.name) for d in docs] == [(with_map_id, "Map")]
+        spec = MapSpec.model_validate(docs[0].spec)
+        validate_spec(spec)
+        assert [
+            (layer.type, layer.source.kind, layer.source.path) for layer in spec.layers
+        ] == [
+            ("grid", "file", "inputs/grid.nc"),
+            ("capacity_map", "network", "runs/a/n.nc"),
+        ]
+        assert spec.layers[0].params == {"form": "cells", "query": {"variable": "t2m"}}
+        assert spec.layers[1].params == {"form": "capacity_map", "query": {}}
+        assert len({layer.id for layer in spec.layers}) == 2
+        assert (
+            db.scalars(
+                select(MapDocument).where(MapDocument.project_id == without_id)
+            ).all()
+            == []
+        )
+        entries = db.scalars(select(BoardEntry)).all()
+        assert [e.scope_kind for e in entries] == ["network"]
+        stored = db.get(AgentMessage, message_id)
+        assert stored is not None
+        parts = AgentMessageParts.model_validate(stored.parts).parts
+        assert [p.type for p in parts] == ["text", "text"]

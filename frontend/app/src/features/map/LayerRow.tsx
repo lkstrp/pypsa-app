@@ -1,149 +1,201 @@
+/** One row of the Layers pane. */
 import { useRef, useState } from "react"
-import { Eye, EyeOff, GripVertical, X } from "lucide-react"
-import { LegendBody } from "./LegendBody"
+import {
+  AlertTriangle,
+  Copy,
+  Eye,
+  EyeOff,
+  Grid3x3,
+  GripVertical,
+  Pencil,
+  Shapes,
+  Trash2,
+  Wrench,
+  Check,
+  PieChart,
+  type LucideIcon,
+} from "lucide-react"
 import { IconButton } from "@/components/icon-button"
-import { Slider } from "@/components/ui/slider"
+import { Row } from "@/components/list-rows"
+import { DropdownMenuItem } from "@/components/ui/dropdown-menu"
+import { RenameInput } from "@/components/rename-input"
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { cn } from "@/lib/utils"
 import { useEdgeDraggable } from "@/workspace/use-edge-drag"
-import type { LayerRow as Row } from "./model"
+import type { LayerRowModel } from "./model"
 
-/** The drag payload type shared by the rows and the panel's drop monitor. */
+/** The drag payload type shared by the rows and the pane's drop monitor. */
 export const LAYER_DRAG = "layer"
 
-export interface LayerRowProps {
-  row: Row
-  /** Absent for a viewer: no grip, no remove. */
-  edit?: {
-    onRemove(): void
-    onMove(delta: -1 | 1): void
-  }
-  /** Absent in a static row: no eye. */
-  onToggle?(): void
-  onOpacity(opacity: number): void
+const TYPE_ICONS: Record<string, LucideIcon> = {
+  grid: Grid3x3,
+  geometry: Shapes,
+  capacity_map: PieChart,
 }
 
-/** One layer: grip, eye, title over a file chip, and a body with opacity, legend or state, and origin. */
-export function LayerRow({ row, edit, onToggle, onOpacity }: LayerRowProps) {
-  const [open, setOpen] = useState(true)
-  const expanded = open && !row.hidden
+/** What an editor can do with a row; absent for a viewer. */
+export interface LayerRowEdit {
+  onToggle(): void
+  onRename(name: string): void
+  onDuplicate(): void
+  /** Present while the source changed. */
+  onMarkSeen?(): void
+  /** Present while the source is missing. */
+  onRepair?(): void
+  onRemove(): void
+  onMove(delta: -1 | 1): void
+}
+
+export function LayerRow({
+  row,
+  selected,
+  onSelect,
+  edit,
+}: {
+  row: LayerRowModel
+  selected: boolean
+  onSelect(): void
+  edit?: LayerRowEdit
+}) {
+  const [renaming, setRenaming] = useState(false)
   const grip = useRef<HTMLButtonElement>(null)
-  const data = { type: LAYER_DRAG, entryId: row.entryId }
+  const data = { type: LAYER_DRAG, id: row.id }
   const { ref, dragging, closestEdge } = useEdgeDraggable<HTMLLIElement>({
     dragData: data,
     dropData: data,
     allowedEdges: ["top", "bottom"],
     canDrop: (source) => source.type === LAYER_DRAG,
-    isSelf: (source) => source.entryId === row.entryId,
+    isSelf: (source) => source.id === row.id,
     handle: grip,
     enabled: !!edit,
   })
+  const Icon = TYPE_ICONS[row.type] ?? Shapes
+  const muted = row.hidden || row.status === "missing"
+
+  const status =
+    row.status === "missing" ? (
+      <StatusMark label="Source missing">
+        <AlertTriangle className="size-3.5 text-warning" />
+      </StatusMark>
+    ) : row.status === "changed" ? (
+      <StatusMark label="Source changed">
+        <span className="size-1.5 rounded-full bg-primary" />
+      </StatusMark>
+    ) : null
+
+  const menu = edit && [
+    <DropdownMenuItem key="rename" onClick={() => setRenaming(true)}>
+      <Pencil className="size-4" />
+      Rename
+    </DropdownMenuItem>,
+    <DropdownMenuItem key="duplicate" onClick={edit.onDuplicate}>
+      <Copy className="size-4" />
+      Duplicate
+    </DropdownMenuItem>,
+    edit.onMarkSeen && (
+      <DropdownMenuItem key="seen" onClick={edit.onMarkSeen}>
+        <Check className="size-4" />
+        Mark as seen
+      </DropdownMenuItem>
+    ),
+    edit.onRepair && (
+      <DropdownMenuItem key="repair" onClick={edit.onRepair}>
+        <Wrench className="size-4" />
+        Repair…
+      </DropdownMenuItem>
+    ),
+    <DropdownMenuItem key="remove" variant="destructive" onClick={edit.onRemove}>
+      <Trash2 className="size-4" />
+      Remove
+    </DropdownMenuItem>,
+  ]
+
   return (
-    <li
-      ref={ref}
-      className={cn(
-        "group/row relative flex flex-col gap-2 border-b border-border py-2 last:border-b-0",
-        dragging && "opacity-40",
-      )}
-    >
+    <li ref={ref} className={cn("group/row relative", dragging && "opacity-40")}>
       {closestEdge && (
         <div
           aria-hidden
           className={cn(
-            "pointer-events-none absolute inset-x-0 h-0.5 bg-primary",
+            "pointer-events-none absolute inset-x-0 z-raised h-0.5 bg-primary",
             closestEdge === "top" ? "-top-px" : "-bottom-px",
           )}
         />
       )}
-      <div className="flex items-center gap-1">
-        {edit && (
-          <button
-            ref={grip}
-            type="button"
-            aria-label={`Reorder ${row.title}`}
-            className="cursor-grab rounded-sm p-0.5 text-muted-foreground hover:bg-muted active:cursor-grabbing max-md:p-2.5"
-            onKeyDown={(e) => {
-              if (e.key === "ArrowUp" || e.key === "ArrowDown") {
-                e.preventDefault()
-                edit.onMove(e.key === "ArrowUp" ? -1 : 1)
-              }
-            }}
-          >
-            <GripVertical className="size-3.5" />
-          </button>
-        )}
-        {onToggle && (
-          <IconButton
-            label={`${row.hidden ? "Show" : "Hide"} ${row.title}`}
-            size="icon-sm"
-            variant="ghost"
-            className="max-md:size-11"
-            onClick={onToggle}
-          >
-            {row.hidden ? <EyeOff className="size-3.5" /> : <Eye className="size-3.5" />}
-          </IconButton>
-        )}
-        <button
-          type="button"
-          aria-expanded={expanded}
-          className={cn(
-            "flex min-w-0 flex-1 flex-col items-start rounded-sm px-1 text-left hover:bg-muted",
-            row.hidden && "text-muted-foreground",
-          )}
-          onClick={() => setOpen(!open)}
-        >
-          <span className="w-full truncate text-sm font-medium">{row.title}</span>
-          {row.file && (
-            <span className="w-full truncate font-mono text-2xs text-muted-foreground">
-              {row.file}
-            </span>
-          )}
-        </button>
-        {edit && (
-          <span className="opacity-0 group-hover/row:opacity-100 focus-within:opacity-100 max-md:opacity-100">
-            <IconButton
-              label={`Remove ${row.title}`}
-              size="icon-sm"
-              variant="ghost"
-              className="max-md:size-11"
-              onClick={edit.onRemove}
+      <Row
+        active={selected}
+        onClick={onSelect}
+        className={cn("pl-1", muted && "text-muted-foreground")}
+        leading={
+          edit ? (
+            <button
+              ref={grip}
+              type="button"
+              aria-label={`Reorder ${row.name}`}
+              className="cursor-grab rounded-sm p-0.5 text-muted-foreground opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100 active:cursor-grabbing max-md:opacity-100"
+              onClick={(e) => e.stopPropagation()}
+              onKeyDown={(e) => {
+                if (e.key === "ArrowUp" || e.key === "ArrowDown") {
+                  e.preventDefault()
+                  edit.onMove(e.key === "ArrowUp" ? -1 : 1)
+                }
+                e.stopPropagation()
+              }}
             >
-              <X className="size-3.5" />
-            </IconButton>
-          </span>
-        )}
-      </div>
-      {expanded && (
-        <div className="flex flex-col gap-2 pl-2">
-          {row.layer && (
-            <div className="flex flex-col gap-1">
-              <label htmlFor={`alpha-${row.entryId}`} className="text-2xs text-muted-foreground">
-                Opacity
-              </label>
-              <Slider
-                id={`alpha-${row.entryId}`}
-                aria-label={`Opacity of ${row.title}`}
-                min={0}
-                max={1}
-                step={0.05}
-                value={row.opacity}
-                onValueChange={(v) => onOpacity(Array.isArray(v) ? (v[0] ?? row.opacity) : v)}
-              />
-            </div>
-          )}
-          {row.stateText ? (
-            <div className="text-xs text-muted-foreground">{row.stateText}</div>
-          ) : row.legend ? (
-            <div className="flex flex-col gap-1">
-              <LegendBody legend={row.legend} />
-            </div>
-          ) : null}
-          {row.origin ? (
-            <div data-origin className="text-2xs text-muted-foreground">
-              {row.origin}
-            </div>
-          ) : null}
-        </div>
-      )}
+              <GripVertical className="size-3.5" />
+            </button>
+          ) : undefined
+        }
+        icon={<Icon className="size-4" />}
+        label={
+          renaming && edit ? (
+            <RenameInput
+              initial={row.name}
+              label={`Rename ${row.name}`}
+              onDone={(value) => {
+                setRenaming(false)
+                const name = value?.trim()
+                if (name && name !== row.name) edit.onRename(name)
+              }}
+            />
+          ) : (
+            row.name
+          )
+        }
+        trailing={
+          <>
+            {status}
+            {edit && (
+              <IconButton
+                label={`${row.hidden ? "Show" : "Hide"} ${row.name}`}
+                size="icon-xs"
+                onClick={(e) => {
+                  e.stopPropagation()
+                  edit.onToggle()
+                }}
+                onKeyDown={(e) => e.stopPropagation()}
+              >
+                {row.hidden ? <EyeOff className="size-3.5" /> : <Eye className="size-3.5" />}
+              </IconButton>
+            )}
+          </>
+        }
+        menu={menu ? { label: `Actions for ${row.name}`, reveal: true, content: menu } : undefined}
+      />
     </li>
+  )
+}
+
+function StatusMark({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <span role="img" aria-label={label} className="flex w-5 items-center justify-center" />
+        }
+      >
+        {children}
+      </TooltipTrigger>
+      <TooltipContent>{label}</TooltipContent>
+    </Tooltip>
   )
 }
