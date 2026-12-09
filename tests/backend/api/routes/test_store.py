@@ -809,16 +809,7 @@ def test_a_normal_chunked_completion_still_succeeds(
 def test_the_parts_route_is_rate_limited(
     app: FastAPI, client: TestClient, auth: dict[str, str]
 ) -> None:
-    settings_override(
-        mode="server",
-        database_url="postgresql://x/y",
-        redis_url="redis://localhost:6379/0",
-        store_part_size=PART,
-        ratelimit_expensive="1/minute",
-    )
-    app.state.rate_limiter = build_rate_limiter(
-        settings_module.settings, storage=MemoryStorage()
-    )
+    _limit_expensive(app)
     body = {"hash": "c" * 64, "size": 11, "parts": ["a" * 64, "b" * 64]}
 
     codes = [
@@ -833,16 +824,7 @@ def test_the_parts_route_is_rate_limited(
 def test_a_chunked_completion_is_rate_limited_but_a_single_one_is_not(
     app: FastAPI, client: TestClient, auth: dict[str, str]
 ) -> None:
-    settings_override(
-        mode="server",
-        database_url="postgresql://x/y",
-        redis_url="redis://localhost:6379/0",
-        store_part_size=PART,
-        ratelimit_expensive="1/minute",
-    )
-    app.state.rate_limiter = build_rate_limiter(
-        settings_module.settings, storage=MemoryStorage()
-    )
+    _limit_expensive(app)
     single = {"hash": "c" * 64, "size": 1}
     chunked = {**single, "parts": ["a" * 64]}
 

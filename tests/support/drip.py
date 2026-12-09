@@ -5,14 +5,12 @@ from __future__ import annotations
 import socket
 import threading
 import time
-import types
 from contextlib import contextmanager
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
-    import pytest
 
 _HEAD = b"HTTP/1.1 200 OK\r\nX-Pad: " + b"a" * 200
 
@@ -44,13 +42,3 @@ def header_drip_server() -> Iterator[str]:
     finally:
         stop.set()
         server.close()
-
-
-def run_clock_fast(
-    monkeypatch: pytest.MonkeyPatch, module: object, factor: int
-) -> None:
-    """Make `module`'s `time.monotonic` run `factor` times faster."""
-    real = time.monotonic
-    monkeypatch.setattr(
-        module, "time", types.SimpleNamespace(monotonic=lambda: real() * factor)
-    )

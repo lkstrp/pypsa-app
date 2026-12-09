@@ -19,6 +19,7 @@ from runner.plugin.pypsa_app_snapshot import (
     walk,
 )
 from runner.plugin.pypsa_app_snapshot.publish import Producer
+from runner.plugin.pypsa_app_snapshot.walk import load_state, save_state
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -418,6 +419,11 @@ def test_a_workdir_that_already_shares_an_inode_is_split_again(
     materialise(snap, work, tier, store)
     (work / "bin/run1.sh").unlink()
     os.link(work / "bin/run0.sh", work / "bin/run1.sh")
+    # The legacy state recorded the shared inode for both paths.
+    written_ns, entries = load_state(work)
+    shared = entries["bin/run0.sh"]
+    entries["bin/run1.sh"] = [*shared[:3], entries["bin/run1.sh"][3]]
+    save_state(work, written_ns, entries)
 
     result = materialise(snap, work, tier, store)
 

@@ -4,16 +4,14 @@ from __future__ import annotations
 
 import contextlib
 import logging
+import socket
 import sys
+import threading
 import time
-import urllib.request
-from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
 from pathlib import PurePosixPath
-from typing import TYPE_CHECKING
-from urllib.parse import urlsplit
+from typing import TYPE_CHECKING, Any, Self
 
-import httpcore
 import httpx
 
 from pypsa_app.backend.database import db_now, new_session
@@ -60,11 +58,9 @@ from pypsa_app.backend.workdir.record import (
 from pypsa_app.backend.workflows.profile import profile_for_project
 
 if TYPE_CHECKING:
-    import ssl
-    from collections.abc import Callable, Iterator, Sequence
+    from collections.abc import Iterable, Iterator, Sequence
     from pathlib import Path
 
-    from httpcore import SOCKET_OPTION
     from sqlalchemy.orm import Session
 
     from pypsa_app.backend.models import Project, Run
@@ -376,179 +372,49 @@ def _within_deadline(
         yield chunk
 
 
-class _DeadlinePassed(Exception):  # noqa: N818 internal signal, never escapes
-    """A socket read was attempted after the download deadline."""
+class _Watchdog:
+    """Shuts down every socket a download opened once its deadline passes.
 
+    A shutdown wakes any blocked read, nested TLS and slow header drips included.
+    """
 
-class _DeadlineStream(httpcore.NetworkStream):
-    """A network stream whose reads stop at the download deadline."""
-
-    def __init__(
-        self,
-        stream: httpcore.NetworkStream,
-        deadline: float,
-        clock: Callable[[], float] | None = None,
-    ) -> None:
-        self._stream = stream
-        self._deadline = deadline
-        self._clock = clock
-
-    def read(self, max_bytes: int, timeout: float | None = None) -> bytes:
-        now = time.monotonic() if self._clock is None else self._clock()
-        remaining = self._deadline - now
-        if remaining <= 0:
-            raise _DeadlinePassed
-        timeout = remaining if timeout is None else min(timeout, remaining)
-        return self._stream.read(max_bytes, timeout)
-
-    def write(self, buffer: bytes, timeout: float | None = None) -> None:
-        self._stream.write(buffer, timeout)
-
-    def close(self) -> None:
-        self._stream.close()
-
-    def start_tls(
-        self,
-        ssl_context: ssl.SSLContext,
-        server_hostname: str | None = None,
-        timeout: float | None = None,
-    ) -> httpcore.NetworkStream:
-        tls = self._stream.start_tls(ssl_context, server_hostname, timeout)
-        return _DeadlineStream(tls, self._deadline, self._clock)
-
-    def get_extra_info(self, info: str) -> object:
-        return self._stream.get_extra_info(info)
-
-
-class _DeadlineBackend(httpcore.SyncBackend):
     def __init__(self, deadline: float) -> None:
-        super().__init__()
-        self._deadline = deadline
+        self._sockets: list[socket.socket] = []
+        self._lock = threading.Lock()
+        self.fired = False
+        self._timer = threading.Timer(max(deadline - time.monotonic(), 0), self._fire)
+        self._timer.daemon = True
 
-    def connect_tcp(
-        self,
-        host: str,
-        port: int,
-        timeout: float | None = None,
-        local_address: str | None = None,
-        socket_options: Iterable[SOCKET_OPTION] | None = None,
-    ) -> httpcore.NetworkStream:
-        stream = super().connect_tcp(host, port, timeout, local_address, socket_options)
-        return _DeadlineStream(stream, self._deadline)
+    def trace(self, event: str, info: dict[str, Any]) -> None:
+        """httpx `trace` extension hook collecting each new socket.
 
+        TLS wraps detach the plain socket, so the wrapped one is collected too.
+        """
+        if not event.endswith(("connect_tcp.complete", "start_tls.complete")):
+            return
+        sock = info["return_value"].get_extra_info("socket")
+        with self._lock:
+            self._sockets.append(sock)
+            if self.fired:
+                self._shutdown(sock)
 
-_HTTPCORE_ERRORS: tuple[tuple[type[Exception], type[httpx.HTTPError]], ...] = (
-    (httpcore.ConnectTimeout, httpx.ConnectTimeout),
-    (httpcore.ReadTimeout, httpx.ReadTimeout),
-    (httpcore.WriteTimeout, httpx.WriteTimeout),
-    (httpcore.PoolTimeout, httpx.PoolTimeout),
-    (httpcore.TimeoutException, httpx.TimeoutException),
-    (httpcore.ConnectError, httpx.ConnectError),
-    (httpcore.ReadError, httpx.ReadError),
-    (httpcore.WriteError, httpx.WriteError),
-    (httpcore.NetworkError, httpx.NetworkError),
-    (httpcore.ProxyError, httpx.ProxyError),
-    (httpcore.UnsupportedProtocol, httpx.UnsupportedProtocol),
-    (httpcore.LocalProtocolError, httpx.LocalProtocolError),
-    (httpcore.RemoteProtocolError, httpx.RemoteProtocolError),
-    (httpcore.ProtocolError, httpx.ProtocolError),
-)
+    def _fire(self) -> None:
+        with self._lock:
+            self.fired = True
+            for sock in self._sockets:
+                self._shutdown(sock)
 
+    @staticmethod
+    def _shutdown(sock: socket.socket) -> None:
+        with contextlib.suppress(OSError):
+            sock.shutdown(socket.SHUT_RDWR)
 
-@contextlib.contextmanager
-def _as_httpx_errors() -> Iterator[None]:
-    try:
-        yield
-    except Exception as exc:
-        for source, target in _HTTPCORE_ERRORS:
-            if isinstance(exc, source):
-                raise target(str(exc)) from exc
-        raise
+    def __enter__(self) -> Self:
+        self._timer.start()
+        return self
 
-
-class _BodyStream(httpx.SyncByteStream):
-    def __init__(self, body: Iterable[bytes]) -> None:
-        self._body = body
-
-    def __iter__(self) -> Iterator[bytes]:
-        with _as_httpx_errors():
-            yield from self._body
-
-    def close(self) -> None:
-        close = getattr(self._body, "close", None)
-        if close is not None:
-            close()
-
-
-def _env_proxy_url(url: str) -> str | None:
-    """The proxy the environment names for `url`, honouring ALL_PROXY and NO_PROXY."""
-    parts = urlsplit(url)
-    proxies = urllib.request.getproxies()
-    proxy = proxies.get(parts.scheme) or proxies.get("all")
-    if not proxy or urllib.request.proxy_bypass(parts.hostname or ""):
-        return None
-    # httpx defaults a scheme-less proxy such as `host:3128` to http://.
-    return proxy if "://" in proxy else f"http://{proxy}"
-
-
-class _DeadlineTransport(httpx.BaseTransport):
-    """An HTTP transport bounding every socket read by `deadline`, via the env proxy."""
-
-    def __init__(self, url: str, deadline: float) -> None:
-        ssl_context = httpx.create_ssl_context()
-        backend = _DeadlineBackend(deadline)
-        proxy = _env_proxy_url(url)
-        self._pool: httpcore.ConnectionPool
-        if proxy is None:
-            self._pool = httpcore.ConnectionPool(
-                ssl_context=ssl_context, network_backend=backend
-            )
-        else:
-            parsed = httpx.Proxy(proxy)
-            self._pool = httpcore.HTTPProxy(
-                proxy_url=httpcore.URL(
-                    scheme=parsed.url.raw_scheme,
-                    host=parsed.url.raw_host,
-                    port=parsed.url.port,
-                    target=parsed.url.raw_path,
-                ),
-                proxy_auth=parsed.raw_auth,
-                proxy_headers=parsed.headers.raw,
-                ssl_context=ssl_context,
-                proxy_ssl_context=parsed.ssl_context,
-                network_backend=backend,
-            )
-
-    def handle_request(self, request: httpx.Request) -> httpx.Response:
-        if not isinstance(request.stream, httpx.SyncByteStream):
-            msg = "the deadline transport only sends sync request bodies"
-            raise TypeError(msg)
-        req = httpcore.Request(
-            method=request.method,
-            url=httpcore.URL(
-                scheme=request.url.raw_scheme,
-                host=request.url.raw_host,
-                port=request.url.port,
-                target=request.url.raw_path,
-            ),
-            headers=request.headers.raw,
-            content=request.stream,
-            extensions=request.extensions,
-        )
-        with _as_httpx_errors():
-            resp = self._pool.handle_request(req)
-        if not isinstance(resp.stream, Iterable):
-            msg = "the deadline transport only reads sync response bodies"
-            raise TypeError(msg)
-        return httpx.Response(
-            status_code=resp.status,
-            headers=resp.headers,
-            stream=_BodyStream(resp.stream),
-            extensions=resp.extensions,
-        )
-
-    def close(self) -> None:
-        self._pool.close()
+    def __exit__(self, *_: object) -> None:
+        self._timer.cancel()
 
 
 def _download(project: Project, upload_id: str, url: str) -> None:
@@ -563,13 +429,14 @@ def _download(project: Project, upload_id: str, url: str) -> None:
     timeout = httpx.Timeout(connect=10, read=30, write=None, pool=5)
     limit = settings.network_import_timeout
     deadline = time.monotonic() + limit
-    try:
-        _fetch(url, partial, timeout, deadline, limit, max_bytes)
-    except (_DeadlinePassed, httpx.TimeoutException) as exc:
-        if isinstance(exc, httpx.TimeoutException) and time.monotonic() <= deadline:
-            raise
-        msg = f"the download did not finish within {limit} s"
-        raise UnprocessableError(msg) from exc
+    with _Watchdog(deadline) as watchdog:
+        try:
+            _fetch(url, partial, timeout, watchdog, deadline, limit, max_bytes)
+        except httpx.TransportError as exc:
+            if not watchdog.fired and time.monotonic() <= deadline:
+                raise
+            msg = f"the download did not finish within {limit} s"
+            raise UnprocessableError(msg) from exc
     workdir_uploads.finish_staged_upload(path)
 
 
@@ -577,17 +444,14 @@ def _fetch(
     url: str,
     partial: Path,
     timeout: httpx.Timeout,
+    watchdog: _Watchdog,
     deadline: float,
     limit: int,
     max_bytes: int,
 ) -> None:
     with (
-        httpx.Client(
-            transport=_DeadlineTransport(url, deadline),
-            timeout=timeout,
-            follow_redirects=False,
-        ) as client,
-        client.stream("GET", url) as resp,
+        httpx.Client(timeout=timeout, follow_redirects=False) as client,
+        client.stream("GET", url, extensions={"trace": watchdog.trace}) as resp,
     ):
         if resp.is_redirect:
             msg = "URL returned a redirect. Provide a direct download link."

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import base64
 import itertools
 import os
 import time
@@ -10,7 +9,6 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING
 
-import httpcore
 import httpx
 import pytest
 import respx
@@ -49,7 +47,7 @@ from pypsa_app.backend.workdir.uploads import (
 )
 from pypsa_app.worker.jobs import reconcile as worker_reconcile
 from pypsa_app.worker.jobs.reconcile import entry
-from tests.support.drip import header_drip_server, run_clock_fast
+from tests.support.drip import header_drip_server
 from tests.support.git import mark_checkout
 from tests.support.networks import (
     add_network,
@@ -709,13 +707,51 @@ def test_a_second_claimant_with_a_stale_scan_is_refused(env) -> None:
     assert verdicts(db, project)["study.nc"].attempts == 1
 
 
-def test_a_slow_header_drip_is_bounded_by_the_deadline(
-    env, monkeypatch: pytest.MonkeyPatch
-) -> None:
+@pytest.fixture
+def short_watchdog(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Fire the download watchdog after 0.5 s, whatever the deadline."""
+    real = reconcile_module._Watchdog
+    monkeypatch.setattr(
+        reconcile_module, "_Watchdog", lambda _deadline: real(time.monotonic() + 0.5)
+    )
+
+
+def test_the_watchdog_shuts_down_the_socket_a_tls_wrap_returns() -> None:
+    shut: list[str] = []
+
+    class Sock:
+        def __init__(self, name: str) -> None:
+            self.name = name
+
+        def shutdown(self, _how: int) -> None:
+            shut.append(self.name)
+
+    class Stream:
+        def __init__(self, name: str) -> None:
+            self.sock = Sock(name)
+
+        def get_extra_info(self, _info: str) -> Sock:
+            return self.sock
+
+    watchdog = reconcile_module._Watchdog(time.monotonic() + 0.05)
+    with watchdog:
+        watchdog.trace(
+            "connection.connect_tcp.complete", {"return_value": Stream("tcp")}
+        )
+        watchdog.trace("proxy.start_tls.complete", {"return_value": Stream("tls")})
+        watchdog.trace("http11.send_request_headers.complete", {"return_value": None})
+        time.sleep(0.3)
+        watchdog.trace(
+            "connection.start_tls.complete", {"return_value": Stream("late")}
+        )
+    assert watchdog.fired
+    assert shut == ["tcp", "tls", "late"]
+
+
+@pytest.mark.usefixtures("short_watchdog")
+def test_a_slow_header_drip_is_bounded_by_the_deadline(env) -> None:
     _db, project, _root = env
     settings_override(mode="server", network_import_timeout=60)
-    # The 60 s deadline passes after 0.6 s.
-    run_clock_fast(monkeypatch, reconcile_module, 100)
     with header_drip_server() as base:
         url = f"{base}/grid.nc"
         upload_id = stage_url(project, url)
@@ -726,12 +762,10 @@ def test_a_slow_header_drip_is_bounded_by_the_deadline(
     assert elapsed < 3
 
 
-def test_a_header_drip_past_the_deadline_is_recorded_as_a_final_failure(
-    env, monkeypatch: pytest.MonkeyPatch
-) -> None:
+@pytest.mark.usefixtures("short_watchdog")
+def test_a_header_drip_past_the_deadline_is_recorded_as_a_final_failure(env) -> None:
     db, project, _root = env
     settings_override(mode="server", network_import_timeout=60)
-    run_clock_fast(monkeypatch, reconcile_module, 100)
     with header_drip_server() as base:
         stage_url(project, f"{base}/grid.nc")
         reconcile(project)
@@ -739,87 +773,3 @@ def test_a_header_drip_past_the_deadline_is_recorded_as_a_final_failure(
     verdict = verdicts(db, project)["networks/grid.nc"]
     assert (verdict.kind, verdict.transient) == (VerdictKind.FAILED, False)
     assert verdict.detail == "the download did not finish within 60 s"
-
-
-def test_the_transport_goes_through_the_env_proxy_unless_no_proxy_matches(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    for name in ("HTTPS_PROXY", "https_proxy", "NO_PROXY", "no_proxy"):
-        monkeypatch.delenv(name, raising=False)
-    monkeypatch.setenv("HTTPS_PROXY", "http://proxy.internal:3128")
-    url = "https://data.example.com/grid.nc"
-
-    proxied = reconcile_module._DeadlineTransport(url, deadline=1.0)
-    assert isinstance(proxied._pool, httpcore.HTTPProxy)
-
-    monkeypatch.setenv("NO_PROXY", "data.example.com")
-    direct = reconcile_module._DeadlineTransport(url, deadline=1.0)
-    assert not isinstance(direct._pool, httpcore.HTTPProxy)
-    proxied.close()
-    direct.close()
-
-
-def test_the_transport_falls_back_to_an_all_proxy(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    for name in ("HTTPS_PROXY", "https_proxy", "NO_PROXY", "no_proxy", "all_proxy"):
-        monkeypatch.delenv(name, raising=False)
-    monkeypatch.setenv("ALL_PROXY", "http://proxy.internal:3128")
-
-    transport = reconcile_module._DeadlineTransport(
-        "https://data.example.com/grid.nc", deadline=1.0
-    )
-    assert isinstance(transport._pool, httpcore.HTTPProxy)
-    transport.close()
-
-
-def test_an_env_proxy_url_with_credentials_sends_proxy_authorization(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    for name in ("HTTPS_PROXY", "https_proxy", "NO_PROXY", "no_proxy"):
-        monkeypatch.delenv(name, raising=False)
-    monkeypatch.setenv("HTTPS_PROXY", "http://alice:s3cret@proxy.internal:3128")
-
-    transport = reconcile_module._DeadlineTransport(
-        "https://data.example.com/grid.nc", deadline=1.0
-    )
-    pool = transport._pool
-    assert isinstance(pool, httpcore.HTTPProxy)
-    headers = dict(pool._proxy_headers)
-    assert headers[b"Proxy-Authorization"] == b"Basic " + base64.b64encode(
-        b"alice:s3cret"
-    )
-    transport.close()
-
-
-def test_a_deadline_stream_clamps_its_read_timeout_and_stops_at_the_deadline() -> None:
-    now = [0.0]
-    seen: list[float | None] = []
-
-    class Inner:
-        def read(self, _max_bytes: int, timeout: float | None = None) -> bytes:
-            seen.append(timeout)
-            return b"x"
-
-    stream = reconcile_module._DeadlineStream(Inner(), 10.0, lambda: now[0])  # type: ignore[arg-type]
-    now[0] = 4.0
-    stream.read(1, 30)
-    stream.read(1, 2)
-    now[0] = 10.0
-    with pytest.raises(reconcile_module._DeadlinePassed):
-        stream.read(1, 30)
-    assert seen == [6.0, 2]
-
-
-def test_a_scheme_less_env_proxy_still_builds_a_proxy_transport(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    for name in ("HTTPS_PROXY", "https_proxy", "NO_PROXY", "no_proxy", "all_proxy"):
-        monkeypatch.delenv(name, raising=False)
-    monkeypatch.setenv("HTTPS_PROXY", "proxy.internal:3128")
-
-    transport = reconcile_module._DeadlineTransport(
-        "https://data.example.com/grid.nc", deadline=1.0
-    )
-    assert isinstance(transport._pool, httpcore.HTTPProxy)
-    transport.close()
