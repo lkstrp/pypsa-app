@@ -9,7 +9,7 @@ import uuid
 from datetime import timedelta
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from pypsa_app.backend.auth.password import hash_password, verify_password
@@ -27,6 +27,7 @@ from pypsa_app.backend.models import (
     User,
     UserRole,
     UserStatus,
+    email_matches,
     utcnow,
 )
 from pypsa_app.backend.schemas.auth import LoginRequest, RegisterRequest, SetupRequest
@@ -372,6 +373,34 @@ def test_register_with_verification_mixed_case_email_matches_existing_user(
     assert _pending_rows(db) == []
 
 
+def test_register_with_verification_matches_a_mixed_case_stored_email(
+    db: Session,
+) -> None:
+    _verifying()
+    _seed_user(db, "alice", email="Alice@example.com")
+
+    outcome = _signup(db, username="other", email="Alice@example.com")
+
+    assert outcome.mails == [
+        (email_service.send_signup_attempt_email, ("alice@example.com",))
+    ]
+    assert _pending_rows(db) == []
+
+
+def test_confirm_refuses_a_signup_whose_email_is_stored_mixed_case(
+    db: Session,
+) -> None:
+    _verifying()
+    token = _token_of(_signup(db, email="alice@example.com"))
+    _seed_user(db, "alice", email="Alice@example.com")
+
+    with pytest.raises(auth_service.SignupConflictError):
+        auth_service.confirm_signup(db, token)
+
+    same_mailbox = select(func.count()).where(email_matches("alice@example.com"))
+    assert db.scalar(same_mailbox.select_from(User)) == 1
+
+
 def test_reregistering_replaces_the_row_and_the_old_token_fails(db: Session) -> None:
     _verifying()
     first = _signup(db, username="first")
@@ -505,6 +534,16 @@ def test_login_by_email(db: Session) -> None:
 
     assert user.username == "alice"
     assert user.last_login is not None
+
+
+def test_login_by_email_matches_a_mixed_case_stored_email(db: Session) -> None:
+    _seed_user(db, "alice", email="Alice@example.com")
+
+    user = auth_service.login(
+        db, LoginRequest(identifier="Alice@example.com", password=GOOD_PASSWORD)
+    )
+
+    assert user.username == "alice"
 
 
 def test_login_unknown_and_wrong_password_are_identical(db: Session) -> None:

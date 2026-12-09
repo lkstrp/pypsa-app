@@ -15,7 +15,13 @@ from sqlalchemy.orm import Session
 
 from pypsa_app.backend.auth.oidc import OIDCIdentity
 from pypsa_app.backend.errors import ErrorCode, UnprocessableError
-from pypsa_app.backend.models import FederatedIdentity, User, UserRole, UserStatus
+from pypsa_app.backend.models import (
+    FederatedIdentity,
+    User,
+    UserRole,
+    UserStatus,
+    email_matches,
+)
 from pypsa_app.backend.settings import settings
 
 logger = logging.getLogger(__name__)
@@ -134,7 +140,7 @@ def resolve_oidc_user(db: Session, identity: OIDCIdentity) -> User:
 
     email = identity.email.lower() if identity.email is not None else None
     if email is not None:
-        conflict = db.scalar(select(User).where(User.email == email))
+        conflict = db.scalar(select(User).where(email_matches(email)))
         if conflict is not None:
             raise EmailConflictError
 

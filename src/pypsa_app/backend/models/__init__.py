@@ -6,6 +6,7 @@ from pypsa_app.backend.models.accounts import (
     User,
     UserRole,
     UserStatus,
+    email_matches,
 )
 from pypsa_app.backend.models.agent import (
     DEFAULT_SESSION_NAME,
@@ -127,6 +128,7 @@ __all__ = [
     "VerdictKind",
     "Wallet",
     "backend_allowlist",
+    "email_matches",
     "str_enum",
     "utcnow",
 ]

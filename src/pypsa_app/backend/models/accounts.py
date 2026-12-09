@@ -6,7 +6,9 @@ from datetime import UTC, datetime
 
 from sqlalchemy import (
     TIMESTAMP,
+    ColumnElement,
     ForeignKey,
+    Index,
     String,
     UniqueConstraint,
 )
@@ -72,9 +74,17 @@ class User(Base):
         index=True,
     )
 
+    # Emails are one mailbox whatever their case, rows stored mixed-case included.
+    __table_args__ = (Index("uq_users_email_lower", func.lower(email), unique=True),)
+
     def update_last_login(self) -> None:
         """Update last login timestamp to current time"""
         self.last_login = datetime.now(UTC)
+
+
+def email_matches(email: str) -> ColumnElement[bool]:
+    """Case-insensitive match on `User.email`, so mixed-case rows still match."""
+    return func.lower(User.email) == email.lower()
 
 
 class FederatedIdentity(Base):

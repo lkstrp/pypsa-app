@@ -28,6 +28,7 @@ from pypsa_app.backend.models import (
     User,
     UserRole,
     UserStatus,
+    email_matches,
     utcnow,
 )
 from pypsa_app.backend.schemas.auth import (
@@ -275,7 +276,7 @@ def _register_unverified(db: Session, body: RegisterRequest) -> RegisterOutcome:
     # Hashed on both branches below, so an existing address costs the same time.
     password_hash = hash_password(body.password)
 
-    if db.scalar(select(User.id).where(User.email == body.email)) is not None:
+    if db.scalar(select(User.id).where(email_matches(body.email))) is not None:
         db.commit()
         return RegisterOutcome(
             kind="verify_sent",
@@ -312,7 +313,7 @@ def _register_direct(db: Session, body: RegisterRequest) -> RegisterOutcome:
     """Create the user at once, pending admin approval unless the instance skips it."""
     conflict = db.scalar(
         select(User).where(
-            or_(User.username == body.username, User.email == body.email)
+            or_(User.username == body.username, email_matches(body.email))
         )
     )
     if conflict is not None:
@@ -359,7 +360,7 @@ def confirm_signup(db: Session, token: str) -> Registration:
 
     taken = db.scalar(
         select(User.id).where(
-            or_(User.username == pending.username, User.email == pending.email)
+            or_(User.username == pending.username, email_matches(pending.email))
         )
     )
     if taken is not None:
@@ -414,7 +415,7 @@ def login(db: Session, body: LoginRequest) -> User:
     """Sign in by username or email. 401 on bad creds, 403 for pending/disabled."""
     user = db.scalar(
         select(User).where(
-            or_(User.username == body.identifier, User.email == body.identifier.lower())
+            or_(User.username == body.identifier, email_matches(body.identifier))
         )
     )
     if user is None or user.password_hash is None:

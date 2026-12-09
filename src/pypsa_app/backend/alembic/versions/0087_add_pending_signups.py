@@ -43,10 +43,14 @@ def upgrade() -> None:
         batch_op.create_index(
             batch_op.f("ix_pending_signups_expires_at"), ["expires_at"], unique=False
         )
+    op.create_index(
+        "uq_users_email_lower", "users", [sa.text("lower(email)")], unique=True
+    )
 
 
 def downgrade() -> None:
     """Downgrade schema."""
+    op.drop_index("uq_users_email_lower", table_name="users")
     with op.batch_alter_table("pending_signups", schema=None) as batch_op:
         batch_op.drop_index(batch_op.f("ix_pending_signups_expires_at"))
 
