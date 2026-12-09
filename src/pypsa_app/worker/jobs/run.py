@@ -295,17 +295,40 @@ def _job_create(spec: RunSpec) -> JobCreate:
     )
 
 
-def _mint_store_token(spec: RunSpec) -> str | None:
-    """Mint and commit the run's store token before its first launch."""
+async def _mint_store_token(spec: RunSpec, backend: ComputeBackend) -> str | None:
+    """Mint and commit the run's store token for a fresh launch.
+
+    A row that already holds a hash comes from an earlier attempt whose plaintext
+    died with its worker. `create` is idempotent on the run id, so a job that attempt
+    created is handed back and keeps the token it was launched with: the hash stays.
+    With no such job the hash is replaced, so the new job is not launched tokenless.
+    A probe that fails otherwise leaves the hash alone, never revoking a live job.
+    """
     if not settings.run_tokens_enabled:
         return None
     with new_session() as db:
-        run = db.get_one(Run, spec.run_id)
-        if run.store_token_hash is not None:
-            return None
+        minted = db.get_one(Run, spec.run_id).store_token_hash is not None
+    if minted and not await _no_backend_job(spec, backend):
+        return None
+    with new_session() as db:
         token = mint_run_token(db, spec.run_id)
         db.commit()
     return token
+
+
+async def _no_backend_job(spec: RunSpec, backend: ComputeBackend) -> bool:
+    """Whether the backend positively reports no job for the run."""
+    try:
+        await backend.status(str(spec.run_id), str(spec.workdir))
+    except NotFoundError:
+        return True
+    except DomainError:
+        logger.warning(
+            "Probing run %s for an earlier job failed, its token kept",
+            spec.run_id,
+            exc_info=True,
+        )
+    return False
 
 
 def prepare(spec: RunSpec) -> None:
@@ -928,7 +951,9 @@ async def _supervise(
             if (stop := _stop_requested(spec.run_id)) is not None:
                 raise stop  # noqa: TRY301 caught just below, mapped by `_outcome_for`
             phase = _Phase.LAUNCH
-            spec = dataclasses.replace(spec, store_token=_mint_store_token(spec))
+            spec = dataclasses.replace(
+                spec, store_token=await _mint_store_token(spec, backend)
+            )
             await launch(spec, backend, timing)
             phase = _Phase.MONITOR
             result = await monitor(spec, backend, timing=timing)
