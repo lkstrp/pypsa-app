@@ -946,6 +946,48 @@ def test_a_dir_entry_drops_when_a_file_lands_below_it(
     assert [e["path"] for e in current["entries"]] == ["keep", "new"]
 
 
+def test_a_run_link_over_a_hub_changed_folder_drops_the_rows_beneath_it(
+    client: TestClient, db: Session, project: Project, editor: dict[str, str]
+) -> None:
+    auth, run_id = _run_auth(db, project)
+    t = _entry("target/y", b"y")
+    _seed(client, project, editor, [_entry("d/x", b"x"), t])
+    client.post(
+        _url(project), json=_body(2, [_entry("d/x", b"hub-x"), t]), headers=editor
+    )
+    proposal = _with_entries(_proposal(1, run_id, [t]), [_link("d", "target")])
+
+    res = client.post(_url(project), json=proposal, headers=auth)
+
+    assert res.json()["conflicts"] == ["d", "d/x"]
+    current = client.get(_url(project, "/current"), headers=auth).json()
+    assert [f["path"] for f in current["files"]] == ["target/y"]
+    assert [e["path"] for e in current["entries"]] == ["d"]
+
+
+def test_a_run_writing_below_a_hub_link_drops_the_link(
+    client: TestClient, db: Session, project: Project, editor: dict[str, str]
+) -> None:
+    auth, run_id = _run_auth(db, project)
+    t = _entry("target/y", b"y")
+    _seed(client, project, editor, [_entry("d/x", b"x"), t])
+    client.post(
+        _url(project),
+        json=_with_entries(_body(2, [t]), [_link("d", "target")]),
+        headers=editor,
+    )
+    run_x = _entry("d/x", b"run-x")
+
+    res = client.post(
+        _url(project), json=_proposal(1, run_id, [run_x, t]), headers=auth
+    )
+
+    assert res.json()["conflicts"] == ["d", "d/x"]
+    current = client.get(_url(project, "/current"), headers=auth).json()
+    assert _paths(client, project, auth)["d/x"] == run_x["hash"]
+    assert current["entries"] == []
+
+
 @pytest.mark.parametrize(
     "target", ["/etc/hosts", "../x", "../../x", ".git", ".", "a\\b", "x/.."]
 )

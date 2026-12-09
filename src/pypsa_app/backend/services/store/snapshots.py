@@ -390,11 +390,13 @@ def _merge(
         )
 
     merged: dict[str, _Row] = {}
-    conflicts: list[str] = []
+    conflicts: set[str] = set()
+    from_run: set[str] = set()
     for path in base.keys() | current.keys() | proposal.keys():
         b, c, p = base.get(path), current.get(path), proposal.get(path)
         if p is not None and not same(p, b):
             row: _Row | None = p
+            from_run.add(path)
             hub_changed = _content(c) != _content(b) and _content(c) != _content(p)
         elif p is None and b is not None and _content(c) == _content(b):
             row = None
@@ -403,9 +405,10 @@ def _merge(
             row = c
             hub_changed = p is None and b is not None and c is not None
         if hub_changed:
-            conflicts.append(path)
+            conflicts.add(path)
         if row is not None:
             merged[path] = row
+    _resolve_links(merged, from_run, conflicts)
     # A folder holding a merged path is no longer empty.
     parents = {parent for path in merged for parent in _parents(path)}
     merged = {
@@ -416,6 +419,34 @@ def _merge(
         )
     }
     return merged, sorted(conflicts)
+
+
+def _resolve_links(
+    merged: dict[str, _Row], from_run: set[str], conflicts: set[str]
+) -> None:
+    """Keep one side where a link has rows beneath it, and list the link.
+
+    Each side's tree is valid alone, so a link with rows beneath it pairs one
+    side's link with the other side's subtree. The run's side wins.
+    """
+    links = {
+        path
+        for path, row in merged.items()
+        if isinstance(row, SnapshotEntry) and row.kind == "link"
+    }
+    if not links:
+        return
+    for path in sorted(merged):
+        if path not in merged:
+            continue
+        link = next((a for a in _parents(path) if a in links and a in merged), None)
+        if link is None:
+            continue
+        conflicts.add(link)
+        if link in from_run:
+            del merged[path]
+        else:
+            del merged[link]
 
 
 def _parents(path: str) -> list[str]:
