@@ -253,7 +253,11 @@ def prune(db: Session, older_than: timedelta = JOB_RETENTION) -> int:
 def _next_job(
     kinds: Collection[JobKind], exclude: Collection[uuid.UUID] = ()
 ) -> Select[tuple[uuid.UUID]]:
-    """Oldest due open job of ``kinds``, not in ``exclude``, with a free group."""
+    """Oldest due open job of ``kinds``, not in ``exclude``, with a free group.
+
+    A run job also waits while its group has an open proposal job, so the run
+    starts from the snapshot that proposal commits.
+    """
     held = aliased(Job)
     group_busy = exists().where(
         held.group_key == Job.group_key,
@@ -261,11 +265,19 @@ def _next_job(
         held.done_at.is_(None),
         held.id != Job.id,
     )
+    proposal = aliased(Job)
+    proposal_open = exists().where(
+        Job.kind == "run",
+        proposal.kind == "proposal",
+        proposal.group_key == Job.group_key,
+        proposal.done_at.is_(None),
+    )
     return (
         select(Job.id)
         .where(
             Job.done_at.is_(None),
             Job.kind.in_(kinds),
+            ~proposal_open,
             or_(Job.lease_until.is_(None), Job.lease_until <= db_now()),
             or_(Job.run_after.is_(None), Job.run_after <= db_now()),
             ~group_busy,

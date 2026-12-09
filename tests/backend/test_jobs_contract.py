@@ -552,3 +552,44 @@ def test_wake_of_a_claimed_open_job_is_kept_when_the_claim_steps_aside(
     assert _in(engine_db, _row(engine_db, job.id).run_after) <= 0
     assert _claim(engine_db, OTHER) is not None
     assert _row(engine_db, job.id).run_after is None
+
+
+def test_a_run_waits_behind_an_open_proposal_of_its_group(engine_db) -> None:
+    _enqueue(engine_db, "run", group="g", age=10)
+    proposal = _enqueue(engine_db, "proposal", group="g", age=1)
+    claimed = _claim(engine_db, kinds=("run", "proposal"))
+    assert claimed is not None
+    assert claimed.id == proposal.id
+
+
+def test_a_run_waits_while_its_groups_proposal_is_in_backoff(engine_db) -> None:
+    _enqueue(engine_db, "run", group="g", age=10)
+    proposal = _enqueue(engine_db, "proposal", group="g", age=1)
+    engine_db.execute(
+        update(Job)
+        .where(Job.id == proposal.id)
+        .values(run_after=db_now(timedelta(minutes=5)))
+    )
+    engine_db.commit()
+    assert _claim(engine_db, kinds=("run", "proposal")) is None
+
+
+def test_a_run_of_another_group_or_none_ignores_a_proposal(engine_db) -> None:
+    _enqueue(engine_db, "proposal", group="g", age=10)
+    other = _enqueue(engine_db, "run", group="h", age=5)
+    free = _enqueue(engine_db, "run", group=None, age=1)
+    first = _claim(engine_db, kinds=("run",))
+    second = _claim(engine_db, kinds=("run",))
+    assert first is not None
+    assert second is not None
+    assert {first.id, second.id} == {other.id, free.id}
+
+
+def test_a_run_is_claimed_once_its_groups_proposal_is_done(engine_db) -> None:
+    run = _enqueue(engine_db, "run", group="g", age=10)
+    proposal = _enqueue(engine_db, "proposal", group="g", age=1)
+    assert jobs.mark_done(engine_db, "proposal", proposal.ref_id)
+    engine_db.commit()
+    claimed = _claim(engine_db)
+    assert claimed is not None
+    assert claimed.id == run.id
