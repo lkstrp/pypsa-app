@@ -9,7 +9,12 @@ import stat
 import time
 from typing import TYPE_CHECKING
 
-from runner.plugin.pypsa_app_snapshot.walk import hash_file, walk
+from runner.plugin.pypsa_app_snapshot.walk import (
+    hash_file,
+    load_other,
+    load_state,
+    walk,
+)
 from tests.support.xattr import plant_guest_stat
 
 if TYPE_CHECKING:
@@ -39,7 +44,7 @@ def test_walk_sees_a_changed_an_added_and_a_deleted_file(tmp_path: Path) -> None
     put(work, "keep.txt", b"keep")
     put(work, "edit.txt", b"one")
     put(work, "gone.txt", b"bye")
-    assert by_path(walk(work, tier)) == {
+    assert by_path(walk(work, tier).files) == {
         "keep.txt": sha(b"keep"),
         "edit.txt": sha(b"one"),
         "gone.txt": sha(b"bye"),
@@ -48,7 +53,7 @@ def test_walk_sees_a_changed_an_added_and_a_deleted_file(tmp_path: Path) -> None
     put(work, "edit.txt", b"two!", mtime_s=1_600_000_100)
     put(work, "sub/new.txt", b"new")
     (work / "gone.txt").unlink()
-    rows = walk(work, tier)
+    rows = walk(work, tier).files
     assert by_path(rows) == {
         "keep.txt": sha(b"keep"),
         "edit.txt": sha(b"two!"),
@@ -78,7 +83,7 @@ def test_unchanged_entries_are_not_rehashed(tmp_path: Path) -> None:
     path.write_bytes(b"bbbb")
     os.utime(path, ns=(1_600_000_000 * 10**9,) * 2)
     assert path.stat().st_ino == ino
-    assert by_path(walk(work, tier, hasher=counting)) == {"a.txt": sha(b"aaaa")}
+    assert by_path(walk(work, tier, hasher=counting).files) == {"a.txt": sha(b"aaaa")}
     assert hashed == []
 
 
@@ -95,7 +100,7 @@ def test_walk_rehashes_a_file_touched_within_the_racy_window(tmp_path: Path) -> 
 
     path.write_bytes(b"bbbb")
     os.utime(path, ns=(st.st_mtime_ns, st.st_mtime_ns))
-    assert by_path(walk(work, tier)) == {"fresh.txt": sha(b"bbbb")}
+    assert by_path(walk(work, tier).files) == {"fresh.txt": sha(b"bbbb")}
 
 
 def test_walk_never_lists_excludes(tmp_path: Path) -> None:
@@ -112,7 +117,7 @@ def test_walk_never_lists_excludes(tmp_path: Path) -> None:
     put(work, ".snakemake/metadata/m", b"m")
     put(work, ".pypsa-app/notes.md", b"n")
     put(work, "results/a.csv", b"a")
-    assert sorted(by_path(walk(work, tier))) == [
+    assert sorted(by_path(walk(work, tier).files)) == [
         ".pypsa-app/notes.md",
         ".snakemake/metadata/m",
         "results/a.csv",
@@ -135,7 +140,7 @@ def test_walk_takes_tier_links_from_the_target_and_skips_other_links(
     put(work, "real.txt", b"r")
     (work / "other").symlink_to(work / "real.txt")
 
-    rows = {r.path: r for r in walk(work, tier)}
+    rows = {r.path: r for r in walk(work, tier).files}
     assert sorted(rows) == ["real.txt", "results/out.nc"]
     out = rows["results/out.nc"]
     assert (out.hash, out.size, out.mtime_ns) == (
@@ -168,7 +173,7 @@ def test_a_link_whose_blob_was_evicted_keeps_its_row(tmp_path: Path) -> None:
     )
 
     blob.unlink()
-    rows = walk(work, tier)
+    rows = walk(work, tier).files
     assert [(r.path, r.hash, r.size, r.mode) for r in rows] == [
         ("out.nc", digest, 7, 0o664)
     ]
@@ -189,7 +194,7 @@ def test_walk_takes_a_guest_pseudo_symlink_like_a_real_link(tmp_path: Path) -> N
         )
     put(work, "real.txt", b"r")
 
-    rows = {r.path: r for r in walk(work, tier)}
+    rows = {r.path: r for r in walk(work, tier).files}
     assert sorted(rows) == ["real.txt", "results/out.nc"]
     out = rows["results/out.nc"]
     assert (out.hash, out.size, out.mtime_ns, out.source) == (
@@ -215,7 +220,7 @@ def test_walk_skips_the_run_control_directories(tmp_path: Path) -> None:
     put(tmp_path, "a.txt", b"a")
     put(tmp_path, ".pypsa-app/runs/x/store-token", b"secret")
 
-    rows = walk(tmp_path, tmp_path / "tier")
+    rows = walk(tmp_path, tmp_path / "tier").files
 
     assert [r.path for r in rows] == ["a.txt"]
 
@@ -225,6 +230,71 @@ def test_walk_exclude_patterns_drop_the_paths_under_them(tmp_path: Path) -> None
     put(tmp_path, "r/one.record/data.bin", b"1")
     put(tmp_path, "r/two.txt", b"2")
 
-    rows = walk(tmp_path, tmp_path / "tier", exclude=("*.record",))
+    rows = walk(tmp_path, tmp_path / "tier", exclude=("*.record",)).files
 
     assert [r.path for r in rows] == ["a.txt", "r/two.txt"]
+
+
+def test_an_absolute_in_tree_link_is_stored_relative(tmp_path: Path) -> None:
+    work, tier = tmp_path / "work", tmp_path / "tier"
+    put(work, "results/a.csv", b"a")
+    (work / "sub").mkdir()
+    (work / "sub/abs").symlink_to(work.resolve() / "results/a.csv")
+    (work / "sub/rel").symlink_to("../results/a.csv")
+
+    result = walk(work, tier)
+
+    assert {(e.path, e.kind, e.target) for e in result.entries} == {
+        ("sub/abs", "link", "../results/a.csv"),
+        ("sub/rel", "link", "../results/a.csv"),
+    }
+    assert result.skipped == []
+
+
+def test_a_link_leaving_the_root_through_a_chain_is_skipped(tmp_path: Path) -> None:
+    work, tier = tmp_path / "work", tmp_path / "tier"
+    work.mkdir()
+    (tmp_path / "elsewhere").mkdir()
+    (work / "hop").symlink_to("../elsewhere")
+    (work / "via").symlink_to("hop")
+
+    result = walk(work, tier)
+
+    assert result.entries == []
+    assert {(s.path, s.reason) for s in result.skipped} == {
+        ("hop", "outside_root"),
+        ("via", "outside_root"),
+    }
+
+
+def test_links_to_the_root_or_an_excluded_path_are_skipped(tmp_path: Path) -> None:
+    work, tier = tmp_path / "work", tmp_path / "tier"
+    (work / ".git").mkdir(parents=True)
+    (work / "root").symlink_to(".")
+    (work / "git").symlink_to(".git")
+
+    result = walk(work, tier)
+
+    assert result.entries == []
+    assert {s.reason for s in result.skipped} == {"outside_root"}
+
+
+def test_the_state_keeps_folders_and_links_under_other(tmp_path: Path) -> None:
+    work, tier = tmp_path / "work", tmp_path / "tier"
+    put(work, "a.txt", b"a")
+    (work / "empty").mkdir()
+    (work / "l").symlink_to("a.txt")
+
+    walk(work, tier)
+
+    assert load_other(work) == {"empty": ["dir"], "l": ["link", "a.txt"]}
+    assert set(load_state(work)[1]) == {"a.txt"}
+    assert load_other(tmp_path / "none") == {}
+
+
+def test_the_root_and_non_empty_folders_get_no_entry(tmp_path: Path) -> None:
+    work, tier = tmp_path / "work", tmp_path / "tier"
+    work.mkdir()
+    assert walk(work, tier).entries == []
+    put(work, "d/a.txt", b"a")
+    assert walk(work, tier).entries == []

@@ -5,13 +5,16 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import stat
 import subprocess
-from typing import TYPE_CHECKING
+from dataclasses import replace
+from typing import TYPE_CHECKING, Literal
 
 import pytest
 
 from runner.plugin.pypsa_app_snapshot import (
     OLD_MTIME_NS,
+    EntryRow,
     StoreError,
     fetch_blob,
     materialise,
@@ -19,6 +22,7 @@ from runner.plugin.pypsa_app_snapshot import (
     walk,
 )
 from runner.plugin.pypsa_app_snapshot.publish import Producer
+from runner.plugin.pypsa_app_snapshot.walk import hash_file
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -166,7 +170,9 @@ def test_materialise_then_walk_equals_the_snapshot(
     work, tier = tmp_path / "dst", tmp_path / "dst-tier"
     materialise(snap, work, tier, store)
 
-    rows = [(w.path, w.hash, w.size, w.mtime_ns, w.mode) for w in walk(work, tier)]
+    rows = [
+        (w.path, w.hash, w.size, w.mtime_ns, w.mode) for w in walk(work, tier).files
+    ]
     assert rows == sorted(
         (f.path, f.hash, f.size, f.mtime_ns, f.mode) for f in snap.files
     )
@@ -311,10 +317,33 @@ def test_a_matching_file_on_disk_is_adopted_without_a_fetch(
     assert digest not in counting.fetches
     assert result.adopted == 1
     blob = tier / "objects" / digest[:2] / digest
-    assert blob.stat().st_ino == inode
+    assert blob.stat().st_ino != inode
+    assert stat.S_IMODE(blob.stat().st_mode) == 0o444
     assert blob.stat().st_mtime_ns == 1_500_000_000 * SECOND
     assert (work / "results/net.nc").is_symlink()
     assert (work / "results/net.nc").read_bytes() == b"network bytes"
+
+
+def test_adoption_leaves_the_users_file_alone_and_the_blob_immutable(
+    published: Path, tmp_path: Path, store: HttpStore
+) -> None:
+    snap = store.snapshot(None)
+    assert snap is not None
+    work, tier = tmp_path / "dst", tmp_path / "dst-tier"
+    put(work, "config.yaml", b"user bytes", 1_500_000_000)
+    put(work, "results/net.nc", b"network bytes", 1_500_000_000)
+    src = work / "results/net.nc"
+    src.chmod(0o640)
+    row = next(r for r in snap.files if r.path == "results/net.nc")
+    from runner.plugin.pypsa_app_snapshot.materialise import _adopt
+
+    assert _adopt(row, work, tier)
+    assert stat.S_IMODE(src.stat().st_mode) == 0o640
+    blob = tier / "objects" / row.hash[:2] / row.hash
+    src.write_bytes(b"changed")
+    assert hash_file(blob) == row.hash
+    src.write_bytes(b"network bytes")
+    assert _adopt(row, work, tier)  # existing blob still counts
 
 
 def test_a_lazy_row_is_a_dangling_link_that_walk_carries_forward(
@@ -337,12 +366,34 @@ def test_a_lazy_row_is_a_dangling_link_that_walk_carries_forward(
     assert net.is_symlink()
     assert not net.exists()
     assert net.lstat().st_mtime_ns == 1_600_000_003 * SECOND
-    rows = {w.path: w for w in walk(work, tier)}
+    rows = {w.path: w for w in walk(work, tier).files}
     assert rows["results/net.nc"].hash == digest
     assert rows["results/net.nc"].size == len(b"network bytes")
     assert rows["results/net.nc"].mtime_ns == 1_600_000_003 * SECOND
     fetch_blob(store, tier, digest, len(b"network bytes"))
     assert net.read_bytes() == b"network bytes"
+
+
+def test_a_link_to_a_lazy_row_survives_the_next_walk(
+    published: Path, tmp_path: Path, store: HttpStore
+) -> None:
+    snap = store.snapshot(None)
+    assert snap is not None
+    work, tier = tmp_path / "dst", tmp_path / "dst-tier"
+    materialise(snap, work, tier, store, lazy=lambda row: row.path == "results/net.nc")
+    (work / "latest.nc").symlink_to("results/net.nc")
+    result = walk(work, tier)
+    assert [s.path for s in result.skipped] == []
+    assert (
+        EntryRow(
+            "latest.nc",
+            "link",
+            "results/net.nc",
+            (work / "latest.nc").lstat().st_mtime_ns,
+            None,
+        )
+        in result.entries
+    )
 
 
 def test_prune_known_keeps_an_unknown_file_and_drops_a_known_one(
@@ -415,3 +466,124 @@ def test_executable_copies_fall_back_to_copying_when_linking_fails(
         assert p.lstat().st_nlink == 1
         assert p.read_bytes() == b"#!/bin/sh\n"
         assert p.stat().st_mode & 0o777 == 0o755
+
+
+def _entry_tree(src: Path, tmp_path: Path) -> None:
+    put(src, "results/2026-12-01/a.csv", b"a", 1_600_000_001)
+    (src / "results/plots").mkdir()
+    (src / "latest").symlink_to("results/2026-12-01")
+    (src / "abs").symlink_to(src.resolve() / "results/2026-12-01/a.csv")
+    outside = tmp_path / "outside.txt"
+    outside.write_text("x")
+    (src / "out").symlink_to(outside)
+    (src / "dangling").symlink_to("nowhere")
+    os.mkfifo(src / "pipe")
+
+
+def _publish_entries(tmp_path: Path, store: HttpStore) -> Path:
+    src = tmp_path / "src"
+    src.mkdir()
+    _entry_tree(src, tmp_path)
+    publish(src, tmp_path / "src-tier", store, base=None, producer=Producer("run"))
+    return src
+
+
+def test_a_round_trip_rebuilds_folders_and_in_tree_links(
+    tmp_path: Path, store: HttpStore
+) -> None:
+    _publish_entries(tmp_path, store)
+    snap = store.snapshot(None)
+    assert snap is not None
+    work, tier = tmp_path / "dst", tmp_path / "dst-tier"
+
+    done = materialise(snap, work, tier, store)
+
+    assert done.refused == 0
+    assert (work / "results/plots").is_dir()
+    assert str((work / "latest").readlink()) == "results/2026-12-01"
+    assert (work / "latest/a.csv").read_bytes() == b"a"
+    assert str((work / "abs").readlink()) == "results/2026-12-01/a.csv"
+    assert (work / "abs").resolve() == (work / "results/2026-12-01/a.csv").resolve()
+    for gone in ("out", "dangling", "pipe"):
+        assert not (work / gone).is_symlink()
+        assert not (work / gone).exists()
+
+
+def test_a_link_escaping_the_workdir_is_refused_and_not_created(
+    tmp_path: Path, store: HttpStore
+) -> None:
+    _publish_entries(tmp_path, store)
+    snap = store.snapshot(None)
+    assert snap is not None
+    bad = EntryRow("evil", "link", "../outside.txt", None, None)
+    planted = replace(snap, entries=[*snap.entries, bad])
+    work, tier = tmp_path / "dst", tmp_path / "dst-tier"
+
+    done = materialise(planted, work, tier, store)
+
+    assert done.refused == 1
+    assert not (work / "evil").is_symlink()
+    assert (work / "latest").is_symlink()
+
+
+@pytest.mark.parametrize("prune", ["all", "known"])
+def test_a_later_version_without_the_folder_or_link_removes_them(
+    tmp_path: Path, store: HttpStore, prune: Literal["all", "known"]
+) -> None:
+    _publish_entries(tmp_path, store)
+    snap = store.snapshot(None)
+    assert snap is not None
+    work, tier = tmp_path / "dst", tmp_path / "dst-tier"
+    materialise(snap, work, tier, store)
+
+    later = replace(snap, entries=[e for e in snap.entries if e.path == "abs"])
+    materialise(later, work, tier, store, prune=prune)
+
+    assert not (work / "results/plots").exists()
+    assert not (work / "latest").is_symlink()
+    assert str((work / "abs").readlink()) == "results/2026-12-01/a.csv"
+    other = json.loads((work / ".pypsa-app/state/walk.json").read_text())["other"]
+    assert set(other) == {"abs"}
+
+
+def test_a_changed_link_target_is_replaced_and_an_unchanged_one_kept(
+    tmp_path: Path, store: HttpStore
+) -> None:
+    _publish_entries(tmp_path, store)
+    snap = store.snapshot(None)
+    assert snap is not None
+    work, tier = tmp_path / "dst", tmp_path / "dst-tier"
+    materialise(snap, work, tier, store)
+    (work / "results/other").mkdir()
+    moved = [
+        replace(e, target="results/other") if e.path == "latest" else e
+        for e in snap.entries
+    ]
+
+    materialise(replace(snap, entries=moved), work, tier, store)
+
+    assert str((work / "latest").readlink()) == "results/other"
+
+
+def test_a_file_where_a_folder_belongs_is_replaced(
+    tmp_path: Path, store: HttpStore
+) -> None:
+    _publish_entries(tmp_path, store)
+    snap = store.snapshot(None)
+    assert snap is not None
+    work, tier = tmp_path / "dst", tmp_path / "dst-tier"
+    (work / "results").mkdir(parents=True)
+    (work / "results/plots").write_text("in the way")
+
+    materialise(snap, work, tier, store)
+
+    assert (work / "results/plots").is_dir()
+
+
+def test_an_old_snapshot_without_entries_materialises_as_before(
+    published: Path, tmp_path: Path, store: HttpStore
+) -> None:
+    snap, work, _tier = _first(published, tmp_path, store)
+
+    assert snap.entries == []
+    assert json.loads((work / ".pypsa-app/state/walk.json").read_text())["other"] == {}

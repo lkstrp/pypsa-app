@@ -2,7 +2,7 @@
 
 import uuid
 from datetime import datetime
-from posixpath import normpath
+from posixpath import dirname, join, normpath
 
 from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
@@ -22,12 +22,15 @@ from pypsa_app.backend.models import (
     Run,
     RunStatus,
     SnapshotCause,
+    SnapshotEntryKind,
     StoreNamespace,
     StorePointer,
     StoreSnapshot,
+    StoreSnapshotEntry,
     StoreTier,
 )
 from pypsa_app.backend.schemas.store import (
+    SnapshotEntry,
     SnapshotFile,
     SnapshotPublish,
     SnapshotPublished,
@@ -38,7 +41,9 @@ from runner.plugin.pypsa_app_snapshot.rules import is_excluded
 
 MAX_SNAPSHOT_FILES = 100_000
 
-_FileKey = tuple[str, str, int, int | None, int | None]
+_Row = SnapshotFile | SnapshotEntry
+_RowKey = tuple[str, str, str | int | None, str | int | None, int | None, int | None]
+_ContentKey = tuple[str, str | None, int | None, str | None]
 
 
 class SnapshotConflictError(ConflictError):
@@ -62,16 +67,31 @@ def _check_path(path: str) -> None:
         raise UnprocessableError(msg)
 
 
-def _check_files(files: list[SnapshotFile]) -> None:
-    if len(files) > MAX_SNAPSHOT_FILES:
+def _check_link_target(path: str, target: str) -> None:
+    if target.startswith("/") or "\\" in target or "\0" in target:
+        msg = f"invalid link target {target!r} for {path!r}"
+        raise UnprocessableError(msg)
+    resolved = normpath(join(dirname(path), target))
+    try:
+        _check_path(resolved)
+    except UnprocessableError:
+        msg = f"link {path!r} targets {target!r}, outside the project or excluded"
+        raise UnprocessableError(msg) from None
+
+
+def _check_files(files: list[SnapshotFile], entries: list[SnapshotEntry]) -> None:
+    if len(files) + len(entries) > MAX_SNAPSHOT_FILES:
         msg = f"a snapshot holds at most {MAX_SNAPSHOT_FILES} files"
         raise UnprocessableError(msg)
-    paths = [f.path for f in files]
+    paths = [f.path for f in files] + [e.path for e in entries]
     if len(set(paths)) != len(paths):
         msg = "duplicate paths"
         raise UnprocessableError(msg)
     for path in paths:
         _check_path(path)
+    for e in entries:
+        if e.target is not None:
+            _check_link_target(e.path, e.target)
 
 
 def _check_blobs(
@@ -99,8 +119,19 @@ def _check_blobs(
         raise UnprocessableError(msg)
 
 
-def _key(f: SnapshotFile) -> _FileKey:
-    return (f.path, f.hash, f.size, f.mtime_ns, f.mode)
+def _key(r: _Row) -> _RowKey:
+    if isinstance(r, SnapshotFile):
+        return (r.path, "file", r.hash, r.size, r.mtime_ns, r.mode)
+    return (r.path, r.kind, r.target, None, r.mtime_ns, r.mode)
+
+
+def _content(r: _Row | None) -> _ContentKey | None:
+    """What a row holds, without its mtime."""
+    if r is None:
+        return None
+    if isinstance(r, SnapshotFile):
+        return ("file", r.hash, r.mode, None)
+    return (r.kind, None, r.mode, r.target)
 
 
 def _header(db: Session, project_id: uuid.UUID, version: int) -> StoreSnapshot | None:
@@ -128,10 +159,38 @@ def _rows(db: Session, snapshot: StoreSnapshot) -> list[SnapshotFile]:
     ]
 
 
+def _entries(db: Session, snapshot: StoreSnapshot) -> list[SnapshotEntry]:
+    rows = db.scalars(
+        select(StoreSnapshotEntry)
+        .where(StoreSnapshotEntry.snapshot_id == snapshot.id)
+        .order_by(StoreSnapshotEntry.path)
+    )
+    return [
+        SnapshotEntry(
+            path=r.path,
+            kind=r.kind.value,
+            target=r.target,
+            mtime_ns=r.mtime_ns,
+            mode=r.mode,
+        )
+        for r in rows
+    ]
+
+
+def _all_rows(db: Session, snapshot: StoreSnapshot) -> dict[str, _Row]:
+    rows: dict[str, _Row] = {f.path: f for f in _rows(db, snapshot)}
+    rows.update({e.path: e for e in _entries(db, snapshot)})
+    return rows
+
+
+def _proposed(body: SnapshotPublish) -> list[_Row]:
+    return [*body.files, *body.entries]
+
+
 def _same(db: Session, snapshot: StoreSnapshot, body: SnapshotPublish) -> bool:
     return snapshot.refs_digest == body.refs_digest and {
-        _key(f) for f in _rows(db, snapshot)
-    } == {_key(f) for f in body.files}
+        _key(r) for r in _all_rows(db, snapshot).values()
+    } == {_key(r) for r in _proposed(body)}
 
 
 def _conflict() -> SnapshotConflictError:
@@ -139,7 +198,10 @@ def _conflict() -> SnapshotConflictError:
 
 
 def _publish_index(
-    bucket: Bucket, snapshot: StoreSnapshot, files: list[SnapshotFile]
+    bucket: Bucket,
+    snapshot: StoreSnapshot,
+    files: list[SnapshotFile],
+    entries: list[SnapshotEntry],
 ) -> None:
     header = {
         "project_id": str(snapshot.project_id),
@@ -157,7 +219,12 @@ def _publish_index(
         "created_at": _iso(snapshot.created_at),
     }
     try:
-        index.write_snapshot_index(bucket, header, [f.model_dump() for f in files])
+        index.write_snapshot_index(
+            bucket,
+            header,
+            [f.model_dump() for f in files],
+            [e.model_dump() for e in entries],
+        )
     except BucketUnavailableError as exc:
         msg = "the bucket is unreachable"
         raise UnavailableError(msg) from exc
@@ -185,7 +252,7 @@ def publish_snapshot(
     if body.version is None:
         msg = "publish_snapshot needs a version"
         raise UnprocessableError(msg)
-    _check_files(body.files)
+    _check_files(body.files, body.entries)
     project = _lock_project(db, project_id)
     current = project.snapshot_version or 0
 
@@ -208,6 +275,7 @@ def publish_snapshot(
             body,
             git=body,
             files=body.files,
+            entries=body.entries,
             version=body.version,
             base_version=body.version - 1,
         )
@@ -228,11 +296,14 @@ def _write_snapshot(  # noqa: PLR0913 one writer for both commit paths
     *,
     git: "SnapshotPublish | StoreSnapshot",
     files: list[SnapshotFile],
+    entries: list[SnapshotEntry],
     version: int,
     base_version: int,
+    conflicts: list[str] | None = None,
 ) -> None:
-    """Insert ``version`` with ``files``, point the project at it, flag the run and
-    write the index. An ``IntegrityError`` means the version was taken."""
+    """Insert ``version`` with ``files`` and ``entries``, point the project at it,
+    flag the run and write the index. An ``IntegrityError`` means the version was
+    taken."""
     _check_blobs(bucket, files, git.bundle_hash)
     snapshot = StoreSnapshot(
         project_id=project.id,
@@ -245,6 +316,7 @@ def _write_snapshot(  # noqa: PLR0913 one writer for both commit paths
         run_id=body.run_id,
         message_id=body.message_id,
         cause=SnapshotCause(body.cause),
+        conflicts=conflicts or [],
     )
     db.add(snapshot)
     try:
@@ -266,11 +338,22 @@ def _write_snapshot(  # noqa: PLR0913 one writer for both commit paths
         )
         for f in files
     )
+    db.add_all(
+        StoreSnapshotEntry(
+            snapshot_id=snapshot.id,
+            path=e.path,
+            kind=SnapshotEntryKind(e.kind),
+            target=e.target,
+            mtime_ns=e.mtime_ns,
+            mode=e.mode,
+        )
+        for e in entries
+    )
     project.snapshot_version = version
     _mark_published(db, project.id, body.run_id)
     try:
         db.flush()
-        _publish_index(bucket, snapshot, files)
+        _publish_index(bucket, snapshot, files, entries)
         db.commit()
     except UnavailableError:
         db.rollback()
@@ -291,42 +374,67 @@ def _mark_published(
 
 
 def _merge(
-    base: dict[str, SnapshotFile],
-    current: dict[str, SnapshotFile],
-    proposal: dict[str, SnapshotFile],
-) -> dict[str, SnapshotFile]:
-    """Per path: what the proposal changed wins, the rest follows the hub."""
+    base: dict[str, _Row],
+    current: dict[str, _Row],
+    proposal: dict[str, _Row],
+) -> tuple[dict[str, _Row], list[str]]:
+    """Per path: what the proposal changed wins, the rest follows the hub.
 
-    def same(a: SnapshotFile | None, b: SnapshotFile | None) -> bool:
+    Also returns the sorted paths where the proposal overwrote, or a deletion
+    yielded to, a different change of the hub.
+    """
+
+    def same(a: _Row | None, b: _Row | None) -> bool:
         return (a is None) == (b is None) and (
             a is None or b is None or _key(a) == _key(b)
         )
 
-    merged: dict[str, SnapshotFile] = {}
+    merged: dict[str, _Row] = {}
+    conflicts: list[str] = []
     for path in base.keys() | current.keys() | proposal.keys():
         b, c, p = base.get(path), current.get(path), proposal.get(path)
         if p is not None and not same(p, b):
-            row: SnapshotFile | None = p
-        elif p is None and b is not None and same(c, b):
+            row: _Row | None = p
+            hub_changed = _content(c) != _content(b) and _content(c) != _content(p)
+        elif p is None and b is not None and _content(c) == _content(b):
             row = None
+            hub_changed = False
         else:
             row = c
+            hub_changed = p is None and b is not None and c is not None
+        if hub_changed:
+            conflicts.append(path)
         if row is not None:
             merged[path] = row
-    return merged
+    # A folder holding a merged path is no longer empty.
+    parents = {parent for path in merged for parent in _parents(path)}
+    merged = {
+        path: row
+        for path, row in merged.items()
+        if not (
+            isinstance(row, SnapshotEntry) and row.kind == "dir" and path in parents
+        )
+    }
+    return merged, sorted(conflicts)
 
 
-def _write_merged(
+def _parents(path: str) -> list[str]:
+    parts = path.split("/")[:-1]
+    return ["/".join(parts[:i]) for i in range(1, len(parts) + 1)]
+
+
+def _write_merged(  # noqa: PLR0913
     db: Session,
     bucket: Bucket,
     project: Project,
     body: SnapshotPublish,
     git: "SnapshotPublish | StoreSnapshot",
-    files: list[SnapshotFile],
+    rows: list[_Row],
     *,
     base_version: int,
+    conflicts: list[str],
 ) -> int:
-    """Insert the next version with ``files``, flag the run and write the index."""
+    """Insert the next version with ``rows``, flag the run and write the index."""
     version = (project.snapshot_version or 0) + 1
     _write_snapshot(
         db,
@@ -334,9 +442,11 @@ def _write_merged(
         project,
         body,
         git=git,
-        files=files,
+        files=[r for r in rows if isinstance(r, SnapshotFile)],
+        entries=[r for r in rows if isinstance(r, SnapshotEntry)],
         version=version,
         base_version=base_version,
+        conflicts=conflicts,
     )
     return version
 
@@ -370,7 +480,7 @@ def commit_proposal(
     if body.base_version is None:
         msg = "commit_proposal needs a base_version"
         raise UnprocessableError(msg)
-    _check_files(body.files)
+    _check_files(body.files, body.entries)
     project = _lock_project(db, project_id)
     current_version = project.snapshot_version or 0
     base_version = body.base_version
@@ -403,24 +513,24 @@ def commit_proposal(
                 version=replay.version,
                 written=False,
                 merged=replay.base_version != replay.version - 1,
+                conflicts=list(replay.conflicts),
             )
 
     if caller_run_id is not None:
         _check_run_may_propose(db, caller_run_id)
 
     latest = _header(db, project_id, current_version) if current_version else None
-    current_rows = {} if latest is None else {f.path: f for f in _rows(db, latest)}
-    proposal = {f.path: f for f in body.files}
+    current_rows = {} if latest is None else _all_rows(db, latest)
+    proposal: dict[str, _Row] = {f.path: f for f in _proposed(body)}
+    conflicts: list[str] = []
     merged = base_version != current_version
     git: SnapshotPublish | StoreSnapshot
     if not merged:
         rows = proposal
         git = body
     else:
-        base_rows = (
-            {} if base_header is None else {f.path: f for f in _rows(db, base_header)}
-        )
-        rows = _merge(base_rows, current_rows, proposal)
+        base_rows = {} if base_header is None else _all_rows(db, base_header)
+        rows, conflicts = _merge(base_rows, current_rows, proposal)
         keep_current = (
             latest is not None
             and (None if base_header is None else base_header.refs_digest)
@@ -437,7 +547,9 @@ def commit_proposal(
     ):
         _mark_published(db, project_id, body.run_id)
         db.commit()
-        return SnapshotPublished(version=current_version, written=False, merged=merged)
+        return SnapshotPublished(
+            version=current_version, written=False, merged=merged, conflicts=conflicts
+        )
 
     version = _write_merged(
         db,
@@ -445,10 +557,13 @@ def commit_proposal(
         project,
         body,
         git,
-        sorted(rows.values(), key=lambda f: f.path),
+        sorted(rows.values(), key=lambda r: r.path),
         base_version=base_version,
+        conflicts=conflicts,
     )
-    return SnapshotPublished(version=version, written=True, merged=merged)
+    return SnapshotPublished(
+        version=version, written=True, merged=merged, conflicts=conflicts
+    )
 
 
 def read_snapshot(
@@ -476,6 +591,7 @@ def read_snapshot(
         cause=snapshot.cause.value,
         created_at=snapshot.created_at,
         files=_rows(db, snapshot),
+        entries=_entries(db, snapshot),
     )
 
 

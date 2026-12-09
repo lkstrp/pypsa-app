@@ -23,6 +23,7 @@ from pypsa_app.backend.bucket import bucket
 from pypsa_app.backend.errors import NotFoundError
 from pypsa_app.backend.models import Project, Run, SnapshotCause, StorePublishRequest
 from pypsa_app.backend.schemas.store import (
+    SnapshotEntry,
     SnapshotFile,
     SnapshotPublish,
     UploadChunked,
@@ -43,14 +44,17 @@ from pypsa_app.backend.workdir.paths import (
     workdir_locks_dir,
 )
 from runner.plugin.pypsa_app_snapshot import (
+    EntryRow,
     FileRow,
     Header,
     Materialised,
     Producer,
+    Published,
     PublishResult,
     Snapshot,
     Upload,
     fetch_blob,
+    fetch_lazy,
     materialise,
     publish,
 )
@@ -113,7 +117,9 @@ class HubStore:
                 db, UploadComplete(hash=hash, size=size, parts=parts)
             )
 
-    def publish(self, header: Header, files: list[FileRow]) -> tuple[int, bool, bool]:
+    def publish(
+        self, header: Header, files: list[FileRow], entries: list[EntryRow]
+    ) -> Published:
         body = SnapshotPublish(
             base_version=header.base_version,
             bundle_hash=header.bundle_hash,
@@ -135,12 +141,22 @@ class HubStore:
                 )
                 for f in files
             ],
+            entries=[
+                SnapshotEntry(
+                    path=e.path,
+                    kind=e.kind,
+                    target=e.target,
+                    mtime_ns=e.mtime_ns,
+                    mode=e.mode,
+                )
+                for e in entries
+            ],
         )
         with self._db() as db:
             done = snapshots.commit_proposal(
                 db, self._bucket, self._project_id, body, caller_run_id=None
             )
-        return done.version, done.written, done.merged
+        return Published(done.version, done.written, done.merged, list(done.conflicts))
 
     def snapshot(self, version: int | None) -> Snapshot | None:
         with self._db() as db:
@@ -161,6 +177,10 @@ class HubStore:
                 cause=got.cause,
             ),
             [FileRow(f.path, f.hash, f.size, f.mtime_ns, f.mode) for f in got.files],
+            [
+                EntryRow(e.path, e.kind, e.target, e.mtime_ns, e.mode)
+                for e in got.entries
+            ],
         )
 
     def fetch(self, digest: str, dest: Path) -> None:
@@ -435,16 +455,20 @@ def _materialise_locked(
         ):
             return None
         live = live_run(db, project)
-        if live is not None and live.id != own_run:
-            return None
+        busy = live is not None and live.id != own_run
         pending = db.scalar(
             select(StorePublishRequest.id)
             .where(StorePublishRequest.project_id == project_id)
             .limit(1)
         )
-    if pending is not None and workdir.is_dir():
+    hold = busy or (pending is not None and workdir.is_dir())
+    if hold and not eager:
         return None
     store = HubStore(new_session, shared, project_id)
+    if hold:
+        # The tree must not be relinked, so only the tier is filled.
+        fetched = fetch_lazy(workdir, Path(tier_root(str(store_dir()))), store)
+        return Materialised(0, 0, fetched) if fetched else None
     snap = store.snapshot(version)
     if snap is None:
         return None

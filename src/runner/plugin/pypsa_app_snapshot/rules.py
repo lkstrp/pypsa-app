@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from fnmatch import fnmatchcase
-from posixpath import basename
+from posixpath import basename, dirname, join, normpath
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -37,6 +37,12 @@ def is_excluded(path: str) -> bool:
     return any(path == ex or path.startswith(f"{ex}/") for ex in EXCLUDED)
 
 
+def holds_excluded(path: str) -> bool:
+    """Whether an excluded path lies below the directory `path`, as `.pypsa-app` holds
+    the walk state."""
+    return any(ex.startswith(f"{path}/") for ex in EXCLUDED)
+
+
 def matches_any(path: str, patterns: Sequence[str]) -> bool:
     """Whether a pattern matches ``path`` or one of its leading directories."""
     parts = path.split("/")
@@ -54,3 +60,14 @@ def is_copied(path: str, tracked: set[str]) -> bool:
         or basename(path) == ".snakemake_timestamp"
         or path in tracked
     )
+
+
+def link_destination(path: str, target: str) -> str | None:
+    """The project path the link `path` resolves to, or None when `target` is not a
+    relative text, leaves the project, names the root or lies on an excluded path."""
+    if not target or target.startswith("/") or "\\" in target or "\0" in target:
+        return None
+    resolved = normpath(join(dirname(path), target))
+    if resolved in (".", "..") or resolved.startswith(("../", "/")):
+        return None
+    return None if is_excluded(resolved) else resolved
