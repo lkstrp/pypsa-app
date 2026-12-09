@@ -10,19 +10,23 @@ import pytest
 import sqlalchemy as sa
 
 from pypsa_app.backend.database import new_session
+from pypsa_app.backend.errors import PublishPendingError
 from pypsa_app.backend.models import (
     Job,
     Run,
+    RunStatus,
     StorePublishRequest,
 )
 from pypsa_app.backend.schemas.store import SnapshotFile, SnapshotPublish
 from pypsa_app.backend.services.projects import publish as hub
+from pypsa_app.backend.services.projects.workdir import upload_workdir_file
 from pypsa_app.backend.services.store import snapshots
 from pypsa_app.backend.services.store.snapshots import current_files
 from pypsa_app.backend.workdir.paths import local_store, project_dir
 from tests.support.hubstore import hub_bucket
 from tests.support.settings import settings_override
-from tests.support.workdir import put_file
+from tests.support.users import editor_access
+from tests.support.workdir import add_live_run, put_file
 from tests.worker.jobs.run.helpers import _backend, _queued_run
 
 if TYPE_CHECKING:
@@ -272,3 +276,24 @@ def test_an_undelivered_executable_retrieved_row_is_left_absent(local_world) -> 
     assert hub.ensure_current(project.id) is not None
 
     assert not (root / "cutouts" / "helper.sh").exists()
+
+
+@pytest.mark.parametrize("settings_overrides", [{"mode": "local"}])
+def test_a_local_upload_is_refused_while_a_proposal_is_pending_then_allowed(
+    local_world,
+) -> None:
+    db, project = local_world
+    put_file(project, "a.txt", b"A")
+    assert _local_publish(db, project) == 1
+    run = add_live_run(db, project, RunStatus.COMPLETED)
+    run.published = False
+    db.commit()
+
+    with pytest.raises(PublishPendingError):
+        upload_workdir_file(db, editor_access(project), "a.txt", [b"B"])
+
+    assert (project_dir(project) / "a.txt").read_bytes() == b"A"
+    run.published = True
+    db.commit()
+    upload_workdir_file(db, editor_access(project), "a.txt", [b"B"])
+    assert (project_dir(project) / "a.txt").read_bytes() == b"B"

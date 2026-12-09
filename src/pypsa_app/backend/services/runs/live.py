@@ -6,8 +6,9 @@ from typing import TYPE_CHECKING, Any
 
 import sqlalchemy as sa
 
-from pypsa_app.backend.errors import ConflictError
+from pypsa_app.backend.errors import ConflictError, PublishPendingError
 from pypsa_app.backend.models import Run, RunStatus
+from pypsa_app.backend.settings import settings
 
 if TYPE_CHECKING:
     from sqlalchemy.orm import Session
@@ -64,7 +65,24 @@ def current_run_id(db: Session, project: Project) -> str | None:
 
 
 def require_workdir_writable(db: Session, project: Project) -> None:
-    """Refuse a workdir write while a run is live on the project."""
+    """Refuse a workdir write while a run is live on the project.
+
+    Without a bucket a run whose proposal is still being delivered (`published` is
+    false) also refuses it: settling that proposal rebuilds the workdir, and nothing
+    marks an upload made meanwhile as unpublished. The flag clears once the proposal
+    is delivered or the backend reports there is none.
+    """
     run = live_run(db, project)
     if run is not None:
         raise RunInProgressError(run)
+    if settings.store_bucket_enabled:
+        return
+    pending = db.scalar(
+        sa.select(Run.id)
+        .where(Run.project_id == project.id, Run.published.is_(False))
+        .order_by(Run.created_at)
+        .limit(1)
+    )
+    if pending is not None:
+        msg = "an earlier run's changes are not published yet, try again shortly"
+        raise PublishPendingError(msg, pending)
