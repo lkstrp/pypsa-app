@@ -224,6 +224,13 @@ def _sweep_backends(plan: SitePlan, transport_for: TransportFor) -> int:
     return total
 
 
+def mark_hub_dirs() -> None:
+    """Mark the projects root and store dir as the hub's, so an exec host sharing
+    the volumes leaves them to the hub sweep. Boot calls it ahead of any sweep."""
+    mark_hub_owned(projects_dir())
+    mark_hub_owned(store_dir())
+
+
 def site_sweep(
     now: float | None = None, transport_for: TransportFor = slurm_transport
 ) -> SiteSweepResult:
@@ -236,8 +243,7 @@ def site_sweep(
     Marks the projects root and store dir as the hub's, so an exec host sharing the
     volumes leaves them to this sweep.
     """
-    mark_hub_owned(projects_dir())
-    mark_hub_owned(store_dir())
+    mark_hub_dirs()
     with paced_pass(
         SweepLock.SITE_SWEEP,
         SITE_SWEEP_STATE,

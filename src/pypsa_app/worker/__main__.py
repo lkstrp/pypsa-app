@@ -24,6 +24,7 @@ from pypsa_app.backend.services.runs.backend_sync import load_configured_backend
 from pypsa_app.backend.settings import settings
 from pypsa_app.worker.host import build_worker
 from pypsa_app.worker.jobs import Runtime
+from pypsa_app.worker.site_sweep import mark_hub_dirs
 from runner.calls.runtime import CallSurface
 from runner.errors import TransportError
 from runner.exechost.client import ExecHostClient
@@ -61,6 +62,7 @@ async def serve() -> None:
     log = build_session_log(settings)
     nudge = build_job_nudge(settings)
     jobs_nudge.install(nudge)
+    mark_hub_dirs()
     client, surface = await _exec_surface()
     await asyncio.to_thread(_sync_backends)
     await asyncio.to_thread(materialise_all)
