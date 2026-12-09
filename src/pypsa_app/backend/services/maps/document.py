@@ -171,9 +171,11 @@ def save_map(
     if spec is not None:
         locked.spec = _dump(spec)
     locked.updated_at = utcnow()
+    # Built under the lock: a refresh after the commit could return another
+    # editor's revision, and the client would adopt its token.
+    saved = map_response(locked)
     db.commit()
-    db.refresh(locked)
-    return map_response(locked)
+    return saved
 
 
 def duplicate_map(db: Session, access: Access, document: MapDocument) -> MapResponse:
