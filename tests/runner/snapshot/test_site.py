@@ -323,7 +323,7 @@ def test_rows_file_store_serves_rows_and_refuses_the_rest(
     with pytest.raises(StoreError):
         store.request_upload(sha(b"alpha"), 5)
     with pytest.raises(StoreError):
-        store.publish(snapshot.header, snapshot.files)
+        store.publish(snapshot.header, snapshot.files, snapshot.entries)
 
 
 def test_materialise_from_a_rows_file_yields_the_tree_and_the_base(
