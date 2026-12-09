@@ -379,11 +379,19 @@ class _Watchdog:
     """
 
     def __init__(self, deadline: float) -> None:
+        self._deadline = deadline
         self._sockets: list[socket.socket] = []
         self._lock = threading.Lock()
+        self._done = threading.Event()
         self.fired = False
-        self._timer = threading.Timer(max(deadline - time.monotonic(), 0), self._fire)
-        self._timer.daemon = True
+        self._thread = threading.Thread(target=self._watch, daemon=True)
+
+    def _watch(self) -> None:
+        # ponytail: polls every 0.5 s, so the cut lands up to 0.5 s past the deadline
+        while not self._done.wait(0.5):
+            if time.monotonic() >= self._deadline:
+                self._fire()
+                return
 
     def trace(self, event: str, info: dict[str, Any]) -> None:
         """httpx `trace` extension hook collecting each new socket.
@@ -410,11 +418,11 @@ class _Watchdog:
             sock.shutdown(socket.SHUT_RDWR)
 
     def __enter__(self) -> Self:
-        self._timer.start()
+        self._thread.start()
         return self
 
     def __exit__(self, *_: object) -> None:
-        self._timer.cancel()
+        self._done.set()
 
 
 def _download(project: Project, upload_id: str, url: str) -> None:
@@ -469,6 +477,11 @@ def _fetch(
         except BaseException:
             partial.unlink(missing_ok=True)
             raise
+        # A cut socket ends a body framed by connection close as if complete.
+        if watchdog.fired:
+            partial.unlink(missing_ok=True)
+            msg = f"the download did not finish within {limit} s"
+            raise UnprocessableError(msg)
 
 
 def _convert_upload(project: Project, upload_id: str) -> str:

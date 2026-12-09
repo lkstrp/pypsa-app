@@ -708,6 +708,13 @@ def test_a_second_claimant_with_a_stale_scan_is_refused(env) -> None:
     assert verdicts(db, project)["study.nc"].attempts == 1
 
 
+@pytest.fixture
+def fast_clock(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Run `time.monotonic` 100 times fast, so a 60 s deadline passes in 0.6 s."""
+    real = time.monotonic
+    monkeypatch.setattr(time, "monotonic", lambda: real() * 100)
+
+
 def test_the_watchdog_shuts_down_the_socket_a_tls_wrap_returns() -> None:
     shut: list[str] = []
 
@@ -725,7 +732,7 @@ def test_the_watchdog_shuts_down_the_socket_a_tls_wrap_returns() -> None:
         def get_extra_info(self, _info: str) -> Sock:
             return self.sock
 
-    watchdog = reconcile_module._Watchdog(time.monotonic() + 0.05)
+    watchdog = reconcile_module._Watchdog(time.monotonic())
     with watchdog:
         watchdog.trace(
             "connection.connect_tcp.complete", {"return_value": Stream("tcp")}
@@ -736,41 +743,27 @@ def test_the_watchdog_shuts_down_the_socket_a_tls_wrap_returns() -> None:
         watchdog.trace(
             "connection.start_tls.complete", {"return_value": Stream("late")}
         )
-    assert watchdog.fired
     assert shut == ["tcp", "tls", "late"]
 
 
-def test_a_slow_header_drip_is_bounded_by_the_deadline(tmp_path: Path) -> None:
-    deadline = time.monotonic() + 0.5
-    timeout = httpx.Timeout(connect=10, read=30, write=None, pool=5)
+@pytest.mark.usefixtures("fast_clock")
+def test_a_slow_header_drip_is_bounded_by_the_deadline(env) -> None:
+    _db, project, _root = env
+    settings_override(mode="server", network_import_timeout=60)
     with header_drip_server() as base:
-        started = time.monotonic()
-        with (
-            reconcile_module._Watchdog(deadline) as watchdog,
-            pytest.raises(httpx.TransportError),
-        ):
-            reconcile_module._fetch(
-                f"{base}/grid.nc",
-                tmp_path / "grid.nc.partial",
-                timeout,
-                watchdog,
-                deadline,
-                60,
-                1 << 20,
-            )
-        elapsed = time.monotonic() - started
-    assert watchdog.fired
+        url = f"{base}/grid.nc"
+        upload_id = stage_url(project, url)
+        started = time.perf_counter()
+        with pytest.raises(UnprocessableError, match="did not finish within 60 s"):
+            reconcile_module._download(project, upload_id, url)
+        elapsed = time.perf_counter() - started
     assert elapsed < 3
 
 
-def test_a_header_drip_past_the_deadline_is_recorded_as_a_final_failure(
-    env, monkeypatch: pytest.MonkeyPatch
-) -> None:
+@pytest.mark.usefixtures("fast_clock")
+def test_a_header_drip_past_the_deadline_is_recorded_as_a_final_failure(env) -> None:
     db, project, _root = env
     settings_override(mode="server", network_import_timeout=60)
-    # Every reading moves 61 s on, so the watchdog fires as soon as it starts.
-    clock = itertools.count(0.0, 61.0)
-    monkeypatch.setattr(time, "monotonic", lambda: next(clock))
     with header_drip_server() as base:
         stage_url(project, f"{base}/grid.nc")
         reconcile(project)
@@ -778,3 +771,19 @@ def test_a_header_drip_past_the_deadline_is_recorded_as_a_final_failure(
     verdict = verdicts(db, project)["networks/grid.nc"]
     assert (verdict.kind, verdict.transient) == (VerdictKind.FAILED, False)
     assert verdict.detail == "the download did not finish within 60 s"
+
+
+@pytest.mark.usefixtures("fast_clock")
+def test_a_close_framed_body_cut_at_the_deadline_is_not_published(env) -> None:
+    db, project, root = env
+    settings_override(mode="server", network_import_timeout=60)
+    with header_drip_server(body=True) as base:
+        upload_id = stage_url(project, f"{base}/grid.nc")
+        partial = partial_upload_path(staged_upload_path(project, upload_id))
+        reconcile(project)
+
+    verdict = verdicts(db, project)["networks/grid.nc"]
+    assert verdict.detail == "the download did not finish within 60 s"
+    assert not partial.exists()
+    assert list_staged_uploads(project) == []
+    assert not (root / "networks" / "grid.record").exists()
