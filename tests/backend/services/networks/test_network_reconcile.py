@@ -60,6 +60,7 @@ from tests.support.networks import (
 )
 from tests.support.settings import settings_override
 from tests.support.users import add_project
+from tests.support.waiting import wait_for
 from tests.support.workdir import add_live_run
 
 if TYPE_CHECKING:
@@ -740,7 +741,7 @@ def test_the_watchdog_shuts_down_the_socket_a_tls_wrap_returns() -> None:
         )
         watchdog.trace("proxy.start_tls.complete", {"return_value": Stream("tls")})
         watchdog.trace("http11.send_request_headers.complete", {"return_value": None})
-        time.sleep(0.3)
+        wait_for(lambda: watchdog.fired or None, timeout=5)
         watchdog.trace(
             "connection.start_tls.complete", {"return_value": Stream("late")}
         )
