@@ -96,6 +96,20 @@ def test_an_idle_tree_without_app_state_survives(tmp_path: Path) -> None:
     assert result.workdirs_removed == 0
 
 
+def test_an_idle_project_with_app_state_but_no_runs_survives(tmp_path: Path) -> None:
+    settings, config = _setup(tmp_path)
+    project = tmp_path / "projects" / "hub-project"
+    (project / ".pypsa-app").mkdir(parents=True)
+    (project / ".pypsa-app" / "project.json").write_text("{}")
+    (project / "network.nc").write_text("results")
+    _age(project)
+
+    result = sweep_host(settings, config, LATER)
+
+    assert project.exists()
+    assert result.workdirs_removed == 0
+
+
 def test_a_live_runs_links_and_proposals_protect_tier_objects(tmp_path: Path) -> None:
     settings, config = _setup(tmp_path)
     tier = DirectoryStore(tmp_path / "store" / "tier")
@@ -151,6 +165,21 @@ def test_a_projects_root_the_hub_owns_is_left_alone(tmp_path: Path) -> None:
 
     assert idle.exists()
     assert result.workdirs_removed == 0
+
+
+def test_a_projects_root_the_hub_owns_keeps_its_envs(tmp_path: Path) -> None:
+    settings, config = _setup(tmp_path)
+    root = tmp_path / "projects"
+    (root / HUB_OWNED_MARKER).write_text("")
+    env = root / ".pixi" / "envs" / ("a" * 64)
+    env.mkdir(parents=True)
+    (env / ENV_READY_FILE).write_text("")
+    _age(env)
+
+    result = sweep_host(settings, config, LATER)
+
+    assert env.exists()
+    assert result.envs_removed == 0
 
 
 def test_a_store_the_hub_owns_keeps_its_objects(tmp_path: Path) -> None:

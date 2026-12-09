@@ -47,7 +47,7 @@ class HostSweepResult:
 def _app_workdirs(child: Path, depth: int = _NEST) -> list[Path]:
     """`child` and the directories below it, to `depth`, that hold run control dirs."""
     found: list[Path] = []
-    if (child / ".pypsa-app").is_dir():
+    if control_dirs(child):
         found.append(child)
     if depth:
         try:
@@ -67,7 +67,7 @@ def sweep_host(
     Only a child holding run control dirs counts as a workdir. One with a live run
     or an undelivered proposal, and that proposal's blobs, are kept. A projects root
     or store dir the hub marked as its own is shared with the hub, whose sweep
-    covers it, so it is left alone here.
+    covers it, so it is left alone here, and so are the envs of a hub-owned root.
     A fact that cannot be read leaves its object alone.
     """
     root = Path(settings.projects_root)
@@ -117,6 +117,9 @@ def sweep_host(
 
     envs = 0
     keep: set[str] = set()
+    if hub_owned(root):
+        # Hub projects without runs add no lock hash here, so their envs would go.
+        return HostSweepResult(len(removed), objects, envs)
     try:
         for workdir in survivors:
             if digest := lock_hash(workdir):
