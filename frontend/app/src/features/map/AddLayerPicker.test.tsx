@@ -93,6 +93,19 @@ describe("AddLayerPicker", () => {
     await waitFor(() => expect(draft()[0]).toMatchObject({ type: "geometry" }))
   })
 
+  it("starts a geometry layer on the form its file draws", async () => {
+    setup([])
+    http.route("/api/v1/maps/layers/render", (request) => {
+      const { layer } = request.body as { layer: MapLayerSpec }
+      if ((layer.params as { form: string }).form !== "points")
+        throw new Error("the choropleth form cannot draw Point features")
+      return { state: "missing", path: "geo/regions.geojson" }
+    })
+    await openAdd()
+    await userEvent.click(await screen.findByText("regions.geojson"))
+    await waitFor(() => expect(draft()[0]).toMatchObject({ params: { form: "points" } }))
+  })
+
   it("adds a network as capacity_map", async () => {
     setup([])
     await openAdd()

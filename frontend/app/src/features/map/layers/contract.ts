@@ -60,6 +60,11 @@ export interface LayerType<P, D> {
   load(source: LayerSource, params: P, ctx: LoadContext): QueryOptions<LayerLoad<D>>
   /** Whether a freshly picked source can be drawn by this type. */
   accepts(source: LayerSource): boolean
+  /**
+   * Params for a freshly picked source the defaults may not draw. `draws` renders the source
+   * with candidate params and says whether that succeeded.
+   */
+  initialParams?(draws: (params: P) => Promise<boolean>): Promise<P>
   build(data: D, params: P, ctx: BuildContext): BuiltLayer
   /** Default: pan picks the stack, lasso picks nothing. */
   pickMode?(interaction: "pan" | "lasso"): PickMode

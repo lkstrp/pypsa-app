@@ -65,8 +65,10 @@ export const geometryQuery = z.strictObject({
   wkt: z.string().nullish(),
 })
 
+const FORMS = ["choropleth", "points", "lines"] as const
+
 export const geometryParams = z.strictObject({
-  form: z.enum(["choropleth", "points", "lines"]).default("choropleth"),
+  form: z.enum(FORMS).default("choropleth"),
   query: geometryQuery.default(() => ({})),
   style: z.record(z.string(), z.unknown()).nullish(),
   echarts: z.record(z.string(), z.unknown()).nullish(),
@@ -203,6 +205,14 @@ export const geometryType: LayerType<GeometryParams, GeometryPayload> = {
   params: geometryParams,
   Controls: GeometryControls,
   accepts: (source) => source.kind === "file" && hasExtension(source.path, GEOMETRY_EXTENSIONS),
+  // The backend refuses a form that does not match the file's geometry (points as choropleth).
+  async initialParams(draws) {
+    for (const form of FORMS) {
+      const params = geometryParams.parse({ form })
+      if (await draws(params)) return params
+    }
+    return geometryParams.parse({})
+  },
   load: (source, params, ctx) =>
     layerLoad<GeometryPayload>({ type: "geometry", source, params }, ctx),
   build(payload, params, ctx) {

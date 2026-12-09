@@ -128,6 +128,21 @@ describe("geometry layer type", () => {
     expect(geometryType.params.safeParse({ query: { nope: 1 } }).success).toBe(false)
   })
 
+  it("starts a fresh source on the first form that draws it", async () => {
+    const tried: string[] = []
+    const params = await geometryType.initialParams!(async (p) => {
+      tried.push(p.form)
+      return p.form === "points"
+    })
+    expect(tried).toEqual(["choropleth", "points"])
+    expect(params).toEqual(geometryType.params.parse({ form: "points" }))
+  })
+
+  it("keeps the default form when no form draws the source", async () => {
+    const params = await geometryType.initialParams!(async () => false)
+    expect(params).toEqual(geometryType.params.parse({}))
+  })
+
   it("refuses a payload of another kind", () => {
     const other = payloadOf("grid.cells") as unknown as PayloadOf<"geometry">
     expect(() => geometryType.build(other, geometryType.params.parse({}), ctx)).toThrow(
