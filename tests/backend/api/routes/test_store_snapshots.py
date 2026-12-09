@@ -1028,6 +1028,32 @@ def test_an_escaping_link_below_a_folder_is_422(
     assert client.post(_url(project), json=body, headers=editor).status_code == 422
 
 
+def test_a_row_beneath_a_link_or_file_is_422_on_a_direct_publish(
+    client: TestClient, project: Project, editor: dict[str, str]
+) -> None:
+    safe = _entry("safe/a", b"a")
+    for files, entries in (
+        ([safe], [_link("x", "safe"), _dir("x/y")]),
+        ([safe, _entry("x/f", b"f")], [_link("x", "safe")]),
+        ([safe, _entry("x", b"x")], [_dir("x/y")]),
+    ):
+        body = _with_entries(_body(1, files), entries)
+        assert client.post(_url(project), json=body, headers=editor).status_code == 422
+
+
+def test_a_row_beneath_a_link_is_422_on_a_current_base_proposal(
+    client: TestClient, db: Session, project: Project, editor: dict[str, str]
+) -> None:
+    auth, run_id = _run_auth(db, project)
+    a = _entry("safe/a", b"a")
+    _seed(client, project, editor, [a])
+    proposal = _with_entries(
+        _proposal(1, run_id, [a, _entry("x/f", b"f")]), [_link("x", "safe")]
+    )
+
+    assert client.post(_url(project), json=proposal, headers=auth).status_code == 422
+
+
 def test_a_link_without_target_or_a_dir_with_one_is_422(
     client: TestClient, project: Project, editor: dict[str, str]
 ) -> None:

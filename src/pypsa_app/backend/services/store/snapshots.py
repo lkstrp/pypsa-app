@@ -89,6 +89,12 @@ def _check_files(files: list[SnapshotFile], entries: list[SnapshotEntry]) -> Non
         raise UnprocessableError(msg)
     for path in paths:
         _check_path(path)
+    # A restore writes a row beneath a file or link through it.
+    leaves = {f.path for f in files} | {e.path for e in entries if e.kind == "link"}
+    for path in paths:
+        if any(parent in leaves for parent in _parents(path)):
+            msg = f"snapshot path {path!r} lies beneath a file or link"
+            raise UnprocessableError(msg)
     for e in entries:
         if e.target is not None:
             _check_link_target(e.path, e.target)
