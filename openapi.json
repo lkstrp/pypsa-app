@@ -11702,6 +11702,18 @@
       "title": "Reduce",
       "type": "object"
      },
+     "scale": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "Multiply every value, e.g. 0.001 to draw EUR/MW as EUR/kW.",
+      "title": "Scale"
+     },
      "series": {
       "anyOf": [
        {
