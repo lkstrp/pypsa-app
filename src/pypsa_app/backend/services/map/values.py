@@ -150,11 +150,28 @@ def _statistic(
 
 
 def _member_count(reader: RecordReader, target: MapTarget, resolved: str) -> int:
-    """Upper bound on the members `_collapse` keeps, read before statistics run."""
+    """Upper bound on the members statistics returns, read before they run."""
     if target == "bus":
         return _bus_pair_count(reader, resolved)
-    drawn = reader.transmission_branches(resolved)[["component", "name"]]
-    return len(drawn.drop_duplicates())
+    return _port0_branch_count(reader, resolved)
+
+
+def _port0_branch_count(reader: RecordReader, resolved: str) -> int:
+    """Branches whose port 0 sits at one of `resolved`'s buses.
+
+    The branch query fetches all of them, the conversion links `_collapse` drops
+    afterwards included.
+    """
+    buses = reader.static("Bus", ["carrier"])
+    at = buses.loc[buses["carrier"] == resolved, "name"]
+    count = 0
+    for component in sorted(
+        set(BRANCH_COMPONENTS) & reader.connected & reader.components
+    ):
+        ports = reader.connections(component)
+        ports = ports[(ports["order_key"] == 0) & ports["bus"].isin(at)]
+        count += ports["name"].nunique()
+    return count
 
 
 def _bus_pair_count(reader: RecordReader, resolved: str) -> int:

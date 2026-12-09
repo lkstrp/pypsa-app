@@ -408,14 +408,14 @@ class _NoStatistics:
         raise AssertionError(msg)
 
 
-def _refused_before_statistics(path: Path) -> None:
+def _refused_before_statistics(path: Path, target: MapTarget = "bus") -> None:
     with open_record(path) as reader:
         resolved = resolve_carrier(reader, None)
         with pytest.raises(StatisticsQueryError, match="coarser step"):
             _statistic(
                 cast("RecordReader", _NoStatistics(reader)),
                 resolved,
-                "bus",
+                target,
                 "energy_balance",
                 step="snapshot",
                 start=None,
@@ -461,3 +461,28 @@ def test_a_bus_read_over_budget_through_its_carriers_is_refused_before_statistic
     cell_budget(len(full.members) * steps - 1)
 
     _refused_before_statistics(path)
+
+
+def test_a_branch_read_budgets_every_branch_the_query_fetches(
+    tmp_path: Path, cell_budget: Callable[[int], None]
+) -> None:
+    path = tmp_path / "budget"
+    write_network_record(solved(dispatch_network()), path)
+    with open_record(path) as reader:
+        resolved = resolve_carrier(reader, None)
+        assert resolved is not None
+        steps = len(reader.steps("snapshot", None, None).start)
+        drawn = reader.transmission_branches(resolved)[["component", "name"]]
+        query = statistic_query(
+            "energy_balance",
+            "branch",
+            resolved,
+            is_datetime=reader.snapshot_is_timestamp,
+        )
+        fetched = reader.statistics(query).frame[["component", "name"]]
+    assert len(fetched.drop_duplicates()) > len(drawn.drop_duplicates()), (
+        "the query needs a branch the map does not draw for this check"
+    )
+    cell_budget(len(drawn.drop_duplicates()) * steps)
+
+    _refused_before_statistics(path, "branch")
