@@ -88,7 +88,8 @@ authenticated `create` reply, `launched_at` from its own clock before it calls `
 `stopped_at` the first time it sees the run exited, with the first write winning. Usage is
 `vm_cpus` times the span from `launched_at` to `stopped_at`, capped at now. As a backstop, a usage
 sample with a negative quantity or watermark is rejected, and the ledger skips a cumulative sample
-below the sum it already recorded.
+below the sum it already recorded. A microVM run already active when the span columns were added
+has no span, because adoption never launches, so it stays unbilled for the rest of its life.
 
 ## Availability
 

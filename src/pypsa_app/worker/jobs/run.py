@@ -559,7 +559,11 @@ class _MeterState:
 
 
 def vm_usage(run: Run, now: datetime) -> list[UsageSample]:
-    """The run VM's cumulative core-seconds over the row's span, empty without one."""
+    """The run VM's cumulative core-seconds over the row's span, empty without one.
+
+    A run already active at the upgrade that added the span has none, since adoption
+    never launches, so it stays unbilled until it ends. There is no fallback.
+    """
     if run.vm_cpus is None or run.launched_at is None:
         return []
     end = min(run.stopped_at or now, now)

@@ -422,7 +422,8 @@ async def test_an_adopted_run_keeps_its_launched_at(db: Session) -> None:
     assert _total(db) == Decimal(200)
 
 
-async def test_a_row_without_vm_cpus_meters_nothing(db: Session) -> None:
+async def test_a_run_active_at_upgrade_stays_unbilled(db: Session) -> None:
+    """A pre-upgrade row has no span, adoption sets none, and nothing falls back."""
     run = _adopted_run(db)
     fake = FakeComputeBackend([RUNNING, RUNNING, EXITED])
     install_fake_backend(fake)
