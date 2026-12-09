@@ -112,3 +112,31 @@ def test_a_missing_bundle_blob_fails(
         commit_proposal(
             engine_db, DiskTier(store), project.id, body, caller_run_id=None
         )
+
+
+def test_a_late_proposal_keeps_an_earlier_runs_cluster_only_retrieved_row(
+    engine_db: Session, project: Project, store: DirectoryStore
+) -> None:
+    tier = DiskTier(store)
+    config = SnapshotFile(path="config.yaml", hash=_put(store, b"cfg"), size=3)
+    commit_proposal(engine_db, tier, project.id, _body([config]), caller_run_id=None)
+    retrieved = SnapshotFile(path="data/cutout.nc", hash="c" * 64, size=9)
+    first = _body([config, retrieved])
+    first.base_version = 1
+    commit_proposal(
+        engine_db,
+        tier,
+        project.id,
+        first,
+        caller_run_id=None,
+        site_held={"c" * 64: 9},
+    )
+    out = SnapshotFile(path="results/out.txt", hash=_put(store, b"out"), size=3)
+    late = _body([config, out])
+    late.base_version = 1
+
+    done = commit_proposal(
+        engine_db, tier, project.id, late, caller_run_id=None, site_held={}
+    )
+
+    assert done.version == 3

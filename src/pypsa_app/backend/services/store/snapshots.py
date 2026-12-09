@@ -432,6 +432,15 @@ def commit_proposal(
             {} if base_header is None else {f.path: f for f in _rows(db, base_header)}
         )
         rows = _merge(base_rows, current_rows, proposal)
+        # Rows kept from the current snapshot were checked when it committed.
+        site_held = {
+            **site_held,
+            **{
+                f.hash: f.size
+                for path, f in rows.items()
+                if current_rows.get(path) is f
+            },
+        }
         keep_current = (
             latest is not None
             and (None if base_header is None else base_header.refs_digest)
