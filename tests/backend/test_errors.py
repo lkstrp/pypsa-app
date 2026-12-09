@@ -234,6 +234,10 @@ def test_the_error_code_has_exactly_the_nine_members() -> None:
         "PUBLISH_PENDING",
         "BUDGET_EXHAUSTED",
         "BLOB_GONE",
+        "EMAIL_UNVERIFIED",
+        "VERIFICATION_TOKEN_INVALID",
+        "SIGNUP_CONFLICT",
+        "SIGNUP_PASSWORD_MISMATCH",
     }
 
 
@@ -301,6 +305,10 @@ def test_the_error_class_tree_is_the_ten_kinds_plus_the_survivors() -> None:
         "NoReportTargetError",
         "ReportNotFoundError",
         "BlobGoneError",
+        "EmailUnverifiedError",
+        "VerificationTokenInvalidError",
+        "SignupConflictError",
+        "SignupPasswordMismatchError",
     }
 
 

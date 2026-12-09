@@ -81,7 +81,7 @@ CI runs in tiers:
 - `tests/worker`: the job worker, tick and reaper; `tests/worker/jobs/run` is the run job.
 - `tests/knowledge`: `src/knowledge`, the card and policy loaders and the gates over the shipped cards.
 - `tests/runner`: `src/runner`; `tests/recordstats`: `src/recordstats`, the statistics suite.
-- `tests/structure`: the structural rules (layering, boundaries, architecture docs, the [Rules](#rules) below), all built on the one AST walker in `tests/structure/walker.py`.
+- `tests/structure`: the structural rules (layering, boundaries, the [Rules](#rules) below), all built on the one AST walker in `tests/structure/walker.py`.
 - `tests/support`: builders (`users`, `networks`, `study`, `waiting`, `jobs`, `settings`, ...) and the world fixtures (`worlds.py` for the app worlds, `vm.py` for the `kvm` world). `tests/support/fakes`: one fake per src protocol (`FakeComputeBackend`, `FakeTransport`, `fake_sdk`, `RecordingExecutor`, `FakeRedis`, `FakeSessionStore`, `FakeEnvs`, `fakellm`). A fake with a real implementation carries a fidelity test beside it (`test_transport.py`, `test_redis.py`, `test_session_store.py`, `test_fakellm.py`). Fakes stay out of `src`.
 - `tests/fixtures`: shared data.
 - `tests/integration`, `tests/benchmarks`, `tests/conformance`, `e2e/`: separate roots, each with its own marker or stack.

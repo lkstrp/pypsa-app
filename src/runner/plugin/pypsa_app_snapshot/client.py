@@ -11,6 +11,7 @@ import http.client
 import io
 import json
 import re
+import time
 import urllib.error
 import urllib.request
 from dataclasses import asdict, dataclass, field
@@ -330,6 +331,19 @@ def base_url(host: str) -> str:
     return f"{scheme}://{host}/api/v1/store"
 
 
+RETRIES = 3
+MAX_RETRY_AFTER = 30.0
+
+
+def _retry_after(headers: Any) -> float:
+    """Seconds to wait after a 429: `Retry-After` as an integer, else 1, in [0, 30]."""
+    try:
+        seconds = float(int(str(headers.get("Retry-After", "")).strip()))
+    except (AttributeError, ValueError):
+        seconds = 1.0
+    return min(max(seconds, 0.0), MAX_RETRY_AFTER)
+
+
 class HttpStore:
     """The store routes of the app, authorised by a run token or a session token."""
 
@@ -355,14 +369,23 @@ class HttpStore:
         if auth:
             headers["Authorization"] = f"Bearer {self.token}"
         request = urllib.request.Request(url, data=data, method=method, headers=headers)  # noqa: S310
-        try:
-            with urllib.request.urlopen(request, timeout=TIMEOUT) as resp:  # noqa: S310
-                status, payload = resp.status, resp.read()
-        except urllib.error.HTTPError as e:
-            status, payload = e.code, e.read()
-        except (urllib.error.URLError, OSError, http.client.HTTPException) as e:
-            msg = f"{method} {url}: {e}"
-            raise StoreError(msg) from e
+        for attempt in range(RETRIES + 1):
+            try:
+                with urllib.request.urlopen(request, timeout=TIMEOUT) as resp:  # noqa: S310
+                    status, payload = resp.status, resp.read()
+                    hdrs = getattr(resp, "headers", None)
+            except urllib.error.HTTPError as e:
+                status, payload, hdrs = e.code, e.read(), e.headers
+            except (urllib.error.URLError, OSError, http.client.HTTPException) as e:
+                msg = f"{method} {url}: {e}"
+                raise StoreError(msg) from e
+            if (
+                status != HTTPStatus.TOO_MANY_REQUESTS
+                or status in expected
+                or attempt == RETRIES
+            ):
+                break
+            time.sleep(_retry_after(hdrs))
         if status not in expected:
             msg = f"{method} {url}: unexpected status {status}"
             raise StoreError(msg)

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 from typing import TYPE_CHECKING, Any
 from uuid import UUID, uuid4
 
@@ -10,6 +11,7 @@ from pydantic_ai.messages import ModelResponse, TextPart
 from pydantic_ai.models.function import FunctionModel
 
 import testbench.evals.base as base_module
+import testbench.networks as networks_module
 from testbench.client import AppClient
 from testbench.config import BenchConfig
 from testbench.evals.chat import ChatInterview
@@ -339,3 +341,59 @@ def test_turn_records_round_trip_through_dialog_jsonl(tmp_path: Path) -> None:
     write_turns(tmp_path, turns)
     assert read_turns(tmp_path) == turns
     assert read_turns(tmp_path / "missing") == []
+
+
+def _pin_file(root: Path, sha256: str) -> None:
+    pin = root / "tests/fixtures/networks/remote.toml"
+    pin.parent.mkdir(parents=True)
+    pin.write_text(
+        f'[mini]\nurl = "https://example.invalid/mini.nc"\nsha256 = "{sha256}"\n',
+        encoding="utf-8",
+    )
+
+
+def _stub_download(monkeypatch: pytest.MonkeyPatch, body: bytes) -> list[str]:
+    urls: list[str] = []
+
+    def download(url: str, dest: Path) -> None:
+        urls.append(url)
+        dest.write_bytes(body)
+
+    monkeypatch.setattr(networks_module, "_download", download)
+    return urls
+
+
+def test_a_pinned_network_key_resolves_through_a_cached_download(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    body = b"netcdf"
+    sha256 = hashlib.sha256(body).hexdigest()
+    _pin_file(tmp_path, sha256)
+    urls = _stub_download(monkeypatch, body)
+    config = _config(data_dir=tmp_path / "data")
+    persona = _persona(kind="network", slug="mini", network="mini")
+    interview = _interview(persona, FakeApp(), [], config, network_root=tmp_path)
+
+    path = interview._network_path()
+    again = interview._network_path()
+
+    name = f"mini-{sha256[:16]}.nc"
+    assert path == again == tmp_path / "data" / "networks" / name
+    assert path.read_bytes() == body
+    assert urls == ["https://example.invalid/mini.nc"]
+    assert [p.name for p in path.parent.iterdir()] == [name]
+
+
+def test_a_network_download_with_the_wrong_hash_raises(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _pin_file(tmp_path, "0" * 64)
+    _stub_download(monkeypatch, b"netcdf")
+    config = _config(data_dir=tmp_path / "data")
+    persona = _persona(kind="network", slug="mini", network="mini")
+    interview = _interview(persona, FakeApp(), [], config, network_root=tmp_path)
+
+    with pytest.raises(ValueError, match="sha256"):
+        interview._network_path()
+
+    assert list((tmp_path / "data" / "networks").iterdir()) == []

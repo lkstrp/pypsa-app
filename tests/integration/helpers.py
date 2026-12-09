@@ -416,3 +416,15 @@ def run_turn(
 def tool_result(turn: Turn) -> dict[str, Any]:
     """Decode the tool result dict the fake model echoed as the turn's text."""
     return dict(json.loads(turn.text))
+
+
+def find_user_id(api: httpx.Client, email: str) -> str:
+    """The admin-API id of the one user with this email."""
+    filter_q = json.dumps({"type": "text", "value": email})
+    response = api.get(
+        "/api/v1/admin/users", params={"filter_q": filter_q, "limit": 500}
+    )
+    assert response.status_code == 200, response.text
+    matches = [u for u in response.json()["data"] if u["email"] == email]
+    assert len(matches) == 1, f"expected one user with email {email!r}: {matches}"
+    return matches[0]["id"]

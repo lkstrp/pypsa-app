@@ -47,6 +47,7 @@ from pypsa_app.backend.workdir.uploads import (
 )
 from pypsa_app.worker.jobs import reconcile as worker_reconcile
 from pypsa_app.worker.jobs.reconcile import entry
+from tests.support.drip import header_drip_server
 from tests.support.git import mark_checkout
 from tests.support.networks import (
     add_network,
@@ -59,6 +60,7 @@ from tests.support.networks import (
 )
 from tests.support.settings import settings_override
 from tests.support.users import add_project
+from tests.support.waiting import wait_for
 from tests.support.workdir import add_live_run
 
 if TYPE_CHECKING:
@@ -704,3 +706,84 @@ def test_a_second_claimant_with_a_stale_scan_is_refused(env) -> None:
     assert first is not None
     assert second is None
     assert verdicts(db, project)["study.nc"].attempts == 1
+
+
+@pytest.fixture
+def fast_clock(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Run `time.monotonic` 100 times fast, so a 60 s deadline passes in 0.6 s."""
+    real = time.monotonic
+    monkeypatch.setattr(time, "monotonic", lambda: real() * 100)
+
+
+def test_the_watchdog_shuts_down_the_socket_a_tls_wrap_returns() -> None:
+    shut: list[str] = []
+
+    class Sock:
+        def __init__(self, name: str) -> None:
+            self.name = name
+
+        def shutdown(self, _how: int) -> None:
+            shut.append(self.name)
+
+    class Stream:
+        def __init__(self, name: str) -> None:
+            self.sock = Sock(name)
+
+        def get_extra_info(self, _info: str) -> Sock:
+            return self.sock
+
+    watchdog = reconcile_module._Watchdog(time.monotonic())
+    with watchdog:
+        watchdog.trace(
+            "connection.connect_tcp.complete", {"return_value": Stream("tcp")}
+        )
+        watchdog.trace("proxy.start_tls.complete", {"return_value": Stream("tls")})
+        watchdog.trace("http11.send_request_headers.complete", {"return_value": None})
+        wait_for(lambda: watchdog.fired or None, timeout=5)
+        watchdog.trace(
+            "connection.start_tls.complete", {"return_value": Stream("late")}
+        )
+    assert shut == ["tcp", "tls", "late"]
+
+
+@pytest.mark.usefixtures("fast_clock")
+def test_a_slow_header_drip_is_bounded_by_the_deadline(env) -> None:
+    _db, project, _root = env
+    settings_override(mode="server", network_import_timeout=60)
+    with header_drip_server() as base:
+        url = f"{base}/grid.nc"
+        upload_id = stage_url(project, url)
+        started = time.perf_counter()
+        with pytest.raises(UnprocessableError, match="did not finish within 60 s"):
+            reconcile_module._download(project, upload_id, url)
+        elapsed = time.perf_counter() - started
+    assert elapsed < 3
+
+
+@pytest.mark.usefixtures("fast_clock")
+def test_a_header_drip_past_the_deadline_is_recorded_as_a_final_failure(env) -> None:
+    db, project, _root = env
+    settings_override(mode="server", network_import_timeout=60)
+    with header_drip_server() as base:
+        stage_url(project, f"{base}/grid.nc")
+        reconcile(project)
+
+    verdict = verdicts(db, project)["networks/grid.nc"]
+    assert (verdict.kind, verdict.transient) == (VerdictKind.FAILED, False)
+    assert verdict.detail == "the download did not finish within 60 s"
+
+
+@pytest.mark.usefixtures("fast_clock")
+def test_a_close_framed_body_cut_at_the_deadline_is_not_published(env) -> None:
+    db, project, root = env
+    settings_override(mode="server", network_import_timeout=60)
+    with header_drip_server(body=True) as base:
+        upload_id = stage_url(project, f"{base}/grid.nc")
+        partial = partial_upload_path(staged_upload_path(project, upload_id))
+        reconcile(project)
+
+    verdict = verdicts(db, project)["networks/grid.nc"]
+    assert verdict.detail == "the download did not finish within 60 s"
+    assert not partial.exists()
+    assert list_staged_uploads(project) == []
+    assert not (root / "networks" / "grid.record").exists()

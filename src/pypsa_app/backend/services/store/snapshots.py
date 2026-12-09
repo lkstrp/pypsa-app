@@ -5,7 +5,7 @@ from collections.abc import Mapping
 from datetime import datetime
 from posixpath import normpath
 
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -90,10 +90,13 @@ def _check_link_target(path: str, target: str) -> None:
         raise UnprocessableError(msg)
 
 
-def _check_files(files: list[SnapshotFile], entries: list[SnapshotEntry]) -> None:
-    if len(files) + len(entries) > MAX_SNAPSHOT_FILES:
+def _check_count(count: int) -> None:
+    if count > MAX_SNAPSHOT_FILES:
         msg = f"a snapshot holds at most {MAX_SNAPSHOT_FILES} files"
         raise UnprocessableError(msg)
+
+
+def _check_files(files: list[SnapshotFile], entries: list[SnapshotEntry]) -> None:
     paths = [f.path for f in files] + [e.path for e in entries]
     if len(set(paths)) != len(paths):
         msg = "duplicate paths"
@@ -210,9 +213,26 @@ def _proposed(body: SnapshotPublish) -> list[_Row]:
 
 
 def _same(db: Session, snapshot: StoreSnapshot, body: SnapshotPublish) -> bool:
-    return snapshot.refs_digest == body.refs_digest and {
-        _key(r) for r in _all_rows(db, snapshot).values()
-    } == {_key(r) for r in _proposed(body)}
+    if snapshot.refs_digest != body.refs_digest:
+        return False
+    files = db.scalar(
+        select(func.count())
+        .select_from(StorePointer)
+        .where(
+            StorePointer.namespace == StoreNamespace.SNAPSHOT,
+            StorePointer.snapshot_id == snapshot.id,
+        )
+    )
+    entries = db.scalar(
+        select(func.count())
+        .select_from(StoreSnapshotEntry)
+        .where(StoreSnapshotEntry.snapshot_id == snapshot.id)
+    )
+    if (files or 0) + (entries or 0) != len(_proposed(body)):
+        return False
+    return {_key(r) for r in _all_rows(db, snapshot).values()} == {
+        _key(r) for r in _proposed(body)
+    }
 
 
 def _conflict() -> SnapshotConflictError:
@@ -288,6 +308,7 @@ def publish_snapshot(
     latest = _header(db, project_id, current) if current else None
     if latest is not None and _same(db, latest, body):
         return SnapshotPublished(version=current, written=False)
+    _check_count(len(_proposed(body)))
 
     try:
         _write_snapshot(
@@ -578,6 +599,7 @@ def commit_proposal(
                 conflicts=list(replay.conflicts),
             )
 
+    _check_count(len(_proposed(body)))
     if caller_run_id is not None:
         _check_run_may_propose(db, caller_run_id, project_id)
 
@@ -608,6 +630,7 @@ def commit_proposal(
             == body.refs_digest
         )
         git = latest if keep_current and latest is not None else body
+    _check_count(len(rows))
 
     if latest is not None and (
         {_key(f) for f in rows.values()} == {_key(f) for f in current_rows.values()}

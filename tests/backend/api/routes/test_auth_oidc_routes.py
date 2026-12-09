@@ -365,6 +365,104 @@ def test_email_conflict_redirects_error_email_conflict_and_creates_no_user(
 
 
 @respx.mock
+def test_unverified_idp_email_redirects_email_unverified_and_creates_no_user(
+    build_app: Callable[..., FastAPI],
+    fake_session_store: FakeSessionStore,
+    rsa_key: Any,
+    jwks: dict[str, Any],
+) -> None:
+    _mock_discovery()
+    _mock_jwks(jwks)
+    app = build_app()
+    before = _user_count()
+
+    client = TestClient(app)
+    state = _login_and_get_state(client)
+    res = _complete_callback(
+        client, fake_session_store, state, rsa_key, email_verified=False
+    )
+
+    assert res.status_code == 307
+    assert res.headers["location"] == "/login?error=email_unverified"
+    assert SESSION_COOKIE_NAME not in res.cookies
+    assert _user_count() == before
+
+
+@respx.mock
+def test_linked_identity_with_unverified_email_still_signs_in(
+    build_app: Callable[..., FastAPI],
+    fake_session_store: FakeSessionStore,
+    rsa_key: Any,
+    jwks: dict[str, Any],
+) -> None:
+    _mock_discovery()
+    _mock_jwks(jwks)
+    app = build_app()
+    _seed_user("alice", email=DEFAULT_EMAIL, subject=DEFAULT_SUBJECT)
+
+    client = TestClient(app)
+    state = _login_and_get_state(client)
+    res = _complete_callback(
+        client, fake_session_store, state, rsa_key, email_verified=False
+    )
+
+    assert res.headers["location"] == "/"
+    assert SESSION_COOKIE_NAME in res.cookies
+
+
+@respx.mock
+def test_jit_provisioning_lowercases_the_idp_email(
+    build_app: Callable[..., FastAPI],
+    fake_session_store: FakeSessionStore,
+    rsa_key: Any,
+    jwks: dict[str, Any],
+) -> None:
+    _mock_discovery()
+    _mock_jwks(jwks)
+    app = build_app()
+    _seed_user("taken", email=DEFAULT_EMAIL, role=UserRole.MEMBER)
+
+    client = TestClient(app)
+    state = _login_and_get_state(client)
+    res = _complete_callback(
+        client,
+        fake_session_store,
+        state,
+        rsa_key,
+        sub="a-different-subject",
+        email=DEFAULT_EMAIL.upper(),
+    )
+
+    assert res.headers["location"] == "/login?error=email_conflict"
+
+
+@respx.mock
+def test_jit_provisioning_conflicts_with_a_mixed_case_stored_email(
+    build_app: Callable[..., FastAPI],
+    fake_session_store: FakeSessionStore,
+    rsa_key: Any,
+    jwks: dict[str, Any],
+) -> None:
+    _mock_discovery()
+    _mock_jwks(jwks)
+    app = build_app()
+    _seed_user("taken", email=DEFAULT_EMAIL.upper(), role=UserRole.MEMBER)
+
+    client = TestClient(app)
+    state = _login_and_get_state(client)
+    res = _complete_callback(
+        client,
+        fake_session_store,
+        state,
+        rsa_key,
+        sub="a-different-subject",
+        email=DEFAULT_EMAIL.upper(),
+    )
+
+    assert res.headers["location"] == "/login?error=email_conflict"
+
+
+@respx.mock
 def test_initial_admin_match_provisions_admin_and_signs_in(
     build_app: Callable[..., FastAPI],
     fake_session_store: FakeSessionStore,

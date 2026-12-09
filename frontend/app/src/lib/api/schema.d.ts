@@ -780,7 +780,7 @@ export interface paths {
         put?: never;
         /**
          * Register
-         * @description Register a pending account awaiting admin approval.
+         * @description Register an account, or email a verification link if required.
          */
         post: operations["register_api_v1_auth_register_post"];
         delete?: never;
@@ -806,6 +806,46 @@ export interface paths {
          *     database still reaches setup. A federated admin does count.
          */
         post: operations["setup_api_v1_auth_setup_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/verify": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Verify
+         * @description Confirm a pending signup. Opens no session, the user signs in afterwards.
+         */
+        post: operations["verify_api_v1_auth_verify_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/verify/resend": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Resend Verification
+         * @description Send a new link for a waiting signup, answering alike whether one exists.
+         */
+        post: operations["resend_verification_api_v1_auth_verify_resend_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2741,6 +2781,8 @@ export interface components {
             registration_approval: boolean;
             /** Registration Enabled */
             registration_enabled: boolean;
+            /** Registration Verify Email */
+            registration_verify_email: boolean;
             /** Setup Required */
             setup_required: boolean;
         };
@@ -5315,6 +5357,17 @@ export interface components {
             username: string;
         };
         /**
+         * RegisterResponse
+         * @description What register did. No user data returns before the address is verified.
+         */
+        RegisterResponse: {
+            /**
+             * Outcome
+             * @enum {string}
+             */
+            outcome: "verify_email" | "pending" | "active";
+        };
+        /**
          * ReportAppend
          * @description Text to append to the end of the report body.
          */
@@ -5439,6 +5492,17 @@ export interface components {
              * Format: date-time
              */
             updated_at: string;
+        };
+        /**
+         * ResendVerificationRequest
+         * @description Body for asking for a fresh verification link.
+         */
+        ResendVerificationRequest: {
+            /**
+             * Email
+             * Format: email
+             */
+            email: string;
         };
         /** @enum {string} */
         Resource: "runs" | "session" | "project-contents" | "workflow" | "workdir" | "networks" | "reports" | "boards" | "study";
@@ -5899,7 +5963,8 @@ export interface components {
             networks: string[];
             /**
              * @default {
-             *       "threshold": 0.01
+             *       "merge_chains": true,
+             *       "threshold": 0.02
              *     }
              */
             query: components["schemas"]["SankeyQuery"];
@@ -5947,7 +6012,8 @@ export interface components {
         };
         /**
          * SankeyNode
-         * @description A sankey node: its unique name and the dimension and id it is coloured by.
+         * @description A sankey node: its unique name and the dimension and id it is coloured
+         *     by; `members` are the nodes a one-to-one chain merged into it.
          */
         SankeyNode: {
             /**
@@ -5957,6 +6023,8 @@ export interface components {
             dimension: "carrier" | "bus_carrier";
             /** Id */
             id: string;
+            /** Members */
+            members?: string[];
             /** Name */
             name: string;
         };
@@ -5971,9 +6039,15 @@ export interface components {
              */
             bus_carrier?: string | null;
             /**
+             * Merge Chains
+             * @description Draw a one-to-one chain (a supply and its bus, a bus and its only load) as one node; false draws every step. A focused chart never merges.
+             * @default true
+             */
+            merge_chains: boolean;
+            /**
              * Threshold
-             * @description Flows under this share of the total flow are left out.
-             * @default 0.01
+             * @description Flows under this share of their bus carrier's throughput are pooled into one `other supply` / `other use` node per bus carrier, and a pool still under it is left out with a note; bus carriers under this share of the largest fold into their neighbours. 0 draws every flow.
+             * @default 0.02
              */
             threshold: number;
             /** @description Restrict the balance to a snapshot range. */
@@ -6921,6 +6995,27 @@ export interface components {
             msg: string;
             /** Error Type */
             type: string;
+        };
+        /**
+         * VerifyRequest
+         * @description Body for confirming a pending signup with the emailed token and its password.
+         */
+        VerifyRequest: {
+            /** Password */
+            password: string;
+            /** Token */
+            token: string;
+        };
+        /**
+         * VerifyResponse
+         * @description The status of the account a confirmed signup created.
+         */
+        VerifyResponse: {
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "pending" | "active";
         };
         /** VersionResponse */
         VersionResponse: {
@@ -8424,7 +8519,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["UserResponse"];
+                    "application/json": components["schemas"]["RegisterResponse"];
                 };
             };
             /** @description Validation Error */
@@ -8458,6 +8553,72 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UserResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    verify_api_v1_auth_verify_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VerifyRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VerifyResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    resend_verification_api_v1_auth_verify_resend_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResendVerificationRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MessageResponse"];
                 };
             };
             /** @description Validation Error */

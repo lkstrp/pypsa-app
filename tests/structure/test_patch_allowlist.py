@@ -56,7 +56,6 @@ GRANDFATHERED: dict[tuple[str, str], int] = {
     ("pypsa_app.backend.agent.turn_job", "ensure_current"): 1,
     ("pypsa_app.backend.agent.turn_job", "title_turn"): 3,
     ("pypsa_app.backend.agent.turn_job", "turn_events"): 1,
-    ("pypsa_app.backend.api.routes.auth", "send_new_user_pending_email"): 2,
     ("pypsa_app.backend.auth.authenticate", "ensure_system_user"): 1,
     ("pypsa_app.backend.boot", "_prepare_database"): 1,
     ("pypsa_app.backend.database", "new_session"): 2,
