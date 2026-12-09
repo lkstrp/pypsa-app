@@ -533,6 +533,13 @@ def test_a_custom_column_with_spaces_in_its_name_settles_as_ready(env) -> None:
 
     settled(client, project.id, "col.record", "ready")
 
+    page = client.get(url(project, "components/Link"), params={"path": "col.record"})
+    assert page.status_code == 200, page.text
+    body = page.json()
+    assert "a_b" in body["columns"]
+    assert "a b" not in body["columns"]
+    assert body["data"][body["index"].index("l")][body["columns"].index("a_b")] == 1.0
+
 
 def test_a_custom_column_whose_joined_name_is_taken_settles_as_failed(env) -> None:
     app, project, root = env

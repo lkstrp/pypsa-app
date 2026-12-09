@@ -27,15 +27,21 @@ function Conversation({ className, children }: ConversationProps) {
   )
 }
 
-/** The live region, scoped to the messages so scroll chrome stays unannounced. */
-function ConversationContent({ className, children }: ConversationProps) {
+/**
+ * The live region, scoped to the messages so scroll chrome stays unannounced.
+ * `footer` scrolls with the log, after it, but outside the live region.
+ */
+function ConversationContent({
+  className,
+  children,
+  footer,
+}: ConversationProps & { footer?: ReactNode }) {
   return (
-    <StickToBottom.Content
-      data-slot="ai-conversation-content"
-      role="log"
-      className={cn("flex flex-col gap-4 p-4", className)}
-    >
-      {children}
+    <StickToBottom.Content data-slot="ai-conversation-content">
+      <div role="log" className={cn("flex flex-col gap-4 p-4", className)}>
+        {children}
+      </div>
+      {footer}
     </StickToBottom.Content>
   )
 }

@@ -132,3 +132,19 @@ The user and project hashes are keyed with `TELEMETRY_SALT`, which is required f
 To send traces to a receiver that requires a bearer token (the testbench console's
 `TESTBENCH_RECEIVER_TOKEN`), set the standard
 `OTEL_EXPORTER_OTLP_HEADERS=Authorization=Bearer%20<token>`.
+
+#### Feedback
+
+**Send feedback** in the sidebar relays a report (kind, comment, optional contact, up to three
+screenshots) through the app to the console route named by `FEEDBACK_SINK`. Nothing leaves the
+machine until the user presses Send. Local mode defaults `FEEDBACK_SINK` to the public console at
+`https://testbench.pypsa.org/api/feedback`. Server mode has no default and sends nothing until an
+operator sets it. An empty value turns feedback off in either mode and hides the sidebar item.
+
+The relay sends `FEEDBACK_SINK_TOKEN` as the bearer token, or the `Authorization` entry of
+`OTEL_EXPORTER_OTLP_HEADERS` when no token is set and `FEEDBACK_SINK` is set explicitly; the default
+public console never gets the OTLP bearer. Every report carries the service name, mode and
+app version. The dialog's **Include diagnostics** switch gates the rest: the route, the user agent,
+the open chat's id, the last client errors and failed API calls, and, in local mode only, a snapshot
+of the open chat's transcript. Server mode never sends a transcript; it sends the user id hashed with
+`TELEMETRY_SALT`, or no user id when no salt is set.

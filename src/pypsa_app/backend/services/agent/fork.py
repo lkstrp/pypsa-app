@@ -60,7 +60,7 @@ async def fork_response(
 ) -> AgentSessionForkResponse:
     """The branch in full, its project, and the queued reply if any."""
     return AgentSessionForkResponse(
-        session=await session_view(log, db, user, result.session),
+        session=await session_view(log, db, result.session),
         project=owner_project_response(result.project, user),
         message_id=result.message_id,
     )

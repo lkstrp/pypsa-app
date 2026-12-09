@@ -667,21 +667,6 @@
       ],
       "title": "Prompt Id"
      },
-     "rating": {
-      "anyOf": [
-       {
-        "enum": [
-         1,
-         -1
-        ],
-        "type": "integer"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "title": "Rating"
-     },
      "role": {
       "enum": [
        "user",
@@ -1324,6 +1309,46 @@
      "values"
     ],
     "title": "AnswerPart",
+    "type": "object"
+   },
+   "ApiFailure": {
+    "additionalProperties": false,
+    "properties": {
+     "at": {
+      "title": "At",
+      "type": "string"
+     },
+     "method": {
+      "title": "Method",
+      "type": "string"
+     },
+     "path": {
+      "title": "Path",
+      "type": "string"
+     },
+     "request_id": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Request Id"
+     },
+     "status": {
+      "title": "Status",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "at",
+     "method",
+     "path",
+     "status"
+    ],
+    "title": "ApiFailure",
     "type": "object"
    },
    "AskPart": {
@@ -2836,6 +2861,30 @@
     "title": "ClearCacheResponse",
     "type": "object"
    },
+   "ClientError": {
+    "additionalProperties": false,
+    "properties": {
+     "at": {
+      "title": "At",
+      "type": "string"
+     },
+     "kind": {
+      "title": "Kind",
+      "type": "string"
+     },
+     "message": {
+      "title": "Message",
+      "type": "string"
+     }
+    },
+    "required": [
+     "at",
+     "kind",
+     "message"
+    ],
+    "title": "ClientError",
+    "type": "object"
+   },
    "CloneRefPart": {
     "description": "A watched workflow clone's settled outcome, as the parent session\nsees it, replayed as a chip instead of the model's own text.",
     "properties": {
@@ -3835,7 +3884,7 @@
         "type": "null"
        }
       ],
-      "description": "The carrier to draw; the source picks one if unset.",
+      "description": "The carrier to draw. Unset, storage picks the one that cycles most and generator draws every technology that feeds the power buses.",
       "title": "Carrier"
      },
      "layout": {
@@ -3902,7 +3951,7 @@
     "type": "object"
    },
    "Encoding": {
-    "description": "Which table column sits on x, which splits series, whether x is time, and\nwhich column splits the chart into panels.\n\n`series_specs` is keyed by series value, `reference_lines` draws on the\nplot, and `layout` \"stacked\" puts primary-axis series in an upper grid and\nsecondary-axis series in a lower one sharing x.",
+    "description": "Which table column sits on x, which splits series, whether x is time, and\nwhich column splits the chart into panels.\n\n`series_specs` is keyed by series value, `reference_lines` draws on the\nplot, and `layout` \"stacked\" puts primary-axis series in an upper grid and\nsecondary-axis series in a lower one sharing x. `facet_axes` \"own\" gives\neach panel its own value axis (panels of different sizes, such as sectors),\n\"shared\" one axis for all so the panels compare.",
     "properties": {
      "facet": {
       "anyOf": [
@@ -3914,6 +3963,15 @@
        }
       ],
       "title": "Facet"
+     },
+     "facet_axes": {
+      "default": "shared",
+      "enum": [
+       "shared",
+       "own"
+      ],
+      "title": "Facet Axes",
+      "type": "string"
      },
      "layout": {
       "default": "overlay",
@@ -3979,67 +4037,24 @@
     ],
     "type": "string"
    },
-   "FeedbackAdminResponse": {
-    "description": "One feedback row as the admin listing sees it, with the rater's\nusername and the ratings-only conversation snapshot.",
+   "FeedbackDiagnostics": {
+    "additionalProperties": false,
     "properties": {
-     "comment": {
-      "anyOf": [
-       {
-        "type": "string"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "title": "Comment"
+     "api_failures": {
+      "items": {
+       "$ref": "#/components/schemas/ApiFailure"
+      },
+      "maxItems": 50,
+      "title": "Api Failures",
+      "type": "array"
      },
-     "context": {
-      "additionalProperties": true,
-      "title": "Context",
-      "type": "object"
-     },
-     "created_at": {
-      "format": "date-time",
-      "title": "Created At",
-      "type": "string"
-     },
-     "id": {
-      "format": "uuid",
-      "title": "Id",
-      "type": "string"
-     },
-     "kind": {
-      "enum": [
-       "rating",
-       "bug",
-       "idea",
-       "other"
-      ],
-      "title": "Kind",
-      "type": "string"
-     },
-     "message_id": {
-      "anyOf": [
-       {
-        "format": "uuid",
-        "type": "string"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "title": "Message Id"
-     },
-     "rating": {
-      "anyOf": [
-       {
-        "type": "integer"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "title": "Rating"
+     "client_errors": {
+      "items": {
+       "$ref": "#/components/schemas/ClientError"
+      },
+      "maxItems": 50,
+      "title": "Client Errors",
+      "type": "array"
      },
      "snapshot": {
       "anyOf": [
@@ -4052,92 +4067,45 @@
        }
       ],
       "title": "Snapshot"
-     },
-     "tags": {
-      "items": {
-       "type": "string"
-      },
-      "title": "Tags",
-      "type": "array"
-     },
-     "user_id": {
-      "format": "uuid",
-      "title": "User Id",
-      "type": "string"
-     },
-     "username": {
-      "title": "Username",
-      "type": "string"
      }
     },
-    "required": [
-     "id",
-     "user_id",
-     "kind",
-     "message_id",
-     "rating",
-     "tags",
-     "comment",
-     "context",
-     "created_at",
-     "username",
-     "snapshot"
-    ],
-    "title": "FeedbackAdminResponse",
+    "title": "FeedbackDiagnostics",
     "type": "object"
    },
-   "FeedbackContext": {
+   "FeedbackImage": {
     "additionalProperties": false,
-    "description": "Where feedback was raised from, captured client-side at submit time.",
+    "description": "One screenshot: base64 `data`, capped at the dialog's 2 MiB per image.",
     "properties": {
-     "app_version": {
-      "maxLength": 64,
-      "title": "App Version",
+     "data": {
+      "maxLength": 2796204,
+      "title": "Data",
       "type": "string"
      },
-     "mode": {
+     "media_type": {
       "enum": [
-       "local",
-       "server"
+       "image/png",
+       "image/jpeg"
       ],
-      "title": "Mode",
+      "title": "Media Type",
       "type": "string"
      },
-     "route": {
-      "maxLength": 512,
-      "title": "Route",
-      "type": "string"
-     },
-     "session_id": {
-      "anyOf": [
-       {
-        "format": "uuid",
-        "type": "string"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "title": "Session Id"
-     },
-     "user_agent": {
-      "maxLength": 512,
-      "title": "User Agent",
+     "name": {
+      "maxLength": 255,
+      "title": "Name",
       "type": "string"
      }
     },
     "required": [
-     "route",
-     "app_version",
-     "mode",
-     "user_agent"
+     "name",
+     "media_type",
+     "data"
     ],
-    "title": "FeedbackContext",
+    "title": "FeedbackImage",
     "type": "object"
    },
-   "FeedbackCreate": {
+   "FeedbackReport": {
     "additionalProperties": false,
-    "description": "A general report (bug, idea, or other), not tied to a message.",
+    "description": "The body of the app's `POST /feedback`, sent by the Send feedback dialog.",
     "properties": {
      "comment": {
       "maxLength": 4000,
@@ -4145,8 +4113,31 @@
       "title": "Comment",
       "type": "string"
      },
+     "contact": {
+      "anyOf": [
+       {
+        "maxLength": 128,
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Contact"
+     },
      "context": {
-      "$ref": "#/components/schemas/FeedbackContext"
+      "$ref": "#/components/schemas/FeedbackReportContext"
+     },
+     "diagnostics": {
+      "$ref": "#/components/schemas/FeedbackDiagnostics"
+     },
+     "images": {
+      "items": {
+       "$ref": "#/components/schemas/FeedbackImage"
+      },
+      "maxItems": 3,
+      "title": "Images",
+      "type": "array"
      },
      "kind": {
       "enum": [
@@ -4163,69 +4154,18 @@
      "comment",
      "context"
     ],
-    "title": "FeedbackCreate",
+    "title": "FeedbackReport",
     "type": "object"
    },
-   "FeedbackListResponse": {
+   "FeedbackReportContext": {
+    "additionalProperties": false,
+    "description": "Where the report came from, as the client states it.",
     "properties": {
-     "data": {
-      "items": {
-       "$ref": "#/components/schemas/FeedbackAdminResponse"
-      },
-      "title": "Data",
-      "type": "array"
-     },
-     "meta": {
-      "$ref": "#/components/schemas/ListMeta"
-     }
-    },
-    "required": [
-     "data",
-     "meta"
-    ],
-    "title": "FeedbackListResponse",
-    "type": "object"
-   },
-   "FeedbackResponse": {
-    "description": "One feedback row as its own author sees it, no snapshot or username.",
-    "properties": {
-     "comment": {
-      "anyOf": [
-       {
-        "type": "string"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "title": "Comment"
-     },
-     "context": {
-      "additionalProperties": true,
-      "title": "Context",
-      "type": "object"
-     },
-     "created_at": {
-      "format": "date-time",
-      "title": "Created At",
+     "route": {
+      "title": "Route",
       "type": "string"
      },
-     "id": {
-      "format": "uuid",
-      "title": "Id",
-      "type": "string"
-     },
-     "kind": {
-      "enum": [
-       "rating",
-       "bug",
-       "idea",
-       "other"
-      ],
-      "title": "Kind",
-      "type": "string"
-     },
-     "message_id": {
+     "session_id": {
       "anyOf": [
        {
         "format": "uuid",
@@ -4235,44 +4175,18 @@
         "type": "null"
        }
       ],
-      "title": "Message Id"
+      "title": "Session Id"
      },
-     "rating": {
-      "anyOf": [
-       {
-        "type": "integer"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "title": "Rating"
-     },
-     "tags": {
-      "items": {
-       "type": "string"
-      },
-      "title": "Tags",
-      "type": "array"
-     },
-     "user_id": {
-      "format": "uuid",
-      "title": "User Id",
+     "user_agent": {
+      "title": "User Agent",
       "type": "string"
      }
     },
     "required": [
-     "id",
-     "user_id",
-     "kind",
-     "message_id",
-     "rating",
-     "tags",
-     "comment",
-     "context",
-     "created_at"
+     "route",
+     "user_agent"
     ],
-    "title": "FeedbackResponse",
+    "title": "FeedbackReportContext",
     "type": "object"
    },
    "FigureOrigin": {
@@ -7858,52 +7772,6 @@
     "title": "QuestionAnswer",
     "type": "object"
    },
-   "RatingRequest": {
-    "additionalProperties": false,
-    "description": "A thumbs rating on one assistant message. The message and rater come\nfrom the route path and session, never the body.",
-    "properties": {
-     "comment": {
-      "anyOf": [
-       {
-        "maxLength": 4000,
-        "type": "string"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "title": "Comment"
-     },
-     "rating": {
-      "enum": [
-       1,
-       -1
-      ],
-      "title": "Rating",
-      "type": "integer"
-     },
-     "tags": {
-      "default": [],
-      "items": {
-       "enum": [
-        "not_factual",
-        "ignored_instructions",
-        "wrong_data",
-        "too_long",
-        "other"
-       ],
-       "type": "string"
-      },
-      "title": "Tags",
-      "type": "array"
-     }
-    },
-    "required": [
-     "rating"
-    ],
-    "title": "RatingRequest",
-    "type": "object"
-   },
    "RecordProfile": {
     "description": "What a record holds, as far as choosing charts for it needs.",
     "properties": {
@@ -9483,6 +9351,20 @@
       "title": "Project Id",
       "type": "string"
      },
+     "publish_conflicts": {
+      "anyOf": [
+       {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Publish Conflicts"
+     },
      "published": {
       "anyOf": [
        {
@@ -9907,7 +9789,8 @@
      "query": {
       "$ref": "#/components/schemas/SankeyQuery",
       "default": {
-       "threshold": 0.01
+       "merge_chains": true,
+       "threshold": 0.02
       }
      },
      "source": {
@@ -10002,7 +9885,7 @@
     "type": "object"
    },
    "SankeyNode": {
-    "description": "A sankey node: its unique name and the dimension and id it is coloured by.",
+    "description": "A sankey node: its unique name and the dimension and id it is coloured\nby; `members` are the nodes a one-to-one chain merged into it.",
     "properties": {
      "dimension": {
       "enum": [
@@ -10015,6 +9898,13 @@
      "id": {
       "title": "Id",
       "type": "string"
+     },
+     "members": {
+      "items": {
+       "type": "string"
+      },
+      "title": "Members",
+      "type": "array"
      },
      "name": {
       "title": "Name",
@@ -10046,9 +9936,15 @@
       "description": "Focus: keep only the flows into or out of this bus carrier.",
       "title": "Bus Carrier"
      },
+     "merge_chains": {
+      "default": true,
+      "description": "Draw a one-to-one chain (a supply and its bus, a bus and its only load) as one node; false draws every step. A focused chart never merges.",
+      "title": "Merge Chains",
+      "type": "boolean"
+     },
      "threshold": {
-      "default": 0.01,
-      "description": "Flows under this share of the total flow are left out.",
+      "default": 0.02,
+      "description": "Flows under this share of their bus carrier's throughput are pooled into one `other supply` / `other use` node per bus carrier, and a pool still under it is left out with a note; bus carriers under this share of the largest fold into their neighbours. 0 draws every flow.",
       "exclusiveMaximum": 1.0,
       "minimum": 0.0,
       "title": "Threshold",
@@ -10371,6 +10267,63 @@
     "title": "SharingCapabilities",
     "type": "object"
    },
+   "SnapshotEntry": {
+    "description": "An empty folder or an in-project symlink of a snapshot, no blob behind it.",
+    "properties": {
+     "kind": {
+      "enum": [
+       "dir",
+       "link"
+      ],
+      "title": "Kind",
+      "type": "string"
+     },
+     "mode": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Mode"
+     },
+     "mtime_ns": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Mtime Ns"
+     },
+     "path": {
+      "maxLength": 512,
+      "title": "Path",
+      "type": "string"
+     },
+     "target": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Target"
+     }
+    },
+    "required": [
+     "path",
+     "kind"
+    ],
+    "title": "SnapshotEntry",
+    "type": "object"
+   },
    "SnapshotFile": {
     "description": "One file of a snapshot with the metadata that restores it.",
     "properties": {
@@ -10457,6 +10410,14 @@
       ],
       "title": "Cause",
       "type": "string"
+     },
+     "entries": {
+      "default": [],
+      "items": {
+       "$ref": "#/components/schemas/SnapshotEntry"
+      },
+      "title": "Entries",
+      "type": "array"
      },
      "files": {
       "items": {
@@ -10546,6 +10507,14 @@
    "SnapshotPublished": {
     "description": "The version now current for the request, ``written`` false for a replay.",
     "properties": {
+     "conflicts": {
+      "default": [],
+      "items": {
+       "type": "string"
+      },
+      "title": "Conflicts",
+      "type": "array"
+     },
      "merged": {
       "default": false,
       "title": "Merged",
@@ -10599,6 +10568,13 @@
       "format": "date-time",
       "title": "Created At",
       "type": "string"
+     },
+     "entries": {
+      "items": {
+       "$ref": "#/components/schemas/SnapshotEntry"
+      },
+      "title": "Entries",
+      "type": "array"
      },
      "files": {
       "items": {
@@ -10686,7 +10662,8 @@
      "message_id",
      "cause",
      "created_at",
-     "files"
+     "files",
+     "entries"
     ],
     "title": "SnapshotResponse",
     "type": "object"
@@ -10975,7 +10952,7 @@
         "type": "null"
        }
       ],
-      "description": "Split into small multiples, one panel per value of `network` or a groupby column.",
+      "description": "Split into small multiples, one panel per value of `network` or a groupby column; `sector` reads bus_carrier as its sector, one panel and value axis per sector.",
       "title": "Facet"
      },
      "fold": {
@@ -10989,7 +10966,7 @@
         "type": "null"
        }
       ],
-      "description": "Keep the top n series (or x values, without a series) by absolute total and sum the rest into one `Other`. For additive metrics only.",
+      "description": "Keep the top n series (or x values, without a series) by size (the sum of their magnitudes; on a facet, their largest share of a panel) and sum the rest into one `Other`. For additive metrics only.",
       "title": "Fold"
      },
      "form": {
@@ -12529,8 +12506,8 @@
       "title": "Currency",
       "type": "string"
      },
-     "feedback_inbox": {
-      "title": "Feedback Inbox",
+     "feedback_enabled": {
+      "title": "Feedback Enabled",
       "type": "boolean"
      },
      "instance_settings": {
@@ -12615,7 +12592,7 @@
      "auth",
      "sharing",
      "local_files",
-     "feedback_inbox",
+     "feedback_enabled",
      "model_management",
      "instance_settings",
      "pixi_available",
@@ -13248,133 +13225,6 @@
      }
     },
     "summary": "Get Redis Stats",
-    "tags": [
-     "admin"
-    ]
-   }
-  },
-  "/api/v1/admin/feedback": {
-   "get": {
-    "operationId": "list_feedback_api_v1_admin_feedback_get",
-    "parameters": [
-     {
-      "in": "query",
-      "name": "offset",
-      "required": false,
-      "schema": {
-       "default": 0,
-       "minimum": 0,
-       "title": "Offset",
-       "type": "integer"
-      }
-     },
-     {
-      "in": "query",
-      "name": "limit",
-      "required": false,
-      "schema": {
-       "default": 100,
-       "maximum": 500,
-       "minimum": 1,
-       "title": "Limit",
-       "type": "integer"
-      }
-     },
-     {
-      "in": "query",
-      "name": "sort_by",
-      "required": false,
-      "schema": {
-       "anyOf": [
-        {
-         "type": "string"
-        },
-        {
-         "type": "null"
-        }
-       ],
-       "title": "Sort By"
-      }
-     },
-     {
-      "in": "query",
-      "name": "sort_dir",
-      "required": false,
-      "schema": {
-       "anyOf": [
-        {
-         "enum": [
-          "asc",
-          "desc"
-         ],
-         "type": "string"
-        },
-        {
-         "type": "null"
-        }
-       ],
-       "title": "Sort Dir"
-      }
-     },
-     {
-      "description": "JSON-encoded FilterAst (see backend.listing).",
-      "in": "query",
-      "name": "filter_q",
-      "required": false,
-      "schema": {
-       "anyOf": [
-        {
-         "type": "string"
-        },
-        {
-         "type": "null"
-        }
-       ],
-       "description": "JSON-encoded FilterAst (see backend.listing).",
-       "title": "Filter Q"
-      }
-     },
-     {
-      "in": "query",
-      "name": "after",
-      "required": false,
-      "schema": {
-       "anyOf": [
-        {
-         "format": "date-time",
-         "type": "string"
-        },
-        {
-         "type": "null"
-        }
-       ],
-       "title": "After"
-      }
-     }
-    ],
-    "responses": {
-     "200": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/FeedbackListResponse"
-        }
-       }
-      },
-      "description": "Successful Response"
-     },
-     "422": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/HTTPValidationError"
-        }
-       }
-      },
-      "description": "Validation Error"
-     }
-    },
-    "summary": "List Feedback",
     "tags": [
      "admin"
     ]
@@ -14919,113 +14769,6 @@
     ]
    }
   },
-  "/api/v1/agent/sessions/{session_id}/messages/{message_id}/feedback": {
-   "delete": {
-    "operationId": "clear_api_v1_agent_sessions__session_id__messages__message_id__feedback_delete",
-    "parameters": [
-     {
-      "in": "path",
-      "name": "session_id",
-      "required": true,
-      "schema": {
-       "format": "uuid",
-       "title": "Session Id",
-       "type": "string"
-      }
-     },
-     {
-      "in": "path",
-      "name": "message_id",
-      "required": true,
-      "schema": {
-       "format": "uuid",
-       "title": "Message Id",
-       "type": "string"
-      }
-     }
-    ],
-    "responses": {
-     "204": {
-      "description": "Successful Response"
-     },
-     "422": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/HTTPValidationError"
-        }
-       }
-      },
-      "description": "Validation Error"
-     }
-    },
-    "summary": "Clear",
-    "tags": [
-     "feedback"
-    ]
-   },
-   "put": {
-    "operationId": "rate_api_v1_agent_sessions__session_id__messages__message_id__feedback_put",
-    "parameters": [
-     {
-      "in": "path",
-      "name": "session_id",
-      "required": true,
-      "schema": {
-       "format": "uuid",
-       "title": "Session Id",
-       "type": "string"
-      }
-     },
-     {
-      "in": "path",
-      "name": "message_id",
-      "required": true,
-      "schema": {
-       "format": "uuid",
-       "title": "Message Id",
-       "type": "string"
-      }
-     }
-    ],
-    "requestBody": {
-     "content": {
-      "application/json": {
-       "schema": {
-        "$ref": "#/components/schemas/RatingRequest"
-       }
-      }
-     },
-     "required": true
-    },
-    "responses": {
-     "200": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/FeedbackResponse"
-        }
-       }
-      },
-      "description": "Successful Response"
-     },
-     "422": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/HTTPValidationError"
-        }
-       }
-      },
-      "description": "Validation Error"
-     }
-    },
-    "summary": "Rate",
-    "tags": [
-     "feedback"
-    ]
-   }
-  },
   "/api/v1/agent/sessions/{session_id}/messages/{message_id}/regenerate": {
    "post": {
     "description": "Answer the session's last prompt again as a new version of its last\nreply, queued like `post_message`.",
@@ -15565,24 +15308,23 @@
   },
   "/api/v1/feedback": {
    "post": {
+    "description": "Forward the report to the console; its status and JSON body come back as-is.",
     "operationId": "submit_api_v1_feedback_post",
     "requestBody": {
      "content": {
       "application/json": {
        "schema": {
-        "$ref": "#/components/schemas/FeedbackCreate"
+        "$ref": "#/components/schemas/FeedbackReport"
        }
       }
      },
      "required": true
     },
     "responses": {
-     "201": {
+     "200": {
       "content": {
        "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/FeedbackResponse"
-        }
+        "schema": {}
        }
       },
       "description": "Successful Response"

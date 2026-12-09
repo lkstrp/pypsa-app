@@ -66,6 +66,7 @@ def encoding(**fields: Any) -> dict[str, Any]:
         "series": None,
         "time": False,
         "facet": None,
+        "facet_axes": "shared",
         "series_specs": {},
         "reference_lines": [],
         "layout": "overlay",

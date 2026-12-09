@@ -148,15 +148,69 @@ def test_storage_pick_is_the_one_that_cycles_most(stats_fixtures: FixtureStore) 
     ) in notes
 
 
-def test_generator_pick_is_the_one_that_supplies_most(
+def generation(
+    store: FixtureStore, **query: Any
+) -> tuple[dict[str, dict[str, float]], list[str]]:
+    """The generator form without a carrier as `{carrier: {stamp: value}}`."""
+    data, notes = draw(store, form="generator", **query)
+    assert data.data.columns == ["snapshot", "carrier", "value"]
+    assert (data.encoding.x, data.encoding.series) == ("snapshot", "carrier")
+    bands: dict[str, dict[str, float]] = {}
+    for stamp, carrier, value in data.data.rows:
+        bands.setdefault(str(carrier), {})[str(stamp)] = float(value)  # type: ignore[arg-type]
+    return bands, notes
+
+
+def test_generators_draw_what_feeds_the_power_buses_by_technology(
     stats_fixtures: FixtureStore,
 ) -> None:
-    data, notes = draw(stats_fixtures, form="generator")
-    assert data.encoding.series_specs["Output"].carrier == "wind"
-    assert (
-        "carrier: wind, the one of 3 that supplies the most; "
-        "set carrier to draw another"
-    ) in notes
+    bands, notes = generation(stats_fixtures)
+    # the hydrogen turbine brings energy into the power sector; the battery,
+    # the electrolyser and the load only take it or pass it around
+    assert set(bands) == {"wind", "solar", "turbine", "load shedding"}
+    assert notes[0].startswith(
+        "what feeds the power buses, by technology: wind 63.8%, solar 31.4%, "
+        "turbine 4.74% of the total"
+    )
+    # a year of 3-hourly snapshots is past what an area shows: daily means
+    assert "daily means" in notes
+    assert {len(band) for band in bands.values()} == {365}
+    assert not any(n.startswith("carrier:") for n in notes)
+
+
+def test_generation_keeps_snapshots_in_a_short_window(
+    stats_fixtures: FixtureStore,
+) -> None:
+    bands, notes = generation(stats_fixtures, window=WEEK)
+    assert "daily means" not in notes
+    f = stats_fixtures.get("model_energy")
+    n = f.members[0].network
+    # the window ends before its last stamp
+    week = n.generators_t.p.loc[WEEK["start"] : WEEK["end"]].iloc[:-1]
+    wind = bands["wind"]
+    assert len(wind) == len(week)
+    assert list(wind.values()) == pytest.approx(week["wind"].tolist())
+
+
+def test_generation_takes_an_aware_window(stats_fixtures: FixtureStore) -> None:
+    aware = {k: f"{v}Z" for k, v in WEEK.items()}
+    assert generation(stats_fixtures, window=aware) == generation(
+        stats_fixtures, window=WEEK
+    )
+
+
+def test_generation_bands_run_from_steady_to_variable(
+    stats_fixtures: FixtureStore,
+) -> None:
+    bands, _ = generation(stats_fixtures)
+
+    def spread(band: dict[str, float]) -> float:
+        values = list(band.values())
+        mean = sum(values) / len(values)
+        return math.sqrt(sum((v - mean) ** 2 for v in values) / len(values)) / mean
+
+    spreads = [spread(band) for band in bands.values()]
+    assert spreads == sorted(spreads)
 
 
 def test_named_carrier_adds_no_pick_note(stats_fixtures: FixtureStore) -> None:

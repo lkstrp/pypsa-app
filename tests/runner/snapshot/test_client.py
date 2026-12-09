@@ -135,3 +135,51 @@ def test_a_persistent_429_raises_after_four_calls(
 
     assert len(calls) == 4
     assert sleeps == [30, 30, 30]
+
+
+def test_entries_are_read_and_a_snapshot_without_them_reads_empty(
+    workdir: Path, tier: Path, store: HttpStore, api: FakeStoreApi
+) -> None:
+    _publish_one(workdir, tier, store)
+    stored = api.snapshots[store.project_id][-1]
+    stored.pop("entries", None)
+    snap = store.snapshot(None)
+    assert snap is not None
+    assert snap.entries == []
+
+    stored["entries"] = [
+        {"path": "d", "kind": "dir", "mtime_ns": 5, "mode": 0o40755},
+        {"path": "x/l", "kind": "link", "target": "../a.txt", "mtime_ns": 6},
+    ]
+    snap = store.snapshot(None)
+    assert snap is not None
+    assert [(e.path, e.kind, e.target, e.mode) for e in snap.entries] == [
+        ("d", "dir", None, 0o755),
+        ("x/l", "link", "../a.txt", None),
+    ]
+
+
+@pytest.mark.parametrize(
+    "entry",
+    [
+        {"path": "l", "kind": "link", "target": "/etc/hosts"},
+        {"path": "l", "kind": "link", "target": "../x"},
+        {"path": "l", "kind": "link", "target": ".git/config"},
+        {"path": "l", "kind": "link", "target": "."},
+        {"path": "l", "kind": "link"},
+        {"path": "../l", "kind": "dir"},
+        {"path": "d", "kind": "dir", "target": "a.txt"},
+        {"path": "d", "kind": "socket"},
+    ],
+)
+def test_unsafe_entries_are_refused(
+    workdir: Path,
+    tier: Path,
+    store: HttpStore,
+    api: FakeStoreApi,
+    entry: dict[str, object],
+) -> None:
+    _publish_one(workdir, tier, store)
+    api.snapshots[store.project_id][-1]["entries"] = [entry]
+    with pytest.raises(StoreError):
+        store.snapshot(None)

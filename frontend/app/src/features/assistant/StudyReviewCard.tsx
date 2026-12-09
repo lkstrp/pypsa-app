@@ -14,7 +14,7 @@ export function StudyReviewCard({ study }: { study: StudyView | null | undefined
   if (!study || !review) return null
 
   return (
-    <EmbedCard className="mx-auto mb-1.5 w-full max-w-3xl divide-y overflow-hidden">
+    <EmbedCard className="mx-auto w-full max-w-3xl divide-y overflow-hidden">
       <div className="flex flex-wrap items-start gap-2.5 px-2.5 py-1.5 text-2xs">
         <span className="min-w-0 flex-1 font-medium">{review.plain_summary}</span>
         {!study.review_current && (
