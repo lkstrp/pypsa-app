@@ -295,6 +295,32 @@ def test_a_link_named_like_a_folder_holding_an_excluded_path_is_skipped(
     }
 
 
+def test_a_link_chain_to_an_unfetched_lazy_blob_is_kept(tmp_path: Path) -> None:
+    work, tier = tmp_path / "work", tmp_path / "tier"
+    blob = put(tier, f"objects/{sha(b'p')[:2]}/{sha(b'p')}", b"p")
+    (work / "data").mkdir(parents=True)
+    (work / "data/f.bin").symlink_to(blob)
+    walk(work, tier)
+    blob.unlink()
+    (work / "alias").symlink_to("data/f.bin")
+    (work / "latest").symlink_to("alias")
+    (work / "gone").symlink_to("missing")
+    (work / "via").symlink_to("gone")
+    (work / "loop").symlink_to("loop2")
+    (work / "loop2").symlink_to("loop")
+
+    result = walk(work, tier)
+
+    assert by_path(result.files) == {"data/f.bin": sha(b"p")}
+    assert [e.path for e in result.entries] == ["alias", "latest"]
+    assert {(s.path, s.reason) for s in result.skipped} == {
+        ("gone", "dangling"),
+        ("via", "dangling"),
+        ("loop", "dangling"),
+        ("loop2", "dangling"),
+    }
+
+
 def test_the_state_keeps_folders_and_links_under_other(tmp_path: Path) -> None:
     work, tier = tmp_path / "work", tmp_path / "tier"
     put(work, "a.txt", b"a")

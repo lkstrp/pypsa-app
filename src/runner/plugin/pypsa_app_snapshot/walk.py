@@ -27,6 +27,8 @@ _CHUNK = 1 << 20
 # The mode a link into the tier reports: the blob is shared, so it carries none.
 LINK_MODE = 0o644
 _LINK_ENTRY = 5
+# The kernel's own limit on links followed in one lookup.
+_MAX_HOPS = 40
 
 
 @dataclass(frozen=True)
@@ -220,11 +222,7 @@ def _link_outcome(
         return Skipped(rel, "outside_root")
     if not absolute.exists():
         # A lazy row is a tier link whose blob is not fetched yet, so it still counts.
-        lazy = absolute.is_symlink() and (
-            _tier_digest(_lexical_target(absolute, str(absolute.readlink())), objects)
-            is not None
-        )
-        if not lazy:
+        if not _ends_in_tier(absolute, objects):
             return Skipped(rel, "dangling")
         return EntryRow(rel, "link", target, link.lstat().st_mtime_ns, None)
     resolved = absolute.resolve()
@@ -237,6 +235,23 @@ def _link_outcome(
         if real is None or real == "." or is_excluded(real):
             return Skipped(rel, "outside_root")
     return EntryRow(rel, "link", target, link.lstat().st_mtime_ns, None)
+
+
+def _ends_in_tier(path: Path, objects: Path) -> bool:
+    """Whether the link chain from `path` ends at a tier object, giving up on a cycle
+    or after `_MAX_HOPS` links."""
+    seen: set[Path] = set()
+    for _ in range(_MAX_HOPS):
+        if path in seen or not path.is_symlink():
+            return False
+        seen.add(path)
+        try:
+            path = _lexical_target(path, str(path.readlink()))
+        except OSError:
+            return False
+        if _tier_digest(path, objects) is not None:
+            return True
+    return False
 
 
 def _file_row(
