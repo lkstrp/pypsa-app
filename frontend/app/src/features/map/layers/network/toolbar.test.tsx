@@ -96,6 +96,17 @@ describe("NetworkToolbar", () => {
     expect(screen.getAllByRole("combobox")).toHaveLength(1)
   })
 
+  it("ties the Carrier label to the select trigger", () => {
+    renderToolbar()
+    expect(screen.getByRole("combobox", { name: "Carrier" })).toBeInTheDocument()
+  })
+
+  it("leaves the Carrier label unbound when a single carrier shows as plain text", () => {
+    renderToolbar({ data: { geo: { ...GEO, carriers: ["AC"] } } })
+    expect(screen.getByText("AC")).toBeInTheDocument()
+    expect(screen.getByText("Carrier")).not.toHaveAttribute("for")
+  })
+
   it("renders no preset select - only the carrier combobox", () => {
     renderToolbar()
     expect(screen.getAllByRole("combobox")).toHaveLength(1)

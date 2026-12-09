@@ -1,6 +1,8 @@
 /** The pan/lasso mode buttons and the bus search popover, shared by the map palettes. */
+import { useId } from "react"
 import { Hand, Lasso, Search } from "lucide-react"
 import { IconButton } from "@/components/icon-button"
+import { FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import type { SearchHit } from "./layers/contract"
@@ -28,6 +30,7 @@ export function MapTools({
   /** The search, or null to disable the search button. */
   search: MapSearch | null
 }) {
+  const searchId = useId()
   const hits = search?.hits.slice(0, HIT_CAP) ?? []
   return (
     <>
@@ -71,7 +74,11 @@ export function MapTools({
         </PopoverTrigger>
         {search && (
           <PopoverContent align="center" side="top">
+            <FieldLabel htmlFor={searchId} className="sr-only">
+              Search buses
+            </FieldLabel>
             <Input
+              id={searchId}
               placeholder="Search buses…"
               value={search.query}
               onChange={(e) => search.onQuery(e.target.value)}

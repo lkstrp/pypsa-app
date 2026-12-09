@@ -159,4 +159,13 @@ describe("MapPalette search popover", () => {
     expect(screen.queryByText("bus-8")).not.toBeInTheDocument()
     expect(screen.queryByText("bus-11")).not.toBeInTheDocument()
   })
+
+  it("labels the search input for assistive tech", async () => {
+    const user = userEvent.setup()
+    renderPalette({ search: { query: "", onQuery: vi.fn(), hits: [], onPick: vi.fn() } })
+
+    await user.click(screen.getByRole("button", { name: "Search buses" }))
+
+    expect(await screen.findByRole("textbox", { name: "Search buses" })).toBeInTheDocument()
+  })
 })
