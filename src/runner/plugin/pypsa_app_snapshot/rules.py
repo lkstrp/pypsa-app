@@ -62,10 +62,26 @@ def is_copied(path: str, tracked: set[str]) -> bool:
     )
 
 
+def climbs_after_name(target: str) -> bool:
+    """Whether `target` has a `..` after a named segment, which the kernel resolves
+    against wherever that segment's link points rather than lexically."""
+    named = False
+    for part in target.split("/"):
+        if part == "..":
+            if named:
+                return True
+        elif part not in ("", "."):
+            named = True
+    return False
+
+
 def link_destination(path: str, target: str) -> str | None:
     """The project path the link `path` resolves to, or None when `target` is not a
-    relative text, leaves the project, names the root or lies on an excluded path."""
+    relative text, climbs after a named segment, leaves the project, names the root
+    or lies on an excluded path."""
     if not target or target.startswith("/") or "\\" in target or "\0" in target:
+        return None
+    if climbs_after_name(target):
         return None
     resolved = normpath(join(dirname(path), target))
     if resolved in (".", "..") or resolved.startswith(("../", "/")):

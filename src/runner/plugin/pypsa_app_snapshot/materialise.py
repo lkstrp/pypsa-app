@@ -270,9 +270,18 @@ def _inside(workdir: Path, resolved: str) -> bool:
     )
 
 
+def _parent_is_plain(workdir: Path, path: str) -> bool:
+    """Whether no link sits among the folders above `path`."""
+    parent = (workdir / path).parent
+    expected = Path(os.path.realpath(workdir)) / parent.relative_to(workdir)
+    return Path(os.path.realpath(parent)) == expected
+
+
 def _place_entry(entry: EntryRow, workdir: Path) -> bool:
     """Create the folder or relative link `entry` names, False when it is refused."""
     dest = workdir / entry.path
+    if not _parent_is_plain(workdir, entry.path):
+        return False
     if entry.kind == "dir":
         if dest.is_symlink() or (dest.exists() and not dest.is_dir()):
             dest.unlink()

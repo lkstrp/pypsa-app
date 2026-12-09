@@ -37,7 +37,7 @@ from pypsa_app.backend.schemas.store import (
     SnapshotResponse,
 )
 from pypsa_app.backend.services.store import index
-from runner.plugin.pypsa_app_snapshot.rules import is_excluded
+from runner.plugin.pypsa_app_snapshot.rules import climbs_after_name, is_excluded
 
 MAX_SNAPSHOT_FILES = 100_000
 
@@ -68,7 +68,12 @@ def _check_path(path: str) -> None:
 
 
 def _check_link_target(path: str, target: str) -> None:
-    if target.startswith("/") or "\\" in target or "\0" in target:
+    if (
+        target.startswith("/")
+        or "\\" in target
+        or "\0" in target
+        or climbs_after_name(target)
+    ):
         msg = f"invalid link target {target!r} for {path!r}"
         raise UnprocessableError(msg)
     resolved = normpath(join(dirname(path), target))

@@ -8,6 +8,7 @@ import os
 import stat
 import subprocess
 from dataclasses import replace
+from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
 import pytest
@@ -21,12 +22,11 @@ from runner.plugin.pypsa_app_snapshot import (
     publish,
     walk,
 )
+from runner.plugin.pypsa_app_snapshot.materialise import _place_entries
 from runner.plugin.pypsa_app_snapshot.publish import Producer
 from runner.plugin.pypsa_app_snapshot.walk import hash_file
 
 if TYPE_CHECKING:
-    from pathlib import Path
-
     from runner.plugin.pypsa_app_snapshot import HttpStore
     from tests.support.fakes.storeapi import FakeStoreApi
 
@@ -524,6 +524,44 @@ def test_a_link_escaping_the_workdir_is_refused_and_not_created(
     assert done.refused == 1
     assert not (work / "evil").is_symlink()
     assert (work / "latest").is_symlink()
+
+
+def _outside(work: Path, rel: str) -> bool:
+    real = Path(os.path.realpath(work / rel))
+    return not real.is_relative_to(Path(os.path.realpath(work)))
+
+
+def test_a_dotdot_after_a_placed_link_is_refused(tmp_path: Path) -> None:
+    work = tmp_path / "work"
+    (work / "real").mkdir(parents=True)
+    (tmp_path / "secret").write_text("s")
+    rows = [
+        EntryRow("a/b/c", "link", "../../real", None, None),
+        EntryRow("leak", "link", "a/b/c/../../secret", None, None),
+    ]
+
+    _, refused = _place_entries(rows, work)
+
+    assert refused == 1
+    assert not (work / "leak").is_symlink()
+    assert not _outside(work, "a/b/c")
+
+
+def test_a_row_beneath_a_placed_link_is_refused(tmp_path: Path) -> None:
+    work = tmp_path / "A"
+    (work / "x").mkdir(parents=True)
+    (tmp_path / "B").mkdir()
+    rows = [
+        EntryRow("d/alias", "link", "../x", None, None),
+        EntryRow("d/alias/child", "dir", None, None, 0o777),
+        EntryRow("d/alias/l", "link", "../y", None, None),
+    ]
+
+    _, refused = _place_entries(rows, work)
+
+    assert refused == 2
+    assert not (work / "x" / "child").exists()
+    assert not (work / "x" / "l").is_symlink()
 
 
 @pytest.mark.parametrize("prune", ["all", "known"])

@@ -1008,7 +1008,18 @@ def test_a_run_folder_below_a_hub_file_drops_the_file(
 
 
 @pytest.mark.parametrize(
-    "target", ["/etc/hosts", "../x", "../../x", ".git", ".", "a\\b", "x/.."]
+    "target",
+    [
+        "/etc/hosts",
+        "../x",
+        "../../x",
+        ".git",
+        ".",
+        "a\\b",
+        "x/..",
+        "x/../a",
+        "a/./../a",
+    ],
 )
 def test_a_bad_link_target_is_422(
     client: TestClient, project: Project, editor: dict[str, str], target: str
