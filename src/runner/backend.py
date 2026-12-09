@@ -11,10 +11,11 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
 import time
 from dataclasses import replace
 from pathlib import Path, PurePosixPath
-from stat import S_ISREG
+from stat import S_ISLNK, S_ISREG
 from typing import TYPE_CHECKING
 
 from runner import control
@@ -82,10 +83,35 @@ def _dump_git(sha: str, *, dirty: bool) -> str:
     return json.dumps({"sha": sha, "dirty": dirty})
 
 
-def _read_head(path: Path, limit: int) -> bytes:
-    """At most `limit` bytes from the start of `path`."""
-    with path.open("rb") as fh:
-        return fh.read(limit)
+def _read_app_file(workdir: str, rel: str, limit: int) -> bytes:
+    """`rel` under `workdir`, read without following a symlink anywhere below
+    `workdir`, refused when missing, not a regular file or over `limit` bytes."""
+    not_found = LaunchError(f"configfile not found: {rel}")
+    path = Path(workdir)
+    for part in PurePosixPath(rel).parts:
+        path /= part
+        try:
+            if S_ISLNK(path.lstat().st_mode):
+                raise not_found
+        except OSError:
+            raise not_found from None
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    except OSError:
+        raise not_found from None
+    stat = os.fstat(fd)
+    if not S_ISREG(stat.st_mode):
+        os.close(fd)
+        raise not_found
+    with os.fdopen(fd, "rb") as fh:
+        too_large = LaunchError(f"configfile too large to stage: {rel}")
+        if stat.st_size > limit:
+            raise too_large
+        # One byte past the cap, so a file grown since the fstat is caught here too.
+        data = fh.read(limit + 1)
+    if len(data) > limit:
+        raise too_large
+    return data
 
 
 class ShellBackend:
@@ -295,6 +321,7 @@ class ShellBackend:
 
         Only a study run's folded config is staged: the app dir also holds other
         runs' credentials, which a caller-supplied configfile must never copy out.
+        A symlink anywhere on the path is refused, so the read stays in the workdir.
         """
         if configfile is None:
             return None
@@ -304,21 +331,9 @@ class ShellBackend:
         if not control.is_study_run_configfile(configfile):
             msg = f"configfile not stageable: {configfile}"
             raise LaunchError(msg)
-        local = Path(path)
-        try:
-            stat = await asyncio.to_thread(local.stat)
-        except OSError:
-            stat = None
-        if stat is None or not S_ISREG(stat.st_mode):
-            msg = f"configfile not found: {configfile}"
-            raise LaunchError(msg)
-        too_large = f"configfile too large to stage: {configfile}"
-        if stat.st_size > _MAX_TAIL_LIMIT:
-            raise LaunchError(too_large)
-        # One byte past the cap, so a file grown since the stat is caught here too.
-        data = await asyncio.to_thread(_read_head, local, _MAX_TAIL_LIMIT + 1)
-        if len(data) > _MAX_TAIL_LIMIT:
-            raise LaunchError(too_large)
+        data = await asyncio.to_thread(
+            _read_app_file, workdir, configfile, _MAX_TAIL_LIMIT
+        )
         text = data.decode("utf-8", errors="replace")
         staged = control.control_file(workdir, job_id, control.CONFIG_FILE)
         await self._transport.write_file(str(staged), text)

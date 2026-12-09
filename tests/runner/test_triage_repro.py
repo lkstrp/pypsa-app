@@ -41,3 +41,46 @@ async def test_other_runs_store_token_is_not_staged(tmp_path: Path) -> None:
             ),
         )
     assert b"bearer-of-other-run\n" not in transport.files.values()
+
+
+async def test_symlinked_app_dir_configfile_is_refused(tmp_path: Path) -> None:
+    secret = tmp_path / "outside-secret"
+    secret.write_bytes(b"hub-secret\n")
+    workdir = tmp_path / "wd"
+    link = workdir / ".pypsa-app" / "sessions" / "s1" / "runs" / "1" / "config.yaml"
+    link.parent.mkdir(parents=True)
+    link.symlink_to(secret)
+    transport = _transport()
+    backend = ShellBackend(transport, _config())
+
+    with pytest.raises(LaunchError):
+        await backend.create(
+            JOB_ID,
+            JobCreate(
+                workdir_path=str(workdir),
+                configfile=".pypsa-app/sessions/s1/runs/1/config.yaml",
+            ),
+        )
+    assert b"hub-secret\n" not in transport.files.values()
+
+
+async def test_symlinked_app_dir_parent_is_refused(tmp_path: Path) -> None:
+    outside = tmp_path / "outside" / "runs" / "1"
+    outside.mkdir(parents=True)
+    (outside / "config.yaml").write_bytes(b"hub-secret\n")
+    workdir = tmp_path / "wd"
+    sessions = workdir / ".pypsa-app" / "sessions"
+    sessions.mkdir(parents=True)
+    (sessions / "s1").symlink_to(tmp_path / "outside")
+    transport = _transport()
+    backend = ShellBackend(transport, _config())
+
+    with pytest.raises(LaunchError):
+        await backend.create(
+            JOB_ID,
+            JobCreate(
+                workdir_path=str(workdir),
+                configfile=".pypsa-app/sessions/s1/runs/1/config.yaml",
+            ),
+        )
+    assert b"hub-secret\n" not in transport.files.values()

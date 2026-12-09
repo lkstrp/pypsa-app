@@ -11,7 +11,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
-from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pytest
 
@@ -39,6 +39,9 @@ from runner.sitetier import storage_prefix_path
 from runner.transport import CommandResult, VmHealth
 from tests.support.fakes.transport import FakeTransport
 from tests.support.timing import FakeClock
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 WORKDIR = "/work/project"
 JOB_ID = "job-1"
@@ -504,22 +507,19 @@ class TestCreate:
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """The read itself is capped, so a file that grows past the limit between
-        the stat and the read is refused, not read whole."""
+        the fstat and the read is refused, not read whole."""
         transport = FakeTransport(live_on_spawn=True)
         transport.responses["rev-parse HEAD"] = CommandResult(0, "deadbeef\n", "")
         transport.responses["status --porcelain"] = CommandResult(0, "", "")
         source = _write_hub_config(tmp_path, b"x" * ((1 << 20) + 1))
-        real_stat = Path.stat
+        real_fstat = os.fstat
 
-        def small_stat(self: Path, **kwargs: bool) -> os.stat_result:
-            result = real_stat(self, **kwargs)
-            if self.name != Path(source).name:
-                return result
-            fields = list(result[:10])
+        def small_fstat(fd: int) -> os.stat_result:
+            fields = list(real_fstat(fd)[:10])
             fields[6] = 1
             return os.stat_result(fields)
 
-        monkeypatch.setattr(Path, "stat", small_stat)
+        monkeypatch.setattr(os, "fstat", small_fstat)
         backend = ShellBackend(transport, _config())
 
         with pytest.raises(LaunchError, match="too large"):
