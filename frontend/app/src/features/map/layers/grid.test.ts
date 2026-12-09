@@ -207,6 +207,13 @@ describe("grid layer type", () => {
     expect(gridType.params.safeParse({ query: { band: 2 } }).success).toBe(true)
   })
 
+  it("refuses classes with a range or bands, as the backend does", () => {
+    const classes = [{ codes: [1], label: "Forest" }]
+    expect(gridType.params.safeParse({ query: { classes } }).success).toBe(true)
+    expect(gridType.params.safeParse({ query: { classes, range: [1, 5] } }).success).toBe(false)
+    expect(gridType.params.safeParse({ query: { classes, bands: 4 } }).success).toBe(false)
+  })
+
   it("refuses a payload of another kind", () => {
     const other = payloadOf("geometry.choropleth") as unknown as PayloadOf<"grid">
     expect(() => gridType.build(other, gridType.params.parse({}), ctx)).toThrow(

@@ -117,32 +117,35 @@ export function GridControls({
             </SelectContent>
           </Select>
         </Field>
-        <Field label="Range">
-          <span className="grid grid-cols-2 gap-1">
-            <label className="flex min-w-0 items-center gap-1">
-              <span className="text-muted-foreground">Min</span>
-              <Input
-                type="number"
-                aria-label="Range min"
-                placeholder={span ? String(span[0]) : undefined}
-                className="h-7 min-w-0 text-xs"
-                value={low}
-                onChange={(e) => setRange(e.target.value, high)}
-              />
-            </label>
-            <label className="flex min-w-0 items-center gap-1">
-              <span className="text-muted-foreground">Max</span>
-              <Input
-                type="number"
-                aria-label="Range max"
-                placeholder={span ? String(span[1]) : undefined}
-                className="h-7 min-w-0 text-xs"
-                value={high}
-                onChange={(e) => setRange(low, e.target.value)}
-              />
-            </label>
-          </span>
-        </Field>
+        {/* A classed grid draws categories, and the backend refuses a range with classes. */}
+        {!params.query.classes && (
+          <Field label="Range">
+            <span className="grid grid-cols-2 gap-1">
+              <label className="flex min-w-0 items-center gap-1">
+                <span className="text-muted-foreground">Min</span>
+                <Input
+                  type="number"
+                  aria-label="Range min"
+                  placeholder={span ? String(span[0]) : undefined}
+                  className="h-7 min-w-0 text-xs"
+                  value={low}
+                  onChange={(e) => setRange(e.target.value, high)}
+                />
+              </label>
+              <label className="flex min-w-0 items-center gap-1">
+                <span className="text-muted-foreground">Max</span>
+                <Input
+                  type="number"
+                  aria-label="Range max"
+                  placeholder={span ? String(span[1]) : undefined}
+                  className="h-7 min-w-0 text-xs"
+                  value={high}
+                  onChange={(e) => setRange(low, e.target.value)}
+                />
+              </label>
+            </span>
+          </Field>
+        )}
       </Section>
     </>
   )

@@ -27,30 +27,35 @@ const range = z
   .refine(([low, high]) => low <= high, "range min is above its max")
   .nullish()
 
-export const gridQuery = z.strictObject({
-  band: z.number().int().min(1).nullish(),
-  bands,
-  classes: z
-    .array(
-      z.strictObject({
-        codes: z.array(z.number()),
-        color: z.string().nullish(),
-        label: z.string(),
-      }),
-    )
-    .nullish(),
-  credit: z.string().nullish(),
-  range,
-  reduce: z
-    .record(z.string(), z.union([z.enum(["mean", "sum", "first"]), z.number(), z.string()]))
-    .optional(),
-  title: z.string().nullish(),
-  unit: z.string().nullish(),
-  variable: z.string().nullish(),
-  window: geoWindow.nullish(),
-  x: z.string().nullish(),
-  y: z.string().nullish(),
-})
+export const gridQuery = z
+  .strictObject({
+    band: z.number().int().min(1).nullish(),
+    bands,
+    classes: z
+      .array(
+        z.strictObject({
+          codes: z.array(z.number()),
+          color: z.string().nullish(),
+          label: z.string(),
+        }),
+      )
+      .nullish(),
+    credit: z.string().nullish(),
+    range,
+    reduce: z
+      .record(z.string(), z.union([z.enum(["mean", "sum", "first"]), z.number(), z.string()]))
+      .optional(),
+    title: z.string().nullish(),
+    unit: z.string().nullish(),
+    variable: z.string().nullish(),
+    window: geoWindow.nullish(),
+    x: z.string().nullish(),
+    y: z.string().nullish(),
+  })
+  .refine(
+    (q) => !q.classes || (q.bands == null && q.range == null),
+    "`classes` cannot be combined with `bands` or `range`",
+  )
 
 export const gridParams = z.strictObject({
   form: z.literal("cells").default("cells"),

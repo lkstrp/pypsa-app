@@ -35,6 +35,13 @@ describe("GridControls", () => {
     expect(onParams).not.toHaveBeenCalled()
   })
 
+  it("offers no range for a classed grid", () => {
+    setup(gridParams.parse({ query: { classes: [{ codes: [1], label: "Forest" }] } }))
+    expect(screen.queryByLabelText("Range min")).not.toBeInTheDocument()
+    expect(screen.queryByLabelText("Range max")).not.toBeInTheDocument()
+    expect(screen.getByLabelText("Colormap")).toBeInTheDocument()
+  })
+
   it("labels the range inputs Min and Max", () => {
     setup()
     expect(screen.getByText("Min")).toBeInTheDocument()
