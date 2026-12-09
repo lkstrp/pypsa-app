@@ -372,7 +372,7 @@ def _publish_executables(tmp_path: Path, store: HttpStore, n: int = 5) -> Path:
     return src
 
 
-def test_executable_copies_of_one_blob_share_an_inode(
+def test_executable_copies_of_one_blob_each_get_their_own_inode(
     tmp_path: Path, store: HttpStore
 ) -> None:
     _publish_executables(tmp_path, store)
@@ -383,35 +383,44 @@ def test_executable_copies_of_one_blob_share_an_inode(
     materialise(snap, work, tier, store)
 
     paths = [work / f"bin/run{i}.sh" for i in range(5)]
-    assert {p.lstat().st_ino for p in paths} == {paths[0].lstat().st_ino}
+    assert len({p.lstat().st_ino for p in paths}) == 5
     for p in paths:
-        assert p.lstat().st_nlink == 5
+        assert p.lstat().st_nlink == 1
         assert p.stat().st_mode & 0o777 == 0o755
         assert p.read_bytes() == b"#!/bin/sh\n"
         assert p.stat().st_mtime_ns == 1_600_000_001 * SECOND
 
-    result = materialise(snap, work, tier, store)
-    assert result.kept == 5
-    assert {p.lstat().st_ino for p in paths} == {paths[0].lstat().st_ino}
-    assert paths[0].lstat().st_nlink == 5
+    assert materialise(snap, work, tier, store).kept == 5
 
 
-def test_executable_copies_fall_back_to_copying_when_linking_fails(
-    tmp_path: Path, store: HttpStore, monkeypatch: pytest.MonkeyPatch
+def test_repro_an_in_place_write_to_one_executable_leaves_its_twin(
+    tmp_path: Path, store: HttpStore
 ) -> None:
-    _publish_executables(tmp_path, store, 3)
+    _publish_executables(tmp_path, store, 2)
     snap = store.snapshot(None)
     assert snap is not None
     work, tier = tmp_path / "dst", tmp_path / "dst-tier"
-
-    def refuse(*_a: object, **_k: object) -> None:
-        raise OSError(18, "cross-device")
-
-    monkeypatch.setattr(os, "link", refuse)
     materialise(snap, work, tier, store)
 
-    for i in range(3):
-        p = work / f"bin/run{i}.sh"
-        assert p.lstat().st_nlink == 1
-        assert p.read_bytes() == b"#!/bin/sh\n"
-        assert p.stat().st_mode & 0o777 == 0o755
+    with (work / "bin/run0.sh").open("w") as f:
+        f.write("changed\n")
+
+    assert (work / "bin/run1.sh").read_bytes() == b"#!/bin/sh\n"
+
+
+def test_a_workdir_that_already_shares_an_inode_is_split_again(
+    tmp_path: Path, store: HttpStore
+) -> None:
+    _publish_executables(tmp_path, store, 2)
+    snap = store.snapshot(None)
+    assert snap is not None
+    work, tier = tmp_path / "dst", tmp_path / "dst-tier"
+    materialise(snap, work, tier, store)
+    (work / "bin/run1.sh").unlink()
+    os.link(work / "bin/run0.sh", work / "bin/run1.sh")
+
+    result = materialise(snap, work, tier, store)
+
+    assert result.kept < 2
+    for i in range(2):
+        assert (work / f"bin/run{i}.sh").lstat().st_nlink == 1

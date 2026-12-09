@@ -4,7 +4,7 @@ import uuid
 from datetime import datetime
 from posixpath import normpath
 
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -62,10 +62,13 @@ def _check_path(path: str) -> None:
         raise UnprocessableError(msg)
 
 
-def _check_files(files: list[SnapshotFile]) -> None:
-    if len(files) > MAX_SNAPSHOT_FILES:
+def _check_count(count: int) -> None:
+    if count > MAX_SNAPSHOT_FILES:
         msg = f"a snapshot holds at most {MAX_SNAPSHOT_FILES} files"
         raise UnprocessableError(msg)
+
+
+def _check_files(files: list[SnapshotFile]) -> None:
     paths = [f.path for f in files]
     if len(set(paths)) != len(paths):
         msg = "duplicate paths"
@@ -129,9 +132,19 @@ def _rows(db: Session, snapshot: StoreSnapshot) -> list[SnapshotFile]:
 
 
 def _same(db: Session, snapshot: StoreSnapshot, body: SnapshotPublish) -> bool:
-    return snapshot.refs_digest == body.refs_digest and {
-        _key(f) for f in _rows(db, snapshot)
-    } == {_key(f) for f in body.files}
+    if snapshot.refs_digest != body.refs_digest:
+        return False
+    count = db.scalar(
+        select(func.count())
+        .select_from(StorePointer)
+        .where(
+            StorePointer.namespace == StoreNamespace.SNAPSHOT,
+            StorePointer.snapshot_id == snapshot.id,
+        )
+    )
+    if count != len(body.files):
+        return False
+    return {_key(f) for f in _rows(db, snapshot)} == {_key(f) for f in body.files}
 
 
 def _conflict() -> SnapshotConflictError:
@@ -199,6 +212,7 @@ def publish_snapshot(
     latest = _header(db, project_id, current) if current else None
     if latest is not None and _same(db, latest, body):
         return SnapshotPublished(version=current, written=False)
+    _check_count(len(body.files))
 
     try:
         _write_snapshot(
@@ -405,6 +419,7 @@ def commit_proposal(
                 merged=replay.base_version != replay.version - 1,
             )
 
+    _check_count(len(body.files))
     if caller_run_id is not None:
         _check_run_may_propose(db, caller_run_id)
 
@@ -427,6 +442,7 @@ def commit_proposal(
             == body.refs_digest
         )
         git = latest if keep_current and latest is not None else body
+    _check_count(len(rows))
 
     if latest is not None and (
         {_key(f) for f in rows.values()} == {_key(f) for f in current_rows.values()}

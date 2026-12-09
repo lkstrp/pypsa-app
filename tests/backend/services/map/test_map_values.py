@@ -10,7 +10,7 @@ small hand-built records.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 import pandas as pd
 import pypsa
@@ -29,6 +29,7 @@ from pypsa_app.backend.services.map.catalog import (
     statistic_query,
 )
 from pypsa_app.backend.services.map.values import (
+    _statistic,
     network_source_values,
     parse_source,
 )
@@ -44,10 +45,11 @@ from tests.recordstats.fixtures import FixtureStore
 from tests.support.networks import dispatch_network, solved
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Callable, Iterator
     from pathlib import Path
 
     from pypsa_app.backend.schemas.network import MapTarget
+    from recordstats import RecordReader
 
 
 @pytest.fixture(scope="module")
@@ -382,14 +384,80 @@ def test_parse_source_refuses_anything_else(text: str) -> None:
         parse_source(text)
 
 
+@pytest.fixture
+def cell_budget(monkeypatch: pytest.MonkeyPatch) -> Callable[[int], None]:
+    """Lower the stepped read cell budget."""
+
+    def cap(limit: int) -> None:
+        monkeypatch.setattr("recordstats.limits.MAX_STEP_CELLS", limit)
+
+    return cap
+
+
+class _NoStatistics:
+    """A reader that fails the test once statistics run."""
+
+    def __init__(self, reader: RecordReader) -> None:
+        self._reader = reader
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._reader, name)
+
+    def statistics(self, query: object) -> object:
+        msg = "statistics ran before the budget refusal"
+        raise AssertionError(msg)
+
+
+def _refused_before_statistics(path: Path) -> None:
+    with open_record(path) as reader:
+        resolved = resolve_carrier(reader, None)
+        with pytest.raises(StatisticsQueryError, match="coarser step"):
+            _statistic(
+                cast("RecordReader", _NoStatistics(reader)),
+                resolved,
+                "bus",
+                "energy_balance",
+                step="snapshot",
+                start=None,
+                end=None,
+            )
+
+
 def test_an_over_budget_stepped_map_read_is_refused(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, cell_budget: Callable[[int], None]
 ) -> None:
     path = tmp_path / "budget"
     write_network_record(solved(dispatch_network()), path)
-    monkeypatch.setattr("recordstats.limits.MAX_STEP_CELLS", 1)
+    cell_budget(1)
 
     with pytest.raises(StatisticsQueryError, match="coarser step"):
         network_source_values(
             path, None, "bus", "s:energy_balance", step="snapshot", start=None, end=None
         )
+
+
+def test_repro_an_over_budget_map_read_is_refused_before_statistics_run(
+    tmp_path: Path, cell_budget: Callable[[int], None]
+) -> None:
+    path = tmp_path / "budget"
+    write_network_record(solved(dispatch_network()), path)
+    cell_budget(1)
+
+    _refused_before_statistics(path)
+
+
+def test_a_bus_read_over_budget_through_its_carriers_is_refused_before_statistics(
+    tmp_path: Path, cell_budget: Callable[[int], None]
+) -> None:
+    path = tmp_path / "budget"
+    write_network_record(solved(dispatch_network()), path)
+    full = network_source_values(
+        path, None, "bus", "s:energy_balance", step="snapshot", start=None, end=None
+    )
+    assert full.steps is not None
+    steps = len(full.steps.start)
+    buses = len(set(full.members))
+    assert len(full.members) > buses, "a bus needs several carriers for this check"
+    cell_budget(len(full.members) * steps - 1)
+
+    _refused_before_statistics(path)

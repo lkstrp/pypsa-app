@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import itertools
 import os
 import time
@@ -9,6 +10,7 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING
 
+import httpcore
 import httpx
 import pytest
 import respx
@@ -47,6 +49,7 @@ from pypsa_app.backend.workdir.uploads import (
 )
 from pypsa_app.worker.jobs import reconcile as worker_reconcile
 from pypsa_app.worker.jobs.reconcile import entry
+from tests.support.drip import header_drip_server, run_clock_fast
 from tests.support.git import mark_checkout
 from tests.support.networks import (
     add_network,
@@ -704,3 +707,105 @@ def test_a_second_claimant_with_a_stale_scan_is_refused(env) -> None:
     assert first is not None
     assert second is None
     assert verdicts(db, project)["study.nc"].attempts == 1
+
+
+def test_a_slow_header_drip_is_bounded_by_the_deadline(
+    env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _db, project, _root = env
+    settings_override(mode="server", network_import_timeout=60)
+    # The 60 s deadline passes after 0.6 s.
+    run_clock_fast(monkeypatch, reconcile_module, 100)
+    with header_drip_server() as base:
+        url = f"{base}/grid.nc"
+        upload_id = stage_url(project, url)
+        started = time.monotonic()
+        with pytest.raises(UnprocessableError, match="did not finish within 60 s"):
+            reconcile_module._download(project, upload_id, url)
+        elapsed = time.monotonic() - started
+    assert elapsed < 3
+
+
+def test_a_header_drip_past_the_deadline_is_recorded_as_a_final_failure(
+    env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db, project, _root = env
+    settings_override(mode="server", network_import_timeout=60)
+    run_clock_fast(monkeypatch, reconcile_module, 100)
+    with header_drip_server() as base:
+        stage_url(project, f"{base}/grid.nc")
+        reconcile(project)
+
+    verdict = verdicts(db, project)["networks/grid.nc"]
+    assert (verdict.kind, verdict.transient) == (VerdictKind.FAILED, False)
+    assert verdict.detail == "the download did not finish within 60 s"
+
+
+def test_the_transport_goes_through_the_env_proxy_unless_no_proxy_matches(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    for name in ("HTTPS_PROXY", "https_proxy", "NO_PROXY", "no_proxy"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("HTTPS_PROXY", "http://proxy.internal:3128")
+    url = "https://data.example.com/grid.nc"
+
+    proxied = reconcile_module._DeadlineTransport(url, deadline=1.0)
+    assert isinstance(proxied._pool, httpcore.HTTPProxy)
+
+    monkeypatch.setenv("NO_PROXY", "data.example.com")
+    direct = reconcile_module._DeadlineTransport(url, deadline=1.0)
+    assert not isinstance(direct._pool, httpcore.HTTPProxy)
+    proxied.close()
+    direct.close()
+
+
+def test_the_transport_falls_back_to_an_all_proxy(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    for name in ("HTTPS_PROXY", "https_proxy", "NO_PROXY", "no_proxy", "all_proxy"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("ALL_PROXY", "http://proxy.internal:3128")
+
+    transport = reconcile_module._DeadlineTransport(
+        "https://data.example.com/grid.nc", deadline=1.0
+    )
+    assert isinstance(transport._pool, httpcore.HTTPProxy)
+    transport.close()
+
+
+def test_an_env_proxy_url_with_credentials_sends_proxy_authorization(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    for name in ("HTTPS_PROXY", "https_proxy", "NO_PROXY", "no_proxy"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("HTTPS_PROXY", "http://alice:s3cret@proxy.internal:3128")
+
+    transport = reconcile_module._DeadlineTransport(
+        "https://data.example.com/grid.nc", deadline=1.0
+    )
+    pool = transport._pool
+    assert isinstance(pool, httpcore.HTTPProxy)
+    headers = dict(pool._proxy_headers)
+    assert headers[b"Proxy-Authorization"] == b"Basic " + base64.b64encode(
+        b"alice:s3cret"
+    )
+    transport.close()
+
+
+def test_a_deadline_stream_clamps_its_read_timeout_and_stops_at_the_deadline() -> None:
+    now = [0.0]
+    seen: list[float | None] = []
+
+    class Inner:
+        def read(self, _max_bytes: int, timeout: float | None = None) -> bytes:
+            seen.append(timeout)
+            return b"x"
+
+    stream = reconcile_module._DeadlineStream(Inner(), 10.0, lambda: now[0])  # type: ignore[arg-type]
+    now[0] = 4.0
+    stream.read(1, 30)
+    stream.read(1, 2)
+    now[0] = 10.0
+    with pytest.raises(reconcile_module._DeadlinePassed):
+        stream.read(1, 30)
+    assert seen == [6.0, 2]

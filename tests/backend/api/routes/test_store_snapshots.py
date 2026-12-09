@@ -3,7 +3,7 @@
 import hashlib
 import json
 import uuid
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from datetime import datetime, timedelta
 
 import boto3
@@ -62,6 +62,16 @@ def bkt(monkeypatch: pytest.MonkeyPatch) -> Iterator[Bucket]:
 @pytest.fixture
 def client(app: FastAPI, bkt: Bucket) -> TestClient:
     return TestClient(app, follow_redirects=False)
+
+
+@pytest.fixture
+def cap_files(monkeypatch: pytest.MonkeyPatch) -> Callable[[int], None]:
+    """Lower the snapshot file cap, from the call on."""
+
+    def cap(limit: int) -> None:
+        monkeypatch.setattr(snapshots, "MAX_SNAPSHOT_FILES", limit)
+
+    return cap
 
 
 @pytest.fixture
@@ -224,9 +234,9 @@ def test_more_rows_than_the_cap_is_422_naming_the_limit(
     client: TestClient,
     project: Project,
     editor: dict[str, str],
-    monkeypatch: pytest.MonkeyPatch,
+    cap_files: Callable[[int], None],
 ) -> None:
-    monkeypatch.setattr(snapshots, "MAX_SNAPSHOT_FILES", 2)
+    cap_files(2)
     files = [_entry(f"f{i}.txt", b"same") for i in range(3)]
 
     res = client.post(_url(project), json=_body(1, files), headers=editor)
@@ -728,3 +738,82 @@ def test_a_replay_from_a_published_run_answers_not_written(
 
     assert res.status_code == 200
     assert res.json() == {"version": 1, "written": False, "merged": False}
+
+
+def test_repro_merged_proposal_exceeds_the_file_cap(
+    db: Session, bkt: Bucket, project: Project, cap_files: Callable[[int], None]
+) -> None:
+    cap_files(2)
+
+    def run_id() -> uuid.UUID:
+        return _token(
+            db, project, status=RunStatus.RUNNING, published=None, created_at=utcnow()
+        )[1]
+
+    first = SnapshotPublish.model_validate(
+        _proposal(0, run_id(), [_entry("a", b"a"), _entry("b", b"b")])
+    )
+    commit_proposal(db, bkt, project.id, first, caller_run_id=None)
+    second = SnapshotPublish.model_validate(
+        _proposal(0, run_id(), [_entry("c", b"c"), _entry("d", b"d")])
+    )
+
+    with pytest.raises(Exception, match="at most"):
+        commit_proposal(db, bkt, project.id, second, caller_run_id=None)
+
+
+def test_repro_a_merged_proposal_over_the_cap_is_refused(
+    client: TestClient,
+    db: Session,
+    project: Project,
+    editor: dict[str, str],
+    cap_files: Callable[[int], None],
+) -> None:
+    cap_files(2)
+    auth, run_id = _run_auth(db, project)
+    a = _entry("a", b"a")
+    _seed(client, project, editor, [a])
+    client.post(_url(project), json=_body(2, [a, _entry("h", b"h")]), headers=editor)
+
+    res = client.post(
+        _url(project),
+        json=_proposal(1, run_id, [a, _entry("n", b"n")]),
+        headers=auth,
+    )
+
+    assert res.status_code == 422, (res.status_code, _paths(client, project, auth))
+
+
+def test_repro_a_replay_of_a_committed_oversized_snapshot_is_acknowledged(
+    client: TestClient,
+    project: Project,
+    editor: dict[str, str],
+    cap_files: Callable[[int], None],
+) -> None:
+    files = [_entry(f"f{i}.txt", b"same") for i in range(3)]
+    first = client.post(_url(project), json=_body(1, files), headers=editor)
+    assert first.status_code == 200
+    # A snapshot committed before the cap existed, then the same body replayed.
+    cap_files(2)
+
+    replay = client.post(_url(project), json=_body(1, files), headers=editor)
+
+    assert replay.status_code == 200, replay.text
+    assert replay.json()["written"] is False
+
+
+def test_a_proposal_replay_by_run_id_is_acknowledged_after_the_cap_drops(
+    client: TestClient,
+    db: Session,
+    project: Project,
+    cap_files: Callable[[int], None],
+) -> None:
+    auth, run_id = _run_auth(db, project)
+    body = _proposal(0, run_id, [_entry(f"f{i}", b"x") for i in range(3)])
+    assert client.post(_url(project), json=body, headers=auth).json()["written"]
+    cap_files(2)
+
+    res = client.post(_url(project), json=body, headers=auth)
+
+    assert res.status_code == 200, res.text
+    assert res.json()["written"] is False
