@@ -1,8 +1,9 @@
-import { useState } from "react"
+import { useState, type FormEvent } from "react"
 import { Link, useSearchParams } from "react-router"
 import { Loader2 } from "lucide-react"
 import { Button } from "@/components/ui/button"
-import { Field, FieldError, FieldGroup } from "@/components/ui/field"
+import { Field, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field"
+import { PasswordInput } from "@/components/password-input"
 import { ApiError } from "@/lib/api/errors"
 import { useSubmit } from "@/components/use-submit"
 import { useVerifySignup } from "@/lib/api/queries"
@@ -10,13 +11,17 @@ import { useDocumentTitle } from "@/lib/document-title"
 import { AuthLayout } from "./AuthLayout"
 import { ResendForm } from "./ResendForm"
 
-/** Posts the token only on button press, so a mail scanner opening the link cannot spend it. */
+/**
+ * Posts the token only on submit, so a mail scanner opening the link cannot spend it.
+ * The sign-up password goes along, so only whoever chose it can activate the account.
+ */
 export default function VerifyPage() {
   const [params] = useSearchParams()
   const token = params.get("token") ?? ""
   const verify = useVerifySignup()
   const { submit, pending, error } = useSubmit(verify)
   const [sent, setSent] = useState<string | null>(null)
+  const [password, setPassword] = useState("")
   useDocumentTitle("Confirm email")
 
   const code = verify.error instanceof ApiError ? verify.error.code : undefined
@@ -64,17 +69,34 @@ export default function VerifyPage() {
     )
   }
 
+  const onSubmit = (e: FormEvent) => {
+    e.preventDefault()
+    if (!password) return
+    void submit({ token, password })
+  }
+
   return (
-    <AuthLayout title="Confirm your email" description="Press the button to finish signing up">
-      <FieldGroup>
-        {error && <FieldError>{error}</FieldError>}
-        <Field>
-          <Button disabled={pending} onClick={() => void submit({ token })}>
-            {pending && <Loader2 className="size-4 animate-spin" />}
-            Confirm email
-          </Button>
-        </Field>
-      </FieldGroup>
+    <AuthLayout title="Confirm your email" description="Enter your sign-up password">
+      <form onSubmit={onSubmit} className="flex flex-col gap-6">
+        <FieldGroup>
+          <Field>
+            <FieldLabel htmlFor="verify-password">Password</FieldLabel>
+            <PasswordInput
+              id="verify-password"
+              autoComplete="current-password"
+              value={password}
+              onChange={setPassword}
+            />
+          </Field>
+          {error && <FieldError>{error}</FieldError>}
+          <Field>
+            <Button type="submit" disabled={pending || !password}>
+              {pending && <Loader2 className="size-4 animate-spin" />}
+              Confirm email
+            </Button>
+          </Field>
+        </FieldGroup>
+      </form>
     </AuthLayout>
   )
 }

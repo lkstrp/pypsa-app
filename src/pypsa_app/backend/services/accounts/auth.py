@@ -94,6 +94,18 @@ class SignupConflictError(ConflictError):
         )
 
 
+class SignupPasswordMismatchError(UnprocessableError):
+    """The confirming password is not the one the pending signup chose."""
+
+    code = ErrorCode.SIGNUP_PASSWORD_MISMATCH
+
+    def __init__(self) -> None:
+        super().__init__(
+            "This password does not match the one chosen at sign-up. "
+            "Check it, or register again."
+        )
+
+
 MailJob = tuple[Callable[..., Any], tuple[Any, ...]]
 
 
@@ -356,8 +368,13 @@ def _register_direct(db: Session, body: RegisterRequest) -> RegisterOutcome:
     return RegisterOutcome(kind="active", user=user)
 
 
-def confirm_signup(db: Session, token: str) -> Registration:
-    """Turn a pending signup into a user, 422 on a bad token, 409 on a taken name."""
+def confirm_signup(db: Session, token: str, password: str) -> Registration:
+    """Turn a pending signup into a user, 422 on a bad token or another password,
+    409 on a taken name.
+
+    The password binds the link to the credentials: a later submission for the
+    same address replaces them, and the mailbox owner must not activate those.
+    """
     _delete_expired_signups(db)
     pending = db.scalar(
         select(PendingSignup).where(PendingSignup.token_hash == _digest(token))
@@ -365,6 +382,9 @@ def confirm_signup(db: Session, token: str) -> Registration:
     if pending is None:
         db.commit()
         raise VerificationTokenInvalidError
+    if not verify_password(password, pending.password_hash):
+        db.commit()
+        raise SignupPasswordMismatchError
 
     taken = db.scalar(
         select(User.id).where(

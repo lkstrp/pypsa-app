@@ -7075,9 +7075,11 @@ export interface components {
         };
         /**
          * VerifyRequest
-         * @description Body for confirming a pending signup with the emailed token.
+         * @description Body for confirming a pending signup with the emailed token and its password.
          */
         VerifyRequest: {
+            /** Password */
+            password: string;
             /** Token */
             token: string;
         };

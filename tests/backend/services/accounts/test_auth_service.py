@@ -295,10 +295,13 @@ def _verifying(*, approval: bool = True) -> None:
 
 
 def _signup(
-    db: Session, username: str = "newbie", email: str = "n@example.com"
+    db: Session,
+    username: str = "newbie",
+    email: str = "n@example.com",
+    password: str = GOOD_PASSWORD,
 ) -> auth_service.RegisterOutcome:
     return auth_service.register(
-        db, RegisterRequest(username=username, email=email, password=GOOD_PASSWORD)
+        db, RegisterRequest(username=username, email=email, password=password)
     )
 
 
@@ -406,7 +409,7 @@ def test_confirm_refuses_a_signup_whose_email_is_stored_mixed_case(
     _seed_user(db, "alice", email="Alice@example.com")
 
     with pytest.raises(auth_service.SignupConflictError):
-        auth_service.confirm_signup(db, token)
+        auth_service.confirm_signup(db, token, GOOD_PASSWORD)
 
     same_mailbox = select(func.count()).where(email_matches("alice@example.com"))
     assert db.scalar(same_mailbox.select_from(User)) == 1
@@ -420,9 +423,22 @@ def test_reregistering_replaces_the_row_and_the_old_token_fails(db: Session) -> 
     (row,) = _pending_rows(db)
     assert row.username == "second"
     with pytest.raises(auth_service.VerificationTokenInvalidError):
-        auth_service.confirm_signup(db, _token_of(first))
-    registration = auth_service.confirm_signup(db, _token_of(second))
+        auth_service.confirm_signup(db, _token_of(first), GOOD_PASSWORD)
+    registration = auth_service.confirm_signup(db, _token_of(second), GOOD_PASSWORD)
     assert registration.user.username == "second"
+
+
+def test_confirm_needs_the_password_the_signup_chose(db: Session) -> None:
+    _verifying()
+    _signup(db, username="owner", password="owners-pass")
+    # A second submission for the same address replaces the credentials.
+    latest = _signup(db, username="intruder", password="intruders-pass")
+
+    with pytest.raises(auth_service.SignupPasswordMismatchError):
+        auth_service.confirm_signup(db, _token_of(latest), "owners-pass")
+
+    assert db.scalar(select(User).where(email_matches("n@example.com"))) is None
+    assert len(_pending_rows(db)) == 1
 
 
 def test_expired_token_is_refused_and_the_row_cleaned_up(db: Session) -> None:
@@ -433,7 +449,7 @@ def test_expired_token_is_refused_and_the_row_cleaned_up(db: Session) -> None:
     db.commit()
 
     with pytest.raises(auth_service.VerificationTokenInvalidError) as exc_info:
-        auth_service.confirm_signup(db, token)
+        auth_service.confirm_signup(db, token, GOOD_PASSWORD)
 
     assert exc_info.value.status_code == 422
     assert exc_info.value.code == ErrorCode.VERIFICATION_TOKEN_INVALID
@@ -444,10 +460,10 @@ def test_token_works_one_time(db: Session) -> None:
     _verifying()
     token = _token_of(_signup(db))
 
-    auth_service.confirm_signup(db, token)
+    auth_service.confirm_signup(db, token, GOOD_PASSWORD)
 
     with pytest.raises(auth_service.VerificationTokenInvalidError):
-        auth_service.confirm_signup(db, token)
+        auth_service.confirm_signup(db, token, GOOD_PASSWORD)
     assert _pending_rows(db) == []
 
 
@@ -458,7 +474,7 @@ def test_confirm_creates_a_pending_user_and_names_admins_when_approval_is_on(
     _seed_user(db, "boss", role=UserRole.ADMIN, email="boss@example.com")
     token = _token_of(_signup(db))
 
-    registration = auth_service.confirm_signup(db, token)
+    registration = auth_service.confirm_signup(db, token, GOOD_PASSWORD)
 
     assert registration.user.status == UserStatus.PENDING
     assert registration.user.email == "n@example.com"
@@ -474,7 +490,7 @@ def test_confirm_creates_an_active_user_without_admin_emails_when_approval_is_of
     _seed_user(db, "boss", role=UserRole.ADMIN, email="boss@example.com")
     token = _token_of(_signup(db))
 
-    registration = auth_service.confirm_signup(db, token)
+    registration = auth_service.confirm_signup(db, token, GOOD_PASSWORD)
 
     assert registration.user.status == UserStatus.ACTIVE
     assert registration.admin_emails == []
@@ -492,7 +508,7 @@ def test_confirm_loses_to_a_user_created_in_the_meantime(
         _seed_user(db, "someone", email="n@example.com")
 
     with pytest.raises(auth_service.SignupConflictError) as exc_info:
-        auth_service.confirm_signup(db, token)
+        auth_service.confirm_signup(db, token, GOOD_PASSWORD)
 
     assert exc_info.value.status_code == 409
     assert exc_info.value.code == ErrorCode.SIGNUP_CONFLICT
@@ -512,8 +528,8 @@ def test_resend_rotates_the_token_so_the_old_one_fails(db: Session) -> None:
     new = link.split("token=")[1]
     assert new != old
     with pytest.raises(auth_service.VerificationTokenInvalidError):
-        auth_service.confirm_signup(db, old)
-    assert auth_service.confirm_signup(db, new).user.username == "newbie"
+        auth_service.confirm_signup(db, old, GOOD_PASSWORD)
+    assert auth_service.confirm_signup(db, new, GOOD_PASSWORD).user.username == "newbie"
 
 
 def test_resend_for_an_unknown_email_is_none(db: Session) -> None:

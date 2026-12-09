@@ -107,7 +107,7 @@ def verify(
     """Confirm a pending signup. Opens no session, the user signs in afterwards."""
     _require_password_login()
     auth_service.require_registration_enabled()
-    result = auth_service.confirm_signup(db, body.token)
+    result = auth_service.confirm_signup(db, body.token, body.password)
 
     for send, args in result.mails:
         background.add_task(send, *args)

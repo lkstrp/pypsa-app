@@ -681,7 +681,9 @@ def test_verify_creates_the_user(
     _seed_user("boss", role=UserRole.ADMIN, email="boss@example.com")
     client.post("/auth/register", json=_SIGNUP)
 
-    res = client.post("/auth/verify", json={"token": _token(mails)})
+    res = client.post(
+        "/auth/verify", json={"token": _token(mails), "password": GOOD_PASSWORD}
+    )
 
     assert res.status_code == 200
     assert res.json() == {"status": status}
@@ -694,10 +696,27 @@ def test_verify_bad_token_is_422(
 ) -> None:
     client = TestClient(_verifying_app(build_app))
 
-    res = client.post("/auth/verify", json={"token": "nope"})
+    res = client.post("/auth/verify", json={"token": "nope", "password": GOOD_PASSWORD})
 
     assert res.status_code == 422
     assert res.json()["code"] == "verification_token_invalid"
+
+
+def test_verify_with_another_password_is_422_and_keeps_the_signup(
+    build_app: Callable[..., FastAPI], mails: _Mails
+) -> None:
+    client = TestClient(_verifying_app(build_app))
+    client.post("/auth/register", json=_SIGNUP)
+    token = _token(mails)
+
+    res = client.post(
+        "/auth/verify", json={"token": token, "password": "not-the-password"}
+    )
+
+    assert res.status_code == 422
+    assert res.json()["code"] == "signup_password_mismatch"
+    ok = client.post("/auth/verify", json={"token": token, "password": GOOD_PASSWORD})
+    assert ok.status_code == 200
 
 
 def test_verify_token_is_single_use(
@@ -707,8 +726,18 @@ def test_verify_token_is_single_use(
     client.post("/auth/register", json=_SIGNUP)
     token = _token(mails)
 
-    assert client.post("/auth/verify", json={"token": token}).status_code == 200
-    assert client.post("/auth/verify", json={"token": token}).status_code == 422
+    assert (
+        client.post(
+            "/auth/verify", json={"token": token, "password": GOOD_PASSWORD}
+        ).status_code
+        == 200
+    )
+    assert (
+        client.post(
+            "/auth/verify", json={"token": token, "password": GOOD_PASSWORD}
+        ).status_code
+        == 422
+    )
 
 
 def test_verify_conflict_is_409(
@@ -718,7 +747,9 @@ def test_verify_conflict_is_409(
     client.post("/auth/register", json=_SIGNUP)
     _seed_user("newbie", email="else@example.com")
 
-    res = client.post("/auth/verify", json={"token": _token(mails)})
+    res = client.post(
+        "/auth/verify", json={"token": _token(mails), "password": GOOD_PASSWORD}
+    )
 
     assert res.status_code == 409
     assert res.json()["code"] == "signup_conflict"
@@ -738,8 +769,18 @@ def test_resend_answers_the_same_for_known_and_unknown_emails(
     assert known.json() == unknown.json()
     assert len(mails.verification) == 2
     assert mails.verification[-1][0] == "n@example.com"
-    assert client.post("/auth/verify", json={"token": first}).status_code == 422
-    assert client.post("/auth/verify", json={"token": _token(mails)}).status_code == 200
+    assert (
+        client.post(
+            "/auth/verify", json={"token": first, "password": GOOD_PASSWORD}
+        ).status_code
+        == 422
+    )
+    assert (
+        client.post(
+            "/auth/verify", json={"token": _token(mails), "password": GOOD_PASSWORD}
+        ).status_code
+        == 200
+    )
 
 
 def test_verify_and_resend_are_403_when_registration_is_disabled(
@@ -747,7 +788,12 @@ def test_verify_and_resend_are_403_when_registration_is_disabled(
 ) -> None:
     client = TestClient(build_app(auth_registration_enabled=False))
 
-    assert client.post("/auth/verify", json={"token": "x"}).status_code == 403
+    assert (
+        client.post(
+            "/auth/verify", json={"token": "x", "password": GOOD_PASSWORD}
+        ).status_code
+        == 403
+    )
     assert (
         client.post("/auth/verify/resend", json={"email": "a@example.com"}).status_code
         == 403
@@ -758,7 +804,7 @@ def test_verify_and_resend_are_403_when_registration_is_disabled(
     ("path", "body"),
     [
         ("/auth/register", _SIGNUP),
-        ("/auth/verify", {"token": "x"}),
+        ("/auth/verify", {"token": "x", "password": GOOD_PASSWORD}),
         ("/auth/verify/resend", {"email": "a@example.com"}),
     ],
 )

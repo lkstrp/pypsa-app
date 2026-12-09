@@ -12529,8 +12529,14 @@
     "type": "object"
    },
    "VerifyRequest": {
-    "description": "Body for confirming a pending signup with the emailed token.",
+    "description": "Body for confirming a pending signup with the emailed token and its password.",
     "properties": {
+     "password": {
+      "maxLength": 128,
+      "minLength": 1,
+      "title": "Password",
+      "type": "string"
+     },
      "token": {
       "maxLength": 256,
       "minLength": 1,
@@ -12539,7 +12545,8 @@
      }
     },
     "required": [
-     "token"
+     "token",
+     "password"
     ],
     "title": "VerifyRequest",
     "type": "object"

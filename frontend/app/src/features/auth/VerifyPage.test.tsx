@@ -1,4 +1,4 @@
-/** The token is posted only on button press, so a mail scanner opening the link cannot spend it. */
+/** The token is posted only on submit, with the sign-up password, so a mail scanner opening the link cannot spend it. */
 import { screen } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { beforeEach, describe, expect, it } from "vitest"
@@ -21,6 +21,11 @@ const setup = (route = "/verify?token=abc") =>
     auth: { me: null, version: { auth: { ...VERSION.auth, registration_enabled: true } } },
   })
 
+const confirm = async (password = "hunter22") => {
+  await userEvent.type(await screen.findByLabelText("Password"), password)
+  await userEvent.click(screen.getByRole("button", { name: "Confirm email" }))
+}
+
 describe("VerifyPage", () => {
   it("does not post on load", async () => {
     http.route(VERIFY, { status: "active" })
@@ -29,19 +34,22 @@ describe("VerifyPage", () => {
     expect(apiRequests(http).some((r) => r.path === VERIFY)).toBe(false)
   })
 
-  it("posts the token and offers sign in when active", async () => {
+  it("posts the token with the password and offers sign in when active", async () => {
     http.route(VERIFY, { status: "active" })
     setup()
-    await userEvent.click(await screen.findByRole("button", { name: "Confirm email" }))
+    await confirm()
     expect(await screen.findByText("Email confirmed")).toBeInTheDocument()
-    expect(apiRequests(http).find((r) => r.path === VERIFY)?.body).toEqual({ token: "abc" })
+    expect(apiRequests(http).find((r) => r.path === VERIFY)?.body).toEqual({
+      token: "abc",
+      password: "hunter22",
+    })
     expect(screen.getByRole("link", { name: "Sign in" })).toBeInTheDocument()
   })
 
   it("says the account awaits approval when pending", async () => {
     http.route(VERIFY, { status: "pending" })
     setup()
-    await userEvent.click(await screen.findByRole("button", { name: "Confirm email" }))
+    await confirm()
     expect(
       await screen.findByText(/Your account now awaits administrator approval/),
     ).toBeInTheDocument()
@@ -62,7 +70,7 @@ describe("VerifyPage", () => {
       202,
     )
     setup()
-    await userEvent.click(await screen.findByRole("button", { name: "Confirm email" }))
+    await confirm()
     expect(await screen.findByText("Link invalid or expired")).toBeInTheDocument()
     expect(screen.getByRole("link", { name: "Sign in" })).toHaveAttribute("href", "/login")
     await userEvent.type(screen.getByLabelText("Email"), "ada@example.org")
@@ -89,11 +97,28 @@ describe("VerifyPage", () => {
   it("shows the server message and a register link on a conflict", async () => {
     http.route(VERIFY, { detail: "That username was taken.", code: "signup_conflict" }, 409)
     setup()
-    await userEvent.click(await screen.findByRole("button", { name: "Confirm email" }))
+    await confirm()
     expect(await screen.findByText("That username was taken.")).toBeInTheDocument()
     expect(screen.getByRole("link", { name: "Create account" })).toHaveAttribute(
       "href",
       "/register",
     )
+  })
+
+  it("keeps the form and shows the server message on another password", async () => {
+    http.route(
+      VERIFY,
+      {
+        detail: "This password does not match the one chosen at sign-up.",
+        code: "signup_password_mismatch",
+      },
+      422,
+    )
+    setup()
+    await confirm("wrong-password")
+    expect(
+      await screen.findByText("This password does not match the one chosen at sign-up."),
+    ).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: "Confirm email" })).toBeInTheDocument()
   })
 })

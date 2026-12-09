@@ -93,9 +93,10 @@ class RegisterResponse(BaseModel):
 
 
 class VerifyRequest(BaseModel):
-    """Body for confirming a pending signup with the emailed token."""
+    """Body for confirming a pending signup with the emailed token and its password."""
 
     token: str = Field(min_length=1, max_length=256)
+    password: str = Field(min_length=1, max_length=128)
 
 
 class VerifyResponse(BaseModel):
