@@ -4494,6 +4494,8 @@ export interface components {
             units: {
                 [key: string]: components["schemas"]["MapUnitGroup"][];
             };
+            /** Version */
+            version: string;
         };
         /** MapHorizon */
         MapHorizon: {

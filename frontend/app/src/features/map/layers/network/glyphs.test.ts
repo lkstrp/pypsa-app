@@ -5,6 +5,7 @@ import { type MapData, aggregate, breakdown, buildGlyphs, glyphSize } from "./gl
 
 /** Two locations (A, B) joined by one Line edge, matching bus ids A/B. */
 const geo: MapGeoResponse = {
+  version: "v1",
   carrier: "AC",
   carriers: [],
   conversions: {},

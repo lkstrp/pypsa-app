@@ -77,6 +77,7 @@ export type RouteBody<S extends string> =
  * never expects.
  */
 export const EMPTY_MAP_GEO: MapGeoResponse = {
+  version: "v1",
   carrier: null,
   carriers: [],
   conversions: {},
