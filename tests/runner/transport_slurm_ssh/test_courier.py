@@ -355,3 +355,30 @@ async def test_pulled_proposal_refuses_same_size_wrong_bytes(
         await rig.transport.deliver_proposal(JOB_ID, str(workdir))
 
     assert not (rig.hub / "objects" / good[:2] / good).exists()
+
+
+async def test_a_required_output_already_in_the_base_reaches_the_hub(
+    rig: Rig, workdir: Path
+) -> None:
+    data = b"cutout"
+    digest = _put(rig.site, data)
+    ctl = await _ctl(rig, workdir)
+    ctl.mkdir(parents=True, exist_ok=True)
+    # The base holds the hash under resources/, so site.propose omits it from
+    # blobs; results/a is not retrieved and still needs it on the hub.
+    document = {
+        "project_id": "p",
+        "bundle_hash": None,
+        "files": [
+            _row("resources/a", digest, len(data)),
+            _row("results/a", digest, len(data)),
+        ],
+        "blobs": [],
+    }
+    (ctl / control.PROPOSAL_FILE).write_text(json.dumps(document))
+
+    pulled = await rig.transport.deliver_proposal(JOB_ID, str(workdir))
+
+    assert isinstance(pulled, PulledProposal)
+    assert _tier_files(rig.hub) == {digest}
+    assert pulled.site_held == {}

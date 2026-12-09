@@ -612,9 +612,10 @@ class SlurmSshTransport(Transport):
         blobs = {b["hash"]: b["size"] for b in document["blobs"]}
         files = {row["hash"] for row in document["files"]}
         _require_digests(pull | blobs.keys() | files, "the cluster's proposal.json")
-        wanted = pull & blobs.keys()
-        await self._rsync_objects(hub_tier, wanted, push=False)
-        unverified = await asyncio.to_thread(_missing_objects, hub_tier, wanted)
+        # Every required hash, not only the proposal's blobs: site.propose omits
+        # a hash the base already holds, which a non-retrieved row may still need.
+        await self._rsync_objects(hub_tier, pull, push=False)
+        unverified = await asyncio.to_thread(_missing_objects, hub_tier, pull)
         if unverified:
             msg = f"the cluster's objects do not hash to their digests: {unverified}"
             raise TransportError(msg)
