@@ -456,3 +456,30 @@ async def test_a_microvm_hard_wallet_overdraw_cancels_within_an_interval(
     row = _reload(db, run)
     assert row.status is RunStatus.CANCELLED
     assert row.status_reason == REASON_BUDGET
+
+
+async def test_a_failed_cancel_does_not_freeze_the_bill(db: Session) -> None:
+    run = _run(db, backend_type=BackendType.LOCAL)
+    clock = FakeClock()
+    fake = _RouteCancelsAfterFirstTick([_created(4), RUNNING], run.id)
+
+    async def unreachable_cancel(job_id: str, workdir: str) -> JobStatusResponse:
+        fake.cancelled.append(job_id)
+        raise UnavailableError("exec host unreachable")
+
+    fake.cancel = unreachable_cancel
+    seen: list[object] = []
+
+    def at_collect() -> None:
+        with new_session() as session:
+            seen.append(session.get(Run, run.id).stopped_at)
+
+    fake.on_collect = at_collect
+    install_fake_backend(fake)
+
+    await _execute(run, fast_timing(clock, monitor_interval=10.0))
+
+    assert (
+        fake.cancelled
+    )  # every cancel attempt failed, the VM was never confirmed down
+    assert seen == [None]  # a worker crash here leaves this cutoff for the adopter
