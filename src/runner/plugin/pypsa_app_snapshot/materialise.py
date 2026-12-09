@@ -249,9 +249,10 @@ def _write_marker(workdir: Path, version: int) -> None:
     tmp.replace(marker)
 
 
-def _adopt(row: FileRow, workdir: Path, tier: Path) -> bool:
+def _adopt(row: FileRow, workdir: Path, tier: Path, *, copy: bool) -> bool:
     """Hardlink the on-disk file of `row` into the tier when it holds the row's bytes,
-    copying across filesystems."""
+    copying across filesystems. A `copy` row is always copied, so the user's file is
+    never shared with the tier or chmodded."""
     src = workdir / row.path
     try:
         st = src.lstat()
@@ -263,20 +264,25 @@ def _adopt(row: FileRow, workdir: Path, tier: Path) -> bool:
         return False
     dest = tier_object(tier, row.hash)
     dest.parent.mkdir(parents=True, exist_ok=True)
-    try:
-        os.link(src, dest)
-    except FileExistsError:
-        return True
-    except OSError:
-        fd, name = tempfile.mkstemp(dir=dest.parent, prefix=".adopt-")
-        os.close(fd)
-        tmp = Path(name)
+    if not copy:
         try:
-            shutil.copyfile(src, tmp)
-            os.utime(tmp, ns=(st.st_atime_ns, st.st_mtime_ns))
-            tmp.replace(dest)
-        finally:
-            tmp.unlink(missing_ok=True)
+            os.link(src, dest)
+        except FileExistsError:
+            return True
+        except OSError:
+            pass
+        else:
+            dest.chmod(0o444)
+            return True
+    fd, name = tempfile.mkstemp(dir=dest.parent, prefix=".adopt-")
+    os.close(fd)
+    tmp = Path(name)
+    try:
+        shutil.copyfile(src, tmp)
+        os.utime(tmp, ns=(st.st_atime_ns, st.st_mtime_ns))
+        tmp.replace(dest)
+    finally:
+        tmp.unlink(missing_ok=True)
     dest.chmod(0o444)
     return True
 
@@ -399,7 +405,9 @@ def materialise(  # noqa: PLR0913
             continue
         if tier_object(tier, row.hash).exists():
             continue
-        if not kept and _adopt(row, workdir, tier):
+        if not kept and _adopt(
+            row, workdir, tier, copy=copy_if is not None and copy_if(row)
+        ):
             adopted += 1
         elif not (not copy and lazy is not None and lazy(row)):
             blobs[row.hash] = row.size

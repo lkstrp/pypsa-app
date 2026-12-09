@@ -12,6 +12,9 @@ import pytest
 
 from runner.plugin.pypsa_app_snapshot import (
     OLD_MTIME_NS,
+    FileRow,
+    Header,
+    Snapshot,
     StoreError,
     fetch_blob,
     materialise,
@@ -483,3 +486,22 @@ def test_registered_copies_are_not_hardlinked_to_each_other(
 
     a, b = work / "a/__init__.py", work / "b/__init__.py"
     assert a.lstat().st_ino != b.lstat().st_ino
+
+
+def test_a_failed_copy_materialise_leaves_the_users_file_alone(
+    tmp_path: Path, store: HttpStore
+) -> None:
+    work, tier = tmp_path / "dst", tmp_path / "dst-tier"
+    put(work, "mine.txt", b"user bytes", 1_600_000_100)
+    rows = [
+        FileRow("mine.txt", sha(b"user bytes"), 10, 1_600_000_100 * SECOND, 0o644),
+        FileRow("zz.txt", sha(b"nowhere"), 7, 1_600_000_101 * SECOND, 0o644),
+    ]
+    snap = Snapshot(Header(version=1, base_version=0), rows)
+
+    with pytest.raises(StoreError):
+        materialise(snap, work, tier, store, copy_if=lambda _row: True)
+
+    st = (work / "mine.txt").stat()
+    assert st.st_nlink == 1
+    assert st.st_mode & 0o200
