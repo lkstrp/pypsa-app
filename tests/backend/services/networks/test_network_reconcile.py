@@ -809,3 +809,17 @@ def test_a_deadline_stream_clamps_its_read_timeout_and_stops_at_the_deadline() -
     with pytest.raises(reconcile_module._DeadlinePassed):
         stream.read(1, 30)
     assert seen == [6.0, 2]
+
+
+def test_a_scheme_less_env_proxy_still_builds_a_proxy_transport(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    for name in ("HTTPS_PROXY", "https_proxy", "NO_PROXY", "no_proxy", "all_proxy"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("HTTPS_PROXY", "proxy.internal:3128")
+
+    transport = reconcile_module._DeadlineTransport(
+        "https://data.example.com/grid.nc", deadline=1.0
+    )
+    assert isinstance(transport._pool, httpcore.HTTPProxy)
+    transport.close()

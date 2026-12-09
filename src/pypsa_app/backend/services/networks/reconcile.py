@@ -487,7 +487,8 @@ def _env_proxy_url(url: str) -> str | None:
     proxy = proxies.get(parts.scheme) or proxies.get("all")
     if not proxy or urllib.request.proxy_bypass(parts.hostname or ""):
         return None
-    return proxy
+    # httpx defaults a scheme-less proxy such as `host:3128` to http://.
+    return proxy if "://" in proxy else f"http://{proxy}"
 
 
 class _DeadlineTransport(httpx.BaseTransport):
