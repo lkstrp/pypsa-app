@@ -1,26 +1,21 @@
 import { describe, expect, expectTypeOf, it } from "vitest"
 import type { z } from "zod"
-import { isMapPayload, type MapPayload } from "@/features/charts"
+import type { MapPayload } from "@/features/charts"
 import type { PayloadOf } from "@/features/charts/compilers/types"
-import { compileOptions, fixture } from "@/features/charts/compilers/test-fixtures"
+import { compileOptions } from "@/features/charts/compilers/test-fixtures"
 import { parseColor } from "@/lib/registry/colour"
 import { PIE_MAX_RADIUS_PX, formatLonLat, pieBbox } from "@/features/charts/geo-style"
 import type { Schemas } from "@/lib/api/types"
 import { definitionOf, instanceOfDefinition } from "./chart-query"
 import { withOpacity } from "./opacity"
 import { capacityMapQuery, capacityMapType } from "./capacity-map"
-
-function payloadOf(name: string): MapPayload {
-  const payload = fixture(name)
-  if (!isMapPayload(payload)) throw new Error(`${name} is not a map payload`)
-  return payload
-}
+import { payloadOf, payloadOfKind } from "@/features/charts/compilers/map-payloads"
 
 const paletteFor = (payload: MapPayload) => compileOptions(payload, false).palette
 const ctx = { isDark: false, time: null, selection: [], viewBounds: null, frames: [] }
 
 describe("capacity map layer", () => {
-  const payload = payloadOf("capacity_map.capacity_map") as PayloadOf<"geo">
+  const payload = payloadOfKind("capacity_map.capacity_map", "geo")
   const palette = paletteFor(payload)
   const layer = capacityMapType.build(
     payload,
@@ -111,7 +106,7 @@ describe("capacity map layer type", () => {
   })
 
   it("maps its network source to networks and round-trips a definition", () => {
-    const { definition } = payloadOf("capacity_map.capacity_map") as PayloadOf<"geo">
+    const { definition } = payloadOfKind("capacity_map.capacity_map", "geo")
     const instance = instanceOfDefinition("a", definition)
     expect(instance.source).toEqual({
       kind: "network",
@@ -121,7 +116,8 @@ describe("capacity map layer type", () => {
   })
 
   it("refuses a payload of another kind", () => {
-    const other = payloadOf("grid.cells") as unknown as PayloadOf<"geo">
+    // Deliberately the wrong kind: build must refuse it.
+    const other = payloadOf("grid.cells") as PayloadOf<"geo">
     expect(() => capacityMapType.build(other, capacityMapType.params.parse({}), ctx)).toThrow(
       /capacity map layer got a grid payload/,
     )
