@@ -33,13 +33,14 @@ inside code fences are text. Every model card has a general twin at the same
 relative path. Cards are re-read on every call, with no cache.
 """
 
+import ast
 from dataclasses import dataclass
 from importlib import resources
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar, Literal, Self, get_args, overload
 
 import yaml
-from pydantic import BaseModel, ConfigDict, ValidationError, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 from knowledge.errors import KnowledgeError
 
@@ -326,6 +327,23 @@ class MethodFrontmatter(_Card):
     title: str
     family: str = ""
     when_to_use: list[str]
+    script: str | None = Field(default=None, pattern=r"^[a-z][a-z0-9_]*\.py$")
+
+
+class MethodScript(_Card):
+    """The program beside a method card that computes its answer.
+
+    `text` is the file as shipped. The three others are the constants the file
+    defines: `inputs` maps a topic's user-input key to what it sets, `quantities`
+    are the quantity tables it reads, and `outputs` maps each file it writes to
+    that file's columns.
+    """
+
+    file: str
+    text: str
+    inputs: dict[str, str]
+    quantities: tuple[str, ...]
+    outputs: dict[str, tuple[str, ...]]
 
 
 class MethodSection(_Card):
@@ -529,6 +547,33 @@ class Knowledge:
             raise KnowledgeError(msg)
         method = self._compose(Method, path)
         return method, self._section(method, method.section, strict=strict)
+
+    def method_script(self, slug: str) -> MethodScript | None:
+        """The program a method card names, `None` when the card names none.
+
+        The file sits beside the general card. Its constants are read from its
+        source, never by running it. The name of the quantity extraction is not
+        a script's name, since both are copied into one folder.
+        """
+        method, _ = self.method(slug, strict=False)
+        if method.script is None:
+            return None
+        base = self.root / "general" / "methods"
+        label = f"methods/{slug}"
+        from knowledge.quantities import EXTRACTION_FILE  # noqa: PLC0415
+
+        if method.script == EXTRACTION_FILE:
+            msg = f"The knowledge card '{label}' names its script {method.script}, "
+            raise KnowledgeError(msg + "the name of the quantity extraction")
+        path = _first(base, base / method.script)
+        if path is None:
+            msg = f"The knowledge card '{label}' names the script {method.script}, "
+            raise KnowledgeError(msg + "which is not beside it")
+        return _parse(
+            MethodScript,
+            {"file": method.script, "text": _text(path, label), **_constants(path)},
+            f"{label} ({method.script})",
+        )
 
     def input_cards(self) -> list[InputFigures]:
         """Every inputs card of the model, sorted by id."""
@@ -874,6 +919,49 @@ def anchor_matches(ref: str, cited: str) -> bool:
     return len(cited) >= _MIN_ANCHOR_CITE and (
         ref.startswith(cited) or cited.startswith(ref)
     )
+
+
+_SCRIPT_CONSTANTS = {
+    "inputs": "INPUTS",
+    "quantities": "QUANTITIES",
+    "outputs": "OUTPUTS",
+}
+
+
+def _constants(path: Path) -> dict[str, Any]:
+    """`INPUTS`, `QUANTITIES` and `OUTPUTS` of a method script, read from its source.
+
+    Each is a module-level assignment of a literal, so the file is parsed and
+    never run here.
+    """
+    try:
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+    except (OSError, SyntaxError, ValueError) as exc:
+        msg = f"The method script {path.name} cannot be parsed: {exc}"
+        raise KnowledgeError(msg) from exc
+    assigned: dict[str, ast.expr] = {}
+    for node in tree.body:
+        if isinstance(node, ast.Assign):
+            names = [t.id for t in node.targets if isinstance(t, ast.Name)]
+            assigned.update(dict.fromkeys(names, node.value))
+        elif (
+            isinstance(node, ast.AnnAssign)
+            and isinstance(node.target, ast.Name)
+            and node.value is not None
+        ):
+            assigned[node.target.id] = node.value
+    missing = [c for c in _SCRIPT_CONSTANTS.values() if c not in assigned]
+    if missing:
+        msg = f"The method script {path.name} does not define {', '.join(missing)}"
+        raise KnowledgeError(msg)
+    found: dict[str, Any] = {}
+    for key, const in _SCRIPT_CONSTANTS.items():
+        try:
+            found[key] = ast.literal_eval(assigned[const])
+        except ValueError as exc:
+            msg = f"The method script {path.name} sets {const} to no literal"
+            raise KnowledgeError(msg) from exc
+    return found
 
 
 def _text(path: Path, label: str) -> str:

@@ -164,6 +164,20 @@ the user inputs as question drafts for `ask`; `get_topic_approach` returns the m
 model's configs with their runs, ranked by the quantities a topic needs, solved first, and says
 whether the project holds a run's files.
 
+A method card may name a `script`, a Python file beside the general card (plain file name,
+`^[a-z][a-z0-9_]*\.py$`) that computes the method's answer. It uses numpy and the standard
+library only, is typed like the rest of `src/knowledge`, and defines three constants:
+`INPUTS` (a topic's user-input key to the setting it fills), `QUANTITIES` (the quantity tables
+it reads) and `OUTPUTS` (each file it writes, `analysis/results/<file>`, with its columns). Its
+command line takes `--quantities`, `--inputs` and `--out`: the folder of the quantity tables,
+the JSON file of the user's settings and the folder for the results.
+`Knowledge.method_script(id)` returns the text and the constants, read from its source without running it;
+`get_method` reports the constants under `script`, never the text. `copy_analysis_code` (exec
+family) writes the file into the project as shipped, as `analysis/<script>`, together with the
+extraction program (`extraction_script`) for the quantities it reads or the ones named, and
+returns the command lines. `reference_errors` (`tests/support/card_checks.py`) holds a topic
+to the script of its analysis: user-input keys, quantities, deliverable files and columns.
+
 `src/knowledge/` is the reader. `Registry.open(root)` lists the model ids and
 `.knowledge(id | None)` returns a handle; `Policy.open(root)` is the policy door. Each returns nothing
 when its tree is absent, and a registry that fails its checks raises at open. A session binds one

@@ -7,7 +7,12 @@ import pytest
 
 import knowledge
 from knowledge import Knowledge, KnowledgeError, Registry
-from tests.support.knowledge import FIXTURE_TREE, fixture_knowledge
+from tests.support.knowledge import (
+    FIXTURE_TREE,
+    METHOD_SCRIPT,
+    add_method_script,
+    fixture_knowledge,
+)
 
 ALPHA_PIN = "ee7c6d86e475ee17a6af6d49ebf5ba8118b16723"
 
@@ -354,6 +359,95 @@ def test_method_unknown_slug_raises():
         KnowledgeError, match="No method 'nope'; call get_topic_approach"
     ):
         fixture_knowledge().method("nope")
+
+
+def test_a_method_without_a_script_has_none():
+    assert fixture_knowledge().method("flat")[0].script is None
+    assert fixture_knowledge().method_script("flat") is None
+
+
+def test_a_method_script_is_read_as_shipped_with_what_it_declares(tree: Path):
+    name = add_method_script(tree)
+
+    script = alpha(tree).method_script("flat")
+
+    assert script is not None
+    assert (script.file, script.text) == (name, METHOD_SCRIPT)
+    assert list(script.inputs) == ["site_heat", "hp_cop", "loan", "support"]
+    assert script.quantities == ("system-cost",)
+    assert script.outputs["verdict.csv"] == ("metric", "value")
+
+
+def test_a_method_script_is_the_same_without_a_model(tree: Path):
+    add_method_script(tree)
+
+    script = Registry.open(tree).knowledge(None).method_script("flat")
+
+    assert script is not None
+    assert script.text == METHOD_SCRIPT
+
+
+@pytest.mark.parametrize(
+    ("change", "match"),
+    [
+        (lambda path: path.unlink(), "names the script flat_program.py, which is not"),
+        (
+            lambda path: path.write_text(METHOD_SCRIPT.replace("OUTPUTS", "OUT")),
+            r"flat_program\.py does not define OUTPUTS",
+        ),
+        (
+            lambda path: path.write_text("INPUTS = {\n"),
+            r"flat_program\.py cannot be parsed: ",
+        ),
+        (
+            lambda path: path.write_text(
+                METHOD_SCRIPT.replace('("system-cost",)', "tuple(NAMES)")
+            ),
+            r"flat_program\.py sets QUANTITIES to no literal",
+        ),
+        (
+            lambda path: path.write_text(
+                METHOD_SCRIPT.replace('("system-cost",)', "7")
+            ),
+            r"methods/flat \(flat_program\.py\)' is invalid at quantities",
+        ),
+    ],
+    ids=["missing", "no-constant", "no-python", "no-literal", "wrong-type"],
+)
+def test_a_broken_method_script_names_the_fault(tree: Path, change, match: str):
+    change(tree / "general" / "methods" / add_method_script(tree))
+
+    with pytest.raises(KnowledgeError, match=match):
+        alpha(tree).method_script("flat")
+
+
+def test_a_method_script_is_read_and_never_run(tree: Path):
+    name = add_method_script(tree)
+    path = tree / "general" / "methods" / name
+    path.write_text('raise SystemExit("ran")\n' + METHOD_SCRIPT)
+
+    script = alpha(tree).method_script("flat")
+
+    assert script is not None
+    assert script.quantities == ("system-cost",)
+
+
+def test_a_script_does_not_take_the_name_of_the_extraction(tree: Path):
+    name = add_method_script(tree)
+    base = tree / "general" / "methods"
+    (base / name).rename(base / "extract_quantities.py")
+    edit(tree, "general/methods/flat.md", name, "extract_quantities.py")
+
+    with pytest.raises(KnowledgeError, match="the name of the quantity extraction"):
+        alpha(tree).method_script("flat")
+
+
+@pytest.mark.parametrize("name", ["../x.py", "Flat.py", "flat.sh", "sub/flat.py"])
+def test_a_script_name_is_a_plain_python_file_name(tree: Path, name: str):
+    edit(tree, "general/methods/flat.md", "\nid:", f"\nscript: {name}\nid:")
+
+    with pytest.raises(KnowledgeError, match=r"'methods/flat' is invalid at script"):
+        alpha(tree).method("flat")
 
 
 def test_method_rejects_absolute_slug(tmp_path: Path):

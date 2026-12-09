@@ -526,6 +526,10 @@ ignore = [
 "scripts/*.py" = ['INP001'] # standalone scripts, not a package
 "e2e/fixtures/*.py" = ['INP001'] # standalone fixture generator, not a package
 "src/pypsa_app/backend/alembic/**" = ["ALL"]
+"src/knowledge/base/**/*.py" = [
+    'INP001', # reference scripts shipped beside their cards, not a package
+    'T201',   # they report on stdout
+]
 "tests/runner/**" = [
     'ASYNC240', # Pathlib in async test helpers
     'E501',     # Line length, kept as upstream

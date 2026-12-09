@@ -29,6 +29,7 @@ from knowledge import (
     UserInput,
     anchor_matches,
 )
+from knowledge.quantities import ANALYSIS_DIR
 from knowledge.runs import SUMMARY_FIELDS, ConfigEntry, RunEntry, config_status
 from pypsa_app.backend.agent import effects, family
 from pypsa_app.backend.agent.deps import TurnDeps
@@ -546,9 +547,18 @@ async def get_method_impl(deps: TurnDeps, method_id: str) -> dict[str, Any]:
     knowledge = _handle(deps)
     with family.model_facing():
         method, section = knowledge.method(method_id, strict=False)
+        script = knowledge.method_script(method_id)
+    found: dict[str, Any] = {"card": method.text}
     if section is None:
-        return _uncovered(knowledge, method.text)
-    return {"card": method.text}
+        found = _uncovered(knowledge, method.text)
+    if script is not None:
+        found["script"] = {
+            "path": f"{ANALYSIS_DIR}/{script.file}",
+            "inputs": script.inputs,
+            "quantities": list(script.quantities),
+            "outputs": {name: list(cols) for name, cols in script.outputs.items()},
+        }
+    return found
 
 
 @effects.tool(toolset, touches=frozenset())
@@ -559,6 +569,11 @@ async def get_method(ctx: RunContext[TurnDeps], method_id: str) -> dict[str, Any
     `##` prose. In the model's prose, read
     What and Notes, then the frontmatter's execution, invalidates and success
     metric for that model.
+
+    A method with a program of its own adds `script`: the `path` the program has
+    once copied into the project, the `inputs` it reads (the topic's user-input
+    key, then the setting it fills), the `quantities` whose tables it needs and
+    the `outputs` it writes, each file with its columns.
 
     Args:
         method_id: The method's id from the topic card.
