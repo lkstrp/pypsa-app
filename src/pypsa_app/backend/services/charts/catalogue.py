@@ -324,7 +324,10 @@ def _dispatch(
     storage = form == "storage"
     if not (profile.storage_carriers if storage else profile.generator_carriers):
         return "NO_STORAGE" if storage else "NO_GENERATOR"
-    if profile.snapshot_count * (2 if storage else 1) > MAX_ROWS:
+    # ponytail: generator dispatch averages a long horizon, so only storage is
+    # capped. A record with no power bus falls back to every snapshot and the
+    # render refuses it past the row limit.
+    if storage and profile.snapshot_count * 2 > MAX_ROWS:
         return "TOO_MANY_SNAPSHOTS"
     return DispatchChart(
         source="dispatch",
@@ -398,7 +401,7 @@ ENTRIES: tuple[Entry, ...] = (
     Entry(
         "generator-dispatch",
         "Generator dispatch",
-        "How one generator runs against its capacity over time.",
+        "Which technologies generate the electricity, and when.",
         _generator_dispatch,
     ),
     Entry(

@@ -312,17 +312,16 @@ def test_no_storage_and_no_generator() -> None:
     assert entries["storage-dispatch"].definition is not None
 
 
-def test_generator_dispatch_row_cap_counts_one_series() -> None:
+def test_only_storage_dispatch_is_row_capped() -> None:
     profile = make(
         storage_carriers=["battery"], generator_carriers=["gas"], snapshot_count=100_000
     )
     entries = by_slug(catalogue(profile, "n"))
     assert entries["storage-dispatch"].skipped == "TOO_MANY_SNAPSHOTS"
     assert entries["generator-dispatch"].definition is not None
-    over = make(generator_carriers=["gas"], snapshot_count=100_001)
-    assert by_slug(catalogue(over, "n"))["generator-dispatch"].skipped == (
-        "TOO_MANY_SNAPSHOTS"
-    )
+    # generation is averaged, so a long horizon still draws
+    long = make(generator_carriers=["gas"], snapshot_count=1_000_000)
+    assert by_slug(catalogue(long, "n"))["generator-dispatch"].definition is not None
 
 
 def test_skip_order_puts_time_axis_before_not_flat() -> None:

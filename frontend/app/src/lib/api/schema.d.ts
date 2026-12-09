@@ -3704,7 +3704,7 @@ export interface components {
         DispatchQuery: {
             /**
              * Carrier
-             * @description The carrier to draw; the source picks one if unset.
+             * @description The carrier to draw. Unset, storage picks the one that cycles most and generator draws every technology that feeds the power buses.
              */
             carrier?: string | null;
             /**
