@@ -74,6 +74,22 @@ def test_a_database_at_the_root_upgrades_to_head(tmp_path: Path) -> None:
     verify_schema(get_engine())
 
 
+def test_a_database_left_at_0086_by_the_previous_build_upgrades_to_head(
+    tmp_path: Path,
+) -> None:
+    """0086 stays as released, so a deployed database gets the store-gc schema
+    from 0087 instead of failing the drift guard."""
+    settings_override(mode="local", data_dir=str(tmp_path))
+    command.upgrade(migrations._config(), "0086")
+    tables = set(inspect(get_engine()).get_table_names())
+    assert {"store_gc_candidates", "store_pending_uploads"}.isdisjoint(tables)
+
+    run_migrations()
+
+    assert _stamp(get_engine()) == _current_head()
+    verify_schema(get_engine())
+
+
 _REVISION = """\
 from alembic import op
 import sqlalchemy as sa
@@ -101,29 +117,32 @@ _DROP_SCRATCH = """\
         batch_op.drop_column("scratch")"""
 
 
-def _synthetic_chain(tmp_path: Path, upgrade_0088: str) -> Path:
-    """Copy the alembic dir, append 0087 (add a users column) and 0088, and
-    return the copy. 0088 dropping the column keeps head on the ORM.
+def _synthetic_chain(tmp_path: Path, upgrade_second: str) -> tuple[Path, str, str]:
+    """Copy the alembic dir, append two revisions onto its head (the first adds
+    a users column, the second runs `upgrade_second`), and return the copy with
+    both ids. The second dropping the column keeps head on the ORM.
     """
+    head = _current_head()
+    first, second = f"{int(head) + 1:04d}", f"{int(head) + 2:04d}"
     alembic_dir = tmp_path / "alembic"
     shutil.copytree(
         _ALEMBIC_DIR, alembic_dir, ignore=shutil.ignore_patterns("__pycache__")
     )
     versions = alembic_dir / "versions"
-    (versions / "0087_add_scratch.py").write_text(
-        _REVISION.format(rev="0087", down="0086", upgrade=_ADD_SCRATCH)
+    (versions / f"{first}_add_scratch.py").write_text(
+        _REVISION.format(rev=first, down=head, upgrade=_ADD_SCRATCH)
     )
-    (versions / "0088_drop_scratch.py").write_text(
-        _REVISION.format(rev="0088", down="0087", upgrade=upgrade_0088)
+    (versions / f"{second}_drop_scratch.py").write_text(
+        _REVISION.format(rev=second, down=first, upgrade=upgrade_second)
     )
-    return alembic_dir
+    return alembic_dir, first, second
 
 
 def test_a_chained_database_upgrades_to_head_keeping_its_rows(
     db_engine: Engine, tmp_path: Path
 ) -> None:
-    alembic_dir = _synthetic_chain(tmp_path, _DROP_SCRATCH)
-    command.upgrade(migrations._config(alembic_dir), "0087")
+    alembic_dir, first, second = _synthetic_chain(tmp_path, _DROP_SCRATCH)
+    command.upgrade(migrations._config(alembic_dir), first)
     with new_session() as db:
         user = User(username="kept")
         project = Project(name="kept")
@@ -139,7 +158,7 @@ def test_a_chained_database_upgrades_to_head_keeping_its_rows(
     run_migrations(alembic_dir)
 
     verify_schema(db_engine)
-    assert _stamp(db_engine) == "0088"
+    assert _stamp(db_engine) == second
     with new_session() as db:
         assert db.scalar(select(User).where(User.username == "kept")) is not None
         assert db.scalar(select(Project).where(Project.name == "kept")) is not None
@@ -150,13 +169,15 @@ def test_a_chained_database_upgrades_to_head_keeping_its_rows(
 def test_a_failing_revision_stops_the_upgrade_at_the_previous_stamp(
     db_engine: Engine, tmp_path: Path
 ) -> None:
-    alembic_dir = _synthetic_chain(tmp_path, '    raise RuntimeError("0088 is broken")')
-    command.upgrade(migrations._config(alembic_dir), "0087")
+    alembic_dir, first, _ = _synthetic_chain(
+        tmp_path, '    raise RuntimeError("the second revision is broken")'
+    )
+    command.upgrade(migrations._config(alembic_dir), first)
 
-    with pytest.raises(RuntimeError, match="0088 is broken"):
+    with pytest.raises(RuntimeError, match="the second revision is broken"):
         run_migrations(alembic_dir)
 
-    assert _stamp(db_engine) == "0087"
+    assert _stamp(db_engine) == first
 
 
 def test_verify_schema_passes_on_a_freshly_migrated_database(
