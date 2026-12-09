@@ -401,6 +401,17 @@ describe("Sidebar tab view", SLOW, () => {
     expect(screen.queryByRole("region", { name: "Layers" })).not.toBeInTheDocument()
   })
 
+  it("keeps a failed read in the view's panel, not the whole shell", async () => {
+    focusMap()
+    routeMap()
+    http.route("/api/v1/maps/sources", { detail: "boom" }, 400)
+    renderSidebar("/projects/A")
+    await screen.findByText("Networks", {}, SLOW_FIND)
+    await userEvent.click(await screen.findByRole("button", { name: "Add layer" }, SLOW_FIND))
+    expect(await screen.findByText(/boom/, {}, SLOW_FIND)).toBeInTheDocument()
+    expect(screen.getByText("Networks")).toBeInTheDocument()
+  })
+
   it("hides the view while the sidebar is collapsed", async () => {
     focusMap()
     routeMap()

@@ -9,6 +9,7 @@
 import { Suspense, useEffect, type ComponentType } from "react"
 import { ChevronsUpDown, LogOut, MessageSquare, Search, Settings, Shield } from "lucide-react"
 import { NavLink, Link, useLocation } from "react-router"
+import { QueryBoundary } from "@/components/QueryBoundary"
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar"
 import { Button } from "@/components/ui/button"
 import { Kbd } from "@/components/ui/kbd"
@@ -39,7 +40,7 @@ import { isMac, KEYS } from "@/lib/keys"
 import { readJson, writeJson } from "@/lib/storage"
 import { useLogout } from "@/lib/api/queries"
 import { useAuth } from "@/stores/auth"
-import { kindOf, useFocusedDescriptor } from "@/workspace"
+import { kindOf, tabKey, useFocusedDescriptor } from "@/workspace"
 import { openSettings, showDialog } from "@/stores/dialogs"
 import { BalanceCue } from "./BalanceCue"
 import { useShellStore } from "./store"
@@ -202,9 +203,12 @@ function SidebarBody({ expanded }: { expanded: boolean }) {
             minSize="15%"
             className="flex flex-col"
           >
-            <Suspense fallback={<Spinner className="py-4" />}>
-              <View desc={focused} />
-            </Suspense>
+            {/* A failed read in the view stays in its panel, not the shell's boundary. */}
+            <QueryBoundary resetKey={tabKey(focused)}>
+              <Suspense fallback={<Spinner className="py-4" />}>
+                <View desc={focused} />
+              </Suspense>
+            </QueryBoundary>
           </ResizablePanel>
         </>
       )}
