@@ -1,52 +1,139 @@
-/** The layer pipeline a map's tab and its sidebar view share: instances, load states, resolved layers, rows. */
-import { useEffect, useMemo } from "react"
+/**
+ * The layer pipeline a map's tab and its sidebar view share, on the map engine: instances, load
+ * states, the clock, the one selection, resolved layers and rows. Runs inside the map tab's
+ * context, which the sidebar view gets through `FocusedTabProvider`.
+ */
+import { useCallback, useEffect, useMemo, useRef } from "react"
+import { useProjectNetworks } from "@/lib/api/queries"
+import type { MapLayerSpec } from "@/lib/api/types"
 import { useIsDark } from "@/lib/theme"
+import { useScratch, useTabField } from "@/workspace"
+import { formatClock, parseClock, type ClockValue } from "./clock/clock"
+import type { LayerInstance, LayerState } from "./layers/contract"
 import { LAYER_TYPES } from "./layers/registry"
-import { resolveLayers } from "./layers/resolve"
-import { useLayerStates } from "./layers/use-layer-states"
 import { layerRows, specInstances } from "./model"
-import { seedHashes } from "./spec"
+import type { MapSelection } from "./selection/selection"
+import { layerName, patchLayer, seedHashes } from "./spec"
+import { useLayerMap } from "./use-layer-map"
 import type { useMapDoc } from "./doc"
 
-const NO_SELECTION: ReadonlySet<string> = new Set()
-
 type Spec = ReturnType<typeof useMapDoc>["spec"]
+type Edit = (fn: (s: NonNullable<Spec>) => NonNullable<Spec>) => void
 
-/** `seed` (editors only) saves each layer's first ready hash, so a later rewrite shows as changed. */
-export function useMapLayers(
-  spec: Spec,
-  projectId: string,
-  seed?: (fn: (s: NonNullable<Spec>) => NonNullable<Spec>) => void,
-) {
+const PENDING: LayerState<unknown> = { kind: "pending" }
+/** The layer type that loads by its network's record version. */
+const NETWORK_TYPE = "network"
+
+/** The instance with its params filled with its type's defaults, which a stored spec can omit. */
+export function withDefaults(instance: LayerInstance): LayerInstance {
+  let type
+  try {
+    type = LAYER_TYPES.get(instance.type)
+  } catch {
+    return instance
+  }
+  const parsed = type.params.safeParse(instance.params)
+  return parsed.success ? { ...instance, params: parsed.data } : instance
+}
+
+/**
+ * `edit` (editors only) saves a layer's params from its controls, a committed clock, and each
+ * layer's first ready hash, so a later rewrite shows as changed.
+ */
+export function useMapLayers(spec: Spec, projectId: string, edit?: Edit) {
   const isDark = useIsDark()
-  const instances = useMemo(() => (spec ? specInstances(spec) : []), [spec])
-  const states = useLayerStates(LAYER_TYPES, instances, { projectId })
+  const instances = useMemo(() => (spec ? specInstances(spec).map(withDefaults) : []), [spec])
+  const titles = useMemo(
+    () => Object.fromEntries((spec?.layers ?? []).map((l) => [l.id, layerName(l)])),
+    [spec],
+  )
+
+  // Network layers wait for the listing, so they never load once without their record version.
+  const byVersion = useMemo(() => instances.filter((i) => i.type === NETWORK_TYPE), [instances])
+  const hasNetwork = byVersion.length > 0
+  const { data: listing, isPending: listingPending } = useProjectNetworks(
+    hasNetwork ? projectId : undefined,
+    { throwOnError: false },
+  )
+  const versions = useMemo(() => {
+    const out: Record<string, string | null> = {}
+    for (const i of byVersion) {
+      out[i.source.path] = listing?.data.find((n) => n.path === i.source.path)?.version ?? null
+    }
+    return out
+  }, [byVersion, listing])
+  const preloaded = useMemo(
+    () =>
+      hasNetwork && listingPending
+        ? Object.fromEntries(byVersion.map((i) => [i.id, PENDING]))
+        : undefined,
+    [hasNetwork, listingPending, byVersion],
+  )
+
+  // The tab's `t` overrides the saved clock, and a committed clock is saved like the camera.
+  const [t, setT] = useTabField("t")
+  const saved = spec?.clock ?? ""
+  const clockValue = useMemo(() => parseClock(t || saved), [t, saved])
+  const savedRef = useRef(saved)
+  savedRef.current = saved
+  const onClock = useCallback(
+    (v: ClockValue) => {
+      const text = formatClock(v)
+      setT(text)
+      if (edit && text !== savedRef.current) edit((s) => ({ ...s, clock: text }))
+    },
+    [setT, edit],
+  )
+
+  const [stored, setStored] = useScratch("layers")
+  const selectionValue = useMemo<MapSelection>(
+    () => ({ active: stored.active || null, keys: stored.keys }),
+    [stored.active, stored.keys],
+  )
+  const onSelection = useCallback(
+    (next: MapSelection) => setStored({ active: next.active ?? "", keys: next.keys }),
+    [setStored],
+  )
+
+  const onParams = useMemo(
+    () =>
+      edit
+        ? (id: string, next: unknown) =>
+            edit((s) => patchLayer(s, id, { params: next as MapLayerSpec["params"] }))
+        : undefined,
+    [edit],
+  )
+
+  const map = useLayerMap({
+    registry: LAYER_TYPES,
+    instances,
+    ctx: { projectId, version: undefined },
+    versions,
+    preloaded,
+    clock: { value: clockValue, onValue: onClock },
+    selection: { value: selectionValue, onValue: onSelection },
+    isDark,
+    titles,
+    onParams,
+  })
+
   const readyHashes = useMemo(
     () =>
       Object.fromEntries(
-        Object.entries(states).flatMap(([id, st]) =>
+        Object.entries(map.states).flatMap(([id, st]) =>
           st.kind === "ready" ? [[id, st.hash] as const] : [],
         ),
       ),
-    [states],
+    [map.states],
   )
   useEffect(() => {
-    if (seed && spec && seedHashes(spec, readyHashes) !== spec)
-      seed((s) => seedHashes(s, readyHashes))
-  }, [seed, spec, readyHashes])
-  const resolved = useMemo(
-    () =>
-      resolveLayers(LAYER_TYPES, instances, states, {
-        isDark,
-        time: null,
-        selection: NO_SELECTION,
-        interaction: "pan",
-      }),
-    [instances, states, isDark],
-  )
+    if (edit && spec && seedHashes(spec, readyHashes) !== spec)
+      edit((s) => seedHashes(s, readyHashes))
+  }, [edit, spec, readyHashes])
+
   const rows = useMemo(
-    () => (spec ? layerRows(spec, resolved.layers) : []),
-    [spec, resolved.layers],
+    () => (spec ? layerRows(spec, map.layers, map.notes) : []),
+    [spec, map.layers, map.notes],
   )
-  return { states, ...resolved, rows }
+  return { map, rows, states: map.states }
 }

@@ -40,8 +40,9 @@ const spec = specOf(NAMES.map((n) => layerOf(n)))
 const states = Object.fromEntries(NAMES.map((n) => [`e-${n}`, ready(n)]))
 const ctx = {
   isDark: false,
-  time: null,
-  selection: new Set<string>(),
+  times: {},
+  selection: [],
+  viewBounds: null,
   interaction: "pan",
 } as const
 
@@ -157,6 +158,23 @@ describe("layerRows", () => {
       stateText: null,
       legend: null,
     })
+  })
+
+  it("gives a ready layer with a notice its text and keeps the legend", () => {
+    const s = specOf([layerOf("grid.cells")])
+    const notice = { text: "filling", code: "filling" }
+    const row = resolve(s, {
+      "e-grid.cells": { ...ready("grid.cells"), notice } as LayerState<unknown>,
+    }).rows[0]
+    expect(row?.stateText).toBe("filling")
+    expect(row?.legend).not.toBeNull()
+  })
+
+  it("carries a layer's clock note", () => {
+    const s = specOf([layerOf("grid.cells")])
+    const resolved = resolveLayers(LAYER_TYPES, specInstances(s), states, ctx)
+    const note = "No data at 2020, showing 2019"
+    expect(layerRows(s, resolved.layers, { "e-grid.cells": note })[0]?.note).toBe(note)
   })
 
   it("keeps the row order equal to the reversed group order", () => {

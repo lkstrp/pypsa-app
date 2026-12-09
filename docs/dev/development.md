@@ -80,22 +80,6 @@ from a spec key to its config key). Adding a model is a new `models/<id>/` direc
 its general twin. Re-anchoring after a fork bump is one line, `workflow.pinned_ref`. A workflow
 without a manifest runs with generic bundle checks.
 
-## Usage-test preflight
-
-Run `uv run python scripts/preflight.py` before a usage test. It only reads, never fixes, and
-prints one table of `ok`, `warn` and `block` rows with the fix next to each failing one. It exits
-1 when anything blocks; `--json` prints the same rows for a harness.
-
-- `repo`, always: the fork checkout, the knowledge registry and its pin, the Python env and
-  frontend bundle, the working tree and `.env`.
-- `instance`, with `--data-dir <dir>` or `--launch <name>` (an entry of the gitignored
-  `.claude/launch.json`): the Alembic revision, the LLM provider, `backends.yaml`, leftover
-  snakemake locks, and a local-mode instance already on the port.
-
-The fork checkout row compares `workflows/pypsa-eur` with the manifest's `pinned_ref`, and blocks
-when the manifest has no pin. `tests/knowledge/test_preflight_real_tree.py` enforces the same rule
-in CI against the shipped registry, while the preflight honours `KNOWLEDGE_DIR`.
-
 ## Frontend gates
 
 **Design lint.** The design system is enforced by `@shadcn/lint`, an AST-based gate folded into
@@ -112,7 +96,7 @@ barrel rule (curated named re-exports, no `export *`; intra-feature imports stay
 legitimately lazy-import deep feature paths.
 
 **API types.** Regenerate after backend route or schema changes with `uv run --no-sync pre-commit run dump-openapi --all-files; uv run --no-sync pre-commit run generate-schema-types --all-files`, both enforced by pre-commit. `tools/dump_openapi.py` merges server and local mode into repo-root
-`openapi.json` (auth, feedback and admin mount when `auth_enabled`, OIDC when `auth_enabled` and
+`openapi.json` (auth and admin mount when `auth_enabled`, OIDC when `auth_enabled` and
 `oidc_enabled`, `projects.local_router` when `is_local`, runs when `runs_enabled`, the agent and settings always); the `generate-schema-types` hook then regenerates `schema.d.ts` from it.
 
 **Typecheck.** Use `npx tsc -b`: a bare `tsc --noEmit` fails on the TS5101 deprecation of `baseUrl` in

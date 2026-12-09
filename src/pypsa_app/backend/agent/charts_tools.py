@@ -152,7 +152,8 @@ async def create_chart(
     caption, credit, width) and a network path repair. `facet` splits a
     statistics chart into small multiples, one panel per value of `network` or
     a groupby column (the catalog states the panel cap), with x and series chosen
-    per panel as usual. `fold` keeps the top n series by absolute total and sums
+    per panel as usual; `sector` reads bus_carrier as its sector, one panel and
+    value axis per sector. `fold` keeps the top n series by size and sums
     the rest into one `Other` (additive metrics only), for balances with more
     series than the cap; the lint notes how many were folded. `marks` on a
     duration_curve draws a mean line and threshold shares, e.g.

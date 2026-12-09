@@ -68,6 +68,7 @@ def test_stacked_columns_encoding_and_order(stats_fixtures: FixtureStore) -> Non
         "series": "sector",
         "time": False,
         "facet": None,
+        "facet_axes": "shared",
     }
     assert list(dict.fromkeys(out["network"])) == f.networks
     for _, part in out.groupby("network", sort=False):
@@ -238,6 +239,7 @@ def test_dots_are_sorted_by_the_reference(stats_fixtures: FixtureStore) -> None:
         "series": "network",
         "time": False,
         "facet": None,
+        "facet_axes": "shared",
     }
     ref = out[out["network"] == f.networks[0]]
     assert list(ref["value"]) == sorted(ref["value"], reverse=True)
@@ -397,6 +399,7 @@ def test_lines_duration_shape(stats_fixtures: FixtureStore) -> None:
         "series": "network",
         "time": True,
         "facet": None,
+        "facet_axes": "shared",
     }
     assert list(dict.fromkeys(out["network"])) == f.networks
     counts = out.groupby("network")["snapshot"].nunique()
@@ -419,6 +422,7 @@ def test_lines_monthly_shape_on_prices(stats_fixtures: FixtureStore) -> None:
         "series": "network",
         "time": False,
         "facet": None,
+        "facet_axes": "shared",
     }
     assert set(out["month"]) <= {
         "Jan",

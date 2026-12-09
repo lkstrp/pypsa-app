@@ -1,4 +1,4 @@
-"""Map document schemas: a named, stored layer stack and its camera."""
+"""Map document schemas: a named, stored layer stack, its camera and clock."""
 
 from datetime import datetime
 from typing import Annotated, Any, Literal
@@ -40,6 +40,8 @@ class MapLayer(_Strict):
 class MapSpec(_Strict):
     version: Literal[1]
     camera: MapCamera | None = None
+    # In the tab's `t` format, and a tab's own `t` overrides it.
+    clock: str | None = Field(default=None, max_length=64)
     basemap: str | None = None
     layers: list[MapLayer] = Field(default_factory=list)
 

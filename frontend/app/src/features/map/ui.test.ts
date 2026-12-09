@@ -5,10 +5,9 @@ import { useMapUi, useMapUiStore } from "./ui"
 beforeEach(() => useMapUiStore.setState(useMapUiStore.getInitialState()))
 
 describe("useMapUi", () => {
-  it("starts with nothing selected, the sheet closed and no picker", () => {
+  it("starts with the sheet closed, the legend open and no picker", () => {
     const { result } = renderHook(() => useMapUi("m1"))
     expect(result.current).toMatchObject({
-      selected: null,
       sheet: false,
       legend: true,
       picker: null,
@@ -19,16 +18,9 @@ describe("useMapUi", () => {
     const a = renderHook(() => useMapUi("m1"))
     const b = renderHook(() => useMapUi("m1"))
     const other = renderHook(() => useMapUi("m2"))
-    act(() => a.result.current.select("l1"))
-    expect(b.result.current.selected).toBe("l1")
-    expect(other.result.current.selected).toBeNull()
-  })
-
-  it("a pick selects the layer and expands the legend without touching the sheet", () => {
-    const { result } = renderHook(() => useMapUi("m1"))
-    act(() => result.current.setLegend(false))
-    act(() => result.current.pick("l2"))
-    expect(result.current).toMatchObject({ selected: "l2", legend: true, sheet: false })
+    act(() => a.result.current.setSheet(true))
+    expect(b.result.current.sheet).toBe(true)
+    expect(other.result.current.sheet).toBe(false)
   })
 
   it("opens and closes the sheet and the picker", () => {

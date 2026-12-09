@@ -10,7 +10,10 @@ describe("layer registry types", () => {
     expect(LAYER_TYPES.typesFor(file("a/wind.nc4"))).toEqual(["grid"])
     expect(LAYER_TYPES.typesFor(file("a/wind.netcdf"))).toEqual(["grid"])
     expect(LAYER_TYPES.typesFor(file("regions.geojson"))).toEqual(["geometry"])
-    expect(LAYER_TYPES.typesFor({ kind: "network", path: "n.nc" })).toEqual(["capacity_map"])
+    expect(LAYER_TYPES.typesFor({ kind: "network", path: "n.nc" })).toEqual([
+      "capacity_map",
+      "network",
+    ])
     expect(LAYER_TYPES.typesFor(file("table.csv"))).toEqual([])
   })
 

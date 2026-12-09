@@ -89,8 +89,8 @@ export interface ExplorerRowSpec {
   desc: TabDescriptor
   label: string
   icon: ReactNode
-  /** `active` badges the category, `failed` turns it red. */
-  status?: "active" | "failed"
+  /** `running` and `queued` count in the category's status marker, `failed` on the newest row turns it red. */
+  status?: "running" | "queued" | "failed"
   /** Subtitle of a row that cannot open. */
   note?: string
   /** Tooltip of the row; defaults to the label. */
@@ -119,6 +119,8 @@ export interface ExplorerKind<T, S = undefined> {
     ctx: ExplorerCtx,
   ): ExplorerGroupSpec[] | null
   rowOf(item: T, projectId: string): ExplorerRowSpec
+  /** Words of the category's status marker: the verb for `running` rows and the noun in "Latest <noun> failed". */
+  statusWords?: { running: string; noun: string }
   actions(item: T, ctx: ExplorerCtx): RowMenuItem[]
   categoryActions(ctx: ExplorerCtx): RowMenuItem[]
   /** Commit an inline rename of a row. Present means the row can be renamed. */

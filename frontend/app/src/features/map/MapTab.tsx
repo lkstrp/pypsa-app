@@ -1,5 +1,5 @@
 /** A map document's tab: its layers stacked, bottom-first, over the shared basemap. */
-import { useMemo, useRef } from "react"
+import { useEffect, useRef } from "react"
 import { sameViewport, type Viewport } from "@/components/map"
 import { Button } from "@/components/ui/button"
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty"
@@ -12,35 +12,28 @@ import { EmptyMap } from "./EmptyMap"
 import { LayerSheet } from "./LayerSheet"
 import { LegendCard } from "./LegendCard"
 import { MapStage } from "./MapStage"
-import { useHasLayersView, useMapUi } from "./ui"
+import { showInTables } from "./show-in-tables"
+import { expandLegend, useHasLayersView, useMapUi } from "./ui"
 import { useMapLayers } from "./use-map-layers"
 
 export default function MapTab() {
   const { projectId, mapId } = useDescriptor("map")
   const { error, isPending, refetch } = useMap(mapId, { throwOnError: false })
   const { spec, editable, update } = useMapDoc(mapId)
-  const { openPicker, selected, sheet, legend, pick, setSheet, setLegend } = useMapUi(mapId)
+  const { openPicker, sheet, legend, setSheet, setLegend } = useMapUi(mapId)
   const hasLayersView = useHasLayersView(mapId)
   const addButton = useRef<HTMLButtonElement>(null)
   const [cam, setCam] = useTabField("cam")
   // The engine's first report is its own fit, never a user move.
   const reported = useRef(false)
 
-  const { layers, groups, bounds, rows, states } = useMapLayers(
-    spec,
-    projectId,
-    editable ? update : undefined,
-  )
+  const { map, rows, states } = useMapLayers(spec, projectId, editable ? update : undefined)
+  const selected = map.selection.selection.active
   const selectedRow = rows.find((r) => r.id === selected)
-  const stageRows = useMemo(
-    () =>
-      rows.map((r) => ({
-        entryId: r.id,
-        title: r.name,
-        file: r.instance.source.path,
-      })),
-    [rows],
-  )
+  // A newly selected layer (a canvas pick or a row click) shows its legend card expanded.
+  useEffect(() => {
+    if (selected) expandLegend(mapId)
+  }, [selected, mapId])
 
   if (!spec) {
     if (isPending) return <Spinner className="py-16" />
@@ -76,8 +69,9 @@ export default function MapTab() {
   }
 
   const sheetOpen = sheet && !!selectedRow
+  // A type with its own Legend (the network) draws it on the stage instead of this card.
   const legendCard =
-    selectedRow?.legend && !sheetOpen ? (
+    selectedRow?.legend && !sheetOpen && !map.activeType?.Legend ? (
       <LegendCard
         name={selectedRow.name}
         legend={selectedRow.legend}
@@ -91,16 +85,19 @@ export default function MapTab() {
       <div className="@container absolute inset-0 flex">
         <div className="relative min-w-0 flex-1">
           <MapStage
-            rows={stageRows}
-            layers={layers}
-            groups={groups}
-            bounds={bounds}
+            map={map}
+            empty={rows.length === 0}
             viewport={given}
             onViewport={onViewport}
-            onPick={pick}
+            onShowInTables={(id, component, row) => {
+              const path = rows.find((r) => r.id === id)?.instance.source.path
+              if (path) showInTables(projectId, path, component, row)
+            }}
             onShowSheet={selectedRow && !sheetOpen ? () => setSheet(true) : undefined}
             legendCard={legendCard}
-            empty={<EmptyMap buttonRef={addButton} onAdd={() => openPicker({ mode: "add" })} />}
+            emptyState={
+              <EmptyMap buttonRef={addButton} onAdd={() => openPicker({ mode: "add" })} />
+            }
           />
         </div>
         {/* Beside the map from @3xl; narrower, it floats inset and ends above the bottom-centre pill.

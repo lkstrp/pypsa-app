@@ -112,3 +112,42 @@ def test_a_duplicate_layer_id_is_unprocessable() -> None:
 
     with pytest.raises(UnprocessableError, match="duplicate"):
         validate_spec(spec)
+
+
+def _network(params: dict[str, Any]) -> MapLayer:
+    return layer("network", kind="network", path="networks/base.nc", params=params)
+
+
+def test_a_network_layer_validates_its_params_by_the_frontend_keys() -> None:
+    params = {"carrier": "AC", "busColor": "s:market_price", "hiddenCarriers": ["gas"]}
+    spec = MapSpec(version=1, layers=[_network(params), _network({})])  # type: ignore[call-arg]
+    spec.layers[1].id = "l2"
+
+    validate_spec(spec)
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        _network({"surprise": 1}),
+        _network({"bus_color": "s:x"}),
+        _network({"scale": "big"}),
+        layer("network", kind="file", path="networks/base.nc", params={}),
+    ],
+)
+def test_a_bad_network_layer_is_unprocessable(bad: MapLayer) -> None:
+    spec = MapSpec(version=1, layers=[bad])  # type: ignore[call-arg]
+
+    with pytest.raises(UnprocessableError):
+        validate_spec(spec)
+
+
+def test_a_network_layer_is_never_rendered_as_a_chart() -> None:
+    with pytest.raises(UnprocessableError, match="browser"):
+        definition_of(_network({}))
+
+
+def test_a_spec_keeps_its_clock() -> None:
+    spec = MapSpec.model_validate({"version": 1, "clock": "D:2020-01-02T00:00:00.000Z"})
+
+    assert spec.clock == "D:2020-01-02T00:00:00.000Z"

@@ -498,21 +498,29 @@ async def test_a_slow_tick_does_not_delay_renewals(
     engine_db, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _enqueue("run")
-    renewals: list[float] = []
+    renewals: list[None] = []
     real = jobs.renew
 
     def spy(db, job_id, claimed_by, *args, **kwargs):
-        renewals.append(time.monotonic())
+        renewals.append(None)
         return real(db, job_id, claimed_by, *args, **kwargs)
 
     monkeypatch.setattr(jobs, "renew", spy)
+    blocked = threading.Event()
     release = threading.Event()
+    returned = threading.Event()
+
+    def slow_reap() -> None:
+        blocked.set()
+        release.wait(10)
+        returned.set()
+
     spawner = FakeSpawner()
     worker = _worker(
         spawner,
         caps={"run": 1, "task": 0},
         tick_interval=INTERVAL,
-        phases=_reap_only(lambda: release.wait(10)),
+        phases=_reap_only(slow_reap),
     )
 
     async with _running(worker):
@@ -523,14 +531,21 @@ async def test_a_slow_tick_does_not_delay_renewals(
             message="claimed",
         )
         await async_wait_for(
-            lambda: len(renewals) >= 4 or None,
+            lambda: blocked.is_set() or None,
             timeout=5.0,
             interval=0.02,
-            message="renewals keep coming",
+            message="the tick is blocked",
         )
+        start = len(renewals)
+        await async_wait_for(
+            lambda: len(renewals) - start >= 4 or None,
+            timeout=5.0,
+            interval=0.02,
+            message="renewals keep coming while the tick is blocked",
+        )
+        assert not release.is_set()
+        assert not returned.is_set()
         release.set()
-    gaps = [b - a for a, b in itertools.pairwise(renewals)]
-    assert max(gaps) < INTERVAL * 6
 
 
 async def test_a_worker_on_a_fake_clock_renews_as_the_clock_advances(

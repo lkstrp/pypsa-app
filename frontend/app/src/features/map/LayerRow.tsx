@@ -2,11 +2,13 @@
 import { useRef, useState } from "react"
 import {
   AlertTriangle,
+  CircleAlert,
   Copy,
   Eye,
   EyeOff,
   Grid3x3,
   GripVertical,
+  Network,
   Pencil,
   Shapes,
   Trash2,
@@ -31,6 +33,7 @@ const TYPE_ICONS: Record<string, LucideIcon> = {
   grid: Grid3x3,
   geometry: Shapes,
   capacity_map: PieChart,
+  network: Network,
 }
 
 /** What an editor can do with a row; absent for a viewer. */
@@ -70,7 +73,7 @@ export function LayerRow({
     enabled: !!edit,
   })
   const Icon = TYPE_ICONS[row.type] ?? Shapes
-  const muted = row.hidden || row.status === "missing"
+  const muted = row.hidden || row.status === "missing" || !!row.note
 
   const status =
     row.status === "missing" ? (
@@ -80,6 +83,11 @@ export function LayerRow({
     ) : row.status === "changed" ? (
       <StatusMark label="Source changed">
         <span className="size-1.5 rounded-full bg-primary" />
+      </StatusMark>
+    ) : row.note || row.stateText ? (
+      // A failed or not yet drawable layer says why, as a time note does.
+      <StatusMark label={(row.note ?? row.stateText) as string}>
+        <CircleAlert className="size-3.5" />
       </StatusMark>
     ) : null
 

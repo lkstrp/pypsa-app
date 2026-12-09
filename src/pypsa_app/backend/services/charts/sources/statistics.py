@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import dataclasses
+import re
 from typing import TYPE_CHECKING, Final
 
 import numpy as np
@@ -28,8 +29,11 @@ from pypsa_app.backend.services.charts.encoding import (
 )
 from pypsa_app.backend.services.charts.limits import require_within_row_limit
 from pypsa_app.backend.services.charts.lint import table_lint
+from pypsa_app.backend.services.charts.sectors import OTHER as NO_SECTOR
+from pypsa_app.backend.services.charts.sectors import SECTORS, sector_of
 from pypsa_app.backend.services.charts.titles import default_title
 from recordstats import (
+    METRICS,
     STATIC_METRICS,
     StatisticsFrame,
     StatisticsParams,
@@ -47,6 +51,18 @@ if TYPE_CHECKING:
 
 NO_TIME_AXIS = 'needs a time axis: set groupby_time="none" or a step'
 TOTAL = "total"
+# The facet that reads each bus carrier as its sector and sums within it.
+SECTOR: Final = "sector"
+# What a flow over buses of several energy units (MWh_el beside MWh_th) reads as.
+ENERGY_UNIT: Final = "MWh"
+MIXED_NOTE: Final = "the buses carry several energy units, read as one"
+# An area over more snapshots than this blurs into noise.
+MAX_AREA_POINTS: Final = 1000
+# An energy unit as the buses carry it: a time-resolved flow swaps `Wh` for
+# `W` and keeps the prefix and whatever follows (`_el`).
+_ENERGY: Final = re.compile(r"^([kMGTP]?)Wh(.*)$")
+# Time modes that leave a flow as power: raw dispatch, or its weighted mean.
+_POWER_MODES: Final = frozenset({"none", "mean"})
 
 
 def compute_encoded(
@@ -77,11 +93,94 @@ def compute_encoded(
     if query.drop_zero:
         snapped = snapped[snapped[VALUE] != 0].reset_index(drop=True)
     result = dataclasses.replace(result, frame=snapped)
+    if facet == SECTOR:
+        result = by_sector(
+            result,
+            query.metric,
+            drop_zero=query.drop_zero,
+            filtered=query.filters.bus_carrier is not None,
+        )
     require_within_row_limit(len(result.frame))
     if require_time and not set(TIME_COLUMNS) & set(result.frame.columns):
         raise UnprocessableError(NO_TIME_AXIS)
     frame, enc, notes = assign_encoding(result, query, facet=facet, fold=fold)
     return result, frame, enc, notes
+
+
+def by_sector(
+    result: StatisticsFrame,
+    metric: str,
+    *,
+    drop_zero: bool = True,
+    filtered: bool = True,
+) -> StatisticsFrame:
+    """`result` with its `bus_carrier` column read as each bus carrier's sector
+    and the values summed within a sector, sectors in `SECTORS` order.
+
+    What a sector passes between its own bus carriers (a distribution grid, a
+    store's charge and discharge) nets to its losses, dropped at 0 under
+    `drop_zero`. Filtered bus carriers of several energy units read as MWh,
+    with a note. A bus carrier no rule places is `Other`.
+    """
+    data = result.frame
+    if "bus_carrier" not in data.columns:
+        msg = (
+            f"facet {SECTOR!r} reads the sector off bus_carrier; "
+            "add bus_carrier to groupby to facet by it"
+        )
+        raise UnprocessableError(msg)
+    if not METRICS[metric].additive:
+        msg = f"{metric} cannot be summed within a sector: its values do not add up"
+        raise UnprocessableError(msg)
+    names = data["bus_carrier"].astype(str)
+    sectors = names.map(lambda name: sector_of(name) or NO_SECTOR)
+    data = data.assign(**{SECTOR: sectors}).drop(columns=["bus_carrier"])
+    rank = {name: i for i, name in enumerate((*SECTORS, NO_SECTOR))}
+    data = data.iloc[data[SECTOR].map(rank).argsort(kind="stable")]
+    keys = [c for c in data.columns if c != VALUE]
+    data = data.groupby(keys, sort=False, as_index=False, observed=True)[VALUE].sum(
+        min_count=1
+    )
+    if drop_zero:
+        data = data[data[VALUE] != 0]
+    data = data.reset_index(drop=True)
+    unit, notes = result.unit, result.notes
+    # unfiltered, recordstats names no unit whether or not the units mix
+    if unit is None and filtered:
+        unit, notes = ENERGY_UNIT, (*notes, MIXED_NOTE)
+    dimensions = tuple(SECTOR if d == "bus_carrier" else d for d in result.dimensions)
+    return StatisticsFrame(frame=data, unit=unit, dimensions=dimensions, notes=notes)
+
+
+def power_unit(unit: str | None, params: StatisticsParams, enc: Encoding) -> str | None:
+    """`unit` as a time-resolved flow carries it.
+
+    The buses' energy unit names what a snapshot's dispatch adds up to over a
+    step (`groupby_time` "sum", the flows' default), while "none" keeps the
+    dispatch as it is and "mean" averages it: both are power. Any other unit,
+    or no time axis, passes through.
+    """
+    if unit is None or not enc.time or params.groupby_time not in _POWER_MODES:
+        return unit
+    match = _ENERGY.match(unit.strip())
+    if match is None:
+        return unit
+    prefix, rest = match.groups()
+    return f"{prefix}W{rest}"
+
+
+def check_area_points(form: str, frame: pd.DataFrame, enc: Encoding) -> None:
+    """Refuse an area over more snapshots than a chart can show as bands."""
+    if form != "area" or not enc.time or enc.x is None:
+        return
+    points = int(frame[enc.x].nunique())
+    if points > MAX_AREA_POINTS:
+        msg = (
+            f"an area over {points:,} snapshots blurs into noise (at most "
+            f'{MAX_AREA_POINTS:,}); average it with groupby_time "mean" and a '
+            'step of "D" or "W", or cut a window of a week or two'
+        )
+        raise UnprocessableError(msg)
 
 
 def _require_sortable_series(frame: pd.DataFrame, enc: Encoding) -> None:
@@ -138,6 +237,9 @@ class StatisticsSource:
         )
         if form == "duration_curve":
             _require_sortable_series(frame, enc)
+        check_area_points(form, frame, enc)
+        if facet == SECTOR:
+            enc.facet_axes = "own"
         if definition.marks is not None:
             enc.reference_lines = _mark_lines(definition.marks)
         used = {
@@ -149,7 +251,7 @@ class StatisticsSource:
         }
         return ChartPayload(
             data=table_data(frame, enc),
-            unit=result.unit,
+            unit=power_unit(result.unit, params, enc),
             notes=[*notes, *(n for n in result.notes if n not in notes)],
             carriers=carrier_styles(records, used),
         )

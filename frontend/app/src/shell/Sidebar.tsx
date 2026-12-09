@@ -40,7 +40,7 @@ import { isMac, KEYS } from "@/lib/keys"
 import { readJson, writeJson } from "@/lib/storage"
 import { useLogout } from "@/lib/api/queries"
 import { useAuth } from "@/stores/auth"
-import { kindOf, tabKey, useFocusedDescriptor } from "@/workspace"
+import { FocusedTabProvider, kindOf, tabKey, useFocusedDescriptor } from "@/workspace"
 import { openSettings, showDialog } from "@/stores/dialogs"
 import { BalanceCue } from "./BalanceCue"
 import { useShellStore } from "./store"
@@ -206,7 +206,9 @@ function SidebarBody({ expanded }: { expanded: boolean }) {
             {/* A failed read in the view stays in its panel, not the shell's boundary. */}
             <QueryBoundary resetKey={tabKey(focused)}>
               <Suspense fallback={<Spinner className="py-4" />}>
-                <View desc={focused} />
+                <FocusedTabProvider>
+                  <View desc={focused} />
+                </FocusedTabProvider>
               </Suspense>
             </QueryBoundary>
           </ResizablePanel>
@@ -218,7 +220,7 @@ function SidebarBody({ expanded }: { expanded: boolean }) {
 
 export function Sidebar() {
   const openPalette = useShellStore((s) => s.setPaletteOpen)
-  const { canAdminister } = useAuth()
+  const { canAdminister, feedbackEnabled } = useAuth()
   const { open, isMobile, toggleSidebar } = useSidebar()
   // The mobile sheet always shows labels, whatever the desktop flag says.
   const expanded = open || isMobile
@@ -271,15 +273,17 @@ export function Sidebar() {
 
       <SidebarFooter>
         <SidebarMenu>
-          <SidebarMenuItem>
-            <SidebarMenuButton
-              tooltip="Send feedback"
-              onClick={() => showDialog({ kind: "feedback" })}
-            >
-              <MessageSquare className="size-4" />
-              <span>Send feedback</span>
-            </SidebarMenuButton>
-          </SidebarMenuItem>
+          {feedbackEnabled && (
+            <SidebarMenuItem>
+              <SidebarMenuButton
+                tooltip="Send feedback"
+                onClick={() => showDialog({ kind: "feedback" })}
+              >
+                <MessageSquare className="size-4" />
+                <span>Send feedback</span>
+              </SidebarMenuButton>
+            </SidebarMenuItem>
+          )}
           <SidebarMenuItem>
             <SidebarMenuButton
               aria-label="Settings"

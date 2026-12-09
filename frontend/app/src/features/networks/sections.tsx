@@ -6,7 +6,7 @@ import { AdjustPrompt } from "@/features/charts"
 import { withCaption } from "@/lib/directive"
 import type { NetworkDescriptor } from "./kind"
 
-const MapView = lazy(() => import("@/features/networks/map/MapView"))
+const NetworkPreview = lazy(() => import("@/features/networks/map/NetworkPreview"))
 const TablesView = lazy(() => import("@/features/networks/tables/TablesView"))
 
 export function ResultsSection({ entity }: { entity: NetworkDescriptor }) {
@@ -39,7 +39,7 @@ export function ResultsSection({ entity }: { entity: NetworkDescriptor }) {
 }
 
 export function MapSection({ entity }: { entity: NetworkDescriptor }) {
-  return <MapView projectId={entity.projectId} path={entity.path} />
+  return <NetworkPreview projectId={entity.projectId} path={entity.path} />
 }
 
 export function TablesSection({ entity }: { entity: NetworkDescriptor }) {

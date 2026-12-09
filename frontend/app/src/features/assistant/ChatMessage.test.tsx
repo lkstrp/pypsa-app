@@ -501,48 +501,19 @@ describe("inline reference chips in text", () => {
   })
 })
 
-describe("turn thumbs", () => {
-  it("shows no thumbs on a streaming assistant turn", () => {
-    renderTurn({
-      id: "m1",
-      sessionId: "s1",
-      role: "assistant",
-      status: "streaming",
-      parts: [{ type: "text", text: "Working on it" }],
-    })
-
-    expect(screen.queryByRole("button", { name: "Good answer" })).not.toBeInTheDocument()
-    expect(screen.queryByRole("button", { name: "Bad answer" })).not.toBeInTheDocument()
-  })
-
-  it("shows no thumbs on a user turn", () => {
-    renderTurn({
-      id: "m1",
-      sessionId: "s1",
-      role: "user",
-      status: "complete",
-      parts: [{ type: "text", text: "Hi" }],
-    })
-
-    expect(screen.queryByRole("button", { name: "Good answer" })).not.toBeInTheDocument()
-    expect(screen.queryByRole("button", { name: "Bad answer" })).not.toBeInTheDocument()
-  })
-
-  it("shows thumbs on a complete assistant turn", async () => {
+describe("turn actions", () => {
+  it("renders no thumbs on a complete assistant turn", async () => {
     renderTurn(assistantTurn([{ type: "text", text: "The answer" }]))
 
-    expect(await screen.findByRole("button", { name: "Good answer" })).toBeInTheDocument()
-    expect(screen.getByRole("button", { name: "Bad answer" })).toBeInTheDocument()
+    await screen.findByText("The answer")
+    expect(screen.queryByRole("button", { name: "Good answer" })).not.toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: "Bad answer" })).not.toBeInTheDocument()
   })
 
-  it("renders no footer at all without a feedback inbox for an otherwise-empty complete turn", async () => {
-    renderTurn(assistantTurn([]), {
-      auth: { version: { feedback_inbox: false } },
-    })
+  it("renders no footer at all for an otherwise-empty complete turn", async () => {
+    renderTurn(assistantTurn([]))
 
-    await waitFor(() =>
-      expect(screen.queryByRole("button", { name: "Good answer" })).not.toBeInTheDocument(),
-    )
+    await waitFor(() => expect(screen.queryByRole("button")).not.toBeInTheDocument())
     expect(document.querySelector('[data-slot="ai-turn-actions"]')).toBeNull()
   })
 })
@@ -605,5 +576,29 @@ describe("ChatMessage budget refusal", () => {
     expect(screen.queryByRole("button", { name: "Retry" })).toBeNull()
     await userEvent.click(screen.getByRole("button", { name: "View usage" }))
     expect(useDialogStore.getState().open).toEqual({ kind: "settings", section: "usage" })
+  })
+})
+
+describe("ChatMessage timestamp", () => {
+  let savedTz: string | undefined
+
+  beforeEach(() => {
+    savedTz = process.env.TZ
+    process.env.TZ = "Europe/Berlin"
+  })
+
+  afterEach(() => {
+    if (savedTz === undefined) delete process.env.TZ
+    else process.env.TZ = savedTz
+  })
+
+  it("shows a zone-less server time in the viewer's local time", async () => {
+    renderTurn({
+      ...assistantTurn([{ type: "text", text: "Hi" }]),
+      createdAt: "2025-12-07T10:41:00",
+    })
+    const stamp = await screen.findByText("7 Dec, 11:41")
+    await userEvent.hover(stamp)
+    expect(await screen.findByText("7 Dec 2025, 11:41")).toBeInTheDocument()
   })
 })

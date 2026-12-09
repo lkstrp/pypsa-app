@@ -1,18 +1,20 @@
-/** Selection, sheet and picker state of a map, keyed by map id so the sidebar view and the tab share it. */
+/**
+ * Sheet, legend card and picker state of a map, keyed by map id so the sidebar view and the tab
+ * share it. The selected layer is the map's one selection in tab scratch (`use-map-layers`).
+ */
 import { useEffect } from "react"
 import { create } from "zustand"
 
 export type MapPicker = null | { mode: "add" } | { mode: "repair"; layerId: string }
 
 interface MapUiState {
-  selected: string | null
   sheet: boolean
   /** Whether the canvas legend card is expanded. */
   legend: boolean
   picker: MapPicker
 }
 
-const IDLE: MapUiState = { selected: null, sheet: false, legend: true, picker: null }
+const IDLE: MapUiState = { sheet: false, legend: true, picker: null }
 
 export const useMapUiStore = create<{
   byMap: Record<string, MapUiState>
@@ -40,15 +42,15 @@ const patch = (mapId: string, next: Partial<MapUiState>) =>
     byMap: { ...s.byMap, [mapId]: { ...(s.byMap[mapId] ?? IDLE), ...next } },
   }))
 
+/** Expands the map's legend card, as a newly selected layer shows it. */
+export const expandLegend = (mapId: string) => patch(mapId, { legend: true })
+
 export function useMapUi(mapId: string) {
   const state = useMapUiStore((s) => s.byMap[mapId]) ?? IDLE
   return {
     ...state,
-    select: (id: string | null) => patch(mapId, { selected: id }),
     setSheet: (sheet: boolean) => patch(mapId, { sheet }),
     setLegend: (legend: boolean) => patch(mapId, { legend }),
-    /** A canvas pick: the layer becomes the selected one and its legend card opens; the sheet stays. */
-    pick: (id: string) => patch(mapId, { selected: id, legend: true }),
     openPicker: (picker: Exclude<MapPicker, null>) => patch(mapId, { picker }),
     closePicker: () => patch(mapId, { picker: null }),
   }

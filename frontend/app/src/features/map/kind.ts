@@ -14,7 +14,7 @@ import {
 import { showDialog } from "@/stores/dialogs"
 import type { ExplorerCtx, RowMenuItem, TabKind } from "@/workspace"
 import { hasDraft, renameDraft, useMapDoc } from "./doc"
-import { MAP_TAB_FIELDS } from "./fields"
+import { MAP_TAB_FIELDS, MAP_TAB_SCRATCH } from "./fields"
 
 export type MapDescriptor = { kind: "map"; projectId: string; mapId: string }
 
@@ -46,6 +46,7 @@ export const MAP_KIND = {
       id: "layers",
       label: "Layers",
       fields: MAP_TAB_FIELDS,
+      scratch: MAP_TAB_SCRATCH,
       component: lazy(() => import("./MapTab")),
     },
   ],

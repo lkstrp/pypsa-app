@@ -17,6 +17,7 @@ from typing import Any
 import pytest
 from limits.aio.storage import memory as limits_memory
 
+from tests.support.feedback_sink import stub_sink  # noqa: F401
 from tests.support.guest_image import default_guest_image, is_path_like
 from tests.support.shard import pytest_collection_modifyitems  # noqa: F401
 from tests.support.vm import guest_image, microvm_runtime  # noqa: F401

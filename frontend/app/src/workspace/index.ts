@@ -81,7 +81,7 @@ export {
   useTabEntry,
   useTabField,
 } from "./hooks"
-export { TabProvider } from "./TabProvider"
+export { FocusedTabProvider, TabProvider } from "./TabProvider"
 export { clearDirty, closeOthers, closeTab, isDirtyKey, markDirty, removeProject } from "./close"
 export { UrlSync } from "./UrlSync"
 export { EditorArea } from "./EditorArea"

@@ -99,15 +99,19 @@ export const RUN_KIND = {
       const { data } = useProjectRuns(projectId, { enabled: runsEnabled })
       return { items: data?.data, unavailable: !runsEnabled }
     },
+    statusWords: { running: "running", noun: "run" },
     rowOf: (r, projectId) => ({
       desc: { kind: "run", runId: r.id, projectId },
       label: runLabel(r.configfile, r.workflow),
       icon: createElement(RunStatusDot, { status: r.status, cancelling: r.cancelling }),
-      status: !isTerminalRun(r.status)
-        ? "active"
-        : r.status === "FAILED" || r.status === "CRASHED"
-          ? "failed"
-          : undefined,
+      status:
+        r.status === "QUEUED"
+          ? "queued"
+          : !isTerminalRun(r.status)
+            ? "running"
+            : r.status === "FAILED" || r.status === "CRASHED"
+              ? "failed"
+              : undefined,
       trailing: createElement(
         "span",
         { className: "text-2xs text-muted-foreground" },

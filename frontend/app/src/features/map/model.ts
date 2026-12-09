@@ -1,28 +1,26 @@
+import type { ComponentType } from "react"
 import type { MapSpec } from "@/lib/api/types"
-import type { BuiltLayer, LayerInstance, LayerSource } from "./layers/contract"
+import type { HoverProps, LayerInstance, LayerSource, LayerView } from "./layers/contract"
 import type { LayerHover, LayerLegend } from "./layers/presentation"
 import type { ResolvedLayer } from "./layers/resolve"
 import { layerName } from "./spec"
-
-export interface LayerRow {
-  entryId: string
-  title: string
-  file: string
-  origin: string
-  hidden: boolean
-  opacity: number
-  legend: LayerLegend | null
-  stateText: string | null
-  layer: BuiltLayer | null
-  /** The instance behind the row, for the type's controls. */
-  instance: LayerInstance
-}
 
 export interface HoverBlock {
   entryId: string
   title: string
   file: string
   hover: LayerHover
+  /** The type's own hover body and the view it reads, when the type has one. */
+  custom?: {
+    Body: ComponentType<HoverProps<unknown, unknown, unknown>>
+    view: LayerView<unknown, unknown, unknown>
+  }
+}
+
+function stateTextOf(state: ResolvedLayer["state"]): string | null {
+  if (state.kind === "state") return state.text
+  if (state.kind === "missing") return `${state.path} is missing`
+  return state.kind === "ready" ? (state.notice?.text ?? null) : null
 }
 
 /** One row of the layers list, top-first. */
@@ -38,6 +36,8 @@ export interface LayerRowModel {
   opacity: number
   legend: LayerLegend | null
   instance: LayerInstance
+  /** Set when the layer is not drawn at the clock's time: "No data at <clock>, showing <shown>". */
+  note?: string
 }
 
 /** The spec's layers as instances, bottom-first. */
@@ -55,7 +55,11 @@ export function specInstances(spec: MapSpec): LayerInstance[] {
 }
 
 /** The spec's layers as list rows, top-first (the reverse of draw order). */
-export function layerRows(spec: MapSpec, resolved: ResolvedLayer[]): LayerRowModel[] {
+export function layerRows(
+  spec: MapSpec,
+  resolved: ResolvedLayer[],
+  notes: Record<string, string> = {},
+): LayerRowModel[] {
   const byId = new Map(resolved.map((r) => [r.instance.id, r]))
   return (spec.layers ?? [])
     .map((layer): LayerRowModel => {
@@ -75,15 +79,11 @@ export function layerRows(spec: MapSpec, resolved: ResolvedLayer[]): LayerRowMod
         type: layer.type,
         hidden: !layer.visible,
         status,
-        stateText:
-          state.kind === "state"
-            ? state.text
-            : state.kind === "missing"
-              ? `${state.path} is missing`
-              : null,
+        stateText: stateTextOf(state),
         opacity: r.opacity,
         legend: r.built?.legend ?? null,
         instance: r.instance,
+        ...(notes[layer.id] ? { note: notes[layer.id] } : {}),
       }
     })
     .reverse()

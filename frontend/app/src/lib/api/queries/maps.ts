@@ -163,10 +163,11 @@ export async function createMap(
   qc: QueryClient,
   projectId: string,
   name?: string,
+  spec?: MapSpec,
 ): Promise<MapResponse> {
   const map = unwrapSchema<MapResponse>(
     await api.POST("/api/v1/maps/", {
-      body: { project_id: projectId, name: name ?? "Untitled map" },
+      body: { project_id: projectId, name: name ?? "Untitled map", ...(spec ? { spec } : {}) },
     }),
   )
   qc.setQueryData(mapKeys.detail(map.id), map)

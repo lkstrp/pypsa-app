@@ -89,7 +89,7 @@ def default_for_docs(field: FieldInfo) -> str | None:
 def is_commented(field: FieldInfo) -> bool:
     dep = get_extra(field, "depends_on")
     if not dep:
-        return field.default is None
+        return default_for_env(field) is None
     dep_field = Settings.model_fields.get(dep)
     return dep_field and dep_field.default in (None, False)
 

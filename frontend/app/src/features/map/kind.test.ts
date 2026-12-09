@@ -26,10 +26,11 @@ describe("MAP_KIND", () => {
     expect(resolveTab("/projects/p/maps/m1")?.desc).toEqual(desc)
   })
 
-  it("has one Layers section carrying only the camera", () => {
+  it("has one Layers section carrying the camera and the clock", () => {
     expect(MAP_KIND.sections.map((s) => [s.id, s.label])).toEqual([["layers", "Layers"]])
     expect(MAP_KIND.sections[0].fields.map((f) => [f.name, f.history])).toEqual([
       ["cam", "replace"],
+      ["t", "replace"],
     ])
   })
 

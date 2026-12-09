@@ -96,15 +96,18 @@ _ALICE = SimpleNamespace(id="user-uuid", username="alice")
 
 
 @pytest.mark.parametrize(
-    ("user", "cf_ip", "client_host", "trust_cf", "expected"),
+    ("user", "run_id", "cf_ip", "client_host", "trust_cf", "expected"),
     [
-        (_ALICE, None, "10.0.0.1", False, "user:user-uuid"),
-        (None, None, "10.0.0.9", False, "ip:10.0.0.9"),
+        (_ALICE, None, None, "10.0.0.1", False, "user:user-uuid"),
+        (_ALICE, "run-1", None, "10.0.0.1", False, "user:user-uuid"),
+        (None, "run-1", None, "10.0.0.9", False, "run:run-1"),
+        (None, None, None, "10.0.0.9", False, "ip:10.0.0.9"),
     ],
-    ids=["user", "anon"],
+    ids=["user", "user-with-run", "run", "anon"],
 )
 def test_rate_limit_key(
     user: object | None,
+    run_id: str | None,
     cf_ip: str | None,
     client_host: str | None,
     expected: str,
@@ -113,7 +116,7 @@ def test_rate_limit_key(
 ) -> None:
     settings_override(mode="server", trust_cloudflare_ip=trust_cf)
     req = _fake_request(user=user, client_host=client_host, cf_ip=cf_ip)
-    assert rate_limit_key(req, user) == expected
+    assert rate_limit_key(req, user, run_id) == expected
 
 
 # --- limits-based dependency functions over the HTTP boundary ---

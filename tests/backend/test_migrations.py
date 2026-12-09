@@ -115,18 +115,18 @@ _DROP_SCRATCH = """\
         batch_op.drop_column("scratch")"""
 
 
-def _next_ids() -> tuple[str, str]:
-    """The two revision ids after the real head."""
-    head = int(_current_head())
-    return f"{head + 1:04d}", f"{head + 2:04d}"
+def _synthetic_ids() -> tuple[str, str]:
+    """The two revision ids after the real head, for the synthetic chain."""
+    n = int(_current_head())
+    return f"{n + 1:04d}", f"{n + 2:04d}"
 
 
 def _synthetic_chain(tmp_path: Path, upgrade_second: str) -> Path:
     """Copy the alembic dir, append a revision adding a users column and one
-    running ``upgrade_second``, and return the copy. Dropping the column in the
-    second keeps head on the ORM.
+    after it, and return the copy. The second dropping the column keeps head
+    on the ORM.
     """
-    first, second = _next_ids()
+    first, second = _synthetic_ids()
     alembic_dir = tmp_path / "alembic"
     shutil.copytree(
         _ALEMBIC_DIR, alembic_dir, ignore=shutil.ignore_patterns("__pycache__")
@@ -144,8 +144,8 @@ def _synthetic_chain(tmp_path: Path, upgrade_second: str) -> Path:
 def test_a_chained_database_upgrades_to_head_keeping_its_rows(
     db_engine: Engine, tmp_path: Path
 ) -> None:
+    first, second = _synthetic_ids()
     alembic_dir = _synthetic_chain(tmp_path, _DROP_SCRATCH)
-    first, second = _next_ids()
     command.upgrade(migrations._config(alembic_dir), first)
     with new_session() as db:
         user = User(username="kept")
@@ -173,11 +173,13 @@ def test_a_chained_database_upgrades_to_head_keeping_its_rows(
 def test_a_failing_revision_stops_the_upgrade_at_the_previous_stamp(
     db_engine: Engine, tmp_path: Path
 ) -> None:
-    alembic_dir = _synthetic_chain(tmp_path, '    raise RuntimeError("it is broken")')
-    first, _ = _next_ids()
+    first, _ = _synthetic_ids()
+    alembic_dir = _synthetic_chain(
+        tmp_path, '    raise RuntimeError("second is broken")'
+    )
     command.upgrade(migrations._config(alembic_dir), first)
 
-    with pytest.raises(RuntimeError, match="it is broken"):
+    with pytest.raises(RuntimeError, match="second is broken"):
         run_migrations(alembic_dir)
 
     assert _stamp(db_engine) == first
@@ -449,7 +451,7 @@ def _map_entry(project_id: uuid.UUID, position: int, definition: dict) -> BoardE
 def test_map_board_entries_become_one_map_document_per_project(
     db_engine: Engine,
 ) -> None:
-    command.upgrade(migrations._config(), "0087")
+    command.upgrade(migrations._config(), "0089")
     with new_session() as db:
         user = User(username="mapper")
         with_map = Project(name="with map")
@@ -537,3 +539,25 @@ def test_map_board_entries_become_one_map_document_per_project(
         assert stored is not None
         parts = AgentMessageParts.model_validate(stored.parts).parts
         assert [p.type for p in parts] == ["text", "text"]
+
+
+def test_0088_refuses_emails_that_differ_only_by_case(db_engine: Engine) -> None:
+    command.upgrade(migrations._config(), "0087")
+    with new_session() as db:
+        db.add_all(
+            [
+                User(username="a", email="Alice@example.com"),
+                User(username="b", email="alice@example.com"),
+                User(username="c", email="bob@example.com"),
+            ]
+        )
+        db.commit()
+
+    with pytest.raises(RuntimeError, match="differ only by case") as excinfo:
+        run_migrations()
+
+    message = str(excinfo.value)
+    assert "Alice@example.com" in message
+    assert "alice@example.com" in message
+    assert "bob@example.com" not in message
+    assert _stamp(db_engine) == "0087"

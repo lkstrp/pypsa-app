@@ -14,6 +14,7 @@ import { useMapDocStore } from "./doc"
 import { layerSpecOf } from "./layer-fixture"
 import { useMapUiStore } from "./ui"
 import LayersView from "./LayersView"
+import { InMapTab, activeLayer, seedMapTab } from "./tab-fixture"
 
 const modules = import.meta.glob<ChartRenderResponse>("@/features/charts/gallery/fixtures/*.json", {
   eager: true,
@@ -53,10 +54,16 @@ function setup(
     if (opts.missing?.includes(name)) return { state: "missing", path: source.path }
     return { state: "ready", hash: "fresh", chart: fixture(name) }
   })
-  renderApp(<LayersView desc={{ kind: "map", projectId: "p1", mapId: "m1" }} />, {
-    stub: http,
-    client: testQueryClient(),
-  })
+  seedMapTab()
+  renderApp(
+    <InMapTab>
+      <LayersView desc={{ kind: "map", projectId: "p1", mapId: "m1" }} />
+    </InMapTab>,
+    {
+      stub: http,
+      client: testQueryClient(),
+    },
+  )
 }
 
 const rowOf = (name: string) => screen.getByText(name).closest("[role=button]") as HTMLElement
@@ -81,7 +88,7 @@ describe("LayersView", () => {
     )
     expect(rows[0]!.textContent).toContain("geometry.points")
     await userEvent.click(rowOf("grid.cells"))
-    expect(useMapUiStore.getState().byMap.m1!.selected).toBe("e-grid.cells")
+    expect(activeLayer()).toBe("e-grid.cells")
     expect(rowOf("grid.cells")).toHaveAttribute("aria-current", "true")
   })
 

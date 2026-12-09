@@ -121,23 +121,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/admin/feedback": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** List Feedback */
-        get: operations["list_feedback_api_v1_admin_feedback_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/admin/projects": {
         parameters: {
             query?: never;
@@ -583,24 +566,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/agent/sessions/{session_id}/messages/{message_id}/feedback": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        /** Rate */
-        put: operations["rate_api_v1_agent_sessions__session_id__messages__message_id__feedback_put"];
-        post?: never;
-        /** Clear */
-        delete: operations["clear_api_v1_agent_sessions__session_id__messages__message_id__feedback_delete"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/agent/sessions/{session_id}/messages/{message_id}/regenerate": {
         parameters: {
             query?: never;
@@ -815,7 +780,7 @@ export interface paths {
         put?: never;
         /**
          * Register
-         * @description Register a pending account awaiting admin approval.
+         * @description Register an account, or email a verification link if required.
          */
         post: operations["register_api_v1_auth_register_post"];
         delete?: never;
@@ -841,6 +806,46 @@ export interface paths {
          *     database still reaches setup. A federated admin does count.
          */
         post: operations["setup_api_v1_auth_setup_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/verify": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Verify
+         * @description Confirm a pending signup. Opens no session, the user signs in afterwards.
+         */
+        post: operations["verify_api_v1_auth_verify_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/verify/resend": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Resend Verification
+         * @description Send a new link for a waiting signup, answering alike whether one exists.
+         */
+        post: operations["resend_verification_api_v1_auth_verify_resend_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -883,7 +888,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Submit */
+        /**
+         * Submit
+         * @description Forward the report to the console; its status and JSON body come back as-is.
+         */
         post: operations["submit_api_v1_feedback_post"];
         delete?: never;
         options?: never;
@@ -2567,8 +2575,6 @@ export interface components {
             parts_seq: string;
             /** Prompt Id */
             prompt_id?: string | null;
-            /** Rating */
-            rating?: (1 | -1) | null;
             /**
              * Role
              * @enum {string}
@@ -2808,6 +2814,19 @@ export interface components {
             /** Values */
             values: string[];
         };
+        /** ApiFailure */
+        ApiFailure: {
+            /** At */
+            at: string;
+            /** Method */
+            method: string;
+            /** Path */
+            path: string;
+            /** Request Id */
+            request_id?: string | null;
+            /** Status */
+            status: number;
+        };
         /**
          * AskPart
          * @description A batch of questions, drawn as cards after the assistant's text.
@@ -2894,6 +2913,8 @@ export interface components {
             registration_approval: boolean;
             /** Registration Enabled */
             registration_enabled: boolean;
+            /** Registration Verify Email */
+            registration_verify_email: boolean;
             /** Setup Required */
             setup_required: boolean;
         };
@@ -3403,6 +3424,15 @@ export interface components {
             /** Message */
             message: string;
         };
+        /** ClientError */
+        ClientError: {
+            /** At */
+            at: string;
+            /** Kind */
+            kind: string;
+            /** Message */
+            message: string;
+        };
         /**
          * CloneRefPart
          * @description A watched workflow clone's settled outcome, as the parent session
@@ -3818,7 +3848,7 @@ export interface components {
         DispatchQuery: {
             /**
              * Carrier
-             * @description The carrier to draw; the source picks one if unset.
+             * @description The carrier to draw. Unset, storage picks the one that cycles most and generator draws every technology that feeds the power buses.
              */
             carrier?: string | null;
             /**
@@ -3858,11 +3888,19 @@ export interface components {
          *
          *     `series_specs` is keyed by series value, `reference_lines` draws on the
          *     plot, and `layout` "stacked" puts primary-axis series in an upper grid and
-         *     secondary-axis series in a lower one sharing x.
+         *     secondary-axis series in a lower one sharing x. `facet_axes` "own" gives
+         *     each panel its own value axis (panels of different sizes, such as sectors),
+         *     "shared" one axis for all so the panels compare.
          */
         Encoding: {
             /** Facet */
             facet?: string | null;
+            /**
+             * Facet Axes
+             * @default shared
+             * @enum {string}
+             */
+            facet_axes: "shared" | "own";
             /**
              * Layout
              * @default overlay
@@ -3887,127 +3925,62 @@ export interface components {
         };
         /** @enum {string} */
         FailureKind: "budget" | "provider" | "timeout" | "refused" | "workdir";
-        /**
-         * FeedbackAdminResponse
-         * @description One feedback row as the admin listing sees it, with the rater's
-         *     username and the ratings-only conversation snapshot.
-         */
-        FeedbackAdminResponse: {
-            /** Comment */
-            comment: string | null;
-            /** Context */
-            context: {
-                [key: string]: unknown;
-            };
-            /**
-             * Created At
-             * Format: date-time
-             */
-            created_at: string;
-            /**
-             * Id
-             * Format: uuid
-             */
-            id: string;
-            /**
-             * Kind
-             * @enum {string}
-             */
-            kind: "rating" | "bug" | "idea" | "other";
-            /** Message Id */
-            message_id: string | null;
-            /** Rating */
-            rating: number | null;
+        /** FeedbackDiagnostics */
+        FeedbackDiagnostics: {
+            /** Api Failures */
+            api_failures?: components["schemas"]["ApiFailure"][];
+            /** Client Errors */
+            client_errors?: components["schemas"]["ClientError"][];
             /** Snapshot */
-            snapshot: {
+            snapshot?: {
                 [key: string]: unknown;
             } | null;
-            /** Tags */
-            tags: string[];
-            /**
-             * User Id
-             * Format: uuid
-             */
-            user_id: string;
-            /** Username */
-            username: string;
         };
         /**
-         * FeedbackContext
-         * @description Where feedback was raised from, captured client-side at submit time.
+         * FeedbackImage
+         * @description One screenshot: base64 `data`, capped at the dialog's 2 MiB per image.
          */
-        FeedbackContext: {
-            /** App Version */
-            app_version: string;
+        FeedbackImage: {
+            /** Data */
+            data: string;
             /**
-             * Mode
+             * Media Type
              * @enum {string}
              */
-            mode: "local" | "server";
-            /** Route */
-            route: string;
-            /** Session Id */
-            session_id?: string | null;
-            /** User Agent */
-            user_agent: string;
+            media_type: "image/png" | "image/jpeg";
+            /** Name */
+            name: string;
         };
         /**
-         * FeedbackCreate
-         * @description A general report (bug, idea, or other), not tied to a message.
+         * FeedbackReport
+         * @description The body of the app's `POST /feedback`, sent by the Send feedback dialog.
          */
-        FeedbackCreate: {
+        FeedbackReport: {
             /** Comment */
             comment: string;
-            context: components["schemas"]["FeedbackContext"];
+            /** Contact */
+            contact?: string | null;
+            context: components["schemas"]["FeedbackReportContext"];
+            diagnostics?: components["schemas"]["FeedbackDiagnostics"];
+            /** Images */
+            images?: components["schemas"]["FeedbackImage"][];
             /**
              * Kind
              * @enum {string}
              */
             kind: "bug" | "idea" | "other";
         };
-        /** FeedbackListResponse */
-        FeedbackListResponse: {
-            /** Data */
-            data: components["schemas"]["FeedbackAdminResponse"][];
-            meta: components["schemas"]["ListMeta"];
-        };
         /**
-         * FeedbackResponse
-         * @description One feedback row as its own author sees it, no snapshot or username.
+         * FeedbackReportContext
+         * @description Where the report came from, as the client states it.
          */
-        FeedbackResponse: {
-            /** Comment */
-            comment: string | null;
-            /** Context */
-            context: {
-                [key: string]: unknown;
-            };
-            /**
-             * Created At
-             * Format: date-time
-             */
-            created_at: string;
-            /**
-             * Id
-             * Format: uuid
-             */
-            id: string;
-            /**
-             * Kind
-             * @enum {string}
-             */
-            kind: "rating" | "bug" | "idea" | "other";
-            /** Message Id */
-            message_id: string | null;
-            /** Rating */
-            rating: number | null;
-            /** Tags */
-            tags: string[];
-            /**
-             * User Id
-             * Format: uuid
-             */
-            user_id: string;
+        FeedbackReportContext: {
+            /** Route */
+            route: string;
+            /** Session Id */
+            session_id?: string | null;
+            /** User Agent */
+            user_agent: string;
         };
         /** @enum {string} */
         FigureOrigin: "catalogue" | "asked" | "adjusted" | "added";
@@ -4887,6 +4860,8 @@ export interface components {
             /** Basemap */
             basemap?: string | null;
             camera?: components["schemas"]["MapCamera"] | null;
+            /** Clock */
+            clock?: string | null;
             /** Layers */
             layers?: components["schemas"]["MapLayer"][];
             /**
@@ -5625,25 +5600,6 @@ export interface components {
             values: string[];
         };
         /**
-         * RatingRequest
-         * @description A thumbs rating on one assistant message. The message and rater come
-         *     from the route path and session, never the body.
-         */
-        RatingRequest: {
-            /** Comment */
-            comment?: string | null;
-            /**
-             * Rating
-             * @enum {integer}
-             */
-            rating: 1 | -1;
-            /**
-             * Tags
-             * @default []
-             */
-            tags: ("not_factual" | "ignored_instructions" | "wrong_data" | "too_long" | "other")[];
-        };
-        /**
          * RecordProfile
          * @description What a record holds, as far as choosing charts for it needs.
          */
@@ -5754,6 +5710,17 @@ export interface components {
             password: string;
             /** Username */
             username: string;
+        };
+        /**
+         * RegisterResponse
+         * @description What register did. No user data returns before the address is verified.
+         */
+        RegisterResponse: {
+            /**
+             * Outcome
+             * @enum {string}
+             */
+            outcome: "verify_email" | "pending" | "active";
         };
         /**
          * ReportAppend
@@ -5880,6 +5847,17 @@ export interface components {
              * Format: date-time
              */
             updated_at: string;
+        };
+        /**
+         * ResendVerificationRequest
+         * @description Body for asking for a fresh verification link.
+         */
+        ResendVerificationRequest: {
+            /**
+             * Email
+             * Format: email
+             */
+            email: string;
         };
         /** @enum {string} */
         Resource: "runs" | "session" | "project-contents" | "workflow" | "workdir" | "networks" | "reports" | "boards" | "study";
@@ -6210,6 +6188,8 @@ export interface components {
              * Format: uuid
              */
             project_id: string;
+            /** Publish Conflicts */
+            publish_conflicts?: string[] | null;
             /** Published */
             published?: boolean | null;
             /** Pull */
@@ -6347,7 +6327,8 @@ export interface components {
             networks: string[];
             /**
              * @default {
-             *       "threshold": 0.01
+             *       "merge_chains": true,
+             *       "threshold": 0.02
              *     }
              */
             query: components["schemas"]["SankeyQuery"];
@@ -6395,7 +6376,8 @@ export interface components {
         };
         /**
          * SankeyNode
-         * @description A sankey node: its unique name and the dimension and id it is coloured by.
+         * @description A sankey node: its unique name and the dimension and id it is coloured
+         *     by; `members` are the nodes a one-to-one chain merged into it.
          */
         SankeyNode: {
             /**
@@ -6405,6 +6387,8 @@ export interface components {
             dimension: "carrier" | "bus_carrier";
             /** Id */
             id: string;
+            /** Members */
+            members?: string[];
             /** Name */
             name: string;
         };
@@ -6419,9 +6403,15 @@ export interface components {
              */
             bus_carrier?: string | null;
             /**
+             * Merge Chains
+             * @description Draw a one-to-one chain (a supply and its bus, a bus and its only load) as one node; false draws every step. A focused chart never merges.
+             * @default true
+             */
+            merge_chains: boolean;
+            /**
              * Threshold
-             * @description Flows under this share of the total flow are left out.
-             * @default 0.01
+             * @description Flows under this share of their bus carrier's throughput are pooled into one `other supply` / `other use` node per bus carrier, and a pool still under it is left out with a note; bus carriers under this share of the largest fold into their neighbours. 0 draws every flow.
+             * @default 0.02
              */
             threshold: number;
             /** @description Restrict the balance to a snapshot range. */
@@ -6547,6 +6537,25 @@ export interface components {
             member_lookup: boolean;
         };
         /**
+         * SnapshotEntry
+         * @description An empty folder or an in-project symlink of a snapshot, no blob behind it.
+         */
+        SnapshotEntry: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "dir" | "link";
+            /** Mode */
+            mode?: number | null;
+            /** Mtime Ns */
+            mtime_ns?: number | null;
+            /** Path */
+            path: string;
+            /** Target */
+            target?: string | null;
+        };
+        /**
          * SnapshotFile
          * @description One file of a snapshot with the metadata that restores it.
          */
@@ -6579,6 +6588,11 @@ export interface components {
              * @enum {string}
              */
             cause: "run" | "turn" | "upload" | "write" | "backfill";
+            /**
+             * Entries
+             * @default []
+             */
+            entries: components["schemas"]["SnapshotEntry"][];
             /** Files */
             files: components["schemas"]["SnapshotFile"][];
             /** Message Id */
@@ -6599,6 +6613,11 @@ export interface components {
          * @description The version now current for the request, ``written`` false for a replay.
          */
         SnapshotPublished: {
+            /**
+             * Conflicts
+             * @default []
+             */
+            conflicts: string[];
             /**
              * Merged
              * @default false
@@ -6625,6 +6644,8 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
+            /** Entries */
+            entries: components["schemas"]["SnapshotEntry"][];
             /** Files */
             files: components["schemas"]["SnapshotFile"][];
             /** Message Id */
@@ -6734,12 +6755,12 @@ export interface components {
             } | null;
             /**
              * Facet
-             * @description Split into small multiples, one panel per value of `network` or a groupby column.
+             * @description Split into small multiples, one panel per value of `network` or a groupby column; `sector` reads bus_carrier as its sector, one panel and value axis per sector.
              */
             facet?: string | null;
             /**
              * Fold
-             * @description Keep the top n series (or x values, without a series) by absolute total and sum the rest into one `Other`. For additive metrics only.
+             * @description Keep the top n series (or x values, without a series) by size (the sum of their magnitudes; on a facet, their largest share of a panel) and sum the rest into one `Other`. For additive metrics only.
              */
             fold?: number | null;
             /**
@@ -7339,6 +7360,27 @@ export interface components {
             /** Error Type */
             type: string;
         };
+        /**
+         * VerifyRequest
+         * @description Body for confirming a pending signup with the emailed token and its password.
+         */
+        VerifyRequest: {
+            /** Password */
+            password: string;
+            /** Token */
+            token: string;
+        };
+        /**
+         * VerifyResponse
+         * @description The status of the account a confirmed signup created.
+         */
+        VerifyResponse: {
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "pending" | "active";
+        };
         /** VersionResponse */
         VersionResponse: {
             /**
@@ -7355,8 +7397,8 @@ export interface components {
             billing: boolean;
             /** Currency */
             currency: string;
-            /** Feedback Inbox */
-            feedback_inbox: boolean;
+            /** Feedback Enabled */
+            feedback_enabled: boolean;
             /** Instance Settings */
             instance_settings: ("admin_page" | "settings_dialog") | null;
             /** Local Files */
@@ -7685,43 +7727,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RedisStatsResponse"];
-                };
-            };
-        };
-    };
-    list_feedback_api_v1_admin_feedback_get: {
-        parameters: {
-            query?: {
-                offset?: number;
-                limit?: number;
-                sort_by?: string | null;
-                sort_dir?: ("asc" | "desc") | null;
-                /** @description JSON-encoded FilterAst (see backend.listing). */
-                filter_q?: string | null;
-                after?: string | null;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["FeedbackListResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -8624,72 +8629,6 @@ export interface operations {
             };
         };
     };
-    rate_api_v1_agent_sessions__session_id__messages__message_id__feedback_put: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                session_id: string;
-                message_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["RatingRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["FeedbackResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    clear_api_v1_agent_sessions__session_id__messages__message_id__feedback_delete: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                session_id: string;
-                message_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
     regenerate_message_api_v1_agent_sessions__session_id__messages__message_id__regenerate_post: {
         parameters: {
             query?: never;
@@ -8989,7 +8928,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["UserResponse"];
+                    "application/json": components["schemas"]["RegisterResponse"];
                 };
             };
             /** @description Validation Error */
@@ -9023,6 +8962,72 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UserResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    verify_api_v1_auth_verify_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VerifyRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VerifyResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    resend_verification_api_v1_auth_verify_resend_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResendVerificationRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MessageResponse"];
                 };
             };
             /** @description Validation Error */
@@ -9078,17 +9083,17 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["FeedbackCreate"];
+                "application/json": components["schemas"]["FeedbackReport"];
             };
         };
         responses: {
             /** @description Successful Response */
-            201: {
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["FeedbackResponse"];
+                    "application/json": unknown;
                 };
             };
             /** @description Validation Error */

@@ -159,6 +159,47 @@ describe("SidebarExplorer", () => {
     expect(path()).toBe("/projects/A")
   })
 
+  describe("heading status marker", () => {
+    /** The Runs heading bar, once the runs list has loaded. */
+    const runsBar = async (firstRun: string) => {
+      await screen.findByRole("button", { name: new RegExp(firstRun) })
+      return screen.getByRole("button", { name: "Runs" }).parentElement!
+    }
+
+    it("names a running run in words and shows it on focus", async () => {
+      renderWithRuns([runRow("r1", "config/a.yaml", undefined, "RUNNING")])
+      const marker = within(await runsBar("a.yaml")).getByRole("status", { name: "1 running" })
+      expect(marker).toHaveTextContent("1")
+      expect(marker.querySelector(".animate-spin")).not.toBeNull()
+
+      act(() => marker.focus())
+      expect(await screen.findByText("1 running")).toBeInTheDocument()
+    })
+
+    it("shows a queued-only section without a spinner", async () => {
+      renderWithRuns([runRow("r1", "config/a.yaml", undefined, "QUEUED")])
+      const marker = within(await runsBar("a.yaml")).getByRole("status", { name: "1 queued" })
+      expect(marker.querySelector(".animate-spin")).toBeNull()
+    })
+
+    it("names a failed newest run, alone and next to a running one", async () => {
+      renderWithRuns([
+        runRow("r1", "config/a.yaml", "2026-01-02T00:00:00Z", "FAILED"),
+        runRow("r2", "config/b.yaml", "2026-01-01T00:00:00Z", "RUNNING"),
+      ])
+      within(await runsBar("a.yaml")).getByRole("status", { name: "1 running · Latest run failed" })
+      cleanup()
+
+      renderWithRuns([runRow("r1", "config/a.yaml", undefined, "FAILED")])
+      within(await runsBar("a.yaml")).getByRole("status", { name: "Latest run failed" })
+    })
+
+    it("draws no marker on a clean history", async () => {
+      renderWithRuns([runRow("r1", "config/a.yaml")])
+      expect(within(await runsBar("a.yaml")).queryByRole("status")).toBeNull()
+    })
+  })
+
   it("shows a New results dot on the row of a tab with an unseen section", async () => {
     routeNetworks([network("n1", "Net one"), network("n2", "Net two")])
     useTabStore.setState({

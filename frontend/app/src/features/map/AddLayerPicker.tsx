@@ -13,6 +13,7 @@ import {
 } from "@/components/ui/command"
 import { Popover, PopoverContent } from "@/components/ui/popover"
 import { useMapSources } from "@/lib/api/queries"
+import { useScratch } from "@/workspace"
 import { useMapDoc } from "./doc"
 import { LAYER_TYPES } from "./layers/registry"
 import { newLayerId, repairSource, addLayer, patchLayer } from "./spec"
@@ -35,7 +36,8 @@ export function AddLayerPicker({
   anchor: RefObject<HTMLElement | null>
 }) {
   const { spec, update } = useMapDoc(mapId)
-  const { picker, closePicker, select, setSheet } = useMapUi(mapId)
+  const { picker, closePicker, setSheet } = useMapUi(mapId)
+  const [, setSelection] = useScratch("layers")
   const { data: sources } = useMapSources(picker ? projectId : undefined)
   const queryClient = useQueryClient()
   const [query, setQuery] = useState("")
@@ -62,10 +64,15 @@ export function AddLayerPicker({
     const layerType = LAYER_TYPES.get(type)
     if (!layerType.initialParams) return
     const params = await layerType.initialParams((p) =>
-      queryClient.fetchQuery({ ...layerType.load(source, p, { projectId }), retry: false }).then(
-        () => true,
-        () => false,
-      ),
+      queryClient
+        .fetchQuery({
+          ...layerType.load(source, p, { projectId, version: undefined }),
+          retry: false,
+        })
+        .then(
+          () => true,
+          () => false,
+        ),
     )
     const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
     if (same(params, defaults)) return
@@ -97,7 +104,7 @@ export function AddLayerPicker({
           visible: true,
         } as never),
       )
-      select(id)
+      setSelection({ active: id, keys: [] })
       setSheet(true)
       void seedParams(id, type, source, defaults)
     }

@@ -88,6 +88,7 @@ def test_scorecard_frame_and_encoding(stats_fixtures: FixtureStore) -> None:
         "series": "indicator",
         "time": False,
         "facet": None,
+        "facet_axes": "shared",
         "series_specs": {},
         "reference_lines": [],
         "layout": "overlay",

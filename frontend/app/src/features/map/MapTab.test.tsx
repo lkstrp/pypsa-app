@@ -16,6 +16,7 @@ import { useMapDocStore } from "./doc"
 import { layerSpecOf } from "./layer-fixture"
 import { useMapUiStore } from "./ui"
 import MapTab from "./MapTab"
+import { activeLayer } from "./tab-fixture"
 
 const canvas = vi.hoisted(() => ({ props: null as MapCanvasProps | null }))
 
@@ -181,7 +182,7 @@ describe("MapTab", () => {
       await waitFor(() => expect(canvas.props?.groups).toHaveLength(2))
       expect(screen.queryByRole("region", { name: "Legend card" })).not.toBeInTheDocument()
       act(() => canvas.props!.onPick(pickOf("e-grid.cells"), { shift: false }))
-      expect(useMapUiStore.getState().byMap.m1?.selected).toBe("e-grid.cells")
+      expect(activeLayer()).toBe("e-grid.cells")
       expect(await screen.findByRole("region", { name: "Legend card" })).toBeInTheDocument()
     })
 
@@ -189,7 +190,7 @@ describe("MapTab", () => {
       two()
       await waitFor(() => expect(canvas.props?.groups).toHaveLength(2))
       act(() => canvas.props!.onPick(null, { shift: false }))
-      expect(useMapUiStore.getState().byMap.m1?.selected ?? null).toBeNull()
+      expect(activeLayer()).toBeNull()
     })
 
     it("reopens a collapsed legend card on a pick and leaves the sheet as it was", async () => {

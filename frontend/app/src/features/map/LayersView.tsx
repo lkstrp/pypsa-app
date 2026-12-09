@@ -17,9 +17,11 @@ import { useMapLayers } from "./use-map-layers"
 export default function LayersView({ desc }: { desc: MapDescriptor }) {
   const { projectId, mapId } = desc
   const { spec, editable, update } = useMapDoc(mapId)
-  const { selected, select, openPicker, closePicker, picker } = useMapUi(mapId)
+  const { openPicker, closePicker, picker } = useMapUi(mapId)
 
-  const { states, rows } = useMapLayers(spec, projectId, editable ? update : undefined)
+  const { map, states, rows } = useMapLayers(spec, projectId, editable ? update : undefined)
+  const selected = map.selection.selection.active
+  const select = map.selection.setActive
   const sourceActions = useSourceActions(mapId)
   const ids = rows.map((r) => r.id)
   const plus = useRef<HTMLButtonElement>(null)
@@ -52,9 +54,9 @@ export default function LayersView({ desc }: { desc: MapDescriptor }) {
     [editable],
   )
 
-  // A selection or picker on a layer that is gone (removed here or by a collaborator) goes with it.
+  // A repair picker on a layer that is gone (removed here or by a collaborator) goes with it; the
+  // selection falls back on its own.
   useEffect(() => {
-    if (spec && selected && !ids.includes(selected)) select(null)
     if (spec && picker?.mode === "repair" && !ids.includes(picker.layerId)) closePicker()
   })
 
@@ -90,10 +92,7 @@ export default function LayersView({ desc }: { desc: MapDescriptor }) {
                       onRename: (name) => update((s) => patchLayer(s, row.id, { name })),
                       onDuplicate: () => update((s) => duplicateLayer(s, row.id)),
                       ...sourceActions(row, state),
-                      onRemove: () => {
-                        update((s) => removeLayer(s, row.id))
-                        if (selected === row.id) select(null)
-                      },
+                      onRemove: () => update((s) => removeLayer(s, row.id)),
                       onMove: (delta) => {
                         const to = ids[i + delta]
                         if (to) place(row.id, to, delta < 0 ? "top" : "bottom")

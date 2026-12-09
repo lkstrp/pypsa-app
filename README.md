@@ -72,7 +72,7 @@ mode with reload and the vite dev server, no Docker. See
 
 ## Contributing
 
-See [AGENTS.md](AGENTS.md) for the rules, commands and the contributor docs.
+See [CONTRIBUTING.md](CONTRIBUTING.md) for setup, the everyday commands and the contributor docs.
 
 ## License
 

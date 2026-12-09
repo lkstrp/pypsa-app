@@ -157,3 +157,89 @@ def test_git_history_is_bundled_and_the_bundle_reused(
         2,
         base.header.bundle_hash,
     )
+
+
+def _fixture_tree(workdir: Path, tmp_path: Path) -> None:
+    put(workdir, "results/2026-12-01/a.csv", b"a")
+    (workdir / "results/plots").mkdir()
+    (workdir / "latest").symlink_to("results/2026-12-01")
+    (workdir / "abs").symlink_to(workdir.resolve() / "results/2026-12-01/a.csv")
+    outside = tmp_path / "outside.txt"
+    outside.write_text("x")
+    (workdir / "out").symlink_to(outside)
+    (workdir / "dangling").symlink_to("nowhere")
+    os.mkfifo(workdir / "pipe")
+
+
+def test_the_body_carries_folders_and_in_project_links(
+    workdir: Path, tier: Path, store: HttpStore, api: FakeStoreApi, tmp_path: Path
+) -> None:
+    _fixture_tree(workdir, tmp_path)
+
+    result = publish(workdir, tier, store, base=None, producer=PRODUCER)
+
+    assert result.written
+    posted = {e["path"]: e for e in api.snapshot_posts[-1]["entries"]}
+    assert set(posted) == {"results/plots", "latest", "abs"}
+    assert posted["results/plots"]["kind"] == "dir"
+    assert posted["latest"]["target"] == "results/2026-12-01"
+    assert posted["abs"]["target"] == "results/2026-12-01/a.csv"
+    assert [f["path"] for f in api.snapshot_posts[-1]["files"]] == [
+        "results/2026-12-01/a.csv"
+    ]
+
+
+def test_skipped_paths_are_listed_with_their_reason_and_the_publish_succeeds(
+    workdir: Path, tier: Path, store: HttpStore, api: FakeStoreApi, tmp_path: Path
+) -> None:
+    _fixture_tree(workdir, tmp_path)
+
+    result = publish(workdir, tier, store, base=None, producer=PRODUCER)
+
+    assert result.version == 1
+    assert {(s.path, s.reason) for s in result.skipped} == {
+        ("out", "outside_root"),
+        ("dangling", "dangling"),
+        ("pipe", "special"),
+    }
+
+
+def test_a_folder_holding_only_a_fifo_stays_a_dir_entry(
+    workdir: Path, tier: Path, store: HttpStore, api: FakeStoreApi
+) -> None:
+    (workdir / "fifos").mkdir()
+    os.mkfifo(workdir / "fifos/pipe")
+
+    result = publish(workdir, tier, store, base=None, producer=PRODUCER)
+
+    assert [e["path"] for e in api.snapshot_posts[-1]["entries"]] == ["fifos"]
+    assert [(s.path, s.reason) for s in result.skipped] == [("fifos/pipe", "special")]
+
+
+def test_a_new_empty_folder_is_the_only_change_that_publishes(
+    workdir: Path, tier: Path, store: HttpStore
+) -> None:
+    put(workdir, "a.txt", b"alpha")
+    publish(workdir, tier, store, base=None, producer=PRODUCER)
+    base = store.snapshot(None)
+    assert base is not None
+    assert not publish(workdir, tier, store, base=base, producer=PRODUCER).written
+
+    (workdir / "empty").mkdir()
+    result = publish(workdir, tier, store, base=base, producer=PRODUCER)
+
+    assert (result.version, result.written) == (2, True)
+    again = store.snapshot(None)
+    assert again is not None
+    assert [e.path for e in again.entries] == ["empty"]
+
+
+def test_the_stores_conflicts_reach_the_result(
+    workdir: Path, tier: Path, store: HttpStore, api: FakeStoreApi
+) -> None:
+    put(workdir, "a.txt", b"alpha")
+    api.conflicts = ["a.txt"]
+
+    result = publish(workdir, tier, store, base=None, producer=PRODUCER)
+
+    assert result.conflicts == ("a.txt",)

@@ -163,7 +163,7 @@ def test_session_view_issues_one_monitor_query(db: Session) -> None:
     engine = get_engine()
     event.listen(engine, "before_cursor_execute", _capture)
     try:
-        view = asyncio.run(session_view(MemorySessionLog(), db, user, session))
+        view = asyncio.run(session_view(MemorySessionLog(), db, session))
     finally:
         event.remove(engine, "before_cursor_execute", _capture)
 
@@ -193,7 +193,7 @@ def test_session_view_reads_the_log_head_before_the_rows(
 
     monkeypatch.setattr(session_view_module, "_view_fields", recording_fields)
 
-    asyncio.run(session_view(RecordingLog(), db, user, session))
+    asyncio.run(session_view(RecordingLog(), db, session))
 
     assert order == ["head", "rows"]
 
@@ -215,7 +215,7 @@ async def test_session_view_shows_a_rename_published_before_the_head(
     log = MemorySessionLog()
     await announce_session(log, session.id)
 
-    view = await session_view(log, db, user, session)
+    view = await session_view(log, db, session)
 
     assert view.name == "new"
 

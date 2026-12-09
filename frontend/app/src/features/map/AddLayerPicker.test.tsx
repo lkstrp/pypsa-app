@@ -12,6 +12,7 @@ import {
 } from "@/test/query-harness"
 import { useMapDocStore } from "./doc"
 import LayersView from "./LayersView"
+import { InMapTab, activeLayer, seedMapTab } from "./tab-fixture"
 import { useMapUiStore } from "./ui"
 
 const SOURCES: MapSources = {
@@ -52,10 +53,16 @@ function setup(layers: MapLayerSpec[]) {
   http.route("/api/v1/maps/m1", map)
   http.route("/api/v1/maps/sources", SOURCES)
   http.route("/api/v1/maps/layers/render", { state: "missing", path: "old.tif" })
-  renderApp(<LayersView desc={{ kind: "map", projectId: "p1", mapId: "m1" }} />, {
-    stub: http,
-    client: testQueryClient(),
-  })
+  seedMapTab()
+  renderApp(
+    <InMapTab>
+      <LayersView desc={{ kind: "map", projectId: "p1", mapId: "m1" }} />
+    </InMapTab>,
+    {
+      stub: http,
+      client: testQueryClient(),
+    },
+  )
 }
 
 const openAdd = async () => {
@@ -81,7 +88,7 @@ describe("AddLayerPicker", () => {
       source: { kind: "file", path: "runs/cf.tif" },
       visible: true,
     })
-    expect(ui().selected).toBe(added.id)
+    expect(activeLayer()).toBe(added.id)
     expect(ui().sheet).toBe(true)
     expect(ui().picker).toBeNull()
   })

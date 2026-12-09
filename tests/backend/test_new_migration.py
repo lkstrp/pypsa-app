@@ -44,13 +44,11 @@ def downgrade() -> None:
 """
 
 
-def _head() -> int:
-    """The number of the real chain's head revision."""
-    return int(_script(REAL_VERSIONS_DIR).get_current_head() or 0)
-
-
-def _drop_avatar(rev: int, down: int) -> str:
-    return _DROP_AVATAR.format(rev=f"{rev:04d}", down=f"{down:04d}")
+def _ids() -> tuple[str, str, str]:
+    """The real head and the two ids after it, for revisions the tests append."""
+    head = _script(REAL_VERSIONS_DIR).get_current_head()
+    assert head is not None
+    return head, f"{int(head) + 1:04d}", f"{int(head) + 2:04d}"
 
 
 def _copy_versions_dir(dst: Path) -> Path:
@@ -92,10 +90,11 @@ def _script(versions_dir: Path) -> ScriptDirectory:
 
 
 def test_a_model_change_appends_a_revision_on_the_head(tmp_path: Path) -> None:
+    head, first, second = _ids()
+    real = {r.revision for r in _script(REAL_VERSIONS_DIR).walk_revisions()}
     versions_dir = _copy_versions_dir(tmp_path / "versions")
-    head = _head()
-    (versions_dir / f"{head + 1:04d}_drop_avatar.py").write_text(
-        _drop_avatar(head + 1, head)
+    (versions_dir / f"{first}_drop_avatar.py").write_text(
+        _DROP_AVATAR.format(rev=first, down=head)
     )
     before = _files(versions_dir)
 
@@ -105,12 +104,10 @@ def test_a_model_change_appends_a_revision_on_the_head(tmp_path: Path) -> None:
     after = _files(versions_dir)
     assert {k: v for k, v in after.items() if k in before} == before
     script = _script(versions_dir)
-    assert {r.revision for r in script.walk_revisions()} == {
-        r.revision for r in _script(REAL_VERSIONS_DIR).walk_revisions()
-    } | {f"{head + 1:04d}", f"{head + 2:04d}"}
-    new = script.get_revision(f"{head + 2:04d}")
+    assert {r.revision for r in script.walk_revisions()} == real | {first, second}
+    new = script.get_revision(second)
     assert new is not None
-    assert new.down_revision == f"{head + 1:04d}"
+    assert new.down_revision == first
     assert Path(result.stdout.strip()).exists()
 
 
@@ -126,10 +123,14 @@ def test_no_model_change_refuses_and_leaves_the_files(tmp_path: Path) -> None:
 
 
 def test_two_heads_refuse_and_leave_the_files(tmp_path: Path) -> None:
+    head, first, second = _ids()
     versions_dir = _copy_versions_dir(tmp_path / "versions")
-    head = _head()
-    (versions_dir / f"{head + 1:04d}_a.py").write_text(_drop_avatar(head + 1, head))
-    (versions_dir / f"{head + 2:04d}_b.py").write_text(_drop_avatar(head + 2, head))
+    (versions_dir / f"{first}_a.py").write_text(
+        _DROP_AVATAR.format(rev=first, down=head)
+    )
+    (versions_dir / f"{second}_b.py").write_text(
+        _DROP_AVATAR.format(rev=second, down=head)
+    )
     before = _files(versions_dir)
 
     result = _run(versions_dir)
@@ -142,16 +143,16 @@ def test_two_heads_refuse_and_leave_the_files(tmp_path: Path) -> None:
 def test_a_generation_that_deletes_a_revision_restores_every_file(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    head, first, _ = _ids()
     versions_dir = _copy_versions_dir(tmp_path / "versions")
-    head = _head()
-    drop_file = versions_dir / f"{head + 1:04d}_drop_avatar.py"
-    drop_file.write_text(_drop_avatar(head + 1, head))
+    added = versions_dir / f"{first}_drop_avatar.py"
+    added.write_text(_DROP_AVATAR.format(rev=first, down=head))
     before = _files(versions_dir)
     real_revision = command.revision
 
     def revision_then_delete(*args: object, **kwargs: object) -> object:
         script = real_revision(*args, **kwargs)  # type: ignore[arg-type]
-        drop_file.unlink()
+        added.unlink()
         return script
 
     monkeypatch.setattr(new_migration.command, "revision", revision_then_delete)

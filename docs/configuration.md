@@ -34,6 +34,8 @@ The Mode column reads `both`, `server` or `local` for the app's own settings, th
 | `SENTRY_ENVIRONMENT` | Sentry environment tag. | `production` | server | boot |
 | `TELEMETRY_LEVEL` | What assistant tracing exports. off exports nothing, whatever the OTEL endpoint says. metadata exports span names, timings, token counts, tool names and salted user and project hashes, no prompt, tool argument, tool result or message content. content also exports that content, for an instance whose users have been told. Any level other than off needs TELEMETRY_SALT. | `off` | both | boot |
 | `TELEMETRY_SALT` | Per-instance secret that keys the user and project id hashes in exported traces. Required when TELEMETRY_LEVEL is not off. | - | both | boot |
+| `FEEDBACK_SINK` | URL of the console feedback route the Send feedback dialog relays to. Local mode defaults to the public console; server mode has no default. Empty turns feedback off. | `https://testbench.pypsa.org/api/feedback` (local), `None` (server) | both | boot |
+| `FEEDBACK_SINK_TOKEN` | Bearer token sent to the feedback sink. Falls back to the Authorization entry of OTEL_EXPORTER_OTLP_HEADERS when FEEDBACK_SINK is set explicitly. | - | both | boot |
 
 ## Database
 
@@ -49,6 +51,7 @@ The Mode column reads `both`, `server` or `local` for the app's own settings, th
 | `SESSION_TTL` | Session time-to-live in seconds (default: 7 days) | `604800` | server | live |
 | `AUTH_REGISTRATION_ENABLED` | Allow self-service account registration in server mode. | `false` | server | live |
 | `AUTH_REGISTRATION_APPROVAL` | Require admin approval before a self-registered account can sign in. Off activates new accounts immediately. | `true` | server | live |
+| `AUTH_REGISTRATION_VERIFY_EMAIL` | Require a self-registering user to confirm their email address before the account is created. Needs SMTP (SMTP_HOST). | `true` | server | live |
 | `OIDC_ISSUER_URL` | OIDC provider issuer URL (e.g. https://accounts.example.com). Enables SSO login when set together with the client id and secret. | - | server | restart |
 | `OIDC_CLIENT_ID` | OIDC client id registered with the provider. | - | server | restart |
 | `OIDC_CLIENT_SECRET` | OIDC client secret registered with the provider. | - | server | restart |
