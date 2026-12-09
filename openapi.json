@@ -9351,6 +9351,20 @@
       "title": "Project Id",
       "type": "string"
      },
+     "publish_conflicts": {
+      "anyOf": [
+       {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Publish Conflicts"
+     },
      "published": {
       "anyOf": [
        {
@@ -10239,6 +10253,63 @@
     "title": "SharingCapabilities",
     "type": "object"
    },
+   "SnapshotEntry": {
+    "description": "An empty folder or an in-project symlink of a snapshot, no blob behind it.",
+    "properties": {
+     "kind": {
+      "enum": [
+       "dir",
+       "link"
+      ],
+      "title": "Kind",
+      "type": "string"
+     },
+     "mode": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Mode"
+     },
+     "mtime_ns": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Mtime Ns"
+     },
+     "path": {
+      "maxLength": 512,
+      "title": "Path",
+      "type": "string"
+     },
+     "target": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Target"
+     }
+    },
+    "required": [
+     "path",
+     "kind"
+    ],
+    "title": "SnapshotEntry",
+    "type": "object"
+   },
    "SnapshotFile": {
     "description": "One file of a snapshot with the metadata that restores it.",
     "properties": {
@@ -10325,6 +10396,14 @@
       ],
       "title": "Cause",
       "type": "string"
+     },
+     "entries": {
+      "default": [],
+      "items": {
+       "$ref": "#/components/schemas/SnapshotEntry"
+      },
+      "title": "Entries",
+      "type": "array"
      },
      "files": {
       "items": {
@@ -10414,6 +10493,14 @@
    "SnapshotPublished": {
     "description": "The version now current for the request, ``written`` false for a replay.",
     "properties": {
+     "conflicts": {
+      "default": [],
+      "items": {
+       "type": "string"
+      },
+      "title": "Conflicts",
+      "type": "array"
+     },
      "merged": {
       "default": false,
       "title": "Merged",
@@ -10467,6 +10554,13 @@
       "format": "date-time",
       "title": "Created At",
       "type": "string"
+     },
+     "entries": {
+      "items": {
+       "$ref": "#/components/schemas/SnapshotEntry"
+      },
+      "title": "Entries",
+      "type": "array"
      },
      "files": {
       "items": {
@@ -10554,7 +10648,8 @@
      "message_id",
      "cause",
      "created_at",
-     "files"
+     "files",
+     "entries"
     ],
     "title": "SnapshotResponse",
     "type": "object"

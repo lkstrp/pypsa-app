@@ -23,6 +23,8 @@ from pypsa_app.backend.models import (
     RunJobCauseClass,
     RunJobStatus,
     RunStatus,
+    SnapshotCause,
+    StoreSnapshot,
     User,
 )
 from pypsa_app.backend.services.agent import monitors as monitors_module
@@ -308,6 +310,39 @@ def test_get_own_run_carries_exit_code(app: FastAPI, db: Session) -> None:
 
     assert res.status_code == 200
     assert res.json()["exit_code"] == 0
+
+
+def test_get_run_carries_the_conflicts_its_snapshot_recorded(
+    app: FastAPI, db: Session
+) -> None:
+    project = add_project(db, admin_user(db))
+    run = add_run(db, project)
+    db.add(
+        StoreSnapshot(
+            project_id=project.id,
+            version=1,
+            base_version=0,
+            run_id=run.id,
+            cause=SnapshotCause.RUN,
+            conflicts=["results/a.csv"],
+        )
+    )
+    db.commit()
+
+    res = TestClient(app).get(f"/runs/{run.id}")
+
+    assert res.json()["publish_conflicts"] == ["results/a.csv"]
+
+
+def test_get_run_without_a_version_has_null_publish_conflicts(
+    app: FastAPI, db: Session
+) -> None:
+    project = add_project(db, admin_user(db))
+    run = add_run(db, project)
+
+    res = TestClient(app).get(f"/runs/{run.id}")
+
+    assert res.json()["publish_conflicts"] is None
 
 
 def test_get_run_status_reason_is_null_for_a_fresh_run(

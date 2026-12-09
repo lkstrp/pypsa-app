@@ -5792,6 +5792,8 @@ export interface components {
              * Format: uuid
              */
             project_id: string;
+            /** Publish Conflicts */
+            publish_conflicts?: string[] | null;
             /** Published */
             published?: boolean | null;
             /** Pull */
@@ -6129,6 +6131,25 @@ export interface components {
             member_lookup: boolean;
         };
         /**
+         * SnapshotEntry
+         * @description An empty folder or an in-project symlink of a snapshot, no blob behind it.
+         */
+        SnapshotEntry: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "dir" | "link";
+            /** Mode */
+            mode?: number | null;
+            /** Mtime Ns */
+            mtime_ns?: number | null;
+            /** Path */
+            path: string;
+            /** Target */
+            target?: string | null;
+        };
+        /**
          * SnapshotFile
          * @description One file of a snapshot with the metadata that restores it.
          */
@@ -6161,6 +6182,11 @@ export interface components {
              * @enum {string}
              */
             cause: "run" | "turn" | "upload" | "write" | "backfill";
+            /**
+             * Entries
+             * @default []
+             */
+            entries: components["schemas"]["SnapshotEntry"][];
             /** Files */
             files: components["schemas"]["SnapshotFile"][];
             /** Message Id */
@@ -6181,6 +6207,11 @@ export interface components {
          * @description The version now current for the request, ``written`` false for a replay.
          */
         SnapshotPublished: {
+            /**
+             * Conflicts
+             * @default []
+             */
+            conflicts: string[];
             /**
              * Merged
              * @default false
@@ -6207,6 +6238,8 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
+            /** Entries */
+            entries: components["schemas"]["SnapshotEntry"][];
             /** Files */
             files: components["schemas"]["SnapshotFile"][];
             /** Message Id */
