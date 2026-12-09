@@ -9789,7 +9789,8 @@
      "query": {
       "$ref": "#/components/schemas/SankeyQuery",
       "default": {
-       "threshold": 0.01
+       "merge_chains": true,
+       "threshold": 0.02
       }
      },
      "source": {
@@ -9884,7 +9885,7 @@
     "type": "object"
    },
    "SankeyNode": {
-    "description": "A sankey node: its unique name and the dimension and id it is coloured by.",
+    "description": "A sankey node: its unique name and the dimension and id it is coloured\nby; `members` are the nodes a one-to-one chain merged into it.",
     "properties": {
      "dimension": {
       "enum": [
@@ -9897,6 +9898,13 @@
      "id": {
       "title": "Id",
       "type": "string"
+     },
+     "members": {
+      "items": {
+       "type": "string"
+      },
+      "title": "Members",
+      "type": "array"
      },
      "name": {
       "title": "Name",
@@ -9928,9 +9936,15 @@
       "description": "Focus: keep only the flows into or out of this bus carrier.",
       "title": "Bus Carrier"
      },
+     "merge_chains": {
+      "default": true,
+      "description": "Draw a one-to-one chain (a supply and its bus, a bus and its only load) as one node; false draws every step. A focused chart never merges.",
+      "title": "Merge Chains",
+      "type": "boolean"
+     },
      "threshold": {
-      "default": 0.01,
-      "description": "Flows under this share of the total flow are left out.",
+      "default": 0.02,
+      "description": "Flows under this share of their bus carrier's throughput are pooled into one `other supply` / `other use` node per bus carrier, and a pool still under it is left out with a note; bus carriers under this share of the largest fold into their neighbours. 0 draws every flow.",
       "exclusiveMaximum": 1.0,
       "minimum": 0.0,
       "title": "Threshold",

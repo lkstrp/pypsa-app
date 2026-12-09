@@ -122,7 +122,7 @@ def test_a_missing_form_defaults_per_variant() -> None:
 def test_a_missing_query_defaults_on_the_specials() -> None:
     definition = parse_definition({"source": "sankey", "networks": ["a"]})
     assert isinstance(definition, SankeyChart)
-    assert definition.query.threshold == 0.01
+    assert definition.query.threshold == 0.02
 
 
 def test_a_validated_definition_passes_through() -> None:
@@ -241,7 +241,7 @@ def test_a_bus_carrier_survives_the_directive_round_trip() -> None:
 
 def test_the_cache_key_ignores_spelled_out_defaults(tmp_path: Path) -> None:
     bare = _parse("sankey", None, {}, ["a"])
-    explicit = _parse("sankey", None, {"threshold": 0.01}, ["a"])
+    explicit = _parse("sankey", None, {"threshold": 0.02}, ["a"])
     assert bare.query.model_fields_set != explicit.query.model_fields_set
     assert cache_dump(bare) == cache_dump(explicit)
     assert cache_key(cache_dump(bare), "1") == cache_key(cache_dump(explicit), "1")

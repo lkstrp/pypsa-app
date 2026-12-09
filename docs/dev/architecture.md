@@ -500,6 +500,7 @@ A payload is typed data, never an ECharts option. `ChartDefinition` validators r
 - `compare_catalogue.py`: The compare catalogue: which charts a set of members can draw side by side.
 - `currency.py`: Lettering a chart's money unit with the records' currency.
 - `definition.py`: A chart definition: the one validation point for a `ChartDefinition`.
+- `display_names.py`: Carriers as a chart letters them, for the words a merge compares.
 - `encoding.py`: Which frame column goes where: the one rule behind every generic chart, and the frame as the table payload.
 - `limits.py`: The most rows a chart's statistics result may have before it must be narrowed, and the most panels a facet may draw.
 - `lint.py`: What a payload draws, one helper per data kind, for the sources' `lint` hooks.

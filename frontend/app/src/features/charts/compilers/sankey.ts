@@ -1,8 +1,13 @@
-/** Sankeys: nodes coloured by their dimension, links by carrier, labelled by display name. */
+/**
+ * Sankeys: nodes coloured by their dimension, links by carrier, labelled by display name. A
+ * source's label sits right of its node and a sink's left of it, both inside the diagram, each
+ * fitted to the room before the next column: the name wrapped over two or three lines, the amount
+ * on a row of its own.
+ */
 import type { SankeySeriesOption } from "echarts"
 import { clampHeight } from "./axes"
 import { formatQuantity } from "../format"
-import { nameAmountLabel } from "./labels"
+import { stackedAmountLabel, wrapLabel } from "./labels"
 import { SANKEY_SERIES_ID, sankeyReturnsHook } from "./sankey-returns"
 import { applyTheme, FONT, INK, textStyle } from "./theme"
 import { escapeHtml, formatValue, itemTooltip, numberAt } from "./tooltip"
@@ -11,8 +16,14 @@ import type { Compiled, CompileOptions, PayloadOf } from "./types"
 const NODE_GAP = 12
 const NODE_WIDTH = 12
 const MARGIN = 28
-/** Right margin for the last column's labels: a clipped name and its amount. */
-const LABEL_ROOM = 200
+/** The room beside the diagram: every label sits inside it, so the sides need only a sliver. */
+const SIDE = 12
+/** Between a label and the next column's nodes. */
+const LABEL_GAP = 6
+/** Under this room a label keeps one clipped line: a few letters a line name nothing. */
+const LABEL_MIN = 48
+/** Under this room a name may take a third line. */
+const THREE_LINES = 96
 const BASE_HEIGHT = 300
 const PER_NODE = 12
 const FREE_NODES = 10
@@ -26,6 +37,54 @@ const NAME_CHARS = 28
 export const clipName = (name: string): string =>
   name.length > NAME_CHARS ? `${name.slice(0, NAME_CHARS - 1)}…` : name
 
+type Link = { source: string; target: string }
+
+/**
+ * Each node's column before `nodeAlign: "justify"` moves the sinks to the last: the longest path
+ * reaching it through `links`, which is where ECharts puts it. null when the links are not a DAG.
+ */
+function sankeyDepths(links: Link[]): Map<string, number> | null {
+  const next = new Map<string, string[]>()
+  const pending = new Map<string, number>()
+  for (const { source, target } of links) {
+    const out = next.get(source)
+    if (out) out.push(target)
+    else next.set(source, [target])
+    pending.set(target, (pending.get(target) ?? 0) + 1)
+    if (!pending.has(source)) pending.set(source, 0)
+  }
+  const depth = new Map<string, number>()
+  const order = [...pending].filter(([, waiting]) => waiting === 0).map(([name]) => name)
+  for (let i = 0; i < order.length; i++) {
+    const here = depth.get(order[i]) ?? 0
+    for (const target of next.get(order[i]) ?? []) {
+      depth.set(target, Math.max(depth.get(target) ?? 0, here + 1))
+      const waiting = (pending.get(target) ?? 0) - 1
+      pending.set(target, waiting)
+      if (waiting === 0) order.push(target)
+    }
+  }
+  return order.length === pending.size ? depth : null
+}
+
+/** The columns a sankey lays its nodes on: one more than the longest path, 0 when not a DAG. */
+export function sankeyColumns(links: Link[]): number {
+  const depth = sankeyDepths(links)
+  return depth ? Math.max(0, ...depth.values()) + 1 : 0
+}
+
+/** Display names, with the nodes that would letter alike given their own raw names back. */
+function distinctNames(named: Map<string, string>): Map<string, string> {
+  const count = new Map<string, number>()
+  for (const shown of named.values()) count.set(shown, (count.get(shown) ?? 0) + 1)
+  return new Map(
+    [...named].map(([name, shown]) => [
+      name,
+      (count.get(shown) ?? 0) > 1 ? name.charAt(0).toUpperCase() + name.slice(1) : shown,
+    ]),
+  )
+}
+
 /** A node's display name: its carrier's, or its own name with the carrier's display name in it (`battery net charge`, `back to AC`). */
 export function nodeDisplayName(name: string, id: string, nameFor: (id: string) => string): string {
   if (name === id) return nameFor(id)
@@ -35,13 +94,42 @@ export function nodeDisplayName(name: string, id: string, nameFor: (id: string) 
 export function compileSankey(payload: PayloadOf<"sankey">, options: CompileOptions): Compiled {
   const { data, unit } = payload
   const { palette } = options
-  const display = new Map(
-    data.nodes.map((node) => [
-      node.name,
-      nodeDisplayName(node.name, node.id, (id) => palette.nameFor(id, node.dimension)),
-    ]),
+  const display = distinctNames(
+    new Map(
+      data.nodes.map((node) => [
+        node.name,
+        nodeDisplayName(node.name, node.id, (id) => palette.nameFor(id, node.dimension)),
+      ]),
+    ),
   )
   const nameOf = (name: string) => display.get(name) ?? name
+  const via = new Map(
+    data.nodes
+      .filter((node) => (node.members ?? []).length > 0)
+      .map((node) => [
+        node.name,
+        (node.members ?? [])
+          .map((member) => display.get(member) ?? palette.nameFor(member, "carrier"))
+          .join(", "),
+      ]),
+  )
+  // A sink's label goes left of its node, so no label needs room past the last column.
+  const sinks = new Set(data.nodes.map((node) => node.name))
+  for (const link of data.links) sinks.delete(link.source)
+  const depth = sankeyDepths(data.links)
+  const columns = depth ? Math.max(0, ...depth.values()) + 1 : 0
+  const pitch =
+    columns > 1 ? (options.width - 2 * SIDE - NODE_WIDTH) / (columns - 1) : Number.POSITIVE_INFINITY
+  const room = Math.floor(pitch - NODE_WIDTH - LABEL_GAP)
+  const fitted = Number.isFinite(room) && room >= LABEL_MIN
+  const shapeTo = (width: number) =>
+    width >= LABEL_MIN
+      ? (name: string) => wrapLabel(name, width, width < THREE_LINES ? 3 : 2, FONT.text)
+      : clipName
+  const shape = fitted ? shapeTo(room) : clipName
+  // The last gap holds the sinks' labels facing left and the column before's facing right, so each gets half.
+  const half = Math.floor((room - LABEL_GAP) / 2)
+  const halved = (name: string) => fitted && (sinks.has(name) || depth?.get(name) === columns - 2)
   const returns = data.returns ?? []
   // A node's value counts the returns too, so a pipe fits in the free band of its face.
   const through = new Map<string, { into: number; out: number }>()
@@ -54,8 +142,8 @@ export function compileSankey(payload: PayloadOf<"sankey">, options: CompileOpti
   const series: SankeySeriesOption = {
     type: "sankey",
     id: SANKEY_SERIES_ID,
-    left: MARGIN,
-    right: LABEL_ROOM,
+    left: SIDE,
+    right: SIDE,
     top: MARGIN,
     bottom: MARGIN,
     nodeAlign: "justify",
@@ -64,8 +152,17 @@ export function compileSankey(payload: PayloadOf<"sankey">, options: CompileOpti
     draggable: false,
     data: data.nodes.map((node) => ({
       name: node.name,
+      label: {
+        ...(sinks.has(node.name) && { position: "left" as const }),
+        ...(halved(node.name) && {
+          width: Math.max(half, 1),
+          formatter: stackedAmountLabel(nameOf, unit, shapeTo(half)),
+        }),
+      },
       ...(returns.length > 0 && through.has(node.name)
-        ? { value: Math.max(through.get(node.name)!.into, through.get(node.name)!.out) }
+        ? {
+            value: Math.max(through.get(node.name)!.into, through.get(node.name)!.out),
+          }
         : {}),
       itemStyle: {
         color: palette.colorFor(node.id, node.dimension),
@@ -86,12 +183,19 @@ export function compileSankey(payload: PayloadOf<"sankey">, options: CompileOpti
       ...textStyle(palette.theme),
       textBorderColor: palette.theme.surface,
       textBorderWidth: INK.halo,
-      formatter: nameAmountLabel(nameOf, unit, { clip: clipName }),
-      rich: { amount: textStyle(palette.theme, FONT.amount, palette.theme.muted) },
+      lineHeight: 13,
+      formatter: stackedAmountLabel(nameOf, unit, shape),
+      ...(fitted && { width: room, overflow: "truncate" as const }),
+      rich: {
+        amount: textStyle(palette.theme, FONT.amount, palette.theme.muted),
+      },
     },
     emphasis: {
       focus: "adjacency",
+      // The hover card letters the whole name on one line.
       label: {
+        formatter: stackedAmountLabel(nameOf, unit),
+        width: undefined,
         backgroundColor: palette.theme.surface,
         borderColor: palette.theme.ink,
         borderWidth: 1,
@@ -105,7 +209,9 @@ export function compileSankey(payload: PayloadOf<"sankey">, options: CompileOpti
         // ECharts names an edge `source > target`.
         const who =
           p.dataType === "edge" ? p.name.split(" > ").map(nameOf).join(" → ") : nameOf(p.name)
-        return `${escapeHtml(who)} ${formatValue(numberAt(p, 0), unit)}`
+        const through = p.dataType === "edge" ? undefined : via.get(p.name)
+        const line = `${escapeHtml(who)} ${formatValue(numberAt(p, 0), unit)}`
+        return through ? `${line}<br>${escapeHtml(`via ${through}`)}` : line
       }, palette.theme),
       series,
     },
