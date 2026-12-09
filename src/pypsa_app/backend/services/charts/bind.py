@@ -42,19 +42,21 @@ __all__ = ["Bound", "bind", "bind_all", "materialize", "materialize_now"]
 
 _MEMO_TTL = 7 * 24 * 3600
 
+_Stamp = tuple[str, int, int]
+
 
 @dataclass(frozen=True)
 class Bound:
     """A definition's inputs: ordered paths, their version and local copies.
 
-    `hashes` holds the content hash of each file already read at bind time.
+    `read` maps each file `bind` hashed by reading to its stamp and hash.
     """
 
     binds: Binds
     paths: tuple[str, ...]
     version: str
     locals: Mapping[str, Path] = field(default_factory=dict)
-    hashes: Mapping[str, str] = field(default_factory=dict)
+    read: Mapping[str, tuple[_Stamp, str]] = field(default_factory=dict)
 
 
 def _combine(paths: Sequence[str], versions: Sequence[str]) -> str:
@@ -81,6 +83,11 @@ def _content_hash(local: Path, entry: ManifestEntry | None) -> str:
         digest = stream_digest(handle)
     memo.set(key, digest, ttl=_MEMO_TTL)
     return digest
+
+
+def _stamp(local: Path) -> _Stamp:
+    stat = local.stat()
+    return (str(local), stat.st_size, stat.st_mtime_ns)
 
 
 def _hashes(project: Project, locals_: Mapping[str, Path]) -> dict[str, str]:
@@ -132,11 +139,14 @@ def _bind_files(
         if states[p].state == "present"
     }
     hashes = _hashes(project, present)
+    stamps = {
+        p: _stamp(local) for p, local in present.items() if not is_digest(local.name)
+    }
     out = []
     for paths in path_lists:
         versions = [hashes.get(path, states[path].state) for path in paths]
-        own = {p: hashes[p] for p in paths if p in hashes}
-        out.append(Bound("files", paths, _combine(paths, versions), hashes=own))
+        read = {p: (stamps[p], hashes[p]) for p in paths if p in stamps}
+        out.append(Bound("files", paths, _combine(paths, versions), read=read))
     return out
 
 
@@ -169,11 +179,20 @@ def bind_all(
 
 
 def _rekeyed(project: Project, bound: Bound, locals_: Mapping[str, Path]) -> Bound:
-    """Re-key by content, hashing only paths `bind` did not already read."""
-    fresh = {p: local for p, local in locals_.items() if p not in bound.hashes}
-    hashes = {**bound.hashes, **_hashes(project, fresh)}
+    """Re-key by the bytes handed over, so a file replaced since `bind` cannot
+    render under the old version. A file whose stamp `bind` saw is not re-read.
+    """
+    hashes = {
+        p: bound.read[p][1]
+        for p, local in locals_.items()
+        if p in bound.read
+        and not is_digest(local.name)
+        and bound.read[p][0] == _stamp(local)
+    }
+    fresh = {p: local for p, local in locals_.items() if p not in hashes}
+    hashes |= _hashes(project, fresh)
     version = _combine(bound.paths, [hashes[p] for p in bound.paths])
-    return Bound(bound.binds, bound.paths, version, locals_, hashes)
+    return Bound(bound.binds, bound.paths, version, locals_)
 
 
 async def materialize(db: Session, project: Project, bound: Bound) -> Bound:

@@ -11,6 +11,8 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 
+from pypsa_app.backend import cache as cache_module
+from pypsa_app.backend.cache import DummyCacheService
 from pypsa_app.backend.errors import NotFoundError, UnprocessableError
 from pypsa_app.backend.services.charts.bind import (
     bind,
@@ -252,6 +254,44 @@ def test_materialize_hands_present_files_by_path(store_env) -> None:
 
     assert done.locals == {"a.csv": local}
     assert done.version == bound.version
+
+
+def test_materialize_keys_a_file_replaced_after_bind_by_its_new_bytes(
+    store_env,
+) -> None:
+    db, _user, project = store_env
+    put_file(project, "a.csv", b"one")
+    bound = bind(db, project, _grid("a.csv"))
+    put_file(project, "a.csv", b"two!")
+
+    done = asyncio.run(materialize(db, project, bound))
+
+    assert done.version == _combined(("a.csv", _sha(b"two!")))
+
+
+def test_materialize_reads_an_unchanged_file_once_without_a_memo(
+    store_env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db, _user, project = store_env
+    local = put_file(project, "a.csv", b"abc")
+    cache_module.service.install(DummyCacheService())
+    reads: list[Path] = []
+    real = pathlib.Path.open
+
+    def counted(self: Path, *args: Any, **kwargs: Any) -> Any:
+        if self == local:
+            reads.append(self)
+        return real(self, *args, **kwargs)
+
+    monkeypatch.setattr(pathlib.Path, "open", counted)
+    try:
+        bound = bind(db, project, _grid("a.csv"))
+        done = asyncio.run(materialize(db, project, bound))
+    finally:
+        cache_module.service.reset()
+
+    assert done.version == _combined(("a.csv", _sha(b"abc")))
+    assert len(reads) == 1
 
 
 def test_materialize_now_refuses_a_file_bound_definition(store_env) -> None:

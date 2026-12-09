@@ -1,5 +1,6 @@
 """The visible workdir: resolution guards, listing and size-limited writes."""
 
+import hashlib
 import os
 import shutil
 import stat
@@ -850,7 +851,8 @@ def test_binding_a_chart_on_a_dangling_tier_link_fetches_nothing(
     (bound,) = bind._bind_files(db, project, [("results/big.nc",)])
 
     assert not (project_dir(project) / "results/big.nc").exists()
-    assert bound.hashes["results/big.nc"]
+    digest = hashlib.sha256(b"b" * 500).hexdigest()
+    assert bound.version == bind._combine(("results/big.nc",), [digest])
 
 
 def test_settle_counts_a_dangling_tier_link_present_without_fetching(
