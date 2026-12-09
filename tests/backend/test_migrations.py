@@ -416,3 +416,25 @@ def test_local_boot_tightens_an_existing_data_dir(tmp_path: Path) -> None:
     settings_override(mode="local", data_dir=str(data_dir))
     prepare_database()
     assert (data_dir.stat().st_mode & 0o777) == 0o700
+
+
+def test_0087_refuses_emails_that_differ_only_by_case(db_engine: Engine) -> None:
+    command.upgrade(migrations._config(), "0086")
+    with new_session() as db:
+        db.add_all(
+            [
+                User(username="a", email="Alice@example.com"),
+                User(username="b", email="alice@example.com"),
+                User(username="c", email="bob@example.com"),
+            ]
+        )
+        db.commit()
+
+    with pytest.raises(RuntimeError, match="differ only by case") as excinfo:
+        run_migrations()
+
+    message = str(excinfo.value)
+    assert "Alice@example.com" in message
+    assert "alice@example.com" in message
+    assert "bob@example.com" not in message
+    assert _stamp(db_engine) == "0086"

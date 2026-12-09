@@ -19,8 +19,37 @@ branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
 
+def _refuse_case_only_duplicate_emails() -> None:
+    """Stop before `uq_users_email_lower` if users differ only by email case.
+
+    Earlier builds stored emails case-sensitively. Which account owns a shared
+    mailbox is an operator's call, so the upgrade names the rows and stops.
+    """
+    rows = (
+        op.get_bind()
+        .execute(
+            sa.text(
+                "SELECT username, email FROM users WHERE lower(email) IN ("
+                "SELECT lower(email) FROM users WHERE email IS NOT NULL "
+                "GROUP BY lower(email) HAVING count(*) > 1) "
+                "ORDER BY lower(email), email"
+            )
+        )
+        .all()
+    )
+    if rows:
+        listed = ", ".join(f"{username} <{email}>" for username, email in rows)
+        msg = (
+            f"Users whose emails differ only by case: {listed}. Emails are now "
+            "matched case-insensitively. Change or remove the duplicates by "
+            "hand, then restart to finish the upgrade."
+        )
+        raise RuntimeError(msg)
+
+
 def upgrade() -> None:
     """Upgrade schema."""
+    _refuse_case_only_duplicate_emails()
     op.create_table(
         "pending_signups",
         sa.Column("id", sa.Uuid(), nullable=False),
