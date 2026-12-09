@@ -93,6 +93,22 @@ def test_a_dangling_link_adds_nothing(
     assert list(views[store.root].iterdir()) == []
 
 
+def test_a_lazy_link_appears_once_its_blob_is_fetched(
+    cwd: Path, roots: tuple[ViewRoot, ViewRoot]
+) -> None:
+    store, _ = roots
+    blob = store.root / "ab" / "blob"
+    (cwd / "big.nc").symlink_to(blob)
+
+    assert list(build_views(cwd, [store])[store.root].iterdir()) == []
+
+    blob.parent.mkdir()
+    blob.write_bytes(b"data")
+    views = build_views(cwd, [store])
+
+    assert (views[store.root] / "ab" / "blob").read_bytes() == b"data"
+
+
 def test_links_outside_the_roots_and_in_skipped_dirs_are_ignored(
     cwd: Path, tmp_path: Path, roots: tuple[ViewRoot, ViewRoot]
 ) -> None:

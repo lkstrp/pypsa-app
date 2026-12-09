@@ -155,7 +155,12 @@ def test_first_publish_creates_version_one_rows_and_index(
     res = client.post(_url(project), json=_body(1, files), headers=editor)
 
     assert res.status_code == 200
-    assert res.json() == {"version": 1, "written": True, "merged": False}
+    assert res.json() == {
+        "version": 1,
+        "written": True,
+        "merged": False,
+        "conflicts": [],
+    }
     db.expire_all()
     assert db.get(Project, project.id).snapshot_version == 1
     header = db.scalar(select(StoreSnapshot))
@@ -204,8 +209,18 @@ def test_identical_republish_is_not_written(
         _url(project), json={**body, "version": 2}, headers=editor
     )
 
-    assert same_version.json() == {"version": 1, "written": False, "merged": False}
-    assert next_version.json() == {"version": 1, "written": False, "merged": False}
+    assert same_version.json() == {
+        "version": 1,
+        "written": False,
+        "merged": False,
+        "conflicts": [],
+    }
+    assert next_version.json() == {
+        "version": 1,
+        "written": False,
+        "merged": False,
+        "conflicts": [],
+    }
     assert client.get(_url(project, "/2"), headers=editor).status_code == 404
 
 
@@ -233,6 +248,9 @@ def test_more_rows_than_the_cap_is_422_naming_the_limit(
 
     assert res.status_code == 422
     assert "2" in res.text
+
+    mixed = _with_entries(_body(1, [files[0]]), [_dir("d1"), _dir("d2")])
+    assert client.post(_url(project), json=mixed, headers=editor).status_code == 422
 
 
 @pytest.mark.parametrize(
@@ -316,7 +334,12 @@ def test_an_editor_session_publishes(
 
     res = client.post(_url(project), json=_body(1, [_entry("a", b"a")]))
 
-    assert res.json() == {"version": 1, "written": True, "merged": False}
+    assert res.json() == {
+        "version": 1,
+        "written": True,
+        "merged": False,
+        "conflicts": [],
+    }
 
 
 def test_an_editor_session_uploads_with_a_body_project(
@@ -430,7 +453,12 @@ def test_a_proposal_on_current_commits_the_rows_as_sent(
 
     res = client.post(_url(project), json=_proposal(0, run_id, files), headers=auth)
 
-    assert res.json() == {"version": 1, "written": True, "merged": False}
+    assert res.json() == {
+        "version": 1,
+        "written": True,
+        "merged": False,
+        "conflicts": [],
+    }
     assert _paths(client, project, auth) == {"a": files[0]["hash"]}
     db.expire_all()
     header = db.scalar(select(StoreSnapshot))
@@ -454,7 +482,12 @@ def test_a_changed_path_wins_and_an_untouched_path_takes_current(
         _url(project), json=_proposal(1, run_id, [new_a, b]), headers=auth
     )
 
-    assert res.json() == {"version": 3, "written": True, "merged": True}
+    assert res.json() == {
+        "version": 3,
+        "written": True,
+        "merged": True,
+        "conflicts": [],
+    }
     assert _paths(client, project, auth) == {"a": new_a["hash"], "b": hub_b["hash"]}
     db.expire_all()
     assert (
@@ -525,7 +558,12 @@ def test_a_replay_answers_not_written(
 
     res = client.post(_url(project), json=body, headers=auth)
 
-    assert res.json() == {"version": 1, "written": False, "merged": False}
+    assert res.json() == {
+        "version": 1,
+        "written": False,
+        "merged": False,
+        "conflicts": [],
+    }
 
 
 def test_a_noop_proposal_flips_published_without_a_version(
@@ -666,7 +704,12 @@ def test_an_older_pending_run_lands_after_a_newer_one(
     )
 
     assert res.status_code == 200
-    assert res.json() == {"version": 2, "written": True, "merged": True}
+    assert res.json() == {
+        "version": 2,
+        "written": True,
+        "merged": True,
+        "conflicts": [],
+    }
 
 
 def test_a_published_run_inside_its_grace_is_403(
@@ -727,4 +770,383 @@ def test_a_replay_from_a_published_run_answers_not_written(
     res = client.post(_url(project), json=body, headers=auth)
 
     assert res.status_code == 200
-    assert res.json() == {"version": 1, "written": False, "merged": False}
+    assert res.json() == {
+        "version": 1,
+        "written": False,
+        "merged": False,
+        "conflicts": [],
+    }
+
+
+def _dir(path: str) -> dict[str, object]:
+    return {"path": path, "kind": "dir", "mtime_ns": 5, "mode": 493}
+
+
+def _link(path: str, target: str) -> dict[str, object]:
+    return {"path": path, "kind": "link", "target": target, "mtime_ns": 5}
+
+
+def _with_entries(body: dict, entries: list[dict[str, object]]) -> dict:
+    return {**body, "entries": entries}
+
+
+def _conflict_setup(
+    client: TestClient, db: Session, project: Project, editor: dict[str, str]
+) -> tuple[dict[str, str], uuid.UUID, dict[str, object], dict[str, object]]:
+    auth, run_id = _run_auth(db, project)
+    a, b = _entry("a", b"a"), _entry("b", b"b")
+    _seed(client, project, editor, [a, b])
+    return auth, run_id, a, b
+
+
+def test_both_sides_changing_a_path_lists_it_and_the_proposal_wins(
+    client: TestClient, db: Session, project: Project, editor: dict[str, str]
+) -> None:
+    auth, run_id, _a, b = _conflict_setup(client, db, project, editor)
+    client.post(
+        _url(project), json=_body(2, [_entry("a", b"hub-a"), b]), headers=editor
+    )
+    new_a = _entry("a", b"run-a")
+
+    res = client.post(
+        _url(project), json=_proposal(1, run_id, [new_a, b]), headers=auth
+    )
+
+    assert res.json() == {
+        "version": 3,
+        "written": True,
+        "merged": True,
+        "conflicts": ["a"],
+    }
+    assert _paths(client, project, auth)["a"] == new_a["hash"]
+    replay = client.post(
+        _url(project), json=_proposal(1, run_id, [new_a, b]), headers=auth
+    )
+    assert replay.json() == {
+        "version": 3,
+        "written": False,
+        "merged": True,
+        "conflicts": ["a"],
+    }
+
+
+def test_a_change_on_another_path_lists_no_conflicts(
+    client: TestClient, db: Session, project: Project, editor: dict[str, str]
+) -> None:
+    auth, run_id, a, b = _conflict_setup(client, db, project, editor)
+    client.post(
+        _url(project), json=_body(2, [_entry("a", b"hub-a"), b]), headers=editor
+    )
+
+    res = client.post(
+        _url(project),
+        json=_proposal(1, run_id, [a, _entry("b", b"run-b")]),
+        headers=auth,
+    )
+
+    assert res.json()["conflicts"] == []
+
+
+def test_both_sides_making_the_identical_change_is_no_conflict(
+    client: TestClient, db: Session, project: Project, editor: dict[str, str]
+) -> None:
+    auth, run_id, _a, b = _conflict_setup(client, db, project, editor)
+    same = _entry("a", b"same")
+    client.post(_url(project), json=_body(2, [same, b]), headers=editor)
+    other = dict(same, mtime_ns=99)
+
+    res = client.post(
+        _url(project), json=_proposal(1, run_id, [other, b]), headers=auth
+    )
+
+    assert res.json()["conflicts"] == []
+
+
+def test_a_hub_change_of_only_mtime_is_no_conflict(
+    client: TestClient, db: Session, project: Project, editor: dict[str, str]
+) -> None:
+    auth, run_id, a, b = _conflict_setup(client, db, project, editor)
+    client.post(
+        _url(project), json=_body(2, [dict(a, mtime_ns=12345), b]), headers=editor
+    )
+
+    res = client.post(
+        _url(project),
+        json=_proposal(1, run_id, [_entry("a", b"run-a"), b]),
+        headers=auth,
+    )
+
+    assert res.json()["conflicts"] == []
+
+
+def test_deleting_a_path_the_hub_only_touched_deletes_it_without_conflict(
+    client: TestClient, db: Session, project: Project, editor: dict[str, str]
+) -> None:
+    auth, run_id, a, b = _conflict_setup(client, db, project, editor)
+    client.post(
+        _url(project), json=_body(2, [dict(a, mtime_ns=12345), b]), headers=editor
+    )
+
+    res = client.post(_url(project), json=_proposal(1, run_id, [b]), headers=auth)
+
+    assert res.json()["conflicts"] == []
+    assert "a" not in _paths(client, project, auth)
+
+
+def test_deleting_a_path_the_hub_changed_keeps_the_hub_row_and_lists_it(
+    client: TestClient, db: Session, project: Project, editor: dict[str, str]
+) -> None:
+    auth, run_id, a, _b = _conflict_setup(client, db, project, editor)
+    hub_b = _entry("b", b"hub-b")
+    client.post(_url(project), json=_body(2, [a, hub_b]), headers=editor)
+
+    res = client.post(_url(project), json=_proposal(1, run_id, [a]), headers=auth)
+
+    assert res.json()["conflicts"] == ["b"]
+    assert _paths(client, project, auth)["b"] == hub_b["hash"]
+
+
+def test_entries_round_trip_through_get_and_the_bucket_index(
+    client: TestClient, bkt: Bucket, project: Project, editor: dict[str, str]
+) -> None:
+    entries = [_link("latest", "d/a"), _dir("empty")]
+    body = _with_entries(_body(1, [_entry("d/a", b"a")]), entries)
+
+    res = client.post(_url(project), json=body, headers=editor)
+
+    assert res.status_code == 200
+    current = client.get(_url(project, "/current"), headers=editor).json()
+    assert [e["path"] for e in current["entries"]] == ["empty", "latest"]
+    by_path = {e["path"]: e for e in current["entries"]}
+    assert by_path["latest"]["kind"] == "link"
+    assert by_path["latest"]["target"] == "d/a"
+    assert by_path["empty"]["target"] is None
+    doc = json.loads(bkt.get_bytes(f"projects/{project.id}/snapshots/0000000001.json"))
+    assert [e["path"] for e in doc["entries"]] == ["empty", "latest"]
+    assert set(doc["entries"][0]) == {"path", "kind", "target", "mtime_ns", "mode"}
+
+
+def test_a_dir_entry_drops_when_a_file_lands_below_it(
+    client: TestClient, db: Session, project: Project, editor: dict[str, str]
+) -> None:
+    auth, run_id = _run_auth(db, project)
+    a = _entry("a", b"a")
+    _seed(client, project, editor, [a])
+    client.post(
+        _url(project), json=_body(2, [a, _entry("out/x", b"x")]), headers=editor
+    )
+    stale = _with_entries(
+        _proposal(1, run_id, [a]), [_dir("out"), _dir("keep"), _dir("new")]
+    )
+
+    res = client.post(_url(project), json=stale, headers=auth)
+
+    assert res.status_code == 200
+    current = client.get(_url(project, "/current"), headers=auth).json()
+    assert [e["path"] for e in current["entries"]] == ["keep", "new"]
+
+
+def test_a_run_link_over_a_hub_changed_folder_drops_the_rows_beneath_it(
+    client: TestClient, db: Session, project: Project, editor: dict[str, str]
+) -> None:
+    auth, run_id = _run_auth(db, project)
+    t = _entry("target/y", b"y")
+    _seed(client, project, editor, [_entry("d/x", b"x"), t])
+    client.post(
+        _url(project), json=_body(2, [_entry("d/x", b"hub-x"), t]), headers=editor
+    )
+    proposal = _with_entries(_proposal(1, run_id, [t]), [_link("d", "target")])
+
+    res = client.post(_url(project), json=proposal, headers=auth)
+
+    assert res.json()["conflicts"] == ["d", "d/x"]
+    current = client.get(_url(project, "/current"), headers=auth).json()
+    assert [f["path"] for f in current["files"]] == ["target/y"]
+    assert [e["path"] for e in current["entries"]] == ["d"]
+
+
+def test_a_run_writing_below_a_hub_link_drops_the_link(
+    client: TestClient, db: Session, project: Project, editor: dict[str, str]
+) -> None:
+    auth, run_id = _run_auth(db, project)
+    t = _entry("target/y", b"y")
+    _seed(client, project, editor, [_entry("d/x", b"x"), t])
+    client.post(
+        _url(project),
+        json=_with_entries(_body(2, [t]), [_link("d", "target")]),
+        headers=editor,
+    )
+    run_x = _entry("d/x", b"run-x")
+
+    res = client.post(
+        _url(project), json=_proposal(1, run_id, [run_x, t]), headers=auth
+    )
+
+    assert res.json()["conflicts"] == ["d", "d/x"]
+    current = client.get(_url(project, "/current"), headers=auth).json()
+    assert _paths(client, project, auth)["d/x"] == run_x["hash"]
+    assert current["entries"] == []
+
+
+def test_a_rebuilt_link_with_a_new_mtime_does_not_undo_a_hub_retarget(
+    client: TestClient, db: Session, project: Project, editor: dict[str, str]
+) -> None:
+    auth, run_id = _run_auth(db, project)
+    a, b = _entry("a.txt", b"a"), _entry("b.txt", b"b")
+    _seed(client, project, editor, [a, b])
+    base = _with_entries(_body(2, [a, b]), [_link("latest", "a.txt")])
+    client.post(_url(project), json=base, headers=editor)
+    hub = _with_entries(_body(3, [a, b]), [_link("latest", "b.txt")])
+    client.post(_url(project), json=hub, headers=editor)
+    # Restoring v2 gave the link a fresh mtime, and the run changed only `out`.
+    rebuilt = {**_link("latest", "a.txt"), "mtime_ns": 999}
+    proposal = _with_entries(
+        _proposal(2, run_id, [a, b, _entry("out", b"o")]), [rebuilt]
+    )
+
+    res = client.post(_url(project), json=proposal, headers=auth)
+
+    assert res.json()["conflicts"] == []
+    current = client.get(_url(project, "/current"), headers=auth).json()
+    assert current["entries"][0]["target"] == "b.txt"
+
+
+def test_a_run_folder_below_a_hub_file_drops_the_file(
+    client: TestClient, db: Session, project: Project, editor: dict[str, str]
+) -> None:
+    auth, run_id = _run_auth(db, project)
+    a = _entry("a", b"a")
+    _seed(client, project, editor, [a])
+    client.post(
+        _url(project), json=_body(2, [a, _entry("d", b"hub-d")]), headers=editor
+    )
+    proposal = _with_entries(_proposal(1, run_id, [a]), [_dir("d/x")])
+
+    res = client.post(_url(project), json=proposal, headers=auth)
+
+    assert res.json()["conflicts"] == ["d"]
+    current = client.get(_url(project, "/current"), headers=auth).json()
+    assert [f["path"] for f in current["files"]] == ["a"]
+    assert [e["path"] for e in current["entries"]] == ["d/x"]
+
+
+@pytest.mark.parametrize(
+    "target",
+    [
+        "/etc/hosts",
+        "../x",
+        "../../x",
+        ".git",
+        ".",
+        "a\\b",
+        "x/..",
+        "x/../a",
+        "a/./../a",
+        ".snakemake/conda",
+    ],
+)
+def test_a_bad_link_target_is_422(
+    client: TestClient, project: Project, editor: dict[str, str], target: str
+) -> None:
+    body = _with_entries(_body(1, [_entry("a", b"a")]), [_link("l", target)])
+
+    res = client.post(_url(project), json=body, headers=editor)
+
+    assert res.status_code == 422
+
+
+def test_a_link_to_a_folder_holding_an_excluded_path_is_published(
+    client: TestClient, project: Project, editor: dict[str, str]
+) -> None:
+    files = [_entry(".snakemake/log/x.log", b"x")]
+    body = _with_entries(_body(1, files), [_link("engine", ".snakemake")])
+
+    assert client.post(_url(project), json=body, headers=editor).status_code == 200
+
+
+def test_an_escaping_link_below_a_folder_is_422(
+    client: TestClient, project: Project, editor: dict[str, str]
+) -> None:
+    body = _with_entries(_body(1, [_entry("a", b"a")]), [_link("d/l", "../../a")])
+
+    assert client.post(_url(project), json=body, headers=editor).status_code == 422
+
+
+def test_a_row_beneath_a_link_or_file_is_422_on_a_direct_publish(
+    client: TestClient, project: Project, editor: dict[str, str]
+) -> None:
+    safe = _entry("safe/a", b"a")
+    for files, entries in (
+        ([safe], [_link("x", "safe"), _dir("x/y")]),
+        ([safe, _entry("x/f", b"f")], [_link("x", "safe")]),
+        ([safe, _entry("x", b"x")], [_dir("x/y")]),
+    ):
+        body = _with_entries(_body(1, files), entries)
+        assert client.post(_url(project), json=body, headers=editor).status_code == 422
+
+
+def test_a_row_beneath_a_link_is_422_on_a_current_base_proposal(
+    client: TestClient, db: Session, project: Project, editor: dict[str, str]
+) -> None:
+    auth, run_id = _run_auth(db, project)
+    a = _entry("safe/a", b"a")
+    _seed(client, project, editor, [a])
+    proposal = _with_entries(
+        _proposal(1, run_id, [a, _entry("x/f", b"f")]), [_link("x", "safe")]
+    )
+
+    assert client.post(_url(project), json=proposal, headers=auth).status_code == 422
+
+
+def test_a_link_without_target_or_a_dir_with_one_is_422(
+    client: TestClient, project: Project, editor: dict[str, str]
+) -> None:
+    files = [_entry("a", b"a")]
+    no_target = {"path": "l", "kind": "link"}
+    dir_target = {"path": "d", "kind": "dir", "target": "a"}
+
+    for bad in (no_target, dir_target):
+        res = client.post(
+            _url(project), json=_with_entries(_body(1, files), [bad]), headers=editor
+        )
+        assert res.status_code == 422
+
+
+def test_an_entry_path_clashing_with_a_file_or_an_excluded_path_is_422(
+    client: TestClient, project: Project, editor: dict[str, str]
+) -> None:
+    files = [_entry("a", b"a")]
+
+    for bad in (_dir("a"), _dir(".git/x"), _dir("/abs"), _link(".pypsa-app", "a")):
+        res = client.post(
+            _url(project), json=_with_entries(_body(1, files), [bad]), headers=editor
+        )
+        assert res.status_code == 422
+
+
+def test_a_proposal_adding_only_an_empty_dir_is_written(
+    client: TestClient, db: Session, project: Project, editor: dict[str, str]
+) -> None:
+    auth, run_id = _run_auth(db, project)
+    a = _entry("a", b"a")
+    _seed(client, project, editor, [a])
+
+    res = client.post(
+        _url(project),
+        json=_with_entries(_proposal(1, run_id, [a]), [_dir("results")]),
+        headers=auth,
+    )
+
+    assert res.json()["written"] is True
+    current = client.get(_url(project, "/current"), headers=auth).json()
+    assert [e["path"] for e in current["entries"]] == ["results"]
+
+
+def test_a_version_without_entries_reads_back_empty(
+    client: TestClient, project: Project, editor: dict[str, str]
+) -> None:
+    client.post(_url(project), json=_body(1, [_entry("a", b"a")]), headers=editor)
+
+    current = client.get(_url(project, "/current"), headers=editor).json()
+
+    assert current["entries"] == []

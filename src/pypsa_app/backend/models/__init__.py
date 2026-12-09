@@ -57,11 +57,13 @@ from pypsa_app.backend.models.runs import (
 )
 from pypsa_app.backend.models.store import (
     SnapshotCause,
+    SnapshotEntryKind,
     StoreName,
     StoreNamespace,
     StorePointer,
     StorePublishRequest,
     StoreSnapshot,
+    StoreSnapshotEntry,
     StoreTier,
 )
 from pypsa_app.backend.models.study import Study, StudyRun
@@ -107,12 +109,14 @@ __all__ = [
     "RunStatus",
     "RuntimeSetting",
     "SnapshotCause",
+    "SnapshotEntryKind",
     "SourceOrigin",
     "StoreName",
     "StoreNamespace",
     "StorePointer",
     "StorePublishRequest",
     "StoreSnapshot",
+    "StoreSnapshotEntry",
     "StoreTier",
     "Study",
     "StudyRun",
