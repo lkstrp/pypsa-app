@@ -1,6 +1,6 @@
 /** NetworkTab wired to TabPage and NETWORK_KIND: section bar, fallback to Results, palette gating. */
 import type { ReactNode } from "react"
-import { screen, waitFor } from "@testing-library/react"
+import { act, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { QueryClient } from "@tanstack/react-query"
 import { beforeEach, describe, expect, it, vi } from "vitest"
@@ -42,9 +42,9 @@ vi.mock("@/features/networks/tables/TablesView", () => ({
   default: ({ path }: { path: string }) => <div data-testid="tables-view">tables:{path}</div>,
 }))
 
-// MapView uses real maplibre/deck.gl and is untested on its own, this file
+// The preview uses real maplibre/deck.gl and is tested on its own, this file
 // only covers the frame's wiring.
-vi.mock("@/features/networks/map/MapView", () => ({
+vi.mock("@/features/networks/map/NetworkPreview", () => ({
   default: ({ path }: { path: string }) => <div data-testid="map-view">map:{path}</div>,
 }))
 
@@ -119,6 +119,14 @@ describe("NetworkTab", () => {
     setup({ section: "map" })
     expect(await screen.findByTestId("map-view")).toHaveTextContent(`map:${NETWORK_ID}`)
     expect(screen.getByRole("tab", { name: "Map" })).toHaveAttribute("aria-selected", "true")
+  })
+
+  it("lands on the preview when View: Map runs on a network tab", async () => {
+    setup()
+    await screen.findByTestId("board-view")
+    act(() => commands.find((c) => c.id === "view.map")!.run({} as never))
+    expect(await screen.findByTestId("map-view")).toHaveTextContent(`map:${NETWORK_ID}`)
+    expect(entryOf()?.state.fields).toMatchObject({ section: "map" })
   })
 
   it("writes section: tables into the tab state and renders TablesView on click", async () => {

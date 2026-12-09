@@ -295,15 +295,15 @@ describe("scratch persistence", () => {
       "p1",
     ).groups[0].entries[0].state.scratch
 
-  it("drops a map slot with a non-list selection and keeps a sibling tables slot", () => {
-    expect(load({ map: { selection: "a" }, tables: { buses: { sortBy: "x" } } })).toEqual({
+  it("drops a map slot with non-list keys and keeps a sibling tables slot", () => {
+    expect(load({ map: { keys: "a" }, tables: { buses: { sortBy: "x" } } })).toEqual({
       tables: { buses: { sortBy: "x" } },
     })
   })
 
-  it("fills a map slot missing branch and drops a key the map no longer keeps", () => {
-    expect(load({ map: { selection: ["a"], basemap: "dark" } })).toEqual({
-      map: { selection: ["a"], branch: "" },
+  it("fills a map slot missing active and drops a key the map no longer keeps", () => {
+    expect(load({ map: { keys: ["a"], basemap: "dark" } })).toEqual({
+      map: { keys: ["a"], active: "" },
     })
   })
 

@@ -54,8 +54,9 @@ const figures = NAMES.map((n, i) =>
 const states = Object.fromEntries(NAMES.map((n) => [`e-${n}`, ready(n)]))
 const ctx = {
   isDark: false,
-  time: null,
-  selection: new Set<string>(),
+  times: {},
+  selection: [],
+  viewBounds: null,
   interaction: "pan",
 } as const
 

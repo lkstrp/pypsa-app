@@ -10,7 +10,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 import { useBasemap } from "@/components/map"
 import { useBasemapStore } from "@/components/map/basemap"
 import { renderApp } from "@/test/query-harness"
-import { branchKeys } from "./layers/scene"
+import { branchKeys } from "@/features/map"
 import { MapPalette } from "./palette"
 import type { MapGeoResponse } from "@/lib/api/types"
 
