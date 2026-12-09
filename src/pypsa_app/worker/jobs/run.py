@@ -49,6 +49,7 @@ from pypsa_app.backend.services.projects.publish import (
     publish_project,
     request_publish,
     settle_run_version,
+    store_run_log,
 )
 from pypsa_app.backend.services.runs import storage
 from pypsa_app.backend.services.runs.budget import SoftWarning, enforce_wallet
@@ -869,7 +870,19 @@ async def finalize(
             )
         send_pending(pending)
         _gate.settled = True
+    if settings.store_bucket_enabled:
+        await _store_log(spec)
     return settled
+
+
+async def _store_log(spec: RunSpec) -> None:
+    """Keep the console log in the bucket; a failure leaves the run as it is."""
+    try:
+        await asyncio.to_thread(store_run_log, spec.run_id)
+    except Exception:
+        logger.warning(
+            "Run %s: storing its console log failed", spec.run_id, exc_info=True
+        )
 
 
 async def _epilogue(
