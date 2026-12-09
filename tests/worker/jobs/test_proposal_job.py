@@ -140,6 +140,7 @@ def _pulled(db: Session, project: Project, *, mark_fails: bool = False):
     return fake, run
 
 
+@pytest.mark.parametrize("settings_overrides", [{"mode": "local"}])
 def test_a_pulled_proposal_commits_once_and_the_run_is_published(
     store_env,
 ) -> None:
@@ -154,6 +155,7 @@ def test_a_pulled_proposal_commits_once_and_the_run_is_published(
     assert fake.pull_mirror.delivered
 
 
+@pytest.mark.parametrize("settings_overrides", [{"mode": "local"}])
 def test_a_second_delivery_commits_nothing_new(store_env) -> None:
     db, _user, project = store_env
     fake, run = _pulled(db, project)
@@ -173,6 +175,7 @@ def test_a_second_delivery_commits_nothing_new(store_env) -> None:
     assert db.get(Run, run.id).published is True
 
 
+@pytest.mark.parametrize("settings_overrides", [{"mode": "local"}])
 async def test_a_failed_marking_answers_delivered_and_a_replay_commits_nothing(
     store_env,
 ) -> None:
@@ -193,6 +196,7 @@ async def test_a_failed_marking_answers_delivered_and_a_replay_commits_nothing(
     assert db.get(Project, project.id).snapshot_version == version
 
 
+@pytest.mark.parametrize("settings_overrides", [{"mode": "local"}])
 def test_a_failed_marking_still_settles_the_waiting_run(store_env) -> None:
     db, _user, project = store_env
     fake, run = _pulled(db, project, mark_fails=True)

@@ -151,11 +151,11 @@ async def test_a_failed_pre_launch_publish_fails_the_run(world) -> None:
 
 @pytest.fixture
 def local_hub(store_env) -> tuple[Session, Project]:
-    settings_override(mode="local")
     db, _user, project = store_env
     return db, project
 
 
+@pytest.mark.parametrize("settings_overrides", [{"mode": "local"}])
 async def test_a_local_cluster_run_couriers_over_ssh(local_hub) -> None:
     db, project = local_hub
     project.model_id = "pypsa-eur"
@@ -170,6 +170,7 @@ async def test_a_local_cluster_run_couriers_over_ssh(local_hub) -> None:
     assert site_store.retrieved
 
 
+@pytest.mark.parametrize("settings_overrides", [{"mode": "local"}])
 def test_a_local_run_publishes_before_launch(local_hub) -> None:
     db, project = local_hub
     put_file(project, "uploads/first.csv", b"1\n")

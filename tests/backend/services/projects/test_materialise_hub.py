@@ -243,6 +243,7 @@ def test_eager_fills_dangling_links_at_the_current_version(
     assert hub.ensure_current(project.id, eager=True) is None
 
 
+@pytest.mark.parametrize("settings_overrides", [{"mode": "local"}])
 def test_local_ensure_current_links_large_rows_and_copies_small_ones(
     store_env,
 ) -> None:
@@ -262,6 +263,7 @@ def test_local_ensure_current_links_large_rows_and_copies_small_ones(
     assert (root / "small.nc").read_bytes() == b"s" * 10
 
 
+@pytest.mark.parametrize("settings_overrides", [{"mode": "local"}])
 def test_a_registered_project_gets_copies_and_no_link_for_a_missing_retrieved_blob(
     registered_env, monkeypatch: pytest.MonkeyPatch
 ) -> None:

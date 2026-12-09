@@ -183,6 +183,7 @@ def _local_publish(db: Session, project: Project) -> int:
     return result.version
 
 
+@pytest.mark.parametrize("settings_overrides", [{"mode": "local"}])
 def test_a_local_first_publish_is_version_one_and_the_tier_holds_copies(
     local_world,
 ) -> None:
@@ -199,6 +200,7 @@ def test_a_local_first_publish_is_version_one_and_the_tier_holds_copies(
     assert blob.read_bytes() == b"alpha"
 
 
+@pytest.mark.parametrize("settings_overrides", [{"mode": "local"}])
 def test_a_local_publish_from_a_marker_carries_only_the_edit(local_world) -> None:
     db, project = local_world
     put_file(project, "a.txt", b"alpha")
@@ -214,6 +216,7 @@ def test_a_local_publish_from_a_marker_carries_only_the_edit(local_world) -> Non
     assert local_store().has(hashlib.sha256(b"alpha two").hexdigest())
 
 
+@pytest.mark.parametrize("settings_overrides", [{"mode": "local"}])
 def test_a_registered_publish_keeps_an_absent_retrieved_row(
     registered_env, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -232,6 +235,7 @@ def test_a_registered_publish_keeps_an_absent_retrieved_row(
     assert "cutouts/c.nc" in current_files(db, project.id)
 
 
+@pytest.mark.parametrize("settings_overrides", [{"mode": "local"}])
 def test_a_managed_publish_passes_a_dangling_retrieved_link(local_world) -> None:
     db, project = local_world
     settings_override(store_lazy_min_bytes=100)

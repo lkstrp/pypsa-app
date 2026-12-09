@@ -889,6 +889,7 @@ def ssh_site(store_env, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     return project, link, site, tmp_path / "shims", data
 
 
+@pytest.mark.parametrize("settings_overrides", [{"mode": "local"}])
 def test_a_dangling_retrieved_link_opens_through_the_cluster_that_holds_it(
     ssh_site,
 ) -> None:
@@ -900,6 +901,7 @@ def test_a_dangling_retrieved_link_opens_through_the_cluster_that_holds_it(
     assert link.read_bytes() == data
 
 
+@pytest.mark.parametrize("settings_overrides", [{"mode": "local"}])
 def test_an_unreachable_cluster_asks_to_wait_and_keeps_the_link(ssh_site) -> None:
     from pypsa_app.backend.errors import UnavailableError
 
@@ -912,6 +914,7 @@ def test_an_unreachable_cluster_asks_to_wait_and_keeps_the_link(ssh_site) -> Non
     assert link.is_symlink()
 
 
+@pytest.mark.parametrize("settings_overrides", [{"mode": "local"}])
 def test_a_blob_gone_from_the_cluster_drops_its_link(ssh_site) -> None:
     from pypsa_app.backend.errors import BlobGoneError
 
