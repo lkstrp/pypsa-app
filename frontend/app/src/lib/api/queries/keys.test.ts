@@ -15,7 +15,6 @@ import { agentKeys } from "./agent"
 import { authKeys } from "./auth"
 import { boardKeys } from "./boards"
 import { chartKeys } from "./charts"
-import { feedbackKeys } from "./feedback"
 import { settingsKeys } from "./settings"
 import { meKeys } from "./me"
 import { networkKeys, type MapValuesKey } from "./networks"
@@ -24,7 +23,7 @@ import { reportKeys } from "./reports"
 import { runKeys } from "./runs"
 
 describe("keys", () => {
-  it("pins the admin, agent, feedback, settings and auth keys", () => {
+  it("pins the admin, agent, settings and auth keys", () => {
     expect(adminKeys.runs()).toEqual(["admin", "runs"])
     expect(adminKeys.runList({ limit: 5 })).toEqual(["admin", "runs", { limit: 5 }])
     expect(adminKeys.users()).toEqual(["admin", "users"])
@@ -35,7 +34,6 @@ describe("keys", () => {
     expect(adminKeys.usage("2026-12")).toEqual(["admin", "usage", "2026-12"])
     expect(meKeys.wallet()).toEqual(["me", "wallet"])
     expect(meKeys.usage(null)).toEqual(["me", "usage", null])
-    expect(feedbackKeys.list({ limit: 5 })).toEqual(["feedback", { limit: 5 }])
     expect(agentKeys.sessions()).toEqual(["agent-sessions"])
     expect(agentKeys.sessionList(undefined)).toEqual(["agent-sessions", null])
     expect(agentKeys.sessionList("q")).toEqual(["agent-sessions", "q"])
@@ -406,7 +404,6 @@ describe("key structure over lib/api/queries sources", () => {
       "authKeys",
       "boardKeys",
       "chartKeys",
-      "feedbackKeys",
       "meKeys",
       "modelKeys",
       "networkKeys",

@@ -7,6 +7,7 @@ and `.env`) on top. No setting is env-only by mode. Each field carries a `scope`
 """
 
 import logging
+import os
 import types
 import typing
 import urllib.parse
@@ -63,6 +64,14 @@ AGENT_LIMIT_DEFAULTS: dict[str, dict[str, int]] = {
         "agent_exec_output_cap": 32768,
     },
 }
+
+
+FEEDBACK_SINK_LOCAL_DEFAULT = "https://testbench.pypsa.org/api/feedback"
+
+
+def _feedback_sink_default(data: dict[str, Any]) -> str | None:
+    """Local mode reports to the public console, server mode to nobody."""
+    return FEEDBACK_SINK_LOCAL_DEFAULT if data["mode"] == "local" else None
 
 
 def _limit_default(name: str) -> Any:
@@ -426,6 +435,34 @@ class Settings(BaseSettings):
         },
     )
 
+    feedback_sink: str | None = Field(
+        default_factory=_feedback_sink_default,
+        description=(
+            "URL of the console feedback route the Send feedback dialog relays "
+            "to. Local mode defaults to the public console; server mode has no "
+            "default. Empty turns feedback off."
+        ),
+        json_schema_extra={
+            "scope": "both",
+            "editable": "boot",
+            "category": "Observability",
+        },
+    )
+    feedback_sink_token: SecretStr | None = Field(
+        default=None,
+        description=(
+            "Bearer token sent to the feedback sink. Falls back to the "
+            "Authorization entry of OTEL_EXPORTER_OTLP_HEADERS when "
+            "FEEDBACK_SINK is set explicitly."
+        ),
+        json_schema_extra={
+            "secret": True,
+            "scope": "both",
+            "editable": "boot",
+            "category": "Observability",
+        },
+    )
+
     @model_validator(mode="after")
     def check_telemetry_salt(self) -> Self:
         salt = self.telemetry_salt
@@ -638,9 +675,35 @@ class Settings(BaseSettings):
         return self.mode == "local"
 
     @property
-    def feedback_inbox_enabled(self) -> bool:
-        """The app stores feedback and turn ratings."""
+    def feedback_enabled(self) -> bool:
+        """Feedback is relayed to a sink; an empty sink turns it off."""
+        return bool(self.feedback_sink)
+
+    @property
+    def feedback_pseudonymized(self) -> bool:
+        """The relay hashes the user and drops the transcript snapshot."""
         return self.mode == "server"
+
+    @property
+    def feedback_sink_bearer(self) -> str | None:
+        """Bearer for the sink: the token, else the OTLP Authorization header.
+
+        The OTLP fallback needs an explicitly set sink, so the default public
+        console never receives a bearer meant for the user's own collector.
+        """
+        if self.feedback_sink_token is not None:
+            token = self.feedback_sink_token.get_secret_value()
+            if token:
+                return token
+        if "feedback_sink" not in self.model_fields_set:
+            return None
+        for entry in os.environ.get("OTEL_EXPORTER_OTLP_HEADERS", "").split(","):
+            name, _, value = entry.partition("=")
+            if name.strip().lower() == "authorization":
+                scheme, _, token = urllib.parse.unquote(value.strip()).partition(" ")
+                if scheme.lower() == "bearer" and token.strip():
+                    return token.strip()
+        return None
 
     @property
     def oidc_enabled(self) -> bool:
