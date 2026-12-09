@@ -22,7 +22,7 @@ from pypsa_app.backend.services.charts.sources.attribute import (
     _step_typing,
 )
 from pypsa_app.backend.workdir.record import write_network_record
-from recordstats import AttributeNotFoundError, RecordStatsError
+from recordstats import AttributeNotFoundError, RecordStatsError, StatisticsQueryError
 from tests.backend.services.charts.helpers import render_payload
 from tests.support.networks import (
     dispatch_network,
@@ -66,6 +66,7 @@ def encoding(**fields: Any) -> dict[str, Any]:
         "series": None,
         "time": False,
         "facet": None,
+        "facet_axes": "shared",
         "series_specs": {},
         "reference_lines": [],
         "layout": "overlay",
@@ -401,6 +402,32 @@ def test_heatmap_carries_every_kept_member_at_every_step(tmp_path: Path) -> None
             float(dense.loc[pd.Timestamp(step), member]), rel=1e-9, abs=1e-9
         )
     assert body["data"]["encoding"] == encoding(x="step", series="member", time=True)
+
+
+@pytest.mark.parametrize("form", ["heatmap", "line"])
+def test_a_stepped_static_attribute_over_the_cell_budget_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, form: str
+) -> None:
+    path = record(_store_network(), tmp_path)
+    monkeypatch.setattr("recordstats.limits.MAX_STEP_CELLS", 7)
+
+    with pytest.raises(StatisticsQueryError, match="coarser step") as raised:
+        render(path, component="Store", attribute="e_nom", form=form, step="snapshot")
+
+    assert "8 cells exceed the limit of 7" in raised.value.detail
+
+
+def test_a_stepped_static_attribute_within_the_cell_budget_renders(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = record(_store_network(), tmp_path)
+    monkeypatch.setattr("recordstats.limits.MAX_STEP_CELLS", 8)
+
+    body = render(
+        path, component="Store", attribute="e_nom", form="heatmap", step="snapshot"
+    )
+
+    assert len(rows(body)) == 8
 
 
 # --- sparse outputs ----------------------------------------------------------

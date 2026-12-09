@@ -98,9 +98,13 @@ def _complete_chunked(
     bucket = access.require_bucket()
     part_size = settings.store_part_size
     _check_part_layout(size, hashes)
+    # Identical chunks repeat a hash: head each distinct part once.
+    heads: dict[str, int | None] = {}
     parts: list[Part] = []
     for i, h in enumerate(hashes):
-        stored = bucket.head(h)
+        if h not in heads:
+            heads[h] = bucket.head(h)
+        stored = heads[h]
         last = i == len(hashes) - 1
         if stored is None:
             msg = f"part {i} is not in the bucket"

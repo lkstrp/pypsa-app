@@ -7,6 +7,7 @@ and `.env`) on top. No setting is env-only by mode. Each field carries a `scope`
 """
 
 import logging
+import os
 import types
 import typing
 import urllib.parse
@@ -24,7 +25,14 @@ from pydantic import (
     ValidationError,
     model_validator,
 )
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic.fields import FieldInfo
+from pydantic_settings import (
+    BaseSettings,
+    DotEnvSettingsSource,
+    EnvSettingsSource,
+    PydanticBaseSettingsSource,
+    SettingsConfigDict,
+)
 
 from knowledge import Registry, default_root
 
@@ -36,6 +44,10 @@ SESSION_COOKIE_NAME = "pypsa_session"
 # Sentinel value: when database_url equals this, it is derived from data_dir.
 DERIVED_DATABASE_URL = "__derived_from_data_dir__"
 
+
+# Host names local mode always answers; a wildcard bind adds nothing to them.
+LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "[::1]"})
+WILDCARD_HOSTS = frozenset({"0.0.0.0", "[::]"})  # noqa: S104 names, not a bind
 
 Scope = Literal["both", "server", "local"]
 SCOPES: tuple[Scope, ...] = ("both", "server", "local")
@@ -59,6 +71,40 @@ AGENT_LIMIT_DEFAULTS: dict[str, dict[str, int]] = {
         "agent_exec_output_cap": 32768,
     },
 }
+
+
+FEEDBACK_SINK_LOCAL_DEFAULT = "https://testbench.pypsa.org/api/feedback"
+
+
+def _feedback_sink_default(data: dict[str, Any]) -> str | None:
+    """Local mode reports to the public console, server mode to nobody."""
+    return FEEDBACK_SINK_LOCAL_DEFAULT if data["mode"] == "local" else None
+
+
+class _EmptyFeedbackSink(PydanticBaseSettingsSource):
+    """Keeps an empty FEEDBACK_SINK that `env_ignore_empty` would drop.
+
+    `source` reads the same env or dotenv files with empties kept; only an
+    empty feedback_sink is passed on, so it beats the mode default.
+    """
+
+    def __init__(
+        self,
+        settings_cls: type[BaseSettings],
+        source: EnvSettingsSource,
+    ) -> None:
+        super().__init__(settings_cls)
+        self._empty = source.env_vars.get("feedback_sink") == ""
+
+    def get_field_value(
+        self,
+        field: FieldInfo,  # noqa: ARG002
+        field_name: str,
+    ) -> tuple[Any, str, bool]:
+        return None, field_name, False
+
+    def __call__(self) -> dict[str, Any]:
+        return {"feedback_sink": ""} if self._empty else {}
 
 
 def _limit_default(name: str) -> Any:
@@ -129,6 +175,33 @@ class Settings(BaseSettings):
         frozen=True,
     )
 
+    @classmethod
+    def settings_customise_sources(
+        cls,
+        settings_cls: type[BaseSettings],
+        init_settings: PydanticBaseSettingsSource,
+        env_settings: PydanticBaseSettingsSource,
+        dotenv_settings: PydanticBaseSettingsSource,
+        file_secret_settings: PydanticBaseSettingsSource,
+    ) -> tuple[PydanticBaseSettingsSource, ...]:
+        """Keep an empty FEEDBACK_SINK: it turns feedback off."""
+        env_file = cast("DotEnvSettingsSource", dotenv_settings).env_file
+        return (
+            init_settings,
+            env_settings,
+            _EmptyFeedbackSink(
+                settings_cls, EnvSettingsSource(settings_cls, env_ignore_empty=False)
+            ),
+            dotenv_settings,
+            _EmptyFeedbackSink(
+                settings_cls,
+                DotEnvSettingsSource(
+                    settings_cls, env_file=env_file, env_ignore_empty=False
+                ),
+            ),
+            file_secret_settings,
+        )
+
     # Application
     mode: Literal["local", "server"] = Field(
         default="local",
@@ -160,6 +233,18 @@ class Settings(BaseSettings):
         json_schema_extra={
             "scope": "server",
             "editable": "live",
+            "category": "Application",
+        },
+    )
+    bind_host: str | None = Field(
+        default=None,
+        description=(
+            "Host the CLI bound to, set by `--host`. Local mode also accepts "
+            "requests addressed to it, unless it is a wildcard."
+        ),
+        json_schema_extra={
+            "scope": "local",
+            "editable": "boot",
             "category": "Application",
         },
     )
@@ -410,6 +495,34 @@ class Settings(BaseSettings):
         },
     )
 
+    feedback_sink: str | None = Field(
+        default_factory=_feedback_sink_default,
+        description=(
+            "URL of the console feedback route the Send feedback dialog relays "
+            "to. Local mode defaults to the public console; server mode has no "
+            "default. Empty turns feedback off."
+        ),
+        json_schema_extra={
+            "scope": "both",
+            "editable": "boot",
+            "category": "Observability",
+        },
+    )
+    feedback_sink_token: SecretStr | None = Field(
+        default=None,
+        description=(
+            "Bearer token sent to the feedback sink. Falls back to the "
+            "Authorization entry of OTEL_EXPORTER_OTLP_HEADERS when "
+            "FEEDBACK_SINK is set explicitly."
+        ),
+        json_schema_extra={
+            "secret": True,
+            "scope": "both",
+            "editable": "boot",
+            "category": "Observability",
+        },
+    )
+
     @model_validator(mode="after")
     def check_telemetry_salt(self) -> Self:
         salt = self.telemetry_salt
@@ -614,14 +727,56 @@ class Settings(BaseSettings):
         return self.mode == "server"
 
     @property
+    def allowed_hosts(self) -> frozenset[str] | None:
+        """Host names local mode answers, or None in server mode (no check).
+
+        IPv6 names are bracketed, as they appear in a Host header.
+        """
+        if self.mode != "local":
+            return None
+        hosts = set(LOOPBACK_HOSTS)
+        bind = (self.bind_host or "").strip().lower()
+        if bind and not bind.startswith("[") and ":" in bind:
+            bind = f"[{bind}]"
+        if bind and bind not in WILDCARD_HOSTS:
+            hosts.add(bind)
+        return frozenset(hosts)
+
+    @property
     def local_files_enabled(self) -> bool:
         """The app may browse and register directories on the user's disk."""
         return self.mode == "local"
 
     @property
-    def feedback_inbox_enabled(self) -> bool:
-        """The app stores feedback and turn ratings."""
+    def feedback_enabled(self) -> bool:
+        """Feedback is relayed to a sink; an empty sink turns it off."""
+        return bool(self.feedback_sink)
+
+    @property
+    def feedback_pseudonymized(self) -> bool:
+        """The relay hashes the user and drops the transcript snapshot."""
         return self.mode == "server"
+
+    @property
+    def feedback_sink_bearer(self) -> str | None:
+        """Bearer for the sink: the token, else the OTLP Authorization header.
+
+        The OTLP fallback needs an explicitly set sink, so the default public
+        console never receives a bearer meant for the user's own collector.
+        """
+        if self.feedback_sink_token is not None:
+            token = self.feedback_sink_token.get_secret_value()
+            if token:
+                return token
+        if "feedback_sink" not in self.model_fields_set:
+            return None
+        for entry in os.environ.get("OTEL_EXPORTER_OTLP_HEADERS", "").split(","):
+            name, _, value = entry.partition("=")
+            if name.strip().lower() == "authorization":
+                scheme, _, token = urllib.parse.unquote(value.strip()).partition(" ")
+                if scheme.lower() == "bearer" and token.strip():
+                    return token.strip()
+        return None
 
     @property
     def oidc_enabled(self) -> bool:
@@ -644,6 +799,19 @@ class Settings(BaseSettings):
     max_upload_size_mb: int = Field(
         default=2000,
         description="Maximum network file upload size in megabytes",
+        json_schema_extra={
+            "scope": "server",
+            "editable": "live",
+            "category": "Networks",
+        },
+    )
+    network_import_timeout: int = Field(
+        default=1800,
+        ge=60,
+        description=(
+            "Seconds a network import from a URL may take in total "
+            "before it is abandoned"
+        ),
         json_schema_extra={
             "scope": "server",
             "editable": "live",
@@ -1331,21 +1499,28 @@ class Settings(BaseSettings):
             raise ValueError(msg)
         return self
 
-    def _check_upstream_url(self) -> None:
-        """Accept an https URL, or http for a loopback host, as the plugin does."""
-        if not self.upstream_url:
-            return
-        parsed = urllib.parse.urlparse(self.upstream_url)
-        host = parsed.hostname
-        loopback = host in {"localhost", "127.0.0.1", "::1"}
-        if not host or not (
-            parsed.scheme == "https" or (parsed.scheme == "http" and loopback)
+    def _check_https_urls(self) -> None:
+        """Accept an https URL, or http for a loopback host, as the plugin does.
+
+        The feedback sink gets the same rule since the relay sends it a bearer.
+        """
+        for name, url in (
+            ("UPSTREAM_URL", self.upstream_url),
+            ("FEEDBACK_SINK", self.feedback_sink),
         ):
-            msg = (
-                f"UPSTREAM_URL {self.upstream_url!r} must be an https:// URL "
-                "with a host, or http:// for a loopback host"
-            )
-            raise ValueError(msg)
+            if not url:
+                continue
+            parsed = urllib.parse.urlparse(url)
+            host = parsed.hostname
+            loopback = host in {"localhost", "127.0.0.1", "::1"}
+            if not host or not (
+                parsed.scheme == "https" or (parsed.scheme == "http" and loopback)
+            ):
+                msg = (
+                    f"{name} {url!r} must be an https:// URL "
+                    "with a host, or http:// for a loopback host"
+                )
+                raise ValueError(msg)
 
     @model_validator(mode="after")
     def refuse_retired_names(self) -> Self:
@@ -1366,7 +1541,7 @@ class Settings(BaseSettings):
             if scope not in ("both", self.mode):
                 msg = f"{field.upper()} is a {scope}-mode setting and MODE={self.mode}"
                 raise ValueError(msg)
-        self._check_upstream_url()
+        self._check_https_urls()
         return self
 
     @model_validator(mode="after")

@@ -361,3 +361,57 @@ def test_prune_known_keeps_an_unknown_file_and_drops_a_known_one(
         "mirror/cutout.nc"
         not in json.loads((work / ".pypsa-app/state/walk.json").read_text())["entries"]
     )
+
+
+def _publish_executables(tmp_path: Path, store: HttpStore, n: int = 5) -> Path:
+    src = tmp_path / "exe-src"
+    src.mkdir()
+    for i in range(n):
+        put(src, f"bin/run{i}.sh", b"#!/bin/sh\n", 1_600_000_001, mode=0o755)
+    publish(src, tmp_path / "exe-tier", store, base=None, producer=Producer("run"))
+    return src
+
+
+def test_executable_copies_of_one_blob_share_an_inode(
+    tmp_path: Path, store: HttpStore
+) -> None:
+    _publish_executables(tmp_path, store)
+    snap = store.snapshot(None)
+    assert snap is not None
+    work, tier = tmp_path / "dst", tmp_path / "dst-tier"
+
+    materialise(snap, work, tier, store)
+
+    paths = [work / f"bin/run{i}.sh" for i in range(5)]
+    assert {p.lstat().st_ino for p in paths} == {paths[0].lstat().st_ino}
+    for p in paths:
+        assert p.lstat().st_nlink == 5
+        assert p.stat().st_mode & 0o777 == 0o755
+        assert p.read_bytes() == b"#!/bin/sh\n"
+        assert p.stat().st_mtime_ns == 1_600_000_001 * SECOND
+
+    result = materialise(snap, work, tier, store)
+    assert result.kept == 5
+    assert {p.lstat().st_ino for p in paths} == {paths[0].lstat().st_ino}
+    assert paths[0].lstat().st_nlink == 5
+
+
+def test_executable_copies_fall_back_to_copying_when_linking_fails(
+    tmp_path: Path, store: HttpStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _publish_executables(tmp_path, store, 3)
+    snap = store.snapshot(None)
+    assert snap is not None
+    work, tier = tmp_path / "dst", tmp_path / "dst-tier"
+
+    def refuse(*_a: object, **_k: object) -> None:
+        raise OSError(18, "cross-device")
+
+    monkeypatch.setattr(os, "link", refuse)
+    materialise(snap, work, tier, store)
+
+    for i in range(3):
+        p = work / f"bin/run{i}.sh"
+        assert p.lstat().st_nlink == 1
+        assert p.read_bytes() == b"#!/bin/sh\n"
+        assert p.stat().st_mode & 0o777 == 0o755

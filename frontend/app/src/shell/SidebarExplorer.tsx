@@ -2,9 +2,10 @@
 import { useQueryClient } from "@tanstack/react-query"
 import { Fragment, useMemo, useState, type ReactNode } from "react"
 import { QueryBoundary } from "@/components/QueryBoundary"
-import { ChevronDown, ChevronRight, CircleAlert, Plus } from "lucide-react"
+import { ChevronDown, ChevronRight, Plus } from "lucide-react"
 import { EmptyList } from "@/components/list-rows"
-import { Badge } from "@/components/ui/badge"
+import { RunStatusGlyph } from "@/components/run-status"
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { Separator } from "@/components/ui/separator"
 import { useProject } from "@/lib/api/queries"
 import { canEdit } from "@/lib/roles"
@@ -30,8 +31,9 @@ import {
   buildExplorer,
   EXPLORER_KINDS,
   type ExplorerRowModel,
-  type ExplorerSectionModel,
   type KindList,
+  sectionBadgeLabel,
+  type SectionBadge,
 } from "./explorer-model"
 
 /** A foldable explorer category, with the count outside the heading button so its accessible name stays the bare title. */
@@ -88,18 +90,36 @@ function Category({
   )
 }
 
-/** The category's active count, red when its newest row failed. */
-function CategoryBadge({ badge }: { badge: NonNullable<ExplorerSectionModel["badge"]> }) {
-  const label = `${badge.active} active${badge.failed ? ", latest failed" : ""}`
+/**
+ * The category's live status: a spinner and count while rows run, a clock and
+ * count while they only wait, a red alert while the newest row failed. It is a
+ * status, so opening a row does not clear it; the tooltip says it in words.
+ */
+function CategoryBadge({ badge }: { badge: SectionBadge }) {
+  const label = sectionBadgeLabel(badge)
+  const liveCount = badge.running > 0 ? badge.running : badge.queued
   return (
-    <Badge
-      role="status"
-      aria-label={label}
-      size="sm"
-      variant={badge.failed ? "destructive" : "default"}
-    >
-      {badge.active || <CircleAlert aria-hidden />}
-    </Badge>
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <span
+            tabIndex={0}
+            role="status"
+            aria-label={label}
+            className="inline-flex items-center gap-1 rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          />
+        }
+      >
+        {liveCount > 0 && (
+          <>
+            <RunStatusGlyph status={badge.running > 0 ? "RUNNING" : "QUEUED"} className="size-3" />
+            <span className="text-xs tabular-nums text-muted-foreground">{liveCount}</span>
+          </>
+        )}
+        {badge.failed && <RunStatusGlyph status="FAILED" className="size-3" />}
+      </TooltipTrigger>
+      <TooltipContent>{label}</TooltipContent>
+    </Tooltip>
   )
 }
 

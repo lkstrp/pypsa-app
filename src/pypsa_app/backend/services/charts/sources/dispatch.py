@@ -1,4 +1,8 @@
-"""The `dispatch` source: one carrier's storage or generator power over time."""
+"""The `dispatch` source: storage or generator power over time.
+
+Storage draws one carrier. Generators draw what feeds the power buses by
+technology as stacked bands, or one carrier against its capacity when named.
+"""
 
 from __future__ import annotations
 
@@ -17,9 +21,11 @@ from pypsa_app.backend.schemas.charts import (
     TableData,
 )
 from pypsa_app.backend.services.charts.carriers import carrier_styles
+from pypsa_app.backend.services.charts.encoding import OTHER, fold_series
 from pypsa_app.backend.services.charts.limits import require_within_row_limit
 from pypsa_app.backend.services.charts.lint import table_lint
 from pypsa_app.backend.services.charts.quantity import format_number, format_quantity
+from pypsa_app.backend.services.charts.sectors import sector_of
 from pypsa_app.backend.services.charts.titles import default_title
 from pypsa_app.backend.utils.serializers import clean_float
 from recordstats import (
@@ -27,6 +33,7 @@ from recordstats import (
     StatisticsQuery,
     compute_statistics,
     open_record,
+    to_naive_utc,
 )
 
 if TYPE_CHECKING:
@@ -49,6 +56,20 @@ HOURS_PER_DAY: Final = 24.0
 DISCHARGE: Final = "Discharge"
 CHARGE: Final = "Charge"
 STATE_OF_CHARGE: Final = "State of charge"
+POWER_SECTOR: Final = "Power"
+# Bands of the generation chart: the largest technologies, the rest as Other.
+GENERATION_KEEP: Final = 11
+# More points than this blur an area into noise: the horizon is averaged by day,
+# week or month until it fits.
+MAX_AREA_POINTS: Final = 1000
+# A net supply this small against the whole is what a lossless grid leaves over.
+NET_NOISE: Final = 1e-6
+TOP_SHARES: Final = 3
+_STEPS: Final[tuple[tuple[Literal["D", "W", "M"], float, str], ...]] = (
+    ("D", 1.0, "daily"),
+    ("W", 7.0, "weekly"),
+    ("M", 30.0, "monthly"),
+)
 
 
 def _statistic(
@@ -369,6 +390,121 @@ def _table(
     )
 
 
+def _generation_step(
+    reader: RecordReader, window: SnapshotWindow | None
+) -> tuple[Literal["D", "W", "M", "snapshot"], str | None]:
+    """The finest step that keeps the window within `MAX_AREA_POINTS`, and its name."""
+    if not reader.snapshot_is_timestamp:
+        return "snapshot", None
+    stamps = pd.DatetimeIndex(reader.weightings()["snapshot"])
+    if window and window.start:
+        stamps = stamps[stamps >= to_naive_utc(window.start)]
+    if window and window.end:
+        stamps = stamps[stamps < to_naive_utc(window.end)]
+    if len(stamps) <= MAX_AREA_POINTS:
+        return "snapshot", None
+    days = (stamps.max() - stamps.min()).total_seconds() / 86400.0
+    for step, length, name in _STEPS:
+        if days / length <= MAX_AREA_POINTS:
+            return step, name
+    return _STEPS[-1][0], _STEPS[-1][2]
+
+
+def _generation_payload(
+    records: Sequence[Path],
+    power: list[str],
+    step: tuple[Literal["D", "W", "M", "snapshot"], str | None],
+    window: SnapshotWindow | None,
+) -> ChartPayload:
+    """What feeds the power buses, by technology, as bands over time.
+
+    The balance of every power bus carrier is summed per carrier, so what the
+    sector passes around inside itself (grids, batteries and their losses)
+    nets out and the carriers left above zero are the ones that bring energy
+    in: generators, and the plants that make electricity from another sector.
+    """
+    resampled = step[0] != "snapshot"
+
+    def balance(groupby_time: Literal["sum", "mean", "none"]) -> pd.DataFrame:
+        return compute_statistics(
+            StatisticsQuery(
+                metric="energy_balance",
+                networks=["n"],
+                groupby=["carrier"],
+                drop_zero=False,
+                groupby_time=groupby_time,
+                step=step[0] if resampled and groupby_time == "mean" else None,
+                window=window,
+                filters=StatisticsFilters(bus_carrier=power),
+            ),
+            records,
+        ).frame
+
+    series = balance("mean" if resampled else "none")
+    time = "step" if "step" in series.columns else "snapshot"
+    frame = (
+        series.assign(snapshot=pd.to_datetime(series[time]))
+        .groupby(["carrier", "snapshot"], observed=True)["value"]
+        .sum()
+        .reset_index()
+    )
+    frame["carrier"] = frame["carrier"].astype(str)
+    # Weighted energy, so a storage that cycles over uneven snapshots nets out.
+    energy = balance("sum")
+    totals = energy.groupby(energy["carrier"].astype(str))["value"].sum()
+    gross = float(totals[totals > 0].sum())
+    suppliers = totals[totals > NET_NOISE * gross] if gross > 0 else totals.iloc[:0]
+    if suppliers.empty:
+        msg = "nothing feeds the power buses in the window"
+        raise UnprocessableError(msg)
+    frame = frame[frame["carrier"].isin(suppliers.index)]
+    frame, folded = fold_series(frame, "carrier", GENERATION_KEEP)
+    # Steady output at the bottom, the variable on top: a band is read against
+    # the ones under it.
+    spread = frame.groupby("carrier")["value"].agg(["mean", "std"]).fillna(0.0)
+    order = sorted(
+        spread.index,
+        key=lambda c: (
+            c == OTHER,
+            spread.loc[c, "std"] / max(spread.loc[c, "mean"], 1e-12),
+            c,
+        ),
+    )
+    require_within_row_limit(len(frame))
+    rows: list[list[str | float | None]] = [
+        [stamp.isoformat(), carrier, clean_float(value)]
+        for carrier in order
+        for stamp, value in frame.loc[frame["carrier"] == carrier]
+        .sort_values("snapshot")[["snapshot", "value"]]
+        .itertuples(index=False)
+    ]
+    ranked = suppliers.sort_values(ascending=False, kind="stable")
+    shares = ", ".join(
+        f"{carrier} {format_number(value / gross * 100)}%"
+        for carrier, value in ranked.iloc[:TOP_SHARES].items()
+    )
+    notes = [
+        (
+            f"what feeds the power buses, by technology: {shares} of the total; "
+            "set carrier to draw one carrier against its capacity"
+        )
+    ]
+    if step[1]:
+        notes.append(f"{step[1]} means")
+    if folded:
+        notes.append(folded)
+    return ChartPayload(
+        data=TableData(
+            columns=["snapshot", "carrier", "value"],
+            rows=rows,
+            encoding=Encoding(x="snapshot", series="carrier", time=True),
+        ),
+        unit=DEFAULT_POWER_UNIT,
+        notes=notes,
+        carriers=carrier_styles(records, [c for c in order if c != OTHER]),
+    )
+
+
 def _chart_payload(
     reader: RecordReader,
     records: Sequence[Path],
@@ -376,6 +512,17 @@ def _chart_payload(
     form: Form,
 ) -> ChartPayload:
     _require_flat_solved(reader)
+    if form == "generator" and query.carrier is None:
+        power = [
+            s.name
+            for s in reader.bus_carrier_summaries()
+            if sector_of(s.name) == POWER_SECTOR
+        ]
+        # A record that names no power bus keeps the one-carrier chart.
+        if power:
+            return _generation_payload(
+                records, power, _generation_step(reader, query.window), query.window
+            )
     candidates = _candidates(reader, form)
     if not candidates:
         msg = f"the network has no {form} carrier"

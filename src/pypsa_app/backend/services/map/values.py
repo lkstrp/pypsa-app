@@ -27,6 +27,7 @@ from recordstats import (
     STATIC_METRICS,
     ComponentNotFoundError,
     open_record,
+    require_within_cell_budget,
 )
 
 if TYPE_CHECKING:
@@ -203,6 +204,7 @@ def _stepped_rows(
         frame = frame.dropna(subset=["step"])
     else:
         frame = frame.assign(step=steps[0] if steps else None)
+    require_within_cell_budget(len(rows), len(steps))
     # `pivot` keeps a NaN value, which `pivot_table` would drop to a zero.
     pivot = frame.pivot(index=keys, columns="step", values="value")  # noqa: PD010
     index = pd.MultiIndex.from_tuples(rows, names=keys)

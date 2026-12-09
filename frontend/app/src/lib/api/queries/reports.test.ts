@@ -6,7 +6,13 @@ import { waitFor } from "@testing-library/react"
 import { describe, expect, it, vi } from "vitest"
 import { apiRequests, renderAppHook, stubFetch, testQueryClient } from "@/test/query-harness"
 import { projectKeys } from "./projects"
-import { createProjectReport, reportKeys, useDeleteReport, useProjectReports } from "./reports"
+import {
+  createProjectReport,
+  reportKeys,
+  useDeleteReport,
+  useProjectReports,
+  useSaveReport,
+} from "./reports"
 
 describe("useProjectReports", () => {
   it("lists the reports filtered to the project and caches them under reportKeys.list", async () => {
@@ -63,5 +69,24 @@ describe("useDeleteReport", () => {
     result.current.mutate("rep1")
     await waitFor(() => expect(result.current.isSuccess).toBe(true))
     expect(reset).toHaveBeenCalledWith({ queryKey: reportKeys.detail("rep1") })
+  })
+})
+
+describe("useSaveReport", () => {
+  it("invalidates the project's contents so the sidebar shows the saved title", async () => {
+    const http = stubFetch()
+    http.route(
+      "/api/v1/reports/r1",
+      { id: "r1", name: "Renamed", project_id: "p1", markdown: "" },
+      200,
+    )
+    const { result, client } = renderAppHook(() => useSaveReport(), { stub: http })
+    const invalidate = vi.spyOn(client, "invalidateQueries")
+    result.current.mutate({
+      id: "r1",
+      body: { name: "Renamed", updated_at: "2026-01-01T00:00:00Z" },
+    })
+    await waitFor(() => expect(result.current.isSuccess).toBe(true))
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: projectKeys.contents("p1") })
   })
 })

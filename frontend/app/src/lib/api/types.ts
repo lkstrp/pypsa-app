@@ -93,12 +93,7 @@ export type ChartRenderResponse = Schemas["ChartRenderResponse"]
 export type ChartDefinition = Schemas["ChartDefinition"]
 /** The definitions over run networks, the file-bound ones carrying `files` instead. */
 export type NetworkChartDefinition = Extract<ChartDefinition, { networks: string[] }>
-export type FeedbackCreate = Schemas["FeedbackCreate"]
-export type FeedbackResponse = Schemas["FeedbackResponse"]
-export type FeedbackAdminResponse = Schemas["FeedbackAdminResponse"]
-export type FeedbackListResponse = Schemas["FeedbackListResponse"]
-/** The five reasons a thumbs-down rating may carry, the single source `RatingRequest.tags` already enumerates. */
-export type FeedbackTag = Schemas["RatingRequest"]["tags"][number]
+export type FeedbackReport = Schemas["FeedbackReport"]
 export type MessagePart = NonNullable<Schemas["AgentMessageParts"]["parts"]>[number]
 export type CloneRefPart = Extract<MessagePart, { type: "clone-ref" }>
 export type ChangeCardPart = Extract<MessagePart, { type: "change-card" }>

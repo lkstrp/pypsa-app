@@ -215,6 +215,28 @@ describe("ExecutionTab", () => {
     expect(labels[0]!.textContent).toMatch(/3$/)
   })
 
+  it("grows a row with parallel jobs and keeps every bar the same height", async () => {
+    const parallel = [4, 5, 6].map((id) =>
+      job(id, {
+        rule: "build",
+        upstream: [1],
+        started_at: "2026-01-01T00:00:02Z",
+        finished_at: "2026-01-01T00:00:05Z",
+      }),
+    )
+    http.route(`/api/v1/runs/${RUN_ID}/jobs`, { ...JOBS, jobs: [JOBS.jobs[0]!, ...parallel] })
+    renderApp(<Harness run={COMPLETED_RUN} />, { stub: http })
+    const bars = await Promise.all(
+      [1, 4, 5, 6].map((id) =>
+        screen.findByRole("button", { name: new RegExp(`\\(job ${id}\\)`) }),
+      ),
+    )
+    for (const bar of bars) expect(bar.style.height).toBe("7px")
+    expect(new Set(bars.slice(1).map((bar) => bar.style.top)).size).toBe(3)
+    expect(screen.getByRole("button", { name: /^build3$/ }).style.height).toBe("32px")
+    expect(screen.getByRole("button", { name: /^fetch1$/ }).style.height).toBe("24px")
+  })
+
   describe("glance and peek", () => {
     const barOf = (name: RegExp) => screen.findByRole("button", { name })
 

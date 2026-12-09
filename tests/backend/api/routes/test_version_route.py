@@ -84,7 +84,7 @@ def test_local_mode_capabilities(app: FastAPI, db: Session) -> None:
     body = TestClient(app).get("/version/").json()
 
     assert body["local_files"] is True
-    assert body["feedback_inbox"] is False
+    assert body["feedback_enabled"] is True
     assert body["model_management"] == "settings_dialog"
 
 
@@ -95,7 +95,7 @@ def test_server_mode_anonymous_capabilities(app: FastAPI) -> None:
     body = TestClient(app).get("/version/").json()
 
     assert body["local_files"] is False
-    assert body["feedback_inbox"] is True
+    assert body["feedback_enabled"] is False
     assert body["model_management"] is None
 
 

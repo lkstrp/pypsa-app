@@ -21,6 +21,7 @@ from recordstats.errors import (
     FlatRecordRequired,
     RecordReadError,
 )
+from recordstats.limits import require_within_cell_budget
 from recordstats.views import BOOKKEEPING_COLUMNS, NAME_COLUMN, _quoted
 
 if TYPE_CHECKING:
@@ -346,6 +347,7 @@ class RecordReader:
             )
             return AttributeValues(resolved, names, None, [raw])
         buckets = axis.bucket(self, step, start, end)
+        require_within_cell_budget(len(names), len(buckets[1].start))
         values = attributes.step_values(self, attribute, resolved, names, rows, buckets)
         return AttributeValues(resolved, names, buckets[1], values)
 

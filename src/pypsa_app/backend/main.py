@@ -16,6 +16,7 @@ from starlette.responses import Response
 from pypsa_app.backend import boot, spa
 from pypsa_app.backend.__version__ import __description__, __version__
 from pypsa_app.backend.api.error_handlers import install_exception_handlers
+from pypsa_app.backend.api.local_host import LocalHostMiddleware
 from pypsa_app.backend.api.no_store import NoStoreMiddleware
 from pypsa_app.backend.api.nul_text import refuse_nul_text
 from pypsa_app.backend.api.openapi_merge import fold_mode_pairs
@@ -65,6 +66,8 @@ def _add_middleware(app: FastAPI, settings: Settings) -> None:
         allow_headers=["*"],
     )
     app.add_middleware(NoStoreMiddleware)
+    if settings.allowed_hosts is not None:
+        app.add_middleware(LocalHostMiddleware, allowed=settings.allowed_hosts)
     # Outermost, so every response carries a request id, even one CORS refuses.
     app.add_middleware(RequestIdMiddleware)
 
@@ -90,7 +93,7 @@ def _include_routers(app: FastAPI, settings: Settings) -> None:
         api.include_router(
             admin.router, prefix=f"{API_V1_PREFIX}/admin", tags=["admin"]
         )
-    if settings.feedback_inbox_enabled:
+    if settings.feedback_enabled:
         api.include_router(feedback.router, prefix=API_V1_PREFIX, tags=["feedback"])
     # Before the main projects router, whose /{project_id} would otherwise claim
     # /browse and answer a bad-UUID error.

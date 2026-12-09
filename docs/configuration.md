@@ -11,6 +11,7 @@ The Mode column reads `both`, `server` or `local` for the app's own settings, th
 | `MODE` | Deployment mode. local is single-user on SQLite, server is multi-user on PostgreSQL. | `local` | both | boot |
 | `UPSTREAM_URL` | URL of the hosted pypsa-app instance this local install consumes services from (today: shared content store reads). | `` | local | live |
 | `BASE_URL` | Publicly accessible URL of the application | `http://localhost:5173` | server | live |
+| `BIND_HOST` | Host the CLI bound to, set by `--host`. Local mode also accepts requests addressed to it, unless it is a wildcard. | - | local | boot |
 | `DATA_DIR` | File storage directory to store application data and network files | - | both | boot |
 | `PROJECTS_ROOT` | Root directory for project workdirs. Defaults to a directory inside data_dir. | - | server | live |
 | `STORE_DIR` | Directory of the content-addressed store for run files fetched from compute backends. Defaults to a directory inside data_dir. | - | server | live |
@@ -33,6 +34,8 @@ The Mode column reads `both`, `server` or `local` for the app's own settings, th
 | `SENTRY_ENVIRONMENT` | Sentry environment tag. | `production` | server | boot |
 | `TELEMETRY_LEVEL` | What assistant tracing exports. off exports nothing, whatever the OTEL endpoint says. metadata exports span names, timings, token counts, tool names and salted user and project hashes, no prompt, tool argument, tool result or message content. content also exports that content, for an instance whose users have been told. Any level other than off needs TELEMETRY_SALT. | `off` | both | boot |
 | `TELEMETRY_SALT` | Per-instance secret that keys the user and project id hashes in exported traces. Required when TELEMETRY_LEVEL is not off. | - | both | boot |
+| `FEEDBACK_SINK` | URL of the console feedback route the Send feedback dialog relays to. Local mode defaults to the public console; server mode has no default. Empty turns feedback off. | `https://testbench.pypsa.org/api/feedback` (local), `None` (server) | both | boot |
+| `FEEDBACK_SINK_TOKEN` | Bearer token sent to the feedback sink. Falls back to the Authorization entry of OTEL_EXPORTER_OTLP_HEADERS when FEEDBACK_SINK is set explicitly. | - | both | boot |
 
 ## Database
 
@@ -62,6 +65,7 @@ The Mode column reads `both`, `server` or `local` for the app's own settings, th
 | Variable | Description | Default | Mode | Editable |
 |----------|-------------|---------|------|----------|
 | `MAX_UPLOAD_SIZE_MB` | Maximum network file upload size in megabytes | `2000` | server | live |
+| `NETWORK_IMPORT_TIMEOUT` | Seconds a network import from a URL may take in total before it is abandoned | `1800` | server | live |
 | `RECORD_CACHE_SIZE` | Open network records kept per process; eviction drops the least recently opened one, closing it once idle. | `8` | both | boot |
 
 ## Worker

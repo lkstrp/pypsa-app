@@ -1,125 +1,27 @@
-/**
- * Turn ratings and general feedback: rate/clear a message's thumbs, submit a
- * report, and the admin listing over both. A rating updates the cached session view optimistically
- * and rolls back on failure.
- */
-import { queryOptions, useMutation, useQueryClient } from "@tanstack/react-query"
-import { api, unwrap, unwrapVoid } from "../client"
-import type { ApiError } from "../errors"
-import type {
-  AgentSessionView,
-  FeedbackCreate,
-  FeedbackListResponse,
-  FeedbackResponse,
-  FeedbackTag,
-} from "../types"
-import type { paths } from "../schema"
-import { agentKeys } from "./agent"
-import { showApiError } from "./shared"
+/** The Send feedback report, relayed by the app to the console. */
+import { useMutation } from "@tanstack/react-query"
+import { api, unwrap } from "../client"
+import { ApiError } from "../errors"
+import type { FeedbackReport } from "../types"
 
-export const feedbackKeys = {
-  list: (params: AdminFeedbackListParams) => ["feedback", params],
+function retryHint(seconds: number): string {
+  if (seconds >= 120) return `Try again in ${Math.ceil(seconds / 60)} minutes.`
+  return seconds >= 60 ? "Try again in a minute." : "Try again in a moment."
 }
 
-export type AdminFeedbackListParams = NonNullable<
-  paths["/api/v1/admin/feedback"]["get"]["parameters"]["query"]
->
-
-/** Writes `rating` onto one row of the cached session view, snapshotting the previous view for rollback. */
-function writeRating(
-  qc: ReturnType<typeof useQueryClient>,
-  sessionId: string,
-  messageId: string,
-  rating: 1 | -1 | null,
-): AgentSessionView | undefined {
-  const previous = qc.getQueryData<AgentSessionView>(agentKeys.session(sessionId))
-  qc.setQueryData<AgentSessionView>(agentKeys.session(sessionId), (old) =>
-    old
-      ? { ...old, messages: old.messages?.map((m) => (m.id === messageId ? { ...m, rating } : m)) }
-      : old,
-  )
-  return previous
-}
-
-function restoreRating(
-  qc: ReturnType<typeof useQueryClient>,
-  sessionId: string,
-  previous: AgentSessionView | undefined,
-) {
-  if (previous) qc.setQueryData(agentKeys.session(sessionId), previous)
-}
-
-export function useRateMessage(sessionId: string) {
-  const qc = useQueryClient()
-  return useMutation<
-    FeedbackResponse,
-    ApiError,
-    { messageId: string; rating: 1 | -1; tags?: FeedbackTag[]; comment?: string },
-    { previous: AgentSessionView | undefined }
-  >({
-    mutationFn: async ({ messageId, rating, tags, comment }) =>
-      unwrap(
-        await api.PUT("/api/v1/agent/sessions/{session_id}/messages/{message_id}/feedback", {
-          params: { path: { session_id: sessionId, message_id: messageId } },
-          body: { rating, tags: tags ?? [], comment: comment ?? null },
-        }),
-      ),
-    onMutate: async ({ messageId, rating }) => {
-      await qc.cancelQueries({ queryKey: agentKeys.session(sessionId) })
-      return { previous: writeRating(qc, sessionId, messageId, rating) }
-    },
-    onError: (error, _vars, context) => {
-      restoreRating(qc, sessionId, context?.previous)
-      showApiError(error)
-    },
-    onSettled: () => {
-      qc.invalidateQueries({ queryKey: agentKeys.session(sessionId) })
-    },
-  })
-}
-
-export function useClearRating(sessionId: string) {
-  const qc = useQueryClient()
-  return useMutation<
-    void,
-    ApiError,
-    { messageId: string },
-    { previous: AgentSessionView | undefined }
-  >({
-    mutationFn: async ({ messageId }) =>
-      unwrapVoid(
-        await api.DELETE("/api/v1/agent/sessions/{session_id}/messages/{message_id}/feedback", {
-          params: { path: { session_id: sessionId, message_id: messageId } },
-        }),
-      ),
-    onMutate: async ({ messageId }) => {
-      await qc.cancelQueries({ queryKey: agentKeys.session(sessionId) })
-      return { previous: writeRating(qc, sessionId, messageId, null) }
-    },
-    onError: (error, _vars, context) => {
-      restoreRating(qc, sessionId, context?.previous)
-      showApiError(error)
-    },
-    onSettled: () => {
-      qc.invalidateQueries({ queryKey: agentKeys.session(sessionId) })
-    },
-  })
-}
-
-/** A general report (bug, idea, or other), unrelated to any message. The
- * caller (the feedback dialog) owns the success toast and dialog close, since
- * a submit failure needs the form left open rather than cleared underneath. */
+/** Sends a report; the error message is the console's `detail`, plus the `Retry-After` wait on a 429. */
 export function useSendFeedback() {
-  return useMutation<FeedbackResponse, ApiError, FeedbackCreate>({
-    mutationFn: async (body) => unwrap(await api.POST("/api/v1/feedback", { body })),
-    onError: showApiError,
+  return useMutation<unknown, ApiError, FeedbackReport>({
+    mutationFn: async (body) => {
+      const result = await api.POST("/api/v1/feedback", { body })
+      try {
+        return unwrap(result)
+      } catch (error) {
+        if (!(error instanceof ApiError) || error.status !== 429) throw error
+        const seconds = Number(result.response.headers.get("Retry-After"))
+        if (!Number.isFinite(seconds) || seconds <= 0) throw error
+        throw new ApiError(429, `${error.message} ${retryHint(seconds)}`, error.body)
+      }
+    },
   })
 }
-
-/** Every feedback row (ratings and reports alike), admin only. */
-export const adminFeedbackQuery = (params: AdminFeedbackListParams) =>
-  queryOptions({
-    queryKey: feedbackKeys.list(params),
-    queryFn: async ({ signal }): Promise<FeedbackListResponse> =>
-      unwrap(await api.GET("/api/v1/admin/feedback", { signal, params: { query: params } })),
-  })

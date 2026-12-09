@@ -1,0 +1,17 @@
+"""Bounds on the size of a read, checked before the read allocates."""
+
+from recordstats.errors import StatisticsQueryError
+
+MAX_STEP_CELLS = 20_000_000
+MAX_PATTERN_LENGTH = 256
+
+
+def require_within_cell_budget(members: int, steps: int) -> None:
+    """Raise when a `members` x `steps` grid is over `MAX_STEP_CELLS`."""
+    cells = members * steps
+    if cells > MAX_STEP_CELLS:
+        msg = (
+            f"{members:,} × {steps:,} = {cells:,} cells exceed the limit of "  # noqa: RUF001
+            f"{MAX_STEP_CELLS:,}; choose a coarser step"
+        )
+        raise StatisticsQueryError(msg)

@@ -116,8 +116,16 @@ defines or exemplifies it.
 - Toggle takes the same `shape="pill"` (`ui/toggle-variants.ts`). A form choice of two or three short
   options is a `ToggleGroup variant="segmented"` at its natural width, never stretched
   (`features/admin/dialogs.tsx`); more options take a Select.
-- Badge: `size` `sm` (counts, `tabular-nums`), `default`, `lg` (chips); status tones `info`, `success`,
-  `warning`, `muted` (`ui/badge-variants.ts`).
+- Badge: `size` `sm`, `default`, `lg` (chips); status tones `info`, `success`, `warning`, `muted`
+  (`ui/badge-variants.ts`).
+- Status, attention, counts are drawn apart, so none reads as another:
+  - Count: a plain number of items is muted `tabular-nums` text, never a pill.
+  - Live state (in progress, changing without the user acting): the glyph from `components/run-status.tsx`
+    in its status colour, optionally followed by a muted count, with a `Tooltip` saying it in words. It
+    clears when the state ends, not when the user opens something (`shell/SidebarExplorer.tsx`).
+  - Not yet seen: `UnseenDot` only, and it clears when the user opens the item.
+  - Filled Badge: always carries a word (a category, a role, a status with glyph and label). A bare number
+    in a filled pill reads as "unread", so it is never used.
 - Button states: default, hover, `active:translate-y-px`, loading (`Spinner` or `Loader2 animate-spin`
   inside, button disabled), disabled, `aria-disabled` (dimmed but still hoverable, for a tooltip
   explaining why), focus ring in `primary`, offset 2px on the `default` variant (`ui/button-variants.ts`). Dialog footer buttons `min-w-24`.
@@ -259,6 +267,7 @@ defines or exemplifies it.
 - Multiple inline row actions, checkboxes without bulk actions, dropdowns for four or fewer options.
 - Centered multi-line text, toasts for in-place edits, raw exception text as an error headline, raw enums.
 - Entrance animations on content.
+- A bare number in a filled Badge.
 
 ## 10. Reference screens
 

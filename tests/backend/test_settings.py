@@ -1,10 +1,16 @@
 """Auth-related settings validation."""
 
+from pathlib import Path
+
 import pytest
 from pydantic import ValidationError
 
 from pypsa_app.backend.boot import check_server_infrastructure
-from pypsa_app.backend.settings import Settings, registration_verification_problem
+from pypsa_app.backend.settings import (
+    FEEDBACK_SINK_LOCAL_DEFAULT,
+    Settings,
+    registration_verification_problem,
+)
 from tests.support.settings import BUCKET_SETTINGS
 
 POSTGRES_URL = "postgresql+psycopg2://u:p@localhost:5432/db"
@@ -309,3 +315,100 @@ def test_a_telemetry_level_without_a_salt_is_rejected(
 def test_a_telemetry_level_with_a_salt_is_accepted() -> None:
     s = Settings(telemetry_level="metadata", telemetry_salt="x")
     assert s.telemetry_salt.get_secret_value() == "x"
+
+
+def test_feedback_sink_defaults_to_the_console_in_local_mode() -> None:
+    s = Settings(mode="local")
+    assert s.feedback_sink == "https://testbench.pypsa.org/api/feedback"
+    assert s.feedback_enabled is True
+
+
+def test_feedback_sink_has_no_default_in_server_mode() -> None:
+    s = Settings(**_auth_kwargs())
+    assert s.feedback_sink is None
+    assert s.feedback_enabled is False
+
+
+@pytest.mark.parametrize(
+    "sink", ["https://console.example/api/feedback", "http://127.0.0.1:9/api/feedback"]
+)
+def test_feedback_sink_accepts_https_or_loopback_http(sink: str) -> None:
+    assert Settings(mode="local", feedback_sink=sink).feedback_sink == sink
+
+
+@pytest.mark.parametrize(
+    "sink", ["http://console.example/api/feedback", "console.example/api/feedback"]
+)
+def test_feedback_sink_refuses_cleartext_remote(sink: str) -> None:
+    with pytest.raises(ValidationError, match="FEEDBACK_SINK"):
+        Settings(mode="local", feedback_sink=sink)
+
+
+def test_empty_feedback_sink_turns_feedback_off(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("FEEDBACK_SINK", "")
+    assert Settings(mode="local").feedback_enabled is False
+
+
+def test_empty_feedback_sink_in_dotenv_turns_feedback_off(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.delenv("FEEDBACK_SINK", raising=False)
+    env_file = tmp_path / ".env"
+    env_file.write_text("FEEDBACK_SINK=\n")
+    s = Settings(mode="local", _env_file=env_file)  # type: ignore[call-arg]
+    assert s.feedback_enabled is False
+
+
+def test_feedback_sink_env_overrides_dotenv(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    env_file = tmp_path / ".env"
+    env_file.write_text("FEEDBACK_SINK=https://console.example/api/feedback\n")
+    monkeypatch.setenv("FEEDBACK_SINK", "")
+    s = Settings(mode="local", _env_file=env_file)  # type: ignore[call-arg]
+    assert s.feedback_enabled is False
+    monkeypatch.delenv("FEEDBACK_SINK")
+    s = Settings(mode="local", _env_file=env_file)  # type: ignore[call-arg]
+    assert s.feedback_sink == "https://console.example/api/feedback"
+
+
+def test_feedback_pseudonymized_only_in_server_mode() -> None:
+    assert Settings(**_auth_kwargs()).feedback_pseudonymized is True
+    assert Settings(mode="local").feedback_pseudonymized is False
+
+
+def test_feedback_sink_bearer_is_none_without_token_or_header(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("OTEL_EXPORTER_OTLP_HEADERS", raising=False)
+    assert Settings().feedback_sink_bearer is None
+
+
+def test_feedback_sink_bearer_parses_the_otlp_header(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv(
+        "OTEL_EXPORTER_OTLP_HEADERS", "X-Other=1,Authorization=Bearer%20abc123"
+    )
+    monkeypatch.setenv("FEEDBACK_SINK", "https://console.example/api/feedback")
+    assert Settings().feedback_sink_bearer == "abc123"
+
+
+def test_default_sink_never_gets_the_otlp_header(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The OTLP bearer is for the user's collector, not the public console."""
+    monkeypatch.setenv("OTEL_EXPORTER_OTLP_HEADERS", "Authorization=Bearer%20abc123")
+    monkeypatch.delenv("FEEDBACK_SINK", raising=False)
+    local = Settings(mode="local")
+    assert local.feedback_sink == FEEDBACK_SINK_LOCAL_DEFAULT
+    assert local.feedback_sink_bearer is None
+
+
+def test_feedback_sink_token_wins_over_the_otlp_header(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("OTEL_EXPORTER_OTLP_HEADERS", "Authorization=Bearer%20abc123")
+    assert Settings(feedback_sink_token="tok").feedback_sink_bearer == "tok"

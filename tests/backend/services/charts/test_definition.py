@@ -462,7 +462,7 @@ _TABLE_COLUMNS = {
     ("attribute", "line"): ["step", "value"],
     ("attribute", "heatmap"): ["step", "member", "value"],
     ("dispatch", "storage"): ["snapshot", "series", "value"],
-    ("dispatch", "generator"): ["snapshot", "series", "value"],
+    ("dispatch", "generator"): ["snapshot", "carrier", "value"],
 }
 _KINDS = {
     "statistics": "table",

@@ -1,5 +1,6 @@
 """Exec tools run and edit inside the session's project directory."""
 
+import asyncio
 import re
 from dataclasses import replace
 from pathlib import Path
@@ -25,13 +26,14 @@ from pypsa_app.backend.schemas.turn import (
     MonitorContext,
     ProjectDirInfo,
 )
+from pypsa_app.backend.services.agent import files as agent_files
 from pypsa_app.backend.services.agent import turn_actions
 from pypsa_app.backend.services.execution.local import build_local_exec
 from pypsa_app.backend.services.metering.llm import UsageContext, usage_context
 from pypsa_app.backend.services.projects import files
 from pypsa_app.backend.workdir import tree
 from runner.calls.call import ExecResult
-from runner.errors import EnvInstallError
+from runner.errors import EnvInstallError, RuntimeUnavailableError, TransportError
 from tests.support.agent import (
     EXEC_TOOLS,
     deps_for,
@@ -479,6 +481,32 @@ async def test_run_shell_reports_executor_error_as_error_dict(deps: TurnDeps) ->
     assert result == {"error": "no VM slot available, try again shortly"}
 
 
+class _RaisingExecutor(BusyExecutor):
+    def __init__(self, exc: Exception) -> None:
+        self.exc = exc
+
+    async def stream(self, call):
+        raise self.exc
+        yield
+
+
+@pytest.mark.parametrize(
+    "exc",
+    [
+        RuntimeUnavailableError("exec-host runtime mismatch"),
+        TransportError("exec-host unreachable"),
+    ],
+)
+async def test_run_shell_reports_exec_host_refusal_as_error_dict(
+    deps: TurnDeps, exc: Exception
+) -> None:
+    deps.exec = replace(deps.exec, executor=_RaisingExecutor(exc))
+
+    result = await exec_tools.run_shell(run_context(deps), "ls")
+
+    assert result == {"error": str(exc)}
+
+
 async def test_dry_run_reports_executor_error_as_error_dict(
     deps: TurnDeps,
 ) -> None:
@@ -856,6 +884,47 @@ async def test_fetch_files_reports_filling_with_progress_above_the_threshold(
 
     assert "out: filling, 2 files, 6 bytes" in result
     assert "/6 bytes" in result
+
+
+async def test_fetch_files_repeated_directory_matches_the_deduped_request(
+    deps: TurnDeps, engine_db, project_row: Project
+) -> None:
+    await _cluster_only(
+        engine_db, project_row, {"out/a.nc": b"aaaa", "out/b.nc": b"bb"}
+    )
+    settings_override(files_inline_fetch_mib=0)
+
+    once = await exec_tools.fetch_files(run_context(deps), ["out"])
+    many = await exec_tools.fetch_files(run_context(deps), ["out"] * 50)
+
+    assert many.splitlines() == once.splitlines() * 50
+
+
+async def test_fetch_files_refuses_more_than_the_path_cap(
+    deps: TurnDeps, engine_db, project_row: Project
+) -> None:
+    paths = [f"out/{i}.nc" for i in range(agent_files.MAX_FETCH_PATHS + 1)]
+
+    with pytest.raises(ModelRetry, match=str(agent_files.MAX_FETCH_PATHS)):
+        await exec_tools.fetch_files(run_context(deps), paths)
+
+
+async def test_fetch_files_aggregation_leaves_the_event_loop_free(
+    deps: TurnDeps, engine_db, project_row: Project, monkeypatch
+) -> None:
+    await _cluster_only(engine_db, project_row, {"out/a.nc": b"aaaa"})
+    settings_override(files_inline_fetch_mib=0)
+    real = asyncio.to_thread
+    offloaded = []
+
+    async def recording(func, /, *args, **kwargs):
+        offloaded.append(func)
+        return await real(func, *args, **kwargs)
+
+    monkeypatch.setattr(asyncio, "to_thread", recording)
+    await exec_tools.fetch_files(run_context(deps), ["out"])
+
+    assert agent_files._aggregate_paths in offloaded
 
 
 def _vm_result(seconds: float = 10.0, cpus: int = 2) -> ExecResult:

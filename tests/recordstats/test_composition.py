@@ -5,11 +5,12 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 import pandas as pd
+import pypsa
 import pytest
 
 from recordstats import atmosphere_carrier, is_mass_unit
 from recordstats.cache import open_record
-from recordstats.composition import BusCarrierSummary, bus_carrier_summaries
+from recordstats.composition import BusCarrierSummary, _loads, bus_carrier_summaries
 from tests.recordstats.fixtures import FixtureStore, group_of
 from tests.recordstats.networks import timed_network, write_record_dir
 
@@ -157,3 +158,44 @@ def test_bus_units_mixed_and_missing(tmp_path: Path) -> None:
         summaries = {s.name: s for s in bus_carrier_summaries(reader)}
     assert summaries["AC"].unit == "MWh"
     assert summaries["gas"].unit is None
+
+
+def _load_by_bus(n: pypsa.Network, tmp_path: Path) -> dict[str, float]:
+    write_record_dir(n, tmp_path / "record")
+    with open_record(tmp_path / "record") as reader:
+        loads = _loads(reader)
+    return dict(zip(loads["bus"], loads["load"], strict=True))
+
+
+def _load_network(*, periods: bool) -> pypsa.Network:
+    n = pypsa.Network()
+    if periods:
+        n.set_snapshots(
+            pd.MultiIndex.from_product(
+                [[2030, 2040], pd.date_range("2024-01-01", periods=3, freq="h")]
+            )
+        )
+        n.investment_periods = [2030, 2040]
+        n.snapshot_weightings.loc[:, "objective"] = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]
+    else:
+        n.set_snapshots(pd.date_range("2024-01-01", periods=3, freq="h"))
+        n.snapshot_weightings.loc[:, "objective"] = [1.0, 2.0, 3.0]
+    n.add("Bus", ["a", "b", "c", "d"])
+    n.add("Load", "static", bus="a", p_set=10.0)
+    n.add("Load", "varying", bus="b", p_set=0.0)
+    n.add("Load", "mixed_zero", bus="c", p_set=5.0)
+    n.add("Load", "second_on_a", bus="a", p_set=1.0)
+    n.add("Load", "no_p_set", bus="d")
+    n.loads_t.p_set["varying"] = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0][: len(n.snapshots)]
+    return n
+
+
+@pytest.mark.parametrize("periods", [False, True])
+def test_load_totals_by_bus(tmp_path: Path, *, periods: bool) -> None:
+    totals = _load_by_bus(_load_network(periods=periods), tmp_path)
+    weight_sum = 21.0 if periods else 6.0
+    varying = 91.0 if periods else 14.0  # sum(value * weight)
+    assert totals["a"] == pytest.approx(11.0 * weight_sum)
+    assert totals["b"] == pytest.approx(varying)
+    assert totals["c"] == pytest.approx(5.0 * weight_sum)
+    assert totals["d"] == pytest.approx(0.0)

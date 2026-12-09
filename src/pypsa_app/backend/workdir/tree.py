@@ -379,8 +379,8 @@ def write_workdir_file(
 ) -> WorkdirEntry:
     """Stream chunks to a key inside the workdir, or with `tiered` into the local tier.
 
-    An existing symlink key is replaced, so a write never goes through it into
-    the cache.
+    An existing symlink or hardlinked key is replaced, so a write never goes through
+    it into the cache or into a sibling sharing its inode.
     """
     root = project_dir(project)
     # Key first, so an escape is refused as one whether or not a clone exists.
@@ -395,14 +395,27 @@ def write_workdir_file(
     if tiered:
         size = _write_into_tier(path, chunks, max_bytes)
         return WorkdirEntry(path.name, rel.as_posix(), "file", size)
-    if path.is_symlink() or is_pseudo_symlink:
+    shared = _is_shared_inode(path)
+    mode = stat.S_IMODE(path.lstat().st_mode) if shared else None
+    if path.is_symlink() or is_pseudo_symlink or shared:
         path.unlink()
     try:
         size = stream_to_file_with_limit(chunks, path, max_bytes)
+        if mode is not None:
+            path.chmod(mode)
     except Exception:
         path.unlink(missing_ok=True)
         raise
     return WorkdirEntry(path.name, rel.as_posix(), "file", size)
+
+
+def _is_shared_inode(path: Path) -> bool:
+    """Whether an in-place write to `path` would rewrite other hardlinks."""
+    try:
+        st = path.lstat()
+    except FileNotFoundError:
+        return False
+    return stat.S_ISREG(st.st_mode) and st.st_nlink > 1
 
 
 def _write_into_tier(path: Path, chunks: Iterable[bytes], max_bytes: int) -> int:

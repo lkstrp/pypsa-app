@@ -3,6 +3,7 @@ import { Eye, EyeOff, GripVertical, X } from "lucide-react"
 import { LegendBody } from "./LegendBody"
 import { IconButton } from "@/components/icon-button"
 import { Slider } from "@/components/ui/slider"
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { cn } from "@/lib/utils"
 import { useEdgeDraggable } from "@/workspace/use-edge-drag"
 import type { LayerRow as Row } from "./model"
@@ -20,6 +21,27 @@ export interface LayerRowProps {
   /** Absent in a static row: no eye. */
   onToggle?(): void
   onOpacity(opacity: number): void
+}
+
+/** The row's title button; a row off the clock's time dims and says why in a tooltip. */
+function TitleButton({
+  note,
+  children,
+  ...props
+}: { note?: string } & React.ComponentProps<"button">) {
+  if (!note) {
+    return (
+      <button type="button" {...props}>
+        {children}
+      </button>
+    )
+  }
+  return (
+    <Tooltip>
+      <TooltipTrigger render={<button type="button" {...props} />}>{children}</TooltipTrigger>
+      <TooltipContent>{note}</TooltipContent>
+    </Tooltip>
+  )
 }
 
 /** One layer: grip, eye, title over a file chip, and a body with opacity, legend or state, and origin. */
@@ -82,13 +104,14 @@ export function LayerRow({ row, edit, onToggle, onOpacity }: LayerRowProps) {
             {row.hidden ? <EyeOff className="size-3.5" /> : <Eye className="size-3.5" />}
           </IconButton>
         )}
-        <button
-          type="button"
+        <TitleButton
           aria-expanded={expanded}
           className={cn(
             "flex min-w-0 flex-1 flex-col items-start rounded-sm px-1 text-left hover:bg-muted",
             row.hidden && "text-muted-foreground",
+            row.note && "opacity-60",
           )}
+          note={row.note}
           onClick={() => setOpen(!open)}
         >
           <span className="w-full truncate text-sm font-medium">{row.title}</span>
@@ -97,7 +120,7 @@ export function LayerRow({ row, edit, onToggle, onOpacity }: LayerRowProps) {
               {row.file}
             </span>
           )}
-        </button>
+        </TitleButton>
         {edit && (
           <span className="opacity-0 group-hover/row:opacity-100 focus-within:opacity-100 max-md:opacity-100">
             <IconButton
@@ -132,7 +155,8 @@ export function LayerRow({ row, edit, onToggle, onOpacity }: LayerRowProps) {
           )}
           {row.stateText ? (
             <div className="text-xs text-muted-foreground">{row.stateText}</div>
-          ) : row.legend ? (
+          ) : null}
+          {row.legend ? (
             <div className="flex flex-col gap-1">
               <LegendBody legend={row.legend} />
             </div>

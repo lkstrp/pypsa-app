@@ -9,6 +9,7 @@ import {
   buildRows,
   causeClassBadge,
   firstFailure,
+  LANE_PX,
   formatWildcards,
   isCached,
   jobDepths,
@@ -24,6 +25,7 @@ import {
   scopeLines,
   tickLabels,
   timeDomain,
+  timelineLayout,
   totalCpuSeconds,
   type TaggedLine,
 } from "./timeline-model"
@@ -558,6 +560,56 @@ describe("assignLanes", () => {
   })
   it("uses one lane when nothing overlaps", () => {
     expect(assignLanes([at(1, 0, 5), at(2, 5, 9)], 0).count).toBe(1)
+  })
+})
+
+describe("timelineLayout", () => {
+  const one = (id: number, start: number, end: number) =>
+    buildRows([job(id, "solve", [], start, end)])[0]!
+  const busy = (n: number) =>
+    buildRows(Array.from({ length: n }, (_, i) => job(10 + i, "build", [], i, 100)))[0]!
+
+  it("keeps a one-job row at 24 px with its bar centred", () => {
+    const layout = timelineLayout([one(1, 0, 10)], NOW, null, 0)
+    expect(layout.rows[0]).toEqual({ top: 0, height: 24, laneCount: 1, firstLaneY: 12 })
+    expect(layout.jobs.get(1)).toEqual({ lane: 0, top: 8, y: 12 })
+    expect(layout.height).toBe(24)
+  })
+
+  it("grows a row by one lane per overlapping job", () => {
+    const layout = timelineLayout([busy(5)], NOW, null, 0)
+    expect(layout.rows[0]!.height).toBe(5 * LANE_PX + 8)
+    expect(layout.rows[0]!.laneCount).toBe(5)
+    for (let i = 0; i < 5; i++) {
+      expect(layout.jobs.get(10 + i)).toEqual({ lane: i, top: 4 + i * 8, y: 8 + i * 8 })
+    }
+    expect(layout.rows[0]!.firstLaneY).toBe(8)
+  })
+
+  it("stacks row tops and shifts rows below the peek", () => {
+    const rows = [one(1, 0, 10), busy(3), one(2, 0, 10)]
+    const closed = timelineLayout(rows, NOW, null, 100)
+    expect(closed.rows.map((r) => r.top)).toEqual([0, 24, 56])
+    expect(closed.height).toBe(80)
+    const open = timelineLayout(rows, NOW, 0, 100)
+    expect(open.rows.map((r) => r.top)).toEqual([0, 124, 156])
+    expect(open.height).toBe(180)
+    expect(open.jobs.get(11)!.y).toBe(124 + 4 + 8 + 4)
+    expect(open.rows[1]!.firstLaneY).toBe(124 + 8)
+    expect(open.rows[2]!.firstLaneY).toBe(156 + 12)
+  })
+
+  it("gives a running job its own lane up to now", () => {
+    const running = job(1, "solve", [], 0, null, "RUNNING")
+    const later = job(2, "solve", [], 200, 210)
+    const layout = timelineLayout(buildRows([running, later]), NOW, null, 0)
+    expect(layout.rows[0]!.laneCount).toBe(2)
+    expect(layout.jobs.get(2)!.lane).toBe(1)
+  })
+
+  it("gives a job without a start no entry", () => {
+    const rows = buildRows([job(1, "solve", [], 0, 10), job(2, "solve", [], null, null, "QUEUED")])
+    expect(timelineLayout(rows, NOW, null, 0).jobs.has(2)).toBe(false)
   })
 })
 

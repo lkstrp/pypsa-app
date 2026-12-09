@@ -18,7 +18,7 @@ from pypsa_app.backend.services.charts.encoding import table_data, zero_noise
 from pypsa_app.backend.services.charts.lint import table_lint
 from pypsa_app.backend.services.charts.titles import default_title
 from pypsa_app.backend.utils.serializers import clean_float
-from recordstats import Step, open_record
+from recordstats import Step, open_record, require_within_cell_budget
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
@@ -179,8 +179,11 @@ def _time_frame(
         raise RuntimeError(msg)
     if read.steps is None:
         spread = reader.steps(step)
+        require_within_cell_budget(len(member_names), len(spread.start))
         steps_meta = spread
-        step_values = [list(read.values[0]) for _ in spread.start]  # noqa: PD011
+        row = list(read.values[0])  # noqa: PD011
+        # Every step shares this one row, the frame builders must not mutate it.
+        step_values = [row] * len(spread.start)
     else:
         steps_meta = read.steps
         step_values = read.values  # noqa: PD011

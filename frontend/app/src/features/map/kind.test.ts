@@ -28,9 +28,15 @@ describe("MAP_KIND", () => {
     expect(resolveTab("/projects/p/map")?.desc).toEqual(desc)
   })
 
-  it("has one Layers section carrying the camera, hidden, alpha and panel fields", () => {
+  it("has one Layers section carrying the camera, hidden, alpha, panel and clock fields", () => {
     expect(MAP_KIND.sections.map((s) => [s.id, s.label])).toEqual([["layers", "Layers"]])
-    expect(MAP_KIND.sections[0].fields.map((f) => f.name)).toEqual(["cam", "off", "alpha", "panel"])
+    expect(MAP_KIND.sections[0].fields.map((f) => f.name)).toEqual([
+      "cam",
+      "off",
+      "alpha",
+      "panel",
+      "t",
+    ])
     expect(MAP_KIND.sections[0].unseenLabel).toBe("New layers")
   })
 
