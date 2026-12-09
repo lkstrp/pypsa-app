@@ -14,6 +14,7 @@ import math
 import posixpath
 import re
 import shlex
+import shutil
 import tempfile
 import time
 from dataclasses import dataclass
@@ -160,11 +161,10 @@ def _require_digests(digests: Iterable[str], source: str) -> None:
 def _object_list(hub_tier: Path, digests: Iterable[str], *, push: bool) -> Path | None:
     """A `--files-from` list of the objects to move, None when there are none.
 
-    A push lists only what the hub tier holds. Creates `hub_tier` for a pull.
+    A push lists only what the hub tier holds, a pull only what it lacks. Creates
+    `hub_tier` for a pull.
     """
-    wanted = sorted(
-        d for d in digests if not push or tier_object(hub_tier, d).is_file()
-    )
+    wanted = sorted(d for d in digests if tier_object(hub_tier, d).is_file() == push)
     if not wanted:
         return None
     hub_tier.mkdir(parents=True, exist_ok=True)
@@ -173,6 +173,38 @@ def _object_list(hub_tier: Path, digests: Iterable[str], *, push: bool) -> Path 
     ) as handle:
         handle.write("".join(f"objects/{d[:2]}/{d}\n" for d in wanted))
     return Path(handle.name)
+
+
+def _install_verified(staging: Path, hub_tier: Path, digests: Iterable[str]) -> None:
+    """Move each staged object whose bytes hash to its digest into the hub tier.
+
+    A symlink or a mismatch is dropped, an object the hub tier holds is kept.
+    """
+    for digest in digests:
+        staged = tier_object(staging, digest)
+        if staged.is_symlink() or not staged.is_file():
+            continue
+        target = tier_object(hub_tier, digest)
+        if target.is_file() and not target.is_symlink():
+            continue
+        h = hashlib.sha256()
+        with staged.open("rb") as handle:
+            for chunk in iter(lambda: handle.read(1 << 20), b""):
+                h.update(chunk)
+        if h.hexdigest() != digest:
+            continue
+        target.parent.mkdir(parents=True, exist_ok=True)
+        staged.replace(target)
+
+
+def _missing_objects(hub_tier: Path, digests: Iterable[str]) -> list[str]:
+    """The digests the hub tier holds no regular file for."""
+    return sorted(
+        d
+        for d in digests
+        if tier_object(hub_tier, d).is_symlink()
+        or not tier_object(hub_tier, d).is_file()
+    )
 
 
 class SlurmSshTransport(Transport):
@@ -487,22 +519,47 @@ class SlurmSshTransport(Transport):
         )
         if listing is None:
             return CommandResult(exit_status=0, stdout="", stderr="")
+        staging = None
         try:
             hub = f"{hub_tier}/"
             site = f"{login}:{site_tier}/"
-            return await self._session.rsync(
-                [
-                    "-a",
-                    "--ignore-existing",
-                    "--chmod=Fa-w",
-                    f"--files-from={listing}",
-                    *((hub, site) if push else (site, hub)),
-                ],
-                timeout=_PUSH_TIMEOUT,
-                check=check,
+            if push:
+                return await self._session.rsync(
+                    [
+                        "-a",
+                        "--ignore-existing",
+                        "--chmod=Fa-w",
+                        f"--files-from={listing}",
+                        hub,
+                        site,
+                    ],
+                    timeout=_PUSH_TIMEOUT,
+                    check=check,
+                )
+            staging = await asyncio.to_thread(
+                tempfile.mkdtemp, prefix=".pypsa-app-staging-", dir=hub_tier.parent
             )
+            try:
+                return await self._session.rsync(
+                    [
+                        "-a",
+                        "--no-links",
+                        "--chmod=Fa-w",
+                        f"--files-from={listing}",
+                        site,
+                        f"{staging}/",
+                    ],
+                    timeout=_PUSH_TIMEOUT,
+                    check=check,
+                )
+            finally:
+                await asyncio.to_thread(
+                    _install_verified, Path(staging), hub_tier, digests
+                )
         finally:
             await asyncio.to_thread(listing.unlink, missing_ok=True)
+            if staging is not None:
+                await asyncio.to_thread(shutil.rmtree, staging, ignore_errors=True)
 
     async def deliver_proposal(
         self, job_id: str, workdir: str
@@ -555,7 +612,12 @@ class SlurmSshTransport(Transport):
         blobs = {b["hash"]: b["size"] for b in document["blobs"]}
         files = {row["hash"] for row in document["files"]}
         _require_digests(pull | blobs.keys() | files, "the cluster's proposal.json")
-        await self._rsync_objects(hub_tier, pull & blobs.keys(), push=False)
+        wanted = pull & blobs.keys()
+        await self._rsync_objects(hub_tier, wanted, push=False)
+        unverified = await asyncio.to_thread(_missing_objects, hub_tier, wanted)
+        if unverified:
+            msg = f"the cluster's objects do not hash to their digests: {unverified}"
+            raise TransportError(msg)
         # Every retrieved row, not only the new ones: the hub never pulls them.
         held = {
             row["hash"]: row["size"]
@@ -584,9 +646,10 @@ class SlurmSshTransport(Transport):
         _require_digests([digest], "the requested object")
         hub_tier = self._courier_tiers()[0]
         result = await self._rsync_objects(hub_tier, [digest], push=False, check=False)
-        present = await asyncio.to_thread(tier_object(hub_tier, digest).is_file)
-        if result.exit_status == 0 or present:
+        if not await asyncio.to_thread(_missing_objects, hub_tier, [digest]):
             return True
+        if result.exit_status == 0:
+            return False
         if result.exit_status == _RSYNC_PARTIAL and not await self._site_has(digest):
             return False
         msg = f"fetching {digest} failed: {result.stderr.strip()}"

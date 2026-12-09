@@ -290,3 +290,68 @@ async def test_stage_rejects_a_malformed_hash_in_the_rows(
 
     with pytest.raises(TransportError):
         await rig.transport.stage(JOB_ID, str(workdir), _ssh_spec(workdir))
+
+
+def _plant(tier: Path, digest: str, data: bytes) -> None:
+    """Bytes at `digest`'s tier path that need not hash to it."""
+    path = tier / "objects" / digest[:2] / digest
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(data)
+
+
+async def test_fetch_object_refuses_bytes_that_do_not_hash_to_the_digest(
+    rig: Rig,
+) -> None:
+    good = hashlib.sha256(b"good").hexdigest()
+    _plant(rig.site, good, b"evil")
+
+    assert await rig.transport.fetch_object(good) is False
+
+    assert not (rig.hub / "objects" / good[:2] / good).exists()
+
+
+async def test_fetch_object_installs_verified_bytes_and_leaves_no_staging(
+    rig: Rig,
+) -> None:
+    digest = _put(rig.site, b"good")
+
+    assert await rig.transport.fetch_object(digest) is True
+
+    assert (rig.hub / "objects" / digest[:2] / digest).read_bytes() == b"good"
+    assert [p.name for p in rig.hub.iterdir()] == ["objects"]
+
+
+async def test_fetch_object_refuses_a_symlinked_site_object(
+    rig: Rig, tmp_path: Path
+) -> None:
+    secret = tmp_path / "hub-secret"
+    secret.write_bytes(b"hub only")
+    digest = hashlib.sha256(b"hub only").hexdigest()
+    link = rig.site / "objects" / digest[:2] / digest
+    link.parent.mkdir(parents=True)
+    link.symlink_to(secret)
+
+    assert await rig.transport.fetch_object(digest) is False
+
+    assert not (rig.hub / "objects" / digest[:2] / digest).exists()
+
+
+async def test_pulled_proposal_refuses_same_size_wrong_bytes(
+    rig: Rig, workdir: Path
+) -> None:
+    good = hashlib.sha256(b"good").hexdigest()
+    _plant(rig.site, good, b"evil")
+    ctl = await _ctl(rig, workdir)
+    ctl.mkdir(parents=True, exist_ok=True)
+    document = {
+        "project_id": "p",
+        "bundle_hash": None,
+        "files": [_row("results/a", good, 4)],
+        "blobs": [{"hash": good, "size": 4}],
+    }
+    (ctl / control.PROPOSAL_FILE).write_text(json.dumps(document))
+
+    with pytest.raises(TransportError):
+        await rig.transport.deliver_proposal(JOB_ID, str(workdir))
+
+    assert not (rig.hub / "objects" / good[:2] / good).exists()
