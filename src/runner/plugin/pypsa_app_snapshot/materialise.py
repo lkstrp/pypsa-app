@@ -155,45 +155,6 @@ def _place(row: FileRow, workdir: Path, tier: Path, *, copy: bool) -> None:
         os.utime(dest, ns=(row.mtime_ns, row.mtime_ns), follow_symlinks=False)
 
 
-def _place_shared(
-    row: FileRow,
-    workdir: Path,
-    tier: Path,
-    first_copy: dict[tuple[str, int | None, int | None], Path],
-    tracked: set[str],
-    *,
-    copy: bool,
-) -> None:
-    """Link an executable copy to the first copy of its blob, mode and mtime.
-
-    Tracked and `.snakemake` copies stay independent, as they are rewritten in place.
-    """
-    if not copy or is_copied(row.path, tracked):
-        _place(row, workdir, tier, copy=copy)
-        return
-    key = (row.hash, row.mode, row.mtime_ns)
-    first = first_copy.get(key)
-    if first is not None and _link_copy(row, first, workdir):
-        return
-    _place(row, workdir, tier, copy=True)
-    first_copy.setdefault(key, workdir / row.path)
-
-
-def _link_copy(row: FileRow, first: Path, workdir: Path) -> bool:
-    """Hardlink `row`'s path to the first copy of its blob, false when linking fails."""
-    dest = workdir / row.path
-    if dest.is_symlink() or dest.is_file():
-        dest.unlink()
-    elif dest.is_dir():
-        shutil.rmtree(dest)
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    try:
-        os.link(first, dest)
-    except OSError:
-        return False
-    return True
-
-
 def _is_kept(
     row: FileRow,
     entry: list[Any] | None,
@@ -218,6 +179,7 @@ def _is_kept(
     if copy:
         return (
             stat.S_ISREG(st.st_mode)
+            and st.st_nlink == 1
             and entry[0] != 0
             and entry[:3] == [st.st_ino, st.st_size, st.st_mtime_ns]
             and st.st_mtime_ns < written_ns
@@ -329,7 +291,7 @@ def _place_entries(
     return other, refused
 
 
-def materialise(  # noqa: PLR0913, PLR0915
+def materialise(  # noqa: PLR0913
     snapshot: Snapshot,
     workdir: Path,
     tier: Path,
@@ -386,13 +348,12 @@ def materialise(  # noqa: PLR0913, PLR0915
     )
     linked = copied = nkept = 0
     entries: dict[str, list[Any]] = {}
-    first_copy: dict[tuple[str, int | None, int | None], Path] = {}
     for row, copy, kept in plan:
         if kept:
             nkept += 1
             entries[row.path] = known[row.path]
             continue
-        _place_shared(row, workdir, tier, first_copy, tracked, copy=copy)
+        _place(row, workdir, tier, copy=copy)
         if copy:
             copied += 1
             st = (workdir / row.path).stat()
