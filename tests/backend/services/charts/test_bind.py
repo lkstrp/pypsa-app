@@ -21,6 +21,7 @@ from pypsa_app.backend.services.charts.bind import (
     materialize_now,
 )
 from pypsa_app.backend.services.charts.definition import parse_definition
+from pypsa_app.backend.workdir import tree
 from pypsa_app.backend.workdir.manifest import MANIFEST_FILE, replace_source
 from pypsa_app.backend.workdir.paths import content_store, project_dir
 from pypsa_app.backend.workdir.record import record_version
@@ -71,9 +72,14 @@ def _statistics(*networks: str) -> Any:
 
 def test_a_present_file_is_keyed_by_its_manifest_hash(store_env) -> None:
     db, _user, project = store_env
-    put_file(project, "a.csv", b"abc")
+    local = put_file(project, "a.csv", b"abc")
     entry = MirrorEntry(
-        path="a.csv", kind="file", size=3, mtime=0.0, hash="f" * 64, link_target=None
+        path="a.csv",
+        kind="file",
+        size=3,
+        mtime=local.stat().st_mtime,
+        hash="f" * 64,
+        link_target=None,
     )
     replace_source(project_dir(project), "slurm", None, [entry], NOW)
 
@@ -82,6 +88,28 @@ def test_a_present_file_is_keyed_by_its_manifest_hash(store_env) -> None:
     assert bound.binds == "files"
     assert bound.paths == ("a.csv",)
     assert bound.version == _combined(("a.csv", "f" * 64))
+
+
+def test_a_same_size_write_after_the_index_moves_the_version(store_env) -> None:
+    db, _user, project = store_env
+    old, new = b'{"v": 1}', b'{"v": 2}'
+    local = put_file(project, "a.csv", old)
+    entry = MirrorEntry(
+        path="a.csv",
+        kind="file",
+        size=len(old),
+        mtime=local.stat().st_mtime,
+        hash=_sha(old),
+        link_target=None,
+    )
+    replace_source(project_dir(project), "slurm", None, [entry], NOW)
+    before = bind(db, project, _grid("a.csv")).version
+    tree.write_workdir_file(project, "a.csv", [new], 1 << 20)
+
+    after = bind(db, project, _grid("a.csv")).version
+
+    assert before == _combined(("a.csv", _sha(old)))
+    assert after == _combined(("a.csv", _sha(new)))
 
 
 def test_a_present_file_without_a_manifest_hash_is_hashed_once(

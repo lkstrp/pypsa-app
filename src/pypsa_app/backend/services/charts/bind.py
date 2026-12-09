@@ -41,6 +41,8 @@ if TYPE_CHECKING:
 __all__ = ["Bound", "bind", "bind_all", "materialize", "materialize_now"]
 
 _MEMO_TTL = 7 * 24 * 3600
+# A pull restores the remote mtime through a float, so allow its rounding.
+_MTIME_SLACK = 1e-3
 
 _Stamp = tuple[str, int, int]
 
@@ -67,12 +69,19 @@ def _combine(paths: Sequence[str], versions: Sequence[str]) -> str:
 def _content_hash(local: Path, entry: ManifestEntry | None) -> str:
     """The sha256 of hub file `local`: store name, manifest hash, memo, else read.
 
-    A store name needs no stat, so a lazy tier link binds without a fetch.
+    A store name needs no stat, so a lazy tier link binds without a fetch. The
+    manifest hash holds only while size and mtime still match the entry, since a hub
+    write leaves the manifest as it was.
     """
     if is_digest(local.name):
         return local.name
     stat = local.stat()
-    if entry is not None and entry.hash and entry.size == stat.st_size:
+    if (
+        entry is not None
+        and entry.hash
+        and entry.size == stat.st_size
+        and abs(entry.mtime - stat.st_mtime) < _MTIME_SLACK
+    ):
         return entry.hash
     key = f"filehash:{local}:{stat.st_size}:{stat.st_mtime_ns}"
     memo = get_cache_service()
