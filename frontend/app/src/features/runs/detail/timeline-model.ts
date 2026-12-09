@@ -183,6 +183,54 @@ export function assignLanes(
   return { lanes, count: Math.max(1, laneEnds.length) }
 }
 
+/** Height (px) of one lane, one per parallel job, the same in every row. */
+export const LANE_PX = 8
+export const MIN_ROW_PX = 24
+/** Vertical padding (px) of a row, split above and below its lanes. */
+export const ROW_PAD_PX = 8
+
+export interface RowLayout {
+  top: number
+  height: number
+  laneCount: number
+  /** Centre of the row's first lane, where the faint curves bundle. */
+  firstLaneY: number
+}
+
+export interface JobLayout {
+  lane: number
+  top: number
+  /** Centre of the job's lane. */
+  y: number
+}
+
+/**
+ * The chart's vertical geometry in px from the chart top. A row grows with its lane count; rows after
+ * `peekIndex` shift down by `peekPx`. Jobs without a start get no entry.
+ */
+export function timelineLayout(
+  rows: TimelineRow[],
+  now: number,
+  peekIndex: number | null,
+  peekPx: number,
+): { rows: RowLayout[]; height: number; jobs: Map<number, JobLayout> } {
+  const jobs = new Map<number, JobLayout>()
+  let top = 0
+  const rowLayouts = rows.map((row, i) => {
+    const { lanes, count } = assignLanes(row.jobs, now)
+    const height = Math.max(MIN_ROW_PX, count * LANE_PX + ROW_PAD_PX)
+    const firstLaneTop = top + (height - count * LANE_PX) / 2
+    for (const [id, lane] of lanes) {
+      const laneTop = firstLaneTop + lane * LANE_PX
+      jobs.set(id, { lane, top: laneTop, y: laneTop + LANE_PX / 2 })
+    }
+    const layout = { top, height, laneCount: count, firstLaneY: firstLaneTop + LANE_PX / 2 }
+    top += height + (i === peekIndex ? peekPx : 0)
+    return layout
+  })
+  return { rows: rowLayouts, height: top, jobs }
+}
+
 /** The upstream present in the run that finished last; the first present one when none has finished. */
 export function lastInput(job: RunJob, byId: Map<number, RunJob>): RunJob | null {
   let last: RunJob | null = null
