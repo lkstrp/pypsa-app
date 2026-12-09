@@ -234,8 +234,6 @@ class ComputeAdapter:
         require_valid_job_id(job_id)
         with _map_errors():
             await self.start()
-            # The client's job calls answer within 30 s, an install can take minutes.
-            await self._shell.ensure_env(spec.workdir_path)
             return await self._shell.create(job_id, spec)
 
     async def status(self, job_id: str, workdir: str) -> JobStatusResponse:

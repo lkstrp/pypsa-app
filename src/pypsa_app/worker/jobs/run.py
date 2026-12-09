@@ -335,7 +335,8 @@ async def launch(
 
     The row reads RUNNING from the launch, the backend's `queued` is only its own
     pre-start window. Raises `_SettledElsewhereError` for a row already terminal when
-    `create()` returns.
+    `create()` returns. The project env is installed before `launched_at` is taken,
+    so install time is not billed.
 
     A `BackendBusyError` keeps the run QUEUED and polling until it is admitted, settled
     or cancelled. An `UnavailableError` is retried `LAUNCH_ATTEMPTS` times before it
@@ -343,8 +344,10 @@ async def launch(
     """
     retries = 0
     while True:
-        launched_at = timing.now()
         try:
+            # Ahead of `create` so an install of minutes stays out of the billed span.
+            await backend.ensure_env(str(spec.workdir))
+            launched_at = timing.now()
             status, _created = await backend.create(str(spec.run_id), _job_create(spec))
         except BackendBusyError as exc:
             if (stop := _stop_requested(spec.run_id)) is not None:

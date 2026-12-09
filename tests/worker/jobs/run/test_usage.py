@@ -21,6 +21,7 @@ from pypsa_app.backend.models import (
 )
 from pypsa_app.backend.services.metering import update_wallet
 from pypsa_app.backend.services.metering.compute import record_run_samples
+from pypsa_app.backend.services.runs.compute.adapter import ComputeAdapter
 from pypsa_app.backend.services.runs.status import REASON_BUDGET
 from pypsa_app.backend.workdir.paths import project_dir
 from pypsa_app.worker.jobs.run import execute_run
@@ -343,6 +344,25 @@ async def test_the_launch_stamp_is_read_before_create_returns(db: Session) -> No
 
     row = _reload(db, run)
     assert row.launched_at == clock.wall - timedelta(seconds=7)
+
+
+async def test_env_preparation_is_not_billed(db: Session) -> None:
+    run = _run(db, backend_type=BackendType.LOCAL)
+    clock = FakeClock()
+    start = clock.wall
+    shell = FakeComputeBackend([_created(4), EXITED])
+
+    async def slow_install(workdir: str) -> None:
+        clock.advance(300)  # a pixi install taking five minutes
+
+    shell.ensure_env = slow_install
+    install_fake_backend(ComputeAdapter(shell, mirror=shell))
+
+    await _execute(run, fast_timing(clock))
+
+    row = _reload(db, run)
+    assert row.launched_at == start + timedelta(seconds=300)
+    assert _total(db) == Decimal(0)
 
 
 async def test_the_first_stop_wins_and_fixes_the_usage(db: Session) -> None:
