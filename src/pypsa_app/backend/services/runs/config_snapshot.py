@@ -13,7 +13,7 @@ from urllib.parse import urlparse
 import httpx
 
 from pypsa_app.backend.errors import ForbiddenError, NotFoundError
-from pypsa_app.backend.workdir.paths import app_dir_file
+from pypsa_app.backend.workdir.paths import app_dir_file, is_study_run_configfile
 from pypsa_app.backend.workdir.tree import resolve_workdir_file
 
 if TYPE_CHECKING:
@@ -72,9 +72,13 @@ def capture_config_snapshot(
     """
     if configfile:
         # The GitHub tree never holds app-dir files, so a miss there skips the fetch.
+        # Only a study run's folded config is snapshotted: the app dir also holds
+        # run credentials, which a caller-supplied configfile must never copy out.
         try:
             app_file = app_dir_file(project, configfile)
             if app_file is not None:
+                if not is_study_run_configfile(configfile):
+                    return None
                 return app_file.read_text()
         except (NotFoundError, OSError):
             return None

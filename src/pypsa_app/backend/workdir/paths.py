@@ -243,6 +243,19 @@ def study_run_configfile(session_id: uuid.UUID, run_id: uuid.UUID) -> str:
     return f"{APP_DIR}/sessions/{session_id}/{SESSION_RUNS_DIR}/{run_id}/config.yaml"
 
 
+def is_study_run_configfile(rel_path: str) -> bool:
+    """Whether a workdir-relative key has the shape `study_run_configfile` builds."""
+    match PurePosixPath(rel_path).parts:
+        case (app, "sessions", session, runs, run, "config.yaml"):
+            return (
+                app == APP_DIR
+                and runs == SESSION_RUNS_DIR
+                and ".." not in (session, run)
+            )
+        case _:
+            return False
+
+
 def study_run_config_file(
     project: Project, session_id: uuid.UUID, run_id: uuid.UUID
 ) -> Path:

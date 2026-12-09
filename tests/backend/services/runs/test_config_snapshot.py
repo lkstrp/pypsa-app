@@ -204,3 +204,12 @@ def test_read_config_snapshot_404_without_a_snapshot() -> None:
     with pytest.raises(NotFoundError, match="No config snapshot"):
         read_config_snapshot(Run(config_snapshot=None))
     assert read_config_snapshot(Run(config_snapshot="a: 1\n")) == "a: 1\n"
+
+
+def test_triage_capture_refuses_a_run_store_token(tmp_path: Path) -> None:
+    project = Project(name="p", path=str(tmp_path))
+    token = ".pypsa-app/runs/job-1/store-token"
+    (tmp_path / token).parent.mkdir(parents=True)
+    (tmp_path / token).write_text("secret-bearer")
+
+    assert capture_config_snapshot(project, WORKFLOW, token, None) is None
