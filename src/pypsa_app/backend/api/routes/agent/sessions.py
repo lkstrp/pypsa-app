@@ -98,7 +98,7 @@ async def get_session(
     log: Annotated[SessionLog, Depends(get_session_log)],
 ) -> AgentSessionView:
     session = await run_in_threadpool(get_own_session, db, user, session_id)
-    return await session_view(log, db, user, session)
+    return await session_view(log, db, session)
 
 
 @router.get("/sessions/{session_id}/study")
@@ -128,7 +128,7 @@ async def create_session(
         resolve_body_project, db, user, body.project_id, request=request
     )
     session = await run_in_threadpool(create_session_row, db, access, body)
-    return await session_view(log, db, user, session)
+    return await session_view(log, db, session)
 
 
 @router.patch("/sessions/{session_id}")
@@ -142,7 +142,7 @@ async def update_session(
     session = await run_in_threadpool(get_own_session, db, user, session_id)
     session = await run_in_threadpool(update_session_row, db, session, body)
     await announce_session(log, session_id)
-    return await session_view(log, db, user, session)
+    return await session_view(log, db, session)
 
 
 @router.delete("/sessions/{session_id}", status_code=204)

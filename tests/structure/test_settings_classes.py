@@ -19,6 +19,8 @@ BOOT = {
     "telemetry_level",
     "telemetry_salt",
     "record_cache_size",
+    "feedback_sink",
+    "feedback_sink_token",
 }
 
 
@@ -58,10 +60,11 @@ SECRETS = {
     "agent_llm_api_key",
     "smtp_password",
     "telemetry_salt",
+    "feedback_sink_token",
 }
 
 
-def test_secret_marker_set_is_the_expected_six() -> None:
+def test_secret_marker_set_is_the_expected_ones() -> None:
     assert settings_module.FIELD_SECRETS == SECRETS
     assert "sentry_dsn" not in settings_module.FIELD_SECRETS
     assert "store_bucket_access_key_id" not in settings_module.FIELD_SECRETS

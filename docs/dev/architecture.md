@@ -282,7 +282,7 @@ Queries, commits and refusals belong to a service; a route returns what one serv
 - `auth_oidc.py`: OIDC login/callback routes, the redirect dance and JIT-provisioning wiring.
 - `boards.py`: A project's boards: read, add a figure, reorder, hide a figure, restore a slot.
 - `charts.py`: Charts: stateless renders of an inline definition over a project's networks.
-- `feedback.py`: User-facing feedback routes: rate/clear a message's thumb, submit a report.
+- `feedback.py`: The feedback relay: the Send feedback dialog posts here, the app forwards it.
 - `me.py`: The current user's wallet and usage.
 - `models.py`: The model registry: the registered models and their card metadata.
 - `project_members.py`: Project-membership routes: list, add, change role, remove, and search for a user to add. Mounted alongside `projects.router`, so the guard ladder and 404-before-403 semantics come from the same `require_project` dependency; the owner gate sits in each service.
@@ -302,7 +302,6 @@ Combines per-resource sub-routers into a single `router` that `main.py` mounts u
 
 - `backends.py`: Admin compute-backend management.
 - `cache.py`: Admin routes for inspecting and clearing the Redis cache.
-- `feedback.py`: Admin feedback listing: every rating and report, across every user.
 - `projects.py`: Admin project listing (bypasses project-membership rules).
 - `runs.py`: Admin run management routes (bypasses project-membership rules).
 - `sessions.py`: Admin assistant-session management routes, bypassing session privacy.
@@ -347,7 +346,7 @@ Filtering, sorting and pagination for list endpoints, free of FastAPI imports.
 SQLAlchemy tables, their enums and the declarative base, one module per domain.
 
 - `accounts.py`: Users, roles and federated identities.
-- `agent.py`: Agent sessions, messages, runs, monitors, feedback and the model catalogue.
+- `agent.py`: Agent sessions, messages, runs, monitors and the model catalogue.
 - `base.py`: The declarative base and the column helpers every table module shares.
 - `boards.py`: Board entries: the figures a user pinned or hid on a record's board.
 - `infra.py`: The job queue, worker instances and runtime settings.
@@ -366,6 +365,7 @@ SQLAlchemy tables, their enums and the declarative base, one module per domain.
 - `correlation.py`: Correlation ids threaded through a request or a worker job.
 - `health.py`: Deep health checks, one verdict per dependency, computed at request time.
 - `logging.py`: Log formatting for the `extra={...}` context, in text or one-JSON-line form.
+- `pseudonym.py`: Salted id hashes and the default service name, for tracing and the feedback relay.
 - `tracking.py`: Sentry init, opt-in and off unless a DSN is configured.
 
 ### src/pypsa_app/backend/process
@@ -391,7 +391,7 @@ Pydantic schemas for API request/response models.
 - `cost.py`: The cost block the session view and the run status carry.
 - `directive.py`: The report directive grammar: attributes, leaf lines and inline refs.
 - `exec.py`: Models for per-call execution: exec limits, records and the project payload.
-- `feedback.py`: Feedback request and response schemas: turn ratings and general reports.
+- `feedback.py`: Feedback relay schemas, mirroring the console's `POST /api/feedback` contract.
 - `json_value.py`: The JSON value type shared by the study and chart schemas.
 - `models.py`: The registry listing's wire shape, shared by the models route and the agent tool.
 - `network.py`: Network response schemas
@@ -412,6 +412,7 @@ Pydantic schemas for API request/response models.
 
 Backend services, one package per domain.
 
+- `feedback_relay.py`: Relay a feedback report to the console sink, adding the server-side context.
 - `models.py`: The model registry as the API serves it.
 - `monitor_subjects.py`: The read other service domains use to mark monitored subjects, by subject id.
 - `redis_admin.py`: Redis cache inspection and clearing for the admin routes.
@@ -454,7 +455,6 @@ Agent-facing services: sessions, turns, reports, artifacts.
 - `backends.py`: Register a `slurm-ssh` backend from an ssh alias, behind the chat `add_backend` tool.
 - `chart_readback.py`: Read back a chart's definition: a chat chart, a board figure or a report chart.
 - `exec_view.py`: The exec view a turn executes against.
-- `feedback.py`: Feedback service: rate/clear a message, submit a report, list and hydrate.
 - `files.py`: The agent's file door: implicit small reads and explicit fetches.
 - `fork.py`: Branch a session at an earlier message into a new session on a copied project.
 - `history.py`: Turn a session's message log into the model's history entries.
@@ -947,7 +947,6 @@ Import from `recordstats`, not from its submodules. Names load on first use, so 
 - `auth`: The auth domain's public surface is the three unauthenticated pages the router mounts.
 - `boards`: The boards feature: a scope's figures as a view, and the door that focuses one of them.
 - `charts`: The chart feature: `ChartView` posts a definition to the stateless render route and compiles the typed payload into an ECharts option; `ChartPill` and `ChartFrame` wrap it for a report node or chat part.
-- `feedback`: The feedback domain's public surface: the turn thumbs, embedded in ChatMessage's action row, and the admin Feedback tab, embedded in AdminPage like every other resource tab. The Send-feedback dialog is reached only through the shell's own dynamic import() instead, so that lazy chunk keeps splitting.
 - `instance-settings`: The instance settings page, one component mounted by the admin page and the settings dialog.
 - `map`: The map feature: the project Map tab's explorer kind, the stage, the "Open on map" dialog and the input-layer scene converter. This barrel exports the kind, `AddToMap`, `OpenOnMap` and `MapActions`, and the engine pieces the network tab's preview composes. The stage, the dialog and the scene stay out of it so maplibre stays out of the eager chunks.
 - `projects`: The projects domain's public surface is the routed list page, the workdir tree, and the new-project hook. The project dialogs and the shell's project confirm stay off this barrel, reached only through the shell's own dynamic import() (shell/AppDialogs.tsx), so that lazy chunk keeps splitting.

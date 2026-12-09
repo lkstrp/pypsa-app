@@ -182,7 +182,7 @@ function AccountMenu() {
 
 export function Sidebar() {
   const openPalette = useShellStore((s) => s.setPaletteOpen)
-  const { canAdminister } = useAuth()
+  const { canAdminister, feedbackEnabled } = useAuth()
   const { open, isMobile, toggleSidebar } = useSidebar()
   // The mobile sheet always shows labels, whatever the desktop flag says.
   const expanded = open || isMobile
@@ -235,15 +235,17 @@ export function Sidebar() {
 
       <SidebarFooter>
         <SidebarMenu>
-          <SidebarMenuItem>
-            <SidebarMenuButton
-              tooltip="Send feedback"
-              onClick={() => showDialog({ kind: "feedback" })}
-            >
-              <MessageSquare className="size-4" />
-              <span>Send feedback</span>
-            </SidebarMenuButton>
-          </SidebarMenuItem>
+          {feedbackEnabled && (
+            <SidebarMenuItem>
+              <SidebarMenuButton
+                tooltip="Send feedback"
+                onClick={() => showDialog({ kind: "feedback" })}
+              >
+                <MessageSquare className="size-4" />
+                <span>Send feedback</span>
+              </SidebarMenuButton>
+            </SidebarMenuItem>
+          )}
           <SidebarMenuItem>
             <SidebarMenuButton
               aria-label="Settings"
