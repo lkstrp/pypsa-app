@@ -988,6 +988,29 @@ def test_a_run_writing_below_a_hub_link_drops_the_link(
     assert current["entries"] == []
 
 
+def test_a_rebuilt_link_with_a_new_mtime_does_not_undo_a_hub_retarget(
+    client: TestClient, db: Session, project: Project, editor: dict[str, str]
+) -> None:
+    auth, run_id = _run_auth(db, project)
+    a, b = _entry("a.txt", b"a"), _entry("b.txt", b"b")
+    _seed(client, project, editor, [a, b])
+    base = _with_entries(_body(2, [a, b]), [_link("latest", "a.txt")])
+    client.post(_url(project), json=base, headers=editor)
+    hub = _with_entries(_body(3, [a, b]), [_link("latest", "b.txt")])
+    client.post(_url(project), json=hub, headers=editor)
+    # Restoring v2 gave the link a fresh mtime, and the run changed only `out`.
+    rebuilt = {**_link("latest", "a.txt"), "mtime_ns": 999}
+    proposal = _with_entries(
+        _proposal(2, run_id, [a, b, _entry("out", b"o")]), [rebuilt]
+    )
+
+    res = client.post(_url(project), json=proposal, headers=auth)
+
+    assert res.json()["conflicts"] == []
+    current = client.get(_url(project, "/current"), headers=auth).json()
+    assert current["entries"][0]["target"] == "b.txt"
+
+
 def test_a_run_folder_below_a_hub_file_drops_the_file(
     client: TestClient, db: Session, project: Project, editor: dict[str, str]
 ) -> None:

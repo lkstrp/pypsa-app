@@ -400,6 +400,9 @@ def _merge(
     """
 
     def same(a: _Row | None, b: _Row | None) -> bool:
+        # A restore gives folders and links a fresh mtime, so theirs is no change.
+        if isinstance(a, SnapshotEntry) and isinstance(b, SnapshotEntry):
+            return _content(a) == _content(b)
         return (a is None) == (b is None) and (
             a is None or b is None or _key(a) == _key(b)
         )
