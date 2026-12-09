@@ -225,7 +225,8 @@ def _edited_since_walk(
     """Whether the path of `row` holds something the user changed since the walk.
 
     A path the walk never saw counts as changed when it holds anything but the row's
-    bytes, so it is not overwritten.
+    bytes, and a walked path counts as changed when its type is no longer the walked
+    one, so neither is overwritten nor removed.
     """
     path = workdir / row.path
     try:
@@ -234,11 +235,9 @@ def _edited_since_walk(
         return False
     if entry is None:
         return not _holds_row(path, st, row, tier)
-    return stat.S_ISREG(st.st_mode) and entry[:3] != [
-        st.st_ino,
-        st.st_size,
-        st.st_mtime_ns,
-    ]
+    if stat.S_ISREG(st.st_mode):
+        return entry[:3] != [st.st_ino, st.st_size, st.st_mtime_ns]
+    return not (len(entry) == _LINK_ENTRY and stat.S_ISLNK(st.st_mode))
 
 
 def _holds_row(path: Path, st: os.stat_result, row: FileRow, tier: Path) -> bool:

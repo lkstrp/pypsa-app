@@ -514,6 +514,25 @@ def test_a_local_file_with_the_rows_bytes_is_adopted_at_settlement(
     assert result.skipped == 0
 
 
+def test_a_walked_file_replaced_by_a_directory_survives_settlement(
+    tmp_path: Path, store: HttpStore
+) -> None:
+    src, work, tier, first = _two_versions(
+        tmp_path, store, {"results/x": b"x1", "config.yaml": b"c"}
+    )
+    put(src, "results/x", b"x2", 1_600_000_002)
+    publish(src, tmp_path / "src-tier", store, base=first, producer=Producer("run"))
+    second = store.snapshot(None)
+    assert second is not None
+    (work / "results/x").unlink()
+    (work / "results/x").mkdir()
+    (work / "results/x/user.csv").write_bytes(b"mine")
+
+    materialise(second, work, tier, store, copy_if=lambda _r: True, **REGISTERED)
+
+    assert (work / "results/x/user.csv").read_bytes() == b"mine"
+
+
 def test_registered_copies_are_not_hardlinked_to_each_other(
     tmp_path: Path, store: HttpStore
 ) -> None:
