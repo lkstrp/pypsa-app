@@ -4065,9 +4065,10 @@
    },
    "FeedbackImage": {
     "additionalProperties": false,
-    "description": "One screenshot: base64 `data`, size-checked by the console.",
+    "description": "One screenshot: base64 `data`, capped at the dialog's 2 MiB per image.",
     "properties": {
      "data": {
+      "maxLength": 2796204,
       "title": "Data",
       "type": "string"
      },
@@ -4080,6 +4081,7 @@
       "type": "string"
      },
      "name": {
+      "maxLength": 255,
       "title": "Name",
       "type": "string"
      }

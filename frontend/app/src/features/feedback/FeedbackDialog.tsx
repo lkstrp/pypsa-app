@@ -104,6 +104,8 @@ export function FeedbackDialog({ onOpenChange }: DialogProps<"feedback">) {
   const [diagnostics, setDiagnostics] = useState(true)
   const [preview, setPreview] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  // Images still decoding: sending now would drop them.
+  const [preparing, setPreparing] = useState(0)
   const send = useSendFeedback()
   const mode = version?.mode ?? "unknown"
   // The transcript goes only from local mode, and only when it will be sent. It is optional:
@@ -115,7 +117,7 @@ export function FeedbackDialog({ onOpenChange }: DialogProps<"feedback">) {
   )
 
   const appVersion = version?.version ?? "unknown"
-  const valid = comment.trim().length > 0
+  const valid = comment.trim().length > 0 && preparing === 0
 
   const reset = () => {
     setKind("bug")
@@ -130,6 +132,15 @@ export function FeedbackDialog({ onOpenChange }: DialogProps<"feedback">) {
   }
 
   const addFiles = async (files: File[]) => {
+    setPreparing((n) => n + 1)
+    try {
+      await addEach(files)
+    } finally {
+      setPreparing((n) => n - 1)
+    }
+  }
+
+  const addEach = async (files: File[]) => {
     for (const file of files) {
       if (slots.current >= MAX_IMAGES) {
         toast.error(`Attach at most ${MAX_IMAGES} images. Remove one to add another.`)

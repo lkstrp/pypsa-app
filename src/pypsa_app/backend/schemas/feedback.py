@@ -5,6 +5,9 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
+# Base64 length of the dialog's 2 MiB image cap (images.ts MAX_IMAGE_BYTES).
+_IMAGE_B64_MAX = 4 * -(-2 * 1024 * 1024 // 3)
+
 
 class _Strict(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -39,11 +42,11 @@ class FeedbackDiagnostics(_Strict):
 
 
 class FeedbackImage(_Strict):
-    """One screenshot: base64 `data`, size-checked by the console."""
+    """One screenshot: base64 `data`, capped at the dialog's 2 MiB per image."""
 
-    name: str
+    name: str = Field(max_length=255)
     media_type: Literal["image/png", "image/jpeg"]
-    data: str
+    data: str = Field(max_length=_IMAGE_B64_MAX)
 
 
 class FeedbackReport(_Strict):

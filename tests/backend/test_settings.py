@@ -290,6 +290,21 @@ def test_feedback_sink_has_no_default_in_server_mode() -> None:
     assert s.feedback_enabled is False
 
 
+@pytest.mark.parametrize(
+    "sink", ["https://console.example/api/feedback", "http://127.0.0.1:9/api/feedback"]
+)
+def test_feedback_sink_accepts_https_or_loopback_http(sink: str) -> None:
+    assert Settings(mode="local", feedback_sink=sink).feedback_sink == sink
+
+
+@pytest.mark.parametrize(
+    "sink", ["http://console.example/api/feedback", "console.example/api/feedback"]
+)
+def test_feedback_sink_refuses_cleartext_remote(sink: str) -> None:
+    with pytest.raises(ValidationError, match="FEEDBACK_SINK"):
+        Settings(mode="local", feedback_sink=sink)
+
+
 def test_empty_feedback_sink_turns_feedback_off(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

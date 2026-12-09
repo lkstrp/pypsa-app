@@ -3774,7 +3774,7 @@ export interface components {
         };
         /**
          * FeedbackImage
-         * @description One screenshot: base64 `data`, size-checked by the console.
+         * @description One screenshot: base64 `data`, capped at the dialog's 2 MiB per image.
          */
         FeedbackImage: {
             /** Data */

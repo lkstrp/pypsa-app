@@ -51,15 +51,6 @@ function renderDialog(mode: "local" | "server" = "server", path = "/projects/p1/
 function withSession() {
   useTabStore.setState({ activeProjectId: "p1" })
   useActiveSessions.setState({ activeSessions: { p1: SESSION } })
-  const message = {
-    id: "m1",
-    role: "user",
-    status: "complete",
-    active: true,
-    created_at: "2025-01-01T00:00:00Z",
-    parts_seq: "1",
-    parts: [{ type: "text", text: "hello snapshot" }],
-  }
   http.route("/api/v1/agent/sessions/", [
     {
       id: SESSION,
@@ -69,17 +60,28 @@ function withSession() {
       updated_at: "2025-01-01T00:00:00Z",
     },
   ])
-  http.route(
-    `/api/v1/agent/sessions/${SESSION}`,
-    {
-      id: SESSION,
-      name: "Chat",
-      model: "test-model",
-      project_id: "p1",
-      messages: [message],
-    },
-    200,
-  )
+  http.route(`/api/v1/agent/sessions/${SESSION}`, {
+    id: SESSION,
+    name: "Chat",
+    model: "test-model",
+    project_id: "p1",
+    created_at: "2025-01-01T00:00:00Z",
+    updated_at: "2025-01-01T00:00:00Z",
+    seq: "0",
+    monitors: [],
+    cost: { amount: 0, currency: "EUR", unpriced: [] },
+    messages: [
+      {
+        id: "m1",
+        role: "user",
+        status: "complete",
+        active: true,
+        created_at: "2025-01-01T00:00:00Z",
+        parts_seq: "1",
+        parts: { version: 1, parts: [{ type: "text", text: "hello snapshot" }] },
+      },
+    ],
+  })
 }
 
 function png(name = "shot.png") {
@@ -332,7 +334,7 @@ describe("FeedbackDialog", { timeout: 15_000 }, () => {
         {
           role: "user",
           status: "complete",
-          parts: [{ type: "text", text: "hello snapshot" }],
+          parts: { version: 1, parts: [{ type: "text", text: "hello snapshot" }] },
         },
       ],
     })

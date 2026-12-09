@@ -30,9 +30,12 @@ export function buildSnapshot(view: AgentSessionView): Snapshot {
     status: m.status,
     parts: cut(m.parts),
   }))
-  const snapshot: Snapshot = { version: 1, model: view.model, messages }
-  while (snapshot.messages.length > 0 && size(snapshot) > SNAPSHOT_MAX_BYTES) {
-    snapshot.messages = snapshot.messages.slice(1)
-  }
-  return snapshot
+  // Size each message once: the array's JSON is its items joined by commas, so the
+  // total drops by one item plus its comma per discarded message.
+  const sizes = messages.map(size)
+  let total = size({ version: 1, model: view.model, messages: [] }) + sizes.length - 1
+  for (const s of sizes) total += s
+  let start = 0
+  while (start < messages.length && total > SNAPSHOT_MAX_BYTES) total -= sizes[start++] + 1
+  return { version: 1, model: view.model, messages: messages.slice(start) }
 }

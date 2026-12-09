@@ -155,6 +155,7 @@ const ALLOWED_THROW_OPT_OUT = [
   "features/networks/BoardWatch.tsx", // attention watcher, renders nothing
   "features/runs/BoardWatch.tsx", // attention watcher, renders nothing
   "features/map/layers/use-layer-states.ts", // a layer that fails to load shows its state, not a page error
+  "features/feedback/FeedbackDialog.tsx", // optional transcript, a failed read sends the report without it
 ]
 
 const THROW_OPT_OUT = /\bthrowOnError:\s*false\b/

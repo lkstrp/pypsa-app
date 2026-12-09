@@ -10,7 +10,6 @@ from collections.abc import Sequence
 
 from alembic import op
 import sqlalchemy as sa
-from sqlalchemy.dialects import sqlite
 
 # revision identifiers, used by Alembic.
 revision: str = "0087"
@@ -31,18 +30,18 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    """Downgrade schema."""
+    """Recreate the empty table as 0086 defined it, the rows are gone."""
     op.create_table(
         "feedback",
-        sa.Column("id", sa.CHAR(length=32), nullable=False),
-        sa.Column("user_id", sa.CHAR(length=32), nullable=False),
-        sa.Column("kind", sa.VARCHAR(length=16), nullable=False),
-        sa.Column("message_id", sa.CHAR(length=32), nullable=True),
-        sa.Column("rating", sa.INTEGER(), nullable=True),
-        sa.Column("tags", sqlite.JSON(), nullable=False),
-        sa.Column("comment", sa.TEXT(), nullable=True),
-        sa.Column("context", sqlite.JSON(), nullable=False),
-        sa.Column("snapshot", sqlite.JSON(), nullable=True),
+        sa.Column("id", sa.Uuid(), nullable=False),
+        sa.Column("user_id", sa.Uuid(), nullable=False),
+        sa.Column("kind", sa.String(length=16), nullable=False),
+        sa.Column("message_id", sa.Uuid(), nullable=True),
+        sa.Column("rating", sa.Integer(), nullable=True),
+        sa.Column("tags", sa.JSON(), nullable=False),
+        sa.Column("comment", sa.Text(), nullable=True),
+        sa.Column("context", sa.JSON(), nullable=False),
+        sa.Column("snapshot", sa.JSON(), nullable=True),
         sa.Column(
             "created_at",
             sa.TIMESTAMP(),
@@ -54,17 +53,12 @@ def downgrade() -> None:
         ),
         sa.ForeignKeyConstraint(["user_id"], ["users.id"], ondelete="CASCADE"),
         sa.PrimaryKeyConstraint("id"),
-        sa.UniqueConstraint(
-            "user_id", "message_id", name=op.f("uq_feedback_user_message")
-        ),
+        sa.UniqueConstraint("user_id", "message_id", name="uq_feedback_user_message"),
     )
-    with op.batch_alter_table("feedback", schema=None) as batch_op:
-        batch_op.create_index(
-            batch_op.f("ix_feedback_user_id"), ["user_id"], unique=False
-        )
-        batch_op.create_index(
-            batch_op.f("ix_feedback_message_id"), ["message_id"], unique=False
-        )
-        batch_op.create_index(
-            batch_op.f("ix_feedback_created_at"), ["created_at"], unique=False
-        )
+    op.create_index(
+        op.f("ix_feedback_created_at"), "feedback", ["created_at"], unique=False
+    )
+    op.create_index(
+        op.f("ix_feedback_message_id"), "feedback", ["message_id"], unique=False
+    )
+    op.create_index(op.f("ix_feedback_user_id"), "feedback", ["user_id"], unique=False)

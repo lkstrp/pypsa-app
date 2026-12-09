@@ -1486,21 +1486,28 @@ class Settings(BaseSettings):
             raise ValueError(msg)
         return self
 
-    def _check_upstream_url(self) -> None:
-        """Accept an https URL, or http for a loopback host, as the plugin does."""
-        if not self.upstream_url:
-            return
-        parsed = urllib.parse.urlparse(self.upstream_url)
-        host = parsed.hostname
-        loopback = host in {"localhost", "127.0.0.1", "::1"}
-        if not host or not (
-            parsed.scheme == "https" or (parsed.scheme == "http" and loopback)
+    def _check_https_urls(self) -> None:
+        """Accept an https URL, or http for a loopback host, as the plugin does.
+
+        The feedback sink gets the same rule since the relay sends it a bearer.
+        """
+        for name, url in (
+            ("UPSTREAM_URL", self.upstream_url),
+            ("FEEDBACK_SINK", self.feedback_sink),
         ):
-            msg = (
-                f"UPSTREAM_URL {self.upstream_url!r} must be an https:// URL "
-                "with a host, or http:// for a loopback host"
-            )
-            raise ValueError(msg)
+            if not url:
+                continue
+            parsed = urllib.parse.urlparse(url)
+            host = parsed.hostname
+            loopback = host in {"localhost", "127.0.0.1", "::1"}
+            if not host or not (
+                parsed.scheme == "https" or (parsed.scheme == "http" and loopback)
+            ):
+                msg = (
+                    f"{name} {url!r} must be an https:// URL "
+                    "with a host, or http:// for a loopback host"
+                )
+                raise ValueError(msg)
 
     @model_validator(mode="after")
     def refuse_retired_names(self) -> Self:
@@ -1521,7 +1528,7 @@ class Settings(BaseSettings):
             if scope not in ("both", self.mode):
                 msg = f"{field.upper()} is a {scope}-mode setting and MODE={self.mode}"
                 raise ValueError(msg)
-        self._check_upstream_url()
+        self._check_https_urls()
         return self
 
     @model_validator(mode="after")

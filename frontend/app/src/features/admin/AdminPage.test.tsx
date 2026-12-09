@@ -61,10 +61,8 @@ describe("AdminPage", () => {
 
     routeUsers(http)
     await userEvent.click(screen.getByRole("button", { name: /^retry$/i }))
-    expect(await screen.findByRole("tab", { name: "Users" })).toHaveAttribute(
-      "aria-selected",
-      "true",
-    )
+    expect(await screen.findByText("No users.")).toBeInTheDocument()
+    expect(screen.queryByText("User store is down")).not.toBeInTheDocument()
   })
 
   it("renders the Models tab at /admin/models", async () => {
