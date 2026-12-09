@@ -4,9 +4,10 @@
  * The toolbar's chips and its More popover and the map tab's style sheet mount the same parts.
  */
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
-import { type ReactNode, useEffect, useState } from "react"
+import { type ReactNode, useEffect, useId, useState } from "react"
 import { COLORMAPS, type Colormap } from "@/components/map"
 import { Button } from "@/components/ui/button"
+import { FieldLabel } from "@/components/ui/field"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import {
   Select,
@@ -171,32 +172,40 @@ function EditorSection({
 
 /** The carrier the layer is drawn for; a single-carrier network shows it as plain text. */
 export function CarrierField({ params, onParams, data }: ControlsProps) {
+  const carrierId = useId()
   const carriers = data?.geo.carriers ?? []
   if (carriers.length === 0) return null
   const carrier = params.carrier || data?.geo.carrier || ""
   const items = carriers.map((c) => ({ value: c, label: c }))
   return (
     <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
-      <span>Carrier</span>
       {carriers.length === 1 ? (
-        <span className="text-foreground">{carriers[0]}</span>
+        <>
+          <span>Carrier</span>
+          <span className="text-foreground">{carriers[0]}</span>
+        </>
       ) : (
-        <Select
-          value={carrier}
-          onValueChange={(v) => v && onParams({ ...params, carrier: v })}
-          items={items}
-        >
-          <SelectTrigger className="w-40" size="sm">
-            <SelectValue placeholder="Select carrier" />
-          </SelectTrigger>
-          <SelectContent>
-            {carriers.map((c) => (
-              <SelectItem key={c} value={c}>
-                {c}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
+        <>
+          <FieldLabel htmlFor={carrierId} className="text-xs font-normal text-muted-foreground">
+            Carrier
+          </FieldLabel>
+          <Select
+            value={carrier}
+            onValueChange={(v) => v && onParams({ ...params, carrier: v })}
+            items={items}
+          >
+            <SelectTrigger id={carrierId} className="w-40" size="sm">
+              <SelectValue placeholder="Select carrier" />
+            </SelectTrigger>
+            <SelectContent>
+              {carriers.map((c) => (
+                <SelectItem key={c} value={c}>
+                  {c}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </>
       )}
     </div>
   )

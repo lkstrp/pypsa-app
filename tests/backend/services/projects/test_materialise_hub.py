@@ -6,6 +6,7 @@ import hashlib
 import os
 import shutil
 import uuid
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
@@ -13,7 +14,9 @@ import pytest
 from pypsa_app.backend.database import new_session
 from pypsa_app.backend.models import Project, Run, RunStatus
 from pypsa_app.backend.services.projects import publish as hub
-from pypsa_app.backend.workdir.paths import local_store, project_dir
+from pypsa_app.backend.workdir.paths import local_store, project_dir, store_dir
+from runner.plugin.pypsa_app_snapshot.walk import WALK_STATE, tier_object
+from runner.sitetier import tier_root
 from tests.support.git import git
 from tests.support.hubstore import hub_bucket
 from tests.support.settings import settings_override
@@ -323,3 +326,77 @@ def test_a_bucket_eager_materialise_fills_retrieved_rows(
     assert hub.ensure_current(project.id, eager=True) is not None
 
     assert (root / "cutouts" / "c.nc").read_bytes() == b"c" * 500
+
+
+def _tree_state(root) -> dict[str, tuple[int, int, int]]:
+    out = {}
+    for path in sorted(root.rglob("*")):
+        st = path.lstat()
+        out[str(path.relative_to(root))] = (st.st_mode, st.st_size, st.st_mtime_ns)
+    return out
+
+
+def _live_run(db: Session, project: Project) -> None:
+    db.add(
+        Run(
+            id=uuid.uuid4(),
+            project_id=project.id,
+            workflow="w",
+            status=RunStatus.RUNNING,
+        )
+    )
+    db.commit()
+
+
+def test_a_live_run_still_fills_the_tier_for_eager_and_leaves_the_tree_alone(
+    world, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db, _p = world
+    project, root, _v = _lazy_world(world, monkeypatch)
+    hub.ensure_current(project.id)
+    digest = hashlib.sha256(b"b" * 500).hexdigest()
+    tier = Path(tier_root(str(store_dir())))
+    assert not tier_object(tier, digest).exists()
+    _live_run(db, project)
+    before = _tree_state(root)
+    state = (root / WALK_STATE).read_bytes()
+    marker = hub.snapshot_marker(root).read_bytes()
+
+    done = hub.ensure_current(project.id, eager=True)
+
+    assert done is not None
+    assert done.fetched == 1
+    assert tier_object(tier, digest).read_bytes() == b"b" * 500
+    assert _tree_state(root) == before
+    assert (root / WALK_STATE).read_bytes() == state
+    assert hub.snapshot_marker(root).read_bytes() == marker
+    assert hub.ensure_current(project.id, eager=True) is None
+
+
+def test_a_live_run_fetches_nothing_without_eager(
+    world, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db, _p = world
+    project, _root, _v = _lazy_world(world, monkeypatch)
+    hub.ensure_current(project.id)
+    _live_run(db, project)
+    digest = hashlib.sha256(b"b" * 500).hexdigest()
+
+    assert hub.ensure_current(project.id) is None
+    assert not tier_object(Path(tier_root(str(store_dir()))), digest).exists()
+
+
+def test_a_deleted_workdir_gets_its_folder_and_link_back(world) -> None:
+    db, project = world
+    root = project_dir(project)
+    put_file(project, "results/a.csv", b"a")
+    (root / "results/plots").mkdir()
+    (root / "latest").symlink_to("results/a.csv")
+    _publish(db, project)
+    shutil.rmtree(root)
+
+    assert hub.ensure_current(project.id) is not None
+
+    assert (root / "results/plots").is_dir()
+    assert str((root / "latest").readlink()) == "results/a.csv"
+    assert (root / "latest").read_bytes() == b"a"

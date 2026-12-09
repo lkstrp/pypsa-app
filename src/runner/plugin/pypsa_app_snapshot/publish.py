@@ -7,8 +7,8 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from . import gitbundle
-from .client import FileRow, Header, part_hashes, put_part
-from .walk import STATE_DIR, hash_file, walk
+from .client import EntryRow, FileRow, Header, part_hashes, put_part
+from .walk import STATE_DIR, Skipped, hash_file, walk
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -34,10 +34,17 @@ class PublishResult:
     written: bool
     uploaded: int
     merged: bool = False
+    conflicts: tuple[str, ...] = ()
+    skipped: tuple[Skipped, ...] = ()
 
 
 def _key(f: FileRow) -> tuple[object, ...]:
     return (f.path, f.hash, f.size, f.mtime_ns, f.mode)
+
+
+def _entry_key(e: EntryRow) -> tuple[object, ...]:
+    # No mtime, a rebuilt folder or link cannot keep the row's.
+    return (e.path, e.kind, e.target, e.mode)
 
 
 def _bundle(workdir: Path, digest: str) -> tuple[str, int, Path]:
@@ -102,7 +109,9 @@ def publish(  # noqa: PLR0913 the options are keyword-only
     A base row under a `keep_absent` prefix that is not on disk carries into the
     proposal unchanged, for files another site owns. A link under a `held` prefix
     whose blob is not in the tier is proposed without an upload."""
-    walked = walk(workdir, tier, exclude=exclude)
+    result = walk(workdir, tier, exclude=exclude)
+    walked, entries = result.files, result.entries
+    skipped = tuple(result.skipped)
     digest = gitbundle.refs_digest(workdir)
     bundle = _bundle(workdir, digest) if digest else None
     files = [FileRow(w.path, w.hash, w.size, w.mtime_ns, w.mode) for w in walked]
@@ -118,8 +127,11 @@ def publish(  # noqa: PLR0913 the options are keyword-only
         base is not None
         and base.header.refs_digest == digest
         and {_key(f) for f in base.files} == {_key(f) for f in files}
+        and {_entry_key(e) for e in base.entries} == {_entry_key(e) for e in entries}
     ):
-        return PublishResult(base.header.version, written=False, uploaded=0)
+        return PublishResult(
+            base.header.version, written=False, uploaded=0, skipped=skipped
+        )
 
     blobs = {
         w.hash: (w.size, w.source)
@@ -143,5 +155,12 @@ def publish(  # noqa: PLR0913 the options are keyword-only
         message_id=producer.message_id,
         cause=producer.cause,
     )
-    published, written, merged = store.publish(header, files)
-    return PublishResult(published, written, uploaded, merged)
+    done = store.publish(header, files, entries)
+    return PublishResult(
+        done.version,
+        done.written,
+        uploaded,
+        done.merged,
+        tuple(done.conflicts),
+        skipped,
+    )

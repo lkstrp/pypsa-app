@@ -41,6 +41,7 @@ from pypsa_app.backend.models import (
     RunJobCache,
     RunJobStatus,
     RunStatus,
+    StoreSnapshot,
     User,
 )
 from pypsa_app.backend.schemas.backend import BackendPublicResponse
@@ -180,6 +181,12 @@ def run_response(
         error=run.error,
         failed_job=(
             RunJobFailure.model_validate(failed_job) if failed_job is not None else None
+        ),
+        publish_conflicts=db.scalar(
+            select(StoreSnapshot.conflicts).where(
+                StoreSnapshot.project_id == run.project_id,
+                StoreSnapshot.run_id == run.id,
+            )
         ),
         work=_run_work(db, run),
     )

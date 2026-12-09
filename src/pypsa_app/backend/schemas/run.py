@@ -223,6 +223,10 @@ class RunResponse(RunSummary):
     error: str | None = None
     # The run's earliest failed job, null for a run with no FAILED job row.
     failed_job: RunJobFailure | None = None
+    # Paths this run and the project both changed meanwhile: the run's edit won, a
+    # deletion by the run kept the project's change. Null while the run has no
+    # version, empty without any.
+    publish_conflicts: list[str] | None = None
     work: RunWork
 
 

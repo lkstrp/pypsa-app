@@ -986,6 +986,7 @@ def upgrade() -> None:
             ),
             nullable=False,
         ),
+        sa.Column("conflicts", sa.JSON(), nullable=False),
         sa.Column(
             "created_at",
             sa.TIMESTAMP(),
@@ -997,6 +998,33 @@ def upgrade() -> None:
         sa.PrimaryKeyConstraint("id"),
         sa.UniqueConstraint(
             "project_id", "version", name="uq_store_snapshots_project_version"
+        ),
+    )
+    op.create_table(
+        "store_snapshot_entries",
+        sa.Column("id", sa.Uuid(), nullable=False),
+        sa.Column("snapshot_id", sa.Uuid(), nullable=False),
+        sa.Column("path", sa.String(length=512), nullable=False),
+        sa.Column(
+            "kind",
+            sa.Enum(
+                "dir",
+                "link",
+                name="snapshotentrykind",
+                native_enum=False,
+                length=32,
+            ),
+            nullable=False,
+        ),
+        sa.Column("target", sa.Text(), nullable=True),
+        sa.Column("mtime_ns", sa.BigInteger(), nullable=True),
+        sa.Column("mode", sa.Integer(), nullable=True),
+        sa.ForeignKeyConstraint(
+            ["snapshot_id"], ["store_snapshots.id"], ondelete="CASCADE"
+        ),
+        sa.PrimaryKeyConstraint("id"),
+        sa.UniqueConstraint(
+            "snapshot_id", "path", name="uq_store_snapshot_entries_path"
         ),
     )
     op.create_table(

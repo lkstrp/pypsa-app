@@ -17,10 +17,13 @@ Snapshot index, ``projects/<project_id>/snapshots/<version:010d>.json``::
      "message_id": "<uuid>" | null, "cause": "run|turn|upload|write|backfill",
      "created_at": "<iso8601>",
      "files": [{"path": "<relpath>", "hash": "<sha256>", "size": <int>,
-                "mtime_ns": <int> | null, "mode": <int> | null}]}
+                "mtime_ns": <int> | null, "mode": <int> | null}],
+     "entries": [{"path": "<relpath>", "kind": "dir|link",
+                  "target": "<relative to the link's directory>" | null,
+                  "mtime_ns": <int> | null, "mode": <int> | null}]}
 
-Keys are sorted and files are ordered by path, so equal content serialises to
-equal bytes.
+Keys are sorted and files and entries are ordered by path, so equal content
+serialises to equal bytes.
 """
 
 import json
@@ -74,8 +77,9 @@ def write_snapshot_index(
     tier: BlobTier,
     header: Mapping[str, object],
     files: Sequence[Mapping[str, object]],
+    entries: Sequence[Mapping[str, object]],
 ) -> None:
     """Write a snapshot index object, ``header`` carrying the header fields."""
-    doc = {**header, "files": _sorted(files)}
+    doc = {**header, "files": _sorted(files), "entries": _sorted(entries)}
     key = snapshot_index_key(str(header["project_id"]), int(str(header["version"])))
     tier.put_bytes(key, _dump(doc))

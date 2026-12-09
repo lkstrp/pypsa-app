@@ -472,3 +472,49 @@ def test_propose_runs_without_a_host_or_token(
 
     assert code == 0
     assert (control / "proposal.json").exists()
+
+
+def test_propose_and_deliver_carry_entries_skips_and_conflicts(
+    workdir: Path, tier: Path, tmp_path: Path, store: HttpStore, api: FakeStoreApi
+) -> None:
+    put(workdir, "a.txt", b"alpha")
+    (workdir / "empty").mkdir()
+    (workdir / "link").symlink_to("a.txt")
+    (workdir / "dangling").symlink_to("nowhere")
+    api.conflicts = ["a.txt"]
+    control = tmp_path / "control"
+
+    propose(workdir, tier, control, run_id="r1", project_id=PROJECT)
+    proposal = json.loads((control / "proposal.json").read_text())
+    assert {e["path"] for e in proposal["entries"]} == {"empty", "link"}
+    assert proposal["skipped"] == [{"path": "dangling", "reason": "dangling"}]
+
+    deliver(control, tier, store)
+
+    assert {e["path"] for e in api.snapshot_posts[-1]["entries"]} == {"empty", "link"}
+    delivered = json.loads((control / "delivered.json").read_text())
+    assert delivered["conflicts"] == ["a.txt"]
+    assert delivered["skipped"] == proposal["skipped"]
+
+
+def test_a_site_materialise_keeps_folders_and_links_in_the_proposal_base(
+    workdir: Path, tier: Path, tmp_path: Path, store: HttpStore
+) -> None:
+    src = tmp_path / "src"
+    src.mkdir()
+    put(src, "a/b.txt", b"alpha")
+    (src / "empty").mkdir()
+    (src / "latest").symlink_to("a/b.txt")
+    publish(src, tmp_path / "st", store, base=None, producer=Producer("write"))
+
+    version = materialise_site(workdir, tier, store)
+
+    base = json.loads((workdir / ".pypsa-app/state/base.json").read_text())
+    assert {e["path"] for e in base["entries"]} == {"empty", "latest"}
+    assert (workdir / "empty").is_dir()
+    assert (workdir / "latest").is_symlink()
+    control = tmp_path / "control"
+    path = propose(workdir, tier, control, run_id="r1", project_id=PROJECT)
+    document = json.loads(path.read_text())
+    assert document["base_version"] == version
+    assert {e["path"] for e in document["entries"]} == {"empty", "latest"}

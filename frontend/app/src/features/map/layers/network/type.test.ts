@@ -104,6 +104,13 @@ describe("network layer type", () => {
     expect(() => LAYER_TYPES.parse({ ...raw, params: { bogus: 1 } })).toThrow()
   })
 
+  it("locates a bus: id at its position and anything else as null", () => {
+    const data = dataOf(["A1", "A2"], "Supply")
+    expect(networkType.locate?.(data, "bus:A2")).toEqual([10, 0])
+    expect(networkType.locate?.(data, "bus:nope")).toBeNull()
+    expect(networkType.locate?.(data, "branch:Line:l1")).toBeNull()
+  })
+
   it("defaults to the old field defaults", () => {
     expect(LAYER_TYPES.defaults("network")).toEqual({
       carrier: "",
@@ -277,5 +284,22 @@ describe("network layer type", () => {
       client,
     })) as NetworkData
     expect(data.carriers.colorFor("", false)).not.toBe(data.carriers.colorFor("unknown", false))
+  })
+
+  it("still loads the geometry when only the carrier metadata read fails", async () => {
+    const geo = { carrier: "AC", carriers: ["AC"], locations: { name: [], x: [], y: [] } }
+    const client = {
+      fetchQuery: async (q: { queryKey: readonly unknown[] }) => {
+        if (q.queryKey.includes("Carrier")) throw new Error("carrier table 500")
+        if (JSON.stringify(q.queryKey).includes("geo")) return geo
+        return {}
+      },
+    }
+    const opts = networkType.load(
+      { kind: "network", path: "n.nc" } as never,
+      { carrier: "" } as never,
+      { projectId: "p", version: undefined },
+    ) as unknown as { queryFn: (c: { client: typeof client }) => Promise<{ geo: unknown }> }
+    await expect(opts.queryFn({ client })).resolves.toMatchObject({ geo })
   })
 })

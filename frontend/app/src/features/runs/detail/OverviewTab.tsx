@@ -1,4 +1,5 @@
 import { ScrollArea } from "@/components/ui/scroll-area"
+import { Badge } from "@/components/ui/badge"
 import { DetailSkeleton } from "@/components/skeletons"
 import { isTerminalRun, useRunJobs } from "@/lib/api/queries"
 import type { RunResponse } from "@/lib/api/types"
@@ -42,6 +43,21 @@ export function OverviewTab({
           </div>
         )}
         <RunMetaLine run={run} projectName={projectName} />
+        {run.publish_conflicts && run.publish_conflicts.length > 0 && (
+          <div>
+            <div className="mb-2 text-sm font-medium">
+              These files changed in both this run and the project meanwhile. The run&apos;s edits
+              won; a file the run deleted kept the project&apos;s change.
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {run.publish_conflicts.map((path) => (
+                <Badge key={path} variant="outline">
+                  <span className="font-mono">{path}</span>
+                </Badge>
+              ))}
+            </div>
+          </div>
+        )}
         {failed && (
           <FailureBanner run={run} job={job} onOpenLogs={onOpenSection} onShowJob={onShowJob} />
         )}

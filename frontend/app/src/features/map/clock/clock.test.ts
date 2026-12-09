@@ -46,6 +46,12 @@ describe("clock value", () => {
     expect(parseClock("D:nonsense")).toEqual(all)
     expect(parseClock("hour:5")).toEqual(all)
   })
+
+  it("falls back to all for a value outside the Date range or overflowing to Infinity", () => {
+    const all = { step: "all", at: null }
+    expect(parseClock("snapshot:8640000000000001")).toEqual(all)
+    expect(parseClock(`D:${"9".repeat(400)}`)).toEqual(all)
+  })
 })
 
 describe("mergeAxes", () => {
@@ -106,13 +112,51 @@ describe("layerTime", () => {
       offered: ["all", "D", "snapshot"],
     })
     const m = mergeAxes([dl])!
-    const t = layerTime(dl, { step: "D", at: day(1) + 3 * H }, m)
+    const t = layerTime(dl, { step: "D", at: day(1) }, m)
     expect(t.shown).toBe(day(1))
     expect(t.exact).toBe(true)
     expect(t.request.step).toBe("D")
     const late = layerTime(dl, { step: "D", at: day(5) }, m)
     expect(late.shown).toBe(day(2))
     expect(late.exact).toBe(false)
+  })
+
+  it("keeps a time inside a calendar bucket on that bucket, even past its midpoint", () => {
+    const day = (d: number) => T0 + d * 24 * H
+    const dl = axisAt(0, 3, {
+      end: day(3),
+      buckets: { M: [], W: [], D: [day(0), day(1), day(2)] },
+      offered: ["all", "D", "snapshot"],
+    })
+    const m = mergeAxes([dl])!
+    const t = layerTime(dl, { step: "D", at: day(1) + 15 * H }, m)
+    expect(t.shown).toBe(day(1))
+    expect(t.exact).toBe(true)
+    expect(selectionOf({ step: "D", at: day(1) + 15 * H }, m)).toEqual({ step: "D", index: 1 })
+  })
+
+  it("falls back to the nearest calendar bucket when none contains the time", () => {
+    const day = (d: number) => T0 + d * 24 * H
+    const hours = (d: number) => Array.from({ length: 24 }, (_, h) => day(d) + h * H)
+    const a: Axis = {
+      datetime: true,
+      snapshots: [...hours(0), ...hours(3)],
+      start: day(0),
+      end: day(4),
+      buckets: { M: [T0], W: [], D: [day(0), day(3)] },
+      offered: ["all", "D", "snapshot"],
+    }
+    const b: Axis = {
+      datetime: true,
+      snapshots: hours(2),
+      start: day(2),
+      end: day(3),
+      buckets: { M: [T0], W: [], D: [day(2)] },
+      offered: ["all", "D", "snapshot"],
+    }
+    const t = layerTime(a, { step: "D", at: day(2) }, mergeAxes([a, b])!)
+    expect(t.shown).toBe(day(3))
+    expect(t.exact).toBe(false)
   })
 
   it("draws a non-datetime layer's whole window on a datetime clock", () => {

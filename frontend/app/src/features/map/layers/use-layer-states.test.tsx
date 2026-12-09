@@ -206,7 +206,7 @@ describe("useLayerStates", () => {
     await waitFor(() => expect(result.current.a).toMatchObject({ frames: ["frame:b2"] }))
   })
 
-  it("surfaces a failed frames query as the layer's state", async () => {
+  it("keeps the layer ready with an undefined frame and a notice when a frames query fails", async () => {
     const failing: LayerType<object, string, string> = {
       ...(type as unknown as LayerType<object, string, string>),
       id: "x",
@@ -226,8 +226,8 @@ describe("useLayerStates", () => {
       () => useLayerStates(reg, [instance], { projectId: "p", version: undefined }, {}),
       { wrapper },
     )
-    await waitFor(() => expect(result.current.a!.kind).toBe("state"))
-    expect(result.current.a).toMatchObject({ text: "values boom" })
+    await waitFor(() => expect(result.current.a).toMatchObject({ notice: { text: "values boom" } }))
+    expect(result.current.a).toMatchObject({ kind: "ready", data: "data:ok", frames: [undefined] })
   })
 
   it("keeps the last good frame across a failed window until the next one arrives", async () => {
@@ -262,10 +262,57 @@ describe("useLayerStates", () => {
     )
     await waitFor(() => expect(result.current.a).toMatchObject({ frames: ["frame:w1"] }))
     rerender({ label: "w2" })
-    await waitFor(() => expect(result.current.a!.kind).toBe("state"))
+    await waitFor(() => expect(result.current.a).toMatchObject({ notice: { text: "w2 boom" } }))
     rerender({ label: "w3" })
     expect(result.current.a).toMatchObject({ kind: "ready", frames: ["frame:w1"] })
     await waitFor(() => expect(result.current.a).toMatchObject({ frames: ["frame:w3"] }))
+  })
+
+  it("lets a healthy slot carry its frame across a window move while another slot fails", async () => {
+    const twoSlots: LayerType<object, string, string> = {
+      ...(type as unknown as LayerType<object, string, string>),
+      id: "m",
+      frames: (_data, _p, ctx) => {
+        const label = ctx.time?.label ?? ""
+        return [
+          {
+            queryKey: ["two-bad", label],
+            queryFn: async () => {
+              if (label !== "w1") throw new Error(`${label} boom`)
+              return `bad:${label}`
+            },
+            retry: false,
+          } as never,
+          {
+            queryKey: ["two-good", label],
+            queryFn: async () => {
+              if (label === "w3") await new Promise((r) => setTimeout(r, 400))
+              return `good:${label}`
+            },
+          } as never,
+        ]
+      },
+    }
+    const reg = createRegistry([twoSlots as never])
+    const instance: LayerInstance = { ...inst("a", "ok"), type: "m" }
+    const { result, rerender } = renderHook(
+      ({ label }: { label: string }) =>
+        useLayerStates(
+          reg,
+          [instance],
+          { projectId: "p", version: undefined },
+          { a: timeOf(label) },
+        ),
+      { wrapper, initialProps: { label: "w1" } },
+    )
+    await waitFor(() => expect(result.current.a).toMatchObject({ frames: ["bad:w1", "good:w1"] }))
+    rerender({ label: "w2" })
+    await waitFor(() => expect(result.current.a).toMatchObject({ notice: { text: "w2 boom" } }))
+    expect(result.current.a).toMatchObject({ frames: [undefined, "good:w2"] })
+    rerender({ label: "w3" })
+    await waitFor(() => expect(result.current.a).toMatchObject({ notice: { text: "w3 boom" } }))
+    expect(result.current.a).toMatchObject({ frames: [undefined, "good:w2"] })
+    await waitFor(() => expect(result.current.a).toMatchObject({ frames: [undefined, "good:w3"] }))
   })
 
   it("returns the same record and entries across a re-render with nothing changed", async () => {
