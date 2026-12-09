@@ -29,6 +29,12 @@ describe("GridControls", () => {
     expect(onParams).toHaveBeenLastCalledWith(gridParams.parse({ query: { band: 3 } }))
   })
 
+  it("does not write band 0", async () => {
+    const onParams = setup()
+    await userEvent.type(screen.getByLabelText("Band"), "0")
+    expect(onParams).not.toHaveBeenCalled()
+  })
+
   it("labels the range inputs Min and Max", () => {
     setup()
     expect(screen.getByText("Min")).toBeInTheDocument()

@@ -28,7 +28,7 @@ const range = z
   .nullish()
 
 export const gridQuery = z.strictObject({
-  band: z.number().nullish(),
+  band: z.number().int().min(1).nullish(),
   bands,
   classes: z
     .array(

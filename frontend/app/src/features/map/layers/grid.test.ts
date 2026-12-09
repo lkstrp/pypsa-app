@@ -201,6 +201,12 @@ describe("grid layer type", () => {
     expect(gridType.params.safeParse({ form: "choropleth" }).success).toBe(false)
   })
 
+  it("refuses a band the backend refuses: 0, negative or fractional", () => {
+    for (const band of [0, -1, 1.5])
+      expect(gridType.params.safeParse({ query: { band } }).success).toBe(false)
+    expect(gridType.params.safeParse({ query: { band: 2 } }).success).toBe(true)
+  })
+
   it("refuses a payload of another kind", () => {
     const other = payloadOf("geometry.choropleth") as unknown as PayloadOf<"grid">
     expect(() => gridType.build(other, gridType.params.parse({}), ctx)).toThrow(
