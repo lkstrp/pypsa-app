@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Protocol
 
 from pydantic import ValidationError
-from sqlalchemy import and_, false, not_, or_, select, true
+from sqlalchemy import and_, false, func, not_, or_, select, true
 
 from pypsa_app.backend.errors import UnprocessableError
 from pypsa_app.backend.listing.ast import (
@@ -154,7 +154,10 @@ def to_sqla(
             else false()
         )
     if isinstance(ast, NotNode):
-        return not_(to_sqla(ast.child, field_map, text_fields))
+        # SQL NOT of unknown stays unknown, so rows with an empty field would
+        # drop out of a negated filter. Read unknown as false before negating.
+        child = to_sqla(ast.child, field_map, text_fields)
+        return not_(func.coalesce(child, false()))
     msg = f"Unknown AST node type: {type(ast).__name__}"
     raise UnprocessableError(msg)
 

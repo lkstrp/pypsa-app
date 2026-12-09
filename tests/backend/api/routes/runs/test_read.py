@@ -546,6 +546,43 @@ def test_list_filters_by_project(app: FastAPI, db: Session) -> None:
     assert [r["workflow"] for r in res.json()["data"]] == [inside.workflow]
 
 
+NOT_A_YAML = (
+    '{"type":"not","child":{"type":"in","field":"configfile","values":["a.yaml"]}}'
+)
+
+
+def _runs_with_and_without_configfile(db: Session) -> tuple[str, str]:
+    project = add_project(db, admin_user(db))
+    with_file = add_run(db, project)
+    without_file = add_run(db, project)
+    with_file.configfile = "a.yaml"
+    without_file.configfile = None
+    db.commit()
+    return str(with_file.id), str(without_file.id)
+
+
+def test_not_filter_keeps_runs_whose_field_is_empty(app: FastAPI, db: Session) -> None:
+    _, without_file = _runs_with_and_without_configfile(db)
+
+    res = TestClient(app).get("/runs/", params={"filter_q": NOT_A_YAML})
+
+    assert res.status_code == 200
+    assert {r["id"] for r in res.json()["data"]} == {without_file}
+
+
+def test_double_not_filter_returns_only_the_matching_run(
+    app: FastAPI, db: Session
+) -> None:
+    with_file, _ = _runs_with_and_without_configfile(db)
+
+    res = TestClient(app).get(
+        "/runs/", params={"filter_q": f'{{"type":"not","child":{NOT_A_YAML}}}'}
+    )
+
+    assert res.status_code == 200
+    assert {r["id"] for r in res.json()["data"]} == {with_file}
+
+
 def test_list_does_not_query_jobs_or_networks_per_row(
     app: FastAPI, db: Session
 ) -> None:

@@ -139,6 +139,12 @@ def test_and_or_and_not_compose() -> None:
     assert "NOT" in compiled
 
 
+def test_not_node_treats_an_unknown_child_as_false() -> None:
+    expr = to_sqla(NotNode(child=InNode(field="username", values=["alice"])), FIELD_MAP)
+
+    assert sql(expr) == "NOT coalesce(users.username IN ('alice'), false)"
+
+
 def test_a_non_ast_object_is_refused() -> None:
     with pytest.raises(UnprocessableError, match="Unknown AST node type"):
         to_sqla(object(), FIELD_MAP)  # type: ignore[arg-type]
