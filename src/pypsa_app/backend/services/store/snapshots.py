@@ -408,45 +408,41 @@ def _merge(
             conflicts.add(path)
         if row is not None:
             merged[path] = row
-    _resolve_links(merged, from_run, conflicts)
+    _resolve_subtrees(merged, from_run, conflicts)
     # A folder holding a merged path is no longer empty.
     parents = {parent for path in merged for parent in _parents(path)}
     merged = {
         path: row
         for path, row in merged.items()
-        if not (
-            isinstance(row, SnapshotEntry) and row.kind == "dir" and path in parents
-        )
+        if not (_is_dir(row) and path in parents)
     }
     return merged, sorted(conflicts)
 
 
-def _resolve_links(
+def _resolve_subtrees(
     merged: dict[str, _Row], from_run: set[str], conflicts: set[str]
 ) -> None:
-    """Keep one side where a link has rows beneath it, and list the link.
+    """Keep one side where a file or link has rows beneath it, and list it.
 
-    Each side's tree is valid alone, so a link with rows beneath it pairs one
-    side's link with the other side's subtree. The run's side wins.
+    Each side's tree is valid alone, so a file or link with rows beneath it pairs
+    one side's row with the other side's subtree. The run's side wins.
     """
-    links = {
-        path
-        for path, row in merged.items()
-        if isinstance(row, SnapshotEntry) and row.kind == "link"
-    }
-    if not links:
-        return
+    leaves = {path for path, row in merged.items() if not _is_dir(row)}
     for path in sorted(merged):
         if path not in merged:
             continue
-        link = next((a for a in _parents(path) if a in links and a in merged), None)
-        if link is None:
+        leaf = next((a for a in _parents(path) if a in leaves and a in merged), None)
+        if leaf is None:
             continue
-        conflicts.add(link)
-        if link in from_run:
+        conflicts.add(leaf)
+        if leaf in from_run:
             del merged[path]
         else:
-            del merged[link]
+            del merged[leaf]
+
+
+def _is_dir(row: _Row) -> bool:
+    return isinstance(row, SnapshotEntry) and row.kind == "dir"
 
 
 def _parents(path: str) -> list[str]:

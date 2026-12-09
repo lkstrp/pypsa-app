@@ -988,6 +988,25 @@ def test_a_run_writing_below_a_hub_link_drops_the_link(
     assert current["entries"] == []
 
 
+def test_a_run_folder_below_a_hub_file_drops_the_file(
+    client: TestClient, db: Session, project: Project, editor: dict[str, str]
+) -> None:
+    auth, run_id = _run_auth(db, project)
+    a = _entry("a", b"a")
+    _seed(client, project, editor, [a])
+    client.post(
+        _url(project), json=_body(2, [a, _entry("d", b"hub-d")]), headers=editor
+    )
+    proposal = _with_entries(_proposal(1, run_id, [a]), [_dir("d/x")])
+
+    res = client.post(_url(project), json=proposal, headers=auth)
+
+    assert res.json()["conflicts"] == ["d"]
+    current = client.get(_url(project, "/current"), headers=auth).json()
+    assert [f["path"] for f in current["files"]] == ["a"]
+    assert [e["path"] for e in current["entries"]] == ["d/x"]
+
+
 @pytest.mark.parametrize(
     "target", ["/etc/hosts", "../x", "../../x", ".git", ".", "a\\b", "x/.."]
 )
