@@ -292,12 +292,18 @@ class ShellBackend:
         config) would not exist inside the guest. slurm-ssh never pushes
         `.pypsa-app/` to the cluster, so the source is read from the hub's own
         workdir, not through the transport.
+
+        Only a study run's folded config is staged: the app dir also holds other
+        runs' credentials, which a caller-supplied configfile must never copy out.
         """
         if configfile is None:
             return None
         path = PurePosixPath(workdir) / configfile
         if not path.is_relative_to(PurePosixPath(workdir) / control.APP_DIR):
             return configfile
+        if not control.is_study_run_configfile(configfile):
+            msg = f"configfile not stageable: {configfile}"
+            raise LaunchError(msg)
         local = Path(path)
         try:
             stat = await asyncio.to_thread(local.stat)

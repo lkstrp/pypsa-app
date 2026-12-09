@@ -447,7 +447,8 @@ class TestCreate:
             await backend.create(
                 JOB_ID,
                 JobCreate(
-                    workdir_path=str(tmp_path), configfile=".pypsa-app/gone.yaml"
+                    workdir_path=str(tmp_path),
+                    configfile=".pypsa-app/sessions/s1/runs/1/config.yaml",
                 ),
             )
 
@@ -459,13 +460,13 @@ class TestCreate:
         transport = FakeTransport(live_on_spawn=True)
         transport.responses["rev-parse HEAD"] = CommandResult(0, "deadbeef\n", "")
         transport.responses["status --porcelain"] = CommandResult(0, "", "")
-        (tmp_path / ".pypsa-app" / "adir").mkdir(parents=True)
+        source = ".pypsa-app/sessions/s1/runs/1/config.yaml"
+        (tmp_path / source).mkdir(parents=True)
         backend = ShellBackend(transport, _config())
 
         with pytest.raises(LaunchError, match="configfile not found"):
             await backend.create(
-                JOB_ID,
-                JobCreate(workdir_path=str(tmp_path), configfile=".pypsa-app/adir"),
+                JOB_ID, JobCreate(workdir_path=str(tmp_path), configfile=source)
             )
 
         assert transport.files == {}
