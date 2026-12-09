@@ -9351,6 +9351,20 @@
       "title": "Project Id",
       "type": "string"
      },
+     "publish_conflicts": {
+      "anyOf": [
+       {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Publish Conflicts"
+     },
      "published": {
       "anyOf": [
        {
@@ -9775,7 +9789,8 @@
      "query": {
       "$ref": "#/components/schemas/SankeyQuery",
       "default": {
-       "threshold": 0.01
+       "merge_chains": true,
+       "threshold": 0.02
       }
      },
      "source": {
@@ -9870,7 +9885,7 @@
     "type": "object"
    },
    "SankeyNode": {
-    "description": "A sankey node: its unique name and the dimension and id it is coloured by.",
+    "description": "A sankey node: its unique name and the dimension and id it is coloured\nby; `members` are the nodes a one-to-one chain merged into it.",
     "properties": {
      "dimension": {
       "enum": [
@@ -9883,6 +9898,13 @@
      "id": {
       "title": "Id",
       "type": "string"
+     },
+     "members": {
+      "items": {
+       "type": "string"
+      },
+      "title": "Members",
+      "type": "array"
      },
      "name": {
       "title": "Name",
@@ -9914,9 +9936,15 @@
       "description": "Focus: keep only the flows into or out of this bus carrier.",
       "title": "Bus Carrier"
      },
+     "merge_chains": {
+      "default": true,
+      "description": "Draw a one-to-one chain (a supply and its bus, a bus and its only load) as one node; false draws every step. A focused chart never merges.",
+      "title": "Merge Chains",
+      "type": "boolean"
+     },
      "threshold": {
-      "default": 0.01,
-      "description": "Flows under this share of the total flow are left out.",
+      "default": 0.02,
+      "description": "Flows under this share of their bus carrier's throughput are pooled into one `other supply` / `other use` node per bus carrier, and a pool still under it is left out with a note; bus carriers under this share of the largest fold into their neighbours. 0 draws every flow.",
       "exclusiveMaximum": 1.0,
       "minimum": 0.0,
       "title": "Threshold",
@@ -10239,6 +10267,63 @@
     "title": "SharingCapabilities",
     "type": "object"
    },
+   "SnapshotEntry": {
+    "description": "An empty folder or an in-project symlink of a snapshot, no blob behind it.",
+    "properties": {
+     "kind": {
+      "enum": [
+       "dir",
+       "link"
+      ],
+      "title": "Kind",
+      "type": "string"
+     },
+     "mode": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Mode"
+     },
+     "mtime_ns": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Mtime Ns"
+     },
+     "path": {
+      "maxLength": 512,
+      "title": "Path",
+      "type": "string"
+     },
+     "target": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Target"
+     }
+    },
+    "required": [
+     "path",
+     "kind"
+    ],
+    "title": "SnapshotEntry",
+    "type": "object"
+   },
    "SnapshotFile": {
     "description": "One file of a snapshot with the metadata that restores it.",
     "properties": {
@@ -10325,6 +10410,14 @@
       ],
       "title": "Cause",
       "type": "string"
+     },
+     "entries": {
+      "default": [],
+      "items": {
+       "$ref": "#/components/schemas/SnapshotEntry"
+      },
+      "title": "Entries",
+      "type": "array"
      },
      "files": {
       "items": {
@@ -10414,6 +10507,14 @@
    "SnapshotPublished": {
     "description": "The version now current for the request, ``written`` false for a replay.",
     "properties": {
+     "conflicts": {
+      "default": [],
+      "items": {
+       "type": "string"
+      },
+      "title": "Conflicts",
+      "type": "array"
+     },
      "merged": {
       "default": false,
       "title": "Merged",
@@ -10467,6 +10568,13 @@
       "format": "date-time",
       "title": "Created At",
       "type": "string"
+     },
+     "entries": {
+      "items": {
+       "$ref": "#/components/schemas/SnapshotEntry"
+      },
+      "title": "Entries",
+      "type": "array"
      },
      "files": {
       "items": {
@@ -10554,7 +10662,8 @@
      "message_id",
      "cause",
      "created_at",
-     "files"
+     "files",
+     "entries"
     ],
     "title": "SnapshotResponse",
     "type": "object"

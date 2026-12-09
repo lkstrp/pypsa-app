@@ -2,7 +2,7 @@
 import type { ComponentType } from "react"
 import type { UseQueryOptions } from "@tanstack/react-query"
 import type { z } from "zod"
-import type { Bounds, PickMode, Scene, ScenePick } from "@/components/map"
+import type { Bounds, LngLat, PickMode, Scene, ScenePick } from "@/components/map"
 import type { Axis, TimeRequest } from "@/features/map/clock/axis"
 import type { LayerHover, LayerLegend } from "./presentation"
 import type { LayerSource } from "./source"
@@ -14,7 +14,7 @@ export type { LayerSource }
 export type QueryOptions<D> = UseQueryOptions<D, Error, D, any>
 
 /**
- * A second-stage query. `binding` names what the slot shows (channel and source, not time): the
+ * A second-stage query. `binding` names what the slot shows (channel, source and time step, not the window): the
  * host carries a slot's previous frame to the next window only while the binding is unchanged.
  */
 export type FrameQuery<D> = QueryOptions<D> & { binding?: string }
@@ -123,6 +123,8 @@ export interface LayerType<P, D, F = never> {
   select?(data: D, pick: ScenePick, current: readonly string[], additive: boolean): string[]
   lasso?(data: D, hits: ScenePick[]): string[]
   search?(data: D, query: string): SearchHit[]
+  /** Where a search hit's id sits on the map, or null when the id has no position. */
+  locate?(data: D, id: string): LngLat | null
 }
 
 export interface LayerRegistry {

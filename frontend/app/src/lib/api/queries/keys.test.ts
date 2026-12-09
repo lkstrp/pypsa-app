@@ -204,12 +204,12 @@ describe("keys", () => {
     const a: ChartDefinition = {
       source: "sankey",
       form: "sankey",
-      query: { threshold: 0.01 },
+      query: { threshold: 0.01, merge_chains: true },
       networks: ["a.record"],
     }
     const b: ChartDefinition = {
       networks: ["a.record"],
-      query: { threshold: 0.01 },
+      query: { threshold: 0.01, merge_chains: true },
       form: "sankey",
       source: "sankey",
     }

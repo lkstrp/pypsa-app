@@ -17,7 +17,7 @@ export function LayersHover({
 }) {
   if (blocks.length === 0) return null
   return (
-    <HoverShell x={x} y={y} frame={frame} className="flex max-w-64 flex-col gap-2">
+    <HoverShell x={x} y={y} frame={frame} className="flex max-w-64 flex-col gap-2" maxWidth={256}>
       {blocks.map((b) => (
         <div key={b.entryId} className="flex flex-col gap-0.5">
           <div className="flex items-baseline gap-1.5 text-2xs text-muted-foreground">

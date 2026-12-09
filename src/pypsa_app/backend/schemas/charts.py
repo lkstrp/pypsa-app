@@ -173,10 +173,19 @@ class SankeyQuery(BaseModel):
         description="Focus: keep only the flows into or out of this bus carrier.",
     )
     threshold: float = Field(
-        default=0.01,
+        default=0.02,
         ge=0,
         lt=1,
-        description="Flows under this share of the total flow are left out.",
+        description="Flows under this share of their bus carrier's throughput are "
+        "pooled into one `other supply` / `other use` node per bus carrier, and a "
+        "pool still under it is left out with a note; bus carriers under this share "
+        "of the largest fold into their neighbours. 0 draws every flow.",
+    )
+    merge_chains: bool = Field(
+        default=True,
+        description="Draw a one-to-one chain (a supply and its bus, a bus and its "
+        "only load) as one node; false draws every step. A focused chart never "
+        "merges.",
     )
     window: SnapshotWindow | None = Field(
         default=None, description="Restrict the balance to a snapshot range."
@@ -798,11 +807,13 @@ class TableData(BaseModel):
 
 
 class SankeyNode(BaseModel):
-    """A sankey node: its unique name and the dimension and id it is coloured by."""
+    """A sankey node: its unique name and the dimension and id it is coloured
+    by; `members` are the nodes a one-to-one chain merged into it."""
 
     name: str
     dimension: Literal["carrier", "bus_carrier"]
     id: str
+    members: list[str] = Field(default_factory=list)
 
 
 class SankeyLink(BaseModel):

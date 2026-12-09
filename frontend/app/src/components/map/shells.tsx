@@ -53,6 +53,7 @@ export function HoverShell({
   y,
   frame,
   className,
+  maxWidth,
   children,
 }: {
   x: number
@@ -60,6 +61,8 @@ export function HoverShell({
   /** The map's size, so the popover flips to stay inside it. */
   frame: { width: number; height: number }
   className?: string
+  /** A cap in px that the room-sized inline width must not exceed, since inline beats a `max-w-*` class. */
+  maxWidth?: number
   children: ReactNode
 }) {
   const left = frame.width > 0 && x > frame.width / 2
@@ -79,7 +82,9 @@ export function HoverShell({
         {
           "--x": `${x}px`,
           "--y": `${y}px`,
-          ...(frame.width > 0 && { maxWidth: `${Math.max(room - 20, 0)}px` }),
+          ...(frame.width > 0 && {
+            maxWidth: `${Math.max(Math.min(room - 20, maxWidth ?? Infinity), 0)}px`,
+          }),
         } as CSSProperties
       }
     >

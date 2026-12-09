@@ -1,5 +1,5 @@
 import { useRef, useState } from "react"
-import { Eye, EyeOff, GripVertical, X } from "lucide-react"
+import { CircleAlert, Eye, EyeOff, GripVertical, X } from "lucide-react"
 import { LegendBody } from "./LegendBody"
 import { IconButton } from "@/components/icon-button"
 import { Slider } from "@/components/ui/slider"
@@ -109,12 +109,16 @@ export function LayerRow({ row, edit, onToggle, onOpacity }: LayerRowProps) {
           className={cn(
             "flex min-w-0 flex-1 flex-col items-start rounded-sm px-1 text-left hover:bg-muted",
             row.hidden && "text-muted-foreground",
-            row.note && "opacity-60",
           )}
           note={row.note}
           onClick={() => setOpen(!open)}
         >
-          <span className="w-full truncate text-sm font-medium">{row.title}</span>
+          <span className="flex w-full items-center gap-1">
+            <span className="truncate text-sm font-medium">{row.title}</span>
+            {row.note && (
+              <CircleAlert aria-hidden className="size-3 shrink-0 text-muted-foreground" />
+            )}
+          </span>
           {row.file && (
             <span className="w-full truncate font-mono text-2xs text-muted-foreground">
               {row.file}

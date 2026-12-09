@@ -235,6 +235,10 @@ class RunResponse(RunSummary):
     # Workdir-relative paths a collect found already newer at the hub and left
     # alone. Null until a collect has run, empty once one has and skipped none.
     skipped_paths: list[str] | None = None
+    # Paths this run and the project both changed meanwhile: the run's edit won, a
+    # deletion by the run kept the project's change. Null while the run has no
+    # version, empty without any.
+    publish_conflicts: list[str] | None = None
     work: RunWork
 
 

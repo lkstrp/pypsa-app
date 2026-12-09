@@ -5,6 +5,11 @@ import type { LayerHover, LayerLegend } from "./layers/presentation"
 import type { ResolvedLayer } from "./layers/resolve"
 import { instanceOfDefinition } from "./layers/chart-query"
 
+function stateTextOf(state: ResolvedLayer["state"]): string | null {
+  if (state.kind === "state") return state.text
+  return state.kind === "ready" ? (state.notice?.text ?? null) : null
+}
+
 export interface LayerRow {
   entryId: string
   title: string
@@ -71,12 +76,7 @@ export function buildRows(
         hidden: !r.instance.visible,
         opacity: r.opacity,
         legend: r.built?.legend ?? null,
-        stateText:
-          r.state.kind === "state"
-            ? r.state.text
-            : r.state.kind === "ready"
-              ? (r.state.notice?.text ?? null)
-              : null,
+        stateText: stateTextOf(r.state),
         layer: r.built,
         instance: r.instance,
         ...(notes[figure.entry_id] ? { note: notes[figure.entry_id] } : {}),

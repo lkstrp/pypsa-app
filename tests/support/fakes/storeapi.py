@@ -68,6 +68,8 @@ class FakeStoreApi(urllib.request.BaseHandler):
         self.snapshot_posts: list[dict[str, Any]] = []
         # Snapshots by project id: version-ordered headers with their files.
         self.snapshots: dict[str, list[dict[str, Any]]] = {}
+        # The conflicts a proposal's response lists.
+        self.conflicts: list[str] = []
 
     def published(self, digest: str) -> bool:
         """Whether a pointer names the blob, as the real server's public tier does."""
@@ -292,14 +294,28 @@ class FakeStoreApi(urllib.request.BaseHandler):
             if history and _snapshot_key(history[-1]) == _snapshot_key(body):
                 last = history[-1]["version"]
                 return self._reply(
-                    req, 200, {"version": last, "written": False, "merged": merged}
+                    req,
+                    200,
+                    {
+                        "version": last,
+                        "written": False,
+                        "merged": merged,
+                        "conflicts": self.conflicts,
+                    },
                 )
             version = len(history) + 1
             history.append(
                 {**body, "version": version, "created_at": "2026-01-01T00:00:00Z"}
             )
             return self._reply(
-                req, 200, {"version": version, "written": True, "merged": merged}
+                req,
+                200,
+                {
+                    "version": version,
+                    "written": True,
+                    "merged": merged,
+                    "conflicts": self.conflicts,
+                },
             )
         version = body["version"]
         same = next((s for s in history if s["version"] == version), None)
@@ -317,9 +333,13 @@ class FakeStoreApi(urllib.request.BaseHandler):
         return self._reply(req, 200, {"version": version, "written": True})
 
 
-def _snapshot_key(snapshot: dict[str, Any]) -> tuple[Any, frozenset]:
+def _snapshot_key(snapshot: dict[str, Any]) -> tuple[Any, frozenset, frozenset]:
+    entries = frozenset(
+        (e["path"], e["kind"], e.get("target"), e.get("mtime_ns"), e.get("mode"))
+        for e in snapshot.get("entries", [])
+    )
     files = frozenset(
         (f["path"], f["hash"], f["size"], f.get("mtime_ns"), f.get("mode"))
         for f in snapshot["files"]
     )
-    return snapshot.get("refs_digest"), files
+    return snapshot.get("refs_digest"), files, entries

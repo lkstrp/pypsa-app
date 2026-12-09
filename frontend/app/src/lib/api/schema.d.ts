@@ -5792,6 +5792,8 @@ export interface components {
              * Format: uuid
              */
             project_id: string;
+            /** Publish Conflicts */
+            publish_conflicts?: string[] | null;
             /** Published */
             published?: boolean | null;
             /** Pull */
@@ -5929,7 +5931,8 @@ export interface components {
             networks: string[];
             /**
              * @default {
-             *       "threshold": 0.01
+             *       "merge_chains": true,
+             *       "threshold": 0.02
              *     }
              */
             query: components["schemas"]["SankeyQuery"];
@@ -5977,7 +5980,8 @@ export interface components {
         };
         /**
          * SankeyNode
-         * @description A sankey node: its unique name and the dimension and id it is coloured by.
+         * @description A sankey node: its unique name and the dimension and id it is coloured
+         *     by; `members` are the nodes a one-to-one chain merged into it.
          */
         SankeyNode: {
             /**
@@ -5987,6 +5991,8 @@ export interface components {
             dimension: "carrier" | "bus_carrier";
             /** Id */
             id: string;
+            /** Members */
+            members?: string[];
             /** Name */
             name: string;
         };
@@ -6001,9 +6007,15 @@ export interface components {
              */
             bus_carrier?: string | null;
             /**
+             * Merge Chains
+             * @description Draw a one-to-one chain (a supply and its bus, a bus and its only load) as one node; false draws every step. A focused chart never merges.
+             * @default true
+             */
+            merge_chains: boolean;
+            /**
              * Threshold
-             * @description Flows under this share of the total flow are left out.
-             * @default 0.01
+             * @description Flows under this share of their bus carrier's throughput are pooled into one `other supply` / `other use` node per bus carrier, and a pool still under it is left out with a note; bus carriers under this share of the largest fold into their neighbours. 0 draws every flow.
+             * @default 0.02
              */
             threshold: number;
             /** @description Restrict the balance to a snapshot range. */
@@ -6129,6 +6141,25 @@ export interface components {
             member_lookup: boolean;
         };
         /**
+         * SnapshotEntry
+         * @description An empty folder or an in-project symlink of a snapshot, no blob behind it.
+         */
+        SnapshotEntry: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "dir" | "link";
+            /** Mode */
+            mode?: number | null;
+            /** Mtime Ns */
+            mtime_ns?: number | null;
+            /** Path */
+            path: string;
+            /** Target */
+            target?: string | null;
+        };
+        /**
          * SnapshotFile
          * @description One file of a snapshot with the metadata that restores it.
          */
@@ -6161,6 +6192,11 @@ export interface components {
              * @enum {string}
              */
             cause: "run" | "turn" | "upload" | "write" | "backfill";
+            /**
+             * Entries
+             * @default []
+             */
+            entries: components["schemas"]["SnapshotEntry"][];
             /** Files */
             files: components["schemas"]["SnapshotFile"][];
             /** Message Id */
@@ -6181,6 +6217,11 @@ export interface components {
          * @description The version now current for the request, ``written`` false for a replay.
          */
         SnapshotPublished: {
+            /**
+             * Conflicts
+             * @default []
+             */
+            conflicts: string[];
             /**
              * Merged
              * @default false
@@ -6207,6 +6248,8 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
+            /** Entries */
+            entries: components["schemas"]["SnapshotEntry"][];
             /** Files */
             files: components["schemas"]["SnapshotFile"][];
             /** Message Id */

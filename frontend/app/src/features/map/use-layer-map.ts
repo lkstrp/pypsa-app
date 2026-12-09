@@ -88,6 +88,9 @@ export function useLayerMap(args: UseLayerMapArgs): LayerMap {
   const axisOf = useRef(new Map<string, { data: unknown; params: unknown; axis: Axis | null }>())
   const prevAxes = useRef<Record<string, Axis>>({})
   const nextAxes: Record<string, Axis> = {}
+  for (const id of axisOf.current.keys()) {
+    if (!instances.some((i) => i.id === id)) axisOf.current.delete(id)
+  }
   instances.forEach((instance, i) => {
     const state = loaded[i]!
     if (!instance.visible || state.kind !== "ready") return
@@ -248,14 +251,17 @@ export function useLayerMap(args: UseLayerMapArgs): LayerMap {
     () => ({
       mode,
       onPick: (pick, mods) => pickWith(pick ? [pick] : [], mods),
-      onLasso: (polygon) => {
+      onLasso: (polygon, mods) => {
         const points = layers.find((l) => l.instance.id === activeId)?.built?.scene.points
         if (!points || !activeId) return
         const ids = lassoHits(
           points.map((p) => ({ id: p.id, position: p.position })),
           polygon,
         )
-        lassoWith(ids.map((id): ScenePick => ({ kind: "point", id, layer: activeId })))
+        lassoWith(
+          ids.map((id): ScenePick => ({ kind: "point", id, layer: activeId })),
+          mods,
+        )
       },
     }),
     [mode, pickWith, lassoWith, layers, activeId],
