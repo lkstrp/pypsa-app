@@ -112,7 +112,7 @@ The chart pipeline end to end: [charts.md](charts.md).
 - Type: `forbidden`
 - Source: `pypsa_app`
 - Forbidden: `runner.backend`, `runner.transport`, `runner.transports`, `runner.config`, `runner.vm`, `runner.exechost.app`, `runner.exechost.settings`, `runner.exechost.__main__`
-- Open surface: `runner.calls`, `runner.contentstore`, `runner.control`, `runner.envstore`, `runner.errors`, `runner.events`, `runner.exechost`, `runner.git`, `runner.local`, `runner.mirrorfiles`, `runner.models`, `runner.pixi`, `runner.plugin`, `runner.protocols`, `runner.runstate`, `runner.sitetier`, `runner.snakemake_args`, `runner.wrapper`
+- Open surface: `runner.calls`, `runner.contentstore`, `runner.control`, `runner.envstore`, `runner.errors`, `runner.events`, `runner.exechost`, `runner.git`, `runner.local`, `runner.mirrorfiles`, `runner.models`, `runner.pixi`, `runner.plugin`, `runner.protocols`, `runner.runstate`, `runner.sitesweep`, `runner.sitetier`, `runner.snakemake_args`, `runner.wrapper`
 - Ignored imports:
   - `pypsa_app.backend.services.runs.compute -> runner.transports.slurm_ssh`
   - `pypsa_app.backend.services.runs.compute -> runner.transports.ssh`
@@ -660,8 +660,11 @@ The protocol's vocabulary is runner's own pydantic models (`JobCreate`, `JobStat
 The shared content store: pointers into the bucket and upload negotiation.
 
 - `access.py`: The bucket as the store services see it.
+- `gc.py`: Retention, the cache-pointer cap and the bucket garbage collector.
 - `index.py`: Index objects the hub writes into the bucket next to the database rows.
+- `pending.py`: Pending uploads: blobs a run was handed a presigned url for.
 - `pointers.py`: Store pointers: the name to blob mapping behind the plugin's lookups.
+- `reindex.py`: Rebuild cache pointers and snapshot versions from the bucket's index objects.
 - `snapshots.py`: Snapshots: versioned file sets of a project's workdir, held as pointer rows.
 - `uploads.py`: Upload negotiation: presigned PUTs bound to the claimed sha256.
 
@@ -738,8 +741,11 @@ The worker: claims jobs from the ``jobs`` table and runs each in a child process
 - `child.py`: The per-job child process, ``python -m pypsa_app.worker.child <kind> <ref_id>``.
 - `host.py`: The one place a `Worker` is built from settings, for the api and the service.
 - `loop.py`: The worker loop that claims jobs, runs each in a child process or in-loop task and keeps the leases alive.
+- `pacing.py`: Interval pacing shared by the worker's gated tick phases.
 - `reaper.py`: The reaper: settle rows whose owner stopped renewing, prune finished jobs.
 - `scope.py`: The scope every job entry point runs inside.
+- `site_sweep.py`: The hub's site sweep, a gated tick phase.
+- `store_gc.py`: The store collector's tick phase: retention, the cache cap, then the collector.
 - `tick.py`: The periodic tick: reap and prune, sweep stuck runs, evaluate monitors.
 - `timing.py`: The worker's and the run job's clocks and intervals as one value.
 
@@ -801,6 +807,7 @@ VM host checks, guest image resolution, the batch wrapper script, the logger plu
 - `pixi.py`: The pixi version the app pins, where its release assets are downloaded from, and the lock hash that identifies an installed environment.
 - `protocols.py`: The job surface a compute backend drives, SDK-free.
 - `runstate.py`: A run's state from the facts probed in its control directory.
+- `sitesweep.py`: Eviction sweep of one site's disk: tier objects, pixi envs and workdirs.
 - `sitetier.py`: Snakemake's between-workflow cache layout, built into the wrapper script.
 - `snakemake_args.py`: The one owner of snakemake CLI semantics: parse, merge and render the sticky last-flag-wins flag family, refuse the denied flags everywhere and the app-owned reserved flags at the client boundary.
 - `transport.py`: The abstract execution boundary every runner command runs through.
@@ -830,6 +837,7 @@ Only this process holds `/dev/kvm`.
 - `auth.py`: Bearer-secret auth and the runtime guard for every exec-host route but `/health`.
 - `client.py`: HTTP client for the exec host: a `JobSurface`, an `Executor` and an `EnvSurface`.
 - `settings.py`: The exec host's own environment configuration.
+- `sweep.py`: The exec host's own sweep: its tier, its pixi envs and its idle workdirs.
 - `wire.py`: The exec host's wire models and its one exception-to-status table.
 
 ### src/runner/plugin
@@ -852,6 +860,7 @@ Standard library only, so it can ship beside the plugins. Do not import `pypsa_a
 - `publish.py`: Publish a workdir as the next snapshot version.
 - `rules.py`: Which paths a snapshot leaves out and which materialise copies rather than links.
 - `site.py`: The cluster-side steps around a run: materialise, propose and deliver.
+- `uses.py`: Last-use records of a tier's objects, read by the site sweep.
 - `walk.py`: List a workdir as snapshot rows, rehashing only what changed since the last walk.
 
 ### src/runner/plugin/snakemake_logger_plugin_pypsa_app
@@ -887,6 +896,7 @@ The microVM transport lives in `runner.vm`, outside this package, so importing t
 - `mirror_hashes.py`: Which tier serves a mirror file's hash: blob, pointer, memo, then `sha256sum`.
 - `process.py`: Transport that runs commands and touches files on the local machine.
 - `sacct.py`: Parse `sacct -P` output into the run's cumulative `UsageSample`s.
+- `site_sweep.py`: The z3 site sweep, one POSIX shell run over ssh per hub sweep pass.
 - `slurm_envs.py`: `RemoteEnvStore`: the cluster pixi envs, installed over a `SlurmSshTransport`.
 - `slurm_ssh.py`: `SlurmSshTransport`: a slurm-ssh login node as a runner `Transport`.
 - `ssh.py`: `SshSession`: one ControlMaster ssh connection to a slurm-ssh login node.

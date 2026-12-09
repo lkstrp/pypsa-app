@@ -34,6 +34,7 @@ from pypsa_app.backend.schemas.store import (
     SnapshotResponse,
 )
 from pypsa_app.backend.services.store import index
+from pypsa_app.backend.services.store.pending import clear_pending
 from runner.plugin.pypsa_app_snapshot.rules import is_excluded
 
 MAX_SNAPSHOT_FILES = 100_000
@@ -268,6 +269,7 @@ def _write_snapshot(  # noqa: PLR0913 one writer for both commit paths
     )
     project.snapshot_version = version
     _mark_published(db, project.id, body.run_id)
+    clear_pending(db, [*(f.hash for f in files), git.bundle_hash])
     try:
         db.flush()
         _publish_index(bucket, snapshot, files)

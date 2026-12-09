@@ -170,3 +170,16 @@ def test_put_copy_stores_same_bytes_and_digest(
     digest = store.put(_src(tmp_path, data))
     assert digest == hashlib.sha256(data).hexdigest()
     assert store.local_path(digest).read_bytes() == data
+
+
+def test_begin_records_use_only_for_a_present_object(store, tmp_path):
+    from runner.plugin.pypsa_app_snapshot.uses import use_record
+
+    with store.begin(HELLO):
+        assert not use_record(store.root, HELLO).exists()
+    assert not use_record(store.root, HELLO).exists()
+    store.put(_src(tmp_path))
+    use_record(store.root, HELLO).unlink()
+
+    assert store.begin(HELLO) is None
+    assert use_record(store.root, HELLO).exists()

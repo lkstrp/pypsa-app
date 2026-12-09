@@ -58,8 +58,11 @@ from pypsa_app.backend.models.runs import (
 )
 from pypsa_app.backend.models.store import (
     SnapshotCause,
+    StoreGcCandidate,
+    StoreGcState,
     StoreName,
     StoreNamespace,
+    StorePendingUpload,
     StorePointer,
     StorePublishRequest,
     StoreSnapshot,
@@ -110,8 +113,11 @@ __all__ = [
     "RuntimeSetting",
     "SnapshotCause",
     "SourceOrigin",
+    "StoreGcCandidate",
+    "StoreGcState",
     "StoreName",
     "StoreNamespace",
+    "StorePendingUpload",
     "StorePointer",
     "StorePublishRequest",
     "StoreSnapshot",

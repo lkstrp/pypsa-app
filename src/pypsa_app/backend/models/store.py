@@ -7,6 +7,7 @@ from datetime import datetime
 from sqlalchemy import (
     TIMESTAMP,
     BigInteger,
+    Boolean,
     ForeignKey,
     Index,
     Integer,
@@ -16,7 +17,7 @@ from sqlalchemy import (
     text,
 )
 from sqlalchemy.orm import Mapped, mapped_column
-from sqlalchemy.sql import func
+from sqlalchemy.sql import false, func
 
 from pypsa_app.backend.models.base import Base, str_enum, utcnow
 
@@ -72,6 +73,10 @@ class StoreSnapshot(Base):
     message_id: Mapped[uuid.UUID | None] = mapped_column()
     cause: Mapped[SnapshotCause] = mapped_column(
         str_enum(SnapshotCause), nullable=False
+    )
+    # Exempt from retention. No api sets it yet.
+    pinned: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=false(), nullable=False
     )
     created_at: Mapped[datetime] = mapped_column(
         TIMESTAMP, default=utcnow, server_default=func.now(), nullable=False
@@ -145,6 +150,8 @@ class StorePointer(Base):
     producer_run_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("runs.id", ondelete="SET NULL")
     )
+    # Last lookup of a cache row, touched at most hourly. Null on snapshot rows.
+    last_used_at: Mapped[datetime | None] = mapped_column(TIMESTAMP)
     created_at: Mapped[datetime] = mapped_column(
         TIMESTAMP, default=utcnow, server_default=func.now(), nullable=False
     )
@@ -161,3 +168,47 @@ class StoreName(Base):
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
     tier: Mapped[StoreTier] = mapped_column(str_enum(StoreTier), nullable=False)
     name: Mapped[str] = mapped_column(String(255), nullable=False)
+
+
+class StorePendingUpload(Base):
+    """A blob a run was handed a presigned url for, protected from the collector."""
+
+    __tablename__ = "store_pending_uploads"
+    __table_args__ = (
+        UniqueConstraint(
+            "digest", "run_id", name="uq_store_pending_uploads_digest_run"
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    digest: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    run_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("runs.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        TIMESTAMP, default=utcnow, server_default=func.now(), nullable=False
+    )
+
+
+class StoreGcCandidate(Base):
+    """A blob the collector found unreachable, its grace running from this row."""
+
+    __tablename__ = "store_gc_candidates"
+
+    digest: Mapped[str] = mapped_column(String(64), primary_key=True)
+    first_unreachable_at: Mapped[datetime] = mapped_column(
+        TIMESTAMP, default=utcnow, server_default=func.now(), nullable=False
+    )
+
+
+class StoreGcState(Base):
+    """When a paced worker pass last ran, one row per pass kind.
+
+    `id` 1 is the collector, 2 the site sweep. Stored so the pass interval holds
+    across worker processes.
+    """
+
+    __tablename__ = "store_gc_state"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, default=1)
+    last_pass_at: Mapped[datetime | None] = mapped_column(TIMESTAMP, nullable=True)

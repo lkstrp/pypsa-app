@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Any, Literal
 from . import gitbundle
 from .client import StoreError
 from .rules import OLD_MTIME_NS, is_copied, is_excluded
+from .uses import touch_use
 from .walk import fs_now_ns, hash_file, load_state, save_state, tier_object
 
 if TYPE_CHECKING:
@@ -52,6 +53,7 @@ def fetch_blob(store: SnapshotStore, tier: Path, digest: str, size: int | None) 
         tmp.chmod(0o444)
         os.utime(tmp, ns=(OLD_MTIME_NS, OLD_MTIME_NS))
         tmp.replace(dest)
+        touch_use(tier, digest)
     finally:
         tmp.unlink(missing_ok=True)
 
@@ -113,6 +115,7 @@ def _place(row: FileRow, workdir: Path, tier: Path, *, copy: bool) -> None:
     elif dest.is_dir():
         shutil.rmtree(dest)
     dest.parent.mkdir(parents=True, exist_ok=True)
+    touch_use(tier, row.hash)
     blob = tier_object(tier, row.hash)
     if copy:
         shutil.copyfile(blob, dest)
@@ -221,6 +224,7 @@ def _adopt(row: FileRow, workdir: Path, tier: Path) -> bool:
     try:
         os.link(src, dest)
     except FileExistsError:
+        touch_use(tier, row.hash)
         return True
     except OSError:
         fd, name = tempfile.mkstemp(dir=dest.parent, prefix=".adopt-")
@@ -233,6 +237,7 @@ def _adopt(row: FileRow, workdir: Path, tier: Path) -> bool:
         finally:
             tmp.unlink(missing_ok=True)
     dest.chmod(0o444)
+    touch_use(tier, row.hash)
     return True
 
 

@@ -21,6 +21,7 @@ from pypsa_app.backend.models import (
     ProjectRole,
     Run,
     RunStatus,
+    StorePendingUpload,
     StoreSnapshot,
 )
 from pypsa_app.backend.models.base import utcnow
@@ -728,3 +729,36 @@ def test_a_replay_from_a_published_run_answers_not_written(
 
     assert res.status_code == 200
     assert res.json() == {"version": 1, "written": False, "merged": False}
+
+
+def test_a_session_presign_records_nothing(
+    client: TestClient, db: Session, project: Project, editor: dict[str, str]
+) -> None:
+    digest = hashlib.sha256(b"x").hexdigest()
+
+    client.post(
+        "/store/uploads",
+        json={"hash": digest, "size": 1, "project_id": str(project.id)},
+    )
+
+    assert db.scalar(select(StorePendingUpload)) is None
+
+
+def test_a_proposal_commit_clears_the_pending_rows_of_its_blobs(
+    client: TestClient, db: Session, project: Project
+) -> None:
+    auth, run_id = _run_auth(db, project)
+    entry = _entry("a", b"a")
+    other = hashlib.sha256(b"other").hexdigest()
+    db.add_all(
+        [
+            StorePendingUpload(digest=str(entry["hash"]), run_id=run_id),
+            StorePendingUpload(digest=other, run_id=run_id),
+        ]
+    )
+    db.commit()
+
+    client.post(_url(project), json=_proposal(0, run_id, [entry]), headers=auth)
+
+    db.expire_all()
+    assert {p.digest for p in db.scalars(select(StorePendingUpload))} == {other}

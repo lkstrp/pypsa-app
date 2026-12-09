@@ -88,7 +88,7 @@ def post_upload(
 ) -> UploadPresent | UploadSingle | UploadChunked:
     """Negotiate how to upload a blob."""
     require_store_upload(request, db, caller, body.project_id)
-    return store.request_upload(db, body)
+    return store.request_upload(db, body, caller.run_id)
 
 
 @router.post("/uploads/parts", dependencies=[Depends(rate_limit_expensive)])
@@ -100,7 +100,7 @@ def post_upload_parts(
 ) -> UploadPartUrls:
     """Presigned PUTs for the parts of a chunked blob."""
     require_store_upload(request, db, caller, body.project_id)
-    return store.request_part_urls(body)
+    return store.request_part_urls(db, body, caller.run_id)
 
 
 @router.post("/uploads/complete")

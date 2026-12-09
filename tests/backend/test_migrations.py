@@ -236,6 +236,7 @@ def test_the_revision_reproduces_the_store_pointer_table_and_token_column(
         "snapshot_id",
         "mtime_ns",
         "mode",
+        "last_used_at",
     }
     assert "store_token_hash" in {c["name"] for c in inspector.get_columns("runs")}
     unique = {

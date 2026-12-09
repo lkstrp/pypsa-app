@@ -187,6 +187,23 @@ def upgrade() -> None:
         sa.PrimaryKeyConstraint("key"),
     )
     op.create_table(
+        "store_gc_candidates",
+        sa.Column("digest", sa.String(length=64), nullable=False),
+        sa.Column(
+            "first_unreachable_at",
+            sa.TIMESTAMP(),
+            server_default=sa.text("(CURRENT_TIMESTAMP)"),
+            nullable=False,
+        ),
+        sa.PrimaryKeyConstraint("digest"),
+    )
+    op.create_table(
+        "store_gc_state",
+        sa.Column("id", sa.Integer(), nullable=False),
+        sa.Column("last_pass_at", sa.TIMESTAMP(), nullable=True),
+        sa.PrimaryKeyConstraint("id"),
+    )
+    op.create_table(
         "store_names",
         sa.Column("id", sa.Uuid(), nullable=False),
         sa.Column(
@@ -837,6 +854,7 @@ def upgrade() -> None:
         sa.Column("config_snapshot", sa.Text(), nullable=True),
         sa.Column("callback_url", sa.String(length=512), nullable=True),
         sa.Column("store_token_hash", sa.String(length=64), nullable=True),
+        sa.Column("log_hash", sa.String(length=64), nullable=True),
         sa.Column("git_sha", sa.String(length=40), nullable=True),
         sa.Column("git_dirty", sa.Boolean(), nullable=True),
         sa.Column("published", sa.Boolean(), nullable=True),
@@ -1014,6 +1032,7 @@ def upgrade() -> None:
             ),
             nullable=False,
         ),
+        sa.Column("pinned", sa.Boolean(), server_default=sa.false(), nullable=False),
         sa.Column(
             "created_at",
             sa.TIMESTAMP(),
@@ -1026,6 +1045,35 @@ def upgrade() -> None:
         sa.UniqueConstraint(
             "project_id", "version", name="uq_store_snapshots_project_version"
         ),
+    )
+    op.create_table(
+        "store_pending_uploads",
+        sa.Column("id", sa.Uuid(), nullable=False),
+        sa.Column("digest", sa.String(length=64), nullable=False),
+        sa.Column("run_id", sa.Uuid(), nullable=False),
+        sa.Column(
+            "created_at",
+            sa.TIMESTAMP(),
+            server_default=sa.text("(CURRENT_TIMESTAMP)"),
+            nullable=False,
+        ),
+        sa.ForeignKeyConstraint(["run_id"], ["runs.id"], ondelete="CASCADE"),
+        sa.PrimaryKeyConstraint("id"),
+        sa.UniqueConstraint(
+            "digest", "run_id", name="uq_store_pending_uploads_digest_run"
+        ),
+    )
+    op.create_index(
+        op.f("ix_store_pending_uploads_digest"),
+        "store_pending_uploads",
+        ["digest"],
+        unique=False,
+    )
+    op.create_index(
+        op.f("ix_store_pending_uploads_run_id"),
+        "store_pending_uploads",
+        ["run_id"],
+        unique=False,
     )
     op.create_table(
         "study_runs",
@@ -1085,6 +1133,7 @@ def upgrade() -> None:
         sa.Column("mtime_ns", sa.BigInteger(), nullable=True),
         sa.Column("mode", sa.Integer(), nullable=True),
         sa.Column("producer_run_id", sa.Uuid(), nullable=True),
+        sa.Column("last_used_at", sa.TIMESTAMP(), nullable=True),
         sa.Column(
             "created_at",
             sa.TIMESTAMP(),
