@@ -561,3 +561,49 @@ def test_a_failed_copy_materialise_leaves_the_users_file_alone(
     st = (work / "mine.txt").stat()
     assert st.st_nlink == 1
     assert st.st_mode & 0o200
+
+
+def _linked_repo(src: Path, links: dict[str, str]) -> None:
+    (src / "config").mkdir(parents=True)
+    git(src, "init", "-q", "-b", "main")
+    (src / "config/base.yaml").write_text("scenario: a\n")
+    for rel, target in links.items():
+        (src / rel).symlink_to(target)
+    git(src, "add", "config")
+    git(src, "commit", "-qm", "init")
+
+
+def test_a_tracked_relative_symlink_reaches_a_fresh_mirror(
+    tmp_path: Path, store: HttpStore
+) -> None:
+    src = tmp_path / "src"
+    _linked_repo(src, {"config/current.yaml": "base.yaml"})
+    publish(src, tmp_path / "src-tier", store, base=None, producer=Producer("run"))
+    snap = store.snapshot(None)
+    assert snap is not None
+
+    mirror = tmp_path / "mirror"
+    materialise(snap, mirror, tmp_path / "mirror-tier", store)
+    materialise(snap, mirror, tmp_path / "mirror-tier", store)
+
+    assert (mirror / "config/base.yaml").read_text() == "scenario: a\n"
+    assert (mirror / "config/current.yaml").readlink().as_posix() == "base.yaml"
+    assert (mirror / "config/current.yaml").read_text() == "scenario: a\n"
+
+
+def test_a_tracked_symlink_leaving_the_workdir_is_not_recreated(
+    tmp_path: Path, store: HttpStore
+) -> None:
+    src = tmp_path / "src"
+    _linked_repo(
+        src, {"config/up.yaml": "../../outside.yaml", "config/abs.yaml": "/etc/hosts"}
+    )
+    publish(src, tmp_path / "src-tier", store, base=None, producer=Producer("run"))
+    snap = store.snapshot(None)
+    assert snap is not None
+
+    mirror = tmp_path / "mirror"
+    materialise(snap, mirror, tmp_path / "mirror-tier", store)
+
+    assert not (mirror / "config/up.yaml").is_symlink()
+    assert not (mirror / "config/abs.yaml").is_symlink()

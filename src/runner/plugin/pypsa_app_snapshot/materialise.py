@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import posixpath
 import shutil
 import stat
 import tempfile
@@ -309,18 +310,52 @@ def _adopt(row: FileRow, workdir: Path, tier: Path, *, copy: bool) -> bool:
 
 def _restore_git(
     header: Header, workdir: Path, tier: Path, store: SnapshotStore
-) -> tuple[set[str], int]:
+) -> tuple[set[str], dict[str, str], int]:
     """Restore the git state from the header's bundle, fetching it when the tier lacks
-    it. Returns the tracked paths and the blobs fetched."""
+    it. Returns the tracked paths, the tracked symlinks that stay inside the workdir,
+    and the blobs fetched."""
     if not header.bundle_hash:
-        return set(), 0
+        return set(), {}, 0
     bundle = tier_object(tier, header.bundle_hash)
     fetched = 0
     if not bundle.exists():
         fetch_blob(store, tier, header.bundle_hash, None)
         fetched = 1
     tracked = gitbundle.restore(workdir, bundle, header.origin_url, header.pinned_ref)
-    return tracked, fetched
+    links = {
+        path: target
+        for path, target in gitbundle.tracked_links(workdir).items()
+        if _inside(path, target)
+    }
+    return tracked, links, fetched
+
+
+def _inside(path: str, target: str) -> bool:
+    """Whether the link at `path` names a relative target inside the workdir."""
+    if not target or posixpath.isabs(target):
+        return False
+    resolved = posixpath.normpath(posixpath.join(posixpath.dirname(path), target))
+    return resolved != ".." and not resolved.startswith("../")
+
+
+def _place_links(workdir: Path, links: dict[str, str], rows: set[str]) -> None:
+    """Create the tracked symlinks the walk leaves out of the snapshot. A row, or a
+    file or directory already at the path, wins over the link."""
+    root = workdir.resolve()
+    for path, target in links.items():
+        dest = workdir / path
+        if path in rows:
+            continue
+        if dest.is_symlink():
+            if str(dest.readlink()) == target:
+                continue
+            dest.unlink()
+        elif dest.exists():
+            continue
+        if not dest.parent.resolve().is_relative_to(root):
+            continue
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.symlink_to(target)
 
 
 def _absent(
@@ -394,7 +429,8 @@ def materialise(  # noqa: PLR0913
     A placed row stays, a file on disk with the row's bytes joins the tier instead of
     being fetched, a linked row `lazy` selects is placed dangling, and a row `copy_if`
     selects is a copy instead of a link. A row `optional` selects whose blob the store
-    lacks is left absent. `prune` is `all`
+    lacks is left absent. A symlink the git state tracks is recreated when its
+    relative target stays inside `workdir`. `prune` is `all`
     for every path outside the snapshot, `known` for those the walk state knows, `none`
     for no path. `keep_local` leaves a path edited since the last walk, or one the walk
     never saw that holds other bytes, in place and counts it as skipped.
@@ -403,7 +439,7 @@ def materialise(  # noqa: PLR0913
     started = fs_now_ns(workdir)
     written_ns, known = load_state(workdir)
     header = snapshot.header
-    tracked, fetched = _restore_git(header, workdir, tier, store)
+    tracked, links, fetched = _restore_git(header, workdir, tier, store)
 
     plan: list[tuple[FileRow, bool, bool]] = []  # row, copy, kept
     blobs: dict[str, int | None] = {}
@@ -443,12 +479,13 @@ def materialise(  # noqa: PLR0913
     if prune != "none":
         _remove_stale(
             workdir,
-            {f.path for f in snapshot.files} - absent,
+            ({f.path for f in snapshot.files} - absent) | set(links),
             None if prune == "all" else set(known),
         )
     linked, copied, nkept, entries = _place_plan(
         plan, known, edited, workdir, tier, tracked, copy_if
     )
+    _place_links(workdir, links, {f.path for f in snapshot.files})
     save_state(workdir, started, entries)
     _write_marker(workdir, header.version)
     return Materialised(linked, copied, fetched, nkept, adopted, len(edited))
