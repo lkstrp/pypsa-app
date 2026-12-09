@@ -38,6 +38,23 @@ describe("CapacityMapControls", () => {
     )
   })
 
+  it("still offers the other carriers once one alone is selected", () => {
+    // The render filters by `carrier`, so its styles and pies hold gas only; `choices` does not.
+    const filtered = {
+      carriers: { gas: { color: "red", nice_name: "Gas" } },
+      data: { kind: "geo", pies: [], choices: ["gas", "wind"] },
+    } as unknown as GeoPayload
+    render(
+      <CapacityMapControls
+        params={capacityMapParams.parse({ query: { carrier: ["gas"] } })}
+        data={filtered}
+        onParams={vi.fn()}
+      />,
+    )
+    expect(screen.getByRole("checkbox", { name: "Gas" })).toBeChecked()
+    expect(screen.getByRole("checkbox", { name: "wind" })).not.toBeChecked()
+  })
+
   it("unticking the last carrier keeps all", async () => {
     const onParams = setup(capacityMapParams.parse({ query: { carrier: ["gas"] } }))
     await userEvent.click(screen.getByRole("checkbox", { name: "Gas" }))

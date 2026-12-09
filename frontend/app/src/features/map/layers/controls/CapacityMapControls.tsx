@@ -35,8 +35,9 @@ export function CapacityMapControls({
   const labels = new Map(
     Object.entries(data?.carriers ?? {}).map(([name, c]) => [name, c.nice_name || name]),
   )
-  // A saved carrier the payload no longer carries stays listed.
-  const names = [...new Set([...labels.keys(), ...chosen])]
+  // `choices` holds every carrier before the selection; a saved carrier the payload no
+  // longer carries stays listed.
+  const names = [...new Set([...(data?.data.choices ?? []), ...labels.keys(), ...chosen])]
 
   // Committed on blur or Enter: a half-typed carrier would render (and fail) per keystroke.
   const commitBus = () => {

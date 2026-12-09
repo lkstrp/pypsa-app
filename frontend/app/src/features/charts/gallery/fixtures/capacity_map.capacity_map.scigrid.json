@@ -63,6 +63,23 @@
  },
  "credit": null,
  "data": {
+  "choices": [
+   "Brown Coal",
+   "Gas",
+   "Geothermal",
+   "Hard Coal",
+   "Multiple",
+   "Nuclear",
+   "Oil",
+   "Other",
+   "Pumped Hydro",
+   "Run of River",
+   "Solar",
+   "Storage Hydro",
+   "Waste",
+   "Wind Offshore",
+   "Wind Onshore"
+  ],
   "kind": "geo",
   "pies": [
    {

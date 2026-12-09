@@ -4058,6 +4058,11 @@ export interface components {
          */
         GeoData: {
             /**
+             * Choices
+             * @description Every carrier with capacity under this bus carrier and metric, before the `carrier` selection: what an editor can pick from.
+             */
+            choices?: string[];
+            /**
              * @description discriminator enum property added by openapi-typescript
              * @enum {string}
              */

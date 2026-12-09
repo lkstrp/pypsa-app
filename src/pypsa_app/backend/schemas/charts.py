@@ -898,6 +898,11 @@ class GeoData(BaseModel):
 
     kind: Literal["geo"] = "geo"
     pies: list[GeoPie]
+    choices: list[str] = Field(
+        default_factory=list,
+        description="Every carrier with capacity under this bus carrier and metric, "
+        "before the `carrier` selection: what an editor can pick from.",
+    )
 
 
 type ChartData = Annotated[
