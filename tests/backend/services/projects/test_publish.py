@@ -254,3 +254,21 @@ def test_a_managed_publish_passes_a_dangling_retrieved_link(local_world) -> None
     assert _local_publish(db, project) == 2
 
     assert "cutouts/c.nc" in current_files(db, project.id)
+
+
+@pytest.mark.parametrize("settings_overrides", [{"mode": "local"}])
+def test_an_undelivered_executable_retrieved_row_is_left_absent(local_world) -> None:
+    db, project = local_world
+    settings_override(store_lazy_min_bytes=100)
+    project.model_id = "pypsa-eur"
+    db.commit()
+    root = project_dir(project)
+    body = b"#!/bin/sh\necho hi\n"
+    put_file(project, "cutouts/helper.sh", body).chmod(0o755)
+    assert _local_publish(db, project) == 1
+    local_store().local_path(hashlib.sha256(body).hexdigest()).unlink()
+    shutil.rmtree(root)
+
+    assert hub.ensure_current(project.id) is not None
+
+    assert not (root / "cutouts" / "helper.sh").exists()

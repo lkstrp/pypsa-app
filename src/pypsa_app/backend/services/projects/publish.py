@@ -514,11 +514,17 @@ def _materialise_locked(
         )
         lazy = None
         copy_if: Callable[[FileRow], bool] | None = _always
+        optional = None
     else:
         dangling = () if settings.store_bucket_enabled else retrieved
         lazy = _lazy(dangling, min_bytes, eager=eager)
         copy_if = (
             None if settings.store_bucket_enabled else _copy_small(retrieved, min_bytes)
+        )
+        # A retrieved row the cluster never delivered stays absent, an executable one
+        # included: it is copied, so its missing blob would otherwise fail the fetch.
+        optional: Callable[[FileRow], bool] | None = (
+            None if settings.store_bucket_enabled else _retrieved_rows(retrieved)
         )
     return materialise(
         snap,
@@ -528,9 +534,17 @@ def _materialise_locked(
         progress=progress,
         lazy=lazy,
         copy_if=copy_if,
+        optional=optional,
         prune="none" if registered else "all",
         keep_local=registered,
     )
+
+
+def _retrieved_rows(retrieved: Sequence[str]) -> Callable[[FileRow], bool]:
+    def optional(row: FileRow) -> bool:
+        return _under(row.path, retrieved)
+
+    return optional
 
 
 def _always(_row: FileRow) -> bool:

@@ -79,9 +79,11 @@ def _fetch_missing(
         for digest, future in zip(missing, futures, strict=True):
             try:
                 future.result()
-            except BlobMissing as exc:
+            except (BlobMissing, FileNotFoundError) as exc:
                 if digest in optional:
                     continue
+                if not isinstance(exc, BlobMissing):
+                    raise
                 msg = f"blob {digest} for {paths[digest]} is not in the site tier"
                 raise BlobMissing(msg) from exc
             done += 1
