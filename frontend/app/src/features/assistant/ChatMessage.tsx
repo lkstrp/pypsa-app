@@ -23,7 +23,7 @@ import { IconButton } from "@/components/icon-button"
 import { ReferenceChip } from "@/components/references/ReferenceChip"
 import type { CostBlock, MessagePart, TokenUsage } from "@/lib/api/types"
 import { copyToClipboard } from "@/lib/clipboard"
-import { compactTokens } from "@/lib/format"
+import { compactTokens, parseServerDate } from "@/lib/format"
 import { ChangeCard } from "./ChangeCard"
 import { TurnFeedback } from "@/features/feedback"
 import { useAuth, useMoney } from "@/stores/auth"
@@ -370,9 +370,11 @@ function TurnActions({
       {view.createdAt && (
         <Tooltip>
           <TooltipTrigger render={<span />}>
-            {format(new Date(view.createdAt), "d MMM, HH:mm")}
+            {format(parseServerDate(view.createdAt), "d MMM, HH:mm")}
           </TooltipTrigger>
-          <TooltipContent>{format(new Date(view.createdAt), "d MMM yyyy, HH:mm")}</TooltipContent>
+          <TooltipContent>
+            {format(parseServerDate(view.createdAt), "d MMM yyyy, HH:mm")}
+          </TooltipContent>
         </Tooltip>
       )}
     </div>

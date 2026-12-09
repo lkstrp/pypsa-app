@@ -607,3 +607,27 @@ describe("ChatMessage budget refusal", () => {
     expect(useDialogStore.getState().open).toEqual({ kind: "settings", section: "usage" })
   })
 })
+
+describe("ChatMessage timestamp", () => {
+  let savedTz: string | undefined
+
+  beforeEach(() => {
+    savedTz = process.env.TZ
+    process.env.TZ = "Europe/Berlin"
+  })
+
+  afterEach(() => {
+    if (savedTz === undefined) delete process.env.TZ
+    else process.env.TZ = savedTz
+  })
+
+  it("shows a zone-less server time in the viewer's local time", async () => {
+    renderTurn({
+      ...assistantTurn([{ type: "text", text: "Hi" }]),
+      createdAt: "2025-12-07T10:41:00",
+    })
+    const stamp = await screen.findByText("7 Dec, 11:41")
+    await userEvent.hover(stamp)
+    expect(await screen.findByText("7 Dec 2025, 11:41")).toBeInTheDocument()
+  })
+})
