@@ -64,9 +64,10 @@ def sweep_host(
 ) -> HostSweepResult:
     """One pass: drop idle workdirs, trim the tier, prune unreferenced envs.
 
-    A workdir with a live run or an undelivered proposal, and that proposal's blobs,
-    are kept. A projects root or store dir the hub marked as its own is shared with
-    the hub, whose sweep covers it, so it is left alone here.
+    Only a child holding run control dirs counts as a workdir. One with a live run
+    or an undelivered proposal, and that proposal's blobs, are kept. A projects root
+    or store dir the hub marked as its own is shared with the hub, whose sweep
+    covers it, so it is left alone here.
     A fact that cannot be read leaves its object alone.
     """
     root = Path(settings.projects_root)
@@ -75,10 +76,12 @@ def sweep_host(
     except OSError:
         return HostSweepResult()
     workdirs = {c: _app_workdirs(c) for c in children}
+    # A child with no run control dir was never a workdir of this host: keep it.
     live = [
         c
         for c in children
         if c.name.startswith(".")
+        or not workdirs[c]
         or any(has_live_run(w) or has_undelivered_proposal(w) for w in workdirs[c])
     ]
     removed = (

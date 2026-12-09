@@ -83,6 +83,19 @@ def test_dot_directories_are_never_workdirs(tmp_path: Path) -> None:
     assert cache.exists()
 
 
+def test_an_idle_tree_without_app_state_survives(tmp_path: Path) -> None:
+    settings, config = _setup(tmp_path)
+    tree = tmp_path / "projects" / "user-project"
+    (tree / "data").mkdir(parents=True)
+    (tree / "data" / "network.nc").write_text("results")
+    _age(tree)
+
+    result = sweep_host(settings, config, LATER)
+
+    assert tree.exists()
+    assert result.workdirs_removed == 0
+
+
 def test_a_live_runs_links_and_proposals_protect_tier_objects(tmp_path: Path) -> None:
     settings, config = _setup(tmp_path)
     tier = DirectoryStore(tmp_path / "store" / "tier")
