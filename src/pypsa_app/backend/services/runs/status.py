@@ -2,7 +2,8 @@
 
 ``transition`` is the one writer of an existing row's status, a guarded conditional
 UPDATE so one writer wins and one callback fires. A terminal status also closes the
-run's open ``jobs`` row and queues a ``settle`` job for a bundle run.
+run's open ``jobs`` row and queues a ``settle`` job for a bundle run, unless the caller
+defers it to the job that later brings the run's files to the hub.
 ``apply_backend_status`` copies the backend's git fields and moves QUEUED to RUNNING
 through it, and never writes a terminal.
 """
@@ -60,7 +61,7 @@ class Transitioned(NamedTuple):
     callback: PendingCallback | None  # None when the run has no callback_url
 
 
-def transition(
+def transition(  # noqa: PLR0913 every terminal writer shares this one guarded write
     db: Session,
     run_id: uuid.UUID,
     to: RunStatus,
@@ -69,6 +70,7 @@ def transition(
     exit_code: int | None = None,
     only_from: RunStatus | None = None,
     backfill_started: bool = False,
+    settle: bool = True,
 ) -> Transitioned | None:
     """Move a run to RUNNING or a terminal status, if the guard still holds.
 
@@ -81,6 +83,9 @@ def transition(
     ``started_at`` is stamped when moving to RUNNING. A terminal write leaves
     it alone unless ``backfill_started`` is set, which only a backend report
     does: the job genuinely ran, even if no RUNNING tick saw it.
+
+    A won terminal queues a study run's ``settle`` job unless ``settle`` is False,
+    which leaves it to the caller's own job.
     """
     if to is RunStatus.QUEUED:
         msg = "transition() never moves a run to QUEUED"
@@ -117,7 +122,7 @@ def transition(
         return None
     if to in TERMINAL_STATUSES:
         jobs.mark_done(db, "run", run_id)
-        if row[1] is not None:
+        if settle and row[1] is not None:
             jobs.enqueue(db, "settle", run_id, group_key=f"run:{run_id}")
     return Transitioned(pending_callback(run_id, to, row[0]))
 

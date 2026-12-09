@@ -839,6 +839,9 @@ async def finalize(
                 reason=outcome.reason,
                 exit_code=outcome.exit_code,
                 backfill_started=outcome.from_job,
+                # A pending proposal leaves the run's networks off the hub, so the
+                # `proposal` job settles the study once it lands.
+                settle=proposal != "pending",
             )
             if skipped_paths is not None:
                 run.skipped_paths = skipped_paths

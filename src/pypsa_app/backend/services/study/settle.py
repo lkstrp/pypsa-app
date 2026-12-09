@@ -166,4 +166,19 @@ def settle_given_up(db: Session, run_id: UUID, attempts: int) -> None:
     _write(db, run, db.get(StudyRun, run_id), "infra-error", checks.findings, None)
 
 
-__all__ = ["settle_given_up", "settle_study_run"]
+def settle_undelivered(db: Session, run_id: UUID, attempts: int) -> None:
+    """Settle `infra-error` for an unsettled run whose proposal is still undelivered.
+
+    A later landing queues the `settle` job, which overwrites this verdict.
+    """
+    run = db.get(Run, run_id)
+    study_run = db.get(StudyRun, run_id)
+    if run is None or (study_run is not None and study_run.verdict is not None):
+        return
+    checks = _one_fail(
+        "proposal-undelivered", f"proposal still undelivered after {attempts} attempts"
+    )
+    _write(db, run, study_run, "infra-error", checks.findings, None)
+
+
+__all__ = ["settle_given_up", "settle_study_run", "settle_undelivered"]

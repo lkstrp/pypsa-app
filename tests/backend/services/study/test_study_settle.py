@@ -21,6 +21,7 @@ from pypsa_app.backend.services.study import settle as settle_module
 from pypsa_app.backend.services.study.settle import (
     settle_given_up,
     settle_study_run,
+    settle_undelivered,
 )
 from pypsa_app.backend.workdir.paths import project_dir
 from tests.support.study import (
@@ -334,3 +335,23 @@ def test_settle_given_up_writes_an_infra_error_with_the_attempts(
         }
     ]
     assert row.bundle == {"model": MODEL}
+
+
+def test_settle_undelivered_leaves_a_settled_verdict_alone(
+    db: Session, tmp_path: Path
+) -> None:
+    _project, study = _study(db, tmp_path)
+    run = study_run(db, study=study)
+
+    settle_undelivered(db, run.id, 4)
+    db.commit()
+    row = db.get(StudyRun, run.id)
+    assert row is not None
+    assert row.verdict == "infra-error"
+    assert [f["code"] for f in row.findings] == ["proposal-undelivered"]
+
+    row.verdict = "pass"
+    db.commit()
+    settle_undelivered(db, run.id, 5)
+    db.commit()
+    assert db.get(StudyRun, run.id).verdict == "pass"

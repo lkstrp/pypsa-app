@@ -3,6 +3,9 @@
 A store-mode run whose delivery failed ends terminal with `published: false` and one
 of these jobs open. A failure exits failed and the worker holds the job back by its
 backoff, until the cluster's proposal lands or the backend reports there is none.
+Closing the job queues the study run's `settle`, which `finalize` defers until the
+run's networks reach the hub. Past the attempts cap delivery keeps retrying, but the
+study run settles `infra-error` so the study does not wait on it.
 """
 
 from __future__ import annotations
@@ -13,10 +16,13 @@ from typing import TYPE_CHECKING
 
 from pypsa_app.backend import jobs
 from pypsa_app.backend.database import new_session
+from pypsa_app.backend.jobs import TASK_ATTEMPTS_CAP
 from pypsa_app.backend.models import Run
 from pypsa_app.backend.services.projects.publish import settle_run_version
+from pypsa_app.backend.services.study.settle import settle_undelivered
 from pypsa_app.backend.workdir.paths import project_dir
-from pypsa_app.worker.jobs.run import RunNotFoundError, _resolve_backend
+from pypsa_app.worker.jobs.attempts import open_attempts
+from pypsa_app.worker.jobs.run import _resolve_backend
 
 if TYPE_CHECKING:
     import uuid
@@ -36,42 +42,70 @@ async def _deliver(
         await backend.stop()
 
 
-def _outcome(run_id: uuid.UUID) -> int:
+def _close(run_id: uuid.UUID) -> int:
+    """Close the job and queue the study settlement `finalize` left to it."""
     with new_session() as db:
         run = db.get(Run, run_id)
-        if run is None or run.published is not False:
-            jobs.mark_done(db, "proposal", run_id)
-            db.commit()
-            return jobs.Outcome.SETTLED
-        if run.backend_id is None or run.project is None:
-            msg = f"run {run_id} has no backend or project to deliver from"
-            raise RunNotFoundError(msg)
-        backend_id = run.backend_id
-        workdir = str(project_dir(run.project))
-    state = asyncio.run(_deliver(run_id, backend_id, workdir))
-    if state == "pending":
-        return jobs.Outcome.FAILED
-    if state == "delivered":
-        settle_run_version(run_id)
-    else:
-        with new_session() as db:
-            row = db.get(Run, run_id)
-            if row is not None:
-                row.published = None
-            db.commit()
-    with new_session() as db:
         jobs.mark_done(db, "proposal", run_id)
+        if run is not None and run.study_id is not None:
+            jobs.enqueue(db, "settle", run_id, group_key=f"run:{run_id}", wake=True)
         db.commit()
     return jobs.Outcome.SETTLED
 
 
+def _outcome(run_id: uuid.UUID) -> int:
+    with new_session() as db:
+        run = db.get(Run, run_id)
+        if run is None:
+            jobs.mark_done(db, "proposal", run_id)
+            db.commit()
+            return jobs.Outcome.SETTLED
+        published = run.published
+        if published is False:
+            if run.backend_id is None or run.project is None:
+                # Nothing left to deliver from, so the proposal is as good as none.
+                run.published = None
+                db.commit()
+                return _close(run_id)
+            backend_id = run.backend_id
+            workdir = str(project_dir(run.project))
+    if published is False:
+        state = asyncio.run(_deliver(run_id, backend_id, workdir))
+        if state == "pending":
+            return jobs.Outcome.FAILED
+        if state == "delivered":
+            published = True
+        else:
+            published = None
+            with new_session() as db:
+                row = db.get(Run, run_id)
+                if row is not None:
+                    row.published = None
+                db.commit()
+    # Also when the proposal landed through another path before this job ran.
+    if published:
+        settle_run_version(run_id)
+    return _close(run_id)
+
+
+def _give_up_on_study(run_id: uuid.UUID, attempts: int) -> None:
+    """Settle the study run `infra-error` while delivery keeps retrying."""
+    with new_session() as db:
+        settle_undelivered(db, run_id, attempts)
+        db.commit()
+
+
 def entry(run_id: uuid.UUID) -> int:
     """Deliver the run's proposal and close the job, returning settled or failed."""
+    attempts = open_attempts("proposal", run_id)
     try:
-        return _outcome(run_id)
+        outcome = _outcome(run_id)
     except Exception:
         logger.exception(
             "Delivering the proposal failed, the worker retries after its backoff",
             extra={"run_id": str(run_id)},
         )
-        return jobs.Outcome.FAILED
+        outcome = jobs.Outcome.FAILED
+    if outcome == jobs.Outcome.FAILED and attempts > TASK_ATTEMPTS_CAP:
+        _give_up_on_study(run_id, attempts)
+    return outcome

@@ -5,14 +5,17 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 import pytest
+import sqlalchemy as sa
 
-from pypsa_app.backend.jobs import Outcome
-from pypsa_app.backend.models import Run
+from pypsa_app.backend import jobs
+from pypsa_app.backend.jobs import TASK_ATTEMPTS_CAP, Outcome
+from pypsa_app.backend.models import Job, Run, StudyRun
 from pypsa_app.backend.services.projects import publish as hub
 from pypsa_app.backend.workdir.paths import project_dir
 from pypsa_app.worker.jobs import proposal as job
 from tests.support.fakes.compute import FakeComputeBackend, install_fake_backend
 from tests.support.hubstore import hub_bucket
+from tests.support.study import study_of
 from tests.support.workdir import put_file
 from tests.worker.jobs.run.helpers import _backend, _queued_run
 
@@ -33,10 +36,10 @@ def world(
     yield from ((db, project, b) for b in hub_bucket(monkeypatch))
 
 
-def _unpublished(db: Session, project: Project, state: object):
+def _unpublished(db: Session, project: Project, state: object, **kwargs: object):
     fake = install_fake_backend(FakeComputeBackend(shares_storage=False))
     fake.proposal_state = state  # type: ignore[assignment]
-    run = _queued_run(db, project, _backend(db))
+    run = _queued_run(db, project, _backend(db), **kwargs)
     run.published = False
     db.commit()
     return fake, run
@@ -82,6 +85,38 @@ def test_a_published_run_is_settled_without_delivery(world) -> None:
     assert fake.proposals == []
 
 
+def _open_settles(db: Session, run: Run) -> int:
+    db.expire_all()
+    return db.scalar(
+        sa.select(sa.func.count(Job.id)).where(
+            Job.kind == "settle", Job.ref_id == run.id, Job.done_at.is_(None)
+        )
+    )
+
+
+@pytest.mark.parametrize("state", ["delivered", "none"])
+def test_closing_the_job_queues_the_deferred_study_settlement(
+    world, state: str
+) -> None:
+    db, project, _bkt = world
+    fake, run = _unpublished(db, project, "pending", study_id=study_of(db, project).id)
+
+    assert job.entry(run.id) == Outcome.FAILED
+    assert _open_settles(db, run) == 0
+
+    fake.proposal_state = state  # type: ignore[assignment]
+    assert job.entry(run.id) == Outcome.SETTLED
+    assert _open_settles(db, run) == 1
+
+
+def test_a_run_without_a_study_queues_no_settlement(world) -> None:
+    db, project, _bkt = world
+    _fake, run = _unpublished(db, project, "delivered")
+
+    assert job.entry(run.id) == Outcome.SETTLED
+    assert _open_settles(db, run) == 0
+
+
 def test_settle_run_version_brings_the_workdir_to_the_new_version(world) -> None:
     db, project, _bkt = world
     put_file(project, "a.txt", b"a")
@@ -97,3 +132,64 @@ def test_settle_run_version_brings_the_workdir_to_the_new_version(world) -> None
 
     assert (workdir / "results/out.csv").read_bytes() == b"1\n"
     assert hub._marker_version(workdir) == 2
+
+
+def _open_proposal(db: Session, run: Run, attempts: int) -> None:
+    jobs.enqueue(db, "proposal", run.id, group_key=f"project:{run.project_id}")
+    db.flush()
+    db.execute(
+        sa.update(Job)
+        .where(Job.kind == "proposal", Job.ref_id == run.id)
+        .values(attempts=attempts)
+    )
+    db.commit()
+
+
+def _verdict(db: Session, run: Run) -> StudyRun | None:
+    db.expire_all()
+    return db.get(StudyRun, run.id)
+
+
+@pytest.mark.parametrize("state", ["pending", RuntimeError("ssh down")])
+def test_a_proposal_past_the_cap_settles_the_study_as_infra_error(
+    world, state: object
+) -> None:
+    db, project, _bkt = world
+    fake, run = _unpublished(db, project, state, study_id=study_of(db, project).id)
+    _open_proposal(db, run, TASK_ATTEMPTS_CAP + 1)
+
+    assert job.entry(run.id) == Outcome.FAILED
+
+    row = _verdict(db, run)
+    assert row is not None
+    assert row.verdict == "infra-error"
+    assert [f["code"] for f in row.findings] == ["proposal-undelivered"]
+    assert _open_settles(db, run) == 0
+
+    # Delivery keeps retrying, and a late landing re-settles the study.
+    fake.proposal_state = "delivered"
+    assert job.entry(run.id) == Outcome.SETTLED
+    assert _open_settles(db, run) == 1
+
+
+def test_a_proposal_under_the_cap_leaves_the_study_unsettled(world) -> None:
+    db, project, _bkt = world
+    _fake, run = _unpublished(db, project, "pending", study_id=study_of(db, project).id)
+    _open_proposal(db, run, TASK_ATTEMPTS_CAP)
+
+    assert job.entry(run.id) == Outcome.FAILED
+    row = _verdict(db, run)
+    assert row is None or row.verdict is None
+
+
+def test_a_backendless_run_closes_the_job_and_queues_the_settlement(world) -> None:
+    db, project, _bkt = world
+    fake, run = _unpublished(db, project, "pending", study_id=study_of(db, project).id)
+    run.backend_id = None
+    db.commit()
+
+    assert job.entry(run.id) == Outcome.SETTLED
+    assert fake.proposals == []
+    assert _open_settles(db, run) == 1
+    db.expire_all()
+    assert db.get(Run, run.id).published is None

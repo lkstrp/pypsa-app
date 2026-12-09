@@ -17,6 +17,7 @@ from tests.support import s3
 from tests.support.fakes.compute import FakeComputeBackend, install_fake_backend
 from tests.support.hubstore import hub_bucket
 from tests.support.settings import settings_override
+from tests.support.study import study_of
 from tests.support.workdir import put_file
 from tests.worker.jobs.run.helpers import _backend, _execute, _queued_run
 
@@ -44,18 +45,18 @@ def world(local_world) -> tuple[Session, Project, Bucket]:
     return local_world
 
 
-def _cluster(db: Session, project: Project, state: object = "none"):
+def _cluster(db: Session, project: Project, state: object = "none", **run: object):
     fake = install_fake_backend(FakeComputeBackend([EXITED], shares_storage=False))
     fake.proposal_state = state  # type: ignore[assignment]
-    return fake, _queued_run(db, project, _backend(db), pull=["results/**"])
+    return fake, _queued_run(db, project, _backend(db), pull=["results/**"], **run)
 
 
-def _proposal_jobs(db: Session, run: Run) -> list[Job]:
+def _proposal_jobs(db: Session, run: Run, kind: str = "proposal") -> list[Job]:
     db.expire_all()
     return list(
         db.scalars(
             sa.select(Job).where(
-                Job.kind == "proposal", Job.ref_id == run.id, Job.done_at.is_(None)
+                Job.kind == kind, Job.ref_id == run.id, Job.done_at.is_(None)
             )
         )
     )
@@ -102,6 +103,19 @@ async def test_a_pending_proposal_leaves_the_run_unpublished_with_a_job(world) -
     row = db.get(Run, run.id)
     assert (row.status, row.published) == (RunStatus.COMPLETED, False)
     assert len(_proposal_jobs(db, run)) == 1
+
+
+@pytest.mark.parametrize(("state", "settles"), [("pending", 0), ("delivered", 1)])
+async def test_a_study_run_settles_only_once_its_proposal_is_delivered(
+    world, state: str, settles: int
+) -> None:
+    db, project, _bkt = world
+    study_id = study_of(db, project).id
+    _fake, run = _cluster(db, project, state, study_id=study_id)
+
+    await _execute(run)
+
+    assert len(_proposal_jobs(db, run, "settle")) == settles
 
 
 async def test_a_delivery_error_counts_as_pending(world) -> None:
