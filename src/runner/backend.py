@@ -13,7 +13,8 @@ import json
 import logging
 import time
 from dataclasses import replace
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
+from stat import S_ISREG
 from typing import TYPE_CHECKING
 
 from runner import control
@@ -79,6 +80,12 @@ def _parse_git(text: str) -> tuple[str | None, bool | None, bool]:
 def _dump_git(sha: str, *, dirty: bool) -> str:
     """The git.json body `_parse_git` reads back."""
     return json.dumps({"sha": sha, "dirty": dirty})
+
+
+def _read_head(path: Path, limit: int) -> bytes:
+    """At most `limit` bytes from the start of `path`."""
+    with path.open("rb") as fh:
+        return fh.read(limit)
 
 
 class ShellBackend:
@@ -278,25 +285,34 @@ class ShellBackend:
         self, workdir: str, job_id: str, configfile: str | None
     ) -> str | None:
         """The configfile the run reads, copied into its control dir when it
-        lives elsewhere under `.pypsa-app`.
+        lives under `.pypsa-app`.
 
         A microvm run shadows `.pypsa-app` and binds back only its own control
         dir, so a configfile anywhere else under it (a bundle run's session
-        config) would not exist inside the guest.
+        config) would not exist inside the guest. slurm-ssh never pushes
+        `.pypsa-app/` to the cluster, so the source is read from the hub's own
+        workdir, not through the transport.
         """
         if configfile is None:
             return None
         path = PurePosixPath(workdir) / configfile
         if not path.is_relative_to(PurePosixPath(workdir) / control.APP_DIR):
             return configfile
-        size = await self._transport.file_size(str(path))
-        if size is None:
+        local = Path(path)
+        try:
+            stat = await asyncio.to_thread(local.stat)
+        except OSError:
+            stat = None
+        if stat is None or not S_ISREG(stat.st_mode):
             msg = f"configfile not found: {configfile}"
             raise LaunchError(msg)
-        if size > _MAX_TAIL_LIMIT:
-            msg = f"configfile too large to stage: {configfile}"
-            raise LaunchError(msg)
-        data = await self._transport.read_range(str(path), 0, _MAX_TAIL_LIMIT)
+        too_large = f"configfile too large to stage: {configfile}"
+        if stat.st_size > _MAX_TAIL_LIMIT:
+            raise LaunchError(too_large)
+        # One byte past the cap, so a file grown since the stat is caught here too.
+        data = await asyncio.to_thread(_read_head, local, _MAX_TAIL_LIMIT + 1)
+        if len(data) > _MAX_TAIL_LIMIT:
+            raise LaunchError(too_large)
         text = data.decode("utf-8", errors="replace")
         staged = control.control_file(workdir, job_id, control.CONFIG_FILE)
         await self._transport.write_file(str(staged), text)

@@ -13,6 +13,7 @@ from urllib.parse import urlparse
 import httpx
 
 from pypsa_app.backend.errors import ForbiddenError, NotFoundError
+from pypsa_app.backend.workdir.paths import app_dir_file
 from pypsa_app.backend.workdir.tree import resolve_workdir_file
 
 if TYPE_CHECKING:
@@ -70,6 +71,13 @@ def capture_config_snapshot(
     Any failure returns None and never breaks run creation.
     """
     if configfile:
+        # The GitHub tree never holds app-dir files, so a miss there skips the fetch.
+        try:
+            app_file = app_dir_file(project, configfile)
+            if app_file is not None:
+                return app_file.read_text()
+        except (NotFoundError, OSError):
+            return None
         try:
             local = resolve_workdir_file(project, configfile)
             return local.read_text()

@@ -234,6 +234,9 @@ root-anchored set of paths, regardless of `pull`:
 /.snakemake/log/
 ```
 
+The hub stages a configfile under `.pypsa-app/` (a study run's folded config) into the run's
+control dir separately from the push, so it also reaches bucket mode.
+
 Only workflow content and results ever mirror; a run's own control state, caches and locks
 stay local to whichever side produced them.
 
@@ -525,8 +528,7 @@ on in the project instructions whenever there is more than one, the default mark
 `backend`. The app resolves it against the user's own list, so an unknown or restricted
 name is refused with the same 403 as the human route. Left out, a run lands on the entry
 marked `default: true`, else the only backend, else the local sentinel; with several
-non-local backends and no default the run is refused until one is named. Bundles resolve the same way but still run on
-the local backend only.
+non-local backends and no default the run is refused until one is named. Bundles resolve the same way and run there.
 
 ## Local mode
 

@@ -1,0 +1,166 @@
+"""A study run end to end on `slurm-ssh` over the fake ssh, rsync and slurm shims.
+Submit, stage, launch, collect and settle, no Docker."""
+
+from __future__ import annotations
+
+import asyncio
+import os
+import shutil
+from typing import TYPE_CHECKING
+
+import pytest
+import yaml
+from sqlalchemy import select
+
+from pypsa_app.backend.models import AgentSession, RunStatus, StudyRun, User
+from pypsa_app.backend.services.study.submit import submit_bundle
+from pypsa_app.backend.settings import settings
+from pypsa_app.backend.workdir.paths import project_dir
+from runner import control
+from tests.support.git import git
+from tests.support.jobs import drain_jobs, terminal_run
+from tests.support.knowledge import FIXTURE_TREE
+from tests.support.pixi import write_fake_pixi
+from tests.support.slurm_shim import write_slurm_profile, write_slurm_shims
+from tests.support.study import (
+    GOOD_SPECS,
+    add_backend,
+    bundle_doc,
+    local_git_repo,
+    registered_project,
+    settle_all,
+    study_for,
+)
+from tests.support.users import editor_access
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+    from sqlalchemy.orm import Session
+
+pytestmark = pytest.mark.skipif(
+    shutil.which("rsync") is None, reason="rsync is not installed"
+)
+
+
+@pytest.fixture
+def settings_overrides() -> dict[str, object]:
+    """Local mode, so outputs come home through `collect`, not a store proposal."""
+    return {
+        "knowledge_dir": str(FIXTURE_TREE),
+        "default_model": "alpha",
+    }
+
+
+@pytest.fixture
+def cluster(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """The shimmed cluster, registered in the backends file. Returns its remote root."""
+    shim_dir = write_slurm_shims(tmp_path / "shims")
+    monkeypatch.setenv("PATH", f"{shim_dir}:{os.environ['PATH']}")
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+    write_slurm_profile(tmp_path / "xdg")
+    (tmp_path / "id_ed25519").touch()
+    (tmp_path / "known_hosts").touch()
+    remote = tmp_path / "remote"
+    settings.backends_file_path.write_text(
+        yaml.safe_dump(
+            {
+                "backends": [
+                    {
+                        "name": "cluster",
+                        "type": "slurm-ssh",
+                        "host": "cluster",
+                        "user": "u",
+                        "key_path": str(tmp_path / "id_ed25519"),
+                        "known_hosts": str(tmp_path / "known_hosts"),
+                        "remote_root": str(remote),
+                    }
+                ]
+            }
+        )
+    )
+    return remote
+
+
+async def _run_study(
+    db: Session, tmp_path: Path, remote: Path, *, layout: str | None
+) -> tuple[Path, Path, StudyRun, list[str]]:
+    """Submit the bundle on the cluster and drain the run and settle jobs.
+
+    Returns the hub workdir, the argv log, the settled row and the verify paths.
+    """
+    user = db.scalar(select(User).where(User.username == "system"))
+    repo = local_git_repo(tmp_path)
+    (repo / "pixi.lock").write_text("version: 6\n")
+    git("add", "-A", cwd=repo)
+    git("commit", "-m", "lock", cwd=repo)
+    if layout is not None:
+        (repo / "workdir-layout.yaml").write_text(layout)
+    project = registered_project(db, user, repo)
+    session = AgentSession(user_id=user.id, project_id=project.id)
+    db.add(session)
+    db.commit()
+    study = settle_all(db, study_for(db, session), GOOD_SPECS)
+    study.bundle = bundle_doc()
+    db.commit()
+
+    submitted = await submit_bundle(
+        db,
+        editor_access(project, user),
+        session,
+        backend=add_backend(db, "cluster", local=False).name,
+        require_review=False,
+    )
+    verify = [network.path for network in submitted.spec.verify]
+    assert verify
+
+    pixi_dir = remote / ".pixi" / "bin"
+    pixi_dir.mkdir(parents=True)
+    argv_log = tmp_path / "argv.log"
+    write_fake_pixi(
+        pixi_dir,
+        argv_log=argv_log,
+        writes=dict.fromkeys(verify, "network"),
+    )
+
+    # The run job opens its own event loop, so it drains off this one.
+    run = await asyncio.to_thread(terminal_run, submitted.run.id)
+    assert run.status is RunStatus.COMPLETED
+    await asyncio.to_thread(drain_jobs, kinds=("settle",))
+    db.expire_all()
+    row = db.get(StudyRun, submitted.run.id)
+    assert row is not None
+    return project_dir(project), argv_log, row, verify
+
+
+def _assert_staged_and_run(workdir: Path, remote: Path, argv_log: Path) -> None:
+    [staged] = remote.glob(f"**/{control.APP_DIR}/runs/*/config.yaml")
+    argv = argv_log.read_text().splitlines()
+    flag = argv.index("--configfile")
+    assert argv[flag + 1].endswith(f"runs/{staged.parent.name}/config.yaml")
+    folded = next(workdir.glob(".pypsa-app/sessions/*/runs/*/config.yaml"))
+    assert staged.read_text() == folded.read_text()
+
+
+async def test_a_study_run_on_slurm_stages_its_config_and_settles_pass(
+    db: Session, tmp_path: Path, cluster: Path
+) -> None:
+    workdir, argv_log, row, verify = await _run_study(
+        db, tmp_path, cluster, layout=None
+    )
+
+    _assert_staged_and_run(workdir, cluster, argv_log)
+    assert all((workdir / path).is_file() for path in verify)
+    assert row.verdict == "pass"
+
+
+async def test_verify_networks_outside_the_layout_pull_come_back_through_pull_extra(
+    db: Session, tmp_path: Path, cluster: Path
+) -> None:
+    workdir, argv_log, row, verify = await _run_study(
+        db, tmp_path, cluster, layout="pull: [logs/**]\n"
+    )
+
+    _assert_staged_and_run(workdir, cluster, argv_log)
+    assert all((workdir / path).is_file() for path in verify)
+    assert row.verdict == "pass"

@@ -6,12 +6,12 @@ import json
 import logging
 import shutil
 import uuid
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING
 
 from pypsa_app.backend.bucket import bucket
 from pypsa_app.backend.bucket.tiered import TieredStore
-from pypsa_app.backend.errors import ConflictError, ErrorCode
+from pypsa_app.backend.errors import ConflictError, ErrorCode, NotFoundError
 from pypsa_app.backend.settings import settings
 from pypsa_app.backend.workdir.record import (
     RECORD_SUFFIX,
@@ -169,6 +169,23 @@ def snapshot_marker(workdir: Path) -> Path:
 def app_dir(project: Project) -> Path:
     """The app-owned dir inside the checkout. Pure path math, no I/O."""
     return project_dir(project) / APP_DIR
+
+
+def app_dir_file(project: Project, rel_path: str) -> Path | None:
+    """The file a workdir-relative key under the app dir names, None when the key is
+    not under it.
+
+    Raises NotFoundError when the key is missing or resolves outside the app dir.
+    """
+    parts = PurePosixPath(rel_path).parts
+    if parts[:1] != (APP_DIR,) or len(parts) == 1:
+        return None
+    root = app_dir(project).resolve()
+    path = (project_dir(project) / rel_path).resolve()
+    if ".." in parts or not path.is_relative_to(root) or not path.is_file():
+        msg = f"No app file at {rel_path}"
+        raise NotFoundError(msg)
+    return path
 
 
 _IDENTITY_NAME = "project.json"
