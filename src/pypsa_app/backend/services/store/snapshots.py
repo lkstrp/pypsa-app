@@ -351,13 +351,19 @@ def _write_merged(  # noqa: PLR0913 one writer for both commit paths
     return version
 
 
-def _check_run_may_propose(db: Session, run_id: uuid.UUID) -> None:
-    """Refuse a run that is neither live nor waiting on its proposal."""
+def _check_run_may_propose(
+    db: Session, run_id: uuid.UUID, project_id: uuid.UUID
+) -> None:
+    """Refuse a run of another project, and one that is neither live nor waiting
+    on its proposal."""
     run = db.get(Run, run_id)
     if run is None or not (
         run.status in (RunStatus.QUEUED, RunStatus.RUNNING) or run.published is False
     ):
         msg = "the run token's run is neither live nor pending publish"
+        raise ForbiddenError(msg)
+    if run.project_id != project_id:
+        msg = "the run token belongs to another project"
         raise ForbiddenError(msg)
 
 
@@ -417,7 +423,7 @@ def commit_proposal(
             )
 
     if caller_run_id is not None:
-        _check_run_may_propose(db, caller_run_id)
+        _check_run_may_propose(db, caller_run_id, project_id)
 
     latest = _header(db, project_id, current_version) if current_version else None
     current_rows = {} if latest is None else {f.path: f for f in _rows(db, latest)}

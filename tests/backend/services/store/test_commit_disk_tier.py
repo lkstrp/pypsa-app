@@ -5,12 +5,13 @@ from pathlib import Path
 import pytest
 from sqlalchemy.orm import Session
 
-from pypsa_app.backend.errors import UnprocessableError
+from pypsa_app.backend.errors import ForbiddenError, UnprocessableError
 from pypsa_app.backend.models import Project
 from pypsa_app.backend.schemas.store import SnapshotFile, SnapshotPublish
 from pypsa_app.backend.services.store.snapshots import commit_proposal
 from pypsa_app.backend.services.store.tier import DiskTier
 from runner.contentstore import DirectoryStore
+from tests.support.agent_monitors import add_run
 
 
 @pytest.fixture
@@ -140,3 +141,22 @@ def test_a_late_proposal_keeps_an_earlier_runs_cluster_only_retrieved_row(
     )
 
     assert done.version == 3
+
+
+def test_a_run_cannot_commit_a_proposal_into_another_project(
+    engine_db: Session, project: Project, store: DirectoryStore
+) -> None:
+    target = Project(name=f"b-{uuid.uuid4().hex[:8]}", workflow_sha="sha1")
+    engine_db.add(target)
+    engine_db.commit()
+    run = add_run(engine_db, project=project)
+    run.published = False
+    engine_db.commit()
+    body = SnapshotPublish(
+        base_version=0, refs_digest="a" * 64, run_id=run.id, cause="run", files=[]
+    )
+
+    with pytest.raises(ForbiddenError, match="another project"):
+        commit_proposal(
+            engine_db, DiskTier(store), target.id, body, caller_run_id=run.id
+        )
