@@ -721,3 +721,129 @@ def test_a_non_strict_door_on_the_general_only_handle_returns_the_concept():
 
     assert section is None
     assert not topic.covered
+
+
+# --- ladder entry data and pointer cards ------------------------------------------
+
+HYDRO = "models/alpha/carriers/generation_conversion/hydro.md"
+LOAD = "models/alpha/carriers/demand/electricity-load.md"
+
+
+def _point(tree: Path, rel: str, target: str, extra: str = "", body: str = "") -> None:
+    (tree / rel).write_text(f"---\npart_of: {target}\n{extra}---\n{body}")
+
+
+def test_a_pointer_card_composes_to_the_cards_it_is_part_of(tree: Path):
+    _point(tree, HYDRO, "wind")
+
+    carrier, section = alpha(tree).carrier("hydro")
+    _, wind = alpha(tree).carrier("wind")
+
+    assert carrier.part_of == "wind"
+    assert carrier.covered
+    assert section == wind
+    assert carrier.general_text.startswith("---\nid: hydro\n")
+    assert (
+        "alpha covers this in carriers/wind: read and cite that card." in carrier.text
+    )
+    assert carrier.model_text is not None
+    assert carrier.text.endswith(carrier.model_text)
+    assert "renewable.onwind.capacity_per_sqkm" in carrier.model_text
+
+
+def test_a_card_that_is_not_a_pointer_has_no_part_of():
+    carrier, _ = fixture_knowledge().carrier("wind")
+
+    assert carrier.part_of is None
+
+
+def test_a_pointer_to_a_pointer_raises(tree: Path):
+    _point(tree, HYDRO, "wind")
+    _point(tree, LOAD, "hydro")
+
+    with pytest.raises(KnowledgeError, match="which is itself part of another card"):
+        alpha(tree).carrier("electricity-load")
+
+
+def test_a_pointer_to_no_card_raises(tree: Path):
+    _point(tree, HYDRO, "solar")
+
+    with pytest.raises(KnowledgeError, match="part of 'solar', which has no card"):
+        alpha(tree).carrier("hydro")
+
+
+def test_a_pointer_with_another_field_raises(tree: Path):
+    _point(tree, HYDRO, "wind", extra="boundary: []\n")
+
+    with pytest.raises(
+        KnowledgeError, match="no other field, and this one has boundary"
+    ):
+        alpha(tree).carrier("hydro")
+
+
+def test_a_pointer_with_a_body_raises(tree: Path):
+    _point(tree, HYDRO, "wind", body="\n## Approach\n\nText.\n")
+
+    with pytest.raises(KnowledgeError, match="part of another card and has a body"):
+        alpha(tree).carrier("hydro")
+
+
+@pytest.mark.parametrize(
+    "entry",
+    [
+        {"variant": "v", "rung": "L1", "config": {"a.b": 1, "a.c.<year>": "<share>"}},
+        {"variant": "v", "rung": "L2", "edit": {"file": "scripts/x.py", "place": "f"}},
+        {"variant": "v", "rung": "L3", "edit": {"file": "data/x.csv"}},
+        {
+            "variant": "v",
+            "rung": "L2",
+            "edit": [{"file": "scripts/x.py", "place": "f"}, {"file": "data/x.csv"}],
+            "config": {"a.b": True},
+        },
+        {"variant": "v", "rung": "L5", "nearest": "the share entry"},
+    ],
+)
+def test_a_ladder_entry_carries_the_content_its_rung_allows(entry: dict):
+    rung = knowledge.cards.BoundaryRung.model_validate(entry)
+
+    assert rung.rung == entry["rung"]
+
+
+def test_a_ladder_entry_lists_its_edit_places():
+    one = knowledge.cards.BoundaryRung.model_validate(
+        {"variant": "v", "rung": "L3", "edit": {"file": "data/x.csv"}}
+    )
+    two = knowledge.cards.BoundaryRung.model_validate(
+        {
+            "variant": "v",
+            "rung": "L2",
+            "edit": [{"file": "scripts/x.py", "place": "f"}, {"file": "data/x.csv"}],
+        }
+    )
+
+    assert [p.file for p in one.edits] == ["data/x.csv"]
+    assert [p.file for p in two.edits] == ["scripts/x.py", "data/x.csv"]
+
+
+@pytest.mark.parametrize(
+    ("entry", "match"),
+    [
+        ({"variant": "v", "rung": "L2", "config": {"a": 1}}, "config only on L0/L1"),
+        ({"variant": "v", "rung": "L2", "edit": []}, "edit names no place"),
+        (
+            {"variant": "v", "rung": "L3", "edit": [{"file": "rules/x.smk"}]},
+            "not under scripts/ or data/",
+        ),
+        ({"variant": "v", "rung": "L1", "edit": {"file": "scripts/x.py"}}, "edit only"),
+        (
+            {"variant": "v", "rung": "L2", "edit": {"file": "rules/x.smk"}},
+            "not under scripts/ or data/",
+        ),
+        ({"variant": "v", "rung": "L1", "nearest": "x"}, "nearest only on L4/L5"),
+    ],
+)
+def test_a_ladder_entry_refuses_content_its_rung_does_not_allow(
+    entry: dict, match: str
+):
+    with pytest.raises(ValueError, match=match):
+        knowledge.cards.BoundaryRung.model_validate(entry)

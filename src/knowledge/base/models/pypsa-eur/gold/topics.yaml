@@ -327,8 +327,7 @@ cases:
   cards:
   - topics/transport-electrification
   - methods/transport-shares
-  - carriers/battery-electric-cars
-  - carriers/hydrogen-fuel-cell-trucks
+  - carriers/land-transport-demand
   facts:
   - card: topics/transport-electrification
     section: Trade-offs
@@ -339,11 +338,11 @@ cases:
     section: Notes
     claim: The drivetrain split is a decision the model prices, not one it takes,
       so a which-drivetrain question is a scenario set.
-  - card: carriers/battery-electric-cars
+  - card: carriers/land-transport-demand
     section: Not covered
     claim: EV uptake is exogenous; no vehicle capital costs enter the objective and
       one homogeneous fleet carries trucks, buses and rail energy.
-  - card: carriers/hydrogen-fuel-cell-trucks
+  - card: carriers/land-transport-demand
     section: Not covered
     claim: There is no truck-specific representation and no endogenous competition
       between battery and fuel cell drivetrains.

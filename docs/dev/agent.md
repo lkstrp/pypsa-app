@@ -204,6 +204,15 @@ keep their `{"card": text}` shape. Listings return every general card with a `co
 the bound model has a card for it. The card index lists only covered cards, and a turn without a
 handle sees no cards.
 
+A model carrier card may be a pointer, `part_of: <carrier>` and nothing else, when the model covers
+several general carriers with one mechanism: the composed card carries the target's section and text
+after one line naming it, and its index line ends in `→ <carrier>`. A carrier's ladder entry holds its
+content as data where it can: `config` (dotted key to value) on L0/L1, `edit` (`file`, `place`, or a
+list of them) on L2/L3, `nearest` (the route that does run) on L4/L5. An edit entry may also carry the
+`config` that goes with its edits; a bundle cites those keys at L1 of the same card, since a config
+change is justified by a config rung. `tests/knowledge/test_card_provenance.py` checks every such key
+and file against the pinned fork.
+
 `models/<id>/context/*.md` are instruction fragments. While the model is bound they are appended to
 the instructions after the card index, in file-name order.
 

@@ -855,6 +855,20 @@ def test_card_index_marks_the_cards_the_model_does_not_cover(
     assert text.startswith("Card index for beta (pinned at ")
 
 
+def test_card_index_points_a_pointer_card_at_its_target(tmp_path: Path) -> None:
+    root = tmp_path / "knowledge"
+    shutil.copytree(FIXTURE_TREE, root)
+    hydro = root / "models/alpha/carriers/generation_conversion/hydro.md"
+    hydro.write_text("---\npart_of: wind\n---\n")
+
+    text = knowledge_tools.card_index(Registry.open(root).knowledge("alpha"))
+
+    lines = [line for line in text.splitlines() if line.startswith("- hydro ")]
+    assert lines == [
+        "- hydro [generation_conversion]: Hydro reservoirs and pumped storage → wind"
+    ]
+
+
 def test_card_index_without_a_model_is_the_general_tree() -> None:
     text = knowledge_tools.card_index(fixture_knowledge(None))
 

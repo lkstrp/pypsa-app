@@ -11,6 +11,7 @@ from typing import Any, Protocol
 
 from knowledge import (
     CARRIER_BOOKS,
+    BoundaryRung,
     Carrier,
     CarrierBook,
     CarrierSection,
@@ -56,6 +57,25 @@ def lever_covers(levers: list[Lever], key: str) -> str | None:
         lk = lever.key
         if key == lk or key.startswith(lk + ".") or lk.startswith(key + "."):
             return lk
+    return None
+
+
+def _key_matches(pattern: str, key: str) -> bool:
+    """A dotted entry key against a change key: a `<...>` segment matches any
+    one segment, and a prefix relation in either direction counts."""
+    want, have = pattern.split("."), key.split(".")
+    return all(
+        w == h or (w.startswith("<") and w.endswith(">"))
+        for w, h in zip(want, have, strict=False)
+    )
+
+
+def entry_covers(boundary: Sequence[BoundaryRung], key: str) -> str | None:
+    """The variant of the first ladder entry whose `config` names `key`, or None."""
+    for rung in boundary:
+        for pattern in rung.config or {}:
+            if _key_matches(pattern, key):
+                return rung.variant
     return None
 
 
@@ -115,9 +135,15 @@ def _check_carrier_citation(
         )
 
     lever = lever_covers(section.levers, change.key)
+    entry = None if lever else entry_covers(section.boundary, change.key)
     if lever:
         verdict.ok(
             "lever-match", f"{addr}: '{change.key}' covered by card lever '{lever}'"
+        )
+    elif entry:
+        verdict.ok(
+            "entry-match",
+            f"{addr}: '{change.key}' named in the config of ladder entry '{entry}'",
         )
     else:
         verdict.warn(

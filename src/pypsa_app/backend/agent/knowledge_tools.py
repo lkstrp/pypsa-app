@@ -99,7 +99,12 @@ def card_index(knowledge: Knowledge) -> str:
             for t in knowledge.topics()
         ],
         "Carriers": [
-            line(c, f"{c.id} [{c.book}]: {c.title} — {_trigger(c.summary)}")
+            line(
+                c,
+                f"{c.id} [{c.book}]: {c.title} → {c.part_of}"
+                if c.part_of
+                else f"{c.id} [{c.book}]: {c.title} — {_trigger(c.summary)}",
+            )
             for c in knowledge.carriers()
         ],
         "Methods": [
