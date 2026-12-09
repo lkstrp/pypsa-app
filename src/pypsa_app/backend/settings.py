@@ -25,7 +25,14 @@ from pydantic import (
     ValidationError,
     model_validator,
 )
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic.fields import FieldInfo
+from pydantic_settings import (
+    BaseSettings,
+    DotEnvSettingsSource,
+    EnvSettingsSource,
+    PydanticBaseSettingsSource,
+    SettingsConfigDict,
+)
 
 from knowledge import Registry, default_root
 
@@ -72,6 +79,32 @@ FEEDBACK_SINK_LOCAL_DEFAULT = "https://testbench.pypsa.org/api/feedback"
 def _feedback_sink_default(data: dict[str, Any]) -> str | None:
     """Local mode reports to the public console, server mode to nobody."""
     return FEEDBACK_SINK_LOCAL_DEFAULT if data["mode"] == "local" else None
+
+
+class _EmptyFeedbackSink(PydanticBaseSettingsSource):
+    """Keeps an empty FEEDBACK_SINK that `env_ignore_empty` would drop.
+
+    `source` reads the same env or dotenv files with empties kept; only an
+    empty feedback_sink is passed on, so it beats the mode default.
+    """
+
+    def __init__(
+        self,
+        settings_cls: type[BaseSettings],
+        source: EnvSettingsSource,
+    ) -> None:
+        super().__init__(settings_cls)
+        self._empty = source.env_vars.get("feedback_sink") == ""
+
+    def get_field_value(
+        self,
+        field: FieldInfo,  # noqa: ARG002
+        field_name: str,
+    ) -> tuple[Any, str, bool]:
+        return None, field_name, False
+
+    def __call__(self) -> dict[str, Any]:
+        return {"feedback_sink": ""} if self._empty else {}
 
 
 def _limit_default(name: str) -> Any:
@@ -141,6 +174,33 @@ class Settings(BaseSettings):
         env_ignore_empty=True,
         frozen=True,
     )
+
+    @classmethod
+    def settings_customise_sources(
+        cls,
+        settings_cls: type[BaseSettings],
+        init_settings: PydanticBaseSettingsSource,
+        env_settings: PydanticBaseSettingsSource,
+        dotenv_settings: PydanticBaseSettingsSource,
+        file_secret_settings: PydanticBaseSettingsSource,
+    ) -> tuple[PydanticBaseSettingsSource, ...]:
+        """Keep an empty FEEDBACK_SINK: it turns feedback off."""
+        env_file = cast("DotEnvSettingsSource", dotenv_settings).env_file
+        return (
+            init_settings,
+            env_settings,
+            _EmptyFeedbackSink(
+                settings_cls, EnvSettingsSource(settings_cls, env_ignore_empty=False)
+            ),
+            dotenv_settings,
+            _EmptyFeedbackSink(
+                settings_cls,
+                DotEnvSettingsSource(
+                    settings_cls, env_file=env_file, env_ignore_empty=False
+                ),
+            ),
+            file_secret_settings,
+        )
 
     # Application
     mode: Literal["local", "server"] = Field(

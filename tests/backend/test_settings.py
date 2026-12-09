@@ -1,5 +1,7 @@
 """Auth-related settings validation."""
 
+from pathlib import Path
+
 import pytest
 from pydantic import ValidationError
 
@@ -288,9 +290,34 @@ def test_feedback_sink_has_no_default_in_server_mode() -> None:
     assert s.feedback_enabled is False
 
 
-def test_empty_feedback_sink_turns_feedback_off() -> None:
-    s = Settings(mode="local", feedback_sink="")
+def test_empty_feedback_sink_turns_feedback_off(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("FEEDBACK_SINK", "")
+    assert Settings(mode="local").feedback_enabled is False
+
+
+def test_empty_feedback_sink_in_dotenv_turns_feedback_off(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.delenv("FEEDBACK_SINK", raising=False)
+    env_file = tmp_path / ".env"
+    env_file.write_text("FEEDBACK_SINK=\n")
+    s = Settings(mode="local", _env_file=env_file)  # type: ignore[call-arg]
     assert s.feedback_enabled is False
+
+
+def test_feedback_sink_env_overrides_dotenv(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    env_file = tmp_path / ".env"
+    env_file.write_text("FEEDBACK_SINK=https://console.example/api/feedback\n")
+    monkeypatch.setenv("FEEDBACK_SINK", "")
+    s = Settings(mode="local", _env_file=env_file)  # type: ignore[call-arg]
+    assert s.feedback_enabled is False
+    monkeypatch.delenv("FEEDBACK_SINK")
+    s = Settings(mode="local", _env_file=env_file)  # type: ignore[call-arg]
+    assert s.feedback_sink == "https://console.example/api/feedback"
 
 
 def test_feedback_pseudonymized_only_in_server_mode() -> None:
