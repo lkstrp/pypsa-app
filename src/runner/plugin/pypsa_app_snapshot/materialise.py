@@ -296,7 +296,7 @@ def _edited_paths(
     }
 
 
-def _write_marker(workdir: Path, version: int) -> None:
+def _write_marker(workdir: Path, version: int | None) -> None:
     marker = workdir / ".pypsa-app" / "state" / "snapshot.json"
     tmp = marker.with_suffix(".tmp")
     tmp.write_text(json.dumps({"version": version}))

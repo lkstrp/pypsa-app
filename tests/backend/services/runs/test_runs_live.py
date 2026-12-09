@@ -105,6 +105,7 @@ def test_a_terminal_run_that_settled_or_never_proposed_does_not_block_writes(
     require_workdir_writable(db, project)
 
 
+@pytest.mark.parametrize("settings_overrides", [{"mode": "local"}])
 def test_require_workdir_writable_refuses_while_a_proposal_is_pending(
     store_env,
 ) -> None:

@@ -252,7 +252,8 @@ class RowsFileStore:
         self,
         header: Header,  # noqa: ARG002
         files: list[FileRow],  # noqa: ARG002
-    ) -> tuple[int, bool, bool]:
+        entries: list[EntryRow],  # noqa: ARG002
+    ) -> Published:
         return self._refuse()
 
     @staticmethod

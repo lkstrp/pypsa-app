@@ -533,6 +533,7 @@ def _materialise_locked(
         return None
     objects = Path(tier_root(str(store_dir())))
     min_bytes = settings.store_lazy_min_bytes
+    optional: Callable[[FileRow], bool] | None
     if registered:
         # A registered folder holds copies only, and never a link or a file for a
         # retrieved row whose blob the cluster has not delivered.
@@ -559,9 +560,7 @@ def _materialise_locked(
         )
         # A retrieved row the cluster never delivered stays absent, an executable one
         # included: it is copied, so its missing blob would otherwise fail the fetch.
-        optional: Callable[[FileRow], bool] | None = (
-            None if settings.store_bucket_enabled else _retrieved_rows(retrieved)
-        )
+        optional = None if settings.store_bucket_enabled else _retrieved_rows(retrieved)
     return materialise(
         snap,
         workdir,

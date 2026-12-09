@@ -123,8 +123,10 @@ async def test_materialize_of_a_blob_the_store_lacks_is_not_found(door) -> None:
         await files.materialize(db, project, ["results/gone.nc"])
 
 
-def gone_link(project, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.fixture
+def gone_link(door) -> Iterator[None]:
     """A dangling tier link whose blob every source reports gone."""
+    _db, project = door
     link = project_dir(project) / "results/gone.nc"
     link.symlink_to(tier_object(Path(tier_root(str(store_dir()))), "f" * 64))
 
@@ -132,24 +134,26 @@ def gone_link(project, monkeypatch: pytest.MonkeyPatch) -> None:
         msg = "This file is no longer on the cluster"
         raise BlobGoneError(msg)
 
-    monkeypatch.setattr(tree, "_tier_fetcher", gone)
+    tree.register_tier_fetcher(gone)
+    yield
+    tree.register_tier_fetcher(hub.fetch_into_tier)
 
 
+@pytest.mark.usefixtures("gone_link")
 async def test_materialize_of_a_directory_holding_a_gone_blob_fails_blob_gone(
-    door, monkeypatch
+    door,
 ) -> None:
     db, project = door
-    gone_link(project, monkeypatch)
 
     with pytest.raises(BlobGoneError):
         await files.materialize(db, project, ["results"])
 
 
+@pytest.mark.usefixtures("gone_link")
 async def test_download_of_a_directory_holding_a_gone_blob_fails_blob_gone(
-    door, monkeypatch
+    door,
 ) -> None:
     db, project = door
-    gone_link(project, monkeypatch)
 
     with pytest.raises(BlobGoneError):
         await wd.workdir_download(db, project, "results")
