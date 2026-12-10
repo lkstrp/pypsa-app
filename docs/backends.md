@@ -119,6 +119,11 @@ into argparse defaults, so a run's `--set-resources` replaces the profile's `set
 list entirely, including its other keys. The app merges only its own two layers (the backend's
 `snakemake_args` and the run's), never the profile's.
 
+A run's cancel and usage reach only the allocations that run submitted. The Slurm executor
+names every allocation with its own run id, which the app's logger plugin records in the run's
+control directory. `scancel` and `sacct` then select by that job name, never by the mirror's
+WorkDir, which later runs of the same project share.
+
 ### Environment bootstrap
 
 The cluster account needs no pixi. A `slurm-ssh` backend runs over one ssh session through the same shell
@@ -526,8 +531,8 @@ in the app.
 The login node needs: a GNU userland (the status/tail probes use GNU-specific `stat -c`,
 `find -printf` and similar, not available on BSD/macOS), `setsid`, `rsync`, `curl`, `tar`,
 GNU `find`, `sha256sum`, `timeout`, hardlinks (`ln`) within `<remote_root>/.cache` for
-the output cache dedup pass, the Slurm client commands (`srun`, `squeue`,
-`scancel`, `sinfo`), a `remote_root` writable by `user`, and the Snakemake profile
+the output cache dedup pass, the Slurm client commands (`srun`, `scancel`,
+`sacct`, `sinfo`), a `remote_root` writable by `user`, and the Snakemake profile
 described above. No root access on the cluster is
 needed, and pixi need not be installed: the app bootstraps it.
 

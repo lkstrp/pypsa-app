@@ -37,7 +37,20 @@ pytestmark = pytest.mark.skipif(
 # --- terminate --------------------------------------------------------------
 
 
-async def test_terminate_scancels_the_mirrors_jobs_and_signals_the_group(
+RUN_UUID = "0f8e2a4c-1b3d-4e5f-8a9b-0c1d2e3f4a5b"
+OTHER_UUID = "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d"
+
+
+async def _record_runs(
+    transport: SlurmSshTransport, workdir: Path, job_id: str, *names: str
+) -> None:
+    await transport.write_file(
+        str(control.control_file(str(workdir), job_id, control.SLURM_RUNS_FILE)),
+        "".join(f"{name}\n" for name in names),
+    )
+
+
+async def test_terminate_scancels_the_runs_own_allocations_and_signals_the_group(
     make_transport: Callable[..., SlurmSshTransport],
     workdir: Path,
     shim_dir: Path,
@@ -48,17 +61,39 @@ async def test_terminate_scancels_the_mirrors_jobs_and_signals_the_group(
     await transport.write_file(
         str(control.control_file(str(workdir), JOB_ID, "pid")), str(live_group.pid)
     )
-    (shim_dir / "squeue.txt").write_text(f"12345 {mirror}\n67890 /some/other/dir\n")
+    await _record_runs(transport, workdir, JOB_ID, RUN_UUID, RUN_UUID)
+    # A later run in the same mirror records its own allocations.
+    await _record_runs(transport, workdir, "later-run", OTHER_UUID)
 
     assert await transport.terminate(JOB_ID, str(workdir)) is True
 
-    calls = (shim_dir / "calls.log").read_text()
-    assert "scancel 12345" in calls
-    assert "67890" not in calls
-    assert "squeue --user=u " in calls
+    scancels = [
+        line
+        for line in (shim_dir / "calls.log").read_text().splitlines()
+        if line.startswith("scancel ")
+    ]
+    assert scancels == [f"scancel --user=u --name={RUN_UUID}"]
     assert live_group.wait(timeout=5) != 0
     # A termination writes no marker, ShellBackend owns that.
     assert not (_rctl(mirror) / "cancelled").exists()
+
+
+async def test_terminate_without_recorded_allocations_scancels_nothing(
+    make_transport: Callable[..., SlurmSshTransport],
+    workdir: Path,
+    shim_dir: Path,
+    live_group: subprocess.Popen[bytes],
+) -> None:
+    transport = make_transport()
+    await transport.write_file(
+        str(control.control_file(str(workdir), JOB_ID, "pid")), str(live_group.pid)
+    )
+
+    assert await transport.terminate(JOB_ID, str(workdir)) is True
+
+    calls = (shim_dir / "calls.log").read_text().splitlines()
+    assert not [line for line in calls if line.startswith("scancel ")]
+    assert live_group.wait(timeout=5) != 0
 
 
 @pytest.fixture
@@ -96,31 +131,13 @@ async def test_terminate_without_a_user_asks_for_the_login_nodes_user(
     make_transport: Callable[..., SlurmSshTransport], workdir: Path, shim_dir: Path
 ) -> None:
     transport = make_transport(target=SshTarget(name="c", host="c"))
+    await _record_runs(transport, workdir, JOB_ID, RUN_UUID)
 
     assert await transport.terminate(JOB_ID, str(workdir)) is False
 
     user = os.environ.get("USER") or getpass.getuser()
-    assert f"squeue --user={user} " in (shim_dir / "calls.log").read_text()
-
-
-async def test_terminate_matches_a_symlinked_roots_resolved_path(
-    make_transport: Callable[..., SlurmSshTransport],
-    workdir: Path,
-    shim_dir: Path,
-    tmp_path: Path,
-) -> None:
-    real = tmp_path / "real"
-    real.mkdir()
-    link = tmp_path / "link"
-    link.symlink_to(real)
-    transport = make_transport(remote_root=str(link))
-    mirror = await transport.mirror(str(workdir))
-    Path(mirror).mkdir()
-    (shim_dir / "squeue.txt").write_text(f"12345 {os.path.realpath(mirror)}\n")
-
-    await transport.terminate(JOB_ID, str(workdir))
-
-    assert "scancel 12345" in (shim_dir / "calls.log").read_text()
+    expected = f"scancel --user={user} --name={RUN_UUID}"
+    assert expected in (shim_dir / "calls.log").read_text()
 
 
 async def test_terminate_without_a_pid_file_signals_nothing(
