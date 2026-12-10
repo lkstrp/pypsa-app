@@ -154,6 +154,8 @@ class TableSource:
             .reset_index()
             .rename(columns={value: VALUE})
         )
+        if query.scale is not None:
+            grouped[VALUE] *= query.scale
         require_within_row_limit(len(grouped))
         if query.series is not None:
             count = grouped[query.series].nunique()

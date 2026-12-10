@@ -5,8 +5,8 @@ import { CHART_PILL_HOVER_REVEAL_CLASSES, ChartPill, ChartView } from "@/feature
 import type { BoardFigure as Figure, ChartRenderResponse } from "@/lib/api/types"
 import { cn } from "@/lib/utils"
 
-const ORIGIN_LABEL: Record<Figure["origin"], string> = {
-  catalogue: "From the catalogue",
+/** A figure the board draws by default says nothing about where it came from. */
+const ORIGIN_LABEL: Partial<Record<Figure["origin"], string>> = {
   asked: "Asked for in chat",
   adjusted: "Adjusted in chat",
   added: "Added to the map",
@@ -50,7 +50,9 @@ export function BoardFigure({
         <div className="min-w-0">
           <h3 className="text-sm font-medium text-foreground">{figure.title}</h3>
           {figure.gist && <p className="text-sm text-muted-foreground">{figure.gist}</p>}
-          <p className="text-xs text-muted-foreground">{ORIGIN_LABEL[figure.origin]}</p>
+          {ORIGIN_LABEL[figure.origin] && (
+            <p className="text-xs text-muted-foreground">{ORIGIN_LABEL[figure.origin]}</p>
+          )}
         </div>
         {adjust}
       </header>

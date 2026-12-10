@@ -50,6 +50,11 @@ def project_dir(project: Project) -> Path:
     return settings.projects_path / str(project.id)
 
 
+def projects_dir() -> Path:
+    """The root the provisioned project workdirs live under (not created here)."""
+    return settings.projects_path
+
+
 def pixi_store_dir() -> Path:
     """The local-mode pixi directory (not created here), dot-prefixed like
     `snakemake_cache_dir`."""

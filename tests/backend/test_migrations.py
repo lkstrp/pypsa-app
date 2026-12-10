@@ -74,6 +74,22 @@ def test_a_database_at_the_root_upgrades_to_head(tmp_path: Path) -> None:
     verify_schema(get_engine())
 
 
+def test_a_database_left_at_0086_by_the_previous_build_upgrades_to_head(
+    tmp_path: Path,
+) -> None:
+    """0086 stays as released, so a deployed database gets the store-gc schema
+    from 0089 instead of failing the drift guard."""
+    settings_override(mode="local", data_dir=str(tmp_path))
+    command.upgrade(migrations._config(), "0086")
+    tables = set(inspect(get_engine()).get_table_names())
+    assert {"store_gc_candidates", "store_pending_uploads"}.isdisjoint(tables)
+
+    run_migrations()
+
+    assert _stamp(get_engine()) == _current_head()
+    verify_schema(get_engine())
+
+
 _REVISION = """\
 from alembic import op
 import sqlalchemy as sa
@@ -248,6 +264,7 @@ def test_the_revision_reproduces_the_store_pointer_table_and_token_column(
         "snapshot_id",
         "mtime_ns",
         "mode",
+        "last_used_at",
     }
     assert "store_token_hash" in {c["name"] for c in inspector.get_columns("runs")}
     unique = {

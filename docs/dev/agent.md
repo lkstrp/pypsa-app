@@ -104,7 +104,7 @@ stay typed. Each current family stands on at least one leg:
 | `skills` | always | Reliability-critical structured op: it loads a skill by name, adding it to the turn's skills. |
 | `subagents` | some registered subagent's requirements hold | Reliability-critical structured op: it runs an in-process subagent (`run_subagent`) and returns its typed output, with the child's tool events tagged on the turn's stream. |
 | diagnostician (subagent) | exec active | Reliability: the specialist behind `delegate` that diagnoses a failed run and applies a dry-run-checked config fix. |
-| bundle_reviewer (subagent) | exec active and the study skill loaded | Reliability, fresh context before an irreversible step: it reviews the study's bundle read-only and returns a typed `BundleReview`, which `submit_bundle` gates on. Request limit 24. |
+| bundle_reviewer (subagent) | exec active and the study skill loaded | Reliability, fresh context before an irreversible step: it reviews the study's bundle read-only and returns a typed `BundleReview`, which `submit_bundle` gates on. The study skill calls it once per bundle that is run, after the user chose Submit, so a draft the user does not run costs no review. Request limit 24. |
 
 ### Subagent topology
 
@@ -164,6 +164,20 @@ the user inputs as question drafts for `ask`; `get_topic_approach` returns the m
 model's configs with their runs, ranked by the quantities a topic needs, solved first, and says
 whether the project holds a run's files.
 
+A method card may name a `script`, a Python file beside the general card (plain file name,
+`^[a-z][a-z0-9_]*\.py$`) that computes the method's answer. It uses numpy and the standard
+library only, is typed like the rest of `src/knowledge`, and defines three constants:
+`INPUTS` (a topic's user-input key to the setting it fills), `QUANTITIES` (the quantity tables
+it reads) and `OUTPUTS` (each file it writes, `analysis/results/<file>`, with its columns). Its
+command line takes `--quantities`, `--inputs` and `--out`: the folder of the quantity tables,
+the JSON file of the user's settings and the folder for the results.
+`Knowledge.method_script(id)` returns the text and the constants, read from its source without running it;
+`get_method` reports the constants under `script`, never the text. `copy_analysis_code` (exec
+family) writes the file into the project as shipped, as `analysis/<script>`, together with the
+extraction program (`extraction_script`) for the quantities it reads or the ones named, and
+returns the command lines. `reference_errors` (`tests/support/card_checks.py`) holds a topic
+to the script of its analysis: user-input keys, quantities, deliverable files and columns.
+
 `src/knowledge/` is the reader. `Registry.open(root)` lists the model ids and
 `.knowledge(id | None)` returns a handle; `Policy.open(root)` is the policy door. Each returns nothing
 when its tree is absent, and a registry that fails its checks raises at open. A session binds one
@@ -189,6 +203,15 @@ A handle composes the two: a card's `text` is the general file, then the model f
 keep their `{"card": text}` shape. Listings return every general card with a `covered` flag, true when
 the bound model has a card for it. The card index lists only covered cards, and a turn without a
 handle sees no cards.
+
+A model carrier card may be a pointer, `part_of: <carrier>` and nothing else, when the model covers
+several general carriers with one mechanism: the composed card carries the target's section and text
+after one line naming it, and its index line ends in `→ <carrier>`. A carrier's ladder entry holds its
+content as data where it can: `config` (dotted key to value) on L0/L1, `edit` (`file`, `place`, or a
+list of them) on L2/L3, `nearest` (the route that does run) on L4/L5. An edit entry may also carry the
+`config` that goes with its edits; a bundle cites those keys at L1 of the same card, since a config
+change is justified by a config rung. `tests/knowledge/test_card_provenance.py` checks every such key
+and file against the pinned fork.
 
 `models/<id>/context/*.md` are instruction fragments. While the model is bound they are appended to
 the instructions after the card index, in file-name order.

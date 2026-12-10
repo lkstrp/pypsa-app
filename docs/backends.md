@@ -58,8 +58,10 @@ binaries (the `backend` Dockerfile stage installs `openssh-client` and `rsync` f
 | `user` | no | The ssh user. Absent, ssh's own config and default known_hosts decide, under `BatchMode`. |
 | `key_path` | no | Private key file used to authenticate. Absent, ssh's own config and default known_hosts decide, under `BatchMode`. A leading `~` expands on the app host, alongside `${VAR}`. |
 | `known_hosts` | no | A `known_hosts` file the connection is verified against (`StrictHostKeyChecking=yes`); an unknown or mismatched host key refuses the connection rather than prompting or trusting it. The hostname recorded in this file must match `host` exactly, since that is the name ssh looks up in it (for an ssh config alias, its `HostName`, see Local mode). Absent, ssh's own config and default known_hosts decide, under `BatchMode`. A leading `~` expands on the app host, alongside `${VAR}`. |
-| `remote_root` | no (default `~/pypsa-app`) | Directory on the login node under which each project workdir is mirrored, one subdirectory per workdir named `<basename>-<8 hex digest of the hub path>`, so two checkouts sharing a name never collide and a directory registered again at the same path reuses its mirror. A moved directory gets a fresh mirror, and the app never prunes the old one. An absolute path writable by the cluster account, or one starting with `~`: `~` is resolved once against the login node's home, and every command the app sends then quotes the resolved path. A relative path fails the file load. |
+| `remote_root` | no (default `~/pypsa-app`) | Directory on the login node under which each project workdir is mirrored, one subdirectory per workdir named `<basename>-<8 hex digest of the hub path>`, so two checkouts sharing a name never collide and a directory registered again at the same path reuses its mirror. A moved directory gets a fresh mirror, which the z3 sweep prunes once it is idle (see Eviction on the cluster). An absolute path writable by the cluster account, or one starting with `~`: `~` is resolved once against the login node's home, and every command the app sends then quotes the resolved path. A relative path fails the file load. |
 | `pixi_cache_dir` | no | Package cache for the install job. Absent, `<remote_root>/.cache/pixi`, on the same filesystem as the env store so pixi hardlinks packages into each environment. Override it only when that filesystem misbehaves with pixi's cache file locks. Absolute or `~`-rooted like `remote_root`. |
+| `cache_cap_mib` | no (default unbounded) | Cap in MiB on the blobs under `<remote_root>/.cache/objects`, the output cache's content. Above it the z3 sweep deletes the least recently used blobs until the rest fit. A blob linked from a mirror with a live run, or named by an undelivered `proposal.json`, is never deleted, even when that leaves the tier over the cap. |
+| `idle_days` | no (default `14`) | Days a blob, a mirror or a pixi environment may go unused before the z3 sweep removes it. The hub's own tier uses `STORE_SITE_IDLE_DAYS`. |
 | `snakemake_args` | no (default `[]`) | Extra Snakemake CLI arguments merged with the run's own. Sticky flags (`--set-resources`, `--set-threads`, `--set-scatter`, `--set-resource-scopes`, `--config`) merge per key, the run's value winning; everything else is passed through in order, the backend's ahead of the run's, after `--profile <name>`. The backend never injects `--executor slurm`, `--jobs N` or a partition or account itself; those come from the profile. A destructive or state-faking flag (`--unlock`, `--delete-*-output`, `--cleanup-*`, `--touch`, `--dry-run`, `--directory`) fails the file load; `--profile`, `--workflow-profile`, `--executor`, `--configfile` and `--logger`, which a run request may not carry, stay the backend's to set here. |
 | `profile` | no (default `slurm`) | Name of the Snakemake profile on the cluster account, passed to Snakemake as `--profile <name>`. Resolved on the login node as `~/.config/snakemake/<name>` (honouring `XDG_CONFIG_HOME`), then `/etc/xdg/snakemake/<name>`; the first directory holding a `config.v8+.yaml` or `config.yaml` wins, `config.v8+.yaml` first as Snakemake 8 does. A profile shipped in the workflow goes through `snakemake_args: ["--workflow-profile", ...]` instead. See Snakemake profile below. |
 | `default` | no (default `false`) | Marks the backend a run lands on when the request names none, on at most one entry. Without it, a run with several non-local backends must name one (see Choosing a backend from chat). |
@@ -315,6 +317,30 @@ it submits a job.
 
 Hub-side hashing reads a file's pointer first, and a link into `<remote_root>/.cache/objects` names its
 own hash, so both serve the mirror links into the cache.
+
+#### Eviction on the cluster
+
+The hub's site sweep (see [workdirs.md](workdirs.md#eviction-and-retention)) also sweeps each
+active `slurm-ssh` login node, once per pass and per backend, over one ssh command that runs a
+POSIX `sh` script. The login node needs no python. The worker writes a plan file with the live
+mirrors and the lock hashes of the hub's project workdirs, and the script applies the same rules
+as the hub: an object's last use is the later of its record under `.cache/uses/` and its ctime,
+idle objects go first, then the least recently used down to `cache_cap_mib`.
+
+- **Blobs** under `.cache/objects`. A deleted blob takes its `.cache/index` pointer and the
+  output cache file that shared its inode. Blobs linked from a live mirror (directly or through
+  a pointer) and blobs named by an undelivered `proposal.json` under any mirror's
+  `.pypsa-app/runs/*/` are kept.
+- **Mirrors** `<remote_root>/<name>-<digest>`, removed when idle for `idle_days`. A mirror of a
+  workdir with a run that is not settled or not yet published, a run control directory without
+  an exit code, or an undelivered proposal is never removed.
+- **Environments** `<remote_root>/envs/<hash>`, removed when no project's current lock hash names
+  them and their `ready` file is idle for `idle_days`. The script takes the install lock first,
+  so an install in progress is never cut. When a project's lock cannot be read, no environment
+  is removed.
+
+A blob that a later run needs is regenerated by that run. A failing backend is logged and does
+not stop the others.
 
 #### The shared tier
 

@@ -29,7 +29,8 @@ serialises to equal bytes.
 import json
 import uuid
 from collections.abc import Mapping, Sequence
-from datetime import datetime
+from dataclasses import dataclass
+from datetime import UTC, datetime
 
 from pypsa_app.backend.bucket.client import Bucket
 
@@ -83,3 +84,144 @@ def write_snapshot_index(
     doc = {**header, "files": _sorted(files), "entries": _sorted(entries)}
     key = snapshot_index_key(str(header["project_id"]), int(str(header["version"])))
     bucket.put_bytes(key, _dump(doc))
+
+
+@dataclass(frozen=True)
+class IndexFile:
+    """One file entry of an index object."""
+
+    path: str
+    hash: str
+    size: int
+    mtime_ns: int | None = None
+    mode: int | None = None
+
+
+@dataclass(frozen=True)
+class IndexEntry:
+    """One folder or link entry of a snapshot index object."""
+
+    path: str
+    kind: str
+    target: str | None = None
+    mtime_ns: int | None = None
+    mode: int | None = None
+
+
+@dataclass(frozen=True)
+class PointerDoc:
+    """A parsed pointer index object."""
+
+    tier: str
+    key: str
+    run_id: uuid.UUID | None
+    created_at: datetime
+    files: list[IndexFile]
+
+
+@dataclass(frozen=True)
+class SnapshotDoc:
+    """A parsed snapshot index object."""
+
+    project_id: uuid.UUID
+    version: int
+    bundle_hash: str | None
+    refs_digest: str | None
+    origin_url: str | None
+    pinned_ref: str | None
+    base_version: int
+    run_id: uuid.UUID | None
+    message_id: uuid.UUID | None
+    cause: str
+    created_at: datetime
+    files: list[IndexFile]
+    entries: list[IndexEntry]
+
+
+def _opt_uuid(value: object) -> uuid.UUID | None:
+    return None if value is None else uuid.UUID(str(value))
+
+
+def _opt_int(value: object) -> int | None:
+    return None if value is None else int(str(value))
+
+
+def _opt_str(value: object) -> str | None:
+    return None if value is None else str(value)
+
+
+def _utc_naive(value: str) -> datetime:
+    parsed = datetime.fromisoformat(value)
+    if parsed.tzinfo is not None:
+        parsed = parsed.astimezone(UTC).replace(tzinfo=None)
+    return parsed
+
+
+def _files(raw: object) -> list[IndexFile]:
+    if not isinstance(raw, list):
+        msg = "files is not a list"
+        raise TypeError(msg)
+    return [
+        IndexFile(
+            path=str(f["path"]),
+            hash=str(f["hash"]),
+            size=int(f["size"]),
+            mtime_ns=_opt_int(f.get("mtime_ns")),
+            mode=_opt_int(f.get("mode")),
+        )
+        for f in raw
+    ]
+
+
+def _entries(raw: object) -> list[IndexEntry]:
+    if not isinstance(raw, list):
+        msg = "entries is not a list"
+        raise TypeError(msg)
+    return [
+        IndexEntry(
+            path=str(e["path"]),
+            kind=str(e["kind"]),
+            target=_opt_str(e.get("target")),
+            mtime_ns=_opt_int(e.get("mtime_ns")),
+            mode=_opt_int(e.get("mode")),
+        )
+        for e in raw
+    ]
+
+
+def parse_pointer_index(data: bytes) -> PointerDoc:
+    """Parse a pointer index object, raising ``ValueError`` when it is malformed."""
+    try:
+        doc = json.loads(data)
+        return PointerDoc(
+            tier=str(doc["tier"]),
+            key=str(doc["key"]),
+            run_id=_opt_uuid(doc.get("run_id")),
+            created_at=_utc_naive(doc["created_at"]),
+            files=_files(doc["files"]),
+        )
+    except (KeyError, TypeError, AttributeError) as exc:
+        raise ValueError(str(exc)) from exc
+
+
+def parse_snapshot_index(data: bytes) -> SnapshotDoc:
+    """Parse a snapshot index object, raising ``ValueError`` when it is malformed."""
+    try:
+        doc = json.loads(data)
+        return SnapshotDoc(
+            project_id=uuid.UUID(str(doc["project_id"])),
+            version=int(doc["version"]),
+            bundle_hash=_opt_str(doc.get("bundle_hash")),
+            refs_digest=_opt_str(doc.get("refs_digest")),
+            origin_url=_opt_str(doc.get("origin_url")),
+            pinned_ref=_opt_str(doc.get("pinned_ref")),
+            base_version=int(doc["base_version"]),
+            run_id=_opt_uuid(doc.get("run_id")),
+            message_id=_opt_uuid(doc.get("message_id")),
+            cause=str(doc["cause"]),
+            created_at=_utc_naive(doc["created_at"]),
+            files=_files(doc["files"]),
+            entries=_entries(doc.get("entries", [])),
+        )
+    except (KeyError, TypeError, AttributeError) as exc:
+        raise ValueError(str(exc)) from exc

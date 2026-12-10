@@ -2,15 +2,20 @@
 execution:
 - kind: config
   key: snapshots.start
-  value: '2010-01-01'
-  note: 'with snapshots.end ''2011-01-01'' and inclusive left: one full year. 2010
+  value: '2010-01-01 00:00'
+  note: 'Tested on nwe-power-50 (2026-12-09) with the next three entries and load.fixed_year
+    2013: builds and solves in about an hour on z3 (every renewable profile rebuilt);
+    onshore wind''s mean capacity factor 0.262 (2013) to 0.239 (2010), system cost 40.8
+    to 43.3 bn EUR/a. With snapshots.end ''2010-12-31 23:00'': one full year. 2010
     is the archived cold-winter year; pick from the archived list only. Read by every
     horizon-free rule, so it holds for the base config and forces an unshared chain
     when varied per scenario.'
 - kind: config
   key: snapshots.end
-  value: '2011-01-01'
-  note: the day after the last snapshot (inclusive left).
+  value: '2010-12-31 23:00'
+  note: the last hour of the year. At this pin the config validation refuses an
+    end without a time and the old inclusive key is gone, so ''2011-01-01'' fails
+    before any rule runs.
 - kind: config
   key: atlite.default_cutout
   value: europe-2010-sarah3-era5
@@ -20,8 +25,9 @@ execution:
 - kind: config
   key: load.fixed_year
   value: false
-  note: 'shipped false: demand follows the weather year. Set to a year (e.g. 2013)
-    to keep the demand profile fixed and isolate the supply-side weather effect.'
+  note: 'shipped false: demand follows the weather year. Set to a year (2013, the
+    year nwe-power-50 runs) to keep the demand profile fixed and isolate the supply-side
+    weather effect; the tested route did.'
 - kind: invocation
   note: no target changes. The year is n.snapshots[0].year; compare years on the same
     numbers (system cost, firm capacity built, storage energy, unserved energy with
@@ -48,7 +54,7 @@ success_metric:
 
 ## What
 
-Every renewable profile, heat demand and hydro inflow in pypsa-eur comes from one atlite cutout, and the year is set in two places that must move together: the top-level snapshots block (start, end, inclusive) and atlite.default_cutout, which rules/common.smk:input_cutout hands to rules/build_electricity.smk:build_renewable_profiles, the hydro inflow and the heat demand and temperature rules. The archived cutouts (data.cutout.source archive, fetched by the retrieve rule) exist for the years 1995, 1996, 2008, 2009, 2010, 2012, 2013, 2019, 2020, 2021, 2023, 2024 and 2025 as europe-<year>-sarah3-era5, each about 6 GB; any other year needs a CDS build (data.cutout.source build) that is out of a study's budget. Demand follows the weather year too (load profiles are read for the snapshot year) unless load.fixed_year pins it. Both keys are read by horizon-free rules, so a weather year is a full rebuild of the pre-compose chain: under shared resources a scenario that changes snapshots cannot share the base stack, and the app's harness turns sharing off for it, so a two-year comparison costs two complete chains (correct, and the reason to keep the cluster count and the resolution modest). The data block is global to a submission, so the cutout source is the same for every scenario.
+Every renewable profile, heat demand and hydro inflow in pypsa-eur comes from one atlite cutout, and the year is set in two places that must move together: the top-level snapshots block (start and end, both with an hour) and atlite.default_cutout, which rules/common.smk:input_cutout hands to rules/build_electricity.smk:build_renewable_profiles, the hydro inflow and the heat demand and temperature rules. The archived cutouts (data.cutout.source archive, fetched by the retrieve rule) exist for the years 1995, 1996, 2008, 2009, 2010, 2012, 2013, 2019, 2020, 2021, 2023, 2024 and 2025 as europe-<year>-sarah3-era5, each about 6 GB; any other year needs a CDS build (data.cutout.source build) that is out of a study's budget. Demand follows the weather year too (load profiles are read for the snapshot year) unless load.fixed_year pins it. Both keys are read by horizon-free rules, so a weather year is a full rebuild of the pre-compose chain: under shared resources a scenario that changes snapshots cannot share the base stack, and the app's harness turns sharing off for it, so a two-year comparison costs two complete chains (correct, and the reason to keep the cluster count and the resolution modest). The data block is global to a submission, so the cutout source is the same for every scenario.
 
 ## Notes
 
