@@ -6,12 +6,12 @@ import json
 import logging
 import shutil
 import uuid
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING
 
 from pypsa_app.backend.bucket import bucket
 from pypsa_app.backend.bucket.tiered import TieredStore
-from pypsa_app.backend.errors import ConflictError, ErrorCode
+from pypsa_app.backend.errors import ConflictError, ErrorCode, NotFoundError
 from pypsa_app.backend.settings import settings
 from pypsa_app.backend.workdir.record import (
     RECORD_SUFFIX,
@@ -176,6 +176,23 @@ def app_dir(project: Project) -> Path:
     return project_dir(project) / APP_DIR
 
 
+def app_dir_file(project: Project, rel_path: str) -> Path | None:
+    """The file a workdir-relative key under the app dir names, None when the key is
+    not under it.
+
+    Raises NotFoundError when the key is missing or resolves outside the app dir.
+    """
+    parts = PurePosixPath(rel_path).parts
+    if parts[:1] != (APP_DIR,) or len(parts) == 1:
+        return None
+    root = app_dir(project).resolve()
+    path = (project_dir(project) / rel_path).resolve()
+    if ".." in parts or not path.is_relative_to(root) or not path.is_file():
+        msg = f"No app file at {rel_path}"
+        raise NotFoundError(msg)
+    return path
+
+
 _IDENTITY_NAME = "project.json"
 
 
@@ -229,6 +246,19 @@ SESSION_RUNS_DIR = "runs"
 def study_run_configfile(session_id: uuid.UUID, run_id: uuid.UUID) -> str:
     """The workdir-relative path of a study run's folded config."""
     return f"{APP_DIR}/sessions/{session_id}/{SESSION_RUNS_DIR}/{run_id}/config.yaml"
+
+
+def is_study_run_configfile(rel_path: str) -> bool:
+    """Whether a workdir-relative key has the shape `study_run_configfile` builds."""
+    match PurePosixPath(rel_path).parts:
+        case (app, "sessions", session, runs, run, "config.yaml"):
+            return (
+                app == APP_DIR
+                and runs == SESSION_RUNS_DIR
+                and ".." not in (session, run)
+            )
+        case _:
+            return False
 
 
 def study_run_config_file(

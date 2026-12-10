@@ -244,6 +244,19 @@ async def test_submit_bundle_halts_the_turn_on_the_monitor(
     assert deps.halt == f"monitor {MONITOR_ID} armed on run bundle-o1"
 
 
+async def test_submit_bundle_passes_the_named_backend(
+    env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    *_rest, deps = env
+    submit = stub_service(
+        monkeypatch, turn_actions, "submit_session_bundle", returns=SUCCESS
+    )
+
+    await study_tools.submit_bundle(run_context(deps), backend="hpc")
+
+    assert submit.kwargs == {"backend": "hpc", "require_review": False}
+
+
 async def test_submit_bundle_requires_review_when_exec_is_on(
     env, monkeypatch: pytest.MonkeyPatch
 ) -> None:
