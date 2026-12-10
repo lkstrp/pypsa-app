@@ -48,4 +48,21 @@ describe("ChatPane markdown", () => {
     )
     expect(document.querySelector('[data-streamdown="code-block-download-button"]')).toBeNull()
   })
+
+  it("draws an image written as a workdir path from the project's workdir", async () => {
+    setup({
+      messages: [
+        assistantMessage({
+          parts: {
+            version: 1,
+            parts: [{ type: "text", text: "![The proposed cable](figures/cable.png)\n" }],
+          },
+        }),
+      ],
+    })
+
+    const image = await screen.findByAltText("The proposed cable")
+    expect(image.getAttribute("src")).toBe("/api/v1/projects/p1/workdir/figures/cable.png")
+    expect(screen.queryByText(/Image blocked/)).toBeNull()
+  })
 })

@@ -21,6 +21,7 @@ from .rules import (
     is_excluded,
     link_destination,
 )
+from .uses import touch_use
 from .walk import (
     fs_now_ns,
     hash_file,
@@ -66,6 +67,7 @@ def fetch_blob(store: SnapshotStore, tier: Path, digest: str, size: int | None) 
         tmp.chmod(0o444)
         os.utime(tmp, ns=(OLD_MTIME_NS, OLD_MTIME_NS))
         tmp.replace(dest)
+        touch_use(tier, digest)
     finally:
         tmp.unlink(missing_ok=True)
 
@@ -143,6 +145,7 @@ def _place(row: FileRow, workdir: Path, tier: Path, *, copy: bool) -> None:
     elif dest.is_dir():
         shutil.rmtree(dest)
     dest.parent.mkdir(parents=True, exist_ok=True)
+    touch_use(tier, row.hash)
     blob = tier_object(tier, row.hash)
     if copy:
         shutil.copyfile(blob, dest)
@@ -210,6 +213,7 @@ def _adopt(row: FileRow, workdir: Path, tier: Path) -> bool:
     dest = tier_object(tier, row.hash)
     dest.parent.mkdir(parents=True, exist_ok=True)
     if dest.exists():
+        touch_use(tier, row.hash)
         return True
     fd, name = tempfile.mkstemp(dir=dest.parent, prefix=".adopt-")
     os.close(fd)
@@ -221,6 +225,7 @@ def _adopt(row: FileRow, workdir: Path, tier: Path) -> bool:
         tmp.replace(dest)
     finally:
         tmp.unlink(missing_ok=True)
+    touch_use(tier, row.hash)
     return True
 
 

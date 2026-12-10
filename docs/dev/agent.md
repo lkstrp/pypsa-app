@@ -104,7 +104,7 @@ stay typed. Each current family stands on at least one leg:
 | `skills` | always | Reliability-critical structured op: it loads a skill by name, adding it to the turn's skills. |
 | `subagents` | some registered subagent's requirements hold | Reliability-critical structured op: it runs an in-process subagent (`run_subagent`) and returns its typed output, with the child's tool events tagged on the turn's stream. |
 | diagnostician (subagent) | exec active | Reliability: the specialist behind `delegate` that diagnoses a failed run and applies a dry-run-checked config fix. |
-| bundle_reviewer (subagent) | exec active and the study skill loaded | Reliability, fresh context before an irreversible step: it reviews the study's bundle read-only and returns a typed `BundleReview`, which `submit_bundle` gates on. Request limit 24. |
+| bundle_reviewer (subagent) | exec active and the study skill loaded | Reliability, fresh context before an irreversible step: it reviews the study's bundle read-only and returns a typed `BundleReview`, which `submit_bundle` gates on. The study skill calls it once per bundle that is run, after the user chose Submit, so a draft the user does not run costs no review. Request limit 24. |
 
 ### Subagent topology
 

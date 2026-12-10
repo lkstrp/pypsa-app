@@ -52,7 +52,7 @@ writes the image into the project with Python, under `figures/`, and embeds it a
 relative path resolves against the report's project directory, and the image displays inline
 under the project's access rules. PNG, JPEG, GIF and WebP display; an SVG still downloads,
 and an absolute `https://` image renders as before. A missing file shows as a broken image
-with its caption.
+with its caption. The same line in a chat reply displays the image the same way.
 
 Files that live only on a compute cluster are visible to the assistant. It reads one of
 up to 1 MiB without asking, fetching it to the project on the way. Larger files and whole

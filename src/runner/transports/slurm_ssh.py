@@ -39,13 +39,19 @@ from runner.transports.mirror_hashes import (
     parse_pointers,
 )
 from runner.transports.sacct import SACCT_FIELDS, parse_sacct
+from runner.transports.site_sweep import parse_report as parse_sweep_report
+from runner.transports.site_sweep import (
+    plan_text,
+    sweep_command,
+)
 from runner.transports.ssh import DEFAULT_RUN_TIMEOUT, PROBE_TIMEOUT
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Sequence
+    from collections.abc import Callable, Collection, Sequence
 
     from runner.contentstore import Store
     from runner.models import JobCreate, UsageSample
+    from runner.transports.site_sweep import SweepReport
     from runner.transports.ssh import SshSession
 
 __all__ = [
@@ -92,8 +98,13 @@ _TODO_FILE = "index-todo"
 _OUTPUT_CACHE = ".cache/output-cache"
 # The dedup pass's pointer tree, beside the engine's directory.
 _CACHE_INDEX = ".cache/index"
+_SWEEP_PLAN = ".cache/sweep-plan"
 _CACHE_OBJECTS = ".cache/objects"
 _CACHE_MEMO = ".cache/pypsa-app-hashes.tsv"
+# The cluster's cached outputs are read-only blobs behind links. `--copy-links`
+# would bring that mode to the hub and the next push back to the mirror as a plain
+# file, which Snakemake refuses to overwrite ("write-protected output files").
+_OWNER_WRITABLE = "--chmod=Fu+w"
 _INDEX_TIMEOUT = 600.0
 _FETCH_TIMEOUT = 3600.0
 _PROGRESS_INTERVAL = 1.0
@@ -610,6 +621,7 @@ class SlurmSshTransport(Transport):
         args = [
             "-a",
             "--delete",
+            _OWNER_WRITABLE,
             # Absolute links go as their referent, git's relative ones stay.
             "--copy-unsafe-links",
             *[f"--exclude={p}" for p in (*SYNC_EXCLUDES, *self._sync_excludes)],
@@ -703,6 +715,7 @@ class SlurmSshTransport(Transport):
             "--itemize-changes",
             "-vv",
             "--copy-links",
+            _OWNER_WRITABLE,
             *[f"--exclude={p}" for p in (*PULL_EXCLUDES, *self._sync_excludes)],
             *[f"--exclude={p}" for p in retrieved],
         ]
@@ -796,6 +809,51 @@ class SlurmSshTransport(Transport):
             )
         else:
             logger.info("output cache dedup pass: %s", report)
+
+    async def sweep(
+        self,
+        protect_mirrors: Collection[str],
+        keep_envs: Collection[str] | None,
+        budget: float,
+        *,
+        cap_bytes: int | None = None,
+        idle_days: int = 14,
+    ) -> SweepReport:
+        """Evict idle blobs, mirrors and envs on the login node within `budget`.
+
+        `protect_mirrors` are the `mirror()` paths of workdirs with a live run.
+        `keep_envs` are the lock hashes no env may be dropped for, None keeps every
+        env. A failure is raised.
+        """
+        root = await self.remote_root()
+        plan = f"{root}/{_SWEEP_PLAN}"
+        await self.write_file(
+            plan,
+            plan_text(
+                sorted(protect_mirrors),
+                None if keep_envs is None else sorted(keep_envs),
+            ),
+        )
+        result = await self._session.run(
+            sweep_command(
+                root,
+                plan,
+                budget=budget,
+                cap_bytes=cap_bytes,
+                idle_days=idle_days,
+                now=int(time.time()),
+            ),
+            check=False,
+            timeout=budget + _SSH_MARGIN,
+        )
+        report = parse_sweep_report(result.stdout)
+        if result.exit_status not in {0, _TIMEOUT_EXIT}:
+            msg = (
+                f"the site sweep exited {result.exit_status}: "
+                f"{result.stderr.strip()[-_FAILURE_TAIL:]}"
+            )
+            raise TransportError(msg)
+        return report
 
     async def _hashes(
         self, workdir: str, mirror: str, listed: list[Listed], hash_budget: float
