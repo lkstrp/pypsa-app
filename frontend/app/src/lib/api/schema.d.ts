@@ -2718,6 +2718,8 @@ export interface components {
             /** Status */
             status: number;
         };
+        /** @enum {string} */
+        AreaRole: "water" | "forest" | "builtUp";
         /**
          * AskPart
          * @description A batch of questions, drawn as cards after the assistant's text.
@@ -3211,6 +3213,7 @@ export interface components {
             definition: components["schemas"]["ChartDefinition"];
             /** Directive */
             directive: string;
+            ground?: components["schemas"]["MapContext"] | null;
             lint: components["schemas"]["ChartLint"];
             /** Networks */
             networks: components["schemas"]["ChartNetwork"][];
@@ -4417,6 +4420,8 @@ export interface components {
         JsonValue: string | number | boolean | components["schemas"]["JsonValue"][] | {
             [key: string]: components["schemas"]["JsonValue"];
         } | null;
+        /** @enum {string} */
+        LineRole: "river" | "trunk" | "motorway" | "rail" | "coast" | "stateBorder" | "countryBorder";
         /**
          * ListMeta
          * @description List endpoint metadata: pagination offsets and counts.
@@ -4440,6 +4445,48 @@ export interface components {
             identifier: string;
             /** Password */
             password: string;
+        };
+        /**
+         * MapContext
+         * @description What a map stands on, read from OpenStreetMap vector tiles for `bbox`:
+         *     water and land cover, rivers, roads, rail, the coast, borders and towns.
+         */
+        MapContext: {
+            /**
+             * Areas
+             * @description One GeoJSON geometry per role, in lon/lat.
+             */
+            areas: {
+                [key: string]: {
+                    [key: string]: unknown;
+                };
+            };
+            /** Bbox */
+            bbox: [
+                number,
+                number,
+                number,
+                number
+            ];
+            /**
+             * Credit
+             * @description Whom the map credits; the licences ask it.
+             */
+            credit: string;
+            /**
+             * Lines
+             * @description Polylines of lon/lat pairs per role.
+             */
+            lines: {
+                [key: string]: number[][][];
+            };
+            /** Places */
+            places: components["schemas"]["MapPlace"][];
+            /**
+             * Zoom
+             * @description The tile zoom it was read at; sets line weights.
+             */
+            zoom: number;
         };
         /** MapConversion */
         MapConversion: {
@@ -4526,6 +4573,23 @@ export interface components {
             x: number[];
             /** Y */
             y: number[];
+        };
+        /**
+         * MapPlace
+         * @description A town a map labels, with the weight its label carries.
+         */
+        MapPlace: {
+            /** Lat */
+            lat: number;
+            /** Lon */
+            lon: number;
+            /** Name */
+            name: string;
+            /**
+             * Tier
+             * @description 0 a capital, 1 a major city, 2 a city, 3 a town.
+             */
+            tier: number;
         };
         /**
          * MapSnapshotsResponse

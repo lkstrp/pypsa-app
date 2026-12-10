@@ -51,11 +51,11 @@ def test_the_same_version_hits_the_cache_and_a_changed_version_misses() -> None:
     assert calls == ["first", "changed"]
 
 
-def test_the_key_hashes_the_salt_the_definition_and_the_version() -> None:
+def test_the_key_hashes_the_salt_the_definition_the_version_and_the_tiles() -> None:
     dump = {"source": "table"}
     digest = hashlib.sha256(
-        json.dumps([ENGINE_SALT, dump, "v1"], sort_keys=True).encode()
+        json.dumps([ENGINE_SALT, dump, "v1", "none"], sort_keys=True).encode()
     ).hexdigest()
 
     assert cache_key(dump, "v1") == f"chart:{digest}"
-    assert ENGINE_SALT == "12"
+    assert ENGINE_SALT == "13"

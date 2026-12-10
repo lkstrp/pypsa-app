@@ -1355,6 +1355,14 @@
     "title": "ApiFailure",
     "type": "object"
    },
+   "AreaRole": {
+    "enum": [
+     "water",
+     "forest",
+     "builtUp"
+    ],
+    "type": "string"
+   },
    "AskPart": {
     "description": "A batch of questions, drawn as cards after the assistant's text.",
     "properties": {
@@ -2594,6 +2602,16 @@
      "directive": {
       "title": "Directive",
       "type": "string"
+     },
+     "ground": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/MapContext"
+       },
+       {
+        "type": "null"
+       }
+      ]
      },
      "lint": {
       "$ref": "#/components/schemas/ChartLint"
@@ -5535,6 +5553,18 @@
      }
     ]
    },
+   "LineRole": {
+    "enum": [
+     "river",
+     "trunk",
+     "motorway",
+     "rail",
+     "coast",
+     "stateBorder",
+     "countryBorder"
+    ],
+    "type": "string"
+   },
    "ListMeta": {
     "description": "List endpoint metadata: pagination offsets and counts.",
     "properties": {
@@ -5585,6 +5615,90 @@
      "password"
     ],
     "title": "LoginRequest",
+    "type": "object"
+   },
+   "MapContext": {
+    "description": "What a map stands on, read from OpenStreetMap vector tiles for `bbox`:\nwater and land cover, rivers, roads, rail, the coast, borders and towns.",
+    "properties": {
+     "areas": {
+      "additionalProperties": {
+       "additionalProperties": true,
+       "type": "object"
+      },
+      "description": "One GeoJSON geometry per role, in lon/lat.",
+      "propertyNames": {
+       "$ref": "#/components/schemas/AreaRole"
+      },
+      "title": "Areas",
+      "type": "object"
+     },
+     "bbox": {
+      "maxItems": 4,
+      "minItems": 4,
+      "prefixItems": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "number"
+       },
+       {
+        "type": "number"
+       },
+       {
+        "type": "number"
+       }
+      ],
+      "title": "Bbox",
+      "type": "array"
+     },
+     "credit": {
+      "description": "Whom the map credits; the licences ask it.",
+      "title": "Credit",
+      "type": "string"
+     },
+     "lines": {
+      "additionalProperties": {
+       "items": {
+        "items": {
+         "items": {
+          "type": "number"
+         },
+         "type": "array"
+        },
+        "type": "array"
+       },
+       "type": "array"
+      },
+      "description": "Polylines of lon/lat pairs per role.",
+      "propertyNames": {
+       "$ref": "#/components/schemas/LineRole"
+      },
+      "title": "Lines",
+      "type": "object"
+     },
+     "places": {
+      "items": {
+       "$ref": "#/components/schemas/MapPlace"
+      },
+      "title": "Places",
+      "type": "array"
+     },
+     "zoom": {
+      "description": "The tile zoom it was read at; sets line weights.",
+      "title": "Zoom",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "bbox",
+     "zoom",
+     "areas",
+     "lines",
+     "places",
+     "credit"
+    ],
+    "title": "MapContext",
     "type": "object"
    },
    "MapConversion": {
@@ -5905,6 +6019,38 @@
      "v_nom"
     ],
     "title": "MapLocations",
+    "type": "object"
+   },
+   "MapPlace": {
+    "description": "A town a map labels, with the weight its label carries.",
+    "properties": {
+     "lat": {
+      "title": "Lat",
+      "type": "number"
+     },
+     "lon": {
+      "title": "Lon",
+      "type": "number"
+     },
+     "name": {
+      "title": "Name",
+      "type": "string"
+     },
+     "tier": {
+      "description": "0 a capital, 1 a major city, 2 a city, 3 a town.",
+      "maximum": 3.0,
+      "minimum": 0.0,
+      "title": "Tier",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "name",
+     "lon",
+     "lat",
+     "tier"
+    ],
+    "title": "MapPlace",
     "type": "object"
    },
    "MapSnapshotsResponse": {

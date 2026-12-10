@@ -18,6 +18,7 @@ from pypsa_app.backend.schemas.directive import chart_directive
 from pypsa_app.backend.services.charts.bind import bind, materialize, materialize_now
 from pypsa_app.backend.services.charts.cache import cached_payload
 from pypsa_app.backend.services.charts.definition import parse_definition
+from pypsa_app.backend.services.charts.osm import OFFLINE_NOTE
 from pypsa_app.backend.services.charts.registry import (
     lint_of,
     render_definition,
@@ -80,6 +81,7 @@ def render_cached(definition: ChartDefinition, bound: Bound) -> ChartPayload:
         cache_dump(definition),
         bound.version,
         lambda: render_definition(definition, bound),
+        keep=lambda payload: OFFLINE_NOTE not in payload.notes,
     )
     return with_style_lines(payload, definition)
 
@@ -132,6 +134,7 @@ def chart_response(
         carriers=payload.carriers,
         reference=payload.reference,
         ordinal=payload.ordinal,
+        ground=payload.ground,
         networks=networks,
         title=getattr(query, "title", None) or payload.title or title_of(definition),
         credit=getattr(query, "credit", None),
