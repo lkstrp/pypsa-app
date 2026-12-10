@@ -35,11 +35,14 @@ def record_pending(
     run_id: uuid.UUID,
     *,
     check: Iterable[str] = (),
+    objects: bool = False,
 ) -> set[str]:
     """Record one (digest, run) row per digest, keeping an existing one.
 
     Claims the digests from the collector in the same transaction and returns
-    those of ``check`` whose blob is gone from the bucket. Only they are headed.
+    those of ``check`` whose blob is gone from the bucket. Only they are headed,
+    by their single object alone with ``objects`` (upload parts), so a digest
+    held only as a chunk list counts as gone.
     """
     wanted = set(digests)
     if not wanted:
@@ -58,7 +61,7 @@ def record_pending(
                 db.add(StorePendingUpload(digest=digest, run_id=run_id))
         except IntegrityError:
             continue  # a concurrent presign recorded the same row
-    sizes = claim_digests(db, bucket, wanted, check=check)
+    sizes = claim_digests(db, bucket, wanted, check=check, objects=objects)
     db.commit()
     return {d for d, size in sizes.items() if size is None}
 
@@ -69,6 +72,7 @@ def claim_digests(
     digests: Iterable[str | None],
     *,
     check: Iterable[str] | None = None,
+    objects: bool = False,
 ) -> dict[str, int | None]:
     """Take these blobs out of the collector's reach, in the caller's transaction.
 
@@ -77,7 +81,8 @@ def claim_digests(
     deleting its blob, so on Postgres this waits for a delete in flight and, once
     the caller commits, the collector finds the row gone and skips. Returns the
     blob size of each digest in ``check`` (every digest by default), None for a
-    blob the collector already deleted.
+    blob the collector already deleted. With ``objects`` the size is the single
+    object's, None for a blob held only as a chunk list.
     """
     wanted = {d for d in digests if d is not None}
     if not wanted:
@@ -102,7 +107,8 @@ def claim_digests(
     if locked:
         db.execute(delete(StoreGcCandidate).where(StoreGcCandidate.digest.in_(locked)))
     headed = wanted if check is None else set(check)
-    return {d: bucket.head_blob(d) for d in sorted(headed)}
+    head = bucket.head if objects else bucket.head_blob
+    return {d: head(d) for d in sorted(headed)}
 
 
 def clear_pending(

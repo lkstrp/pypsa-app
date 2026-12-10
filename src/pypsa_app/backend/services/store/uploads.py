@@ -90,7 +90,7 @@ def request_part_urls(
     _check_part_layout(req.size, req.parts)
     if run_id is not None:
         gone = record_pending(
-            db, bucket, [req.hash, *req.parts], run_id, check=req.parts
+            db, bucket, [req.hash, *req.parts], run_id, check=req.parts, objects=True
         )
     else:
         gone = {h for h in req.parts if bucket.head(h) is None}

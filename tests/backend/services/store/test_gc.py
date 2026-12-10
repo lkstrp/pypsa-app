@@ -393,15 +393,34 @@ def test_a_part_already_present_is_kept_until_completion(
     assert _exists(bkt, p1)
 
 
+def test_a_part_stored_only_as_chunks_gets_a_put_url(db: Session, bkt: Bucket) -> None:
+    # Chunked at part size 2, then the setting grows to 4 and the blob is a part.
+    settings_override(store_part_size=4)
+    run = _run(db, _project(db))
+    a = _blob(bkt, b"ab")
+    b = _blob(bkt, b"c")
+    tail = hashlib.sha256(b"abc").hexdigest()
+    bkt.write_chunk_list(tail, ChunkList(3, 2, (Part(a, 2), Part(b, 1))))
+    head = _blob(bkt, b"WXYZ")
+    whole = hashlib.sha256(b"WXYZabc").hexdigest()
+
+    urls = request_part_urls(
+        db, UploadParts(hash=whole, size=7, parts=[head, tail]), run.id
+    )
+
+    assert urls.urls[0] is None
+    assert urls.urls[1] is not None
+
+
 def _count_heads(bkt: Bucket, monkeypatch: pytest.MonkeyPatch) -> list[str]:
     headed: list[str] = []
-    real = bkt.head_blob
+    real = bkt.head
 
-    def _head_blob(d: str) -> int | None:
+    def _head(d: str) -> int | None:
         headed.append(d)
         return real(d)
 
-    monkeypatch.setattr(bkt, "head_blob", _head_blob)
+    monkeypatch.setattr(bkt, "head", _head)
     return headed
 
 
