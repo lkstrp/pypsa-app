@@ -297,6 +297,30 @@ def test_materialize_keys_a_file_replaced_after_bind_by_its_new_bytes(
     assert done.version == _combined(("a.csv", _sha(b"two!")))
 
 
+def test_materialize_keys_a_same_size_write_past_the_manifest_hash(
+    store_env,
+) -> None:
+    db, _user, project = store_env
+    old, new = b'{"v": 1}', b'{"v": 2}'
+    local = put_file(project, "a.csv", old)
+    entry = MirrorEntry(
+        path="a.csv",
+        kind="file",
+        size=len(old),
+        mtime=local.stat().st_mtime,
+        hash=_sha(old),
+        link_target=None,
+    )
+    replace_source(project_dir(project), "slurm", None, [entry], NOW)
+    bound = bind(db, project, _grid("a.csv"))
+    tree.write_workdir_file(project, "a.csv", [new], 1 << 20)
+
+    done = asyncio.run(materialize(db, project, bound))
+
+    assert bound.version == _combined(("a.csv", _sha(old)))
+    assert done.version == _combined(("a.csv", _sha(new)))
+
+
 def test_materialize_reads_an_unchanged_file_once_without_a_memo(
     store_env, monkeypatch: pytest.MonkeyPatch
 ) -> None:
