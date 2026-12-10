@@ -19,6 +19,7 @@ The Mode column reads `both`, `server` or `local` for the app's own settings, th
 | `FILES_CLAIM_WAIT` | Seconds a request waits for another request's fetch of the same file before it answers that the file is remote. | `30.0` | both | live |
 | `FILES_INLINE_FETCH_MIB` | Largest total size in MiB of backend-only files a request fetches inline. A larger request answers that the files are remote. | `256` | both | live |
 | `FILES_FETCH_CAP_MIB` | Hard cap in MiB on the total size of backend-only files one request may bring to the hub. A larger request answers too large. | `20480` | both | live |
+| `OSM_TILES_URL` | Vector tile build (OpenMapTiles schema, `{z}/{x}/{y}.pbf` under it) the chart maps draw their water, roads, borders and towns from, fetched by the server and kept under the data dir. Pinned so a chart renders the same twice. Empty or `none` draws the maps without that context and makes no request, for a deployment without egress. | `https://tiles.openfreemap.org/planet/20261004_113936_pt` | both | live |
 | `MAP_STYLE_URL` | MapLibre style URL used for the map in light mode | `https://tiles.openfreemap.org/styles/positron` | both | live |
 | `MAP_STYLE_URL_DARK` | MapLibre style URL used for the map in dark mode | `https://tiles.openfreemap.org/styles/dark` | both | live |
 | `DEFAULT_MODEL` | Registry model id a new project is bound to when its creation names none, and the Projects page model select's preselection. | `pypsa-eur` | both | live |

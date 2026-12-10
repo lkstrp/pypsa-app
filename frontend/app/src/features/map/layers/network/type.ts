@@ -46,6 +46,7 @@ export { networkParams, type NetworkParams }
 export interface NetworkQuery {
   projectId: string
   path: string
+  /** The record version the geometry was read from, so values never pair with another version's geometry. */
   version: string | null
   carrier: string
 }
@@ -254,7 +255,7 @@ export const networkType: LayerType<NetworkParams, NetworkData, SourceValuesResp
             colorFor: (name, isDark) => carrierColor(name ?? "unknown", map, isDark),
             nameFor: (name) => carrierName(name, map),
           },
-          query: { projectId, path, version, carrier },
+          query: { projectId, path, version: geo.version, carrier },
         }
         return { state: "ready", hash: version ?? "", data }
       },

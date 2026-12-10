@@ -11,6 +11,7 @@ import { networkType, type NetworkData } from "./type"
 
 function geoOf(names: string[]): MapGeoResponse {
   return {
+    version: "v1",
     carrier: "AC",
     carriers: [],
     conversions: {},
@@ -330,5 +331,24 @@ describe("network layer type", () => {
       queryFn: (c: { client: typeof client }) => Promise<LayerLoad<{ geo: unknown }>>
     }
     await expect(opts.queryFn({ client })).resolves.toMatchObject({ state: "ready", data: { geo } })
+  })
+
+  it("keys its value frames on the record version the geometry was read from", async () => {
+    const client = {
+      fetchQuery: async (q: { queryKey: readonly unknown[] }) => {
+        if (q.queryKey.includes("map-geo")) return { ...geoOf(["a"]), version: "geo-read" }
+        throw new Error("not under test")
+      },
+    }
+    const opts = networkType.load(
+      { kind: "network", path: "n.nc" } as never,
+      { carrier: "AC" } as never,
+      { projectId: "p", version: "board-hash" },
+    ) as unknown as {
+      queryFn: (c: { client: typeof client }) => Promise<LayerLoad<NetworkData>>
+    }
+    const load = await opts.queryFn({ client })
+    if (load.state !== "ready") throw new Error(`expected a ready load, got ${load.state}`)
+    expect(load.data.query.version).toBe("geo-read")
   })
 })

@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Any
 from pypsa_app.backend.services.charts.currency import letter_currency, letter_notes
 from pypsa_app.backend.services.charts.inputs import geometry, grid, table
 from pypsa_app.backend.services.charts.notes import plain_notes
+from pypsa_app.backend.services.charts.osm import with_ground
 from pypsa_app.backend.services.charts.sources import (
     attribute,
     capacity_map,
@@ -70,7 +71,7 @@ def lint_of(definition: ChartDefinition, payload: ChartPayload) -> ChartLint:
 def render_definition(definition: ChartDefinition, bound: Bound) -> ChartPayload:
     """Draw the validated `definition` over `bound`."""
     source = SOURCES[definition.source]
-    payload = source.render(definition, bound)
+    payload = with_ground(source.render(definition, bound))
     if source.binds != "records":
         return payload
     records = list(bound.locals.values())

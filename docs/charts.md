@@ -83,4 +83,7 @@ what you asked and sends the whole chart again. It can set:
 
 Grid, geometry and capacity-map layers are built in a stored map document, not placed from a chart.
 Map documents, the Layers pane and the basemap pick are in [maps.md](maps.md). The inline figure
-never uses map tiles.
+never uses map tiles: it stands on OpenStreetMap context (water, land cover, rivers, roads, rail, the
+coast, borders and towns), read by the server from the vector tile build `OSM_TILES_URL` names and
+credited in the map's corner. With that setting empty or `none` the figure draws on a plain land
+frame and nothing is fetched.

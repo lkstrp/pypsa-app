@@ -19,6 +19,7 @@ from pypsa_app.backend.schemas.chart_inputs import (
     GeometryQuery,
     GridData,
     GridQuery,
+    MapContext,
     ProjectPath,
     TableQuery,
     normalized_path,
@@ -960,6 +961,11 @@ class ChartPayload(BaseModel):
         description="A compare chart's members have distinct horizons rising in "
         "member order.",
     )
+    ground: MapContext | None = Field(
+        default=None,
+        exclude_if=lambda v: v is None,
+        description="A map's OpenStreetMap context; absent without a tile server.",
+    )
 
     def with_reference_lines(self, lines: list[ReferenceLine]) -> "ChartPayload":
         """A copy drawing `lines` after its own; only a table has reference lines."""
@@ -1015,6 +1021,7 @@ class ChartRenderResponse(BaseModel):
     carriers: dict[str, CarrierStyle] = Field(default_factory=dict)
     reference: str | None = None
     ordinal: bool = False
+    ground: MapContext | None = Field(default=None, exclude_if=lambda v: v is None)
     networks: list[ChartNetwork]
     title: str
     credit: str | None = None

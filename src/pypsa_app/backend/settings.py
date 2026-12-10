@@ -342,6 +342,23 @@ class Settings(BaseSettings):
         },
     )
 
+    osm_tiles_url: str = Field(
+        default="https://tiles.openfreemap.org/planet/20261004_113936_pt",
+        description=(
+            "Vector tile build (OpenMapTiles schema, `{z}/{x}/{y}.pbf` under it) "
+            "the chart maps draw their water, roads, borders and towns from, "
+            "fetched by the server and kept under the data dir. Pinned so a "
+            "chart renders the same twice. Empty or `none` draws the maps "
+            "without that context and makes no request, for a deployment "
+            "without egress."
+        ),
+        json_schema_extra={
+            "scope": "both",
+            "editable": "live",
+            "category": "Application",
+        },
+    )
+
     map_style_url: str = Field(
         default="https://tiles.openfreemap.org/styles/positron",
         description="MapLibre style URL used for the map in light mode",
@@ -1561,6 +1578,25 @@ class Settings(BaseSettings):
             msg = (
                 f"KNOWLEDGE_DIR {self.knowledge_dir!r} has no general/topics/ or "
                 "models/ directory, point it at the root of a knowledge checkout"
+            )
+            raise ValueError(msg)
+        return self
+
+    @model_validator(mode="after")
+    def validate_osm_tiles_url(self) -> Self:
+        """Accept empty, `none` or an http(s) URL with a host and a valid port."""
+        url = self.osm_tiles_url.strip()
+        if url.lower() in ("", "none"):
+            return self
+        parsed = urllib.parse.urlparse(url)
+        try:
+            parsed.port  # noqa: B018 - raises on a malformed port
+        except ValueError:
+            parsed = parsed._replace(scheme="")
+        if parsed.scheme not in ("http", "https") or not parsed.hostname:
+            msg = (
+                f"OSM_TILES_URL {self.osm_tiles_url!r} must be an http(s):// URL "
+                "with a host, or empty or none"
             )
             raise ValueError(msg)
         return self

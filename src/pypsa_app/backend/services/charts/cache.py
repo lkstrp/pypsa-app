@@ -23,14 +23,15 @@ if TYPE_CHECKING:
 __all__ = ["ENGINE_SALT", "cache_key", "cached_payload"]
 
 # Bump whenever a source changes its payload, so old cached renders are not served.
-ENGINE_SALT = "12"
+ENGINE_SALT = "13"
 
 _MAX_ENTRIES = 256
 
 
 def cache_key(definition_dump: Mapping[str, Any], version: str) -> str:
-    """A stable key over the engine salt, the definition and the bound version."""
-    payload = [ENGINE_SALT, definition_dump, version]
+    """A stable key over the engine salt, the definition, the bound version and
+    the tile build a map's ground is read from."""
+    payload = [ENGINE_SALT, definition_dump, version, settings.osm_tiles_url]
     digest = hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
     return f"chart:{digest}"
 
@@ -65,8 +66,9 @@ def cached_payload(
     definition_dump: Mapping[str, Any],
     version: str,
     compute: Callable[[], ChartPayload],
+    keep: Callable[[ChartPayload], bool] = lambda _: True,
 ) -> ChartPayload:
-    """`compute()`'s payload, cached by `cache_key`."""
+    """`compute()`'s payload, cached by `cache_key` when `keep` allows it."""
     key = cache_key(definition_dump, version)
     local = lru.current()
 
@@ -81,6 +83,8 @@ def cached_payload(
         return payload
 
     payload = compute()
+    if not keep(payload):
+        return payload
     local.set(key, payload)
     get_cache_service().set(
         key, payload.model_dump(mode="json"), ttl=settings.chart_cache_ttl

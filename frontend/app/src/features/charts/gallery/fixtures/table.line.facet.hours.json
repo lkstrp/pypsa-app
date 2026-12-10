@@ -908,6 +908,7 @@
   "source": "table",
   "style": {
    "axes": null,
+   "colormap": null,
    "colors": {},
    "height": 520,
    "legend": null,

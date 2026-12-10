@@ -98,3 +98,11 @@ with project data or caller input (editor uploads, records, run tokens, chart an
 linear or has a bound that is checked before it allocates, and a request over a bound gets a 422.
 A viewer's own browser tab gets linear algorithms and a depth cap but no budget. Local mode is
 single-user and accepted as is.
+
+## Server egress for chart maps
+
+The api process fetches vector tiles from `osm_tiles_url` (OpenFreeMap by default) to draw the context
+under a chart map. A request names only a tile's zoom and coordinates, so the tile server learns which
+areas the maps show, nothing else. Tiles are kept on disk and fetched once. A deployment without egress
+sets the URL to `none`. The fetch follows no redirects, and a tile over a size cap or one that does not
+decode leaves the map bare instead of being cached.

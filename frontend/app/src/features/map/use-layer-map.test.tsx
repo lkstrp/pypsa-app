@@ -17,6 +17,7 @@ const registry = createRegistry([{ ...networkType, frames: undefined } as never]
 
 function geoOf(names: string[]): MapGeoResponse {
   return {
+    version: "v1",
     carrier: "AC",
     carriers: [],
     conversions: {},

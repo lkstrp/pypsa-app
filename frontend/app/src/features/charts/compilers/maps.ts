@@ -1,15 +1,20 @@
-/** What the grid and geometry compilers share: the frame under the data, the geo component and the value scale. */
+/** What the map compilers share: the frame under the data, the geo component and the value scale. */
 import type {
   ContinuousVisualMapComponentOption,
   GeoComponentOption,
+  GraphicComponentOption,
+  LinesSeriesOption,
   PiecewiseVisualMapComponentOption,
+  ScatterSeriesOption,
+  SeriesOption,
 } from "echarts"
-import type { ChartTheme } from "@/lib/registry/chart-tokens"
+import type { Schemas } from "@/lib/api/types"
+import type { ChartTheme, MapTokens } from "@/lib/registry/chart-tokens"
 import type { GeoJson } from "../basemaps"
 import { formatQuantity } from "../format"
 import { geoScale, type Bbox, type BandPiece, type ScaleLegend } from "../geo-style"
 import { quantityLabel } from "./labels"
-import { FONT, landStyle, textStyle } from "./theme"
+import { CHART_FONT, FONT, landStyle, textStyle } from "./theme"
 import type { Compiled } from "./types"
 
 export const INSET = 8
@@ -37,27 +42,207 @@ export function featureCollection(features: unknown[]): GeoJson {
   return { type: "FeatureCollection", features } as unknown as GeoJson
 }
 
-/**
- * The map under the data: the context features, else Europe when the data lies in it, else nothing. Never tiles.
- * `extent` is the unpadded data box the Europe test runs on, the bbox when absent.
- */
-export function frameMap(frame: {
-  bbox: Bbox
-  extent?: Bbox
-  context?: unknown[] | null
-  key?: string
-}): {
+type MapContext = Schemas["MapContext"]
+type LineRole = keyof MapContext["lines"]
+
+/** Draw order of the context, bottom to top: the land box, then these areas. */
+const AREAS = ["forest", "builtUp", "water"] as const
+const LAND = "land"
+/** Above the context and its lines, the data; above the data, the coast, borders and towns. */
+const Z_LINE = 1
+const Z_OVER = 3
+const Z_PLACE = 4
+/** Data drawn as marks (pies, points) sits over the towns: it is the map's story. */
+export const Z_MARK = 5
+/** A road is cased: a wider stroke in the card colour under the road itself. */
+const LINES: readonly {
+  role: LineRole
+  token: keyof MapTokens
+  width: number
+  casing?: number
+  dash?: number[]
+  over?: boolean
+}[] = [
+  { role: "river", token: "river", width: 0.9 },
+  { role: "trunk", token: "trunk", width: 0.7, casing: 1.6 },
+  { role: "motorway", token: "motorway", width: 1.1, casing: 2.4 },
+  { role: "rail", token: "rail", width: 0.6, dash: [3, 2] },
+  { role: "coast", token: "coast", width: 0.6, over: true },
+  { role: "stateBorder", token: "border", width: 0.6, over: true },
+  { role: "countryBorder", token: "border", width: 0.9, over: true },
+]
+const BORDERS: ReadonlySet<LineRole> = new Set(["stateBorder", "countryBorder"])
+/** A region's borders are its story, a continent's a hairline between many. */
+const borderWeight = (zoom: number): number => (zoom >= 9 ? 1.6 : zoom >= 7 ? 1.2 : 0.9)
+/** Per tier (capital, major city, city, town): dot size, label size and weight, opacity. */
+const PLACES: readonly [number, number, number, number][] = [
+  [6, 12, 700, 1],
+  [5, FONT.text, 600, 1],
+  [3.6, FONT.amount, 500, 0.9],
+  [2.6, FONT.credit, 400, 0.72],
+]
+const CREDIT_INSET = 4
+
+/** What a map stands on: the registered frame, its region styles and the context series. */
+export interface Frame {
   map: string
   maps: Compiled["maps"]
   basemap?: string
-} {
+  regions?: GeoComponentOption["regions"]
+  /** The context's lines and town labels, to draw with the data series. */
+  series: SeriesOption[]
+  graphic?: GraphicComponentOption[]
+}
+
+/**
+ * The map under the data. With a `ground` (OpenStreetMap context from the server): land, water and land cover,
+ * roads, rail, coast, borders, towns and the credit. Else the context features, else Europe when the data lies in
+ * it, else nothing. `extent` is the unpadded data box the Europe test runs on, the bbox when absent; `bottom` is
+ * the room under the plot the credit stays clear of.
+ */
+export function frameMap(
+  frame: {
+    bbox: Bbox
+    extent?: Bbox
+    context?: unknown[] | null
+    key?: string
+    ground?: MapContext | null
+  },
+  theme: ChartTheme,
+  bottom = 0,
+): Frame {
+  if (frame.ground) return groundFrame(frame, frame.ground, theme, bottom)
   if (frame.context && frame.context.length > 0) {
     const key = `ctx-${frame.key ?? hash(JSON.stringify(frame.context))}`
-    return { map: key, maps: [{ key, geojson: featureCollection(frame.context) }] }
+    return { map: key, maps: [{ key, geojson: featureCollection(frame.context) }], series: [] }
   }
   if (inEurope(frame.extent ?? frame.bbox))
-    return { map: "europe_countries", maps: undefined, basemap: "europe_countries" }
-  return { map: EMPTY, maps: [{ key: EMPTY, geojson: featureCollection([]) }] }
+    return { map: "europe_countries", maps: undefined, basemap: "europe_countries", series: [] }
+  return { map: EMPTY, maps: [{ key: EMPTY, geojson: featureCollection([]) }], series: [] }
+}
+
+function feature(name: string, geometry: unknown) {
+  return { type: "Feature", properties: { name }, geometry }
+}
+
+function groundFrame(
+  frame: { bbox: Bbox; context?: unknown[] | null; key?: string },
+  ground: MapContext,
+  theme: ChartTheme,
+  bottom: number,
+): Frame {
+  const [west, south, east, north] = frame.bbox
+  const box = {
+    type: "Polygon",
+    coordinates: [
+      [
+        [west, south],
+        [east, south],
+        [east, north],
+        [west, north],
+        [west, south],
+      ],
+    ],
+  }
+  const areas = AREAS.filter((role) => ground.areas[role])
+  const outlines = (frame.context ?? []).map((f, i) => ({
+    ...(f as object),
+    properties: { name: `context:${i}` },
+  }))
+  const features = [
+    feature(LAND, box),
+    ...areas.map((role) => feature(role, ground.areas[role])),
+    ...outlines,
+  ]
+  // by the window, not `frame.key`: one feature set can sit in two windows with two grounds
+  const key = `osm-${hash(JSON.stringify([frame.bbox, ground.bbox, ground.zoom]))}`
+  const flat = (areaColor: string) => ({ areaColor, borderWidth: 0 })
+  const regions: GeoComponentOption["regions"] = [
+    { name: LAND, itemStyle: flat(theme.land) },
+    ...areas.map((role) => ({ name: role, itemStyle: flat(theme.map[role]) })),
+    ...outlines.map((_, i) => ({
+      name: `context:${i}`,
+      itemStyle: { areaColor: "transparent", borderColor: theme.landBorder, borderWidth: 0.5 },
+    })),
+  ]
+  const silent = { silent: true, tooltip: { show: false }, legendHoverLink: false } as const
+  const weight = borderWeight(ground.zoom)
+  const series: SeriesOption[] = LINES.flatMap(({ role, token, width, casing, dash, over }) => {
+    const coords = ground.lines[role]
+    if (!coords || coords.length === 0) return []
+    const scaled = BORDERS.has(role) ? width * weight : width
+    const line = (color: string, w: number, opacity = 1): LinesSeriesOption => ({
+      type: "lines",
+      name: role,
+      coordinateSystem: "geo",
+      polyline: true,
+      lineStyle: { color, width: Math.round(w * 100) / 100, opacity, ...(dash && { type: dash }) },
+      data: coords.map((c) => ({ coords: c })),
+      z: over ? Z_OVER : Z_LINE,
+      ...silent,
+    })
+    return casing
+      ? [line(theme.surface, casing, 0.8), line(theme.map[token], scaled)]
+      : [line(theme.map[token], scaled)]
+  })
+  if (ground.places.length > 0) {
+    const places: ScatterSeriesOption = {
+      type: "scatter",
+      name: "place",
+      coordinateSystem: "geo",
+      itemStyle: { color: theme.map.place, borderColor: theme.surface, borderWidth: 1 },
+      label: {
+        show: true,
+        position: "right",
+        distance: 4,
+        color: theme.map.place,
+        textBorderColor: theme.surface,
+        textBorderWidth: 2.5,
+        formatter: "{b}",
+      },
+      labelLayout: { hideOverlap: true },
+      // The weightiest first: overlap hiding keeps the capital over the town.
+      data: [...ground.places]
+        .sort((a, b) => a.tier - b.tier)
+        .map((p) => {
+          const [size, font, weight, opacity] = PLACES[p.tier] ?? PLACES[3]!
+          return {
+            name: p.name,
+            value: [p.lon, p.lat],
+            symbolSize: size,
+            itemStyle: { opacity },
+            label: { fontSize: font, fontWeight: weight, opacity },
+          }
+        }),
+      z: Z_PLACE,
+      ...silent,
+    }
+    series.push(places)
+  }
+  const graphic: GraphicComponentOption[] = [
+    {
+      type: "text",
+      id: "credit",
+      right: INSET + CREDIT_INSET,
+      bottom: INSET + bottom + CREDIT_INSET,
+      silent: true,
+      z: 100,
+      style: {
+        text: ground.credit,
+        fill: theme.ink,
+        opacity: 0.6,
+        fontSize: FONT.credit,
+        fontFamily: CHART_FONT,
+      },
+    },
+  ]
+  return {
+    map: key,
+    maps: [{ key, geojson: featureCollection(features) }],
+    regions,
+    series,
+    graphic,
+  }
 }
 
 /** `boundingCoords` of a bbox: top-left and bottom-right as lon, lat. */
@@ -79,9 +264,11 @@ export function geoComponent(
   bottom: number,
   /** Px of room on every side, for symbols and strokes that reach past their coordinates. */
   pad = 0,
+  regions?: GeoComponentOption["regions"],
 ): GeoComponentOption {
   return {
     map,
+    ...(regions && { regions }),
     roam: false,
     boundingCoords: boundingCoords(bbox),
     ...layoutBox(bottom, pad),

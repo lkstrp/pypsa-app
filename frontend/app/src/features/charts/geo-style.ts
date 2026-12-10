@@ -12,7 +12,7 @@ export type ChartPayload = Pick<
   ChartRenderResponse,
   "definition" | "data" | "unit" | "notes" | "carriers" | "networks" | "lint" | "credit"
 > &
-  Partial<Pick<ChartRenderResponse, "reference" | "ordinal">>
+  Partial<Pick<ChartRenderResponse, "reference" | "ordinal" | "ground">>
 
 type DataOf<K extends string> = Extract<ChartRenderResponse["data"], { kind: K }>
 type PayloadOfKind<K extends string> = Omit<ChartPayload, "data"> & { data: DataOf<K> }
