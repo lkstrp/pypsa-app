@@ -102,6 +102,8 @@ class JobStatusResponse(BaseModel):
     reason: str | None = None
     git_sha: str | None = None
     git_dirty: bool | None = None
+    # SHA-256 of the store token the job holds, set only by `create`.
+    store_token_digest: str | None = None
 
 
 class TailResponse(BaseModel):

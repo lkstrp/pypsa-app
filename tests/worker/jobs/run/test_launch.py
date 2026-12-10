@@ -221,6 +221,31 @@ async def test_a_hash_is_kept_unless_the_backend_reports_no_job(
     assert db.get(Run, run.id).store_token_hash == "a" * 64
 
 
+async def test_a_replaced_hash_follows_the_token_of_an_adopted_job(
+    db: Session,
+) -> None:
+    # The probe missed a launch still staging, and `create` handed that job back.
+    _enable_tokens("app.example")
+    project = _project(db)
+    _make_clone_dir(project)
+    run = _queued_run(db, project, _backend(db), store_token_hash="a" * 64)
+    fake = FakeComputeBackend(
+        statuses=[
+            NotFoundError("no job"),
+            JobStatusResponse(job_id="x", state="running", store_token_digest="a" * 64),
+            JobStatusResponse(job_id="x", state="exited", exit_code=0),
+        ],
+    )
+    fake.adopts = True
+    install_fake_backend(fake)
+
+    await _execute(run)
+
+    assert fake.created[0][1].store_token
+    db.expire_all()
+    assert db.get(Run, run.id).store_token_hash == "a" * 64
+
+
 @pytest.mark.parametrize("settings_overrides", [{"mode": "local"}])
 async def test_no_token_when_tokens_are_disabled_but_the_upstream_host_is_passed(
     db: Session,

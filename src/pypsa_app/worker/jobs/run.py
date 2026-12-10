@@ -331,6 +331,19 @@ async def _no_backend_job(spec: RunSpec, backend: ComputeBackend) -> bool:
     return False
 
 
+def _adopt_store_token(run: Run, status: JobStatusResponse) -> None:
+    """Point the row's hash at the token of the job `create` handed back.
+
+    The probe in `_mint_store_token` cannot see a launch still staging, so a
+    replaced hash would strand the token that launch finishes with.
+    """
+    digest = status.store_token_digest
+    if digest is None or digest == run.store_token_hash:
+        return
+    logger.warning("Run %s adopted an earlier job, its store token restored", run.id)
+    run.store_token_hash = digest
+
+
 def prepare(spec: RunSpec) -> None:
     """Validate the workflow clone is there, and leave it ready to execute.
 
@@ -360,6 +373,9 @@ async def launch(
     pre-start window. Raises `_SettledElsewhereError` for a row already terminal when
     `create()` returns.
 
+    A job handed back from an earlier attempt keeps the token it was launched with,
+    so the row takes that token's digest over one `_mint_store_token` replaced.
+
     A `BackendBusyError` keeps the run QUEUED and polling until it is admitted, settled
     or cancelled. An `UnavailableError` is retried `LAUNCH_ATTEMPTS` times before it
     propagates.
@@ -367,7 +383,7 @@ async def launch(
     retries = 0
     while True:
         try:
-            status, _created = await backend.create(str(spec.run_id), _job_create(spec))
+            status, created = await backend.create(str(spec.run_id), _job_create(spec))
         except BackendBusyError as exc:
             if (stop := _stop_requested(spec.run_id)) is not None:
                 raise stop from exc
@@ -393,6 +409,8 @@ async def launch(
             raise RunNotFoundError(msg)
         if run.status in TERMINAL_STATUSES:
             raise _SettledElsewhereError
+        if not created:
+            _adopt_store_token(run, status)
         apply_backend_status(db, run, status)
         if run.status is RunStatus.QUEUED:
             transition(db, run.id, RunStatus.RUNNING)

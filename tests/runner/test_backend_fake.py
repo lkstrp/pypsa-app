@@ -9,6 +9,7 @@ shared `FakeTransport` more tricks than the rest of the suite needs.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import logging
 
 import pytest
@@ -355,6 +356,18 @@ class TestCreate:
         assert created is False
         assert transport.commands == []
         assert status.git_sha == "deadbeef"
+
+    async def test_a_handed_back_job_reports_its_own_token_digest(self) -> None:
+        transport = _git_ok(FakeTransport(live_on_spawn=True))
+        backend = ShellBackend(transport, _config())
+        await backend.create(JOB_ID, JobCreate(workdir_path=WORKDIR, store_token="old"))
+
+        status, created = await backend.create(
+            JOB_ID, JobCreate(workdir_path=WORKDIR, store_token="new")
+        )
+
+        assert created is False
+        assert status.store_token_digest == hashlib.sha256(b"old").hexdigest()
 
     async def test_max_duration_seconds_reaches_the_transport(self) -> None:
         """The VM-level lifetime cap lives on `spec.max_duration_seconds`;
