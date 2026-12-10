@@ -354,3 +354,29 @@ def test_copy_project_copies_map_documents(db: Session, tmp_path: Path) -> None:
     assert (
         db.scalar(select(MapDocument).where(MapDocument.project_id == source.id)) is doc
     )
+
+
+def test_copy_project_keeps_a_map_layer_path_named_after_the_project(
+    db: Session, tmp_path: Path
+) -> None:
+    _, source = _source(db, tmp_path)
+    other = add_user(db)
+    path = f"results/{source.id}.geojson"
+    layer = {
+        "id": "l1",
+        "type": "geometry",
+        "source": {"kind": "file", "path": path},
+        "params": {"form": {"file": path}},
+    }
+    spec = {"version": 1, "layers": [layer]}
+    db.add(MapDocument(project_id=source.id, name="m", spec=spec))
+    db.flush()
+
+    copy, _ = fork.copy_project(db, source, other)
+
+    (new_doc,) = db.scalars(
+        select(MapDocument).where(MapDocument.project_id == copy.id)
+    )
+    (new_layer,) = new_doc.spec["layers"]
+    assert new_layer["source"]["path"] == path
+    assert new_layer["params"]["form"]["file"] == path
