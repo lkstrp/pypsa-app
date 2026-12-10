@@ -27,7 +27,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from enum import Enum, auto
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 from sqlalchemy import select
 
@@ -756,10 +756,13 @@ async def _write_manifest(spec: RunSpec, backend: ComputeBackend) -> None:
         logger.warning("Indexing run %s's files failed", spec.run_id, exc_info=True)
 
 
-async def _deliver_proposal(spec: RunSpec, backend: ComputeBackend) -> ProposalState:
+async def _deliver_proposal(
+    spec: RunSpec, backend: ComputeBackend
+) -> ProposalState | Literal["held"]:
     """Deliver the site's proposal and settle the hub's view of a delivered one.
 
-    Any error reads as pending, so the `proposal` job retries it.
+    Any error reads as pending, so the `proposal` job retries it. A delivered proposal
+    whose sync is held reads as held, so the `proposal` job settles it later.
     """
     try:
         state = await backend.deliver_proposal(str(spec.run_id), str(spec.workdir))
@@ -770,7 +773,8 @@ async def _deliver_proposal(spec: RunSpec, backend: ComputeBackend) -> ProposalS
         return "pending"
     if state == "delivered":
         try:
-            await asyncio.to_thread(settle_run_version, spec.run_id)
+            if not await asyncio.to_thread(settle_run_version, spec.run_id):
+                return "held"
         except Exception:
             logger.warning(
                 "Settling run %s's version failed", spec.run_id, exc_info=True
@@ -821,7 +825,7 @@ async def finalize(
     """
     pull_failure: str | None = None
     skipped_paths: list[str] | None = None
-    proposal: ProposalState | None = None
+    proposal: ProposalState | Literal["held"] | None = None
     if outcome.pull and spec.store_mode:
         proposal = await _deliver_proposal(spec, backend)
     elif outcome.pull:
@@ -839,9 +843,9 @@ async def finalize(
                 reason=outcome.reason,
                 exit_code=outcome.exit_code,
                 backfill_started=outcome.from_job,
-                # A pending proposal leaves the run's networks off the hub, so the
-                # `proposal` job settles the study once it lands.
-                settle=proposal != "pending",
+                # A pending proposal or a held sync leaves the run's networks off the
+                # hub, so the `proposal` job settles the study once they land.
+                settle=proposal not in ("pending", "held"),
             )
             if skipped_paths is not None:
                 run.skipped_paths = skipped_paths
@@ -854,8 +858,9 @@ async def finalize(
             # changed all the same.
             if not spec.store_mode:
                 request_publish(db, run.project_id, cause="run", run_id=spec.run_id)
-            elif proposal == "pending":
-                run.published = False
+            elif proposal in ("pending", "held"):
+                if proposal == "pending":
+                    run.published = False
                 jobs.enqueue(
                     db,
                     "proposal",

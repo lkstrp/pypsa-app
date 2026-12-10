@@ -93,6 +93,23 @@ async def test_a_delivered_proposal_settles_the_run(world) -> None:
     ).all()
 
 
+async def test_a_delivered_proposal_whose_sync_is_held_leaves_a_job(
+    world, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db, project, _bkt = world
+    _fake, run = _cluster(db, project, "delivered")
+    run.published = True  # as the hub marks a delivered proposal
+    db.commit()
+    monkeypatch.setattr(run_job, "settle_run_version", lambda _id: False)
+
+    await _execute(run)
+
+    db.expire_all()
+    row = db.get(Run, run.id)
+    assert (row.status, row.published) == (RunStatus.COMPLETED, True)
+    assert len(_proposal_jobs(db, run)) == 1
+
+
 async def test_a_pending_proposal_leaves_the_run_unpublished_with_a_job(world) -> None:
     db, project, _bkt = world
     _fake, run = _cluster(db, project, "pending")
