@@ -5,8 +5,8 @@ board entries become one map document named "Map", then the entries are deleted.
 Stored agent ``chart-ref`` parts naming the map scope become text parts, so a
 session still loads. Raw SQL and JSON only: no app models or services.
 
-Revision ID: 0090
-Revises: 0089
+Revision ID: 0091
+Revises: 0090
 Create Date: 2026-12-08 20:30:00.000000
 
 """
@@ -22,8 +22,8 @@ import sqlalchemy as sa
 
 
 # revision identifiers, used by Alembic.
-revision: str = "0090"
-down_revision: str | Sequence[str] | None = "0089"
+revision: str = "0091"
+down_revision: str | Sequence[str] | None = "0090"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
@@ -174,5 +174,5 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     """Irreversible: the map board entries and chart-ref parts are gone."""
-    msg = "0090 is a data migration and cannot be reversed"
+    msg = "0091 is a data migration and cannot be reversed"
     raise NotImplementedError(msg)

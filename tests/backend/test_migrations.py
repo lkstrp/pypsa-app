@@ -468,7 +468,7 @@ def _map_entry(project_id: uuid.UUID, position: int, definition: dict) -> BoardE
 def test_map_board_entries_become_one_map_document_per_project(
     db_engine: Engine,
 ) -> None:
-    command.upgrade(migrations._config(), "0089")
+    command.upgrade(migrations._config(), "0090")
     with new_session() as db:
         user = User(username="mapper")
         with_map = Project(name="with map")
