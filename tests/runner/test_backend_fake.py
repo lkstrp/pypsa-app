@@ -656,6 +656,41 @@ def test_git_json_round_trips(*, dirty: bool) -> None:
     assert _parse_git(_dump_git("deadbeef", dirty=dirty)) == ("deadbeef", dirty, False)
 
 
+class TestCreateVmCpus:
+    @staticmethod
+    def _backend() -> ShellBackend:
+        transport = _git_ok(FakeTransport(live_on_spawn=True))
+        transport.health_report = VmHealth(
+            kvm_available=True,
+            image_digest="sha256:x",
+            vm_cpus=4,
+            vm_memory_mib=8192,
+            max_vms=2,
+            host_memory_mib=65536,
+            view_roots=[],
+        )
+        return ShellBackend(transport, _config())
+
+    async def test_fresh_and_repeated_create_report_vm_cpus(self) -> None:
+        backend = self._backend()
+        spec = JobCreate(workdir_path=WORKDIR)
+
+        fresh, created = await backend.create(JOB_ID, spec)
+        again, created_again = await backend.create(JOB_ID, spec)
+
+        assert (created, created_again) == (True, False)
+        assert fresh.vm_cpus == 4
+        assert again.vm_cpus == 4
+
+    async def test_create_without_vm_health_reports_none(self) -> None:
+        transport = _git_ok(FakeTransport(live_on_spawn=True))
+        backend = ShellBackend(transport, _config())
+
+        status, _ = await backend.create(JOB_ID, JobCreate(workdir_path=WORKDIR))
+
+        assert status.vm_cpus is None
+
+
 class TestCreateQueued:
     async def test_does_not_look_at_the_pid_path_after_the_spawn(self) -> None:
         sized: list[str] = []
