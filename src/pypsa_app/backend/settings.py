@@ -284,6 +284,23 @@ class Settings(BaseSettings):
         },
     )
 
+    osm_tiles_url: str = Field(
+        default="https://tiles.openfreemap.org/planet/20261004_113936_pt",
+        description=(
+            "Vector tile build (OpenMapTiles schema, `{z}/{x}/{y}.pbf` under it) "
+            "the chart maps draw their water, roads, borders and towns from, "
+            "fetched by the server and kept under the data dir. Pinned so a "
+            "chart renders the same twice. Empty or `none` draws the maps "
+            "without that context and makes no request, for a deployment "
+            "without egress."
+        ),
+        json_schema_extra={
+            "scope": "both",
+            "editable": "live",
+            "category": "Application",
+        },
+    )
+
     map_style_url: str = Field(
         default="https://tiles.openfreemap.org/styles/positron",
         description="MapLibre style URL used for the map in light mode",
@@ -974,6 +991,71 @@ class Settings(BaseSettings):
         ),
         json_schema_extra={"scope": "both", "editable": "live", "category": "Runs"},
     )
+    store_retention_runs: int = Field(
+        default=10,
+        ge=0,
+        description=(
+            "Run snapshots kept per project by the collector, newest first. "
+            "Only run versions count."
+        ),
+        json_schema_extra={"scope": "server", "editable": "live", "category": "Runs"},
+    )
+    store_retention_days: int = Field(
+        default=30,
+        ge=0,
+        description=(
+            "Days the collector keeps a turn, upload, write or backfill snapshot."
+        ),
+        json_schema_extra={"scope": "server", "editable": "live", "category": "Runs"},
+    )
+    store_cache_cap_bytes: int | None = Field(
+        default=None,
+        ge=0,
+        description=(
+            "Cap in bytes on the shared output cache, counted over pointer file "
+            "sizes. The collector drops least recently used entries above it. "
+            "Unset keeps the cache unbounded."
+        ),
+        json_schema_extra={"scope": "server", "editable": "live", "category": "Runs"},
+    )
+    store_gc_grace_seconds: int = Field(
+        default=86400,
+        ge=0,
+        description=(
+            "Seconds a blob stays unreachable, and its bucket object older, "
+            "before the collector deletes it."
+        ),
+        json_schema_extra={"scope": "server", "editable": "live", "category": "Runs"},
+    )
+    store_gc_interval_seconds: int = Field(
+        default=3600,
+        ge=0,
+        description=("Minimum seconds between collector passes."),
+        json_schema_extra={"scope": "server", "editable": "live", "category": "Runs"},
+    )
+    store_site_cap_bytes: int | None = Field(
+        default=None,
+        ge=0,
+        description=(
+            "Cap in bytes on a site tier, enforced by the hub sweep. Unset "
+            "keeps it unbounded."
+        ),
+        json_schema_extra={"scope": "server", "editable": "live", "category": "Runs"},
+    )
+    store_site_idle_days: int = Field(
+        default=14,
+        ge=1,
+        description=(
+            "Days an unused site tier object or environment survives the hub sweep."
+        ),
+        json_schema_extra={"scope": "server", "editable": "live", "category": "Runs"},
+    )
+    store_sweep_interval_seconds: int = Field(
+        default=3600,
+        ge=0,
+        description=("Minimum seconds between hub site sweeps."),
+        json_schema_extra={"scope": "server", "editable": "live", "category": "Runs"},
+    )
     run_token_grace: int = Field(
         default=3600,
         ge=0,
@@ -1361,7 +1443,8 @@ class Settings(BaseSettings):
         ge=0,
         description=(
             "Price of one exec-host cpu-hour in the billing currency, for run VMs, "
-            "tool calls and dry runs alike."
+            "tool calls and dry runs alike. Run VMs are billed on their CPU count "
+            "times the wall-clock span from launch to the exit the worker sees."
         ),
         json_schema_extra={"scope": "both", "category": "Billing", "editable": "live"},
     )
@@ -1437,6 +1520,25 @@ class Settings(BaseSettings):
             msg = (
                 f"KNOWLEDGE_DIR {self.knowledge_dir!r} has no general/topics/ or "
                 "models/ directory, point it at the root of a knowledge checkout"
+            )
+            raise ValueError(msg)
+        return self
+
+    @model_validator(mode="after")
+    def validate_osm_tiles_url(self) -> Self:
+        """Accept empty, `none` or an http(s) URL with a host and a valid port."""
+        url = self.osm_tiles_url.strip()
+        if url.lower() in ("", "none"):
+            return self
+        parsed = urllib.parse.urlparse(url)
+        try:
+            parsed.port  # noqa: B018 - raises on a malformed port
+        except ValueError:
+            parsed = parsed._replace(scheme="")
+        if parsed.scheme not in ("http", "https") or not parsed.hostname:
+            msg = (
+                f"OSM_TILES_URL {self.osm_tiles_url!r} must be an http(s):// URL "
+                "with a host, or empty or none"
             )
             raise ValueError(msg)
         return self

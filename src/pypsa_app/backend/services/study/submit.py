@@ -15,17 +15,18 @@ from typing import TYPE_CHECKING
 from sqlalchemy import func, select
 
 from pypsa_app.backend.errors import UnprocessableError
-from pypsa_app.backend.models import ProjectRole, Run, StudyRun, utcnow
-from pypsa_app.backend.services.access.policy import require
-from pypsa_app.backend.services.runs.backend_sync import is_local_backend
-from pypsa_app.backend.services.runs.dispatch import RunCreateParams, dispatch_run
+from pypsa_app.backend.models import Run, StudyRun, utcnow
+from pypsa_app.backend.services.runs.dispatch import (
+    RunCreateParams,
+    dispatch_run,
+    ensure_workdir,
+    resolve_run_target,
+)
 from pypsa_app.backend.services.study.gate import gate
 from pypsa_app.backend.services.study.lifecycle import open_study
 from pypsa_app.backend.services.study.review import review_refusal
 from pypsa_app.backend.services.study.run_spec import RunSpec, build_run_spec
 from pypsa_app.backend.workdir.paths import (
-    WorkflowNotReadyError,
-    has_workflow,
     project_dir,
     study_run_config_file,
     study_run_configfile,
@@ -34,7 +35,7 @@ from pypsa_app.backend.workdir.paths import (
 if TYPE_CHECKING:
     from sqlalchemy.orm import Session
 
-    from pypsa_app.backend.models import AgentSession, ComputeBackendRow
+    from pypsa_app.backend.models import AgentSession
     from pypsa_app.backend.services.access.policy import Access
 
 
@@ -51,32 +52,21 @@ async def submit_bundle(
     db: Session,
     access: Access,
     session: AgentSession,
-    backend: ComputeBackendRow,
     *,
+    backend: str | None,
     require_review: bool,
 ) -> Submitted:
     """Gate the study's draft, write its config and dispatch the run.
 
     A registered project runs in place, a provisioned one runs its pinned
-    workflow. Local backend only. A failing gate raises `UnprocessableError`
-    with its fail lines and dispatches nothing. With `require_review`, a missing,
-    stale or blocked review refuses the same way.
+    workflow. ``backend`` names the compute backend, or ``None`` for the
+    default. A failing gate raises `UnprocessableError` with its fail lines and
+    dispatches nothing. With `require_review`, a missing, stale or blocked
+    review refuses the same way.
     """
-    require(access, ProjectRole.EDITOR)
+    backend_row, workflow = resolve_run_target(db, access=access, backend_name=backend)
     project = access.project
-    if not is_local_backend(backend):
-        msg = "Study runs execute on the local backend only in this phase"
-        raise UnprocessableError(msg)
-
-    if project.path is not None:
-        if not has_workflow(project):
-            msg = "registered project directory is unavailable"
-            raise UnprocessableError(msg)
-        workflow = project.path
-    elif has_workflow(project) and project.workflow_url:
-        workflow = project.workflow_url
-    else:
-        raise WorkflowNotReadyError
+    await ensure_workdir(project)
 
     study = open_study(db, session)
     gated = gate(db, study, project)
@@ -107,7 +97,7 @@ async def submit_bundle(
         run_id=run_id,
         study_run=study_run,
     )
-    run = await dispatch_run(db, access=access, backend=backend, params=params)
+    run = await dispatch_run(db, access=access, backend=backend_row, params=params)
 
     ordinal = db.execute(
         select(func.count()).select_from(StudyRun).where(StudyRun.study_id == study.id)

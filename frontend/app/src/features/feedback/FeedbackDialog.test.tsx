@@ -6,7 +6,8 @@
 import { fireEvent, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import type { FeedbackReport } from "@/lib/api/types"
+import { agentKeys } from "@/lib/api/queries"
+import type { AgentSessionView, FeedbackReport } from "@/lib/api/types"
 import { useTabStore } from "@/workspace"
 import { useActiveSessions } from "@/features/assistant"
 import { recordApiFailure, resetEvidenceForTests } from "@/lib/evidence"
@@ -32,9 +33,14 @@ async function comment(user: ReturnType<typeof userEvent.setup>, text: string) {
   await user.paste(text)
 }
 
-function renderDialog(mode: "local" | "server" = "server", path = "/projects/p1/networks/n1") {
-  http.route("/api/v1/feedback", { id: "f1" }, 200)
-  return renderApp(<FeedbackDialog request={{ kind: "feedback" }} onOpenChange={() => {}} />, {
+function renderDialog(
+  mode: "local" | "server" = "server",
+  path = "/projects/p1/networks/n1",
+  onOpenChange: (open: boolean) => void = () => {},
+) {
+  // Most sinks answer 204 with no body.
+  http.route("/api/v1/feedback", null, 204)
+  return renderApp(<FeedbackDialog request={{ kind: "feedback" }} onOpenChange={onOpenChange} />, {
     stub: http,
     route: path,
     auth: {
@@ -46,6 +52,29 @@ function renderDialog(mode: "local" | "server" = "server", path = "/projects/p1/
       },
     },
   })
+}
+
+const VIEW: AgentSessionView = {
+  id: SESSION,
+  name: "Chat",
+  model: "test-model",
+  project_id: "p1",
+  created_at: "2025-01-01T00:00:00Z",
+  updated_at: "2025-01-01T00:00:00Z",
+  seq: "0",
+  monitors: [],
+  cost: { amount: 0, currency: "EUR", unpriced: [] },
+  messages: [
+    {
+      id: "m1",
+      role: "user",
+      status: "complete",
+      active: true,
+      created_at: "2025-01-01T00:00:00Z",
+      parts_seq: "1",
+      parts: { version: 1, parts: [{ type: "text", text: "hello snapshot" }] },
+    },
+  ],
 }
 
 function withSession() {
@@ -60,28 +89,7 @@ function withSession() {
       updated_at: "2025-01-01T00:00:00Z",
     },
   ])
-  http.route(`/api/v1/agent/sessions/${SESSION}`, {
-    id: SESSION,
-    name: "Chat",
-    model: "test-model",
-    project_id: "p1",
-    created_at: "2025-01-01T00:00:00Z",
-    updated_at: "2025-01-01T00:00:00Z",
-    seq: "0",
-    monitors: [],
-    cost: { amount: 0, currency: "EUR", unpriced: [] },
-    messages: [
-      {
-        id: "m1",
-        role: "user",
-        status: "complete",
-        active: true,
-        created_at: "2025-01-01T00:00:00Z",
-        parts_seq: "1",
-        parts: { version: 1, parts: [{ type: "text", text: "hello snapshot" }] },
-      },
-    ],
-  })
+  http.route(`/api/v1/agent/sessions/${SESSION}`, VIEW)
 }
 
 function png(name = "shot.png") {
@@ -381,5 +389,98 @@ describe("FeedbackDialog", { timeout: 15_000 }, () => {
     ).toBeInTheDocument()
     expect(screen.getByLabelText(/What happened/)).toHaveValue("keep me")
     expect(screen.getByRole("button", { name: /Remove keep.png/ })).toBeInTheDocument()
+  })
+
+  it("a bodyless 204 from the relay counts as sent and closes the dialog", async () => {
+    const onOpenChange = vi.fn()
+    const user = userEvent.setup()
+    renderDialog("server", "/projects/p1/networks/n1", onOpenChange)
+    await comment(user, "sent")
+    await user.click(screen.getByRole("button", { name: "Send feedback" }))
+
+    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false), SLOW_FIND)
+    expect(toasts()).toContainEqual(expect.objectContaining({ message: "Feedback sent" }))
+  })
+
+  it("refuses new images while the send is in flight", async () => {
+    let release!: () => void
+    const held = new Promise<void>((resolve) => (release = resolve))
+    const user = userEvent.setup()
+    renderDialog()
+    http.route(
+      "/api/v1/feedback",
+      async () => {
+        await held
+        return null
+      },
+      204,
+    )
+    await comment(user, "while sending")
+    await addViaPicker([png("first.png")])
+    await screen.findByRole("button", { name: /Remove first.png/ }, SLOW_FIND)
+    await user.click(screen.getByRole("button", { name: "Send feedback" }))
+
+    const browse = screen.getByRole("button", { name: "Browse" })
+    await waitFor(() => expect(browse).toBeDisabled(), SLOW_FIND)
+    expect(document.querySelector<HTMLInputElement>('input[type="file"]')).toBeDisabled()
+    expect(screen.getByRole("button", { name: /Remove first.png/ })).toBeDisabled()
+    await addViaPicker([png("picked.png")])
+    fireEvent.paste(screen.getByLabelText(/What happened/), {
+      clipboardData: { files: [png("pasted.png")], items: [] },
+    })
+    fireEvent.drop(screen.getByTestId("feedback-images"), {
+      dataTransfer: { files: [png("dropped.png")] },
+    })
+    expect(encoded).toHaveLength(1)
+    expect(screen.queryByRole("button", { name: /Remove (picked|pasted|dropped)/ })).toBeNull()
+
+    release()
+    const body = await postedBody()
+    expect(body.images).toEqual([{ name: "first.png", media_type: "image/png", data: "QUJD" }])
+  })
+
+  it("a failed send lets images be added again", async () => {
+    const user = userEvent.setup()
+    renderDialog()
+    http.route("/api/v1/feedback", { detail: "Too many reports" }, 429)
+    await comment(user, "retry me")
+    await user.click(screen.getByRole("button", { name: "Send feedback" }))
+    await screen.findByText(/Too many reports/, undefined, SLOW_FIND)
+
+    expect(screen.getByRole("button", { name: "Browse" })).toBeEnabled()
+    await addViaPicker([png("again.png")])
+    expect(
+      await screen.findByRole("button", { name: /Remove again.png/ }, SLOW_FIND),
+    ).toBeInTheDocument()
+  })
+
+  it("local mode reads the transcript once at open and opens no stream", async () => {
+    withSession()
+    const user = userEvent.setup()
+    const { client } = renderDialog("local")
+    await vi.waitFor(
+      () => expect(apiRequests(http).some((r) => r.path.endsWith(SESSION))).toBe(true),
+      SLOW_FIND,
+    )
+    await user.click(screen.getByRole("button", { name: /Preview/ }))
+    await screen.findByText(/Chat transcript/, undefined, SLOW_FIND)
+    expect(ScriptedEventSource.instances).toHaveLength(0)
+
+    // The assistant panel's stream writing the shared cache leaves the report as opened.
+    client.setQueryData<AgentSessionView>(agentKeys.session(SESSION), {
+      ...VIEW,
+      messages: [
+        {
+          ...VIEW.messages![0],
+          parts: { version: 1, parts: [{ type: "text", text: "later edit" }] },
+        },
+      ],
+    })
+    await comment(user, "frozen")
+    await user.click(screen.getByRole("button", { name: "Send feedback" }))
+
+    const body = await postedBody()
+    expect(JSON.stringify(body.diagnostics.snapshot)).toContain("hello snapshot")
+    expect(JSON.stringify(body.diagnostics.snapshot)).not.toContain("later edit")
   })
 })

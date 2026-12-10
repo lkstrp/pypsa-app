@@ -252,6 +252,44 @@ class TableQuery(InputChrome):
     aggregate: Aggregate = Field(
         default="sum", description="How rows sharing x and series combine."
     )
+    scale: float | None = Field(
+        default=None,
+        exclude_if=lambda v: v is None,
+        description="Multiply every value, e.g. 0.001 to draw EUR/MW as EUR/kW.",
+    )
+
+
+type AreaRole = Literal["water", "forest", "builtUp"]
+type LineRole = Literal[
+    "river", "trunk", "motorway", "rail", "coast", "stateBorder", "countryBorder"
+]
+
+
+class MapPlace(BaseModel):
+    """A town a map labels, with the weight its label carries."""
+
+    name: str
+    lon: float
+    lat: float
+    tier: int = Field(
+        ge=0, le=3, description="0 a capital, 1 a major city, 2 a city, 3 a town."
+    )
+
+
+class MapContext(BaseModel):
+    """What a map stands on, read from OpenStreetMap vector tiles for `bbox`:
+    water and land cover, rivers, roads, rail, the coast, borders and towns."""
+
+    bbox: Bbox
+    zoom: int = Field(description="The tile zoom it was read at; sets line weights.")
+    areas: dict[AreaRole, dict[str, Any]] = Field(
+        description="One GeoJSON geometry per role, in lon/lat."
+    )
+    lines: dict[LineRole, list[list[list[float]]]] = Field(
+        description="Polylines of lon/lat pairs per role."
+    )
+    places: list[MapPlace]
+    credit: str = Field(description="Whom the map credits; the licences ask it.")
 
 
 class GridCategory(BaseModel):

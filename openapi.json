@@ -1315,20 +1315,24 @@
     "additionalProperties": false,
     "properties": {
      "at": {
+      "maxLength": 64,
       "title": "At",
       "type": "string"
      },
      "method": {
+      "maxLength": 2048,
       "title": "Method",
       "type": "string"
      },
      "path": {
+      "maxLength": 2048,
       "title": "Path",
       "type": "string"
      },
      "request_id": {
       "anyOf": [
        {
+        "maxLength": 256,
         "type": "string"
        },
        {
@@ -1350,6 +1354,14 @@
     ],
     "title": "ApiFailure",
     "type": "object"
+   },
+   "AreaRole": {
+    "enum": [
+     "water",
+     "forest",
+     "builtUp"
+    ],
+    "type": "string"
    },
    "AskPart": {
     "description": "A batch of questions, drawn as cards after the assistant's text.",
@@ -2128,6 +2140,12 @@
        }
       ]
      },
+     "first_look": {
+      "default": false,
+      "description": "On a board that has a drawable first-look entry, only those are shown at first; the others wait under the hidden line.",
+      "title": "First Look",
+      "type": "boolean"
+     },
      "role": {
       "title": "Role",
       "type": "string"
@@ -2585,6 +2603,16 @@
       "title": "Directive",
       "type": "string"
      },
+     "ground": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/MapContext"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
      "lint": {
       "$ref": "#/components/schemas/ChartLint"
      },
@@ -2870,14 +2898,17 @@
     "additionalProperties": false,
     "properties": {
      "at": {
+      "maxLength": 64,
       "title": "At",
       "type": "string"
      },
      "kind": {
+      "maxLength": 32,
       "title": "Kind",
       "type": "string"
      },
      "message": {
+      "maxLength": 4000,
       "title": "Message",
       "type": "string"
      }
@@ -4167,6 +4198,7 @@
     "description": "Where the report came from, as the client states it.",
     "properties": {
      "route": {
+      "maxLength": 2048,
       "title": "Route",
       "type": "string"
      },
@@ -5521,6 +5553,18 @@
      }
     ]
    },
+   "LineRole": {
+    "enum": [
+     "river",
+     "trunk",
+     "motorway",
+     "rail",
+     "coast",
+     "stateBorder",
+     "countryBorder"
+    ],
+    "type": "string"
+   },
    "ListMeta": {
     "description": "List endpoint metadata: pagination offsets and counts.",
     "properties": {
@@ -5571,6 +5615,90 @@
      "password"
     ],
     "title": "LoginRequest",
+    "type": "object"
+   },
+   "MapContext": {
+    "description": "What a map stands on, read from OpenStreetMap vector tiles for `bbox`:\nwater and land cover, rivers, roads, rail, the coast, borders and towns.",
+    "properties": {
+     "areas": {
+      "additionalProperties": {
+       "additionalProperties": true,
+       "type": "object"
+      },
+      "description": "One GeoJSON geometry per role, in lon/lat.",
+      "propertyNames": {
+       "$ref": "#/components/schemas/AreaRole"
+      },
+      "title": "Areas",
+      "type": "object"
+     },
+     "bbox": {
+      "maxItems": 4,
+      "minItems": 4,
+      "prefixItems": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "number"
+       },
+       {
+        "type": "number"
+       },
+       {
+        "type": "number"
+       }
+      ],
+      "title": "Bbox",
+      "type": "array"
+     },
+     "credit": {
+      "description": "Whom the map credits; the licences ask it.",
+      "title": "Credit",
+      "type": "string"
+     },
+     "lines": {
+      "additionalProperties": {
+       "items": {
+        "items": {
+         "items": {
+          "type": "number"
+         },
+         "type": "array"
+        },
+        "type": "array"
+       },
+       "type": "array"
+      },
+      "description": "Polylines of lon/lat pairs per role.",
+      "propertyNames": {
+       "$ref": "#/components/schemas/LineRole"
+      },
+      "title": "Lines",
+      "type": "object"
+     },
+     "places": {
+      "items": {
+       "$ref": "#/components/schemas/MapPlace"
+      },
+      "title": "Places",
+      "type": "array"
+     },
+     "zoom": {
+      "description": "The tile zoom it was read at; sets line weights.",
+      "title": "Zoom",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "bbox",
+     "zoom",
+     "areas",
+     "lines",
+     "places",
+     "credit"
+    ],
+    "title": "MapContext",
     "type": "object"
    },
    "MapConversion": {
@@ -5781,9 +5909,14 @@
       },
       "title": "Units",
       "type": "object"
+     },
+     "version": {
+      "title": "Version",
+      "type": "string"
      }
     },
     "required": [
+     "version",
      "carrier",
      "carriers",
      "dropped",
@@ -5886,6 +6019,38 @@
      "v_nom"
     ],
     "title": "MapLocations",
+    "type": "object"
+   },
+   "MapPlace": {
+    "description": "A town a map labels, with the weight its label carries.",
+    "properties": {
+     "lat": {
+      "title": "Lat",
+      "type": "number"
+     },
+     "lon": {
+      "title": "Lon",
+      "type": "number"
+     },
+     "name": {
+      "title": "Name",
+      "type": "string"
+     },
+     "tier": {
+      "description": "0 a capital, 1 a major city, 2 a city, 3 a town.",
+      "maximum": 3.0,
+      "minimum": 0.0,
+      "title": "Tier",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "name",
+     "lon",
+     "lat",
+     "tier"
+    ],
+    "title": "MapPlace",
     "type": "object"
    },
    "MapSnapshotsResponse": {
@@ -11475,6 +11640,22 @@
       "description": "Split into small multiples, one panel per value of a column.",
       "title": "Facet"
      },
+     "facet_axes": {
+      "anyOf": [
+       {
+        "enum": [
+         "shared",
+         "own"
+        ],
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "With `facet`: \"own\" gives each panel its own value axis (panels of different measures or units), \"shared\" one axis for all so the panels compare. Unset shares the axis unless the panels differ several times over in size.",
+      "title": "Facet Axes"
+     },
      "files": {
       "items": {
        "minLength": 1,
@@ -11650,6 +11831,18 @@
       "description": "Per remaining NetCDF dimension: mean, sum, first, a position or a label.",
       "title": "Reduce",
       "type": "object"
+     },
+     "scale": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "Multiply every value, e.g. 0.001 to draw EUR/MW as EUR/kW.",
+      "title": "Scale"
      },
      "series": {
       "anyOf": [

@@ -63,7 +63,8 @@ from runner.plugin.pypsa_app_snapshot import (
     materialise,
     publish,
 )
-from runner.plugin.pypsa_app_snapshot.walk import load_state, tier_object
+from runner.plugin.pypsa_app_snapshot.publish import upload_blob
+from runner.plugin.pypsa_app_snapshot.walk import hash_file, load_state, tier_object
 from runner.sitetier import tier_root
 
 if TYPE_CHECKING:
@@ -135,9 +136,10 @@ class HubStore:
         size: int,
         parts: list[str],
     ) -> list[str | None]:
-        return uploads.request_part_urls(
-            UploadParts(hash=hash, size=size, parts=parts)
-        ).urls
+        with self._db() as db:
+            return uploads.request_part_urls(
+                db, UploadParts(hash=hash, size=size, parts=parts)
+            ).urls
 
     def complete_upload(
         self,
@@ -274,6 +276,27 @@ def request_publish(
     jobs.enqueue(
         db, "publish", project_id, group_key=f"project:{project_id}", wake=True
     )
+
+
+def store_run_log(run_id: uuid.UUID) -> str | None:
+    """Store the run's console log as a bucket blob and record `Run.log_hash`.
+
+    Returns the digest, None when there is no bucket or no log. Raises on a failed
+    upload, which the caller treats as best effort.
+    """
+    from pypsa_app.backend.database import new_session  # noqa: PLC0415
+    from pypsa_app.backend.services.runs import storage  # noqa: PLC0415
+
+    shared = bucket()
+    path = storage.console_log_path(run_id)
+    if shared is None or not path.is_file():
+        return None
+    digest, size = hash_file(path), path.stat().st_size
+    upload_blob(HubStore(new_session, shared, uuid.UUID(int=0)), digest, size, path)
+    with new_session() as db:
+        db.execute(update(Run).where(Run.id == run_id).values(log_hash=digest))
+        db.commit()
+    return digest
 
 
 def settle_run_version(run_id: uuid.UUID) -> None:

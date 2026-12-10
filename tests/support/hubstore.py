@@ -22,6 +22,7 @@ _BUCKET_USERS = (
     "pypsa_app.backend.services.store.tier",
     "pypsa_app.backend.services.projects.publish",
     "pypsa_app.backend.workdir.paths",
+    "pypsa_app.worker.store_gc",
 )
 
 

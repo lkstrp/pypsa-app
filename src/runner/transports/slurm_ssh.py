@@ -31,12 +31,18 @@ from runner.plugin.pypsa_app_snapshot.rules import matches_any
 from runner.plugin.pypsa_app_snapshot.walk import tier_object
 from runner.transport import CommandResult, Transport
 from runner.transports.sacct import SACCT_FIELDS, parse_sacct
+from runner.transports.site_sweep import parse_report as parse_sweep_report
+from runner.transports.site_sweep import (
+    plan_text,
+    sweep_command,
+)
 from runner.transports.ssh import DEFAULT_RUN_TIMEOUT, PROBE_TIMEOUT
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterable
+    from collections.abc import Callable, Collection, Iterable
 
     from runner.models import JobCreate, UsageSample
+    from runner.transports.site_sweep import SweepReport
     from runner.transports.ssh import SshSession
 
 __all__ = [
@@ -78,6 +84,10 @@ _DELIVER_TIMEOUT = 3600.0
 # rsync's exit when some listed files could not be transferred.
 _RSYNC_PARTIAL = 23
 # `timeout` exits 124 on expiry. 137 is any SIGKILL, an OOM kill included.
+_TIMEOUT_EXIT = 124
+_SSH_MARGIN = 60.0
+_FAILURE_TAIL = 2000
+_SWEEP_PLAN = ".cache/sweep-plan"
 _SINFO_TIMEOUT = 15.0
 # How long a job's `sacct` answer is reused.
 SACCT_INTERVAL = 120.0
@@ -669,6 +679,51 @@ class SlurmSshTransport(Transport):
         if self._roots is None:
             return ()
         return await asyncio.to_thread(self._roots, workdir)
+
+    async def sweep(
+        self,
+        protect_mirrors: Collection[str],
+        keep_envs: Collection[str] | None,
+        budget: float,
+        *,
+        cap_bytes: int | None = None,
+        idle_days: int = 14,
+    ) -> SweepReport:
+        """Evict idle tier objects, mirrors and envs on the login node within `budget`.
+
+        `protect_mirrors` are the `mirror()` paths of workdirs with a live run.
+        `keep_envs` are the lock hashes no env may be dropped for, None keeps every
+        env. A failure is raised.
+        """
+        root = await self.remote_root()
+        plan = f"{root}/{_SWEEP_PLAN}"
+        await self.write_file(
+            plan,
+            plan_text(
+                sorted(protect_mirrors),
+                None if keep_envs is None else sorted(keep_envs),
+            ),
+        )
+        result = await self._session.run(
+            sweep_command(
+                root,
+                plan,
+                budget=budget,
+                cap_bytes=cap_bytes,
+                idle_days=idle_days,
+                now=int(time.time()),
+            ),
+            check=False,
+            timeout=budget + _SSH_MARGIN,
+        )
+        report = parse_sweep_report(result.stdout)
+        if result.exit_status not in {0, _TIMEOUT_EXIT}:
+            msg = (
+                f"the site sweep exited {result.exit_status}: "
+                f"{result.stderr.strip()[-_FAILURE_TAIL:]}"
+            )
+            raise TransportError(msg)
+        return report
 
     @property
     def shares_storage(self) -> bool:

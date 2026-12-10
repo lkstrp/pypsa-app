@@ -59,6 +59,7 @@ __all__ = [
     "ProfileError",
     "ProposalState",
     "PulledProposal",
+    "SlurmSshTransport",
     "compute_backend_for",
     "contained_path",
     "fetch_from_sites",

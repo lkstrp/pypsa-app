@@ -50,3 +50,25 @@ or its proposal is still pending (`published` false); a token of any other run i
 A snapshot's number within its project. The next version is always the current one plus 1. A
 proposal carries the version it started from, so a merge shows as a gap between that and the
 version it produced.
+
+## Eviction
+
+Deleting tier objects, workdirs or environments that are idle or over a cap. The hub demotes:
+it deletes blobs and leaves the workdir links dangling, to be fetched again when opened. A
+compute site also drops idle mirrors and environments. A blob a live run links or an undelivered
+proposal names is never evicted. See [workdirs.md](workdirs.md#eviction-and-retention).
+
+## Retention
+
+Which snapshot versions the collector keeps: the last K run versions, the rest by cause for N
+days, the current version always, pinned versions forever.
+
+## Collector
+
+The worker job that deletes bucket blobs no retained snapshot, cache pointer, run log or pending
+upload names, after a grace. A blob is only deleted once it has been unreachable for the grace.
+
+## Reindex
+
+`pypsa-app manage reindex`: rebuilds cache pointers and snapshot versions from the bucket's index
+objects after a database reset, adopting an index object that has no row.

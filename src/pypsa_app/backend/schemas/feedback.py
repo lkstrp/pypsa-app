@@ -1,12 +1,21 @@
 """Feedback relay schemas, mirroring the console's `POST /api/feedback` contract."""
 
+import json
 from typing import Any, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 # Base64 length of the dialog's 2 MiB image cap (images.ts MAX_IMAGE_BYTES).
 _IMAGE_B64_MAX = 4 * -(-2 * 1024 * 1024 // 3)
+# Mirrors SNAPSHOT_MAX_BYTES in features/feedback/snapshot.ts.
+_SNAPSHOT_MAX_BYTES = 256 * 1024
+_URL_MAX = 2048
+_USER_AGENT_MAX = 512
+_MESSAGE_MAX = 4000
+_ERROR_KIND_MAX = 32
+_TIMESTAMP_MAX = 64
+_REQUEST_ID_MAX = 256
 
 
 class _Strict(BaseModel):
@@ -16,29 +25,48 @@ class _Strict(BaseModel):
 class FeedbackReportContext(_Strict):
     """Where the report came from, as the client states it."""
 
-    route: str
+    route: str = Field(max_length=_URL_MAX)
     user_agent: str
     session_id: UUID | None = None
 
+    @field_validator("user_agent")
+    @classmethod
+    def _cut_user_agent(cls, v: str) -> str:
+        """Cut, not refused: the dialog sends `navigator.userAgent` uncut."""
+        return v[:_USER_AGENT_MAX]
+
 
 class ClientError(_Strict):
-    at: str
-    kind: str
-    message: str
+    at: str = Field(max_length=_TIMESTAMP_MAX)
+    kind: str = Field(max_length=_ERROR_KIND_MAX)
+    message: str = Field(max_length=_MESSAGE_MAX)
 
 
 class ApiFailure(_Strict):
-    at: str
-    method: str
-    path: str
+    at: str = Field(max_length=_TIMESTAMP_MAX)
+    method: str = Field(max_length=_URL_MAX)
+    path: str = Field(max_length=_URL_MAX)
     status: int
-    request_id: str | None = None
+    request_id: str | None = Field(default=None, max_length=_REQUEST_ID_MAX)
 
 
 class FeedbackDiagnostics(_Strict):
     client_errors: list[ClientError] = Field(default_factory=list, max_length=50)
     api_failures: list[ApiFailure] = Field(default_factory=list, max_length=50)
     snapshot: dict[str, Any] | None = None
+
+    @field_validator("snapshot")
+    @classmethod
+    def _cap_snapshot(cls, v: dict[str, Any] | None) -> dict[str, Any] | None:
+        """Measured as compact UTF-8 JSON, the way the dialog counts its budget."""
+        if v is not None:
+            size = len(
+                json.dumps(v, separators=(",", ":"), ensure_ascii=False).encode()
+            )
+            if size > _SNAPSHOT_MAX_BYTES:
+                msg = f"snapshot is over {_SNAPSHOT_MAX_BYTES} bytes"
+                raise ValueError(msg)
+        return v
 
 
 class FeedbackImage(_Strict):

@@ -188,7 +188,9 @@ class TestCreate:
     async def test_app_dir_configfile_is_staged_into_the_control_dir(
         self, workdir: Path, pixi_dir: Path
     ) -> None:
-        source = workdir / control.APP_DIR / "sessions" / "s1" / "config.yaml"
+        source = (
+            workdir / control.APP_DIR / "sessions" / "s1" / "runs" / "1" / "config.yaml"
+        )
         source.parent.mkdir(parents=True)
         source.write_text("fail: false\n")
         pixi = write_fake_pixi(pixi_dir)
@@ -198,7 +200,7 @@ class TestCreate:
             JOB_ID,
             JobCreate(
                 workdir_path=str(workdir),
-                configfile=".pypsa-app/sessions/s1/config.yaml",
+                configfile=".pypsa-app/sessions/s1/runs/1/config.yaml",
             ),
         )
 
@@ -234,7 +236,7 @@ class TestCreate:
                 JOB_ID,
                 JobCreate(
                     workdir_path=str(workdir),
-                    configfile=".pypsa-app/sessions/s1/config.yaml",
+                    configfile=".pypsa-app/sessions/s1/runs/1/config.yaml",
                 ),
             )
         assert not (_control_dir(workdir) / control.RUN_SCRIPT).exists()

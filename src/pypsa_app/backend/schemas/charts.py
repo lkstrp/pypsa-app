@@ -19,6 +19,7 @@ from pypsa_app.backend.schemas.chart_inputs import (
     GeometryQuery,
     GridData,
     GridQuery,
+    MapContext,
     ProjectPath,
     TableQuery,
     normalized_path,
@@ -688,11 +689,21 @@ class TableChart(Presentation):
         default=None,
         description="Split into small multiples, one panel per value of a column.",
     )
+    facet_axes: Literal["shared", "own"] | None = Field(
+        default=None,
+        description='With `facet`: "own" gives each panel its own value axis '
+        '(panels of different measures or units), "shared" one axis for all so '
+        "the panels compare. Unset shares the axis unless the panels differ "
+        "several times over in size.",
+    )
 
     @model_validator(mode="after")
     def _check_facet(self) -> Self:
         if self.facet is not None:
             refuse_off_form(self, "facets", "")
+        elif self.facet_axes is not None:
+            msg = "facet_axes needs a facet"
+            raise ValueError(msg)
         return self
 
 
@@ -945,6 +956,11 @@ class ChartPayload(BaseModel):
         description="A compare chart's members have distinct horizons rising in "
         "member order.",
     )
+    ground: MapContext | None = Field(
+        default=None,
+        exclude_if=lambda v: v is None,
+        description="A map's OpenStreetMap context; absent without a tile server.",
+    )
 
     def with_reference_lines(self, lines: list[ReferenceLine]) -> "ChartPayload":
         """A copy drawing `lines` after its own; only a table has reference lines."""
@@ -1000,6 +1016,7 @@ class ChartRenderResponse(BaseModel):
     carriers: dict[str, CarrierStyle] = Field(default_factory=dict)
     reference: str | None = None
     ordinal: bool = False
+    ground: MapContext | None = Field(default=None, exclude_if=lambda v: v is None)
     networks: list[ChartNetwork]
     title: str
     credit: str | None = None

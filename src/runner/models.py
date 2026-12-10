@@ -107,6 +107,8 @@ class JobStatusResponse(BaseModel):
     reason: str | None = None
     git_sha: str | None = None
     git_dirty: bool | None = None
+    # Only `create` fills it: the CPU count a microVM run's VM was given.
+    vm_cpus: int | None = None
 
 
 class TailResponse(BaseModel):
@@ -137,8 +139,8 @@ class UsageSample(BaseModel):
 
     job_id: str
     unit: Literal["core_second"]
-    quantity: float
-    watermark: float
+    quantity: float = Field(ge=0)
+    watermark: float = Field(ge=0)
 
 
 class HealthResponse(BaseModel):

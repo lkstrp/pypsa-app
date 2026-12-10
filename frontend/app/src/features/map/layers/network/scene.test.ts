@@ -12,6 +12,7 @@ import { branchKeys, buildScene, type LayerEncoding, type SceneInput } from "./s
 
 /** Three locations, A and B inside `VIEW` and C outside, with a bent Line from A to B and a carrier Link from B to C. */
 const geo: MapGeoResponse = {
+  version: "v1",
   carrier: "AC",
   carriers: [],
   conversions: {},

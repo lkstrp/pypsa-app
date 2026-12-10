@@ -5,6 +5,7 @@ import { BusCard, EdgeCard } from "./hover"
 import type { BusTable } from "./tables"
 
 const geo: MapGeoResponse = {
+  version: "v1",
   carrier: "AC",
   carriers: [],
   conversions: {},

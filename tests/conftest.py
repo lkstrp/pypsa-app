@@ -8,6 +8,12 @@ test module already did.
 """
 
 import os
+
+# No test fetches map tiles: set before any import can build the settings, so
+# every Settings() the suite builds draws the chart maps without their
+# OpenStreetMap context.
+os.environ["OSM_TILES_URL"] = "none"
+
 import sys
 from collections.abc import Iterator
 from pathlib import Path

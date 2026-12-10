@@ -84,4 +84,7 @@ what you asked and sends the whole chart again. It can set:
 ## Maps
 
 Grid, geometry and capacity-map charts also draw on the app's map. The Map tab, its layer panel and
-the basemap pick are in [maps.md](maps.md). The inline figure never uses map tiles.
+the basemap pick are in [maps.md](maps.md). The inline figure stands on OpenStreetMap context: water,
+land cover, rivers, roads, rail, the coast, borders and towns, read by the server from the vector tile
+build `OSM_TILES_URL` names and credited in the map's corner. With that setting empty or `none` the
+figure draws on a plain land frame and nothing is fetched.

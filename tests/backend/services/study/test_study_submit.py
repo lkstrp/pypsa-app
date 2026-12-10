@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import os
+import shutil
 import uuid
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -12,7 +14,12 @@ from sqlalchemy import select
 
 import pypsa_app.backend.jobs as jobs_module
 from pypsa_app.backend.database import new_session
-from pypsa_app.backend.errors import ForbiddenError, UnprocessableError
+from pypsa_app.backend.errors import (
+    ConflictError,
+    ForbiddenError,
+    PublishPendingError,
+    UnprocessableError,
+)
 from pypsa_app.backend.models import (
     AgentMonitor,
     AgentSession,
@@ -29,16 +36,21 @@ from pypsa_app.backend.models import (
 )
 from pypsa_app.backend.schemas.study import BundleReview, ReviewFinding
 from pypsa_app.backend.services.agent.turn_actions import submit_session_bundle
+from pypsa_app.backend.services.projects import publish as hub
 from pypsa_app.backend.services.runs.dispatch import RunCreateParams, dispatch_run
 from pypsa_app.backend.services.study.lifecycle import open_study_of
 from pypsa_app.backend.services.study.review import bundle_hash, fold_for_review
 from pypsa_app.backend.services.study.submit import submit_bundle
 from pypsa_app.backend.workdir.paths import (
     WorkflowNotReadyError,
+    has_workflow,
     project_dir,
     study_run_config_file,
     study_run_configfile,
 )
+from tests.support.agent_monitors import add_run
+from tests.support.fakes.compute import FakeComputeBackend, install_fake_backend
+from tests.support.hubstore import hub_bucket
 from tests.support.knowledge import FIXTURE_TREE
 from tests.support.study import (
     CORE_SPECS,
@@ -54,8 +66,6 @@ from tests.support.study import (
 from tests.support.users import editor_access
 
 if TYPE_CHECKING:
-    from pathlib import Path
-
     from sqlalchemy.orm import Session
 
 # What the pypsa-eur profile renders to for the fixture workdir's config.
@@ -149,7 +159,11 @@ async def test_submit_dispatches_a_run_with_the_folded_config(
     backend = add_backend(db)
 
     submitted = await submit_bundle(
-        db, editor_access(project, user), session, backend, require_review=False
+        db,
+        editor_access(project, user),
+        session,
+        backend=backend.name,
+        require_review=False,
     )
     run = submitted.run
 
@@ -178,6 +192,7 @@ async def test_submit_dispatches_a_run_with_the_folded_config(
     cfg = yaml.safe_load(on_disk.read_text())
     assert cfg["renewable"]["onwind"]["capacity_per_sqkm"] == 4.0
     assert cfg["solving"]["solver"]["name"] == "highs"
+    assert run.config_snapshot == submitted.spec.config_text
 
 
 async def test_a_config_change_wins_over_the_profiles_base_config(
@@ -194,7 +209,7 @@ async def test_a_config_change_wins_over_the_profiles_base_config(
         db,
         editor_access(project, user),
         session,
-        add_backend(db),
+        backend=add_backend(db).name,
         require_review=False,
     )
 
@@ -211,7 +226,9 @@ async def test_the_study_run_row_carries_the_snapshot_verify_and_trigger(
     access = editor_access(project, user)
     backend = add_backend(db)
 
-    first = await submit_bundle(db, access, session, backend, require_review=False)
+    first = await submit_bundle(
+        db, access, session, backend=backend.name, require_review=False
+    )
 
     row = db.get(StudyRun, first.run.id)
     assert row is not None
@@ -230,7 +247,9 @@ async def test_the_study_run_row_carries_the_snapshot_verify_and_trigger(
         trigger={"kind": "sensitivity", "prior_run_id": str(first.run.id)},
     )
     db.commit()
-    second = await submit_bundle(db, access, session, backend, require_review=False)
+    second = await submit_bundle(
+        db, access, session, backend=backend.name, require_review=False
+    )
 
     assert second.ordinal == 2
     assert second.run.id != first.run.id
@@ -250,10 +269,12 @@ async def test_the_second_submission_without_a_trigger_is_refused(
     user, project, session, _ = _study(db, tmp_path)
     access = editor_access(project, user)
     backend = add_backend(db)
-    await submit_bundle(db, access, session, backend, require_review=False)
+    await submit_bundle(db, access, session, backend=backend.name, require_review=False)
 
     with pytest.raises(UnprocessableError, match="trigger-missing"):
-        await submit_bundle(db, access, session, backend, require_review=False)
+        await submit_bundle(
+            db, access, session, backend=backend.name, require_review=False
+        )
 
     assert len(db.scalars(select(Run)).all()) == 1
 
@@ -267,7 +288,7 @@ async def test_a_failing_gate_dispatches_nothing(db: Session, tmp_path: Path) ->
             db,
             editor_access(project, user),
             session,
-            add_backend(db),
+            backend=add_backend(db).name,
             require_review=False,
         )
 
@@ -288,21 +309,109 @@ async def test_no_draft_dispatches_nothing(db: Session, tmp_path: Path) -> None:
             db,
             editor_access(project, user),
             session,
-            add_backend(db),
+            backend=add_backend(db).name,
             require_review=False,
         )
 
     assert db.scalars(select(Run)).all() == []
 
 
-async def test_a_non_local_backend_is_refused(db: Session, tmp_path: Path) -> None:
+async def test_a_study_lands_on_the_named_cluster(
+    db: Session, tmp_path: Path, pixi: None
+) -> None:
     user, project, session, _ = _study(db, tmp_path)
-    backend = add_backend(db, name="remote", local=False)
+    add_backend(db)
+    cluster = add_backend(db, name="remote", local=False)
+    install_fake_backend(FakeComputeBackend())
 
-    with pytest.raises(UnprocessableError, match="local backend"):
+    submitted = await submit_bundle(
+        db,
+        editor_access(project, user),
+        session,
+        backend="remote",
+        require_review=False,
+    )
+
+    assert submitted.run.backend_id == cluster.id
+
+
+async def test_an_inactive_named_backend_leaves_nothing_behind(
+    db: Session, tmp_path: Path
+) -> None:
+    user, project, session, _ = _study(db, tmp_path)
+    add_backend(db)
+    add_backend(db, name="remote", local=False).is_active = False
+    db.commit()
+
+    with pytest.raises(ForbiddenError, match="access to the requested backend"):
         await submit_bundle(
-            db, editor_access(project, user), session, backend, require_review=False
+            db,
+            editor_access(project, user),
+            session,
+            backend="remote",
+            require_review=False,
         )
+
+    _assert_nothing_submitted(db, project, session)
+    assert db.scalars(select(Run)).all() == []
+
+
+async def test_a_publish_pending_project_leaves_nothing_behind(
+    db: Session, tmp_path: Path
+) -> None:
+    user, project, session, _ = _study(db, tmp_path)
+    add_run(db, project=project).published = False
+    db.commit()
+
+    with pytest.raises(PublishPendingError):
+        await submit_bundle(
+            db,
+            editor_access(project, user),
+            session,
+            backend=add_backend(db).name,
+            require_review=False,
+        )
+
+    assert len(db.scalars(select(Run)).all()) == 1
+    _assert_nothing_submitted(db, project, session)
+
+
+def _assert_nothing_submitted(
+    db: Session, project: Project, session: AgentSession
+) -> None:
+    assert db.scalars(select(StudyRun)).all() == []
+    assert not (
+        project_dir(project) / ".pypsa-app" / "sessions" / str(session.id) / "runs"
+    ).exists()
+
+
+async def test_a_cold_provisioned_workdir_is_restored_before_it_submits(
+    db: Session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, pixi: None
+) -> None:
+    user, project, session, _ = _study(db, tmp_path)
+    checkout = Path(project.path)
+    project.path = None
+    project.workflow_sha = "a" * 40
+    db.commit()
+    shutil.copytree(checkout, project_dir(project))
+    for _ in hub_bucket(monkeypatch):
+        hub.request_publish(db, project.id, cause="write")
+        db.commit()
+        assert hub.publish_project(project.id).version is not None
+        db.refresh(project)
+        shutil.rmtree(project_dir(project))
+        assert not has_workflow(project)
+
+        submitted = await submit_bundle(
+            db,
+            editor_access(project, user),
+            session,
+            backend=add_backend(db).name,
+            require_review=False,
+        )
+
+        assert submitted.run.workflow == project.workflow_url
+        assert (project_dir(project) / submitted.run.configfile).is_file()
 
 
 async def test_a_viewer_is_refused(db: Session, tmp_path: Path) -> None:
@@ -313,7 +422,7 @@ async def test_a_viewer_is_refused(db: Session, tmp_path: Path) -> None:
             db,
             editor_access(project, user, role=ProjectRole.VIEWER),
             session,
-            add_backend(db),
+            backend=add_backend(db).name,
             require_review=False,
         )
 
@@ -337,7 +446,7 @@ async def test_a_provisioned_project_without_a_checkout_is_workflow_not_ready(
             db,
             editor_access(project, user),
             session,
-            add_backend(db),
+            backend=add_backend(db).name,
             require_review=False,
         )
 
@@ -351,12 +460,12 @@ async def test_a_registered_project_with_a_missing_directory_is_refused(
     project.path = str(tmp_path / "gone")
     db.commit()
 
-    with pytest.raises(UnprocessableError, match="directory is unavailable"):
+    with pytest.raises(ConflictError, match="project directory unavailable"):
         await submit_bundle(
             db,
             editor_access(project, user),
             session,
-            add_backend(db),
+            backend=add_backend(db).name,
             require_review=False,
         )
 
@@ -372,7 +481,7 @@ async def test_the_run_keeps_what_the_layout_file_declares(
         db,
         editor_access(project, user),
         session,
-        add_backend(db),
+        backend=add_backend(db).name,
         require_review=False,
     )
 
@@ -389,7 +498,7 @@ async def test_without_a_layout_file_the_run_keeps_nothing(
         db,
         editor_access(project, user),
         session,
-        add_backend(db),
+        backend=add_backend(db).name,
         require_review=False,
     )
 
@@ -405,7 +514,7 @@ async def test_an_unprofiled_project_has_no_targets_or_verify(
         db,
         editor_access(project, user),
         session,
-        add_backend(db),
+        backend=add_backend(db).name,
         require_review=False,
     )
 
@@ -435,7 +544,7 @@ async def test_an_unprofiled_project_renders_the_invocations_entries(
         db,
         editor_access(project, user),
         session,
-        add_backend(db),
+        backend=add_backend(db).name,
         require_review=False,
     )
 
@@ -556,20 +665,22 @@ async def test_session_submit_with_no_bundle_yet_is_refused(
         )
 
 
-async def test_session_submit_on_a_cluster_only_install_is_the_local_only_refusal(
-    db: Session, tmp_path: Path
+async def test_session_submit_on_a_cluster_only_install_lands_on_the_cluster(
+    db: Session, tmp_path: Path, pixi: None
 ) -> None:
     user, project, session, _ = _study(db, tmp_path)
-    add_backend(db, name="remote", local=False)
+    cluster = add_backend(db, name="remote", local=False)
+    install_fake_backend(FakeComputeBackend())
 
-    with pytest.raises(UnprocessableError, match="local backend"):
-        await submit_session_bundle(
-            db,
-            editor_access(project, user),
-            session,
-            backend=None,
-            require_review=False,
-        )
+    body = await submit_session_bundle(
+        db,
+        editor_access(project, user),
+        session,
+        backend=None,
+        require_review=False,
+    )
+
+    assert db.get(Run, body.run_id).backend_id == cluster.id
 
 
 async def test_session_submit_beside_a_cluster_lands_on_local(
@@ -578,6 +689,7 @@ async def test_session_submit_beside_a_cluster_lands_on_local(
     user, project, session, _ = _study(db, tmp_path)
     local = add_backend(db)
     add_backend(db, name="zecm", local=False)
+    install_fake_backend(FakeComputeBackend())
 
     body = await submit_session_bundle(
         db,
@@ -590,21 +702,23 @@ async def test_session_submit_beside_a_cluster_lands_on_local(
     assert db.get(Run, body.run_id).backend_id == local.id
 
 
-async def test_session_submit_naming_a_cluster_is_the_local_only_refusal(
-    db: Session, tmp_path: Path
+async def test_session_submit_naming_a_cluster_lands_on_it(
+    db: Session, tmp_path: Path, pixi: None
 ) -> None:
     user, project, session, _ = _study(db, tmp_path)
     add_backend(db)
-    add_backend(db, name="zecm", local=False)
+    cluster = add_backend(db, name="zecm", local=False)
+    install_fake_backend(FakeComputeBackend())
 
-    with pytest.raises(UnprocessableError, match="local backend"):
-        await submit_session_bundle(
-            db,
-            editor_access(project, user),
-            session,
-            backend="zecm",
-            require_review=False,
-        )
+    body = await submit_session_bundle(
+        db,
+        editor_access(project, user),
+        session,
+        backend="zecm",
+        require_review=False,
+    )
+
+    assert db.get(Run, body.run_id).backend_id == cluster.id
 
 
 @pytest.mark.parametrize("workflow_error", [None, "clone failed"])
@@ -626,7 +740,7 @@ async def test_a_project_mid_clone_or_with_a_failed_clone_is_workflow_not_ready(
             db,
             editor_access(project, user),
             session,
-            add_backend(db),
+            backend=add_backend(db).name,
             require_review=False,
         )
 
@@ -660,7 +774,7 @@ async def test_submit_with_exec_refuses_a_bundle_with_no_review(
             db,
             editor_access(project, user),
             session,
-            add_backend(db),
+            backend=add_backend(db).name,
             require_review=True,
         )
 
@@ -679,7 +793,7 @@ async def test_submit_with_exec_refuses_a_stale_review(
             db,
             editor_access(project, user),
             session,
-            add_backend(db),
+            backend=add_backend(db).name,
             require_review=True,
         )
 
@@ -698,7 +812,7 @@ async def test_submit_with_exec_refuses_an_open_blocking_finding(
             db,
             editor_access(project, user),
             session,
-            add_backend(db),
+            backend=add_backend(db).name,
             require_review=True,
         )
 
@@ -714,7 +828,7 @@ async def test_an_advisory_only_current_review_submits_and_the_run_carries_it(
         db,
         editor_access(project, user),
         session,
-        add_backend(db),
+        backend=add_backend(db).name,
         require_review=True,
     )
 
@@ -732,7 +846,7 @@ async def test_submit_without_exec_proceeds_unreviewed(
         db,
         editor_access(project, user),
         session,
-        add_backend(db),
+        backend=add_backend(db).name,
         require_review=False,
     )
 

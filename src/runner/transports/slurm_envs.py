@@ -17,6 +17,7 @@ from runner.envstore import (
     DEADLINE_GRACE,
     DEFAULT_INSTALL_TIMEOUT,
     POLL_INTERVAL,
+    READY_TOUCH_INTERVAL,
     EnvRef,
 )
 from runner.errors import EnvBusyError, EnvInstallError, NoLockfileError
@@ -168,7 +169,7 @@ class RemoteEnvStore:
         lock = f"{envs}/{digest}.lock"
         ref = EnvRef(hash=digest, manifest_path=f"{env_dir}/{snap.manifest}")
 
-        if await self._transport.session.file_size(ready) is not None:
+        if await self._ready_size_touched(ready) is not None:
             return ref
         await self._transport.session.run(f"mkdir -p {shlex.quote(envs)}")
         limit = self._install_timeout + DEADLINE_GRACE
@@ -199,6 +200,19 @@ class RemoteEnvStore:
             await asyncio.sleep(POLL_INTERVAL)
         msg = "another install of this environment did not finish in time"
         raise EnvBusyError(msg)
+
+    async def _ready_size_touched(self, ready: str) -> int | None:
+        """`ready`'s size, none when absent, touching it at most hourly in the same
+        command so the site sweep sees a reused env as in use."""
+        q_ready = shlex.quote(ready)
+        result = await self._transport.session.run(
+            f"[ -f {q_ready} ] && {{ find {q_ready} -mmin +"
+            f"{READY_TOUCH_INTERVAL // 60} -exec touch {{}} + 2>/dev/null; "
+            f"stat -c %s {q_ready}; }}",
+            check=False,
+        )
+        text = result.stdout.strip()
+        return int(text) if result.exit_status == 0 and text.isdigit() else None
 
     async def _take_lock(self, lock: str, token: str) -> bool:
         """`mkdir` the lock directory and stamp it with `token`, false when held."""

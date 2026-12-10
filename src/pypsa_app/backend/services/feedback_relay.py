@@ -24,18 +24,28 @@ _TIMEOUT = 10.0
 
 @dataclass
 class RelayResult:
-    """The console's answer, or the 502 standing in for it."""
+    """The console's answer or the 502 standing in for it, `body=None` for none."""
 
     status_code: int
     body: Any
     headers: dict[str, str] = field(default_factory=dict)
 
 
+def drop_server_snapshot(data: Any) -> Any:
+    """Before validation, drop the snapshot the server would discard anyway."""
+    if not settings.feedback_pseudonymized or not isinstance(data, dict):
+        return data
+    diagnostics = data.get("diagnostics")
+    if not isinstance(diagnostics, dict):
+        return data
+    return {**data, "diagnostics": {**diagnostics, "snapshot": None}}
+
+
 def build_body(
     report: FeedbackReport,
     user: User,
 ) -> dict[str, Any]:
-    """The console body: the report plus the server-side context, no server snapshot."""
+    """The console body: the report plus the server-side context."""
     pseudonymized = settings.feedback_pseudonymized
     salt = settings.telemetry_salt
     user_hash = (
@@ -43,9 +53,6 @@ def build_body(
         if pseudonymized and salt is not None and salt.get_secret_value()
         else None
     )
-    diagnostics = report.diagnostics
-    if pseudonymized:
-        diagnostics = diagnostics.model_copy(update={"snapshot": None})
     body = FeedbackRelayBody(
         kind=report.kind,
         comment=report.comment,
@@ -57,7 +64,7 @@ def build_body(
             app_version=__version__,
             user_hash=user_hash,
         ),
-        diagnostics=diagnostics,
+        diagnostics=report.diagnostics,
         images=report.images,
     )
     return body.model_dump(mode="json")
@@ -67,7 +74,7 @@ def relay(
     report: FeedbackReport,
     user: User,
 ) -> RelayResult:
-    """Post the report to the sink; return its status, JSON body and Retry-After."""
+    """Post the report to the sink and return its answer, an empty 2xx as a 204."""
     headers = {}
     bearer = settings.feedback_sink_bearer
     if bearer:
@@ -94,11 +101,13 @@ def relay(
             httpx.URL(str(settings.feedback_sink)).host,
         )
         return RelayResult(502, {"detail": "The feedback sink refused this app."})
+    passed = {}
+    if "retry-after" in response.headers:
+        passed["Retry-After"] = response.headers["retry-after"]
+    if response.is_success and not response.content:
+        return RelayResult(204, None, passed)
     try:
         body = response.json()
     except ValueError:
         body = {"detail": "The feedback sink sent a response that is not JSON."}
-    passed = {}
-    if "retry-after" in response.headers:
-        passed["Retry-After"] = response.headers["retry-after"]
     return RelayResult(response.status_code, body, passed)

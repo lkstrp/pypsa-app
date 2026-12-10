@@ -85,6 +85,45 @@ up to date with zero jobs computed (`RunResponse.work`).
 existing workdir as a `backfill` snapshot, skipping registered projects and projects without a
 workdir. Re-running it reports `unchanged`.
 
+**Reindex.** `pypsa-app manage reindex` (server mode) rebuilds cache pointers and snapshot
+versions from the bucket's `index/pointers/` and `projects/<id>/snapshots/` objects after a
+database reset, and points each project at its newest version. An index object without a row is
+adopted (the index is written before the commit). Objects of unknown projects and unreadable ones
+are reported. A version retention dropped is not adopted, since retention deletes its index
+object. Re-running it changes nothing.
+
+## Eviction and retention
+
+The tier and the bucket stay bounded by four separate jobs, all paced worker tick phases under
+their own sweep lock.
+
+**Hub site sweep** (`STORE_SWEEP_INTERVAL_SECONDS`). Deletes tier objects idle for
+`STORE_SITE_IDLE_DAYS`, then the least recently used until the tier fits `STORE_SITE_CAP_BYTES`.
+Last use is the later of the object's ctime and its record under `<tier>/uses/`, since object
+mtimes are stamped for Snakemake. Objects linked from a workdir with a live run or agent turn,
+and blobs named by an undelivered `proposal.json`, are kept. The sweep demotes and never drops a
+workdir: the links dangle, which is a valid snapshot row, and the file is fetched from the bucket
+when opened. Without a bucket (local mode) no object is deleted. Pixi environments are removed
+when no project's `pixi.lock` hash names them and they are idle. `pixi.toml` and `pixi.lock`
+are git-tracked, so the sweep reads them from the hub's workdirs, never from snapshot rows.
+Execution hosts and Slurm login nodes run the same rules on their own disks; see
+[backends.md](backends.md#eviction-on-the-cluster).
+
+**Retention** (`STORE_RETENTION_RUNS`, `STORE_RETENTION_DAYS`). Keeps the last K run versions,
+every turn, upload, write or backfill version for N days, the current version always and a
+pinned version forever. A dropped version loses its row and its bucket index object.
+
+**Collector** (`STORE_GC_INTERVAL_SECONDS`, `STORE_GC_GRACE_SECONDS`). Marks every hash named by
+a retained snapshot, a cache pointer, a run's console-log blob and a pending upload, and deletes
+the rest from the bucket once a blob has been unreachable for the grace and its object is older
+than the grace. A pending upload row (digest and run) protects its blob while the run is
+unpublished or its token is valid, and goes when a commit names the blob. The cache cap
+(`STORE_CACHE_CAP_BYTES`) drops the least recently used pointers first, and a pointer goes with
+the blob the collector deletes.
+
+**Run log.** At settle the worker stores the console log as a blob and records its hash on the
+run. The run routes read the log from disk and fall back to the blob.
+
 ## App-owned state
 
 App-owned state lives in a git-excluded `.pypsa-app/` inside the workdir, holding `project.json`,

@@ -86,6 +86,21 @@ def split_app_path(path: str) -> tuple[str, str] | None:
     return None
 
 
+def is_study_run_configfile(rel: str) -> bool:
+    """Whether a workdir-relative key has the shape of a study run's folded config,
+    `.pypsa-app/sessions/<s>/runs/<r>/config.yaml`."""
+    match PurePosixPath(rel).parts:
+        case (app, "sessions", session, runs, run, name):
+            return (
+                app == APP_DIR
+                and runs == RUNS_DIR
+                and name == CONFIG_FILE
+                and not {session, run} & {".", ".."}
+            )
+        case _:
+            return False
+
+
 def contained_path(root: str, path: str) -> str | None:
     """`path` resolved lexically against `root`, `None` if it leaves the root."""
     if ".." in PurePath(path).parts:

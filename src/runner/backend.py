@@ -11,9 +11,11 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
 import time
 from dataclasses import replace
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
+from stat import S_ISLNK, S_ISREG
 from typing import TYPE_CHECKING
 
 from runner import control
@@ -81,6 +83,37 @@ def _dump_git(sha: str, *, dirty: bool) -> str:
     return json.dumps({"sha": sha, "dirty": dirty})
 
 
+def _read_app_file(workdir: str, rel: str, limit: int) -> bytes:
+    """`rel` under `workdir`, read without following a symlink anywhere below
+    `workdir`, refused when missing, not a regular file or over `limit` bytes."""
+    not_found = LaunchError(f"configfile not found: {rel}")
+    path = Path(workdir)
+    for part in PurePosixPath(rel).parts:
+        path /= part
+        try:
+            if S_ISLNK(path.lstat().st_mode):
+                raise not_found
+        except OSError:
+            raise not_found from None
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    except OSError:
+        raise not_found from None
+    stat = os.fstat(fd)
+    if not S_ISREG(stat.st_mode):
+        os.close(fd)
+        raise not_found
+    with os.fdopen(fd, "rb") as fh:
+        too_large = LaunchError(f"configfile too large to stage: {rel}")
+        if stat.st_size > limit:
+            raise too_large
+        # One byte past the cap, so a file grown since the fstat is caught here too.
+        data = fh.read(limit + 1)
+    if len(data) > limit:
+        raise too_large
+    return data
+
+
 class ShellBackend:
     """Create, inspect and tear down runs over one `Transport`.
 
@@ -140,7 +173,8 @@ class ShellBackend:
         workdir = spec.workdir_path
         marker = self._marker(workdir, job_id)
         if await self._transport.file_size(marker) is not None:
-            return await self.status(job_id, workdir), False
+            existing = await self.status(job_id, workdir)
+            return existing.model_copy(update={"vm_cpus": self._vm_cpus()}), False
 
         await self._check_no_live_siblings(job_id, workdir)
 
@@ -232,10 +266,18 @@ class ShellBackend:
 
         return (
             JobStatusResponse(
-                job_id=job_id, state="queued", git_sha=git_sha, git_dirty=git_dirty
+                job_id=job_id,
+                state="queued",
+                git_sha=git_sha,
+                git_dirty=git_dirty,
+                vm_cpus=self._vm_cpus(),
             ),
             True,
         )
+
+    def _vm_cpus(self) -> int | None:
+        report = self._transport.vm_health()
+        return report.vm_cpus if report else None
 
     async def _probe_git(self, workdir: str) -> tuple[str, bool]:
         """`(sha, dirty)` of `workdir`'s checkout, or `LaunchError`."""
@@ -280,25 +322,29 @@ class ShellBackend:
         self, workdir: str, job_id: str, configfile: str | None
     ) -> str | None:
         """The configfile the run reads, copied into its control dir when it
-        lives elsewhere under `.pypsa-app`.
+        lives under `.pypsa-app`.
 
         A microvm run shadows `.pypsa-app` and binds back only its own control
         dir, so a configfile anywhere else under it (a bundle run's session
-        config) would not exist inside the guest.
+        config) would not exist inside the guest. slurm-ssh never pushes
+        `.pypsa-app/` to the cluster, so the source is read from the hub's own
+        workdir, not through the transport.
+
+        Only a study run's folded config is staged: the app dir also holds other
+        runs' credentials, which a caller-supplied configfile must never copy out.
+        A symlink anywhere on the path is refused, so the read stays in the workdir.
         """
         if configfile is None:
             return None
         path = PurePosixPath(workdir) / configfile
         if not path.is_relative_to(PurePosixPath(workdir) / control.APP_DIR):
             return configfile
-        size = await self._transport.file_size(str(path))
-        if size is None:
-            msg = f"configfile not found: {configfile}"
+        if not control.is_study_run_configfile(configfile):
+            msg = f"configfile not stageable: {configfile}"
             raise LaunchError(msg)
-        if size > _MAX_TAIL_LIMIT:
-            msg = f"configfile too large to stage: {configfile}"
-            raise LaunchError(msg)
-        data = await self._transport.read_range(str(path), 0, _MAX_TAIL_LIMIT)
+        data = await asyncio.to_thread(
+            _read_app_file, workdir, configfile, _MAX_TAIL_LIMIT
+        )
         text = data.decode("utf-8", errors="replace")
         staged = control.control_file(workdir, job_id, control.CONFIG_FILE)
         await self._transport.write_file(str(staged), text)

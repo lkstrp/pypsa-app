@@ -229,7 +229,7 @@ async def test_create_on_the_slurm_backend_probes_the_profile_and_pixi_once(
     assert len([line for line in ssh if line.startswith("ssh PIXI=")]) == 1
 
 
-async def test_create_without_a_profile_refuses_422_and_pushes_nothing(
+async def test_env_without_a_profile_refuses_422_and_pushes_nothing(
     tmp_path: Path,
     shim_dir: Path,
     workdir: Path,
@@ -244,8 +244,9 @@ async def test_create_without_a_profile_refuses_422_and_pushes_nothing(
     backend = slurm_backend(transport, spec)
     (workdir / "pixi.lock").write_text("version: 6\n")
 
+    # The worker's launch prepares the env before `create` stages anything.
     with pytest.raises(UnprocessableError) as exc:
-        await backend.create(JOB_ID, _job(workdir))
+        await backend.ensure_env(str(workdir))
 
     assert exc.value.detail == REASON_PROFILE_MISSING.format(
         name="slurm", host="cluster"
