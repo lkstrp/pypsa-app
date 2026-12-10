@@ -135,6 +135,7 @@ geometry: Features of a GeoJSON or CSV input file on a map: polygons coloured by
 - choropleth: Polygons coloured by a value.
 - points: Points, coloured by value or split by category.
 - lines: Lines, coloured by value.
+- automatic: The form the file's geometry takes: choropleth for polygons, points or lines. The payload names the form drawn.
 
 table: A CSV or NetCDF input file as a table: x, series and value columns drawn as bars, lines, areas or a heatmap, with filters and an aggregate for rows that share a key. (binds one file)
 - bar: Bars: x on the axis, series side by side. [facets, lines]

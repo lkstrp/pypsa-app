@@ -661,6 +661,7 @@ def test_the_lint_counts_grid_cells_and_geometry_features() -> None:
 
     geometry = GeometryData(
         geometry="point",
+        form="points",
         features=[feature("a"), feature("b"), feature("a")],
         category="kind",
         name="sites",

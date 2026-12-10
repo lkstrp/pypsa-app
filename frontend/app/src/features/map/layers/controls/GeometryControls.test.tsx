@@ -37,6 +37,17 @@ describe("GeometryControls", () => {
     expect(onParams).toHaveBeenLastCalledWith(geometryParams.parse({ form: "points" }))
   })
 
+  it("names the form an automatic layer resolved to, keeping automatic as the value", () => {
+    const drawn = { data: { ...data.data, form: "points" } } as unknown as GeometryPayload
+    render(<GeometryControls params={geometryParams.parse({})} data={drawn} onParams={vi.fn()} />)
+    expect(screen.getByRole("combobox", { name: "Form" })).toHaveTextContent("Automatic (Points)")
+  })
+
+  it("shows a bare Automatic before the layer has rendered", () => {
+    render(<GeometryControls params={geometryParams.parse({})} data={null} onParams={vi.fn()} />)
+    expect(screen.getByRole("combobox", { name: "Form" })).toHaveTextContent("Automatic")
+  })
+
   it("offers the file's numeric properties the drawn features do not carry", async () => {
     // A fresh layer draws no value, so its features keep only `name`.
     const fresh = {

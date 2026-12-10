@@ -29,7 +29,7 @@ const DECLARED = {
   conversion_graph: ["conversion_graph"],
   table: ["bar", "stacked_bar", "line", "area", "heatmap"],
   grid: ["cells"],
-  geometry: ["choropleth", "points", "lines"],
+  geometry: ["choropleth", "points", "lines", "automatic"],
   dispatch: ["storage", "generator"],
 } as const satisfies { [S in Source]: readonly FormOf<S>[] }
 

@@ -56,6 +56,20 @@ def _check_columns(frame: pd.DataFrame, *names: str | None) -> None:
             raise UnprocessableError(msg)
 
 
+def _resolve_form(features: gpd.GeoDataFrame, form: str, filename: str) -> str:
+    """``form``, or for ``automatic`` the form of the file's one geometry kind."""
+    if form != "automatic":
+        return form
+    geom_types = sorted(map(str, features.geometry.geom_type.unique()))
+    kinds = {_KINDS.get(t) for t in geom_types}
+    if len(kinds) == 1 and None not in kinds:
+        return _FORM_OF[kinds.pop()]
+    held = " and ".join(geom_types)
+    hint = "no form draws them" if None in kinds else "one layer draws one kind"
+    msg = f"{filename} holds {held} features; {hint}"
+    raise UnprocessableError(msg)
+
+
 def _check_kinds(features: gpd.GeoDataFrame, form: str, filename: str) -> None:
     wanted = _KIND_OF[form]
     for geom_type in features.geometry.geom_type.unique():
@@ -235,8 +249,11 @@ class GeometrySource:
         if features.empty:
             msg = f"no features of {path.name} remain after filtering"
             raise UnprocessableError(msg)
-        form = definition.form
+        form = _resolve_form(features, definition.form, path.name)
         _check_kinds(features, form, path.name)
+        if query.category is not None and form != "points":
+            msg = f"category works on the 'points' form, not {form!r}"
+            raise UnprocessableError(msg)
         kind = _KIND_OF[form]
         notes: list[str] = []
 
@@ -281,6 +298,7 @@ class GeometrySource:
         return ChartPayload(
             data=GeometryData(
                 geometry=kind,
+                form=form,
                 features=out,
                 value=value,
                 category=query.category,

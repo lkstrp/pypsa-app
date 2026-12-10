@@ -283,7 +283,12 @@ def test_a_capacity_map_gets_the_ground_of_its_framed_window() -> None:
 
 def test_an_input_map_gets_the_ground_of_its_bbox() -> None:
     data = GeometryData(
-        geometry="point", features=[], name="sites", key="k", bbox=SH.bbox
+        geometry="point",
+        form="points",
+        features=[],
+        name="sites",
+        key="k",
+        bbox=SH.bbox,
     )
     payload = with_ground(ChartPayload(data=data), SyntheticTileStore())
     assert payload.ground is not None

@@ -153,6 +153,53 @@ def test_points_on_polygons_are_refused(tmp_path: Path) -> None:
         _geometry({}, {"regions.geojson": _regions(tmp_path)}, form="points")
 
 
+_POLYGON = 'geom\n"POLYGON ((0 0, 2 0, 2 2, 0 0))"\n'
+_LINE = 'geom\n"LINESTRING (0 0, 1 1)"\n'
+
+
+@pytest.mark.parametrize(
+    ("name", "body", "query", "geometry", "form"),
+    [
+        ("r.csv", _POLYGON, {"wkt": "geom"}, "polygon", "choropleth"),
+        ("p.csv", "lon,lat,kind\n1,2,wind\n", {"category": "kind"}, "point", "points"),
+        ("l.csv", _LINE, {"wkt": "geom"}, "line", "lines"),
+    ],
+)
+def test_automatic_draws_the_form_of_the_files_geometry(
+    tmp_path: Path,
+    name: str,
+    body: str,
+    query: dict[str, Any],
+    geometry: str,
+    form: str,
+) -> None:
+    path = tmp_path / name
+    path.write_text(body)
+    data = _data(_geometry(query, {name: path}, form="automatic"))
+    assert (data.geometry, data.form) == (geometry, form)
+
+
+def test_an_explicit_form_is_reported_as_drawn(tmp_path: Path) -> None:
+    data = _data(_geometry({}, {"regions.geojson": _regions(tmp_path)}))
+    assert data.form == "choropleth"
+
+
+def test_automatic_refuses_mixed_geometry_naming_the_kinds(tmp_path: Path) -> None:
+    path = tmp_path / "mixed.csv"
+    path.write_text('geom\n"POINT (0 0)"\n"POINT (1 0)"\n"LINESTRING (0 0, 1 1)"\n')
+    with pytest.raises(UnprocessableError, match=r"LineString and Point"):
+        _geometry({"wkt": "geom"}, {"mixed.csv": path}, form="automatic")
+
+
+def test_automatic_refuses_a_category_on_polygons(tmp_path: Path) -> None:
+    with pytest.raises(UnprocessableError, match=r"category.*'choropleth'"):
+        _geometry(
+            {"category": "name"},
+            {"regions.geojson": _regions(tmp_path)},
+            form="automatic",
+        )
+
+
 def test_clips_to_file_window(tmp_path: Path) -> None:
     window = write_geojson(tmp_path / "w.geojson", [("W", square(1, 0, 3, 2))])
     data = _data(

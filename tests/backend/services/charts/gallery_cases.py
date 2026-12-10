@@ -339,6 +339,14 @@ GALLERY_CASES: tuple[GalleryCase, ...] = (
         files=("lines.geojson",),
     ),
     GalleryCase(
+        "geometry.automatic",
+        "geometry",
+        "automatic",
+        None,
+        {"value": "mw", "category": "kind", "unit": "MW"},
+        files=("points.geojson",),
+    ),
+    GalleryCase(
         "table.bar",
         "table",
         "bar",

@@ -76,6 +76,14 @@ def test_geometry_join_file_becomes_a_second_path() -> None:
     assert definition.files == ["regions.geojson", "values.csv"]
 
 
+def test_geometry_keeps_an_automatic_form() -> None:
+    params = {"form": "automatic", "query": {"category": "kind"}}
+
+    definition = definition_of(layer("geometry", path="sites.geojson", params=params))
+
+    assert definition.form == "automatic"
+
+
 def test_capacity_map_becomes_a_network_chart() -> None:
     definition = definition_of(
         layer(

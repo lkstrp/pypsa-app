@@ -1,6 +1,5 @@
 /** The add-layer popover, a searchable list of the project's sources. */
 import { useState, type RefObject } from "react"
-import { useQueryClient } from "@tanstack/react-query"
 import { Grid3x3, PieChart, Shapes, type LucideIcon } from "lucide-react"
 import { PypsaIcon } from "@/components/PypsaIcon"
 import {
@@ -16,7 +15,7 @@ import { useMapSources } from "@/lib/api/queries"
 import { useScratch } from "@/workspace"
 import { useMapDoc } from "./doc"
 import { LAYER_TYPES } from "./layers/registry"
-import { newLayerId, repairSource, addLayer, patchLayer } from "./spec"
+import { newLayerId, repairSource, addLayer } from "./spec"
 import { pickerGroups, type PickerEntry } from "./sources"
 import { useMapUi } from "./ui"
 
@@ -39,7 +38,6 @@ export function AddLayerPicker({
   const { picker, closePicker, setSheet } = useMapUi(mapId)
   const [, setSelection] = useScratch("layers")
   const { data: sources } = useMapSources(picker ? projectId : undefined)
-  const queryClient = useQueryClient()
   const [query, setQuery] = useState("")
 
   const repairing =
@@ -53,37 +51,6 @@ export function AddLayerPicker({
     }))
     .filter((g) => g.items.length > 0)
 
-  // Swaps a new layer's defaults for params its source draws, unless the user edited them first.
-  // A successful try warms the cache the layer's own render then reads.
-  const seedParams = async (
-    id: string,
-    type: string,
-    source: PickerEntry["source"],
-    defaults: unknown,
-  ) => {
-    const layerType = LAYER_TYPES.get(type)
-    if (!layerType.initialParams) return
-    const params = await layerType.initialParams((p) =>
-      queryClient
-        .fetchQuery({
-          ...layerType.load(source, p, { projectId, version: undefined }),
-          retry: false,
-        })
-        .then(
-          () => true,
-          () => false,
-        ),
-    )
-    const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
-    if (same(params, defaults)) return
-    update((s) => {
-      const layer = s.layers?.find((l) => l.id === id)
-      return layer && layer.type === type && same(layer.params, defaults)
-        ? patchLayer(s, id, { params } as never)
-        : s
-    })
-  }
-
   const close = () => {
     closePicker()
     setQuery("")
@@ -94,19 +61,17 @@ export function AddLayerPicker({
       update((s) => repairSource(s, picker.layerId, source))
     } else {
       const id = newLayerId()
-      const defaults = LAYER_TYPES.defaults(type)
       update((s) =>
         addLayer(s, {
           id,
           type,
           source,
-          params: defaults,
+          params: LAYER_TYPES.defaults(type),
           visible: true,
         } as never),
       )
       setSelection({ active: id, keys: [] })
       setSheet(true)
-      void seedParams(id, type, source, defaults)
     }
     close()
   }

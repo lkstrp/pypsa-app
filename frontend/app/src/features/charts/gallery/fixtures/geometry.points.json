@@ -132,6 +132,7 @@
     "type": "Feature"
    }
   ],
+  "form": "points",
   "geometry": "point",
   "key": "4e8c0506cf0db1bc",
   "kind": "geometry",

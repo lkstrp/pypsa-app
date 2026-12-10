@@ -115,6 +115,12 @@ source (a GeoTIFF or gridded NetCDF file becomes a grid, a GeoJSON file a geomet
 capacity map) and opens the properties sheet. There is no type prompt; change the type later on
 the sheet's Data tab, where a network can also become a network layer.
 
+A new geometry layer starts on the **Automatic** form: each render draws the form the file's
+geometry takes (polygons as a choropleth, points, lines), and the sheet shows it as
+"Automatic (Points)". The document keeps `automatic` until you pick a form. A file that mixes
+geometry kinds is refused with the kinds it holds, and a file still filling shows as not ready
+until it arrives.
+
 ### The properties sheet
 
 The sheet at the right of the tab shows the selected layer, in two tabs:

@@ -630,10 +630,14 @@ class GeometryChart(Presentation):
             description="Points, coloured by value or split by category."
         ),
         "lines": FormRule(description="Lines, coloured by value."),
+        "automatic": FormRule(
+            description="The form the file's geometry takes: choropleth for "
+            "polygons, points or lines. The payload names the form drawn."
+        ),
     }
 
     source: Literal["geometry"]
-    form: Literal["choropleth", "points", "lines"] = "choropleth"
+    form: Literal["choropleth", "points", "lines", "automatic"] = "choropleth"
     query: GeometryQuery
     files: list[ProjectPath] = Field(min_length=1, max_length=2)
 
@@ -649,7 +653,11 @@ class GeometryChart(Presentation):
         if join is not None and files[1:] != [normalized_path(join.file)]:
             msg = "query.join.file must be the chart's second file (files[1])"
             raise ValueError(msg)
-        if self.query.category is not None and self.form != "points":
+        # An automatic form is checked once render knows the geometry.
+        if self.query.category is not None and self.form not in (
+            "points",
+            "automatic",
+        ):
             msg = f"category works on the 'points' form, not {self.form!r}"
             raise ValueError(msg)
         return self

@@ -119,11 +119,6 @@ export interface LayerType<P, D, F = never> {
   load(source: LayerSource, params: P, ctx: LoadContext): QueryOptions<LayerLoad<D>>
   /** Whether a freshly picked source can be drawn by this type. */
   accepts(source: LayerSource): boolean
-  /**
-   * Params for a freshly picked source the defaults may not draw. `draws` renders the source
-   * with candidate params and says whether that succeeded.
-   */
-  initialParams?(draws: (params: P) => Promise<boolean>): Promise<P>
   /** Second-stage queries that depend on time, run once `load` is ready. Slot k is the same thing from one call to the next, so `build` reads `frames[k]`. */
   frames?(data: D, params: P, ctx: FrameContext): FrameQuery<F>[]
   build(data: D, params: P, ctx: BuildContext): BuiltLayer

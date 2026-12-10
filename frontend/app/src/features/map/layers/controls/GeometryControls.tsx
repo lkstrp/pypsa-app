@@ -7,16 +7,20 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 import type { GeometryPayload } from "@/features/charts/geo-style"
-import { geometryParams, type GeometryParams } from "../geometry"
+import { GEOMETRY_FORMS, geometryParams, type GeometryParams } from "../geometry"
 import { Field, Section } from "./parts"
 import { writeParams } from "./params"
 
 const NONE = "none"
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1)
 
-const FORMS = (["choropleth", "points", "lines"] satisfies GeometryParams["form"][]).map(
-  (value) => ({ value, label: cap(value) }),
-)
+/** The form choices, with `automatic` naming the form the last render resolved it to. */
+function formItems(drawn: string | undefined) {
+  return GEOMETRY_FORMS.map((value) => ({
+    value,
+    label: value === "automatic" && drawn ? `Automatic (${cap(drawn)})` : cap(value),
+  }))
+}
 
 /** The file's numeric properties, then any drawn feature property holding a number. */
 function numericProperties(data: GeometryPayload["data"]): string[] {
@@ -44,20 +48,21 @@ export function GeometryControls({
   // A saved value the payload no longer carries stays selectable.
   const names = current && !properties.includes(current) ? [current, ...properties] : properties
   const values = [{ value: NONE, label: "None" }, ...names.map((n) => ({ value: n, label: n }))]
+  const forms = formItems(data?.data.form)
   return (
     <>
       <Section title="Shape">
         <Field label="Form">
           <Select
             value={params.form}
-            items={FORMS}
+            items={forms}
             onValueChange={(v) => v && write({ ...params, form: v })}
           >
             <SelectTrigger aria-label="Form" size="sm" className="w-full">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
-              {FORMS.map((f) => (
+              {forms.map((f) => (
                 <SelectItem key={f.value} value={f.value}>
                   {f.label}
                 </SelectItem>

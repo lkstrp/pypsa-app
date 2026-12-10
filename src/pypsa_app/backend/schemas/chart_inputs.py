@@ -324,6 +324,9 @@ class GeometryData(BaseModel):
 
     kind: Literal["geometry"] = "geometry"
     geometry: Literal["polygon", "point", "line"]
+    form: Literal["choropleth", "points", "lines"] = Field(
+        description="The form drawn, the one an automatic form resolved to."
+    )
     features: list[dict[str, Any]]
     value: str | None = None
     category: str | None = None

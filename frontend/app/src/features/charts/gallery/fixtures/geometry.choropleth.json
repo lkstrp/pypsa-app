@@ -114,6 +114,7 @@
     "type": "Feature"
    }
   ],
+  "form": "choropleth",
   "geometry": "polygon",
   "key": "8e51a236185dea26",
   "kind": "geometry",

@@ -4429,7 +4429,8 @@
       "enum": [
        "choropleth",
        "points",
-       "lines"
+       "lines",
+       "automatic"
       ],
       "title": "Form",
       "type": "string"
@@ -4519,6 +4520,16 @@
       "title": "Features",
       "type": "array"
      },
+     "form": {
+      "description": "The form drawn, the one an automatic form resolved to.",
+      "enum": [
+       "choropleth",
+       "points",
+       "lines"
+      ],
+      "title": "Form",
+      "type": "string"
+     },
      "geometry": {
       "enum": [
        "polygon",
@@ -4575,6 +4586,7 @@
     },
     "required": [
      "geometry",
+     "form",
      "features",
      "name",
      "key",

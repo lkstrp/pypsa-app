@@ -146,6 +146,7 @@ def test_geometry_rows_are_one_per_feature() -> None:
     ]
     data = GeometryData(
         geometry="point",
+        form="points",
         features=features,
         value="v",
         category="c",

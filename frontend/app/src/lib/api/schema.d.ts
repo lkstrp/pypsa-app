@@ -4085,7 +4085,7 @@ export interface components {
              * @default choropleth
              * @enum {string}
              */
-            form: "choropleth" | "points" | "lines";
+            form: "choropleth" | "points" | "lines" | "automatic";
             query: components["schemas"]["GeometryQuery"];
             /**
              * @description discriminator enum property added by openapi-typescript
@@ -4117,6 +4117,12 @@ export interface components {
             features: {
                 [key: string]: unknown;
             }[];
+            /**
+             * Form
+             * @description The form drawn, the one an automatic form resolved to.
+             * @enum {string}
+             */
+            form: "choropleth" | "points" | "lines";
             /**
              * Geometry
              * @enum {string}
