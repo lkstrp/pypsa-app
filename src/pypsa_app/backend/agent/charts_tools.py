@@ -223,13 +223,11 @@ async def place_charts(
     items: list[PlaceItem],
     network: str | None = None,
     run: str | None = None,
-    map: bool = False,  # noqa: A002, FBT001, FBT002
     compare: str | None = None,
 ) -> dict[str, Any]:
     """Put figures on a board, where the user finds them again.
 
-    The board is a network's, a run's, a run's Compare board or the
-    project's map board.
+    The board is a network's, a run's or a run's Compare board.
 
     Give exactly one target. `network` is the record path from list_networks.
     `run` is a run's uuid: its Inputs board takes file-bound definitions only
@@ -237,9 +235,6 @@ async def place_charts(
     `compare` is a run's uuid too: its Compare board takes compare-source
     definitions only. Its entries are the `entry_id`s `get_run_status` lists
     under `compare`.
-    `map=True` is the project's shared stack of file-bound grid and geometry
-    layers and capacity maps of the project's networks, shown on the Map tab;
-    it takes those definitions only.
     Each item is a definition or an entry. A definition item carries a
     `definition` (as for create_chart), an optional `caption`, and an optional
     `replace`: the entry id of a figure on the board to swap this one in for
@@ -260,17 +255,15 @@ async def place_charts(
         db: "Session", access: "Access"
     ) -> tuple[ScopeKind, str, list[PlacedEntry]]:
         kind: ScopeKind
-        match (network, run, compare, map):
-            case (str(), None, None, False):
+        match (network, run, compare):
+            case (str(), None, None):
                 kind, scope_id = "network", network
-            case (None, str(), None, False):
+            case (None, str(), None):
                 kind, scope_id = "run", str(calls.uuid_arg(run, "run"))
-            case (None, None, str(), False):
+            case (None, None, str()):
                 kind, scope_id = "compare", str(calls.uuid_arg(compare, "compare"))
-            case (None, None, None, True):
-                kind, scope_id = "map", str(ctx.deps.project.project_id)
             case _:
-                msg = "give exactly one of network, run, compare and map"
+                msg = "give exactly one of network, run and compare"
                 raise UnprocessableError(msg)
         placed = boards.place_charts(
             db, access, kind, scope_id, items, ctx.deps.message_id
@@ -304,12 +297,12 @@ async def read_chart(ctx: RunContext[TurnDeps], ref: ChartRef) -> dict[str, Any]
 
     `ref` names the chart by its surface. `{"surface": "chat", "chart": <chart_id>}`
     is a chart of this chat, by the `chart_id` its create_chart result carried.
-    `{"surface": "board", "board": <network|run|compare|map>, "scope": <network
-    path or run uuid>, "entry": <slug or entry id>}` is a figure on a board
-    (leave `scope` out for the map). `{"surface": "report", "report": <slug>,
-    "chart": <n>}` is the n-th `::chart` line of a report, counted from 1 in
-    document order, rows included. The result is the `definition`, its `frame`
-    (title, caption and so on) and the `directive` line. A report chart also
+    `{"surface": "board", "board": <network|run|compare>, "scope": <network
+    path or run uuid>, "entry": <slug or entry id>}` is a figure on a board.
+    `{"surface": "report", "report": <slug>, "chart": <n>}` is the n-th
+    `::chart` line of a report, counted from 1 in document order, rows
+    included. The result is the `definition`, its `frame` (title, caption and
+    so on) and the `directive` line. A report chart also
     returns its stored `line`, to use as `old_string` in `edit_report`, and
     `updated_at`. To modify, send the whole definition again: create_chart for a
     chat chart, `place_charts` with `replace` for a board entry, `edit_report`

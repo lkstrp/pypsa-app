@@ -332,6 +332,11 @@ class GeometryData(BaseModel):
     simplified: float | None = None
     bbox: Bbox
     context: list[dict[str, Any]] | None = None
+    numeric: list[str] = Field(
+        default_factory=list,
+        description="The file's numeric properties, joined value included, in file "
+        "order; `features` carry only the drawn ones.",
+    )
 
 
 class NetcdfVariable(BaseModel):

@@ -1,10 +1,11 @@
 import type { ReactNode } from "react"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { renderHook, waitFor } from "@testing-library/react"
-import { beforeEach, describe, expect, it } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { z } from "zod"
 import { ApiError } from "@/lib/api/errors"
 import type { LayerInstance, LayerRegistry, LayerTime, LayerType, LoadContext } from "./contract"
+import { READY_REFETCH_MS } from "./chart-query"
 import { createRegistry } from "./registry-core"
 import { useFrameStage, useLoadStage } from "./use-layer-states"
 
@@ -14,28 +15,34 @@ function useLayerStates(
   instances: LayerInstance[],
   ctx: LoadContext,
   times: Record<string, LayerTime | null>,
+  versions?: Record<string, string | null>,
 ) {
-  const loaded = useLoadStage(registry, instances, ctx)
+  const loaded = useLoadStage(registry, instances, ctx, versions)
   return useFrameStage(registry, instances, loaded, times)
 }
+
+let currentHash = "h1"
+const ready = (data: string) => ({ state: "ready" as const, hash: currentHash, data })
 
 const type: LayerType<object, string> = {
   id: "t",
   label: "t",
   source: z.object({ kind: z.literal("file"), path: z.string() }) as never,
   params: z.strictObject({}),
-  load: (source) =>
+  accepts: () => true,
+  load: (source, _params, ctx) =>
     ({
-      queryKey: ["layer-test", source.path],
+      queryKey: ["layer-test", source.path, ...(ctx.version ? [ctx.version] : [])],
       queryFn: async () => {
         const next = responses[source.path]
         if (next instanceof Error) throw next
-        if (next !== undefined) return next
+        if (next !== undefined) return ready(next)
         if (source.path === "boom") throw new Error("boom")
         if (source.path === "filling")
           throw new ApiError(409, "", { state: "filling", path: "a.nc" })
         if (source.path === "slow") return new Promise<string>(() => {})
-        return `data:${source.path}`
+        if (source.path === "gone") return { state: "missing" as const, path: "gone.nc" }
+        return ready(`data:${source.path}${ctx.version ? `@${ctx.version}` : ""}`)
       },
       retry: false,
     }) as never,
@@ -115,7 +122,7 @@ describe("useLayerStates", () => {
     responses.k = new Error("nope")
     await client.refetchQueries()
     await waitFor(() => expect(client.getQueryState(["layer-test", "k"])?.error).toBeTruthy())
-    expect(result.current.a).toEqual({ kind: "ready", data: "data:k" })
+    expect(result.current.a).toEqual({ kind: "ready", hash: "h1", data: "data:k" })
   })
 
   it("clears the notice when a later refetch succeeds", async () => {
@@ -126,11 +133,19 @@ describe("useLayerStates", () => {
     await waitFor(() => expect(result.current.a).toHaveProperty("notice"))
     delete responses.k
     await client.refetchQueries()
-    await waitFor(() => expect(result.current.a).toEqual({ kind: "ready", data: "data:k" }))
+    await waitFor(() =>
+      expect(result.current.a).toEqual({ kind: "ready", hash: "h1", data: "data:k" }),
+    )
   })
 
   it("maps data to ready, errors to state text and the rest to pending", async () => {
-    const instances = [inst("a", "ok"), inst("b", "boom"), inst("c", "filling"), inst("d", "slow")]
+    const instances = [
+      inst("a", "ok"),
+      inst("b", "boom"),
+      inst("c", "filling"),
+      inst("d", "slow"),
+      inst("e", "gone"),
+    ]
     const { result } = renderHook(
       () => useLayerStates(registry, instances, { projectId: "p", version: undefined }, {}),
       { wrapper },
@@ -139,8 +154,10 @@ describe("useLayerStates", () => {
       expect(result.current.a!.kind).toBe("ready")
       expect(result.current.b!.kind).toBe("state")
       expect(result.current.c!.kind).toBe("state")
+      expect(result.current.e!.kind).toBe("missing")
     })
-    expect(result.current.a).toEqual({ kind: "ready", data: "data:ok" })
+    expect(result.current.a).toEqual({ kind: "ready", hash: "h1", data: "data:ok" })
+    expect(result.current.e).toEqual({ kind: "missing", path: "gone.nc" })
     expect(result.current.b).toMatchObject({ text: "boom" })
     expect(result.current.c).toMatchObject({ text: "Fetching a.nc to the hub", code: "filling" })
     expect(result.current.d).toEqual({ kind: "pending" })
@@ -326,5 +343,39 @@ describe("useLayerStates", () => {
     const first = result.current
     rerender()
     expect(result.current).toBe(first)
+  })
+
+  it("loads an instance with the version of its source path", async () => {
+    const { result } = renderHook(
+      () =>
+        useLayerStates(
+          registry,
+          [inst("a", "net.nc"), inst("b", "other")],
+          { projectId: "p", version: undefined },
+          {},
+          { "net.nc": "v7" },
+        ),
+      { wrapper },
+    )
+    await waitFor(() => {
+      expect(result.current.a).toMatchObject({ kind: "ready", data: "data:net.nc@v7" })
+      expect(result.current.b).toMatchObject({ kind: "ready", data: "data:other" })
+    })
+  })
+
+  describe("ready refetch", () => {
+    afterEach(() => {
+      vi.useRealTimers()
+      currentHash = "h1"
+    })
+
+    it("refetches a ready layer every READY_REFETCH_MS and picks up a new hash", async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true })
+      const { result } = render([inst("a", "ok")])
+      await waitFor(() => expect(result.current.a).toMatchObject({ kind: "ready", hash: "h1" }))
+      currentHash = "h2"
+      await vi.advanceTimersByTimeAsync(READY_REFETCH_MS + 100)
+      await waitFor(() => expect(result.current.a).toMatchObject({ kind: "ready", hash: "h2" }))
+    })
   })
 })

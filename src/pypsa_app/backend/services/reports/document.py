@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import logging
 import re
-from datetime import UTC
 from typing import TYPE_CHECKING, Any, TypedDict, cast
 
 from sqlalchemy import select, update
@@ -21,7 +20,13 @@ from pypsa_app.backend.errors import (
     UnprocessableError,
 )
 from pypsa_app.backend.listing import FieldSpec, apply_filter_to_query, project_coercer
-from pypsa_app.backend.models import Project, ProjectRole, Report, utcnow
+from pypsa_app.backend.models import (
+    Project,
+    ProjectRole,
+    Report,
+    stamp_matches,
+    utcnow,
+)
 from pypsa_app.backend.schemas.common import MessageResponse
 from pypsa_app.backend.schemas.directive import (
     directive_networks,
@@ -174,15 +179,8 @@ def report_network_paths(
 
 
 def is_current(report: Report, token: datetime) -> bool:
-    """Whether a client-echoed ``updated_at`` still matches the report's
-    stored value.
-
-    Stored naive-UTC, so a client that echoed the timestamp back with a zone
-    would otherwise never match and every save would 409.
-    """
-    if token.tzinfo is not None:
-        token = token.astimezone(UTC).replace(tzinfo=None)
-    return token == report.updated_at
+    """Whether a client-echoed ``updated_at`` still matches the report's."""
+    return stamp_matches(report.updated_at, token)
 
 
 def load_report(db: Session, report_id: uuid.UUID) -> Report | None:

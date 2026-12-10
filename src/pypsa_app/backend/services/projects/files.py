@@ -191,13 +191,13 @@ def _is_file(entry: ManifestEntry) -> bool:
     return entry.kind == "file" or (entry.kind == "symlink" and entry.size is not None)
 
 
-def _listed(entry: ManifestEntry) -> bool:
+def listed(entry: ManifestEntry) -> bool:
     """A visible entry that is not a link to a directory."""
     return _visible(entry.path) and not (entry.kind == "symlink" and entry.size is None)
 
 
-def _manifest_files(manifest: Manifest) -> dict[str, ManifestEntry]:
-    return {e.path: e for e in manifest.entries if _listed(e) and _is_file(e)}
+def manifest_files(manifest: Manifest) -> dict[str, ManifestEntry]:
+    return {e.path: e for e in manifest.entries if listed(e) and _is_file(e)}
 
 
 def is_beneath(path: str, parent: str) -> bool:
@@ -237,7 +237,7 @@ def index(db: Session, project: Project, dir: str) -> DoorListing:  # noqa: A002
     known_dir = here == ""
     prefix = here + "/" if here else ""
     for entry in manifest.entries:
-        if not _listed(entry):
+        if not listed(entry):
             continue
         if entry.path == here and entry.kind == "dir":
             known_dir = True
@@ -378,7 +378,7 @@ def _classify(
 def _plan(
     project: Project, wanted: list[str], store: Store, *, file_only: bool = False
 ) -> list[FileState | Ready | Pending]:
-    files = _manifest_files(read_manifest(project_dir(project)))
+    files = manifest_files(read_manifest(project_dir(project)))
     planned: list[FileState | Ready | Pending] = []
     for path in wanted:
         try:

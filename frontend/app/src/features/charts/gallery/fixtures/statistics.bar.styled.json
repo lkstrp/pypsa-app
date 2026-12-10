@@ -112,6 +112,7 @@
     },
     "y2": null
    },
+   "colormap": null,
    "colors": {
     "gas": "#b5651d",
     "wind": "teal"

@@ -132,7 +132,7 @@ const ALLOWED_THROW_OPT_OUT = [
   "features/networks/kind.ts",
   "features/runs/kind.ts",
   "features/map/kind.ts",
-  "features/map/MapWatch.tsx",
+  "features/map/doc.ts",
   "features/reports/kind.ts",
   "features/runs/RunStatusGlyph.tsx",
   "features/runs/RunChip.tsx",
@@ -153,6 +153,8 @@ const ALLOWED_THROW_OPT_OUT = [
   "features/networks/BoardWatch.tsx", // attention watcher, renders nothing
   "features/runs/BoardWatch.tsx", // attention watcher, renders nothing
   "features/map/layers/use-layer-states.ts", // a layer that fails to load shows its state, not a page error
+  "features/map/use-map-layers.ts", // network versions; a failed listing loads network layers unversioned
+  "features/map/documents/use-open-as-map.ts", // the project role; a failed read hides "Open as map"
   "features/feedback/FeedbackDialog.tsx", // optional transcript, a failed read sends the report without it
 ]
 

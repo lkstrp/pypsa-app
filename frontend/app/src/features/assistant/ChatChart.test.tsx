@@ -75,8 +75,6 @@ function mount(rendered: ChartRenderResponse = RENDERED, part: ChartPart = PART)
   return { ...view, http }
 }
 
-vi.mock("@/features/map/MapDialog", () => ({ default: () => null }))
-
 describe("ChatChart adjust action", () => {
   it("sends the chat format with the part's chart_id", async () => {
     useActiveSessions.setState({ pendingMessage: {} })
@@ -96,13 +94,9 @@ describe("ChatChart adjust action", () => {
 })
 
 describe("ChatChart", () => {
-  it("offers Open on map and Add to map for an input payload, neither for a statistics one", async () => {
+  it("renders a geo chart inline with no map actions", async () => {
     const grid = { ...fixture("grid.cells"), definition: DEFINITION }
-    const { unmount } = mount(grid)
-    expect(await screen.findByRole("button", { name: "Open on map" })).toBeInTheDocument()
-    expect(screen.getByRole("button", { name: "Add to map" })).toBeInTheDocument()
-    unmount()
-    mount()
+    mount(grid)
     await screen.findByRole("button", { name: "Fullscreen" })
     expect(screen.queryByRole("button", { name: "Open on map" })).not.toBeInTheDocument()
     expect(screen.queryByRole("button", { name: "Add to map" })).not.toBeInTheDocument()

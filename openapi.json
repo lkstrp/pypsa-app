@@ -2688,6 +2688,24 @@
       ],
       "description": "Axis range and log scale."
      },
+     "colormap": {
+      "anyOf": [
+       {
+        "enum": [
+         "viridis",
+         "plasma",
+         "inferno",
+         "magma"
+        ],
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "Colour scale of a grid raster; only on the `grid` source.",
+      "title": "Colormap"
+     },
      "colors": {
       "additionalProperties": {
        "type": "string"
@@ -4317,6 +4335,14 @@
    "GeoData": {
     "description": "Pies on a map; the client picks the outline under them from the pies' bounds.",
     "properties": {
+     "choices": {
+      "description": "Every carrier with capacity under this bus carrier and metric, before the `carrier` selection: what an editor can pick from.",
+      "items": {
+       "type": "string"
+      },
+      "title": "Choices",
+      "type": "array"
+     },
      "kind": {
       "const": "geo",
       "default": "geo",
@@ -4515,6 +4541,14 @@
      "name": {
       "title": "Name",
       "type": "string"
+     },
+     "numeric": {
+      "description": "The file's numeric properties, joined value included, in file order; `features` carry only the drawn ones.",
+      "items": {
+       "type": "string"
+      },
+      "title": "Numeric",
+      "type": "array"
      },
      "simplified": {
       "anyOf": [
@@ -5617,6 +5651,35 @@
     "title": "LoginRequest",
     "type": "object"
    },
+   "MapCamera": {
+    "additionalProperties": false,
+    "properties": {
+     "center": {
+      "maxItems": 2,
+      "minItems": 2,
+      "prefixItems": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "number"
+       }
+      ],
+      "title": "Center",
+      "type": "array"
+     },
+     "zoom": {
+      "title": "Zoom",
+      "type": "number"
+     }
+    },
+    "required": [
+     "center",
+     "zoom"
+    ],
+    "title": "MapCamera",
+    "type": "object"
+   },
    "MapContext": {
     "description": "What a map stands on, read from OpenStreetMap vector tiles for `bbox`:\nwater and land cover, rivers, roads, rail, the coast, borders and towns.",
     "properties": {
@@ -5734,6 +5797,38 @@
      "to_carrier"
     ],
     "title": "MapConversion",
+    "type": "object"
+   },
+   "MapCreate": {
+    "additionalProperties": false,
+    "properties": {
+     "name": {
+      "default": "Untitled map",
+      "maxLength": 255,
+      "minLength": 1,
+      "title": "Name",
+      "type": "string"
+     },
+     "project_id": {
+      "format": "uuid",
+      "title": "Project Id",
+      "type": "string"
+     },
+     "spec": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/MapSpec"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     }
+    },
+    "required": [
+     "project_id"
+    ],
+    "title": "MapCreate",
     "type": "object"
    },
    "MapEdges": {
@@ -5951,6 +6046,182 @@
     "title": "MapHorizon",
     "type": "object"
    },
+   "MapLayer": {
+    "additionalProperties": false,
+    "properties": {
+     "id": {
+      "minLength": 1,
+      "title": "Id",
+      "type": "string"
+     },
+     "name": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Name"
+     },
+     "opacity": {
+      "anyOf": [
+       {
+        "maximum": 1.0,
+        "minimum": 0.0,
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Opacity"
+     },
+     "params": {
+      "additionalProperties": true,
+      "title": "Params",
+      "type": "object"
+     },
+     "source": {
+      "$ref": "#/components/schemas/MapSource"
+     },
+     "type": {
+      "title": "Type",
+      "type": "string"
+     },
+     "visible": {
+      "default": true,
+      "title": "Visible",
+      "type": "boolean"
+     }
+    },
+    "required": [
+     "id",
+     "type",
+     "source",
+     "params"
+    ],
+    "title": "MapLayer",
+    "type": "object"
+   },
+   "MapLayerMissing": {
+    "properties": {
+     "path": {
+      "title": "Path",
+      "type": "string"
+     },
+     "state": {
+      "const": "missing",
+      "default": "missing",
+      "title": "State",
+      "type": "string"
+     }
+    },
+    "required": [
+     "path"
+    ],
+    "title": "MapLayerMissing",
+    "type": "object"
+   },
+   "MapLayerReady": {
+    "properties": {
+     "chart": {
+      "$ref": "#/components/schemas/ChartRenderResponse"
+     },
+     "hash": {
+      "title": "Hash",
+      "type": "string"
+     },
+     "state": {
+      "const": "ready",
+      "default": "ready",
+      "title": "State",
+      "type": "string"
+     }
+    },
+    "required": [
+     "hash",
+     "chart"
+    ],
+    "title": "MapLayerReady",
+    "type": "object"
+   },
+   "MapLayerRender": {
+    "description": "What a layer render answers: the chart with its source hash, or the\npath of a source that is gone.",
+    "discriminator": {
+     "mapping": {
+      "missing": "#/components/schemas/MapLayerMissing",
+      "ready": "#/components/schemas/MapLayerReady"
+     },
+     "propertyName": "state"
+    },
+    "oneOf": [
+     {
+      "$ref": "#/components/schemas/MapLayerReady"
+     },
+     {
+      "$ref": "#/components/schemas/MapLayerMissing"
+     }
+    ],
+    "title": "MapLayerRender"
+   },
+   "MapLayerRenderBody": {
+    "additionalProperties": false,
+    "description": "A layer to draw and the project whose files and networks it reads.",
+    "properties": {
+     "layer": {
+      "$ref": "#/components/schemas/MapLayer"
+     },
+     "project_id": {
+      "format": "uuid",
+      "title": "Project Id",
+      "type": "string"
+     }
+    },
+    "required": [
+     "project_id",
+     "layer"
+    ],
+    "title": "MapLayerRenderBody",
+    "type": "object"
+   },
+   "MapListItem": {
+    "properties": {
+     "id": {
+      "format": "uuid",
+      "title": "Id",
+      "type": "string"
+     },
+     "layer_count": {
+      "title": "Layer Count",
+      "type": "integer"
+     },
+     "name": {
+      "title": "Name",
+      "type": "string"
+     },
+     "project_id": {
+      "format": "uuid",
+      "title": "Project Id",
+      "type": "string"
+     },
+     "updated_at": {
+      "format": "date-time",
+      "title": "Updated At",
+      "type": "string"
+     }
+    },
+    "required": [
+     "id",
+     "project_id",
+     "name",
+     "layer_count",
+     "updated_at"
+    ],
+    "title": "MapListItem",
+    "type": "object"
+   },
    "MapLocations": {
     "properties": {
      "bus": {
@@ -6053,6 +6324,47 @@
     "title": "MapPlace",
     "type": "object"
    },
+   "MapResponse": {
+    "properties": {
+     "created_at": {
+      "format": "date-time",
+      "title": "Created At",
+      "type": "string"
+     },
+     "id": {
+      "format": "uuid",
+      "title": "Id",
+      "type": "string"
+     },
+     "name": {
+      "title": "Name",
+      "type": "string"
+     },
+     "project_id": {
+      "format": "uuid",
+      "title": "Project Id",
+      "type": "string"
+     },
+     "spec": {
+      "$ref": "#/components/schemas/MapSpec"
+     },
+     "updated_at": {
+      "format": "date-time",
+      "title": "Updated At",
+      "type": "string"
+     }
+    },
+    "required": [
+     "id",
+     "project_id",
+     "name",
+     "spec",
+     "created_at",
+     "updated_at"
+    ],
+    "title": "MapResponse",
+    "type": "object"
+   },
    "MapSnapshotsResponse": {
     "description": "The snapshot axis with its horizon, per-step bucket starts and offered steps.",
     "properties": {
@@ -6112,6 +6424,133 @@
     "title": "MapSnapshotsResponse",
     "type": "object"
    },
+   "MapSource": {
+    "additionalProperties": false,
+    "properties": {
+     "hash": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Hash"
+     },
+     "kind": {
+      "enum": [
+       "file",
+       "network"
+      ],
+      "title": "Kind",
+      "type": "string"
+     },
+     "path": {
+      "minLength": 1,
+      "title": "Path",
+      "type": "string"
+     }
+    },
+    "required": [
+     "kind",
+     "path"
+    ],
+    "title": "MapSource",
+    "type": "object"
+   },
+   "MapSourceFile": {
+    "properties": {
+     "name": {
+      "title": "Name",
+      "type": "string"
+     },
+     "path": {
+      "title": "Path",
+      "type": "string"
+     }
+    },
+    "required": [
+     "path",
+     "name"
+    ],
+    "title": "MapSourceFile",
+    "type": "object"
+   },
+   "MapSourceNetwork": {
+    "properties": {
+     "name": {
+      "title": "Name",
+      "type": "string"
+     },
+     "path": {
+      "title": "Path",
+      "type": "string"
+     }
+    },
+    "required": [
+     "path",
+     "name"
+    ],
+    "title": "MapSourceNetwork",
+    "type": "object"
+   },
+   "MapSourceRunFile": {
+    "properties": {
+     "name": {
+      "title": "Name",
+      "type": "string"
+     },
+     "path": {
+      "title": "Path",
+      "type": "string"
+     },
+     "run_id": {
+      "format": "uuid",
+      "title": "Run Id",
+      "type": "string"
+     }
+    },
+    "required": [
+     "path",
+     "name",
+     "run_id"
+    ],
+    "title": "MapSourceRunFile",
+    "type": "object"
+   },
+   "MapSources": {
+    "properties": {
+     "networks": {
+      "items": {
+       "$ref": "#/components/schemas/MapSourceNetwork"
+      },
+      "title": "Networks",
+      "type": "array"
+     },
+     "project_files": {
+      "items": {
+       "$ref": "#/components/schemas/MapSourceFile"
+      },
+      "title": "Project Files",
+      "type": "array"
+     },
+     "run_files": {
+      "items": {
+       "$ref": "#/components/schemas/MapSourceRunFile"
+      },
+      "title": "Run Files",
+      "type": "array"
+     }
+    },
+    "required": [
+     "networks",
+     "run_files",
+     "project_files"
+    ],
+    "title": "MapSources",
+    "type": "object"
+   },
    "MapSourcesResponse": {
     "description": "The whole map source catalog for one network: statistics plus attributes.\n\nSee `services.map.catalog.network_map_sources`.",
     "properties": {
@@ -6141,6 +6580,61 @@
      "attributes"
     ],
     "title": "MapSourcesResponse",
+    "type": "object"
+   },
+   "MapSpec": {
+    "additionalProperties": false,
+    "properties": {
+     "basemap": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Basemap"
+     },
+     "camera": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/MapCamera"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "clock": {
+      "anyOf": [
+       {
+        "maxLength": 64,
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Clock"
+     },
+     "layers": {
+      "items": {
+       "$ref": "#/components/schemas/MapLayer"
+      },
+      "title": "Layers",
+      "type": "array"
+     },
+     "version": {
+      "const": 1,
+      "title": "Version",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "version"
+    ],
+    "title": "MapSpec",
     "type": "object"
    },
    "MapSteps": {
@@ -6207,6 +6701,45 @@
      "capacity"
     ],
     "title": "MapUnitGroup",
+    "type": "object"
+   },
+   "MapUpdate": {
+    "additionalProperties": false,
+    "description": "A whole-document save, carrying the updated_at it was based on.",
+    "properties": {
+     "name": {
+      "anyOf": [
+       {
+        "maxLength": 255,
+        "minLength": 1,
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Name"
+     },
+     "spec": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/MapSpec"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "updated_at": {
+      "format": "date-time",
+      "title": "Updated At",
+      "type": "string"
+     }
+    },
+    "required": [
+     "updated_at"
+    ],
+    "title": "MapUpdate",
     "type": "object"
    },
    "MeUsageResponse": {
@@ -10173,8 +10706,7 @@
     "enum": [
      "network",
      "run",
-     "compare",
-     "map"
+     "compare"
     ],
     "type": "string"
    },
@@ -15703,6 +16235,364 @@
     ]
    }
   },
+  "/api/v1/maps/": {
+   "get": {
+    "description": "The project's maps, newest first.",
+    "operationId": "list_maps_api_v1_maps__get",
+    "parameters": [
+     {
+      "description": "The project whose maps to list",
+      "in": "query",
+      "name": "project_id",
+      "required": true,
+      "schema": {
+       "description": "The project whose maps to list",
+       "format": "uuid",
+       "title": "Project Id",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "$ref": "#/components/schemas/MapListItem"
+         },
+         "title": "Response List Maps Api V1 Maps  Get",
+         "type": "array"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "List Maps",
+    "tags": [
+     "maps"
+    ]
+   },
+   "post": {
+    "description": "Create a map in a project the caller can edit.",
+    "operationId": "create_map_api_v1_maps__post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/MapCreate"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "201": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/MapResponse"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Create Map",
+    "tags": [
+     "maps"
+    ]
+   }
+  },
+  "/api/v1/maps/layers/render": {
+   "post": {
+    "description": "Draw one layer with the hash of its source.\n\n`missing` with the path for a source that is gone. A file the hub cannot\nserve yet answers the files door's status, as `/charts/render` does: 409\nfor remote, filling and live, 413 for too_large.",
+    "operationId": "render_map_layer_api_v1_maps_layers_render_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/MapLayerRenderBody"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/MapLayerRender"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Render Map Layer",
+    "tags": [
+     "maps"
+    ]
+   }
+  },
+  "/api/v1/maps/sources": {
+   "get": {
+    "description": "The ready networks and the grid or geometry files a layer can read.",
+    "operationId": "list_sources_api_v1_maps_sources_get",
+    "parameters": [
+     {
+      "description": "The project to list sources of",
+      "in": "query",
+      "name": "project_id",
+      "required": true,
+      "schema": {
+       "description": "The project to list sources of",
+       "format": "uuid",
+       "title": "Project Id",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/MapSources"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "List Sources",
+    "tags": [
+     "maps"
+    ]
+   }
+  },
+  "/api/v1/maps/{map_id}": {
+   "delete": {
+    "operationId": "delete_map_api_v1_maps__map_id__delete",
+    "parameters": [
+     {
+      "description": "Map UUID",
+      "in": "path",
+      "name": "map_id",
+      "required": true,
+      "schema": {
+       "description": "Map UUID",
+       "format": "uuid",
+       "title": "Map Id",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "204": {
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Delete Map",
+    "tags": [
+     "maps"
+    ]
+   },
+   "get": {
+    "operationId": "get_map_api_v1_maps__map_id__get",
+    "parameters": [
+     {
+      "description": "Map UUID",
+      "in": "path",
+      "name": "map_id",
+      "required": true,
+      "schema": {
+       "description": "Map UUID",
+       "format": "uuid",
+       "title": "Map Id",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/MapResponse"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Get Map",
+    "tags": [
+     "maps"
+    ]
+   },
+   "put": {
+    "description": "Replace the whole document, refusing a write based on a replaced version.\n\nThe 409 carries the current map. A rename is a PUT with ``name`` only.",
+    "operationId": "save_map_api_v1_maps__map_id__put",
+    "parameters": [
+     {
+      "description": "Map UUID",
+      "in": "path",
+      "name": "map_id",
+      "required": true,
+      "schema": {
+       "description": "Map UUID",
+       "format": "uuid",
+       "title": "Map Id",
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/MapUpdate"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/MapResponse"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Save Map",
+    "tags": [
+     "maps"
+    ]
+   }
+  },
+  "/api/v1/maps/{map_id}/duplicate": {
+   "post": {
+    "operationId": "duplicate_map_api_v1_maps__map_id__duplicate_post",
+    "parameters": [
+     {
+      "description": "Map UUID",
+      "in": "path",
+      "name": "map_id",
+      "required": true,
+      "schema": {
+       "description": "Map UUID",
+       "format": "uuid",
+       "title": "Map Id",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "201": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/MapResponse"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Duplicate Map",
+    "tags": [
+     "maps"
+    ]
+   }
+  },
   "/api/v1/me/usage": {
    "get": {
     "description": "The user's spend for one UTC calendar month, the current one by default.",
@@ -16285,8 +17175,7 @@
        "enum": [
         "network",
         "run",
-        "compare",
-        "map"
+        "compare"
        ],
        "title": "Scope Kind",
        "type": "string"
@@ -16355,8 +17244,7 @@
        "enum": [
         "network",
         "run",
-        "compare",
-        "map"
+        "compare"
        ],
        "title": "Scope Kind",
        "type": "string"
@@ -16435,8 +17323,7 @@
        "enum": [
         "network",
         "run",
-        "compare",
-        "map"
+        "compare"
        ],
        "title": "Scope Kind",
        "type": "string"
@@ -16514,8 +17401,7 @@
        "enum": [
         "network",
         "run",
-        "compare",
-        "map"
+        "compare"
        ],
        "title": "Scope Kind",
        "type": "string"
@@ -16594,8 +17480,7 @@
        "enum": [
         "network",
         "run",
-        "compare",
-        "map"
+        "compare"
        ],
        "title": "Scope Kind",
        "type": "string"

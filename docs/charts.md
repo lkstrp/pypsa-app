@@ -56,8 +56,6 @@ and the surface:
 - **Download PNG** and **Download CSV** export the figure and its data table. A sankey, treemap,
   graph or map has no table, so no CSV.
 - **Fullscreen** opens the chart large.
-- **Open on map** and **Add to map** show on grid, geometry and capacity-map charts. On a
-  network's Results tab only Open on map shows. See [maps.md](maps.md).
 - **Adjust in chat** opens a small box where you say what to change; the message goes to the
   assistant naming the chart. The boards show it as a button labelled Adjust.
 - **Add to report** appends the chart to a report.
@@ -83,8 +81,9 @@ what you asked and sends the whole chart again. It can set:
 
 ## Maps
 
-Grid, geometry and capacity-map charts also draw on the app's map. The Map tab, its layer panel and
-the basemap pick are in [maps.md](maps.md). The inline figure stands on OpenStreetMap context: water,
-land cover, rivers, roads, rail, the coast, borders and towns, read by the server from the vector tile
-build `OSM_TILES_URL` names and credited in the map's corner. With that setting empty or `none` the
-figure draws on a plain land frame and nothing is fetched.
+Grid, geometry and capacity-map layers are built in a stored map document, not placed from a chart.
+Map documents, the Layers pane and the basemap pick are in [maps.md](maps.md). The inline figure
+never uses map tiles: it stands on OpenStreetMap context (water, land cover, rivers, roads, rail, the
+coast, borders and towns), read by the server from the vector tile build `OSM_TILES_URL` names and
+credited in the map's corner. With that setting empty or `none` the figure draws on a plain land
+frame and nothing is fetched.

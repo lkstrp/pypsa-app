@@ -72,7 +72,7 @@
     "design/focus-pairing": "error",
 
     // New password is allowed because it names a field value, not an action.
-    "design/cta-copy": ["error", { "allow": ["New password"] }],
+    "design/cta-copy": ["error", { "allow": ["New password", "New map"] }],
 
     // @shadcn/lint, the AST-based design-system gate, all six rules at error.
     // no-restyle allows everything globally so structural primitives compose

@@ -1,30 +1,9 @@
 import type { ComponentType } from "react"
-import type { Board, BoardFigure } from "@/lib/api/types"
-import type { BuiltLayer, HoverProps, LayerInstance, LayerView } from "./layers/contract"
+import type { MapSpec } from "@/lib/api/types"
+import type { HoverProps, LayerInstance, LayerSource, LayerView } from "./layers/contract"
 import type { LayerHover, LayerLegend } from "./layers/presentation"
 import type { ResolvedLayer } from "./layers/resolve"
-import { instanceOfDefinition } from "./layers/chart-query"
-
-function stateTextOf(state: ResolvedLayer["state"]): string | null {
-  if (state.kind === "state") return state.text
-  return state.kind === "ready" ? (state.notice?.text ?? null) : null
-}
-
-export interface LayerRow {
-  entryId: string
-  title: string
-  file: string
-  origin: string
-  hidden: boolean
-  opacity: number
-  legend: LayerLegend | null
-  stateText: string | null
-  layer: BuiltLayer | null
-  /** The instance behind the row, for the type's controls. */
-  instance: LayerInstance
-  /** Set when the layer is not drawn at the clock's time: "No data at <clock>, showing <shown>". */
-  note?: string
-}
+import { layerName } from "./spec"
 
 export interface HoverBlock {
   entryId: string
@@ -38,48 +17,73 @@ export interface HoverBlock {
   }
 }
 
-function originText(figure: BoardFigure): string {
-  if (figure.origin === "asked") return "Asked for in chat"
-  if (figure.origin === "adjusted") return "Adjusted in chat"
-  return `Added from ${figure.gist ?? "a figure"}`
+function stateTextOf(state: ResolvedLayer["state"]): string | null {
+  if (state.kind === "state") return state.text
+  if (state.kind === "missing") return `${state.path} is missing`
+  return state.kind === "ready" ? (state.notice?.text ?? null) : null
 }
 
-/** The board's figures as layer instances, bottom-first, with visibility and opacity from the URL. */
-export function boardInstances(
-  board: Board,
-  off: string[],
-  alpha: Record<string, number>,
-): LayerInstance[] {
-  return board.figures.map((figure) => ({
-    ...instanceOfDefinition(figure.entry_id, figure.definition),
-    visible: !off.includes(figure.entry_id),
-    opacity: alpha[figure.entry_id],
+/** One row of the layers list, top-first. */
+export interface LayerRowModel {
+  id: string
+  name: string
+  type: string
+  hidden: boolean
+  /** `changed`: the source's hash differs from the one saved with the layer. */
+  status: "ok" | "changed" | "missing"
+  stateText: string | null
+  /** The opacity drawn: the layer's own, else its type's default. */
+  opacity: number
+  legend: LayerLegend | null
+  instance: LayerInstance
+  /** Set when the layer is not drawn at the clock's time: "No data at <clock>, showing <shown>". */
+  note?: string
+}
+
+/** The spec's layers as instances, bottom-first. */
+export function specInstances(spec: MapSpec): LayerInstance[] {
+  return (spec.layers ?? []).map((layer) => ({
+    id: layer.id,
+    type: layer.type,
+    // The saved hash is left out, so marking a change seen does not refetch the layer.
+    source: { kind: layer.source.kind, path: layer.source.path } as LayerSource,
+    params: layer.params,
+    visible: layer.visible,
+    opacity: layer.opacity ?? undefined,
+    name: layer.name ?? undefined,
   }))
 }
 
-/** The board's layers as panel rows, top-first (the reverse of position order). */
-export function buildRows(
-  board: Board,
+/** The spec's layers as list rows, top-first (the reverse of draw order). */
+export function layerRows(
+  spec: MapSpec,
   resolved: ResolvedLayer[],
   notes: Record<string, string> = {},
-): LayerRow[] {
+): LayerRowModel[] {
   const byId = new Map(resolved.map((r) => [r.instance.id, r]))
-  return board.figures
-    .map((figure): LayerRow => {
-      const r = byId.get(figure.entry_id)
-      if (!r) throw new Error(`board entry ${figure.entry_id} has no resolved layer`)
+  return (spec.layers ?? [])
+    .map((layer): LayerRowModel => {
+      const r = byId.get(layer.id)
+      if (!r) throw new Error(`layer ${layer.id} has no resolved layer`)
+      const { state } = r
+      const saved = layer.source.hash
+      const status =
+        state.kind === "missing"
+          ? "missing"
+          : state.kind === "ready" && saved && state.hash !== saved
+            ? "changed"
+            : "ok"
       return {
-        entryId: figure.entry_id,
-        title: figure.title,
-        file: r.instance.source.path,
-        origin: originText(figure),
-        hidden: !r.instance.visible,
+        id: layer.id,
+        name: layerName(layer),
+        type: layer.type,
+        hidden: !layer.visible,
+        status,
+        stateText: stateTextOf(state),
         opacity: r.opacity,
         legend: r.built?.legend ?? null,
-        stateText: stateTextOf(r.state),
-        layer: r.built,
         instance: r.instance,
-        ...(notes[figure.entry_id] ? { note: notes[figure.entry_id] } : {}),
+        ...(notes[layer.id] ? { note: notes[layer.id] } : {}),
       }
     })
     .reverse()

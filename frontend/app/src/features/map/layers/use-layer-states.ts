@@ -2,9 +2,10 @@ import { useRef } from "react"
 import { useQueries } from "@tanstack/react-query"
 import { fileStateText } from "@/features/charts/fileState"
 import { fileState } from "@/lib/api/queries"
-import { POLL_MS } from "./chart-query"
+import { POLL_MS, READY_REFETCH_MS } from "./chart-query"
 import type {
   LayerInstance,
+  LayerLoad,
   LayerRegistry,
   LayerState,
   LayerTime,
@@ -26,6 +27,7 @@ function sameState(a: LayerState<unknown>, b: LayerState<unknown>): boolean {
   if (a.kind === "ready" && b.kind === "ready") {
     return (
       a.data === b.data &&
+      a.hash === b.hash &&
       a.notice?.text === b.notice?.text &&
       a.notice?.code === b.notice?.code &&
       a.frames?.length === b.frames?.length &&
@@ -33,19 +35,24 @@ function sameState(a: LayerState<unknown>, b: LayerState<unknown>): boolean {
     )
   }
   if (a.kind === "state" && b.kind === "state") return a.text === b.text && a.code === b.code
+  if (a.kind === "missing" && b.kind === "missing") return a.path === b.path
   return true
 }
 
 type Loaded = readonly LayerState<unknown>[]
 
-function combineLoaded(results: { data?: unknown; error: Error | null }[]): LayerState<unknown>[] {
+function combineLoaded(
+  results: { data?: LayerLoad<unknown>; error: Error | null }[],
+): LayerState<unknown>[] {
   return results.map((r): LayerState<unknown> => {
+    if (r.data?.state === "missing") return { kind: "missing", path: r.data.path }
     if (r.data !== undefined) {
       // A failed refetch over retained data keeps the data and surfaces the file state as a notice.
       const state = r.error ? fileState(r.error) : null
       return {
         kind: "ready",
-        data: r.data,
+        hash: r.data.hash,
+        data: r.data.data,
         ...(state ? { notice: { text: fileStateText(state), code: state.state } } : {}),
       }
     }
@@ -70,19 +77,36 @@ export function stabilize(
   return same ? prev : out
 }
 
-/** Stage 1: each instance's payload (or its failure), by position in `instances`. */
+function versionedCtx(
+  ctx: LoadContext,
+  versions: Readonly<Record<string, string | null>> | undefined,
+  instance: LayerInstance,
+): LoadContext {
+  const path = instance.source.path
+  if (!versions || !(path in versions)) return ctx
+  return { ...ctx, version: versions[path] ?? undefined }
+}
+
+/**
+ * Stage 1: each instance's payload (or its failure), by position in `instances`. `versions` holds
+ * the record version of a source path; an instance whose path is in it loads with that version.
+ */
 export function useLoadStage(
   registry: LayerRegistry,
   instances: LayerInstance[],
   ctx: LoadContext,
+  versions?: Readonly<Record<string, string | null>>,
 ): Loaded {
   return useQueries({
     queries: instances.map((instance) => ({
-      ...registry.get(instance.type).load(instance.source, instance.params, ctx),
+      ...registry
+        .get(instance.type)
+        .load(instance.source, instance.params, versionedCtx(ctx, versions, instance)),
       throwOnError: false,
-      refetchInterval: (q: { state: { error: unknown } }) => {
+      refetchInterval: (q: { state: { error: unknown; data: unknown } }) => {
         const state = fileState(q.state.error)?.state
-        return state === "filling" || state === "live" ? POLL_MS : false
+        if (state === "filling" || state === "live") return POLL_MS
+        return q.state.data ? READY_REFETCH_MS : false
       },
     })),
     combine: combineLoaded,

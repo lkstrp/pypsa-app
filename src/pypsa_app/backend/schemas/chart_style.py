@@ -123,6 +123,10 @@ class ChartStyle(BaseModel):
         description="Numeric reference lines; only on the cartesian forms that "
         "list `lines`.",
     )
+    colormap: Literal["viridis", "plasma", "inferno", "magma"] | None = Field(
+        default=None,
+        description="Colour scale of a grid raster; only on the `grid` source.",
+    )
 
 
 def _drop_serialization(schema: dict[str, Any]) -> dict[str, Any]:
@@ -176,6 +180,9 @@ class Presentation(BaseModel):
     def _check_style(self, style: ChartStyle) -> None:
         if style.lines:
             refuse_off_form(self, "lines", "draws no reference lines")
+        if style.colormap is not None and getattr(self, "source", None) != "grid":
+            msg = "style.colormap works on the grid source only"
+            raise ValueError(msg)
         for name, colour in style.colors.items():
             if not is_colour(colour):
                 msg = f"style.colors.{name}: {colour!r} is not a colour"

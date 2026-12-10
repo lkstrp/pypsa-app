@@ -376,7 +376,7 @@ function sameSource(a: MapValuesKey, b: MapValuesKey): boolean {
   )
 }
 
-export const mapSourcesQuery = (
+export const networkMapSourcesQuery = (
   projectId: string | undefined,
   path: string | undefined,
   version: Version,
@@ -399,14 +399,14 @@ export const mapSourcesQuery = (
   })
 
 /** The map source catalog for one network and bus carrier, cached forever like `useMapGeo`. */
-export function useMapSources(
+export function useNetworkMapSources(
   projectId: string | undefined,
   path: string | undefined,
   carrier: string | undefined,
   opts?: ReadOptions,
 ) {
   const { ready, version } = useRecordVersion(projectId, path, opts)
-  const query = mapSourcesQuery(projectId, path, version, carrier)
+  const query = networkMapSourcesQuery(projectId, path, version, carrier)
   return useQuery({ ...query, ...gated(query, opts, ready) })
 }
 
