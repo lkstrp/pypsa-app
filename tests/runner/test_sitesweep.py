@@ -649,6 +649,19 @@ def test_prune_workdirs_keeps_an_enclosing_candidate_written_after_measuring(
     assert (team / "data").read_text() == "fresh"
 
 
+def test_prune_workdirs_keeps_a_candidate_below_a_live_one(tmp_path):
+    root = tmp_path / "wds"
+    team = _workdir(root, "team", 10, 90)
+    oldcopy = _workdir(team, "oldcopy", 10, 90)
+
+    removed = prune_workdirs(
+        root, [team], 30, None, NOW + 100 * DAY, candidates=[team, oldcopy]
+    )
+
+    assert removed == []
+    assert oldcopy.exists()
+
+
 def test_prune_workdirs_never_removes_a_workdir_holding_a_live_one(tmp_path):
     root = tmp_path / "wds"
     team = _workdir(root, "team", 10, 90)

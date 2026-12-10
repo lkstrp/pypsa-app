@@ -394,9 +394,9 @@ def prune_workdirs(
     *,
     candidates: Iterable[Path] | None = None,
 ) -> list[str]:
-    """Remove materialised workdirs for a compute site, never a `live` one or one
-    holding it: first those idle past `idle_days`, then the least recently used
-    until the rest fit `cap_bytes`.
+    """Remove materialised workdirs for a compute site, never a `live` one, one
+    holding it or one below it: first those idle past `idle_days`, then the least
+    recently used until the rest fit `cap_bytes`.
 
     By default the candidates are the children of `root`. With `candidates`, only
     those paths, anywhere under `root`, are considered and nothing else is touched.
@@ -455,7 +455,9 @@ def prune_workdirs(
     for row in rows:
         newest, size, entry, _controls = row
         resolved = entry.resolve()
-        if any(p == resolved or p.is_relative_to(resolved) for p in live_paths):
+        if any(
+            p.is_relative_to(resolved) or resolved.is_relative_to(p) for p in live_paths
+        ):
             continue
         idle = idle_days is not None and now - newest > idle_days * DAY_S
         if idle and drop(row):
