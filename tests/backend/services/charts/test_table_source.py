@@ -46,6 +46,22 @@ def _costs(tmp_path: Path) -> Path:
     return path
 
 
+def test_scale_multiplies_the_aggregated_values(tmp_path: Path) -> None:
+    payload = _table(
+        {
+            "x": "technology",
+            "value": "cost",
+            "filters": {"measure": "capex"},
+            "scale": 0.5,
+            "unit": "EUR/kW",
+        },
+        _costs(tmp_path),
+    )
+
+    assert sorted(_data(payload).rows) == [["gas", 1.5], ["solar", 0.5], ["wind", 1.0]]
+    assert payload.unit == "EUR/kW"
+
+
 def test_filtered_and_faceted_costs(tmp_path: Path) -> None:
     payload = _table(
         {

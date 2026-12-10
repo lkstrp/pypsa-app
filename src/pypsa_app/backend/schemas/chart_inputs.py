@@ -252,6 +252,11 @@ class TableQuery(InputChrome):
     aggregate: Aggregate = Field(
         default="sum", description="How rows sharing x and series combine."
     )
+    scale: float | None = Field(
+        default=None,
+        exclude_if=lambda v: v is None,
+        description="Multiply every value, e.g. 0.001 to draw EUR/MW as EUR/kW.",
+    )
 
 
 class GridCategory(BaseModel):

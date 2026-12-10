@@ -429,5 +429,28 @@ def publish_all() -> None:
         raise click.ClickException(msg)
 
 
+@manage.command("reindex")
+def reindex_cmd() -> None:
+    """Rebuild cache pointers and snapshot versions from the bucket (server mode)."""
+    from pypsa_app.backend.database import new_session  # noqa: PLC0415
+    from pypsa_app.backend.services.store import access, reindex  # noqa: PLC0415
+    from pypsa_app.backend.settings import settings  # noqa: PLC0415
+
+    if not settings.store_bucket_enabled:
+        msg = "reindex needs MODE=server"
+        raise click.UsageError(msg)
+    _prepare_db()
+    with new_session() as db:
+        report = reindex.reindex(db, access.require_bucket())
+    click.echo(
+        f"restored {report.pointers} pointers and {report.snapshots} snapshots, "
+        f"updated {report.projects_updated} projects"
+    )
+    for key in report.orphans:
+        click.echo(f"orphan (unknown project): {key}")
+    for key in report.unparseable:
+        click.echo(f"unparseable: {key}")
+
+
 if __name__ == "__main__":
     main()

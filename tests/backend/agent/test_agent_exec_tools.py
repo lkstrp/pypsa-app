@@ -2,6 +2,7 @@
 
 import asyncio
 import re
+import shutil
 from dataclasses import replace
 from pathlib import Path
 
@@ -9,6 +10,8 @@ import pytest
 from pydantic_ai import ModelRetry
 from sqlalchemy import select
 
+from knowledge import Registry
+from knowledge.quantities import extraction_script
 from pypsa_app.backend.agent import calls, exec_tools
 from pypsa_app.backend.agent.calls import workflow_not_ready
 from pypsa_app.backend.agent.deps import TurnDeps
@@ -50,6 +53,7 @@ from tests.support.agent_services import (
 from tests.support.fakes.compute import FakeComputeBackend, install_fake_backend
 from tests.support.fakes.envs import MANIFEST, FakeEnvs
 from tests.support.fakes.executor import BusyExecutor, RecordingExecutor
+from tests.support.knowledge import FIXTURE_TREE, METHOD_SCRIPT, add_method_script
 from tests.support.pixi import write_fake_pixi
 from tests.support.settings import settings_override
 from tests.support.study import add_backend
@@ -1009,3 +1013,193 @@ async def test_a_call_outside_a_usage_context_writes_no_row(
     await exec_tools.run_python(run_context(deps), "print(1)")
 
     assert _exec_rows(engine_db) == []
+
+
+# --- copy_analysis_code ---------------------------------------------------------
+
+EXTRACT = "python analysis/extract_quantities.py --files <solved files or a glob>"
+PROGRAM = (
+    "python analysis/flat_program.py --quantities analysis/quantities "
+    "--inputs analysis/inputs.json --out analysis/results"
+)
+
+
+def _with_program(deps: TurnDeps, tmp_path: Path, model: str | None = "alpha") -> Path:
+    """Bind `deps` to a copy of the fixture tree whose method flat has a program."""
+    root = tmp_path / "registry"
+    shutil.copytree(FIXTURE_TREE, root)
+    add_method_script(root)
+    deps.knowledge = Registry.open(root).knowledge(model)
+    return root
+
+
+def _extraction(deps: TurnDeps, *ids: str) -> str:
+    handle = deps.knowledge
+    assert handle is not None
+    return extraction_script(
+        handle.driver(),
+        [r for r in handle.recipes() if r.id in ids],
+        [q for q in handle.quantities() if q.id in ids],
+    )
+
+
+async def test_a_method_program_is_copied_unchanged_with_its_extraction(
+    deps: TurnDeps, tmp_path: Path
+) -> None:
+    _with_program(deps, tmp_path)
+
+    copied = await exec_tools.copy_analysis_code(run_context(deps), "flat")
+
+    analysis = _project_path(deps) / "analysis"
+    assert (analysis / "flat_program.py").read_text() == METHOD_SCRIPT
+    extraction = (analysis / "extract_quantities.py").read_text()
+    assert extraction == _extraction(deps, "system-cost")
+    assert copied == {
+        "written": [
+            {
+                "path": "analysis/extract_quantities.py",
+                "bytes_written": len(extraction.encode()),
+            },
+            {
+                "path": "analysis/flat_program.py",
+                "bytes_written": len(METHOD_SCRIPT.encode()),
+            },
+        ],
+        "commands": [f"{EXTRACT} --quantities system-cost", PROGRAM],
+        "recipes": [
+            {
+                "id": "system-cost",
+                "how": "capital cost times capacity",
+                "caveats": ["Fixture only."],
+            }
+        ],
+        "inputs_file": "analysis/inputs.json",
+        "inputs": {
+            "site_heat": "site.heat_mw: the heat the site needs, MW.",
+            "hp_cop": "tech.hp_cop: heat out per electricity in.",
+            "loan": "fin.loan_share: the share of the cost a loan pays.",
+            "support": "support.kind: the support scheme that applies.",
+        },
+    }
+
+
+async def test_named_quantities_alone_copy_only_the_extraction(
+    deps: TurnDeps, tmp_path: Path
+) -> None:
+    _with_program(deps, tmp_path)
+
+    copied = await exec_tools.copy_analysis_code(
+        run_context(deps), quantity_ids=["system-cost"]
+    )
+
+    assert [w["path"] for w in copied["written"]] == ["analysis/extract_quantities.py"]
+    assert copied["commands"] == [f"{EXTRACT} --quantities system-cost"]
+    assert not (_project_path(deps) / "analysis" / "flat_program.py").exists()
+
+
+async def test_a_recipe_brings_the_recipes_it_requires(
+    deps: TurnDeps, tmp_path: Path
+) -> None:
+    root = _with_program(deps, tmp_path)
+    path = root / "models" / "alpha" / "quantities.yaml"
+    path.write_text(
+        path.read_text()
+        + """- id: wind-share
+  how: wind output over all output
+  requires: [system-cost]
+  code: |
+    def wind_share(ds, args):
+        return [{"value": 0.5}]
+"""
+    )
+
+    copied = await exec_tools.copy_analysis_code(
+        run_context(deps), quantity_ids=["wind-share"]
+    )
+
+    extraction = (_project_path(deps) / "analysis/extract_quantities.py").read_text()
+    assert extraction == _extraction(deps, "system-cost", "wind-share")
+    assert copied["commands"] == [f"{EXTRACT} --quantities system-cost,wind-share"]
+
+
+async def test_a_recipe_that_requires_one_without_a_recipe_is_named(
+    deps: TurnDeps, tmp_path: Path
+) -> None:
+    root = _with_program(deps, tmp_path)
+    path = root / "models" / "alpha" / "quantities.yaml"
+    path.write_text(
+        path.read_text()
+        + """- id: wind-share
+  how: wind output over all output
+  requires: [optimal-capacity]
+  code: |
+    def wind_share(ds, args):
+        return [{"value": 0.5}]
+"""
+    )
+
+    with pytest.raises(ModelRetry, match="requires optimal-capacity, which has none"):
+        await exec_tools.copy_analysis_code(
+            run_context(deps), quantity_ids=["wind-share"]
+        )
+
+
+async def test_without_a_model_the_program_is_copied_and_the_gap_named(
+    deps: TurnDeps, tmp_path: Path
+) -> None:
+    _with_program(deps, tmp_path, model=None)
+
+    copied = await exec_tools.copy_analysis_code(run_context(deps), "flat")
+
+    assert [w["path"] for w in copied["written"]] == ["analysis/flat_program.py"]
+    assert copied["commands"] == [PROGRAM]
+    assert copied["no_recipe"] == ["system-cost"]
+    assert copied["note"] == (
+        "No model is bound, so there is no recipe for system-cost; the program "
+        "needs these tables under analysis/quantities."
+    )
+
+
+@pytest.mark.parametrize(
+    ("method_id", "quantity_ids", "match"),
+    [
+        (None, None, "Name a method, quantities or both"),
+        ("dir", None, "The method dir has no program"),
+        ("nope", None, "No method 'nope'"),
+        (None, ["nope"], "No quantity 'nope'"),
+        (None, ["wind-share"], "alpha has no recipe for wind-share"),
+    ],
+)
+async def test_what_cannot_be_copied_is_a_retry_and_writes_nothing(
+    deps: TurnDeps,
+    tmp_path: Path,
+    method_id: str | None,
+    quantity_ids: list[str] | None,
+    match: str,
+) -> None:
+    _with_program(deps, tmp_path)
+
+    with pytest.raises(ModelRetry, match=match):
+        await exec_tools.copy_analysis_code(run_context(deps), method_id, quantity_ids)
+
+    assert not (_project_path(deps) / "analysis").exists()
+
+
+async def test_copying_refuses_without_a_knowledge_base(deps: TurnDeps) -> None:
+    deps.knowledge = None
+
+    with pytest.raises(ModelRetry, match="no knowledge base"):
+        await exec_tools.copy_analysis_code(run_context(deps), "flat")
+
+
+async def test_copying_refuses_while_a_run_is_live(
+    engine_db, deps: TurnDeps, project_row: Project, tmp_path: Path
+) -> None:
+    _with_program(deps, tmp_path)
+    run = add_live_run(engine_db, project_row, RunStatus.RUNNING)
+
+    copied = await exec_tools.copy_analysis_code(run_context(deps), "flat")
+
+    assert f"cancel_run({run.id})" in copied["error"]
+    assert copied["written"] == []
+    assert not (_project_path(deps) / "analysis").exists()

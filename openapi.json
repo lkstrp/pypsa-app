@@ -1315,20 +1315,24 @@
     "additionalProperties": false,
     "properties": {
      "at": {
+      "maxLength": 64,
       "title": "At",
       "type": "string"
      },
      "method": {
+      "maxLength": 2048,
       "title": "Method",
       "type": "string"
      },
      "path": {
+      "maxLength": 2048,
       "title": "Path",
       "type": "string"
      },
      "request_id": {
       "anyOf": [
        {
+        "maxLength": 256,
         "type": "string"
        },
        {
@@ -2870,14 +2874,17 @@
     "additionalProperties": false,
     "properties": {
      "at": {
+      "maxLength": 64,
       "title": "At",
       "type": "string"
      },
      "kind": {
+      "maxLength": 32,
       "title": "Kind",
       "type": "string"
      },
      "message": {
+      "maxLength": 4000,
       "title": "Message",
       "type": "string"
      }
@@ -4167,6 +4174,7 @@
     "description": "Where the report came from, as the client states it.",
     "properties": {
      "route": {
+      "maxLength": 2048,
       "title": "Route",
       "type": "string"
      },
@@ -11693,6 +11701,18 @@
       "description": "Per remaining NetCDF dimension: mean, sum, first, a position or a label.",
       "title": "Reduce",
       "type": "object"
+     },
+     "scale": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "Multiply every value, e.g. 0.001 to draw EUR/MW as EUR/kW.",
+      "title": "Scale"
      },
      "series": {
       "anyOf": [

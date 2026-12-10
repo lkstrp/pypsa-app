@@ -1,10 +1,14 @@
 import { code } from "@streamdown/code"
-import { useEffect, useRef, type ReactNode } from "react"
+import type { Root } from "mdast"
+import { useContext, useEffect, useMemo, useRef, type ReactNode } from "react"
 import { defaultRemarkPlugins, Streamdown, type ExtraProps } from "streamdown"
+import { visit } from "unist-util-visit"
+import { workdirImageSrc } from "@/lib/api/workdir-download"
 import { cn } from "@/lib/utils"
 import { ReferenceChip } from "@/components/references/ReferenceChip"
 import { isRefKind } from "@/components/references/kinds"
 import { remarkEntityRefs } from "@/components/references/remark-entity-refs"
+import { ChatProjectContext } from "./chat-project"
 
 // Shiki lives behind streamdown's code plugin since v2. Its default pair is
 // [github-light, github-dark] and every token carries both colors, so the
@@ -22,6 +26,17 @@ const controls = {
 // plugin) so `remarkEntityRefs` still turns `:run{…}` / `:network{…}` /
 // `:report{…}` directives into `entityRef` nodes on top of it.
 const remarkPlugins = [...Object.values(defaultRemarkPlugins), remarkEntityRefs]
+
+/** Points an image written as a workdir path, `![caption](figures/x.png)`, at that file of
+ * the chat's project, as a report does. Left as written, streamdown's URL check finds no
+ * address in a bare path and prints "[Image blocked]". */
+function remarkWorkdirImages(projectId: string) {
+  return () => (tree: Root) => {
+    visit(tree, "image", (node) => {
+      node.url = workdirImageSrc(node.url, projectId)
+    })
+  }
+}
 
 // `allowedTags` only takes effect while `rehypePlugins` stays the streamdown
 // default. Passing that prop here would silently drop entity-ref sanitization.
@@ -47,6 +62,11 @@ interface ResponseProps {
 /** Markdown for assistant prose. Safe to feed a half-finished stream. */
 function Response({ children, className }: ResponseProps) {
   const ref = useRef<HTMLDivElement>(null)
+  const projectId = useContext(ChatProjectContext)
+  const remark = useMemo(
+    () => (projectId ? [...remarkPlugins, remarkWorkdirImages(projectId)] : remarkPlugins),
+    [projectId],
+  )
 
   // Tag single-line code blocks so the language label can yield to the copy
   // button only where they would overlap. Re-runs as the stream mutates the DOM.
@@ -81,7 +101,7 @@ function Response({ children, className }: ResponseProps) {
         lineNumbers={false}
         plugins={plugins}
         controls={controls}
-        remarkPlugins={remarkPlugins}
+        remarkPlugins={remark}
         allowedTags={allowedTags}
         components={components}
       >
