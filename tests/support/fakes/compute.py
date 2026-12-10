@@ -121,6 +121,8 @@ class FakeComputeBackend:
         self._events_calls = 0
         self._current: JobStatusResponse | None = None
         self.created: list[tuple[str, JobCreate]] = []
+        # When set, `create` reports it handed back an existing job.
+        self.adopts = False
         # One `time.monotonic()` reading per `create` call, in order, so a
         # test can prove one run's launch happened only after another's.
         self.created_at: list[float] = []
@@ -169,7 +171,7 @@ class FakeComputeBackend:
         self.created.append((job_id, spec))
         self.created_keep.append(spec.keep)
         self.created_at.append(time.monotonic())
-        return self._next(job_id), True
+        return self._next(job_id), not self.adopts
 
     async def status(self, job_id: str, workdir: str) -> JobStatusResponse:
         return self._next(job_id)

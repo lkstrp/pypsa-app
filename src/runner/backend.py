@@ -9,6 +9,7 @@ record, no background loop, no cache. `build_backend` is the one place a
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import logging
 import os
@@ -76,6 +77,11 @@ def _parse_git(text: str) -> tuple[str | None, bool | None, bool]:
     if dirty is not None and not isinstance(dirty, bool):
         dirty, corrupt = None, True
     return sha, dirty, corrupt
+
+
+def _token_digest(token: str | None) -> str | None:
+    """The store's digest of a run token, the form its row keeps."""
+    return hashlib.sha256(token.encode()).hexdigest() if token else None
 
 
 def _dump_git(sha: str, *, dirty: bool) -> str:
@@ -159,7 +165,8 @@ class ShellBackend:
         """Launch a new run, or hand back the existing one for the same id.
 
         Idempotent on `job_id`. A control directory that already exists is
-        never touched again, so a retried request is safe.
+        never touched again, so a retried request is safe. The answer carries the
+        digest of the store token the job holds, not necessarily `spec`'s.
 
         All or nothing: once this returns or raises, the job's control dir
         either holds `run.sh` with a spawned run behind it, or does not
@@ -173,8 +180,16 @@ class ShellBackend:
         workdir = spec.workdir_path
         marker = self._marker(workdir, job_id)
         if await self._transport.file_size(marker) is not None:
-            existing = await self.status(job_id, workdir)
-            return existing.model_copy(update={"vm_cpus": self._vm_cpus()}), False
+            status = await self.status(job_id, workdir)
+            token = await self._read_text(
+                str(control.control_file(workdir, job_id, control.STORE_TOKEN_FILE))
+            )
+            return status.model_copy(
+                update={
+                    "store_token_digest": _token_digest(token),
+                    "vm_cpus": self._vm_cpus(),
+                }
+            ), False
 
         await self._check_no_live_siblings(job_id, workdir)
 
@@ -268,6 +283,7 @@ class ShellBackend:
                 state="queued",
                 git_sha=git_sha,
                 git_dirty=git_dirty,
+                store_token_digest=_token_digest(spec.store_token),
                 vm_cpus=self._vm_cpus(),
             ),
             True,
