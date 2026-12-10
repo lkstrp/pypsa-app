@@ -31,6 +31,7 @@ from runner.exechost.auth import (
     runtime_dependency,
 )
 from runner.exechost.settings import ExecHostSettings, VmSettings
+from runner.exechost.sweep import running_sweep
 from runner.exechost.wire import (
     ERROR_STATUS,
     STREAM_NO_RESULT,
@@ -350,7 +351,10 @@ def create_app(
                 await active_shell.stop()
                 raise
             try:
-                yield
+                async with running_sweep(
+                    settings, settings.runner_config(VmSettings())
+                ):
+                    yield
             finally:
                 try:
                     if active_runtime is not None:

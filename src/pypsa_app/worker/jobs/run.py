@@ -31,7 +31,7 @@ from datetime import UTC, datetime
 from enum import Enum, auto
 from typing import TYPE_CHECKING
 
-from sqlalchemy import select
+from sqlalchemy import func, select, update
 
 from pypsa_app.backend import jobs
 from pypsa_app.backend.database import new_session
@@ -51,6 +51,7 @@ from pypsa_app.backend.services.projects.publish import (
     publish_project,
     request_publish,
     settle_run_version,
+    store_run_log,
 )
 from pypsa_app.backend.services.runs import storage
 from pypsa_app.backend.services.runs.budget import SoftWarning, enforce_wallet
@@ -85,7 +86,7 @@ from pypsa_app.worker.jobs.attempts import open_attempts
 from pypsa_app.worker.scope import job_scope
 from pypsa_app.worker.timing import REAL, Timing
 from runner.events import SCHEMA_VERSION, Progress, parse_events
-from runner.models import JobCreate, SiteStore
+from runner.models import JobCreate, SiteStore, UsageSample
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -337,7 +338,8 @@ async def launch(
 
     The row reads RUNNING from the launch, the backend's `queued` is only its own
     pre-start window. Raises `_SettledElsewhereError` for a row already terminal when
-    `create()` returns.
+    `create()` returns. The project env is installed before `launched_at` is taken,
+    so install time is not billed.
 
     A `BackendBusyError` keeps the run QUEUED and polling until it is admitted, settled
     or cancelled. An `UnavailableError` is retried `LAUNCH_ATTEMPTS` times before it
@@ -346,6 +348,9 @@ async def launch(
     retries = 0
     while True:
         try:
+            # Ahead of `create` so an install of minutes stays out of the billed span.
+            await backend.ensure_env(str(spec.workdir))
+            launched_at = timing.now()
             status, _created = await backend.create(str(spec.run_id), _job_create(spec))
         except BackendBusyError as exc:
             if (stop := _stop_requested(spec.run_id)) is not None:
@@ -372,6 +377,11 @@ async def launch(
             raise RunNotFoundError(msg)
         if run.status in TERMINAL_STATUSES:
             raise _SettledElsewhereError
+        # The host's authenticated reply and the worker's clock are the billing span,
+        # nothing the guest writes is.
+        if status.vm_cpus is not None:
+            run.vm_cpus = status.vm_cpus
+            run.launched_at = run.launched_at or launched_at
         apply_backend_status(db, run, status)
         if run.status is RunStatus.QUEUED:
             transition(db, run.id, RunStatus.RUNNING)
@@ -427,8 +437,12 @@ class MonitorResult:
     events_seen: int  # parsed events across every tick of this monitor
     schema_mismatch: bool = False  # the header carried another schema version
     cancel_requested: bool = False  # the job row carried the cancel flag
-    # The monitor gave up waiting on a stop the backend never confirmed.
-    unstopped: bool = False
+    stop_confirmed: bool = False  # a cancel came back, so the job is terminal
+
+    @property
+    def needs_stop(self) -> bool:
+        """Neither the exit nor a cancel confirmed the job down."""
+        return self.status.state != "exited" and not self.stop_confirmed
 
 
 async def monitor(
@@ -436,7 +450,9 @@ async def monitor(
     backend: ComputeBackend,
     console_offset: int = 0,
     events_offset: int = 0,
-    timing: Timing = REAL,
+    *,
+    timing: Timing,
+    meter: _MeterState,
 ) -> MonitorResult:
     """Poll the job to completion, tailing console and events, never writing a terminal.
 
@@ -456,10 +472,8 @@ async def monitor(
     events_seen = 0
     events_stopped = False
     cancel_requested = False
+    stop_confirmed = False
     stop_deadline: float | None = None
-    last_usage: float | None = None
-    stopped = False
-    soft_warning = SoftWarning()
     while True:
         try:
             status = await backend.status(str(spec.run_id), str(spec.workdir))
@@ -485,7 +499,7 @@ async def monitor(
                     events_seen,
                     events_stopped,
                     cancel_requested,
-                    unstopped=not stopped,
+                    stop_confirmed,
                 )
             await timing.sleep(timing.monitor_interval)
             continue
@@ -509,10 +523,9 @@ async def monitor(
                 events_seen += parsed
                 events_stopped = events_stopped or mismatch
             apply_backend_status(db, run, status)
-            now = timing.monotonic()
-            if last_usage is None or now - last_usage >= _usage_interval(run, timing):
-                last_usage = now
-                await _meter_and_enforce(db, run, backend, spec, soft_warning)
+            await _meter_tick(
+                db, run, backend, spec, timing, meter, exited=status.state == "exited"
+            )
             db.commit()
 
         if (
@@ -520,17 +533,15 @@ async def monitor(
             and status.state != "exited"
             and stop_deadline is None
         ):
-            stopped = await _best_effort_cancel(spec, backend)
+            stop_confirmed = await _best_effort_cancel(spec, backend)
             stop_deadline = timing.monotonic() + timing.settled_exit_timeout
         if status.state == "exited":
-            return MonitorResult(status, events_seen, events_stopped, cancel_requested)
+            return MonitorResult(
+                status, events_seen, events_stopped, cancel_requested, stop_confirmed
+            )
         if stop_deadline is not None and timing.monotonic() >= stop_deadline:
             return MonitorResult(
-                status,
-                events_seen,
-                events_stopped,
-                cancel_requested,
-                unstopped=not stopped,
+                status, events_seen, events_stopped, cancel_requested, stop_confirmed
             )
         await timing.sleep(timing.monitor_interval)
 
@@ -542,18 +553,67 @@ def _usage_interval(run: Run, timing: Timing) -> float:
     return timing.usage_interval
 
 
-async def _meter_and_enforce(
+@dataclass
+class _MeterState:
+    """What one supervision remembers between meters."""
+
+    last_usage: float | None = None
+    soft_warning: SoftWarning = dataclasses.field(default_factory=SoftWarning)
+
+
+def vm_usage(run: Run, now: datetime) -> list[UsageSample]:
+    """The run VM's cumulative core-seconds over the row's span, empty without one.
+
+    A run already active at the upgrade that added the span has none, since adoption
+    never launches, so it stays unbilled until it ends. There is no fallback.
+    """
+    if run.vm_cpus is None or run.launched_at is None:
+        return []
+    end = min(run.stopped_at or now, now)
+    seconds = max(0.0, (end - run.launched_at).total_seconds())
+    return [
+        UsageSample(
+            job_id="vm",
+            unit="core_second",
+            quantity=run.vm_cpus * seconds,
+            watermark=seconds,
+        )
+    ]
+
+
+def _stamp_stop(db: Session, run: Run, timing: Timing) -> None:
+    """Record when the worker first saw a microVM run exited, first write wins."""
+    db.execute(
+        update(Run)
+        .where(Run.id == run.id, Run.vm_cpus.is_not(None))
+        .values(stopped_at=func.coalesce(Run.stopped_at, timing.now()))
+    )
+    db.refresh(run, ["stopped_at"])
+
+
+async def _meter_tick(
     db: Session,
     run: Run,
     backend: ComputeBackend,
     spec: RunSpec,
-    soft_warning: SoftWarning,
+    timing: Timing,
+    meter: _MeterState,
+    *,
+    exited: bool,
 ) -> None:
-    """Meter and commit the usage, then cancel the owner's runs if overdrawn."""
-    await _record_usage(db, run, backend, spec)
+    """Stamp the stop of a run seen exited, then meter once per usage interval."""
+    if exited:
+        _stamp_stop(db, run, timing)
+    now = timing.monotonic()
+    if meter.last_usage is not None and (
+        now - meter.last_usage < _usage_interval(run, timing)
+    ):
+        return
+    meter.last_usage = now
+    await _record_usage(db, run, backend, spec, timing=timing)
     db.commit()
     if settings.billing_enabled and run.user_id is not None:
-        for settled in enforce_wallet(db, run.user_id, soft_warning):
+        for settled in enforce_wallet(db, run.user_id, meter.soft_warning):
             await stop_job(settled.run_id)
             if settled.callback is not None:
                 send_pending(settled.callback)
@@ -565,14 +625,22 @@ async def _record_usage(
     backend: ComputeBackend,
     spec: RunSpec,
     *,
+    timing: Timing,
     final: bool = False,
 ) -> None:
     """Meter the job's cumulative usage into `db`, a backend error only logged."""
-    try:
-        samples = await backend.usage(str(spec.run_id), str(spec.workdir), final=final)
-    except Exception:
-        logger.warning("usage metering failed for run %s", spec.run_id, exc_info=True)
-        return
+    if run_meter(run.backend) is Meter.COMPUTE:
+        try:
+            samples = await backend.usage(
+                str(spec.run_id), str(spec.workdir), final=final
+            )
+        except Exception:
+            logger.warning(
+                "usage metering failed for run %s", spec.run_id, exc_info=True
+            )
+            return
+    else:
+        samples = vm_usage(run, timing.now())
     record_run_samples(db, run, samples)
 
 
@@ -598,8 +666,8 @@ async def _best_effort_cancel(spec: RunSpec, backend: ComputeBackend) -> bool:
     """Ask the backend to stop the job, False when the stop is unconfirmed, the failure
     logged.
 
-    `ComputeBackend.cancel` returns once the job is terminal, and a job the backend
-    does not know is not running either.
+    True when the cancel came back, which `ComputeBackend.cancel` does only once the
+    job is terminal, and a job the backend does not know is not running either.
     """
     try:
         await backend.cancel(str(spec.run_id), str(spec.workdir))
@@ -661,9 +729,10 @@ class _Outcome:
 
     @classmethod
     def for_job(cls, result: MonitorResult) -> _Outcome:
-        """The outcome for a job that exited, or whose stop the monitor gave up on."""
+        """The outcome for a job that has exited, or that a stop request gave up on
+        without the job confirmed down, which then still needs a stop."""
         if result.cancel_requested:
-            return cls(RunStatus.CANCELLED, stop_job=result.unstopped)
+            return cls(RunStatus.CANCELLED, stop_job=result.needs_stop)
         status = result.status
         missing = result.events_seen == 0 or result.schema_mismatch
         if status.exit_code == 0:
@@ -672,7 +741,7 @@ class _Outcome:
                 exit_code=0,
                 from_job=True,
                 telemetry_missing=missing,
-                stop_job=result.unstopped,
+                stop_job=result.needs_stop,
             )
         if status.exit_code is not None:
             reason = status.reason or REASON_NONZERO_EXIT.format(code=status.exit_code)
@@ -682,14 +751,14 @@ class _Outcome:
                 reason=reason,
                 from_job=True,
                 telemetry_missing=missing,
-                stop_job=result.unstopped,
+                stop_job=result.needs_stop,
             )
         return cls(
             RunStatus.FAILED,
             reason=REASON_PROCESS_DIED,
             from_job=True,
             telemetry_missing=missing,
-            stop_job=result.unstopped,
+            stop_job=result.needs_stop,
         )
 
 
@@ -906,11 +975,26 @@ async def finalize(
             )
         send_pending(pending)
         _gate.settled = True
+    if settings.store_bucket_enabled:
+        await _store_log(spec)
     return settled
 
 
+async def _store_log(spec: RunSpec) -> None:
+    """Keep the console log in the bucket; a failure leaves the run as it is."""
+    try:
+        await asyncio.to_thread(store_run_log, spec.run_id)
+    except Exception:
+        logger.warning(
+            "Run %s: storing its console log failed", spec.run_id, exc_info=True
+        )
+
+
 async def _epilogue(
-    spec: RunSpec, backend: ComputeBackend, outcome: _Outcome
+    spec: RunSpec,
+    backend: ComputeBackend,
+    outcome: _Outcome,
+    timing: Timing,
 ) -> RunStatus | None:
     """Carry out an ending by stopping the job if needed, pulling and writing the
     terminal.
@@ -920,13 +1004,25 @@ async def _epilogue(
     """
     if outcome.ending is not _Ending.SETTLE:
         return None
-    if outcome.stop_job and not await _best_effort_cancel(spec, backend):
+    stopped = not outcome.stop_job or await _best_effort_cancel(spec, backend)
+    if not stopped:
         _hand_over_stop(spec.run_id)
     # Before `finalize`, whose pull and teardown outlive what the final sample reads.
     with new_session() as db:
         run = db.get(Run, spec.run_id)
         if run is not None:
-            await _record_usage(db, run, backend, spec, final=True)
+            # A failed cancel leaves the VM unconfirmed down, so the final sample
+            # meters up to now without a cutoff an adopter could not move.
+            if stopped:
+                _stamp_stop(db, run, timing)
+            await _record_usage(
+                db,
+                run,
+                backend,
+                spec,
+                timing=timing,
+                final=True,
+            )
             db.commit()
         if outcome.status is RunStatus.CANCELLED and outcome.reason is None:
             job = jobs.open_job(db, "run", spec.run_id)
@@ -948,6 +1044,7 @@ async def _supervise(
     """
     phase = _Phase.MONITOR if adoption else _Phase.PREPARE
     exc: BaseException | None = None
+    meter = _MeterState()
     spec = dataclasses.replace(
         spec, store_mode=_store_mode(shares_storage=backend.shares_storage)
     )
@@ -959,6 +1056,7 @@ async def _supervise(
                 console_offset=storage.console_size(spec.run_id),
                 events_offset=0,
                 timing=timing,
+                meter=meter,
             )
         else:
             prepare(spec)
@@ -968,12 +1066,12 @@ async def _supervise(
             spec = dataclasses.replace(spec, store_token=_mint_store_token(spec))
             await launch(spec, backend, timing)
             phase = _Phase.MONITOR
-            result = await monitor(spec, backend, timing=timing)
+            result = await monitor(spec, backend, timing=timing, meter=meter)
         outcome = _Outcome.for_job(result)
     except BaseException as caught:  # noqa: BLE001 the ending is computed and re-raised below, after the epilogue
         exc = _convert_stop(caught)
         outcome = _outcome_for(exc, phase=phase, adoption=adoption)
-    settled = await _epilogue(spec, backend, outcome)
+    settled = await _epilogue(spec, backend, outcome, timing)
 
     if exc is not None:
         if outcome.reraise:

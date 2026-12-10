@@ -27,7 +27,9 @@ from pypsa_app.backend.main import create_app
 from pypsa_app.backend.migrations import run_migrations
 from pypsa_app.backend.models import Instance, User, UserRole, UserStatus
 from pypsa_app.backend.settings import API_V1_PREFIX, Settings
+from pypsa_app.backend.workdir.paths import projects_dir, store_dir
 from pypsa_app.worker.loop import Worker
+from runner.sitesweep import HUB_OWNED_MARKER
 from tests.support.agent_llm import forbid_http, seed_agent_models
 from tests.support.app import (
     LOCAL_BASE_URL,
@@ -405,6 +407,13 @@ def test_local_lifespan_runs_the_worker_loop_and_stops_it(engine_db) -> None:
 
     assert task.done()
     assert task.exception() is None
+
+
+def test_lifespan_marks_the_hub_dirs_before_any_sweep(engine_db) -> None:
+    """An exec host sharing the volumes sees the marker from boot, not first sweep."""
+    with TestClient(create_app(worker_factory=IdleWorker), base_url=LOCAL_BASE_URL):
+        assert (projects_dir() / HUB_OWNED_MARKER).exists()
+        assert (store_dir() / HUB_OWNED_MARKER).exists()
 
 
 def test_lifespan_seeds_the_catalogue_from_an_env_connection(

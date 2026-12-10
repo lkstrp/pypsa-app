@@ -115,6 +115,53 @@ async def test_tick_runs_phases_in_order(db: Session) -> None:
     assert calls == ["reap", "sweep", "evaluate"]
 
 
+async def test_store_gc_runs_last_and_its_failure_counts_once(db: Session) -> None:
+    calls: list[str] = []
+
+    def _gc() -> None:
+        calls.append("gc")
+        msg = "bucket down"
+        raise RuntimeError(msg)
+
+    phases = replace(
+        tick.REAL_PHASES,
+        reap=lambda: calls.append("reap"),
+        top_up_wallets=lambda: calls.append("top_up"),
+        store_gc=_gc,
+    )
+    health = tick.TickHealth()
+
+    await _ticks(health=health, phases=phases)
+
+    assert calls == ["reap", "top_up", "gc"]
+    assert health.consecutive_failures == 1
+
+
+async def test_site_sweep_runs_after_store_gc_and_its_failure_counts_once(
+    db: Session,
+) -> None:
+    calls: list[str] = []
+
+    def _sweep() -> None:
+        calls.append("sweep")
+        msg = "disk gone"
+        raise RuntimeError(msg)
+
+    phases = replace(
+        tick.REAL_PHASES,
+        reap=lambda: calls.append("reap"),
+        top_up_wallets=lambda: calls.append("top_up"),
+        store_gc=lambda: calls.append("gc"),
+        site_sweep=_sweep,
+    )
+    health = tick.TickHealth()
+
+    await _ticks(health=health, phases=phases)
+
+    assert calls == ["reap", "top_up", "gc", "sweep"]
+    assert health.consecutive_failures == 1
+
+
 async def test_failed_reap_counts_once_and_later_phases_still_run(db: Session) -> None:
     calls: list[str] = []
 

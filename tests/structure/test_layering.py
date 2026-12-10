@@ -45,6 +45,7 @@ _WORKDIR_ROOT_ALLOWED_FILES = frozenset(
         "pypsa_app/backend/workdir/paths.py",
         "runner/exechost/settings.py",
         "runner/exechost/app.py",
+        "runner/exechost/sweep.py",
     }
 )
 

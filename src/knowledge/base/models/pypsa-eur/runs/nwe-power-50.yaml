@@ -1,0 +1,17 @@
+id: nwe-power-50
+config: nwe-power-50
+weather_year: 2013
+workflow_ref: b52ce08886476a9a7fc67ac137e8c435b770c598
+status: solved
+solved: 2026-12-07
+files:
+- path: results/nwe-power-50/networks/solved_2030.nc
+  horizon: 2030
+  size: 58375215
+  sha256: a3a4a8a658ec8e98df9c0b5d072682386049a28561815576c8a280ff45367978
+known_issues:
+- 'Solved on z3 from a checkout at the pin with two uncommitted changes: pixi.lock re-locked by a
+  newer pixi, and scripts/build_availability_raster.py repairing self-crossing region borders
+  (make_valid) before their union, which the unrepaired script refuses.'
+- A link added from a transmission project list carries power one way only in a power-only run
+  (p_min_pu is never set); the hvdc-interconnectors card names the edit that makes it two-way.

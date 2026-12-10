@@ -10,8 +10,11 @@ import time
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from pypsa_app.backend.models.base import utcnow
+
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
+    from datetime import datetime
 
 
 @dataclass(frozen=True)
@@ -20,6 +23,8 @@ class Timing:
 
     monotonic: Callable[[], float] = time.monotonic
     sleep: Callable[[float], Awaitable[None]] = asyncio.sleep
+    # Naive UTC wall clock, the microVM billing span's stamps.
+    now: Callable[[], datetime] = utcnow
     heartbeat_interval: float = 10.0
     # In-loop tasks renew faster, so a cancel reaches a turn within seconds.
     inloop_heartbeat_interval: float = 2.0

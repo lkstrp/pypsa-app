@@ -335,7 +335,7 @@ GATED: dict[str, tuple[Call, ProjectRole]] = {
     ),
     "submit.submit_bundle": (
         lambda s, a: submit_bundle(
-            s.db, a, s.session, _remote_backend(), require_review=False
+            s.db, a, s.session, backend=None, require_review=False
         ),
         EDITOR,
     ),

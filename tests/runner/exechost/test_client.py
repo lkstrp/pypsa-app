@@ -27,7 +27,7 @@ from runner.errors import (
 from runner.exechost.app import create_app
 from runner.exechost.client import ExecHostClient
 from runner.models import JobCreate, UsageSample
-from runner.transport import CommandResult
+from runner.transport import CommandResult, VmHealth
 from tests.runner.exechost.helpers import (
     SECRET,
     backend,
@@ -103,11 +103,20 @@ async def test_job_methods_round_trip(tmp_path: Path) -> None:
     wd = workdir(tmp_path)
     transport = FakeTransport(live_on_spawn=True)
     _git_ready(transport)
+    transport.health_report = VmHealth(
+        kvm_available=True,
+        image_digest="sha256:x",
+        vm_cpus=4,
+        vm_memory_mib=8192,
+        max_vms=2,
+        host_memory_mib=65536,
+        view_roots=[],
+    )
     console = str(control.control_file(wd, "job-1", control.CONSOLE_LOG))
     async with _client(tmp_path, transport) as client:
         spec = JobCreate(workdir_path=wd)
         status, created = await client.create("job-1", spec)
-        _, again = await client.create("job-1", spec)
+        again_status, again = await client.create("job-1", spec)
         transport.files[console] = b"hello\n"
         got = await client.status("job-1", wd)
         tail = await client.tail("job-1", wd, "console", 0, 99)
@@ -117,6 +126,8 @@ async def test_job_methods_round_trip(tmp_path: Path) -> None:
 
     assert (created, again) == (True, False)
     assert status.job_id == "job-1"
+    assert status.vm_cpus == 4
+    assert again_status.vm_cpus == 4
     assert got.state == "running"
     assert tail.data == "hello\n"
     assert cancelled.job_id == "job-1"
@@ -483,6 +494,18 @@ async def test_usage_round_trips_through_the_route(tmp_path: Path) -> None:
 
     assert samples == transport.usage_samples
     assert transport.usage_calls == [("job-1", workdir(tmp_path), True)]
+
+
+@pytest.mark.parametrize("field", ["quantity", "watermark"])
+async def test_usage_rejects_a_negative_sample(tmp_path: Path, field: str) -> None:
+    good = {"job_id": "vm", "unit": "core_second", "quantity": 1.0, "watermark": 1.0}
+    with pytest.raises(ValueError, match=field):
+        UsageSample(**{**good, field: -1.0})
+    transport = FakeTransport()
+    transport.usage_samples = [UsageSample.model_construct(**{**good, field: -1.0})]
+    async with _client(tmp_path, transport) as client:
+        with pytest.raises(ValueError, match=field):
+            await client.usage("job-1", workdir(tmp_path), final=True)
 
 
 async def test_a_host_swapped_while_idle_refuses_the_next_job(tmp_path: Path) -> None:

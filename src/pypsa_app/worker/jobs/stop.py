@@ -21,7 +21,9 @@ from pypsa_app.worker.jobs.run import (
     _record_usage,
     _resolve_backend,
     _spec_from,
+    _stamp_stop,
 )
+from pypsa_app.worker.timing import REAL
 
 if TYPE_CHECKING:
     import uuid
@@ -39,7 +41,10 @@ async def _attempt(spec: RunSpec) -> bool:
         with new_session() as db:
             run = db.get(Run, spec.run_id)
             if run is not None:
-                await _record_usage(db, run, backend, spec, final=stopped)
+                # Only a confirmed stop closes the microVM's billing span.
+                if stopped:
+                    _stamp_stop(db, run, REAL)
+                await _record_usage(db, run, backend, spec, timing=REAL, final=stopped)
             if stopped:
                 jobs.mark_done(db, "stop", spec.run_id)
             db.commit()

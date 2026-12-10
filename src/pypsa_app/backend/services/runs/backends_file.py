@@ -88,6 +88,10 @@ class SlurmSshBackendSpec(BaseModel):
     known_hosts: str | None = None
     remote_root: str = DEFAULT_REMOTE_ROOT
     pixi_cache_dir: str | None = None
+    # Cap in MiB on the login node's output cache, unbounded when absent.
+    cache_cap_mib: int | None = Field(default=None, ge=1)
+    # Days an unused cache object or environment survives the site sweep.
+    idle_days: int = Field(default=14, ge=1)
     profile: str = Field(default="slurm", min_length=1)
     snakemake_args: list[str] = Field(default_factory=list)
     # The backend a run lands on when the request names none, at most one.

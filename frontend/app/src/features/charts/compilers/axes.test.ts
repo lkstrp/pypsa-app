@@ -8,6 +8,7 @@ import {
   GRID_LEFT,
   grid,
   niceBounds,
+  numericLabels,
   tiltInset,
   timeAxis,
   valueAxis,
@@ -83,6 +84,55 @@ describe("tilted category labels", () => {
 
   it("asks for no extra room when the labels sit flat", () => {
     expect(tiltInset(names, 640)).toBe(0)
+  })
+})
+
+describe("numeric category labels", () => {
+  const hours = Array.from({ length: 93 }, (_, i) => String(i))
+  const theme = chartTheme(false)
+  const label = (id: string) => id
+  const printed = (categories: string[], plotWidth: number) => {
+    const shown = numericLabels(categories, plotWidth)
+    return shown && categories.filter((_, i) => shown(i))
+  }
+
+  it("prints the round values, 1, 2 or 5 times a power of ten, that fit the plot", () => {
+    expect(printed(hours, 240)).toEqual(["0", "20", "40", "60", "80"])
+    expect(printed(hours, 640)?.slice(0, 4)).toEqual(["0", "5", "10", "15"])
+    expect(printed(["2030", "2040", "2050"], 60)).toEqual(["2040"])
+    expect(numericLabels(["solar", "wind"], 240)).toBeUndefined()
+    expect(numericLabels(["1", ""], 240)).toBeUndefined()
+    expect(numericLabels(["7"], 240)).toBeUndefined()
+  })
+
+  it("prints every n-th value when the round ones land on too few", () => {
+    // a week of 3-hourly stamps: a step of 50 would label 0 and 150 only
+    const stamps = Array.from({ length: 56 }, (_, i) => String(3 * i))
+    expect(printed(stamps, 240)).toEqual(["0", "24", "48", "72", "96", "120", "144"])
+  })
+
+  it("draws them flat, in a facet panel and alone", () => {
+    for (const cols of [1, 3]) {
+      const axis = categoryAxis(hours, theme, { label, horizontal: false, cols, plotWidth: 240 })
+      const { interval, rotate } = axis.axisLabel as {
+        interval: (index: number, value: string) => boolean
+        rotate?: number
+      }
+      expect(rotate).toBeUndefined()
+      expect(hours.filter((hour, i) => interval(i, hour))).toEqual(["0", "20", "40", "60", "80"])
+    }
+  })
+
+  it("leaves numbers with room, and names, to their slots and tilts", () => {
+    const years = categoryAxis(["2030", "2040"], theme, {
+      label,
+      horizontal: false,
+      plotWidth: 640,
+    })
+    expect((years.axisLabel as { interval: unknown }).interval).toBe(0)
+    const names = Array.from({ length: 40 }, (_, i) => `site ${i}`)
+    const tilted = categoryAxis(names, theme, { label, horizontal: false, plotWidth: 240 })
+    expect((tilted.axisLabel as { rotate?: number }).rotate).toBeGreaterThan(0)
   })
 })
 

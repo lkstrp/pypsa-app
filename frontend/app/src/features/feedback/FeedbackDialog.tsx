@@ -13,6 +13,7 @@ import {
   type FormEvent,
 } from "react"
 import { ChevronDown, ImagePlus, Loader2, X } from "lucide-react"
+import { useQuery } from "@tanstack/react-query"
 import { useLocation } from "react-router"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
@@ -29,8 +30,8 @@ import { Input } from "@/components/ui/input"
 import { Switch } from "@/components/ui/switch"
 import { Textarea } from "@/components/ui/textarea"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
-import { useSendFeedback, useSessionView, toast } from "@/lib/api/queries"
-import type { FeedbackReport } from "@/lib/api/types"
+import { sessionViewQuery, useSendFeedback, toast } from "@/lib/api/queries"
+import type { AgentSessionView, FeedbackReport } from "@/lib/api/types"
 import { snapshotEvidence } from "@/lib/evidence"
 import { useAuth } from "@/stores/auth"
 import { DialogBody } from "@/components/DialogBody"
@@ -108,13 +109,21 @@ export function FeedbackDialog({ onOpenChange }: DialogProps<"feedback">) {
   const [preparing, setPreparing] = useState(0)
   const send = useSendFeedback()
   const mode = version?.mode ?? "unknown"
-  // The transcript goes only from local mode, and only when it will be sent. It is optional:
-  // a failed read sends the report without it instead of replacing the form.
-  const { data: view } = useSessionView(
-    local && diagnostics ? sessionId : undefined,
-    activeProjectId,
-    { throwOnError: false },
-  )
+  // Optional, so a failed read sends the report without a transcript instead of replacing the form.
+  const transcript = useQuery({
+    ...sessionViewQuery(sessionId),
+    enabled: local && !!sessionId,
+    throwOnError: false,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+  })
+  // Frozen at the first read, so the panel's stream writing the shared cache cannot change the report.
+  const [view, setView] = useState<AgentSessionView>()
+  if (view === undefined && transcript.isFetchedAfterMount && transcript.data !== undefined) {
+    setView(transcript.data)
+  }
+  // Images arriving while a send is in flight would show but never be posted.
+  const sending = send.isPending
 
   const appVersion = version?.version ?? "unknown"
   const valid = comment.trim().length > 0 && preparing === 0
@@ -132,6 +141,7 @@ export function FeedbackDialog({ onOpenChange }: DialogProps<"feedback">) {
   }
 
   const addFiles = async (files: File[]) => {
+    if (sending) return
     setPreparing((n) => n + 1)
     try {
       await addEach(files)
@@ -172,12 +182,14 @@ export function FeedbackDialog({ onOpenChange }: DialogProps<"feedback">) {
   }
 
   const removeImage = (index: number) => {
+    if (sending) return
     slots.current -= 1
     totalBytes.current -= decodedBytes(images[index].data)
     setImages((prev) => prev.filter((_, i) => i !== index))
   }
 
   const onPaste = (e: ClipboardEvent) => {
+    if (sending) return
     const files = Array.from(e.clipboardData.files).filter((f) => f.type.startsWith("image/"))
     if (files.length === 0) return
     e.preventDefault()
@@ -186,6 +198,7 @@ export function FeedbackDialog({ onOpenChange }: DialogProps<"feedback">) {
 
   const onDrop = (e: DragEvent) => {
     e.preventDefault()
+    if (sending) return
     void addFiles(Array.from(e.dataTransfer.files))
   }
 
@@ -298,7 +311,8 @@ export function FeedbackDialog({ onOpenChange }: DialogProps<"feedback">) {
               </FieldLabel>
               <div
                 data-testid="feedback-images"
-                className="flex flex-wrap items-center gap-3 rounded-lg border border-dashed p-2"
+                aria-disabled={sending}
+                className="flex flex-wrap items-center gap-3 rounded-lg border border-dashed p-2 transition-opacity aria-disabled:opacity-50"
                 onDragOver={(e) => e.preventDefault()}
                 onDrop={onDrop}
               >
@@ -317,6 +331,7 @@ export function FeedbackDialog({ onOpenChange }: DialogProps<"feedback">) {
                           size="icon-xs"
                           aria-label={`Remove ${image.name}`}
                           className="absolute -top-1.5 -right-1.5"
+                          disabled={sending}
                           onClick={() => removeImage(i)}
                         >
                           <X />
@@ -329,6 +344,7 @@ export function FeedbackDialog({ onOpenChange }: DialogProps<"feedback">) {
                   type="button"
                   variant="muted"
                   size="xs"
+                  disabled={sending}
                   onClick={() => document.getElementById("feedback-file")?.click()}
                 >
                   <ImagePlus data-icon="inline-start" />
@@ -343,6 +359,7 @@ export function FeedbackDialog({ onOpenChange }: DialogProps<"feedback">) {
                   accept="image/*"
                   multiple
                   hidden
+                  disabled={sending}
                   onChange={(e) => {
                     void addFiles(Array.from(e.target.files ?? []))
                     e.target.value = ""
@@ -407,8 +424,8 @@ export function FeedbackDialog({ onOpenChange }: DialogProps<"feedback">) {
             <DialogClose render={<Button variant="outline" className="min-w-24" />}>
               Cancel
             </DialogClose>
-            <Button type="submit" className="min-w-24" disabled={!valid || send.isPending}>
-              {send.isPending && <Loader2 className="size-4 animate-spin" />}
+            <Button type="submit" className="min-w-24" disabled={!valid || sending}>
+              {sending && <Loader2 className="size-4 animate-spin" />}
               Send feedback
             </Button>
           </DialogFooter>

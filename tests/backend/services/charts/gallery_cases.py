@@ -365,6 +365,16 @@ GALLERY_CASES: tuple[GalleryCase, ...] = (
         files=("costs.csv",),
     ),
     GalleryCase(
+        "table.line.facet.hours",
+        "table",
+        "line",
+        None,
+        {"x": "hour", "series": "series", "value": "value"},
+        "panel",
+        extras={"style": {"height": 520}},
+        files=("hours.csv",),
+    ),
+    GalleryCase(
         "table.area",
         "table",
         "area",

@@ -5,6 +5,7 @@ creation path, and the content itself stays out of list payloads.
 """
 
 import uuid
+from pathlib import Path
 
 import httpx
 import pytest
@@ -23,7 +24,10 @@ from pypsa_app.backend.models import (
     RunStatus,
     User,
 )
-from pypsa_app.backend.services.runs.config_snapshot import fetch_config_snapshot
+from pypsa_app.backend.services.runs.config_snapshot import (
+    capture_config_snapshot,
+    fetch_config_snapshot,
+)
 from tests.support.users import add_project
 
 WORKFLOW = "https://github.com/PyPSA/pypsa-eur"
@@ -76,6 +80,45 @@ def test_fetch_returns_none_for_non_github_host() -> None:
 
 def test_fetch_returns_none_without_a_configfile() -> None:
     assert fetch_config_snapshot(WORKFLOW, None, None) is None
+
+
+APP_CONFIGFILE = ".pypsa-app/sessions/s1/runs/r1/config.yaml"
+
+
+def test_capture_reads_an_app_dir_configfile_from_the_workdir(tmp_path: Path) -> None:
+    project = Project(name="p", path=str(tmp_path))
+    (tmp_path / APP_CONFIGFILE).parent.mkdir(parents=True)
+    (tmp_path / APP_CONFIGFILE).write_text(CONFIG_BODY)
+
+    assert capture_config_snapshot(project, WORKFLOW, APP_CONFIGFILE, None) == (
+        CONFIG_BODY
+    )
+
+
+@respx.mock
+def test_capture_of_a_missing_app_dir_configfile_skips_the_fetch(
+    tmp_path: Path,
+) -> None:
+    project = Project(name="p", path=str(tmp_path))
+    route = respx.get(url__regex=r".*").mock(return_value=httpx.Response(200))
+
+    assert capture_config_snapshot(project, WORKFLOW, APP_CONFIGFILE, None) is None
+    assert not route.called
+
+
+@respx.mock
+def test_capture_refuses_an_app_dir_path_that_escapes_the_workdir(
+    tmp_path: Path,
+) -> None:
+    workdir = tmp_path / "wd"
+    workdir.mkdir()
+    (tmp_path / "secret.yaml").write_text("x: 1\n")
+    project = Project(name="p", path=str(workdir))
+    route = respx.get(url__regex=r".*").mock(return_value=httpx.Response(200))
+
+    escaping = ".pypsa-app/../../secret.yaml"
+    assert capture_config_snapshot(project, WORKFLOW, escaping, None) is None
+    assert not route.called
 
 
 # --- route seam -----------------------------------------------------------
@@ -161,3 +204,12 @@ def test_read_config_snapshot_404_without_a_snapshot() -> None:
     with pytest.raises(NotFoundError, match="No config snapshot"):
         read_config_snapshot(Run(config_snapshot=None))
     assert read_config_snapshot(Run(config_snapshot="a: 1\n")) == "a: 1\n"
+
+
+def test_triage_capture_refuses_a_run_store_token(tmp_path: Path) -> None:
+    project = Project(name="p", path=str(tmp_path))
+    token = ".pypsa-app/runs/job-1/store-token"
+    (tmp_path / token).parent.mkdir(parents=True)
+    (tmp_path / token).write_text("secret-bearer")
+
+    assert capture_config_snapshot(project, WORKFLOW, token, None) is None
