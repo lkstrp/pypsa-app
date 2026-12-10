@@ -249,6 +249,54 @@ def test_build_run_spec_folds_a_change_onto_the_base_config(tmp_path: Path) -> N
     assert config["solving"] == profile.run.base_config["solving"]
 
 
+def test_build_run_spec_writes_a_year_key_as_the_defaults_int(tmp_path: Path) -> None:
+    workdir = _workdir(tmp_path)
+    (workdir / "config" / "config.default.yaml").write_text(
+        yaml.safe_dump(
+            {
+                "run": {"name": "r"},
+                "planning_horizons": [2030],
+                "sector": {"share": {2020: 0.0, 2030: 0.1}},
+            }
+        )
+    )
+    bundle = make_bundle(
+        make_change("sector.share.2030", 0.2, rung="L0", book="specs", card="scenarios")
+    )
+
+    spec = build_run_spec(workdir, _eur(), bundle)
+
+    # A string '2030' beside the defaults' int keys breaks snakemake's param hashing.
+    assert yaml.safe_load(spec.config_text)["sector"]["share"] == {2030: 0.2}
+
+
+def test_build_run_spec_types_the_year_keys_of_a_mapping_value(tmp_path: Path) -> None:
+    workdir = _workdir(tmp_path)
+    defaults = {
+        "run": {"name": "r"},
+        "planning_horizons": [2030],
+        "sector": {"land_transport_electric_share": {2020: 0.0, 2030: 0.1}},
+    }
+    (workdir / "config" / "config.default.yaml").write_text(yaml.safe_dump(defaults))
+    bundle = make_bundle(
+        make_change(
+            "sector.land_transport_electric_share",
+            {"2030": 0.2},
+            rung="L0",
+            book="specs",
+            card="scenarios",
+        )
+    )
+
+    spec = build_run_spec(workdir, _eur(), bundle)
+
+    folded = yaml.safe_load(spec.config_text)
+    assert folded["sector"]["land_transport_electric_share"] == {2030: 0.2}
+    merged = {**defaults["sector"]["land_transport_electric_share"]}
+    merged.update(folded["sector"]["land_transport_electric_share"])
+    assert {type(k) for k in merged} == {int}
+
+
 def test_build_run_spec_leaves_the_profiles_base_config_untouched(
     tmp_path: Path,
 ) -> None:
