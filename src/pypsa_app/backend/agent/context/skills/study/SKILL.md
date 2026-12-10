@@ -45,12 +45,13 @@ The decision tree, in order, loading only what the next step needs:
 4. `list_carriers`, then open with `get_carrier` only those touching the
    study's sectors. Fetch a method with `get_method` once the conversation
    reaches what it does.
-5. The cited carrier's boundary rung routes the change: L0 and L1 route to
-   a config change, and only config changes execute in this deployment.
-   A change's `justified_by.book` is the carrier's book and
-   `justified_by.card` the carrier id, never a method; for a settled specs
-   key, cite book specs with the key as the card. When a question needs a
-   rung this deployment cannot execute, say so plainly, never attempt it.
+5. The cited carrier's ladder entry routes the change: L0 and L1 are config
+   and only config changes execute in this deployment. An entry's config
+   block is the change, keys and values as they stand (fill a <...> value,
+   a <year> key is each horizon). `justified_by.book` is the carrier's book,
+   `justified_by.card` the carrier id, never a method; a settled specs key
+   cites book specs with the key as card. Say plainly when a question needs
+   a rung that cannot execute here, and never attempt it.
 
 Pre-bundle invariants. Before a bundle, these all stand as settled specs
 keys, each its own settled conversation, never assumed: the question, model,

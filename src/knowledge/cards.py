@@ -33,13 +33,14 @@ inside code fences are text. Every model card has a general twin at the same
 relative path. Cards are re-read on every call, with no cache.
 """
 
+import ast
 from dataclasses import dataclass
 from importlib import resources
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar, Literal, Self, get_args, overload
 
 import yaml
-from pydantic import BaseModel, ConfigDict, ValidationError, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 from knowledge.errors import KnowledgeError
 
@@ -265,12 +266,70 @@ class Lever(_Card):
     provenance: str = ""
 
 
+CONFIG_RUNGS: tuple[Rung, ...] = ("L0", "L1")
+EDIT_RUNGS: tuple[Rung, ...] = ("L2", "L3")
+OUT_OF_REACH_RUNGS: tuple[Rung, ...] = ("L4", "L5")
+EDIT_ROOTS = ("scripts/", "data/")
+
+
+class EditPlace(_Card):
+    """The workflow file an edit entry changes, and the place in it."""
+
+    file: str
+    place: str = ""
+
+
 class BoundaryRung(_Card):
-    """A variant of a carrier and the rung of the ladder it sits on."""
+    """A variant of a carrier and the rung of the ladder it sits on.
+
+    The entry's content is data where it can be: `config` is the change of a
+    config rung (dotted key to value; `<name>` marks a value the user sets, a
+    `<year>` key segment the run's horizon), `edit` the file and place of an
+    edit rung (one place or several), and `nearest` the route that does run for
+    a variant out of reach. An edit entry may carry the config that goes with
+    its edits; a bundle cites those keys at a config rung of the same card.
+    """
 
     variant: str
     rung: Rung
     note: str = ""
+    config: dict[str, Any] | None = None
+    edit: EditPlace | list[EditPlace] | None = None
+    nearest: str = ""
+
+    @property
+    def edits(self) -> list[EditPlace]:
+        """The entry's edit places as a list (empty when it has none)."""
+        if self.edit is None:
+            return []
+        return self.edit if isinstance(self.edit, list) else [self.edit]
+
+    @model_validator(mode="after")
+    def _content_fits_the_rung(self) -> Self:
+        if self.config is not None and self.rung not in CONFIG_RUNGS and not self.edits:
+            msg = (
+                f"'{self.variant}': config only on {'/'.join(CONFIG_RUNGS)}, "
+                "or beside an edit"
+            )
+            raise ValueError(msg)
+        if self.edit is not None:
+            if self.rung not in EDIT_RUNGS:
+                msg = f"'{self.variant}': edit only on {'/'.join(EDIT_RUNGS)}"
+                raise ValueError(msg)
+            if not self.edits:
+                msg = f"'{self.variant}': edit names no place"
+                raise ValueError(msg)
+            for place in self.edits:
+                if not place.file.startswith(EDIT_ROOTS):
+                    msg = (
+                        f"'{self.variant}': edit file '{place.file}' is not "
+                        f"under {' or '.join(EDIT_ROOTS)}"
+                    )
+                    raise ValueError(msg)
+        if self.nearest and self.rung not in OUT_OF_REACH_RUNGS:
+            msg = f"'{self.variant}': nearest only on {'/'.join(OUT_OF_REACH_RUNGS)}"
+            raise ValueError(msg)
+        return self
 
 
 class OutOfBox(_Card):
@@ -308,8 +367,14 @@ class CarrierFrontmatter(_Card):
 
 
 class CarrierSection(_Card):
-    """A carrier as it applies to one model: the frontmatter of a model card."""
+    """A carrier as it applies to one model: the frontmatter of a model card.
 
+    `part_of` makes the model card a pointer: the model covers this carrier in
+    another carrier's card, whose section and text the composed card carries.
+    A pointer has no other field and no body.
+    """
+
+    part_of: str | None = None
     out_of_box: OutOfBox = OutOfBox()
     levers: list[Lever] = []
     boundary: list[BoundaryRung] = []
@@ -317,6 +382,14 @@ class CarrierSection(_Card):
     data_dependencies: list[Any] = []
     demand_dimensions: dict[str, Any] | None = None
     asserts: list[CarrierAssert] = []
+
+    @model_validator(mode="after")
+    def _a_pointer_is_only_a_pointer(self) -> Self:
+        if self.part_of is not None and self.model_fields_set - {"part_of"}:
+            others = ", ".join(sorted(self.model_fields_set - {"part_of"}))
+            msg = f"a card with part_of has no other field, and this one has {others}"
+            raise ValueError(msg)
+        return self
 
 
 class MethodFrontmatter(_Card):
@@ -326,6 +399,23 @@ class MethodFrontmatter(_Card):
     title: str
     family: str = ""
     when_to_use: list[str]
+    script: str | None = Field(default=None, pattern=r"^[a-z][a-z0-9_]*\.py$")
+
+
+class MethodScript(_Card):
+    """The program beside a method card that computes its answer.
+
+    `text` is the file as shipped. The three others are the constants the file
+    defines: `inputs` maps a topic's user-input key to what it sets, `quantities`
+    are the quantity tables it reads, and `outputs` maps each file it writes to
+    that file's columns.
+    """
+
+    file: str
+    text: str
+    inputs: dict[str, str]
+    quantities: tuple[str, ...]
+    outputs: dict[str, tuple[str, ...]]
 
 
 class MethodSection(_Card):
@@ -368,6 +458,8 @@ class Carrier(CarrierFrontmatter):
     text: str
     general_text: str
     model_text: str | None
+    # The carrier whose card covers this one for the model, when it is a pointer.
+    part_of: str | None = None
 
 
 class Method(MethodFrontmatter):
@@ -529,6 +621,33 @@ class Knowledge:
             raise KnowledgeError(msg)
         method = self._compose(Method, path)
         return method, self._section(method, method.section, strict=strict)
+
+    def method_script(self, slug: str) -> MethodScript | None:
+        """The program a method card names, `None` when the card names none.
+
+        The file sits beside the general card. Its constants are read from its
+        source, never by running it. The name of the quantity extraction is not
+        a script's name, since both are copied into one folder.
+        """
+        method, _ = self.method(slug, strict=False)
+        if method.script is None:
+            return None
+        base = self.root / "general" / "methods"
+        label = f"methods/{slug}"
+        from knowledge.quantities import EXTRACTION_FILE  # noqa: PLC0415
+
+        if method.script == EXTRACTION_FILE:
+            msg = f"The knowledge card '{label}' names its script {method.script}, "
+            raise KnowledgeError(msg + "the name of the quantity extraction")
+        path = _first(base, base / method.script)
+        if path is None:
+            msg = f"The knowledge card '{label}' names the script {method.script}, "
+            raise KnowledgeError(msg + "which is not beside it")
+        return _parse(
+            MethodScript,
+            {"file": method.script, "text": _text(path, label), **_constants(path)},
+            f"{label} ({method.script})",
+        )
 
     def input_cards(self) -> list[InputFigures]:
         """Every inputs card of the model, sorted by id."""
@@ -788,6 +907,15 @@ class Knowledge:
         if twin is not None and twin.is_file():
             model_label = f"models/{self.model}/{cls.kind}/{rel.as_posix()}"
             model_text = _text(twin, model_label)
+            target = _pointer(cls, model_text, model_label)
+            if target is not None:
+                extra["part_of"] = target
+                model_label, model_text = self._pointed_card(target, model_label)
+                line = (
+                    f"{self.model} covers this in carriers/{target}: "
+                    "read and cite that card.\n"
+                )
+                text = _join(text, line)
             section, prose = _model_card(cls, model_text, model_label)
             text = _join(text, model_text)
         return _parse(
@@ -805,6 +933,37 @@ class Knowledge:
             },
             label,
         )
+
+    def _pointed_card(self, target: str, label: str) -> tuple[str, str]:
+        """The label and text of the model card a pointer at `label` names."""
+        for book in CARRIER_BOOKS:
+            path = self._model_dir(Carrier.kind, book, f"{target}.md")
+            if path is not None and path.is_file():
+                target_label = f"models/{self.model}/{Carrier.kind}/{book}/{target}.md"
+                target_text = _text(path, target_label)
+                if _pointer(Carrier, target_text, target_label) is not None:
+                    msg = (
+                        f"The knowledge card '{label}' is part of "
+                        f"'{target}', which is itself part of another card"
+                    )
+                    raise KnowledgeError(msg)
+                return target_label, target_text
+        msg = f"The knowledge card '{label}' is part of '{target}', which has no card"
+        raise KnowledgeError(msg)
+
+
+def _pointer(cls: type[Any], text: str, label: str) -> str | None:
+    """The carrier a model carrier card points at with `part_of`, else None."""
+    if cls is not Carrier:
+        return None
+    head, lines = _split(text, label, frontmatter=False)
+    if "part_of" not in head:
+        return None
+    section = _parse(CarrierSection, head, label)
+    if any(line.strip() for line in lines):
+        msg = f"The knowledge card '{label}' is part of another card and has a body"
+        raise KnowledgeError(msg)
+    return section.part_of
 
 
 def _rel(card: Any) -> Path:
@@ -874,6 +1033,49 @@ def anchor_matches(ref: str, cited: str) -> bool:
     return len(cited) >= _MIN_ANCHOR_CITE and (
         ref.startswith(cited) or cited.startswith(ref)
     )
+
+
+_SCRIPT_CONSTANTS = {
+    "inputs": "INPUTS",
+    "quantities": "QUANTITIES",
+    "outputs": "OUTPUTS",
+}
+
+
+def _constants(path: Path) -> dict[str, Any]:
+    """`INPUTS`, `QUANTITIES` and `OUTPUTS` of a method script, read from its source.
+
+    Each is a module-level assignment of a literal, so the file is parsed and
+    never run here.
+    """
+    try:
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+    except (OSError, SyntaxError, ValueError) as exc:
+        msg = f"The method script {path.name} cannot be parsed: {exc}"
+        raise KnowledgeError(msg) from exc
+    assigned: dict[str, ast.expr] = {}
+    for node in tree.body:
+        if isinstance(node, ast.Assign):
+            names = [t.id for t in node.targets if isinstance(t, ast.Name)]
+            assigned.update(dict.fromkeys(names, node.value))
+        elif (
+            isinstance(node, ast.AnnAssign)
+            and isinstance(node.target, ast.Name)
+            and node.value is not None
+        ):
+            assigned[node.target.id] = node.value
+    missing = [c for c in _SCRIPT_CONSTANTS.values() if c not in assigned]
+    if missing:
+        msg = f"The method script {path.name} does not define {', '.join(missing)}"
+        raise KnowledgeError(msg)
+    found: dict[str, Any] = {}
+    for key, const in _SCRIPT_CONSTANTS.items():
+        try:
+            found[key] = ast.literal_eval(assigned[const])
+        except ValueError as exc:
+            msg = f"The method script {path.name} sets {const} to no literal"
+            raise KnowledgeError(msg) from exc
+    return found
 
 
 def _text(path: Path, label: str) -> str:
