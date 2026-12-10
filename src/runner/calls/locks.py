@@ -26,9 +26,10 @@ class WorkdirLeases:
 
     A call holds a lease for its whole duration and the sweep takes the same lease
     around a removal, so the sweep skips a workdir a call holds (a lease covers
-    everything below it) and a call meets a sweep-held lease by waiting. Calls are
-    counted, as two executors may share a workdir. A `threading.Lock` guards the
-    state, since the sweep runs on a worker thread and calls on the event loop.
+    everything above and below it) and a call meets a sweep-held lease by waiting.
+    Calls are counted, as two executors may share a workdir. A `threading.Lock`
+    guards the state, since the sweep runs on a worker thread and calls on the
+    event loop.
     """
 
     _POLL_S = 0.01
@@ -39,14 +40,9 @@ class WorkdirLeases:
         self._removing: set[Path] = set()
 
     def try_remove(self, workdir: Path) -> bool:
-        """Claim `workdir` for removal; False while a call runs in or below it."""
+        """Claim `workdir` for removal; False while a call or removal overlaps it."""
         with self._guard:
-            if any(c == workdir or c.is_relative_to(workdir) for c in self._calls):
-                return False
-            if any(
-                r == workdir or r.is_relative_to(workdir) or workdir.is_relative_to(r)
-                for r in self._removing
-            ):
+            if any(_overlap(workdir, p) for p in (*self._calls, *self._removing)):
                 return False
             self._removing.add(workdir)
             return True
@@ -57,7 +53,7 @@ class WorkdirLeases:
 
     def _try_enter(self, cwd: Path) -> bool:
         with self._guard:
-            if any(cwd == r or cwd.is_relative_to(r) for r in self._removing):
+            if any(_overlap(cwd, r) for r in self._removing):
                 return False
             self._calls[cwd] = self._calls.get(cwd, 0) + 1
             return True
@@ -80,6 +76,11 @@ class WorkdirLeases:
             yield
         finally:
             self._leave(cwd)
+
+
+def _overlap(a: Path, b: Path) -> bool:
+    """Whether one path is the other or lies below it."""
+    return a.is_relative_to(b) or b.is_relative_to(a)
 
 
 # One per process, so the executors and the sweep need no shared argument.
