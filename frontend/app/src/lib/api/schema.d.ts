@@ -6615,6 +6615,11 @@ export interface components {
              * @description Split into small multiples, one panel per value of a column.
              */
             facet?: string | null;
+            /**
+             * Facet Axes
+             * @description With `facet`: "own" gives each panel its own value axis (panels of different measures or units), "shared" one axis for all so the panels compare. Unset shares the axis unless the panels differ several times over in size.
+             */
+            facet_axes?: ("shared" | "own") | null;
             /** Files */
             files: string[];
             /**

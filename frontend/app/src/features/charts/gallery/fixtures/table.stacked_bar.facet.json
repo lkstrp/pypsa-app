@@ -132,6 +132,7 @@
  },
  "definition": {
   "facet": "scenario",
+  "facet_axes": null,
   "files": [
    "costs.csv"
   ],

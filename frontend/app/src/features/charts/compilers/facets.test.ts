@@ -302,3 +302,44 @@ describe("facets of a duration curve", () => {
     expect(Number(power.max)).toBeGreaterThan(Number(heat.max))
   })
 })
+
+describe("facets of a file table", () => {
+  const payload = fixture("table.line.facet.hours")
+
+  it("lays the panels out into the height the style asks for", () => {
+    const { option, height } = compileChart(payload, compileOptions(payload, false))
+    expect(height).toBe(520)
+    const [flow, price] = gridsOf(option)
+    const legend = 520 - 8 - 24 - 20 - 12 - Number(flow.height)
+    // one row of panels takes the canvas but for its title, unit, gap and the legend
+    expect(legend).toBeGreaterThan(0)
+    expect(legend).toBeLessThan(60)
+    expect(price.height).toBe(flow.height)
+  })
+
+  it("gives panels of different measures their own value axes", () => {
+    const { option } = compileChart(payload, compileOptions(payload, false))
+    const [flow, price] = yAxesOf(option)
+    expect([flow.min, flow.max]).toEqual([-1.5, 1.5])
+    expect([price.min, price.max]).toEqual([0, 150])
+  })
+
+  it("ticks the hours at round values", () => {
+    const { option } = compileChart(payload, compileOptions(payload, false))
+    const [axis] = xAxesOf(option)
+    const { interval } = axis.axisLabel as { interval: (index: number, value: string) => boolean }
+    const hours = (axis as { data: string[] }).data
+    expect(hours.filter((hour, i) => interval(i, hour))).toEqual([
+      "0",
+      "5",
+      "10",
+      "15",
+      "20",
+      "25",
+      "30",
+      "35",
+      "40",
+      "45",
+    ])
+  })
+})

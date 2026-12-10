@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Final
+from typing import TYPE_CHECKING, Final, Literal
 
 import pandas as pd
 
@@ -39,6 +39,9 @@ if TYPE_CHECKING:
 
     from pypsa_app.backend.schemas.chart_inputs import TableQuery
     from pypsa_app.backend.services.charts.bind import Bound
+
+# Panels whose largest values are further apart than this get their own axes.
+OWN_AXES_ABOVE: Final = 4.0
 
 
 def _columns(frame: pd.DataFrame) -> str:
@@ -114,6 +117,18 @@ def _is_time(values: pd.Series) -> bool:
     return True
 
 
+def _facet_axes(frame: pd.DataFrame, facet: str) -> Literal["shared", "own"]:
+    """One value axis for all panels unless their sizes are too far apart to
+    read on it: panels of different measures, or of one large and one small
+    member.
+    """
+    sizes = frame[VALUE].abs().groupby(frame[facet], dropna=False, sort=False).max()
+    sizes = sizes[sizes > 0]
+    if sizes.empty or sizes.max() <= OWN_AXES_ABOVE * sizes.min():
+        return "shared"
+    return "own"
+
+
 class TableSource:
     """A file's table columns as bars, lines, areas or a heatmap."""
 
@@ -171,6 +186,8 @@ class TableSource:
             time=_is_time(grouped[query.x]),
             facet=facet,
         )
+        if facet is not None:
+            enc.facet_axes = definition.facet_axes or _facet_axes(grouped, facet)
         return ChartPayload(
             data=table_data(grouped, enc),
             unit=query.unit,
