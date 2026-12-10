@@ -168,6 +168,23 @@ def _insert_run(
     return run
 
 
+async def ensure_workdir(project: Project) -> None:
+    """Restore a cold workdir from its snapshot before anything reads it."""
+    if has_workflow(project):
+        return
+    try:
+        await run_in_threadpool(ensure_current, project.id)
+    except Exception as exc:
+        logger.exception(
+            "Restoring the workdir failed", extra={"project_id": str(project.id)}
+        )
+        msg = "The project's workdir could not be restored, try again shortly."
+        raise UnavailableError(msg) from exc
+    # It may return without restoring, so a later layout read can be empty.
+    if not has_workflow(project):
+        raise WorkflowNotReadyError
+
+
 async def dispatch_run(
     db: Session,
     *,
@@ -186,18 +203,7 @@ async def dispatch_run(
         raise UnprocessableError(str(e)) from e
     check_callback_domain(params.callback_url)
     # The layout and config snapshot below read the workdir, which may be cold.
-    if not has_workflow(project):
-        try:
-            await run_in_threadpool(ensure_current, project.id)
-        except Exception as exc:
-            logger.exception(
-                "Restoring the workdir failed", extra={"project_id": str(project.id)}
-            )
-            msg = "The project's workdir could not be restored, try again shortly."
-            raise UnavailableError(msg) from exc
-        # It may return without restoring, so the layout read below can be empty.
-        if not has_workflow(project):
-            raise WorkflowNotReadyError
+    await ensure_workdir(project)
     # Read before the row exists, so a malformed file refuses the create.
     layout = await run_in_threadpool(read_workflow_layout, project)
     pull = params.pull
@@ -235,5 +241,6 @@ async def dispatch_run(
 __all__ = [
     "RunCreateParams",
     "dispatch_run",
+    "ensure_workdir",
     "resolve_run_target",
 ]

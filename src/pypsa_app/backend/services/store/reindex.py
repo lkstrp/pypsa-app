@@ -1,0 +1,189 @@
+"""Rebuild cache pointers and snapshot versions from the bucket's index objects.
+
+Recovers a wiped database. Idempotent: an index object whose row exists is left
+alone. A snapshot index is written before its database commit, so an index
+object without a row is adopted as a version and counted, never an error.
+Retention deletes the index object with the row, so dropped versions stay dropped.
+"""
+
+import re
+import uuid
+from dataclasses import dataclass, field
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from pypsa_app.backend.bucket.client import Bucket
+from pypsa_app.backend.models import (
+    Project,
+    Run,
+    SnapshotCause,
+    SnapshotEntryKind,
+    StoreName,
+    StoreNamespace,
+    StorePointer,
+    StoreSnapshot,
+    StoreSnapshotEntry,
+    StoreTier,
+)
+from pypsa_app.backend.services.store import index
+
+_POINTERS = "index/pointers/"
+_SNAPSHOT_KEY = re.compile(
+    r"^projects/(?P<project>[^/]+)/snapshots/(?P<version>\d{10})\.json$"
+)
+
+
+@dataclass
+class ReindexReport:
+    """What a reindex did: rows created and the index objects it could not place."""
+
+    pointers: int = 0
+    snapshots: int = 0
+    projects_updated: int = 0
+    orphans: list[str] = field(default_factory=list)
+    unparseable: list[str] = field(default_factory=list)
+
+
+def _known_runs(db: Session, run_ids: set[uuid.UUID]) -> set[uuid.UUID]:
+    if not run_ids:
+        return set()
+    return set(db.scalars(select(Run.id).where(Run.id.in_(run_ids))))
+
+
+def _restore_pointers(db: Session, bucket: Bucket, report: ReindexReport) -> None:
+    for obj in bucket.list_objects(_POINTERS):
+        tier, _, rest = obj.key.removeprefix(_POINTERS).partition("/")
+        data = bucket.get_bytes(obj.key)
+        try:
+            if data is None or not rest.endswith(".json"):
+                raise ValueError(obj.key)  # noqa: TRY301
+            doc = index.parse_pointer_index(data)
+            if (doc.tier, doc.key) != (tier, rest.removesuffix(".json")):
+                raise ValueError(obj.key)  # noqa: TRY301
+            StoreTier(doc.tier)
+        except ValueError:
+            report.unparseable.append(obj.key)
+            continue
+        name = StoreName.name == doc.key
+        if db.scalar(select(StoreName).where(StoreName.tier == doc.tier, name)):
+            continue
+        runs = _known_runs(db, {doc.run_id} if doc.run_id else set())
+        db.add(StoreName(tier=StoreTier(doc.tier), name=doc.key))
+        db.add_all(
+            StorePointer(
+                tier=StoreTier(doc.tier),
+                key=doc.key if f.path == "" else f"{doc.key}/{f.path}",
+                hash=f.hash,
+                size=f.size,
+                producer_run_id=doc.run_id if doc.run_id in runs else None,
+                created_at=doc.created_at,
+            )
+            for f in doc.files
+        )
+        db.commit()
+        report.pointers += 1
+
+
+def _restore_snapshots(db: Session, bucket: Bucket, report: ReindexReport) -> None:
+    projects = {p.id: p for p in db.scalars(select(Project))}
+    touched: set[uuid.UUID] = set()
+    for obj in bucket.list_objects("projects/"):
+        match = _SNAPSHOT_KEY.match(obj.key)
+        if match is None:
+            continue
+        data = bucket.get_bytes(obj.key)
+        try:
+            if data is None:
+                raise ValueError(obj.key)  # noqa: TRY301
+            doc = index.parse_snapshot_index(data)
+            cause = SnapshotCause(doc.cause)
+            kinds = [SnapshotEntryKind(e.kind) for e in doc.entries]
+            if (str(doc.project_id), doc.version) != (
+                match["project"],
+                int(match["version"]),
+            ):
+                raise ValueError(obj.key)  # noqa: TRY301
+        except ValueError:
+            report.unparseable.append(obj.key)
+            continue
+        if doc.project_id not in projects:
+            report.orphans.append(obj.key)
+            continue
+        touched.add(doc.project_id)
+        exists = db.scalar(
+            select(StoreSnapshot.id).where(
+                StoreSnapshot.project_id == doc.project_id,
+                StoreSnapshot.version == doc.version,
+            )
+        )
+        if exists is not None:
+            continue
+        runs = _known_runs(db, {doc.run_id} if doc.run_id else set())
+        run_id = doc.run_id if doc.run_id in runs else None
+        snapshot = StoreSnapshot(
+            project_id=doc.project_id,
+            version=doc.version,
+            bundle_hash=doc.bundle_hash,
+            refs_digest=doc.refs_digest,
+            origin_url=doc.origin_url,
+            pinned_ref=doc.pinned_ref,
+            base_version=doc.base_version,
+            run_id=run_id,
+            message_id=doc.message_id,
+            cause=cause,
+            created_at=doc.created_at,
+        )
+        db.add(snapshot)
+        db.flush()
+        db.add_all(
+            StorePointer(
+                tier=StoreTier.PUBLIC,
+                namespace=StoreNamespace.SNAPSHOT,
+                snapshot_id=snapshot.id,
+                key=f.path,
+                hash=f.hash,
+                size=f.size,
+                mtime_ns=f.mtime_ns,
+                mode=f.mode,
+                producer_run_id=run_id,
+                created_at=doc.created_at,
+            )
+            for f in doc.files
+        )
+        db.add_all(
+            StoreSnapshotEntry(
+                snapshot_id=snapshot.id,
+                path=e.path,
+                kind=kind,
+                target=e.target,
+                mtime_ns=e.mtime_ns,
+                mode=e.mode,
+            )
+            for e, kind in zip(doc.entries, kinds, strict=True)
+        )
+        db.commit()
+        report.snapshots += 1
+    for project_id in touched:
+        newest = max(
+            db.scalars(
+                select(StoreSnapshot.version).where(
+                    StoreSnapshot.project_id == project_id
+                )
+            ),
+            default=None,
+        )
+        project = projects[project_id]
+        if newest is not None and project.snapshot_version != newest:
+            project.snapshot_version = newest
+            report.projects_updated += 1
+    db.commit()
+
+
+def reindex(db: Session, bucket: Bucket) -> ReindexReport:
+    """Rebuild pointers and snapshots from ``bucket`` and point each project at its
+    newest version."""
+    report = ReindexReport()
+    _restore_pointers(db, bucket, report)
+    _restore_snapshots(db, bucket, report)
+    return report

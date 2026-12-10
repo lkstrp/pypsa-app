@@ -534,7 +534,13 @@ async def test_a_runtime_mismatch_still_lets_a_fresh_adapter_cancel() -> None:
         if request.url.path == "/health":
             return httpx.Response(200, json=health)
         return httpx.Response(
-            200, json={"job_id": JOB_ID, "state": "cancelled", "workdir": WORKDIR}
+            200,
+            json={
+                "job_id": JOB_ID,
+                "state": "exited",
+                "reason": "cancelled",
+                "workdir": WORKDIR,
+            },
         )
 
     client = ExecHostClient(
@@ -546,9 +552,10 @@ async def test_a_runtime_mismatch_still_lets_a_fresh_adapter_cancel() -> None:
     backend = ComputeAdapter(client)
 
     try:
-        await backend.cancel(JOB_ID, WORKDIR)
-    except UnavailableError:
-        pass
+        status = await backend.cancel(JOB_ID, WORKDIR)
     finally:
         await backend.stop()
     assert f"POST /jobs/{JOB_ID}/cancel" in seen
+    assert status.job_id == JOB_ID
+    assert status.state == "exited"
+    assert status.reason == "cancelled"

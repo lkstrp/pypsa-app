@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import os
+from datetime import timedelta
 from decimal import Decimal
 from typing import TYPE_CHECKING
 
@@ -13,12 +15,16 @@ from pypsa_app.backend.models import (
     BackendType,
     LedgerEntry,
     Meter,
+    Project,
     Run,
     RunStatus,
 )
 from pypsa_app.backend.services.metering import update_wallet
 from pypsa_app.backend.services.metering.compute import record_run_samples
+from pypsa_app.backend.services.runs.compute.adapter import ComputeAdapter
 from pypsa_app.backend.services.runs.status import REASON_BUDGET
+from pypsa_app.backend.workdir.paths import project_dir
+from pypsa_app.worker.jobs.run import execute_run
 from runner.models import JobStatusResponse, UsageSample
 from tests.support.fakes.compute import FakeComputeBackend, install_fake_backend
 from tests.support.settings import settings_override
@@ -31,6 +37,7 @@ from tests.worker.jobs.run.helpers import (
     _project,
     _queued_run,
     _RouteCancelsAfterFirstTick,
+    _running_run,
 )
 
 if TYPE_CHECKING:
@@ -39,6 +46,10 @@ if TYPE_CHECKING:
 
 RUNNING = JobStatusResponse(job_id="x", state="running")
 EXITED = JobStatusResponse(job_id="x", state="exited", exit_code=0)
+
+
+def _created(cpus: int | None) -> JobStatusResponse:
+    return JobStatusResponse(job_id="x", state="running", vm_cpus=cpus)
 
 
 def _sample(seconds: float, job_id: str = "j1") -> UsageSample:
@@ -174,21 +185,16 @@ async def test_the_final_sample_is_taken_on_cancel(db: Session) -> None:
     assert sum(r.quantity for r in _rows(db)) == Decimal(9)
 
 
-async def test_usage_is_polled_at_most_every_interval(db: Session) -> None:
+async def test_a_microvm_run_never_asks_the_backend_for_usage(db: Session) -> None:
     run = _run(db, backend_type=BackendType.LOCAL)
-    clock = FakeClock()
     fake = FakeComputeBackend(
-        [RUNNING, RUNNING, RUNNING, RUNNING, EXITED], usage_samples=[[_sample(1)]]
+        [_created(4), RUNNING, EXITED], usage_samples=[[_sample(1)]]
     )
     install_fake_backend(fake)
 
-    await _execute(
-        run,
-        fast_timing(clock, monitor_interval=10.0, usage_interval=25.0),
-    )
+    await _execute(run)
 
-    polls = [call for call in fake.usage_calls if not call[2]]
-    assert len(polls) == 2
+    assert fake.usage_calls == []
 
 
 async def test_a_usage_error_leaves_the_run_succeeding(
@@ -281,3 +287,200 @@ async def test_a_slurm_backend_meters_on_the_slurm_interval(db: Session) -> None
     )
 
     assert len([call for call in fake.usage_calls if not call[2]]) == 2
+
+
+def _adopted_run(db: Session) -> Run:
+    """A RUNNING microVM row with an open job and no billing span."""
+    project = _project(db)
+    _make_clone_dir(project)
+    backend = _backend(db)
+    backend.type = BackendType.LOCAL
+    run = _running_run(db, project, backend, user_id=add_user(db).id)
+    db.commit()
+    return run
+
+
+def _total(db: Session) -> Decimal:
+    return sum((r.quantity for r in _rows(db)), Decimal(0))
+
+
+def _reload(db: Session, run: Run) -> Run:
+    db.expire_all()
+    return db.get(Run, run.id)
+
+
+async def test_launch_stamps_the_span_and_usage_is_cpus_times_elapsed(
+    db: Session,
+) -> None:
+    run = _run(db, backend_type=BackendType.LOCAL)
+    clock = FakeClock()
+    start = clock.wall
+    install_fake_backend(FakeComputeBackend([_created(4), RUNNING, RUNNING, EXITED]))
+
+    await _execute(run, fast_timing(clock, monitor_interval=10.0))
+
+    row = _reload(db, run)
+    assert (row.vm_cpus, row.launched_at) == (4, start)
+    assert row.stopped_at == start + timedelta(seconds=20)
+    assert _total(db) == Decimal(80)
+    assert {r.source_part for r in _rows(db)} == {"vm"}
+
+
+async def test_the_launch_stamp_is_read_before_create_returns(db: Session) -> None:
+    run = _run(db, backend_type=BackendType.LOCAL)
+    clock = FakeClock()
+    fake = FakeComputeBackend([_created(2), EXITED])
+    real_create = fake.create
+
+    async def slow_create(job_id, spec):
+        result = await real_create(job_id, spec)
+        clock.advance(7)
+        return result
+
+    fake.create = slow_create
+    install_fake_backend(fake)
+
+    await _execute(run, fast_timing(clock))
+
+    row = _reload(db, run)
+    assert row.launched_at == clock.wall - timedelta(seconds=7)
+
+
+async def test_env_preparation_is_not_billed(db: Session) -> None:
+    run = _run(db, backend_type=BackendType.LOCAL)
+    clock = FakeClock()
+    start = clock.wall
+    shell = FakeComputeBackend([_created(4), EXITED])
+
+    async def slow_install(workdir: str) -> None:
+        clock.advance(300)  # a pixi install taking five minutes
+
+    shell.ensure_env = slow_install
+    install_fake_backend(ComputeAdapter(shell, mirror=shell))
+
+    await _execute(run, fast_timing(clock))
+
+    row = _reload(db, run)
+    assert row.launched_at == start + timedelta(seconds=300)
+    assert _total(db) == Decimal(0)
+
+
+async def test_the_first_stop_wins_and_fixes_the_usage(db: Session) -> None:
+    run = _run(db, backend_type=BackendType.LOCAL)
+    clock = FakeClock()
+    start = clock.wall
+    fake = FakeComputeBackend([_created(2), RUNNING, EXITED])
+    fake.on_collect = lambda: clock.advance(1000)
+    install_fake_backend(fake)
+    with new_session() as session:
+        session.get(Run, run.id).stopped_at = start + timedelta(seconds=5)
+        session.commit()
+
+    await _execute(run, fast_timing(clock, monitor_interval=10.0))
+
+    row = _reload(db, run)
+    assert row.stopped_at == start + timedelta(seconds=5)
+    assert _total(db) == Decimal(10)
+
+
+async def test_a_guest_rewrite_of_the_control_dir_changes_nothing(db: Session) -> None:
+    run = _run(db, backend_type=BackendType.LOCAL)
+    project = db.get(Project, run.project_id)
+    clock = FakeClock()
+    fake = FakeComputeBackend([_created(4), RUNNING, EXITED])
+
+    def forge() -> None:
+        ctl = project_dir(project) / ".pypsa-app" / "runs" / str(run.id)
+        ctl.mkdir(parents=True, exist_ok=True)
+        (ctl / "vm.json").write_text('{"cpus": -9, "start": 0}')
+        (ctl / "exit").write_text("0")
+        os.utime(ctl / "exit", (0, 0))
+
+    fake.on_collect = forge
+    install_fake_backend(fake)
+
+    await _execute(run, fast_timing(clock, monitor_interval=10.0))
+
+    row = _reload(db, run)
+    assert row.vm_cpus == 4
+    assert _total(db) == Decimal(40)
+
+
+async def test_an_adopted_run_keeps_its_launched_at(db: Session) -> None:
+    run = _adopted_run(db)
+    clock = FakeClock()
+    launched = clock.wall - timedelta(seconds=100)
+    with new_session() as session:
+        row = session.get(Run, run.id)
+        row.vm_cpus, row.launched_at = 2, launched
+        session.commit()
+    install_fake_backend(FakeComputeBackend([RUNNING, EXITED]))
+
+    await execute_run(run.id, adoption=True, timing=fast_timing(clock))
+
+    assert _reload(db, run).launched_at == launched
+    assert _total(db) == Decimal(200)
+
+
+async def test_a_run_active_at_upgrade_stays_unbilled(db: Session) -> None:
+    """A pre-upgrade row has no span, adoption sets none, and nothing falls back."""
+    run = _adopted_run(db)
+    fake = FakeComputeBackend([RUNNING, RUNNING, EXITED])
+    install_fake_backend(fake)
+
+    await execute_run(run.id, adoption=True, timing=fast_timing())
+
+    assert _rows(db) == []
+    assert _reload(db, run).vm_cpus is None
+    assert fake.health_calls == 0
+    assert fake.usage_calls == []
+
+
+async def test_a_microvm_hard_wallet_overdraw_cancels_within_an_interval(
+    db: Session,
+) -> None:
+    settings_override(
+        mode="server",
+        billing_enabled=True,
+        billing_default_monthly_credit=None,
+        billing_exec_cpu_hour_rate=3.6,
+    )
+    run = _run(db, backend_type=BackendType.LOCAL)
+    update_wallet(db, run.user_id, {"hard_limit": True})
+    clock = FakeClock()
+    install_fake_backend(
+        FakeComputeBackend([_created(4), RUNNING, RUNNING, RUNNING, EXITED])
+    )
+
+    await _execute(run, fast_timing(clock, monitor_interval=10.0))
+
+    row = _reload(db, run)
+    assert row.status is RunStatus.CANCELLED
+    assert row.status_reason == REASON_BUDGET
+
+
+async def test_a_failed_cancel_does_not_freeze_the_bill(db: Session) -> None:
+    run = _run(db, backend_type=BackendType.LOCAL)
+    clock = FakeClock()
+    fake = _RouteCancelsAfterFirstTick([_created(4), RUNNING], run.id)
+
+    async def unreachable_cancel(job_id: str, workdir: str) -> JobStatusResponse:
+        fake.cancelled.append(job_id)
+        raise UnavailableError("exec host unreachable")
+
+    fake.cancel = unreachable_cancel
+    seen: list[object] = []
+
+    def at_collect() -> None:
+        with new_session() as session:
+            seen.append(session.get(Run, run.id).stopped_at)
+
+    fake.on_collect = at_collect
+    install_fake_backend(fake)
+
+    await _execute(run, fast_timing(clock, monitor_interval=10.0))
+
+    assert (
+        fake.cancelled
+    )  # every cancel attempt failed, the VM was never confirmed down
+    assert seen == [None]  # a worker crash here leaves this cutoff for the adopter

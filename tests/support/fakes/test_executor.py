@@ -1,4 +1,5 @@
-"""`RecordingExecutor` records the whole `Call` and streams lines then a result."""
+"""`RecordingExecutor` records the whole `Call` and streams lines then a result;
+`RaisingExecutor` and `BusyExecutor` raise before streaming."""
 
 from __future__ import annotations
 
@@ -9,7 +10,11 @@ import pytest
 from runner.calls.call import Call, ExecResult
 from runner.calls.policy import MountPolicy
 from runner.errors import VmBusyError
-from tests.support.fakes.executor import BusyExecutor, RecordingExecutor
+from tests.support.fakes.executor import (
+    BusyExecutor,
+    RaisingExecutor,
+    RecordingExecutor,
+)
 
 
 def _call() -> Call:
@@ -55,3 +60,14 @@ async def test_default_result_is_a_clean_success() -> None:
 async def test_busy_executor_raises_vm_busy() -> None:
     with pytest.raises(VmBusyError):
         _ = [item async for item in BusyExecutor().stream(_call())]
+
+
+async def test_raising_executor_raises_the_given_error() -> None:
+    exc = RuntimeError("exec-host runtime mismatch")
+    ex = RaisingExecutor(exc)
+
+    with pytest.raises(RuntimeError) as raised:
+        _ = [item async for item in ex.stream(_call())]
+
+    assert raised.value is exc
+    assert ex.pixi == "pixi"

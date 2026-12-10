@@ -111,14 +111,14 @@ def test_delete_then_restore_round_trips_the_board(app: FastAPI, db: Session) ->
         board_url(record, f"/entries/{slot['entry_id']}"), params=params
     )
     assert removed.status_code == 200, removed.text
-    assert [h["slug"] for h in removed.json()["hidden"]] == [slot["slug"]]
+    assert slot["slug"] in [h["slug"] for h in removed.json()["hidden"]]
     assert slot["entry_id"] not in [f["entry_id"] for f in removed.json()["figures"]]
 
     restored = client.post(
         board_url(record, "/restore"), params={**params, "slug": slot["slug"]}
     )
     assert restored.status_code == 200, restored.text
-    assert restored.json()["hidden"] == []
+    assert restored.json()["hidden"] == before["hidden"]
     assert [f["entry_id"] for f in restored.json()["figures"]] == [
         f["entry_id"] for f in before["figures"]
     ]

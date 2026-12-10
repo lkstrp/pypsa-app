@@ -8,6 +8,7 @@ import { networkParams, type NetworkParams } from "./params"
 import { networkType, type NetworkData } from "./type"
 
 const geo: MapGeoResponse = {
+  version: "v1",
   carrier: "AC",
   carriers: ["AC"],
   conversions: {},

@@ -142,7 +142,7 @@ async def test_an_unprofiled_study_walks_from_load_to_close_and_reload(
     assert not verdict.failed, verdict.fail_lines()
 
     submitted = await submit_bundle(
-        db, access, session, add_backend(db), require_review=False
+        db, access, session, backend=add_backend(db).name, require_review=False
     )
     run = submitted.run
     config = project_dir(project) / run.configfile

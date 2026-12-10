@@ -15,6 +15,7 @@ import { MapPalette } from "./palette"
 import type { MapGeoResponse } from "@/lib/api/types"
 
 const GEO: MapGeoResponse = {
+  version: "v1",
   carrier: "AC",
   carriers: [],
   conversions: {},

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import shutil
+import stat
 import time
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -175,6 +176,65 @@ async def test_collect_dereferences_a_mirror_symlink_with_its_own_mtime(
     assert not hub_file.is_symlink()
     assert hub_file.read_text() == "cached content"
     assert int(hub_file.stat().st_mtime) == link_mtime
+
+
+async def test_collect_makes_a_read_only_blob_behind_a_link_owner_writable(
+    pulled: tuple[SlurmSshTransport, Path], workdir: Path
+) -> None:
+    """A cached output is a link to a read-only blob. Pulled with that mode it
+    would go back to the mirror as a plain read-only file on the next push, and
+    Snakemake refuses to overwrite one."""
+    transport, mirror = pulled
+    blob = mirror / "cache_store" / "blob"
+    blob.parent.mkdir(parents=True)
+    blob.write_text("cached content")
+    blob.chmod(0o444)
+    link = mirror / "resources" / "powerplants.csv"
+    link.parent.mkdir(parents=True)
+    link.symlink_to(blob)
+
+    await transport.collect(JOB_ID, str(workdir), None)
+
+    hub_file = workdir / "resources" / "powerplants.csv"
+    assert hub_file.read_text() == "cached content"
+    assert stat.S_IMODE(hub_file.stat().st_mode) == 0o644
+    assert stat.S_IMODE(blob.stat().st_mode) == 0o444
+
+
+async def test_push_makes_a_read_only_hub_file_owner_writable_on_the_mirror(
+    make_transport: Callable[..., SlurmSshTransport], workdir: Path
+) -> None:
+    """A file pulled read-only before the pull kept it writable: the push repairs
+    the mirror's copy, also when its bytes are already there."""
+    transport = make_transport()
+    mirror = Path(await transport.mirror(str(workdir)))
+    hub_file = workdir / "resources" / "powerplants.csv"
+    hub_file.parent.mkdir()
+    hub_file.write_text("pulled earlier")
+    hub_file.chmod(0o444)
+    shutil.copytree(workdir / "resources", mirror / "resources")
+    shutil.copystat(hub_file, mirror / "resources" / "powerplants.csv")
+
+    await transport.stage(JOB_ID, str(workdir), JobCreate(workdir_path=str(workdir)))
+
+    on_mirror = mirror / "resources" / "powerplants.csv"
+    assert on_mirror.read_text() == "pulled earlier"
+    assert stat.S_IMODE(on_mirror.stat().st_mode) == 0o644
+    assert stat.S_IMODE(hub_file.stat().st_mode) == 0o444
+
+
+async def test_push_keeps_an_executable_bit(
+    make_transport: Callable[..., SlurmSshTransport], workdir: Path
+) -> None:
+    transport = make_transport()
+    mirror = Path(await transport.mirror(str(workdir)))
+    script = workdir / "tool.sh"
+    script.write_text("#!/bin/bash\n")
+    script.chmod(0o555)
+
+    await transport.stage(JOB_ID, str(workdir), JobCreate(workdir_path=str(workdir)))
+
+    assert stat.S_IMODE((mirror / "tool.sh").stat().st_mode) == 0o755
 
 
 async def test_restore_symlink_mtimes_skips_a_file_behind_an_outside_symlink(

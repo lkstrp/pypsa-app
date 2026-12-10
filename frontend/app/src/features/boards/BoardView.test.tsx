@@ -1,6 +1,6 @@
 /**
  * `BoardView` over the query harness: figures in board order with their origin lines, the empty
- * state, role gating of Remove and Restore, the two mutations on the wire, and the one-shot focus.
+ * state, role gating of Remove and Show, the two mutations on the wire, and the one-shot focus.
  */
 import { act, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
@@ -90,7 +90,8 @@ describe("BoardView", () => {
     await screen.findByRole("heading", { name: "First" })
     const sections = document.querySelectorAll("section[id^='board-']")
     expect([...sections].map((s) => s.id)).toEqual(["board-a", "board-b", "board-c"])
-    expect(screen.getByText("From the catalogue")).toBeInTheDocument()
+    // A default figure carries no origin line; one from chat says so.
+    expect(sections[0]!.querySelectorAll("header p")).toHaveLength(1)
     expect(screen.getByText("Asked for in chat")).toBeInTheDocument()
     expect(screen.getByText("Adjusted in chat")).toBeInTheDocument()
   })
@@ -111,7 +112,7 @@ describe("BoardView", () => {
 
   it("lists the unsolved reason first in the empty state and links to the map", async () => {
     setup()
-    const entry = { role: "r", title: "t", definition: null }
+    const entry = { role: "r", title: "t", definition: null, first_look: false }
     http.route(
       BOARD_PATH,
       board({
@@ -139,7 +140,7 @@ describe("BoardView", () => {
     expect(await screen.findByRole("heading", { name: "Back" })).toBeInTheDocument()
   })
 
-  it("gives a viewer no Remove and no Restore", async () => {
+  it("gives a viewer no Remove and no Show", async () => {
     setup("viewer")
     http.route(
       BOARD_PATH,
@@ -147,9 +148,9 @@ describe("BoardView", () => {
     )
     mount()
     await screen.findByRole("heading", { name: "Capacity" })
-    expect(screen.getByText(/1 hidden figure/i)).toBeInTheDocument()
+    expect(screen.getByText(/1 more figure/i)).toBeInTheDocument()
     expect(screen.queryByRole("button", { name: /^(delete|remove)/i })).not.toBeInTheDocument()
-    expect(screen.queryByRole("button", { name: /restore/i })).not.toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: /^show$/i })).not.toBeInTheDocument()
   })
 
   it("shows Adjust to an editor and not to a viewer", async () => {
@@ -182,7 +183,7 @@ describe("BoardView", () => {
     mount()
     await screen.findByRole("heading", { name: "Capacity" })
 
-    await userEvent.click(screen.getByRole("button", { name: /restore/i }))
+    await userEvent.click(screen.getByRole("button", { name: /^show$/i }))
     await userEvent.click(await screen.findByRole("menuitem", { name: "Gone" }))
     expect(await screen.findByRole("heading", { name: "Restored" })).toBeInTheDocument()
     const restore = apiRequests(http).find((r) => r.path.endsWith("/restore"))
@@ -247,8 +248,22 @@ describe("BoardView on a compare board", () => {
         scope_kind: "compare",
         scope_id: "r1",
         skipped: [
-          { role: "r", title: "t", definition: null, slug: "few-members", skipped: "FEW_MEMBERS" },
-          { role: "r", title: "t", definition: null, slug: "stochastic", skipped: "STOCHASTIC" },
+          {
+            role: "r",
+            title: "t",
+            definition: null,
+            first_look: false,
+            slug: "few-members",
+            skipped: "FEW_MEMBERS",
+          },
+          {
+            role: "r",
+            title: "t",
+            definition: null,
+            first_look: false,
+            slug: "stochastic",
+            skipped: "STOCHASTIC",
+          },
         ],
       }),
     )
@@ -274,6 +289,7 @@ describe("BoardView on a compare board without the few-members reason", () => {
             role: "r",
             title: "t",
             definition: null,
+            first_look: false,
             slug: "too-many-members",
             skipped: "TOO_MANY_MEMBERS",
           },
