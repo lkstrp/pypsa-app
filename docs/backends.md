@@ -298,7 +298,8 @@ are stored by content, so two keys with the same bytes cost one copy. The layout
 tier root is the contract a storage plugin or bucket reads:
 
 - `objects/<aa>/<sha256>`: one blob per distinct content, `<aa>` the hash's first
-  two characters. Blobs are read-only (mode 0444) and nothing ever deletes one.
+  two characters. Blobs are read-only (mode 0444); the site sweep deletes unused ones (see
+  [Eviction](#eviction-on-the-cluster)).
 - `index/<key><ext>`: the pointer of a file entry, one line `<sha256> <size>\n`
   with the lowercase hex hash and the size in bytes. A directory entry gets a pointer tree
   `index/<key>/`, one pointer per regular file inside it, at the file's path within

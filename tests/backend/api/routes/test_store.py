@@ -17,7 +17,7 @@ from fastapi import APIRouter, FastAPI
 from fastapi.testclient import TestClient
 from limits.aio.storage import MemoryStorage
 from moto import mock_aws
-from sqlalchemy import event, false, select
+from sqlalchemy import event, false
 from sqlalchemy.orm import ORMExecuteState, Session
 
 from pypsa_app.backend import settings as settings_module
@@ -35,6 +35,7 @@ from pypsa_app.backend.models.base import utcnow
 from pypsa_app.backend.schemas.store import MAX_UPLOAD_PARTS
 from pypsa_app.backend.services.runs.tokens import mint_run_token
 from pypsa_app.backend.services.store import access, pending_upload_live
+from tests.support.hubstore import pending
 from tests.support.settings import settings_override
 from tests.support.users import anonymous
 
@@ -769,11 +770,6 @@ def test_racing_identical_rewrite_is_not_written(
     assert r.json() == {"written": False}
 
 
-def _pending(db: Session) -> set[tuple[str, uuid.UUID]]:
-    db.expire_all()
-    return {(p.digest, p.run_id) for p in db.scalars(select(StorePendingUpload))}
-
-
 def test_a_run_presign_records_the_digest_for_the_run(
     client: TestClient, db: Session, run: Run, auth: dict[str, str]
 ) -> None:
@@ -782,7 +778,7 @@ def test_a_run_presign_records_the_digest_for_the_run(
     client.post("/store/uploads", json=body, headers=auth)
     client.post("/store/uploads", json=body, headers=auth)
 
-    assert _pending(db) == {("b" * 64, run.id)}
+    assert pending(db) == {("b" * 64, run.id)}
 
 
 def test_a_present_blob_is_recorded_for_the_run(
@@ -792,7 +788,7 @@ def test_a_present_blob_is_recorded_for_the_run(
 
     client.post("/store/uploads", json={"hash": digest, "size": size}, headers=auth)
 
-    assert _pending(db) == {(digest, run.id)}
+    assert pending(db) == {(digest, run.id)}
 
 
 @pytest.mark.usefixtures("small_parts")
@@ -802,7 +798,7 @@ def test_part_presign_records_the_blob_and_each_part(
     data = b"0123456789abcdefghijklmno"
     digest, parts = _put_parts(client, auth, data)
 
-    assert _pending(db) == {(h, run.id) for h in [digest, *parts]}
+    assert pending(db) == {(h, run.id) for h in [digest, *parts]}
 
 
 def test_a_pointer_write_clears_the_pending_row(
@@ -810,14 +806,14 @@ def test_a_pointer_write_clears_the_pending_row(
 ) -> None:
     digest, size = _put_blob(bkt, b"named")
     client.post("/store/uploads", json={"hash": digest, "size": 99}, headers=auth)
-    assert len(_pending(db)) == 1
+    assert len(pending(db)) == 1
 
     r = client.put(
         "/store/pointers/n", json={"files": [_file(digest, size)]}, headers=auth
     )
 
     assert r.status_code == 200
-    assert _pending(db) == set()
+    assert pending(db) == set()
 
 
 def test_pending_rows_expire_with_the_run_token(db: Session, run: Run) -> None:
@@ -832,7 +828,7 @@ def test_pending_rows_expire_with_the_run_token(db: Session, run: Run) -> None:
     db.commit()
     assert pending_upload_live(db, now) == {"a" * 64}  # inside the grace
     assert pending_upload_live(db, now + timedelta(hours=2)) == set()
-    assert _pending(db) == set()
+    assert pending(db) == set()
 
 
 def test_an_unpublished_terminal_run_keeps_its_rows(db: Session, run: Run) -> None:

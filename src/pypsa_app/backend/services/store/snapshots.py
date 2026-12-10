@@ -1,6 +1,7 @@
 """Snapshots: versioned file sets of a project's workdir, held as pointer rows."""
 
 import uuid
+from collections.abc import Sequence
 from datetime import datetime
 from posixpath import normpath
 
@@ -37,7 +38,7 @@ from pypsa_app.backend.schemas.store import (
     SnapshotResponse,
 )
 from pypsa_app.backend.services.store import index
-from pypsa_app.backend.services.store.pending import clear_pending
+from pypsa_app.backend.services.store.pending import claim_digests, clear_pending
 from runner.plugin.pypsa_app_snapshot.rules import (
     climbs_after_name,
     holds_excluded,
@@ -114,19 +115,17 @@ def _check_files(files: list[SnapshotFile], entries: list[SnapshotEntry]) -> Non
 
 
 def _check_blobs(
-    bucket: Bucket, files: list[SnapshotFile], bundle_hash: str | None
+    db: Session,
+    bucket: Bucket,
+    files: Sequence[SnapshotFile | index.IndexFile],
+    bundle_hash: str | None,
 ) -> None:
-    stored: dict[str, int | None] = {}
     bad = []
     try:
-        for f in files:
-            if f.hash not in stored:
-                stored[f.hash] = bucket.head_blob(f.hash)
-            if stored[f.hash] != f.size:
-                bad.append(f.path)
-        bundle_missing = (
-            bundle_hash is not None and bucket.head_blob(bundle_hash) is None
-        )
+        # Claims the blobs from the collector in the committing transaction.
+        stored = claim_digests(db, bucket, [*(f.hash for f in files), bundle_hash])
+        bad = [f.path for f in files if stored[f.hash] != f.size]
+        bundle_missing = bundle_hash is not None and stored[bundle_hash] is None
     except BucketUnavailableError as exc:
         msg = "the bucket is unavailable"
         raise UnavailableError(msg) from exc
@@ -270,9 +269,13 @@ def _iso(value: datetime) -> str:
     return value.isoformat()
 
 
-def _lock_project(db: Session, project_id: uuid.UUID) -> Project:
+def lock_project(db: Session, project_id: uuid.UUID) -> Project:
+    """Lock the project row and return it with its columns re-read."""
     project = db.scalar(
-        select(Project).where(Project.id == project_id).with_for_update()
+        select(Project)
+        .where(Project.id == project_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
     )
     if project is None:
         msg = "Project not found"
@@ -289,7 +292,7 @@ def publish_snapshot(
         msg = "publish_snapshot needs a version"
         raise UnprocessableError(msg)
     _check_files(body.files, body.entries)
-    project = _lock_project(db, project_id)
+    project = lock_project(db, project_id)
     current = project.snapshot_version or 0
 
     existing = _header(db, project_id, body.version)
@@ -341,7 +344,7 @@ def _write_snapshot(  # noqa: PLR0913 one writer for both commit paths
     """Insert ``version`` with ``files`` and ``entries``, point the project at it,
     flag the run and write the index. An ``IntegrityError`` means the version was
     taken."""
-    _check_blobs(bucket, files, git.bundle_hash)
+    _check_blobs(db, bucket, files, git.bundle_hash)
     snapshot = StoreSnapshot(
         project_id=project.id,
         version=version,
@@ -388,7 +391,7 @@ def _write_snapshot(  # noqa: PLR0913 one writer for both commit paths
     )
     project.snapshot_version = version
     _mark_published(db, project.id, body.run_id)
-    clear_pending(db, [*(f.hash for f in files), git.bundle_hash])
+    clear_pending(db, [*(f.hash for f in files), git.bundle_hash], body.run_id)
     try:
         db.flush()
         _publish_index(bucket, snapshot, files, entries)
@@ -549,7 +552,7 @@ def commit_proposal(
         msg = "commit_proposal needs a base_version"
         raise UnprocessableError(msg)
     _check_files(body.files, body.entries)
-    project = _lock_project(db, project_id)
+    project = lock_project(db, project_id)
     current_version = project.snapshot_version or 0
     base_version = body.base_version
     if base_version > current_version:

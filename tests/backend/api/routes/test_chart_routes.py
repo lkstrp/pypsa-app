@@ -22,7 +22,7 @@ from pypsa_app.backend.schemas.directive import (
 from pypsa_app.backend.services.charts.sources import sankey as sankey_source
 from pypsa_app.backend.workdir.paths import content_store, project_dir
 from tests.backend.services.charts.inputs import write_grid
-from tests.support.door import add_live_run, index_remote, open_fill_row
+from tests.support.door import add_pypsa_eur_run, index_remote, open_fill_row
 from tests.support.networks import add_record_network, dispatch_network, solved
 from tests.support.settings import settings_override
 from tests.support.users import (
@@ -284,7 +284,7 @@ def _put_in_state(door, state: str) -> None:
         return
     asyncio.run(index_remote(db, project, fake, {"cutouts/wind.nc": data}))
     if state == "live":
-        add_live_run(db, project)
+        add_pypsa_eur_run(db, project)
     elif state == "filling":
         open_fill_row(db, project, ["cutouts/wind.nc"])
     elif state == "too_large":

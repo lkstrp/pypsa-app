@@ -2,29 +2,46 @@
 
 from __future__ import annotations
 
+import asyncio
 import fcntl
 import hashlib
 import json
+import math
 import os
 import time
 from typing import TYPE_CHECKING
 
 import pytest
 
+from runner import sitesweep
+from runner.calls.locks import LEASES
 from runner.contentstore import DirectoryStore
 from runner.envstore import EnvStore
+from runner.plugin.pypsa_app_snapshot import guest_stat
+from runner.plugin.pypsa_app_snapshot.guest_stat import GuestStat, guest_symlink_target
 from runner.plugin.pypsa_app_snapshot.uses import (
     TOUCH_INTERVAL_S,
     touch_use,
     use_record,
 )
-from runner.sitesweep import live_digests, prune_envs, prune_workdirs, sweep
+from runner.sitesweep import (
+    control_dirs,
+    has_live_run,
+    has_undelivered_proposal,
+    live_digests,
+    prune_envs,
+    prune_workdirs,
+    sweep,
+)
+from tests.support import sweep as sweep_support
+from tests.support.waiting import fs_clock_past
 
 if TYPE_CHECKING:
     from pathlib import Path
 
 DAY = 86400
-NOW = 1_800_000_000.0
+# ctime cannot be backdated, so the clock runs a fixed span ahead of the wall clock.
+NOW = float(int(time.time())) + 40 * DAY
 
 
 def _blob(store: DirectoryStore, data: bytes) -> str:
@@ -94,7 +111,7 @@ def test_cap_evicts_least_recently_used_first(store):
     a, b, c = (_blob(store, bytes([i]) * 10) for i in range(3))
     clock = NOW
     for i, d in enumerate((a, b, c)):
-        _use(store.root, d, clock - (3 - i) * 1000)
+        _use(store.root, d, clock - (3 - i) * 10_000)
     result = sweep(store.root, cap_bytes=15, idle_days=None, protect=set(), now=clock)
 
     assert result.deleted == [a, b]
@@ -227,14 +244,148 @@ def test_live_workdir_links_and_proposal_blobs_survive_a_sweep(store, tmp_path):
     assert not _exists(store, stale)
 
 
+def test_a_guest_pseudo_symlink_into_the_tier_is_live(store, tmp_path, monkeypatch):
+    digest = _blob(store, b"blob")
+    blob = store.root / "objects" / digest[:2] / digest
+    out = tmp_path / "wd" / "results" / "net.nc"
+    out.parent.mkdir(parents=True)
+    # What a STRICT mount leaves on the host for a guest symlink.
+    out.write_text(str(blob))
+    monkeypatch.setattr(
+        guest_stat,
+        "read_guest_stat_strict",
+        lambda p: GuestStat(1000, 1000, 0o120777) if p == out else None,
+    )
+    assert guest_symlink_target(out) == str(blob)
+
+    assert digest in live_digests([tmp_path / "wd"], [])
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads a 000 directory")
+def test_an_unreadable_subtree_of_a_live_workdir_refuses_the_scan(store, tmp_path):
+    digest = _blob(store, b"input")
+    hidden = tmp_path / "wd" / "resources"
+    hidden.mkdir(parents=True)
+    (hidden / "input.nc").symlink_to(store.root / "objects" / digest[:2] / digest)
+    hidden.chmod(0)
+    try:
+        with pytest.raises(OSError):  # noqa: PT011
+            live_digests([tmp_path / "wd"], [])
+    finally:
+        hidden.chmod(0o755)
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads a 000 directory")
+def test_an_unreadable_runs_dir_does_not_read_as_no_live_run(tmp_path):
+    runs = tmp_path / "wd/.pypsa-app/runs"
+    (runs / "r1").mkdir(parents=True)  # no exitcode: live
+    assert has_live_run(tmp_path / "wd")
+    runs.chmod(0)
+    try:
+        assert has_live_run(tmp_path / "wd"), "listing error read as no runs"
+        assert has_undelivered_proposal(tmp_path / "wd")
+        with pytest.raises(PermissionError):
+            control_dirs(tmp_path / "wd")
+    finally:
+        runs.chmod(0o700)
+
+
+def test_control_dirs_is_empty_without_a_runs_dir(tmp_path):
+    assert control_dirs(tmp_path / "absent") == []
+    (tmp_path / "file").write_text("x")
+    assert control_dirs(tmp_path / "file") == []
+    assert not has_live_run(tmp_path / "absent")
+    assert not has_undelivered_proposal(tmp_path / "absent")
+
+
+def test_a_use_during_the_pass_inside_the_throttle_keeps_the_object(store, monkeypatch):
+    digest = _blob(store, b"blob")
+    started = NOW
+    # Used a minute before the pass, so the next stamp is throttled.
+    touch_use(store.root, digest, now=started - 60)
+    real_held = sitesweep._fill_held
+
+    def use_during_pass(marker):
+        touch_use(store.root, digest, now=started + 1)
+        return real_held(marker)
+
+    monkeypatch.setattr(sitesweep, "_fill_held", use_during_pass)
+
+    result = sweep(store.root, cap_bytes=0, idle_days=None, protect=set(), now=started)
+
+    assert result.deleted == []
+    assert _exists(store, digest)
+
+
+def test_started_is_separate_from_the_idle_clock(store):
+    digest = _blob(store, b"blob")
+    _use(store.root, digest, NOW - 30 * 60)
+
+    kept = sweep(
+        store.root,
+        cap_bytes=0,
+        idle_days=None,
+        protect=set(),
+        now=NOW + 90 * DAY,
+        started=NOW,
+    )
+    assert kept.deleted == []
+
+    gone = sweep(
+        store.root,
+        cap_bytes=0,
+        idle_days=None,
+        protect=set(),
+        now=NOW + 90 * DAY,
+        started=NOW + 2 * TOUCH_INTERVAL_S,
+    )
+    assert gone.deleted == [digest]
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads a 000 directory")
+def test_an_unreadable_use_record_keeps_its_object(store):
+    digest = _blob(store, b"blob")
+    record = use_record(store.root, digest)
+    _use(store.root, digest, NOW - 3600)
+    record.parent.chmod(0)
+    try:
+        result = sweep(
+            store.root, cap_bytes=None, idle_days=1, protect=(), now=NOW + 30 * DAY
+        )
+    finally:
+        record.parent.chmod(0o755)
+
+    assert result.deleted == []
+    assert _exists(store, digest)
+
+
+def test_a_proposal_written_after_the_victim_list_keeps_its_blobs(store, tmp_path):
+    proposed = _blob(store, b"proposed")
+    other = _blob(store, b"other")
+    for d in (proposed, other):
+        _use(store.root, d, NOW - 90 * DAY)
+    ctl = tmp_path / "ctl"
+    ctl.mkdir()
+    calls: list[int] = []
+
+    def rescan() -> set[str]:
+        calls.append(1)
+        (ctl / "proposal.json").write_text(
+            json.dumps({"files": [], "blobs": [{"hash": proposed}]})
+        )
+        return live_digests([], [ctl])
+
+    result = sweep(
+        store.root, cap_bytes=0, idle_days=1, protect=set(), now=NOW, rescan=rescan
+    )
+
+    assert calls == [1]
+    assert _exists(store, proposed)
+    assert result.deleted == [other]
+
+
 def _env(envs: Path, name: str, age_days: float) -> str:
-    digest = hashlib.sha256(name.encode()).hexdigest()
-    ready = envs / digest / "ready"
-    ready.parent.mkdir(parents=True)
-    ready.write_text("")
-    when = NOW - age_days * DAY
-    os.utime(ready, (when, when))
-    return digest
+    return sweep_support.env(envs, name, age_days, now=NOW)
 
 
 def test_envs_keep_referenced_and_recent(tmp_path):
@@ -277,15 +428,116 @@ def test_failed_env_removal_leaves_no_ready_file(tmp_path, monkeypatch):
     assert not (envs / idle / "ready").exists()
 
 
+def test_env_taken_after_the_locked_check_is_restored_not_removed(
+    tmp_path, monkeypatch
+):
+    envs = tmp_path / "envs"
+    idle = _env(envs, "b", 90)
+    real = sitesweep._ready_age
+    calls = []
+
+    def age_then_launch(env, now):
+        age = real(env, now)
+        calls.append(env)
+        if len(calls) == 2:  # a launch reuses the env right after the locked stat
+            os.utime(env / "ready", (now, now))
+        return age
+
+    monkeypatch.setattr(sitesweep, "_ready_age", age_then_launch)
+
+    assert prune_envs(envs, set(), 30, NOW) == []
+    assert (envs / idle / "ready").exists()
+    assert not (envs / f".gone-{idle}").exists()
+
+
+def _stuck_env(envs: Path, name: str) -> tuple[str, Path]:
+    digest = _env(envs, name, 90)
+    stuck = envs / digest / "lib"
+    stuck.mkdir()
+    (stuck / "x.so").write_text("x")
+    return digest, stuck
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root empties a 0o500 directory")
+def test_failed_env_removal_is_retried_by_the_next_pass(tmp_path):
+    envs = tmp_path / "envs"
+    idle, stuck = _stuck_env(envs, "b")
+    stuck.chmod(0o500)  # rmtree cannot empty it
+    trashed = envs / f".gone-{idle}" / "lib"
+    try:
+        assert prune_envs(envs, set(), 30, NOW) == []
+    finally:
+        trashed.chmod(0o700)
+
+    assert not (envs / idle).exists()
+    assert prune_envs(envs, set(), 30, NOW + DAY) == [idle]
+    assert not (envs / f".gone-{idle}").exists()
+
+
+def test_failed_env_removal_is_retried_after_a_transient_error(tmp_path, monkeypatch):
+    envs = tmp_path / "envs"
+    idle = _env(envs, "b", 90)
+    (envs / idle / "lib").write_text("payload")
+    rmtree = sitesweep.shutil.rmtree
+
+    def boom(*_a, **_k):
+        raise OSError("transient")
+
+    monkeypatch.setattr(sitesweep.shutil, "rmtree", boom)
+    assert prune_envs(envs, set(), 30, NOW) == []
+    monkeypatch.setattr(sitesweep.shutil, "rmtree", rmtree)
+
+    assert prune_envs(envs, set(), 30, NOW + DAY) == [idle]
+    assert not (envs / f".gone-{idle}").exists()
+
+
+def test_a_trashed_env_never_regains_a_ready_file(tmp_path, monkeypatch):
+    envs = tmp_path / "envs"
+    idle = _env(envs, "b", 90)
+    monkeypatch.setattr(
+        sitesweep.shutil, "rmtree", lambda *_a, **_k: (_ for _ in ()).throw(OSError())
+    )
+
+    assert prune_envs(envs, set(), 30, NOW) == []
+
+    assert not (envs / idle).exists()
+    assert (envs / f".gone-{idle}" / "ready").exists()
+
+
+def test_env_reused_before_the_lock_survives(tmp_path, monkeypatch):
+    envs = tmp_path / "envs"
+    idle = _env(envs, "b", 90)
+    ready = envs / idle / "ready"
+    try_lock = EnvStore._try_lock
+
+    def launch_then_lock(lock):
+        # A launch touches the env after the sweep judged it idle, before the lock.
+        os.utime(ready, (NOW, NOW))
+        return try_lock(lock)
+
+    monkeypatch.setattr(sitesweep.EnvStore, "_try_lock", staticmethod(launch_then_lock))
+
+    assert prune_envs(envs, set(), 30, NOW) == []
+    assert ready.exists()
+
+
+def test_env_whose_ready_vanished_before_the_lock_is_skipped(tmp_path, monkeypatch):
+    envs = tmp_path / "envs"
+    idle = _env(envs, "b", 90)
+    try_lock = EnvStore._try_lock
+
+    def remove_then_lock(lock):
+        (envs / idle / "ready").unlink()
+        return try_lock(lock)
+
+    monkeypatch.setattr(sitesweep.EnvStore, "_try_lock", staticmethod(remove_then_lock))
+
+    assert prune_envs(envs, set(), 30, NOW) == []
+    assert (envs / idle).exists()
+
+
 def _workdir(root: Path, name: str, size: int, age_days: float) -> Path:
-    wd = root / name
-    wd.mkdir(parents=True)
-    f = wd / "data"
-    f.write_bytes(b"x" * size)
-    when = NOW - age_days * DAY
-    os.utime(f, (when, when))
-    os.utime(wd, (when, when))
-    return wd
+    return sweep_support.workdir(root, name, now=NOW, size=size, age_days=age_days)
 
 
 def test_prune_workdirs_idle_live_and_cap(tmp_path):
@@ -337,3 +589,128 @@ def test_fetch_blob_and_place_record_a_use(tmp_path):
     row = FileRow(path="f", hash=d, size=len(data), mtime_ns=None, mode=None)
     _place(row, tmp_path / "wd", tier, copy=False)
     assert use_record(tier, d).exists()
+
+
+def test_prune_workdirs_takes_explicit_candidates_only(tmp_path):
+    root = tmp_path / "wds"
+    team = _workdir(root, "team", 10, 90)
+    inner = _workdir(team, "inner", 10, 90)
+    sibling = _workdir(team, "notes", 10, 90)
+    os.utime(team, (NOW - 90 * DAY, NOW - 90 * DAY))
+
+    removed = prune_workdirs(root, [], 30, None, NOW + 100 * DAY, candidates=[inner])
+
+    assert removed == ["team/inner"]
+    assert not inner.exists()
+    assert sibling.exists()
+
+
+def test_prune_workdirs_removes_an_idle_candidate_with_an_idle_nested_one(tmp_path):
+    root = tmp_path / "wds"
+    team = _workdir(root, "team", 10, 60)
+    inner = _workdir(team, "inner", 10, 90)
+    os.utime(team, (NOW - 60 * DAY, NOW - 60 * DAY))
+
+    removed = prune_workdirs(
+        root, [], 30, None, NOW + 100 * DAY, candidates=[team, inner]
+    )
+
+    assert sorted(removed) == ["team", "team/inner"]
+    assert not team.exists()
+
+
+def test_prune_workdirs_keeps_an_enclosing_candidate_written_after_measuring(
+    tmp_path, monkeypatch
+):
+    root = tmp_path / "wds"
+    team = _workdir(root, "team", 10, 60)
+    inner = _workdir(team, "inner", 10, 90)
+    os.utime(team, (NOW - 60 * DAY, NOW - 60 * DAY))
+    real = sitesweep._workdir_stats
+    calls = []
+
+    def write_after_the_scan(path):
+        # Two calls measure the candidates; the next one is after the scan.
+        calls.append(path)
+        if len(calls) == 3:
+            # A coarse filesystem clock would stamp the write with the measured time.
+            measured_ns = math.ceil(real(team)[0] * 1e9) + 1000
+            fs_clock_past(measured_ns, tmp_path / "probe")
+            (team / "data").write_text("fresh")
+        return real(path)
+
+    monkeypatch.setattr(sitesweep, "_workdir_stats", write_after_the_scan)
+
+    removed = prune_workdirs(
+        root, [], 30, None, NOW + 100 * DAY, candidates=[team, inner]
+    )
+
+    assert removed == ["team/inner"]
+    assert (team / "data").read_text() == "fresh"
+
+
+def test_prune_workdirs_never_removes_a_workdir_holding_a_live_one(tmp_path):
+    root = tmp_path / "wds"
+    team = _workdir(root, "team", 10, 90)
+    live = _workdir(team, "live", 10, 90)
+
+    removed = prune_workdirs(root, [live], 30, None, NOW + 100 * DAY, candidates=[team])
+
+    assert removed == []
+    assert live.exists()
+
+
+def test_prune_workdirs_skips_a_workdir_with_a_call_in_it(tmp_path):
+    root = tmp_path / "wds"
+    busy = _workdir(root, "busy", 10, 90)
+
+    async def run():
+        async with LEASES.call(busy.resolve()):
+            return prune_workdirs(root, [], 30, None, NOW + 100 * DAY)
+
+    assert asyncio.run(run()) == []
+    assert busy.exists()
+    assert prune_workdirs(root, [], 30, None, NOW + 100 * DAY) == ["busy"]
+
+
+def test_a_call_waits_for_a_removal_in_progress(tmp_path):
+    wd = tmp_path / "wd"
+    wd.mkdir()
+    assert LEASES.try_remove(wd.resolve())
+
+    async def run():
+        entered = asyncio.Event()
+
+        async def call():
+            async with LEASES.call(wd.resolve()):
+                entered.set()
+
+        task = asyncio.create_task(call())
+        for _ in range(5):
+            await asyncio.sleep(0)
+        waited = not entered.is_set()
+        LEASES.done_removing(wd.resolve())
+        await asyncio.wait_for(task, 1)
+        return waited, entered.is_set()
+
+    assert asyncio.run(run()) == (True, True)
+
+
+def test_job_started_after_the_scan_keeps_its_workdir(tmp_path, monkeypatch):
+    root = tmp_path / "projects"
+    wd = root / "proj"
+    wd.mkdir(parents=True)
+    (wd / "data").write_bytes(b"x")
+    stats = sitesweep._workdir_stats
+
+    def stats_then_launch(path):
+        result = stats(path)
+        ctl = path / ".pypsa-app" / "runs" / "job-1"
+        ctl.mkdir(parents=True)
+        (ctl / "run.sh").write_text("#!/bin/sh\n")
+        return result
+
+    monkeypatch.setattr(sitesweep, "_workdir_stats", stats_then_launch)
+    removed = prune_workdirs(root, [], 30, None, time.time() + 90 * DAY)
+
+    assert (wd / ".pypsa-app" / "runs" / "job-1" / "run.sh").exists(), removed

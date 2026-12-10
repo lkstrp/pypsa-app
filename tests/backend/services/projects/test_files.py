@@ -31,7 +31,7 @@ from pypsa_app.backend.workdir.manifest import (
 )
 from pypsa_app.backend.workdir.paths import content_store, project_dir
 from runner.contentstore import Fill
-from tests.support.door import add_live_run, index_remote, open_fill_row
+from tests.support.door import add_pypsa_eur_run, index_remote, open_fill_row
 from tests.support.settings import settings_override
 from tests.support.waiting import async_wait_for
 from tests.support.workdir import put_file
@@ -103,7 +103,7 @@ async def test_index_of_an_unknown_dir_is_not_found(door) -> None:
 async def test_index_during_a_live_run_is_stale(door) -> None:
     db, project, fake = door
     await index_remote(db, project, fake, {"a.nc": b"a"})
-    run = add_live_run(db, project)
+    run = add_pypsa_eur_run(db, project)
 
     listing = files.index(db, project, "")
 
@@ -170,7 +170,7 @@ async def test_a_live_run_blocks_every_path_not_on_the_hub(door) -> None:
     db, project, fake = door
     put_file(project, "here.csv")
     await index_remote(db, project, fake, {"far.nc": b"far"})
-    run = add_live_run(db, project)
+    run = add_pypsa_eur_run(db, project)
 
     result = await files.materialize(db, project, ["here.csv", "far.nc"])
 
@@ -188,7 +188,7 @@ async def test_a_store_hit_during_a_live_run_is_live(door) -> None:
     src = project_dir(project) / "seed"
     src.write_bytes(content)
     content_store().put(src, move=True)
-    run = add_live_run(db, project)
+    run = add_pypsa_eur_run(db, project)
 
     result = await files.materialize(db, project, ["b.nc"])
 
@@ -243,7 +243,7 @@ async def test_refresh_keeps_the_run_id_and_sets_refreshed_at(door) -> None:
     with pytest.raises(NotFoundError):
         await files.refresh_sources(db, project, ["nope"])
 
-    add_live_run(db, project)
+    add_pypsa_eur_run(db, project)
     with pytest.raises(RunInProgressError):
         await files.refresh(db, project, "slurm")
 
@@ -687,7 +687,7 @@ async def test_a_path_that_fails_classification_is_one_missing(door, tmp_path) -
 async def test_a_live_run_turns_a_missing_path_into_live(door) -> None:
     db, project, _fake = door
     put_file(project, "here.csv")
-    run = add_live_run(db, project)
+    run = add_pypsa_eur_run(db, project)
 
     result = await files.materialize(db, project, ["nothing.nc", "here.csv"])
 
@@ -1080,7 +1080,7 @@ async def test_peek_a_live_run_makes_every_other_path_live(door) -> None:
     db, project, fake = door
     put_file(project, "here.csv")
     await index_remote(db, project, fake, {"far.nc": b"far"})
-    run = add_live_run(db, project)
+    run = add_pypsa_eur_run(db, project)
 
     result = files.peek(db, project, ["here.csv", "far.nc", "none.nc"])
 

@@ -2,21 +2,34 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import os
+import sys
 import time
 from typing import TYPE_CHECKING
 
+import pytest
+
+from runner import sitesweep
+from runner.calls.call import Call, ExecResult
+from runner.calls.executor import LocalExecutor
+from runner.calls.locks import WorkdirLocks
 from runner.config import RunnerConfig
 from runner.contentstore import DirectoryStore
-from runner.exechost.settings import ExecHostSettings
+from runner.exechost import sweep as host_sweep
 from runner.exechost.sweep import sweep_host
 from runner.pixi import ENV_READY_FILE, PixiLayout
+from runner.plugin.pypsa_app_snapshot.uses import touch_use
 from runner.sitesweep import HUB_OWNED_MARKER
+from tests.support.fakes.exec_host import exec_host_settings
+from tests.support.sweep import age, workdir
 
 if TYPE_CHECKING:
     from pathlib import Path
+
+    from runner.exechost.settings import ExecHostSettings
 
 DAY = 86400
 # ctime cannot be backdated, so the sweep is run a month on.
@@ -26,9 +39,7 @@ LATER = time.time() + 30 * DAY
 def _setup(tmp_path: Path, **kw: object) -> tuple[ExecHostSettings, RunnerConfig]:
     root = tmp_path / "projects"
     root.mkdir()
-    settings = ExecHostSettings(
-        secret="s" * 16, projects_root=str(root), idle_days=1, **kw
-    )
+    settings = exec_host_settings(root, idle_days=1, **kw)
     config = RunnerConfig(
         local_runtime="unsafe-process",
         default_snakemake_args=[],
@@ -42,20 +53,13 @@ def _setup(tmp_path: Path, **kw: object) -> tuple[ExecHostSettings, RunnerConfig
 
 
 def _age(path: Path, days: float = 30) -> None:
-    when = time.time() - days * DAY
-    for p in [path, *path.rglob("*")]:
-        os.utime(p, (when, when), follow_symlinks=False)
+    age(path, days, now=time.time())
 
 
 def _workdir(root: Path, name: str, *, exit_code: str | None) -> Path:
-    wd = root / name
-    ctl = wd / ".pypsa-app/runs/job1"
-    ctl.mkdir(parents=True)
-    (wd / "f.txt").write_text("x")
-    if exit_code is not None:
-        (ctl / "exitcode").write_text(exit_code)
-    _age(wd)
-    return wd
+    return workdir(
+        root, name, now=time.time(), file="f.txt", run=True, exit_code=exit_code
+    )
 
 
 def test_an_idle_workdir_is_dropped_and_a_live_one_kept(tmp_path: Path) -> None:
@@ -221,3 +225,158 @@ def test_an_undelivered_proposal_keeps_its_workdir_and_blobs(tmp_path: Path) -> 
     assert wd.exists()
     assert obj.exists()
     assert result.workdirs_removed == 0
+
+
+def test_a_blob_linked_after_the_scan_survives(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    settings, config = _setup(tmp_path, cache_quota_mib=1)
+    root = tmp_path / "projects"
+    tier_dir = tmp_path / "store" / "tier"
+    src = tmp_path / "src"
+    src.write_bytes(b"x" * (2 * 1024 * 1024))
+    digest = DirectoryStore(tier_dir).put(src)
+    blob = tier_dir / "objects" / digest[:2] / digest
+    now = time.time() + 60
+    real_scan = host_sweep.live_digests
+
+    def scan_then_run_starts(workdirs, controls):
+        protect = real_scan(workdirs, controls)
+        # A run starts between the scan and the sweep: it links the blob and
+        # stamps its use before `sweep()` reads its clock.
+        wd = root / "fresh"
+        (wd / ".pypsa-app/runs/job1").mkdir(parents=True)
+        touch_use(tier_dir, digest, now=now - 1)
+        (wd / "in.nc").symlink_to(blob)
+        return protect
+
+    monkeypatch.setattr(host_sweep, "live_digests", scan_then_run_starts)
+
+    sweep_host(settings, config, now)
+
+    assert (root / "fresh/in.nc").exists(), "a live run's input link dangles"
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads a 000 directory")
+def test_an_unreadable_subdirectory_of_a_live_workdir_leaves_the_tier_alone(
+    tmp_path: Path,
+) -> None:
+    settings, config = _setup(tmp_path, cache_quota_mib=1)
+    tier = DirectoryStore(tmp_path / "store" / "tier")
+    src = tmp_path / "src"
+    src.write_bytes(b"x" * (2 * 1024 * 1024))
+    digest = tier.put(src)
+    live = _workdir(tmp_path / "projects", "live", exit_code=None)
+    hidden = live / "resources"
+    hidden.mkdir()
+    (hidden / "in.nc").symlink_to(tier.root / "objects" / digest[:2] / digest)
+    hidden.chmod(0)
+    try:
+        sweep_host(settings, config, LATER)
+    finally:
+        hidden.chmod(0o755)
+
+    assert (tier.root / "objects" / digest[:2] / digest).exists()
+
+
+def test_a_nested_workdirs_sibling_without_runs_survives(tmp_path: Path) -> None:
+    settings, config = _setup(tmp_path)
+    root = tmp_path / "projects"
+    _workdir(root / "team", "run-a", exit_code="0")
+    data = root / "team" / "user-data"
+    data.mkdir()
+    (data / "network.nc").write_text("results")
+    _age(root / "team")
+
+    result = sweep_host(settings, config, LATER)
+
+    assert data.exists()
+    assert not (root / "team" / "run-a").exists()
+    assert result.workdirs_removed == 1
+
+
+def test_a_live_nested_workdir_keeps_its_idle_parent(tmp_path: Path) -> None:
+    settings, config = _setup(tmp_path)
+    root = tmp_path / "projects"
+    _workdir(root, "team", exit_code="0")
+    live = _workdir(root / "team", "run-b", exit_code=None)
+    _age(root / "team")
+
+    sweep_host(settings, config, LATER)
+
+    assert live.exists()
+
+
+def test_an_active_call_keeps_its_workdir(tmp_path: Path) -> None:
+    settings, config = _setup(tmp_path)
+    wd = _workdir(tmp_path / "projects", "old", exit_code="0")
+    script = (
+        "import sys;print('start',flush=True);sys.stdin.readline();"
+        "print(open('f.txt').read())"
+    )
+    call = Call(
+        argv=[sys.executable, "-c", script],
+        cwd=wd,
+        timeout=10,
+        output_cap=4096,
+        stdin="go\n",
+    )
+
+    async def run() -> ExecResult:
+        items = LocalExecutor("pixi", WorkdirLocks()).stream(call)
+        assert await anext(items) == "start"
+        # The hourly sweep fires while the call is still running in the workdir.
+        await asyncio.to_thread(sweep_host, settings, config, LATER)
+        result = None
+        async for item in items:
+            if isinstance(item, ExecResult):
+                result = item
+        assert result is not None
+        return result
+
+    result = asyncio.run(run())
+
+    assert wd.exists()
+    assert result.exit_code == 0, result.stderr
+
+
+def test_a_run_control_created_after_the_scan_keeps_the_workdir(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    settings, config = _setup(tmp_path)
+    wd = _workdir(tmp_path / "projects", "old", exit_code="0")
+    stats = sitesweep._workdir_stats
+
+    def stats_then_launch(path: Path) -> tuple[float, int]:
+        result = stats(path)
+        ctl = path / ".pypsa-app" / "runs" / "job2"
+        ctl.mkdir(parents=True)
+        (ctl / "run.sh").write_text("#!/bin/sh\n")
+        return result
+
+    monkeypatch.setattr(sitesweep, "_workdir_stats", stats_then_launch)
+
+    result = sweep_host(settings, config, LATER)
+
+    assert (wd / ".pypsa-app/runs/job2/run.sh").exists()
+    assert result.workdirs_removed == 0
+
+
+def test_a_separate_envs_dir_under_a_hub_owned_root_is_still_pruned(
+    tmp_path: Path,
+) -> None:
+    settings, config = _setup(tmp_path)
+    root = tmp_path / "projects"
+    (root / HUB_OWNED_MARKER).write_text("")
+    config = config.model_copy(
+        update={"pixi": PixiLayout.from_root(str(tmp_path / "vm-pixi"))}
+    )
+    env = tmp_path / "vm-pixi" / "envs" / ("b" * 64)
+    env.mkdir(parents=True)
+    (env / ENV_READY_FILE).write_text("")
+    _age(env)
+
+    result = sweep_host(settings, config, LATER)
+
+    assert not env.exists()
+    assert result.envs_removed == 1

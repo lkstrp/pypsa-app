@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import os
 import shutil
 import stat
@@ -18,6 +17,7 @@ from runner.mirrorfiles import FetchRequest
 from runner.transports.mirror_hashes import parse_memo
 from runner.transports.slurm_ssh import _SHA_LINE, SlurmSshTransport
 from tests.runner.transport_slurm_ssh.helpers import needs_gnu_rsync
+from tests.support.sweep import sha, tier_blob
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -29,10 +29,6 @@ pytestmark = pytest.mark.skipif(
 )
 
 BUDGET = 30.0
-
-
-def _sha(data: bytes) -> str:
-    return hashlib.sha256(data).hexdigest()
 
 
 def _by_path(entries: list[MirrorEntry]) -> dict[str, MirrorEntry]:
@@ -99,12 +95,12 @@ async def test_index_lists_kinds_sizes_and_hashes_and_skips_excluded_dirs(
     assert entries["results"].kind == "dir"
     assert entries["results"].hash is None
     a = entries["results/a.txt"]
-    assert (a.kind, a.size, a.hash) == ("file", 5, _sha(b"alpha"))
+    assert (a.kind, a.size, a.hash) == ("file", 5, sha(b"alpha"))
     assert a.mtime == pytest.approx(
         (mirror / "results" / "a.txt").stat().st_mtime, abs=1
     )
     link = entries["link.txt"]
-    assert (link.kind, link.size, link.hash) == ("symlink", 5, _sha(b"alpha"))
+    assert (link.kind, link.size, link.hash) == ("symlink", 5, sha(b"alpha"))
     assert link.link_target == "results/a.txt"
 
 
@@ -143,7 +139,7 @@ async def test_a_changed_file_is_hashed_again(
 
     entries = _by_path(await transport.index(str(workdir), hash_budget=BUDGET))
 
-    assert entries["a.txt"].hash == _sha(b"alpha, longer")
+    assert entries["a.txt"].hash == sha(b"alpha, longer")
 
 
 async def test_two_links_to_one_output_cache_key_get_one_hash(
@@ -161,7 +157,7 @@ async def test_two_links_to_one_output_cache_key_get_one_hash(
 
     entries = _by_path(await transport.index(str(workdir), hash_budget=BUDGET))
 
-    digest = _sha(b"cached bytes")
+    digest = sha(b"cached bytes")
     assert entries["one.nc"].hash == digest
     assert entries["two.nc"].hash == digest
     assert len(hash_counter.read_text().split()) == 1
@@ -182,7 +178,7 @@ def _pointer(
     remote_root: Path, rel: str, data: bytes, *, size: int | None = None
 ) -> str:
     """Write the pointer for cache path `rel` by hand, return the digest it names."""
-    digest = _sha(data)
+    digest = sha(data)
     path = remote_root / ".cache" / "index" / rel
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(f"{digest} {len(data) if size is None else size}\n")
@@ -231,7 +227,7 @@ async def test_a_pointer_of_another_size_falls_back_to_hashing(
 
     entries = _by_path(await transport.index(str(workdir), hash_budget=BUDGET))
 
-    assert entries["one.nc"].hash == _sha(b"file entry")
+    assert entries["one.nc"].hash == sha(b"file entry")
     assert len(hash_counter.read_text().split()) == 1
 
 
@@ -249,7 +245,7 @@ async def test_a_directory_entry_file_without_a_pointer_uses_the_cache_memo(
     (mirror / ".pypsa-app" / "index-memo.tsv").unlink(missing_ok=True)
     second = _by_path(await transport.index(str(workdir), hash_budget=BUDGET))
 
-    assert first["d/a.nc"].hash == second["d/a.nc"].hash == _sha(b"no pointer")
+    assert first["d/a.nc"].hash == second["d/a.nc"].hash == sha(b"no pointer")
     assert len(hash_counter.read_text().split()) == 1
     memo = (remote_root / ".cache" / "pypsa-app-hashes.tsv").read_text()
     assert memo.startswith(f"{KEY2}/a.nc\t")
@@ -268,8 +264,8 @@ async def test_two_directory_entries_holding_one_name_keep_their_own_hashes(
     (mirror / ".pypsa-app" / "index-memo.tsv").unlink(missing_ok=True)
     entries = _by_path(await transport.index(str(workdir), hash_budget=BUDGET))
 
-    assert entries["x/f.nc"].hash == _sha(b"first")
-    assert entries["y/f.nc"].hash == _sha(b"second")
+    assert entries["x/f.nc"].hash == sha(b"first")
+    assert entries["y/f.nc"].hash == sha(b"second")
 
 
 async def test_a_zero_hash_budget_yields_hashless_entries(
@@ -304,12 +300,12 @@ async def test_fetch_stores_bytes_under_their_true_hash_and_reports_a_mismatch(
     (mirror / "sub" / "good.bin").write_bytes(b"good bytes")
     (mirror / "stale.bin").write_bytes(b"new bytes")
     store = DirectoryStore(tmp_path / "store")
-    stale_hash = _sha(b"old bytes")
+    stale_hash = sha(b"old bytes")
 
     outcomes = await transport.fetch(
         str(workdir),
         [
-            FetchRequest(path="sub/good.bin", hash=_sha(b"good bytes"), size=10),
+            FetchRequest(path="sub/good.bin", hash=sha(b"good bytes"), size=10),
             FetchRequest(path="stale.bin", hash=stale_hash, size=9),
         ],
         store,
@@ -317,13 +313,13 @@ async def test_fetch_stores_bytes_under_their_true_hash_and_reports_a_mismatch(
 
     by_path = {o.path: o for o in outcomes}
     good = by_path["sub/good.bin"]
-    assert good.digest == good.expected == _sha(b"good bytes")
-    assert store.open(_sha(b"good bytes")).read() == b"good bytes"
+    assert good.digest == good.expected == sha(b"good bytes")
+    assert store.open(sha(b"good bytes")).read() == b"good bytes"
     stale = by_path["stale.bin"]
-    assert stale.digest == _sha(b"new bytes")
+    assert stale.digest == sha(b"new bytes")
     assert stale.expected == stale_hash
     assert stale.stored is True
-    assert store.open(_sha(b"new bytes")).read() == b"new bytes"
+    assert store.open(sha(b"new bytes")).read() == b"new bytes"
     assert list(store.tmp_dir().iterdir()) == []
 
 
@@ -355,14 +351,14 @@ async def test_fetch_can_discard_a_mismatch_without_storing_it(
 
     outcomes = await transport.fetch(
         str(workdir),
-        [FetchRequest(path="stale.bin", hash=_sha(b"old bytes"), size=9)],
+        [FetchRequest(path="stale.bin", hash=sha(b"old bytes"), size=9)],
         store,
         discard_mismatch=True,
     )
 
-    assert outcomes[0].digest == _sha(b"new bytes")
+    assert outcomes[0].digest == sha(b"new bytes")
     assert outcomes[0].stored is False
-    assert store.size(_sha(b"new bytes")) is None
+    assert store.size(sha(b"new bytes")) is None
     assert list(store.tmp_dir().iterdir()) == []
 
 
@@ -378,15 +374,15 @@ async def test_a_path_deleted_from_the_mirror_comes_back_gone(
         str(workdir),
         [
             FetchRequest(path="here.bin", hash=None, size=4),
-            FetchRequest(path="gone.bin", hash=_sha(b"gone"), size=4),
+            FetchRequest(path="gone.bin", hash=sha(b"gone"), size=4),
         ],
         store,
     )
 
     by_path = {o.path: o for o in outcomes}
-    assert by_path["here.bin"].digest == _sha(b"here")
+    assert by_path["here.bin"].digest == sha(b"here")
     assert by_path["gone.bin"].digest is None
-    assert by_path["gone.bin"].expected == _sha(b"gone")
+    assert by_path["gone.bin"].expected == sha(b"gone")
 
 
 async def test_a_path_with_spaces_is_indexed_and_fetched(
@@ -402,8 +398,8 @@ async def test_a_path_with_spaces_is_indexed_and_fetched(
         str(workdir), [FetchRequest(path="my dir/a b.txt", hash=None, size=6)], store
     )
 
-    assert entries["my dir/a b.txt"].hash == _sha(b"spaced")
-    assert outcomes[0].digest == _sha(b"spaced")
+    assert entries["my dir/a b.txt"].hash == sha(b"spaced")
+    assert outcomes[0].digest == sha(b"spaced")
 
 
 async def test_a_failed_hashing_step_still_returns_the_index(
@@ -469,11 +465,11 @@ async def test_the_workdir_memo_drops_a_file_a_blob_link_now_serves(
     memo_path = mirror / ".pypsa-app" / "index-memo.tsv"
     assert memo_path.read_text().startswith("one.nc\t")
     (mirror / "one.nc").unlink()
-    (mirror / "one.nc").symlink_to(_blob(remote_root, b"blob bytes"))
+    (mirror / "one.nc").symlink_to(tier_blob(remote_root, b"blob bytes"))
 
     entries = _by_path(await transport.index(str(workdir), hash_budget=BUDGET))
 
-    assert entries["one.nc"].hash == _sha(b"blob bytes")
+    assert entries["one.nc"].hash == sha(b"blob bytes")
     assert "one.nc\t" not in memo_path.read_text()
 
 
@@ -490,23 +486,15 @@ async def test_the_shared_memo_keeps_its_entries_across_indexes(
 
     memo = (remote_root / ".cache" / "pypsa-app-hashes.tsv").read_text()
     assert memo.startswith("key1\t12\t")
-    assert memo.rstrip("\n").endswith(_sha(b"cached bytes"))
+    assert memo.rstrip("\n").endswith(sha(b"cached bytes"))
 
 
 def test_partial_memo_and_hash_lines_are_ignored() -> None:
-    digest = _sha(b"x")
+    digest = sha(b"x")
     assert parse_memo(f"a\t1\t2\t{digest[:40]}\n") == {}
     assert set(parse_memo(f"a\t1\t2\t{digest}\n")) == {"a"}
     text = f"{digest}  ./ok\n{digest}  ./cut"
     assert [m["path"] for m in _SHA_LINE.finditer(text)] == ["./ok"]
-
-
-def _blob(remote_root: Path, data: bytes, *, shard: str | None = None) -> Path:
-    digest = _sha(data)
-    path = remote_root / ".cache" / "objects" / (shard or digest[:2]) / digest
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_bytes(data)
-    return path
 
 
 async def test_a_link_into_the_objects_tier_is_hashed_by_its_name(
@@ -516,11 +504,11 @@ async def test_a_link_into_the_objects_tier_is_hashed_by_its_name(
     hash_counter: Path,
 ) -> None:
     transport, mirror = rig
-    (mirror / "one.nc").symlink_to(_blob(remote_root, b"blob bytes"))
+    (mirror / "one.nc").symlink_to(tier_blob(remote_root, b"blob bytes"))
 
     entries = _by_path(await transport.index(str(workdir), hash_budget=BUDGET))
 
-    assert entries["one.nc"].hash == _sha(b"blob bytes")
+    assert entries["one.nc"].hash == sha(b"blob bytes")
     assert not hash_counter.exists()
 
 
@@ -547,9 +535,9 @@ async def test_a_malformed_objects_path_falls_through_to_hashing(
     hash_counter: Path,
 ) -> None:
     transport, mirror = rig
-    (mirror / "one.nc").symlink_to(_blob(remote_root, b"wrong shard", shard="zz"))
+    (mirror / "one.nc").symlink_to(tier_blob(remote_root, b"wrong shard", shard="zz"))
 
     entries = _by_path(await transport.index(str(workdir), hash_budget=BUDGET))
 
-    assert entries["one.nc"].hash == _sha(b"wrong shard")
+    assert entries["one.nc"].hash == sha(b"wrong shard")
     assert len(hash_counter.read_text().split()) == 1

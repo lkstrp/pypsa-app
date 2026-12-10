@@ -12,6 +12,7 @@ before deleting, so a commit that landed during the pass saves its blobs.
 import logging
 import re
 from collections import Counter
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING
@@ -82,9 +83,6 @@ def apply_retention(db: Session, now: datetime) -> RetentionResult:
     holds every version from the newest one created at or before its start, since
     that is the base it may commit against.
     """
-    current: dict[uuid.UUID, int | None] = dict(
-        db.execute(select(Project.id, Project.snapshot_version)).all()  # type: ignore[arg-type]
-    )
     cutoff = now - timedelta(days=settings.store_retention_days)
     rows = db.execute(
         select(
@@ -96,6 +94,10 @@ def apply_retention(db: Session, now: datetime) -> RetentionResult:
             StoreSnapshot.created_at,
         ).order_by(StoreSnapshot.project_id, StoreSnapshot.version.desc())
     ).all()
+    # Rows before heads, as a publish writes both in one transaction.
+    current: dict[uuid.UUID, int | None] = dict(
+        db.execute(select(Project.id, Project.snapshot_version)).all()  # type: ignore[arg-type]
+    )
     anchors = _live_run_anchors(db, now)
     run_seen: dict[uuid.UUID, int] = {}
     held: dict[uuid.UUID, int] = {}
@@ -199,27 +201,23 @@ def apply_cache_cap(db: Session) -> CapResult:
     for key, tier, size, used in rows:
         names.setdefault((tier.value, key.split("/", 1)[0]), []).append((used, size))
     order = sorted(names.items(), key=lambda kv: max(u for u, _ in kv[1]))
-    dropped: list[tuple[str, str, int]] = []
+    # Index first, rows after, as in retention. A refused delete keeps the name.
+    store = access.bucket()
+    gone = 0
     freed = 0
     for (tier, name), files in order:
         if total <= cap:
             break
         size = sum(s for _, s in files)
-        total -= size
-        freed += size
-        dropped.append((tier, name, size))
-    # Index first, rows after, as in retention: a refused delete keeps the name.
-    store = access.bucket()
-    gone = 0
-    for tier, name, size in dropped:
         if store is not None:
             try:
                 store.delete_keys([index.pointer_index_key(tier, name)])
             except BucketUnavailableError:
                 logger.warning("Could not delete the index of cache pointer %s", name)
-                freed -= size
                 continue
         _delete_cache_pointer(db, name)
+        total -= size
+        freed += size
         gone += 1
     db.commit()
     return CapResult(gone, freed)
@@ -338,6 +336,22 @@ class _ChunkedParts:
         return self._refs[part] > own
 
 
+def _lock_candidates(db: Session, digests: Iterable[str]) -> set[str]:
+    """Lock the candidate rows of ``digests`` in digest order, returning those found.
+
+    The commit paths claim their digests in the same order (``claim_digests``), so
+    the two never wait on each other in a cycle.
+    """
+    return set(
+        db.scalars(
+            select(StoreGcCandidate.digest)
+            .where(StoreGcCandidate.digest.in_(set(digests)))
+            .order_by(StoreGcCandidate.digest)
+            .with_for_update()
+        )
+    )
+
+
 def _delete_due(
     db: Session,
     bucket: Bucket,
@@ -348,46 +362,62 @@ def _delete_due(
 ) -> int:
     """Delete each due digest after re-reading whether anything names it.
 
-    Reachability is read per digest, right before its delete, and a part is kept
-    while any chunk list in the bucket, listed once at the start of the loop,
-    names it. A commit that lands between that
-    read and the delete can still lose its blob; closing it needs a handshake the
-    commit paths also take.
+    Each digest is locked with its part rows, skipped if a commit claimed it, then
+    read again and deleted under the lock, so a commit naming it either lands first
+    or waits and finds the blob missing. A part is kept while any chunk list names it.
     """
     if not due:
         return 0
     horizon = now - timedelta(seconds=settings.store_gc_grace_seconds)
     parts_named = _ChunkedParts(bucket)
-    done: list[str] = []
-    spared: list[str] = []
+    deleted = 0
     for digest in sorted(due):
+        chunks = bucket.chunk_list(digest) if digest in chunk_lists else None
+        # A part goes with its chunk list only once it is due itself.
+        part_digests = [
+            p.hash
+            for p in (chunks.parts if chunks is not None else ())
+            if p.hash in due
+            and not parts_named.named_by_others(digest, p.hash)
+            and objects.get(p.hash, horizon) < horizon
+        ]
+        locked = _lock_candidates(db, [digest, *part_digests])
+        if digest not in locked:
+            db.rollback()  # a commit claimed it, or an earlier digest deleted it
+            continue
         if _named(db, digest, now):
-            spared.append(digest)
+            db.execute(
+                delete(StoreGcCandidate).where(StoreGcCandidate.digest == digest)
+            )
+            db.commit()
             continue
         keys: list[str] = []
         if digest in objects and not parts_named.named_by_others(digest, digest):
             keys.append(f"{_OBJECTS}{digest}")
         if digest in chunk_lists:
-            chunks = bucket.chunk_list(digest)
             keys.append(f"{_CHUNKS}{digest}")
-            if chunks is not None:
-                keys.extend(
-                    f"{_OBJECTS}{p.hash}"
-                    for p in chunks.parts
-                    if not parts_named.named_by_others(digest, p.hash)
-                    and not _named(db, p.hash, now)
-                    and objects.get(p.hash, horizon) < horizon
-                )
         if not keys:
-            continue  # named by a chunk list still in the bucket, kept as a candidate
+            # Named by a chunk list still in the bucket, kept as a candidate.
+            db.rollback()
+            continue
         try:
             bucket.delete_keys(keys)
         except BucketUnavailableError:
             logger.warning("Could not delete blob %s", digest)
+            db.rollback()
             continue
-        done.append(digest)
-    gone = [*done, *spared]
-    if gone:
-        db.execute(delete(StoreGcCandidate).where(StoreGcCandidate.digest.in_(gone)))
+        deleted += 1
+        db.execute(delete(StoreGcCandidate).where(StoreGcCandidate.digest == digest))
+        parts = [
+            f"{_OBJECTS}{p}"
+            for p in part_digests
+            if p in locked and not _named(db, p, now)
+        ]
+        if parts:
+            # Parts go after the chunk list, so a refused delete never strands it.
+            try:
+                bucket.delete_keys(parts)
+            except BucketUnavailableError:
+                logger.warning("Could not delete the parts of %s", digest)
         db.commit()
-    return len(done)
+    return deleted

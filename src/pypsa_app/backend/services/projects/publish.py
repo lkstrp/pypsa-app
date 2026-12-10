@@ -20,7 +20,7 @@ from sqlalchemy import select, text, update
 
 from pypsa_app.backend import jobs
 from pypsa_app.backend.bucket import bucket
-from pypsa_app.backend.errors import NotFoundError
+from pypsa_app.backend.errors import NotFoundError, UnavailableError
 from pypsa_app.backend.models import Project, Run, SnapshotCause, StorePublishRequest
 from pypsa_app.backend.schemas.store import (
     SnapshotEntry,
@@ -34,6 +34,7 @@ from pypsa_app.backend.schemas.store import (
 )
 from pypsa_app.backend.services.runs.live import live_run
 from pypsa_app.backend.services.store import snapshots, uploads
+from pypsa_app.backend.services.store.pending import claim_digests
 from pypsa_app.backend.settings import settings
 from pypsa_app.backend.workdir import tree
 from pypsa_app.backend.workdir.paths import (
@@ -72,6 +73,7 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+_LOG_CLAIM_TRIES = 3  # uploads of the run log before giving up on the collector
 _LINK_ENTRY = 5  # a walk state entry of a link: inode 0, size, mtime, hash, mode
 
 
@@ -83,14 +85,18 @@ class HubStore:
         db_factory: Callable[[], AbstractContextManager[Session]],
         bucket: Bucket,
         project_id: uuid.UUID,
+        run_id: str | None = None,
     ) -> None:
         self._db = db_factory
         self._bucket = bucket
         self._project_id = project_id
+        self._run_id = None if run_id is None else uuid.UUID(run_id)
 
     def request_upload(self, hash: str, size: int) -> Upload:  # noqa: A002
         with self._db() as db:
-            got = uploads.request_upload(db, UploadRequest(hash=hash, size=size))
+            got = uploads.request_upload(
+                db, UploadRequest(hash=hash, size=size), self._run_id
+            )
         if isinstance(got, UploadPresent):
             return Upload("present")
         if isinstance(got, UploadChunked):
@@ -105,7 +111,7 @@ class HubStore:
     ) -> list[str | None]:
         with self._db() as db:
             return uploads.request_part_urls(
-                db, UploadParts(hash=hash, size=size, parts=parts)
+                db, UploadParts(hash=hash, size=size, parts=parts), self._run_id
             ).urls
 
     def complete_upload(
@@ -254,11 +260,19 @@ def store_run_log(run_id: uuid.UUID) -> str | None:
     if shared is None or not path.is_file():
         return None
     digest, size = hash_file(path), path.stat().st_size
-    upload_blob(HubStore(new_session, shared, uuid.UUID(int=0)), digest, size, path)
-    with new_session() as db:
-        db.execute(update(Run).where(Run.id == run_id).values(log_hash=digest))
-        db.commit()
-    return digest
+    store = HubStore(new_session, shared, uuid.UUID(int=0))
+    for _ in range(_LOG_CLAIM_TRIES):
+        upload_blob(store, digest, size, path)
+        with new_session() as db:
+            # Claim and log_hash share a transaction, so the collector deleted
+            # the blob before it or finds it named.
+            if claim_digests(db, shared, [digest])[digest] == size:
+                db.execute(update(Run).where(Run.id == run_id).values(log_hash=digest))
+                db.commit()
+                return digest
+            db.rollback()
+    msg = f"the collector keeps deleting the log blob {digest}"
+    raise UnavailableError(msg)
 
 
 def settle_run_version(run_id: uuid.UUID) -> None:
@@ -340,7 +354,7 @@ def _publish(
 ) -> PublishResult:
     from pypsa_app.backend.database import new_session  # noqa: PLC0415
 
-    store = HubStore(new_session, shared, project_id)
+    store = HubStore(new_session, shared, project_id, producer.run_id)
     tier = Path(tier_root(str(store_dir())))
     return publish(
         workdir,

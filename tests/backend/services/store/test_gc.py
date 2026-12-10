@@ -5,13 +5,12 @@ from __future__ import annotations
 import hashlib
 import json
 import uuid
+from contextlib import nullcontext
 from datetime import timedelta
 from typing import TYPE_CHECKING
 
-import boto3
 import pytest
-from moto import mock_aws
-from sqlalchemy import select
+from sqlalchemy import delete, event, select
 
 from pypsa_app.backend.bucket.client import (
     Bucket,
@@ -19,6 +18,8 @@ from pypsa_app.backend.bucket.client import (
     ChunkList,
     Part,
 )
+from pypsa_app.backend.database import new_session
+from pypsa_app.backend.errors import UnprocessableError
 from pypsa_app.backend.models import (
     Project,
     Run,
@@ -33,7 +34,10 @@ from pypsa_app.backend.models import (
     StoreTier,
 )
 from pypsa_app.backend.models.base import utcnow
-from pypsa_app.backend.schemas.store import UploadParts, UploadRequest
+from pypsa_app.backend.schemas.store import StoreFile, UploadParts, UploadRequest
+from pypsa_app.backend.services.projects import publish as publish_mod
+from pypsa_app.backend.services.projects.publish import HubStore
+from pypsa_app.backend.services.runs import storage as runs_storage
 from pypsa_app.backend.services.store import (
     access,
     apply_cache_cap,
@@ -42,14 +46,19 @@ from pypsa_app.backend.services.store import (
     index,
     lookup_pointer,
 )
+from pypsa_app.backend.services.store import gc as gc_mod
+from pypsa_app.backend.services.store.pending import record_pending
+from pypsa_app.backend.services.store.pointers import write_pointer
 from pypsa_app.backend.services.store.uploads import (
     request_part_urls,
     request_upload,
 )
+from tests.support import s3
 from tests.support.settings import settings_override
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
+    from pathlib import Path
 
     from sqlalchemy.orm import Session
 
@@ -59,16 +68,7 @@ LATER = timedelta(seconds=2 * GRACE)
 
 @pytest.fixture
 def bkt(monkeypatch: pytest.MonkeyPatch) -> Iterator[Bucket]:
-    with mock_aws():
-        boto3.client("s3", region_name="us-east-1").create_bucket(Bucket="store")
-        b = Bucket(
-            endpoint=None,
-            name="store",
-            access_key_id="k",
-            secret_access_key="s",
-            region="us-east-1",
-            presign_seconds=600,
-        )
+    with s3.store_bucket() as b:
         monkeypatch.setattr(access, "bucket", lambda: b)
         yield b
 
@@ -393,6 +393,50 @@ def test_a_part_already_present_is_kept_until_completion(
     assert _exists(bkt, p1)
 
 
+def _count_heads(bkt: Bucket, monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    headed: list[str] = []
+    real = bkt.head_blob
+
+    def _head_blob(d: str) -> int | None:
+        headed.append(d)
+        return real(d)
+
+    monkeypatch.setattr(bkt, "head_blob", _head_blob)
+    return headed
+
+
+def test_presigning_a_new_blob_heads_it_once(
+    db: Session, bkt: Bucket, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run = _run(db, _project(db))
+    digest = hashlib.sha256(b"new blob").hexdigest()
+    headed = _count_heads(bkt, monkeypatch)
+
+    result = request_upload(db, UploadRequest(hash=digest, size=8), run.id)
+
+    assert result.state == "single"
+    assert headed == [digest]
+
+
+def test_part_urls_do_not_head_the_parent_blob(
+    db: Session, bkt: Bucket, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    settings_override(store_part_size=8)
+    run = _run(db, _project(db))
+    p1 = _blob(bkt, b"part-one")
+    whole = hashlib.sha256(b"part-onepart-two").hexdigest()
+    p2 = hashlib.sha256(b"part-two").hexdigest()
+    headed = _count_heads(bkt, monkeypatch)
+
+    urls = request_part_urls(
+        db, UploadParts(hash=whole, size=16, parts=[p1, p2]), run.id
+    )
+
+    assert urls.urls[0] is None
+    assert urls.urls[1] is not None
+    assert sorted(headed) == sorted([p1, p2])
+
+
 def test_expired_pending_upload_releases_the_blob(db: Session, bkt: Bucket) -> None:
     project = _project(db)
     run = _run(db, project)
@@ -630,19 +674,123 @@ def test_retention_keeps_a_version_whose_index_delete_failed_and_retries(
 def test_cache_cap_keeps_a_name_whose_index_delete_failed_and_retries(
     db: Session, bkt: Bucket, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    _cache(db, "old", _blob(bkt, b"a" * 10), 10, timedelta(days=3))
-    _cache(db, "new", _blob(bkt, b"b" * 10), 10, timedelta(days=1))
-    index.write_pointer_index(bkt, "public", "old", [], None, utcnow())
-    settings_override(mode="server", store_cache_cap_bytes=10)
+    _cache(db, "only", _blob(bkt, b"a" * 10), 10, timedelta(days=3))
+    index.write_pointer_index(bkt, "public", "only", [], None, utcnow())
+    settings_override(mode="server", store_cache_cap_bytes=5)
     real = bkt.delete_keys
     _refuse_deletes(bkt, monkeypatch)
 
     assert apply_cache_cap(db).pointers == 0
-    assert set(db.scalars(select(StoreName.name))) == {"old", "new"}
+    assert set(db.scalars(select(StoreName.name))) == {"only"}
     monkeypatch.setattr(bkt, "delete_keys", real)
     assert apply_cache_cap(db).pointers == 1
-    assert set(db.scalars(select(StoreName.name))) == {"new"}
-    assert bkt.get_bytes(index.pointer_index_key("public", "old")) is None
+    assert set(db.scalars(select(StoreName.name))) == set()
+    assert bkt.get_bytes(index.pointer_index_key("public", "only")) is None
+
+
+def test_one_failing_cap_victim_does_not_stall_the_cap(
+    db: Session, bkt: Bucket, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _cache(db, "old", _blob(bkt, b"a" * 10), 10, timedelta(days=3))
+    _cache(db, "new", _blob(bkt, b"b" * 10), 10, timedelta(days=1))
+    settings_override(mode="server", store_cache_cap_bytes=10)
+    real = bkt.delete_keys
+    bad = index.pointer_index_key("public", "old")
+
+    def _refuse_old(keys: list[str]) -> None:
+        if bad in keys:
+            raise BucketUnavailableError("refused")
+        real(keys)
+
+    monkeypatch.setattr(bkt, "delete_keys", _refuse_old)
+
+    result = apply_cache_cap(db)
+
+    assert (result.pointers, result.bytes) == (1, 10)
+    assert set(db.scalars(select(StoreName.name))) == {"old"}
+
+
+def test_a_part_keeps_its_own_grace_when_its_chunk_list_goes(
+    db: Session, bkt: Bucket
+) -> None:
+    p1, p2 = _blob(bkt, b"part-one"), _blob(bkt, b"part-two")
+    whole = hashlib.sha256(b"part-onepart-two").hexdigest()
+    bkt.write_chunk_list(whole, ChunkList(16, 8, (Part(p1, 8), Part(p2, 8))))
+    _cache(db, "small", p1, 8, timedelta(0))
+    collect(db, bkt, utcnow())  # the chunk list becomes a candidate, p1 does not
+
+    db.execute(delete(StorePointer))
+    db.execute(delete(StoreName))
+    db.commit()
+    collect(db, bkt, utcnow() + LATER)
+
+    assert bkt.chunk_list(whole) is None
+    assert _exists(bkt, p1)
+
+
+def test_a_failed_parts_delete_leaves_the_parts_for_their_own_pass(
+    db: Session, bkt: Bucket, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    p1, p2 = _blob(bkt, b"part-one"), _blob(bkt, b"part-two")
+    whole = hashlib.sha256(b"part-onepart-two").hexdigest()
+    bkt.write_chunk_list(whole, ChunkList(16, 8, (Part(p1, 8), Part(p2, 8))))
+    real = bkt.delete_keys
+    calls: list[list[str]] = []
+
+    def _parts_fail(keys: list[str]) -> None:
+        calls.append(keys)
+        if len(calls) == 2:
+            raise BucketUnavailableError("down")
+        real(keys)
+
+    monkeypatch.setattr(bkt, "delete_keys", _parts_fail)
+    t0 = utcnow()
+    collect(db, bkt, t0)
+    collect(db, bkt, t0 + LATER)
+
+    assert bkt.chunk_list(whole) is None
+    assert f"chunks/{whole}" in calls[0]
+    assert {f"objects/{p1}", f"objects/{p2}"} <= set(calls[1])
+    assert _exists(bkt, p1)
+    assert _exists(bkt, p2)
+
+    monkeypatch.setattr(bkt, "delete_keys", real)
+    collect(db, bkt, t0 + 2 * LATER)
+    assert not _exists(bkt, p1)
+    assert not _exists(bkt, p2)
+
+
+def test_retention_keeps_a_version_published_between_its_reads(
+    db: Session, bkt: Bucket, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    settings_override(mode="server", store_retention_runs=0, store_retention_days=0)
+    project = _project(db, 1)
+    _snapshot(db, project, 1, cause=SnapshotCause.RUN)
+    real = gc_mod.timedelta
+    fired: list[int] = []
+
+    def _publish_then(*a: object, **kw: object) -> timedelta:
+        if not fired:
+            fired.append(1)
+            with new_session() as other:
+                other.add(
+                    StoreSnapshot(
+                        project_id=project.id,
+                        version=2,
+                        base_version=1,
+                        cause=SnapshotCause.RUN,
+                    )
+                )
+                other.get(Project, project.id).snapshot_version = 2
+                other.commit()
+        return real(*a, **kw)
+
+    monkeypatch.setattr(gc_mod, "timedelta", _publish_then)
+    apply_retention(db, utcnow())
+
+    db.expire_all()
+    assert db.scalar(select(Project.snapshot_version)) == 2
+    assert 2 in _kept(db, project)
 
 
 def test_cache_cap_unset_evicts_nothing(db: Session, bkt: Bucket) -> None:
@@ -667,3 +815,197 @@ def test_lookup_touches_last_used_at_at_most_hourly(db: Session, bkt: Bucket) ->
     lookup_pointer(db, "t")
     db.refresh(row)
     assert row.last_used_at == first - timedelta(minutes=10)
+
+
+def test_one_runs_commit_keeps_another_runs_pending_row(
+    db: Session, bkt: Bucket
+) -> None:
+    project = _project(db)
+    a, b = _run(db, project), _run(db, project)
+    digest = _blob(bkt, b"shared by two runs")
+    record_pending(db, bkt, [digest], a.id)
+    record_pending(db, bkt, [digest], b.id)
+    write_pointer(db, "name", [StoreFile(path="", hash=digest, size=18)], a.id)
+    left = set(db.scalars(select(StorePendingUpload.run_id)))
+    assert left == {b.id}
+
+
+def test_other_runs_pending_row_survives_commit_and_protects_the_blob(
+    db: Session, bkt: Bucket
+) -> None:
+    project = _project(db)
+    a, b = _run(db, project), _run(db, project)
+    data = b"shared output"
+    digest = _blob(bkt, data)
+    request_upload(db, UploadRequest(hash=digest, size=len(data)), a.id)
+    request_upload(db, UploadRequest(hash=digest, size=len(data)), b.id)
+    write_pointer(db, "out", [StoreFile(path="", hash=digest, size=len(data))], a.id)
+    # The cap evicts A's pointer while B is still running.
+    db.execute(delete(StorePointer))
+    db.execute(delete(StoreName))
+    db.commit()
+    collect(db, bkt, utcnow())
+    collect(db, bkt, utcnow() + LATER)
+    assert set(db.scalars(select(StorePendingUpload.run_id))) == {b.id}
+    assert _exists(bkt, digest)
+
+
+def test_a_hub_upload_for_a_run_keeps_a_present_blob_pending(
+    db: Session, bkt: Bucket
+) -> None:
+    project = _project(db)
+    run = _run(db, project, published=False)
+    digest = _blob(bkt, b"an old orphan the run's snapshot reuses")
+    store = HubStore(lambda: nullcontext(db), bkt, project.id, str(run.id))
+    assert store.request_upload(digest, 39).state == "present"
+    rows = db.scalars(select(StorePendingUpload).filter_by(digest=digest)).all()
+    assert [r.run_id for r in rows] == [run.id]
+
+
+def test_a_stale_lookup_does_not_reload_each_row(db: Session, bkt: Bucket) -> None:
+    for i in range(20):
+        _cache(db, f"tree/f{i}", _blob(bkt, f"x{i}".encode()), 2, timedelta(days=2))
+    selects: list[str] = []
+    engine = db.get_bind()
+
+    def _count(conn, cursor, statement, *a):
+        if statement.lstrip().upper().startswith("SELECT"):
+            selects.append(statement)
+
+    event.listen(engine, "before_cursor_execute", _count)
+    try:
+        assert len(lookup_pointer(db, "tree").files) == 20
+    finally:
+        event.remove(engine, "before_cursor_execute", _count)
+    assert len(selects) <= 2, f"{len(selects)} SELECTs for one lookup"
+
+
+def _stale_candidate(db: Session, digest: str) -> None:
+    db.add(StoreGcCandidate(digest=digest, first_unreachable_at=utcnow() - LATER))
+    db.commit()
+
+
+def _candidates(db: Session) -> set[str]:
+    db.expire_all()
+    return set(db.scalars(select(StoreGcCandidate.digest)))
+
+
+def test_a_commit_that_claims_first_stops_the_collector_deleting_its_blob(
+    db: Session, bkt: Bucket, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project = _project(db)
+    run = _run(db, project)
+    data = b"claimed before the collector locks"
+    digest = _blob(bkt, data)
+    collect(db, bkt, utcnow())
+    # The commit's rows are not yet visible to the collector's reads.
+    monkeypatch.setattr(gc_mod, "_named", lambda *_a, **_k: False)
+    real = gc_mod._lock_candidates
+
+    def _commit_then_lock(*args: object) -> list[str]:
+        request_upload(db, UploadRequest(hash=digest, size=len(data)), run.id)
+        return real(*args)
+
+    monkeypatch.setattr(gc_mod, "_lock_candidates", _commit_then_lock)
+
+    result = collect(db, bkt, utcnow() + LATER)
+
+    assert result.deleted == 0
+    assert _exists(bkt, digest)
+
+
+def test_a_chunked_commit_claims_the_parts_with_the_blob(
+    db: Session, bkt: Bucket
+) -> None:
+    project = _project(db)
+    run = _run(db, project)
+    p1, p2 = _blob(bkt, b"part-one"), _blob(bkt, b"part-two")
+    whole = hashlib.sha256(b"part-onepart-two").hexdigest()
+    bkt.write_chunk_list(whole, ChunkList(16, 8, (Part(p1, 8), Part(p2, 8))))
+    for d in (whole, p1, p2):
+        _stale_candidate(db, d)
+
+    request_upload(db, UploadRequest(hash=whole, size=16), run.id)
+
+    assert _candidates(db) == set()
+
+
+def test_a_blob_the_collector_deleted_first_is_not_reported_present(
+    db: Session, bkt: Bucket, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project = _project(db)
+    run = _run(db, project)
+    data = b"deleted between the head and the claim"
+    digest = _blob(bkt, data)
+    real = bkt.head_blob
+    seen: list[int] = []
+
+    def _head_then_collect(d: str) -> int | None:
+        size = real(d)
+        if not seen:
+            seen.append(1)
+            bkt.delete_keys([f"objects/{digest}"])
+        return size
+
+    monkeypatch.setattr(bkt, "head_blob", _head_then_collect)
+
+    result = request_upload(db, UploadRequest(hash=digest, size=len(data)), run.id)
+
+    assert result.state == "single"
+
+
+def test_a_pointer_naming_a_blob_the_collector_deleted_is_refused(
+    db: Session, bkt: Bucket
+) -> None:
+    project = _project(db)
+    run = _run(db, project)
+    digest = _blob(bkt, b"collected first")
+    _two_passes(db, bkt)
+    assert not _exists(bkt, digest)
+
+    with pytest.raises(UnprocessableError):
+        write_pointer(db, "n", [StoreFile(path="", hash=digest, size=15)], run.id)
+
+    assert not db.scalars(select(StorePointer)).all()
+
+
+def test_a_pointer_commit_removes_the_blobs_candidate_row(
+    db: Session, bkt: Bucket
+) -> None:
+    project = _project(db)
+    run = _run(db, project)
+    digest = _blob(bkt, b"named by a pointer")
+    _stale_candidate(db, digest)
+
+    write_pointer(db, "n", [StoreFile(path="", hash=digest, size=18)], run.id)
+
+    assert _candidates(db) == set()
+
+
+def test_a_run_log_the_collector_deleted_before_the_claim_is_uploaded_again(
+    db: Session, bkt: Bucket, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    project = _project(db)
+    run = _run(db, project)
+    log = tmp_path / "stdout.log"
+    log.write_bytes(b"console output\n")
+    digest = hashlib.sha256(b"console output\n").hexdigest()
+    monkeypatch.setattr(publish_mod, "bucket", lambda: bkt)
+    monkeypatch.setattr(runs_storage, "console_log_path", lambda _id: log)
+    calls: list[int] = []
+
+    def _upload_then_collect(_store: object, d: str, _size: int, src: Path) -> bool:
+        bkt.put_bytes(f"objects/{d}", src.read_bytes())
+        calls.append(1)
+        if len(calls) == 1:
+            bkt.delete_keys([f"objects/{digest}"])  # the collector wins the race
+        return True
+
+    monkeypatch.setattr(publish_mod, "upload_blob", _upload_then_collect)
+
+    assert publish_mod.store_run_log(run.id) == digest
+
+    assert len(calls) == 2
+    assert _exists(bkt, digest)
+    db.expire_all()
+    assert db.get(Run, run.id).log_hash == digest
