@@ -456,6 +456,117 @@ async def test_a_study_run_row_without_a_verdict_stays_armed_past_the_deadline(
     assert monitor.outcome is None
 
 
+# --- a rewritten verdict re-wakes a fired monitor -----------------------------
+
+
+def _fired_on_provisional(db: Session) -> tuple[AgentMonitor, Any, Any]:
+    """A monitor fired and delivered on a provisional infra-error verdict."""
+    user = add_user(db)
+    project = add_project(db, user)
+    session = add_session(db, user, project)
+    run = add_run(
+        db,
+        project=project,
+        status=RunStatus.COMPLETED,
+        study_id=study_for(db, session).id,
+    )
+    row = add_study_run(db, session, run, verdict="infra-error")
+    monitor = arm_run(db, session, run)
+    return monitor, row, session
+
+
+def _deliver(db: Session, monitor: AgentMonitor) -> None:
+    monitor.delivered_message_id = uuid.uuid4()
+    db.query(Job).delete()
+    db.commit()
+
+
+async def test_a_rewritten_verdict_fires_a_delivered_monitor_again(
+    db: Session,
+) -> None:
+    monitor, row, session = _fired_on_provisional(db)
+    await evaluate_monitors(MemorySessionLog())
+    db.refresh(monitor)
+    assert monitor.state == MonitorState.FIRED
+    _deliver(db, monitor)
+
+    row.verdict = "pass"
+    row.settled_at = utcnow() + timedelta(seconds=1)
+    db.commit()
+    await evaluate_monitors(MemorySessionLog())
+
+    db.refresh(monitor)
+    assert monitor.state == MonitorState.FIRED
+    assert monitor.delivered_message_id is None
+    assert monitor.outcome["corrected"] is True
+    assert jobs_module.open_job(db, "delivery", session.id) is not None
+    text = outcomes_module.outcome_text(db, monitor)
+    assert text.startswith(f"The bundle verdict of run {monitor.subject_id} changed")
+    assert "Bundle verdict: pass" in text
+
+
+async def test_a_second_rewrite_before_delivery_keeps_the_correction(
+    db: Session,
+) -> None:
+    monitor, row, _ = _fired_on_provisional(db)
+    await evaluate_monitors(MemorySessionLog())
+    db.refresh(monitor)
+    _deliver(db, monitor)
+    row.verdict = "fail"
+    row.settled_at = utcnow() + timedelta(seconds=1)
+    db.commit()
+    await evaluate_monitors(MemorySessionLog())
+    db.refresh(monitor)
+    assert monitor.delivered_message_id is None
+
+    row.verdict = "pass"
+    row.settled_at = utcnow() + timedelta(seconds=2)
+    db.commit()
+    await evaluate_monitors(MemorySessionLog())
+
+    db.refresh(monitor)
+    assert monitor.state == MonitorState.FIRED
+    assert monitor.outcome["corrected"] is True
+    assert "Bundle verdict: pass" in outcomes_module.outcome_text(db, monitor)
+
+
+async def test_an_unchanged_verdict_fires_a_monitor_once(db: Session) -> None:
+    monitor, _, session = _fired_on_provisional(db)
+    await evaluate_monitors(MemorySessionLog())
+    db.refresh(monitor)
+    _deliver(db, monitor)
+
+    await evaluate_monitors(MemorySessionLog())
+
+    db.refresh(monitor)
+    assert monitor.state == MonitorState.FIRED
+    assert monitor.delivered_message_id is not None
+    assert jobs_module.open_job(db, "delivery", session.id) is None
+
+
+async def test_a_rewritten_verdict_leaves_the_wake_to_an_armed_twin(
+    db: Session,
+) -> None:
+    monitor, row, session = _fired_on_provisional(db)
+    await evaluate_monitors(MemorySessionLog())
+    db.refresh(monitor)
+    _deliver(db, monitor)
+    twin = arm_run(db, session, db.get(Run, monitor.subject_id))
+    row.verdict = "pass"
+    row.settled_at = utcnow() + timedelta(seconds=1)
+    db.commit()
+
+    await evaluate_monitors(MemorySessionLog())
+    await evaluate_monitors(MemorySessionLog())
+
+    db.refresh(monitor)
+    db.refresh(twin)
+    assert twin.id != monitor.id
+    assert twin.state == MonitorState.FIRED
+    assert monitor.state == MonitorState.FIRED
+    assert monitor.delivered_message_id is not None
+
+
 # --- early wake on the first failed job ------------------------------------
 
 

@@ -4,8 +4,10 @@ An ``AgentMonitor`` watches one run id or one project's workflow clone on behalf
 a chat session. The tick's evaluate phase is the only evaluator, calling
 ``evaluate_armed`` once per pass, deciding run-kind monitors from the ``runs``
 table (a study run also waits for its settled verdict) and clone-kind monitors from
-``clone_state``. The same pass enqueues one ``delivery`` job per session with a
-pending wake, which ``services/agent/resume.py`` carries into the session as a turn.
+``clone_state``. A run monitor fired on a study verdict that settlement later
+rewrites is re-armed, so the corrected verdict wakes the session again. The same pass
+enqueues one ``delivery`` job per session with a pending wake, which
+``services/agent/resume.py`` carries into the session as a turn.
 """
 
 from __future__ import annotations
@@ -17,6 +19,7 @@ from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any, NamedTuple, cast
 
 from sqlalchemy import and_, distinct, exists, or_, select, update
+from sqlalchemy.orm import aliased
 
 if TYPE_CHECKING:
     import uuid
@@ -464,7 +467,13 @@ def _apply_run_decision(
     if decision.state is MonitorState.CLEARED:
         clear_monitor(monitor, decision.outcome, now)
     elif decision.state is not None:
-        _settle(monitor, decision.state, decision.outcome, now)
+        outcome = decision.outcome
+        if (monitor.outcome or {}).get("corrected"):
+            outcome = {**outcome, "corrected": True}
+        _settle(monitor, decision.state, outcome, now)
+        if study_run is not None and study_run.settled_at is not None:
+            # A verdict written after `now` was read already, so it is no correction.
+            monitor.settled_at = max(now, study_run.settled_at)
 
 
 def _apply_clone_decision(db: Session, monitor: AgentMonitor, now: datetime) -> None:
@@ -481,6 +490,50 @@ def _apply_clone_decision(db: Session, monitor: AgentMonitor, now: datetime) -> 
         _maybe_expire(monitor, {"state": "cloning"}, now)
     else:
         clear_monitor(monitor, {"state": "absent"}, now)
+
+
+def _rearm_corrected(db: Session) -> set[uuid.UUID]:
+    """Re-arm every fired run monitor whose study run settled again after it fired,
+    returning their sessions.
+
+    A provisional verdict (the infra-error of a proposal still undelivered) fires the
+    monitor, and the settle job later overwrites it. Re-armed, the monitor fires again
+    on the corrected verdict in the same pass. It is skipped while another monitor of
+    the session on the same run is armed or settled on the newer verdict, since that
+    one delivers it.
+    """
+    other = aliased(AgentMonitor)
+    corrected = db.scalars(
+        select(AgentMonitor)
+        .join(StudyRun, StudyRun.run_id == AgentMonitor.subject_id)
+        .where(
+            AgentMonitor.kind == MonitorKind.RUN,
+            AgentMonitor.state == MonitorState.FIRED,
+            StudyRun.verdict.is_not(None),
+            StudyRun.settled_at > AgentMonitor.settled_at,
+            ~exists().where(
+                other.id != AgentMonitor.id,
+                other.session_id == AgentMonitor.session_id,
+                other.subject_id == AgentMonitor.subject_id,
+                or_(
+                    other.state == MonitorState.ARMED,
+                    other.settled_at >= StudyRun.settled_at,
+                ),
+            ),
+        )
+        .with_for_update(skip_locked=True, of=AgentMonitor)
+    ).all()
+    for monitor in corrected:
+        monitor.state = MonitorState.ARMED
+        # A rewrite before the last correction was delivered still corrects what
+        # the session saw.
+        was_corrected = bool((monitor.outcome or {}).get("corrected"))
+        monitor.outcome = {
+            "corrected": monitor.delivered_message_id is not None or was_corrected
+        }
+        monitor.settled_at = None
+        monitor.delivered_message_id = None
+    return {monitor.session_id for monitor in corrected}
 
 
 def _enqueue_deliveries(db: Session) -> None:
@@ -522,12 +575,13 @@ def evaluate_armed(*, listing: Listing = live_entries) -> set[uuid.UUID]:
     with new_session() as db:
         if not try_advisory_xact_lock(db, SweepLock.MONITORS):
             return set()
+        changed = _rearm_corrected(db)
+        db.flush()
         monitors = db.scalars(
             for_update_skip_locked(
                 select(AgentMonitor).where(AgentMonitor.state == MonitorState.ARMED)
             )
         ).all()
-        changed: set[uuid.UUID] = set()
         listings: dict[uuid.UUID, list[NetworkEntry]] = {}
         for monitor in monitors:
             try:
