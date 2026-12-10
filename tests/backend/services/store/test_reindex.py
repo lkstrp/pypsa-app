@@ -13,6 +13,7 @@ from click.testing import CliRunner
 from sqlalchemy import delete, select, update
 from sqlalchemy.exc import IntegrityError
 
+from pypsa_app.backend.bucket.client import ChunkList, Part
 from pypsa_app.backend.errors import ConflictError
 from pypsa_app.backend.models import (
     Project,
@@ -553,6 +554,43 @@ def test_a_pointer_blob_of_the_wrong_size_is_incomplete(db, bkt) -> None:
     report = reindex(db, bkt)
 
     assert report.incomplete == ["index/pointers/public/k.json"]
+
+
+P1, P2 = "c" * 64, "d" * 64
+
+
+def test_a_pointer_whose_chunk_is_gone_is_incomplete(db, bkt) -> None:
+    bkt.put_bytes(f"objects/{P1}", b"ab")
+    bkt.write_chunk_list(H, ChunkList(3, 2, (Part(P1, 2), Part(P2, 1))))
+    bkt.put_bytes("index/pointers/public/k.json", _pointer_bytes([_file("", 3)]))
+
+    report = reindex(db, bkt)
+
+    assert report.pointers == 0
+    assert report.incomplete == ["index/pointers/public/k.json"]
+
+
+def test_a_pointer_with_all_its_chunks_is_restored(db, bkt) -> None:
+    bkt.put_bytes(f"objects/{P1}", b"ab")
+    bkt.put_bytes(f"objects/{P2}", b"c")
+    bkt.write_chunk_list(H, ChunkList(3, 2, (Part(P1, 2), Part(P2, 1))))
+    bkt.put_bytes("index/pointers/public/k.json", _pointer_bytes([_file("", 3)]))
+
+    report = reindex(db, bkt)
+
+    assert (report.pointers, report.incomplete) == (1, [])
+
+
+def test_a_snapshot_whose_chunk_is_gone_is_incomplete(db, bkt) -> None:
+    bkt.put_bytes(f"objects/{H2}", b"bundle")
+    bkt.put_bytes(f"objects/{P1}", b"ab")
+    bkt.write_chunk_list(H, ChunkList(3, 2, (Part(P1, 2), Part(P2, 1))))
+    key = _write_snapshot(db, bkt, [_file("a", 3)], [])
+
+    report = reindex(db, bkt)
+
+    assert report.snapshots == 0
+    assert report.incomplete == [key]
 
 
 def test_a_name_committed_during_recovery_does_not_stop_it(
