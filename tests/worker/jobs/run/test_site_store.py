@@ -104,7 +104,7 @@ async def test_a_delivered_proposal_whose_sync_is_held_leaves_a_job(world) -> No
     (workdir / "results/out.csv").unlink()
     hub._write_marker(workdir, 1)
     _queued_run(db, project, _backend(db))  # the older live run holds the sync
-    _fake, run = _cluster(db, project, "delivered")
+    _fake, run = _cluster(db, project, "delivered", study_id=study_of(db, project).id)
     run.published = True  # as the hub marks a delivered proposal
     db.commit()
 
@@ -115,6 +115,8 @@ async def test_a_delivered_proposal_whose_sync_is_held_leaves_a_job(world) -> No
     assert (row.status, row.published) == (RunStatus.COMPLETED, True)
     assert len(_proposal_jobs(db, run)) == 1
     assert hub._marker_version(workdir) == 1
+    # The `proposal` job settles the study once the sync frees.
+    assert _proposal_jobs(db, run, "settle") == []
 
 
 async def test_a_pending_proposal_leaves_the_run_unpublished_with_a_job(world) -> None:
