@@ -256,31 +256,11 @@ def settle_run_version(run_id: uuid.UUID) -> bool:
             return True
         project = run.project
         db.expunge_all()
-    ensure_current(project.id, own_run=run_id)
-    if _lags_snapshot(project.id):
+    _, held = _sync(project.id, own_run=run_id)
+    if held:
         return False
     reconcile(project, run=run)
     return True
-
-
-def _lags_snapshot(project_id: uuid.UUID) -> bool:
-    """Whether a hub-materialised workdir sits below the project's current snapshot."""
-    from pypsa_app.backend.database import new_session  # noqa: PLC0415
-
-    if bucket() is None:
-        return False
-    with new_session() as db:
-        project = db.get(Project, project_id)
-        if (
-            project is None
-            or project.path is not None
-            or project.snapshot_version is None
-        ):
-            return False
-        version = project.snapshot_version
-        workdir = project_dir(project)
-    marker = _marker_version(workdir)
-    return marker is None or marker < version
 
 
 def publish_project(
@@ -429,11 +409,24 @@ def ensure_current(
 
     Linked rows of `store_lazy_min_bytes` or more stay dangling links unless `eager`,
     which also fills them when the workdir is already current."""
+    done, _held = _sync(project_id, progress=progress, own_run=own_run, eager=eager)
+    return done
+
+
+def _sync(
+    project_id: uuid.UUID,
+    *,
+    progress: Callable[[int, int], None] | None = None,
+    own_run: uuid.UUID | None = None,
+    eager: bool = False,
+) -> tuple[Materialised | None, bool]:
+    """`ensure_current`, also reporting whether the sync was held, by another live run
+    or a pending publish, with the workdir below the snapshot."""
     from pypsa_app.backend.database import new_session  # noqa: PLC0415
 
     shared = bucket()
     if shared is None:
-        return None
+        return None, False
     with new_session() as db:
         project = db.get(Project, project_id)
         if (
@@ -441,23 +434,22 @@ def ensure_current(
             or project.path is not None
             or project.snapshot_version is None
         ):
-            return None
+            return None, False
         version = project.snapshot_version
         workdir = project_dir(project)
     if _marker_version(workdir) == version and not (eager and _has_dangling(workdir)):
-        return None
+        return None, False
     with workdir_lock(project_id):
-        done = _materialise_locked(
+        done, held = _materialise_locked(
             project_id, shared, workdir, progress, own_run, eager=eager
         )
-    if done is None:
-        return None
-    logger.info(
-        "Materialised snapshot %s",
-        _marker_version(workdir),
-        extra={"project_id": str(project_id), "fetched": done.fetched},
-    )
-    return done
+    if done is not None:
+        logger.info(
+            "Materialised snapshot %s",
+            _marker_version(workdir),
+            extra={"project_id": str(project_id), "fetched": done.fetched},
+        )
+    return done, held
 
 
 def _materialise_locked(
@@ -468,19 +460,21 @@ def _materialise_locked(
     own_run: uuid.UUID | None,
     *,
     eager: bool = False,
-) -> Materialised | None:
+) -> tuple[Materialised | None, bool]:
+    """Materialise under the workdir lock; the flag is whether a hold left the workdir
+    below the snapshot."""
     from pypsa_app.backend.database import new_session  # noqa: PLC0415
 
     with new_session() as db:
         project = db.get(Project, project_id)
         if project is None or project.snapshot_version is None:
-            return None
+            return None, False
         version = project.snapshot_version
         marker = _marker_version(workdir)
         if marker is not None and (
             marker > version or (marker == version and not eager)
         ):
-            return None
+            return None, False
         live = live_run(db, project)
         busy = live is not None and live.id != own_run
         pending = db.scalar(
@@ -489,18 +483,19 @@ def _materialise_locked(
             .limit(1)
         )
     hold = busy or (pending is not None and workdir.is_dir())
+    held = hold and (marker is None or marker < version)
     if hold and not eager:
-        return None
+        return None, held
     store = HubStore(new_session, shared, project_id)
     if hold:
         # The tree must not be relinked, so only the tier is filled.
         fetched = fetch_lazy(workdir, Path(tier_root(str(store_dir()))), store)
-        return Materialised(0, 0, fetched) if fetched else None
+        return (Materialised(0, 0, fetched) if fetched else None), held
     snap = store.snapshot(version)
     if snap is None:
-        return None
+        return None, False
     min_bytes = settings.store_lazy_min_bytes
-    return materialise(
+    done = materialise(
         snap,
         workdir,
         Path(tier_root(str(store_dir()))),
@@ -508,6 +503,7 @@ def _materialise_locked(
         progress=progress,
         lazy=None if eager else (lambda row: row.size >= min_bytes),
     )
+    return done, False
 
 
 def materialise_all() -> int:

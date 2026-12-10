@@ -153,7 +153,10 @@ def test_a_marker_newer_than_the_snapshot_is_not_rebuilt_over(world) -> None:
     put_file(project, "a.txt", b"newer")
     hub._write_marker(root, v1 + 1)
 
-    assert hub._materialise_locked(project.id, hub.bucket(), root, None, None) is None
+    assert hub._materialise_locked(project.id, hub.bucket(), root, None, None) == (
+        None,
+        False,
+    )
 
     assert (root / "a.txt").read_bytes() == b"newer"
 
