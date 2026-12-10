@@ -11,7 +11,9 @@ only other terminal writers.
 A cancel request is the ``cancel_requested`` flag on the run's open job row, read on
 every monitor tick and during the busy poll, and a row settled by anyone else also stops
 the job. ``WorkerStopping`` leaves the job live and the row untouched for the adopting
-worker, which resumes at ``monitor`` from the app-side console offset.
+worker, which resumes at ``monitor`` from the app-side console offset. A stop the
+backend never confirms is handed to a ``stop`` job, which keeps cancelling and metering
+the job after the row settles.
 """
 
 from __future__ import annotations
@@ -625,8 +627,9 @@ async def _record_usage(
     *,
     timing: Timing,
     final: bool = False,
-) -> None:
-    """Meter the job's cumulative usage into `db`, a backend error only logged."""
+) -> bool:
+    """Meter the job's cumulative usage into `db`, False on a backend error, which is
+    only logged."""
     if run_meter(run.backend) is Meter.COMPUTE:
         try:
             samples = await backend.usage(
@@ -636,10 +639,11 @@ async def _record_usage(
             logger.warning(
                 "usage metering failed for run %s", spec.run_id, exc_info=True
             )
-            return
+            return False
     else:
         samples = vm_usage(run, timing.now())
     record_run_samples(db, run, samples)
+    return True
 
 
 def _stop_requested(run_id: uuid.UUID) -> RuntimeError | None:
@@ -661,19 +665,32 @@ def _stop_requested(run_id: uuid.UUID) -> RuntimeError | None:
 
 
 async def _best_effort_cancel(spec: RunSpec, backend: ComputeBackend) -> bool:
-    """Ask the backend to stop the job, swallowing (and logging) failure.
+    """Ask the backend to stop the job, False when the stop is unconfirmed, the failure
+    logged.
 
     True when the cancel came back, which `ComputeBackend.cancel` does only once the
-    job is terminal.
+    job is terminal, and a job the backend does not know is not running either.
     """
     try:
         await backend.cancel(str(spec.run_id), str(spec.workdir))
+    except NotFoundError:
+        return True
     except DomainError:
         logger.warning(
             "Best-effort cancel failed for run %s", spec.run_id, exc_info=True
         )
         return False
     return True
+
+
+def _hand_over_stop(db: Session, run_id: uuid.UUID) -> None:
+    """Open a `stop` job that retries the cancel and meters the job until it ends,
+    since the run settles terminal and nothing else watches it then. The caller
+    commits, in the transaction of the final sample, so no stop attempt samples
+    against a total that sample has yet to raise.
+    """
+    jobs.enqueue(db, "stop", run_id, group_key=f"run:{run_id}", wake=True)
+    logger.warning("Run %s settles with its job unconfirmed stopped", run_id)
 
 
 class _Ending(Enum):
@@ -726,6 +743,7 @@ class _Outcome:
                 exit_code=0,
                 from_job=True,
                 telemetry_missing=missing,
+                stop_job=result.needs_stop,
             )
         if status.exit_code is not None:
             reason = status.reason or REASON_NONZERO_EXIT.format(code=status.exit_code)
@@ -735,6 +753,7 @@ class _Outcome:
                 reason=reason,
                 from_job=True,
                 telemetry_missing=missing,
+                stop_job=result.needs_stop,
             )
         return cls(
             RunStatus.FAILED,
@@ -996,15 +1015,27 @@ async def _epilogue(
             # meters up to now without a cutoff an adopter could not move.
             if stopped:
                 _stamp_stop(db, run, timing)
-            await _record_usage(
-                db,
-                run,
-                backend,
-                spec,
-                timing=timing,
-                final=True,
-            )
-            db.commit()
+            try:
+                await _record_usage(
+                    db,
+                    run,
+                    backend,
+                    spec,
+                    timing=timing,
+                    final=True,
+                )
+            except WorkerStopping:
+                # A row settled elsewhere is skipped on adoption, so the stop job
+                # must commit before the stop propagates.
+                if not stopped:
+                    db.rollback()
+                    with stop_deferred():
+                        _hand_over_stop(db, spec.run_id)
+                        db.commit()
+                raise
+        if not stopped:
+            _hand_over_stop(db, spec.run_id)
+        db.commit()
         if outcome.status is RunStatus.CANCELLED and outcome.reason is None:
             job = jobs.open_job(db, "run", spec.run_id)
             if job is not None and job.cancel_reason is not None:

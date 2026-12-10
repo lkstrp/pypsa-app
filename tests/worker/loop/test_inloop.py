@@ -71,6 +71,7 @@ async def test_a_worker_without_a_runner_never_claims_the_kind(engine_db) -> Non
         "fill",
         "publish",
         "proposal",
+        "stop",
     }
 
     async with _running(worker):
