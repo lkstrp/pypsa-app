@@ -9,7 +9,7 @@ import sqlalchemy as sa
 
 from pypsa_app.backend import jobs
 from pypsa_app.backend.jobs import TASK_ATTEMPTS_CAP, Outcome
-from pypsa_app.backend.models import Job, Run, StudyRun
+from pypsa_app.backend.models import Job, Run, RunStatus, StudyRun
 from pypsa_app.backend.services.projects import publish as hub
 from pypsa_app.backend.workdir.paths import project_dir
 from pypsa_app.worker.jobs import proposal as job
@@ -193,3 +193,58 @@ def test_a_backendless_run_closes_the_job_and_queues_the_settlement(world) -> No
     assert _open_settles(db, run) == 1
     db.expire_all()
     assert db.get(Run, run.id).published is None
+
+
+def _held_by_a_queued_run(db: Session, project: Project, **kwargs: object):
+    """A completed run with a delivered proposal whose snapshot v2 the workdir, still
+    at v1, cannot take because another run is queued on the project."""
+    put_file(project, "a.txt", b"a")
+    hub.publish_project(project.id)
+    put_file(project, "results/out.csv", b"1\n")
+    hub.publish_project(project.id)
+    workdir = project_dir(project)
+    (workdir / "results/out.csv").unlink()
+    hub._write_marker(workdir, 1)
+    fake, run = _unpublished(db, project, "delivered", **kwargs)
+    run.status = RunStatus.COMPLETED
+    db.commit()
+    other = _queued_run(db, project, _backend(db))
+    return fake, run, other, workdir
+
+
+def test_a_sync_held_by_a_queued_run_keeps_the_job_open(world) -> None:
+    db, project, _bkt = world
+    _fake, run, _other, workdir = _held_by_a_queued_run(db, project)
+
+    assert hub.settle_run_version(run.id) is False
+    assert job.entry(run.id) == Outcome.FAILED
+    assert hub._marker_version(workdir) == 1
+
+
+def test_the_job_settles_once_the_held_sync_is_free(world) -> None:
+    db, project, _bkt = world
+    _fake, run, other, workdir = _held_by_a_queued_run(db, project)
+    assert job.entry(run.id) == Outcome.FAILED
+
+    other.status = RunStatus.COMPLETED
+    run.published = True
+    db.commit()
+
+    assert job.entry(run.id) == Outcome.SETTLED
+    assert (workdir / "results/out.csv").read_bytes() == b"1\n"
+
+
+def test_a_held_sync_defers_the_study_settlement_until_it_frees(world) -> None:
+    db, project, _bkt = world
+    _fake, run, other, _workdir = _held_by_a_queued_run(
+        db, project, study_id=study_of(db, project).id
+    )
+
+    assert job.entry(run.id) == Outcome.FAILED
+    assert _open_settles(db, run) == 0
+
+    other.status = RunStatus.COMPLETED
+    db.commit()
+
+    assert job.entry(run.id) == Outcome.SETTLED
+    assert _open_settles(db, run) == 1

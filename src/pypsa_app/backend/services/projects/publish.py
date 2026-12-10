@@ -238,9 +238,13 @@ def request_publish(
     )
 
 
-def settle_run_version(run_id: uuid.UUID) -> None:
+def settle_run_version(run_id: uuid.UUID) -> bool:
     """Bring the hub's workdir to the version a delivered proposal wrote and convert
-    the run's networks, so the hub's view and records show the run's files."""
+    the run's networks, so the hub's view and records show the run's files.
+
+    Returns False when the sync is held, by another live run or a pending publish,
+    and the workdir still lags the snapshot; the networks are then left unconverted.
+    """
     from pypsa_app.backend.database import new_session  # noqa: PLC0415
     from pypsa_app.backend.services.networks.reconcile import (  # noqa: PLC0415
         reconcile,
@@ -249,11 +253,34 @@ def settle_run_version(run_id: uuid.UUID) -> None:
     with new_session() as db:
         run = db.get(Run, run_id)
         if run is None:
-            return
+            return True
         project = run.project
         db.expunge_all()
     ensure_current(project.id, own_run=run_id)
+    if _lags_snapshot(project.id):
+        return False
     reconcile(project, run=run)
+    return True
+
+
+def _lags_snapshot(project_id: uuid.UUID) -> bool:
+    """Whether a hub-materialised workdir sits below the project's current snapshot."""
+    from pypsa_app.backend.database import new_session  # noqa: PLC0415
+
+    if bucket() is None:
+        return False
+    with new_session() as db:
+        project = db.get(Project, project_id)
+        if (
+            project is None
+            or project.path is not None
+            or project.snapshot_version is None
+        ):
+            return False
+        version = project.snapshot_version
+        workdir = project_dir(project)
+    marker = _marker_version(workdir)
+    return marker is None or marker < version
 
 
 def publish_project(

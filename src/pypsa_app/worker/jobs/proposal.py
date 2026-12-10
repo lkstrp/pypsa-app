@@ -42,6 +42,13 @@ async def _deliver(
         await backend.stop()
 
 
+def _settle(run_id: uuid.UUID) -> int:
+    """Close the job once the workdir holds the run's snapshot, else stay open."""
+    if not settle_run_version(run_id):
+        return jobs.Outcome.FAILED
+    return _close(run_id)
+
+
 def _close(run_id: uuid.UUID) -> int:
     """Close the job and queue the study settlement `finalize` left to it."""
     with new_session() as db:
@@ -82,9 +89,9 @@ def _outcome(run_id: uuid.UUID) -> int:
                 if row is not None:
                     row.published = None
                 db.commit()
-    # Also when the proposal landed through another path before this job ran.
+    # Also when an earlier attempt whose sync was held, or another path, delivered it.
     if published:
-        settle_run_version(run_id)
+        return _settle(run_id)
     return _close(run_id)
 
 
