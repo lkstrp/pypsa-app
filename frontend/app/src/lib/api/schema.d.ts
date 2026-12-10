@@ -7016,6 +7016,11 @@ export interface components {
                 [key: string]: ("mean" | "sum" | "first") | number | string;
             };
             /**
+             * Scale
+             * @description Multiply every value, e.g. 0.001 to draw EUR/MW as EUR/kW.
+             */
+            scale?: number | null;
+            /**
              * Series
              * @description The column splitting series.
              */

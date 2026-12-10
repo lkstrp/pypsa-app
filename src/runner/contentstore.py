@@ -12,6 +12,8 @@ import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING, BinaryIO, Protocol, Self
 
+from runner.plugin.pypsa_app_snapshot.uses import touch_use
+
 if TYPE_CHECKING:
     from collections.abc import Callable
     from types import TracebackType
@@ -134,10 +136,15 @@ class DirectoryStore:
 
     def local_path(self, digest: str) -> Path:
         _check(digest)
+        touch_use(self.root, digest)
+        return self._object(digest)
+
+    def _object(self, digest: str) -> Path:
+        _check(digest)
         return self.root / "objects" / digest[:2] / digest
 
     def has(self, digest: str) -> bool:
-        return self.local_path(digest).is_file()
+        return self._object(digest).is_file()
 
     @property
     def shared(self) -> bool:
@@ -148,7 +155,7 @@ class DirectoryStore:
 
     def size(self, digest: str) -> int | None:
         try:
-            return self.local_path(digest).stat().st_size
+            return self._object(digest).stat().st_size
         except FileNotFoundError:
             return None
 
@@ -162,7 +169,7 @@ class DirectoryStore:
             os.fsync(f.fileno())
         if expect is not None and digest != expect:
             return digest
-        final = self.local_path(digest)
+        final = self._object(digest)
         if final.is_file():
             src.unlink()
             return digest
@@ -177,6 +184,12 @@ class DirectoryStore:
         return digest
 
     def put(self, src: Path, *, move: bool = False, expect: str | None = None) -> str:
+        digest = self._put(src, move=move, expect=expect)
+        if expect is None or digest == expect:
+            touch_use(self.root, digest)
+        return digest
+
+    def _put(self, src: Path, *, move: bool, expect: str | None) -> str:
         if move and (digest := self._put_move(src, expect)) is not None:
             return digest
         objects = self.root / "objects"
@@ -190,7 +203,7 @@ class DirectoryStore:
                 digest = stream_digest(f, out.write)
                 out.flush()
                 os.fsync(out.fileno())
-            final = self.local_path(digest)
+            final = self._object(digest)
             if expect is not None and digest != expect:
                 tmp.unlink()
                 return digest
@@ -209,11 +222,12 @@ class DirectoryStore:
         return digest
 
     def begin(self, digest: str, *, wait: bool = True) -> Fill | Busy | None:
-        final = self.local_path(digest)
+        final = self._object(digest)
         marker = final.parent / f"{digest}.partial"
         marker.parent.mkdir(parents=True, exist_ok=True)
         while True:
             if final.is_file():
+                touch_use(self.root, digest)
                 return None
             fd = os.open(marker, os.O_RDWR | os.O_CREAT, 0o644)
             try:
@@ -234,5 +248,6 @@ class DirectoryStore:
                 with contextlib.suppress(FileNotFoundError):
                     marker.unlink()
                 os.close(fd)
+                touch_use(self.root, digest)
                 return None
             return Fill(marker, fd)

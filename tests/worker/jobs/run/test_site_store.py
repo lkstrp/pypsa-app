@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import shutil
 from typing import TYPE_CHECKING
 
 import pytest
@@ -9,6 +10,8 @@ import sqlalchemy as sa
 
 from pypsa_app.backend.models import Job, Project, Run, RunStatus, StorePublishRequest
 from pypsa_app.backend.services.projects import publish as hub
+from pypsa_app.backend.services.runs import storage
+from pypsa_app.backend.services.runs.logs import console_text
 from pypsa_app.backend.services.store.snapshots import current_files
 from pypsa_app.backend.settings import settings
 from pypsa_app.worker.jobs import run as run_job
@@ -161,3 +164,42 @@ async def test_without_a_bucket_collect_still_runs(local_world) -> None:
     assert len(fake.collected) == 1
     assert fake.proposals == []
     assert fake.created[0][1].site_store is None
+
+
+async def test_a_settled_run_keeps_its_console_log_in_the_bucket(world) -> None:
+    db, project, bkt = world
+    install_fake_backend(
+        FakeComputeBackend([EXITED], console=["hello\nworld\n"], shares_storage=False)
+    )
+    run = _queued_run(db, project, _backend(db), pull=["results/**"])
+
+    await _execute(run)
+
+    db.expire_all()
+    digest = db.get(Run, run.id).log_hash
+    assert digest is not None
+    assert bkt.head_blob(digest) == len(b"hello\nworld\n")
+    shutil.rmtree(storage.run_dir(run.id))
+    assert b"".join([c async for c in console_text(run.id)]) == b"hello\nworld\n"
+
+
+async def test_a_failed_log_upload_leaves_the_run_settled(
+    world, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db, project, bkt = world
+    install_fake_backend(
+        FakeComputeBackend([EXITED], console=["x\n"], shares_storage=False)
+    )
+    run = _queued_run(db, project, _backend(db), pull=["results/**"])
+
+    def boom(*_a: object, **_k: object) -> None:
+        msg = "bucket down"
+        raise RuntimeError(msg)
+
+    monkeypatch.setattr(bkt, "head_blob", boom)
+    await _execute(run)
+
+    db.expire_all()
+    row = db.get(Run, run.id)
+    assert row.status is RunStatus.COMPLETED
+    assert row.log_hash is None

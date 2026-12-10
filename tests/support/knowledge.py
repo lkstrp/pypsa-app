@@ -39,3 +39,29 @@ def two_model_tree(tmp_path: Path) -> Path:
         .replace("alpha.git", "beta.git")
     )
     return root
+
+
+METHOD_SCRIPT = '''"""The fixture program of a method: only what it reads and writes."""
+
+INPUTS: dict[str, str] = {
+    "site_heat": "site.heat_mw: the heat the site needs, MW.",
+    "hp_cop": "tech.hp_cop: heat out per electricity in.",
+    "loan": "fin.loan_share: the share of the cost a loan pays.",
+    "support": "support.kind: the support scheme that applies.",
+}
+QUANTITIES: tuple[str, ...] = ("system-cost",)
+OUTPUTS: dict[str, tuple[str, ...]] = {
+    "verdict.csv": ("metric", "value"),
+    "cash_flow.csv": ("case", "year", "total"),
+}
+'''
+
+
+def add_method_script(root: Path, method: str = "flat") -> str:
+    """Put `METHOD_SCRIPT` beside a general method card of `root`; its file name."""
+    name = f"{method}_program.py"
+    base = root / "general" / "methods"
+    (base / name).write_text(METHOD_SCRIPT)
+    card = base / f"{method}.md"
+    card.write_text(card.read_text().replace("\nid:", f"\nscript: {name}\nid:", 1))
+    return name

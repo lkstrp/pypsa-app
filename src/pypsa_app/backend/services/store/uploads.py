@@ -6,6 +6,7 @@ once the joined parts hash to the blob's sha256.
 """
 
 import hashlib
+import uuid
 
 from sqlalchemy.orm import Session
 
@@ -21,6 +22,7 @@ from pypsa_app.backend.schemas.store import (
     UploadSingle,
 )
 from pypsa_app.backend.services.store import access
+from pypsa_app.backend.services.store.pending import record_pending
 from pypsa_app.backend.services.store.pointers import is_published
 from pypsa_app.backend.settings import settings
 
@@ -54,31 +56,42 @@ def _check_part_layout(size: int, hashes: list[str]) -> None:
 
 
 def request_upload(
-    db: Session, req: UploadRequest
+    db: Session, req: UploadRequest, run_id: uuid.UUID | None = None
 ) -> UploadPresent | UploadSingle | UploadChunked:
     """How the caller should get this blob into the bucket."""
     bucket = access.require_bucket()
     stored = bucket.head_blob(req.hash)
     if stored == req.size:
+        if run_id is not None:
+            # Keeps a blob nothing names yet from the collector until the commit.
+            record_pending(db, [req.hash], run_id)
         return UploadPresent()
     if stored is not None and is_published(db, req.hash):
         raise UnprocessableError(_PUBLISHED)
     part_size = settings.store_part_size
     if req.size > part_size:
         return UploadChunked(part_size=part_size)
-    return UploadSingle(url=bucket.presign_put(req.hash))
+    url = bucket.presign_put(req.hash)
+    if run_id is not None:
+        record_pending(db, [req.hash], run_id)
+    return UploadSingle(url=url)
 
 
-def request_part_urls(req: UploadParts) -> UploadPartUrls:
-    """A presigned PUT for each part the bucket does not hold yet."""
+def request_part_urls(
+    db: Session, req: UploadParts, run_id: uuid.UUID | None = None
+) -> UploadPartUrls:
+    """A presigned PUT for each part the bucket does not hold yet.
+
+    A run caller gets a pending row for the blob and each part, signed or present.
+    """
     bucket = access.require_bucket()
     _check_part_layout(req.size, req.parts)
-    return UploadPartUrls(
-        urls=[
-            None if bucket.head(h) is not None else bucket.presign_put(h)
-            for h in req.parts
-        ]
-    )
+    urls = [
+        None if bucket.head(h) is not None else bucket.presign_put(h) for h in req.parts
+    ]
+    if run_id is not None:
+        record_pending(db, [req.hash, *req.parts], run_id)
+    return UploadPartUrls(urls=urls)
 
 
 def complete_upload(db: Session, req: UploadComplete) -> UploadPresent:

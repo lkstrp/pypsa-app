@@ -192,15 +192,18 @@ export function compileSankey(payload: PayloadOf<"sankey">, options: CompileOpti
     },
     emphasis: {
       focus: "adjacency",
-      // The hover card letters the whole name on one line.
-      label: {
-        formatter: stackedAmountLabel(nameOf, unit),
-        width: undefined,
-        backgroundColor: palette.theme.surface,
-        borderColor: palette.theme.ink,
-        borderWidth: 1,
-        padding: [2, 5],
-      },
+      // A clipped name gets a hover card that letters it whole. A fitted label has none: the hover
+      // state cannot drop the label's width, so the card would span the column pitch (the whole
+      // diagram with two columns), and the tooltip names the node in full.
+      ...(!fitted && {
+        label: {
+          formatter: stackedAmountLabel(nameOf, unit),
+          backgroundColor: palette.theme.surface,
+          borderColor: palette.theme.ink,
+          borderWidth: 1,
+          padding: [2, 5],
+        },
+      }),
     },
   }
   const option = applyTheme(
