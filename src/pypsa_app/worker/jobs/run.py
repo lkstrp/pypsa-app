@@ -681,13 +681,13 @@ async def _best_effort_cancel(spec: RunSpec, backend: ComputeBackend) -> bool:
     return True
 
 
-def _hand_over_stop(run_id: uuid.UUID) -> None:
+def _hand_over_stop(db: Session, run_id: uuid.UUID) -> None:
     """Open a `stop` job that retries the cancel and meters the job until it ends,
-    since the run settles terminal and nothing else watches it then.
+    since the run settles terminal and nothing else watches it then. The caller
+    commits, in the transaction of the final sample, so no stop attempt samples
+    against a total that sample has yet to raise.
     """
-    with new_session() as db:
-        jobs.enqueue(db, "stop", run_id, group_key=f"run:{run_id}", wake=True)
-        db.commit()
+    jobs.enqueue(db, "stop", run_id, group_key=f"run:{run_id}", wake=True)
     logger.warning("Run %s settles with its job unconfirmed stopped", run_id)
 
 
@@ -1005,8 +1005,6 @@ async def _epilogue(
     if outcome.ending is not _Ending.SETTLE:
         return None
     stopped = not outcome.stop_job or await _best_effort_cancel(spec, backend)
-    if not stopped:
-        _hand_over_stop(spec.run_id)
     # Before `finalize`, whose pull and teardown outlive what the final sample reads.
     with new_session() as db:
         run = db.get(Run, spec.run_id)
@@ -1023,7 +1021,9 @@ async def _epilogue(
                 timing=timing,
                 final=True,
             )
-            db.commit()
+        if not stopped:
+            _hand_over_stop(db, spec.run_id)
+        db.commit()
         if outcome.status is RunStatus.CANCELLED and outcome.reason is None:
             job = jobs.open_job(db, "run", spec.run_id)
             if job is not None and job.cancel_reason is not None:

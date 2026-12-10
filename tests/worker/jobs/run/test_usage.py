@@ -507,6 +507,41 @@ async def test_an_unconfirmed_cancel_hands_the_job_to_a_stop_job(db: Session) ->
         assert jobs.open_job(peek, "stop", run.id) is not None
 
 
+async def test_the_stop_job_opens_with_the_final_sample_not_before(
+    db: Session,
+) -> None:
+    run = _run(db)
+    clock = FakeClock()
+    fake = _RouteCancelsAfterFirstTick([RUNNING], run.id)
+    fake.usage_samples = [[_sample(90.0)]]
+
+    async def unreachable_cancel(job_id: str, workdir: str) -> JobStatusResponse:
+        fake.cancelled.append(job_id)
+        raise UnavailableError("exec host unreachable")
+
+    fake.cancel = unreachable_cancel
+    sampled = fake.usage
+    visible_at_final: list[bool] = []
+
+    async def peeking_usage(
+        job_id: str, workdir: str, *, final: bool = False
+    ) -> list[UsageSample]:
+        if final:
+            with new_session() as peek:
+                visible_at_final.append(jobs.open_job(peek, "stop", run.id) is not None)
+        return await sampled(job_id, workdir, final=final)
+
+    fake.usage = peeking_usage
+    install_fake_backend(fake)
+
+    await _execute(run, fast_timing(clock, monitor_interval=10.0))
+
+    # A stop worker could otherwise sample concurrently with the final one.
+    assert visible_at_final == [False]
+    with new_session() as peek:
+        assert jobs.open_job(peek, "stop", run.id) is not None
+
+
 async def test_a_confirmed_cancel_opens_no_stop_job(db: Session) -> None:
     run = _run(db, backend_type=BackendType.LOCAL)
     clock = FakeClock()
