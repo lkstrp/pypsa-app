@@ -16,7 +16,8 @@
    "series": "series",
    "series_specs": {},
    "time": false,
-   "x": "hour"
+   "x": "hour",
+   "x_order": null
   },
   "kind": "table",
   "rows": [

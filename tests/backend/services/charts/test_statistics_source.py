@@ -74,6 +74,7 @@ def encoding(**fields: Any) -> dict[str, Any]:
         "time": False,
         "facet": None,
         "facet_axes": "shared",
+        "x_order": None,
         "series_specs": {},
         "reference_lines": [],
         "layout": "overlay",
@@ -815,3 +816,53 @@ def test_sector_facet_renders_own_axes(stats_fixtures: FixtureStore) -> None:
     # unfiltered, the buses' unit is unknown, so none is guessed
     assert payload["unit"] is None
     assert set(column(payload, "sector")) == {"Power", "Hydrogen"}
+
+
+def test_emissions_arrange_sources_then_removals_with_pools() -> None:
+    values = {
+        "gas": 100.0,
+        "coal": 300.0,
+        "oil": 3.0,
+        "lignite": 2.0,
+        "peat": 0.1,
+        "DAC": -50.0,
+        "biomass CC": -80.0,
+        "noise": 1e-12,
+    }
+    bars, notes = statistics_source.arrange_emissions(values, "t_co2")
+    assert bars == [
+        ("coal", 300.0),
+        ("gas", 100.0),
+        ("other sources", 5.1),
+        ("biomass CC", -80.0),
+        ("DAC", -50.0),
+    ]
+    assert notes[0].startswith("net ")
+    assert "emitted" in notes[0]
+    assert "removed" in notes[0]
+    assert any(
+        "3 sources under 1% of the gross pooled as other sources" in n for n in notes
+    )
+
+
+def test_emissions_without_removals_note_the_total() -> None:
+    bars, notes = statistics_source.arrange_emissions({"gas": 10.0}, "t_co2")
+    assert bars == [("gas", 10.0)]
+    assert notes == ["10 t CO₂ emitted in total"]
+    assert statistics_source.arrange_emissions({"gas": 0.0}, "t_co2") == ([], [])
+
+
+def test_emissions_chart_carries_its_order(stats_fixtures: FixtureStore) -> None:
+    payload = render_form(
+        stats_fixtures,
+        "ac_dc_meshed",
+        "bar",
+        {"metric": "emissions", "groupby": ["carrier"]},
+    )
+    enc = payload["data"]["encoding"]
+    assert enc["x"] == "carrier"
+    assert enc["x_order"] == column(payload, "carrier")
+    values = column(payload, "value")
+    signs = [v > 0 for v in values]
+    assert signs == sorted(signs, reverse=True)
+    assert any("emitted" in n for n in payload["notes"])

@@ -7,6 +7,7 @@ import re
 from typing import TYPE_CHECKING, Final
 
 import numpy as np
+import pandas as pd
 
 from pypsa_app.backend.errors import UnprocessableError
 from pypsa_app.backend.schemas.charts import (
@@ -29,6 +30,8 @@ from pypsa_app.backend.services.charts.encoding import (
 )
 from pypsa_app.backend.services.charts.limits import require_within_row_limit
 from pypsa_app.backend.services.charts.lint import table_lint
+from pypsa_app.backend.services.charts.profile import record_profile
+from pypsa_app.backend.services.charts.quantity import format_quantity
 from pypsa_app.backend.services.charts.sectors import OTHER as NO_SECTOR
 from pypsa_app.backend.services.charts.sectors import SECTORS, sector_of
 from pypsa_app.backend.services.charts.titles import default_title
@@ -44,8 +47,6 @@ from recordstats import (
 if TYPE_CHECKING:
     from collections.abc import Sequence
     from pathlib import Path
-
-    import pandas as pd
 
     from pypsa_app.backend.services.charts.bind import Bound
 
@@ -63,6 +64,12 @@ MAX_AREA_POINTS: Final = 1000
 _ENERGY: Final = re.compile(r"^([kMGTP]?)Wh(.*)$")
 # Time modes that leave a flow as power: raw dispatch, or its weighted mean.
 _POWER_MODES: Final = frozenset({"none", "mean"})
+# Emissions: the pools the small sources and removals are summed into, the
+# share of the gross under which one is small, and the float-noise floor.
+OTHER_SOURCES: Final = "other sources"
+OTHER_REMOVALS: Final = "other removals"
+EMISSIONS_POOL: Final = 0.01
+_EMISSIONS_NOISE: Final = 1e-9
 
 
 def compute_encoded(
@@ -183,6 +190,98 @@ def check_area_points(form: str, frame: pd.DataFrame, enc: Encoding) -> None:
         raise UnprocessableError(msg)
 
 
+def _pool(
+    side: list[tuple[str, float]], floor: float, other: str, word: str, unit: str | None
+) -> tuple[list[tuple[str, float]], str | None]:
+    """`side` with its members under `floor` pooled as `other` (left out when
+    even the pool stays under it), and a note on what was pooled."""
+    kept = [(c, v) for c, v in side if abs(v) >= floor]
+    small = [(c, v) for c, v in side if abs(v) < floor]
+    if not small:
+        return kept, None
+    pooled = sum(v for _, v in small)
+    share = f"{EMISSIONS_POOL:.0%}"
+    amount = format_quantity(abs(pooled), unit)
+    if abs(pooled) >= floor:
+        note = (
+            f"{len(small)} {word} under {share} of the gross pooled as "
+            f"{other} ({amount})"
+        )
+        return [*kept, (other, pooled)], note
+    note = f"{len(small)} {word} under {share} of the gross left out ({amount})"
+    return kept, note
+
+
+def arrange_emissions(
+    values: dict[str, float], unit: str | None
+) -> tuple[list[tuple[str, float]], list[str]]:
+    """One panel's emissions as bars: sources largest first, then removals
+    largest first, the small ones of each side pooled; and the notes, the net
+    first. Float noise is dropped."""
+    total = sum(abs(v) for v in values.values())
+    live = {c: v for c, v in values.items() if abs(v) >= _EMISSIONS_NOISE * total}
+    sources = sorted(((c, v) for c, v in live.items() if v > 0), key=lambda cv: -cv[1])
+    removals = sorted(((c, v) for c, v in live.items() if v < 0), key=lambda cv: cv[1])
+    if not sources and not removals:
+        return [], []
+    gross = sum(v for _, v in sources)
+    removed = -sum(v for _, v in removals)
+    floor = EMISSIONS_POOL * (gross or removed)
+    kept_sources, source_note = _pool(sources, floor, OTHER_SOURCES, "sources", unit)
+    kept_removals, removal_note = _pool(
+        removals, floor, OTHER_REMOVALS, "removals", unit
+    )
+    head = (
+        f"net {format_quantity(gross - removed, unit)}: "
+        f"{format_quantity(gross, unit)} emitted, "
+        f"{format_quantity(removed, unit)} removed"
+        if removals
+        else f"{format_quantity(gross, unit)} emitted in total"
+    )
+    notes = [head, *(n for n in (source_note, removal_note) if n)]
+    return [*kept_sources, *kept_removals], notes
+
+
+def _emissions_bars(
+    frame: pd.DataFrame, enc: Encoding, unit: str | None
+) -> tuple[pd.DataFrame, list[str]]:
+    """Emissions by carrier as sources, then removals, per panel; `enc.x_order`
+    is set to sources by size, then removals, each side's pool last."""
+    x, facet = enc.x, enc.facet
+    assert x is not None  # noqa: S101 the caller checked
+    panels = (
+        [(None, frame)]
+        if facet is None
+        else [(str(k), part) for k, part in frame.groupby(facet, sort=False)]
+    )
+    rows: list[dict[str, object]] = []
+    notes: list[str] = []
+    for key, part in panels:
+        values: dict[str, float] = {}
+        for carrier, value in zip(part[x], part[VALUE], strict=True):
+            if value == value:  # noqa: PLR0124 not NaN
+                values[str(carrier)] = values.get(str(carrier), 0.0) + float(value)
+        bars, panel_notes = arrange_emissions(values, unit)
+        prefix = "" if key is None else f"{key}: "
+        notes.extend(prefix + n for n in panel_notes)
+        rows.extend(
+            {**({facet: key} if facet else {}), x: c, VALUE: v} for c, v in bars
+        )
+    if not rows:
+        msg = "nothing was emitted or removed"
+        raise UnprocessableError(msg)
+    out = pd.DataFrame(rows, columns=[c for c in (facet, x, VALUE) if c])
+    totals = out.groupby(x, sort=False)[VALUE].sum()
+    pools = (OTHER_SOURCES, OTHER_REMOVALS)
+    named = totals[~totals.index.isin(pools)]
+    up = named[named > 0].sort_values(ascending=False, kind="stable").index
+    down = named[named <= 0].sort_values(kind="stable").index
+    pooled_up = [OTHER_SOURCES] if OTHER_SOURCES in totals.index else []
+    pooled_down = [OTHER_REMOVALS] if OTHER_REMOVALS in totals.index else []
+    enc.x_order = [*map(str, up), *pooled_up, *map(str, down), *pooled_down]
+    return out, notes
+
+
 def _require_sortable_series(frame: pd.DataFrame, enc: Encoding) -> None:
     """A duration curve sorts each series by value, so one with no value at all
     is refused by name.
@@ -240,6 +339,18 @@ class StatisticsSource:
         check_area_points(form, frame, enc)
         if facet == SECTOR:
             enc.facet_axes = "own"
+        unit = power_unit(result.unit, params, enc)
+        if (
+            params.metric == "emissions"
+            and enc.x == "carrier"
+            and enc.series is None
+            and not enc.time
+        ):
+            frame, arranged = _emissions_bars(frame, enc, unit)
+            notes = [*notes, *arranged]
+            limit = record_profile(records[0]).co2_limit if len(records) == 1 else None
+            if limit is not None:
+                notes.append(f"the network caps CO2 at {format_quantity(limit, unit)}")
         if definition.marks is not None:
             enc.reference_lines = _mark_lines(definition.marks)
         used = {
@@ -251,7 +362,7 @@ class StatisticsSource:
         }
         return ChartPayload(
             data=table_data(frame, enc),
-            unit=power_unit(result.unit, params, enc),
+            unit=unit,
             notes=[*notes, *(n for n in result.notes if n not in notes)],
             carriers=carrier_styles(records, used),
         )

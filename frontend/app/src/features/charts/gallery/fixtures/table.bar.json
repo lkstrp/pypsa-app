@@ -14,7 +14,8 @@
    "series": null,
    "series_specs": {},
    "time": false,
-   "x": "technology"
+   "x": "technology",
+   "x_order": null
   },
   "kind": "table",
   "rows": [

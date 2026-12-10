@@ -4005,7 +4005,7 @@
     "type": "object"
    },
    "Encoding": {
-    "description": "Which table column sits on x, which splits series, whether x is time, and\nwhich column splits the chart into panels.\n\n`series_specs` is keyed by series value, `reference_lines` draws on the\nplot, and `layout` \"stacked\" puts primary-axis series in an upper grid and\nsecondary-axis series in a lower one sharing x. `facet_axes` \"own\" gives\neach panel its own value axis (panels of different sizes, such as sectors),\n\"shared\" one axis for all so the panels compare.",
+    "description": "Which table column sits on x, which splits series, whether x is time, and\nwhich column splits the chart into panels.\n\n`series_specs` is keyed by series value, `reference_lines` draws on the\nplot, and `layout` \"stacked\" puts primary-axis series in an upper grid and\nsecondary-axis series in a lower one sharing x. `facet_axes` \"own\" gives\neach panel its own value axis (panels of different sizes, such as sectors),\n\"shared\" one axis for all so the panels compare. `x_order` is the order\nthe source puts the x categories in (emissions: sources, then removals);\nNone leaves them in first-seen order.",
     "properties": {
      "facet": {
       "anyOf": [
@@ -4076,6 +4076,20 @@
        }
       ],
       "title": "X"
+     },
+     "x_order": {
+      "anyOf": [
+       {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "X Order"
      }
     },
     "title": "Encoding",

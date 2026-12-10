@@ -3899,7 +3899,9 @@ export interface components {
          *     plot, and `layout` "stacked" puts primary-axis series in an upper grid and
          *     secondary-axis series in a lower one sharing x. `facet_axes` "own" gives
          *     each panel its own value axis (panels of different sizes, such as sectors),
-         *     "shared" one axis for all so the panels compare.
+         *     "shared" one axis for all so the panels compare. `x_order` is the order
+         *     the source puts the x categories in (emissions: sources, then removals);
+         *     None leaves them in first-seen order.
          */
         Encoding: {
             /** Facet */
@@ -3931,6 +3933,8 @@ export interface components {
             time: boolean;
             /** X */
             x?: string | null;
+            /** X Order */
+            x_order?: string[] | null;
         };
         /** @enum {string} */
         FailureKind: "budget" | "provider" | "timeout" | "refused" | "workdir";
