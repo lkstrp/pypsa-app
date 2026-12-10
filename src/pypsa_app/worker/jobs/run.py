@@ -627,8 +627,9 @@ async def _record_usage(
     *,
     timing: Timing,
     final: bool = False,
-) -> None:
-    """Meter the job's cumulative usage into `db`, a backend error only logged."""
+) -> bool:
+    """Meter the job's cumulative usage into `db`, False on a backend error, which is
+    only logged."""
     if run_meter(run.backend) is Meter.COMPUTE:
         try:
             samples = await backend.usage(
@@ -638,10 +639,11 @@ async def _record_usage(
             logger.warning(
                 "usage metering failed for run %s", spec.run_id, exc_info=True
             )
-            return
+            return False
     else:
         samples = vm_usage(run, timing.now())
     record_run_samples(db, run, samples)
+    return True
 
 
 def _stop_requested(run_id: uuid.UUID) -> RuntimeError | None:

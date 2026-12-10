@@ -102,3 +102,22 @@ def test_a_deleted_run_closes_the_job(db: Session) -> None:
     assert job.entry(run.id) == Outcome.SETTLED
     assert not _open(run)
     assert fake.cancelled == []
+
+
+def test_a_failed_final_sample_keeps_the_job_open(db: Session) -> None:
+    run = _handed_over(db)
+    fake = install_fake_backend(FakeComputeBackend())
+
+    async def failing_usage(
+        job_id: str, workdir: str, *, final: bool = False
+    ) -> list[UsageSample]:
+        calls.append(final)
+        raise UnavailableError("accounting unreachable")
+
+    calls: list[bool] = []
+    fake.usage = failing_usage  # type: ignore[method-assign]
+
+    # The cancel landed, but the job stays open and retries after its backoff.
+    assert job.entry(run.id) == Outcome.FAILED
+    assert calls == [True]
+    assert _open(run)

@@ -3,7 +3,7 @@
 The run settles terminal all the same, so no monitor watches the job any more. Each
 attempt asks the backend to cancel again and meters the usage so far. An unconfirmed
 cancel exits failed and the worker retries after its backoff, until the backend
-confirms the stop or knows no such job, when the final sample closes the job.
+confirms the stop or knows no such job, when a recorded final sample closes the job.
 """
 
 from __future__ import annotations
@@ -34,23 +34,29 @@ logger = logging.getLogger(__name__)
 
 
 async def _attempt(spec: RunSpec) -> bool:
-    """Cancel the job and meter it, True once the stop is confirmed."""
+    """Cancel the job and meter it, True once the stop is confirmed and its final
+    sample recorded."""
     backend = _resolve_backend(spec.backend_id)
     try:
         stopped = await _best_effort_cancel(spec, backend)
+        sampled = True
         with new_session() as db:
             run = db.get(Run, spec.run_id)
             if run is not None:
                 # Only a confirmed stop closes the microVM's billing span.
                 if stopped:
                     _stamp_stop(db, run, REAL)
-                await _record_usage(db, run, backend, spec, timing=REAL, final=stopped)
-            if stopped:
+                sampled = await _record_usage(
+                    db, run, backend, spec, timing=REAL, final=stopped
+                )
+            # A failed final sample keeps the job, so a retry meters the tail.
+            done = stopped and sampled
+            if done:
                 jobs.mark_done(db, "stop", spec.run_id)
             db.commit()
     finally:
         await backend.stop()
-    return stopped
+    return done
 
 
 def _close(run_id: uuid.UUID) -> int:
