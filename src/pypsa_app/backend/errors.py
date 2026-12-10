@@ -54,6 +54,7 @@ class ErrorCode(StrEnum):
     FILE_FILLING = "file_filling"
     SNAPSHOT_CONFLICT = "snapshot_conflict"
     PUBLISH_PENDING = "publish_pending"
+    RECORD_CHANGED = "record_changed"
     BUDGET_EXHAUSTED = "budget_exhausted"
 
 

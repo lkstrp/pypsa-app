@@ -1476,7 +1476,8 @@ export interface paths {
          * @description One source's per-member (and, if time-varying, per-step) numbers.
          *
          *     `source` is a catalog entry's `ref`. `start`/`end` window the snapshots,
-         *     inclusive/exclusive.
+         *     inclusive/exclusive. With `version`, a record of another version answers
+         *     409 `record_changed` instead of values.
          */
         get: operations["get_network_map_values_api_v1_projects__project_id__networks_map_values_get"];
         put?: never;
@@ -9863,6 +9864,7 @@ export interface operations {
                 step?: components["schemas"]["Step"] | null;
                 start?: string | null;
                 end?: string | null;
+                version?: string | null;
                 /** @description The network record's path inside the project's workdir */
                 path: string;
             };

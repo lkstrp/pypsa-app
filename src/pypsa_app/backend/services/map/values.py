@@ -22,6 +22,7 @@ from pypsa_app.backend.services.map.catalog import (
     statistic_query,
 )
 from pypsa_app.backend.utils.serializers import clean_float
+from pypsa_app.backend.workdir.record import record_version, require_version
 from recordstats import (
     METRICS,
     STATIC_METRICS,
@@ -31,6 +32,7 @@ from recordstats import (
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from datetime import datetime
     from pathlib import Path
 
@@ -58,7 +60,7 @@ def parse_source(
     raise UnprocessableError(_SOURCE_FORM)
 
 
-def network_source_values(
+def network_source_values(  # noqa: PLR0913
     record_path: Path,
     bus_carrier: str | None,
     target: MapTarget,
@@ -67,19 +69,33 @@ def network_source_values(
     step: Step | None,
     start: datetime | None,
     end: datetime | None,
+    version: str | None = None,
+    version_of: Callable[[Path], str] = record_version,
 ) -> SourceValuesResponse:
-    """`source` over the members of `target`, per step when it varies in time."""
+    """`source` over the members of `target`, per step when it varies in time.
+
+    A `version` must hold both before and after the read, else
+    `RecordChangedError`: a record replaced mid-read could otherwise hand back
+    the new record's values under the old version. `version_of` reads the
+    record's version.
+    """
     parsed = parse_source(source)
+    if version is not None:
+        require_version(record_path, version, version_of)
     with open_record(record_path) as reader:
         reader.require_flat()
         resolved = resolve_carrier(reader, bus_carrier)
         if parsed[0] == "statistic":
-            return _statistic(
+            values = _statistic(
                 reader, resolved, target, parsed[1], step=step, start=start, end=end
             )
-        return _attribute(
-            reader, target, parsed[1], parsed[2], step=step, start=start, end=end
-        )
+        else:
+            values = _attribute(
+                reader, target, parsed[1], parsed[2], step=step, start=start, end=end
+            )
+    if version is not None:
+        require_version(record_path, version, version_of)
+    return values
 
 
 def _statistic(

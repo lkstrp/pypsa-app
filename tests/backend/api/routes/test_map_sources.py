@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import shutil
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
@@ -20,6 +21,7 @@ from pypsa_app.backend.services.map.catalog import (
 from pypsa_app.backend.services.map.values import (
     network_source_values,
 )
+from pypsa_app.backend.workdir.record import RecordChangedError, record_version
 from tests.backend.services.map.helpers import (
     _dispatch_network,
 )
@@ -144,6 +146,54 @@ def test_the_values_endpoint_passes_through_step_and_window(
     # accepted and ignored.
     assert expected.steps is not None
     assert expected.steps.start == [start.isoformat()]
+
+
+def _rewrite(record_dir: Path) -> None:
+    """Move the record's version the way a replacement does."""
+    manifest = record_dir / "manifest.json"
+    stamp = manifest.stat().st_mtime_ns + 1_000_000_000
+    os.utime(manifest, ns=(stamp, stamp))
+
+
+def test_values_at_the_current_version_are_served(http_client: SourcesClient) -> None:
+    version = record_version(http_client.record.record_dir)
+
+    res = http_client.values(
+        target="bus", source="a:Bus.marginal_price", version=version
+    )
+
+    assert res.status_code == 200, res.text
+
+
+def test_values_of_a_replaced_record_are_a_409(http_client: SourcesClient) -> None:
+    version = record_version(http_client.record.record_dir)
+    _rewrite(http_client.record.record_dir)
+
+    res = http_client.values(
+        target="bus", source="a:Bus.marginal_price", version=version
+    )
+
+    assert res.status_code == 409, res.text
+    assert res.json()["code"] == "record_changed"
+
+
+def test_a_record_replaced_during_the_read_is_refused(
+    http_client: SourcesClient,
+) -> None:
+    versions = iter(["v1", "v2"])
+
+    with pytest.raises(RecordChangedError):
+        network_source_values(
+            http_client.record.record_dir,
+            None,
+            "bus",
+            "a:Bus.marginal_price",
+            step=None,
+            start=None,
+            end=None,
+            version="v1",
+            version_of=lambda _: next(versions),
+        )
 
 
 def test_a_missing_record_is_a_404_on_sources(http_client: SourcesClient) -> None:

@@ -4,6 +4,7 @@
  */
 import {
   keepPreviousData,
+  type QueryClient,
   queryOptions,
   useMutation,
   useQuery,
@@ -12,6 +13,7 @@ import {
 import { toast } from "sonner"
 import type { paths } from "../schema"
 import { api, unwrap } from "../client"
+import { ApiError } from "../errors"
 import type {
   MapTarget,
   NetworkEntry,
@@ -410,6 +412,28 @@ export function useMapSources(
   return useQuery({ ...query, ...gated(query, opts, ready) })
 }
 
+/** Whether the server refused a read because the record moved past the version it was asked for. */
+export function isRecordChanged(error: unknown): boolean {
+  return error instanceof ApiError && error.code === "record_changed"
+}
+
+/**
+ * Refetch the record's listing entry and every read of it but its values, so the
+ * geometry comes back at the new version and the values follow under its key.
+ * The values stay out: refetching them at the old version would only conflict again.
+ */
+function refetchRecord(
+  client: QueryClient,
+  projectId: string | undefined,
+  path: string | undefined,
+) {
+  void client.invalidateQueries({ queryKey: networkKeys.list(projectId) })
+  void client.invalidateQueries({
+    queryKey: networkKeys.record(projectId, path),
+    predicate: (query) => query.queryKey[4] !== "map-values",
+  })
+}
+
 export const mapValuesQuery = (
   params: MapValuesKey,
   target: MapTarget,
@@ -418,24 +442,31 @@ export const mapValuesQuery = (
 ) =>
   queryOptions({
     queryKey: networkKeys.mapValues(params),
-    queryFn: async ({ signal }) =>
-      unwrap(
-        await api.GET("/api/v1/projects/{project_id}/networks/map/values", {
-          signal,
-          params: {
-            path: { project_id: params.projectId! },
-            query: {
-              path: params.path!,
-              carrier: params.carrier,
-              target,
-              source: params.source!.ref,
-              step,
-              start: window?.start,
-              end: window?.end,
+    queryFn: async ({ signal, client }) => {
+      try {
+        return unwrap(
+          await api.GET("/api/v1/projects/{project_id}/networks/map/values", {
+            signal,
+            params: {
+              path: { project_id: params.projectId! },
+              query: {
+                path: params.path!,
+                carrier: params.carrier,
+                target,
+                source: params.source!.ref,
+                step,
+                start: window?.start,
+                end: window?.end,
+                version: params.version ?? undefined,
+              },
             },
-          },
-        }),
-      ),
+          }),
+        )
+      } catch (error) {
+        if (isRecordChanged(error)) refetchRecord(client, params.projectId, params.path)
+        throw error
+      }
+    },
     enabled: !!params.projectId && !!params.path && !!params.source,
     staleTime: Infinity,
   })

@@ -165,7 +165,7 @@ def get_network_map_sources(
     "/{project_id}/networks/map/values",  # noqa: FAST003
     dependencies=[Depends(rate_limit_expensive)],
 )
-def get_network_map_values(
+def get_network_map_values(  # noqa: PLR0913, PLR0917
     record: RecordDir,
     target: Annotated[MapTarget, Query()],
     source: Annotated[str, Query()],
@@ -173,11 +173,13 @@ def get_network_map_values(
     step: Annotated[Step | None, Query()] = None,
     start: Annotated[datetime | None, Query()] = None,
     end: Annotated[datetime | None, Query()] = None,
+    version: Annotated[str | None, Query()] = None,
 ) -> SourceValuesResponse:
     """One source's per-member (and, if time-varying, per-step) numbers.
 
     `source` is a catalog entry's `ref`. `start`/`end` window the snapshots,
-    inclusive/exclusive.
+    inclusive/exclusive. With `version`, a record of another version answers
+    409 `record_changed` instead of values.
     """
     return network_source_values(
         record,
@@ -187,6 +189,7 @@ def get_network_map_values(
         step=step,
         start=start,
         end=end,
+        version=version,
     )
 
 

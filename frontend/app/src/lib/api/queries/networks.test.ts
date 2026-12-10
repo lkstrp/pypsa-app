@@ -259,6 +259,71 @@ describe("useMapValues", () => {
     expect(query.get("source")).toBe("a:Bus.v_nom")
   })
 
+  it("sends the record version the values are keyed on", async () => {
+    const http = stubFetch()
+    http.route(LIST, listing({ ...NETWORK_ENTRY, path: "n.record", version: "v1" }))
+    http.route(VALUES, () => ({}))
+    renderAppHook(
+      () =>
+        useMapValues(
+          "p1",
+          "n.record",
+          "AC",
+          "bus",
+          { ref: "a:Bus.p", kind: "attribute" },
+          "all",
+          null,
+        ),
+      { stub: http },
+    )
+    await waitFor(() => expect(http.requests.some((r) => r.path === VALUES)).toBe(true))
+    const query = new URL(http.requests.find((r) => r.path === VALUES)!.url).searchParams
+    expect(query.get("version")).toBe("v1")
+  })
+
+  it("refetches the record's geometry on a version conflict and reads the values again at the new version", async () => {
+    const http = stubFetch()
+    let version = "v1"
+    const frame = { ...EMPTY_SOURCE_VALUES, members: ["b1"], values: [[1]] }
+    http.route(LIST, () => listing({ ...NETWORK_ENTRY, path: "n.record", version }))
+    // The first read finds the record replaced: it answers 409 and the record moves to v2.
+    http.route(
+      VALUES,
+      () => {
+        version = "v2"
+        http.route(VALUES, frame)
+        return { detail: "changed", code: "record_changed" }
+      },
+      409,
+    )
+    const { result, client } = renderAppHook(
+      () =>
+        useMapValues(
+          "p1",
+          "n.record",
+          "AC",
+          "bus",
+          { ref: "a:Bus.p", kind: "attribute" },
+          "all",
+          null,
+          { throwOnError: false },
+        ),
+      { stub: http },
+    )
+    const invalidated = recordInvalidations(client)
+
+    await waitFor(() => expect(result.current.data).toEqual(frame))
+    const sent = http.requests
+      .filter((r) => r.path === VALUES)
+      .map((r) => new URL(r.url).searchParams.get("version"))
+    expect(sent).toEqual(["v1", "v2"])
+    // The listing and every read of the record, the geometry among them.
+    expect(keys(invalidated)).toEqual([
+      `["project-networks","p1"]`,
+      `["network-data","p1","n.record"]`,
+    ])
+  })
+
   it("keeps the previous frame as a placeholder across a step change and drops it across a source change", async () => {
     const http = stubFetch()
     const frame = { ...EMPTY_SOURCE_VALUES, members: ["b1"], values: [[1]] }

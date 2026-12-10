@@ -29,11 +29,16 @@ from datarecord.tools.base import UnsupportedRecordError
 from datarecord.tools.pypsa import PyPSA
 from pydantic import BaseModel, ValidationError
 
-from pypsa_app.backend.errors import UnavailableError, UnprocessableError
+from pypsa_app.backend.errors import (
+    ConflictError,
+    ErrorCode,
+    UnavailableError,
+    UnprocessableError,
+)
 from pypsa_app.backend.utils.hdf5 import HDF5_LOCK
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Callable, Iterator
 
 logger = logging.getLogger(__name__)
 
@@ -263,6 +268,33 @@ def _degraded(raw: object) -> ConversionStamp:
 def record_version(record_dir: Path) -> str:
     """An opaque token that changes whenever the record is rewritten."""
     return str((record_dir / _MANIFEST).stat().st_mtime_ns)
+
+
+class RecordChangedError(ConflictError):
+    """The record is no longer the version the client asked to read."""
+
+    code = ErrorCode.RECORD_CHANGED
+
+    def __init__(self) -> None:
+        super().__init__("The network changed since it was loaded. Reload to see it.")
+
+
+def require_version(
+    record_dir: Path,
+    version: str,
+    version_of: Callable[[Path], str] = record_version,
+) -> None:
+    """Raise `RecordChangedError` unless the record at `record_dir` is `version`.
+
+    A record caught mid-replacement, its manifest gone, counts as changed.
+    `version_of` reads the current version.
+    """
+    try:
+        current = version_of(record_dir)
+    except FileNotFoundError:
+        raise RecordChangedError from None
+    if current != version:
+        raise RecordChangedError
 
 
 def convert_to_record(  # noqa: PLR0913

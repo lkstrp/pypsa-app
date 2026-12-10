@@ -17419,7 +17419,7 @@
   },
   "/api/v1/projects/{project_id}/networks/map/values": {
    "get": {
-    "description": "One source's per-member (and, if time-varying, per-step) numbers.\n\n`source` is a catalog entry's `ref`. `start`/`end` window the snapshots,\ninclusive/exclusive.",
+    "description": "One source's per-member (and, if time-varying, per-step) numbers.\n\n`source` is a catalog entry's `ref`. `start`/`end` window the snapshots,\ninclusive/exclusive. With `version`, a record of another version answers\n409 `record_changed` instead of values.",
     "operationId": "get_network_map_values_api_v1_projects__project_id__networks_map_values_get",
     "parameters": [
      {
@@ -17515,6 +17515,22 @@
         }
        ],
        "title": "End"
+      }
+     },
+     {
+      "in": "query",
+      "name": "version",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Version"
       }
      },
      {
