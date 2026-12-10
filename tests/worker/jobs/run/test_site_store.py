@@ -11,6 +11,7 @@ from pypsa_app.backend.models import Job, Project, Run, RunStatus, StorePublishR
 from pypsa_app.backend.services.projects import publish as hub
 from pypsa_app.backend.services.store.snapshots import current_files
 from pypsa_app.backend.settings import settings
+from pypsa_app.backend.workdir.paths import project_dir
 from pypsa_app.worker.jobs import run as run_job
 from runner.models import JobStatusResponse
 from tests.support import s3
@@ -93,14 +94,19 @@ async def test_a_delivered_proposal_settles_the_run(world) -> None:
     ).all()
 
 
-async def test_a_delivered_proposal_whose_sync_is_held_leaves_a_job(
-    world, monkeypatch: pytest.MonkeyPatch
-) -> None:
+async def test_a_delivered_proposal_whose_sync_is_held_leaves_a_job(world) -> None:
     db, project, _bkt = world
+    put_file(project, "a.txt", b"a")
+    hub.publish_project(project.id)
+    put_file(project, "results/out.csv", b"1\n")
+    hub.publish_project(project.id)
+    workdir = project_dir(project)
+    (workdir / "results/out.csv").unlink()
+    hub._write_marker(workdir, 1)
+    _queued_run(db, project, _backend(db))  # the older live run holds the sync
     _fake, run = _cluster(db, project, "delivered")
     run.published = True  # as the hub marks a delivered proposal
     db.commit()
-    monkeypatch.setattr(run_job, "settle_run_version", lambda _id: False)
 
     await _execute(run)
 
@@ -108,6 +114,7 @@ async def test_a_delivered_proposal_whose_sync_is_held_leaves_a_job(
     row = db.get(Run, run.id)
     assert (row.status, row.published) == (RunStatus.COMPLETED, True)
     assert len(_proposal_jobs(db, run)) == 1
+    assert hub._marker_version(workdir) == 1
 
 
 async def test_a_pending_proposal_leaves_the_run_unpublished_with_a_job(world) -> None:
