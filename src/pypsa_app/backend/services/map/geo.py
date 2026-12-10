@@ -15,7 +15,7 @@ import shapely.wkt
 from shapely.geometry import LineString, MultiLineString
 from shapely.ops import linemerge
 
-from pypsa_app.backend.errors import ConflictError, NotFoundError
+from pypsa_app.backend.errors import NotFoundError
 from pypsa_app.backend.schemas.network import (
     MapConversion,
     MapEdges,
@@ -29,7 +29,7 @@ from pypsa_app.backend.services.map.catalog import (
     statistic_query,
 )
 from pypsa_app.backend.utils.serializers import clean_float
-from pypsa_app.backend.workdir.record import record_version
+from pypsa_app.backend.workdir.record import RecordChangedError, record_version
 from recordstats import open_record
 
 if TYPE_CHECKING:
@@ -66,7 +66,8 @@ def network_map(
 
     The payload carries the record version it was read from: the version is
     taken before and after the read, and a read the record was replaced under
-    is retried, then refused as a `ConflictError`. `version_of` reads that version.
+    is retried, then refused as a `RecordChangedError`. `version_of` reads that
+    version.
     """
     for _ in range(_READ_ATTEMPTS):
         version = _version(record_path, version_of)
@@ -75,8 +76,7 @@ def network_map(
             payload = _network_map(reader, bus_carrier, version)
         if _version(record_path, version_of) == version:
             return payload
-    msg = "The network was replaced while its map was read, try again"
-    raise ConflictError(msg)
+    raise RecordChangedError
 
 
 def _version(record_path: Path, version_of: Callable[[Path], str]) -> str:

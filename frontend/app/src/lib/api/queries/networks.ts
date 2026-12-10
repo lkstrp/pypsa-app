@@ -417,11 +417,7 @@ export function isRecordChanged(error: unknown): boolean {
   return error instanceof ApiError && error.code === "record_changed"
 }
 
-/**
- * Refetch the record's listing entry and every read of it but its values, so the
- * geometry comes back at the new version and the values follow under its key.
- * The values stay out: refetching them at the old version would only conflict again.
- */
+/** Refetch the record's listing and every read but its values, which would only conflict again at the old version. */
 function refetchRecord(
   client: QueryClient,
   projectId: string | undefined,

@@ -287,7 +287,6 @@ def require_version(
     """Raise `RecordChangedError` unless the record at `record_dir` is `version`.
 
     A record caught mid-replacement, its manifest gone, counts as changed.
-    `version_of` reads the current version.
     """
     try:
         current = version_of(record_dir)

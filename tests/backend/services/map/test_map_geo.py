@@ -20,9 +20,8 @@ from datarecord.tools.pypsa import PyPSA
 from fastapi.testclient import TestClient
 
 from pypsa_app.backend.api.routes.project_networks import router as networks_router
-from pypsa_app.backend.errors import ConflictError
 from pypsa_app.backend.services.map import geo
-from pypsa_app.backend.workdir.record import record_version
+from pypsa_app.backend.workdir.record import RecordChangedError, record_version
 from recordstats import (
     clear_record_cache,
     open_record,
@@ -299,7 +298,7 @@ def test_a_record_replaced_mid_read_is_read_again_at_its_new_version(
 
 
 def test_a_record_replaced_under_every_read_is_a_conflict(sited: MapClient) -> None:
-    with pytest.raises(ConflictError):
+    with pytest.raises(RecordChangedError):
         geo.network_map(
             sited.network.record_dir, None, version_of=_versions("v1", "v2", "v3", "v4")
         )

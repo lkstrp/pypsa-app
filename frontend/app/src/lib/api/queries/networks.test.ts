@@ -286,7 +286,7 @@ describe("useMapValues", () => {
     let version = "v1"
     const frame = { ...EMPTY_SOURCE_VALUES, members: ["b1"], values: [[1]] }
     http.route(LIST, () => listing({ ...NETWORK_ENTRY, path: "n.record", version }))
-    // The first read finds the record replaced: it answers 409 and the record moves to v2.
+    // The first read answers 409 and moves the record to v2.
     http.route(
       VALUES,
       () => {
@@ -317,7 +317,6 @@ describe("useMapValues", () => {
       .filter((r) => r.path === VALUES)
       .map((r) => new URL(r.url).searchParams.get("version"))
     expect(sent).toEqual(["v1", "v2"])
-    // The listing and every read of the record, the geometry among them.
     expect(keys(invalidated)).toEqual([
       `["project-networks","p1"]`,
       `["network-data","p1","n.record"]`,

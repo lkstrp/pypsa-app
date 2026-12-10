@@ -75,9 +75,7 @@ def network_source_values(  # noqa: PLR0913
     """`source` over the members of `target`, per step when it varies in time.
 
     A `version` must hold both before and after the read, else
-    `RecordChangedError`: a record replaced mid-read could otherwise hand back
-    the new record's values under the old version. `version_of` reads the
-    record's version.
+    `RecordChangedError`.
     """
     parsed = parse_source(source)
     if version is not None:
