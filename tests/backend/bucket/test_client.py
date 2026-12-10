@@ -1,4 +1,4 @@
-"""Bucket client against moto."""
+"""Bucket client against moto, and against Garage where the real backends run."""
 
 import hashlib
 from pathlib import Path
@@ -8,8 +8,14 @@ import boto3
 import pytest
 from moto import mock_aws
 
-from pypsa_app.backend.bucket.client import Bucket, ChunkList, Part
+from pypsa_app.backend.bucket.client import (
+    Bucket,
+    BucketUnavailableError,
+    ChunkList,
+    Part,
+)
 from pypsa_app.backend.settings import Settings
+from tests.support import s3
 from tests.support.bucket import put_chunked
 
 DIGEST = "a" * 64
@@ -107,6 +113,22 @@ def test_put_bytes_get_bytes_round_trip_outside_objects(bucket: Bucket) -> None:
         "index/pointers/x/z.json",
     ]
     assert bucket.list_keys("nothing/") == []
+
+
+def test_delete_keys_passes_over_a_missing_key() -> None:
+    with s3.store_bucket() as b:
+        b.put_bytes("index/here.json", b"{}")
+        b.delete_keys(["index/here.json", "index/never-written.json"])
+        assert b.get_bytes("index/here.json") is None
+
+
+def test_delete_keys_raises_on_a_refused_key(
+    bucket: Bucket, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    refused = {"Errors": [{"Key": "k", "Code": "AccessDenied", "Message": "no"}]}
+    monkeypatch.setattr(bucket._client, "delete_objects", lambda **_: refused)
+    with pytest.raises(BucketUnavailableError):
+        bucket.delete_keys(["k"])
 
 
 def test_list_keys_pages_past_a_thousand(bucket: Bucket) -> None:
