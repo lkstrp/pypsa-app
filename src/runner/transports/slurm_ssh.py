@@ -101,6 +101,10 @@ _CACHE_INDEX = ".cache/index"
 _SWEEP_PLAN = ".cache/sweep-plan"
 _CACHE_OBJECTS = ".cache/objects"
 _CACHE_MEMO = ".cache/pypsa-app-hashes.tsv"
+# The cluster's cached outputs are read-only blobs behind links. `--copy-links`
+# would bring that mode to the hub and the next push back to the mirror as a plain
+# file, which Snakemake refuses to overwrite ("write-protected output files").
+_OWNER_WRITABLE = "--chmod=Fu+w"
 _INDEX_TIMEOUT = 600.0
 _FETCH_TIMEOUT = 3600.0
 _PROGRESS_INTERVAL = 1.0
@@ -617,6 +621,7 @@ class SlurmSshTransport(Transport):
         args = [
             "-a",
             "--delete",
+            _OWNER_WRITABLE,
             # Absolute links go as their referent, git's relative ones stay.
             "--copy-unsafe-links",
             *[f"--exclude={p}" for p in (*SYNC_EXCLUDES, *self._sync_excludes)],
@@ -710,6 +715,7 @@ class SlurmSshTransport(Transport):
             "--itemize-changes",
             "-vv",
             "--copy-links",
+            _OWNER_WRITABLE,
             *[f"--exclude={p}" for p in (*PULL_EXCLUDES, *self._sync_excludes)],
             *[f"--exclude={p}" for p in retrieved],
         ]
