@@ -54,21 +54,31 @@ from tests.worker.loop.helpers import (
 )
 
 
-async def test_an_enqueue_wakes_the_worker_before_the_poll(engine_db) -> None:
+async def _assert_an_enqueue_wakes_the_worker() -> None:
     spawner = FakeSpawner()
     worker = _worker(spawner, claim_interval=60.0)
 
     async with _running(worker):
         await _parked(worker)
         await asyncio.to_thread(_enqueue, "run")
-        committed = time.monotonic()
+        # A claim within 5 s, far below the 60 s poll, can only come from the nudge.
         await async_wait_for(
             lambda: spawner.children or None,
             timeout=5.0,
             interval=0.02,
             message="the run is claimed",
         )
-        assert time.monotonic() - committed < 0.1
+
+
+async def test_an_enqueue_wakes_the_worker_before_the_poll(engine_db) -> None:
+    await _assert_an_enqueue_wakes_the_worker()
+
+
+async def test_an_enqueue_wakes_the_worker_when_claims_are_slow(
+    engine_db, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _count_claims(monkeypatch, delay=0.15)
+    await _assert_an_enqueue_wakes_the_worker()
 
 
 async def test_a_nudge_for_an_unserved_kind_runs_no_claim_query(
