@@ -3057,6 +3057,12 @@ export interface components {
          */
         CatalogueEntry: {
             definition?: components["schemas"]["ChartDefinition"] | null;
+            /**
+             * First Look
+             * @description On a board that has a drawable first-look entry, only those are shown at first; the others wait under the hidden line.
+             * @default false
+             */
+            first_look: boolean;
             /** Role */
             role: string;
             /** Skipped */
@@ -6615,6 +6621,11 @@ export interface components {
              * @description Split into small multiples, one panel per value of a column.
              */
             facet?: string | null;
+            /**
+             * Facet Axes
+             * @description With `facet`: "own" gives each panel its own value axis (panels of different measures or units), "shared" one axis for all so the panels compare. Unset shares the axis unless the panels differ several times over in size.
+             */
+            facet_axes?: ("shared" | "own") | null;
             /** Files */
             files: string[];
             /**
@@ -6683,6 +6694,11 @@ export interface components {
             reduce?: {
                 [key: string]: ("mean" | "sum" | "first") | number | string;
             };
+            /**
+             * Scale
+             * @description Multiply every value, e.g. 0.001 to draw EUR/MW as EUR/kW.
+             */
+            scale?: number | null;
             /**
              * Series
              * @description The column splitting series.

@@ -1,6 +1,6 @@
 /** The Send feedback report, relayed by the app to the console. */
 import { useMutation } from "@tanstack/react-query"
-import { api, unwrap } from "../client"
+import { api, unwrapVoid } from "../client"
 import { ApiError } from "../errors"
 import type { FeedbackReport } from "../types"
 
@@ -9,13 +9,13 @@ function retryHint(seconds: number): string {
   return seconds >= 60 ? "Try again in a minute." : "Try again in a moment."
 }
 
-/** Sends a report; the error message is the console's `detail`, plus the `Retry-After` wait on a 429. */
+/** Sends a report, any 2xx being success, with the console's `detail` and a 429's `Retry-After` wait as the error. */
 export function useSendFeedback() {
-  return useMutation<unknown, ApiError, FeedbackReport>({
+  return useMutation<void, ApiError, FeedbackReport>({
     mutationFn: async (body) => {
       const result = await api.POST("/api/v1/feedback", { body })
       try {
-        return unwrap(result)
+        unwrapVoid(result)
       } catch (error) {
         if (!(error instanceof ApiError) || error.status !== 429) throw error
         const seconds = Number(result.response.headers.get("Retry-After"))

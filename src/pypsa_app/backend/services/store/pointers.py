@@ -1,10 +1,10 @@
 """Store pointers: the name to blob mapping behind the plugin's lookups."""
 
 import uuid
-from datetime import datetime
+from datetime import datetime, timedelta
 from posixpath import normpath
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -22,10 +22,13 @@ from pypsa_app.backend.models import (
     StoreSnapshot,
     StoreTier,
 )
+from pypsa_app.backend.models.base import utcnow
 from pypsa_app.backend.schemas.store import PointerResponse, PointerWritten, StoreFile
 from pypsa_app.backend.services.store import access, index
+from pypsa_app.backend.services.store.pending import clear_pending
 
 MAX_NAME = 255
+_TOUCH_EVERY = timedelta(hours=1)
 
 
 def _check_name(name: str) -> None:
@@ -81,6 +84,25 @@ def _as_set(files: list[StoreFile]) -> set[tuple[str, str, int]]:
     return {(f.path, f.hash, f.size) for f in files}
 
 
+def _touch(db: Session, rows: list[StorePointer]) -> None:
+    """Stamp ``last_used_at`` on the rows not used within the hour, for the LRU cap."""
+    now = utcnow()
+    stale = [
+        r.id
+        for r in rows
+        if r.last_used_at is None or r.last_used_at < now - _TOUCH_EVERY
+    ]
+    if not stale:
+        return
+    db.execute(
+        update(StorePointer)
+        .where(StorePointer.id.in_(stale))
+        .values(last_used_at=now)
+        .execution_options(synchronize_session=False)
+    )
+    db.commit()
+
+
 def lookup_pointer(db: Session, name: str) -> PointerResponse:
     """The files a name points at, 404 when it has no pointer."""
     _check_name(name)
@@ -89,6 +111,7 @@ def lookup_pointer(db: Session, name: str) -> PointerResponse:
         msg = "no such pointer"
         raise NotFoundError(msg)
     created = min(r.created_at for r in rows)
+    _touch(db, rows)
     return PointerResponse(files=_files(name, rows), created_at=created)
 
 
@@ -123,6 +146,7 @@ def write_pointer(
         for f in files
     ]
     db.add_all(rows)
+    clear_pending(db, [f.hash for f in files])
     try:
         db.flush()
     except IntegrityError:

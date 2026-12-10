@@ -23,7 +23,7 @@ if TYPE_CHECKING:
 __all__ = ["ENGINE_SALT", "cache_key", "cached_payload"]
 
 # Bump whenever a source changes its payload, so old cached renders are not served.
-ENGINE_SALT = "11"
+ENGINE_SALT = "12"
 
 _MAX_ENTRIES = 256
 

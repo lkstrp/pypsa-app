@@ -132,6 +132,21 @@ async def test_ensure_env_on_a_ready_env_costs_one_ssh_command(
     assert not added.startswith("ssh PIXI=")
 
 
+async def test_ensure_env_reuse_touches_an_old_ready_marker(
+    make_envs: Callable[..., RemoteEnvStore], rig: EnvRig
+) -> None:
+    rig.place_pixi()
+    envs = make_envs()
+    await envs.ensure_env(str(rig.workdir))
+    ready = rig.env_dir / "ready"
+    old = time.time() - 10 * 86400
+    os.utime(ready, (old, old))
+
+    await envs.ensure_env(str(rig.workdir))
+
+    assert time.time() - ready.stat().st_mtime < 3600
+
+
 async def test_ensure_env_a_fresh_store_over_the_same_transport_probes_again(
     make_transport: Callable[..., SlurmSshTransport], rig: EnvRig
 ) -> None:

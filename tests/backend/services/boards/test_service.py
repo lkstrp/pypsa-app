@@ -94,9 +94,93 @@ class Scope:
         return list(self.db.scalars(select(BoardEntry).order_by(BoardEntry.position)))
 
 
+# Two first-look slots of the network catalogue, shown on a board from the start:
+# one the tests hide, restore and point at, one whose `fold` they adjust.
+SHOWN = "cost-treemap"
+FOLDED = "balance-horizon"
+
+
+def hidden(board: Board) -> list[str]:
+    return [h.slug for h in board.hidden]
+
+
+def waiting(board: Board, *also: str) -> list[str]:
+    """The slots under the hidden line: of the ones the board can draw, those it
+    starts without, and `also`."""
+    on = {f.slug for f in board.figures} | {h.slug for h in board.hidden}
+    return [
+        e.slug for e in ENTRIES if e.slug in on and (not e.first_look or e.slug in also)
+    ]
+
+
 @pytest.fixture
 def scope(db: Session) -> Scope:
     return Scope(db)
+
+
+@pytest.fixture
+def first_look(scope: Scope) -> Scope:
+    """The same board, named for the tests of what it starts with."""
+    return scope
+
+
+def test_a_board_opens_on_its_first_look_entries(first_look: Scope) -> None:
+    board = first_look.board()
+
+    shown = [f.slug for f in board.figures]
+    picked = [e.slug for e in ENTRIES if e.first_look]
+    assert shown
+    assert set(shown) <= set(picked)
+    assert {h.slug for h in board.hidden}.isdisjoint(picked)
+    assert "emissions" in [h.slug for h in board.hidden]
+    assert first_look.rows() == []
+
+
+def test_showing_and_hiding_a_first_look_board_flips_its_defaults(
+    first_look: Scope,
+) -> None:
+    scope = first_look
+    shown = scope.board().figures[0].entry_id
+
+    board = boards.restore_entry(
+        scope.db, scope.editor, "network", scope.path, "emissions"
+    )
+    assert "emissions" in [f.entry_id for f in board.figures]
+    [row] = scope.rows()
+    assert (row.slug, row.definition) == ("emissions", None)
+
+    board = boards.remove_entry(scope.db, scope.editor, "network", scope.path, shown)
+    assert shown in [h.slug for h in board.hidden]
+    assert {r.slug for r in scope.rows()} == {"emissions", shown}
+
+    boards.remove_entry(scope.db, scope.editor, "network", scope.path, "emissions")
+    boards.restore_entry(scope.db, scope.editor, "network", scope.path, shown)
+    assert scope.rows() == []
+
+
+def test_pointing_at_a_slot_hidden_by_default_shows_it(first_look: Scope) -> None:
+    [placed] = first_look.place(PlaceEntry(entry="emissions"))
+
+    assert placed.existing is True
+    assert placed.entry_id == "emissions"
+    assert "emissions" not in [h.slug for h in first_look.board().hidden]
+
+
+def test_removing_an_adjusted_slot_hidden_by_default_drops_its_row(
+    first_look: Scope,
+) -> None:
+    scope = first_look
+    scope.place(PlaceEntry(entry="balance-week"))
+    week = scope.figure("balance-week").definition.model_copy(update={"fold": 3})
+    scope.place(PlaceDefinition(definition=week, replace="balance-week"))
+    assert scope.figure("balance-week").origin == "adjusted"
+
+    board = boards.remove_entry(
+        scope.db, scope.editor, "network", scope.path, "balance-week"
+    )
+
+    assert "balance-week" in [h.slug for h in board.hidden]
+    assert scope.rows() == []
 
 
 def fold(figure: BoardFigure) -> int | None:
@@ -104,7 +188,7 @@ def fold(figure: BoardFigure) -> int | None:
     return fold
 
 
-def variant(scope: Scope, slug: str = "balance-week", fold: int = 3) -> ChartDefinition:
+def variant(scope: Scope, slug: str = FOLDED, fold: int = 3) -> ChartDefinition:
     return scope.figure(slug).definition.model_copy(update={"fold": fold})
 
 
@@ -116,7 +200,7 @@ def test_a_catalogue_only_board_comes_back_in_catalogue_order(scope: Scope) -> N
     assert slugs == [s for s in order if s in slugs]
     assert slugs
     assert all(f.origin == "catalogue" for f in board.figures)
-    assert board.hidden == []
+    assert hidden(board) == waiting(board)
     assert board.name
     assert scope.rows() == []
 
@@ -186,30 +270,28 @@ def test_a_placement_appends(scope: Scope) -> None:
 
 
 def test_placing_a_catalogue_definition_is_a_no_op(scope: Scope) -> None:
-    figure = scope.figure("balance-week")
+    figure = scope.figure(FOLDED)
 
     [placed] = scope.place(PlaceDefinition(definition=figure.definition))
 
     assert placed.existing is True
-    assert placed.entry_id == "balance-week"
+    assert placed.entry_id == FOLDED
     assert placed.origin == "catalogue"
     assert scope.rows() == []
 
 
 def test_replacing_a_slug_adjusts_that_slot_in_place(scope: Scope) -> None:
     slugs = [f.slug for f in scope.board().figures]
-    original = scope.figure("balance-week").definition
+    original = scope.figure(FOLDED).definition
 
-    [placed] = scope.place(
-        PlaceDefinition(definition=variant(scope), replace="balance-week")
-    )
+    [placed] = scope.place(PlaceDefinition(definition=variant(scope), replace=FOLDED))
 
-    assert placed.entry_id == "balance-week"
+    assert placed.entry_id == FOLDED
     assert placed.origin == "adjusted"
     assert [f.slug for f in scope.board().figures] == slugs
-    assert fold(scope.figure("balance-week")) == 3
+    assert fold(scope.figure(FOLDED)) == 3
 
-    scope.place(PlaceDefinition(definition=original, replace="balance-week"))
+    scope.place(PlaceDefinition(definition=original, replace=FOLDED))
     assert scope.rows() == []
 
 
@@ -234,57 +316,51 @@ def test_replacing_a_row_keeps_its_position(scope: Scope) -> None:
 def test_remove_hides_a_slot_and_deletes_an_appended_row(scope: Scope) -> None:
     [placed] = scope.place(PlaceDefinition(definition=variant(scope)))
 
-    board = boards.remove_entry(
-        scope.db, scope.editor, "network", scope.path, "emissions"
-    )
-    assert "emissions" not in [f.entry_id for f in board.figures]
-    assert [h.slug for h in board.hidden] == ["emissions"]
+    board = boards.remove_entry(scope.db, scope.editor, "network", scope.path, SHOWN)
+    assert SHOWN not in [f.entry_id for f in board.figures]
+    assert hidden(board) == waiting(board, SHOWN)
 
     board = boards.remove_entry(
         scope.db, scope.editor, "network", scope.path, placed.entry_id
     )
     assert placed.entry_id not in [f.entry_id for f in board.figures]
-    assert [r.slug for r in scope.rows()] == ["emissions"]
+    assert [r.slug for r in scope.rows()] == [SHOWN]
 
     with pytest.raises(NotFoundError):
         boards.remove_entry(scope.db, scope.editor, "network", scope.path, "nope")
 
 
 def test_removing_an_adjusted_slot_hides_it(scope: Scope) -> None:
-    scope.place(PlaceDefinition(definition=variant(scope), replace="balance-week"))
+    scope.place(PlaceDefinition(definition=variant(scope), replace=FOLDED))
 
-    board = boards.remove_entry(
-        scope.db, scope.editor, "network", scope.path, "balance-week"
-    )
+    board = boards.remove_entry(scope.db, scope.editor, "network", scope.path, FOLDED)
 
-    assert [h.slug for h in board.hidden] == ["balance-week"]
+    assert hidden(board) == waiting(board, FOLDED)
     [row] = scope.rows()
     assert row.definition is None
     assert row.fingerprint is None
 
 
 def test_restore_unhides(scope: Scope) -> None:
-    boards.remove_entry(scope.db, scope.editor, "network", scope.path, "emissions")
+    boards.remove_entry(scope.db, scope.editor, "network", scope.path, SHOWN)
 
-    board = boards.restore_entry(
-        scope.db, scope.editor, "network", scope.path, "emissions"
-    )
+    board = boards.restore_entry(scope.db, scope.editor, "network", scope.path, SHOWN)
 
-    assert board.hidden == []
-    assert "emissions" in [f.entry_id for f in board.figures]
+    assert hidden(board) == waiting(board)
+    assert SHOWN in [f.entry_id for f in board.figures]
     with pytest.raises(NotFoundError):
-        boards.restore_entry(scope.db, scope.editor, "network", scope.path, "emissions")
+        boards.restore_entry(scope.db, scope.editor, "network", scope.path, SHOWN)
 
 
 def test_placing_a_hidden_entrys_definition_unhides_it(scope: Scope) -> None:
-    figure = scope.figure("emissions")
-    boards.remove_entry(scope.db, scope.editor, "network", scope.path, "emissions")
+    figure = scope.figure(SHOWN)
+    boards.remove_entry(scope.db, scope.editor, "network", scope.path, SHOWN)
 
     [placed] = scope.place(PlaceDefinition(definition=figure.definition))
 
     assert placed.existing is True
-    assert placed.entry_id == "emissions"
-    assert scope.board().hidden == []
+    assert placed.entry_id == SHOWN
+    assert hidden(scope.board()) == waiting(scope.board())
     assert scope.rows() == []
 
 
@@ -335,10 +411,10 @@ def test_a_viewer_gets_403_on_every_write(scope: Scope) -> None:
             scope.db, scope.viewer, "network", scope.path, [item], None
         ),
         lambda: boards.remove_entry(
-            scope.db, scope.viewer, "network", scope.path, "emissions"
+            scope.db, scope.viewer, "network", scope.path, SHOWN
         ),
         lambda: boards.restore_entry(
-            scope.db, scope.viewer, "network", scope.path, "emissions"
+            scope.db, scope.viewer, "network", scope.path, SHOWN
         ),
     ]
     for call in calls:
@@ -567,10 +643,10 @@ def test_a_viewer_reads_a_run_board_but_cannot_write(run_scope: RunScope) -> Non
 
 
 def test_pointing_at_a_slug_returns_the_existing_figure(scope: Scope) -> None:
-    [placed] = scope.place(PlaceEntry(entry="balance-week"))
+    [placed] = scope.place(PlaceEntry(entry=FOLDED))
 
     assert placed.existing is True
-    assert placed.entry_id == "balance-week"
+    assert placed.entry_id == FOLDED
     assert placed.origin == "catalogue"
     assert scope.rows() == []
 
@@ -588,9 +664,9 @@ def test_pointing_at_a_placed_row_id_returns_it(scope: Scope) -> None:
 
 
 def test_pointing_at_an_adjusted_slot_answers_adjusted(scope: Scope) -> None:
-    scope.place(PlaceDefinition(definition=variant(scope), replace="balance-week"))
+    scope.place(PlaceDefinition(definition=variant(scope), replace=FOLDED))
 
-    [placed] = scope.place(PlaceEntry(entry="balance-week"))
+    [placed] = scope.place(PlaceEntry(entry=FOLDED))
 
     assert placed.existing is True
     assert placed.origin == "adjusted"
@@ -598,14 +674,14 @@ def test_pointing_at_an_adjusted_slot_answers_adjusted(scope: Scope) -> None:
 
 
 def test_pointing_at_a_hidden_slug_restores_it(scope: Scope) -> None:
-    boards.remove_entry(scope.db, scope.editor, "network", scope.path, "emissions")
+    boards.remove_entry(scope.db, scope.editor, "network", scope.path, SHOWN)
 
-    [placed] = scope.place(PlaceEntry(entry="emissions"))
+    [placed] = scope.place(PlaceEntry(entry=SHOWN))
 
     assert placed.existing is True
-    assert placed.entry_id == "emissions"
+    assert placed.entry_id == SHOWN
     assert placed.origin == "catalogue"
-    assert scope.board().hidden == []
+    assert hidden(scope.board()) == waiting(scope.board())
     assert scope.rows() == []
 
 
@@ -644,11 +720,11 @@ def test_a_definition_then_a_bad_entry_writes_nothing(scope: Scope) -> None:
 
 def test_a_definition_and_an_entry_in_one_batch_both_land(scope: Scope) -> None:
     placed = scope.place(
-        PlaceDefinition(definition=variant(scope)), PlaceEntry(entry="emissions")
+        PlaceDefinition(definition=variant(scope)), PlaceEntry(entry=SHOWN)
     )
 
     assert [p.existing for p in placed] == [False, True]
-    assert placed[1].entry_id == "emissions"
+    assert placed[1].entry_id == SHOWN
     assert len(scope.rows()) == 1
 
 
@@ -659,9 +735,9 @@ def test_an_item_with_both_a_definition_and_an_entry_is_rejected(
     definition = variant(scope).model_dump(mode="json")
 
     with pytest.raises(ValidationError):
-        adapter.validate_python({"definition": definition, "entry": "emissions"})
+        adapter.validate_python({"definition": definition, "entry": SHOWN})
     with pytest.raises(ValidationError):
-        adapter.validate_python({"entry": "emissions", "caption": "x"})
+        adapter.validate_python({"entry": SHOWN, "caption": "x"})
     with pytest.raises(ValidationError):
         adapter.validate_python({"entry": ""})
 
@@ -677,7 +753,7 @@ def test_on_a_run_board_a_row_id_resolves_and_a_slug_is_a_404(
     assert pointed.existing is True
     assert pointed.entry_id == placed.entry_id
     with pytest.raises(NotFoundError):
-        run_scope.place(PlaceEntry(entry="balance-week"))
+        run_scope.place(PlaceEntry(entry=FOLDED))
     assert len(run_scope.rows()) == 1
 
 
@@ -766,7 +842,7 @@ def test_a_table_chart_and_a_network_chart_are_refused(
     with pytest.raises(UnprocessableError, match="map layer"):
         map_scope.add(table())
     with pytest.raises(UnprocessableError, match="map layer"):
-        map_scope.add(scope.figure("balance-week").definition)
+        map_scope.add(scope.figure(FOLDED).definition)
     assert map_scope.rows() == []
 
 
@@ -893,7 +969,7 @@ def test_a_statistics_chart_is_still_refused_on_the_map(
     add_network(map_scope)
 
     with pytest.raises(UnprocessableError, match="capacity maps"):
-        map_scope.add(scope.figure("balance-week").definition)
+        map_scope.add(scope.figure(FOLDED).definition)
     assert map_scope.rows() == []
 
 
@@ -912,9 +988,9 @@ def test_the_map_version_follows_a_bound_networks_record_version(
 
 
 def test_figure_reads_a_catalogue_slot_by_slug(scope: Scope) -> None:
-    found = boards.figure(scope.db, scope.editor, "network", scope.path, "balance-week")
+    found = boards.figure(scope.db, scope.editor, "network", scope.path, FOLDED)
 
-    assert found == scope.figure("balance-week")
+    assert found == scope.figure(FOLDED)
 
 
 def test_figure_reads_a_placed_entry_by_its_id(scope: Scope) -> None:

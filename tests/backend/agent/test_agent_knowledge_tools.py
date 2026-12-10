@@ -27,7 +27,13 @@ from tests.support.agent import (
     run_context,
     tool_names,
 )
-from tests.support.knowledge import FIXTURE_TREE, fixture_knowledge, fixture_policy
+from tests.support.knowledge import (
+    FIXTURE_TREE,
+    METHOD_SCRIPT,
+    add_method_script,
+    fixture_knowledge,
+    fixture_policy,
+)
 from tests.support.settings import settings_override
 
 KNOWLEDGE_TOOLS = {
@@ -574,6 +580,34 @@ async def test_method_returns_the_file_text(deps: TurnDeps) -> None:
     assert method == {"card": composed("methods/flat.md")}
 
 
+async def test_method_with_a_program_says_what_it_reads_and_writes(
+    deps: TurnDeps, tmp_path: Path
+) -> None:
+    root = tmp_path / "registry"
+    shutil.copytree(FIXTURE_TREE, root)
+    add_method_script(root)
+    deps.knowledge = Registry.open(root).knowledge("alpha")
+
+    method = await knowledge_tools.get_method(run_context(deps), "flat")
+
+    assert method["card"] == composed("methods/flat.md", root=root)
+    assert method["script"] == {
+        "path": "analysis/flat_program.py",
+        "inputs": {
+            "site_heat": "site.heat_mw: the heat the site needs, MW.",
+            "hp_cop": "tech.hp_cop: heat out per electricity in.",
+            "loan": "fin.loan_share: the share of the cost a loan pays.",
+            "support": "support.kind: the support scheme that applies.",
+        },
+        "quantities": ["system-cost"],
+        "outputs": {
+            "verdict.csv": ["metric", "value"],
+            "cash_flow.csv": ["case", "year", "total"],
+        },
+    }
+    assert METHOD_SCRIPT not in str(method)
+
+
 async def test_method_reads_a_flattened_spec(deps: TurnDeps) -> None:
     method = await knowledge_tools.get_method(run_context(deps), "dir")
 
@@ -819,6 +853,20 @@ def test_card_index_marks_the_cards_the_model_does_not_cover(
         "flat",
     ]
     assert text.startswith("Card index for beta (pinned at ")
+
+
+def test_card_index_points_a_pointer_card_at_its_target(tmp_path: Path) -> None:
+    root = tmp_path / "knowledge"
+    shutil.copytree(FIXTURE_TREE, root)
+    hydro = root / "models/alpha/carriers/generation_conversion/hydro.md"
+    hydro.write_text("---\npart_of: wind\n---\n")
+
+    text = knowledge_tools.card_index(Registry.open(root).knowledge("alpha"))
+
+    lines = [line for line in text.splitlines() if line.startswith("- hydro ")]
+    assert lines == [
+        "- hydro [generation_conversion]: Hydro reservoirs and pumped storage → wind"
+    ]
 
 
 def test_card_index_without_a_model_is_the_general_tree() -> None:

@@ -26,6 +26,9 @@ import type { Compiled, Compiler, GeometryData } from "./types"
 
 const HEIGHT = 480
 const POINT_PX = 8
+/** Above this many points an ink rim on each turns the map dark; they get a hairline in the card's ground instead. */
+const DENSE_POINTS = 300
+const DENSE_RIM_PX = 0.5
 const TOTAL = "total"
 
 const featuresOf = (data: GeometryData): Feature[] => data.features as Feature[]
@@ -136,6 +139,7 @@ export const compileGeometry: Compiler<"geometry"> = (payload, options) => {
       else byCategory.set(key, [i])
     })
     const categories = data.category ? [...byCategory.keys()] : [TOTAL]
+    const dense = located.length > DENSE_POINTS
     const size = (value: unknown): number => {
       const v = Array.isArray(value) ? Number(value[2]) : 0
       if (!data.value || !(largest > 0)) return POINT_PX
@@ -162,8 +166,9 @@ export const compileGeometry: Compiler<"geometry"> = (payload, options) => {
       symbolSize: size,
       itemStyle: {
         color: palette.colorFor(category, data.category ?? TOTAL),
-        borderColor: palette.theme.ink,
-        borderWidth: INK.mark,
+        ...(dense
+          ? { borderColor: palette.theme.surface, borderWidth: DENSE_RIM_PX }
+          : { borderColor: palette.theme.ink, borderWidth: INK.mark }),
       },
       emphasis: { disabled: true },
       data: (byCategory.get(category) ?? []).map((i) => {

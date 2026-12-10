@@ -148,6 +148,7 @@ EXEC_CONFIG = ExecConfig(
 
 # the tools that need code execution, `delegate` included
 EXEC_TOOLS = {
+    "copy_analysis_code",
     "run_python",
     "run_shell",
     "read_file",

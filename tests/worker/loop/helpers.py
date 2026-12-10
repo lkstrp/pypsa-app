@@ -101,6 +101,8 @@ def _reap_only(reap: Callable[[], None]) -> TickPhases:
         evaluate_armed=set,
         announce_monitors=announce,
         top_up_wallets=int,
+        store_gc=int,
+        site_sweep=int,
     )
 
 

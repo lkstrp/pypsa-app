@@ -88,6 +88,15 @@ def read_console_tail(run_id: uuid.UUID, max_bytes: int) -> str:
     return after if newline else text
 
 
+def restore_console(run_id: uuid.UUID, source: Path) -> None:
+    """Copy ``source`` in as the run's console log, atomically."""
+    path = console_log_path(run_id)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".restoring")
+    shutil.copyfile(source, tmp)
+    tmp.replace(path)
+
+
 def delete_run_storage(run_id: uuid.UUID) -> None:
     """Remove a run's whole storage directory. A no-op when it is absent."""
     shutil.rmtree(run_dir(run_id), ignore_errors=True)
@@ -100,5 +109,6 @@ __all__ = [
     "delete_run_storage",
     "read_console",
     "read_console_tail",
+    "restore_console",
     "run_dir",
 ]

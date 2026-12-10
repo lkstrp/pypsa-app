@@ -1,5 +1,11 @@
 """The shared content store: pointers into the bucket and upload negotiation."""
 
+from pypsa_app.backend.services.store.gc import (
+    apply_cache_cap,
+    apply_retention,
+    collect,
+)
+from pypsa_app.backend.services.store.pending import pending_upload_live
 from pypsa_app.backend.services.store.pointers import (
     lookup_pointer,
     object_location,
@@ -18,11 +24,15 @@ from pypsa_app.backend.services.store.uploads import (
 )
 
 __all__ = [
+    "apply_cache_cap",
+    "apply_retention",
+    "collect",
     "commit_proposal",
     "complete_upload",
     "current_files",
     "lookup_pointer",
     "object_location",
+    "pending_upload_live",
     "publish_snapshot",
     "read_snapshot",
     "request_part_urls",

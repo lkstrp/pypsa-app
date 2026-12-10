@@ -1315,20 +1315,24 @@
     "additionalProperties": false,
     "properties": {
      "at": {
+      "maxLength": 64,
       "title": "At",
       "type": "string"
      },
      "method": {
+      "maxLength": 2048,
       "title": "Method",
       "type": "string"
      },
      "path": {
+      "maxLength": 2048,
       "title": "Path",
       "type": "string"
      },
      "request_id": {
       "anyOf": [
        {
+        "maxLength": 256,
         "type": "string"
        },
        {
@@ -2128,6 +2132,12 @@
        }
       ]
      },
+     "first_look": {
+      "default": false,
+      "description": "On a board that has a drawable first-look entry, only those are shown at first; the others wait under the hidden line.",
+      "title": "First Look",
+      "type": "boolean"
+     },
      "role": {
       "title": "Role",
       "type": "string"
@@ -2870,14 +2880,17 @@
     "additionalProperties": false,
     "properties": {
      "at": {
+      "maxLength": 64,
       "title": "At",
       "type": "string"
      },
      "kind": {
+      "maxLength": 32,
       "title": "Kind",
       "type": "string"
      },
      "message": {
+      "maxLength": 4000,
       "title": "Message",
       "type": "string"
      }
@@ -4167,6 +4180,7 @@
     "description": "Where the report came from, as the client states it.",
     "properties": {
      "route": {
+      "maxLength": 2048,
       "title": "Route",
       "type": "string"
      },
@@ -11518,6 +11532,22 @@
       "description": "Split into small multiples, one panel per value of a column.",
       "title": "Facet"
      },
+     "facet_axes": {
+      "anyOf": [
+       {
+        "enum": [
+         "shared",
+         "own"
+        ],
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "With `facet`: \"own\" gives each panel its own value axis (panels of different measures or units), \"shared\" one axis for all so the panels compare. Unset shares the axis unless the panels differ several times over in size.",
+      "title": "Facet Axes"
+     },
      "files": {
       "items": {
        "minLength": 1,
@@ -11693,6 +11723,18 @@
       "description": "Per remaining NetCDF dimension: mean, sum, first, a position or a label.",
       "title": "Reduce",
       "type": "object"
+     },
+     "scale": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "Multiply every value, e.g. 0.001 to draw EUR/MW as EUR/kW.",
+      "title": "Scale"
      },
      "series": {
       "anyOf": [

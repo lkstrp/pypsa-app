@@ -11,6 +11,8 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import logging
+import os
+from typing import TYPE_CHECKING
 
 import pytest
 
@@ -39,6 +41,9 @@ from runner.transport import CommandResult, VmHealth
 from tests.support.fakes.transport import FakeTransport
 from tests.support.timing import FakeClock
 
+if TYPE_CHECKING:
+    from pathlib import Path
+
 WORKDIR = "/work/project"
 JOB_ID = "job-1"
 SIBLING_ID = "job-0"
@@ -52,8 +57,17 @@ def _config(**overrides: object) -> RunnerConfig:
     return RunnerConfig(**overrides)  # type: ignore[arg-type]
 
 
-def _marker(job_id: str = JOB_ID) -> str:
-    return str(control.control_file(WORKDIR, job_id, control.RUN_SCRIPT))
+def _marker(job_id: str = JOB_ID, *, workdir: str = WORKDIR) -> str:
+    return str(control.control_file(workdir, job_id, control.RUN_SCRIPT))
+
+
+def _write_hub_config(workdir: Path, data: bytes) -> str:
+    """Write a session configfile under the hub workdir and return its relative path."""
+    source = ".pypsa-app/sessions/s1/runs/1/config.yaml"
+    path = workdir / source
+    path.parent.mkdir(parents=True)
+    path.write_bytes(data)
+    return source
 
 
 def _pid_path(job_id: str = JOB_ID) -> str:
@@ -385,23 +399,45 @@ class TestCreate:
         [(_, _, _, max_duration)] = transport.spawned
         assert max_duration == 3600
 
-    async def test_app_dir_configfile_is_staged_into_the_control_dir(self) -> None:
+    async def test_app_dir_configfile_is_staged_into_the_control_dir(
+        self, tmp_path: Path
+    ) -> None:
         """A run VM shadows `.pypsa-app` except the run's own control dir, so
         a configfile elsewhere under it is copied in and the copy is run."""
         transport = FakeTransport(live_on_spawn=True)
         transport.responses["rev-parse HEAD"] = CommandResult(0, "deadbeef\n", "")
         transport.responses["status --porcelain"] = CommandResult(0, "", "")
-        source = ".pypsa-app/sessions/s1/runs/1/config.yaml"
-        transport.files[f"{WORKDIR}/{source}"] = b"fail: false\n"
+        workdir = str(tmp_path)
+        source = _write_hub_config(tmp_path, b"fail: false\n")
         backend = ShellBackend(transport, _config())
 
-        await backend.create(JOB_ID, JobCreate(workdir_path=WORKDIR, configfile=source))
+        await backend.create(JOB_ID, JobCreate(workdir_path=workdir, configfile=source))
 
-        staged = control.control_file(WORKDIR, JOB_ID, control.CONFIG_FILE)
+        staged = control.control_file(workdir, JOB_ID, control.CONFIG_FILE)
         assert transport.files[str(staged)] == b"fail: false\n"
-        script = transport.files[_marker()].decode()
-        assert f"--configfile {staged.relative_to(WORKDIR)}" in script
+        script = transport.files[_marker(workdir=workdir)].decode()
+        assert f"--configfile {staged.relative_to(workdir)}" in script
         assert source not in script
+
+    async def test_hub_only_configfile_is_staged_without_the_transport_reading_it(
+        self, tmp_path: Path
+    ) -> None:
+        """A remote transport never pushes `.pypsa-app/`, so the source is read
+        from the hub's own workdir, not through the transport."""
+        transport = FakeTransport(live_on_spawn=True)
+        transport.responses["rev-parse HEAD"] = CommandResult(0, "deadbeef\n", "")
+        transport.responses["status --porcelain"] = CommandResult(0, "", "")
+        workdir = str(tmp_path)
+        source = _write_hub_config(tmp_path, b"fail: false\n")
+        assert f"{workdir}/{source}" not in transport.files
+        backend = ShellBackend(transport, _config())
+
+        await backend.create(JOB_ID, JobCreate(workdir_path=workdir, configfile=source))
+
+        staged = control.control_file(workdir, JOB_ID, control.CONFIG_FILE)
+        assert transport.files[str(staged)] == b"fail: false\n"
+        script = transport.files[_marker(workdir=workdir)].decode()
+        assert f"--configfile {staged.relative_to(workdir)}" in script
 
     async def test_workflow_configfile_is_passed_through(self) -> None:
         transport = FakeTransport(live_on_spawn=True)
@@ -415,7 +451,9 @@ class TestCreate:
 
         assert "--configfile config/fail.yaml" in transport.files[_marker()].decode()
 
-    async def test_missing_app_dir_configfile_raises_launch_error(self) -> None:
+    async def test_missing_app_dir_configfile_raises_launch_error(
+        self, tmp_path: Path
+    ) -> None:
         transport = FakeTransport(live_on_spawn=True)
         transport.responses["rev-parse HEAD"] = CommandResult(0, "deadbeef\n", "")
         transport.responses["status --porcelain"] = CommandResult(0, "", "")
@@ -424,36 +462,86 @@ class TestCreate:
         with pytest.raises(LaunchError, match="configfile not found"):
             await backend.create(
                 JOB_ID,
-                JobCreate(workdir_path=WORKDIR, configfile=".pypsa-app/gone.yaml"),
+                JobCreate(
+                    workdir_path=str(tmp_path),
+                    configfile=".pypsa-app/sessions/s1/runs/1/config.yaml",
+                ),
             )
 
         assert transport.files == {}
 
-    async def test_empty_app_dir_configfile_is_still_staged(self) -> None:
+    async def test_directory_app_dir_configfile_raises_launch_error(
+        self, tmp_path: Path
+    ) -> None:
         transport = FakeTransport(live_on_spawn=True)
         transport.responses["rev-parse HEAD"] = CommandResult(0, "deadbeef\n", "")
         transport.responses["status --porcelain"] = CommandResult(0, "", "")
         source = ".pypsa-app/sessions/s1/runs/1/config.yaml"
-        transport.files[f"{WORKDIR}/{source}"] = b""
+        (tmp_path / source).mkdir(parents=True)
         backend = ShellBackend(transport, _config())
 
-        await backend.create(JOB_ID, JobCreate(workdir_path=WORKDIR, configfile=source))
+        with pytest.raises(LaunchError, match="configfile not found"):
+            await backend.create(
+                JOB_ID, JobCreate(workdir_path=str(tmp_path), configfile=source)
+            )
 
-        staged = control.control_file(WORKDIR, JOB_ID, control.CONFIG_FILE)
-        assert transport.files[str(staged)] == b""
+        assert transport.files == {}
 
-    async def test_oversized_app_dir_configfile_raises_launch_error(self) -> None:
+    async def test_empty_app_dir_configfile_is_still_staged(
+        self, tmp_path: Path
+    ) -> None:
         transport = FakeTransport(live_on_spawn=True)
         transport.responses["rev-parse HEAD"] = CommandResult(0, "deadbeef\n", "")
         transport.responses["status --porcelain"] = CommandResult(0, "", "")
-        source = ".pypsa-app/sessions/s1/runs/1/config.yaml"
-        transport.files[f"{WORKDIR}/{source}"] = b"x" * ((1 << 20) + 1)
+        workdir = str(tmp_path)
+        source = _write_hub_config(tmp_path, b"")
+        backend = ShellBackend(transport, _config())
+
+        await backend.create(JOB_ID, JobCreate(workdir_path=workdir, configfile=source))
+
+        staged = control.control_file(workdir, JOB_ID, control.CONFIG_FILE)
+        assert transport.files[str(staged)] == b""
+
+    async def test_oversized_app_dir_configfile_raises_launch_error(
+        self, tmp_path: Path
+    ) -> None:
+        transport = FakeTransport(live_on_spawn=True)
+        transport.responses["rev-parse HEAD"] = CommandResult(0, "deadbeef\n", "")
+        transport.responses["status --porcelain"] = CommandResult(0, "", "")
+        source = _write_hub_config(tmp_path, b"x" * ((1 << 20) + 1))
         backend = ShellBackend(transport, _config())
 
         with pytest.raises(LaunchError, match="too large"):
             await backend.create(
-                JOB_ID, JobCreate(workdir_path=WORKDIR, configfile=source)
+                JOB_ID, JobCreate(workdir_path=str(tmp_path), configfile=source)
             )
+
+    async def test_app_dir_configfile_grown_after_the_size_check_is_refused(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The read itself is capped, so a file that grows past the limit between
+        the fstat and the read is refused, not read whole."""
+        transport = FakeTransport(live_on_spawn=True)
+        transport.responses["rev-parse HEAD"] = CommandResult(0, "deadbeef\n", "")
+        transport.responses["status --porcelain"] = CommandResult(0, "", "")
+        source = _write_hub_config(tmp_path, b"x" * ((1 << 20) + 1))
+        real_fstat = os.fstat
+
+        def small_fstat(fd: int) -> os.stat_result:
+            fields = list(real_fstat(fd)[:10])
+            fields[6] = 1
+            return os.stat_result(fields)
+
+        monkeypatch.setattr(os, "fstat", small_fstat)
+        backend = ShellBackend(transport, _config())
+
+        with pytest.raises(LaunchError, match="too large"):
+            await backend.create(
+                JOB_ID, JobCreate(workdir_path=str(tmp_path), configfile=source)
+            )
+
+        staged = control.control_file(str(tmp_path), JOB_ID, control.CONFIG_FILE)
+        assert str(staged) not in transport.files
 
     async def test_git_probe_failure_raises_launch_error(self) -> None:
         transport = FakeTransport(live_on_spawn=True)
@@ -579,6 +667,41 @@ class TestCreate:
 @pytest.mark.parametrize("dirty", [True, False])
 def test_git_json_round_trips(*, dirty: bool) -> None:
     assert _parse_git(_dump_git("deadbeef", dirty=dirty)) == ("deadbeef", dirty, False)
+
+
+class TestCreateVmCpus:
+    @staticmethod
+    def _backend() -> ShellBackend:
+        transport = _git_ok(FakeTransport(live_on_spawn=True))
+        transport.health_report = VmHealth(
+            kvm_available=True,
+            image_digest="sha256:x",
+            vm_cpus=4,
+            vm_memory_mib=8192,
+            max_vms=2,
+            host_memory_mib=65536,
+            view_roots=[],
+        )
+        return ShellBackend(transport, _config())
+
+    async def test_fresh_and_repeated_create_report_vm_cpus(self) -> None:
+        backend = self._backend()
+        spec = JobCreate(workdir_path=WORKDIR)
+
+        fresh, created = await backend.create(JOB_ID, spec)
+        again, created_again = await backend.create(JOB_ID, spec)
+
+        assert (created, created_again) == (True, False)
+        assert fresh.vm_cpus == 4
+        assert again.vm_cpus == 4
+
+    async def test_create_without_vm_health_reports_none(self) -> None:
+        transport = _git_ok(FakeTransport(live_on_spawn=True))
+        backend = ShellBackend(transport, _config())
+
+        status, _ = await backend.create(JOB_ID, JobCreate(workdir_path=WORKDIR))
+
+        assert status.vm_cpus is None
 
 
 class TestCreateQueued:

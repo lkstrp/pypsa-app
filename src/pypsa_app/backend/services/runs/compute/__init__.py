@@ -61,6 +61,7 @@ __all__ = [
     "Mirror",
     "ProfileError",
     "ProposalState",
+    "SlurmSshTransport",
     "compute_backend_for",
     "contained_path",
     "mirror_rules",

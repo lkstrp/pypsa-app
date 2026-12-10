@@ -168,8 +168,11 @@ def build_run_spec(
         overlay = deepcopy(profile.run.base_config)
         layout = profile.config
         run_dir_keys = profile.run.run_dir
+    # The workflow's own config types the keys a change creates: a year becomes
+    # the int key the defaults hold, not the string a JSON bundle carries.
+    defaults = effective_config(workdir, "", layout) if workdir.is_dir() else {}
     for change in bundle.changes:
-        deep_set(overlay, change.key, change.value)
+        deep_set(overlay, change.key, change.value, like=defaults)
     config_text = yaml.safe_dump(overlay)
 
     cfg = effective_config(workdir, config_text, layout)

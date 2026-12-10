@@ -143,14 +143,18 @@ async def check_study(ctx: RunContext[TurnDeps]) -> dict[str, Any]:
     touches=frozenset({"runs", "session", "project-contents", "study"}),
     prepare=_bundle_ready,
 )
-async def submit_bundle(ctx: RunContext[TurnDeps]) -> dict[str, Any]:
+async def submit_bundle(
+    ctx: RunContext[TurnDeps], backend: str | None = None
+) -> dict[str, Any]:
     """Submit the study's written bundle for execution as a run.
 
-    No parameters: the model and every input come from the study. The bundle
-    must already pass every check, or this call fails. A 422 lists exactly what
-    is still rejected: fix it and call again. On success, report the run to the
-    user and end the turn. The session resumes automatically once the run
-    settles, with the verdict already applied, so never poll it.
+    The model and every input come from the study. `backend` is a name from
+    the backends listed in the context, and the default is used when it is left
+    out. The bundle must already pass every check, or this call fails. A 422
+    lists exactly what is still rejected, so fix it and call again. On success,
+    report the run to the user and end the turn. The session resumes
+    automatically once the run settles, with the verdict already applied, so
+    never poll it.
     """
     try:
         submitted = await calls.acall(
@@ -159,7 +163,7 @@ async def submit_bundle(ctx: RunContext[TurnDeps]) -> dict[str, Any]:
                 db,
                 access,
                 calls.session_of(db, ctx.deps),
-                backend=None,
+                backend=backend,
                 require_review=exec_tools.available(ctx.deps),
             ),
             action="submit_bundle",
