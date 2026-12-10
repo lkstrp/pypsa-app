@@ -10,6 +10,7 @@ from __future__ import annotations
 import contextlib
 import fcntl
 import json
+import math
 import os
 import shutil
 import stat
@@ -33,7 +34,7 @@ from runner.plugin.pypsa_app_snapshot.guest_stat import raw_link_target
 from runner.plugin.pypsa_app_snapshot.uses import TOUCH_INTERVAL_S, use_record
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Collection, Iterable
+    from collections.abc import Callable, Collection, Iterable, Mapping
 
 DAY_S = 86400
 # Written by the hub into a projects root or store dir an exec host may share.
@@ -341,17 +342,27 @@ def prune_envs(
     return removed
 
 
-def _workdir_stats(path: Path) -> tuple[float, int]:
-    """Newest mtime or ctime in the tree and its bytes; symlinks count no bytes."""
+def _workdir_stats(
+    path: Path, stamped: Mapping[Path, float] | None = None
+) -> tuple[float, int]:
+    """Newest mtime or ctime in the tree and its bytes; symlinks count no bytes.
+
+    A directory in `stamped` counts only once it moved past the stamp recorded
+    for it, the one the sweep left by removing a workdir inside it.
+    """
+    stamped = stamped or {}
     newest = 0.0
     size = 0
     for dirpath, dirnames, filenames in os.walk(path, followlinks=False):
         for name in (".", *dirnames, *filenames):
+            entry = Path(dirpath, name)
             try:
-                st = os.lstat(Path(dirpath, name))
+                st = os.lstat(entry)
             except OSError:
                 continue
-            newest = max(newest, st.st_mtime, st.st_ctime)
+            moved = max(st.st_mtime, st.st_ctime)
+            if moved > stamped.get(entry, -math.inf):
+                newest = max(newest, moved)
             if stat.S_ISREG(st.st_mode):
                 size += st.st_size
     return newest, size
@@ -365,7 +376,12 @@ def _controls_now(path: Path) -> frozenset[Path] | None:
         return None
 
 
-def _remove_if_unchanged(path: Path, newest: float, controls: frozenset[Path]) -> bool:
+def _remove_if_unchanged(
+    path: Path,
+    newest: float,
+    controls: frozenset[Path],
+    stamped: Mapping[Path, float] | None = None,
+) -> bool:
     """Remove `path` under a removal lease if nothing moved since it was measured.
 
     A call in the workdir, a live run, a control dir that appeared or a newer file
@@ -378,7 +394,7 @@ def _remove_if_unchanged(path: Path, newest: float, controls: frozenset[Path]) -
     try:
         if _controls_now(path) != controls or has_live_run(path):
             return False
-        if _workdir_stats(path)[0] > newest:
+        if _workdir_stats(path, stamped)[0] > newest:
             return False
         return _remove_tree(path)
     finally:
@@ -422,34 +438,32 @@ def prune_workdirs(
         newest, size = _workdir_stats(entry)
         rows.append((newest, size, entry, controls))
     # A nested candidate is never newer than one enclosing it, so on a tie the
-    # deeper one goes first and the enclosing one is re-based after its removal.
+    # deeper one goes first and the enclosing one discounts its removal.
     rows.sort(key=lambda r: (r[0], -len(r[2].parts)))
     total = sum(r[1] for r in rows)
     removed: list[str] = []
     rest: list[tuple[float, int, Path, frozenset[Path]]] = []
-    # Removing a nested candidate stamps its parents, so their recheck baseline moves.
-    remeasured: dict[Path, float] = {}
+    # Removing a nested candidate stamps the directory holding it. An enclosing
+    # candidate discounts that stamp alone, so any other write still keeps it.
+    stamps: dict[Path, dict[Path, float]] = {}
 
     def drop(row: tuple[float, int, Path, frozenset[Path]]) -> bool:
         newest, _size, entry, controls = row
         # A candidate may have gone with an enclosing one removed earlier.
         if not entry.exists():
             return False
-        # Only an enclosing candidate untouched since its baseline is re-based.
-        parents = [
-            other[2]
-            for other in rows
-            if other[2] != entry
-            and entry.is_relative_to(other[2])
-            and other[2].exists()
-            and _workdir_stats(other[2])[0] <= remeasured.get(other[2], other[0])
-        ]
-        if not _remove_if_unchanged(entry, remeasured.get(entry, newest), controls):
+        if not _remove_if_unchanged(entry, newest, controls, stamps.get(entry)):
             return False
         removed.append(os.path.relpath(entry, root))
-        for parent in parents:
-            if parent.exists():
-                remeasured[parent] = _workdir_stats(parent)[0]
+        try:
+            st = os.lstat(entry.parent)
+        except OSError:
+            return True
+        stamp = max(st.st_mtime, st.st_ctime)
+        for other in rows:
+            if other[2] != entry and entry.is_relative_to(other[2]):
+                held = stamps.setdefault(other[2], {})
+                held[entry.parent] = max(held.get(entry.parent, stamp), stamp)
         return True
 
     for row in rows:

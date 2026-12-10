@@ -347,8 +347,8 @@ def test_a_run_control_created_after_the_scan_keeps_the_workdir(
     wd = _workdir(tmp_path / "projects", "old", exit_code="0")
     stats = sitesweep._workdir_stats
 
-    def stats_then_launch(path: Path) -> tuple[float, int]:
-        result = stats(path)
+    def stats_then_launch(path: Path, stamped=None) -> tuple[float, int]:
+        result = stats(path, stamped)
         ctl = path / ".pypsa-app" / "runs" / "job2"
         ctl.mkdir(parents=True)
         (ctl / "run.sh").write_text("#!/bin/sh\n")

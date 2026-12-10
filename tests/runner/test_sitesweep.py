@@ -8,6 +8,7 @@ import hashlib
 import json
 import math
 import os
+import shutil
 import time
 from typing import TYPE_CHECKING
 
@@ -629,7 +630,7 @@ def test_prune_workdirs_keeps_an_enclosing_candidate_written_after_measuring(
     real = sitesweep._workdir_stats
     calls = []
 
-    def write_after_the_scan(path):
+    def write_after_the_scan(path, stamped=None):
         # Two calls measure the candidates; the next one is after the scan.
         calls.append(path)
         if len(calls) == 3:
@@ -637,9 +638,35 @@ def test_prune_workdirs_keeps_an_enclosing_candidate_written_after_measuring(
             measured_ns = math.ceil(real(team)[0] * 1e9) + 1000
             fs_clock_past(measured_ns, tmp_path / "probe")
             (team / "data").write_text("fresh")
-        return real(path)
+        return real(path, stamped)
 
     monkeypatch.setattr(sitesweep, "_workdir_stats", write_after_the_scan)
+
+    removed = prune_workdirs(
+        root, [], 30, None, NOW + 100 * DAY, candidates=[team, inner]
+    )
+
+    assert removed == ["team/inner"]
+    assert (team / "data").read_text() == "fresh"
+
+
+def test_prune_workdirs_keeps_an_enclosing_candidate_written_during_a_removal(
+    tmp_path, monkeypatch
+):
+    root = tmp_path / "wds"
+    team = _workdir(root, "team", 10, 60)
+    inner = _workdir(team, "inner", 10, 90)
+    os.utime(team, (NOW - 60 * DAY, NOW - 60 * DAY))
+    real = shutil.rmtree
+
+    def write_then_remove(path, *args, **kwargs):
+        if path == inner:
+            measured_ns = math.ceil(sitesweep._workdir_stats(team)[0] * 1e9) + 1000
+            fs_clock_past(measured_ns, tmp_path / "probe")
+            (team / "data").write_text("fresh")
+        return real(path, *args, **kwargs)
+
+    monkeypatch.setattr(shutil, "rmtree", write_then_remove)
 
     removed = prune_workdirs(
         root, [], 30, None, NOW + 100 * DAY, candidates=[team, inner]
@@ -716,8 +743,8 @@ def test_job_started_after_the_scan_keeps_its_workdir(tmp_path, monkeypatch):
     (wd / "data").write_bytes(b"x")
     stats = sitesweep._workdir_stats
 
-    def stats_then_launch(path):
-        result = stats(path)
+    def stats_then_launch(path, stamped=None):
+        result = stats(path, stamped)
         ctl = path / ".pypsa-app" / "runs" / "job-1"
         ctl.mkdir(parents=True)
         (ctl / "run.sh").write_text("#!/bin/sh\n")
