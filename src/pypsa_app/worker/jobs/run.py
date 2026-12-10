@@ -1015,14 +1015,24 @@ async def _epilogue(
             # meters up to now without a cutoff an adopter could not move.
             if stopped:
                 _stamp_stop(db, run, timing)
-            await _record_usage(
-                db,
-                run,
-                backend,
-                spec,
-                timing=timing,
-                final=True,
-            )
+            try:
+                await _record_usage(
+                    db,
+                    run,
+                    backend,
+                    spec,
+                    timing=timing,
+                    final=True,
+                )
+            except WorkerStopping:
+                # A row settled elsewhere is skipped on adoption, so the stop job
+                # must commit before the stop propagates.
+                if not stopped:
+                    db.rollback()
+                    with stop_deferred():
+                        _hand_over_stop(db, spec.run_id)
+                        db.commit()
+                raise
         if not stopped:
             _hand_over_stop(db, spec.run_id)
         db.commit()

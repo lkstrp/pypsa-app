@@ -7,6 +7,7 @@ from datetime import timedelta
 from decimal import Decimal
 from typing import TYPE_CHECKING
 
+import pytest
 from sqlalchemy import select
 
 from pypsa_app.backend import jobs
@@ -25,7 +26,7 @@ from pypsa_app.backend.services.metering.compute import record_run_samples
 from pypsa_app.backend.services.runs.compute.adapter import ComputeAdapter
 from pypsa_app.backend.services.runs.status import REASON_BUDGET
 from pypsa_app.backend.workdir.paths import project_dir
-from pypsa_app.worker.jobs.run import execute_run
+from pypsa_app.worker.jobs.run import WorkerStopping, execute_run
 from runner.models import JobStatusResponse, UsageSample
 from tests.support.fakes.compute import FakeComputeBackend, install_fake_backend
 from tests.support.settings import settings_override
@@ -42,7 +43,6 @@ from tests.worker.jobs.run.helpers import (
 )
 
 if TYPE_CHECKING:
-    import pytest
     from sqlalchemy.orm import Session
 
 RUNNING = JobStatusResponse(job_id="x", state="running")
@@ -553,3 +553,36 @@ async def test_a_confirmed_cancel_opens_no_stop_job(db: Session) -> None:
     assert fake.cancelled == [str(run.id)]
     with new_session() as peek:
         assert jobs.open_job(peek, "stop", run.id) is None
+
+
+async def test_a_stop_during_the_final_sample_keeps_the_handover(db: Session) -> None:
+    run = _run(db)
+    clock = FakeClock()
+    fake = _RouteCancelsAfterFirstTick([RUNNING], run.id)
+
+    async def unreachable_cancel(job_id: str, workdir: str) -> JobStatusResponse:
+        fake.cancelled.append(job_id)
+        raise UnavailableError("exec host unreachable")
+
+    fake.cancel = unreachable_cancel
+    sampled = fake.usage
+
+    async def interrupted_usage(
+        job_id: str, workdir: str, *, final: bool = False
+    ) -> list[UsageSample]:
+        if final:
+            # The duration sweep settled the row; then SIGTERM lands mid-sample.
+            with new_session() as s:
+                s.get(Run, run.id).status = RunStatus.CANCELLED
+                s.commit()
+            raise WorkerStopping
+        return await sampled(job_id, workdir, final=final)
+
+    fake.usage = interrupted_usage
+    install_fake_backend(fake)
+
+    with pytest.raises(WorkerStopping):
+        await _execute(run, fast_timing(clock, monitor_interval=10.0))
+
+    with new_session() as peek:
+        assert jobs.open_job(peek, "stop", run.id) is not None
