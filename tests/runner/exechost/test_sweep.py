@@ -380,3 +380,17 @@ def test_a_separate_envs_dir_under_a_hub_owned_root_is_still_pruned(
 
     assert not env.exists()
     assert result.envs_removed == 1
+
+
+def test_a_workdir_behind_a_top_level_link_outside_the_root_survives(
+    tmp_path: Path,
+) -> None:
+    settings, config = _setup(tmp_path)
+    root = tmp_path / "projects"
+    outside = tmp_path / "elsewhere"
+    target = _workdir(outside, "proj", exit_code="0")
+    (root / "link").symlink_to(outside, target_is_directory=True)
+
+    sweep_host(settings, config, LATER)
+
+    assert target.exists()

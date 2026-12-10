@@ -95,10 +95,19 @@ def sweep_host(
         for w in ws
         if has_live_run(w) or has_undelivered_proposal(w)
     ]
+    # A linked child still counts towards liveness, but nothing behind it, nor
+    # anything resolving outside the root, is ever removed from here.
+    real_root = root.resolve()
     candidates = (
         []
         if owned
-        else [w for c, ws in workdirs.items() if not c.name.startswith(".") for w in ws]
+        else [
+            w
+            for c, ws in workdirs.items()
+            if not c.name.startswith(".") and not c.is_symlink()
+            for w in ws
+            if w.resolve().is_relative_to(real_root)
+        ]
     )
     removed = [
         root / r
