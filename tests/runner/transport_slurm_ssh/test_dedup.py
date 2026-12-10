@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import logging
 import os
 import shutil
@@ -17,6 +16,7 @@ import pytest
 from runner.contentstore import DirectoryStore
 from runner.mirrorfiles import FetchRequest
 from runner.transports.cache_dedup import parse_report
+from tests.support.sweep import sha
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -33,10 +33,6 @@ KEY = "a" * 64
 KEY2 = "b" * 64
 KEY3 = "c" * 64
 DUPLICATE = b"duplicate bytes " * 65536
-
-
-def _sha(data: bytes) -> str:
-    return hashlib.sha256(data).hexdigest()
 
 
 def _by_path(entries: list[MirrorEntry]) -> dict[str, MirrorEntry]:
@@ -113,7 +109,7 @@ class Cache:
         return path
 
     def blob(self, data: bytes) -> Path:
-        digest = _sha(data)
+        digest = sha(data)
         return self.root / "objects" / digest[:2] / digest
 
     def pointer(self, rel: str) -> Path:
@@ -153,10 +149,9 @@ async def test_the_pass_lays_out_blobs_and_pointers(
     for data in (DUPLICATE, b"alpha", b"beta"):
         assert cache.blob(data).is_file()
     assert (
-        cache.pointer(f"{KEY}.nc").read_text()
-        == f"{_sha(DUPLICATE)} {len(DUPLICATE)}\n"
+        cache.pointer(f"{KEY}.nc").read_text() == f"{sha(DUPLICATE)} {len(DUPLICATE)}\n"
     )
-    assert cache.pointer(f"{KEY2}/sub/b.nc").read_text() == f"{_sha(b'beta')} 4\n"
+    assert cache.pointer(f"{KEY2}/sub/b.nc").read_text() == f"{sha(b'beta')} 4\n"
     assert cache.pointer(f"{KEY2}/a.nc").is_file()
 
 
@@ -171,7 +166,7 @@ async def test_mirror_paths_and_index_entries_survive_the_pass(
     assert cache.pointers()
     for path, data in MIRROR_FILES.items():
         assert (mirror / path).read_bytes() == data
-        assert after[path].hash == _sha(data)
+        assert after[path].hash == sha(data)
     assert set(before) == set(after)
     for path, entry in before.items():
         assert (entry.kind, entry.size, entry.link_target) == (
@@ -209,14 +204,14 @@ async def test_blobs_are_read_only_and_still_fetched(
 
     outcomes = await transport.fetch(
         str(workdir),
-        [FetchRequest(path="dup.nc", hash=_sha(DUPLICATE), size=len(DUPLICATE))],
+        [FetchRequest(path="dup.nc", hash=sha(DUPLICATE), size=len(DUPLICATE))],
         store,
         discard_mismatch=True,
     )
 
     assert stat.S_IMODE(cache.blob(DUPLICATE).stat().st_mode) == 0o444
     assert outcomes[0].stored
-    assert outcomes[0].digest == _sha(DUPLICATE)
+    assert outcomes[0].digest == sha(DUPLICATE)
 
 
 async def test_a_failed_hardlink_probe_skips_the_pass(
@@ -238,7 +233,7 @@ async def test_a_failed_hardlink_probe_skips_the_pass(
     assert not (cache.root / "objects").exists()
     assert not (cache.root / "index").exists()
     assert "hardlink probe failed: ln: Operation not permitted" in caplog.text
-    assert entries["one.nc"].hash == _sha(DUPLICATE)
+    assert entries["one.nc"].hash == sha(DUPLICATE)
 
 
 async def test_a_second_index_hashes_nothing(
@@ -255,7 +250,7 @@ async def test_a_second_index_hashes_nothing(
 
     assert len(hashed_once.split()) == len(MIRROR_FILES)
     assert hash_counter.read_text() == hashed_once
-    assert second["results/d/sub/b.nc"].hash == _sha(b"beta")
+    assert second["results/d/sub/b.nc"].hash == sha(b"beta")
 
 
 async def test_a_pass_cut_by_the_budget_resumes_on_the_next_index(

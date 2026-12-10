@@ -5,13 +5,18 @@ from __future__ import annotations
 import sys
 from typing import TYPE_CHECKING
 
+from sqlalchemy import select
+
+from pypsa_app.backend.models import StorePendingUpload
 from tests.support import s3
 
 if TYPE_CHECKING:
+    import uuid
     from collections.abc import Callable, Iterator
     from pathlib import Path
 
     import pytest
+    from sqlalchemy.orm import Session
 
     from pypsa_app.backend.bucket.client import Bucket
 
@@ -49,3 +54,9 @@ def put_part_into(bucket: Bucket) -> Callable[..., None]:
             bucket.put_bytes(f"objects/{digest}", f.read(length))
 
     return put_part
+
+
+def pending(db: Session) -> set[tuple[str, uuid.UUID]]:
+    """The (digest, run) of every pending upload row, read fresh from the database."""
+    db.expire_all()
+    return {(p.digest, p.run_id) for p in db.scalars(select(StorePendingUpload))}

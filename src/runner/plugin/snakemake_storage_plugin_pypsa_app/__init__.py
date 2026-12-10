@@ -25,6 +25,7 @@ import errno
 import hashlib
 import os
 import shutil
+import time
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -109,6 +110,30 @@ def _remove_path(path: Path) -> None:
         path.unlink()
     elif path.is_dir():
         shutil.rmtree(path)
+
+
+_USE_TOUCH_INTERVAL_S = 3600
+
+
+def _touch_use(root: Path, digest: str) -> None:
+    """Record a use of blob `digest` in its sidecar, at most once an hour.
+
+    Mirrors `pypsa_app_snapshot.uses.touch_use`; never touches the blob, whose
+    stamped times must not move. Never raises.
+    """
+    record = root / "uses" / digest[:2] / digest
+    now = time.time()
+    try:
+        if now - record.stat().st_mtime < _USE_TOUCH_INTERVAL_S:
+            return
+    except OSError:
+        pass
+    try:
+        record.parent.mkdir(parents=True, exist_ok=True)
+        record.touch(exist_ok=True)
+        os.utime(record, (now, now))
+    except OSError:
+        return
 
 
 def _symlink_stamped(target: Path, link: Path) -> None:
@@ -457,6 +482,7 @@ class StorageObject(StorageObjectRead, StorageObjectWrite):
                     msg = f"bad pointer {rel} in {self.print_query}"
                     raise ValueError(msg)
                 _symlink_stamped(self.provider.blob_path(parsed[0]), local / rel)
+                _touch_use(self.provider.root, parsed[0])
             return
         parsed = _read_pointer(pointer)
         if parsed is None:
@@ -464,6 +490,7 @@ class StorageObject(StorageObjectRead, StorageObjectWrite):
             raise FileNotFoundError(msg)
         _remove_path(local)
         _symlink_stamped(self.provider.blob_path(parsed[0]), local)
+        _touch_use(self.provider.root, parsed[0])
 
     # Write side -----------------------------------------------------------------
 

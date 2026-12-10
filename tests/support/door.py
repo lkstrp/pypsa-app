@@ -23,7 +23,7 @@ async def index_remote(
     await files.refresh(db, project, "slurm")
 
 
-def add_live_run(db: Session, project: Project) -> Run:
+def add_pypsa_eur_run(db: Session, project: Project) -> Run:
     run = Run(
         id=uuid.uuid4(),
         project_id=project.id,

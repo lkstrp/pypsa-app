@@ -818,8 +818,12 @@ class SlurmSshTransport(Transport):
         *,
         cap_bytes: int | None = None,
         idle_days: int = 14,
+        now: int | None = None,
     ) -> SweepReport:
         """Evict idle blobs, mirrors and envs on the login node within `budget`.
+
+        `now` is the sweep's start clock, read by the caller before it listed the live
+        workdirs; the current time when None.
 
         `protect_mirrors` are the `mirror()` paths of workdirs with a live run.
         `keep_envs` are the lock hashes no env may be dropped for, None keeps every
@@ -841,7 +845,7 @@ class SlurmSshTransport(Transport):
                 budget=budget,
                 cap_bytes=cap_bytes,
                 idle_days=idle_days,
-                now=int(time.time()),
+                now=int(time.time()) if now is None else now,
             ),
             check=False,
             timeout=budget + _SSH_MARGIN,

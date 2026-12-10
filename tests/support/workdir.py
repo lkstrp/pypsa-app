@@ -61,8 +61,23 @@ def pseudo_link(project: Project, rel_path: str, target: str) -> Path:
     return path
 
 
-def add_live_run(db, project, status: RunStatus) -> Run:
-    run = Run(id=uuid.uuid4(), project_id=project.id, workflow="wf", status=status)
+def add_live_run(
+    db,
+    project,
+    status: RunStatus = RunStatus.RUNNING,
+    *,
+    backend=None,
+    published: bool | None = None,
+) -> Run:
+    """A committed run of `project`, optionally on `backend` and with `published`."""
+    run = Run(
+        id=uuid.uuid4(),
+        project_id=project.id,
+        backend_id=backend.id if backend is not None else None,
+        workflow="wf",
+        status=status,
+        published=published,
+    )
     db.add(run)
     db.commit()
     return run

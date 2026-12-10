@@ -1066,3 +1066,104 @@ async def test_stop_applies_the_outcome_of_a_child_that_exited_unreaped(
     at_least, at_most = _wait_bounds(job, exited_at)
     assert 27 <= at_least
     assert at_most <= 33
+
+
+async def test_a_slow_paced_phase_does_not_delay_the_next_tick(engine_db) -> None:
+    ticks: list[float] = []
+    started: list[float] = []
+    release = threading.Event()
+
+    def slow_gc() -> None:
+        started.append(time.monotonic())
+        release.wait(timeout=10)
+
+    phases = replace(
+        _reap_only(lambda: ticks.append(time.monotonic())), store_gc=slow_gc
+    )
+    worker = _worker(FakeSpawner(), tick_interval=0.05, phases=phases)
+
+    try:
+        async with _running(worker):
+            await async_wait_for(
+                lambda: len(ticks) >= 4 or None,
+                timeout=5,
+                interval=0.02,
+                message="ticks keep coming while a paced phase runs",
+            )
+            assert len(started) == 1
+    finally:
+        release.set()
+
+
+async def test_a_paced_phase_still_running_is_not_started_twice(engine_db) -> None:
+    started: list[None] = []
+    release = threading.Event()
+
+    def slow_site_sweep() -> None:
+        started.append(None)
+        release.wait(timeout=10)
+
+    phases = replace(_reap_only(lambda: None), site_sweep=slow_site_sweep)
+    ticks: list[None] = []
+    phases = replace(phases, reap=lambda: ticks.append(None))
+    worker = _worker(FakeSpawner(), tick_interval=0.05, phases=phases)
+
+    try:
+        async with _running(worker):
+            await async_wait_for(
+                lambda: len(ticks) >= 4 or None,
+                timeout=5,
+                interval=0.02,
+                message="ticks",
+            )
+        assert len(started) == 1
+    finally:
+        release.set()
+
+
+async def test_a_failing_paced_phase_does_not_stop_the_loop(engine_db) -> None:
+    calls: list[None] = []
+
+    def failing_gc() -> None:
+        calls.append(None)
+        msg = "boom-gc"
+        raise RuntimeError(msg)
+
+    phases = replace(_reap_only(lambda: None), store_gc=failing_gc)
+    worker = _worker(FakeSpawner(), tick_interval=0.05, phases=phases)
+
+    async with _running(worker):
+        await async_wait_for(
+            lambda: len(calls) >= 3 or None,
+            timeout=5,
+            interval=0.02,
+            message="the paced task restarts after a failure",
+        )
+
+    assert worker.tick_health.consecutive_failures == 0
+
+
+async def test_stopping_the_worker_cancels_the_paced_task(engine_db) -> None:
+    started = threading.Event()
+    release = threading.Event()
+
+    def slow_gc() -> None:
+        started.set()
+        release.wait(timeout=10)
+
+    phases = replace(_reap_only(lambda: None), store_gc=slow_gc)
+    worker = _worker(FakeSpawner(), tick_interval=0.05, phases=phases)
+
+    try:
+        async with _running(worker):
+            await async_wait_for(
+                lambda: started.is_set() or None,
+                timeout=5,
+                interval=0.02,
+                message="the paced phase starts",
+            )
+            task = worker._paced_task
+        assert task is not None
+        assert task.done()
+    finally:
+        release.set()

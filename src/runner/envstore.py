@@ -109,18 +109,24 @@ class EnvStore:
         lock = envs / f"{digest}.lock"
 
         async def finish() -> EnvRef:
-            await asyncio.to_thread(_touch_ready, ready)
             await asyncio.to_thread(discard_project_env, snap.workdir)
             return EnvRef(hash=digest, manifest_path=str(env_dir / snap.manifest))
 
-        if await asyncio.to_thread(ready.exists):
+        async def reuse() -> bool:
+            """Touch `ready`, then confirm it is there, a sweep may remove the env."""
+            if not await asyncio.to_thread(ready.exists):
+                return False
+            await asyncio.to_thread(_touch_ready, ready)
+            return await asyncio.to_thread(ready.exists)
+
+        if await reuse():
             return await finish()
 
         deadline = time.monotonic() + self._install_timeout + DEADLINE_GRACE
         while time.monotonic() < deadline:
             fd = await asyncio.to_thread(self._try_lock, lock)
             if fd is None:
-                if await asyncio.to_thread(ready.exists):
+                if await reuse():
                     return await finish()
                 await asyncio.sleep(POLL_INTERVAL)
                 continue
@@ -130,6 +136,7 @@ class EnvStore:
                     await self._install(snap, env_dir, ready)
             finally:
                 await asyncio.to_thread(self._unlock, fd)
+            await asyncio.to_thread(_touch_ready, ready)
             return await finish()
         msg = "another install of this environment did not finish in time"
         raise EnvBusyError(msg)

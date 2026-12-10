@@ -8,6 +8,7 @@ operation keyed by a run id.
 
 from __future__ import annotations
 
+import shutil
 import uuid
 from typing import TYPE_CHECKING
 
@@ -129,3 +130,23 @@ def test_paths_sit_under_settings_runs_path() -> None:
 
     assert run_dir.parent == settings_module.settings.runs_path
     assert storage.console_log_path(run_id) == run_dir / "stdout.log"
+
+
+def test_a_second_restore_starting_does_not_empty_the_first(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run_id = _run_id()
+    source = tmp_path / "blob"
+    source.write_bytes(b"line 1\nline 2\n")
+    real = shutil.copyfile
+
+    def _copy_then_second_restore_opens(src: Path, dst: Path) -> None:
+        real(src, dst)
+        # A concurrent restore opens the fixed shared temp name for writing.
+        shared = storage.console_log_path(run_id).with_suffix(".restoring")
+        shared.open("wb").close()
+
+    monkeypatch.setattr(storage.shutil, "copyfile", _copy_then_second_restore_opens)
+    storage.restore_console(run_id, source)
+
+    assert storage.console_log_path(run_id).read_bytes() == b"line 1\nline 2\n"
