@@ -140,7 +140,18 @@ async def _run_study(
 
 def _assert_staged_and_run(workdir: Path, remote: Path, argv_log: Path) -> None:
     [staged] = remote.glob(f"**/{control.APP_DIR}/runs/*/config.yaml")
-    argv = argv_log.read_text().splitlines()
+    # Each snakemake call (unlock included) logs its argv, then a
+    # `SNAKEMAKE_OUTPUT_CACHE=` line; split on that line into invocations.
+    invocations: list[list[str]] = [[]]
+    for line in argv_log.read_text().splitlines():
+        invocations[-1].append(line)
+        if line.startswith("SNAKEMAKE_OUTPUT_CACHE="):
+            invocations.append([])
+    [argv] = [
+        call
+        for call in invocations
+        if "--configfile" in call and "--unlock" not in call
+    ]
     flag = argv.index("--configfile")
     assert argv[flag + 1].endswith(f"runs/{staged.parent.name}/config.yaml")
     folded = next(workdir.glob(".pypsa-app/sessions/*/runs/*/config.yaml"))

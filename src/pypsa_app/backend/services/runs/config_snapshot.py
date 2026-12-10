@@ -80,12 +80,12 @@ def capture_config_snapshot(
                 if not is_study_run_configfile(configfile):
                     return None
                 return app_file.read_text()
-        except (NotFoundError, OSError):
+        except (NotFoundError, OSError, UnicodeError):
             return None
         try:
             local = resolve_workdir_file(project, configfile)
             return local.read_text()
-        except (NotFoundError, ForbiddenError, OSError):
+        except (NotFoundError, ForbiddenError, OSError, UnicodeError):
             pass
     return fetch_config_snapshot(workflow_url, configfile, ref)
 

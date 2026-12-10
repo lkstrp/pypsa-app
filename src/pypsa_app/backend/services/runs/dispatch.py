@@ -168,12 +168,16 @@ def _insert_run(
     return run
 
 
-async def ensure_workdir(project: Project) -> None:
-    """Restore a cold workdir from its snapshot before anything reads it."""
-    if has_workflow(project):
+async def ensure_workdir(project: Project, *, eager: bool = False) -> None:
+    """Restore a cold workdir from its snapshot before anything reads it.
+
+    With `eager`, large files are hydrated too and a current workdir that holds
+    dangling links is hydrated as well, for a run that shares the hub workdir.
+    """
+    if not eager and has_workflow(project):
         return
     try:
-        await run_in_threadpool(ensure_current, project.id)
+        await run_in_threadpool(ensure_current, project.id, eager=eager)
     except Exception as exc:
         logger.exception(
             "Restoring the workdir failed", extra={"project_id": str(project.id)}

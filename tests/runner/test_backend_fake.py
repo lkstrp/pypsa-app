@@ -11,12 +11,19 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import threading
 from typing import TYPE_CHECKING
 
 import pytest
 
 from runner import control
-from runner.backend import ShellBackend, _dump_git, _parse_git, build_backend
+from runner.backend import (
+    ShellBackend,
+    _dump_git,
+    _parse_git,
+    _read_app_file,
+    build_backend,
+)
 from runner.config import RunnerConfig
 from runner.envstore import EnvRef
 from runner.errors import (
@@ -502,6 +509,92 @@ class TestCreate:
             await backend.create(
                 JOB_ID, JobCreate(workdir_path=str(tmp_path), configfile=source)
             )
+
+    async def test_other_runs_store_token_is_not_staged(self, tmp_path: Path) -> None:
+        token = tmp_path / ".pypsa-app" / "runs" / "other" / control.STORE_TOKEN_FILE
+        token.parent.mkdir(parents=True)
+        token.write_bytes(b"bearer-of-other-run\n")
+        transport = _git_ok(FakeTransport(live_on_spawn=True))
+        backend = ShellBackend(transport, _config())
+
+        with pytest.raises(LaunchError):
+            await backend.create(
+                JOB_ID,
+                JobCreate(
+                    workdir_path=str(tmp_path),
+                    configfile=f".pypsa-app/runs/other/{control.STORE_TOKEN_FILE}",
+                ),
+            )
+        assert b"bearer-of-other-run\n" not in transport.files.values()
+
+    async def test_symlinked_app_dir_configfile_is_refused(
+        self, tmp_path: Path
+    ) -> None:
+        secret = tmp_path / "outside-secret"
+        secret.write_bytes(b"hub-secret\n")
+        workdir = tmp_path / "wd"
+        link = workdir / ".pypsa-app" / "sessions" / "s1" / "runs" / "1" / "config.yaml"
+        link.parent.mkdir(parents=True)
+        link.symlink_to(secret)
+        transport = _git_ok(FakeTransport(live_on_spawn=True))
+        backend = ShellBackend(transport, _config())
+
+        with pytest.raises(LaunchError):
+            await backend.create(
+                JOB_ID,
+                JobCreate(
+                    workdir_path=str(workdir),
+                    configfile=".pypsa-app/sessions/s1/runs/1/config.yaml",
+                ),
+            )
+        assert b"hub-secret\n" not in transport.files.values()
+
+    async def test_symlinked_app_dir_parent_is_refused(self, tmp_path: Path) -> None:
+        outside = tmp_path / "outside" / "runs" / "1"
+        outside.mkdir(parents=True)
+        (outside / "config.yaml").write_bytes(b"hub-secret\n")
+        workdir = tmp_path / "wd"
+        sessions = workdir / ".pypsa-app" / "sessions"
+        sessions.mkdir(parents=True)
+        (sessions / "s1").symlink_to(tmp_path / "outside")
+        transport = _git_ok(FakeTransport(live_on_spawn=True))
+        backend = ShellBackend(transport, _config())
+
+        with pytest.raises(LaunchError):
+            await backend.create(
+                JOB_ID,
+                JobCreate(
+                    workdir_path=str(workdir),
+                    configfile=".pypsa-app/sessions/s1/runs/1/config.yaml",
+                ),
+            )
+        assert b"hub-secret\n" not in transport.files.values()
+
+    def test_a_fifo_configfile_is_refused_without_blocking(
+        self, tmp_path: Path
+    ) -> None:
+        rel = ".pypsa-app/sessions/s1/runs/r1/config.yaml"
+        (tmp_path / rel).parent.mkdir(parents=True)
+        os.mkfifo(tmp_path / rel)
+        result: list[BaseException | bytes] = []
+
+        def read() -> None:
+            try:
+                result.append(_read_app_file(str(tmp_path), rel, 1024))
+            except BaseException as exc:  # noqa: BLE001
+                result.append(exc)
+
+        t = threading.Thread(target=read, daemon=True)
+        t.start()
+        t.join(2)
+        blocked = t.is_alive()
+        if blocked:
+            # Unblock the reader so the test process can exit.
+            fd = os.open(tmp_path / rel, os.O_WRONLY | os.O_NONBLOCK)
+            os.close(fd)
+            t.join(2)
+        assert not blocked, "_read_app_file blocked on a FIFO"
+        assert isinstance(result[0], LaunchError)
 
     async def test_app_dir_configfile_grown_after_the_size_check_is_refused(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

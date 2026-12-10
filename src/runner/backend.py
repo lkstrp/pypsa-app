@@ -96,7 +96,7 @@ def _read_app_file(workdir: str, rel: str, limit: int) -> bytes:
         except OSError:
             raise not_found from None
     try:
-        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     except OSError:
         raise not_found from None
     stat = os.fstat(fd)

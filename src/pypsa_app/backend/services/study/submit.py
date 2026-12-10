@@ -16,6 +16,7 @@ from sqlalchemy import func, select
 
 from pypsa_app.backend.errors import UnprocessableError
 from pypsa_app.backend.models import Run, StudyRun, utcnow
+from pypsa_app.backend.services.runs.compute import resolve_backend
 from pypsa_app.backend.services.runs.dispatch import (
     RunCreateParams,
     dispatch_run,
@@ -67,7 +68,10 @@ async def submit_bundle(
     """
     backend_row, workflow = resolve_run_target(db, access=access, backend_name=backend)
     project = access.project
-    await ensure_workdir(project)
+    # A backend that shares the workdir restores it eagerly in the worker, which
+    # prunes a config written after a lazy restore, so hydrate before writing.
+    shares = resolve_backend(backend_row).shares_storage
+    await ensure_workdir(project, eager=shares)
 
     study = open_study(db, session)
     gated = gate(db, study, project)
