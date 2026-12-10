@@ -120,7 +120,7 @@ def fork_session(
 
     new_session_id = uuid.uuid4()
     id_map = IdMap()
-    id_map.add(session.id, new_session_id)
+    id_map.add_session(session.id, new_session_id)
     new_ids = {m.id: uuid.uuid4() for m in kept}
     for old, new in new_ids.items():
         id_map.add(old, new)

@@ -49,8 +49,12 @@ def test_idmap_remaps_ids_inside_json() -> None:
     old, new = str(uuid.uuid4()), str(uuid.uuid4())
     id_map = IdMap()
     id_map.add(old, new)
-    value = {"a": [f"see /p/{old}/x", 3, None], "b": {"c": old}}
-    assert id_map.remap(value) == {"a": [f"see /p/{new}/x", 3, None], "b": {"c": new}}
+    value = {"a": [f"see :report{{id={old}}}.", 3, None], "b": {"c": old}}
+    assert id_map.remap(value) == {
+        "a": [f"see :report{{id={new}}}.", 3, None],
+        "b": {"c": new},
+    }
+    assert id_map.remap(f'{{"report_id": "{old}"}}') == f'{{"report_id": "{new}"}}'
     assert id_map.get(old) == new
     assert id_map.get(str(uuid.uuid4())) is None
     # Entries added after a remap are picked up.
@@ -58,6 +62,47 @@ def test_idmap_remaps_ids_inside_json() -> None:
     id_map.add(other_old, other_new)
     assert id_map.remap(other_old) == other_new
     assert IdMap().remap({"x": "y"}) == {"x": "y"}
+
+
+@pytest.mark.parametrize(
+    "template",
+    [
+        "inputs/{id}.geojson",
+        "networks/{id}/base.nc",
+        "run-{id}",
+        "{id}.csv",
+        "see /p/{id}/x",
+    ],
+)
+def test_idmap_keeps_ids_inside_user_paths(template: str) -> None:
+    old, new = uuid.uuid4(), uuid.uuid4()
+    id_map = IdMap()
+    id_map.add(old, new)
+    path = template.format(id=old)
+    spec = {"layers": [{"source": {"kind": "file", "path": path}}]}
+
+    remapped = id_map.remap(spec)
+
+    # copy_project_files keeps ordinary filenames, so the copied file stays here.
+    assert remapped["layers"][0]["source"]["path"] == path
+
+
+def test_idmap_remaps_the_dirs_the_copy_renames(tmp_path: Path) -> None:
+    old_session, new_session = uuid.uuid4(), uuid.uuid4()
+    id_map = IdMap()
+    id_map.add_session(old_session, new_session)
+    id_map.add_dir(tmp_path / "old", tmp_path / "new")
+    config = f".pypsa-app/sessions/{old_session}/runs/r/config.yaml"
+
+    assert id_map.get(old_session) == str(new_session)
+    assert id_map.remap(f"--configfile {config}") == (
+        f"--configfile .pypsa-app/sessions/{new_session}/runs/r/config.yaml"
+    )
+    assert id_map.remap(f"{tmp_path}/old/{config}") == (
+        f"{tmp_path}/new/.pypsa-app/sessions/{new_session}/runs/r/config.yaml"
+    )
+    # A sibling dir sharing the prefix is not the copied one.
+    assert id_map.remap(f"{tmp_path}/older/x") == f"{tmp_path}/older/x"
 
 
 def _source(db: Session, tmp_path: Path):

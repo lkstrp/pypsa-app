@@ -240,12 +240,17 @@ def create_session_dir(project: Project, session_id: uuid.UUID) -> Path:
     return path
 
 
+def session_relpath(session_id: uuid.UUID | str) -> str:
+    """A session dir's workdir-relative path, as messages and run configs name it."""
+    return f"{APP_DIR}/sessions/{session_id}"
+
+
 SESSION_RUNS_DIR = "runs"
 
 
 def study_run_configfile(session_id: uuid.UUID, run_id: uuid.UUID) -> str:
     """The workdir-relative path of a study run's folded config."""
-    return f"{APP_DIR}/sessions/{session_id}/{SESSION_RUNS_DIR}/{run_id}/config.yaml"
+    return f"{session_relpath(session_id)}/{SESSION_RUNS_DIR}/{run_id}/config.yaml"
 
 
 def is_study_run_configfile(rel_path: str) -> bool:
@@ -279,7 +284,7 @@ SESSION_REVIEW_DIR = "review"
 
 def study_review_configfile(session_id: uuid.UUID) -> str:
     """The workdir-relative path of the folded config a bundle review dry-runs."""
-    return f"{APP_DIR}/sessions/{session_id}/{SESSION_REVIEW_DIR}/config.yaml"
+    return f"{session_relpath(session_id)}/{SESSION_REVIEW_DIR}/config.yaml"
 
 
 def study_review_config_file(project: Project, session_id: uuid.UUID) -> Path:
