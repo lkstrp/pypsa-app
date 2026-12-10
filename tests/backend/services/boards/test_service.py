@@ -26,7 +26,7 @@ from pypsa_app.backend.services.charts.bind import bind, materialize
 from pypsa_app.backend.services.charts.catalogue import ENTRIES
 from pypsa_app.backend.services.charts.definition import parse_definition
 from pypsa_app.backend.workdir.paths import project_dir
-from tests.support.door import add_live_run, index_remote
+from tests.support.door import add_pypsa_eur_run, index_remote
 from tests.support.networks import (
     add_project_record,
     add_record_network,
@@ -453,7 +453,7 @@ def test_a_missing_file_is_a_404_naming_item_and_path_and_writes_nothing(
 
 
 def test_a_file_a_live_run_may_still_write_is_accepted(run_scope: RunScope) -> None:
-    add_live_run(run_scope.db, run_scope.project)
+    add_pypsa_eur_run(run_scope.db, run_scope.project)
 
     run_scope.place(PlaceDefinition(definition=grid("far/x.nc")))
 
