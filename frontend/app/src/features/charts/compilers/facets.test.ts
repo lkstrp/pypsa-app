@@ -36,6 +36,15 @@ describe("facets", () => {
     expect(height).toBe(256 + 8)
   })
 
+  it("gives a panel name too long for its column a second line and moves the panels down by it", () => {
+    const wide = compileChart(payload, compileOptions(payload, false))
+    const narrow = compileChart(payload, compileOptions(payload, false, { width: 120 }))
+    expect(titlesOf(narrow.option).map((title) => title.text)).toEqual(["Network\nA", "Network\nB"])
+    const top = (compiled: typeof wide) => Number(gridsOf(compiled.option)[0].top)
+    expect(top(narrow) - top(wide)).toBe(14)
+    expect(narrow.height).toBe(wide.height + 14)
+  })
+
   it("keeps the recorded x and series orders in every panel", () => {
     const base = tableFixture("statistics.stacked_bar.facet")
     const rows = ["network-a", "network-b"].flatMap((network) =>
