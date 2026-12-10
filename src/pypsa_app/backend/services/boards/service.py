@@ -25,7 +25,11 @@ from pypsa_app.backend.schemas.boards import (
 from pypsa_app.backend.schemas.charts import CapacityMapChart, CompareChart
 from pypsa_app.backend.services.access.policy import require
 from pypsa_app.backend.services.boards.compare import run_members
-from pypsa_app.backend.services.boards.merge import fingerprint, merge
+from pypsa_app.backend.services.boards.merge import (
+    fingerprint,
+    hidden_by_default,
+    merge,
+)
 from pypsa_app.backend.services.charts.bind import bind, bind_all
 from pypsa_app.backend.services.charts.compare_catalogue import (
     ComparedMember,
@@ -392,15 +396,34 @@ def _validate(scope: _Scope, access: Access, items: list[PlaceItem]) -> None:
             raise NotFoundError(msg)
 
 
+def _hidden_slugs(scope: _Scope) -> set[str]:
+    _, hidden = merge(scope.entries, scope.rows())
+    return {h.slug for h in hidden}
+
+
+def _set_shown(scope: _Scope, slug: str, *, shown: bool) -> None:
+    """Show or hide the catalogue slot `slug`, dropping any adjustment.
+
+    No row leaves the slot at its default, a row without a definition flips it.
+    """
+    row = next((r for r in scope.rows() if r.slug == slug), None)
+    if shown == (slug not in hidden_by_default(scope.entries)):
+        if row is not None:
+            scope.db.delete(row)
+    elif row is None:
+        scope.new_row(slug=slug, origin=EntryOrigin.ADJUSTED)
+    else:
+        row.definition = None
+        row.fingerprint = None
+        row.caption = None
+        row.message_id = None
+    scope.db.flush()
+
+
 def _point_at(scope: _Scope, item: PlaceEntry) -> PlacedEntry:
     """Answer with the figure `item` points at, restoring it if it was hidden."""
-    hide = next(
-        (r for r in scope.rows() if r.slug == item.entry and r.definition is None),
-        None,
-    )
-    if hide is not None:
-        scope.db.delete(hide)
-        scope.db.flush()
+    if item.entry in _hidden_slugs(scope):
+        _set_shown(scope, item.entry, shown=True)
     return _placed(_figure(scope, item.entry), existing=True)
 
 
@@ -417,24 +440,23 @@ def _place_one(
         return _point_at(scope, item)
     rows = scope.rows()
     key = fingerprint(item.definition)
-    figures, _ = merge(scope.entries, rows)
+    figures, hidden = merge(scope.entries, rows)
 
     for figure in figures:
         if figure.entry_id != item.replace and fingerprint(figure.definition) == key:
             return _placed(figure, existing=True)
 
-    by_slug = {r.slug: r for r in rows if r.slug is not None}
-    for slug, hide in by_slug.items():
-        entry = scope.catalogue.get(slug)
+    for slot in hidden:
+        entry = scope.catalogue.get(slot.slug)
         if (
-            hide.definition is None
-            and entry is not None
-            and slug != item.replace
+            entry is not None
+            and slot.slug != item.replace
             and fingerprint(_drawn(entry)) == key
         ):
-            scope.db.delete(hide)
-            scope.db.flush()
-            return _placed(_figure(scope, slug), existing=True)
+            _set_shown(scope, slot.slug, shown=True)
+            return _placed(_figure(scope, slot.slug), existing=True)
+
+    by_slug = {r.slug: r for r in rows if r.slug is not None}
 
     target = next((r for r in rows if str(r.id) == item.replace), None)
     kept = target or by_slug.get(item.replace or "")
@@ -488,8 +510,7 @@ def _write_slot(
 ) -> None:
     """Point the catalogue slot `slug` at the placed definition, or back at its own."""
     if fields["fingerprint"] == fingerprint(_drawn(scope.catalogue[slug])):
-        if row is not None:
-            scope.db.delete(row)
+        _set_shown(scope, slug, shown=True)
     elif row is not None:
         _update(row, fields)
     else:
@@ -574,14 +595,7 @@ def remove_entry(
     if figure.slug is None:
         db.delete(next(r for r in rows if str(r.id) == entry_id))
     else:
-        row = next((r for r in rows if r.slug == figure.slug), None)
-        if row is None:
-            scope.new_row(slug=figure.slug, origin=EntryOrigin.ADJUSTED)
-        else:
-            row.definition = None
-            row.fingerprint = None
-            row.caption = None
-            row.message_id = None
+        _set_shown(scope, figure.slug, shown=False)
     db.commit()
     return scope.board()
 
@@ -592,12 +606,9 @@ def restore_entry(
     """Un-hide the catalogue slot `slug`, then the new board."""
     require(access, ProjectRole.EDITOR)
     scope = _Scope(db, access, kind, scope_id)
-    hide = next(
-        (r for r in scope.rows() if r.slug == slug and r.definition is None), None
-    )
-    if hide is None:
+    if slug not in _hidden_slugs(scope):
         msg = f"No hidden entry {slug!r} on this board."
         raise NotFoundError(msg)
-    db.delete(hide)
+    _set_shown(scope, slug, shown=True)
     db.commit()
     return scope.board()

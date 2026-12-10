@@ -53,6 +53,7 @@ class Entry:
     title: str
     role: str
     build: Callable[[RecordProfile, str], ChartDefinition | SkipReason]
+    first_look: bool = False
 
 
 def loaded_carriers(profile: RecordProfile) -> list[str]:
@@ -355,6 +356,7 @@ ENTRIES: tuple[Entry, ...] = (
         "Energy flows",
         "Where the energy comes from, where it goes and what is lost on the way.",
         _energy_flows,
+        first_look=True,
     ),
     Entry(
         "emissions",
@@ -373,12 +375,14 @@ ENTRIES: tuple[Entry, ...] = (
         "Balance over the horizon",
         "How the supply mix and demand evolve across the whole horizon.",
         _balance_horizon,
+        first_look=True,
     ),
     Entry(
         "cost-treemap",
         "System cost",
         "What the system costs and which carriers the money goes to.",
         _cost_treemap,
+        first_look=True,
     ),
     Entry(
         "commodity-prices",
@@ -403,6 +407,7 @@ ENTRIES: tuple[Entry, ...] = (
         "Generator dispatch",
         "Which technologies generate the electricity, and when.",
         _generator_dispatch,
+        first_look=True,
     ),
     Entry(
         "capacity-map",
@@ -418,7 +423,12 @@ def catalogue(profile: RecordProfile, network: str) -> list[CatalogueEntry]:
     entries = []
     for entry in ENTRIES:
         built = entry.build(profile, network)
-        head = {"slug": entry.slug, "title": entry.title, "role": entry.role}
+        head = {
+            "slug": entry.slug,
+            "title": entry.title,
+            "role": entry.role,
+            "first_look": entry.first_look,
+        }
         if isinstance(built, str):
             entries.append(CatalogueEntry(**head, skipped=built))
         else:

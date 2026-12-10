@@ -2132,6 +2132,12 @@
        }
       ]
      },
+     "first_look": {
+      "default": false,
+      "description": "On a board that has a drawable first-look entry, only those are shown at first; the others wait under the hidden line.",
+      "title": "First Look",
+      "type": "boolean"
+     },
      "role": {
       "title": "Role",
       "type": "string"

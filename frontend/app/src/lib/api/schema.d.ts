@@ -3057,6 +3057,12 @@ export interface components {
          */
         CatalogueEntry: {
             definition?: components["schemas"]["ChartDefinition"] | null;
+            /**
+             * First Look
+             * @description On a board that has a drawable first-look entry, only those are shown at first; the others wait under the hidden line.
+             * @default false
+             */
+            first_look: boolean;
             /** Role */
             role: string;
             /** Skipped */
