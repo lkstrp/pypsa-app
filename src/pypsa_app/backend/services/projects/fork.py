@@ -88,7 +88,9 @@ class IdMap:
         if self._dirs:
             # Longest first, so a deeper dir wins where two start at one spot.
             dirs = sorted(self._dirs, key=len, reverse=True)
-            alternatives.append(rf"(?P<dir>{'|'.join(map(re.escape, dirs))})(?![\w.-])")
+            alternatives.append(
+                rf"(?P<dir>{'|'.join(map(re.escape, dirs))})(?![\w-]|\.\w)"
+            )
         if self._map:
             ids = "|".join(map(re.escape, self._map))
             alternatives.append(rf"(?<!{_NAME_CHAR})(?P<id>{ids})(?![\w/\\-]|\.\w)")

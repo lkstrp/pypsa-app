@@ -103,6 +103,9 @@ def test_idmap_remaps_the_dirs_the_copy_renames(tmp_path: Path) -> None:
     )
     # A sibling dir sharing the prefix is not the copied one.
     assert id_map.remap(f"{tmp_path}/older/x") == f"{tmp_path}/older/x"
+    # A dir that ends a sentence is remapped; one with a suffix is not.
+    assert id_map.remap(f"See {tmp_path}/old.") == f"See {tmp_path}/new."
+    assert id_map.remap(f"{tmp_path}/old.backup") == f"{tmp_path}/old.backup"
 
 
 def _source(db: Session, tmp_path: Path):
