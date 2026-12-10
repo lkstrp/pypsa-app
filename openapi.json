@@ -5795,9 +5795,14 @@
       },
       "title": "Units",
       "type": "object"
+     },
+     "version": {
+      "title": "Version",
+      "type": "string"
      }
     },
     "required": [
+     "version",
      "carrier",
      "carriers",
      "dropped",

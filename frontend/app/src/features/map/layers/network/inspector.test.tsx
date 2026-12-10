@@ -16,6 +16,7 @@ import { MapInspector } from "./inspector"
 import type { InspectorTarget } from "./selection"
 
 const geo: MapGeoResponse = {
+  version: "v1",
   carrier: "AC",
   carriers: [],
   conversions: {},
