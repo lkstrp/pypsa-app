@@ -1,6 +1,9 @@
 """The per-host table of workdir locks."""
 
 import asyncio
+import contextlib
+import threading
+from collections.abc import AsyncIterator
 from pathlib import Path
 
 
@@ -16,3 +19,69 @@ class WorkdirLocks:
     def lock(self, cwd: Path) -> asyncio.Lock:
         """The lock for `cwd` as given; callers pass the resolved path."""
         return self._locks.setdefault(cwd, asyncio.Lock())
+
+
+class WorkdirLeases:
+    """Which workdirs a call is using or the exec-host sweep is removing.
+
+    A call holds a lease for its whole duration and the sweep takes the same lease
+    around a removal, so the sweep skips a workdir a call holds (a lease covers
+    everything above and below it) and a call meets a sweep-held lease by waiting.
+    Calls are counted, as two executors may share a workdir. A `threading.Lock`
+    guards the state, since the sweep runs on a worker thread and calls on the
+    event loop.
+    """
+
+    _POLL_S = 0.01
+
+    def __init__(self) -> None:
+        self._guard = threading.Lock()
+        self._calls: dict[Path, int] = {}
+        self._removing: set[Path] = set()
+
+    def try_remove(self, workdir: Path) -> bool:
+        """Claim `workdir` for removal; False while a call or removal overlaps it."""
+        with self._guard:
+            if any(_overlap(workdir, p) for p in (*self._calls, *self._removing)):
+                return False
+            self._removing.add(workdir)
+            return True
+
+    def done_removing(self, workdir: Path) -> None:
+        with self._guard:
+            self._removing.discard(workdir)
+
+    def _try_enter(self, cwd: Path) -> bool:
+        with self._guard:
+            if any(_overlap(cwd, r) for r in self._removing):
+                return False
+            self._calls[cwd] = self._calls.get(cwd, 0) + 1
+            return True
+
+    def _leave(self, cwd: Path) -> None:
+        with self._guard:
+            left = self._calls[cwd] - 1
+            if left:
+                self._calls[cwd] = left
+            else:
+                del self._calls[cwd]
+
+    @contextlib.asynccontextmanager
+    async def call(self, cwd: Path) -> AsyncIterator[None]:
+        """Hold a lease on `cwd` (resolved) for a call, waiting out a removal."""
+        # Polled: the sweep releases from a worker thread, which an Event cannot signal.
+        while not self._try_enter(cwd):  # noqa: ASYNC110
+            await asyncio.sleep(self._POLL_S)
+        try:
+            yield
+        finally:
+            self._leave(cwd)
+
+
+def _overlap(a: Path, b: Path) -> bool:
+    """Whether one path is the other or lies below it."""
+    return a.is_relative_to(b) or b.is_relative_to(a)
+
+
+# One per process, so the executors and the sweep need no shared argument.
+LEASES = WorkdirLeases()

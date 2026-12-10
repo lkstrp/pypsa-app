@@ -2,9 +2,10 @@
  * Closing tabs, with a stop if that would throw work away.
  *
  * Every in-app close goes through here rather than the store's `close`, so the
- * stop cannot be forgotten at one of them. Two exceptions: `removeProject`, whose
- * project is already gone, and the OwnerGuard's close of a tab whose artifact
- * 404s. Neither has anything left to save the edits to.
+ * stop cannot be forgotten at one of them. Three exceptions: `removeProject`, whose
+ * project is already gone, the OwnerGuard's close of a tab whose artifact 404s,
+ * and the map delete confirm, whose map is gone. None has anything left to save
+ * the edits to.
  */
 import { showDialog } from "@/stores/dialogs"
 import { groupsOf, useTabStore } from "./store"

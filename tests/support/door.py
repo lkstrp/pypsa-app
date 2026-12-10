@@ -11,7 +11,7 @@ if TYPE_CHECKING:
     from sqlalchemy.orm import Session
 
 
-def add_live_run(db: Session, project: Project) -> Run:
+def add_pypsa_eur_run(db: Session, project: Project) -> Run:
     run = Run(
         id=uuid.uuid4(),
         project_id=project.id,

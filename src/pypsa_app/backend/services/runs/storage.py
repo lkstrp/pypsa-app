@@ -8,14 +8,16 @@ module allowed to read ``settings.runs_path`` directly
 
 from __future__ import annotations
 
+import os
 import shutil
+import tempfile
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from pypsa_app.backend.settings import settings
 
 if TYPE_CHECKING:
     import uuid
-    from pathlib import Path
 
 _CONSOLE_LOG_NAME = "stdout.log"
 
@@ -92,9 +94,15 @@ def restore_console(run_id: uuid.UUID, source: Path) -> None:
     """Copy ``source`` in as the run's console log, atomically."""
     path = console_log_path(run_id)
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(".restoring")
-    shutil.copyfile(source, tmp)
-    tmp.replace(path)
+    fd, tmp_name = tempfile.mkstemp(dir=path.parent, suffix=".restoring")
+    os.close(fd)
+    tmp = Path(tmp_name)
+    try:
+        shutil.copyfile(source, tmp)
+        os.replace(tmp, path)  # noqa: PTH105
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
 
 
 def delete_run_storage(run_id: uuid.UUID) -> None:

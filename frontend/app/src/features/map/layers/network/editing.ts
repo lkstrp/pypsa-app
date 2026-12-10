@@ -10,7 +10,7 @@ export type ControlsData = Pick<NetworkData, "geo"> & Partial<Pick<NetworkData, 
 export interface ControlsProps {
   params: NetworkParams
   onParams(next: NetworkParams): void
-  data?: ControlsData
+  data?: ControlsData | null
 }
 
 /** The params' fields each picker channel writes. */

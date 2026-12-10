@@ -20,7 +20,7 @@ from pypsa_app.backend.schemas.directive import (
 from pypsa_app.backend.services.charts.sources import sankey as sankey_source
 from pypsa_app.backend.workdir.paths import project_dir
 from tests.backend.services.charts.inputs import write_grid
-from tests.support.door import add_live_run
+from tests.support.door import add_pypsa_eur_run
 from tests.support.networks import add_record_network, dispatch_network, solved
 from tests.support.settings import settings_override
 from tests.support.users import (
@@ -273,7 +273,7 @@ def test_a_file_the_hub_cannot_serve_answers_with_the_doors_status_and_state(
 ) -> None:
     db, project, _fake = door
     if state == "live":
-        add_live_run(db, project)
+        add_pypsa_eur_run(db, project)
 
     res = TestClient(app).post("/charts/render", json=_file_body(project))
 

@@ -33,6 +33,7 @@ const input = (over: Partial<ExplorerInput> = {}): ExplorerInput => ({
   foldedGroups: {},
   canEdit: true,
   open: () => {},
+  startRename: () => {},
   queryClient: testQueryClient(),
   activeKey: undefined,
   source: null,
@@ -393,6 +394,17 @@ describe("buildExplorer", () => {
       state: "empty",
       message: "The assistant starts runs.",
     })
+  })
+
+  it("gives an empty map list a New map action for editors only", () => {
+    const lists = [{ kind: "map" as const, items: [] }]
+    const body = (canEdit: boolean) => section(buildExplorer(input({ lists, canEdit })), "map").body
+    expect(body(true)).toMatchObject({
+      state: "empty",
+      message: "No maps yet",
+      action: { label: "New map" },
+    })
+    expect(body(false)).toEqual({ state: "empty", message: "No maps yet", action: undefined })
   })
 
   describe("networks grouped by run", () => {

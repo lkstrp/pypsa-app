@@ -22,7 +22,7 @@ from pypsa_app.backend.schemas.boards import (
     PlacedEntry,
     PlaceEntry,
 )
-from pypsa_app.backend.schemas.charts import CapacityMapChart, CompareChart
+from pypsa_app.backend.schemas.charts import CompareChart
 from pypsa_app.backend.services.access.policy import require
 from pypsa_app.backend.services.boards.compare import run_members
 from pypsa_app.backend.services.boards.merge import (
@@ -106,17 +106,6 @@ def _resolve(
             entries,
             network_name(record, scope_id),
             lambda: record_version(record),
-        )
-    if kind == "map":
-        project_id = str(access.project.id)
-        if scope_id != project_id:
-            msg = f"Map {scope_id!r} not found."
-            raise NotFoundError(msg)
-        return _Resolved(
-            project_id,
-            [],
-            "Map",
-            lambda: "",
         )
     run = _project_run(db, access.project, scope_id)
     run_id = str(run.id)
@@ -314,31 +303,6 @@ def _check_run_item(
             raise NotFoundError(msg)
 
 
-def _check_map_item(
-    scope: _Scope, access: Access, index: int, item: PlaceDefinition
-) -> None:
-    """A map board takes grid and geometry charts of project files.
-
-    It also takes capacity maps of project networks.
-    """
-    definition = item.definition
-    if isinstance(definition, CapacityMapChart):
-        require_network(access.project, definition.networks[0])
-        render_chart_response(scope.db, access.project, definition)
-        return
-    if binding_of(definition) != "files" or definition.source not in {
-        "grid",
-        "geometry",
-    }:
-        msg = (
-            f"Item {index} is not a map layer; a map board takes only grid and "
-            "geometry charts of input files and capacity maps, not tables or other "
-            "network charts."
-        )
-        raise UnprocessableError(msg)
-    _check_run_item(scope, access, index, item)
-
-
 def _check_compare_item(
     scope: _Scope, access: Access, index: int, item: PlaceDefinition
 ) -> None:
@@ -382,9 +346,7 @@ def _validate(scope: _Scope, access: Access, items: list[PlaceItem]) -> None:
         if isinstance(item, PlaceEntry):
             _check_entry(scope, index, item)
             continue
-        if scope.kind == "map":
-            _check_map_item(scope, access, index, item)
-        elif scope.kind == "compare":
+        if scope.kind == "compare":
             _check_compare_item(scope, access, index, item)
         elif scope.kind == "run":
             _check_run_item(scope, access, index, item)

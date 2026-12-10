@@ -16,7 +16,8 @@
    "series": "sector",
    "series_specs": {},
    "time": false,
-   "x": "network"
+   "x": "network",
+   "x_order": null
   },
   "kind": "table",
   "rows": [

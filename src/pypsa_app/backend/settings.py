@@ -122,6 +122,7 @@ JobKind = Literal[
     "reconcile",
     "publish",
     "proposal",
+    "stop",
 ]
 JOB_KINDS: tuple[JobKind, ...] = (
     "run",
@@ -132,6 +133,7 @@ JOB_KINDS: tuple[JobKind, ...] = (
     "reconcile",
     "publish",
     "proposal",
+    "stop",
 )
 # The lanes an operator names in WORKER_KINDS and caps, each job kind counts under one.
 Capacity = Literal["run", "task", "turn"]

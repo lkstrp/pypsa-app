@@ -8,8 +8,7 @@ import type { PayloadOf } from "@/features/charts/compilers/types"
 import { compileOptions } from "@/features/charts/compilers/test-fixtures"
 import { POINT_MIN_RADIUS_PX, lineWidths } from "@/features/charts/geo-style"
 import { parseColor } from "@/lib/registry/colour"
-import type { ChartDefinition, Schemas } from "@/lib/api/types"
-import { definitionOf, instanceOfDefinition } from "./chart-query"
+import type { Schemas } from "@/lib/api/types"
 import { geometryQuery, geometryType } from "./geometry"
 import { payloadOf, payloadOfKind } from "@/features/charts/compilers/map-payloads"
 
@@ -124,24 +123,19 @@ describe("geometry layer type", () => {
     expect(geometryType.params.safeParse({ query: { nope: 1 } }).success).toBe(false)
   })
 
-  it("maps its file source to files and round-trips a definition", () => {
-    const { definition } = payloadOfKind("geometry.points", "geometry")
-    const instance = instanceOfDefinition("a", definition)
-    expect(instance.source).toEqual({
-      kind: "file",
-      path: "files" in definition ? definition.files[0] : undefined,
+  it("starts a fresh source on the first form that draws it", async () => {
+    const tried: string[] = []
+    const params = await geometryType.initialParams!(async (p) => {
+      tried.push(p.form)
+      return p.form === "points"
     })
-    expect(definitionOf(instance)).toEqual(definition)
+    expect(tried).toEqual(["choropleth", "points"])
+    expect(params).toEqual(geometryType.params.parse({ form: "points" }))
   })
 
-  it("round-trips a joined geometry definition with the join file as files[1]", () => {
-    const definition = {
-      source: "geometry",
-      form: "choropleth",
-      files: ["geo/regions.geojson", "tables/values.csv"],
-      query: { join: { file: "tables/values.csv", on: "id", value: "v", aggregate: "sum" } },
-    } satisfies ChartDefinition
-    expect(definitionOf(instanceOfDefinition("a", definition))).toEqual(definition)
+  it("keeps the default form when no form draws the source", async () => {
+    const params = await geometryType.initialParams!(async () => false)
+    expect(params).toEqual(geometryType.params.parse({}))
   })
 
   it("refuses a payload of another kind", () => {

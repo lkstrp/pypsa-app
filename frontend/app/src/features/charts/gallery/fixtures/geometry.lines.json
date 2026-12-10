@@ -104,6 +104,9 @@
   "key": "3dd48ae50fabf13e",
   "kind": "geometry",
   "name": "capacity",
+  "numeric": [
+   "capacity"
+  ],
   "simplified": null,
   "value": "capacity"
  },

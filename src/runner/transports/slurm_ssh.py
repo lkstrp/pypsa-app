@@ -396,19 +396,17 @@ class SlurmSshTransport(Transport):
     async def terminate(
         self, job_id: str, workdir: str, *, force: bool = False
     ) -> bool:
-        mirror = await self.mirror(workdir)
         pid_path = await self._remote(
             str(control.control_file(workdir, job_id, control.PID_FILE))
         )
-        spec_user = self._session.target.user
-        user = '"$USER"' if spec_user is None else shlex.quote(spec_user)
+        runs = await self._slurm_runs(workdir, job_id)
+        user = self._user()
         signal_name = "KILL" if force else "TERM"
+        # Only the allocations this run named: a later run in the same mirror
+        # shares its WorkDir and must outlive a retried stop of this one.
         result = await self._session.run(
-            f"squeue --user={user} --noheader --format='%i %Z' | "
-            # Slurm records the resolved WorkDir, so a symlinked remote_root
-            # (zecm's /scratch -> /beegfs/scratch) only matches once resolved.
-            f"awk -v d=\"$(readlink -f {shlex.quote(mirror)})\" '$2==d {{print $1}}' | "
-            "xargs -r scancel; "
+            f"sort -u {runs} 2>/dev/null | while read -r n; do "
+            f'scancel --user={user} --name="$n"; done; '
             f"kill -{signal_name} -- -$(cat {shlex.quote(pid_path)}) 2>/dev/null",
             check=False,
         )
@@ -417,7 +415,7 @@ class SlurmSshTransport(Transport):
     async def usage(
         self, job_id: str, workdir: str, *, final: bool = False
     ) -> list[UsageSample]:
-        """The run's allocations from `sacct`, named by the scheduler's WorkDir."""
+        """The run's allocations from `sacct`, by the job names it recorded."""
         memo = self._usage_memo.get(job_id)
         now = time.monotonic()
         if not final and memo is not None and now - memo[0] < SACCT_INTERVAL:
@@ -426,13 +424,15 @@ class SlurmSshTransport(Transport):
         marker = await self._remote(
             str(control.control_file(workdir, job_id, control.RUN_SCRIPT))
         )
-        spec_user = self._session.target.user
-        user = '"$USER"' if spec_user is None else shlex.quote(spec_user)
-        # No launch marker means no jobs, so the mirror's other runs are not billed.
+        runs = await self._slurm_runs(workdir, job_id)
+        user = self._user()
+        # No launch marker or no recorded name means no jobs of this run.
         result = await self._session.run(
             f"readlink -f {shlex.quote(mirror)}; "
             f"m=$(stat -c %Y {shlex.quote(marker)} 2>/dev/null) || exit 0; "
-            f"sacct --user={user} "
+            f"n=$(sort -u {runs} 2>/dev/null | paste -sd, -); "
+            '[ -n "$n" ] || exit 0; '
+            f'sacct --user={user} --name="$n" '
             "--starttime=$(date -d @$m +%Y-%m-%dT%H:%M:%S 2>/dev/null "
             "|| date -r $m +%Y-%m-%dT%H:%M:%S) "
             f"-X -n -P -o {SACCT_FIELDS}",
@@ -449,6 +449,16 @@ class SlurmSshTransport(Transport):
         samples = parse_sacct(text, resolved.strip())
         self._usage_memo[job_id] = (now, samples)
         return samples
+
+    def _user(self) -> str:
+        """The Slurm user as a shell word, the login's own when the target has none."""
+        spec_user = self._session.target.user
+        return '"$USER"' if spec_user is None else shlex.quote(spec_user)
+
+    async def _slurm_runs(self, workdir: str, job_id: str) -> str:
+        """The quoted remote path of the run's recorded Slurm job names."""
+        path = control.control_file(workdir, job_id, control.SLURM_RUNS_FILE)
+        return shlex.quote(await self._remote(str(path)))
 
     async def release(self, job_id: str, workdir: str) -> None:
         """A login-node run holds nothing to release."""
@@ -688,8 +698,12 @@ class SlurmSshTransport(Transport):
         *,
         cap_bytes: int | None = None,
         idle_days: int = 14,
+        now: int | None = None,
     ) -> SweepReport:
         """Evict idle tier objects, mirrors and envs on the login node within `budget`.
+
+        `now` is the sweep's start clock, read by the caller before it listed the live
+        workdirs; the current time when None.
 
         `protect_mirrors` are the `mirror()` paths of workdirs with a live run.
         `keep_envs` are the lock hashes no env may be dropped for, None keeps every
@@ -711,7 +725,7 @@ class SlurmSshTransport(Transport):
                 budget=budget,
                 cap_bytes=cap_bytes,
                 idle_days=idle_days,
-                now=int(time.time()),
+                now=int(time.time()) if now is None else now,
             ),
             check=False,
             timeout=budget + _SSH_MARGIN,

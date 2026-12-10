@@ -1,5 +1,5 @@
-/** The map stage shared by the Map tab and the Open on map dialog. */
-import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react"
+/** The map stage of the Map tab. */
+import { useMemo, useRef, useState, type ReactNode } from "react"
 import { MapCanvas, type MapCanvasHandle, type SceneHover, type Viewport } from "@/components/map"
 import { useVersion } from "@/lib/api/queries"
 import { LayersHover } from "./LayersHover"
@@ -8,63 +8,39 @@ import { SEARCH_MIN_ZOOM } from "./selection/selection"
 import { clockOf, selectionOf } from "./clock/clock"
 import { TimeStrip } from "./clock/TimeStrip"
 import type { LayerMap } from "./use-layer-map"
-import type { LayerRow } from "./model"
-
-/** Tailwind `@3xl` container breakpoint, below which the panel collapses to an overlay. */
-const NARROW_PX = 768
 
 const noop = () => {}
-
-/** True while the element is narrower than the `@3xl` breakpoint. */
-function useNarrow(ref: { current: HTMLElement | null }) {
-  const [narrow, setNarrow] = useState(false)
-  useLayoutEffect(() => {
-    const el = ref.current
-    if (!el) return
-    const measure = () => setNarrow(el.clientWidth > 0 && el.clientWidth < NARROW_PX)
-    measure()
-    const observer = new ResizeObserver(measure)
-    observer.observe(el)
-    return () => observer.disconnect()
-  }, [ref])
-  return narrow
-}
 
 /** Fills its nearest positioned ancestor. */
 export function MapStage({
   map,
-  rows,
+  empty,
   viewport,
   onViewport,
   onShowInTables = noop,
-  panel,
-  onPanel,
-  renderPanel,
-  empty,
+  onShowSheet,
+  legendCard,
+  emptyState,
 }: {
   /** What `useLayerMap` made of the host's layers: groups, bounds, clock, selection and hover. */
   map: LayerMap
-  rows: LayerRow[]
+  /** Whether the map has no layers: nothing to fit, and `emptyState` shows over the canvas. */
+  empty: boolean
   viewport: Viewport | null
   onViewport(viewport: Viewport): void
   /** The active layer's inspector asks to open a table row. */
   onShowInTables?(layerId: string, component: string, row: string): void
-  /** Whether the panel is open on a wide frame, a narrow frame keeps its own sheet state. */
-  panel: boolean
-  onPanel(open: boolean): void
-  /** The panel to show, given the callback that closes it. */
-  renderPanel(close: () => void): ReactNode
-  /** Shown instead of the overlay when `rows` is empty. */
-  empty?: ReactNode
+  /** Opens the properties sheet; the palette shows its button only while this is given. */
+  onShowSheet?(): void
+  /** The active layer's legend card, for a type without its own `Legend`. */
+  legendCard?: ReactNode
+  /** Shown over the canvas when the map is empty; the basemap controls stay. */
+  emptyState?: ReactNode
 }) {
   const { data: version } = useVersion({ throwOnError: false })
   const [hover, setHover] = useState<SceneHover | null>(null)
   const handle = useRef<MapCanvasHandle>(null)
   const frame = useRef<HTMLDivElement>(null)
-  const narrow = useNarrow(frame)
-  const [sheet, setSheet] = useState(false)
-  const shown = narrow ? sheet : panel
-  const setShown = narrow ? setSheet : onPanel
   const styleUrls = useMemo(
     () => ({
       light: version?.map_style_url || null,
@@ -112,54 +88,58 @@ export function MapStage({
           onHover={setHover}
           handleRef={handle}
         >
-          {rows.length === 0 ? (
-            empty
-          ) : (
-            <div className="@container pointer-events-none absolute inset-0 z-raised">
-              <div
-                data-map-chrome
-                className="absolute inset-y-2 right-2 z-sticky flex flex-col items-end gap-2"
-              >
-                {view && Inspector && (
-                  <Inspector
-                    {...view}
-                    onSelection={map.setKeys}
-                    onShowInTables={(component, row) =>
-                      onShowInTables(view.instance.id, component, row)
-                    }
-                  />
-                )}
-                {shown && renderPanel(() => setShown(false))}
-              </div>
-              {hover && (
-                <LayersHover
-                  blocks={blocks}
-                  x={hover.x}
-                  y={hover.y}
-                  frame={{
-                    width: frame.current?.clientWidth ?? 0,
-                    height: frame.current?.clientHeight ?? 0,
-                  }}
+          {empty && emptyState}
+          <div className="@container pointer-events-none absolute inset-0 z-raised">
+            <div
+              data-map-chrome
+              className="absolute inset-y-2 right-2 z-sticky flex flex-col items-end gap-2"
+            >
+              {view && Inspector && (
+                <Inspector
+                  {...view}
+                  onSelection={map.setKeys}
+                  onShowInTables={(component, row) =>
+                    onShowInTables(view.instance.id, component, row)
+                  }
                 />
               )}
-              {view && Legend && (
-                <div data-map-chrome className="pointer-events-auto">
-                  <Legend {...view} />
-                </div>
-              )}
-              <div data-map-chrome className="pointer-events-auto">
-                <LayersPalette
-                  panel={shown}
-                  onShow={() => setShown(true)}
-                  onFit={() => handle.current?.fit()}
-                  mode={selection.mode}
-                  onMode={selection.setMode}
-                  lasso={!!activeType?.lasso}
-                  search={activeType?.search ? { ...selection.search, onPick: onSearchPick } : null}
-                />
-              </div>
             </div>
-          )}
+            {hover && (
+              <LayersHover
+                blocks={blocks}
+                x={hover.x}
+                y={hover.y}
+                frame={{
+                  width: frame.current?.clientWidth ?? 0,
+                  height: frame.current?.clientHeight ?? 0,
+                }}
+              />
+            )}
+            {view && Legend ? (
+              <div data-map-chrome className="pointer-events-auto">
+                <Legend {...view} />
+              </div>
+            ) : (
+              legendCard && (
+                <div
+                  data-map-chrome
+                  className="absolute bottom-16 left-2 z-sticky max-md:bottom-20"
+                >
+                  {legendCard}
+                </div>
+              )
+            )}
+            <div data-map-chrome className="pointer-events-auto">
+              <LayersPalette
+                onShowSheet={onShowSheet}
+                onFit={empty ? undefined : () => handle.current?.fit()}
+                mode={selection.mode}
+                onMode={selection.setMode}
+                lasso={!!activeType?.lasso}
+                search={activeType?.search ? { ...selection.search, onPick: onSearchPick } : null}
+              />
+            </div>
+          </div>
         </MapCanvas>
       </div>
       {merged && (

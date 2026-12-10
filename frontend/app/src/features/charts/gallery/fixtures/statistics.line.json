@@ -27,7 +27,8 @@
    "series": null,
    "series_specs": {},
    "time": false,
-   "x": "carrier"
+   "x": "carrier",
+   "x_order": null
   },
   "kind": "table",
   "rows": [

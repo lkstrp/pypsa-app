@@ -790,7 +790,9 @@ class Encoding(BaseModel):
     plot, and `layout` "stacked" puts primary-axis series in an upper grid and
     secondary-axis series in a lower one sharing x. `facet_axes` "own" gives
     each panel its own value axis (panels of different sizes, such as sectors),
-    "shared" one axis for all so the panels compare.
+    "shared" one axis for all so the panels compare. `x_order` is the order
+    the source puts the x categories in (emissions: sources, then removals);
+    None leaves them in first-seen order.
     """
 
     x: str | None = None
@@ -798,6 +800,7 @@ class Encoding(BaseModel):
     time: bool = False
     facet: str | None = None
     facet_axes: Literal["shared", "own"] = "shared"
+    x_order: list[str] | None = None
     series_specs: dict[str, SeriesSpec] = Field(default_factory=dict)
     reference_lines: list[ReferenceLine] = Field(default_factory=list)
     layout: Literal["overlay", "stacked"] = "overlay"
@@ -930,6 +933,11 @@ class GeoData(BaseModel):
 
     kind: Literal["geo"] = "geo"
     pies: list[GeoPie]
+    choices: list[str] = Field(
+        default_factory=list,
+        description="Every carrier with capacity under this bus carrier and metric, "
+        "before the `carrier` selection: what an editor can pick from.",
+    )
 
 
 type ChartData = Annotated[

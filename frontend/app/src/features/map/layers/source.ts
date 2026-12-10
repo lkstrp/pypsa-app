@@ -17,3 +17,12 @@ export const networkSource = z.strictObject({
 })
 
 export const anySource = z.union([fileSource, networkSource])
+
+/** Pickable file extensions, as the backend's grid and geometry sources accept them. */
+export const GRID_EXTENSIONS = [".tif", ".tiff", ".nc", ".nc4", ".netcdf"]
+export const GEOMETRY_EXTENSIONS = [".geojson"]
+
+export const hasExtension = (path: string, extensions: readonly string[]): boolean => {
+  const lower = path.toLowerCase()
+  return extensions.some((ext) => lower.endsWith(ext))
+}

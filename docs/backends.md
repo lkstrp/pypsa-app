@@ -119,6 +119,11 @@ into argparse defaults, so a run's `--set-resources` replaces the profile's `set
 list entirely, including its other keys. The app merges only its own two layers (the backend's
 `snakemake_args` and the run's), never the profile's.
 
+A run's cancel and usage reach only the allocations that run submitted. The Slurm executor
+names every allocation with its own run id, which the app's logger plugin records in the run's
+control directory. `scancel` and `sacct` then select by that job name, never by the mirror's
+WorkDir, which later runs of the same project share.
+
 ### Environment bootstrap
 
 The cluster account needs no pixi. A `slurm-ssh` backend runs over one ssh session through the same shell
@@ -264,7 +269,8 @@ are stored by content, so two keys with the same bytes cost one copy. The layout
 tier root is the contract a storage plugin or bucket reads:
 
 - `objects/<aa>/<sha256>`: one blob per distinct content, `<aa>` the hash's first
-  two characters. Blobs are read-only (mode 0444) and nothing ever deletes one.
+  two characters. Blobs are read-only (mode 0444); the site sweep deletes unused ones (see
+  [Eviction](#eviction-on-the-cluster)).
 - `index/<key><ext>`: the pointer of a file entry, one line `<sha256> <size>\n`
   with the lowercase hex hash and the size in bytes. A directory entry gets a pointer tree
   `index/<key>/`, one pointer per regular file inside it, at the file's path within
@@ -424,8 +430,8 @@ and stored on every run; the local backend stores the list but acts on none of i
 
 The login node needs: a GNU userland (the status/tail probes use GNU-specific `stat -c`,
 `find -printf` and similar, not available on BSD/macOS), `setsid`, `rsync`, `curl`, `tar`,
-GNU `find`, `sha256sum`, `timeout`, hardlinks (`ln`) within `<remote_root>/.cache`, the Slurm client commands (`srun`, `squeue`,
-`scancel`, `sinfo`), a `remote_root` writable by `user`, and the Snakemake profile
+GNU `find`, `sha256sum`, `timeout`, hardlinks (`ln`) within `<remote_root>/.cache`, the Slurm client commands (`srun`, `scancel`,
+`sacct`, `sinfo`), a `remote_root` writable by `user`, and the Snakemake profile
 described above. No root access on the cluster is
 needed, and pixi need not be installed: the app bootstraps it.
 

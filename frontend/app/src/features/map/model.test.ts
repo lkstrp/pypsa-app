@@ -1,10 +1,11 @@
 import { describe, expect, it, vi } from "vitest"
 import type { MapPayload } from "@/features/charts"
-import type { Board, BoardFigure, ChartRenderResponse } from "@/lib/api/types"
+import { layerSpecOf } from "./layer-fixture"
+import type { ChartRenderResponse, MapLayerSpec, MapSpec } from "@/lib/api/types"
 import type { LayerState } from "./layers/contract"
 import { capacityMapType, geometryType, gridType, LAYER_TYPES } from "./layers/registry"
 import { resolveLayers, routeHover } from "./layers/resolve"
-import { boardInstances, buildRows } from "./model"
+import { layerRows, specInstances } from "./model"
 
 const modules = import.meta.glob<ChartRenderResponse>("@/features/charts/gallery/fixtures/*.json", {
   eager: true,
@@ -24,33 +25,18 @@ const NAMES = [
   "geometry.lines",
 ] as const
 
-const figure = (name: string, origin: BoardFigure["origin"], gist: string | null): BoardFigure => ({
-  entry_id: `e-${name}`,
-  title: `Title ${name}`,
-  gist,
-  origin,
-  slug: null,
-  definition: fixture(name).definition,
-})
+const layerOf = (name: string, extra: Partial<MapLayerSpec> = {}): MapLayerSpec =>
+  layerSpecOf(`e-${name}`, fixture(name).definition, extra)
 
-const board = (figures: BoardFigure[]): Board => ({
-  figures,
-  hidden: [],
-  name: "Map",
-  scope_id: "p",
-  scope_kind: "map",
-  skipped: [],
-  version: "v1",
-})
+const specOf = (layers: MapLayerSpec[]): MapSpec => ({ version: 1, layers })
 
-const ready = (name: string): LayerState<unknown> => ({
+const ready = (name: string, hash = "h"): LayerState<unknown> => ({
   kind: "ready",
+  hash,
   data: fixture(name) as unknown as MapPayload,
 })
 
-const figures = NAMES.map((n, i) =>
-  figure(n, (["added", "asked", "adjusted"] as const)[i % 3], i === 0 ? "a wind map" : null),
-)
+const spec = specOf(NAMES.map((n) => layerOf(n)))
 const states = Object.fromEntries(NAMES.map((n) => [`e-${n}`, ready(n)]))
 const ctx = {
   isDark: false,
@@ -60,167 +46,146 @@ const ctx = {
   interaction: "pan",
 } as const
 
-function resolve(
-  off: string[] = [],
-  alpha: Record<string, number> = {},
-  s: Record<string, LayerState<unknown>> = states,
-  fs = figures,
-) {
-  const b = board(fs)
-  const resolved = resolveLayers(LAYER_TYPES, boardInstances(b, off, alpha), s, ctx)
-  return { ...resolved, rows: buildRows(b, resolved.layers) }
+function resolve(s: MapSpec = spec, st: Record<string, LayerState<unknown>> = states) {
+  const resolved = resolveLayers(LAYER_TYPES, specInstances(s), st, ctx)
+  return { ...resolved, rows: layerRows(s, resolved.layers) }
 }
-const rows = (...args: Parameters<typeof resolve>) => resolve(...args).rows
 
-describe("boardInstances", () => {
-  it("lists instances bottom-first with visibility and opacity from the URL fields", () => {
-    const out = boardInstances(board(figures), ["e-geometry.points"], {
-      "e-grid.cells": 0.3,
-    })
-    expect(out.map((i) => i.id)).toEqual(NAMES.map((n) => `e-${n}`))
-    expect(out[0]).toMatchObject({
-      type: "grid",
-      source: { kind: "file", path: "cells.nc" },
-      visible: true,
-      opacity: 0.3,
-    })
-    expect(out.find((i) => i.id === "e-geometry.points")).toMatchObject({
-      visible: false,
-      opacity: undefined,
-    })
+describe("specInstances", () => {
+  it("lists instances bottom-first with name, visibility and opacity from the spec", () => {
+    const s = specOf([
+      layerOf("grid.cells", { opacity: 0.3, name: "Wind" }),
+      layerOf("geometry.points", { visible: false }),
+    ])
+    const out = specInstances(s)
+    expect(out.map((i) => i.id)).toEqual(["e-grid.cells", "e-geometry.points"])
+    expect(out[0]).toMatchObject({ type: "grid", visible: true, opacity: 0.3, name: "Wind" })
+    expect(out[1]).toMatchObject({ visible: false, opacity: undefined, name: undefined })
   })
-})
 
-describe("boardInstances caching", () => {
   it("keeps unchanged layers' scenes and skips type.build across opacity changes", () => {
-    const b = board(figures)
     const spies = [gridType, geometryType, capacityMapType].map((t) => vi.spyOn(t, "build"))
     try {
       const first = resolveLayers(
         LAYER_TYPES,
-        boardInstances(b, [], { "e-grid.cells": 0.3 }),
+        specInstances(
+          specOf([layerOf("grid.cells", { opacity: 0.3 }), layerOf("geometry.points")]),
+        ),
         states,
         ctx,
       )
       const built = spies.reduce((n, s) => n + s.mock.calls.length, 0)
-      expect(built).toBe(NAMES.length)
+      expect(built).toBe(2)
       const second = resolveLayers(
         LAYER_TYPES,
-        boardInstances(b, [], { "e-grid.cells": 0.5 }),
+        specInstances(
+          specOf([layerOf("grid.cells", { opacity: 0.5 }), layerOf("geometry.points")]),
+        ),
         states,
         ctx,
       )
       expect(spies.reduce((n, s) => n + s.mock.calls.length, 0)).toBe(built)
       expect(second.groups[0]!.scene).not.toBe(first.groups[0]!.scene)
-      for (let i = 1; i < NAMES.length; i++)
-        expect(second.groups[i]!.scene).toBe(first.groups[i]!.scene)
+      expect(second.groups[1]!.scene).toBe(first.groups[1]!.scene)
     } finally {
       for (const s of spies) s.mockRestore()
     }
   })
 })
 
-describe("buildRows", () => {
-  it("throws when a board entry has no resolved layer", () => {
-    const b = board(figures)
-    expect(() => buildRows(b, [])).toThrow(/has no resolved layer/)
-  })
-
-  it("lists rows top-first with title, file, origin, legend and default opacity", () => {
-    const out = rows()
-    expect(out.map((r) => r.entryId)).toEqual([...NAMES].reverse().map((n) => `e-${n}`))
+describe("layerRows", () => {
+  it("lists rows top-first with name, type, legend and an ok status", () => {
+    const out = resolve().rows
+    expect(out.map((r) => r.id)).toEqual([...NAMES].reverse().map((n) => `e-${n}`))
     const last = out[out.length - 1]!
     expect(last).toMatchObject({
-      title: "Title grid.cells",
-      file: "cells.nc",
-      origin: "Added from a wind map",
-      opacity: 0.8,
+      name: "cells.nc",
+      type: "grid",
+      status: "ok",
       hidden: false,
       stateText: null,
     })
     expect(last.legend?.name).toBeTruthy()
-    expect(out.map((r) => r.origin)).toContain("Asked for in chat")
-    expect(out.map((r) => r.origin)).toContain("Adjusted in chat")
-    const byId = Object.fromEntries(out.map((r) => [r.entryId, r.opacity]))
-    expect(byId["e-grid.cells.classes"]).toBe(0.8)
-    expect(byId["e-geometry.choropleth"]).toBe(0.75)
-    expect(byId["e-geometry.points"]).toBe(1)
-    expect(byId["e-geometry.lines"]).toBe(1)
+    expect(last.instance.id).toBe("e-grid.cells")
   })
 
-  it("takes an explicit opacity over the default", () => {
-    const out = rows([], { "e-grid.cells": 0.3 })
-    expect(out.find((r) => r.entryId === "e-grid.cells")?.opacity).toBe(0.3)
+  it("uses the layer's own name", () => {
+    const s = specOf([layerOf("grid.cells", { name: "Wind" })])
+    expect(resolve(s, states).rows[0]!.name).toBe("Wind")
   })
 
-  it("marks a hidden id, keeps its legend and leaves it out of the groups", () => {
-    const { rows: out, groups } = resolve(["e-geometry.choropleth"])
-    const row = out.find((r) => r.entryId === "e-geometry.choropleth")
-    expect(row?.hidden).toBe(true)
-    expect(row?.legend).not.toBeNull()
-    expect(row?.opacity).toBe(0.75)
-    expect(groups.map((g) => g.id)).not.toContain("e-geometry.choropleth")
+  it("marks a hidden layer, keeps its legend and leaves it out of the groups", () => {
+    const s = specOf([layerOf("geometry.choropleth", { visible: false })])
+    const { rows, groups } = resolve(s)
+    expect(rows[0]).toMatchObject({ hidden: true, status: "ok" })
+    expect(rows[0]!.legend).not.toBeNull()
+    expect(groups).toHaveLength(0)
   })
 
-  it("gives a state render state text and no scene", () => {
-    const { rows: out, groups } = resolve(
-      [],
-      {},
-      {
-        ...states,
-        "e-grid.cells": { kind: "state", text: "x is missing" },
-      },
-    )
-    const row = out.find((r) => r.entryId === "e-grid.cells")
-    expect(row).toMatchObject({
-      stateText: "x is missing",
-      legend: null,
-      layer: null,
+  it("is changed when the ready hash differs from the saved one", () => {
+    const s = specOf([layerOf("grid.cells")])
+    const { rows, groups } = resolve(s, { "e-grid.cells": ready("grid.cells", "other") })
+    expect(rows[0]!.status).toBe("changed")
+    expect(groups).toHaveLength(1)
+  })
+
+  it("is ok when the layer has no saved hash", () => {
+    const l = layerOf("grid.cells")
+    const s = specOf([{ ...l, source: { kind: l.source.kind, path: l.source.path } }])
+    expect(resolve(s, { "e-grid.cells": ready("grid.cells", "any") }).rows[0]!.status).toBe("ok")
+  })
+
+  it("is missing, with text and no scene, when the source is gone", () => {
+    const s = specOf([layerOf("grid.cells")])
+    const { rows, groups } = resolve(s, {
+      "e-grid.cells": { kind: "missing", path: "cells.nc" },
     })
-    expect(groups.map((g) => g.id)).not.toContain("e-grid.cells")
+    expect(rows[0]).toMatchObject({ status: "missing", legend: null })
+    expect(rows[0]!.stateText).toContain("cells.nc")
+    expect(groups).toHaveLength(0)
+  })
+
+  it("gives a state render its text and no scene", () => {
+    const s = specOf([layerOf("grid.cells")])
+    const { rows, groups } = resolve(s, { "e-grid.cells": { kind: "state", text: "x is missing" } })
+    expect(rows[0]).toMatchObject({ status: "ok", stateText: "x is missing", legend: null })
+    expect(groups).toHaveLength(0)
   })
 
   it("gives a pending render no legend and no state text", () => {
-    const out = rows([], {}, { ...states, "e-grid.cells": { kind: "pending" } })
-    const row = out.find((r) => r.entryId === "e-grid.cells")
-    expect(row).toMatchObject({ stateText: null, legend: null, layer: null })
+    const s = specOf([layerOf("grid.cells")])
+    expect(resolve(s, { "e-grid.cells": { kind: "pending" } }).rows[0]).toMatchObject({
+      stateText: null,
+      legend: null,
+    })
   })
 
-  it("gives a ready layer with a notice its text and keeps legend and layer", () => {
-    const out = rows(
-      [],
-      {},
-      {
-        ...states,
-        "e-grid.cells": {
-          kind: "ready",
-          data: fixture("grid.cells") as unknown as MapPayload,
-          notice: { text: "filling", code: "filling" },
-        },
-      },
-    )
-    const row = out.find((r) => r.entryId === "e-grid.cells")
+  it("gives a ready layer with a notice its text and keeps the legend", () => {
+    const s = specOf([layerOf("grid.cells")])
+    const notice = { text: "filling", code: "filling" }
+    const row = resolve(s, {
+      "e-grid.cells": { ...ready("grid.cells"), notice } as LayerState<unknown>,
+    }).rows[0]
     expect(row?.stateText).toBe("filling")
     expect(row?.legend).not.toBeNull()
-    expect(row?.layer).not.toBeNull()
   })
 
-  it("gives a plain ready layer no state text", () => {
-    const row = rows().find((r) => r.entryId === "e-grid.cells")
-    expect(row?.stateText).toBeNull()
+  it("carries a layer's clock note", () => {
+    const s = specOf([layerOf("grid.cells")])
+    const resolved = resolveLayers(LAYER_TYPES, specInstances(s), states, ctx)
+    const note = "No data at 2020, showing 2019"
+    expect(layerRows(s, resolved.layers, { "e-grid.cells": note })[0]?.note).toBe(note)
   })
 
-  it("keeps the panel order equal to the reversed group order after a reorder", () => {
-    const reordered = [figures[2]!, figures[0]!, figures[4]!, figures[1]!, figures[3]!]
-    const { rows: out, groups } = resolve([], {}, states, reordered)
-    expect(out.map((r) => r.entryId)).toEqual(groups.map((g) => g.id).reverse())
-    expect(groups[0]!.id).toBe(reordered[0]!.entry_id)
+  it("keeps the row order equal to the reversed group order", () => {
+    const { rows, groups } = resolve()
+    expect(rows.map((r) => r.id)).toEqual(groups.map((g) => g.id).reverse())
   })
 })
 
 describe("bounds", () => {
   it("has none when nothing is visible", () => {
-    expect(resolve(NAMES.map((n) => `e-${n}`)).bounds).toBeNull()
+    expect(resolve(specOf(NAMES.map((n) => layerOf(n, { visible: false })))).bounds).toBeNull()
   })
 })
 
@@ -250,19 +215,19 @@ describe("routed hover", () => {
 
 describe("capacity map layer", () => {
   const name = "capacity_map.capacity_map"
-  const b = board([figure(name, "added", null)])
   const resolved = resolveLayers(
     LAYER_TYPES,
-    boardInstances(b, [], {}),
+    specInstances(specOf([layerOf(name)])),
     { [`e-${name}`]: ready(name) },
     ctx,
   )
-  const out = buildRows(b, resolved.layers)
 
   it("takes its file from the first network", () => {
     const def = fixture(name).definition
     expect(def.source).toBe("capacity_map")
-    expect(out[0]!.file).toBe("networks" in def ? def.networks[0] : undefined)
+    expect(resolved.layers[0]!.instance.source.path).toBe(
+      "networks" in def ? def.networks[0] : undefined,
+    )
   })
 
   it("draws points in its own group", () => {

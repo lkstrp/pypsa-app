@@ -12,6 +12,7 @@ import pytest
 from snakemake_interface_logger_plugins import common
 from snakemake_interface_logger_plugins.registry.plugin import Plugin
 
+from runner import control
 from runner.events import (
     SCHEMA_VERSION,
     Benchmark,
@@ -47,7 +48,7 @@ def _record(event: str | None, **extra: object) -> logging.LogRecord:
         pathname="",
         lineno=0,
         msg=extra.pop("msg", ""),
-        args=(),
+        args=extra.pop("args", ()),
         exc_info=None,
     )
     record.created = TS.timestamp()
@@ -354,6 +355,21 @@ class TestEmit:
         handler.emit(_record(None))
         handler.close()
         assert path.read_text() == ""
+
+    def test_slurm_run_id_is_recorded_beside_the_events(self, tmp_path):
+        path = tmp_path / "events.jsonl"
+        handler = _handler(path)
+        run_id = "0f8e2a4c-1b3d-4e5f-8a9b-0c1d2e3f4a5b"
+        handler.emit(_record(None, msg="SLURM run ID: %s", args=(run_id,)))
+        handler.emit(_record(None, msg="SLURM run ID: not-a-uuid"))
+        handler.emit(_record(None, msg=f"echo SLURM run ID: {run_id}"))
+        handler.close()
+        runs = tmp_path / plugin.SLURM_RUNS_FILE
+        assert runs.read_text() == f"{run_id}\n"
+        assert path.read_text() == ""
+
+    def test_slurm_runs_file_is_the_control_file(self):
+        assert plugin.SLURM_RUNS_FILE == control.SLURM_RUNS_FILE
 
     @pytest.mark.parametrize("event", ["shellcmd", "run_info", "debug_dag"])
     def test_events_outside_the_set_write_nothing(self, tmp_path, event):

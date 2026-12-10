@@ -162,8 +162,9 @@ def _place(row: FileRow, workdir: Path, tier: Path, *, copy: bool) -> None:
     elif dest.is_dir():
         shutil.rmtree(dest)
     dest.parent.mkdir(parents=True, exist_ok=True)
-    touch_use(tier, row.hash)
     blob = tier_object(tier, row.hash)
+    if blob.exists():
+        touch_use(tier, row.hash)
     if copy:
         shutil.copyfile(blob, dest)
         dest.chmod(row.mode if row.mode is not None else _DEFAULT_MODE)
@@ -363,6 +364,15 @@ def _place_entries(
     return other, refused
 
 
+def _ensure_bundle(store: SnapshotStore, tier: Path, digest: str) -> int:
+    """Make the bundle `digest` present in the tier, recording its use; 1 if fetched."""
+    if tier_object(tier, digest).exists():
+        touch_use(tier, digest)
+        return 0
+    fetch_blob(store, tier, digest, None)
+    return 1
+
+
 def _restore_git(
     header: Header, workdir: Path, tier: Path, store: SnapshotStore
 ) -> tuple[set[str], dict[str, str], int]:
@@ -372,10 +382,7 @@ def _restore_git(
     if not header.bundle_hash:
         return set(), {}, 0
     bundle = tier_object(tier, header.bundle_hash)
-    fetched = 0
-    if not bundle.exists():
-        fetch_blob(store, tier, header.bundle_hash, None)
-        fetched = 1
+    fetched = _ensure_bundle(store, tier, header.bundle_hash)
     tracked = gitbundle.restore(workdir, bundle, header.origin_url, header.pinned_ref)
     links = {
         path: target

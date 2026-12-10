@@ -1,5 +1,6 @@
 import { useEffect, useRef, type ReactNode } from "react"
 import { X } from "lucide-react"
+import { RenameInput } from "@/components/rename-input"
 import { IconButton } from "@/components/icon-button"
 import {
   ContextMenu,
@@ -19,16 +20,33 @@ import { closeOthers, closeTab } from "./close"
 import { focusedGroupIdOf, groupsOf, useTabStore, type TabGroup } from "./store"
 import { unseenLabels, useUnseen } from "./attention"
 import { kindOf, type TabDescriptor } from "./kinds"
-import type { TabEntry } from "./types"
+import { finishRename, useRenameStore } from "./rename"
+import type { TabEntry, TabKind } from "./types"
 
 /** A tab's icon, name and trailing status, all from its kind, which never changes, so the name hook is stable. */
 function TabLabel({ desc }: { desc: TabDescriptor }) {
-  const kind = kindOf(desc)
+  const kind = kindOf(desc) as TabKind<TabDescriptor>
   const name = kind.useName(desc)
+  const rename = kind.useRename?.(desc) ?? null
+  const editing = useRenameStore(
+    (s) =>
+      s.renaming?.where === "tab" &&
+      s.renaming.kind === desc.kind &&
+      s.renaming.key === kind.key(desc),
+  )
   return (
     <>
       <kind.Icon className="size-3.5 shrink-0 opacity-60" />
-      <span className="truncate">{name ?? "…"}</span>
+      {editing && rename ? (
+        <RenameInput
+          initial={name ?? ""}
+          label="Rename tab"
+          className="h-5"
+          onDone={(value) => finishRename(value, name, rename)}
+        />
+      ) : (
+        <span className="truncate">{name ?? "…"}</span>
+      )}
       {kind.Glyph && <kind.Glyph desc={desc} />}
     </>
   )

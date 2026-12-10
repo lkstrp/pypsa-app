@@ -94,12 +94,12 @@ def test_a_store_linked_file_is_keyed_by_its_digest_name_without_reading(
 def test_a_missing_file_is_keyed_by_its_state_and_a_live_run_by_its_own(
     store_env,
 ) -> None:
-    from tests.support.door import add_live_run
+    from tests.support.door import add_pypsa_eur_run
 
     db, _user, project = store_env
 
     missing = bind(db, project, _grid("gone.nc"))
-    add_live_run(db, project)
+    add_pypsa_eur_run(db, project)
     live = bind(db, project, _grid("gone.nc"))
 
     assert missing.version == _combined(("gone.nc", "missing"))

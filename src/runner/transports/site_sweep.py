@@ -33,22 +33,56 @@ cd "$root" 2>/dev/null || exit 0
 [ -f "$plan" ] || { echo "SKIP no plan file"; exit 0; }
 case $cap$idle in *[!0-9]*) echo "SKIP bad limits"; exit 0 ;; esac
 work=$(mktemp -d 2>/dev/null) || { echo "SKIP cannot create a work directory"; exit 0; }
-trap 'rm -rf "$work"' EXIT
+held=
+# The EXIT trap drops the work directory and only the env lock this script took,
+# as `held` is set after our own `mkdir`. TERM and INT exit through it.
+trap 'rm -rf "$work"; [ -z "$held" ] || rmdir "$held" 2>/dev/null' EXIT
+trap 'exit 143' TERM
+trap 'exit 130' INT
 deadline=$(($(date +%s) + budget))
 within() { [ "$(date +%s)" -lt "$deadline" ]; }
 newer() { awk -v a="$1" -v b="$2" 'BEGIN { exit !(a + 0 > b + 0) }'; }
+# A mirror with a run that has no exitcode, or a proposal that is not delivered.
+busy() {
+    for c in "$1"/.pypsa-app/runs/*/; do
+        [ -d "$c" ] || continue
+        [ -s "${c}exitcode" ] || return 0
+        [ -f "${c}proposal.json" ] || continue
+        [ -e "${c}delivered.json" ] || return 0
+    done
+    return 1
+}
+# Blobs named by an undelivered proposal, in any mirror.
+scan_proposals() {
+    for p in ./*/.pypsa-app/runs/*/proposal.json; do
+        [ -f "$p" ] || continue
+        [ -e "${p%/*}/delivered.json" ] && continue
+        grep -oE '[0-9a-f]{64}' "$p" >> "$work/protect"
+    done
+}
 started=$now
 cutoff=$((now - idle * 86400))
 : > "$work/protect"
 : > "$work/live"
 sed -n 's/^M //p' "$plan" > "$work/mirrors"
 
-# Blobs a live mirror links, by objects/ path or through the output cache's pointers.
+# The plan's mirrors and every busy one: a run the plan lacks still links blobs.
+cp "$work/mirrors" "$work/scan"
+for m in ./*-????????; do
+    [ -d "$m" ] && [ ! -L "$m" ] || continue
+    case ${m##*-} in *[!0-9a-f]*) continue ;; esac
+    busy "$m" && echo "$m" >> "$work/scan"
+done
+
+# Blobs a live mirror links, by objects/ path or through the output cache's pointers. A
+# `find` that fails could have missed links, so the blob pass is skipped then. A
+# directory the busy mirror removes mid-walk is no failure.
 while IFS= read -r m; do
     [ -d "$m" ] || continue
     echo "$m" >> "$work/live"
-    find "$m" -type l -printf '%l\n' 2>/dev/null
-done < "$work/mirrors" > "$work/targets"
+    find "$m" -ignore_readdir_race -type l -printf '%l\n' 2>/dev/null ||
+        : > "$work/unreadable"
+done < "$work/scan" > "$work/targets"
 grep -E '/objects/[0-9a-f]{2}/[0-9a-f]{64}$' "$work/targets" |
     grep -oE '[0-9a-f]{64}$' >> "$work/protect"
 sed -n 's#.*/output-cache/##p' "$work/targets" | sort -u |
@@ -67,16 +101,13 @@ while IFS= read -r m; do
     done
 done < "$work/live" >> "$work/protect"
 
-# Blobs named by an undelivered proposal, in any mirror.
-for p in ./*/.pypsa-app/runs/*/proposal.json; do
-    [ -f "$p" ] || continue
-    [ -e "${p%/*}/delivered.json" ] && continue
-    grep -oE '[0-9a-f]{64}' "$p" >> "$work/protect"
-done
+scan_proposals
 
 # Blobs, idle first and then least recently used down to the cap.
 tier=.cache
-if [ -d "$tier/objects" ] && within; then
+if [ -d "$tier/objects" ] && [ -e "$work/unreadable" ]; then
+    echo "SKIP unreadable mirror"
+elif [ -d "$tier/objects" ] && within; then
     {
         [ -d "$tier/uses" ] && find "$tier/uses" -type f -printf 'U %T@ %f\n'
         find "$tier/objects" -type f -printf 'O %C@ %s %f\n'
@@ -87,19 +118,25 @@ if [ -d "$tier/objects" ] && within; then
             if (($4 in u) && u[$4] + 0 > l + 0) l = u[$4]
             printf "%.0f %s %s\n", l, $3, $4
         }' | sort -n > "$work/blobs"
-    awk -v now="$now" -v idle="$idle" -v cap="$cap" '
-        FILENAME == ARGV[1] { p[$1] = 1; next }
-        { n++; last[n] = $1; size[n] = $2; dg[n] = $3; total += $2 }
-        END {
-            print "T", total
-            for (i = 1; i <= n; i++) {
-                if (dg[i] in p) continue
-                if (!(idle > 0 && now - last[i] > idle * 86400)) continue
-                print "I", dg[i], size[i]
-            }
-            for (i = 1; i <= n && cap > 0; i++)
-                if (!(dg[i] in p)) print "C", dg[i], size[i]
-        }' "$work/protect" "$work/blobs" > "$work/victims"
+    pick() {
+        awk -v now="$now" -v idle="$idle" -v cap="$cap" '
+            FILENAME == ARGV[1] { p[$1] = 1; next }
+            { n++; last[n] = $1; size[n] = $2; dg[n] = $3; total += $2 }
+            END {
+                print "T", total
+                for (i = 1; i <= n; i++) {
+                    if (dg[i] in p) continue
+                    if (!(idle > 0 && now - last[i] > idle * 86400)) continue
+                    print "I", dg[i], size[i]
+                }
+                for (i = 1; i <= n && cap > 0; i++)
+                    if (!(dg[i] in p)) print "C", dg[i], size[i]
+            }' "$work/protect" "$work/blobs" > "$work/victims"
+    }
+    # A proposal written while the list was built names blobs it is about to deliver:
+    # scan again before picking, so the cap takes the next least recently used instead.
+    scan_proposals
+    pick
     kept=0
     : > "$work/gone"
     # Idle victims ("I") go first, then the least recently used ("C") while the tier
@@ -116,7 +153,9 @@ if [ -d "$tier/objects" ] && within; then
         [ -e "$o.partial" ] && continue
         c=$(find "$o" -printf '%C@\n' 2>/dev/null) || continue
         newer "$c" "$started" && continue
-        if u=$(find "$r" -printf '%T@\n' 2>/dev/null) && newer "$u" "$started"; then
+        # A use within the touch interval of the start may have skipped its touch.
+        if u=$(find "$r" -printf '%T@\n' 2>/dev/null) &&
+            newer "$u" "$((started - 3600))"; then
             continue
         fi
         rm -f "$o" || continue
@@ -124,19 +163,15 @@ if [ -d "$tier/objects" ] && within; then
         echo "$d" >> "$work/gone"
         kept=$((kept - s))
         echo "D object $d $s"
+        # A deleted blob drops its whole cache entry, a partial one restores wrong.
+        if [ -d "$tier/index" ]; then
+            grep -rlE "^$d " "$tier/index" 2>/dev/null | while IFS= read -r ptr; do
+                key=${ptr#"$tier"/index/}; key=${key%%/*}
+                rm -rf "$tier/output-cache/$key" "$tier/index/$key"
+            done
+        fi
     done < "$work/victims"
     echo "K $kept"
-    # A deleted blob drops its whole cache entry, a partial directory restores wrong.
-    if [ -s "$work/gone" ] && [ -d "$tier/index" ]; then
-        (cd "$tier" && grep -rH '' index 2>/dev/null) | awk '
-            FILENAME == ARGV[1] { g[$1] = 1; next }
-            match($0, /:[0-9a-f]+ [0-9]+$/) &&
-                (substr($0, RSTART + 1, 64) in g) { print substr($0, 1, RSTART - 1) }
-        ' "$work/gone" - | while IFS= read -r ptr; do
-            key=${ptr#index/}; key=${key%%/*}
-            rm -rf "$tier/output-cache/$key" "$tier/index/$key"
-        done
-    fi
 fi
 
 # Mirrors that are not live, have no live run or undelivered proposal, and are idle.
@@ -146,13 +181,7 @@ for m in ./*-????????; do
     case ${m##*-} in *[!0-9a-f]*) continue ;; esac
     full=$(cd "$m" && pwd -P) || continue
     grep -qxF -e "$m" -e "$root/${m#./}" -e "$full" "$work/mirrors" && continue
-    busy=
-    for c in "$m"/.pypsa-app/runs/*/; do
-        [ -d "$c" ] || continue
-        [ -s "${c}exitcode" ] || busy=1
-        [ -f "${c}proposal.json" ] && [ ! -e "${c}delivered.json" ] && busy=1
-    done
-    [ -z "$busy" ] || continue
+    busy "$m" && continue
     newest=$(find "$m" -printf '%T@\n%C@\n' 2>/dev/null | sort -n | tail -n 1)
     [ -n "$newest" ] || continue
     newer "$newest" "$cutoff" && continue
@@ -162,6 +191,16 @@ done
 # Envs that no snapshot's lock names, that are idle, and that no install holds.
 if [ "$idle" -gt 0 ] && grep -qx ENVS "$plan" && [ -d envs ]; then
     sed -n 's/^E //p' "$plan" > "$work/keep"
+    # Trash a failed removal left: finish it, whatever the keep set says.
+    for g in envs/.gone-*; do
+        [ -d "$g" ] && [ ! -L "$g" ] || continue
+        within || break
+        d=${g#envs/.gone-}
+        [ ${#d} -eq 64 ] || continue
+        case $d in *[!0-9a-f]*) continue ;; esac
+        rm -rf "$g"
+        [ -e "$g" ] || echo "D env $d"
+    done
     for e in envs/*; do
         within || break
         d=${e#envs/}
@@ -171,8 +210,16 @@ if [ "$idle" -gt 0 ] && grep -qx ENVS "$plan" && [ -d envs ]; then
         t=$(find "$e/ready" -printf '%T@\n' 2>/dev/null) || continue
         newer "$t" "$cutoff" && continue
         mkdir "envs/$d.lock" 2>/dev/null || continue
-        rm -f "$e/ready" && rm -rf "$e" && echo "D env $d"
-        rmdir "envs/$d.lock"
+        held=envs/$d.lock
+        # A reuse may have touched `ready` since the check above.
+        if t=$(find "$e/ready" -printf '%T@\n' 2>/dev/null) && ! newer "$t" "$cutoff" &&
+            [ ! -e "envs/.gone-$d" ] && mv "$e" "envs/.gone-$d" 2>/dev/null; then
+            # `ready` is never touched, the env is out of sight under its trash name.
+            rm -rf "envs/.gone-$d"
+            [ -e "envs/.gone-$d" ] || echo "D env $d"
+        fi
+        rmdir "$held"
+        held=
     done
 fi
 """

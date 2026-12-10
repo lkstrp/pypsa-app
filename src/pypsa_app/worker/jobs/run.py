@@ -11,7 +11,9 @@ only other terminal writers.
 A cancel request is the ``cancel_requested`` flag on the run's open job row, read on
 every monitor tick and during the busy poll, and a row settled by anyone else also stops
 the job. ``WorkerStopping`` leaves the job live and the row untouched for the adopting
-worker, which resumes at ``monitor`` from the app-side console offset.
+worker, which resumes at ``monitor`` from the app-side console offset. A stop the
+backend never confirms is handed to a ``stop`` job, which keeps cancelling and metering
+the job after the row settles.
 """
 
 from __future__ import annotations
@@ -297,17 +299,53 @@ def _job_create(spec: RunSpec) -> JobCreate:
     )
 
 
-def _mint_store_token(spec: RunSpec) -> str | None:
-    """Mint and commit the run's store token before its first launch."""
+async def _mint_store_token(spec: RunSpec, backend: ComputeBackend) -> str | None:
+    """Mint and commit the run's store token for a fresh launch.
+
+    A row that already holds a hash comes from an earlier attempt whose plaintext
+    died with its worker. `create` is idempotent on the run id, so a job that attempt
+    created is handed back and keeps the token it was launched with: the hash stays.
+    With no such job the hash is replaced, so the new job is not launched tokenless.
+    A probe that fails otherwise leaves the hash alone, never revoking a live job.
+    """
     if not settings.run_tokens_enabled:
         return None
     with new_session() as db:
-        run = db.get_one(Run, spec.run_id)
-        if run.store_token_hash is not None:
-            return None
+        minted = db.get_one(Run, spec.run_id).store_token_hash is not None
+    if minted and not await _no_backend_job(spec, backend):
+        return None
+    with new_session() as db:
         token = mint_run_token(db, spec.run_id)
         db.commit()
     return token
+
+
+async def _no_backend_job(spec: RunSpec, backend: ComputeBackend) -> bool:
+    """Whether the backend positively reports no job for the run."""
+    try:
+        await backend.status(str(spec.run_id), str(spec.workdir))
+    except NotFoundError:
+        return True
+    except DomainError:
+        logger.warning(
+            "Probing run %s for an earlier job failed, its token kept",
+            spec.run_id,
+            exc_info=True,
+        )
+    return False
+
+
+def _adopt_store_token(run: Run, status: JobStatusResponse) -> None:
+    """Point the row's hash at the token of the job `create` handed back.
+
+    The probe in `_mint_store_token` cannot see a launch still staging, so a
+    replaced hash would strand the token that launch finishes with.
+    """
+    digest = status.store_token_digest
+    if digest is None or digest == run.store_token_hash:
+        return
+    logger.warning("Run %s adopted an earlier job, its store token restored", run.id)
+    run.store_token_hash = digest
 
 
 def prepare(spec: RunSpec) -> None:
@@ -340,6 +378,9 @@ async def launch(
     `create()` returns. The project env is installed before `launched_at` is taken,
     so install time is not billed.
 
+    A job handed back from an earlier attempt keeps the token it was launched with,
+    so the row takes that token's digest over one `_mint_store_token` replaced.
+
     A `BackendBusyError` keeps the run QUEUED and polling until it is admitted, settled
     or cancelled. An `UnavailableError` is retried `LAUNCH_ATTEMPTS` times before it
     propagates.
@@ -350,7 +391,7 @@ async def launch(
             # Ahead of `create` so an install of minutes stays out of the billed span.
             await backend.ensure_env(str(spec.workdir))
             launched_at = timing.now()
-            status, _created = await backend.create(str(spec.run_id), _job_create(spec))
+            status, created = await backend.create(str(spec.run_id), _job_create(spec))
         except BackendBusyError as exc:
             if (stop := _stop_requested(spec.run_id)) is not None:
                 raise stop from exc
@@ -376,6 +417,8 @@ async def launch(
             raise RunNotFoundError(msg)
         if run.status in TERMINAL_STATUSES:
             raise _SettledElsewhereError
+        if not created:
+            _adopt_store_token(run, status)
         # The host's authenticated reply and the worker's clock are the billing span,
         # nothing the guest writes is.
         if status.vm_cpus is not None:
@@ -626,8 +669,9 @@ async def _record_usage(
     *,
     timing: Timing,
     final: bool = False,
-) -> None:
-    """Meter the job's cumulative usage into `db`, a backend error only logged."""
+) -> bool:
+    """Meter the job's cumulative usage into `db`, False on a backend error, which is
+    only logged."""
     if run_meter(run.backend) is Meter.COMPUTE:
         try:
             samples = await backend.usage(
@@ -637,10 +681,11 @@ async def _record_usage(
             logger.warning(
                 "usage metering failed for run %s", spec.run_id, exc_info=True
             )
-            return
+            return False
     else:
         samples = vm_usage(run, timing.now())
     record_run_samples(db, run, samples)
+    return True
 
 
 def _stop_requested(run_id: uuid.UUID) -> RuntimeError | None:
@@ -662,19 +707,32 @@ def _stop_requested(run_id: uuid.UUID) -> RuntimeError | None:
 
 
 async def _best_effort_cancel(spec: RunSpec, backend: ComputeBackend) -> bool:
-    """Ask the backend to stop the job, swallowing (and logging) failure.
+    """Ask the backend to stop the job, False when the stop is unconfirmed, the failure
+    logged.
 
     True when the cancel came back, which `ComputeBackend.cancel` does only once the
-    job is terminal.
+    job is terminal, and a job the backend does not know is not running either.
     """
     try:
         await backend.cancel(str(spec.run_id), str(spec.workdir))
+    except NotFoundError:
+        return True
     except DomainError:
         logger.warning(
             "Best-effort cancel failed for run %s", spec.run_id, exc_info=True
         )
         return False
     return True
+
+
+def _hand_over_stop(db: Session, run_id: uuid.UUID) -> None:
+    """Open a `stop` job that retries the cancel and meters the job until it ends,
+    since the run settles terminal and nothing else watches it then. The caller
+    commits, in the transaction of the final sample, so no stop attempt samples
+    against a total that sample has yet to raise.
+    """
+    jobs.enqueue(db, "stop", run_id, group_key=f"run:{run_id}", wake=True)
+    logger.warning("Run %s settles with its job unconfirmed stopped", run_id)
 
 
 class _Ending(Enum):
@@ -729,6 +787,7 @@ class _Outcome:
                 exit_code=0,
                 from_job=True,
                 telemetry_missing=missing,
+                stop_job=result.needs_stop,
             )
         if status.exit_code is not None:
             reason = status.reason or REASON_NONZERO_EXIT.format(code=status.exit_code)
@@ -738,6 +797,7 @@ class _Outcome:
                 reason=reason,
                 from_job=True,
                 telemetry_missing=missing,
+                stop_job=result.needs_stop,
             )
         return cls(
             RunStatus.FAILED,
@@ -946,15 +1006,27 @@ async def _epilogue(
             # meters up to now without a cutoff an adopter could not move.
             if stopped:
                 _stamp_stop(db, run, timing)
-            await _record_usage(
-                db,
-                run,
-                backend,
-                spec,
-                timing=timing,
-                final=True,
-            )
-            db.commit()
+            try:
+                await _record_usage(
+                    db,
+                    run,
+                    backend,
+                    spec,
+                    timing=timing,
+                    final=True,
+                )
+            except WorkerStopping:
+                # A row settled elsewhere is skipped on adoption, so the stop job
+                # must commit before the stop propagates.
+                if not stopped:
+                    db.rollback()
+                    with stop_deferred():
+                        _hand_over_stop(db, spec.run_id)
+                        db.commit()
+                raise
+        if not stopped:
+            _hand_over_stop(db, spec.run_id)
+        db.commit()
         if outcome.status is RunStatus.CANCELLED and outcome.reason is None:
             job = jobs.open_job(db, "run", spec.run_id)
             if job is not None and job.cancel_reason is not None:
@@ -994,7 +1066,9 @@ async def _supervise(
             if (stop := _stop_requested(spec.run_id)) is not None:
                 raise stop  # noqa: TRY301 caught just below, mapped by `_outcome_for`
             phase = _Phase.LAUNCH
-            spec = dataclasses.replace(spec, store_token=_mint_store_token(spec))
+            spec = dataclasses.replace(
+                spec, store_token=await _mint_store_token(spec, backend)
+            )
             await launch(spec, backend, timing)
             phase = _Phase.MONITOR
             result = await monitor(spec, backend, timing=timing, meter=meter)

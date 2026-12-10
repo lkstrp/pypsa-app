@@ -18,7 +18,7 @@ from pypsa_app.backend.workdir import tree
 from pypsa_app.backend.workdir.paths import project_dir, store_dir
 from runner.plugin.pypsa_app_snapshot.walk import tier_object
 from runner.sitetier import tier_root
-from tests.support.door import add_live_run
+from tests.support.door import add_pypsa_eur_run
 from tests.support.hubstore import hub_bucket
 from tests.support.settings import settings_override
 from tests.support.workdir import put_file
@@ -74,7 +74,7 @@ def test_index_of_an_unknown_dir_is_not_found(door) -> None:
 
 def test_index_during_a_live_run_is_stale(door) -> None:
     db, project = door
-    run = add_live_run(db, project)
+    run = add_pypsa_eur_run(db, project)
 
     result = files.index(db, project, "results")
 
@@ -179,7 +179,7 @@ async def test_a_live_run_fetches_nothing_and_blocks_what_is_not_on_the_hub(
     door,
 ) -> None:
     db, project = door
-    run = add_live_run(db, project)
+    run = add_pypsa_eur_run(db, project)
 
     states = await files.materialize(db, project, ["results/big.nc", "results/none.nc"])
 
@@ -209,7 +209,7 @@ def test_peek_reports_a_lazy_link_present_with_its_size_and_fetches_nothing(
 
 def test_peek_under_a_live_run_blocks_a_path_not_on_the_hub(door) -> None:
     db, project = door
-    add_live_run(db, project)
+    add_pypsa_eur_run(db, project)
 
     states = files.peek(db, project, ["results/small.csv", "nope"])
 

@@ -294,17 +294,6 @@ export const EMPTY_CONTENTS: components["schemas"]["ProjectContentsResponse"] = 
   other_session_count: 0,
 }
 
-/** A project's map board with no layers, the read behind the explorer's Map row. */
-export const emptyMapBoard = (projectId: string): components["schemas"]["Board"] => ({
-  scope_kind: "map",
-  scope_id: projectId,
-  name: "Map",
-  version: "v1",
-  figures: [],
-  hidden: [],
-  skipped: [],
-})
-
 export interface RecordedRequest {
   method: string
   path: string
@@ -427,7 +416,7 @@ export function routeAuth(
   else stub.route("/api/v1/auth/me", me)
 }
 
-/** Routes a project's detail, network listing, contents and map board. */
+/** Routes a project's detail, network listing and contents. */
 export function routeProject(
   stub: FetchStub,
   project: ProjectResponse,
@@ -437,7 +426,6 @@ export function routeProject(
   stub.route(base, project, 200)
   stub.route(`${base}/networks`, { data: opts.networks ?? [] }, 200)
   stub.route(`${base}/contents`, opts.contents ?? EMPTY_CONTENTS, 200)
-  stub.route(`${base}/boards/map`, emptyMapBoard(project.id), 200)
 }
 
 /**
@@ -504,6 +492,8 @@ function appRig({ route = "/", stub, client, auth }: RenderAppOptions): AppRig {
   if (auth || !(rigStub.hasRoute("/api/v1/version/") && rigStub.hasRoute("/api/v1/auth/me"))) {
     routeAuth(rigStub, auth)
   }
+  // The map kind's explorer entry lists maps; an empty list unless a test routes its own.
+  if (!rigStub.hasRoute("/api/v1/maps/")) rigStub.route("/api/v1/maps/", () => [])
   return {
     client: rigClient,
     stub: rigStub,

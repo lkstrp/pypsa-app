@@ -7,6 +7,7 @@ import json
 import os
 import stat
 import subprocess
+import time
 from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
@@ -21,13 +22,20 @@ from runner.plugin.pypsa_app_snapshot import (
     Snapshot,
     StoreError,
     fetch_blob,
+    gitbundle,
     materialise,
     publish,
     walk,
 )
 from runner.plugin.pypsa_app_snapshot.materialise import _place_entries
 from runner.plugin.pypsa_app_snapshot.publish import Producer
-from runner.plugin.pypsa_app_snapshot.walk import hash_file, load_state, save_state
+from runner.plugin.pypsa_app_snapshot.uses import touch_use, use_record
+from runner.plugin.pypsa_app_snapshot.walk import (
+    hash_file,
+    load_state,
+    save_state,
+    tier_object,
+)
 
 if TYPE_CHECKING:
     from runner.plugin.pypsa_app_snapshot import HttpStore
@@ -153,6 +161,26 @@ def test_materialise_leaves_blobs_already_in_the_tier_alone(
 
     materialise(snap, tmp_path / "dst", tier, store)
     assert blob.stat().st_mtime_ns == 1_700_000_000 * SECOND
+
+
+def test_an_existing_bundle_gets_its_use_recorded(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tier = tmp_path / "tier"
+    digest = "c" * 64
+    bundle = tier_object(tier, digest)
+    bundle.parent.mkdir(parents=True)
+    bundle.write_bytes(b"bundle")
+    old = time.time() - 30 * 86400
+    touch_use(tier, digest, old)
+    os.utime(use_record(tier, digest), (old, old))
+    monkeypatch.setattr(gitbundle, "restore", lambda *_a: set())
+    monkeypatch.setattr(gitbundle, "tracked_links", lambda *_a: {})
+
+    snap = Snapshot(Header(version=1, base_version=0, bundle_hash=digest), [])
+    materialise(snap, tmp_path / "wd", tier, store=None)  # type: ignore[arg-type]
+
+    assert use_record(tier, digest).stat().st_mtime > old + 86400
 
 
 def test_a_tampered_blob_is_refused(
@@ -373,6 +401,7 @@ def test_a_lazy_row_is_a_dangling_link_that_walk_carries_forward(
     assert rows["results/net.nc"].hash == digest
     assert rows["results/net.nc"].size == len(b"network bytes")
     assert rows["results/net.nc"].mtime_ns == 1_600_000_003 * SECOND
+    assert not use_record(tier, digest).exists()
     fetch_blob(store, tier, digest, len(b"network bytes"))
     assert net.read_bytes() == b"network bytes"
 

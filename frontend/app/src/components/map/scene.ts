@@ -9,6 +9,9 @@ export interface Viewport {
   zoom: number
 }
 
+export const sameViewport = (a: Viewport, b: Viewport | null): boolean =>
+  b !== null && a.zoom === b.zoom && a.center[0] === b.center[0] && a.center[1] === b.center[1]
+
 export interface Bounds {
   west: number
   south: number

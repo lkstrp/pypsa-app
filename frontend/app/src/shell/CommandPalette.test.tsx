@@ -18,7 +18,6 @@ import {
   renderApp,
   routeProject,
   stubFetch,
-  emptyMapBoard,
 } from "@/test/query-harness"
 import { SidebarProvider, useSidebar } from "@/components/ui/sidebar"
 import * as commandsModule from "./commands"
@@ -155,7 +154,10 @@ describe("Import network project scoping", () => {
 
     await runImportNetwork()
 
-    expect(useDialogStore.getState().open).toEqual({ kind: "upload-network", projectId: undefined })
+    expect(useDialogStore.getState().open).toEqual({
+      kind: "upload-network",
+      projectId: undefined,
+    })
   })
 
   it("names the active project when the caller can edit it", async () => {
@@ -166,7 +168,10 @@ describe("Import network project scoping", () => {
 
     await runImportNetwork()
 
-    expect(useDialogStore.getState().open).toEqual({ kind: "upload-network", projectId: "p1" })
+    expect(useDialogStore.getState().open).toEqual({
+      kind: "upload-network",
+      projectId: "p1",
+    })
   })
 })
 
@@ -214,7 +219,15 @@ const runRow = (id: string, projectId: string, configfile: string) => ({
 const setupScoped = () => {
   const http = stubFetch()
   http.route("/api/v1/projects/", projectList("A", "editor"))
-  http.route("/api/v1/projects/A/boards/map", emptyMapBoard("A"))
+  http.route("/api/v1/maps/", () => [
+    {
+      id: "ma",
+      name: "Alpha map",
+      project_id: "A",
+      created_at: "2026-01-01T00:00:00",
+      updated_at: "2026-01-01T00:00:00",
+    },
+  ])
   http.route("/api/v1/projects/A/contents", {
     ...EMPTY_CONTENTS,
     reports: [
@@ -266,7 +279,10 @@ const setupScoped = () => {
           runRow(`run${i + 1}`, "A", `config/alpha-${i + 1}.yaml`),
         )
       : [runRow("runb", "B", "config/beta.yaml")]
-    return { data: rows, meta: { ...LIST_META, total: rows.length, count: rows.length } }
+    return {
+      data: rows,
+      meta: { ...LIST_META, total: rows.length, count: rows.length },
+    }
   })
   renderApp(
     <>
@@ -334,7 +350,10 @@ describe("Project-scoped palette", () => {
 
     const user = await search("Settings")
     await user.click(await screen.findByRole("option", { name: "Settings" }))
-    expect(useDialogStore.getState().open).toEqual({ kind: "settings", section: undefined })
+    expect(useDialogStore.getState().open).toEqual({
+      kind: "settings",
+      section: undefined,
+    })
     expect(screen.getByTestId("path")).toHaveTextContent(/^\/$/)
   })
 
