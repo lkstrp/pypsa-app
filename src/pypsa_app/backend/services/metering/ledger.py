@@ -1,5 +1,6 @@
 """Writing and reading the usage ledger."""
 
+import logging
 import uuid
 from collections.abc import Collection
 from dataclasses import dataclass
@@ -13,6 +14,8 @@ from sqlalchemy.orm import Session
 
 from pypsa_app.backend.models import AgentMessage, LedgerEntry, LedgerKind, Meter
 from pypsa_app.backend.settings import current
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -97,8 +100,9 @@ def record_sample(  # noqa: PLR0913
 ) -> LedgerEntry | None:
     """Write the delta of a cumulative sample above the highest stored watermark.
 
-    A sample at or below that watermark writes nothing, and so does a concurrent
-    writer that won the unique index.
+    A sample at or below that watermark writes nothing, and so does one whose
+    cumulative quantity is below the recorded sum, or a concurrent writer that won
+    the unique index.
     """
     same_source = (
         LedgerEntry.source_kind == source_kind,
@@ -114,6 +118,15 @@ def record_sample(  # noqa: PLR0913
         return None
     written = db.scalar(select(func.sum(LedgerEntry.quantity)).where(*same_source))
     delta = Decimal(quantity) - (written or Decimal(0))
+    if delta < 0:
+        logger.warning(
+            "dropping a usage sample below the recorded sum: "
+            "source_kind=%s source_id=%s source_part=%s",
+            source_kind,
+            source_id,
+            source_part,
+        )
+        return None
     try:
         with db.begin_nested():
             entry = record_usage(

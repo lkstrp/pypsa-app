@@ -28,15 +28,27 @@ def fingerprint(definition: ChartDefinition) -> str:
     return hashlib.sha256(dump.encode()).hexdigest()
 
 
+def hidden_by_default(entries: list[CatalogueEntry]) -> set[str]:
+    """The slots a board starts without: with a drawable first-look entry, the
+    other drawable ones; else none."""
+    drawn = [e for e in entries if e.definition is not None]
+    if not any(e.first_look for e in drawn):
+        return set()
+    return {e.slug for e in drawn if not e.first_look}
+
+
 def merge(
     entries: list[CatalogueEntry], rows: list[BoardEntry]
 ) -> tuple[list[BoardFigure], list[HiddenFigure]]:
     """Lay stored rows over the catalogue: the figures shown and the hidden slots.
 
-    A row whose slug the catalogue no longer draws is dropped but stays stored.
-    The first figure with a given fingerprint wins.
+    A slot without a row takes its default (`hidden_by_default`); a row
+    without a definition flips it. A row whose slug the catalogue no longer
+    draws is dropped but stays stored. The first figure with a given
+    fingerprint wins.
     """
     by_slug = {row.slug: row for row in rows if row.slug is not None}
+    quiet = hidden_by_default(entries)
     figures: list[BoardFigure] = []
     hidden: list[HiddenFigure] = []
     seen: set[str] = set()
@@ -51,7 +63,10 @@ def merge(
         if entry.definition is None:
             continue
         row = by_slug.get(entry.slug)
-        if row is None:
+        if row is None or row.definition is None:
+            if (row is None) == (entry.slug in quiet):
+                hidden.append(HiddenFigure(slug=entry.slug, title=entry.title))
+                continue
             add(
                 BoardFigure(
                     entry_id=entry.slug,
@@ -62,8 +77,6 @@ def merge(
                     origin="catalogue",
                 )
             )
-        elif row.definition is None:
-            hidden.append(HiddenFigure(slug=entry.slug, title=entry.title))
         else:
             add(
                 BoardFigure(

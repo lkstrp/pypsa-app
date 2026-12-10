@@ -52,7 +52,11 @@ from tests.support.agent_services import (
 )
 from tests.support.fakes.compute import FakeComputeBackend, install_fake_backend
 from tests.support.fakes.envs import MANIFEST, FakeEnvs
-from tests.support.fakes.executor import BusyExecutor, RecordingExecutor
+from tests.support.fakes.executor import (
+    BusyExecutor,
+    RaisingExecutor,
+    RecordingExecutor,
+)
 from tests.support.knowledge import FIXTURE_TREE, METHOD_SCRIPT, add_method_script
 from tests.support.pixi import write_fake_pixi
 from tests.support.settings import settings_override
@@ -485,15 +489,6 @@ async def test_run_shell_reports_executor_error_as_error_dict(deps: TurnDeps) ->
     assert result == {"error": "no VM slot available, try again shortly"}
 
 
-class _RaisingExecutor(BusyExecutor):
-    def __init__(self, exc: Exception) -> None:
-        self.exc = exc
-
-    async def stream(self, call):
-        raise self.exc
-        yield
-
-
 @pytest.mark.parametrize(
     "exc",
     [
@@ -504,7 +499,7 @@ class _RaisingExecutor(BusyExecutor):
 async def test_run_shell_reports_exec_host_refusal_as_error_dict(
     deps: TurnDeps, exc: Exception
 ) -> None:
-    deps.exec = replace(deps.exec, executor=_RaisingExecutor(exc))
+    deps.exec = replace(deps.exec, executor=RaisingExecutor(exc))
 
     result = await exec_tools.run_shell(run_context(deps), "ls")
 

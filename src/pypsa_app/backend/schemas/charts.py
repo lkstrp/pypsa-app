@@ -688,11 +688,21 @@ class TableChart(Presentation):
         default=None,
         description="Split into small multiples, one panel per value of a column.",
     )
+    facet_axes: Literal["shared", "own"] | None = Field(
+        default=None,
+        description='With `facet`: "own" gives each panel its own value axis '
+        '(panels of different measures or units), "shared" one axis for all so '
+        "the panels compare. Unset shares the axis unless the panels differ "
+        "several times over in size.",
+    )
 
     @model_validator(mode="after")
     def _check_facet(self) -> Self:
         if self.facet is not None:
             refuse_off_form(self, "facets", "")
+        elif self.facet_axes is not None:
+            msg = "facet_axes needs a facet"
+            raise ValueError(msg)
         return self
 
 

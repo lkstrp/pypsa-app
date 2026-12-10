@@ -82,3 +82,56 @@ def test_first_present_picks_first_existing_candidate(tmp_path: Path) -> None:
 def test_first_present_returns_none_when_absent(tmp_path: Path) -> None:
     (tmp_path / "dir.yaml").mkdir()
     assert first_present(tmp_path, ["a.yaml", "dir.yaml"]) is None
+
+
+def test_deep_set_writes_a_year_as_the_int_key_the_template_holds() -> None:
+    defaults = {"sector": {"share": {2020: 0, 2030: 0.1, 2050: 1}}}
+    cfg: dict[Any, Any] = {}
+    deep_set(cfg, "sector.share.2030", 0.2, like=defaults)
+    deep_set(cfg, "sector.share.2035", 0.3, like=defaults)
+
+    assert cfg == {"sector": {"share": {2030: 0.2, 2035: 0.3}}}
+
+
+def test_deep_set_types_a_mapping_values_year_keys_like_the_template() -> None:
+    # A bundle is stored as JSON: a mapping value arrives with string keys.
+    defaults = {"sector": {"share": {2020: 0, 2030: 0.1, 2050: 1}}}
+    cfg: dict[Any, Any] = {}
+    deep_set(cfg, "sector.share", {"2030": 0.2, "2040": 0.7}, like=defaults)
+
+    assert cfg == {"sector": {"share": {2030: 0.2, 2040: 0.7}}}
+
+
+def test_deep_set_keeps_a_mapping_values_digit_keys_without_int_keys_beside_them() -> (
+    None
+):
+    cfg: dict[Any, Any] = {}
+    deep_set(cfg, "run.names", {"2030": "x"}, like={"run": {"names": {"a": "b"}}})
+    deep_set(cfg, "run.other", {"2030": "y"})
+
+    assert cfg == {"run": {"names": {"2030": "x"}, "other": {"2030": "y"}}}
+
+
+def test_deep_set_types_nested_mapping_values_level_by_level() -> None:
+    defaults = {"sector": {"by_country": {"DE": {2030: 0.1}}}}
+    cfg: dict[Any, Any] = {}
+    deep_set(
+        cfg,
+        "sector",
+        {"by_country": {"DE": {"2030": 0.2}, "FR": {"2030": 0.3}}, "flag": [1]},
+        like=defaults,
+    )
+
+    assert cfg == {
+        "sector": {
+            "by_country": {"DE": {2030: 0.2}, "FR": {"2030": 0.3}},
+            "flag": [1],
+        }
+    }
+
+
+def test_deep_set_keeps_a_digit_key_a_string_without_int_keys_beside_it() -> None:
+    cfg: dict[Any, Any] = {}
+    deep_set(cfg, "run.name.2030", "x", like={"run": {"name": "base"}})
+
+    assert cfg == {"run": {"name": {"2030": "x"}}}

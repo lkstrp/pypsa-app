@@ -156,6 +156,15 @@ def build(out: Path = HERE) -> None:
         writer = csv.writer(f, lineterminator="\n")
         writer.writerow(["name", "lon", "lat", "kind", "mw", "region"])
         writer.writerows(PLANTS)
+    # Two days of hours in panels of different measures: a flow and a price.
+    with (out / "hours.csv").open("w", newline="") as f:
+        writer = csv.writer(f, lineterminator="\n")
+        writer.writerow(["panel", "hour", "series", "value"])
+        for hour in range(48):
+            swing = float(np.sin(hour / 24 * 2 * np.pi))
+            writer.writerow(["Flow", hour, "A to B", round(1.2 * swing, 3)])
+            writer.writerow(["Price", hour, "A", round(80 + 40 * swing, 2)])
+            writer.writerow(["Price", hour, "B", round(120 - 30 * swing, 2)])
     with (out / "costs.csv").open("w", newline="") as f:
         writer = csv.writer(f, lineterminator="\n")
         writer.writerow(["scenario", "year", "technology", "cost"])

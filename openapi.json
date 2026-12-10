@@ -2132,6 +2132,12 @@
        }
       ]
      },
+     "first_look": {
+      "default": false,
+      "description": "On a board that has a drawable first-look entry, only those are shown at first; the others wait under the hidden line.",
+      "title": "First Look",
+      "type": "boolean"
+     },
      "role": {
       "title": "Role",
       "type": "string"
@@ -12057,6 +12063,22 @@
       ],
       "description": "Split into small multiples, one panel per value of a column.",
       "title": "Facet"
+     },
+     "facet_axes": {
+      "anyOf": [
+       {
+        "enum": [
+         "shared",
+         "own"
+        ],
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "With `facet`: \"own\" gives each panel its own value axis (panels of different measures or units), \"shared\" one axis for all so the panels compare. Unset shares the axis unless the panels differ several times over in size.",
+      "title": "Facet Axes"
      },
      "files": {
       "items": {

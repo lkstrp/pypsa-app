@@ -49,6 +49,31 @@ describe("compileGeometry", () => {
     expect(option.legend).toBeDefined()
   })
 
+  it("rims each point in ink, and above 300 points with a hairline in the card's ground", () => {
+    const base = fixture("geometry.points")
+    if (base.data.kind !== "geometry") throw new Error("not geometry")
+    const source = base.data.features
+    const rims = (count: number) => {
+      const features = Array.from({ length: count }, (_, i) => source[i % source.length]!)
+      const payload = { ...base, data: { ...base.data, features } } as typeof base
+      const options = compileOptions(payload, false)
+      const { option } = compileChart(payload, options)
+      const styles = seriesOf(option).map((series) => {
+        if (series.type !== "scatter") throw new Error("expected scatter")
+        return series.itemStyle
+      })
+      return { styles, theme: options.palette.theme }
+    }
+    const few = rims(300)
+    for (const style of few.styles) {
+      expect(style).toMatchObject({ borderColor: few.theme.ink, borderWidth: INK.mark })
+    }
+    const many = rims(301)
+    for (const style of many.styles) {
+      expect(style).toMatchObject({ borderColor: many.theme.surface, borderWidth: 0.5 })
+    }
+  })
+
   it("compiles many points with unique categories in linear time", () => {
     const payload = fixture("geometry.points")
     if (payload.data.kind !== "geometry") throw new Error("not geometry")
