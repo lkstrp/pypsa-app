@@ -13,7 +13,8 @@ every monitor tick and during the busy poll, and a row settled by anyone else al
 the job. ``WorkerStopping`` leaves the job live and the row untouched for the adopting
 worker, which resumes at ``monitor`` from the app-side console offset. A stop the
 backend never confirms is handed to a ``stop`` job, which keeps cancelling and metering
-the job after the row settles.
+the job after the row settles, and a final usage sample a confirmed stop fails to take
+is handed to a ``meter`` job, which retries it.
 """
 
 from __future__ import annotations
@@ -670,8 +671,9 @@ async def _record_usage(
     timing: Timing,
     final: bool = False,
 ) -> bool:
-    """Meter the job's cumulative usage into `db`, False on a backend error, which is
-    only logged."""
+    """Meter the job's cumulative usage into `db`, False when the backend could not
+    report it, the error logged.
+    """
     if run_meter(run.backend) is Meter.COMPUTE:
         try:
             samples = await backend.usage(
@@ -686,6 +688,14 @@ async def _record_usage(
         samples = vm_usage(run, timing.now())
     record_run_samples(db, run, samples)
     return True
+
+
+def _hand_over_meter(db: Session, run_id: uuid.UUID) -> None:
+    """Open a `meter` job that retries the final sample until the backend reports it,
+    since the run settles terminal and nothing else meters it then. The caller commits.
+    """
+    jobs.enqueue(db, "meter", run_id, group_key=f"run:{run_id}", wake=True)
+    logger.warning("Run %s settles with its final usage sample missing", run_id)
 
 
 def _stop_requested(run_id: uuid.UUID) -> RuntimeError | None:
@@ -997,6 +1007,7 @@ async def _epilogue(
     if outcome.ending is not _Ending.SETTLE:
         return None
     stopped = not outcome.stop_job or await _best_effort_cancel(spec, backend)
+    sampled = True
     # Before `finalize`, whose output settling and teardown outlive what the final
     # sample reads.
     with new_session() as db:
@@ -1007,7 +1018,7 @@ async def _epilogue(
             if stopped:
                 _stamp_stop(db, run, timing)
             try:
-                await _record_usage(
+                sampled = await _record_usage(
                     db,
                     run,
                     backend,
@@ -1026,6 +1037,8 @@ async def _epilogue(
                 raise
         if not stopped:
             _hand_over_stop(db, spec.run_id)
+        elif not sampled:
+            _hand_over_meter(db, spec.run_id)
         db.commit()
         if outcome.status is RunStatus.CANCELLED and outcome.reason is None:
             job = jobs.open_job(db, "run", spec.run_id)

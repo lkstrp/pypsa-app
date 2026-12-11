@@ -218,6 +218,38 @@ async def test_a_usage_error_leaves_the_run_succeeding(
     assert _rows(db) == []
 
 
+def _meter_job_open(run: Run) -> bool:
+    with new_session() as peek:
+        return jobs.open_job(peek, "meter", run.id) is not None
+
+
+async def test_a_failed_final_sample_hands_the_run_to_a_meter_job(
+    db: Session,
+) -> None:
+    run = _run(db)
+    fake = FakeComputeBackend(
+        [RUNNING, EXITED],
+        usage_samples=[[_sample(3)], UnavailableError("sacct down")],
+    )
+    install_fake_backend(fake)
+
+    await _execute(run)
+
+    assert fake.usage_calls[-1][2] is True
+    db.expire_all()
+    assert db.get(Run, run.id).status is RunStatus.COMPLETED
+    assert _meter_job_open(run)
+
+
+async def test_a_taken_final_sample_opens_no_meter_job(db: Session) -> None:
+    run = _run(db)
+    install_fake_backend(FakeComputeBackend([EXITED], usage_samples=[[_sample(7)]]))
+
+    await _execute(run)
+
+    assert not _meter_job_open(run)
+
+
 def _overdraw_setup(db: Session, *, hard: bool) -> tuple[Run, Run, FakeComputeBackend]:
     """A running and a queued run of one user whose first sample overdraws."""
     settings_override(

@@ -5,15 +5,16 @@ from __future__ import annotations
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+import pytest
+
 from runner import control
+from runner.errors import TransportError
 from runner.models import UsageSample
 from runner.transports import slurm_ssh
 from runner.transports.sacct import parse_sacct
 
 if TYPE_CHECKING:
     from collections.abc import Callable
-
-    import pytest
 
     from runner.transports.slurm_ssh import SlurmSshTransport
 
@@ -137,16 +138,18 @@ class TestTransportUsage:
         await transport.usage("job", str(workdir))
         assert self._calls(shim_dir) == 3
 
-    async def test_a_failed_sacct_answers_nothing(
+    async def test_a_failed_sacct_raises_rather_than_answering_nothing(
         self,
         make_transport: Callable[..., SlurmSshTransport],
         workdir: Path,
         shim_dir: Path,
     ) -> None:
-        (shim_dir / "sacct.fail").write_text("")
         transport = make_transport()
+        await self._mirror(transport, workdir)
+        (shim_dir / "sacct.fail").write_text("")
 
-        assert await transport.usage("job", str(workdir)) == []
+        with pytest.raises(TransportError, match="sacct failed"):
+            await transport.usage("job", str(workdir), final=True)
 
     async def test_a_run_without_a_launch_marker_answers_nothing(
         self,

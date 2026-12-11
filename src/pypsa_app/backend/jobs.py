@@ -31,6 +31,7 @@ LEASE: dict[JobKind, timedelta] = {
     "publish": timedelta(seconds=60),
     "proposal": timedelta(seconds=60),
     "stop": timedelta(seconds=60),
+    "meter": timedelta(seconds=60),
 }
 """How long a claim or renewal holds a job; a lapsed lease is what marks it stale."""
 BACKOFF_BASE = timedelta(seconds=30)
@@ -43,6 +44,8 @@ BACKOFF_JITTER = 0.1
 JOB_RETENTION = timedelta(days=1)
 RUN_ATTEMPTS_CAP = 5
 TASK_ATTEMPTS_CAP = 3
+METER_ATTEMPTS_CAP = 10
+"""A final sample waits out a backend outage of about an hour at the backoff above."""
 
 
 class Outcome(IntEnum):
