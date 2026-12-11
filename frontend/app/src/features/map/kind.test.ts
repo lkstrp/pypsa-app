@@ -3,46 +3,64 @@ import { resolveTab, tabHref } from "@/workspace/codec"
 import { MAP_KIND } from "./kind"
 
 describe("MAP_KIND", () => {
-  const desc = { kind: "map", projectId: "p" } as const
+  const desc = { kind: "map", projectId: "p", mapId: "m1" } as const
 
   it("identifies a map descriptor", () => {
     expect(MAP_KIND.isDescriptor(desc)).toBe(true)
-    expect(MAP_KIND.isDescriptor({ kind: "map" })).toBe(false)
+    expect(MAP_KIND.isDescriptor({ kind: "map", projectId: "p" })).toBe(false)
   })
 
-  it("keys on the project and encodes no id", () => {
-    expect(MAP_KIND.key(desc)).toBe("p")
-    expect(MAP_KIND.encodeId()).toBe("")
+  it("keys and encodes on the map id", () => {
+    expect(MAP_KIND.key(desc)).toBe("m1")
+    expect(MAP_KIND.encodeId(desc)).toBe("m1")
   })
 
-  it("accepts only an empty id or one slash", () => {
-    expect(MAP_KIND.decodeId("", "p")).toEqual(desc)
-    expect(MAP_KIND.decodeId("/", "p")).toEqual(desc)
-    expect(MAP_KIND.decodeId("x", "p")).toBeNull()
-    expect(MAP_KIND.decodeId("//", "p")).toBeNull()
+  it("decodes a non-empty id and round-trips", () => {
+    expect(MAP_KIND.decodeId("m1", "p")).toEqual(desc)
+    expect(MAP_KIND.decodeId("", "p")).toBeNull()
+    expect(MAP_KIND.decodeId(MAP_KIND.encodeId(desc), "p")).toEqual(desc)
   })
 
-  it("round-trips /projects/p/map/", () => {
-    expect(tabHref(desc)).toBe("/projects/p/map/")
-    expect(resolveTab("/projects/p/map/")?.desc).toEqual(desc)
-    expect(resolveTab("/projects/p/map")?.desc).toEqual(desc)
+  it("round-trips /projects/p/maps/m1", () => {
+    expect(tabHref(desc)).toBe("/projects/p/maps/m1")
+    expect(resolveTab("/projects/p/maps/m1")?.desc).toEqual(desc)
   })
 
-  it("has one Layers section carrying the camera, hidden, alpha, panel and clock fields", () => {
+  it("has one Layers section carrying the camera and the clock", () => {
     expect(MAP_KIND.sections.map((s) => [s.id, s.label])).toEqual([["layers", "Layers"]])
-    expect(MAP_KIND.sections[0].fields.map((f) => f.name)).toEqual([
-      "cam",
-      "off",
-      "alpha",
-      "panel",
-      "t",
+    expect(MAP_KIND.sections[0].fields.map((f) => [f.name, f.history])).toEqual([
+      ["cam", "replace"],
+      ["t", "replace"],
     ])
-    expect(MAP_KIND.sections[0].unseenLabel).toBe("New layers")
   })
 
-  it("labels its explorer Map", () => {
-    expect(MAP_KIND.explorer.label).toBe("Map")
-    expect(MAP_KIND.explorer.rowOf({ count: 2 }, "p")).toMatchObject({ desc, label: "Map" })
-    expect(MAP_KIND.explorer.actions()).toEqual([])
+  it("labels its explorer Maps at order 3", () => {
+    expect(MAP_KIND.explorer.label).toBe("Maps")
+    expect(MAP_KIND.explorer.order).toBe(3)
+    expect(MAP_KIND.explorer.rowOf({ id: "m1", name: "Plan" } as never, "p")).toMatchObject({
+      desc,
+      label: "Plan",
+    })
+  })
+
+  it("offers row and category actions to editors only", () => {
+    const ctx = {
+      projectId: "p",
+      canEdit: true,
+      open: () => {},
+      startRename: () => {},
+      queryClient: {} as never,
+    }
+    const map = { id: "m1", name: "Plan" } as never
+    const { explorer } = MAP_KIND
+    expect(explorer.actions(map, ctx).map((a) => a.label)).toEqual([
+      "Rename",
+      "Duplicate",
+      "Delete",
+    ])
+    expect(explorer.categoryActions(ctx).map((a) => a.label)).toEqual(["New map"])
+    const viewer = { ...ctx, canEdit: false }
+    expect(explorer.actions(map, viewer)).toEqual([])
+    expect(explorer.categoryActions(viewer)).toEqual([])
   })
 })

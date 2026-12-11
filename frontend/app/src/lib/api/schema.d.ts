@@ -869,8 +869,8 @@ export interface paths {
          *     that is no record in it (naming the path); 422 for a definition the union
          *     refuses (unknown source or form, invalid query, too many networks) or a
          *     facet the form does not draw. A file-bound chart answers a file the hub
-         *     cannot serve with the files door's status and body: 409 for remote, filling
-         *     and live, 413 for too_large, 404 for missing.
+         *     cannot serve with the files door's status and body: 409 for live, 404 for
+         *     missing.
          */
         post: operations["render_chart_route_api_v1_charts_render_post"];
         delete?: never;
@@ -893,6 +893,114 @@ export interface paths {
          * @description Forward the report to the console; its status and JSON body come back as-is.
          */
         post: operations["submit_api_v1_feedback_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/maps/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Maps
+         * @description The project's maps, newest first.
+         */
+        get: operations["list_maps_api_v1_maps__get"];
+        put?: never;
+        /**
+         * Create Map
+         * @description Create a map in a project the caller can edit.
+         */
+        post: operations["create_map_api_v1_maps__post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/maps/layers/render": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Render Map Layer
+         * @description Draw one layer with the hash of its source.
+         *
+         *     `missing` with the path for a source that is gone. A file a live run may
+         *     still write answers 409, as `/charts/render` does.
+         */
+        post: operations["render_map_layer_api_v1_maps_layers_render_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/maps/sources": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Sources
+         * @description The ready networks and the grid or geometry files a layer can read.
+         */
+        get: operations["list_sources_api_v1_maps_sources_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/maps/{map_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Map */
+        get: operations["get_map_api_v1_maps__map_id__get"];
+        /**
+         * Save Map
+         * @description Replace the whole document, refusing a write based on a replaced version.
+         *
+         *     The 409 carries the current map. A rename is a PUT with ``name`` only.
+         */
+        put: operations["save_map_api_v1_maps__map_id__put"];
+        post?: never;
+        /** Delete Map */
+        delete: operations["delete_map_api_v1_maps__map_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/maps/{map_id}/duplicate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Duplicate Map */
+        post: operations["duplicate_map_api_v1_maps__map_id__duplicate_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1567,28 +1675,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/projects/{project_id}/workdir/refresh": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Refresh Project Workdir
-         * @description Re-index one source's files, or every source, keeping the last run's id.
-         *
-         *     Answers 409 while a run is live and 404 for an unknown or inactive source.
-         */
-        post: operations["refresh_project_workdir_api_v1_projects__project_id__workdir_refresh_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/projects/{project_id}/workdir/{path}": {
         parameters: {
             query?: never;
@@ -1602,10 +1688,10 @@ export interface paths {
          *
          *     A PNG, JPEG, GIF or WebP image is served inline with its image type, so a
          *     report can embed it by relative path. A directory downloads as a zip once
-         *     every file in it is on the hub. A file that lives only on a compute backend
-         *     is fetched first when small. Otherwise the answer
-         *     is an error body with `state`, `size` and `source`: 409 remote, live or filling,
-         *     413 too_large, 404 missing. For a directory `size` is the sum.
+         *     every file in it is on the hub. A lazy link is fetched into the hub tier
+         *     first: 404 when the blob is gone, 503 when the cluster is unreachable. Otherwise
+         *     the answer is an error body with `state` and `size`: 409 live, 404 missing. For a
+         *     directory `size` is the sum.
          */
         get: operations["download_project_workdir_file_api_v1_projects__project_id__workdir__path__get"];
         put?: never;
@@ -1911,10 +1997,9 @@ export interface paths {
          * Download Run Output
          * @description Download an output file, or display inline with ?format=text.
          *
-         *     Reads the project's current files, not a snapshot of this run. A file that lives
-         *     only on a compute backend is fetched first when small. Otherwise the answer is an
-         *     error body with `state`, `size` and `source`: 409 remote or live, 413 too_large,
-         *     404 missing.
+         *     Reads the project's current files, not a snapshot of this run. A lazy link is
+         *     fetched into the hub tier first. Otherwise the answer is an error body with
+         *     `state` and `size`: 409 live, 404 missing.
          */
         get: operations["download_run_output_api_v1_runs__run_id__outputs__path__get"];
         put?: never;
@@ -2718,6 +2803,8 @@ export interface components {
             /** Status */
             status: number;
         };
+        /** @enum {string} */
+        AreaRole: "water" | "forest" | "builtUp";
         /**
          * AskPart
          * @description A batch of questions, drawn as cards after the assistant's text.
@@ -3211,6 +3298,7 @@ export interface components {
             definition: components["schemas"]["ChartDefinition"];
             /** Directive */
             directive: string;
+            ground?: components["schemas"]["MapContext"] | null;
             lint: components["schemas"]["ChartLint"];
             /** Networks */
             networks: components["schemas"]["ChartNetwork"][];
@@ -3235,6 +3323,11 @@ export interface components {
         ChartStyle: {
             /** @description Axis range and log scale. */
             axes?: components["schemas"]["AxesStyle"] | null;
+            /**
+             * Colormap
+             * @description Colour scale of a grid raster; only on the `grid` source.
+             */
+            colormap?: ("viridis" | "plasma" | "inferno" | "magma") | null;
             /**
              * Colors
              * @description Series name to colour: a CSS name, #hex, rgb() or hsl().
@@ -3782,7 +3875,9 @@ export interface components {
          *     plot, and `layout` "stacked" puts primary-axis series in an upper grid and
          *     secondary-axis series in a lower one sharing x. `facet_axes` "own" gives
          *     each panel its own value axis (panels of different sizes, such as sectors),
-         *     "shared" one axis for all so the panels compare.
+         *     "shared" one axis for all so the panels compare. `x_order` is the order
+         *     the source puts the x categories in (emissions: sources, then removals);
+         *     None leaves them in first-seen order.
          */
         Encoding: {
             /** Facet */
@@ -3814,6 +3909,8 @@ export interface components {
             time: boolean;
             /** X */
             x?: string | null;
+            /** X Order */
+            x_order?: string[] | null;
         };
         /** @enum {string} */
         FailureKind: "budget" | "provider" | "timeout" | "refused" | "workdir";
@@ -3923,6 +4020,11 @@ export interface components {
          */
         GeoData: {
             /**
+             * Choices
+             * @description Every carrier with capacity under this bus carrier and metric, before the `carrier` selection: what an editor can pick from.
+             */
+            choices?: string[];
+            /**
              * @description discriminator enum property added by openapi-typescript
              * @enum {string}
              */
@@ -4009,6 +4111,11 @@ export interface components {
             kind: "geometry";
             /** Name */
             name: string;
+            /**
+             * Numeric
+             * @description The file's numeric properties, joined value included, in file order; `features` carry only the drawn ones.
+             */
+            numeric?: string[];
             /** Simplified */
             simplified?: number | null;
             /** Value */
@@ -4417,6 +4524,8 @@ export interface components {
         JsonValue: string | number | boolean | components["schemas"]["JsonValue"][] | {
             [key: string]: components["schemas"]["JsonValue"];
         } | null;
+        /** @enum {string} */
+        LineRole: "river" | "trunk" | "motorway" | "rail" | "coast" | "stateBorder" | "countryBorder";
         /**
          * ListMeta
          * @description List endpoint metadata: pagination offsets and counts.
@@ -4441,6 +4550,58 @@ export interface components {
             /** Password */
             password: string;
         };
+        /** MapCamera */
+        MapCamera: {
+            /** Center */
+            center: [
+                number,
+                number
+            ];
+            /** Zoom */
+            zoom: number;
+        };
+        /**
+         * MapContext
+         * @description What a map stands on, read from OpenStreetMap vector tiles for `bbox`:
+         *     water and land cover, rivers, roads, rail, the coast, borders and towns.
+         */
+        MapContext: {
+            /**
+             * Areas
+             * @description One GeoJSON geometry per role, in lon/lat.
+             */
+            areas: {
+                [key: string]: {
+                    [key: string]: unknown;
+                };
+            };
+            /** Bbox */
+            bbox: [
+                number,
+                number,
+                number,
+                number
+            ];
+            /**
+             * Credit
+             * @description Whom the map credits; the licences ask it.
+             */
+            credit: string;
+            /**
+             * Lines
+             * @description Polylines of lon/lat pairs per role.
+             */
+            lines: {
+                [key: string]: number[][][];
+            };
+            /** Places */
+            places: components["schemas"]["MapPlace"][];
+            /**
+             * Zoom
+             * @description The tile zoom it was read at; sets line weights.
+             */
+            zoom: number;
+        };
         /** MapConversion */
         MapConversion: {
             /** Carrier */
@@ -4451,6 +4612,20 @@ export interface components {
             name: string;
             /** To Carrier */
             to_carrier: string;
+        };
+        /** MapCreate */
+        MapCreate: {
+            /**
+             * Name
+             * @default Untitled map
+             */
+            name: string;
+            /**
+             * Project Id
+             * Format: uuid
+             */
+            project_id: string;
+            spec?: components["schemas"]["MapSpec"] | null;
         };
         /** MapEdges */
         MapEdges: {
@@ -4512,6 +4687,88 @@ export interface components {
             /** Start */
             start: string;
         };
+        /** MapLayer */
+        MapLayer: {
+            /** Id */
+            id: string;
+            /** Name */
+            name?: string | null;
+            /** Opacity */
+            opacity?: number | null;
+            /** Params */
+            params: {
+                [key: string]: unknown;
+            };
+            source: components["schemas"]["MapSource"];
+            /** Type */
+            type: string;
+            /**
+             * Visible
+             * @default true
+             */
+            visible: boolean;
+        };
+        /** MapLayerMissing */
+        MapLayerMissing: {
+            /** Path */
+            path: string;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            state: "missing";
+        };
+        /** MapLayerReady */
+        MapLayerReady: {
+            chart: components["schemas"]["ChartRenderResponse"];
+            /** Hash */
+            hash: string;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            state: "ready";
+        };
+        /**
+         * MapLayerRender
+         * @description What a layer render answers: the chart with its source hash, or the
+         *     path of a source that is gone.
+         */
+        MapLayerRender: components["schemas"]["MapLayerReady"] | components["schemas"]["MapLayerMissing"];
+        /**
+         * MapLayerRenderBody
+         * @description A layer to draw and the project whose files and networks it reads.
+         */
+        MapLayerRenderBody: {
+            layer: components["schemas"]["MapLayer"];
+            /**
+             * Project Id
+             * Format: uuid
+             */
+            project_id: string;
+        };
+        /** MapListItem */
+        MapListItem: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Layer Count */
+            layer_count: number;
+            /** Name */
+            name: string;
+            /**
+             * Project Id
+             * Format: uuid
+             */
+            project_id: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
         /** MapLocations */
         MapLocations: {
             /** Bus */
@@ -4526,6 +4783,49 @@ export interface components {
             x: number[];
             /** Y */
             y: number[];
+        };
+        /**
+         * MapPlace
+         * @description A town a map labels, with the weight its label carries.
+         */
+        MapPlace: {
+            /** Lat */
+            lat: number;
+            /** Lon */
+            lon: number;
+            /** Name */
+            name: string;
+            /**
+             * Tier
+             * @description 0 a capital, 1 a major city, 2 a city, 3 a town.
+             */
+            tier: number;
+        };
+        /** MapResponse */
+        MapResponse: {
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Name */
+            name: string;
+            /**
+             * Project Id
+             * Format: uuid
+             */
+            project_id: string;
+            spec: components["schemas"]["MapSpec"];
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
         };
         /**
          * MapSnapshotsResponse
@@ -4544,6 +4844,53 @@ export interface components {
                 [key: string]: string[];
             };
         };
+        /** MapSource */
+        MapSource: {
+            /** Hash */
+            hash?: string | null;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "file" | "network";
+            /** Path */
+            path: string;
+        };
+        /** MapSourceFile */
+        MapSourceFile: {
+            /** Name */
+            name: string;
+            /** Path */
+            path: string;
+        };
+        /** MapSourceNetwork */
+        MapSourceNetwork: {
+            /** Name */
+            name: string;
+            /** Path */
+            path: string;
+        };
+        /** MapSourceRunFile */
+        MapSourceRunFile: {
+            /** Name */
+            name: string;
+            /** Path */
+            path: string;
+            /**
+             * Run Id
+             * Format: uuid
+             */
+            run_id: string;
+        };
+        /** MapSources */
+        MapSources: {
+            /** Networks */
+            networks: components["schemas"]["MapSourceNetwork"][];
+            /** Project Files */
+            project_files: components["schemas"]["MapSourceFile"][];
+            /** Run Files */
+            run_files: components["schemas"]["MapSourceRunFile"][];
+        };
         /**
          * MapSourcesResponse
          * @description The whole map source catalog for one network: statistics plus attributes.
@@ -4559,6 +4906,21 @@ export interface components {
             statistics: {
                 [key: string]: components["schemas"]["SourceEntry"][];
             };
+        };
+        /** MapSpec */
+        MapSpec: {
+            /** Basemap */
+            basemap?: string | null;
+            camera?: components["schemas"]["MapCamera"] | null;
+            /** Clock */
+            clock?: string | null;
+            /** Layers */
+            layers?: components["schemas"]["MapLayer"][];
+            /**
+             * Version
+             * @constant
+             */
+            version: 1;
         };
         /** MapSteps */
         MapSteps: {
@@ -4579,6 +4941,20 @@ export interface components {
             component: string;
             /** Count */
             count: number;
+        };
+        /**
+         * MapUpdate
+         * @description A whole-document save, carrying the updated_at it was based on.
+         */
+        MapUpdate: {
+            /** Name */
+            name?: string | null;
+            spec?: components["schemas"]["MapSpec"] | null;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
         };
         /** MeUsageResponse */
         MeUsageResponse: {
@@ -5622,11 +5998,6 @@ export interface components {
              */
             project_id: string;
             /**
-             * Pull
-             * @description rsync filter patterns, workdir-relative, selecting what a backend that pulls outputs back to the hub brings back. None pulls everything the backend allows.
-             */
-            pull?: string[] | null;
-            /**
              * Snakemake Args
              * @description Additional snakemake arguments appended to the backend's execution defaults. No need to pass own execution defaults like `--cores` or `--profile`.
              */
@@ -5868,10 +6239,6 @@ export interface components {
             publish_conflicts?: string[] | null;
             /** Published */
             published?: boolean | null;
-            /** Pull */
-            pull?: string[] | null;
-            /** Skipped Paths */
-            skipped_paths?: string[] | null;
             /** Snakemake Args */
             snakemake_args?: string[] | null;
             /** Started At */
@@ -6094,7 +6461,7 @@ export interface components {
             window?: components["schemas"]["SnapshotWindow"] | null;
         };
         /** @enum {string} */
-        ScopeKind: "network" | "run" | "compare" | "map";
+        ScopeKind: "network" | "run" | "compare";
         /**
          * SeriesSpec
          * @description One series' axis, unit and colouring carrier.
@@ -7148,10 +7515,6 @@ export interface components {
          * @description One child of a listed workdir directory, keyed by its relative path.
          */
         WorkdirEntryResponse: {
-            /** Bytes Done */
-            bytes_done?: number | null;
-            /** Bytes Total */
-            bytes_total?: number | null;
             /**
              * Kind
              * @enum {string}
@@ -7163,14 +7526,6 @@ export interface components {
             path: string;
             /** Size */
             size?: number | null;
-            /** Source */
-            source?: string | null;
-            /**
-             * State
-             * @default present
-             * @enum {string}
-             */
-            state: "present" | "remote" | "filling";
         };
         /**
          * WorkdirListingResponse
@@ -7188,39 +7543,6 @@ export interface components {
              * @default false
              */
             stale: boolean;
-        };
-        /**
-         * WorkdirRefreshRequest
-         * @description Re-index one source's mirror, or every source when `source` is null.
-         */
-        WorkdirRefreshRequest: {
-            /** Source */
-            source?: string | null;
-        };
-        /**
-         * WorkdirRefreshResponse
-         * @description The headers of the sources a refresh re-indexed.
-         */
-        WorkdirRefreshResponse: {
-            /** Sources */
-            sources: components["schemas"]["WorkdirSourceResponse"][];
-        };
-        /**
-         * WorkdirSourceResponse
-         * @description One source's manifest header: the last collect and the last refresh.
-         */
-        WorkdirSourceResponse: {
-            /**
-             * Indexed At
-             * Format: date-time
-             */
-            indexed_at: string;
-            /** Name */
-            name: string;
-            /** Refreshed At */
-            refreshed_at?: string | null;
-            /** Run Id */
-            run_id: string | null;
         };
         /**
          * WorkflowCloneRequest
@@ -8793,6 +9115,266 @@ export interface operations {
             };
         };
     };
+    list_maps_api_v1_maps__get: {
+        parameters: {
+            query: {
+                /** @description The project whose maps to list */
+                project_id: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MapListItem"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_map_api_v1_maps__post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MapCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MapResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    render_map_layer_api_v1_maps_layers_render_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MapLayerRenderBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MapLayerRender"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_sources_api_v1_maps_sources_get: {
+        parameters: {
+            query: {
+                /** @description The project to list sources of */
+                project_id: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MapSources"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_map_api_v1_maps__map_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Map UUID */
+                map_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MapResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    save_map_api_v1_maps__map_id__put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Map UUID */
+                map_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MapUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MapResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_map_api_v1_maps__map_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Map UUID */
+                map_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    duplicate_map_api_v1_maps__map_id__duplicate_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Map UUID */
+                map_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MapResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_usage_api_v1_me_usage_get: {
         parameters: {
             query?: {
@@ -9169,7 +9751,7 @@ export interface operations {
             };
             header?: never;
             path: {
-                scope_kind: "network" | "run" | "compare" | "map";
+                scope_kind: "network" | "run" | "compare";
                 /** @description Project UUID */
                 project_id: string;
             };
@@ -9204,7 +9786,7 @@ export interface operations {
             };
             header?: never;
             path: {
-                scope_kind: "network" | "run" | "compare" | "map";
+                scope_kind: "network" | "run" | "compare";
                 /** @description Project UUID */
                 project_id: string;
             };
@@ -9243,7 +9825,7 @@ export interface operations {
             };
             header?: never;
             path: {
-                scope_kind: "network" | "run" | "compare" | "map";
+                scope_kind: "network" | "run" | "compare";
                 entry_id: string;
                 /** @description Project UUID */
                 project_id: string;
@@ -9279,7 +9861,7 @@ export interface operations {
             };
             header?: never;
             path: {
-                scope_kind: "network" | "run" | "compare" | "map";
+                scope_kind: "network" | "run" | "compare";
                 /** @description Project UUID */
                 project_id: string;
             };
@@ -9319,7 +9901,7 @@ export interface operations {
             };
             header?: never;
             path: {
-                scope_kind: "network" | "run" | "compare" | "map";
+                scope_kind: "network" | "run" | "compare";
                 /** @description Project UUID */
                 project_id: string;
             };
@@ -10041,42 +10623,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["WorkdirEntryResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    refresh_project_workdir_api_v1_projects__project_id__workdir_refresh_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description Project UUID */
-                project_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["WorkdirRefreshRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["WorkdirRefreshResponse"];
                 };
             };
             /** @description Validation Error */

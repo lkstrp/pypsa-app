@@ -47,7 +47,7 @@ from tests.worker.jobs.run.helpers import (
     _project,
     _queued_run,
     _RouteCancelsAfterFirstTick,
-    _row_at_collect,
+    _row_at_proposal,
     _running_run,
 )
 
@@ -181,7 +181,7 @@ async def test_run_cancelled_before_launch_pulls_nothing(
     await _execute(run)
 
     assert fake.created == []
-    assert fake.collected == []
+    assert fake.proposals == []
 
 
 async def test_duration_timeout_by_another_writer_stops_the_job_and_keeps_its_reason(
@@ -212,7 +212,8 @@ async def test_duration_timeout_by_another_writer_stops_the_job_and_keeps_its_re
             JobStatusResponse(job_id="x", state="running"),
             JobStatusResponse(job_id="x", state="running"),
             JobStatusResponse(job_id="x", state="exited", exit_code=143),
-        ]
+        ],
+        shares_storage=False,
     )
     install_fake_backend(fake)
     sender = record_callbacks()
@@ -223,7 +224,7 @@ async def test_duration_timeout_by_another_writer_stops_the_job_and_keeps_its_re
 
     assert fake.cancelled == [str(run.id)]
     assert sender.sent == []
-    assert fake.collected
+    assert fake.proposals
     db.expire_all()
     row = db.get(Run, run.id)
     assert row.status is RunStatus.FAILED
@@ -349,26 +350,27 @@ async def test_fresh_terminal_fires_the_callback_exactly_once_after_the_pull(
         db, project, backend_row, callback_url="http://listener.invalid/hook"
     )
     fake = FakeComputeBackend(
-        [JobStatusResponse(job_id="x", state="exited", exit_code=0)]
+        [JobStatusResponse(job_id="x", state="exited", exit_code=0)],
+        shares_storage=False,
     )
     install_fake_backend(fake)
     order: list[str] = []
     seen: list[dict[str, object]] = []
     sender = record_callbacks()
 
-    def _on_collect() -> None:
-        order.append("collect")
+    def _on_proposal() -> None:
+        order.append("proposal")
         assert sender.sent == []  # the callback has not gone out yet
-        _row_at_collect(run.id, seen)
+        _row_at_proposal(run.id, seen)
 
-    fake.on_collect = _on_collect
+    fake.on_proposal = _on_proposal
 
     await _execute(run)
 
     assert [(p.payload["run_id"], p.payload["status"]) for p in sender.sent] == [
         (str(run.id), RunStatus.COMPLETED.value)
     ]
-    assert order == ["collect"]
+    assert order == ["proposal"]
     assert len(sender.sent) == 1
     assert seen[0]["status"] is RunStatus.RUNNING
     assert seen[0]["completed_at"] is None
@@ -385,18 +387,18 @@ async def test_finalize_reconciles_the_outputs_while_running_and_before_the_term
     project = _project(db)
     _make_clone_dir(project)
     run = _queued_run(db, project, _backend(db))
-    fake = FakeComputeBackend(
-        [JobStatusResponse(job_id="x", state="exited", exit_code=0)]
-    )
-    install_fake_backend(fake)
     root = project_dir(project)
     record = root / "results" / "study.record"
 
-    def _on_collect() -> None:
-        (root / "results").mkdir(exist_ok=True)
-        sample_network.export_to_netcdf(root / "results" / "study.nc")
+    class _WritesOutputs(FakeComputeBackend):
+        async def status(self, job_id: str, workdir: str) -> JobStatusResponse:
+            (root / "results").mkdir(exist_ok=True)
+            sample_network.export_to_netcdf(root / "results" / "study.nc")
+            return await super().status(job_id, workdir)
 
-    fake.on_collect = _on_collect
+    fake = _WritesOutputs([JobStatusResponse(job_id="x", state="exited", exit_code=0)])
+    install_fake_backend(fake)
+
     real = run_job.reconcile
     seen: list[dict[str, object]] = []
 
@@ -443,24 +445,25 @@ async def test_failed_run_is_still_running_during_the_pull_and_calls_back_after(
         [
             JobStatusResponse(job_id="x", state="running"),
             JobStatusResponse(job_id="x", state="exited", exit_code=2),
-        ]
+        ],
+        shares_storage=False,
     )
     install_fake_backend(fake)
     order: list[str] = []
     seen: list[dict[str, object]] = []
     sender = record_callbacks()
 
-    def _on_collect() -> None:
-        order.append("collect")
+    def _on_proposal() -> None:
+        order.append("proposal")
         assert sender.sent == []  # the callback has not gone out yet
-        _row_at_collect(run.id, seen)
+        _row_at_proposal(run.id, seen)
 
-    fake.on_collect = _on_collect
+    fake.on_proposal = _on_proposal
 
     with pytest.raises(run_job.WorkflowFailedError):
         await _execute(run)
 
-    assert order == ["collect"]
+    assert order == ["proposal"]
     assert len(sender.sent) == 1
     assert [p.payload["status"] for p in sender.sent] == [RunStatus.FAILED.value]
     assert seen[0]["status"] is RunStatus.RUNNING
@@ -514,7 +517,6 @@ async def test_launch_stamps_running_when_the_backend_creates_queued(
         workflow_url=WORKFLOW_URL,
         configfile=None,
         snakemake_args=None,
-        pull=None,
         keep=[],
     )
 
@@ -536,22 +538,23 @@ async def test_adoption_of_an_exited_job_pulls_while_running_then_settles_once(
         db, project, backend_row, callback_url="http://listener.invalid/hook"
     )
     fake = FakeComputeBackend(
-        [JobStatusResponse(job_id="x", state="exited", exit_code=0)]
+        [JobStatusResponse(job_id="x", state="exited", exit_code=0)],
+        shares_storage=False,
     )
     install_fake_backend(fake)
     order: list[str] = []
     seen: list[dict[str, object]] = []
 
-    def _on_collect() -> None:
-        order.append("collect")
+    def _on_proposal() -> None:
+        order.append("proposal")
         assert sender.sent == []  # the callback has not gone out yet
-        _row_at_collect(run.id, seen)
+        _row_at_proposal(run.id, seen)
 
-    fake.on_collect = _on_collect
+    fake.on_proposal = _on_proposal
     sender = record_callbacks()
     await _adopt(run)
 
-    assert order == ["collect"]
+    assert order == ["proposal"]
     assert len(sender.sent) == 1
     assert seen[0]["status"] is RunStatus.RUNNING
     db.expire_all()
@@ -573,13 +576,14 @@ async def test_row_cancelled_by_route_mid_monitor_still_pulls_and_keeps_cancelle
             JobStatusResponse(job_id="x", state="exited", exit_code=0),
         ],
         run.id,
+        shares_storage=False,
     )
     install_fake_backend(fake)
     sender = record_callbacks()
 
     await _execute(run)
 
-    assert len(fake.collected) == 1
+    assert len(fake.proposals) == 1
     assert sender.sent == []
     db.expire_all()
     assert db.get(Run, run.id).status is RunStatus.CANCELLED

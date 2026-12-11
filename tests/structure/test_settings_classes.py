@@ -85,7 +85,7 @@ def test_every_field_resolves_to_a_control() -> None:
     assert settings_module.field_control("store_exclude")[0] == "json"
     assert settings_module.field_control("oidc_only")[0] == "boolean"
     assert settings_module.field_control("sentry_dsn")[0] == "string"
-    assert settings_module.field_control("files_inline_fetch_mib")[0] == "integer"
+    assert settings_module.field_control("store_lazy_min_bytes")[0] == "integer"
 
 
 def test_nullable_env_var_and_label() -> None:

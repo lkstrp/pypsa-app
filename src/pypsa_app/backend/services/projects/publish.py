@@ -13,6 +13,7 @@ import json
 import logging
 import shutil
 import uuid
+from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -20,7 +21,7 @@ from sqlalchemy import select, text, update
 
 from pypsa_app.backend import jobs
 from pypsa_app.backend.bucket import bucket
-from pypsa_app.backend.errors import NotFoundError
+from pypsa_app.backend.errors import NotFoundError, UnavailableError
 from pypsa_app.backend.models import Project, Run, SnapshotCause, StorePublishRequest
 from pypsa_app.backend.schemas.store import (
     SnapshotEntry,
@@ -32,17 +33,22 @@ from pypsa_app.backend.schemas.store import (
     UploadPresent,
     UploadRequest,
 )
+from pypsa_app.backend.services.runs.compute import fetch_from_sites
 from pypsa_app.backend.services.runs.live import live_run
 from pypsa_app.backend.services.store import snapshots, uploads
+from pypsa_app.backend.services.store.pending import claim_digests
+from pypsa_app.backend.services.store.tier import BlobTier, durable_tier
 from pypsa_app.backend.settings import settings
 from pypsa_app.backend.workdir import tree
 from pypsa_app.backend.workdir.paths import (
     content_store,
+    local_store,
     project_dir,
     snapshot_marker,
     store_dir,
     workdir_locks_dir,
 )
+from pypsa_app.backend.workflows.profile import retrieved_rows
 from runner.plugin.pypsa_app_snapshot import (
     EntryRow,
     FileRow,
@@ -63,39 +69,72 @@ from runner.plugin.pypsa_app_snapshot.walk import hash_file, load_state, tier_ob
 from runner.sitetier import tier_root
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator
+    from collections.abc import Callable, Iterator, Sequence
     from contextlib import AbstractContextManager
 
     from sqlalchemy.orm import Session
 
-    from pypsa_app.backend.bucket import Bucket
-
 logger = logging.getLogger(__name__)
 
+_LOG_CLAIM_TRIES = 3  # uploads of the run log before giving up on the collector
 _LINK_ENTRY = 5  # a walk state entry of a link: inode 0, size, mtime, hash, mode
 
 
+def _under(path: str, prefixes: Sequence[str]) -> bool:
+    return any(path == p or path.startswith(f"{p}/") for p in prefixes)
+
+
 class HubStore:
-    """The `SnapshotStore` of the hub itself, calling the store services in-process."""
+    """The `SnapshotStore` of the hub itself, calling the store services in-process.
+
+    Rows under `held` prefixes belong to another site, so a publish does not need
+    their blobs in the tier."""
 
     def __init__(
         self,
         db_factory: Callable[[], AbstractContextManager[Session]],
-        bucket: Bucket,
+        tier: BlobTier,
         project_id: uuid.UUID,
+        run_id: str | None = None,
+        *,
+        held: Sequence[str] = (),
     ) -> None:
         self._db = db_factory
-        self._bucket = bucket
+        self._tier = tier
         self._project_id = project_id
+        self._run_id = None if run_id is None else uuid.UUID(run_id)
+        self._held = tuple(held)
 
-    def request_upload(self, hash: str, size: int) -> Upload:  # noqa: A002
+    def request_upload(
+        self,
+        hash: str,  # noqa: A002
+        size: int,
+        *,
+        source: Path | None = None,
+    ) -> Upload:
+        if bucket() is None:
+            return self._upload_local(hash, size, source)
         with self._db() as db:
-            got = uploads.request_upload(db, UploadRequest(hash=hash, size=size))
+            got = uploads.request_upload(
+                db, UploadRequest(hash=hash, size=size), self._run_id
+            )
         if isinstance(got, UploadPresent):
             return Upload("present")
         if isinstance(got, UploadChunked):
             return Upload("chunked", part_size=got.part_size)
         return Upload("single", url=got.url)
+
+    def _upload_local(self, digest: str, size: int, source: Path | None) -> Upload:
+        local = local_store()
+        if local.size(digest) == size:
+            return Upload("present")
+        if source is None:
+            msg = f"No source for blob {digest}"
+            raise FileNotFoundError(msg)
+        if local.put(source, expect=digest) != digest:
+            msg = f"{source} changed while it was published"
+            raise OSError(msg)
+        return Upload("present")
 
     def request_parts(
         self,
@@ -105,7 +144,7 @@ class HubStore:
     ) -> list[str | None]:
         with self._db() as db:
             return uploads.request_part_urls(
-                db, UploadParts(hash=hash, size=size, parts=parts)
+                db, UploadParts(hash=hash, size=size, parts=parts), self._run_id
             ).urls
 
     def complete_upload(
@@ -156,7 +195,14 @@ class HubStore:
         )
         with self._db() as db:
             done = snapshots.commit_proposal(
-                db, self._bucket, self._project_id, body, caller_run_id=None
+                db,
+                self._tier,
+                self._project_id,
+                body,
+                caller_run_id=None,
+                site_held={
+                    f.hash: f.size for f in body.files if _under(f.path, self._held)
+                },
             )
         return Published(done.version, done.written, done.merged, list(done.conflicts))
 
@@ -191,15 +237,13 @@ class HubStore:
 
 
 def fetch_into_tier(digest: str, size: int | None) -> Path:
-    """Download a blob from the shared store into the hub's tier and return its path."""
+    """Download a blob into the hub's tier, from the bucket or else a cluster."""
     from pypsa_app.backend.database import new_session  # noqa: PLC0415
 
-    shared = bucket()
-    if shared is None:
-        msg = "No shared content store is configured"
-        raise NotFoundError(msg)
+    if bucket() is None:
+        return fetch_from_sites(digest)
     tier = Path(tier_root(str(store_dir())))
-    store = HubStore(new_session, shared, uuid.UUID(int=0))
+    store = HubStore(new_session, durable_tier(), uuid.UUID(int=0))
     try:
         fetch_blob(store, tier, digest, size)
     except FileNotFoundError as e:
@@ -221,7 +265,7 @@ def request_publish(
 ) -> None:
     """Ask for the project to be snapshotted, under the project row lock the job's
     mark-done takes. The caller commits."""
-    if bucket() is None:
+    if not settings.store_bucket_enabled:
         return
     db.scalar(select(Project.id).where(Project.id == project_id).with_for_update())
     db.add(
@@ -254,11 +298,19 @@ def store_run_log(run_id: uuid.UUID) -> str | None:
     if shared is None or not path.is_file():
         return None
     digest, size = hash_file(path), path.stat().st_size
-    upload_blob(HubStore(new_session, shared, uuid.UUID(int=0)), digest, size, path)
-    with new_session() as db:
-        db.execute(update(Run).where(Run.id == run_id).values(log_hash=digest))
-        db.commit()
-    return digest
+    store = HubStore(new_session, shared, uuid.UUID(int=0))
+    for _ in range(_LOG_CLAIM_TRIES):
+        upload_blob(store, digest, size, path)
+        with new_session() as db:
+            # Claim and log_hash share a transaction, so the collector deleted
+            # the blob before it or finds it named.
+            if claim_digests(db, shared, [digest])[digest] == size:
+                db.execute(update(Run).where(Run.id == run_id).values(log_hash=digest))
+                db.commit()
+                return digest
+            db.rollback()
+    msg = f"the collector keeps deleting the log blob {digest}"
+    raise UnavailableError(msg)
 
 
 def settle_run_version(run_id: uuid.UUID) -> bool:
@@ -292,13 +344,13 @@ def publish_project(
     """Publish the project's workdir as one snapshot, consuming its pending requests."""
     from pypsa_app.backend.database import new_session  # noqa: PLC0415
 
-    shared = bucket()
-    assert shared is not None  # noqa: S101 server mode requires a bucket
     with new_session() as db:
         project = db.get(Project, project_id)
         if project is None:
             return PublishResult(None, written=False, uploaded=0)
         workdir = project_dir(project)
+        held = retrieved_rows(project)
+        registered = project.path is not None
         requests = list(
             db.scalars(
                 select(StorePublishRequest)
@@ -319,13 +371,14 @@ def publish_project(
         with workdir_lock(project_id):
             result = _publish(
                 project_id,
-                shared,
                 workdir,
                 Producer(
                     cause=cause,
                     run_id=None if run_id is None else str(run_id),
                     message_id=None if message_id is None else str(message_id),
                 ),
+                held,
+                registered=registered,
             )
             if result.version is not None and not result.merged:
                 _write_marker(workdir, result.version)
@@ -343,19 +396,39 @@ def publish_project(
 
 
 def _publish(
-    project_id: uuid.UUID, shared: Bucket, workdir: Path, producer: Producer
+    project_id: uuid.UUID,
+    workdir: Path,
+    producer: Producer,
+    held: Sequence[str],
+    *,
+    registered: bool,
 ) -> PublishResult:
+    """Publish `workdir`. A registered folder keeps every absent retrieved row, a
+    provisioned one those whose blob the tier lacks, as materialise left them absent:
+    a retrieved row deleted from disk otherwise leaves the snapshot."""
     from pypsa_app.backend.database import new_session  # noqa: PLC0415
 
-    store = HubStore(new_session, shared, project_id)
+    store = HubStore(
+        new_session, durable_tier(), project_id, producer.run_id, held=held
+    )
     tier = Path(tier_root(str(store_dir())))
+    base = store.snapshot(_marker_version(workdir))
+    keep_absent: Sequence[str] = held
+    if not registered:
+        keep_absent = [
+            f.path
+            for f in (base.files if base is not None else [])
+            if _under(f.path, held) and not tier_object(tier, f.hash).exists()
+        ]
     return publish(
         workdir,
         tier,
         store,
-        base=store.snapshot(_marker_version(workdir)),
+        base=base,
         producer=producer,
         exclude=settings.store_exclude,
+        keep_absent=keep_absent,
+        held=held,
     )
 
 
@@ -410,13 +483,16 @@ def _write_marker(workdir: Path, version: int) -> None:
     tmp.replace(path)
 
 
-def _has_dangling(workdir: Path) -> bool:
-    """Whether the walk state holds a linked row whose blob is not in the hub's tier."""
+def _has_dangling(workdir: Path, retrieved: Sequence[str]) -> bool:
+    """Whether the walk state holds a linked row whose blob is not in the hub's tier,
+    leaving out retrieved rows, which stay dangling until the cluster's files arrive."""
     tier = Path(tier_root(str(store_dir())))
     _written, entries = load_state(workdir)
     return any(
-        len(entry) == _LINK_ENTRY and not tier_object(tier, entry[3]).exists()
-        for entry in entries.values()
+        len(entry) == _LINK_ENTRY
+        and not _under(path, retrieved)
+        and not tier_object(tier, entry[3]).exists()
+        for path, entry in entries.items()
     )
 
 
@@ -447,24 +523,21 @@ def _sync(
     or a pending publish, with the workdir below the snapshot."""
     from pypsa_app.backend.database import new_session  # noqa: PLC0415
 
-    shared = bucket()
-    if shared is None:
-        return None, False
     with new_session() as db:
         project = db.get(Project, project_id)
-        if (
-            project is None
-            or project.path is not None
-            or project.snapshot_version is None
-        ):
+        if project is None or project.snapshot_version is None:
             return None, False
         version = project.snapshot_version
         workdir = project_dir(project)
-    if _marker_version(workdir) == version and not (eager and _has_dangling(workdir)):
+        # Without a bucket the cluster delivers retrieved rows, so they may dangle.
+        retrieved = () if settings.store_bucket_enabled else retrieved_rows(project)
+    if _marker_version(workdir) == version and not (
+        eager and _has_dangling(workdir, retrieved)
+    ):
         return None, False
     with workdir_lock(project_id):
         done, held = _materialise_locked(
-            project_id, shared, workdir, progress, own_run, eager=eager
+            project_id, durable_tier(), workdir, progress, own_run, eager=eager
         )
     if done is not None:
         logger.info(
@@ -477,7 +550,7 @@ def _sync(
 
 def _materialise_locked(
     project_id: uuid.UUID,
-    shared: Bucket,
+    tier: BlobTier,
     workdir: Path,
     progress: Callable[[int, int], None] | None,
     own_run: uuid.UUID | None,
@@ -493,6 +566,8 @@ def _materialise_locked(
         if project is None or project.snapshot_version is None:
             return None, False
         version = project.snapshot_version
+        registered = project.path is not None
+        retrieved = retrieved_rows(project)
         marker = _marker_version(workdir)
         if marker is not None and (
             marker > version or (marker == version and not eager)
@@ -509,7 +584,7 @@ def _materialise_locked(
     held = hold and (marker is None or marker < version)
     if hold and not eager:
         return None, held
-    store = HubStore(new_session, shared, project_id)
+    store = HubStore(new_session, tier, project_id)
     if hold:
         # The tree must not be relinked, so only the tier is filled.
         fetched = fetch_lazy(workdir, Path(tier_root(str(store_dir()))), store)
@@ -517,16 +592,76 @@ def _materialise_locked(
     snap = store.snapshot(version)
     if snap is None:
         return None, False
+    objects = Path(tier_root(str(store_dir())))
     min_bytes = settings.store_lazy_min_bytes
+    optional: Callable[[FileRow], bool] | None
+    if registered:
+        # A registered folder holds copies only, and never a link or a file for a
+        # retrieved row whose blob the cluster has not delivered.
+        # Its git state is the user's: the bundle is never restored over it.
+        snap = Snapshot(
+            replace(snap.header, bundle_hash=None),
+            [
+                row
+                for row in snap.files
+                if not (
+                    _under(row.path, retrieved)
+                    and not tier_object(objects, row.hash).exists()
+                )
+            ],
+        )
+        lazy = None
+        copy_if: Callable[[FileRow], bool] | None = _always
+        optional = None
+    else:
+        dangling = () if settings.store_bucket_enabled else retrieved
+        lazy = _lazy(dangling, min_bytes, eager=eager)
+        copy_if = (
+            None if settings.store_bucket_enabled else _copy_small(retrieved, min_bytes)
+        )
+        # A retrieved row the cluster never delivered stays absent, an executable one
+        # included: it is copied, so its missing blob would otherwise fail the fetch.
+        optional = None if settings.store_bucket_enabled else _retrieved_rows(retrieved)
     done = materialise(
         snap,
         workdir,
-        Path(tier_root(str(store_dir()))),
+        objects,
         store,
         progress=progress,
-        lazy=None if eager else (lambda row: row.size >= min_bytes),
+        lazy=lazy,
+        copy_if=copy_if,
+        optional=optional,
+        prune="none" if registered else "all",
+        keep_local=registered,
     )
     return done, False
+
+
+def _retrieved_rows(retrieved: Sequence[str]) -> Callable[[FileRow], bool]:
+    def optional(row: FileRow) -> bool:
+        return _under(row.path, retrieved)
+
+    return optional
+
+
+def _always(_row: FileRow) -> bool:
+    return True
+
+
+def _copy_small(retrieved: Sequence[str], min_bytes: int) -> Callable[[FileRow], bool]:
+    def copy(row: FileRow) -> bool:
+        return row.size < min_bytes and not _under(row.path, retrieved)
+
+    return copy
+
+
+def _lazy(
+    retrieved: Sequence[str], min_bytes: int, *, eager: bool
+) -> Callable[[FileRow], bool]:
+    def lazy(row: FileRow) -> bool:
+        return _under(row.path, retrieved) or (not eager and row.size >= min_bytes)
+
+    return lazy
 
 
 def materialise_all() -> int:
@@ -534,15 +669,9 @@ def materialise_all() -> int:
     the rebuilt ones."""
     from pypsa_app.backend.database import new_session  # noqa: PLC0415
 
-    if bucket() is None:
-        return 0
     with new_session() as db:
         ids = list(
-            db.scalars(
-                select(Project.id).where(
-                    Project.path.is_(None), Project.snapshot_version.is_not(None)
-                )
-            )
+            db.scalars(select(Project.id).where(Project.snapshot_version.is_not(None)))
         )
     rebuilt = 0
     for project_id in ids:

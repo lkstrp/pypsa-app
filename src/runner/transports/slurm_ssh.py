@@ -7,37 +7,29 @@ Hub-side paths map onto the workdir's mirror, `<remote_root>/<basename>-<digest>
 from __future__ import annotations
 
 import asyncio
-import fnmatch
 import hashlib
+import json
 import logging
 import math
-import os
 import posixpath
 import re
 import shlex
 import shutil
 import tempfile
 import time
-import uuid
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path, PurePosixPath
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 import yaml
-from pydantic import BaseModel
 
 from runner import control
-from runner.contentstore import DIGEST_PATTERN
+from runner.contentstore import is_digest
 from runner.errors import TransportError
-from runner.mirrorfiles import FetchOutcome, FetchRequest, MirrorEntry
+from runner.plugin.pypsa_app_snapshot.rules import matches_any
+from runner.plugin.pypsa_app_snapshot.walk import tier_object
 from runner.transport import CommandResult, Transport
-from runner.transports.cache_dedup import dedup_command, parse_report
-from runner.transports.mirror_hashes import (
-    HashResolution,
-    Listed,
-    parse_memo,
-    parse_pointers,
-)
 from runner.transports.sacct import SACCT_FIELDS, parse_sacct
 from runner.transports.site_sweep import parse_report as parse_sweep_report
 from runner.transports.site_sweep import (
@@ -47,22 +39,16 @@ from runner.transports.site_sweep import (
 from runner.transports.ssh import DEFAULT_RUN_TIMEOUT, PROBE_TIMEOUT
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Collection, Sequence
+    from collections.abc import Callable, Collection, Iterable
 
-    from runner.contentstore import Store
     from runner.models import JobCreate, UsageSample
     from runner.transports.site_sweep import SweepReport
     from runner.transports.ssh import SshSession
 
 __all__ = [
-    "INDEX_EXCLUDES",
-    "PULL_EXCLUDES",
     "REASON_PROFILE_INVALID",
     "REASON_PROFILE_MISSING",
-    "SYNC_EXCLUDES",
     "SYSTEM_PROFILE_ROOT",
-    "CollectResult",
-    "MirrorRules",
     "ProfileError",
     "ProfileResources",
     "SlurmSshTransport",
@@ -70,76 +56,6 @@ __all__ = [
 ]
 
 logger = logging.getLogger(__name__)
-
-# Never mirrored either way. The app adds its record suffix via `sync_excludes`.
-SYNC_EXCLUDES: tuple[str, ...] = (
-    "/.pixi/",
-    f"/{control.APP_DIR}/",
-    "/.snakemake/conda/",
-    "/.snakemake/conda-archive/",
-    "/.snakemake/locks/",
-    "/.snakemake/shadow/",
-    "/.snakemake/auxiliary/",
-    "/.snakemake/iocache/",
-    "/.snakemake/source_cache/",
-    "/.snakemake/singularity/",
-    "/.snakemake/storage/",
-    "/.snakemake/log/",
-)
-
-# The push carries `.git` for cluster-side git, the pull never brings it back.
-PULL_EXCLUDES: tuple[str, ...] = (*SYNC_EXCLUDES, "/.git")
-
-# What `index` leaves out besides the app's own `sync_excludes`: the engines' dirs.
-INDEX_EXCLUDES: tuple[str, ...] = (*PULL_EXCLUDES, "/.snakemake/", "/.pixi/")
-
-_MEMO_FILE = "index-memo.tsv"
-_TODO_FILE = "index-todo"
-_OUTPUT_CACHE = ".cache/output-cache"
-# The dedup pass's pointer tree, beside the engine's directory.
-_CACHE_INDEX = ".cache/index"
-_SWEEP_PLAN = ".cache/sweep-plan"
-_CACHE_OBJECTS = ".cache/objects"
-_CACHE_MEMO = ".cache/pypsa-app-hashes.tsv"
-# The cluster's cached outputs are read-only blobs behind links. `--copy-links`
-# would bring that mode to the hub and the next push back to the mirror as a plain
-# file, which Snakemake refuses to overwrite ("write-protected output files").
-_OWNER_WRITABLE = "--chmod=Fu+w"
-_INDEX_TIMEOUT = 600.0
-_FETCH_TIMEOUT = 3600.0
-_PROGRESS_INTERVAL = 1.0
-
-
-def _tree_size(root: Path) -> int:
-    """Total bytes of the files under `root`, rsync temporaries included."""
-    total = 0
-    for dirpath, _dirs, files in os.walk(root):
-        for name in files:
-            try:
-                total += (Path(dirpath) / name).stat().st_size
-            except OSError:
-                continue
-    return total
-
-
-async def _poll_size(root: Path, on_progress: Callable[[int], None]) -> None:
-    """Report the size under `root` every second until cancelled."""
-    while True:
-        await asyncio.sleep(_PROGRESS_INTERVAL)
-        on_progress(await asyncio.to_thread(_tree_size, root))
-
-
-_HASH_BATCH = 16
-_NO_MIRROR_EXIT = 3
-_RSYNC_PARTIAL_EXITS = (0, 23, 24)
-_SHA_LINE = re.compile(
-    rf"^(?P<digest>{DIGEST_PATTERN}) [ *](?P<path>[^\n]+)\n", re.MULTILINE
-)
-# find -printf formats: every path with its target's type, size and mtime, then
-# the symlinks with their own target.
-_ALL_FORMAT = r"%y\0%s\0%T@\0%p\0"
-_LINK_FORMAT = r"%l\0%p\0"
-_SECTION_END = "--"
 
 REASON_PROFILE_MISSING = (
     "Snakemake profile {name!r} not found on {host}: create"
@@ -165,16 +81,13 @@ _PROFILE_MISSING_EXIT = 3
 _PUSH_TIMEOUT = 3600.0
 # Propose walks the tree, then deliver is capped at 900 seconds by the script.
 _DELIVER_TIMEOUT = 3600.0
-_PULL_TIMEOUT = 3600.0
-_SKIPPED_PATH_RE = re.compile(r"^(?P<path>.+) is newer$", re.MULTILINE)
-# An `--itemize-changes` line for a file the pull transferred.
-_WRITTEN_PATH_RE = re.compile(r"^>f\S* (?P<path>[^\n]+)\n", re.MULTILINE)
-_BOOTSTRAP_TIMEOUT = 600.0
-_FAILURE_TAIL = 2000
+# rsync's exit when some listed files could not be transferred.
+_RSYNC_PARTIAL = 23
 # `timeout` exits 124 on expiry. 137 is any SIGKILL, an OOM kill included.
 _TIMEOUT_EXIT = 124
-_KILL_AFTER = 30
 _SSH_MARGIN = 60.0
+_FAILURE_TAIL = 2000
+_SWEEP_PLAN = ".cache/sweep-plan"
 _SINFO_TIMEOUT = 15.0
 # How long a job's `sacct` answer is reused.
 SACCT_INTERVAL = 120.0
@@ -196,23 +109,18 @@ class ProfileResources:
     account: str | None
 
 
-@dataclass(frozen=True)
-class MirrorRules:
-    """What the app knows about a workdir that the push must honour."""
-
-    # Root-anchored dirs the cluster owns: protected on push, excluded on pull.
-    retrieved_roots: tuple[str, ...] = ()
-    # Root-anchored, rsync-escaped hub paths under those roots the push never carries.
-    ignored_paths: tuple[str, ...] = ()
-
-
 ProposalState = Literal["delivered", "pending", "none"]
 
 
-class CollectResult(BaseModel):
-    """What `collect` brought back, `skipped_paths` the newer hub files."""
+@dataclass(frozen=True)
+class PulledProposal:
+    """A cluster proposal whose new blobs are in the hub tier, ready to commit.
 
-    skipped_paths: list[str] = []
+    `site_held` maps the hash of each blob left on the cluster to its size.
+    """
+
+    document: dict[str, Any]
+    site_held: dict[str, int]
 
 
 def _literal(value: object) -> str | None:
@@ -253,97 +161,60 @@ def parse_profile_resources(text: str) -> ProfileResources:
     return ProfileResources(partition=found["partition"], account=found["account"])
 
 
-def _find_test(pattern: str) -> str:
-    """The `find` test for an rsync exclude `pattern`."""
-    body = pattern.rstrip("/")
-    if pattern.startswith("/"):
-        return f"-path {shlex.quote('.' + body)}"
-    if "/" in body:
-        return f"-path {shlex.quote('*/' + body)}"
-    return f"-name {shlex.quote(body)}"
+def _require_digests(digests: Iterable[str], source: str) -> None:
+    """Raise `TransportError` unless every entry is a well-formed digest."""
+    if not all(is_digest(d) for d in digests):
+        msg = f"{source} names a malformed hash"
+        raise TransportError(msg)
 
 
-def _find_script(excludes: Sequence[str]) -> str:
-    """One shell command listing a mirror (cwd) minus `excludes`, see `_ALL_FORMAT`."""
-    prune = "\\( " + " -o ".join(_find_test(p) for p in excludes) + " \\) -prune -o"
-    everything = f"find -L . -mindepth 1 {prune} -printf {shlex.quote(_ALL_FORMAT)}"
-    links = f"find . -mindepth 1 {prune} -type l -printf {shlex.quote(_LINK_FORMAT)}"
-    return f"{everything}; printf -- '{_SECTION_END}\\0'; {links}"
+def _object_list(hub_tier: Path, digests: Iterable[str], *, push: bool) -> Path | None:
+    """A `--files-from` list of the objects to move, None when there are none.
 
-
-def _parse_listing(stdout: str) -> list[Listed]:
-    """The `find` output as records, dangling links and special files dropped."""
-    fields = stdout.split("\0")
-    records: list[Listed] = []
-    i = 0
-    while i + 3 < len(fields) and fields[i] != _SECTION_END:
-        kind, size, mtime, path = fields[i : i + 4]
-        records.append(Listed(path.removeprefix("./"), kind, size, mtime))
-        i += 4
-    targets: dict[str, str] = {}
-    i += 1
-    while i + 1 < len(fields):
-        targets[fields[i + 1].removeprefix("./")] = fields[i]
-        i += 2
-    listed: list[Listed] = []
-    for rec in records:
-        rec.link_target = targets.get(rec.path)
-        if rec.kind in {"f", "d"}:
-            listed.append(rec)
-    return listed
-
-
-def _safe_relative(path: str) -> bool:
-    parts = PurePosixPath(path).parts
-    return bool(parts) and not path.startswith("/") and ".." not in parts
-
-
-def _protect(pattern: str) -> str:
-    """`pattern` as an rsync protect rule, a `dir/` covering its contents too."""
-    return f"{pattern.rstrip('/')}/***" if pattern.endswith("/") else pattern
-
-
-def _escape_pattern(path: str) -> str:
-    """`path` as an rsync pattern matching only itself, as the backend's does."""
-    if not any(char in path for char in "*?["):
-        return path
-    return re.sub(r"([\\*?\[])", r"\\\1", path)
-
-
-def _dangling_link_patterns(
-    workdir: str, skip: Sequence[str] = (), excludes: Sequence[str] = ()
-) -> list[str]:
-    """Root-anchored patterns for dangling links the push must not read, as `--copy-
-    unsafe-links` exits 23 on them."""
-    out: list[str] = []
-    for here, dirs, names in os.walk(workdir):
-        rel_here = Path(here).relative_to(workdir)
-        dirs[:] = [
-            d
-            for d in dirs
-            if d != ".git"
-            and f"/{_escape_pattern((rel_here / d).as_posix())}" not in skip
-            and not any(fnmatch.fnmatchcase(d, p.strip("/")) for p in excludes)
-        ]
-        for name in (*names, *dirs):
-            path = Path(here, name)
-            if not path.is_symlink() or path.exists():
-                continue
-            target = path.readlink()
-            if not target.is_absolute():
-                inside = os.path.normpath(Path(here) / target)
-                if not os.path.relpath(inside, workdir).startswith(".."):
-                    continue
-            rel = path.relative_to(workdir).as_posix()
-            out.append("/" + _escape_pattern(rel))
-    return out
-
-
-def _write_exclude_file(patterns: Sequence[str]) -> Path:
-    """`patterns` in a temp file for `--exclude-from`, the caller unlinks it."""
-    with tempfile.NamedTemporaryFile("w", suffix=".exclude", delete=False) as handle:
-        handle.write("".join(f"{pattern}\n" for pattern in patterns))
+    A push lists only what the hub tier holds, a pull only what it lacks. Creates
+    `hub_tier` for a pull.
+    """
+    wanted = sorted(d for d in digests if tier_object(hub_tier, d).is_file() == push)
+    if not wanted:
+        return None
+    hub_tier.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(
+        "w", prefix="pypsa-app-objects-", delete=False
+    ) as handle:
+        handle.write("".join(f"objects/{d[:2]}/{d}\n" for d in wanted))
     return Path(handle.name)
+
+
+def _install_verified(staging: Path, hub_tier: Path, digests: Iterable[str]) -> None:
+    """Move each staged object whose bytes hash to its digest into the hub tier.
+
+    A symlink or a mismatch is dropped, an object the hub tier holds is kept.
+    """
+    for digest in digests:
+        staged = tier_object(staging, digest)
+        if staged.is_symlink() or not staged.is_file():
+            continue
+        target = tier_object(hub_tier, digest)
+        if target.is_file() and not target.is_symlink():
+            continue
+        h = hashlib.sha256()
+        with staged.open("rb") as handle:
+            for chunk in iter(lambda: handle.read(1 << 20), b""):
+                h.update(chunk)
+        if h.hexdigest() != digest:
+            continue
+        target.parent.mkdir(parents=True, exist_ok=True)
+        staged.replace(target)
+
+
+def _missing_objects(hub_tier: Path, digests: Iterable[str]) -> list[str]:
+    """The digests the hub tier holds no regular file for."""
+    return sorted(
+        d
+        for d in digests
+        if tier_object(hub_tier, d).is_symlink()
+        or not tier_object(hub_tier, d).is_file()
+    )
 
 
 class SlurmSshTransport(Transport):
@@ -356,22 +227,20 @@ class SlurmSshTransport(Transport):
         remote_root: str,
         profile: str,
         launch_timeout: float = 10.0,
-        rules: Callable[[str], MirrorRules] | None = None,
         roots: Callable[[str], tuple[str, ...]] | None = None,
-        sync_excludes: Sequence[str] = (),
-        links: Callable[[str], Sequence[str]] | None = None,
-        push_links: Callable[[str], Sequence[str]] | None = None,
+        hub_tier: Path | None = None,
+        site_tier: str | None = None,
+        current_rows: Callable[[str], bytes | None] | None = None,
     ) -> None:
         self._session = session
+        # The ssh courier's two tiers and the hub's current snapshot rows.
+        self._hub_tier = hub_tier
+        self._site_tier = site_tier
+        self._current_rows = current_rows
         self._configured_root = remote_root
         self._profile = profile
         self._launch_timeout = launch_timeout
-        self._rules = rules
         self._roots = roots
-        self._sync_excludes = tuple(sync_excludes)
-        self._links = links
-        # The store links stage skips, `links` when absent. The rest go as content.
-        self._push_links = push_links
         # The login node's $HOME, fetched once for every ~-rooted path.
         self._home: str | None = None
         self._usage_memo: dict[str, tuple[float, list[UsageSample]]] = {}
@@ -527,19 +396,17 @@ class SlurmSshTransport(Transport):
     async def terminate(
         self, job_id: str, workdir: str, *, force: bool = False
     ) -> bool:
-        mirror = await self.mirror(workdir)
         pid_path = await self._remote(
             str(control.control_file(workdir, job_id, control.PID_FILE))
         )
-        spec_user = self._session.target.user
-        user = '"$USER"' if spec_user is None else shlex.quote(spec_user)
+        runs = await self._slurm_runs(workdir, job_id)
+        user = self._user()
         signal_name = "KILL" if force else "TERM"
+        # Only the allocations this run named: a later run in the same mirror
+        # shares its WorkDir and must outlive a retried stop of this one.
         result = await self._session.run(
-            f"squeue --user={user} --noheader --format='%i %Z' | "
-            # Slurm records the resolved WorkDir, so a symlinked remote_root
-            # (zecm's /scratch -> /beegfs/scratch) only matches once resolved.
-            f"awk -v d=\"$(readlink -f {shlex.quote(mirror)})\" '$2==d {{print $1}}' | "
-            "xargs -r scancel; "
+            f"sort -u {runs} 2>/dev/null | while read -r n; do "
+            f'scancel --user={user} --name="$n"; done; '
             f"kill -{signal_name} -- -$(cat {shlex.quote(pid_path)}) 2>/dev/null",
             check=False,
         )
@@ -548,7 +415,7 @@ class SlurmSshTransport(Transport):
     async def usage(
         self, job_id: str, workdir: str, *, final: bool = False
     ) -> list[UsageSample]:
-        """The run's allocations from `sacct`, named by the scheduler's WorkDir."""
+        """The run's allocations from `sacct`, by the job names it recorded."""
         memo = self._usage_memo.get(job_id)
         now = time.monotonic()
         if not final and memo is not None and now - memo[0] < SACCT_INTERVAL:
@@ -557,13 +424,15 @@ class SlurmSshTransport(Transport):
         marker = await self._remote(
             str(control.control_file(workdir, job_id, control.RUN_SCRIPT))
         )
-        spec_user = self._session.target.user
-        user = '"$USER"' if spec_user is None else shlex.quote(spec_user)
-        # No launch marker means no jobs, so the mirror's other runs are not billed.
+        runs = await self._slurm_runs(workdir, job_id)
+        user = self._user()
+        # No launch marker or no recorded name means no jobs of this run.
         result = await self._session.run(
             f"readlink -f {shlex.quote(mirror)}; "
             f"m=$(stat -c %Y {shlex.quote(marker)} 2>/dev/null) || exit 0; "
-            f"sacct --user={user} "
+            f"n=$(sort -u {runs} 2>/dev/null | paste -sd, -); "
+            '[ -n "$n" ] || exit 0; '
+            f'sacct --user={user} --name="$n" '
             "--starttime=$(date -d @$m +%Y-%m-%dT%H:%M:%S 2>/dev/null "
             "|| date -r $m +%Y-%m-%dT%H:%M:%S) "
             f"-X -n -P -o {SACCT_FIELDS}",
@@ -580,6 +449,16 @@ class SlurmSshTransport(Transport):
         samples = parse_sacct(text, resolved.strip())
         self._usage_memo[job_id] = (now, samples)
         return samples
+
+    def _user(self) -> str:
+        """The Slurm user as a shell word, the login's own when the target has none."""
+        spec_user = self._session.target.user
+        return '"$USER"' if spec_user is None else shlex.quote(spec_user)
+
+    async def _slurm_runs(self, workdir: str, job_id: str) -> str:
+        """The quoted remote path of the run's recorded Slurm job names."""
+        path = control.control_file(workdir, job_id, control.SLURM_RUNS_FILE)
+        return shlex.quote(await self._remote(str(path)))
 
     async def release(self, job_id: str, workdir: str) -> None:
         """A login-node run holds nothing to release."""
@@ -604,211 +483,212 @@ class SlurmSshTransport(Transport):
         return None
 
     async def stage(self, job_id: str, workdir: str, spec: JobCreate) -> None:
-        """Push `workdir` onto its mirror, `--delete` included."""
+        """Make the mirror and control dirs, then push objects for an ssh courier."""
         mirror = await self.mirror(workdir)
         rctl = await self._remote(str(control.control_dir(workdir, job_id)))
-        # The push excludes `.pypsa-app/`, and GNU rsync creates only the
-        # destination's last path segment, so the control dir is made here.
         await self._session.run(f"mkdir -p {shlex.quote(mirror)} {shlex.quote(rctl)}")
-        if spec.site_store is not None:
-            # The cluster materialises the project itself, nothing is pushed.
+        if spec.site_store is not None and spec.site_store.courier == "ssh":
+            # A bucket courier has the cluster materialise the project itself.
+            await self._push_objects(workdir, rctl)
+
+    def _courier_tiers(self) -> tuple[Path, str, Callable[[str], bytes | None]]:
+        if (
+            self._hub_tier is None
+            or self._site_tier is None
+            or self._current_rows is None
+        ):
+            msg = "the ssh courier needs hub_tier, site_tier and current_rows"
+            raise TransportError(msg)
+        return self._hub_tier, self._site_tier, self._current_rows
+
+    async def _push_objects(self, workdir: str, rctl: str) -> None:
+        """Write the rows file and push the hub-held objects the cluster lacks."""
+        hub_tier, site_tier, current_rows = self._courier_tiers()
+        rows = await asyncio.to_thread(current_rows, workdir)
+        if rows is None:
             return
-        rules = (
-            MirrorRules()
-            if self._rules is None
-            else await asyncio.to_thread(self._rules, workdir)
+        await self._session.run(
+            f"mkdir -p {shlex.quote(site_tier)} && cat > "
+            f"{shlex.quote(f'{rctl}/{control.SNAPSHOT_ROWS_FILE}')}",
+            stdin=rows,
         )
-        args = [
-            "-a",
-            "--delete",
-            _OWNER_WRITABLE,
-            # Absolute links go as their referent, git's relative ones stay.
-            "--copy-unsafe-links",
-            *[f"--exclude={p}" for p in (*SYNC_EXCLUDES, *self._sync_excludes)],
-            # Protect, not exclude: hub files still push, but `--delete`
-            # keeps what the cluster made under paths that never pull back.
-            *[f"--filter=P {_protect(p)}" for p in spec.keep],
-            # Retrieved roots are dirs, protect their contents when the hub has one too.
-            *[
-                f"--filter=P {_protect(p.rstrip('/') + '/')}"
-                for p in rules.retrieved_roots
-            ],
-        ]
-        patterns = (
-            *rules.ignored_paths,
-            *await self._link_patterns(workdir, push=True),
-            *await asyncio.to_thread(
-                _dangling_link_patterns,
-                workdir,
-                rules.ignored_paths,
-                (*SYNC_EXCLUDES, *self._sync_excludes),
-            ),
+        snapshot = json.loads(rows)
+        digests = {row["hash"] for row in snapshot["files"]}
+        if snapshot.get("bundle_hash"):
+            digests.add(snapshot["bundle_hash"])
+        _require_digests(digests, "the snapshot rows")
+        await self._rsync_objects(hub_tier, digests, push=True)
+
+    async def _rsync_objects(
+        self,
+        hub_tier: Path,
+        digests: Iterable[str],
+        *,
+        push: bool,
+        check: bool = True,
+    ) -> CommandResult:
+        """Move `digests` between the tiers, skipping present ones.
+
+        A push sends only what the hub tier holds. A pull names every digest, and a
+        missing one fails the transfer.
+        """
+        site_tier = self._courier_tiers()[1]
+        login = self._session.target.login
+        listing = await asyncio.to_thread(
+            partial(_object_list, hub_tier, digests, push=push)
         )
-        exclude_from = _write_exclude_file(patterns) if patterns else None
+        if listing is None:
+            return CommandResult(exit_status=0, stdout="", stderr="")
+        staging = None
         try:
-            if exclude_from is not None:
-                args.append(f"--exclude-from={exclude_from}")
-            args += [f"{workdir}/", f"{self._session.target.login}:{mirror}/"]
-            await self._session.rsync(args, timeout=_PUSH_TIMEOUT)
+            hub = f"{hub_tier}/"
+            site = f"{login}:{site_tier}/"
+            if push:
+                return await self._session.rsync(
+                    [
+                        "-a",
+                        "--ignore-existing",
+                        "--chmod=Fa-w",
+                        f"--files-from={listing}",
+                        hub,
+                        site,
+                    ],
+                    timeout=_PUSH_TIMEOUT,
+                    check=check,
+                )
+            staging = await asyncio.to_thread(
+                tempfile.mkdtemp, prefix=".pypsa-app-staging-", dir=hub_tier.parent
+            )
+            try:
+                return await self._session.rsync(
+                    [
+                        "-a",
+                        "--no-links",
+                        "--chmod=Fa-w",
+                        f"--files-from={listing}",
+                        site,
+                        f"{staging}/",
+                    ],
+                    timeout=_PUSH_TIMEOUT,
+                    check=check,
+                )
+            finally:
+                await asyncio.to_thread(
+                    _install_verified, Path(staging), hub_tier, digests
+                )
         finally:
-            if exclude_from is not None:
-                exclude_from.unlink(missing_ok=True)
+            await asyncio.to_thread(listing.unlink, missing_ok=True)
+            if staging is not None:
+                await asyncio.to_thread(shutil.rmtree, staging, ignore_errors=True)
 
-    async def deliver_proposal(self, job_id: str, workdir: str) -> ProposalState:
-        """Run the run's `proposal.sh` once and report where its proposal stands.
+    async def deliver_proposal(
+        self, job_id: str, workdir: str
+    ) -> ProposalState | PulledProposal:
+        """Report where the run's proposal stands, delivering a script's once.
 
-        `none` when the script is absent, Snakemake never ran. `delivered` when
-        `delivered.json` exists, `pending` while only `proposal.json` does.
+        With `proposal.sh`, run it: `none` when it is absent, `delivered` when
+        `delivered.json` exists, `pending` while only `proposal.json` does. Without
+        a script, an ssh run's `proposal.json` is read and its blobs pulled.
         """
         rctl = await self._remote(str(control.control_dir(workdir, job_id)))
         script = shlex.quote(f"{rctl}/{control.PROPOSAL_SCRIPT}")
         delivered = shlex.quote(f"{rctl}/{control.DELIVERED_FILE}")
+        proposal = shlex.quote(f"{rctl}/{control.PROPOSAL_FILE}")
         state = await self._session.run(
-            f"if [ ! -e {script} ]; then echo none; "
-            f"elif [ -e {delivered} ]; then echo delivered; else echo run; fi",
+            f"if [ -e {script} ]; then "
+            f"if [ -e {delivered} ]; then echo delivered; else echo run; fi; "
+            f"elif [ -e {delivered} ]; then echo delivered; "
+            f"elif [ -e {proposal} ]; then echo read; else echo none; fi",
             check=False,
             timeout=DEFAULT_RUN_TIMEOUT,
         )
         answer = state.stdout.strip()
         if answer in ("none", "delivered"):
             return answer  # type: ignore[return-value]
+        if answer == "read":
+            return await self._pull_proposal(workdir, proposal)
         await self._session.run(f"bash {script}", check=False, timeout=_DELIVER_TIMEOUT)
         landed = await self._session.run(
             f"[ -e {delivered} ]", check=False, timeout=DEFAULT_RUN_TIMEOUT
         )
         return "delivered" if landed.exit_status == 0 else "pending"
 
-    async def _link_patterns(
-        self, workdir: str, *, push: bool = False
-    ) -> Sequence[str]:
-        """The hub's store links as rsync patterns, never pushed nor overwritten."""
-        links = self._push_links if push and self._push_links else self._links
-        if links is None:
-            return ()
-        return await asyncio.to_thread(links, workdir)
+    async def _pull_proposal(self, workdir: str, proposal: str) -> PulledProposal:
+        hub_tier = self._courier_tiers()[0]
+        read = await self._session.run(f"cat {proposal}", timeout=DEFAULT_RUN_TIMEOUT)
+        try:
+            document = json.loads(read.stdout)
+        except ValueError as exc:
+            msg = "the cluster's proposal.json is not valid JSON"
+            raise TransportError(msg) from exc
+        roots = [r.strip("/") for r in await self._retrieved_roots(workdir)]
+        pull = {
+            row["hash"]
+            for row in document["files"]
+            if not matches_any(row["path"], roots)
+        }
+        if document.get("bundle_hash"):
+            pull.add(document["bundle_hash"])
+        blobs = {b["hash"]: b["size"] for b in document["blobs"]}
+        files = {row["hash"] for row in document["files"]}
+        _require_digests(pull | blobs.keys() | files, "the cluster's proposal.json")
+        # Every required hash, not only the proposal's blobs: site.propose omits
+        # a hash the base already holds, which a non-retrieved row may still need.
+        await self._rsync_objects(hub_tier, pull, push=False)
+        unverified = await asyncio.to_thread(_missing_objects, hub_tier, pull)
+        if unverified:
+            msg = f"the cluster's objects do not hash to their digests: {unverified}"
+            raise TransportError(msg)
+        # Every retrieved row, not only the new ones: the hub never pulls them.
+        held = {
+            row["hash"]: row["size"]
+            for row in document["files"]
+            if row["hash"] not in pull
+        }
+        return PulledProposal(document=document, site_held=held)
+
+    async def mark_delivered(
+        self, job_id: str, workdir: str, document: dict[str, Any]
+    ) -> None:
+        """Record that the hub committed the proposal: `delivered.json`, no proposal."""
+        rctl = await self._remote(str(control.control_dir(workdir, job_id)))
+        delivered = shlex.quote(f"{rctl}/{control.DELIVERED_FILE}")
+        proposal = shlex.quote(f"{rctl}/{control.PROPOSAL_FILE}")
+        await self._session.run(
+            f"cat > {delivered} && rm -f {proposal}",
+            stdin=json.dumps(document).encode(),
+        )
+
+    async def fetch_object(self, digest: str) -> bool:
+        """Fetch one object from the cluster tier into the hub tier.
+
+        False when the cluster lacks it, `TransportError` when it is unreachable.
+        """
+        _require_digests([digest], "the requested object")
+        hub_tier = self._courier_tiers()[0]
+        result = await self._rsync_objects(hub_tier, [digest], push=False, check=False)
+        if not await asyncio.to_thread(_missing_objects, hub_tier, [digest]):
+            return True
+        if result.exit_status == 0:
+            return False
+        if result.exit_status == _RSYNC_PARTIAL and not await self._site_has(digest):
+            return False
+        msg = f"fetching {digest} failed: {result.stderr.strip()}"
+        raise TransportError(msg)
+
+    async def _site_has(self, digest: str) -> bool:
+        """Whether the cluster tier holds the object: a failed copy is not absence."""
+        site = shlex.quote(f"{self._courier_tiers()[1]}/objects/{digest[:2]}/{digest}")
+        found = await self._session.run(
+            f"test -f {site}", check=False, timeout=DEFAULT_RUN_TIMEOUT
+        )
+        return found.exit_status == 0
 
     async def _retrieved_roots(self, workdir: str) -> tuple[str, ...]:
-        """The cluster-owned roots, from `roots` or else from `rules`."""
-        if self._roots is not None:
-            return await asyncio.to_thread(self._roots, workdir)
-        if self._rules is None:
+        """The cluster-owned roots, from `roots`."""
+        if self._roots is None:
             return ()
-        return (await asyncio.to_thread(self._rules, workdir)).retrieved_roots
-
-    async def collect(
-        self, job_id: str, workdir: str, pull: list[str] | None
-    ) -> CollectResult:
-        """Pull the mirror's outputs into the hub workdir without `--delete`.
-
-        Empty when `job_id` never reached the mirror, `pull` narrows the transfer.
-        """
-        mirror = await self.mirror(workdir)
-        marker = await self._remote(
-            str(control.control_file(workdir, job_id, control.RUN_SCRIPT))
-        )
-        if await self._session.file_size(marker) is None:
-            return CollectResult()
-        retrieved = await self._retrieved_roots(workdir)
-        args = [
-            "-a",
-            "--update",
-            "--itemize-changes",
-            "-vv",
-            "--copy-links",
-            _OWNER_WRITABLE,
-            *[f"--exclude={p}" for p in (*PULL_EXCLUDES, *self._sync_excludes)],
-            *[f"--exclude={p}" for p in retrieved],
-        ]
-        if pull is not None:
-            args += [
-                "--prune-empty-dirs",
-                "--include=*/",
-                *[f"--include={p}" for p in pull],
-                "--exclude=*",
-            ]
-        args += [f"{self._session.target.login}:{mirror}/", f"{workdir}/"]
-        links = await self._link_patterns(workdir)
-        exclude_from = _write_exclude_file(links) if links else None
-        try:
-            if exclude_from is not None:
-                args.insert(0, f"--exclude-from={exclude_from}")
-            result = await self._session.rsync(args, timeout=_PULL_TIMEOUT)
-        finally:
-            if exclude_from is not None:
-                exclude_from.unlink(missing_ok=True)
-        skipped = _SKIPPED_PATH_RE.findall(result.stdout)
-        written = set(_WRITTEN_PATH_RE.findall(result.stdout))
-        await self._restore_symlink_mtimes(mirror, workdir, written, retrieved)
-        return CollectResult(skipped_paths=skipped)
-
-    @property
-    def shares_storage(self) -> bool:
-        return False
-
-    async def index(self, workdir: str, *, hash_budget: float) -> list[MirrorEntry]:
-        """List the mirror with sizes, kinds and as many hashes as the budget allows."""
-        mirror = await self.mirror(workdir)
-        excludes = (*INDEX_EXCLUDES, *self._sync_excludes)
-        found = await self._session.run(
-            f"cd {shlex.quote(mirror)} || exit {_NO_MIRROR_EXIT}; "
-            f"{{ {_find_script(excludes)}; }}",
-            check=False,
-            timeout=_INDEX_TIMEOUT,
-        )
-        if found.exit_status == _NO_MIRROR_EXIT:
-            msg = f"the mirror {mirror} is missing on the cluster"
-            raise TransportError(msg)
-        listed = _parse_listing(found.stdout)
-        started = time.monotonic()
-        await self._dedup_cache(hash_budget)
-        remaining = max(0.0, hash_budget - (time.monotonic() - started))
-        hashes = await self._hashes(workdir, mirror, listed, remaining)
-        return [
-            MirrorEntry(
-                path=rec.path,
-                kind=(
-                    "dir"
-                    if rec.kind == "d" and rec.link_target is None
-                    else "symlink"
-                    if rec.link_target is not None
-                    else "file"
-                ),
-                size=None if rec.kind == "d" else int(rec.size),
-                mtime=float(rec.mtime),
-                hash=hashes.get(rec.path),
-                link_target=rec.link_target,
-            )
-            for rec in sorted(listed, key=lambda r: r.path)
-        ]
-
-    async def _dedup_cache(self, budget: float) -> None:
-        """Run the output cache's dedup pass within `budget`, a failure only logged."""
-        if budget <= 0:
-            return
-        cache_root = posixpath.dirname(f"{await self.remote_root()}/{_OUTPUT_CACHE}")
-        try:
-            result = await self._session.run(
-                dedup_command(cache_root, budget),
-                check=False,
-                timeout=budget + _SSH_MARGIN,
-            )
-        except TransportError:
-            logger.warning("the output cache dedup pass failed", exc_info=True)
-            return
-        report = parse_report(result.stdout)
-        if result.exit_status not in {0, _TIMEOUT_EXIT}:
-            logger.warning(
-                "the output cache dedup pass exited %s: %s, after %s",
-                result.exit_status,
-                result.stderr.strip()[-_FAILURE_TAIL:],
-                report,
-            )
-        elif report.skip_reason is not None:
-            logger.warning(
-                "skipped the output cache dedup pass: %s", report.skip_reason
-            )
-        else:
-            logger.info("output cache dedup pass: %s", report)
+        return await asyncio.to_thread(self._roots, workdir)
 
     async def sweep(
         self,
@@ -818,8 +698,12 @@ class SlurmSshTransport(Transport):
         *,
         cap_bytes: int | None = None,
         idle_days: int = 14,
+        now: int | None = None,
     ) -> SweepReport:
-        """Evict idle blobs, mirrors and envs on the login node within `budget`.
+        """Evict idle tier objects, mirrors and envs on the login node within `budget`.
+
+        `now` is the sweep's start clock, read by the caller before it listed the live
+        workdirs; the current time when None.
 
         `protect_mirrors` are the `mirror()` paths of workdirs with a live run.
         `keep_envs` are the lock hashes no env may be dropped for, None keeps every
@@ -841,7 +725,7 @@ class SlurmSshTransport(Transport):
                 budget=budget,
                 cap_bytes=cap_bytes,
                 idle_days=idle_days,
-                now=int(time.time()),
+                now=int(time.time()) if now is None else now,
             ),
             check=False,
             timeout=budget + _SSH_MARGIN,
@@ -855,230 +739,9 @@ class SlurmSshTransport(Transport):
             raise TransportError(msg)
         return report
 
-    async def _hashes(
-        self, workdir: str, mirror: str, listed: list[Listed], hash_budget: float
-    ) -> dict[str, str]:
-        """Hash by path for every file of `listed`, from the memos and `sha256sum`.
-
-        A failed step costs hashes, never the index.
-        """
-        files = [rec for rec in listed if rec.kind == "f"]
-        if not files:
-            return {}
-        dir_links = {
-            rec.path: rec.link_target
-            for rec in listed
-            if rec.kind == "d" and rec.link_target is not None
-        }
-        try:
-            return await self._hash_files(
-                workdir, mirror, files, dir_links, hash_budget
-            )
-        except TransportError:
-            logger.warning("hashing the mirror of %s failed", workdir, exc_info=True)
-            return {}
-
-    async def _hash_files(
-        self,
-        workdir: str,
-        mirror: str,
-        files: list[Listed],
-        dir_links: dict[str, str],
-        hash_budget: float,
-    ) -> dict[str, str]:
-        """Hashes from blob links, then pointers, then the memos, then `sha256sum`."""
-        root = await self.remote_root()
-        cache_root = f"{root}/{_OUTPUT_CACHE}/"
-        memo_path = f"{workdir}/{control.APP_DIR}/{_MEMO_FILE}"
-        cache_memo_path = f"{root}/{_CACHE_MEMO}"
-        read = await self._session.run(
-            f"cat {shlex.quote(await self._remote(memo_path))} 2>/dev/null; "
-            f"printf '\\0'; cat {shlex.quote(cache_memo_path)} 2>/dev/null",
-            check=False,
-        )
-        own_text, _, cache_text = read.stdout.partition("\0")
-        resolution = HashResolution(
-            files,
-            dir_links,
-            mirror=mirror,
-            cache_root=cache_root,
-            objects_root=f"{root}/{_CACHE_OBJECTS}",
-            own=parse_memo(own_text),
-            cache=parse_memo(cache_text),
-        )
-        pointers = await self._read_pointers(resolution.pointers_wanted())
-        todo = resolution.to_hash(pointers)
-        digests: dict[str, str] = {}
-        if todo and hash_budget > 0:
-            digests = await self._sha256sum(workdir, mirror, todo, hash_budget)
-        settled = resolution.settle(digests)
-        await self._write_memo(memo_path, own_text, settled.own_memo)
-        await self._write_memo(cache_memo_path, cache_text, settled.cache_memo)
-        return settled.hashes
-
-    async def _read_pointers(self, rels: set[str]) -> dict[str, tuple[str, int]]:
-        """The dedup pass's pointers for the cache paths `rels` that have one."""
-        if not rels:
-            return {}
-        index = f"{await self.remote_root()}/{_CACHE_INDEX}"
-        script = (
-            'for p; do [ -f "$p" ] && c=$(cat "$p") && '
-            'printf \'%s\\0%s\\0\' "$p" "$c"; done'
-        )
-        result = await self._session.run(
-            f"cd {shlex.quote(index)} 2>/dev/null || exit 0; "
-            f"xargs -0 sh -c {shlex.quote(script)} sh",
-            stdin="".join(f"./{rel}\0" for rel in sorted(rels)).encode(),
-            check=False,
-        )
-        return parse_pointers(result.stdout)
-
-    async def _write_memo(self, path: str, old: str, text: str) -> None:
-        """Replace the memo at `path` with `text` atomically, when it changed."""
-        if text == old:
-            return
-        tmp = f"{path}.{uuid.uuid4().hex}.tmp"
-        await self.write_file(tmp, text)
-        remote = shlex.quote(await self._remote(tmp))
-        dest = shlex.quote(await self._remote(path))
-        await self._session.run(
-            f"mv -f {remote} {dest} || {{ rm -f {remote}; false; }}"
-        )
-
-    async def _sha256sum(
-        self, workdir: str, mirror: str, recs: list[Listed], hash_budget: float
-    ) -> dict[str, str]:
-        """Hashes by path for what finishes within `hash_budget` seconds."""
-        todo_path = f"{workdir}/{control.APP_DIR}/{_TODO_FILE}"
-        await self.write_file(todo_path, "".join(f"./{r.path}\0" for r in recs))
-        remote_todo = shlex.quote(await self._remote(todo_path))
-        result = await self._session.run(
-            f"cd {shlex.quote(mirror)} && timeout {hash_budget} sh -c "
-            f"'xargs -0 -n {_HASH_BATCH} sha256sum < \"$0\"' {remote_todo}; "
-            f"rm -f {remote_todo}",
-            check=False,
-            timeout=hash_budget + _SSH_MARGIN,
-        )
-        return {
-            m["path"].removeprefix("./"): m["digest"]
-            for m in _SHA_LINE.finditer(result.stdout)
-        }
-
-    async def fetch(
-        self,
-        workdir: str,
-        requests: list[FetchRequest],
-        store: Store,
-        *,
-        on_progress: Callable[[int], None] | None = None,
-        discard_mismatch: bool = False,
-    ) -> list[FetchOutcome]:
-        """Pull `requests` into `store`, a path gone from the mirror gets no digest.
-
-        `on_progress` gets the bytes under the scratch `data/` once a second
-        while rsync runs, and a last time with the final size. With
-        `discard_mismatch`, a file hashing differently from a known hash is
-        dropped unstored and its outcome has `stored=False`.
-        """
-        if not requests:
-            return []
-        mirror = await self.mirror(workdir)
-        wanted = [r.path for r in requests if _safe_relative(r.path)]
-        scratch_root = store.tmp_dir()
-        scratch_root.mkdir(parents=True, exist_ok=True)
-        scratch = scratch_root / uuid.uuid4().hex
-        data = scratch / "data"
-        try:
-            data.mkdir(parents=True)
-            if wanted:
-                listing = scratch / "files"
-                listing.write_text("".join(f"{p}\0" for p in wanted))
-                poller = (
-                    asyncio.create_task(_poll_size(data, on_progress))
-                    if on_progress is not None
-                    else None
-                )
-                try:
-                    result = await self._session.rsync(
-                        [
-                            "-a",
-                            "--copy-links",
-                            "--from0",
-                            f"--files-from={listing}",
-                            f"{self._session.target.login}:{mirror}/",
-                            f"{data}/",
-                        ],
-                        timeout=_FETCH_TIMEOUT,
-                        check=False,
-                    )
-                finally:
-                    if poller is not None:
-                        poller.cancel()
-                        await asyncio.gather(poller, return_exceptions=True)
-                if on_progress is not None:
-                    on_progress(await asyncio.to_thread(_tree_size, data))
-                if result.exit_status not in _RSYNC_PARTIAL_EXITS:
-                    msg = (
-                        result.stderr.strip() or f"rsync failed ({result.exit_status})"
-                    )
-                    raise TransportError(msg)
-            outcomes = []
-            for req in requests:
-                arrived = data / req.path
-                digest = None
-                stored = True
-                if _safe_relative(req.path) and arrived.is_file():
-                    expect = req.hash if discard_mismatch else None
-                    digest = await asyncio.to_thread(
-                        store.put, arrived, move=True, expect=expect
-                    )
-                    stored = expect is None or digest == expect
-                outcomes.append(
-                    FetchOutcome(
-                        path=req.path,
-                        digest=digest,
-                        expected=req.hash,
-                        stored=stored,
-                    )
-                )
-            return outcomes
-        finally:
-            await asyncio.to_thread(shutil.rmtree, scratch, True)  # noqa: FBT003
-
-    async def _restore_symlink_mtimes(
-        self,
-        mirror: str,
-        workdir: str,
-        written: set[str],
-        retrieved: tuple[str, ...],
-    ) -> None:
-        """Restore cache symlinks' own mtime, which `--copy-links` replaced."""
-        roots = [f"{mirror}{root.rstrip('/')}/*" for root in retrieved]
-        prunes = "".join(f"-not -path {shlex.quote(r)} " for r in roots)
-        command = (
-            f"find {shlex.quote(mirror)} -type l "
-            "-not -path '*/.snakemake/*' "
-            f"-not -path '*/{control.APP_DIR}/*' "
-            f"-not -path '*/.pixi/*' {prunes}-printf '%P\\t%T@\\n'"
-        )
-        # `find` exits non-zero on an unreadable entry but still lists the rest,
-        # and a failed listing only costs the mtimes, never the pull.
-        result = await self._session.run(command, timeout=_PULL_TIMEOUT, check=False)
-        hub = await asyncio.to_thread(Path(workdir).resolve)
-        for line in result.stdout.splitlines():
-            rel_path, sep, raw_mtime = line.partition("\t")
-            # Only files this pull wrote: a skipped or up-to-date hub copy keeps
-            # its own mtime.
-            if not sep or rel_path not in written:
-                continue
-            target = Path(workdir) / rel_path
-            if (
-                target.is_file()
-                and not target.is_symlink()
-                and target.resolve().is_relative_to(hub)
-            ):
-                mtime = float(raw_mtime)
-                await asyncio.to_thread(os.utime, target, (mtime, mtime))
+    @property
+    def shares_storage(self) -> bool:
+        return False
 
     async def workdir_relative(self, workdir: str, path: str) -> str | None:
         """`path` relative to the mirror, also via a symlink-resolved prefix."""

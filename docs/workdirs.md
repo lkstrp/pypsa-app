@@ -51,6 +51,14 @@ project consumes the requests under the project row lock, so a change between a 
 marking done is never lost. The hub drives the snapshot library in-process; the HTTP routes under `/api/v1/store/projects/<id>/snapshots`
 exist for phase 2 and #790.
 
+**Local mode.** With no bucket the hub runs the same code over the plain directory store under
+`store_dir`. A publish copies each blob into that tier (never a hardlink, so the workdir file stays
+writable), and `ensure_current` brings a workdir to the current version: rows of at least
+`store_lazy_min_bytes` are links into the tier, smaller rows are copies. A registered folder
+gets copies only, and no file for a retrieved-root row whose blob the tier lacks; its publish
+carries such an absent row into the next version unchanged. `request_publish` stays a no-op in
+local mode, so edits between cluster runs stay unversioned.
+
 **Pending.** A change not yet published is pending. `Run.published` is `false` for a run whose
 publish is pending, `true` once it is in the snapshot, and null for a run that never touched the
 workdir, which never blocks. While a project's latest run is unpublished, creating a new run
@@ -79,27 +87,33 @@ workdir. Re-running it reports `unchanged`.
 
 **Reindex.** `pypsa-app manage reindex` (server mode) rebuilds cache pointers and snapshot
 versions from the bucket's `index/pointers/` and `projects/<id>/snapshots/` objects after a
-database reset, and points each project at its newest version. An index object without a row is
-adopted (the index is written before the commit). Objects of unknown projects and unreadable ones
-are reported. A version retention dropped is not adopted, since retention deletes its index
+database reset, and points each project at its newest version. Snapshot versions come back only for projects
+whose rows exist with their original IDs, so restore the project rows first; otherwise only cache
+pointers return. An index object without a row is adopted (the index is written before the
+commit). Objects of unknown projects and unreadable ones are reported, and so is an index whose
+blobs are missing from the bucket (incomplete). Reindex refuses with an error while the collector
+holds the `STORE_GC` lock. A version retention dropped is not adopted, since retention deletes its index
 object. Re-running it changes nothing.
 
 ## Eviction and retention
 
-The tier and the bucket stay bounded by four separate jobs, all paced worker tick phases under
-their own sweep lock.
+The tier and the bucket stay bounded by two paced worker phases, which run in a task of their own
+beside the tick: the hub site sweep, and retention, the cache cap and the collector, which run in
+that order as one phase under the `STORE_GC` lock.
 
 **Hub site sweep** (`STORE_SWEEP_INTERVAL_SECONDS`). Deletes tier objects idle for
 `STORE_SITE_IDLE_DAYS`, then the least recently used until the tier fits `STORE_SITE_CAP_BYTES`.
 Last use is the later of the object's ctime and its record under `<tier>/uses/`, since object
 mtimes are stamped for Snakemake. Objects linked from a workdir with a live run or agent turn,
 and blobs named by an undelivered `proposal.json`, are kept. The sweep demotes and never drops a
-workdir: the links dangle, which is a valid snapshot row, and the file is fetched from the bucket
-when opened. Without a bucket (local mode) no object is deleted. Pixi environments are removed
+workdir: the links dangle, which is a valid snapshot row, and the app fetches the file from the bucket
+when it reads it; a direct open on disk sees a dangling link until then. Without a bucket (local mode) no object is deleted. Pixi environments are removed
 when no project's `pixi.lock` hash names them and they are idle. `pixi.toml` and `pixi.lock`
 are git-tracked, so the sweep reads them from the hub's workdirs, never from snapshot rows.
-Execution hosts and Slurm login nodes run the same rules on their own disks; see
-[backends.md](backends.md#eviction-on-the-cluster).
+Slurm login nodes run the same rules on their own disks; see
+[backends.md](backends.md#eviction-on-the-cluster). An execution host also deletes an idle
+workdir with no live run or undelivered proposal after `EXEC_HOST_IDLE_DAYS`, unless its root
+carries the hub marker.
 
 **Retention** (`STORE_RETENTION_RUNS`, `STORE_RETENTION_DAYS`). Keeps the last K run versions,
 every turn, upload, write or backfill version for N days, the current version always and a
@@ -114,7 +128,8 @@ unpublished or its token is valid, and goes when a commit names the blob. The ca
 the blob the collector deletes.
 
 **Run log.** At settle the worker stores the console log as a blob and records its hash on the
-run. The run routes read the log from disk and fall back to the blob.
+run. Storing is best effort: a failed upload leaves the hash unset and the log lives only on
+disk. The run routes read the log from disk and fall back to the blob.
 
 ## App-owned state
 

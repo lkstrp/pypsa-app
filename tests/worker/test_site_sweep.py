@@ -23,7 +23,9 @@ from pypsa_app.backend.models import (
     Project,
     Run,
     RunStatus,
+    SnapshotCause,
     StoreGcState,
+    StorePublishRequest,
     User,
 )
 from pypsa_app.backend.services.projects import publish as hub
@@ -38,11 +40,13 @@ from pypsa_app.worker import site_sweep
 from runner.contentstore import DirectoryStore
 from runner.errors import TransportError
 from runner.pixi import ENV_READY_FILE, PixiLayout, lock_hash
+from runner.plugin.pypsa_app_snapshot.uses import touch_use
 from runner.sitesweep import DAY_S
 from runner.sitetier import tier_root
 from runner.transports.site_sweep import SweepReport
 from tests.support.hubstore import hub_bucket
 from tests.support.settings import settings_override
+from tests.support.workdir import add_live_run, link_cached_output
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -88,21 +92,12 @@ def _linked(project: Project, rel: str, data: bytes) -> str:
     src = project_dir(project) / ".stage"
     src.write_bytes(data)
     DirectoryStore(_tier()).put(src, move=True)
-    link = project_dir(project) / rel
-    link.parent.mkdir(parents=True, exist_ok=True)
-    link.symlink_to(_tier() / "objects" / digest[:2] / digest)
+    link_cached_output(project, rel, _object(digest))
     return digest
 
 
 def _object(digest: str) -> Path:
     return _tier() / "objects" / digest[:2] / digest
-
-
-def _add_run(db: Session, project: Project, status: RunStatus) -> None:
-    import uuid
-
-    db.add(Run(id=uuid.uuid4(), project_id=project.id, workflow="wf", status=status))
-    db.commit()
 
 
 def test_an_idle_object_is_demoted_and_its_link_fetches_again(hub_world) -> None:
@@ -136,7 +131,7 @@ def test_the_hub_marks_its_shared_dirs(hub_world) -> None:
 def test_a_live_runs_links_survive(hub_world) -> None:
     db, project = hub_world
     digest = _linked(project, "results/net.nc", b"live")
-    _add_run(db, project, RunStatus.RUNNING)
+    add_live_run(db, project, RunStatus.RUNNING)
 
     _hub_sweep()
 
@@ -168,11 +163,41 @@ def test_a_live_agent_turn_keeps_its_links(hub_world) -> None:
 def test_a_settled_run_does_not_protect(hub_world) -> None:
     db, project = hub_world
     digest = _linked(project, "a.nc", b"done")
-    _add_run(db, project, RunStatus.COMPLETED)
+    add_live_run(db, project, RunStatus.COMPLETED)
 
     _hub_sweep()
 
     assert not _object(digest).exists()
+
+
+def test_a_settled_but_unpublished_runs_links_survive(hub_world) -> None:
+    db, project = hub_world
+    digest = _linked(project, "results/out.nc", b"only local copy")
+    db.add(
+        Run(
+            id=uuid.uuid4(),
+            project_id=project.id,
+            workflow="wf",
+            status=RunStatus.COMPLETED,
+            published=False,
+        )
+    )
+    db.commit()
+
+    _hub_sweep()
+
+    assert _object(digest).exists()
+
+
+def test_a_pending_publish_request_keeps_its_projects_links(hub_world) -> None:
+    db, project = hub_world
+    digest = _linked(project, "results/out.nc", b"not yet snapshotted")
+    db.add(StorePublishRequest(project_id=project.id, cause=SnapshotCause.WRITE))
+    db.commit()
+
+    _hub_sweep()
+
+    assert _object(digest).exists()
 
 
 def test_an_undelivered_proposal_blob_is_kept(hub_world) -> None:
@@ -198,6 +223,44 @@ def test_an_unreadable_proposal_skips_the_object_sweep(hub_world) -> None:
     (ctl / "proposal.json").write_text("{not json")
 
     _hub_sweep()
+
+    assert _object(digest).exists()
+
+
+def test_a_run_admitted_after_the_plan_keeps_its_links(hub_world, monkeypatch) -> None:
+    db, project = hub_world
+    # A tier over its cap, so the least recently used object goes.
+    settings_override(store_site_cap_bytes=0)
+    digest = _linked(project, "results/net.nc", b"input")
+    now = time.time() + 2 * DAY_S
+    real_plan = site_sweep.plan_sweep
+
+    def plan_then_admit():
+        plan = real_plan()
+        # A run is admitted and its workdir restored before `sweep()` reads its clock.
+        add_live_run(db, project, RunStatus.RUNNING)
+        touch_use(_tier(), digest, now=now - 1)
+        return plan
+
+    monkeypatch.setattr(site_sweep, "plan_sweep", plan_then_admit)
+
+    site_sweep.site_sweep(now=now)
+
+    assert _object(digest).exists(), "a live run's linked blob was evicted"
+    assert (project_dir(project) / "results/net.nc").exists()
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads a 000 directory")
+def test_an_unreadable_subdirectory_skips_the_object_sweep(hub_world) -> None:
+    db, project = hub_world
+    digest = _linked(project, "resources/input.nc", b"x")
+    add_live_run(db, project, RunStatus.RUNNING)
+    hidden = project_dir(project) / "resources"
+    hidden.chmod(0)
+    try:
+        _hub_sweep()
+    finally:
+        hidden.chmod(0o755)
 
     assert _object(digest).exists()
 
@@ -240,7 +303,7 @@ def test_an_env_named_by_a_workdir_lock_survives(hub_world) -> None:
     assert not other.exists()
 
 
-def test_the_phase_is_paced_and_stamps_after_a_failure(hub_world) -> None:
+def test_the_phase_is_paced_and_stamps_after_a_failure(hub_world, monkeypatch) -> None:
     db, _project = hub_world
     settings_override(store_sweep_interval_seconds=3600)
     assert _hub_sweep().ran is True
@@ -249,9 +312,11 @@ def test_the_phase_is_paced_and_stamps_after_a_failure(hub_world) -> None:
     db.query(StoreGcState).filter_by(id=2).delete()
     db.commit()
 
-    # A proposal path that is a directory fails the read the sweep cannot guess past.
-    (project_dir(_project) / ".pypsa-app/runs/r1/proposal.json").mkdir(parents=True)
-    with pytest.raises(IsADirectoryError):
+    def fail(*_args, **_kwargs):
+        raise RuntimeError
+
+    monkeypatch.setattr(site_sweep, "_sweep_tier", fail)
+    with pytest.raises(RuntimeError):
         _hub_sweep()
     assert _hub_sweep().ran is False
     assert os is not None
@@ -297,20 +362,6 @@ def z3(hub_world, tmp_path: Path):
     return db, project, rows
 
 
-def _run_on(db: Session, project: Project, backend, status, published=None) -> None:
-    db.add(
-        Run(
-            id=uuid.uuid4(),
-            project_id=project.id,
-            backend_id=backend.id,
-            workflow="wf",
-            status=status,
-            published=published,
-        )
-    )
-    db.commit()
-
-
 def test_each_backend_gets_its_live_mirrors_env_keep_set_and_limits(z3) -> None:
     db, project, rows = z3
     settled = Project(name="settled")
@@ -320,10 +371,12 @@ def test_each_backend_gets_its_live_mirrors_env_keep_set_and_limits(z3) -> None:
     db.flush()
     for p in (settled, unpublished, elsewhere):
         project_dir(p).mkdir(parents=True, exist_ok=True)
-    _run_on(db, project, rows["z3"], RunStatus.RUNNING)
-    _run_on(db, unpublished, rows["z3"], RunStatus.COMPLETED, published=False)
-    _run_on(db, settled, rows["z3"], RunStatus.COMPLETED, published=True)
-    _run_on(db, elsewhere, rows["other"], RunStatus.RUNNING)
+    add_live_run(db, project, RunStatus.RUNNING, backend=rows["z3"])
+    add_live_run(
+        db, unpublished, RunStatus.COMPLETED, backend=rows["z3"], published=False
+    )
+    add_live_run(db, settled, RunStatus.COMPLETED, backend=rows["z3"], published=True)
+    add_live_run(db, elsewhere, RunStatus.RUNNING, backend=rows["other"])
     (project_dir(project) / "pixi.toml").write_text("[project]\nname='x'\n")
     (project_dir(project) / "pixi.lock").write_text("version: 6\n")
     keep = lock_hash(project_dir(project))
@@ -333,13 +386,55 @@ def test_each_backend_gets_its_live_mirrors_env_keep_set_and_limits(z3) -> None:
     by_cap = {c["cap_bytes"]: c for c in _FakeTransport.calls}
     z3_call = by_cap[2 * 1024 * 1024]
     assert z3_call["mirrors"] == sorted(
-        f"/remote/{project_dir(p).name}" for p in (project, unpublished)
+        f"/remote/{project_dir(p).name}" for p in (project, unpublished, elsewhere)
     )
     assert keep in z3_call["envs"]
     assert z3_call["idle_days"] == 5
-    assert by_cap[None]["mirrors"] == [f"/remote/{project_dir(elsewhere).name}"]
+    assert by_cap[None]["mirrors"] == z3_call["mirrors"]
     assert by_cap[None]["idle_days"] == 14
     assert result.z3_deleted == 2
+
+
+def test_a_backend_protects_the_live_workdirs_of_every_backend(z3) -> None:
+    db, project, rows = z3
+    elsewhere = Project(name="elsewhere")
+    db.add(elsewhere)
+    db.flush()
+    project_dir(elsewhere).mkdir(parents=True, exist_ok=True)
+    add_live_run(db, project, RunStatus.RUNNING, backend=rows["z3"])
+    add_live_run(db, elsewhere, RunStatus.RUNNING, backend=rows["other"])
+
+    _hub_sweep(transport_for=lambda _spec: _FakeTransport())
+
+    everything = sorted(f"/remote/{project_dir(p).name}" for p in (project, elsewhere))
+    assert [c["mirrors"] for c in _FakeTransport.calls] == [everything, everything]
+
+
+def test_the_clock_is_read_before_the_live_workdirs(
+    z3, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db, project, rows = z3
+    add_live_run(db, project, RunStatus.RUNNING, backend=rows["z3"])
+    events: list[str] = []
+    real = site_sweep._live_workdirs
+
+    def live(backend_id):
+        events.append("live")
+        return real(backend_id)
+
+    def clock() -> float:
+        events.append("clock")
+        return 1234.0
+
+    monkeypatch.setattr(site_sweep, "_live_workdirs", live)
+
+    site_sweep._sweep_backends(
+        site_sweep.plan_sweep(), lambda _spec: _FakeTransport(), clock
+    )
+
+    assert events[0] == "clock"
+    assert events.index("clock") < events.index("live")
+    assert {c["now"] for c in _FakeTransport.calls} == {1234}
 
 
 def test_a_failing_backend_is_logged_and_does_not_fail_the_phase(

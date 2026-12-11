@@ -11,6 +11,7 @@ import pytest
 import yaml
 from sqlalchemy import select
 
+from pypsa_app.backend.errors import ConflictError
 from pypsa_app.backend.models import (
     AgentSession,
     RunStatus,
@@ -34,7 +35,7 @@ from pypsa_app.backend.services.study.submit import submit_bundle
 from pypsa_app.backend.workdir.paths import project_dir
 from tests.support.jobs import drain_jobs
 from tests.support.knowledge import FIXTURE_TREE
-from tests.support.networks import add_network
+from tests.support.networks import stamp_record
 from tests.support.study import (
     ALPHA_URL,
     CORE_SPECS,
@@ -165,9 +166,20 @@ async def test_an_unprofiled_study_walks_from_load_to_close_and_reload(
     assert [f["code"] for f in row.findings] == ["no-network-declared"]
     assert session_stage(db, session) == "post-oracle"
 
-    # Close over a solved record planted in the workdir.
-    row.verify = [{"stage": "solved", "path": add_network(project)}]
+    # The verify path names the workflow's file; no record beside it refuses.
+    solved = "results/r/networks/solved_2030.nc"
+    row.verify = [{"stage": "solved", "path": solved}]
     db.commit()
+    with pytest.raises(ConflictError, match="not a ready record"):
+        close_study_for_run(db, access, session, run.id)
+
+    # Close over the record converted from that file, planted beside it.
+    stamp_record(
+        project,
+        "results/r/networks/solved_2030.record",
+        name="solved_2030",
+        source_path=solved,
+    )
     close_study_for_run(db, access, session, run.id)
     db.expire_all()
     closed = db.get(Study, study.id)

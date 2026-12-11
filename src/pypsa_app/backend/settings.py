@@ -120,9 +120,9 @@ JobKind = Literal[
     "settle",
     "delivery",
     "reconcile",
-    "fill",
     "publish",
     "proposal",
+    "stop",
 ]
 JOB_KINDS: tuple[JobKind, ...] = (
     "run",
@@ -131,9 +131,9 @@ JOB_KINDS: tuple[JobKind, ...] = (
     "settle",
     "delivery",
     "reconcile",
-    "fill",
     "publish",
     "proposal",
+    "stop",
 )
 # The lanes an operator names in WORKER_KINDS and caps, each job kind counts under one.
 Capacity = Literal["run", "task", "turn"]
@@ -280,60 +280,21 @@ class Settings(BaseSettings):
             "compute backends. Defaults to a directory inside data_dir."
         ),
         json_schema_extra={
-            "scope": "server",
-            "editable": "live",
-            "category": "Application",
-        },
-    )
-
-    files_index_hash_budget: float = Field(
-        default=30.0,
-        ge=0,
-        description=(
-            "Seconds a collect may spend hashing files on a compute backend while "
-            "indexing its mirror. Files left unhashed are hashed on first fetch."
-        ),
-        json_schema_extra={
             "scope": "both",
             "editable": "live",
             "category": "Application",
         },
     )
 
-    files_claim_wait: float = Field(
-        default=30.0,
-        ge=0,
+    osm_tiles_url: str = Field(
+        default="https://tiles.openfreemap.org/planet/20261004_113936_pt",
         description=(
-            "Seconds a request waits for another request's fetch of the same file "
-            "before it answers that the file is remote."
-        ),
-        json_schema_extra={
-            "scope": "both",
-            "editable": "live",
-            "category": "Application",
-        },
-    )
-
-    files_inline_fetch_mib: int = Field(
-        default=256,
-        ge=0,
-        description=(
-            "Largest total size in MiB of backend-only files a request fetches "
-            "inline. A larger request answers that the files are remote."
-        ),
-        json_schema_extra={
-            "scope": "both",
-            "editable": "live",
-            "category": "Application",
-        },
-    )
-
-    files_fetch_cap_mib: int = Field(
-        default=20480,
-        ge=0,
-        description=(
-            "Hard cap in MiB on the total size of backend-only files one request may "
-            "bring to the hub. A larger request answers too large."
+            "Vector tile build (OpenMapTiles schema, `{z}/{x}/{y}.pbf` under it) "
+            "the chart maps draw their water, roads, borders and towns from, "
+            "fetched by the server and kept under the data dir. Pinned so a "
+            "chart renders the same twice. Empty or `none` draws the maps "
+            "without that context and makes no request, for a deployment "
+            "without egress."
         ),
         json_schema_extra={
             "scope": "both",
@@ -1030,7 +991,7 @@ class Settings(BaseSettings):
             "shared content store when someone opens it. Smaller files and "
             "git-tracked files are fetched up front."
         ),
-        json_schema_extra={"scope": "server", "editable": "live", "category": "Runs"},
+        json_schema_extra={"scope": "both", "editable": "live", "category": "Runs"},
     )
     store_retention_runs: int = Field(
         default=10,
@@ -1112,7 +1073,7 @@ class Settings(BaseSettings):
             "the one way to keep paths out of the store."
         ),
         json_schema_extra={
-            "scope": "server",
+            "scope": "both",
             "editable": "restart",
             "category": "Runs",
         },
@@ -1561,6 +1522,25 @@ class Settings(BaseSettings):
             msg = (
                 f"KNOWLEDGE_DIR {self.knowledge_dir!r} has no general/topics/ or "
                 "models/ directory, point it at the root of a knowledge checkout"
+            )
+            raise ValueError(msg)
+        return self
+
+    @model_validator(mode="after")
+    def validate_osm_tiles_url(self) -> Self:
+        """Accept empty, `none` or an http(s) URL with a host and a valid port."""
+        url = self.osm_tiles_url.strip()
+        if url.lower() in ("", "none"):
+            return self
+        parsed = urllib.parse.urlparse(url)
+        try:
+            parsed.port  # noqa: B018 - raises on a malformed port
+        except ValueError:
+            parsed = parsed._replace(scheme="")
+        if parsed.scheme not in ("http", "https") or not parsed.hostname:
+            msg = (
+                f"OSM_TILES_URL {self.osm_tiles_url!r} must be an http(s):// URL "
+                "with a host, or empty or none"
             )
             raise ValueError(msg)
         return self

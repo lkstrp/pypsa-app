@@ -10,11 +10,13 @@ import xarray as xr
 
 from pypsa_app.backend.services.charts.definition import parse_definition
 from pypsa_app.backend.services.charts.registry import render_definition
+from pypsa_app.backend.workdir.paths import project_dir
 from tests.backend.services.charts.helpers import bound_over
 
 if TYPE_CHECKING:
     from pathlib import Path
 
+    from pypsa_app.backend.models import Project
     from pypsa_app.backend.schemas.charts import ChartPayload
 
 
@@ -45,6 +47,13 @@ def write_grid(
     )
     ds.to_netcdf(path)
     return path
+
+
+def write_project_grid(project: Project, rel: str = "data/wind.nc", **kw: Any) -> Path:
+    """A grid file at `rel` in the project's workdir."""
+    target = project_dir(project) / rel
+    target.parent.mkdir(parents=True, exist_ok=True)
+    return write_grid(target, **kw)
 
 
 def write_geojson(path: Path, features: list[tuple[str, list[list[float]]]]) -> Path:

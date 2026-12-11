@@ -262,7 +262,7 @@ function ChoiceBody({ q, values, live, setPick, sole, sendSole }: BodyProps<Choi
           />
         </FreeRow>
       </div>
-      {sole && (q.multiple || own !== "") && (
+      {sole && (q.multiple || ready) && (
         <Continue disabled={!ready} onClick={() => sendSole(values)} />
       )}
     </>

@@ -7,8 +7,10 @@ from datetime import timedelta
 from decimal import Decimal
 from typing import TYPE_CHECKING
 
+import pytest
 from sqlalchemy import select
 
+from pypsa_app.backend import jobs
 from pypsa_app.backend.database import new_session
 from pypsa_app.backend.errors import UnavailableError
 from pypsa_app.backend.models import (
@@ -24,7 +26,7 @@ from pypsa_app.backend.services.metering.compute import record_run_samples
 from pypsa_app.backend.services.runs.compute.adapter import ComputeAdapter
 from pypsa_app.backend.services.runs.status import REASON_BUDGET
 from pypsa_app.backend.workdir.paths import project_dir
-from pypsa_app.worker.jobs.run import execute_run
+from pypsa_app.worker.jobs.run import WorkerStopping, execute_run
 from runner.models import JobStatusResponse, UsageSample
 from tests.support.fakes.compute import FakeComputeBackend, install_fake_backend
 from tests.support.settings import settings_override
@@ -41,7 +43,6 @@ from tests.worker.jobs.run.helpers import (
 )
 
 if TYPE_CHECKING:
-    import pytest
     from sqlalchemy.orm import Session
 
 RUNNING = JobStatusResponse(job_id="x", state="running")
@@ -162,15 +163,17 @@ async def test_a_run_with_cache_hit_jobs_writes_what_the_backend_reports(
 
 async def test_the_final_sample_is_taken_before_finalize(db: Session) -> None:
     run = _run(db)
-    fake = FakeComputeBackend([EXITED], usage_samples=[[_sample(7)]])
-    at_collect: list[list[str]] = []
-    fake.on_collect = lambda: at_collect.append(list(fake.events))
+    fake = FakeComputeBackend(
+        [EXITED], usage_samples=[[_sample(7)]], shares_storage=False
+    )
+    at_proposal: list[list[str]] = []
+    fake.on_proposal = lambda: at_proposal.append(list(fake.events))
     install_fake_backend(fake)
 
     await _execute(run)
 
     assert fake.usage_calls[-1][2] is True
-    assert at_collect == [["usage", "usage-final"]]
+    assert at_proposal == [["usage", "usage-final"]]
 
 
 async def test_the_final_sample_is_taken_on_cancel(db: Session) -> None:
@@ -369,8 +372,8 @@ async def test_the_first_stop_wins_and_fixes_the_usage(db: Session) -> None:
     run = _run(db, backend_type=BackendType.LOCAL)
     clock = FakeClock()
     start = clock.wall
-    fake = FakeComputeBackend([_created(2), RUNNING, EXITED])
-    fake.on_collect = lambda: clock.advance(1000)
+    fake = FakeComputeBackend([_created(2), RUNNING, EXITED], shares_storage=False)
+    fake.on_proposal = lambda: clock.advance(1000)
     install_fake_backend(fake)
     with new_session() as session:
         session.get(Run, run.id).stopped_at = start + timedelta(seconds=5)
@@ -387,7 +390,7 @@ async def test_a_guest_rewrite_of_the_control_dir_changes_nothing(db: Session) -
     run = _run(db, backend_type=BackendType.LOCAL)
     project = db.get(Project, run.project_id)
     clock = FakeClock()
-    fake = FakeComputeBackend([_created(4), RUNNING, EXITED])
+    fake = FakeComputeBackend([_created(4), RUNNING, EXITED], shares_storage=False)
 
     def forge() -> None:
         ctl = project_dir(project) / ".pypsa-app" / "runs" / str(run.id)
@@ -396,7 +399,7 @@ async def test_a_guest_rewrite_of_the_control_dir_changes_nothing(db: Session) -
         (ctl / "exit").write_text("0")
         os.utime(ctl / "exit", (0, 0))
 
-    fake.on_collect = forge
+    fake.on_proposal = forge
     install_fake_backend(fake)
 
     await _execute(run, fast_timing(clock, monitor_interval=10.0))
@@ -462,7 +465,9 @@ async def test_a_microvm_hard_wallet_overdraw_cancels_within_an_interval(
 async def test_a_failed_cancel_does_not_freeze_the_bill(db: Session) -> None:
     run = _run(db, backend_type=BackendType.LOCAL)
     clock = FakeClock()
-    fake = _RouteCancelsAfterFirstTick([_created(4), RUNNING], run.id)
+    fake = _RouteCancelsAfterFirstTick(
+        [_created(4), RUNNING], run.id, shares_storage=False
+    )
 
     async def unreachable_cancel(job_id: str, workdir: str) -> JobStatusResponse:
         fake.cancelled.append(job_id)
@@ -471,11 +476,11 @@ async def test_a_failed_cancel_does_not_freeze_the_bill(db: Session) -> None:
     fake.cancel = unreachable_cancel
     seen: list[object] = []
 
-    def at_collect() -> None:
+    def at_proposal() -> None:
         with new_session() as session:
             seen.append(session.get(Run, run.id).stopped_at)
 
-    fake.on_collect = at_collect
+    fake.on_proposal = at_proposal
     install_fake_backend(fake)
 
     await _execute(run, fast_timing(clock, monitor_interval=10.0))
@@ -484,3 +489,104 @@ async def test_a_failed_cancel_does_not_freeze_the_bill(db: Session) -> None:
         fake.cancelled
     )  # every cancel attempt failed, the VM was never confirmed down
     assert seen == [None]  # a worker crash here leaves this cutoff for the adopter
+
+
+async def test_an_unconfirmed_cancel_hands_the_job_to_a_stop_job(db: Session) -> None:
+    run = _run(db, backend_type=BackendType.LOCAL)
+    clock = FakeClock()
+    fake = _RouteCancelsAfterFirstTick([RUNNING], run.id)
+
+    async def unreachable_cancel(job_id: str, workdir: str) -> JobStatusResponse:
+        fake.cancelled.append(job_id)
+        raise UnavailableError("exec host unreachable")
+
+    fake.cancel = unreachable_cancel
+    install_fake_backend(fake)
+
+    await _execute(run, fast_timing(clock, monitor_interval=10.0))
+
+    # The monitor's cancel and the epilogue's retry both failed.
+    assert fake.cancelled == [str(run.id)] * 2
+    with new_session() as peek:
+        assert jobs.open_job(peek, "stop", run.id) is not None
+
+
+async def test_the_stop_job_opens_with_the_final_sample_not_before(
+    db: Session,
+) -> None:
+    run = _run(db)
+    clock = FakeClock()
+    fake = _RouteCancelsAfterFirstTick([RUNNING], run.id)
+    fake.usage_samples = [[_sample(90.0)]]
+
+    async def unreachable_cancel(job_id: str, workdir: str) -> JobStatusResponse:
+        fake.cancelled.append(job_id)
+        raise UnavailableError("exec host unreachable")
+
+    fake.cancel = unreachable_cancel
+    sampled = fake.usage
+    visible_at_final: list[bool] = []
+
+    async def peeking_usage(
+        job_id: str, workdir: str, *, final: bool = False
+    ) -> list[UsageSample]:
+        if final:
+            with new_session() as peek:
+                visible_at_final.append(jobs.open_job(peek, "stop", run.id) is not None)
+        return await sampled(job_id, workdir, final=final)
+
+    fake.usage = peeking_usage
+    install_fake_backend(fake)
+
+    await _execute(run, fast_timing(clock, monitor_interval=10.0))
+
+    # A stop worker could otherwise sample concurrently with the final one.
+    assert visible_at_final == [False]
+    with new_session() as peek:
+        assert jobs.open_job(peek, "stop", run.id) is not None
+
+
+async def test_a_confirmed_cancel_opens_no_stop_job(db: Session) -> None:
+    run = _run(db, backend_type=BackendType.LOCAL)
+    clock = FakeClock()
+    fake = _RouteCancelsAfterFirstTick([RUNNING], run.id)
+    install_fake_backend(fake)
+
+    await _execute(run, fast_timing(clock, monitor_interval=10.0))
+
+    assert fake.cancelled == [str(run.id)]
+    with new_session() as peek:
+        assert jobs.open_job(peek, "stop", run.id) is None
+
+
+async def test_a_stop_during_the_final_sample_keeps_the_handover(db: Session) -> None:
+    run = _run(db)
+    clock = FakeClock()
+    fake = _RouteCancelsAfterFirstTick([RUNNING], run.id)
+
+    async def unreachable_cancel(job_id: str, workdir: str) -> JobStatusResponse:
+        fake.cancelled.append(job_id)
+        raise UnavailableError("exec host unreachable")
+
+    fake.cancel = unreachable_cancel
+    sampled = fake.usage
+
+    async def interrupted_usage(
+        job_id: str, workdir: str, *, final: bool = False
+    ) -> list[UsageSample]:
+        if final:
+            # The duration sweep settled the row; then SIGTERM lands mid-sample.
+            with new_session() as s:
+                s.get(Run, run.id).status = RunStatus.CANCELLED
+                s.commit()
+            raise WorkerStopping
+        return await sampled(job_id, workdir, final=final)
+
+    fake.usage = interrupted_usage
+    install_fake_backend(fake)
+
+    with pytest.raises(WorkerStopping):
+        await _execute(run, fast_timing(clock, monitor_interval=10.0))
+
+    with new_session() as peek:
+        assert jobs.open_job(peek, "stop", run.id) is not None

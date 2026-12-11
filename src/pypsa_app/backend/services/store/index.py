@@ -1,6 +1,6 @@
-"""Index objects the hub writes into the bucket next to the database rows.
+"""Index objects the hub writes into the blob tier next to the database rows.
 
-The bucket is self-describing: a fresh hub can rebuild its tables from these.
+The tier is self-describing: a fresh hub can rebuild its tables from these.
 
 Pointer index, ``index/pointers/<tier>/<key>.json``::
 
@@ -32,7 +32,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
-from pypsa_app.backend.bucket.client import Bucket
+from pypsa_app.backend.services.store.tier import BlobTier
 
 
 def snapshot_index_key(project_id: uuid.UUID | str, version: int) -> str:
@@ -56,7 +56,7 @@ def _sorted(files: Sequence[Mapping[str, object]]) -> list[dict[str, object]]:
 
 
 def write_pointer_index(
-    bucket: Bucket,
+    blobs: BlobTier,
     tier: str,
     key: str,
     files: Sequence[Mapping[str, object]],
@@ -71,11 +71,11 @@ def write_pointer_index(
         "created_at": _iso(created_at),
         "files": _sorted(files),
     }
-    bucket.put_bytes(pointer_index_key(tier, key), _dump(doc))
+    blobs.put_bytes(pointer_index_key(tier, key), _dump(doc))
 
 
 def write_snapshot_index(
-    bucket: Bucket,
+    tier: BlobTier,
     header: Mapping[str, object],
     files: Sequence[Mapping[str, object]],
     entries: Sequence[Mapping[str, object]],
@@ -83,7 +83,7 @@ def write_snapshot_index(
     """Write a snapshot index object, ``header`` carrying the header fields."""
     doc = {**header, "files": _sorted(files), "entries": _sorted(entries)}
     key = snapshot_index_key(str(header["project_id"]), int(str(header["version"])))
-    bucket.put_bytes(key, _dump(doc))
+    tier.put_bytes(key, _dump(doc))
 
 
 @dataclass(frozen=True)
@@ -157,36 +157,57 @@ def _utc_naive(value: str) -> datetime:
     return parsed
 
 
-def _files(raw: object) -> list[IndexFile]:
+def _files(raw: object, seen: set[str] | None = None) -> list[IndexFile]:
     if not isinstance(raw, list):
         msg = "files is not a list"
         raise TypeError(msg)
-    return [
-        IndexFile(
+    seen = set() if seen is None else seen
+    files: list[IndexFile] = []
+    for f in raw:
+        file = IndexFile(
             path=str(f["path"]),
             hash=str(f["hash"]),
             size=int(f["size"]),
             mtime_ns=_opt_int(f.get("mtime_ns")),
             mode=_opt_int(f.get("mode")),
         )
-        for f in raw
-    ]
+        if file.size < 0:
+            msg = f"negative size for {file.path!r}"
+            raise ValueError(msg)
+        if file.path in seen:
+            msg = f"repeated path {file.path!r}"
+            raise ValueError(msg)
+        seen.add(file.path)
+        files.append(file)
+    return files
 
 
-def _entries(raw: object) -> list[IndexEntry]:
+def _entries(raw: object, seen: set[str] | None = None) -> list[IndexEntry]:
     if not isinstance(raw, list):
         msg = "entries is not a list"
         raise TypeError(msg)
-    return [
-        IndexEntry(
+    seen = set() if seen is None else seen
+    entries: list[IndexEntry] = []
+    for e in raw:
+        entry = IndexEntry(
             path=str(e["path"]),
             kind=str(e["kind"]),
             target=_opt_str(e.get("target")),
             mtime_ns=_opt_int(e.get("mtime_ns")),
             mode=_opt_int(e.get("mode")),
         )
-        for e in raw
-    ]
+        if entry.kind not in ("dir", "link"):
+            msg = f"unknown entry kind {entry.kind!r}"
+            raise ValueError(msg)
+        if (entry.kind == "link") != (entry.target is not None):
+            msg = f"entry {entry.path!r} of kind {entry.kind} has a bad target"
+            raise ValueError(msg)
+        if entry.path in seen:
+            msg = f"repeated path {entry.path!r}"
+            raise ValueError(msg)
+        seen.add(entry.path)
+        entries.append(entry)
+    return entries
 
 
 def parse_pointer_index(data: bytes) -> PointerDoc:
@@ -200,7 +221,7 @@ def parse_pointer_index(data: bytes) -> PointerDoc:
             created_at=_utc_naive(doc["created_at"]),
             files=_files(doc["files"]),
         )
-    except (KeyError, TypeError, AttributeError) as exc:
+    except (KeyError, TypeError, AttributeError, OverflowError) as exc:
         raise ValueError(str(exc)) from exc
 
 
@@ -208,6 +229,7 @@ def parse_snapshot_index(data: bytes) -> SnapshotDoc:
     """Parse a snapshot index object, raising ``ValueError`` when it is malformed."""
     try:
         doc = json.loads(data)
+        seen: set[str] = set()
         return SnapshotDoc(
             project_id=uuid.UUID(str(doc["project_id"])),
             version=int(doc["version"]),
@@ -220,8 +242,8 @@ def parse_snapshot_index(data: bytes) -> SnapshotDoc:
             message_id=_opt_uuid(doc.get("message_id")),
             cause=str(doc["cause"]),
             created_at=_utc_naive(doc["created_at"]),
-            files=_files(doc["files"]),
-            entries=_entries(doc.get("entries", [])),
+            files=_files(doc["files"], seen),
+            entries=_entries(doc.get("entries", []), seen),
         )
-    except (KeyError, TypeError, AttributeError) as exc:
+    except (KeyError, TypeError, AttributeError, OverflowError) as exc:
         raise ValueError(str(exc)) from exc

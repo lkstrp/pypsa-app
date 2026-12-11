@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import errno
 import os
 import stat
 import struct
@@ -17,6 +18,8 @@ GUEST_STAT_XATTR = "user.msb.override_stat"
 
 _STRUCT = struct.Struct("<5I")
 _VERSION = 1
+# What getxattr raises for a path that carries no xattr or cannot carry one.
+_NO_XATTR = frozenset({errno.ENODATA, errno.ENOTSUP, errno.ENOENT})
 # A pseudo-symlink is a file holding its target, so it is never larger than this.
 MAX_TARGET_BYTES = 4096
 
@@ -40,16 +43,27 @@ def _decode_guest_stat(raw: bytes) -> GuestStat | None:
     return GuestStat(uid=uid, gid=gid, mode=mode)
 
 
-def read_guest_stat(path: Path) -> GuestStat | None:
-    """The guest-supplied stat recorded on `path`, `None` when it carries none or off
-    Linux."""
+def read_guest_stat_strict(path: Path) -> GuestStat | None:
+    """The guest-supplied stat recorded on `path`, `None` when it carries none, is
+    gone, or off Linux. Any other `OSError` propagates."""
     if sys.platform != "linux":
         return None
     try:
         raw = os.getxattr(path, GUEST_STAT_XATTR, follow_symlinks=False)
+    except OSError as exc:
+        if exc.errno in _NO_XATTR:
+            return None
+        raise
+    return _decode_guest_stat(raw)
+
+
+def read_guest_stat(path: Path) -> GuestStat | None:
+    """The guest-supplied stat recorded on `path`, `None` when it carries none, cannot
+    be read, or off Linux."""
+    try:
+        return read_guest_stat_strict(path)
     except OSError:
         return None
-    return _decode_guest_stat(raw)
 
 
 def _decode_symlink_target(raw: bytes) -> str | None:
@@ -74,5 +88,33 @@ def guest_symlink_target(path: Path) -> str | None:
     try:
         raw = path.read_bytes()
     except OSError:
+        return None
+    return _decode_symlink_target(raw)
+
+
+def raw_link_target(path: Path, leaf_stat: os.stat_result | None = None) -> str | None:
+    """The target text of a symlink or of a microvm guest's pseudo-symlink at `path`,
+    `None` for anything else, including a path that vanished.
+
+    `leaf_stat` is the caller's `lstat` of `path`, taken here when not given. Only a
+    file small enough to hold a target is checked for the guest-stat xattr. Any
+    other `OSError`, such as an unreadable link, xattr or pseudo-link body,
+    propagates.
+    """
+    if leaf_stat is None:
+        try:
+            leaf_stat = path.lstat()
+        except FileNotFoundError:
+            return None
+    if stat.S_ISLNK(leaf_stat.st_mode):
+        return str(path.readlink())
+    if not stat.S_ISREG(leaf_stat.st_mode) or leaf_stat.st_size > MAX_TARGET_BYTES:
+        return None
+    guest_stat = read_guest_stat_strict(path)
+    if guest_stat is None or not stat.S_ISLNK(guest_stat.mode):
+        return None
+    try:
+        raw = path.read_bytes()
+    except FileNotFoundError:
         return None
     return _decode_symlink_target(raw)

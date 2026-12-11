@@ -1,11 +1,14 @@
 """A study run end to end on `slurm-ssh` over the fake ssh, rsync and slurm shims.
-Submit, stage, launch, collect and settle, no Docker."""
+Submit, stage, launch, deliver the proposal over ssh and settle, no Docker."""
 
 from __future__ import annotations
 
 import asyncio
 import os
+import shlex
 import shutil
+import sys
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
@@ -13,6 +16,7 @@ import yaml
 from sqlalchemy import select
 
 from pypsa_app.backend.models import AgentSession, RunStatus, StudyRun, User
+from pypsa_app.backend.services.projects.publish import publish_project
 from pypsa_app.backend.services.study.submit import submit_bundle
 from pypsa_app.backend.settings import settings
 from pypsa_app.backend.workdir.paths import project_dir
@@ -34,8 +38,6 @@ from tests.support.study import (
 from tests.support.users import editor_access
 
 if TYPE_CHECKING:
-    from pathlib import Path
-
     from sqlalchemy.orm import Session
 
 pytestmark = pytest.mark.skipif(
@@ -45,11 +47,7 @@ pytestmark = pytest.mark.skipif(
 
 @pytest.fixture
 def settings_overrides() -> dict[str, object]:
-    """Local mode, so outputs come home through `collect`, not a store proposal.
-
-    Server mode, the postgres leg, requires a store bucket, which routes a slurm run's
-    outputs through the site's proposal instead.
-    """
+    """Local mode, so outputs come home over the ssh courier, not the bucket."""
     return {
         "mode": "local",
         "knowledge_dir": str(FIXTURE_TREE),
@@ -87,6 +85,19 @@ def cluster(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return remote
 
 
+def _snapshot_python(directory: Path) -> Path:
+    """The cluster env's Python, running the real site step for the ssh courier."""
+    plugin = Path(__file__).resolve().parents[4] / "src" / "runner" / "plugin"
+    script = directory / "snapshot-python"
+    script.write_text(
+        "#!/bin/bash\n"
+        f'export PYTHONPATH="{plugin}${{PYTHONPATH:+:$PYTHONPATH}}"\n'
+        f'exec {shlex.quote(sys.executable)} "$@"\n'
+    )
+    script.chmod(0o755)
+    return script
+
+
 async def _run_study(
     db: Session, tmp_path: Path, remote: Path, *, layout: str | None
 ) -> tuple[Path, Path, StudyRun, list[str]]:
@@ -118,6 +129,8 @@ async def _run_study(
     )
     verify = [network.path for network in submitted.spec.verify]
     assert verify
+    # What the run job's `entry` does before launch; `terminal_run` skips it.
+    publish_project(project.id)
 
     pixi_dir = remote / ".pixi" / "bin"
     pixi_dir.mkdir(parents=True)
@@ -126,6 +139,7 @@ async def _run_study(
         pixi_dir,
         argv_log=argv_log,
         writes=dict.fromkeys(verify, "network"),
+        snapshot_python=str(_snapshot_python(tmp_path)),
     )
 
     # The run job opens its own event loop, so it drains off this one.
@@ -152,18 +166,6 @@ async def test_a_study_run_on_slurm_stages_its_config_and_settles_pass(
 ) -> None:
     workdir, argv_log, row, verify = await _run_study(
         db, tmp_path, cluster, layout=None
-    )
-
-    _assert_staged_and_run(workdir, cluster, argv_log)
-    assert all((workdir / path).is_file() for path in verify)
-    assert row.verdict == "pass"
-
-
-async def test_verify_networks_outside_the_layout_pull_come_back_through_pull_extra(
-    db: Session, tmp_path: Path, cluster: Path
-) -> None:
-    workdir, argv_log, row, verify = await _run_study(
-        db, tmp_path, cluster, layout="pull: [logs/**]\n"
     )
 
     _assert_staged_and_run(workdir, cluster, argv_log)

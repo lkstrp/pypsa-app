@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
 from .client import EntryRow, FileRow
-from .guest_stat import MAX_TARGET_BYTES, guest_symlink_target
+from .guest_stat import raw_link_target
 from .rules import holds_excluded, is_excluded, link_destination, matches_any
 
 if TYPE_CHECKING:
@@ -284,17 +284,11 @@ def _file_row(
 
 
 def _raw_link_target(entry: os.DirEntry[str]) -> str | None:
-    """The target text of a symlink or of a microvm guest's pseudo-symlink, else None.
+    """The target text of a symlink or a microvm guest's pseudo-symlink, else None.
 
-    Only a file small enough to hold a target is checked for the guest-stat xattr.
+    Takes the entry's cached `lstat`, which `_file_row` reuses.
     """
-    if entry.is_symlink():
-        return str(Path(entry.path).readlink())
-    if not entry.is_file(follow_symlinks=False):
-        return None
-    if entry.stat(follow_symlinks=False).st_size > MAX_TARGET_BYTES:
-        return None
-    return guest_symlink_target(Path(entry.path))
+    return raw_link_target(Path(entry.path), entry.stat(follow_symlinks=False))
 
 
 def _link_row(

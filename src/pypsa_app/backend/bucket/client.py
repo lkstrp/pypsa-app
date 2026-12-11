@@ -179,8 +179,12 @@ class Bucket:
                     Bucket=self.name,
                     Delete={"Objects": [{"Key": k} for k in batch], "Quiet": True},
                 )
-                if resp.get("Errors"):
-                    msg = f"the bucket refused to delete {resp['Errors'][0]['Key']}"
+                # Garage reports a missing key as NoSuchKey even in quiet mode.
+                errors = [
+                    e for e in resp.get("Errors", []) if e.get("Code") != "NoSuchKey"
+                ]
+                if errors:
+                    msg = f"the bucket refused to delete {errors[0]['Key']}"
                     raise BucketUnavailableError(msg)
         except (ClientError, BotoCoreError) as exc:
             msg = "the bucket refused a delete"

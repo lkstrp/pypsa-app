@@ -187,7 +187,7 @@ def edit_report_action(
     return AgentReportResponse.from_report(edited)
 
 
-async def start_session_run(  # noqa: PLR0913 - the run tool's own arguments
+async def start_session_run(
     db: Session,
     access: Access,
     session: AgentSession,
@@ -195,7 +195,6 @@ async def start_session_run(  # noqa: PLR0913 - the run tool's own arguments
     configfile: str,
     targets: list[str] | None,
     snakemake_args: list[str] | None,
-    pull: list[str] | None,
     backend: str | None,
 ) -> AgentRunCreatedResponse:
     """Dispatch a run in the session's project workdir, in place for a registered
@@ -214,7 +213,6 @@ async def start_session_run(  # noqa: PLR0913 - the run tool's own arguments
         workflow=workflow,
         configfile=configfile,
         snakemake_args=args,
-        pull=pull,
         agent_session_id=session.id,
     )
     run = await dispatch_run(db, access=access, backend=run_backend, params=params)

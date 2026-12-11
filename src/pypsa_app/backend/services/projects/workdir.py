@@ -14,8 +14,6 @@ from pypsa_app.backend.models import ProjectRole
 from pypsa_app.backend.schemas.project import (
     WorkdirEntryResponse,
     WorkdirListingResponse,
-    WorkdirRefreshResponse,
-    WorkdirSourceResponse,
 )
 from pypsa_app.backend.services.access.policy import require
 from pypsa_app.backend.services.projects import files
@@ -50,7 +48,7 @@ def _entry_response(entry: WorkdirEntry) -> WorkdirEntryResponse:
 
 
 def workdir_listing(db: Session, project: Project, path: str) -> WorkdirListingResponse:
-    """The immediate children of the workdir directory at `path`, backend files too."""
+    """The immediate children of the workdir directory at `path`."""
     listing = files.index(db, project, path)
     return WorkdirListingResponse(
         path=listing.path,
@@ -60,10 +58,6 @@ def workdir_listing(db: Session, project: Project, path: str) -> WorkdirListingR
                 path=e.path,
                 kind=e.kind,
                 size=e.size,
-                state=e.state,
-                source=e.source,
-                bytes_done=e.bytes_done,
-                bytes_total=e.bytes_total,
             )
             for e in listing.entries
         ],
@@ -87,7 +81,7 @@ def _refuse_escape(project: Project, path: str) -> None:
 
 
 async def workdir_file(db: Session, project: Project, path: str) -> Path:
-    """The workdir file at `path`, fetched to the hub first when it lives on a backend.
+    """The workdir file at `path`, a lazy link fetched into the hub tier first.
 
     Goes through the door for every path: a file already on the hub is served as is,
     also while a run is live. Raises a `FileStateError` for a file the hub cannot
@@ -101,26 +95,12 @@ async def workdir_file(db: Session, project: Project, path: str) -> Path:
     )
 
 
-_BLOCKING_ORDER = ("live", "too_large", "filling", "remote")
-
-
 def _directory_error(path: str, states: list[FileState]) -> None:
-    """Raise for a directory with a file the hub cannot serve yet."""
-    for blocking in _BLOCKING_ORDER:
-        group = [s for s in states if s.state == blocking]
-        if not group:
-            continue
-        first = group[0]
-        # Each file of a fill carries the fill's whole progress; count a fill once.
-        fills = list({s.fill_id: s for s in group if s.bytes_done is not None}.values())
+    """Raise for a directory under a live run."""
+    group = [s for s in states if s.state == "live"]
+    if group:
         files.raise_unless_servable(
-            replace(
-                first,
-                path=path,
-                size=sum(s.size or 0 for s in group),
-                bytes_done=sum(s.bytes_done or 0 for s in fills) if fills else None,
-                bytes_total=sum(s.bytes_total or 0 for s in fills) if fills else None,
-            )
+            replace(group[0], path=path, size=sum(s.size or 0 for s in group))
         )
 
 
@@ -129,9 +109,9 @@ async def workdir_download(
 ) -> Path | WorkdirArchive:
     """A workdir file, or a directory as an archive once every file in it is on the hub.
 
-    Both go through the door. A directory with a file the hub cannot serve answers the
-    first state that applies among live, too_large, filling and remote, with the sum
-    of the sizes; `missing` files are skipped. The workdir root is refused.
+    Both go through the door. A directory under a live run answers the live state
+    with the sum of the sizes; `missing` files are skipped. The workdir root is
+    refused.
     """
     wanted = files.normalize(path)
     if not wanted:
@@ -152,26 +132,6 @@ async def workdir_download(
     if not listed:
         files.raise_unless_servable(FileState(wanted, "missing"))
     return WorkdirArchive(posixpath.basename(wanted) or "workdir", listed)
-
-
-async def refresh_workdir(
-    db: Session, project: Project, source: str | None
-) -> WorkdirRefreshResponse:
-    """Re-index one source, or every usable source for None, and report the headers."""
-    headers = await files.refresh_sources(
-        db, project, None if source is None else [source]
-    )
-    return WorkdirRefreshResponse(
-        sources=[
-            WorkdirSourceResponse(
-                name=name,
-                run_id=h.run_id,
-                indexed_at=h.indexed_at,
-                refreshed_at=h.refreshed_at,
-            )
-            for name, h in headers.items()
-        ]
-    )
 
 
 def read_workdir_file(project: Project, path: str, limit: int) -> bytes:

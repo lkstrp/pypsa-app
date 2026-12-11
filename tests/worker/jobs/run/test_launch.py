@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import hashlib
+import uuid
 from datetime import timedelta
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
@@ -16,6 +18,7 @@ from pypsa_app.backend.errors import (
     UnprocessableError,
 )
 from pypsa_app.backend.models import (
+    Project,
     Run,
     RunJobStatus,
     RunStatus,
@@ -26,13 +29,14 @@ from pypsa_app.backend.services.runs.status import (
     REASON_BACKEND_UNREACHABLE,
     REASON_JOB_UNKNOWN,
     REASON_NONZERO_EXIT,
+    REASON_PREPARATION_FAILED,
     REASON_PROCESS_DIED,
     REASON_SUBMIT_FAILED,
 )
 from pypsa_app.backend.workdir.paths import project_dir
 from pypsa_app.worker.jobs import run as run_job
 from runner.events import SCHEMA_VERSION, JobError
-from runner.models import JobStatusResponse
+from runner.models import JobStatusResponse, TailResponse
 from tests.support.events import (
     TS,
     job_finished,
@@ -46,6 +50,7 @@ from tests.support.fakes.compute import (
     FakeComputeBackend,
     install_fake_backend,
 )
+from tests.support.git import mark_checkout
 from tests.support.settings import settings_override
 
 if TYPE_CHECKING:
@@ -169,17 +174,79 @@ async def test_mints_one_token_and_stores_only_its_hash(db: Session) -> None:
     assert row.store_token_hash == hashlib.sha256(spec.store_token.encode()).hexdigest()
 
 
-async def test_a_row_that_already_has_a_hash_is_not_re_minted(db: Session) -> None:
+async def test_a_hash_with_no_backend_job_behind_it_is_replaced(db: Session) -> None:
+    # The worker that minted it died before `create`, so its plaintext is gone.
     _enable_tokens("app.example")
     project = _project(db)
     _make_clone_dir(project)
     run = _queued_run(db, project, _backend(db), store_token_hash="a" * 64)
-    fake = _one_shot_fake()
+    fake = FakeComputeBackend(
+        statuses=[
+            NotFoundError("no job"),
+            JobStatusResponse(job_id="x", state="exited", exit_code=0),
+        ],
+    )
+    install_fake_backend(fake)
+
+    await _execute(run)
+
+    token = fake.created[0][1].store_token
+    assert token
+    db.expire_all()
+    assert (
+        db.get(Run, run.id).store_token_hash
+        == hashlib.sha256(token.encode()).hexdigest()
+    )
+
+
+@pytest.mark.parametrize(
+    "probe",
+    [
+        pytest.param(JobStatusResponse(job_id="x", state="running"), id="job-exists"),
+        pytest.param(UnavailableError("down"), id="backend-unreachable"),
+    ],
+)
+async def test_a_hash_is_kept_unless_the_backend_reports_no_job(
+    db: Session, probe: JobStatusResponse | Exception
+) -> None:
+    # A job an earlier attempt created holds the hashed token, `create` hands it back.
+    _enable_tokens("app.example")
+    project = _project(db)
+    _make_clone_dir(project)
+    run = _queued_run(db, project, _backend(db), store_token_hash="a" * 64)
+    fake = FakeComputeBackend(
+        statuses=[probe, JobStatusResponse(job_id="x", state="exited", exit_code=0)],
+    )
     install_fake_backend(fake)
 
     await _execute(run)
 
     assert fake.created[0][1].store_token is None
+    db.expire_all()
+    assert db.get(Run, run.id).store_token_hash == "a" * 64
+
+
+async def test_a_replaced_hash_follows_the_token_of_an_adopted_job(
+    db: Session,
+) -> None:
+    # The probe missed a launch still staging, and `create` handed that job back.
+    _enable_tokens("app.example")
+    project = _project(db)
+    _make_clone_dir(project)
+    run = _queued_run(db, project, _backend(db), store_token_hash="a" * 64)
+    fake = FakeComputeBackend(
+        statuses=[
+            NotFoundError("no job"),
+            JobStatusResponse(job_id="x", state="running", store_token_digest="a" * 64),
+            JobStatusResponse(job_id="x", state="exited", exit_code=0),
+        ],
+    )
+    fake.adopts = True
+    install_fake_backend(fake)
+
+    await _execute(run)
+
+    assert fake.created[0][1].store_token
     db.expire_all()
     assert db.get(Run, run.id).store_token_hash == "a" * 64
 
@@ -674,3 +741,113 @@ async def test_transient_tail_error_on_the_exited_tick_retries_not_abandons(
     assert fake.cancelled == []
     log_text = storage.read_console_tail(run.id, 1 << 20)
     assert log_text == "the-full-line\n"
+
+
+# --- preparation ---------------------------------------------------------
+
+
+async def test_missing_clone_fails_preparation_before_any_create_call(
+    db: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project = _project(db)
+    backend_row = _backend(db)
+    run = _queued_run(db, project, backend_row)
+    fake = FakeComputeBackend(
+        [JobStatusResponse(job_id="x", state="exited", exit_code=0)]
+    )
+    install_fake_backend(fake)
+
+    with pytest.raises(run_job.PreparationError):
+        await _execute(run)
+
+    assert fake.created == []
+    db.expire_all()
+    row = db.get(Run, run.id)
+    assert row.status is RunStatus.FAILED
+    assert row.status_reason == REASON_PREPARATION_FAILED
+
+
+# --- the project pin -------------------------------------------------------
+
+
+async def test_a_run_never_moves_the_project_pin(db: Session, tmp_path: Path) -> None:
+    project = _project(db, workflow_sha="sha1")
+    _make_clone_dir(project)
+    backend_row = _backend(db)
+
+    second = _queued_run(db, project, backend_row)
+    fake2 = FakeComputeBackend(
+        [JobStatusResponse(job_id="x", state="exited", exit_code=0, git_sha="sha2")]
+    )
+    install_fake_backend(fake2)
+    await _execute(second)
+    db.expire_all()
+    assert db.get(Project, project.id).workflow_sha == "sha1"
+
+    reg_dir = tmp_path / "registered"
+    mark_checkout(reg_dir)
+    reg_project = _project(db, path=str(reg_dir), workflow_sha="pinned")
+    reg_run = _queued_run(db, reg_project, backend_row, workflow=str(reg_dir))
+    fake3 = FakeComputeBackend(
+        [JobStatusResponse(job_id="x", state="exited", exit_code=0, git_sha="sha3")]
+    )
+    install_fake_backend(fake3)
+    await _execute(reg_run)
+    db.expire_all()
+    assert db.get(Project, reg_project.id).workflow_sha == "pinned"
+
+
+# --- _drain: byte-limit vs character-limit -----------------------------------
+
+
+class _ByteMismatchTailBackend:
+    """A `.tail`-only stub whose chunks are scripted by encoded byte length, so a
+    full-limit chunk of multi-byte UTF-8 has fewer characters than `TAIL_LIMIT`.
+    """
+
+    def __init__(self, chunks: list[str]) -> None:
+        self._chunks = chunks
+        self.calls = 0
+
+    async def tail(
+        self, job_id: str, workdir: str, stream: str, offset: int, limit: int = 65536
+    ) -> TailResponse:
+        text = self._chunks[self.calls]
+        self.calls += 1
+        consumed = len(text.encode("utf-8"))
+        return TailResponse(
+            stream=stream,
+            offset=offset,
+            next_offset=offset + consumed,
+            data=text,
+            exited=False,
+        )
+
+
+async def test_drain_measures_consumed_bytes_not_characters() -> None:
+    """A chunk that consumed exactly `TAIL_LIMIT` bytes must not read as a short final
+    chunk, or a multi-chunk backlog loses its remainder.
+    """
+    # Each "é" is 2 UTF-8 bytes, so this is exactly TAIL_LIMIT bytes but only
+    # half as many characters.
+    first = "é" * (run_job.TAIL_LIMIT // 2)
+    second = "tail-remainder"
+    backend = _ByteMismatchTailBackend([first, second])
+    spec = run_job.RunSpec(
+        run_id=uuid.uuid4(),
+        project_id=uuid.uuid4(),
+        backend_id=uuid.uuid4(),
+        backend_name="b",
+        workdir=Path("/tmp/does-not-matter"),
+        in_place=False,
+        workflow_url="https://example.invalid/wf.git",
+        configfile=None,
+        snakemake_args=None,
+        keep=[],
+    )
+
+    text, offset = await run_job._drain(backend, spec, "console", 0)
+
+    assert text == first + second
+    assert backend.calls == 2
+    assert offset == len(first.encode("utf-8")) + len(second.encode("utf-8"))

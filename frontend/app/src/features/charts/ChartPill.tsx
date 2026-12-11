@@ -6,7 +6,7 @@
  * same seam `MapPalette`/`MoreEditor` use.
  *
  * `actions.edit` is the report-only bundle: Delete only renders when it's present, so a
- * read-only mount (a bare view-only action bar) gets Download, Open on map and Fullscreen only.
+ * read-only mount (a bare view-only action bar) gets Download and Fullscreen only.
  * `actions.extra` is the surface-specific trailing slot, rendered between Fullscreen and
  * Delete.
  *
@@ -64,8 +64,6 @@ export interface ChartPillActions {
   }
   /** Trailing surface-specific buttons, rendered between Fullscreen and Delete (chat). */
   extra?: ReactNode
-  /** Map actions rendered before Fullscreen, each mount gating its own. */
-  mapActions?: ReactNode
 }
 
 function EditDirective({
@@ -239,8 +237,6 @@ export function ChartPill({
           <FileSpreadsheet />
         </IconButton>
       )}
-
-      {actions.mapActions}
 
       <IconButton
         label="Fullscreen"

@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from typing import Protocol
 
 from runner.calls.call import Call, ExecResult
-from runner.calls.locks import WorkdirLocks
+from runner.calls.locks import LEASES, WorkdirLocks
 from runner.calls.policy import MountPolicy
 from runner.errors import WorkdirReadonlyError
 
@@ -203,7 +203,7 @@ class LocalExecutor:
         """
         _check_exec(call.policy)
         resolved_cwd = call.cwd.resolve()
-        async with self._locks.lock(resolved_cwd):
+        async with LEASES.call(resolved_cwd), self._locks.lock(resolved_cwd):
             gen = self._stream_locked(call)
             async with contextlib.aclosing(gen):
                 async for item in gen:

@@ -52,7 +52,7 @@ def world(local_world) -> tuple[Session, Project, Bucket]:
 def _cluster(db: Session, project: Project, state: object = "none", **run: object):
     fake = install_fake_backend(FakeComputeBackend([EXITED], shares_storage=False))
     fake.proposal_state = state  # type: ignore[assignment]
-    return fake, _queued_run(db, project, _backend(db), pull=["results/**"], **run)
+    return fake, _queued_run(db, project, _backend(db), **run)
 
 
 def _proposal_jobs(db: Session, run: Run, kind: str = "proposal") -> list[Job]:
@@ -66,7 +66,7 @@ def _proposal_jobs(db: Session, run: Run, kind: str = "proposal") -> list[Job]:
     )
 
 
-async def test_store_mode_finalize_never_collects_or_indexes(
+async def test_store_mode_finalize_delivers_the_proposal(
     world,
 ) -> None:
     db, project, _bkt = world
@@ -74,8 +74,6 @@ async def test_store_mode_finalize_never_collects_or_indexes(
 
     await _execute(run)
 
-    assert fake.collected == []
-    assert fake.index_calls == 0
     assert [p[0] for p in fake.proposals] == [str(run.id)]
     assert fake.created[0][1].site_store is not None
     assert fake.created[0][1].site_store.project_id == str(project.id)
@@ -194,16 +192,85 @@ async def test_a_failed_pre_launch_publish_fails_the_run(world) -> None:
     assert fake.created == []
 
 
+@pytest.fixture
+def local_hub(store_env) -> tuple[Session, Project]:
+    db, _user, project = store_env
+    return db, project
+
+
 @pytest.mark.parametrize("settings_overrides", [{"mode": "local"}])
-async def test_without_a_bucket_collect_still_runs(local_world) -> None:
-    db, project, _bkt = local_world
+async def test_a_local_cluster_run_couriers_over_ssh(local_hub) -> None:
+    db, project = local_hub
+    project.model_id = "pypsa-eur"
+    db.commit()
     fake, run = _cluster(db, project, "delivered")
 
     await _execute(run)
 
-    assert len(fake.collected) == 1
-    assert fake.proposals == []
-    assert fake.created[0][1].site_store is None
+    site_store = fake.created[0][1].site_store
+    assert site_store is not None
+    assert site_store.courier == "ssh"
+    assert site_store.retrieved
+
+
+@pytest.mark.parametrize("settings_overrides", [{"mode": "local"}])
+def test_a_local_run_publishes_before_launch(local_hub) -> None:
+    db, project = local_hub
+    put_file(project, "uploads/first.csv", b"1\n")
+    hub.publish_project(project.id)
+    put_file(project, "uploads/in.csv", b"1\n")
+    fake, run = _cluster(db, project)
+    published_at_create: list[bool] = []
+    real_create = fake.create
+
+    async def create(job_id, spec):
+        db.expire_all()
+        published_at_create.append("uploads/in.csv" in current_files(db, project.id))
+        return await real_create(job_id, spec)
+
+    fake.create = create  # type: ignore[method-assign]
+
+    run_job.entry(run.id)
+
+    assert published_at_create == [True]
+
+
+async def test_a_server_run_couriers_over_the_bucket(world) -> None:
+    db, project, _bkt = world
+    fake, run = _cluster(db, project, "delivered")
+
+    await _execute(run)
+
+    assert fake.created[0][1].site_store.courier == "bucket"
+
+
+async def test_a_refused_pull_leaves_the_run_unpublished_with_a_proposal_job(
+    store_env,
+) -> None:
+    from tests.support.fakes.compute import FakePullMirror
+
+    db, _user, project = store_env
+    fake, run = _cluster(db, project)
+    fake.pull_mirror = FakePullMirror(
+        {
+            "project_id": str(project.id),
+            "run_id": str(run.id),
+            "base_version": 0,
+            "bundle_hash": None,
+            "refs_digest": "a" * 64,
+            "origin_url": None,
+            "pinned_ref": None,
+            "files": [{"path": "a.txt", "hash": "c" * 64, "size": 1}],
+            "blobs": [],
+        }
+    )
+
+    await _execute(run)
+
+    db.expire_all()
+    row = db.get(Run, run.id)
+    assert (row.status, row.published) == (RunStatus.COMPLETED, False)
+    assert len(_proposal_jobs(db, run)) == 1
 
 
 async def test_a_settled_run_keeps_its_console_log_in_the_bucket(world) -> None:
@@ -211,7 +278,7 @@ async def test_a_settled_run_keeps_its_console_log_in_the_bucket(world) -> None:
     install_fake_backend(
         FakeComputeBackend([EXITED], console=["hello\nworld\n"], shares_storage=False)
     )
-    run = _queued_run(db, project, _backend(db), pull=["results/**"])
+    run = _queued_run(db, project, _backend(db))
 
     await _execute(run)
 
@@ -230,7 +297,7 @@ async def test_a_failed_log_upload_leaves_the_run_settled(
     install_fake_backend(
         FakeComputeBackend([EXITED], console=["x\n"], shares_storage=False)
     )
-    run = _queued_run(db, project, _backend(db), pull=["results/**"])
+    run = _queued_run(db, project, _backend(db))
 
     def boom(*_a: object, **_k: object) -> None:
         msg = "bucket down"

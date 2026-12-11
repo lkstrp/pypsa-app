@@ -33,33 +33,41 @@ test("an input layer draws a choropleth of the uploaded regions", async ({ page,
   })
   expect(upload.status(), await upload.text()).toBe(201)
 
-  const entry = await request.post(
-    `/api/v1/projects/${projectId}/boards/map/entries?scope_id=${projectId}`,
-    {
-      data: {
-        title: "Regional demand",
-        definition: {
-          source: "geometry",
-          form: "choropleth",
-          files: [REGIONS_PATH],
-          query: { value: "demand", unit: "MW" },
-        },
+  const created = await request.post("/api/v1/maps/", {
+    data: {
+      project_id: projectId,
+      name: "Regional demand",
+      spec: {
+        version: 1,
+        layers: [
+          {
+            id: "regions",
+            type: "geometry",
+            name: "Regional demand",
+            source: { kind: "file", path: REGIONS_PATH },
+            params: { form: "choropleth", query: { value: "demand", unit: "MW" } },
+          },
+        ],
       },
     },
-  )
-  expect(entry.status(), await entry.text()).toBe(200)
+  })
+  expect(created.status(), await created.text()).toBe(201)
+  const { id: mapId } = (await created.json()) as { id: string }
 
   await page.addInitScript(() => {
     window.localStorage.setItem("pypsa-basemap", '{"state":{"basemap":"none"},"version":0}')
     window.localStorage.setItem("pypsa-dev-banner-dismissed", "1")
   })
 
-  await page.goto(`/projects/${projectId}/map`)
-  // The layer panel is a sheet that starts closed on this narrow stage.
-  await page.getByRole("button", { name: "Show layers" }).click()
-  const row = page.getByRole("listitem").filter({ hasText: "Regional demand" })
-  await expect(row.getByText("MW", { exact: true })).toBeVisible({ timeout: 60_000 })
-  await page.getByRole("button", { name: "Close layers" }).click()
+  // The map idles on the empty basemap before the layer arrives, so wait for its render first.
+  const rendered = page.waitForResponse(
+    (r) => r.url().endsWith("/api/v1/maps/layers/render") && r.request().method() === "POST",
+    { timeout: 60_000 },
+  )
+  await page.goto(`/projects/${projectId}/maps/${mapId}`)
+  const render = await rendered
+  expect(render.status(), await render.text()).toBe(200)
+  expect(((await render.json()) as { state: string }).state).toBe("ready")
   const mapRoot = page.locator('[data-map-idle="true"]')
   await expect(mapRoot).toBeVisible({ timeout: 45_000 })
 

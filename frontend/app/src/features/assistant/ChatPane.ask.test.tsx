@@ -311,8 +311,30 @@ describe("ChatPane ask cards", () => {
       })
     })
 
-    it("shows Continue for a lone single choice once Other has text", async () => {
+    const noDefault = {
+      ...choice,
+      options: (choice as Extract<Question, { kind: "choice" }>).options.map((o) => ({
+        ...o,
+        default: false,
+      })),
+    } as Question
+
+    it("sends a lone single choice's pre-selected default on Continue", async () => {
       start({ messages: [prompt, askMessage([choice])] })
+      expect(await screen.findByRole("radio", { name: /Europe/ })).toBeChecked()
+      await userEvent.click(screen.getByRole("button", { name: "Continue" }))
+      const [body] = await sent()
+      expect(body).toMatchObject({ answers: [{ question_id: "q1", values: ["eu"] }] })
+    })
+
+    it("shows no Continue on a lone single choice without a default", async () => {
+      start({ messages: [prompt, askMessage([noDefault])] })
+      expect(await screen.findByRole("radio", { name: /Europe/ })).not.toBeChecked()
+      expect(screen.queryByRole("button", { name: "Continue" })).toBeNull()
+    })
+
+    it("shows Continue for a lone single choice once Other has text", async () => {
+      start({ messages: [prompt, askMessage([noDefault])] })
       const other = await screen.findByPlaceholderText("Other…")
       expect(screen.queryByRole("button", { name: "Continue" })).toBeNull()
       await userEvent.type(other, "France")

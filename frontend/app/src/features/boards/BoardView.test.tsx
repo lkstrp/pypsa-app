@@ -351,7 +351,7 @@ describe("BoardView on a run", () => {
     expect(screen.getByText(/as this run's config names them/i)).toBeInTheDocument()
   })
 
-  it("shows progress for a figure whose file is filling", async () => {
+  it("shows progress for a figure whose file a run holds live", async () => {
     setup()
     http.route(
       RUN_BOARD_PATH,
@@ -362,16 +362,16 @@ describe("BoardView on a run", () => {
     http.route(
       "/api/v1/charts/render",
       {
-        detail: "filling",
-        state: "filling",
+        detail: "live",
+        state: "live",
         path: "inputs/lines.geojson",
-        bytes_done: 1024,
-        bytes_total: 4096,
       },
       409,
     )
     mountRun()
-    expect(await screen.findByRole("status")).toHaveTextContent("Fetching inputs/lines.geojson")
-    expect(screen.getByRole("progressbar")).toBeInTheDocument()
+    expect(await screen.findByRole("status")).toHaveTextContent(
+      "A run is live; inputs/lines.geojson is not settled",
+    )
+    expect(screen.queryByRole("progressbar")).toBeNull()
   })
 })

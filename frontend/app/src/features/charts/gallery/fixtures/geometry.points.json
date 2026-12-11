@@ -136,6 +136,9 @@
   "key": "4e8c0506cf0db1bc",
   "kind": "geometry",
   "name": "mw",
+  "numeric": [
+   "mw"
+  ],
   "simplified": null,
   "value": "mw"
  },

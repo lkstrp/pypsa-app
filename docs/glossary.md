@@ -12,7 +12,9 @@ snapshots that list them. In server mode the store lives in the bucket. The layo
 ## Bucket
 
 The S3-compatible object bucket that holds the store. A server deployment requires one. Local
-mode has none, so it keeps no snapshots and runs on the older stage and collect path.
+mode has none: the hub is the store, with a disk tier under `STORE_DIR`, and an SSH courier moves
+the objects a cluster lacks to it and a run's new objects back
+([the SSH courier](backends.md#without-a-bucket-the-ssh-courier)).
 
 ## Site tier
 

@@ -1,8 +1,8 @@
 # Maps
 
-Three surfaces draw a map: the network tab's Map section, the project's Map tab and the "Open on
-map" dialog. They share one look, one hover card style and one basemap pick. The figures that go on the map are
-charts: see [charts.md](charts.md).
+Two surfaces draw a map: the network tab's Map section and the project's map documents. They share
+one look, one hover card style and one basemap pick. Grid and geometry layers draw the same way as
+the grid and geometry charts: see [charts.md](charts.md).
 
 ## The network's Map section
 
@@ -29,8 +29,9 @@ restores the view. The picked buses and branch do not.
 
 ### Open as map
 
-Saved maps, where a network opens as the only layer of its own map, are not available yet. The
-preview's "Open as map" button arrives with them.
+"Open as map" on the preview's toolbar creates a map document named after the network, with the
+network as its only layer, carrying the preview's encoding and committed clock, and opens it. Only
+project editors see the button.
 
 ## Network layers
 
@@ -55,8 +56,8 @@ Clicking a bus or branch opens the inspector at the right: one bus, one branch, 
 multi-bus selection, with a "Show in tables" jump. The inspector names the layer the element
 belongs to. Escape or the close button clears the selection.
 
-On a map that holds network layers, a click on an element makes its layer the active one. Lasso, Search buses and clearing the selection
-act on the active layer only. A map has one selection: switching the active layer clears the
+A click on an element makes its layer the active one. Lasso, Search buses and clearing the
+selection act on the active layer only. A map has one selection: switching the active layer clears the
 previous layer's picks.
 
 ## The map clock
@@ -70,67 +71,90 @@ Week, Day, Snapshot); Play steps through them. The axis is the merged timestamps
 time-varying layers, so hiding a layer takes it out of the axis. The strip only shows while a
 visible layer varies in time.
 
-A layer with no data at the clock's time draws its nearest snapshot instead. Its row in the layers
-panel is dimmed, with the tooltip "No data at <time>, showing <nearest>", and the inspector and
+A map document saves its clock when you set it, as it saves the camera; the tab's `t` overrides the
+saved clock while it is set.
+
+A layer with no data at the clock's time draws its nearest snapshot instead. Its row in the Layers
+pane is muted, with a mark whose tooltip says "No data at <time>, showing <nearest>", and the inspector and
 legend card say "showing <nearest>" while that layer is selected.
 
-## The project Map tab
+## Map documents
 
-The Map tab stacks input layers, grids and geometries, over the basemap. It starts empty.
+A project's maps are stored documents: each has a name, is shared with everyone in the project and
+is listed under **Maps** in the sidebar. Opening one opens it in a Map tab; the tab title carries
+the map's name.
 
-### Add to map
+The **+** on the Maps header creates "Untitled map" and opens it with the name ready to edit
+(Enter or leaving the field saves, Escape cancels). Names may repeat. A map's row menu has
+Rename, Duplicate (named "<name> copy") and Delete, which asks first. With no maps the section
+shows "No maps yet · New map". An empty map shows an **Add a layer** button in its centre.
 
-"Add to map" sits on the pill of a grid, geometry or capacity-map figure in a chat message, on a run's Inputs
-board and on a report chart. It places the figure on the project's map; pressed again it takes the
-figure off. The first add opens the Map tab in the background. Only project editors can add or
-remove layers; for viewers the button is disabled.
+A map is a stack of layers over the basemap. Only project editors can create, change or delete
+maps; viewers can open and look at them.
 
-### The layer panel
+### The Layers pane
 
-The panel lists the layers top-first. Each row has:
+While a Map tab is active, the sidebar shows a Layers pane below the explorer, with its own
+scrolling and a draggable divider. Rows are listed top-first, each with a type icon and the layer
+name. Editors also get an eye to hide or show it and, on hover, a grip to reorder and a **...** menu
+with Rename, Duplicate, Mark as seen or Repair, and Remove; viewers get read-only rows. A hidden
+layer is muted.
 
-- an eye to hide or show the layer;
-- the title over the figure's file name, which collapses the row;
-- an opacity slider;
-- the legend, or a state line while the file is not ready yet (the tab polls until it is);
-- where the figure came from.
+The selected row is the map's active layer. Clicking a feature on the canvas picks the topmost
+element and selects its layer. Hovering the map shows one block per layer under the cursor.
 
-Editors also get a grip to reorder (drag, or the arrow keys on the focused grip) and a remove
-button. The pill's **Fit** frames the layers, and its Layers button reopens the panel once closed.
+A row shows at most one status icon: a dot for "Source changed", a warning icon for "Source
+missing", or the clock note above. The tooltip explains each. A network layer's source is its
+record: a re-run or re-upload counts as a change, and a deleted network as missing.
 
-Hovering the map shows one block per layer under the cursor, each headed by its title and file.
+### Adding a layer
 
-On a narrow frame the panel is a sheet instead: it starts closed and opens from the pill's Layers
-button.
+The **+** in the Layers pane opens a searchable list of sources, grouped Networks, Run files and
+Project files. Picking one adds a layer on top, selected, with the layer type inferred from the
+source (a GeoTIFF or gridded NetCDF file becomes a grid, a GeoJSON file a geometry, a network a
+capacity map) and opens the properties sheet. There is no type prompt; change the type later on
+the sheet's Data tab, where a network can also become a network layer.
+
+### The properties sheet
+
+The sheet at the right of the tab shows the selected layer, in two tabs:
+
+- **Style** has a compact legend on top, the controls of the layer type in small sections
+  (a grid's band, colormap and range; a geometry's form and value; a capacity map's bus carrier,
+  carriers and metric; a network layer's encoding) and the layer's opacity.
+- **Data** shows the source, lets you change the layer type among those that accept the source,
+  and holds the source actions below.
+
+While the sheet is closed, one collapsible legend card for the selected layer sits on the canvas;
+a network layer shows its own legend card with carrier swatches instead.
+On a narrow frame the sheet overlays the map.
+
+### Source changed and repair
+
+A layer remembers a hash of its source when it is saved. If the source file changes afterwards the
+row gets a dot and the Data tab says "Source changed since this map was saved". **Mark as seen**
+(there and in the row menu) stores the current hash and clears the dot.
+
+If the source is gone, the row is muted with a warning icon and the layer is not drawn; its
+settings stay. **Repair...** (row menu and Data tab) opens the picker filtered to sources the
+layer's type accepts and swaps the source in place. Nothing interrupts opening a map.
 
 ### URL state
 
-The tab keeps its state in the URL, so shared links stay valid:
+The tab keeps its camera (`cam`) and its clock (`t`) in the URL, so a shared link opens on the same
+view and moment. Layers, their order, visibility and settings are part of the stored map, not the
+URL.
 
-| Field | Holds |
-| --- | --- |
-| `cam` | the camera |
-| `off` | the hidden layers |
-| `alpha` | per-layer opacity |
-| `panel` | whether the panel is open |
+`t` is the clock: `all`, or a step and a point in time such as `D:2020-01-02T00:00:00.000Z`, or
+`snapshot:12` for a network without timestamps. Links with an older `t` open on All.
 
 On a network tab's Map section the fields are `carrier`, `size`, `width`, `buscolor`, `branchcolor`,
 `buscmap`, `branchcmap`, `flow`, `pie`, `split`, `scale`, `hidden`, `hiddencarriers`, `geometry`,
 `v` (the camera) and `t` (the clock).
 
-`t` is the clock: `all`, or a step and a point in time such as `D:2020-01-02T00:00:00.000Z`, or
-`snapshot:12` for a network without timestamps. Links with an older `t` open on All.
-
-## Open on map
-
-"Open on map" on a figure's pill opens a full-size dialog with that one figure over the basemap. It
-uses the same palette, hover and panel as the Map tab, but its single layer row is read-only: an
-opacity slider and the legend, with no eye, reorder or remove. Its state is not saved and nothing
-is added to the project's map.
-
 ## Basemap
 
 Every map's basemap menu offers Light, Dark and None. Until you pick, the basemap follows the app
-theme. The pick is stored in the browser and is one choice for all three surfaces. The Light and
+theme. The pick is stored in the browser and is one choice for both surfaces. The Light and
 Dark tiles come from the deployment's configured map styles; where one is not configured the
 basemap draws a plain ground.

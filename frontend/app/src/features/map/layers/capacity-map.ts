@@ -10,7 +10,8 @@ import {
 } from "@/features/charts/geo-style"
 import { chartPalette, type ChartPalette } from "@/features/charts/palette"
 import { parseColor } from "@/lib/registry/colour"
-import { chartLoad } from "./chart-query"
+import { layerLoad } from "./chart-query"
+import { CapacityMapControls } from "./controls/CapacityMapControls"
 import type { BuiltLayer, LayerType } from "./contract"
 import { emptyScene, hoverValue } from "./geo-parts"
 import type { LegendItem } from "./presentation"
@@ -91,8 +92,10 @@ export const capacityMapType: LayerType<CapacityMapParams, GeoPayload> = {
   label: "Capacity map",
   source: networkSource,
   params: capacityMapParams,
+  Controls: CapacityMapControls,
+  accepts: (source) => source.kind === "network",
   load: (source, params, ctx) =>
-    chartLoad<GeoPayload>({ type: "capacity_map", source, params }, ctx),
+    layerLoad<GeoPayload>({ type: "capacity_map", source, params }, ctx),
   build(payload, _params, ctx) {
     if (payload.data.kind !== "geo")
       throw new Error(`capacity map layer got a ${payload.data.kind} payload`)

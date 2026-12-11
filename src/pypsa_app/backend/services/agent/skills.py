@@ -19,7 +19,7 @@ from pypsa_app.backend.models import (
 )
 from pypsa_app.backend.schemas.agent import LOAD_TOOL_NAME, SKILL_NAMES, STUDY_SKILL
 from pypsa_app.backend.services.access.policy import Access, require
-from pypsa_app.backend.services.networks.records import optional_network
+from pypsa_app.backend.services.networks.scan import scan
 from pypsa_app.backend.services.study.lifecycle import (
     latest_study_of,
     mark_closed,
@@ -142,7 +142,13 @@ def close_study_for_run(
     solved = next(
         (entry["path"] for entry in row.verify if entry["stage"] == "solved"), None
     )
-    if solved is None or optional_network(project, solved) is None:
+    # A verify path names the workflow's file; its record sits beside it, so match
+    # the listing on either path, as the delivery monitor does.
+    ready = solved is not None and any(
+        entry.state == "ready" and solved in (entry.path, entry.source_path)
+        for entry in scan(db, project, live=True).entries
+    )
+    if not ready:
         msg = "the run's solved verify network is not a ready record"
         raise ConflictError(msg)
     close_study(db, run)

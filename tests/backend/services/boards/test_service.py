@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import os
 import shutil
 import uuid
@@ -15,21 +14,18 @@ from sqlalchemy import select
 from pypsa_app.backend.errors import ForbiddenError, NotFoundError, UnprocessableError
 from pypsa_app.backend.models import BoardEntry, ProjectRole, Run, RunStatus
 from pypsa_app.backend.schemas.boards import (
-    AddEntry,
     PlaceDefinition,
     PlaceEntry,
     PlaceItem,
 )
 from pypsa_app.backend.services import boards
 from pypsa_app.backend.services.boards.merge import fingerprint
-from pypsa_app.backend.services.charts.bind import bind, materialize
 from pypsa_app.backend.services.charts.catalogue import ENTRIES
 from pypsa_app.backend.services.charts.definition import parse_definition
 from pypsa_app.backend.workdir.paths import project_dir
-from tests.support.door import add_live_run, index_remote
+from tests.support.door import add_pypsa_eur_run
 from tests.support.networks import (
     add_project_record,
-    add_record_network,
     example_network,
     solved,
     stamp_record,
@@ -40,11 +36,9 @@ from tests.support.workdir import put_file
 if TYPE_CHECKING:
     from sqlalchemy.orm import Session
 
-    from pypsa_app.backend.models import Project
     from pypsa_app.backend.schemas.boards import Board, BoardFigure
     from pypsa_app.backend.schemas.charts import ChartDefinition
     from pypsa_app.backend.services.access.policy import Access
-    from tests.support.fakes.compute import FakeComputeBackend
     from tests.support.networks import RecordedNetwork
 
 
@@ -529,7 +523,7 @@ def test_a_missing_file_is_a_404_naming_item_and_path_and_writes_nothing(
 
 
 def test_a_file_a_live_run_may_still_write_is_accepted(run_scope: RunScope) -> None:
-    add_live_run(run_scope.db, run_scope.project)
+    add_pypsa_eur_run(run_scope.db, run_scope.project)
 
     run_scope.place(PlaceDefinition(definition=grid("far/x.nc")))
 
@@ -585,36 +579,6 @@ def test_the_run_version_follows_a_bound_file_bytes(run_scope: RunScope) -> None
 
     assert same_bytes == before
     assert after != before
-
-
-def test_the_run_version_changes_when_a_remote_file_arrives(
-    door: tuple[Session, Project, FakeComputeBackend],
-) -> None:
-    db, project, fake = door
-    run = Run(
-        id=uuid.uuid4(),
-        project_id=project.id,
-        workflow="wf",
-        status=RunStatus.COMPLETED,
-    )
-    db.add(run)
-    db.commit()
-    editor = editor_access(project)
-    asyncio.run(index_remote(db, project, fake, {"far.nc": b"x" * 9}))
-    boards.place_charts(
-        db,
-        editor,
-        "run",
-        str(run.id),
-        [PlaceDefinition(definition=grid("far.nc"))],
-        None,
-    )
-    before = boards.board(db, editor, "run", str(run.id)).version
-
-    definition = grid("far.nc")
-    asyncio.run(materialize(db, project, bind(db, project, definition)))
-
-    assert boards.board(db, editor, "run", str(run.id)).version != before
 
 
 def test_a_run_the_project_does_not_have_is_a_404(
@@ -755,236 +719,6 @@ def test_on_a_run_board_a_row_id_resolves_and_a_slug_is_a_404(
     with pytest.raises(NotFoundError):
         run_scope.place(PlaceEntry(entry=FOLDED))
     assert len(run_scope.rows()) == 1
-
-
-class MapScope(RunScope):
-    """The same project, read as its map board."""
-
-    def __init__(self, db: Session) -> None:
-        super().__init__(db)
-        self.map_id = str(self.project.id)
-
-    def board(self, access: Access | None = None, scope_id: str | None = None) -> Board:
-        return boards.board(
-            self.db, access or self.editor, "map", scope_id or self.map_id
-        )
-
-    def add(
-        self,
-        definition: ChartDefinition,
-        title: str = "Layer",
-        access: Access | None = None,
-        scope_id: str | None = None,
-    ) -> Board:
-        return boards.add_entry(
-            self.db,
-            access or self.editor,
-            "map",
-            scope_id or self.map_id,
-            AddEntry(definition=definition, title=title),
-        )
-
-    def order(self, ids: list[str], access: Access | None = None) -> Board:
-        return boards.reorder(self.db, access or self.editor, "map", self.map_id, ids)
-
-
-@pytest.fixture
-def map_scope(db: Session) -> MapScope:
-    return MapScope(db)
-
-
-def table() -> ChartDefinition:
-    return parse_definition(
-        {
-            "source": "table",
-            "files": ["data/a.csv"],
-            "query": {"variable": "cost", "x": "technology"},
-        }
-    )
-
-
-def test_an_empty_map_board_is_named_map(map_scope: MapScope) -> None:
-    board = map_scope.board()
-
-    assert (board.scope_kind, board.scope_id) == ("map", map_scope.map_id)
-    assert board.name == "Map"
-    assert board.figures == []
-
-
-def test_adding_a_layer_stores_it_titled_with_origin_added(
-    map_scope: MapScope,
-) -> None:
-    put_file(map_scope.project, "data/a.csv")
-
-    board = map_scope.add(grid("data/a.csv"), title="Buses")
-
-    [figure] = board.figures
-    assert (figure.title, figure.origin) == ("Buses", "added")
-    [row] = map_scope.rows()
-    assert (row.title, row.origin.value) == ("Buses", "added")
-
-
-def test_adding_the_same_layer_again_is_a_no_op(map_scope: MapScope) -> None:
-    put_file(map_scope.project, "data/a.csv")
-    first = map_scope.add(grid("data/a.csv"), title="Buses")
-
-    again = map_scope.add(grid("data/a.csv"), title="Other title")
-
-    assert again == first
-    assert len(map_scope.rows()) == 1
-
-
-def test_a_table_chart_and_a_network_chart_are_refused(
-    map_scope: MapScope, scope: Scope
-) -> None:
-    put_file(map_scope.project, "data/a.csv")
-
-    with pytest.raises(UnprocessableError, match="map layer"):
-        map_scope.add(table())
-    with pytest.raises(UnprocessableError, match="map layer"):
-        map_scope.add(scope.figure(FOLDED).definition)
-    assert map_scope.rows() == []
-
-
-def test_a_missing_layer_file_is_a_404(map_scope: MapScope) -> None:
-    with pytest.raises(NotFoundError):
-        map_scope.add(grid("data/nope.csv"))
-
-
-def test_a_foreign_map_scope_id_is_a_404(map_scope: MapScope, db: Session) -> None:
-    other = MapScope(db)
-
-    with pytest.raises(NotFoundError, match="Map"):
-        map_scope.board(scope_id=other.map_id)
-    with pytest.raises(NotFoundError):
-        map_scope.add(grid(), scope_id=other.map_id)
-
-
-def add_two(map_scope: MapScope) -> list[str]:
-    put_file(map_scope.project, "data/a.csv")
-    put_file(map_scope.project, "data/b.csv")
-    map_scope.add(grid("data/a.csv"), title="A")
-    board = map_scope.add(grid("data/b.csv"), title="B")
-    return [f.entry_id for f in board.figures]
-
-
-def test_reorder_rewrites_positions(map_scope: MapScope) -> None:
-    first, second = add_two(map_scope)
-
-    board = map_scope.order([second, first])
-
-    assert [f.title for f in board.figures] == ["B", "A"]
-    assert [str(r.id) for r in map_scope.rows()] == [second, first]
-    assert [r.position for r in map_scope.rows()] == [0, 1]
-
-
-def test_reorder_ignores_an_appended_row_the_board_does_not_draw(
-    map_scope: MapScope,
-) -> None:
-    first, second = add_two(map_scope)
-    hidden = next(r for r in map_scope.rows() if str(r.id) == first)
-    hidden.definition = None
-    hidden.fingerprint = None
-    map_scope.db.commit()
-
-    board = map_scope.order([second])
-
-    assert [f.entry_id for f in board.figures] == [second]
-
-
-def test_a_partial_or_foreign_order_is_a_422(map_scope: MapScope) -> None:
-    first, second = add_two(map_scope)
-
-    for ids in ([first], [first, first], [first, second, "x"], [first, "x"]):
-        with pytest.raises(UnprocessableError):
-            map_scope.order(ids)
-    assert [str(r.id) for r in map_scope.rows()] == [first, second]
-
-
-def test_remove_deletes_a_map_layer(map_scope: MapScope) -> None:
-    first, _ = add_two(map_scope)
-
-    board = boards.remove_entry(
-        map_scope.db, map_scope.editor, "map", map_scope.map_id, first
-    )
-
-    assert [f.title for f in board.figures] == ["B"]
-    assert len(map_scope.rows()) == 1
-
-
-def test_the_map_version_follows_a_bound_file_state(map_scope: MapScope) -> None:
-    path = put_file(map_scope.project, "data/a.csv", b"one")
-    map_scope.add(grid("data/a.csv"))
-    before = map_scope.board().version
-
-    path.write_bytes(b"three")
-
-    assert map_scope.board().version != before
-
-
-def test_a_viewer_reads_the_map_but_cannot_add_or_reorder(
-    map_scope: MapScope,
-) -> None:
-    put_file(map_scope.project, "data/a.csv")
-    map_scope.board(map_scope.viewer)
-
-    with pytest.raises(ForbiddenError):
-        map_scope.add(grid("data/a.csv"), access=map_scope.viewer)
-    with pytest.raises(ForbiddenError):
-        map_scope.order([], access=map_scope.viewer)
-    assert map_scope.rows() == []
-
-
-def capacity_map(path: str) -> ChartDefinition:
-    return parse_definition({"source": "capacity_map", "networks": [path]})
-
-
-def add_network(map_scope: MapScope, rel: str = "networks/a.record") -> str:
-    add_record_network(map_scope.project, rel, solved(example_network("ac_dc_meshed")))
-    return rel
-
-
-def test_a_capacity_map_of_a_project_network_goes_on_the_map(
-    map_scope: MapScope,
-) -> None:
-    rel = add_network(map_scope)
-
-    board = map_scope.add(capacity_map(rel), title="Capacity")
-
-    assert [f.title for f in board.figures] == ["Capacity"]
-    assert len(map_scope.rows()) == 1
-
-
-def test_a_capacity_map_of_a_network_the_project_lacks_is_a_404(
-    map_scope: MapScope,
-) -> None:
-    with pytest.raises(NotFoundError):
-        map_scope.add(capacity_map("networks/nope.record"))
-    assert map_scope.rows() == []
-
-
-def test_a_statistics_chart_is_still_refused_on_the_map(
-    map_scope: MapScope, scope: Scope
-) -> None:
-    add_network(map_scope)
-
-    with pytest.raises(UnprocessableError, match="capacity maps"):
-        map_scope.add(scope.figure(FOLDED).definition)
-    assert map_scope.rows() == []
-
-
-def test_the_map_version_follows_a_bound_networks_record_version(
-    map_scope: MapScope,
-) -> None:
-    rel = add_network(map_scope)
-    map_scope.add(capacity_map(rel))
-    before = map_scope.board().version
-    assert map_scope.board().version == before
-
-    manifest = project_dir(map_scope.project) / rel / "manifest.json"
-    os.utime(manifest, ns=(1, 1))
-
-    assert map_scope.board().version != before
 
 
 def test_figure_reads_a_catalogue_slot_by_slug(scope: Scope) -> None:

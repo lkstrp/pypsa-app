@@ -259,6 +259,39 @@ class TableQuery(InputChrome):
     )
 
 
+type AreaRole = Literal["water", "forest", "builtUp"]
+type LineRole = Literal[
+    "river", "trunk", "motorway", "rail", "coast", "stateBorder", "countryBorder"
+]
+
+
+class MapPlace(BaseModel):
+    """A town a map labels, with the weight its label carries."""
+
+    name: str
+    lon: float
+    lat: float
+    tier: int = Field(
+        ge=0, le=3, description="0 a capital, 1 a major city, 2 a city, 3 a town."
+    )
+
+
+class MapContext(BaseModel):
+    """What a map stands on, read from OpenStreetMap vector tiles for `bbox`:
+    water and land cover, rivers, roads, rail, the coast, borders and towns."""
+
+    bbox: Bbox
+    zoom: int = Field(description="The tile zoom it was read at; sets line weights.")
+    areas: dict[AreaRole, dict[str, Any]] = Field(
+        description="One GeoJSON geometry per role, in lon/lat."
+    )
+    lines: dict[LineRole, list[list[list[float]]]] = Field(
+        description="Polylines of lon/lat pairs per role."
+    )
+    places: list[MapPlace]
+    credit: str = Field(description="Whom the map credits; the licences ask it.")
+
+
 class GridCategory(BaseModel):
     """A class of a classed grid: its label and colour, null for the palette."""
 
@@ -299,6 +332,11 @@ class GeometryData(BaseModel):
     simplified: float | None = None
     bbox: Bbox
     context: list[dict[str, Any]] | None = None
+    numeric: list[str] = Field(
+        default_factory=list,
+        description="The file's numeric properties, joined value included, in file "
+        "order; `features` carry only the drawn ones.",
+    )
 
 
 class NetcdfVariable(BaseModel):

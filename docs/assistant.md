@@ -54,11 +54,9 @@ under the project's access rules. PNG, JPEG, GIF and WebP display; an SVG still 
 and an absolute `https://` image renders as before. A missing file shows as a broken image
 with its caption. The same line in a chat reply displays the image the same way.
 
-Files that live only on a compute cluster are visible to the assistant. It reads one of
-up to 1 MiB without asking, fetching it to the project on the way. Larger files and whole
-directories it fetches on purpose with `fetch_files`; a big fetch runs in the background
-and shows as `filling` with its progress, and `fetch_files` can first re-index the cluster
-listing.
+Files that live only on a compute cluster are visible to the assistant. It reads one
+without asking, fetching it to the hub on the way. Whole directories it fetches on purpose
+with `fetch_files`.
 
 ## Choosing the model
 

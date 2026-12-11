@@ -84,6 +84,7 @@ class CapacityMapSource:
                 "use metric installed_capacity instead"
             )
             raise UnprocessableError(msg)
+        choices = sorted({str(c) for c in frame["carrier"]})
         if params.carrier is not None:
             frame = frame[frame["carrier"].isin(params.carrier)]
         if frame.empty:
@@ -122,12 +123,11 @@ class CapacityMapSource:
             if dropped
             else []
         )
-        slices = {s.carrier for pie in pies for s in pie.slices}
         return ChartPayload(
-            data=GeoData(pies=pies),
+            data=GeoData(pies=pies, choices=choices),
             unit=unit,
             notes=notes,
-            carriers=carrier_styles(records, slices),
+            carriers=carrier_styles(records, set(choices)),
         )
 
     def title(self, definition: CapacityMapChart) -> str:

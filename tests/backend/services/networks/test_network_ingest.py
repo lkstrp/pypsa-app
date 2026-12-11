@@ -290,11 +290,8 @@ def test_an_upload_and_a_delete_each_request_a_publish(
     app: FastAPI,
     sources: dict[str, Path],
     db: Session,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(
-        "pypsa_app.backend.services.projects.publish.bucket", lambda: object()
-    )
+    settings_override(mode="server")
     client = TestClient(app)
     project = add_project(db, admin_user(db))
 
@@ -315,11 +312,8 @@ def test_an_upload_requests_its_publish_once_the_record_exists(
     app: FastAPI,
     sources: dict[str, Path],
     db: Session,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(
-        "pypsa_app.backend.services.projects.publish.bucket", lambda: object()
-    )
+    settings_override(mode="server")
     client = TestClient(app)
     project = add_project(db, admin_user(db))
     project_id = project.id

@@ -239,8 +239,6 @@ class Run(Base):
     workflow: Mapped[str] = mapped_column(Text)
     configfile: Mapped[str | None] = mapped_column(String(512))
     snakemake_args: Mapped[Any | None] = mapped_column(JSON)
-    # rsync filters, workdir-relative. None pulls all. Only pulling backends use it.
-    pull: Mapped[Any | None] = mapped_column(JSON)
     # The `keep` patterns of the workflow's workdir-layout.yaml, workdir-relative.
     keep: Mapped[Any | None] = mapped_column(JSON)
     # Deferred so list queries skip the text, paired with a SQL-computed presence flag.
@@ -291,8 +289,6 @@ class Run(Base):
     rulegraph: Mapped[Any | None] = mapped_column(JSON)
     # The workflow-level failure, distinct from a job's own `error_message`.
     error: Mapped[str | None] = mapped_column(Text)
-    # Paths `collect` left as newer at the hub. Null before a collect.
-    skipped_paths: Mapped[Any | None] = mapped_column(JSON)
     # True when a job-reported terminal run parsed no events, null until decided.
     telemetry_missing: Mapped[bool | None] = mapped_column(Boolean)
     jobs: Mapped[list["RunJob"]] = relationship(

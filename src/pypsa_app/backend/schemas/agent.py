@@ -398,11 +398,11 @@ class ChatChartRef(BaseModel):
 
 
 class BoardChartRef(BaseModel):
-    """A figure on a board, by slug or entry id. `scope` is None for the map only."""
+    """A figure on a board, by slug or entry id."""
 
     surface: Literal["board"]
     board: ScopeKind
-    scope: str | None = None
+    scope: str
     entry: str
 
 

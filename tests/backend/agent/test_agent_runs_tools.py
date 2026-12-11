@@ -131,7 +131,6 @@ async def test_run_config_dispatches_and_returns_reference(
         "configfile": "config.yaml",
         "targets": ["all"],
         "snakemake_args": ["-p"],
-        "pull": None,
         "backend": None,
     }
     assert {k: v for k, v in result.items() if k != "ref"} == {

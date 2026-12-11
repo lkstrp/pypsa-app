@@ -13,7 +13,7 @@ from __future__ import annotations
 import json
 import logging
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any, NamedTuple, cast
 
 from sqlalchemy import and_, distinct, exists, or_, select, update
@@ -34,7 +34,7 @@ from pypsa_app.backend.database import (
     new_session,
     try_advisory_xact_lock,
 )
-from pypsa_app.backend.errors import NotFoundError
+from pypsa_app.backend.errors import DomainError, NotFoundError
 from pypsa_app.backend.models import (
     AgentMonitor,
     AgentSession,
@@ -55,6 +55,7 @@ from pypsa_app.backend.schemas.session_events import MonitorsFrame
 from pypsa_app.backend.services.access.policy import require
 from pypsa_app.backend.services.networks.scan import scan
 from pypsa_app.backend.services.projects.workflow import clone_state
+from pypsa_app.backend.workdir import tree as workdir_tree
 
 if TYPE_CHECKING:
     from pypsa_app.backend.services.access.policy import Access
@@ -314,6 +315,22 @@ def _stamp_early(db: Session, monitor: AgentMonitor, now: datetime) -> None:
         monitor.early_fired_at = now
 
 
+def _left_alone(run: Run, path: str) -> bool:
+    """Whether `path` was last written before `run` started.
+
+    Such a file is an earlier run's that this one reused, like the prepared
+    network a build wrote before the study's solve, so its ready record stands.
+    """
+    if run.started_at is None:
+        return False
+    try:
+        source = workdir_tree.resolve_workdir_file(run.project, path, fetch=False)
+        written = source.stat().st_mtime
+    except (OSError, DomainError):
+        return False
+    return written < run.started_at.replace(tzinfo=UTC).timestamp()
+
+
 def _delivery_records(
     db: Session,
     run: Run,
@@ -322,7 +339,8 @@ def _delivery_records(
     listing: Listing,
 ) -> list[dict[str, Any]]:
     """One record per verify path of `study_run` from the live listing, a path with
-    no entry from this run being `converting`.
+    no entry from this run being `converting`. A ready entry of an earlier run
+    counts for a file this run left alone.
 
     `listings` caches `listing` per project for one evaluate pass.
     """
@@ -338,7 +356,7 @@ def _delivery_records(
                 for e in entries
                 # Only ready entries carry a run id, a pending or failed one has none.
                 if path in (e.path, e.source_path)
-                and (e.run_id == run.id or e.state != "ready")
+                and (e.run_id == run.id or e.state != "ready" or _left_alone(run, path))
             ),
             None,
         )

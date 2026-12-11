@@ -1,5 +1,5 @@
-import { Badge } from "@/components/ui/badge"
 import { ScrollArea } from "@/components/ui/scroll-area"
+import { Badge } from "@/components/ui/badge"
 import { DetailSkeleton } from "@/components/skeletons"
 import { isTerminalRun, useRunJobs } from "@/lib/api/queries"
 import type { RunResponse } from "@/lib/api/types"
@@ -9,9 +9,8 @@ import { RunMetaLine } from "./RunMetaLine"
 import { StatTiles } from "./StatTiles"
 
 /**
- * The landing section. The run's metadata line, a collect notice when paths
- * were skipped, the failure reason when failed and the run's headline stats,
- * so a finished run explains itself before the viewer goes hunting through
+ * The landing section. The run's metadata line, the failure reason when
+ * failed and the run's headline stats, so a finished run explains itself before the viewer goes hunting through
  * the other sections.
  */
 export function OverviewTab({
@@ -44,18 +43,6 @@ export function OverviewTab({
           </div>
         )}
         <RunMetaLine run={run} projectName={projectName} />
-        {run.skipped_paths && run.skipped_paths.length > 0 && (
-          <div>
-            <div className="mb-2 text-sm font-medium">Kept the project&apos;s newer copy</div>
-            <div className="flex flex-wrap gap-1.5">
-              {run.skipped_paths.map((path) => (
-                <Badge key={path} variant="outline">
-                  <span className="font-mono">{path}</span>
-                </Badge>
-              ))}
-            </div>
-          </div>
-        )}
         {run.publish_conflicts && run.publish_conflicts.length > 0 && (
           <div>
             <div className="mb-2 text-sm font-medium">

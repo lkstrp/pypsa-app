@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 import subprocess
@@ -12,7 +11,10 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from runner.transports import slurm_ssh
 from runner.transports.site_sweep import parse_report, plan_text, sweep_command
+from tests.support.sweep import sha, tier_blob
+from tests.support.waiting import fs_clock_past
 
 if TYPE_CHECKING:
     from runner.transports.site_sweep import SweepReport
@@ -38,10 +40,6 @@ LOCK_HASH = "e" * 64
 KEEP_HASH = "f" * 64
 
 
-def _sha(data: bytes) -> str:
-    return hashlib.sha256(data).hexdigest()
-
-
 def _run(
     root: Path,
     *,
@@ -50,24 +48,36 @@ def _run(
     cap: int | None = None,
     idle: int = IDLE_DAYS,
     now: int = LATER,
+    budget: int = 30,
+    shims: Path | None = None,
 ) -> SweepReport:
+    """Run the script; `shims` is a directory of fake tools put first on the PATH."""
     plan = root / ".sweep-plan"
     plan.write_text(plan_text(mirrors or [], keep_envs))
     command = sweep_command(
-        str(root), str(plan), budget=30, cap_bytes=cap, idle_days=idle, now=now
+        str(root), str(plan), budget=budget, cap_bytes=cap, idle_days=idle, now=now
     )
+    env = None
+    if shims is not None:
+        env = {**os.environ, "PATH": f"{shims}:{os.environ['PATH']}"}
     out = subprocess.run(
-        command, shell=True, capture_output=True, text=True, check=True
+        command,
+        shell=True,
+        capture_output=True,
+        text=True,
+        check=budget >= 30,  # a budget cut ends the script with timeout's 124
+        env=env,
     )
     return parse_report(out.stdout)
 
 
-def _blob(root: Path, data: bytes) -> Path:
-    digest = _sha(data)
-    path = root / ".cache/objects" / digest[:2] / digest
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_bytes(data)
-    return path
+def _shim(directory: Path, name: str, body: str) -> Path:
+    """A fake `name` in `directory` running `body` (it can `exec` the real tool)."""
+    directory.mkdir(exist_ok=True)
+    path = directory / name
+    path.write_text(f"#!/bin/sh\n{body}\n")
+    path.chmod(0o755)
+    return directory
 
 
 def _env(root: Path, digest: str) -> Path:
@@ -122,12 +132,12 @@ def test_a_recent_mirror_is_kept(root: Path) -> None:
 
 
 def test_idle_blobs_go_and_a_proposal_named_blob_survives(root: Path) -> None:
-    idle = _blob(root, b"idle")
-    named = _blob(root, b"proposed")
+    idle = tier_blob(root, b"idle")
+    named = tier_blob(root, b"proposed")
     control = root / "stale-cccccccc/.pypsa-app/runs/r1"
     control.mkdir(parents=True)
     (control / "proposal.json").write_text(
-        json.dumps({"files": [{"path": "a", "hash": _sha(b"proposed")}]})
+        json.dumps({"files": [{"path": "a", "hash": sha(b"proposed")}]})
     )
 
     report = _run(root)
@@ -138,11 +148,11 @@ def test_idle_blobs_go_and_a_proposal_named_blob_survives(root: Path) -> None:
 
 
 def test_a_delivered_proposal_no_longer_protects(root: Path) -> None:
-    named = _blob(root, b"proposed")
+    named = tier_blob(root, b"proposed")
     control = root / "stale-cccccccc/.pypsa-app/runs/r1"
     control.mkdir(parents=True)
     (control / "proposal.json").write_text(
-        json.dumps({"bundle_hash": _sha(b"proposed")})
+        json.dumps({"bundle_hash": sha(b"proposed")})
     )
     (control / "delivered.json").write_text("{}")
 
@@ -154,9 +164,9 @@ def test_a_delivered_proposal_no_longer_protects(root: Path) -> None:
 def test_a_blob_linked_from_a_live_mirror_survives(root: Path) -> None:
     mirror = root / "proj-bbbbbbbb"
     mirror.mkdir()
-    linked = _blob(root, b"linked")
+    linked = tier_blob(root, b"linked")
     (mirror / "a.nc").symlink_to(linked)
-    other = _blob(root, b"other")
+    other = tier_blob(root, b"other")
 
     _run(root, mirrors=[str(mirror)])
 
@@ -164,16 +174,32 @@ def test_a_blob_linked_from_a_live_mirror_survives(root: Path) -> None:
     assert not other.exists()
 
 
+def test_a_blob_named_by_a_live_mirrors_staged_rows_survives(root: Path) -> None:
+    mirror = root / "proj-bbbbbbbb"
+    ctl = mirror / ".pypsa-app/runs/job-1"
+    ctl.mkdir(parents=True)
+    staged = tier_blob(root, b"staged")
+    (ctl / "snapshot.json").write_text(
+        json.dumps({"files": [{"path": "a.nc", "hash": sha(b"staged"), "size": 6}]})
+    )
+    other = tier_blob(root, b"other")
+
+    _run(root, mirrors=[str(mirror)])
+
+    assert staged.exists()
+    assert not other.exists()
+
+
 def test_a_blob_behind_an_engine_pointer_of_a_live_mirror_survives(root: Path) -> None:
     mirror = root / "proj-bbbbbbbb"
     mirror.mkdir()
-    blob = _blob(root, b"cached")
+    blob = tier_blob(root, b"cached")
     engine = root / ".cache/output-cache/key.nc"
     engine.parent.mkdir(parents=True)
     os.link(blob, engine)
     pointer = root / ".cache/index/key.nc"
     pointer.parent.mkdir(parents=True)
-    pointer.write_text(f"{_sha(b'cached')} 6\n")
+    pointer.write_text(f"{sha(b'cached')} 6\n")
     (mirror / "a.nc").symlink_to(engine)
 
     _run(root, mirrors=[str(mirror)])
@@ -183,13 +209,13 @@ def test_a_blob_behind_an_engine_pointer_of_a_live_mirror_survives(root: Path) -
 
 
 def test_a_deleted_blob_takes_its_pointer_and_engine_file(root: Path) -> None:
-    blob = _blob(root, b"cached")
+    blob = tier_blob(root, b"cached")
     engine = root / ".cache/output-cache/key.nc"
     engine.parent.mkdir(parents=True)
     os.link(blob, engine)
     pointer = root / ".cache/index/key.nc"
     pointer.parent.mkdir(parents=True)
-    pointer.write_text(f"{_sha(b'cached')} 6\n")
+    pointer.write_text(f"{sha(b'cached')} 6\n")
 
     _run(root)
 
@@ -199,7 +225,7 @@ def test_a_deleted_blob_takes_its_pointer_and_engine_file(root: Path) -> None:
 
 
 def test_a_use_record_keeps_a_blob_past_its_ctime(root: Path) -> None:
-    blob = _blob(root, b"used")
+    blob = tier_blob(root, b"used")
     record = root / ".cache/uses" / blob.parent.name / blob.name
     record.parent.mkdir(parents=True)
     record.touch()
@@ -211,8 +237,8 @@ def test_a_use_record_keeps_a_blob_past_its_ctime(root: Path) -> None:
 
 
 def test_the_cap_evicts_the_least_recently_used_first(root: Path) -> None:
-    old = _blob(root, b"o" * 100)
-    new = _blob(root, b"n" * 100)
+    old = tier_blob(root, b"o" * 100)
+    new = tier_blob(root, b"n" * 100)
     for blob, when in ((old, LATER - 2000), (new, LATER - 1000)):
         record = root / ".cache/uses" / blob.parent.name / blob.name
         record.parent.mkdir(parents=True, exist_ok=True)
@@ -220,11 +246,12 @@ def test_the_cap_evicts_the_least_recently_used_first(root: Path) -> None:
         os.utime(record, (when, when))
     # Both ctimes are now(), so the records decide only once now sits past them.
     now = int(time.time())
-    for blob, when in ((old, now + 10), (new, now + 20)):
+    for blob, when in ((old, now + 10_000), (new, now + 20_000)):
         record = root / ".cache/uses" / blob.parent.name / blob.name
         os.utime(record, (when, when))
 
-    report = _run(root, cap=150, idle=IDLE_DAYS, now=now + 30)
+    # The pass starts well after both uses, outside the one-hour use window.
+    report = _run(root, cap=150, idle=IDLE_DAYS, now=now + 30_000)
 
     assert not old.exists()
     assert new.exists()
@@ -253,6 +280,7 @@ def test_an_env_with_an_unknown_keep_set_or_held_lock_is_kept(root: Path) -> Non
     _run(root, keep_envs=[])
     assert not unknown.exists()
     assert locked.is_dir()
+    assert (root / "envs" / f"{'d' * 64}.lock").is_dir()
 
 
 def test_a_missing_plan_file_skips(root: Path) -> None:
@@ -283,9 +311,29 @@ async def test_the_transport_sweep_writes_the_plan_and_reports(
     assert (remote_root / ".cache/sweep-plan").read_text().startswith(f"M {live}\n")
 
 
+async def test_the_transport_sweep_runs_the_script_at_the_clock_it_is_given(
+    make_transport, remote_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen: list[int] = []
+    real = slurm_ssh.sweep_command
+
+    def spy(*args, **kwargs) -> str:
+        seen.append(kwargs["now"])
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(slurm_ssh, "sweep_command", spy)
+    transport = make_transport()
+
+    await transport.sweep([], [], 30, idle_days=1, now=1234)
+    await transport.sweep([], [], 30, idle_days=1)
+
+    assert seen[0] == 1234
+    assert seen[1] > 1234
+
+
 def test_a_deleted_blob_drops_its_whole_directory_cache_entry(root: Path) -> None:
-    gone = _blob(root, b"first")
-    sibling = _blob(root, b"second")
+    gone = tier_blob(root, b"first")
+    sibling = tier_blob(root, b"second")
     for i, blob in enumerate((gone, sibling)):
         engine = root / f".cache/output-cache/key/f{i}.nc"
         engine.parent.mkdir(parents=True, exist_ok=True)
@@ -307,9 +355,9 @@ def test_a_deleted_blob_drops_its_whole_directory_cache_entry(root: Path) -> Non
 
 
 def test_the_cap_counts_only_what_was_really_deleted(root: Path) -> None:
-    skipped = _blob(root, b"s" * 100)
+    skipped = tier_blob(root, b"s" * 100)
     (skipped.parent / f"{skipped.name}.partial").touch()
-    lru = _blob(root, b"l" * 100)
+    lru = tier_blob(root, b"l" * 100)
     now = int(time.time())
     for blob, when in ((skipped, now), (lru, now + 86400)):
         record = root / ".cache/uses" / blob.parent.name / blob.name
@@ -324,3 +372,230 @@ def test_the_cap_counts_only_what_was_really_deleted(root: Path) -> None:
     assert skipped.exists()
     assert not lru.exists()
     assert report.kept_bytes == 100
+
+
+def test_a_live_run_missing_from_the_plan_keeps_its_input_blob(root: Path) -> None:
+    mirror = root / "run-aaaaaaaa"
+    (mirror / ".pypsa-app/runs/r1").mkdir(parents=True)
+    linked = tier_blob(root, b"input")
+    (mirror / "in.nc").symlink_to(linked)
+
+    _run(root)
+
+    assert linked.exists()
+    assert mirror.is_dir()
+
+
+def test_an_undelivered_proposal_mirror_missing_from_the_plan_keeps_its_links(
+    root: Path,
+) -> None:
+    mirror = root / "prop-aaaaaaaa"
+    control = mirror / ".pypsa-app/runs/r1"
+    control.mkdir(parents=True)
+    (control / "exitcode").write_text("0")
+    (control / "proposal.json").write_text("{}")
+    linked = tier_blob(root, b"input")
+    (mirror / "in.nc").symlink_to(linked)
+
+    _run(root)
+
+    assert linked.exists()
+
+
+def test_an_unreadable_mirror_skips_the_blob_pass(root: Path, tmp_path: Path) -> None:
+    mirror = root / "proj-bbbbbbbb"
+    mirror.mkdir()
+    linked = tier_blob(root, b"linked")
+    (mirror / "a.nc").symlink_to(linked)
+    # `find` exits non-zero as it does on a directory it cannot read (root reads all).
+    shims = _shim(
+        tmp_path / "shims",
+        "find",
+        'case "$*" in *"-type l"*) /usr/bin/find "$@"; exit 1 ;; esac\n'
+        'exec /usr/bin/find "$@"',
+    )
+
+    report = _run(root, mirrors=[str(mirror)], shims=shims)
+
+    assert linked.exists()
+    assert report.objects == 0
+    assert report.skip_reason == "unreadable mirror"
+
+
+def test_a_directory_vanishing_from_a_busy_mirror_keeps_the_blob_pass(
+    root: Path, tmp_path: Path
+) -> None:
+    mirror = root / "proj-bbbbbbbb"
+    mirror.mkdir()
+    linked = tier_blob(root, b"linked")
+    (mirror / "a.nc").symlink_to(linked)
+    idle = tier_blob(root, b"idle")
+    # Without -ignore_readdir_race, `find` exits non-zero on a directory removed
+    # under it, as a running job does.
+    shims = _shim(
+        tmp_path / "shims",
+        "find",
+        'case "$*" in *"-ignore_readdir_race"*) ;; *"-type l"*) exit 1 ;; esac\n'
+        'exec /usr/bin/find "$@"',
+    )
+
+    report = _run(root, mirrors=[str(mirror)], shims=shims)
+
+    assert report.skip_reason != "unreadable mirror"
+    assert linked.exists()
+    assert not idle.exists()
+
+
+def test_a_blob_used_within_the_touch_interval_survives_the_cap(root: Path) -> None:
+    blob = tier_blob(root, b"used")
+    record = root / ".cache/uses" / blob.parent.name / blob.name
+    record.parent.mkdir(parents=True)
+    record.touch()
+    now = int(time.time()) + 5
+    os.utime(record, (now - 1800, now - 1800))
+
+    report = _run(root, cap=1, now=now)
+
+    assert blob.exists()
+    assert report.objects == 0
+
+
+def test_a_blob_unused_for_over_the_touch_interval_goes_under_the_cap(
+    root: Path,
+) -> None:
+    blob = tier_blob(root, b"used")
+    record = root / ".cache/uses" / blob.parent.name / blob.name
+    record.parent.mkdir(parents=True)
+    record.touch()
+    now = int(time.time()) + 5
+    os.utime(record, (now - 7200, now - 7200))
+
+    _run(root, cap=1, now=now)
+
+    assert not blob.exists()
+
+
+def test_blob_of_a_proposal_written_mid_sweep_survives(
+    root: Path, tmp_path: Path
+) -> None:
+    mirror = root / "proj-aaaaaaaa"
+    control = mirror / ".pypsa-app/runs/j1"
+    control.mkdir(parents=True)
+    out = mirror / "out.nc"
+    out.write_bytes(b"payload\n")
+    digest = sha(b"payload\n")
+    blob = root / ".cache/objects" / digest[:2] / digest
+    blob.parent.mkdir(parents=True)
+    # `propose` hardlinks the run's outputs into the tier, then writes the proposal.
+    os.link(out, blob)
+    fs_clock_past(blob.stat().st_ctime_ns + 1_000_000_000, tmp_path / "probe")
+    proposal = json.dumps({"files": [{"hash": digest}], "blobs": [{"hash": digest}]})
+    # The proposal lands after the sweep scanned for proposals.
+    shims = _shim(
+        tmp_path / "shims",
+        "sort",
+        f"[ \"$1\" = -n ] && printf %s '{proposal}' > {control}/proposal.json\n"
+        'exec /usr/bin/sort "$@"',
+    )
+
+    _run(root, mirrors=[str(mirror)], cap=1, idle=7, now=int(time.time()), shims=shims)
+
+    assert (control / "proposal.json").exists()
+    assert blob.exists(), "the undelivered proposal's blob was evicted"
+
+
+def test_a_deleted_blob_takes_its_cache_key_before_the_next_deletion(
+    root: Path, tmp_path: Path
+) -> None:
+    first = tier_blob(root, b"a" * 5)
+    second = tier_blob(root, b"b" * 6)
+    for i, blob in enumerate((first, second)):
+        engine = root / f".cache/output-cache/k{i}.nc"
+        engine.parent.mkdir(parents=True, exist_ok=True)
+        os.link(blob, engine)
+        pointer = root / f".cache/index/k{i}.nc"
+        pointer.parent.mkdir(parents=True, exist_ok=True)
+        pointer.write_text(f"{blob.name} {blob.stat().st_size}\n")
+    # The budget cuts the pass inside the second deletion.
+    shims = _shim(
+        tmp_path / "shims",
+        "rm",
+        f'case "$*" in *{second.name}*) sleep 5 ;; esac\nexec /bin/rm "$@"',
+    )
+
+    _run(root, budget=2, shims=shims)
+
+    assert not first.exists()
+    assert not (root / ".cache/output-cache/k0.nc").exists()
+    assert not (root / ".cache/index/k0.nc").exists()
+
+
+def test_budget_expiry_during_env_removal_releases_the_lock(
+    root: Path, tmp_path: Path
+) -> None:
+    env = _env(root, LOCK_HASH)
+    (env / "lib").mkdir()
+    shims = _shim(
+        tmp_path / "shims",
+        "rm",
+        'case "$*" in *-rf*envs/*) sleep 5 ;; esac\nexec /bin/rm "$@"',
+    )
+
+    _run(root, keep_envs=[], budget=2, shims=shims)
+
+    assert not (root / "envs" / f"{LOCK_HASH}.lock").exists()
+
+
+def test_an_env_refreshed_after_the_idle_check_is_kept_and_unlocked(
+    root: Path, tmp_path: Path
+) -> None:
+    env = _env(root, LOCK_HASH)
+    # A reuse touches `ready` between the idle check and the lock.
+    shims = _shim(
+        tmp_path / "shims",
+        "mkdir",
+        f'case "$*" in *.lock) touch {env}/ready ;; esac\nexec /bin/mkdir "$@"',
+    )
+    old = time.time() - 90 * 86400
+    os.utime(env / "ready", (old, old))
+
+    report = _run(root, keep_envs=[], now=int(time.time()), shims=shims)
+
+    assert (env / "ready").exists()
+    assert report.envs == 0
+    assert not (root / "envs" / f"{LOCK_HASH}.lock").exists()
+
+
+def test_a_failed_env_removal_leaves_only_trash_and_the_next_pass_clears_it(
+    root: Path, tmp_path: Path
+) -> None:
+    env = _env(root, LOCK_HASH)
+    trash = root / "envs" / f".gone-{LOCK_HASH}"
+    shims = _shim(
+        tmp_path / "shims",
+        "rm",
+        'case "$*" in *.gone-*) exit 1 ;; esac\nexec /bin/rm "$@"',
+    )
+
+    failed = _run(root, keep_envs=[], shims=shims)
+
+    assert failed.envs == 0
+    assert not env.exists()
+    assert (trash / "ready").exists()
+    assert not (root / "envs" / f"{LOCK_HASH}.lock").exists()
+
+    retry = _run(root, keep_envs=[])
+
+    assert not trash.exists()
+    assert retry.envs == 1
+
+
+def test_a_leftover_trash_of_an_env_in_the_keep_set_is_still_cleared(
+    root: Path,
+) -> None:
+    trash = root / "envs" / f".gone-{KEEP_HASH}"
+    (trash / "lib").mkdir(parents=True)
+
+    _run(root, keep_envs=[KEEP_HASH])
+
+    assert not trash.exists()

@@ -72,13 +72,13 @@ async def test_a_nudge_makes_watch_install_the_new_live_value(
     db: Session, nudge: JobNudge
 ) -> None:
     async with _watching(nudge, 60.0):
-        _store_behind_the_back("files_inline_fetch_mib", 77)
-        assert settings.files_inline_fetch_mib != 77
+        _store_behind_the_back("store_lazy_min_bytes", 77)
+        assert settings.store_lazy_min_bytes != 77
 
         nudge.publish_settings()
 
         await _until(
-            lambda: settings.files_inline_fetch_mib == 77, "the nudge never reloaded"
+            lambda: settings.store_lazy_min_bytes == 77, "the nudge never reloaded"
         )
 
 
@@ -86,28 +86,28 @@ async def test_the_interval_reload_picks_up_a_change_without_a_nudge(
     db: Session,
 ) -> None:
     async with _watching(MemoryJobNudge(), 0.1):
-        _store_behind_the_back("files_inline_fetch_mib", 78)
+        _store_behind_the_back("store_lazy_min_bytes", 78)
 
         await _until(
-            lambda: settings.files_inline_fetch_mib == 78, "the interval never reloaded"
+            lambda: settings.store_lazy_min_bytes == 78, "the interval never reloaded"
         )
 
 
 async def test_a_failing_reload_keeps_the_old_model_and_the_loop_alive(
     db: Session, caplog: pytest.LogCaptureFixture
 ) -> None:
-    before = settings.files_inline_fetch_mib
-    _store_behind_the_back("files_inline_fetch_mib", -1)
+    before = settings.store_lazy_min_bytes
+    _store_behind_the_back("store_lazy_min_bytes", -1)
     async with _watching(MemoryJobNudge(), 0.05):
         await _until(
             lambda: bool(caplog.records), "the loop never tried the bad override"
         )
-        assert settings.files_inline_fetch_mib == before
+        assert settings.store_lazy_min_bytes == before
 
-        _store_behind_the_back("files_inline_fetch_mib", 79)
+        _store_behind_the_back("store_lazy_min_bytes", 79)
 
         await _until(
-            lambda: settings.files_inline_fetch_mib == 79,
+            lambda: settings.store_lazy_min_bytes == 79,
             "the loop stopped after a failure",
         )
 
@@ -140,7 +140,7 @@ def test_write_publishes_the_settings_nudge(db: Session) -> None:
     recorder = Recorder()
     jobs_nudge.install(recorder)
 
-    runtime_settings.write(db, {"files_inline_fetch_mib": 55}, actor="t")
+    runtime_settings.write(db, {"store_lazy_min_bytes": 55}, actor="t")
 
     assert recorder.published == 1
 

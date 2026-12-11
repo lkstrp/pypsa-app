@@ -141,26 +141,6 @@ describe("RunPage", () => {
     expect(screen.queryByText(/^exit /)).not.toBeInTheDocument()
   })
 
-  it("lists skipped paths on the overview when a collect skipped some", async () => {
-    setup({
-      runOverrides: {
-        status: "COMPLETED",
-        skipped_paths: ["results/base.nc", "logs/solve.log"],
-      },
-    })
-    await loaded()
-    expect(screen.getByRole("tab", { name: /overview/i })).toHaveAttribute("aria-selected", "true")
-    expect(await screen.findByText("Kept the project's newer copy")).toBeInTheDocument()
-    expect(screen.getByText("results/base.nc")).toBeInTheDocument()
-    expect(screen.getByText("logs/solve.log")).toBeInTheDocument()
-  })
-
-  it("hides the skipped-paths block when nothing was skipped", async () => {
-    setup({ runOverrides: { status: "COMPLETED", skipped_paths: [] } })
-    await loaded()
-    expect(screen.queryByText("Kept the project's newer copy")).not.toBeInTheDocument()
-  })
-
   it("shows the Jobs, Peak memory and CPU time tiles from RUN_JOBS", async () => {
     setup({
       runOverrides: {

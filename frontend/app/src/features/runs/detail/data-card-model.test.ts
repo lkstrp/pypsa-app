@@ -50,7 +50,6 @@ const entry = (path: string, over: object = {}) => ({
   name: baseName(path),
   path,
   kind: "file",
-  state: "present",
   size: 10,
   ...over,
 })
@@ -64,16 +63,7 @@ describe("useDataFiles", () => {
     http.route(`/api/v1/projects/${PID}/workdir`, (req) => {
       const dir = new URL(req.url, "http://x").searchParams.get("path")
       return dir === "a"
-        ? dirListing("a", [
-            entry("a/present.csv"),
-            entry("a/filling.csv", {
-              state: "filling",
-              size: 100,
-              bytes_done: 40,
-              bytes_total: 100,
-            }),
-            entry("a/remote.csv", { state: "remote" }),
-          ])
+        ? dirListing("a", [entry("a/present.csv"), entry("a/lazy.csv", { size: 100 })])
         : dirListing("b", [])
     })
     const jobs = [
@@ -84,8 +74,7 @@ describe("useDataFiles", () => {
     ]
     const paths = [
       "a/present.csv",
-      "a/filling.csv",
-      "a/remote.csv",
+      "a/lazy.csv",
       "a/other.csv",
       "b/failed.csv",
       "b/queued.csv",
@@ -101,16 +90,14 @@ describe("useDataFiles", () => {
     )
     expect(result.current.map((f) => f.state)).toEqual([
       "ready",
-      "fetching",
-      "remote",
+      "ready",
       "missing",
       "not_produced",
       "not_produced",
       "not_produced",
       "missing",
     ])
-    expect(result.current[1]).toMatchObject({ bytesDone: 40, bytesTotal: 100 })
-    expect(result.current[4].producer).toBe(2)
+    expect(result.current[3].producer).toBe(2)
   })
 
   it("keeps a never-finished producer pending only while the run is live", async () => {
