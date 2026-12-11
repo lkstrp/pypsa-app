@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import os
 import shutil
 import uuid
@@ -21,11 +20,10 @@ from pypsa_app.backend.schemas.boards import (
 )
 from pypsa_app.backend.services import boards
 from pypsa_app.backend.services.boards.merge import fingerprint
-from pypsa_app.backend.services.charts.bind import bind, materialize
 from pypsa_app.backend.services.charts.catalogue import ENTRIES
 from pypsa_app.backend.services.charts.definition import parse_definition
 from pypsa_app.backend.workdir.paths import project_dir
-from tests.support.door import add_pypsa_eur_run, index_remote
+from tests.support.door import add_pypsa_eur_run
 from tests.support.networks import (
     add_project_record,
     example_network,
@@ -38,11 +36,9 @@ from tests.support.workdir import put_file
 if TYPE_CHECKING:
     from sqlalchemy.orm import Session
 
-    from pypsa_app.backend.models import Project
     from pypsa_app.backend.schemas.boards import Board, BoardFigure
     from pypsa_app.backend.schemas.charts import ChartDefinition
     from pypsa_app.backend.services.access.policy import Access
-    from tests.support.fakes.compute import FakeComputeBackend
     from tests.support.networks import RecordedNetwork
 
 
@@ -583,36 +579,6 @@ def test_the_run_version_follows_a_bound_file_bytes(run_scope: RunScope) -> None
 
     assert same_bytes == before
     assert after != before
-
-
-def test_the_run_version_changes_when_a_remote_file_arrives(
-    door: tuple[Session, Project, FakeComputeBackend],
-) -> None:
-    db, project, fake = door
-    run = Run(
-        id=uuid.uuid4(),
-        project_id=project.id,
-        workflow="wf",
-        status=RunStatus.COMPLETED,
-    )
-    db.add(run)
-    db.commit()
-    editor = editor_access(project)
-    asyncio.run(index_remote(db, project, fake, {"far.nc": b"x" * 9}))
-    boards.place_charts(
-        db,
-        editor,
-        "run",
-        str(run.id),
-        [PlaceDefinition(definition=grid("far.nc"))],
-        None,
-    )
-    before = boards.board(db, editor, "run", str(run.id)).version
-
-    definition = grid("far.nc")
-    asyncio.run(materialize(db, project, bind(db, project, definition)))
-
-    assert boards.board(db, editor, "run", str(run.id)).version != before
 
 
 def test_a_run_the_project_does_not_have_is_a_404(

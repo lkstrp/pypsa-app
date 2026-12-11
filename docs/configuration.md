@@ -14,11 +14,7 @@ The Mode column reads `both`, `server` or `local` for the app's own settings, th
 | `BIND_HOST` | Host the CLI bound to, set by `--host`. Local mode also accepts requests addressed to it, unless it is a wildcard. | - | local | boot |
 | `DATA_DIR` | File storage directory to store application data and network files | - | both | boot |
 | `PROJECTS_ROOT` | Root directory for project workdirs. Defaults to a directory inside data_dir. | - | server | live |
-| `STORE_DIR` | Directory of the content-addressed store for run files fetched from compute backends. Defaults to a directory inside data_dir. | - | server | live |
-| `FILES_INDEX_HASH_BUDGET` | Seconds a collect may spend hashing files on a compute backend while indexing its mirror. Files left unhashed are hashed on first fetch. | `30.0` | both | live |
-| `FILES_CLAIM_WAIT` | Seconds a request waits for another request's fetch of the same file before it answers that the file is remote. | `30.0` | both | live |
-| `FILES_INLINE_FETCH_MIB` | Largest total size in MiB of backend-only files a request fetches inline. A larger request answers that the files are remote. | `256` | both | live |
-| `FILES_FETCH_CAP_MIB` | Hard cap in MiB on the total size of backend-only files one request may bring to the hub. A larger request answers too large. | `20480` | both | live |
+| `STORE_DIR` | Directory of the content-addressed store for run files fetched from compute backends. Defaults to a directory inside data_dir. | - | both | live |
 | `OSM_TILES_URL` | Vector tile build (OpenMapTiles schema, `{z}/{x}/{y}.pbf` under it) the chart maps draw their water, roads, borders and towns from, fetched by the server and kept under the data dir. Pinned so a chart renders the same twice. Empty or `none` draws the maps without that context and makes no request, for a deployment without egress. | `https://tiles.openfreemap.org/planet/20261004_113936_pt` | both | live |
 | `MAP_STYLE_URL` | MapLibre style URL used for the map in light mode | `https://tiles.openfreemap.org/styles/positron` | both | live |
 | `MAP_STYLE_URL_DARK` | MapLibre style URL used for the map in dark mode | `https://tiles.openfreemap.org/styles/dark` | both | live |
@@ -94,7 +90,7 @@ The Mode column reads `both`, `server` or `local` for the app's own settings, th
 | `STORE_BUCKET_REGION` | Signing region of the shared content store bucket. | `garage` | server | restart |
 | `STORE_PRESIGN_SECONDS` | Lifetime in seconds of presigned bucket URLs. | `3600` | server | restart |
 | `STORE_PART_SIZE` | Largest single object in bytes in the shared content store; the store keeps blobs above it as chunks of this size. The default is the AWS single-PUT limit, Garage accepts larger values. | `5368709120` | server | live |
-| `STORE_LAZY_MIN_BYTES` | Smallest linked file in bytes the hub keeps as a dangling link into the tier when it materialises a project; it is fetched from the shared content store when someone opens it. Smaller files and git-tracked files are fetched up front. | `16777216` | server | live |
+| `STORE_LAZY_MIN_BYTES` | Smallest linked file in bytes the hub keeps as a dangling link into the tier when it materialises a project; it is fetched from the shared content store when someone opens it. Smaller files and git-tracked files are fetched up front. | `16777216` | both | live |
 | `STORE_RETENTION_RUNS` | Run snapshots kept per project by the collector, newest first. Only run versions count. | `10` | server | live |
 | `STORE_RETENTION_DAYS` | Days the collector keeps a turn, upload, write or backfill snapshot. | `30` | server | live |
 | `STORE_CACHE_CAP_BYTES` | Cap in bytes on the shared output cache, counted over pointer file sizes. The collector drops least recently used entries above it. Unset keeps the cache unbounded. | - | server | live |
@@ -104,7 +100,7 @@ The Mode column reads `both`, `server` or `local` for the app's own settings, th
 | `STORE_SITE_IDLE_DAYS` | Days an unused site tier object or environment survives the hub sweep. | `14` | server | live |
 | `STORE_SWEEP_INTERVAL_SECONDS` | Minimum seconds between hub site sweeps. | `3600` | server | live |
 | `RUN_TOKEN_GRACE` | Seconds a run bearer token stays valid after its run finishes. | `3600` | server | live |
-| `STORE_EXCLUDE` | Workdir path patterns excluded from every snapshot, as a JSON list of fnmatch patterns. A pattern also excludes everything under a matching directory, so `results` covers a whole directory. This is the one way to keep paths out of the store. | `[]` | server | restart |
+| `STORE_EXCLUDE` | Workdir path patterns excluded from every snapshot, as a JSON list of fnmatch patterns. A pattern also excludes everything under a matching directory, so `results` covers a whole directory. This is the one way to keep paths out of the store. | `[]` | both | restart |
 | `BACKENDS_FILE` | Path to a YAML file declaring compute backends. Defaults to backends.yaml under data_dir. | - | both | live |
 
 ## Execution

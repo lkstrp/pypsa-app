@@ -16,14 +16,13 @@ from runner.models import JobCreate
 from runner.transports.slurm_ssh import (
     REASON_PROFILE_INVALID,
     REASON_PROFILE_MISSING,
-    MirrorRules,
     ProfileError,
     ProfileResources,
     SlurmSshTransport,
     parse_profile_resources,
 )
 from runner.transports.ssh import SshTarget
-from tests.runner.transport_slurm_ssh.helpers import JOB_ID, _rctl, needs_gnu_rsync
+from tests.runner.transport_slurm_ssh.helpers import JOB_ID, _rctl
 from tests.support.slurm_shim import write_slurm_profile
 
 if TYPE_CHECKING:
@@ -190,7 +189,7 @@ async def test_probe_carries_the_timeout_text(
 # --- stage ------------------------------------------------------------------
 
 
-async def test_stage_creates_the_control_dir_and_pushes_git(
+async def test_stage_without_a_site_store_only_creates_the_mirror_and_control_dir(
     make_transport: Callable[..., SlurmSshTransport], workdir: Path
 ) -> None:
     transport = make_transport()
@@ -199,83 +198,7 @@ async def test_stage_creates_the_control_dir_and_pushes_git(
     await transport.stage(JOB_ID, str(workdir), JobCreate(workdir_path=str(workdir)))
 
     assert _rctl(mirror).is_dir()
-    assert (Path(mirror) / ".git" / "HEAD").exists()
-    assert (Path(mirror) / "Snakefile").exists()
-
-
-async def test_stage_propagates_hub_deletions_and_excludes_control_state(
-    make_transport: Callable[..., SlurmSshTransport], workdir: Path
-) -> None:
-    transport = make_transport(sync_excludes=["*.record/"])
-    mirror = Path(await transport.mirror(str(workdir)))
-    spec = JobCreate(workdir_path=str(workdir))
-    (workdir / "gone.txt").write_text("hub")
-    (workdir / "x.record").mkdir()
-    (workdir / "x.record" / "f").write_text("hub")
-    (workdir / ".pixi").mkdir()
-    (workdir / ".pixi" / "marker").write_text("hub")
-    await transport.stage(JOB_ID, str(workdir), spec)
-    assert (mirror / "gone.txt").exists()
-    (workdir / "gone.txt").unlink()
-
-    await transport.stage(JOB_ID, str(workdir), spec)
-
-    assert not (mirror / "gone.txt").exists()
-    assert not (mirror / "x.record").exists()
-    assert not (mirror / ".pixi").exists()
-
-
-@needs_gnu_rsync
-async def test_stage_keeps_mirror_content_under_keep_and_retrieved_roots(
-    make_transport: Callable[..., SlurmSshTransport], workdir: Path
-) -> None:
-    transport = make_transport(
-        rules=lambda _wd: MirrorRules(retrieved_roots=("/cutouts",))
-    )
-    mirror = Path(await transport.mirror(str(workdir)))
-    spec = JobCreate(workdir_path=str(workdir), keep=["/data/"])
-    await transport.stage(JOB_ID, str(workdir), spec)
-    (mirror / "data").mkdir()
-    (mirror / "data" / "download.csv").write_text("cluster-only")
-    (mirror / "cutouts").mkdir()
-    (mirror / "cutouts" / "europe.nc").write_text("cluster-only")
-    (mirror / "stale.txt").write_text("stale")
-
-    await transport.stage(JOB_ID, str(workdir), spec)
-
-    assert (mirror / "data" / "download.csv").read_text() == "cluster-only"
-    assert (mirror / "cutouts" / "europe.nc").read_text() == "cluster-only"
-    assert not (mirror / "stale.txt").exists()
-
-
-@pytest.mark.parametrize(
-    ("ignored", "tracked", "pattern"),
-    [
-        ("star*.nc", "starX.nc", r"star\*.nc"),
-        ("b[1].nc", "b1.nc", r"b\[1].nc"),
-        ("what?.nc", "whatX.nc", r"what\?.nc"),
-    ],
-    ids=["star", "bracket", "question"],
-)
-async def test_stage_excludes_an_ignored_path_by_its_literal_name(
-    make_transport: Callable[..., SlurmSshTransport],
-    workdir: Path,
-    ignored: str,
-    tracked: str,
-    pattern: str,
-) -> None:
-    (workdir / "data").mkdir()
-    (workdir / "data" / tracked).write_text("tracked")
-    (workdir / "data" / ignored).write_text("retrieved")
-    transport = make_transport(
-        rules=lambda _wd: MirrorRules(ignored_paths=(f"/data/{pattern}",))
-    )
-    mirror = Path(await transport.mirror(str(workdir)))
-
-    await transport.stage(JOB_ID, str(workdir), JobCreate(workdir_path=str(workdir)))
-
-    assert not (mirror / "data" / ignored).exists()
-    assert (mirror / "data" / tracked).read_text() == "tracked"
+    assert sorted(p.name for p in Path(mirror).iterdir()) == [".pypsa-app"]
 
 
 # --- profile ----------------------------------------------------------------

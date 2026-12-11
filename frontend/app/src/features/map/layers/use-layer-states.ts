@@ -105,7 +105,7 @@ export function useLoadStage(
       throwOnError: false,
       refetchInterval: (q: { state: { error: unknown; data: unknown } }) => {
         const state = fileState(q.state.error)?.state
-        if (state === "filling" || state === "live") return POLL_MS
+        if (state === "live") return POLL_MS
         return q.state.data ? READY_REFETCH_MS : false
       },
     })),

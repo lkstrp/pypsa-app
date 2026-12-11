@@ -4,16 +4,17 @@ from __future__ import annotations
 
 import json
 import os
+import posixpath
 import shutil
 import stat
 import tempfile
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
 from . import gitbundle
-from .client import StoreError
+from .client import BlobMissing, StoreError
 from .rules import (
     OLD_MTIME_NS,
     holds_excluded,
@@ -34,7 +35,7 @@ from .walk import (
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from .client import EntryRow, FileRow, Snapshot, SnapshotStore
+    from .client import EntryRow, FileRow, Header, Snapshot, SnapshotStore
 
 _DEFAULT_MODE = 0o644
 _LINK_ENTRY = 5
@@ -47,6 +48,7 @@ class Materialised:
     fetched: int
     kept: int = 0
     adopted: int = 0
+    skipped: int = 0
     refused: int = 0
 
 
@@ -78,7 +80,11 @@ def _fetch_missing(
     blobs: dict[str, int | None],
     progress: Callable[[int, int], None] | None,
     jobs: int,
+    optional: set[str],
+    paths: dict[str, str],
 ) -> int:
+    """Fetch the blobs the tier lacks. A blob in `optional` may be missing from the
+    store, any other miss raises `BlobMissing` naming its path."""
     missing = {d: n for d, n in blobs.items() if not tier_object(tier, d).exists()}
     done = 0
     if progress:
@@ -87,8 +93,16 @@ def _fetch_missing(
         futures = [
             pool.submit(fetch_blob, store, tier, d, n) for d, n in missing.items()
         ]
-        for future in as_completed(futures):
-            future.result()
+        for digest, future in zip(missing, futures, strict=True):
+            try:
+                future.result()
+            except (BlobMissing, FileNotFoundError) as exc:
+                if digest in optional:
+                    continue
+                if not isinstance(exc, BlobMissing):
+                    raise
+                msg = f"blob {digest} for {paths[digest]} is not in the site tier"
+                raise BlobMissing(msg) from exc
             done += 1
             if progress:
                 progress(done, len(missing))
@@ -99,14 +113,17 @@ def fetch_lazy(
     workdir: Path, tier: Path, store: SnapshotStore, *, jobs: int = 8
 ) -> int:
     """Fetch the missing blobs of the walk state's links into the tier, never
-    touching `workdir`."""
+    touching `workdir`. A blob the store lacks stays missing, as a retrieved row the
+    cluster never delivered may still be a dangling link."""
     _written, entries = load_state(workdir)
-    blobs: dict[str, int | None] = {
-        entry[3]: entry[1]
-        for entry in entries.values()
+    links = {
+        path: entry
+        for path, entry in entries.items()
         if len(entry) == _LINK_ENTRY and not tier_object(tier, entry[3]).exists()
     }
-    return _fetch_missing(store, tier, blobs, None, jobs)
+    blobs: dict[str, int | None] = {entry[3]: entry[1] for entry in links.values()}
+    paths = {entry[3]: path for path, entry in links.items()}
+    return _fetch_missing(store, tier, blobs, None, jobs, set(blobs), paths)
 
 
 def _remove_stale(workdir: Path, keep: set[str], only: set[str] | None) -> None:
@@ -198,6 +215,56 @@ def _is_kept(
         and entry[2] == st.st_mtime_ns
         and Path(os.path.normpath(dest.absolute().parent / dest.readlink())) == blob
     )
+
+
+def _edited_since_walk(
+    row: FileRow, workdir: Path, tier: Path, entry: list[Any] | None
+) -> bool:
+    """Whether the path of `row` holds something the user changed since the walk.
+
+    A path the walk never saw counts as changed when it holds anything but the row's
+    bytes, and a walked path counts as changed when its type is no longer the walked
+    one, so neither is overwritten nor removed.
+    """
+    path = workdir / row.path
+    try:
+        st = path.lstat()
+    except OSError:
+        return False
+    if entry is None:
+        return not _holds_row(path, st, row, tier)
+    if stat.S_ISREG(st.st_mode):
+        return entry[:3] != [st.st_ino, st.st_size, st.st_mtime_ns]
+    return not (len(entry) == _LINK_ENTRY and stat.S_ISLNK(st.st_mode))
+
+
+def _holds_row(path: Path, st: os.stat_result, row: FileRow, tier: Path) -> bool:
+    """Whether `path` is a file with the row's bytes or a link to its tier blob."""
+    if stat.S_ISLNK(st.st_mode):
+        blob = tier_object(tier, row.hash).absolute()
+        return Path(os.path.normpath(path.absolute().parent / path.readlink())) == blob
+    return (
+        stat.S_ISREG(st.st_mode)
+        and st.st_size == row.size
+        and hash_file(path) == row.hash
+    )
+
+
+def _edited_paths(
+    snapshot: Snapshot, workdir: Path, tier: Path, known: dict[str, list[Any]]
+) -> set[str]:
+    return {
+        row.path
+        for row in snapshot.files
+        if _edited_since_walk(row, workdir, tier, known.get(row.path))
+    }
+
+
+def _write_marker(workdir: Path, version: int | None) -> None:
+    marker = workdir / ".pypsa-app" / "state" / "snapshot.json"
+    tmp = marker.with_suffix(".tmp")
+    tmp.write_text(json.dumps({"version": version}))
+    tmp.replace(marker)
 
 
 def _adopt(row: FileRow, workdir: Path, tier: Path) -> bool:
@@ -306,61 +373,81 @@ def _ensure_bundle(store: SnapshotStore, tier: Path, digest: str) -> int:
     return 1
 
 
-def materialise(  # noqa: PLR0913
-    snapshot: Snapshot,
+def _restore_git(
+    header: Header, workdir: Path, tier: Path, store: SnapshotStore
+) -> tuple[set[str], dict[str, str], int]:
+    """Restore the git state from the header's bundle, fetching it when the tier lacks
+    it. Returns the tracked paths, the tracked symlinks that stay inside the workdir,
+    and the blobs fetched."""
+    if not header.bundle_hash:
+        return set(), {}, 0
+    bundle = tier_object(tier, header.bundle_hash)
+    fetched = _ensure_bundle(store, tier, header.bundle_hash)
+    tracked = gitbundle.restore(workdir, bundle, header.origin_url, header.pinned_ref)
+    links = {
+        path: target
+        for path, target in gitbundle.tracked_links(workdir).items()
+        if _link_inside(path, target)
+    }
+    return tracked, links, fetched
+
+
+def _link_inside(path: str, target: str) -> bool:
+    """Whether the link at `path` names a relative target inside the workdir."""
+    if not target or posixpath.isabs(target):
+        return False
+    resolved = posixpath.normpath(posixpath.join(posixpath.dirname(path), target))
+    return resolved != ".." and not resolved.startswith("../")
+
+
+def _place_links(workdir: Path, links: dict[str, str], rows: set[str]) -> None:
+    """Create the tracked symlinks the walk leaves out of the snapshot. A row, or a
+    file or directory already at the path, wins over the link."""
+    root = workdir.resolve()
+    for path, target in links.items():
+        dest = workdir / path
+        if path in rows:
+            continue
+        if dest.is_symlink():
+            if str(dest.readlink()) == target:
+                continue
+            dest.unlink()
+        elif dest.exists():
+            continue
+        if not dest.parent.resolve().is_relative_to(root):
+            continue
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.symlink_to(target)
+
+
+def _absent(
+    plan: list[tuple[FileRow, bool, bool]],
+    blobs: dict[str, int | None],
+    tier: Path,
+    lazy: Callable[[FileRow], bool] | None,
+) -> set[str]:
+    """The paths whose blob was optional, not fetched and not placed dangling."""
+    return {
+        row.path
+        for row, copy, kept in plan
+        if not (kept and copy)
+        and row.hash in blobs
+        and not tier_object(tier, row.hash).exists()
+        and not (not copy and lazy is not None and lazy(row))
+    }
+
+
+def _place_plan(
+    plan: list[tuple[FileRow, bool, bool]],
+    known: dict[str, list[Any]],
+    edited: set[str],
     workdir: Path,
     tier: Path,
-    store: SnapshotStore,
-    *,
-    progress: Callable[[int, int], None] | None = None,
-    jobs: int = 8,
-    lazy: Callable[[FileRow], bool] | None = None,
-    prune: Literal["all", "known"] = "all",
-) -> Materialised:
-    """Make `workdir` hold the snapshot's files and git state, touching only the rows
-    that differ.
-
-    A placed row stays, a file on disk with the row's bytes joins the tier instead of
-    being fetched, and a linked row `lazy` selects is placed dangling. `prune` is `all`
-    for every path outside the snapshot, `known` for those the walk state knows.
-    """
-    workdir.mkdir(parents=True, exist_ok=True)
-    started = fs_now_ns(workdir)
-    written_ns, known = load_state(workdir)
-    header = snapshot.header
-    fetched = 0
-    tracked: set[str] = set()
-    if header.bundle_hash:
-        bundle = tier_object(tier, header.bundle_hash)
-        fetched += _ensure_bundle(store, tier, header.bundle_hash)
-        tracked = gitbundle.restore(
-            workdir, bundle, header.origin_url, header.pinned_ref
-        )
-
-    plan: list[tuple[FileRow, bool, bool]] = []  # row, copy, kept
-    blobs: dict[str, int | None] = {}
-    adopted = 0
-    for row in snapshot.files:
-        copy = is_copied(row.path, tracked) or bool((row.mode or 0) & 0o111)
-        kept = _is_kept(row, known.get(row.path), workdir, tier, written_ns, copy=copy)
-        plan.append((row, copy, kept))
-        if kept and copy:
-            continue
-        if tier_object(tier, row.hash).exists():
-            continue
-        if not kept and _adopt(row, workdir, tier):
-            adopted += 1
-        elif not (not copy and lazy is not None and lazy(row)):
-            blobs[row.hash] = row.size
-    fetched += _fetch_missing(store, tier, blobs, progress, jobs)
-
-    _remove_stale(
-        workdir,
-        {f.path for f in snapshot.files} | {e.path for e in snapshot.entries},
-        None if prune == "all" else set(known) | set(load_other(workdir)),
-    )
+) -> tuple[int, int, int, dict[str, list[Any]]]:
+    """Place the rows that are not kept. Returns the linked, copied and kept counts and
+    the walk state entries."""
     linked = copied = nkept = 0
-    entries: dict[str, list[Any]] = {}
+    entries: dict[str, list[Any]] = {p: known[p] for p in edited if p in known}
     for row, copy, kept in plan:
         if kept:
             nkept += 1
@@ -375,10 +462,92 @@ def materialise(  # noqa: PLR0913
             linked += 1
             mtime = (workdir / row.path).lstat().st_mtime_ns
             entries[row.path] = [0, row.size, mtime, row.hash, row.mode]
+    return linked, copied, nkept, entries
+
+
+def materialise(  # noqa: PLR0913
+    snapshot: Snapshot,
+    workdir: Path,
+    tier: Path,
+    store: SnapshotStore,
+    *,
+    progress: Callable[[int, int], None] | None = None,
+    jobs: int = 8,
+    lazy: Callable[[FileRow], bool] | None = None,
+    copy_if: Callable[[FileRow], bool] | None = None,
+    optional: Callable[[FileRow], bool] | None = None,
+    prune: Literal["all", "known", "none"] = "all",
+    keep_local: bool = False,
+) -> Materialised:
+    """Make `workdir` hold the snapshot's files and git state, touching only the rows
+    that differ.
+
+    A placed row stays, a file on disk with the row's bytes joins the tier instead of
+    being fetched, a linked row `lazy` selects is placed dangling, and a row `copy_if`
+    selects is a copy instead of a link. A row `optional` selects whose blob the store
+    lacks is left absent. A symlink the git state tracks is recreated when its
+    relative target stays inside `workdir`. `prune` is `all`
+    for every path outside the snapshot, `known` for those the walk state knows, `none`
+    for no path. `keep_local` leaves a path edited since the last walk, or one the walk
+    never saw that holds other bytes, in place and counts it as skipped.
+    """
+    workdir.mkdir(parents=True, exist_ok=True)
+    started = fs_now_ns(workdir)
+    written_ns, known = load_state(workdir)
+    header = snapshot.header
+    tracked, links, fetched = _restore_git(header, workdir, tier, store)
+
+    plan: list[tuple[FileRow, bool, bool]] = []  # row, copy, kept
+    blobs: dict[str, int | None] = {}
+    paths: dict[str, str] = {}
+    required: set[str] = set()
+    adopted = 0
+    edited = _edited_paths(snapshot, workdir, tier, known) if keep_local else set()
+    for row in snapshot.files:
+        if row.path in edited:
+            continue
+        copy = (
+            is_copied(row.path, tracked)
+            or bool((row.mode or 0) & 0o111)
+            or (copy_if is not None and copy_if(row))
+        )
+        kept = _is_kept(row, known.get(row.path), workdir, tier, written_ns, copy=copy)
+        plan.append((row, copy, kept))
+        if kept and copy:
+            continue
+        if tier_object(tier, row.hash).exists():
+            continue
+        if not kept and _adopt(row, workdir, tier):
+            adopted += 1
+        elif not (not copy and lazy is not None and lazy(row)):
+            blobs[row.hash] = row.size
+            if optional is None or not optional(row):
+                required.add(row.hash)
+                paths.setdefault(row.hash, row.path)
+    fetched += _fetch_missing(
+        store, tier, blobs, progress, jobs, set(blobs) - required, paths
+    )
+
+    absent = _absent(plan, blobs, tier, lazy)
+    plan = [p for p in plan if p[0].path not in absent]
+    entry_paths = {e.path for e in snapshot.entries}
+    if prune != "none":
+        _remove_stale(
+            workdir,
+            ({f.path for f in snapshot.files} - absent) | entry_paths | set(links),
+            None if prune == "all" else set(known) | set(load_other(workdir)),
+        )
+    linked, copied, nkept, entries = _place_plan(plan, known, edited, workdir, tier)
     other, refused = _place_entries(snapshot.entries, workdir)
+    _place_links(workdir, links, {f.path for f in snapshot.files} | entry_paths)
     save_state(workdir, started, entries, other)
-    marker = workdir / ".pypsa-app" / "state" / "snapshot.json"
-    tmp = marker.with_suffix(".tmp")
-    tmp.write_text(json.dumps({"version": header.version}))
-    tmp.replace(marker)
-    return Materialised(linked, copied, fetched, nkept, adopted, refused)
+    _write_marker(workdir, header.version)
+    return Materialised(
+        linked,
+        copied,
+        fetched,
+        nkept,
+        adopted,
+        skipped=len(edited),
+        refused=refused,
+    )

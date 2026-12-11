@@ -238,7 +238,9 @@ class ShellBackend:
                     )
                     await self._transport.write_file(plugin_path, text)
 
-            if spec.store_token is not None:
+            if spec.store_token is not None and not (
+                spec.site_store is not None and spec.site_store.courier == "ssh"
+            ):
                 await self._transport.write_file(
                     str(
                         control.control_file(workdir, job_id, control.STORE_TOKEN_FILE)

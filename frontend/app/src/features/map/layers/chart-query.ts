@@ -4,7 +4,7 @@ import { mapLayerQuery } from "@/lib/api/queries"
 import type { MapLayerRender } from "@/lib/api/types"
 import type { LayerInstance, LayerLoad, LoadContext, QueryOptions } from "./contract"
 
-/** The 5 s re-ask while a file is still filling to the hub. */
+/** The 5 s re-ask while a run holds a file live. */
 export const POLL_MS = 5000
 
 /**

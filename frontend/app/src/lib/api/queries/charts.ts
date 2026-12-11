@@ -36,8 +36,8 @@ export const chartRenderQuery = (
     enabled: !!projectId && !!definition,
   })
 
-/** How often a render re-asks while its file is still filling to the hub. */
-const FILL_POLL_MS = 3000
+/** How often a render re-asks while a run holds its file live. */
+const LIVE_POLL_MS = 3000
 
 /** The files door's answer when a render's file is not present, null for any other error. */
 export function fileState(error: unknown): DoorErrorBody | null {
@@ -55,8 +55,8 @@ export function useChartRender(
   const query = chartRenderQuery(projectId, definition, version)
   return useQuery({
     ...query,
-    // A file state is the door's answer (a 4xx, never retried), and only a filling file is asked again.
-    refetchInterval: (q) => (fileState(q.state.error)?.state === "filling" ? FILL_POLL_MS : false),
+    // A file state is the door's answer (a 4xx, never retried), and only a live file is asked again.
+    refetchInterval: (q) => (fileState(q.state.error)?.state === "live" ? LIVE_POLL_MS : false),
     ...gated(query, opts),
   })
 }

@@ -1,8 +1,6 @@
 """Map documents: CRUD, the concurrency token and layer validation."""
 
-import asyncio
 import uuid
-from datetime import UTC, datetime
 from typing import Any
 
 import pytest
@@ -12,11 +10,9 @@ from sqlalchemy.orm import Session
 
 from pypsa_app.backend.api.routes.maps import router as maps_router
 from pypsa_app.backend.models import Project, ProjectRole
-from pypsa_app.backend.workdir.manifest import replace_source
 from pypsa_app.backend.workdir.paths import project_dir
-from runner.mirrorfiles import MirrorEntry
 from tests.backend.services.charts.inputs import write_project_grid
-from tests.support.door import index_remote, open_fill_row
+from tests.support.door import add_pypsa_eur_run
 from tests.support.networks import add_record_network, dispatch_network, solved
 from tests.support.users import (
     add_member,
@@ -218,15 +214,6 @@ def test_a_bad_layer_is_422_on_create_and_save(
 # --- layer render and picker sources ------------------------------------------
 
 
-def _index_run_file(project: Project, rel: str, run_id: uuid.UUID) -> None:
-    entry = MirrorEntry(
-        path=rel, kind="file", size=1, mtime=0.0, hash=None, link_target=None
-    )
-    replace_source(
-        project_dir(project), "slurm", str(run_id), [entry], datetime.now(UTC)
-    )
-
-
 def _render(client: TestClient, project: Project, layer: dict[str, Any]) -> Any:
     return client.post(
         "/maps/layers/render", json={"project_id": str(project.id), "layer": layer}
@@ -277,15 +264,14 @@ def test_render_a_missing_network_returns_missing(
     assert res.json() == {"state": "missing", "path": "networks/x.record"}
 
 
-def test_render_a_filling_file_answers_409(app: FastAPI, door) -> None:
-    db, project, fake = door
-    asyncio.run(index_remote(db, project, fake, {"data/wind.nc": b"x" * 9}))
-    open_fill_row(db, project, ["data/wind.nc"])
+def test_render_a_file_a_live_run_may_write_answers_409(app: FastAPI, door) -> None:
+    db, project, _fake = door
+    add_pypsa_eur_run(db, project)
 
     res = _render(TestClient(app), project, wind_layer())
 
     assert res.status_code == 409, res.text
-    assert res.json()["state"] == "filling"
+    assert res.json()["state"] == "live"
 
 
 def test_render_an_invalid_layer_is_422(client: TestClient, project: Project) -> None:
@@ -305,22 +291,21 @@ def test_a_viewer_can_render_a_layer(
     assert _render(client, project, wind_layer()).status_code == 200
 
 
-def test_sources_group_networks_run_files_and_project_files(
-    client: TestClient, project: Project, db: Session
+def test_sources_list_networks_and_workdir_files(
+    client: TestClient, project: Project
 ) -> None:
     write_project_grid(project, "data/wind.nc")
     write_project_grid(project, "runs/out/solar.nc")
     (project_dir(project) / "data" / "notes.csv").write_text("a,b\n")
     add_record_network(project, "networks/a.record", solved(dispatch_network()))
-    run_id = uuid.uuid4()
-    _index_run_file(project, "runs/out/solar.nc", run_id)
 
     res = client.get("/maps/sources", params={"project_id": str(project.id)})
 
     assert res.status_code == 200, res.text
     body = res.json()
     assert [n["path"] for n in body["networks"]] == ["networks/a.record"]
-    assert body["run_files"] == [
-        {"path": "runs/out/solar.nc", "name": "solar.nc", "run_id": str(run_id)}
+    assert body["run_files"] == []
+    assert body["project_files"] == [
+        {"path": "data/wind.nc", "name": "wind.nc"},
+        {"path": "runs/out/solar.nc", "name": "solar.nc"},
     ]
-    assert body["project_files"] == [{"path": "data/wind.nc", "name": "wind.nc"}]

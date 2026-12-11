@@ -42,6 +42,11 @@ class SiteStore(BaseModel):
     project_id: str
     exclude: list[str] = []
     lazy: list[str] = []
+    # "bucket": the cluster talks to the hub's bucket. "ssh": the hub pushes
+    # objects and a rows file, and pulls the proposal back over SSH.
+    courier: Literal["bucket", "ssh"] = "bucket"
+    # The project's retrieved roots as relative path prefixes, for an ssh courier.
+    retrieved: list[str] = []
 
 
 class JobCreate(BaseModel):

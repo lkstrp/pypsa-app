@@ -26,11 +26,11 @@ endif
 # isn't in play and nothing needs it.
 GUEST_IMAGE_DEP := $(if $(KVM_GID),guest-image,)
 
-# Test stack flavour: test (default) or slurm.
+# Test stack flavour: test (default), slurm or slurm-local (a local-mode hub, no bucket).
 STACK ?= test
-$(if $(filter-out test slurm,$(STACK)),$(error STACK must be test or slurm))
-SLURM_OVERLAY := $(if $(filter slurm,$(STACK)),-f compose/compose.slurm.yaml,)
-STACK_DEP := $(if $(filter slurm,$(STACK)),slurm-fixture,)
+$(if $(filter-out test slurm slurm-local,$(STACK)),$(error STACK must be test, slurm or slurm-local))
+SLURM_OVERLAY := $(if $(filter slurm,$(STACK)),-f compose/compose.slurm.yaml,$(if $(filter slurm-local,$(STACK)),-f compose/compose.slurm.yaml -f compose/compose.slurm-local.yaml,))
+STACK_DEP := $(if $(filter slurm slurm-local,$(STACK)),slurm-fixture,)
 
 # Shape that compose-config renders: dev (default), prod or test.
 SHAPE ?= dev
@@ -40,6 +40,7 @@ $(if $(filter-out prod dev test,$(SHAPE)),$(error SHAPE must be prod, dev or tes
 #   prod: compose.yaml [+ microvm]            the self-host deployment shape
 #   dev:  prod + compose.dev.yaml             `make dev`, builds pypsa-app:dev
 #   test: dev + compose.test.yaml [+ slurm]   test-stack-*, never the dev stack
+#         (slurm-local: slurm + compose.slurm-local.yaml, a local-mode hub without a bucket)
 COMPOSE_PROD := docker compose -f compose/compose.yaml $(MICROVM_OVERLAY)
 COMPOSE := $(COMPOSE_PROD) --env-file compose/.env --env-file compose/dev.env -f compose/compose.dev.yaml
 COMPOSE_STACK := $(COMPOSE) -f compose/compose.test.yaml $(SLURM_OVERLAY)
@@ -195,9 +196,9 @@ test-stack-logs:
 	$(COMPOSE_STACK) logs --no-color --timestamps --tail=$(LOG_TAIL)
 	docker ps -a
 
-# pytest exits 5 when the slurm marker selects nothing, so a stack without the fixture fails.
+# pytest exits 5 when the slurm or slurm_local marker selects nothing, so a stack without the fixture fails.
 test-integration:
-	uv run --no-sync pytest tests/integration -m $(if $(filter slurm,$(STACK)),"integration and slurm",integration) -v
+	uv run --no-sync pytest tests/integration -m $(if $(filter slurm,$(STACK)),"integration and slurm",$(if $(filter slurm-local,$(STACK)),"integration and slurm_local",integration)) -v
 
 # No `--with-deps` (needs sudo), CI installs the OS libraries itself.
 test-e2e:

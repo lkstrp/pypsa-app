@@ -1,6 +1,6 @@
-"""Index objects the hub writes into the bucket next to the database rows.
+"""Index objects the hub writes into the blob tier next to the database rows.
 
-The bucket is self-describing: a fresh hub can rebuild its tables from these.
+The tier is self-describing: a fresh hub can rebuild its tables from these.
 
 Pointer index, ``index/pointers/<tier>/<key>.json``::
 
@@ -32,7 +32,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
-from pypsa_app.backend.bucket.client import Bucket
+from pypsa_app.backend.services.store.tier import BlobTier
 
 
 def snapshot_index_key(project_id: uuid.UUID | str, version: int) -> str:
@@ -56,7 +56,7 @@ def _sorted(files: Sequence[Mapping[str, object]]) -> list[dict[str, object]]:
 
 
 def write_pointer_index(
-    bucket: Bucket,
+    blobs: BlobTier,
     tier: str,
     key: str,
     files: Sequence[Mapping[str, object]],
@@ -71,11 +71,11 @@ def write_pointer_index(
         "created_at": _iso(created_at),
         "files": _sorted(files),
     }
-    bucket.put_bytes(pointer_index_key(tier, key), _dump(doc))
+    blobs.put_bytes(pointer_index_key(tier, key), _dump(doc))
 
 
 def write_snapshot_index(
-    bucket: Bucket,
+    tier: BlobTier,
     header: Mapping[str, object],
     files: Sequence[Mapping[str, object]],
     entries: Sequence[Mapping[str, object]],
@@ -83,7 +83,7 @@ def write_snapshot_index(
     """Write a snapshot index object, ``header`` carrying the header fields."""
     doc = {**header, "files": _sorted(files), "entries": _sorted(entries)}
     key = snapshot_index_key(str(header["project_id"]), int(str(header["version"])))
-    bucket.put_bytes(key, _dump(doc))
+    tier.put_bytes(key, _dump(doc))
 
 
 @dataclass(frozen=True)

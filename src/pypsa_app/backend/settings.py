@@ -120,7 +120,6 @@ JobKind = Literal[
     "settle",
     "delivery",
     "reconcile",
-    "fill",
     "publish",
     "proposal",
     "stop",
@@ -132,7 +131,6 @@ JOB_KINDS: tuple[JobKind, ...] = (
     "settle",
     "delivery",
     "reconcile",
-    "fill",
     "publish",
     "proposal",
     "stop",
@@ -280,62 +278,6 @@ class Settings(BaseSettings):
         description=(
             "Directory of the content-addressed store for run files fetched from "
             "compute backends. Defaults to a directory inside data_dir."
-        ),
-        json_schema_extra={
-            "scope": "server",
-            "editable": "live",
-            "category": "Application",
-        },
-    )
-
-    files_index_hash_budget: float = Field(
-        default=30.0,
-        ge=0,
-        description=(
-            "Seconds a collect may spend hashing files on a compute backend while "
-            "indexing its mirror. Files left unhashed are hashed on first fetch."
-        ),
-        json_schema_extra={
-            "scope": "both",
-            "editable": "live",
-            "category": "Application",
-        },
-    )
-
-    files_claim_wait: float = Field(
-        default=30.0,
-        ge=0,
-        description=(
-            "Seconds a request waits for another request's fetch of the same file "
-            "before it answers that the file is remote."
-        ),
-        json_schema_extra={
-            "scope": "both",
-            "editable": "live",
-            "category": "Application",
-        },
-    )
-
-    files_inline_fetch_mib: int = Field(
-        default=256,
-        ge=0,
-        description=(
-            "Largest total size in MiB of backend-only files a request fetches "
-            "inline. A larger request answers that the files are remote."
-        ),
-        json_schema_extra={
-            "scope": "both",
-            "editable": "live",
-            "category": "Application",
-        },
-    )
-
-    files_fetch_cap_mib: int = Field(
-        default=20480,
-        ge=0,
-        description=(
-            "Hard cap in MiB on the total size of backend-only files one request may "
-            "bring to the hub. A larger request answers too large."
         ),
         json_schema_extra={
             "scope": "both",
@@ -1049,7 +991,7 @@ class Settings(BaseSettings):
             "shared content store when someone opens it. Smaller files and "
             "git-tracked files are fetched up front."
         ),
-        json_schema_extra={"scope": "server", "editable": "live", "category": "Runs"},
+        json_schema_extra={"scope": "both", "editable": "live", "category": "Runs"},
     )
     store_retention_runs: int = Field(
         default=10,
@@ -1131,7 +1073,7 @@ class Settings(BaseSettings):
             "the one way to keep paths out of the store."
         ),
         json_schema_extra={
-            "scope": "server",
+            "scope": "both",
             "editable": "restart",
             "category": "Runs",
         },

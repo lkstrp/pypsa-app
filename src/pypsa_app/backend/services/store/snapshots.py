@@ -1,7 +1,7 @@
 """Snapshots: versioned file sets of a project's workdir, held as pointer rows."""
 
 import uuid
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from datetime import datetime
 from posixpath import normpath
 
@@ -39,6 +39,7 @@ from pypsa_app.backend.schemas.store import (
 )
 from pypsa_app.backend.services.store import index
 from pypsa_app.backend.services.store.pending import claim_digests, clear_pending
+from pypsa_app.backend.services.store.tier import BlobTier
 from runner.plugin.pypsa_app_snapshot.rules import (
     climbs_after_name,
     holds_excluded,
@@ -116,24 +117,35 @@ def _check_files(files: list[SnapshotFile], entries: list[SnapshotEntry]) -> Non
 
 def _check_blobs(
     db: Session,
-    bucket: Bucket,
+    tier: BlobTier,
     files: Sequence[SnapshotFile | index.IndexFile],
     bundle_hash: str | None,
+    site_held: Mapping[str, int] = {},
 ) -> None:
     bad = []
     try:
-        # Claims the blobs from the collector in the committing transaction.
-        stored = claim_digests(db, bucket, [*(f.hash for f in files), bundle_hash])
-        bad = [f.path for f in files if stored[f.hash] != f.size]
+        named = [*(f.hash for f in files), bundle_hash]
+        # A blob the site holds at the row's size needs no head, but is still claimed.
+        check = {f.hash for f in files if site_held.get(f.hash) != f.size}
+        if bundle_hash is not None:
+            check.add(bundle_hash)
+        if isinstance(tier, Bucket):
+            # Claims the blobs from the collector in the committing transaction.
+            stored = claim_digests(db, tier, named, check=check)
+        else:
+            stored = {d: tier.head_blob(d) for d in sorted(check)}
+        bad = [
+            f.path for f in files if stored.get(f.hash, site_held.get(f.hash)) != f.size
+        ]
         bundle_missing = bundle_hash is not None and stored[bundle_hash] is None
     except BucketUnavailableError as exc:
-        msg = "the bucket is unavailable"
+        msg = "the store is unavailable"
         raise UnavailableError(msg) from exc
     if bad:
-        msg = f"the bucket lacks these blobs at the stated size: {sorted(bad)}"
+        msg = f"the store lacks these blobs at the stated size: {sorted(bad)}"
         raise UnprocessableError(msg)
     if bundle_missing:
-        msg = f"the bucket lacks the bundle blob: {bundle_hash}"
+        msg = f"the store lacks the bundle blob: {bundle_hash}"
         raise UnprocessableError(msg)
 
 
@@ -233,7 +245,7 @@ def _conflict() -> SnapshotConflictError:
 
 
 def _publish_index(
-    bucket: Bucket,
+    tier: BlobTier,
     snapshot: StoreSnapshot,
     files: list[SnapshotFile],
     entries: list[SnapshotEntry],
@@ -255,13 +267,13 @@ def _publish_index(
     }
     try:
         index.write_snapshot_index(
-            bucket,
+            tier,
             header,
             [f.model_dump() for f in files],
             [e.model_dump() for e in entries],
         )
     except BucketUnavailableError as exc:
-        msg = "the bucket is unreachable"
+        msg = "the store is unreachable"
         raise UnavailableError(msg) from exc
 
 
@@ -284,7 +296,7 @@ def lock_project(db: Session, project_id: uuid.UUID) -> Project:
 
 
 def publish_snapshot(
-    db: Session, bucket: Bucket, project_id: uuid.UUID, body: SnapshotPublish
+    db: Session, tier: BlobTier, project_id: uuid.UUID, body: SnapshotPublish
 ) -> SnapshotPublished:
     """Record ``body`` as the project's next snapshot, first writer wins, a replay
     answers ``written=False``."""
@@ -310,7 +322,7 @@ def publish_snapshot(
     try:
         _write_snapshot(
             db,
-            bucket,
+            tier,
             project,
             body,
             git=body,
@@ -330,7 +342,7 @@ def publish_snapshot(
 
 def _write_snapshot(  # noqa: PLR0913 one writer for both commit paths
     db: Session,
-    bucket: Bucket,
+    tier: BlobTier,
     project: Project,
     body: SnapshotPublish,
     *,
@@ -339,12 +351,13 @@ def _write_snapshot(  # noqa: PLR0913 one writer for both commit paths
     entries: list[SnapshotEntry],
     version: int,
     base_version: int,
+    site_held: Mapping[str, int] = {},
     conflicts: list[str] | None = None,
 ) -> None:
     """Insert ``version`` with ``files`` and ``entries``, point the project at it,
     flag the run and write the index. An ``IntegrityError`` means the version was
     taken."""
-    _check_blobs(db, bucket, files, git.bundle_hash)
+    _check_blobs(db, tier, files, git.bundle_hash, site_held)
     snapshot = StoreSnapshot(
         project_id=project.id,
         version=version,
@@ -394,7 +407,7 @@ def _write_snapshot(  # noqa: PLR0913 one writer for both commit paths
     clear_pending(db, [*(f.hash for f in files), git.bundle_hash], body.run_id)
     try:
         db.flush()
-        _publish_index(bucket, snapshot, files, entries)
+        _publish_index(tier, snapshot, files, entries)
         db.commit()
     except UnavailableError:
         db.rollback()
@@ -494,22 +507,23 @@ def _parents(path: str) -> list[str]:
     return ["/".join(parts[:i]) for i in range(1, len(parts) + 1)]
 
 
-def _write_merged(  # noqa: PLR0913
+def _write_merged(  # noqa: PLR0913 one writer for both commit paths
     db: Session,
-    bucket: Bucket,
+    tier: BlobTier,
     project: Project,
     body: SnapshotPublish,
     git: "SnapshotPublish | StoreSnapshot",
     rows: list[_Row],
     *,
     base_version: int,
+    site_held: Mapping[str, int] = {},
     conflicts: list[str],
 ) -> int:
     """Insert the next version with ``rows``, flag the run and write the index."""
     version = (project.snapshot_version or 0) + 1
     _write_snapshot(
         db,
-        bucket,
+        tier,
         project,
         body,
         git=git,
@@ -517,28 +531,36 @@ def _write_merged(  # noqa: PLR0913
         entries=[r for r in rows if isinstance(r, SnapshotEntry)],
         version=version,
         base_version=base_version,
+        site_held=site_held,
         conflicts=conflicts,
     )
     return version
 
 
-def _check_run_may_propose(db: Session, run_id: uuid.UUID) -> None:
-    """Refuse a run that is neither live nor waiting on its proposal."""
+def _check_run_may_propose(
+    db: Session, run_id: uuid.UUID, project_id: uuid.UUID
+) -> None:
+    """Refuse a run of another project, and one that is neither live nor waiting
+    on its proposal."""
     run = db.get(Run, run_id)
     if run is None or not (
         run.status in (RunStatus.QUEUED, RunStatus.RUNNING) or run.published is False
     ):
         msg = "the run token's run is neither live nor pending publish"
         raise ForbiddenError(msg)
+    if run.project_id != project_id:
+        msg = "the run token belongs to another project"
+        raise ForbiddenError(msg)
 
 
 def commit_proposal(
     db: Session,
-    bucket: Bucket,
+    tier: BlobTier,
     project_id: uuid.UUID,
     body: SnapshotPublish,
     *,
     caller_run_id: uuid.UUID | None,
+    site_held: Mapping[str, int] = {},
 ) -> SnapshotPublished:
     """Merge a site's proposal into the project's current snapshot by path
     ownership and commit the result as the next version.
@@ -589,7 +611,7 @@ def commit_proposal(
 
     _check_count(len(_proposed(body)))
     if caller_run_id is not None:
-        _check_run_may_propose(db, caller_run_id)
+        _check_run_may_propose(db, caller_run_id, project_id)
 
     latest = _header(db, project_id, current_version) if current_version else None
     current_rows = {} if latest is None else _all_rows(db, latest)
@@ -603,6 +625,15 @@ def commit_proposal(
     else:
         base_rows = {} if base_header is None else _all_rows(db, base_header)
         rows, conflicts = _merge(base_rows, current_rows, proposal)
+        # Rows kept from the current snapshot were checked when it committed.
+        site_held = {
+            **site_held,
+            **{
+                f.hash: f.size
+                for path, f in rows.items()
+                if isinstance(f, SnapshotFile) and current_rows.get(path) is f
+            },
+        }
         keep_current = (
             latest is not None
             and (None if base_header is None else base_header.refs_digest)
@@ -626,12 +657,13 @@ def commit_proposal(
 
     version = _write_merged(
         db,
-        bucket,
+        tier,
         project,
         body,
         git,
         sorted(rows.values(), key=lambda r: r.path),
         base_version=base_version,
+        site_held=site_held,
         conflicts=conflicts,
     )
     return SnapshotPublished(

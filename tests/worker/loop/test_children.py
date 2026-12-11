@@ -12,6 +12,7 @@ import time
 import uuid
 from dataclasses import replace
 from datetime import datetime, timedelta
+from typing import TYPE_CHECKING
 
 import pytest
 from sqlalchemy import select, update
@@ -32,6 +33,7 @@ from pypsa_app.worker import loop
 from pypsa_app.worker.loop import Worker
 from tests.support.timing import FakeClock, fast_timing
 from tests.support.waiting import async_wait_for
+from tests.support.workdir import materialize
 from tests.worker.jobs.run.helpers import _backend, _queued_run
 from tests.worker.loop.helpers import (
     INTERVAL,
@@ -52,6 +54,9 @@ from tests.worker.loop.helpers import (
     _running,
     _worker,
 )
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 
 async def test_an_enqueue_wakes_the_worker_before_the_poll(engine_db) -> None:
@@ -1013,12 +1018,15 @@ async def test_a_child_exiting_zero_with_its_job_open_is_released_for_reclaim(
     assert _job(ref).run_after is None
 
 
-def _child_exit_code(job_kind: str, ref_id: uuid.UUID) -> int:
+def _child_exit_code(
+    job_kind: str, ref_id: uuid.UUID, extra_env: dict[str, str] | None = None
+) -> int:
     settings = settings_module.current()
     env = {
         **os.environ,
         "MODE": settings.mode,
         "DATA_DIR": str(settings.data_dir),
+        **(extra_env or {}),
     }
     return subprocess.run(
         [sys.executable, "-m", "pypsa_app.worker.child", job_kind, str(ref_id)],
@@ -1030,16 +1038,26 @@ def _child_exit_code(job_kind: str, ref_id: uuid.UUID) -> int:
 
 
 def test_the_publish_child_exits_snooze_for_a_live_run_and_failed_on_a_raise(
-    store_env,
+    store_env, tmp_path: Path
 ) -> None:
     db, _user, project = store_env
     if db.get_bind().dialect.name != "sqlite":
         pytest.skip("the child reads the database from its environment")
     _queued_run(db, project, _backend(db))
+    idle = Project(name="idle", workflow_sha="b" * 40)
+    db.add(idle)
     db.commit()
+    db.refresh(idle)
+    materialize(idle)
+    not_a_directory = tmp_path / "store-is-a-file"
+    not_a_directory.write_text("")
 
     assert _child_exit_code("publish", project.id) == jobs.Outcome.SNOOZE
-    assert _child_exit_code("publish", uuid.uuid4()) == jobs.Outcome.FAILED
+    assert _child_exit_code("publish", uuid.uuid4()) == jobs.Outcome.SETTLED
+    assert (
+        _child_exit_code("publish", idle.id, {"STORE_DIR": str(not_a_directory)})
+        == jobs.Outcome.FAILED
+    )
 
 
 async def test_stop_applies_the_outcome_of_a_child_that_exited_unreaped(

@@ -79,9 +79,8 @@ async def render_map_layer(
 ) -> MapLayerRender:
     """Draw one layer with the hash of its source.
 
-    `missing` with the path for a source that is gone. A file the hub cannot
-    serve yet answers the files door's status, as `/charts/render` does: 409
-    for remote, filling and live, 413 for too_large.
+    `missing` with the path for a source that is gone. A file a live run may
+    still write answers 409, as `/charts/render` does.
     """
     access = resolve_body_project(db, user, body.project_id, request=request)
     return await render_layer(db, access.project, body.layer)

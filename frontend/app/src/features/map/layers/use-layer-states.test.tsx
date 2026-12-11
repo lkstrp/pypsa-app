@@ -38,8 +38,7 @@ const type: LayerType<object, string> = {
         if (next instanceof Error) throw next
         if (next !== undefined) return ready(next)
         if (source.path === "boom") throw new Error("boom")
-        if (source.path === "filling")
-          throw new ApiError(409, "", { state: "filling", path: "a.nc" })
+        if (source.path === "live") throw new ApiError(409, "", { state: "live", path: "a.nc" })
         if (source.path === "slow") return new Promise<string>(() => {})
         if (source.path === "gone") return { state: "missing" as const, path: "gone.nc" }
         return ready(`data:${source.path}${ctx.version ? `@${ctx.version}` : ""}`)
@@ -105,13 +104,13 @@ describe("useLayerStates", () => {
   it("keeps data as ready with a notice when a refetch hits a file state", async () => {
     const { result } = render([inst("a", "k")])
     await waitFor(() => expect(result.current.a!.kind).toBe("ready"))
-    responses.k = new ApiError(409, "", { state: "filling", path: "a.nc" })
+    responses.k = new ApiError(409, "", { state: "live", path: "a.nc" })
     await client.refetchQueries()
     await waitFor(() =>
       expect(result.current.a).toMatchObject({
         kind: "ready",
         data: "data:k",
-        notice: { code: "filling", text: "Fetching a.nc to the hub" },
+        notice: { code: "live", text: "A run is live; a.nc is not settled" },
       }),
     )
   })
@@ -128,7 +127,7 @@ describe("useLayerStates", () => {
   it("clears the notice when a later refetch succeeds", async () => {
     const { result } = render([inst("a", "k")])
     await waitFor(() => expect(result.current.a!.kind).toBe("ready"))
-    responses.k = new ApiError(409, "", { state: "filling", path: "a.nc" })
+    responses.k = new ApiError(409, "", { state: "live", path: "a.nc" })
     await client.refetchQueries()
     await waitFor(() => expect(result.current.a).toHaveProperty("notice"))
     delete responses.k
@@ -142,7 +141,7 @@ describe("useLayerStates", () => {
     const instances = [
       inst("a", "ok"),
       inst("b", "boom"),
-      inst("c", "filling"),
+      inst("c", "live"),
       inst("d", "slow"),
       inst("e", "gone"),
     ]
@@ -159,7 +158,10 @@ describe("useLayerStates", () => {
     expect(result.current.a).toEqual({ kind: "ready", hash: "h1", data: "data:ok" })
     expect(result.current.e).toEqual({ kind: "missing", path: "gone.nc" })
     expect(result.current.b).toMatchObject({ text: "boom" })
-    expect(result.current.c).toMatchObject({ text: "Fetching a.nc to the hub", code: "filling" })
+    expect(result.current.c).toMatchObject({
+      text: "A run is live; a.nc is not settled",
+      code: "live",
+    })
     expect(result.current.d).toEqual({ kind: "pending" })
   })
 

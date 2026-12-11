@@ -388,7 +388,6 @@ GATED: dict[str, tuple[Call, ProjectRole]] = {
             configfile="c.yaml",
             targets=None,
             snakemake_args=None,
-            pull=None,
             backend=None,
         ),
         EDITOR,
@@ -424,7 +423,7 @@ GATED: dict[str, tuple[Call, ProjectRole]] = {
         EDITOR,
     ),
     "files.fetch_project_files": (
-        lambda s, a: agent_files.fetch_project_files(s.db, a, ["a.txt"], refresh=False),
+        lambda s, a: agent_files.fetch_project_files(s.db, a, ["a.txt"]),
         EDITOR,
     ),
     "service.place_charts": (

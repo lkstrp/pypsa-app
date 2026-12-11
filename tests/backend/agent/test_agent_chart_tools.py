@@ -720,10 +720,7 @@ async def test_create_chart_with_a_file_bound_definition_returns_the_directive(
 @pytest.mark.parametrize(
     ("state", "hint"),
     [
-        ("remote", "fetch_files(['cutouts/wind.nc'])"),
-        ("filling", "again shortly"),
         ("live", "wait for the run"),
-        ("too_large", "unavailable"),
         ("missing", "unavailable"),
     ],
 )
@@ -732,7 +729,7 @@ async def test_create_chart_on_an_unservable_file_returns_state_and_hint(
 ) -> None:
     cls, detail = files.STATE_ERRORS[state]
     error = cls(f"{detail}: cutouts/wind.nc")
-    error.file_state = FileState("cutouts/wind.nc", state, size=5, source="slurm")
+    error.file_state = FileState("cutouts/wind.nc", state, size=5)
     stub_service(monkeypatch, charts_tools, "render_chart_request", raises=error)
 
     result = await charts_tools.create_chart(
@@ -756,20 +753,6 @@ async def test_describe_file_returns_the_description(
 
     assert result["kind"] == "csv"
     assert result["rows"] == 1
-
-
-async def test_describe_file_on_a_remote_file_returns_state_and_hint(
-    deps: TurnDeps, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    cls, detail = files.STATE_ERRORS["remote"]
-    error = cls(f"{detail}: cutouts/wind.nc")
-    error.file_state = FileState("cutouts/wind.nc", "remote", size=5, source="slurm")
-    stub_service(monkeypatch, charts_tools, "describe_input", raises=error)
-
-    result = await charts_tools.describe_file(run_context(deps), "cutouts/wind.nc")
-
-    assert (result["state"], result["path"]) == ("remote", "cutouts/wind.nc")
-    assert "fetch_files(['cutouts/wind.nc'])" in result["hint"]
 
 
 async def test_describe_file_on_a_tif_returns_the_raster_kind(
@@ -796,22 +779,8 @@ async def test_describe_file_on_a_tif_returns_the_raster_kind(
     assert result["values"] == [{"value": 1.0, "count": 12}]
 
 
-async def test_describe_file_on_a_remote_tif_returns_state_and_hint(
-    deps: TurnDeps, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    cls, detail = files.STATE_ERRORS["remote"]
-    error = cls(f"{detail}: data/x.tif")
-    error.file_state = FileState("data/x.tif", "remote", size=5, source="slurm")
-    stub_service(monkeypatch, charts_tools, "describe_input", raises=error)
-
-    result = await charts_tools.describe_file(run_context(deps), "data/x.tif")
-
-    assert (result["state"], result["path"]) == ("remote", "data/x.tif")
-    assert "fetch_files(['data/x.tif'])" in result["hint"]
-
-
 async def test_the_charts_text_names_geotiff_grids() -> None:
-    for word in ("GeoTIFF", "band", "classes", "remote until"):
+    for word in ("GeoTIFF", "band", "classes"):
         assert word in RAW_GUIDE
 
 

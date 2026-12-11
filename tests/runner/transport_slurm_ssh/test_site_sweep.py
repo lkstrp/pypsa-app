@@ -174,6 +174,22 @@ def test_a_blob_linked_from_a_live_mirror_survives(root: Path) -> None:
     assert not other.exists()
 
 
+def test_a_blob_named_by_a_live_mirrors_staged_rows_survives(root: Path) -> None:
+    mirror = root / "proj-bbbbbbbb"
+    ctl = mirror / ".pypsa-app/runs/job-1"
+    ctl.mkdir(parents=True)
+    staged = tier_blob(root, b"staged")
+    (ctl / "snapshot.json").write_text(
+        json.dumps({"files": [{"path": "a.nc", "hash": sha(b"staged"), "size": 6}]})
+    )
+    other = tier_blob(root, b"other")
+
+    _run(root, mirrors=[str(mirror)])
+
+    assert staged.exists()
+    assert not other.exists()
+
+
 def test_a_blob_behind_an_engine_pointer_of_a_live_mirror_survives(root: Path) -> None:
     mirror = root / "proj-bbbbbbbb"
     mirror.mkdir()

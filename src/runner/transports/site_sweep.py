@@ -3,14 +3,14 @@
 The login node has no python, so the Task 6 rules of `runner.sitesweep` are
 restated in `sh`: an object's last use is the later of its use record's mtime and its
 ctime, idle objects go first and then the least recently used down to the cap. The
-rules apply to three things under the remote root: the dedup pass's blobs in
+rules apply to three things under the remote root: the cluster tier's blobs in
 `.cache/objects`, the `<name>-<digest>` mirrors and the pixi envs in `envs/<hash>`.
 
 The worker supplies what is live as a plan file, `M <mirror>` per live mirror and
 `E <hash>` per env to keep (`ENVS` marks the env list as known, without it no env is
-touched). The script adds the blobs linked from a live mirror and the blobs named by
-each undelivered `proposal.json` under a mirror's run control directories, found with
-`grep -o`.
+touched). The script adds the blobs linked from a live mirror, the blobs named by a
+live mirror's staged `snapshot.json` rows and by each undelivered `proposal.json`
+under a mirror's run control directories, found with `grep -o`.
 
 One line per outcome on stdout: `D object <hash> <bytes>`, `D mirror <path>`,
 `D env <hash>`, `K <bytes>` for the blob bytes left, `SKIP <reason>`.
@@ -74,7 +74,7 @@ for m in ./*-????????; do
     busy "$m" && echo "$m" >> "$work/scan"
 done
 
-# Blobs a live mirror links, by objects/ path or through the dedup pass's pointers. A
+# Blobs a live mirror links, by objects/ path or through the output cache's pointers. A
 # `find` that fails could have missed links, so the blob pass is skipped then. A
 # directory the busy mirror removes mid-walk is no failure.
 while IFS= read -r m; do
@@ -93,6 +93,13 @@ sed -n 's#.*/output-cache/##p' "$work/targets" | sort -u |
             find ".cache/index/$rel" -type f -exec cat {} +
         fi
     done 2>/dev/null | awk 'NF { print $1 }' >> "$work/protect"
+
+# Blobs a live mirror's staged rows name, pushed before it materialises.
+while IFS= read -r m; do
+    for r in "$m"/.pypsa-app/runs/*/snapshot.json; do
+        [ -f "$r" ] && grep -oE '[0-9a-f]{64}' "$r"
+    done
+done < "$work/live" >> "$work/protect"
 
 scan_proposals
 

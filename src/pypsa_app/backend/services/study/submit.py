@@ -26,7 +26,6 @@ from pypsa_app.backend.services.study.gate import gate
 from pypsa_app.backend.services.study.lifecycle import open_study
 from pypsa_app.backend.services.study.review import review_refusal
 from pypsa_app.backend.services.study.run_spec import RunSpec, build_run_spec
-from pypsa_app.backend.workdir.layout import escape_pattern
 from pypsa_app.backend.workdir.paths import (
     project_dir,
     study_run_config_file,
@@ -94,7 +93,6 @@ async def submit_bundle(
         workflow=workflow,
         configfile=study_run_configfile(session.id, run_id),
         snakemake_args=spec.targets,
-        pull_extra=tuple(f"/{escape_pattern(n.path)}" for n in spec.verify),
         agent_session_id=session.id,
         run_id=run_id,
         study_run=study_run,

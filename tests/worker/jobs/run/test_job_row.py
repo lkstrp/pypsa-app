@@ -92,8 +92,11 @@ def test_terminal_write_by_transition_closes_the_job_in_the_same_session(
 class _StoppingFake(FakeComputeBackend):
     """Raises `WorkerStopping` on the Nth `status` call, as the child's SIGTERM does."""
 
-    def __init__(self, stop_after: int) -> None:
-        super().__init__([JobStatusResponse(job_id="x", state="running")])
+    def __init__(self, stop_after: int, *, shares_storage: bool = True) -> None:
+        super().__init__(
+            [JobStatusResponse(job_id="x", state="running")],
+            shares_storage=shares_storage,
+        )
         self._stop_after = stop_after
         self._calls = 0
 
@@ -108,9 +111,13 @@ class _CancelFlagAfterFirstTick(FakeComputeBackend):
     """Sets the job's cancel flag the way the cancel service does, mid-monitor."""
 
     def __init__(
-        self, statuses: list[JobStatusResponse | Exception], run_id: uuid.UUID
+        self,
+        statuses: list[JobStatusResponse | Exception],
+        run_id: uuid.UUID,
+        *,
+        shares_storage: bool = True,
     ):
-        super().__init__(statuses)
+        super().__init__(statuses, shares_storage=shares_storage)
         self._run_id = run_id
         self._flagged = False
 
@@ -137,6 +144,7 @@ async def test_cancel_flag_mid_monitor_stops_the_job_pulls_and_settles_cancelled
             JobStatusResponse(job_id="x", state="exited", exit_code=143),
         ],
         run.id,
+        shares_storage=False,
     )
     install_fake_backend(fake)
     sender = record_callbacks()
@@ -146,7 +154,7 @@ async def test_cancel_flag_mid_monitor_stops_the_job_pulls_and_settles_cancelled
     assert settled is RunStatus.CANCELLED
     assert [p.payload["status"] for p in sender.sent] == ["CANCELLED"]
     assert fake.cancelled == [str(run.id)]
-    assert len(fake.collected) == 1
+    assert len(fake.proposals) == 1
     db.expire_all()
     row = db.get(Run, run.id)
     assert row.status is RunStatus.CANCELLED
@@ -175,7 +183,7 @@ async def test_cancel_flag_during_the_busy_poll_settles_cancelled_without_stop_o
     assert settled is RunStatus.CANCELLED
     assert len(fake.created) == 1
     assert fake.cancelled == []
-    assert fake.collected == []
+    assert fake.proposals == []
     db.expire_all()
     assert db.get(Run, run.id).status is RunStatus.CANCELLED
     assert jobs.open_job(db, "run", run.id) is None
@@ -202,7 +210,7 @@ async def test_cancel_flag_between_claim_and_launch_settles_cancelled_creating_n
     assert [p.payload["status"] for p in sender.sent] == ["CANCELLED"]
     assert fake.created == []
     assert fake.cancelled == []
-    assert fake.collected == []
+    assert fake.proposals == []
     db.expire_all()
     assert db.get(Run, run.id).status is RunStatus.CANCELLED
     assert jobs.open_job(db, "run", run.id) is None
@@ -216,7 +224,7 @@ def _assert_untouched_after_worker_stopping(
     status: RunStatus,
 ) -> None:
     assert fake.cancelled == []
-    assert fake.collected == []
+    assert fake.proposals == []
     assert sent == []
     db.expire_all()
     row = db.get(Run, run.id)
@@ -275,7 +283,7 @@ async def test_worker_stopping_during_the_busy_poll_leaves_the_row_and_job_untou
     )
 
 
-async def test_worker_stopping_during_collect_leaves_the_run_running_and_the_job_live(
+async def test_worker_stopping_during_the_proposal_leaves_the_run_running_and_job_live(
     db: Session, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     project = _project(db)
@@ -284,20 +292,21 @@ async def test_worker_stopping_during_collect_leaves_the_run_running_and_the_job
         db, project, _backend(db), callback_url="http://listener.invalid/hook"
     )
     fake = FakeComputeBackend(
-        [JobStatusResponse(job_id="x", state="exited", exit_code=0)]
+        [JobStatusResponse(job_id="x", state="exited", exit_code=0)],
+        shares_storage=False,
     )
 
     def _stop() -> None:
         raise run_job.WorkerStopping
 
-    fake.on_collect = _stop
+    fake.on_proposal = _stop
     install_fake_backend(fake)
     sender = record_callbacks()
 
     with pytest.raises(run_job.WorkerStopping):
         await _execute(run)
 
-    assert len(fake.collected) == 1
+    assert len(fake.proposals) == 1
     assert fake.cancelled == []
     assert sender.sent == []
     db.expire_all()
@@ -326,16 +335,16 @@ async def test_keyboard_interrupt_mid_monitor_settles_cancelled_cancelling_befor
             order.append("cancel")
             return await super().cancel(job_id, workdir)
 
-        async def collect(self, job_id, workdir, pull):  # type: ignore[no-untyped-def]
-            order.append("collect")
-            return await super().collect(job_id, workdir, pull)
+        async def deliver_proposal(self, job_id, workdir):  # type: ignore[no-untyped-def]
+            order.append("proposal")
+            return await super().deliver_proposal(job_id, workdir)
 
-    install_fake_backend(_Interrupted(stop_after=3))
+    install_fake_backend(_Interrupted(stop_after=3, shares_storage=False))
 
     with pytest.raises(KeyboardInterrupt):
         await _execute(run)
 
-    assert order == ["cancel", "collect"]
+    assert order == ["cancel", "proposal"]
     db.expire_all()
     assert db.get(Run, run.id).status is RunStatus.CANCELLED
     assert jobs.open_job(db, "run", run.id) is None
@@ -357,7 +366,7 @@ async def test_worker_stopping_mid_monitor_writes_nothing_and_leaves_the_job_liv
         await _execute(run)
 
     assert fake.cancelled == []
-    assert fake.collected == []
+    assert fake.proposals == []
     assert sender.sent == []
     db.expire_all()
     row = db.get(Run, run.id)
@@ -403,7 +412,7 @@ async def test_a_stop_cancel_mid_monitor_becomes_worker_stopping_with_no_epilogu
     )
 
 
-async def test_a_stop_cancel_during_the_epilogue_collect_becomes_worker_stopping(
+async def test_a_stop_cancel_during_the_epilogue_proposal_becomes_worker_stopping(
     db: Session, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     project = _project(db)
@@ -412,13 +421,14 @@ async def test_a_stop_cancel_during_the_epilogue_collect_becomes_worker_stopping
         db, project, _backend(db), callback_url="http://listener.invalid/hook"
     )
 
-    class _CancelledInCollect(FakeComputeBackend):
-        async def collect(self, job_id, workdir, pull):  # type: ignore[no-untyped-def]
-            self.collected.append((job_id, workdir, pull))
+    class _CancelledInProposal(FakeComputeBackend):
+        async def deliver_proposal(self, job_id, workdir):  # type: ignore[no-untyped-def]
+            self.proposals.append((job_id, workdir))
             await _cancel_with_stop_set()
 
-    fake = _CancelledInCollect(
-        [JobStatusResponse(job_id="x", state="exited", exit_code=0)]
+    fake = _CancelledInProposal(
+        [JobStatusResponse(job_id="x", state="exited", exit_code=0)],
+        shares_storage=False,
     )
     install_fake_backend(fake)
     sender = record_callbacks()

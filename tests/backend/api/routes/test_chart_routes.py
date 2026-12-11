@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
-import hashlib
 import uuid
 from typing import TYPE_CHECKING
 
@@ -20,9 +18,9 @@ from pypsa_app.backend.schemas.directive import (
     parse_chart_directives,
 )
 from pypsa_app.backend.services.charts.sources import sankey as sankey_source
-from pypsa_app.backend.workdir.paths import content_store, project_dir
+from pypsa_app.backend.workdir.paths import project_dir
 from tests.backend.services.charts.inputs import write_grid
-from tests.support.door import add_pypsa_eur_run, index_remote, open_fill_row
+from tests.support.door import add_pypsa_eur_run
 from tests.support.networks import add_record_network, dispatch_network, solved
 from tests.support.settings import settings_override
 from tests.support.users import (
@@ -269,58 +267,19 @@ def _file_body(project) -> dict:
     return {"project_id": str(project.id), "definition": _GRID}
 
 
-def _hold_claim(content: bytes):
-    """The store claim on `content`: a fetch of it answers `remote` after the wait."""
-    holder = content_store().begin(hashlib.sha256(content).hexdigest())
-    assert holder is not None
-    return holder
-
-
-def _put_in_state(door, state: str) -> None:
-    """Bring `cutouts/wind.nc` to the door state `state` through the fake backend."""
-    db, project, fake = door
-    data = b"x" * 9
-    if state == "missing":
-        return
-    asyncio.run(index_remote(db, project, fake, {"cutouts/wind.nc": data}))
-    if state == "live":
-        add_pypsa_eur_run(db, project)
-    elif state == "filling":
-        open_fill_row(db, project, ["cutouts/wind.nc"])
-    elif state == "too_large":
-        settings_override(files_fetch_cap_mib=0)
-
-
-@pytest.mark.parametrize(
-    ("state", "status"),
-    [
-        ("remote", 409),
-        ("filling", 409),
-        ("live", 409),
-        ("too_large", 413),
-        ("missing", 404),
-    ],
-)
+@pytest.mark.parametrize(("state", "status"), [("live", 409), ("missing", 404)])
 def test_a_file_the_hub_cannot_serve_answers_with_the_doors_status_and_state(
     app: FastAPI, door, state: str, status: int
 ) -> None:
-    _db, project, _fake = door
-    settings_override(files_claim_wait=0.1)
-    holder = _hold_claim(b"x" * 9) if state == "remote" else None
-    try:
-        _put_in_state(door, state)
-        res = TestClient(app).post("/charts/render", json=_file_body(project))
-    finally:
-        if holder is not None:
-            holder.close()
+    db, project, _fake = door
+    if state == "live":
+        add_pypsa_eur_run(db, project)
+
+    res = TestClient(app).post("/charts/render", json=_file_body(project))
 
     assert res.status_code == status, res.text
     body = res.json()
     assert body["state"] == state
-    if state == "filling":
-        assert (body["bytes_done"], body["bytes_total"]) == (1, 9)
-        assert body["code"]
-        assert body["fill_id"]
     if state == "live":
         assert body["run_id"]
 

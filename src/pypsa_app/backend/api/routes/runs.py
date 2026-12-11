@@ -81,7 +81,6 @@ async def create_run(
         workflow=workflow,
         configfile=body.configfile,
         snakemake_args=body.snakemake_args,
-        pull=body.pull,
         callback_url=str(body.callback_url) if body.callback_url else None,
     )
     run = await dispatch_run(db, access=access, backend=backend, params=params)
@@ -215,10 +214,9 @@ async def download_run_output(
 ) -> StreamingResponse:
     """Download an output file, or display inline with ?format=text.
 
-    Reads the project's current files, not a snapshot of this run. A file that lives
-    only on a compute backend is fetched first when small. Otherwise the answer is an
-    error body with `state`, `size` and `source`: 409 remote or live, 413 too_large,
-    404 missing.
+    Reads the project's current files, not a snapshot of this run. A lazy link is
+    fetched into the hub tier first. Otherwise the answer is an error body with
+    `state` and `size`: 409 live, 404 missing.
     """
     run = auth.model
     file_path = await workdir_file(db, run.project, path)

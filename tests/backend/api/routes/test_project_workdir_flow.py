@@ -18,7 +18,6 @@ from typing import TYPE_CHECKING
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import select
 
 from pypsa_app.backend.api.routes.projects import router as projects_router
 from pypsa_app.backend.api.routes.runs import router as runs_router
@@ -28,13 +27,11 @@ from pypsa_app.backend.main import create_app
 from pypsa_app.backend.models import (
     BackendType,
     ComputeBackendRow,
-    FileFill,
     Project,
     ProjectRole,
     Run,
     RunStatus,
 )
-from pypsa_app.backend.services.projects import files
 from pypsa_app.backend.services.projects.workdir import (
     read_workdir_file,
     workdir_download,
@@ -460,10 +457,6 @@ def test_upload_lands_at_relative_path(local_app: TestClient) -> None:
         "path": "inputs/data.txt",
         "kind": "file",
         "size": 7,
-        "state": "present",
-        "source": None,
-        "bytes_done": None,
-        "bytes_total": None,
     }
     on_disk = provisioned_dir(project_id) / "inputs" / "data.txt"
     assert on_disk.read_bytes() == b"payload"
@@ -486,10 +479,6 @@ def test_upload_to_networks_is_ordinary_repo_content(local_app: TestClient) -> N
         "path": "networks/x.nc",
         "kind": "file",
         "size": 4,
-        "state": "present",
-        "source": None,
-        "bytes_done": None,
-        "bytes_total": None,
     }
 
 
@@ -674,24 +663,15 @@ def test_write_workdir_file_is_refused_under_a_live_run(store_env) -> None:
     assert not (root / "a.txt").exists()
 
 
-def _index_remote(remote: dict[str, bytes]) -> FakeComputeBackend:
-    """Give the one project a cluster backend whose mirror holds `remote`."""
-    with new_session() as db:
-        project = db.scalars(select(Project)).one()
-        db.add(ComputeBackendRow(name="slurm", type=BackendType.SLURM_SSH))
-        db.commit()
-        fake = install_fake_backend(
-            FakeComputeBackend(shares_storage=False, remote_files=remote)
-        )
-        asyncio.run(files.refresh(db, project, "slurm"))
-    return fake
+def _put(project_id: str, rel: str, data: bytes) -> None:
+    path = provisioned_dir(project_id) / rel
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(data)
 
 
-def test_listing_shows_a_remote_file_with_size_and_source(
-    local_app: TestClient,
-) -> None:
+def test_listing_shows_a_file_with_its_size(local_app: TestClient) -> None:
     project_id = create_project_full(local_app)
-    _index_remote({"results/big.nc": b"x" * 7})
+    _put(project_id, "results/big.nc", b"x" * 7)
 
     listing = local_app.get(
         f"{API}/projects/{project_id}/workdir",
@@ -701,63 +681,40 @@ def test_listing_shows_a_remote_file_with_size_and_source(
 
     assert listing.status_code == 200, listing.text
     assert listing.json()["entries"] == [
-        {
-            "name": "big.nc",
-            "path": "results/big.nc",
-            "kind": "file",
-            "size": 7,
-            "state": "remote",
-            "source": "slurm",
-            "bytes_done": None,
-            "bytes_total": None,
-        }
+        {"name": "big.nc", "path": "results/big.nc", "kind": "file", "size": 7}
     ]
 
 
-def test_download_fetches_a_small_remote_file_and_serves_its_bytes(
+def test_download_serves_a_file_and_a_directory_as_a_zip(
     local_app: TestClient,
 ) -> None:
     project_id = create_project_full(local_app)
-    _index_remote({"results/small.csv": b"a,b\n1,2\n"})
+    _put(project_id, "results/a.csv", b"a")
+    _put(project_id, "results/b.csv", b"b")
 
-    dl = local_app.get(
-        f"{API}/projects/{project_id}/workdir/results/small.csv", headers=JSON
+    one = local_app.get(
+        f"{API}/projects/{project_id}/workdir/results/a.csv", headers=JSON
     )
+    zipped = local_app.get(f"{API}/projects/{project_id}/workdir/results", headers=JSON)
 
-    assert dl.status_code == 200, dl.text
-    assert dl.content == b"a,b\n1,2\n"
-
-
-def test_download_of_a_remote_only_directory_fetches_it_into_a_zip(
-    local_app: TestClient,
-) -> None:
-    project_id = create_project_full(local_app)
-    _index_remote({"results/a.csv": b"a", "results/b.csv": b"b"})
-
-    dl = local_app.get(f"{API}/projects/{project_id}/workdir/results", headers=JSON)
-
-    assert dl.status_code == 200, dl.text
-    with zipfile.ZipFile(io.BytesIO(dl.content)) as zf:
+    assert one.status_code == 200, one.text
+    assert one.content == b"a"
+    assert zipped.status_code == 200, zipped.text
+    with zipfile.ZipFile(io.BytesIO(zipped.content)) as zf:
         assert {n: zf.read(n) for n in zf.namelist()} == {
             "a.csv": b"a",
             "b.csv": b"b",
         }
 
 
-def test_run_output_route_on_a_remote_only_directory_is_404_and_fetches_nothing(
-    local_app: TestClient,
-) -> None:
+def test_the_refresh_route_is_gone(local_app: TestClient) -> None:
     project_id = create_project_full(local_app)
-    run_id = _submit(local_app, project_id)
-    poll_run_status(local_app, run_id, "COMPLETED")
-    fake = _index_remote({"results/a.csv": b"a", "results/b.csv": b"b"})
 
-    resp = local_app.get(f"{API}/runs/{run_id}/outputs/results", headers=JSON)
+    res = local_app.post(
+        f"{API}/projects/{project_id}/workdir/refresh", headers=JSON, json={}
+    )
 
-    assert resp.status_code == 404, resp.text
-    assert fake.fetched == []
-    with new_session() as db:
-        assert db.scalars(select(FileFill)).all() == []
+    assert res.status_code in (404, 405)
 
 
 @pytest.mark.parametrize("path", ["", "."])

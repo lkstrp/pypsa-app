@@ -6,16 +6,13 @@ import { isNotFound } from "@/lib/api/errors"
 import type { RunJob, WorkdirEntry } from "@/lib/api/types"
 
 export type FileKind = "network" | "grid" | "geometry" | "table" | "figure" | "log" | "other"
-export type CardState = "ready" | "fetching" | "remote" | "not_produced" | "pending" | "missing"
+export type CardState = "ready" | "not_produced" | "pending" | "missing"
 
 export interface DataFile {
   path: string
   kind: FileKind
   state: CardState
   size: number | null
-  /** Bytes on the hub and the total of a fetch, null unless fetching. */
-  bytesDone: number | null
-  bytesTotal: number | null
   /** The snakemake job id that writes this file, when the run knows one. */
   producer: number | null
   gist: string
@@ -58,9 +55,7 @@ function stateOf(
   live: boolean,
 ): CardState {
   if (entry) {
-    if (entry.state === "present") return "ready"
-    if (entry.state === "filling") return "fetching"
-    return "remote"
+    return "ready"
   }
   if (producer?.status === "FAILED") return "not_produced"
   if (producer?.status === "QUEUED" || producer?.status === "RUNNING") {
@@ -92,8 +87,7 @@ export function useDataFiles(
   const listings = useQueries({
     queries: dirs.map((dir) => ({
       ...workdirDirQuery(projectId, dir),
-      refetchInterval: (q: Parameters<typeof workdirPollInterval>[1]) =>
-        workdirPollInterval(live, q),
+      refetchInterval: workdirPollInterval(live),
       ...gated(workdirDirQuery(projectId, dir)),
       // A directory no job has written yet answers 404, which reads as empty here.
       throwOnError: (error: Error, query: { state: { data: unknown } }) =>
@@ -109,16 +103,11 @@ export function useDataFiles(
     const producerJob = producerOf.get(path)
     const state = stateOf(entry, producerJob, live)
     const size = entry?.size ?? null
-    const fetching = state === "fetching"
-    const bytesTotal = fetching ? (entry?.bytes_total ?? size) : null
-    const bytesDone = fetching ? (entry?.bytes_done ?? 0) : null
     return {
       path,
       kind,
       state,
       size,
-      bytesDone,
-      bytesTotal,
       producer: producerJob?.snakemake_job_id ?? null,
       gist: KIND_LABEL[kind],
     }

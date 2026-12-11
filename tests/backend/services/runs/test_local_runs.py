@@ -33,7 +33,6 @@ from pypsa_app.backend.models import (
     RunStatus,
 )
 from pypsa_app.backend.services.runs import storage
-from pypsa_app.backend.services.runs.compute.adapter import ComputeAdapter
 from pypsa_app.backend.services.runs.record import job_rows
 from pypsa_app.backend.services.runs.status import TERMINAL_STATUSES
 from pypsa_app.backend.settings import install_overrides
@@ -146,16 +145,7 @@ def test_local_run_completes_end_to_end_through_the_api(
 ) -> None:
     """A real detached subprocess (only ``pixi`` faked) completes through the
     route: the app-side console log holds its lines, and its events land as
-    ``run_jobs`` rows. The pull-back runs while the row is still RUNNING."""
-    seen_at_collect: list[RunStatus] = []
-    real_collect = ComputeAdapter.collect
-
-    async def _spy_collect(self: ComputeAdapter, job_id: str, *args: object) -> object:
-        with new_session() as peek:
-            seen_at_collect.append(peek.get(Run, uuid.UUID(job_id)).status)
-        return await real_collect(self, job_id, *args)  # type: ignore[arg-type]
-
-    monkeypatch.setattr(ComputeAdapter, "collect", _spy_collect)
+    ``run_jobs`` rows."""
     write_fake_pixi(
         pixi_bin,
         lines=["snakemake starting", "snakemake done"],
@@ -175,7 +165,6 @@ def test_local_run_completes_end_to_end_through_the_api(
     run_id = uuid.UUID(res.json()["id"])
 
     row = _settled_row(run_id)
-    assert seen_at_collect == [RunStatus.RUNNING]
     assert row.status is RunStatus.COMPLETED
     assert row.exit_code == 0
     assert row.git_sha == _head_sha(origin_repo)

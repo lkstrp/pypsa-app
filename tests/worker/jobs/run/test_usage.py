@@ -163,15 +163,17 @@ async def test_a_run_with_cache_hit_jobs_writes_what_the_backend_reports(
 
 async def test_the_final_sample_is_taken_before_finalize(db: Session) -> None:
     run = _run(db)
-    fake = FakeComputeBackend([EXITED], usage_samples=[[_sample(7)]])
-    at_collect: list[list[str]] = []
-    fake.on_collect = lambda: at_collect.append(list(fake.events))
+    fake = FakeComputeBackend(
+        [EXITED], usage_samples=[[_sample(7)]], shares_storage=False
+    )
+    at_proposal: list[list[str]] = []
+    fake.on_proposal = lambda: at_proposal.append(list(fake.events))
     install_fake_backend(fake)
 
     await _execute(run)
 
     assert fake.usage_calls[-1][2] is True
-    assert at_collect == [["usage", "usage-final"]]
+    assert at_proposal == [["usage", "usage-final"]]
 
 
 async def test_the_final_sample_is_taken_on_cancel(db: Session) -> None:
@@ -370,8 +372,8 @@ async def test_the_first_stop_wins_and_fixes_the_usage(db: Session) -> None:
     run = _run(db, backend_type=BackendType.LOCAL)
     clock = FakeClock()
     start = clock.wall
-    fake = FakeComputeBackend([_created(2), RUNNING, EXITED])
-    fake.on_collect = lambda: clock.advance(1000)
+    fake = FakeComputeBackend([_created(2), RUNNING, EXITED], shares_storage=False)
+    fake.on_proposal = lambda: clock.advance(1000)
     install_fake_backend(fake)
     with new_session() as session:
         session.get(Run, run.id).stopped_at = start + timedelta(seconds=5)
@@ -388,7 +390,7 @@ async def test_a_guest_rewrite_of_the_control_dir_changes_nothing(db: Session) -
     run = _run(db, backend_type=BackendType.LOCAL)
     project = db.get(Project, run.project_id)
     clock = FakeClock()
-    fake = FakeComputeBackend([_created(4), RUNNING, EXITED])
+    fake = FakeComputeBackend([_created(4), RUNNING, EXITED], shares_storage=False)
 
     def forge() -> None:
         ctl = project_dir(project) / ".pypsa-app" / "runs" / str(run.id)
@@ -397,7 +399,7 @@ async def test_a_guest_rewrite_of_the_control_dir_changes_nothing(db: Session) -
         (ctl / "exit").write_text("0")
         os.utime(ctl / "exit", (0, 0))
 
-    fake.on_collect = forge
+    fake.on_proposal = forge
     install_fake_backend(fake)
 
     await _execute(run, fast_timing(clock, monitor_interval=10.0))
@@ -463,7 +465,9 @@ async def test_a_microvm_hard_wallet_overdraw_cancels_within_an_interval(
 async def test_a_failed_cancel_does_not_freeze_the_bill(db: Session) -> None:
     run = _run(db, backend_type=BackendType.LOCAL)
     clock = FakeClock()
-    fake = _RouteCancelsAfterFirstTick([_created(4), RUNNING], run.id)
+    fake = _RouteCancelsAfterFirstTick(
+        [_created(4), RUNNING], run.id, shares_storage=False
+    )
 
     async def unreachable_cancel(job_id: str, workdir: str) -> JobStatusResponse:
         fake.cancelled.append(job_id)
@@ -472,11 +476,11 @@ async def test_a_failed_cancel_does_not_freeze_the_bill(db: Session) -> None:
     fake.cancel = unreachable_cancel
     seen: list[object] = []
 
-    def at_collect() -> None:
+    def at_proposal() -> None:
         with new_session() as session:
             seen.append(session.get(Run, run.id).stopped_at)
 
-    fake.on_collect = at_collect
+    fake.on_proposal = at_proposal
     install_fake_backend(fake)
 
     await _execute(run, fast_timing(clock, monitor_interval=10.0))

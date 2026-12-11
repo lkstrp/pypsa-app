@@ -17,6 +17,9 @@ import pytest
 from runner.plugin.pypsa_app_snapshot import (
     OLD_MTIME_NS,
     EntryRow,
+    FileRow,
+    Header,
+    Snapshot,
     StoreError,
     fetch_blob,
     gitbundle,
@@ -24,7 +27,6 @@ from runner.plugin.pypsa_app_snapshot import (
     publish,
     walk,
 )
-from runner.plugin.pypsa_app_snapshot.client import Header, Snapshot
 from runner.plugin.pypsa_app_snapshot.materialise import _place_entries
 from runner.plugin.pypsa_app_snapshot.publish import Producer
 from runner.plugin.pypsa_app_snapshot.uses import touch_use, use_record
@@ -172,7 +174,12 @@ def test_an_existing_bundle_gets_its_use_recorded(
     old = time.time() - 30 * 86400
     touch_use(tier, digest, old)
     os.utime(use_record(tier, digest), (old, old))
-    monkeypatch.setattr(gitbundle, "restore", lambda *_a: set())
+
+    def restore(workdir: Path, *_a: object) -> set[str]:
+        gitbundle.git(workdir.parent, "init", "-q", str(workdir))
+        return set()
+
+    monkeypatch.setattr(gitbundle, "restore", restore)
 
     snap = Snapshot(Header(version=1, base_version=0, bundle_hash=digest), [])
     materialise(snap, tmp_path / "wd", tier, store=None)  # type: ignore[arg-type]
@@ -509,6 +516,195 @@ def test_a_workdir_that_already_shares_an_inode_is_split_again(
     assert result.kept < 2
     for i in range(2):
         assert (work / f"bin/run{i}.sh").lstat().st_nlink == 1
+
+
+def _two_versions(
+    tmp_path: Path, store: HttpStore, files: dict[str, bytes]
+) -> tuple[Path, Path, Path, object]:
+    """Publish `files` as a first version, materialise it with the registered
+    arguments, and return the source, workdir, tier and first snapshot."""
+    src = tmp_path / "src"
+    for rel, data in files.items():
+        put(src, rel, data, 1_600_000_001)
+    publish(src, tmp_path / "src-tier", store, base=None, producer=Producer("run"))
+    first = store.snapshot(None)
+    assert first is not None
+    work, tier = tmp_path / "dst", tmp_path / "dst-tier"
+    materialise(first, work, tier, store, copy_if=lambda _r: True, **REGISTERED)
+    return src, work, tier, first
+
+
+REGISTERED = {"prune": "none", "keep_local": True}
+
+
+def test_a_registered_file_edited_after_the_walk_survives_settlement(
+    tmp_path: Path, store: HttpStore
+) -> None:
+    src, work, tier, first = _two_versions(
+        tmp_path, store, {"config.yaml": b"scenario: a\n"}
+    )
+    # The run adds a result while the user edits config.yaml.
+    put(src, "results/out.csv", b"result", 1_600_000_002)
+    publish(src, tmp_path / "src-tier", store, base=first, producer=Producer("run"))
+    second = store.snapshot(None)
+    assert second is not None
+    (work / "config.yaml").write_bytes(b"scenario: edited\n")
+
+    result = materialise(
+        second, work, tier, store, copy_if=lambda _r: True, **REGISTERED
+    )
+
+    assert (work / "results/out.csv").read_bytes() == b"result"
+    assert (work / "config.yaml").read_bytes() == b"scenario: edited\n"
+    assert result.skipped == 1
+
+
+def test_a_registered_file_the_run_dropped_is_not_deleted_locally(
+    tmp_path: Path, store: HttpStore
+) -> None:
+    src, work, tier, first = _two_versions(
+        tmp_path, store, {"results/old.csv": b"old", "config.yaml": b"c"}
+    )
+    (src / "results/old.csv").unlink()
+    publish(src, tmp_path / "src-tier", store, base=first, producer=Producer("run"))
+    second = store.snapshot(None)
+    assert second is not None
+
+    materialise(second, work, tier, store, copy_if=lambda _r: True, **REGISTERED)
+
+    assert (work / "results/old.csv").read_bytes() == b"old"
+
+
+def test_a_local_file_created_after_the_walk_survives_settlement(
+    tmp_path: Path, store: HttpStore
+) -> None:
+    src, work, tier, first = _two_versions(tmp_path, store, {"config.yaml": b"c"})
+    put(src, "results/new.csv", b"remote", 1_600_000_002)
+    publish(src, tmp_path / "src-tier", store, base=first, producer=Producer("run"))
+    second = store.snapshot(None)
+    assert second is not None
+    (work / "results").mkdir()
+    (work / "results/new.csv").write_bytes(b"user's own")
+
+    result = materialise(
+        second, work, tier, store, copy_if=lambda _r: True, **REGISTERED
+    )
+
+    assert (work / "results/new.csv").read_bytes() == b"user's own"
+    assert result.skipped == 1
+
+
+def test_a_local_file_with_the_rows_bytes_is_adopted_at_settlement(
+    tmp_path: Path, store: HttpStore
+) -> None:
+    src, work, tier, first = _two_versions(tmp_path, store, {"config.yaml": b"c"})
+    put(src, "results/new.csv", b"remote", 1_600_000_002)
+    publish(src, tmp_path / "src-tier", store, base=first, producer=Producer("run"))
+    second = store.snapshot(None)
+    assert second is not None
+    put(work, "results/new.csv", b"remote", 1_600_000_009)
+
+    result = materialise(
+        second, work, tier, store, copy_if=lambda _r: True, **REGISTERED
+    )
+
+    assert (work / "results/new.csv").read_bytes() == b"remote"
+    assert result.skipped == 0
+
+
+def test_a_walked_file_replaced_by_a_directory_survives_settlement(
+    tmp_path: Path, store: HttpStore
+) -> None:
+    src, work, tier, first = _two_versions(
+        tmp_path, store, {"results/x": b"x1", "config.yaml": b"c"}
+    )
+    put(src, "results/x", b"x2", 1_600_000_002)
+    publish(src, tmp_path / "src-tier", store, base=first, producer=Producer("run"))
+    second = store.snapshot(None)
+    assert second is not None
+    (work / "results/x").unlink()
+    (work / "results/x").mkdir()
+    (work / "results/x/user.csv").write_bytes(b"mine")
+
+    materialise(second, work, tier, store, copy_if=lambda _r: True, **REGISTERED)
+
+    assert (work / "results/x/user.csv").read_bytes() == b"mine"
+
+
+def test_registered_copies_are_not_hardlinked_to_each_other(
+    tmp_path: Path, store: HttpStore
+) -> None:
+    _src, work, _tier, _first = _two_versions(
+        tmp_path, store, {"a/__init__.py": b"", "b/__init__.py": b""}
+    )
+
+    a, b = work / "a/__init__.py", work / "b/__init__.py"
+    assert a.lstat().st_ino != b.lstat().st_ino
+
+
+def test_a_failed_copy_materialise_leaves_the_users_file_alone(
+    tmp_path: Path, store: HttpStore
+) -> None:
+    work, tier = tmp_path / "dst", tmp_path / "dst-tier"
+    put(work, "mine.txt", b"user bytes", 1_600_000_100)
+    rows = [
+        FileRow("mine.txt", sha(b"user bytes"), 10, 1_600_000_100 * SECOND, 0o644),
+        FileRow("zz.txt", sha(b"nowhere"), 7, 1_600_000_101 * SECOND, 0o644),
+    ]
+    snap = Snapshot(Header(version=1, base_version=0), rows)
+
+    with pytest.raises(StoreError):
+        materialise(snap, work, tier, store, copy_if=lambda _row: True)
+
+    st = (work / "mine.txt").stat()
+    assert st.st_nlink == 1
+    assert st.st_mode & 0o200
+
+
+def _linked_repo(src: Path, links: dict[str, str]) -> None:
+    (src / "config").mkdir(parents=True)
+    git(src, "init", "-q", "-b", "main")
+    (src / "config/base.yaml").write_text("scenario: a\n")
+    for rel, target in links.items():
+        (src / rel).symlink_to(target)
+    git(src, "add", "config")
+    git(src, "commit", "-qm", "init")
+
+
+def test_a_tracked_relative_symlink_reaches_a_fresh_mirror(
+    tmp_path: Path, store: HttpStore
+) -> None:
+    src = tmp_path / "src"
+    _linked_repo(src, {"config/current.yaml": "base.yaml"})
+    publish(src, tmp_path / "src-tier", store, base=None, producer=Producer("run"))
+    snap = store.snapshot(None)
+    assert snap is not None
+
+    mirror = tmp_path / "mirror"
+    materialise(snap, mirror, tmp_path / "mirror-tier", store)
+    materialise(snap, mirror, tmp_path / "mirror-tier", store)
+
+    assert (mirror / "config/base.yaml").read_text() == "scenario: a\n"
+    assert (mirror / "config/current.yaml").readlink().as_posix() == "base.yaml"
+    assert (mirror / "config/current.yaml").read_text() == "scenario: a\n"
+
+
+def test_a_tracked_symlink_leaving_the_workdir_is_not_recreated(
+    tmp_path: Path, store: HttpStore
+) -> None:
+    src = tmp_path / "src"
+    _linked_repo(
+        src, {"config/up.yaml": "../../outside.yaml", "config/abs.yaml": "/etc/hosts"}
+    )
+    publish(src, tmp_path / "src-tier", store, base=None, producer=Producer("run"))
+    snap = store.snapshot(None)
+    assert snap is not None
+
+    mirror = tmp_path / "mirror"
+    materialise(snap, mirror, tmp_path / "mirror-tier", store)
+
+    assert not (mirror / "config/up.yaml").is_symlink()
+    assert not (mirror / "config/abs.yaml").is_symlink()
 
 
 def _entry_tree(src: Path, tmp_path: Path) -> None:
