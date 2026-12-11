@@ -169,11 +169,14 @@ def settle_given_up(db: Session, run_id: UUID, attempts: int) -> None:
 def settle_undelivered(db: Session, run_id: UUID, attempts: int) -> None:
     """Settle `infra-error` for an unsettled run whose proposal is still undelivered.
 
-    A later landing queues the `settle` job, which overwrites this verdict.
+    A later landing queues the `settle` job, which overwrites this verdict. A delivered
+    proposal whose hub sync is held is not undelivered, so it gets none.
     """
     run = db.get(Run, run_id)
     study_run = db.get(StudyRun, run_id)
-    if run is None or (study_run is not None and study_run.verdict is not None):
+    if run is None or run.published is True:
+        return
+    if study_run is not None and study_run.verdict is not None:
         return
     checks = _one_fail(
         "proposal-undelivered", f"proposal still undelivered after {attempts} attempts"

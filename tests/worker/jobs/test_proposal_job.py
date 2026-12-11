@@ -174,6 +174,41 @@ def test_a_proposal_past_the_cap_settles_the_study_as_infra_error(
     assert _open_settles(db, run) == 1
 
 
+def test_past_the_cap_the_verdict_is_written_before_delivery(
+    world, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db, project, _bkt = world
+    _fake, run = _unpublished(db, project, "pending", study_id=study_of(db, project).id)
+    _open_proposal(db, run, TASK_ATTEMPTS_CAP + 1)
+
+    def crash(*_args: object) -> None:
+        raise SystemExit(1)
+
+    monkeypatch.setattr(job, "_deliver", crash)
+    with pytest.raises(SystemExit):
+        job.entry(run.id)
+
+    row = _verdict(db, run)
+    assert row is not None
+    assert row.verdict == "infra-error"
+
+
+def test_a_delivered_proposal_whose_sync_is_held_gets_no_undelivered_verdict(
+    world,
+) -> None:
+    db, project, _bkt = world
+    _fake, run, _other, _workdir = _held_by_a_queued_run(
+        db, project, study_id=study_of(db, project).id
+    )
+    run.published = True
+    db.commit()
+    _open_proposal(db, run, TASK_ATTEMPTS_CAP + 1)
+
+    assert job.entry(run.id) == Outcome.FAILED
+    row = _verdict(db, run)
+    assert row is None or row.verdict is None
+
+
 def test_a_proposal_under_the_cap_leaves_the_study_unsettled(world) -> None:
     db, project, _bkt = world
     _fake, run = _unpublished(db, project, "pending", study_id=study_of(db, project).id)
@@ -209,6 +244,7 @@ def _behind_a_queued_run(db: Session, project: Project, **kwargs: object):
     hub._write_marker(workdir, 1)
     fake, run = _unpublished(db, project, "delivered", **kwargs)
     run.status = RunStatus.COMPLETED
+    jobs.mark_done(db, "run", run.id)
     db.commit()
     other = _queued_run(db, project, _backend(db))
     return fake, run, other, workdir

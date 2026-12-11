@@ -110,13 +110,13 @@ def entry(run_id: uuid.UUID) -> int:
     """Deliver the run's proposal and close the job, returning settled or failed."""
     attempts = open_attempts("proposal", run_id)
     try:
-        outcome = _outcome(run_id)
+        # Before delivery, so a child that dies mid-attempt still releases the study.
+        if attempts > TASK_ATTEMPTS_CAP:
+            _give_up_on_study(run_id, attempts)
+        return _outcome(run_id)
     except Exception:
         logger.exception(
             "Delivering the proposal failed, the worker retries after its backoff",
             extra={"run_id": str(run_id)},
         )
-        outcome = jobs.Outcome.FAILED
-    if outcome == jobs.Outcome.FAILED and attempts > TASK_ATTEMPTS_CAP:
-        _give_up_on_study(run_id, attempts)
-    return outcome
+        return jobs.Outcome.FAILED
