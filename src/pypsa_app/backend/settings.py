@@ -281,7 +281,7 @@ class Settings(BaseSettings):
         ),
         json_schema_extra={
             "scope": "both",
-            "editable": "live",
+            "editable": "boot",
             "category": "Application",
         },
     )

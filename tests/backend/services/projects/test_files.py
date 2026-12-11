@@ -14,14 +14,13 @@ from pypsa_app.backend.models import StorePublishRequest
 from pypsa_app.backend.services.projects import files
 from pypsa_app.backend.services.projects import publish as hub
 from pypsa_app.backend.services.projects import workdir as wd
-from pypsa_app.backend.workdir import tree
 from pypsa_app.backend.workdir.paths import project_dir, store_dir
 from runner.plugin.pypsa_app_snapshot.walk import tier_object
 from runner.sitetier import tier_root
 from tests.support.door import add_pypsa_eur_run
 from tests.support.hubstore import hub_bucket
 from tests.support.settings import settings_override
-from tests.support.workdir import put_file
+from tests.support.workdir import put_file, tier_fetcher
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -119,8 +118,36 @@ async def test_materialize_of_a_blob_the_store_lacks_is_not_found(door) -> None:
     link = project_dir(project) / "results/gone.nc"
     link.symlink_to(tier_object(Path(tier_root(str(store_dir()))), digest))
 
-    with pytest.raises(NotFoundError):
+    with pytest.raises(BlobGoneError):
         await files.materialize(db, project, ["results/gone.nc"])
+    assert not link.is_symlink()
+
+
+async def test_a_gone_fetch_keeps_a_replacement_written_during_it(door) -> None:
+    db, project = door
+    link = project_dir(project) / "results/gone.nc"
+    link.symlink_to(tier_object(Path(tier_root(str(store_dir()))), "f" * 64))
+
+    def replaced_then_gone(_digest: str, _size: int | None) -> Path:
+        link.unlink()
+        link.write_bytes(b"new upload")
+        msg = "gone"
+        raise BlobGoneError(msg)
+
+    with tier_fetcher(replaced_then_gone), pytest.raises(BlobGoneError):
+        await files.materialize(db, project, ["results/gone.nc"])
+    assert link.read_bytes() == b"new upload"
+
+
+async def test_download_of_a_directory_over_a_bucket_miss_fails_blob_gone(
+    door,
+) -> None:
+    db, project = door
+    link = project_dir(project) / "results/gone.nc"
+    link.symlink_to(tier_object(Path(tier_root(str(store_dir()))), "f" * 64))
+
+    with pytest.raises(BlobGoneError):
+        await wd.workdir_download(db, project, "results")
 
 
 @pytest.fixture
@@ -134,9 +161,8 @@ def gone_link(door) -> Iterator[None]:
         msg = "This file is no longer on the cluster"
         raise BlobGoneError(msg)
 
-    tree.register_tier_fetcher(gone)
-    yield
-    tree.register_tier_fetcher(hub.fetch_into_tier)
+    with tier_fetcher(gone):
+        yield
 
 
 @pytest.mark.usefixtures("gone_link")
@@ -175,7 +201,7 @@ async def test_materialize_file_is_missing_for_a_directory(door) -> None:
     assert state.state == "missing"
 
 
-async def test_a_live_run_fetches_nothing_and_blocks_what_is_not_on_the_hub(
+async def test_a_live_run_fetches_lazy_links_and_blocks_what_is_not_on_the_hub(
     door,
 ) -> None:
     db, project = door
@@ -188,7 +214,7 @@ async def test_a_live_run_fetches_nothing_and_blocks_what_is_not_on_the_hub(
         ("results/none.nc", "live"),
     ]
     assert states[1].run_id == str(run.id)
-    assert not (project_dir(project) / "results/big.nc").exists()
+    assert (project_dir(project) / "results/big.nc").resolve().is_file()
 
 
 def test_peek_reports_a_lazy_link_present_with_its_size_and_fetches_nothing(

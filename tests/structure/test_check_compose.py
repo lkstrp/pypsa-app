@@ -232,3 +232,44 @@ def test_a_runner_bind_outside_the_exec_host_still_trips_the_bind_rule(
 
     assert result.returncode == 1
     assert _output(result).startswith("worker: volume /r/data-exec/runner")
+
+
+def _local() -> dict[str, Any]:
+    return {
+        "services": {
+            "api": {"environment": {"MODE": "local", "BACKENDS_FILE": "/b.yaml"}},
+            "slurm": {},
+            "gitserver": {},
+        }
+    }
+
+
+def test_a_local_mode_render_needs_only_the_api_and_slurm(tmp_path: Path) -> None:
+    result = _run(tmp_path, _local())
+
+    assert result.returncode == 0, result.stderr
+
+
+def test_a_local_mode_render_refuses_the_server_services(tmp_path: Path) -> None:
+    render = _local()
+    for name in ("worker", "postgres", "redis"):
+        render["services"][name] = {}
+
+    result = _run(tmp_path, render)
+
+    assert result.returncode == 1
+    assert _output(result).splitlines() == [
+        "services: postgres does not belong in local mode",
+        "services: redis does not belong in local mode",
+        "services: worker does not belong in local mode",
+    ]
+
+
+def test_a_local_mode_render_without_slurm_is_reported(tmp_path: Path) -> None:
+    render = _local()
+    del render["services"]["slurm"]
+
+    result = _run(tmp_path, render)
+
+    assert result.returncode == 1
+    assert _output(result).splitlines() == ["services: missing slurm"]

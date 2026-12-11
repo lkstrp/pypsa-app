@@ -7,6 +7,7 @@ Hub-side paths map onto the workdir's mirror, `<remote_root>/<basename>-<digest>
 from __future__ import annotations
 
 import asyncio
+import enum
 import hashlib
 import json
 import logging
@@ -18,7 +19,6 @@ import shutil
 import tempfile
 import time
 from dataclasses import dataclass
-from functools import partial
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -109,7 +109,26 @@ class ProfileResources:
     account: str | None
 
 
-ProposalState = Literal["delivered", "pending", "none"]
+# `unstaged` is a bucketless run staged without the courier marker, `lost` a
+# proposal that can never be delivered.
+ProposalState = Literal["delivered", "pending", "none", "unstaged", "lost"]
+
+PROPOSAL_ASIDE = f"{control.PROPOSAL_FILE}.lost"
+
+
+class SiteProbe(enum.Enum):
+    """What a probe of the cluster tier learned about one object."""
+
+    PRESENT = "present"
+    ABSENT = "absent"
+    UNKNOWN = "unknown"
+
+
+def mirror_name(workdir: str) -> str:
+    """The directory name of `workdir`'s mirror under the remote root."""
+    workdir = str(PurePosixPath(workdir))
+    digest = hashlib.sha256(workdir.encode()).hexdigest()[:8]
+    return f"{PurePosixPath(workdir).name}-{digest}"
 
 
 @dataclass(frozen=True)
@@ -272,9 +291,7 @@ class SlurmSshTransport(Transport):
 
     async def mirror(self, workdir: str) -> str:
         """The mirrored copy of `workdir` on the login node."""
-        workdir = str(PurePosixPath(workdir))
-        digest = hashlib.sha256(workdir.encode()).hexdigest()[:8]
-        return f"{await self.remote_root()}/{PurePosixPath(workdir).name}-{digest}"
+        return f"{await self.remote_root()}/{mirror_name(workdir)}"
 
     async def _remote(self, path: str) -> str:
         """`path` on the login node: `~` resolved, a hub path under its mirror."""
@@ -501,12 +518,25 @@ class SlurmSshTransport(Transport):
             raise TransportError(msg)
         return self._hub_tier, self._site_tier, self._current_rows
 
+    async def _site_tier_path(self) -> str:
+        """The cluster tier as an absolute login-node path, a leading `~` expanded.
+
+        `_remote` would refuse a tier outside `remote_root`, so this expands only the
+        home.
+        """
+        site_tier = self._courier_tiers()[1]
+        if site_tier == "~" or site_tier.startswith("~/"):
+            return f"{await self.resolve_home()}{site_tier[1:]}"
+        return site_tier
+
     async def _push_objects(self, workdir: str, rctl: str) -> None:
         """Write the rows file and push the hub-held objects the cluster lacks."""
-        hub_tier, site_tier, current_rows = self._courier_tiers()
+        hub_tier, _, current_rows = self._courier_tiers()
+        site_tier = await self._site_tier_path()
         rows = await asyncio.to_thread(current_rows, workdir)
         if rows is None:
-            return
+            msg = "the hub has no snapshot rows for this run, so it cannot be staged"
+            raise TransportError(msg)
         await self._session.run(
             f"mkdir -p {shlex.quote(site_tier)} && cat > "
             f"{shlex.quote(f'{rctl}/{control.SNAPSHOT_ROWS_FILE}')}",
@@ -532,11 +562,11 @@ class SlurmSshTransport(Transport):
         A push sends only what the hub tier holds. A pull names every digest, and a
         missing one fails the transfer.
         """
-        site_tier = self._courier_tiers()[1]
+        site_tier = await self._site_tier_path()
         login = self._session.target.login
-        listing = await asyncio.to_thread(
-            partial(_object_list, hub_tier, digests, push=push)
-        )
+        # Created without an await so a cancellation cannot land between creating
+        # these and the `try` that removes them.
+        listing = _object_list(hub_tier, digests, push=push)
         if listing is None:
             return CommandResult(exit_status=0, stdout="", stderr="")
         staging = None
@@ -556,8 +586,8 @@ class SlurmSshTransport(Transport):
                     timeout=_PUSH_TIMEOUT,
                     check=check,
                 )
-            staging = await asyncio.to_thread(
-                tempfile.mkdtemp, prefix=".pypsa-app-staging-", dir=hub_tier.parent
+            staging = tempfile.mkdtemp(
+                prefix=".pypsa-app-staging-", dir=hub_tier.parent
             )
             try:
                 return await self._session.rsync(
@@ -586,35 +616,59 @@ class SlurmSshTransport(Transport):
     ) -> ProposalState | PulledProposal:
         """Report where the run's proposal stands, delivering a script's once.
 
-        With `proposal.sh`, run it: `none` when it is absent, `delivered` when
-        `delivered.json` exists, `pending` while only `proposal.json` does. Without
-        a script, an ssh run's `proposal.json` is read and its blobs pulled.
+        A bucket run's `proposal.sh` proposes and delivers: `delivered` when
+        `delivered.json` exists, `pending` while it does not. A courier run (its
+        control dir holds `snapshot.json`) has `proposal.json` read and its objects
+        pulled, running the propose-only script first when there is no proposal yet
+        and the wrapper never tried its inline propose (a job that did is `none`,
+        whatever snakemake's exit).
+        A run staged with neither marker nor script is `unstaged`, and with no
+        script `none`.
         """
         rctl = await self._remote(str(control.control_dir(workdir, job_id)))
         script = shlex.quote(f"{rctl}/{control.PROPOSAL_SCRIPT}")
         delivered = shlex.quote(f"{rctl}/{control.DELIVERED_FILE}")
         proposal = shlex.quote(f"{rctl}/{control.PROPOSAL_FILE}")
+        marker = shlex.quote(f"{rctl}/{control.SNAPSHOT_ROWS_FILE}")
+        reason = shlex.quote(f"{rctl}/{control.REASON_FILE}")
+        attempted = shlex.quote(f"{rctl}/{control.PROPOSE_ATTEMPTED_FILE}")
         state = await self._session.run(
-            f"if [ -e {script} ]; then "
-            f"if [ -e {delivered} ]; then echo delivered; else echo run; fi; "
+            f"if [ ! -d {shlex.quote(rctl)} ]; then echo none; "
             f"elif [ -e {delivered} ]; then echo delivered; "
-            f"elif [ -e {proposal} ]; then echo read; else echo none; fi",
+            f"elif [ -e {marker} ]; then "
+            f"if [ -e {proposal} ]; then echo read; "
+            f"elif [ -e {script} ] && [ ! -e {attempted} ]; then echo propose; "
+            "else echo none; fi; "
+            f"elif [ -e {script} ]; then echo run; "
+            f"elif [ -e {proposal} ]; then echo read; "
+            f"elif [ -e {reason} ]; then echo none; else echo unstaged; fi",
             check=False,
             timeout=DEFAULT_RUN_TIMEOUT,
         )
         answer = state.stdout.strip()
-        if answer in ("none", "delivered"):
+        if answer in ("none", "delivered", "unstaged"):
             return answer  # type: ignore[return-value]
         if answer == "read":
-            return await self._pull_proposal(workdir, proposal)
+            return await self._pull_proposal(workdir, rctl)
         await self._session.run(f"bash {script}", check=False, timeout=_DELIVER_TIMEOUT)
+        if answer == "propose":
+            made = await self._session.run(
+                f"[ -e {proposal} ]", check=False, timeout=DEFAULT_RUN_TIMEOUT
+            )
+            if made.exit_status == 0:
+                return await self._pull_proposal(workdir, rctl)
+            return "pending"
         landed = await self._session.run(
             f"[ -e {delivered} ]", check=False, timeout=DEFAULT_RUN_TIMEOUT
         )
         return "delivered" if landed.exit_status == 0 else "pending"
 
-    async def _pull_proposal(self, workdir: str, proposal: str) -> PulledProposal:
+    async def _pull_proposal(
+        self, workdir: str, rctl: str
+    ) -> PulledProposal | Literal["lost"]:
+        """Pull the proposal's objects, `lost` once one is confirmed gone."""
         hub_tier = self._courier_tiers()[0]
+        proposal = shlex.quote(f"{rctl}/{control.PROPOSAL_FILE}")
         read = await self._session.run(f"cat {proposal}", timeout=DEFAULT_RUN_TIMEOUT)
         try:
             document = json.loads(read.stdout)
@@ -634,10 +688,15 @@ class SlurmSshTransport(Transport):
         _require_digests(pull | blobs.keys() | files, "the cluster's proposal.json")
         # Every required hash, not only the proposal's blobs: site.propose omits
         # a hash the base already holds, which a non-retrieved row may still need.
-        await self._rsync_objects(hub_tier, pull, push=False)
+        result = await self._rsync_objects(hub_tier, pull, push=False, check=False)
         unverified = await asyncio.to_thread(_missing_objects, hub_tier, pull)
         if unverified:
-            msg = f"the cluster's objects do not hash to their digests: {unverified}"
+            for digest in unverified:
+                if await self.probe_site_object(digest) is SiteProbe.ABSENT:
+                    await self._aside(rctl)
+                    return "lost"
+            detail = result.stderr.strip() or "they do not hash to their digests"
+            msg = f"the cluster's objects {unverified} did not arrive: {detail}"
             raise TransportError(msg)
         # Every retrieved row, not only the new ones: the hub never pulls them.
         held = {
@@ -646,6 +705,15 @@ class SlurmSshTransport(Transport):
             if row["hash"] not in pull
         }
         return PulledProposal(document=document, site_held=held)
+
+    async def set_proposal_aside(self, job_id: str, workdir: str) -> None:
+        """Move an undeliverable `proposal.json` out of the way, keeping it to read."""
+        await self._aside(await self._remote(str(control.control_dir(workdir, job_id))))
+
+    async def _aside(self, rctl: str) -> None:
+        proposal = shlex.quote(f"{rctl}/{control.PROPOSAL_FILE}")
+        aside = shlex.quote(f"{rctl}/{PROPOSAL_ASIDE}")
+        await self._session.run(f"mv -f {proposal} {aside}")
 
     async def mark_delivered(
         self, job_id: str, workdir: str, document: dict[str, Any]
@@ -671,18 +739,39 @@ class SlurmSshTransport(Transport):
             return True
         if result.exit_status == 0:
             return False
-        if result.exit_status == _RSYNC_PARTIAL and not await self._site_has(digest):
+        if (
+            result.exit_status == _RSYNC_PARTIAL
+            and await self.probe_site_object(digest) is SiteProbe.ABSENT
+        ):
             return False
         msg = f"fetching {digest} failed: {result.stderr.strip()}"
         raise TransportError(msg)
 
-    async def _site_has(self, digest: str) -> bool:
-        """Whether the cluster tier holds the object: a failed copy is not absence."""
-        site = shlex.quote(f"{self._courier_tiers()[1]}/objects/{digest[:2]}/{digest}")
-        found = await self._session.run(
-            f"test -f {site}", check=False, timeout=DEFAULT_RUN_TIMEOUT
+    async def probe_site_object(self, digest: str) -> SiteProbe:
+        """Whether the cluster tier holds the object, absent only when confirmed.
+
+        Absence needs every directory from the tier root down to the shard to be
+        searchable, so an unreadable path reads as `UNKNOWN`, never as a miss.
+        """
+        _require_digests([digest], "the probed object")
+        tier = await self._site_tier_path()
+        shard = f"{tier}/objects/{digest[:2]}"
+        obj = shlex.quote(f"{shard}/{digest}")
+        dirs = " ".join(shlex.quote(d) for d in (tier, f"{tier}/objects", shard))
+        script = (
+            f"for d in {dirs}; do "
+            'if [ -d "$d" ] && [ -x "$d" ]; then continue; fi; '
+            'if [ ! -e "$d" ] && [ -x "$(dirname "$d")" ]; then exit 1; fi; '
+            "exit 2; done; "
+            f"if [ -f {obj} ]; then exit 0; "
+            f"elif [ ! -e {obj} ] && [ ! -L {obj} ]; then exit 1; fi; exit 2"
         )
-        return found.exit_status == 0
+        found = await self._session.run(
+            script, check=False, timeout=DEFAULT_RUN_TIMEOUT
+        )
+        return {0: SiteProbe.PRESENT, 1: SiteProbe.ABSENT}.get(
+            found.exit_status, SiteProbe.UNKNOWN
+        )
 
     async def _retrieved_roots(self, workdir: str) -> tuple[str, ...]:
         """The cluster-owned roots, from `roots`."""

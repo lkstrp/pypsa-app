@@ -35,6 +35,15 @@ if [ -e "$GIT_WD/.git" ] && GIT_SHA="$(GIT_CONFIG_COUNT=3 GIT_CONFIG_KEY_0=core.
     [ -n "$(GIT_CONFIG_COUNT=3 GIT_CONFIG_KEY_0=core.fsmonitor GIT_CONFIG_VALUE_0=false GIT_CONFIG_KEY_1=core.hooksPath GIT_CONFIG_VALUE_1=/dev/null GIT_CONFIG_KEY_2=credential.helper GIT_CONFIG_VALUE_2='' git -C "$GIT_WD" status --porcelain -- . ':(exclude).pypsa-app' 2>/dev/null)" ] && GIT_DIRTY=true
     printf '{"sha": "%s", "dirty": %s}' "$GIT_SHA" "$GIT_DIRTY" > "$CTL/git.json"
 fi
+PROPOSAL_PY="$(/opt/pixi run --no-install python -c 'import sys; print(sys.executable)')"
+{ echo '#!/bin/bash'; printf 'PY=%q\n' "$PROPOSAL_PY"; cat <<'PROPOSAL_EOF'
+CTL=/work/p/.pypsa-app/runs/job-1
+export PYTHONPATH="$CTL/snapshot${PYTHONPATH:+:$PYTHONPATH}"
+if [ ! -e "$CTL/proposal.json" ] && [ ! -e "$CTL/delivered.json" ]; then
+    "$PY" -m pypsa_app_snapshot propose --workdir /work/p --tier /tier --control "$CTL" --project proj --run-id job-1 --exclude 'tmp/*' >> "$CTL/stdout.log" 2>&1 || exit 1
+fi
+PROPOSAL_EOF
+} > "$CTL/proposal.sh"
 if PYTHONPATH="$ORIG_PYTHONPATH" /opt/pixi run --no-install python -c "import snakemake_storage_plugin_pypsa_app" >/dev/null 2>&1; then
     rm -rf "$CTL/storage-plugin"
 else
@@ -57,6 +66,7 @@ fi
 SNAKEMAKE_EXIT=$?
 rm -rf "$TMPDIR"
 rm -rf /tier/storage/job-1
+: > "$CTL/propose-attempted"
 PYTHONPATH="$CTL/snapshot" /opt/pixi run --no-install python -m pypsa_app_snapshot propose --workdir /work/p --tier /tier --control "$CTL" --project proj --run-id job-1 --exclude 'tmp/*' >> "$CTL/stdout.log" 2>&1 || {
     if [ "$SNAKEMAKE_EXIT" -eq 0 ]; then
         printf '%s\n' 'the workflow finished but its outputs could not be recorded on the cluster (see the run log)' > "$CTL/reason"

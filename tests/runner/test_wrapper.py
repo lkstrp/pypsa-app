@@ -844,19 +844,29 @@ class TestSiteStepScript:
     def test_the_ssh_courier_matches_its_golden(self):
         assert self._ssh() == (GOLDEN / "wrapper_site_store_ssh.sh").read_text()
 
-    def test_the_ssh_courier_has_no_host_token_or_proposal_script(self):
+    def test_the_ssh_courier_has_no_host_token_or_deliver_step(self):
         script = self._ssh()
         assert "--host" not in script
         assert "--token-file" not in script
-        assert "proposal.sh" not in script
+        assert " deliver " not in script
         assert '--rows "$CTL/snapshot.json"' in script
         assert "--retrieved data --retrieved cutouts" in script
-        assert script.count(" propose ") == 1
-        tail = script[script.index(" propose ") :]
+        assert script.count(" propose ") == 2
+        tail = script[script.rindex(" propose ") :]
         assert "|| true" not in tail.split("\n", 1)[0]
         assert REASON_PROPOSE_FAILED in tail
 
-    def test_a_failed_propose_after_a_clean_snakemake_settles_failed(self, tmp_path):
+    def test_the_ssh_courier_writes_a_propose_only_script_during_setup(self):
+        script = self._ssh()
+        setup = script[: script.index("PROPOSAL_EOF\n}")]
+        assert 'PROPOSAL_EOF\n} > "$CTL/proposal.sh"' in script
+        assert " propose --workdir" in setup
+        assert script.index("proposal.sh") < script.index("run --no-install snakemake")
+
+    @pytest.mark.parametrize("snakemake_exit", [0, 1])
+    def test_a_failed_propose_marks_the_attempt_and_settles_failed(
+        self, tmp_path, snakemake_exit
+    ):
         workdir = tmp_path / "work"
         control_dir = workdir / ".pypsa-app" / "runs" / "job-1"
         control_dir.mkdir(parents=True)
@@ -868,7 +878,9 @@ class TestSiteStepScript:
         snap.chmod(0o755)
         pixi_home = tmp_path / "pixi_home"
         pixi_home.mkdir()
-        pixi = write_fake_pixi(pixi_home, snapshot_python=str(snap))
+        pixi = write_fake_pixi(
+            pixi_home, snapshot_python=str(snap), exit_code=snakemake_exit
+        )
         script = build_wrapper_script(
             pixi_path=str(pixi),
             control_dir=str(control_dir),
@@ -889,7 +901,9 @@ class TestSiteStepScript:
         assert "propose: disk full" in (control_dir / "stdout.log").read_text()
         assert not (control_dir / "proposal.json").exists()
         assert (control_dir / "exitcode").read_text().strip() != "0"
-        assert (control_dir / "reason").read_text().strip() == REASON_PROPOSE_FAILED
+        assert (control_dir / "propose-attempted").exists()
+        if snakemake_exit == 0:
+            assert (control_dir / "reason").read_text().strip() == REASON_PROPOSE_FAILED
 
     def test_materialises_between_the_probe_and_snakemake(self):
         script = self._site()

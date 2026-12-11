@@ -1,7 +1,7 @@
 import { screen } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
-import { beforeEach, describe, expect, it } from "vitest"
-import { renderApp, stubFetch, type FetchStub } from "@/test/query-harness"
+import { beforeEach, describe, expect, it, vi } from "vitest"
+import { renderApp, stubFetch, VERSION, type FetchStub } from "@/test/query-harness"
 import { tabHref } from "@/workspace"
 import { DataCard } from "./DataCard"
 import type { DataFile } from "./data-card-model"
@@ -65,13 +65,70 @@ describe("DataCard", () => {
 
   it("holds Download only on a ready file", () => {
     const { unmount } = mount(file())
-    expect(screen.getByRole("link", { name: /download/i })).toHaveAttribute(
-      "href",
-      `${WORKDIR}/results/costs.csv`,
-    )
+    expect(screen.getByRole("button", { name: /download/i })).toBeInTheDocument()
     unmount()
     mount(file({ state: "missing" }))
-    expect(screen.queryByRole("link", { name: /download/i })).not.toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: /download/i })).not.toBeInTheDocument()
+  })
+
+  it("starts the browser download once the door answers ok", async () => {
+    const clicks: string[] = []
+    const spy = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (
+      this: HTMLAnchorElement,
+    ) {
+      clicks.push(this.getAttribute("href") ?? "")
+    })
+    http.route(`${WORKDIR}/results/costs.csv`, "ok")
+    mount(file())
+    await userEvent.click(screen.getByRole("button", { name: /download/i }))
+    await vi.waitFor(() => expect(clicks).toEqual([`${WORKDIR}/results/costs.csv`]))
+    spy.mockRestore()
+  })
+
+  it("lets only the newest of two overlapping checks act", async () => {
+    const clicks: string[] = []
+    const spy = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (
+      this: HTMLAnchorElement,
+    ) {
+      clicks.push(this.getAttribute("href") ?? "")
+    })
+    let releaseFirst!: () => void
+    const firstHeld = new Promise<void>((resolve) => (releaseFirst = resolve))
+    http.route("/api/v1/version/", { ...VERSION })
+    mount(file())
+    // Queued once the mount-time query has gone out, so it does not take the replies.
+    await vi.waitFor(() => expect(http.requests.length).toBeGreaterThan(0))
+    http.reply(async () => {
+      await firstHeld
+      return { detail: "The cluster is unreachable", state: "unavailable" }
+    }, 503)
+    http.reply({}, 200)
+    const button = screen.getByRole("button", { name: /download/i })
+    await userEvent.click(button)
+    await userEvent.click(button)
+    await vi.waitFor(() => expect(clicks).toHaveLength(1))
+    releaseFirst()
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument()
+    expect(clicks).toEqual([`${WORKDIR}/results/costs.csv`])
+    spy.mockRestore()
+  })
+
+  it("shows the door's refusal instead of downloading", async () => {
+    const detail = "The cluster is unreachable"
+    http.route(`${WORKDIR}/results/costs.csv`, { detail, state: "unavailable" }, 503)
+    mount(file())
+    await userEvent.click(screen.getByRole("button", { name: /download/i }))
+    expect(await screen.findByRole("alert")).toHaveTextContent(detail)
+  })
+
+  it("shows a gone file's refusal and refetches its directory", async () => {
+    const detail = "This file is no longer on the cluster"
+    http.route(`${WORKDIR}/results/costs.csv`, { detail, code: "blob_gone" }, 404)
+    http.route(WORKDIR, () => ({ path: "results", entries: [] }))
+    mount(file())
+    await userEvent.click(screen.getByRole("button", { name: /download/i }))
+    expect(await screen.findByRole("alert")).toHaveTextContent(detail)
   })
 
   it("shows the producer chip only with onOpenProducer", async () => {

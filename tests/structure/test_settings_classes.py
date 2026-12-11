@@ -12,6 +12,7 @@ BOOT = {
     "bind_host",
     "database_url",
     "data_dir",
+    "store_dir",
     "db_reset_on_drift",
     "log_format",
     "sentry_dsn",

@@ -14,7 +14,7 @@ The Mode column reads `both`, `server` or `local` for the app's own settings, th
 | `BIND_HOST` | Host the CLI bound to, set by `--host`. Local mode also accepts requests addressed to it, unless it is a wildcard. | - | local | boot |
 | `DATA_DIR` | File storage directory to store application data and network files | - | both | boot |
 | `PROJECTS_ROOT` | Root directory for project workdirs. Defaults to a directory inside data_dir. | - | server | live |
-| `STORE_DIR` | Directory of the content-addressed store for run files fetched from compute backends. Defaults to a directory inside data_dir. | - | both | live |
+| `STORE_DIR` | Directory of the content-addressed store for run files fetched from compute backends. Defaults to a directory inside data_dir. | - | both | boot |
 | `OSM_TILES_URL` | Vector tile build (OpenMapTiles schema, `{z}/{x}/{y}.pbf` under it) the chart maps draw their water, roads, borders and towns from, fetched by the server and kept under the data dir. Pinned so a chart renders the same twice. Empty or `none` draws the maps without that context and makes no request, for a deployment without egress. | `https://tiles.openfreemap.org/planet/20261004_113936_pt` | both | live |
 | `MAP_STYLE_URL` | MapLibre style URL used for the map in light mode | `https://tiles.openfreemap.org/styles/positron` | both | live |
 | `MAP_STYLE_URL_DARK` | MapLibre style URL used for the map in dark mode | `https://tiles.openfreemap.org/styles/dark` | both | live |

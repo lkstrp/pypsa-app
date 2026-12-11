@@ -154,7 +154,7 @@ compose-config:
 # Runs every shape, with and without the microvm overlay, through the checker.
 check-compose:
 	@set -e; tmp=$$(mktemp); trap 'rm -f "$$tmp"' EXIT; \
-	for shape in "SHAPE=prod" "SHAPE=dev" "SHAPE=test STACK=test" "SHAPE=test STACK=slurm"; do \
+	for shape in "SHAPE=prod" "SHAPE=dev" "SHAPE=test STACK=test" "SHAPE=test STACK=slurm" "SHAPE=test STACK=slurm-local"; do \
 	  for kvm in 0 ""; do \
 	    $(MAKE) --no-print-directory compose-config $$shape KVM_GID=$$kvm > "$$tmp"; \
 	    python3 -I tools/check_compose.py "$$tmp"; \

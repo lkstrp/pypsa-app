@@ -11,6 +11,7 @@ import contextlib
 import fcntl
 import json
 import logging
+import os
 import shutil
 import uuid
 from dataclasses import replace
@@ -21,7 +22,7 @@ from sqlalchemy import select, text, update
 
 from pypsa_app.backend import jobs
 from pypsa_app.backend.bucket import bucket
-from pypsa_app.backend.errors import NotFoundError, UnavailableError
+from pypsa_app.backend.errors import BlobGoneError, NotFoundError, UnavailableError
 from pypsa_app.backend.models import Project, Run, SnapshotCause, StorePublishRequest
 from pypsa_app.backend.schemas.store import (
     SnapshotEntry,
@@ -34,7 +35,7 @@ from pypsa_app.backend.schemas.store import (
     UploadRequest,
 )
 from pypsa_app.backend.services.runs.compute import fetch_from_sites
-from pypsa_app.backend.services.runs.live import live_run
+from pypsa_app.backend.services.runs.live import live_run, started_run
 from pypsa_app.backend.services.store import snapshots, uploads
 from pypsa_app.backend.services.store.pending import claim_digests
 from pypsa_app.backend.services.store.tier import BlobTier, durable_tier
@@ -50,6 +51,7 @@ from pypsa_app.backend.workdir.paths import (
 )
 from pypsa_app.backend.workflows.profile import retrieved_rows
 from runner.plugin.pypsa_app_snapshot import (
+    OLD_MTIME_NS,
     EntryRow,
     FileRow,
     Header,
@@ -126,14 +128,15 @@ class HubStore:
 
     def _upload_local(self, digest: str, size: int, source: Path | None) -> Upload:
         local = local_store()
-        if local.size(digest) == size:
-            return Upload("present")
-        if source is None:
-            msg = f"No source for blob {digest}"
-            raise FileNotFoundError(msg)
-        if local.put(source, expect=digest) != digest:
-            msg = f"{source} changed while it was published"
-            raise OSError(msg)
+        if local.size(digest) != size:
+            if source is None:
+                msg = f"No source for blob {digest}"
+                raise FileNotFoundError(msg)
+            if local.put(source, expect=digest) != digest:
+                msg = f"{source} changed while it was published"
+                raise OSError(msg)
+        # Snakemake follows the workdir link, so the object must predate any output.
+        os.utime(local.local_path(digest), ns=(OLD_MTIME_NS, OLD_MTIME_NS))
         return Upload("present")
 
     def request_parts(
@@ -248,7 +251,7 @@ def fetch_into_tier(digest: str, size: int | None) -> Path:
         fetch_blob(store, tier, digest, size)
     except FileNotFoundError as e:
         msg = f"Blob {digest} is not in the store"
-        raise NotFoundError(msg) from e
+        raise BlobGoneError(msg) from e
     return tier_object(tier, digest)
 
 
@@ -327,7 +330,7 @@ def settle_run_version(run_id: uuid.UUID) -> None:
             return
         project = run.project
         db.expunge_all()
-    ensure_current(project.id, own_run=run_id)
+    ensure_current(project.id, own_run=run_id, settling=True)
     reconcile(project, run=run)
 
 
@@ -459,12 +462,20 @@ def workdir_lock(project_id: uuid.UUID) -> Iterator[None]:
                 conn.commit()
 
 
+tree.register_workdir_lock(workdir_lock)
+
+
 def _marker_version(workdir: Path) -> int | None:
     try:
         version = json.loads(snapshot_marker(workdir).read_text())["version"]
     except (OSError, ValueError, KeyError, TypeError):
         return None
     return version if isinstance(version, int) else None
+
+
+def workdir_marked(workdir: Path) -> bool:
+    """Whether the workdir records the snapshot version it was built from."""
+    return _marker_version(workdir) is not None
 
 
 def _write_marker(workdir: Path, version: int) -> None:
@@ -495,12 +506,15 @@ def ensure_current(
     progress: Callable[[int, int], None] | None = None,
     own_run: uuid.UUID | None = None,
     eager: bool = False,
+    settling: bool = False,
 ) -> Materialised | None:
     """Bring the workdir to the project's current snapshot when it is cold or stale,
     else return None.
 
     Linked rows of `store_lazy_min_bytes` or more stay dangling links unless `eager`,
-    which also fills them when the workdir is already current."""
+    which also fills them when the workdir is already current. `settling` treats a
+    live run as busy only once it has started, since a queued one waits behind the
+    proposal being settled."""
     from pypsa_app.backend.database import new_session  # noqa: PLC0415
 
     with new_session() as db:
@@ -509,6 +523,9 @@ def ensure_current(
             return None
         version = project.snapshot_version
         workdir = project_dir(project)
+        # A moved registered folder stays absent so path_missing keeps reporting it.
+        if project.path is not None and not workdir.is_dir():
+            return None
         # Without a bucket the cluster delivers retrieved rows, so they may dangle.
         retrieved = () if settings.store_bucket_enabled else retrieved_rows(project)
     if _marker_version(workdir) == version and not (
@@ -517,7 +534,13 @@ def ensure_current(
         return None
     with workdir_lock(project_id):
         done = _materialise_locked(
-            project_id, durable_tier(), workdir, progress, own_run, eager=eager
+            project_id,
+            durable_tier(),
+            workdir,
+            progress,
+            own_run,
+            eager=eager,
+            settling=settling,
         )
     if done is None:
         return None
@@ -537,6 +560,7 @@ def _materialise_locked(
     own_run: uuid.UUID | None,
     *,
     eager: bool = False,
+    settling: bool = False,
 ) -> Materialised | None:
     from pypsa_app.backend.database import new_session  # noqa: PLC0415
 
@@ -552,7 +576,7 @@ def _materialise_locked(
             marker > version or (marker == version and not eager)
         ):
             return None
-        live = live_run(db, project)
+        live = (started_run if settling else live_run)(db, project)
         busy = live is not None and live.id != own_run
         pending = db.scalar(
             select(StorePublishRequest.id)
@@ -587,6 +611,7 @@ def _materialise_locked(
                     and not tier_object(objects, row.hash).exists()
                 )
             ],
+            snap.entries,
         )
         lazy = None
         copy_if: Callable[[FileRow], bool] | None = _always

@@ -52,6 +52,7 @@ from pypsa_app.backend.services.projects.publish import (
     request_publish,
     settle_run_version,
     store_run_log,
+    workdir_marked,
 )
 from pypsa_app.backend.services.runs import storage
 from pypsa_app.backend.services.runs.budget import SoftWarning, enforce_wallet
@@ -70,7 +71,9 @@ from pypsa_app.backend.services.runs.status import (
     REASON_NONZERO_EXIT,
     REASON_PREPARATION_FAILED,
     REASON_PROCESS_DIED,
+    REASON_PROPOSAL_LOST,
     REASON_SUBMIT_FAILED,
+    REASON_UNSTAGED,
     REASON_WORKDIR_UNAVAILABLE,
     REASON_WORKER_LOST,
     TERMINAL_STATUSES,
@@ -894,7 +897,8 @@ def _convert_outputs(spec: RunSpec) -> None:
 async def _deliver_proposal(spec: RunSpec, backend: ComputeBackend) -> ProposalState:
     """Deliver the site's proposal and settle the hub's view of a delivered one.
 
-    Any error reads as pending, so the `proposal` job retries it.
+    Any error, a failed settlement included, reads as pending so the `proposal`
+    job retries it.
     """
     try:
         state = await backend.deliver_proposal(str(spec.run_id), str(spec.workdir))
@@ -910,6 +914,7 @@ async def _deliver_proposal(spec: RunSpec, backend: ComputeBackend) -> ProposalS
             logger.warning(
                 "Settling run %s's version failed", spec.run_id, exc_info=True
             )
+            return "pending"
     return state
 
 
@@ -928,6 +933,8 @@ async def finalize(
     proposal: ProposalState | None = None
     if outcome.settle_outputs and spec.store_mode:
         proposal = await _deliver_proposal(spec, backend)
+        if proposal == "unstaged" and outcome.status is RunStatus.COMPLETED:
+            outcome = replace(outcome, status=RunStatus.FAILED, reason=REASON_UNSTAGED)
     elif outcome.settle_outputs:
         await asyncio.to_thread(_convert_outputs, spec)
 
@@ -953,6 +960,8 @@ async def finalize(
             # changed all the same.
             if not spec.store_mode:
                 request_publish(db, run.project_id, cause="run", run_id=spec.run_id)
+            elif proposal == "lost":
+                run.status_reason = run.status_reason or REASON_PROPOSAL_LOST
             elif proposal == "pending":
                 run.published = False
                 jobs.enqueue(
@@ -1153,6 +1162,13 @@ def _restore_workdir(run_id: uuid.UUID, *, eager: bool, store_mode: bool) -> boo
         if run is None:
             return True
         project_id = run.project_id
+        # A provisioned workdir without a marker was never built from a snapshot:
+        # publishing it would overwrite the version a proposal committed.
+        unbuilt = (
+            run.project is not None
+            and run.project.path is None
+            and not workdir_marked(project_dir(run.project))
+        )
         unpublished = run.project is not None and (
             run.project.snapshot_version is None
             or db.scalar(
@@ -1180,7 +1196,9 @@ def _restore_workdir(run_id: uuid.UUID, *, eager: bool, store_mode: bool) -> boo
                 db.commit()
 
     try:
-        if store_mode and (unpublished or not settings.store_bucket_enabled):
+        if store_mode and (
+            unpublished or (not settings.store_bucket_enabled and not unbuilt)
+        ):
             # So agent edits and uploads reach the version the cluster materialises.
             publish_project(project_id)
         ensure_current(project_id, progress=progress, own_run=run_id, eager=eager)

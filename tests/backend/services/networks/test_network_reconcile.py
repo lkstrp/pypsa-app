@@ -445,6 +445,27 @@ def test_a_run_finalize_pass_leaves_staged_uploads_unclaimed(
     assert (root / "networks" / "grid.record").is_dir()
 
 
+def test_a_pending_proposal_leaves_a_staged_upload_queued_until_delivered(
+    env, tmp_path: Path
+) -> None:
+    db, project, root = env
+    run = add_live_run(db, project, RunStatus.FAILED, published=False)
+    stage_file(project, write_nc(tmp_path / "grid.nc"))
+
+    for _ in range(MAX_CONVERSION_ATTEMPTS + 2):
+        reconcile(project, retry_delays=(0.0, 0.0))
+
+    assert len(list_staged_uploads(project)) == 1
+    assert verdicts(db, project) == {}
+
+    run.published = True
+    db.commit()
+    reconcile(project)
+
+    assert (root / "networks" / "grid.record").is_dir()
+    assert not list_staged_uploads(project)
+
+
 def test_entry_rescans_for_an_upload_staged_during_the_pass(
     env, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

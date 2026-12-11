@@ -80,8 +80,12 @@ async def fetch_project_files(
 def _aggregate_paths(
     paths: list[str], wanted: list[str], states: list[FileState]
 ) -> list[FetchedPath]:
-    """One result per requested path, in order, each state is indexed once."""
-    ordered = sorted(states, key=lambda s: s.path)
+    """One result per requested path, in order.
+
+    Overlapping requests list a file twice, so the first state of a path wins.
+    """
+    first = {s.path: s for s in reversed(states)}
+    ordered = sorted(first.values(), key=lambda s: s.path)
     keys = [s.path for s in ordered]
     cache: dict[str, FetchedPath] = {}
     out = []

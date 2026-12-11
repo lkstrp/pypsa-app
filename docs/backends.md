@@ -239,9 +239,10 @@ as links into the tier above the lazy threshold and as copies below it. A regist
 gets copies only, never links, and the app never touches its git state.
 
 **Retrieved inputs stay on the cluster.** The app's built-in workflow profile declares the
-directories it retrieves into rather than versions (`data/` and `cutouts/` for pypsa-eur). Files
-there are rows of the version, but the hub holds them as dangling links and never pulls them
-after a run. Opening one fetches that single object from the cluster by `rsync`. If the cluster
+directories it retrieves into rather than versions (`data/` and `cutouts/` for pypsa-eur). In an
+app-owned workdir, files there are rows of the version, but the hub holds them as dangling links
+and never pulls them after a run. A registered directory gets no such links: its cluster-only
+retrieved files stay absent from it. Opening a dangling one fetches that single object from the cluster by `rsync`. If the cluster
 cannot be reached, the open fails with "The cluster that holds this file is unreachable; open it
 again once the cluster is back". If the object is gone from the cluster, it fails with "This
 file is no longer on the cluster; the next run retrieves it again", and the file leaves the
@@ -254,6 +255,19 @@ control dir separately from the objects, so it also reaches bucket mode.
 **A pending pull.** When the hub cannot reach the cluster at the end of a run, the run turns
 terminal with `published` `false`. A `proposal` worker job retries the pull with backoff, and the
 project refuses a new run until it lands, as in the bucket case above.
+
+The pull ends as lost when the cluster confirms an object the proposal names is gone, or when the
+hub refuses the proposal as unprocessable. `proposal.json` is moved aside as `proposal.json.lost`,
+the run's `published` becomes unset with the reason recorded on the run, and the `proposal` job
+closes, so the project accepts new runs again. A cluster that cannot be reached, or an object whose
+absence cannot be confirmed, stays pending.
+
+A cancelled job still proposes: the wrapper writes the propose command to the control dir's
+`proposal.sh` during setup, and delivery runs it when no `proposal.json` exists yet.
+
+**Upgrading.** A courier run is marked by the `snapshot.json` the hub writes into its control dir
+when it stages the run. A bucketless run staged by an older worker lacks it, so its outputs cannot
+be collected and the run settles as failed. Drain bucketless slurm-ssh runs before switching workers.
 
 The cluster's output cache reads from the hosted instance named by `UPSTREAM_URL`. Nothing in the
 courier reads a bucket.

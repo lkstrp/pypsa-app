@@ -15,6 +15,7 @@ from pypsa_app.backend.database import new_session
 from pypsa_app.backend.models import Project, Run, RunStatus
 from pypsa_app.backend.services.projects import publish as hub
 from pypsa_app.backend.workdir.paths import local_store, project_dir, store_dir
+from runner.plugin.pypsa_app_snapshot import OLD_MTIME_NS
 from runner.plugin.pypsa_app_snapshot.walk import WALK_STATE, tier_object
 from runner.sitetier import tier_root
 from tests.support.git import git
@@ -291,6 +292,69 @@ def test_a_registered_project_gets_copies_and_no_link_for_a_missing_retrieved_bl
     assert not (root / "cutouts" / "c.nc").exists()
 
 
+@pytest.mark.parametrize("settings_overrides", [{"mode": "local"}])
+def test_a_registered_project_gets_its_empty_folders_back(registered_env) -> None:
+    db, _user, project = registered_env
+    root = project_dir(project)
+    put_file(project, "config.yaml", b"a: 1\n")
+    (root / "empty").mkdir()
+    _publish(db, project)
+    (root / "empty").rmdir()
+    hub._write_marker(root, 0)
+
+    assert hub.ensure_current(project.id) is not None
+
+    assert (root / "empty").is_dir()
+
+
+@pytest.mark.parametrize("settings_overrides", [{"mode": "local"}])
+def test_a_missing_registered_directory_is_not_recreated(registered_env) -> None:
+    db, _user, project = registered_env
+    put_file(project, "config.yaml", b"a: 1\n")
+    _publish(db, project)
+    root = project_dir(project)
+    shutil.rmtree(root)
+
+    hub.materialise_all()
+    assert hub.ensure_current(project.id) is None
+
+    assert not root.exists()
+
+
+def test_a_locally_uploaded_blob_is_stamped_old(store_env) -> None:
+    db, _user, project = store_env
+    settings_override(store_lazy_min_bytes=100)
+    root = project_dir(project)
+    big = put_file(project, "big.nc", b"b" * 500)
+    os.utime(big, ns=(1_600_000_000 * 10**9,) * 2)
+    _publish(db, project)
+    blob = local_store().local_path(hashlib.sha256(b"b" * 500).hexdigest())
+    shutil.rmtree(root)
+    assert hub.ensure_current(project.id) is not None
+
+    assert (root / "big.nc").is_symlink()
+    assert (root / "big.nc").lstat().st_mtime_ns == 1_600_000_000 * 10**9
+    # Snakemake's input check follows the link to this object.
+    assert blob.stat().st_mtime_ns == OLD_MTIME_NS
+
+
+def test_a_blob_already_in_the_tier_is_stamped_old_on_publish(store_env) -> None:
+    db, _user, project = store_env
+    source = put_file(project, "big.nc", b"b" * 500)
+    source_ns = 1_600_000_000 * 10**9
+    os.utime(source, ns=(source_ns, source_ns))
+    blob = local_store().local_path(hashlib.sha256(b"b" * 500).hexdigest())
+    blob.parent.mkdir(parents=True, exist_ok=True)
+    blob.write_bytes(b"b" * 500)
+    assert blob.stat().st_mtime_ns != OLD_MTIME_NS
+
+    _publish(db, project)
+
+    assert blob.stat().st_mtime_ns == OLD_MTIME_NS
+    assert source.stat().st_mtime_ns == source_ns
+
+
+@pytest.mark.parametrize("settings_overrides", [{"mode": "local"}])
 def test_a_registered_git_directory_keeps_its_refs_and_head(
     registered_env, monkeypatch: pytest.MonkeyPatch
 ) -> None:

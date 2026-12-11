@@ -12,7 +12,7 @@ from runner.plugin.pypsa_app_snapshot.publish import Producer, publish
 if TYPE_CHECKING:
     from pathlib import Path
 
-    from runner.plugin.pypsa_app_snapshot.client import HttpStore
+    from runner.plugin.pypsa_app_snapshot.client import HttpStore, Snapshot
     from tests.support.fakes.storeapi import FakeStoreApi
 
 PRODUCER = Producer(cause="write")
@@ -243,3 +243,69 @@ def test_the_stores_conflicts_reach_the_result(
     result = publish(workdir, tier, store, base=None, producer=PRODUCER)
 
     assert result.conflicts == ("a.txt",)
+
+
+def _base_with(
+    workdir: Path, tier: Path, store: HttpStore, files: dict[str, bytes]
+) -> Snapshot:
+    for rel, data in files.items():
+        put(workdir, rel, data)
+    publish(workdir, tier, store, base=None, producer=PRODUCER)
+    base = store.snapshot(None)
+    assert base is not None
+    return base
+
+
+def test_keep_absent_does_not_carry_a_file_replaced_by_a_link(
+    workdir: Path, tier: Path, store: HttpStore, api: FakeStoreApi
+) -> None:
+    base = _base_with(
+        workdir, tier, store, {"data/a.txt": b"alpha", "data/b.txt": b"b"}
+    )
+    (workdir / "data/a.txt").unlink()
+    (workdir / "data/a.txt").symlink_to("b.txt")
+
+    publish(workdir, tier, store, base=base, producer=PRODUCER, keep_absent=["data"])
+
+    body = api.snapshot_posts[-1]
+    assert {f["path"] for f in body["files"]} & {
+        e["path"] for e in body["entries"]
+    } == set()
+
+
+def test_keep_absent_does_not_carry_a_row_that_nests_with_a_walked_path(
+    workdir: Path, tier: Path, store: HttpStore
+) -> None:
+    base = _base_with(workdir, tier, store, {"cutouts/a": b"old", "cutouts/x/y": b"y"})
+    (workdir / "cutouts/a").unlink()
+    (workdir / "cutouts/x/y").unlink()
+    (workdir / "cutouts/x").rmdir()
+    put(workdir, "cutouts/a/b", b"new")
+    put(workdir, "cutouts/x", b"now a file")
+
+    publish(workdir, tier, store, base=base, producer=PRODUCER, keep_absent=["cutouts"])
+
+    current = store.snapshot(None)
+    assert current is not None
+    assert {f.path for f in current.files} == {"cutouts/a/b", "cutouts/x"}
+
+
+def test_keep_absent_does_not_carry_an_excluded_row(
+    workdir: Path, tier: Path, store: HttpStore
+) -> None:
+    base = _base_with(workdir, tier, store, {"data/a.txt": b"a", "data/tmp/b": b"b"})
+    (workdir / "data/tmp/b").unlink()
+
+    publish(
+        workdir,
+        tier,
+        store,
+        base=base,
+        producer=PRODUCER,
+        keep_absent=["data"],
+        exclude=["data/tmp"],
+    )
+
+    current = store.snapshot(None)
+    assert current is not None
+    assert {f.path for f in current.files} == {"data/a.txt"}

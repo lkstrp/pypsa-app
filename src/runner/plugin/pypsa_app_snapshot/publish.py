@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 
 from . import gitbundle
 from .client import EntryRow, FileRow, Header, part_hashes, put_part
+from .rules import matches_any
 from .walk import STATE_DIR, Skipped, hash_file, walk
 
 if TYPE_CHECKING:
@@ -69,6 +70,23 @@ def _under(path: str, roots: Sequence[str]) -> bool:
     return any(path == k or path.startswith(f"{k}/") for k in roots)
 
 
+def _ancestors(path: str) -> list[str]:
+    """The folders above `path`, nearest last."""
+    parts = path.split("/")
+    return ["/".join(parts[:i]) for i in range(1, len(parts))]
+
+
+def _conflicts(
+    path: str, present: set[str], above: set[str], blockers: set[str]
+) -> bool:
+    """Whether `path` equals a present path, has one under it (is in `above`, the
+    folders above present paths), or sits under a `blockers` path (a file or link,
+    which cannot hold children)."""
+    return (
+        path in present or path in above or any(a in blockers for a in _ancestors(path))
+    )
+
+
 def upload_blob(store: SnapshotStore, digest: str, size: int, source: Path) -> bool:
     """Make the store hold the blob, True when bytes were sent."""
     upload = store.request_upload(digest, size, source=source)
@@ -116,11 +134,17 @@ def publish(  # noqa: PLR0913 the options are keyword-only
     bundle = _bundle(workdir, digest) if digest else None
     files = [FileRow(w.path, w.hash, w.size, w.mtime_ns, w.mode) for w in walked]
     if base is not None and keep_absent:
-        present = {f.path for f in files}
+        blockers = {f.path for f in files} | {
+            e.path for e in entries if e.kind == "link"
+        }
+        present = blockers | {e.path for e in entries}
+        above = {a for p in present for a in _ancestors(p)}
         files += [
             f
             for f in base.files
-            if f.path not in present and _under(f.path, keep_absent)
+            if _under(f.path, keep_absent)
+            and not matches_any(f.path, exclude)
+            and not _conflicts(f.path, present, above, blockers)
         ]
         files.sort(key=lambda f: f.path)
     if (

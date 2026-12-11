@@ -12,14 +12,12 @@ import httpx
 import pytest
 
 from tests.integration.helpers import (
-    RUN_TIMEOUT,
-    TERMINAL,
+    complete_run,
     ensure_workflow,
-    poll_run,
     service_shell,
-    submit_run,
     wait_published,
 )
+from tests.support.waiting import wait_for
 
 # `slurm_local_backend_id` is a conftest fixture, resolved by its parameter name.
 
@@ -29,13 +27,16 @@ pytestmark = pytest.mark.slurm_local
 _CLUSTER_OBJECTS = "/scratch/pypsa-app/.cache/objects"
 
 
-def _cluster_objects() -> set[str]:
-    """The object names (hashes) in the cluster tier, read over the slurm shell."""
+def _cluster_objects() -> dict[str, tuple[str, str]]:
+    """Each cluster-tier object's name (hash) with its inode and mtime."""
+    out = service_shell(
+        "slurm",
+        'find "$1" -type f -printf "%f %i %T@\\n" 2>/dev/null',
+        _CLUSTER_OBJECTS,
+    )
     return {
-        path.rsplit("/", 1)[-1]
-        for path in service_shell(
-            "slurm", 'find "$1" -type f 2>/dev/null', _CLUSTER_OBJECTS
-        ).split()
+        name: (inode, mtime)
+        for name, inode, mtime in (line.split() for line in out.splitlines())
     }
 
 
@@ -44,27 +45,28 @@ def _proposal_hashes(run_id: str) -> set[str]:
 
     The control dir is `<remote_root>/<workdir name>-<hash>/.pypsa-app/runs/<run id>`
     and `mark_delivered` writes the proposal document there, its new objects under
-    `blobs`, each with a `hash`.
+    `blobs`, each with a `hash`. A proposal retried after a failed first delivery
+    marks the run published before it writes the file, so poll for it.
     """
-    text = service_shell(
-        "slurm",
-        'cat /scratch/pypsa-app/*/.pypsa-app/runs/"$1"/delivered.json',
-        run_id,
+
+    def parsed() -> set[str] | None:
+        text = service_shell(
+            "slurm",
+            'cat /scratch/pypsa-app/*/.pypsa-app/runs/"$1"/delivered.json 2>/dev/null'
+            " || true",
+            run_id,
+        )
+        try:
+            return {blob["hash"] for blob in json.loads(text)["blobs"]}
+        except (json.JSONDecodeError, KeyError):
+            return None
+
+    return wait_for(
+        parsed,
+        timeout=60.0,
+        interval=2.0,
+        message=f"run {run_id} left no readable delivered.json on the cluster",
     )
-    return {blob["hash"] for blob in json.loads(text)["blobs"]}
-
-
-def _complete_run(
-    api: httpx.Client, project: dict[str, Any], backend_id: str
-) -> dict[str, Any]:
-    """Submit a run, wait for COMPLETED and for its pull to land, return the run."""
-    run = submit_run(api, project, backend_id, "config/config.yaml")
-    status = poll_run(api, run["id"], until=TERMINAL, timeout=RUN_TIMEOUT)
-    if status != "COMPLETED":
-        got = api.get(f"/api/v1/runs/{run['id']}").json()
-        log = api.get(f"/api/v1/runs/{run['id']}/logs", params={"format": "text"})
-        pytest.fail(f"{status}: {got.get('status_reason')}\n{log.text[-3000:]}")
-    return wait_published(api, run["id"])
 
 
 def test_local_hub_round_trip_and_unchanged_rerun_pushes_nothing(
@@ -72,7 +74,8 @@ def test_local_hub_round_trip_and_unchanged_rerun_pushes_nothing(
 ) -> None:
     """A run publishes, lists and opens its outputs, and a second run pushes nothing."""
     ensure_workflow(api, project)
-    _complete_run(api, project, slurm_local_backend_id)
+    first = complete_run(api, project, slurm_local_backend_id, "config/config.yaml")
+    wait_published(api, first["id"])
 
     listing = api.get(
         f"/api/v1/projects/{project['id']}/workdir", params={"path": "results"}
@@ -94,7 +97,8 @@ def test_local_hub_round_trip_and_unchanged_rerun_pushes_nothing(
     # the cluster and the hub pushes none. The run's own propose still writes the
     # objects it snapshots (a fresh `.snakemake/log` file, say), so the tier may
     # grow, but only by that run's proposal blobs.
-    second = _complete_run(api, project, slurm_local_backend_id)
+    second = complete_run(api, project, slurm_local_backend_id, "config/config.yaml")
     after = _cluster_objects()
-    assert before <= after
-    assert after - before <= _proposal_hashes(str(second["id"]))
+    # An object the rerun did not need to push keeps its inode and mtime.
+    assert {name: after.get(name) for name in before} == before
+    assert after.keys() - before.keys() <= _proposal_hashes(str(second["id"]))

@@ -20,8 +20,9 @@ are:
   not git-excluded since it is the project's input and its per-upload name would only accumulate
   exclude lines);
 - the idempotent `.pypsa-app/` and `*.record/` lines in `.git/info/exclude`;
-- after a run on a remote backend, the files that run produced, pulled newer-local-wins and never
-  deleting anything local. This is the local-mode path: with a bucket configured, a cluster run
+- after a run on a remote backend, the committed proposal, copied into the folder. Nothing is
+  deleted, local edits are kept and cluster-only retrieved files stay absent. This is the
+  local-mode path: with a bucket configured, a cluster run
   proposes its tree to the hub instead (see [backends.md](backends.md#with-a-bucket-configured)).
 
 Delete removes the rows and the `.pypsa-app/` dir inside a registered directory, nothing else.

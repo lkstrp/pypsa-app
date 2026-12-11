@@ -21,6 +21,7 @@ from pypsa_app.backend.errors import (
     UnavailableError,
     UnprocessableError,
 )
+from pypsa_app.backend.models import Run
 from pypsa_app.backend.schemas.store import SnapshotPublish
 from pypsa_app.backend.services.execution.local import build_local_exec
 from pypsa_app.backend.services.runs.compute import (
@@ -123,7 +124,10 @@ def slurm_backend(
 
 
 def _commit_pulled(job_id: str, pulled: PulledProposal) -> None:
-    """Commit a pulled proposal in-process, the way the proposal route does."""
+    """Commit a pulled proposal in-process, the way the proposal route does.
+
+    The document comes from the cluster, so its project must be the run's own.
+    """
     document = pulled.document
     body = SnapshotPublish(
         base_version=document["base_version"],
@@ -134,12 +138,17 @@ def _commit_pulled(job_id: str, pulled: PulledProposal) -> None:
         run_id=document["run_id"],
         cause="run",
         files=document["files"],
+        entries=document.get("entries", []),
     )
     with new_session() as db:
+        run = db.get(Run, uuid.UUID(job_id))
+        if run is None or document["project_id"] != str(run.project_id):
+            msg = "the cluster's proposal names a project other than the run's"
+            raise UnprocessableError(msg)
         commit_proposal(
             db,
             durable_tier(),
-            uuid.UUID(document["project_id"]),
+            run.project_id,
             body,
             caller_run_id=uuid.UUID(job_id),
             site_held=pulled.site_held,
@@ -344,11 +353,10 @@ class ComputeAdapter:
         try:
             await asyncio.to_thread(_commit_pulled, job_id, pulled)
         except UnprocessableError:
-            logger.warning(
-                "The hub refused the pulled proposal, the job retries",
-                exc_info=True,
-            )
-            return "pending"
+            # A retry would be refused the same way, so the proposal ends here.
+            logger.warning("The hub refused the pulled proposal", exc_info=True)
+            await self.set_proposal_aside(job_id, workdir)
+            return "lost"
         try:
             await self._mirror.mark_delivered(job_id, workdir, pulled.document)
         except TransportError:
@@ -356,13 +364,25 @@ class ComputeAdapter:
                 "Marking the proposal delivered failed after the hub committed it",
                 exc_info=True,
             )
+            return "pending"
         return "delivered"
+
+    async def acknowledge_proposal(self, job_id: str, workdir: str) -> None:
+        """Re-send the delivered marker of a proposal the hub already committed."""
+        with _map_errors():
+            pulled = await self._mirror.deliver_proposal(job_id, workdir)
+            if isinstance(pulled, PulledProposal):
+                await self._mirror.mark_delivered(job_id, workdir, pulled.document)
 
     async def mark_delivered(
         self, job_id: str, workdir: str, document: dict[str, Any]
     ) -> None:
         with _map_errors():
             await self._mirror.mark_delivered(job_id, workdir, document)
+
+    async def set_proposal_aside(self, job_id: str, workdir: str) -> None:
+        with _map_errors():
+            await self._mirror.set_proposal_aside(job_id, workdir)
 
     @property
     def shares_storage(self) -> bool:

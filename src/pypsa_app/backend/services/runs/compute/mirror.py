@@ -53,6 +53,9 @@ class HubMirror:
     ) -> None:
         """A hub run has no cluster-side proposal to mark."""
 
+    async def set_proposal_aside(self, job_id: str, workdir: str) -> None:
+        """A hub run has no cluster-side proposal to set aside."""
+
     @property
     def shares_storage(self) -> bool:
         return True

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import os
 import subprocess
 from typing import TYPE_CHECKING
 
@@ -135,5 +136,16 @@ def tracked_links(workdir: Path) -> dict[str, str]:
         mode, _, rest = meta.partition(" ")
         if mode == _LINK_MODE and path:
             blob = rest.split(" ", 1)[0]
-            links[path] = git(workdir, "cat-file", "blob", blob).stdout
+            # Bytes, as text mode would translate a CR and reject a non-UTF-8 name.
+            proc = subprocess.run(  # noqa: S603
+                ["git", "cat-file", "blob", blob],  # noqa: S607
+                cwd=workdir,
+                capture_output=True,
+                check=False,
+            )
+            if proc.returncode:
+                msg = f"git cat-file blob {blob}: {os.fsdecode(proc.stderr).strip()}"
+                raise GitError(msg)
+            raw = proc.stdout
+            links[path] = os.fsdecode(raw)
     return links

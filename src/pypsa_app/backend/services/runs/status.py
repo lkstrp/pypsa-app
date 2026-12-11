@@ -43,6 +43,10 @@ REASON_PREPARATION_FAILED = "The workflow directory could not be prepared"
 REASON_WORKDIR_UNAVAILABLE = (
     "The project files could not be restored from the store, try again later"
 )
+REASON_UNSTAGED = "staged by an older worker; its outputs cannot be collected"
+REASON_PROPOSAL_LOST = (
+    "The run's outputs could not be delivered: the cluster no longer holds them"
+)
 REASON_NONZERO_EXIT = "snakemake exited with code {code}"
 REASON_PROCESS_DIED = "The snakemake process ended without reporting an exit code"
 REASON_JOB_UNKNOWN = "The execution backend no longer knows the job"

@@ -10,7 +10,12 @@ from pathlib import Path
 import pytest
 
 from pypsa_app.backend.database import new_session
-from pypsa_app.backend.errors import ForbiddenError, NotFoundError, PayloadTooLargeError
+from pypsa_app.backend.errors import (
+    BlobGoneError,
+    ForbiddenError,
+    NotFoundError,
+    PayloadTooLargeError,
+)
 from pypsa_app.backend.models import Project
 from pypsa_app.backend.workdir import tree
 from pypsa_app.backend.workdir.paths import (
@@ -36,6 +41,7 @@ from tests.support.workdir import (
     link_cached_output,
     pseudo_link,
     put_file,
+    tier_fetcher,
 )
 from tests.support.xattr import plant_guest_stat
 
@@ -926,3 +932,48 @@ def test_a_blob_gone_from_the_cluster_drops_its_link(ssh_site) -> None:
 
     assert not link.is_symlink()
     assert "big.nc" not in {e.name for e in list_workdir(project, "resources")}
+
+
+def _dangling_link(project: Project, rel: str, digest: str) -> Path:
+    link = project_dir(project) / rel
+    link.parent.mkdir(parents=True, exist_ok=True)
+    link.symlink_to(Path(tier_root(str(store_dir()))) / "objects" / digest[:2] / digest)
+    return link
+
+
+def _gone_fetcher(_digest: str, _size: int | None) -> Path:
+    msg = "gone"
+    raise BlobGoneError(msg)
+
+
+def test_a_gone_blob_drops_the_tier_link_and_keeps_the_workflow_alias(
+    store_env,
+) -> None:
+    _db, _user, project = store_env
+    link = _dangling_link(project, "resources/big.nc", "ab" * 32)
+    alias = project_dir(project) / "latest"
+    alias.symlink_to("resources/big.nc")
+
+    with tier_fetcher(_gone_fetcher), pytest.raises(BlobGoneError):
+        resolve_visible(project, "latest", must_exist=True, fetch=True)
+
+    assert alias.is_symlink()
+    assert not link.is_symlink()
+
+
+def test_a_gone_fetch_keeps_a_file_written_over_the_link_meanwhile(
+    store_env,
+) -> None:
+    _db, _user, project = store_env
+    link = _dangling_link(project, "results/big.nc", "e" * 64)
+
+    def fetch(_digest: str, _size: int | None) -> Path:
+        link.unlink()
+        link.write_bytes(b"freshly written")
+        msg = "gone"
+        raise BlobGoneError(msg)
+
+    with tier_fetcher(fetch), pytest.raises(BlobGoneError):
+        resolve_visible(project, "results/big.nc", must_exist=True, fetch=True)
+
+    assert link.read_bytes() == b"freshly written"

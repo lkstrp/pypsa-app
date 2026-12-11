@@ -36,7 +36,7 @@ from pypsa_app.backend.services.runs.status import (
 from pypsa_app.backend.workdir.paths import project_dir
 from pypsa_app.worker.jobs import run as run_job
 from runner.events import SCHEMA_VERSION, JobError
-from runner.models import JobStatusResponse, TailResponse
+from runner.models import JobStatusResponse
 from tests.support.events import (
     TS,
     job_finished,
@@ -800,30 +800,6 @@ async def test_a_run_never_moves_the_project_pin(db: Session, tmp_path: Path) ->
 # --- _drain: byte-limit vs character-limit -----------------------------------
 
 
-class _ByteMismatchTailBackend:
-    """A `.tail`-only stub whose chunks are scripted by encoded byte length, so a
-    full-limit chunk of multi-byte UTF-8 has fewer characters than `TAIL_LIMIT`.
-    """
-
-    def __init__(self, chunks: list[str]) -> None:
-        self._chunks = chunks
-        self.calls = 0
-
-    async def tail(
-        self, job_id: str, workdir: str, stream: str, offset: int, limit: int = 65536
-    ) -> TailResponse:
-        text = self._chunks[self.calls]
-        self.calls += 1
-        consumed = len(text.encode("utf-8"))
-        return TailResponse(
-            stream=stream,
-            offset=offset,
-            next_offset=offset + consumed,
-            data=text,
-            exited=False,
-        )
-
-
 async def test_drain_measures_consumed_bytes_not_characters() -> None:
     """A chunk that consumed exactly `TAIL_LIMIT` bytes must not read as a short final
     chunk, or a multi-chunk backlog loses its remainder.
@@ -832,7 +808,7 @@ async def test_drain_measures_consumed_bytes_not_characters() -> None:
     # half as many characters.
     first = "é" * (run_job.TAIL_LIMIT // 2)
     second = "tail-remainder"
-    backend = _ByteMismatchTailBackend([first, second])
+    backend = FakeComputeBackend(console=[first, second])
     spec = run_job.RunSpec(
         run_id=uuid.uuid4(),
         project_id=uuid.uuid4(),
@@ -849,5 +825,5 @@ async def test_drain_measures_consumed_bytes_not_characters() -> None:
     text, offset = await run_job._drain(backend, spec, "console", 0)
 
     assert text == first + second
-    assert backend.calls == 2
+    assert len(backend.tail_calls) == 2
     assert offset == len(first.encode("utf-8")) + len(second.encode("utf-8"))

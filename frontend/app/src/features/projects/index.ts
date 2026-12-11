@@ -6,6 +6,7 @@
  */
 export { default as ProjectsListPage } from "./ProjectsListPage"
 export { RowAnswer, WorkdirTree, type Answer } from "./WorkdirTree"
+export { useWorkdirDownload } from "./use-workdir-download"
 export { useNewProject } from "./new-project"
 export { createdColumn } from "./columns"
 export { ProjectNameCell } from "./ProjectNameCell"

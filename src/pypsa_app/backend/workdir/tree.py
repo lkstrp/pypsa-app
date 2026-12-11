@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import stat
 import uuid
+from contextlib import nullcontext
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, BinaryIO, Literal, NamedTuple
 
@@ -39,6 +40,7 @@ from runner.sitetier import tier_root
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable
+    from contextlib import AbstractContextManager
 
     from pypsa_app.backend.models import Project
 
@@ -124,6 +126,21 @@ def register_tier_fetcher(fetch: Callable[[str, int | None], Path]) -> None:
     _tier_fetcher = fetch
 
 
+def _no_lock(_project_id: uuid.UUID) -> AbstractContextManager[None]:
+    return nullcontext()
+
+
+_workdir_lock: Callable[[uuid.UUID], AbstractContextManager[None]] = _no_lock
+
+
+def register_workdir_lock(
+    lock: Callable[[uuid.UUID], AbstractContextManager[None]],
+) -> None:
+    """Install the per-project workdir lock, set by the service layer."""
+    global _workdir_lock  # noqa: PLW0603
+    _workdir_lock = lock
+
+
 def is_lazy_link(target: Path) -> bool:
     """Whether `target` is a blob of the hub tier that is not fetched yet."""
     return not target.exists() and _tier_blob_digest(target) is not None
@@ -143,18 +160,64 @@ def visible_stat(project: Project, rel_path: str, target: Path) -> tuple[int, in
     return st.st_size, st.st_mtime_ns
 
 
-def _fetch_if_lazy(leaf: Path, target: Path) -> None:
+class _Hop(NamedTuple):
+    """A symlink as it was before a fetch, with its target and inode."""
+
+    path: Path
+    target: str
+    ident: tuple[int, int]
+
+
+def _last_hop(leaf: Path) -> _Hop | None:
+    """The link on the alias chain from `leaf` that points directly into the tier's
+    `objects/`, None when the chain does not end there."""
+    path = leaf
+    for _ in range(40):
+        try:
+            raw = str(path.readlink())
+            st = path.lstat()
+        except OSError:
+            return None
+        hop = _Hop(path, raw, (st.st_dev, st.st_ino))
+        nxt = path.parent / raw
+        if _tier_blob_digest(nxt.parent.resolve() / nxt.name) is not None:
+            return hop
+        path = nxt.parent.resolve() / nxt.name
+    return None
+
+
+def _drop_gone_hop(project: Project, hop: _Hop) -> None:
+    """Unlink `hop` when it is still the same dangling link, under the lock a write
+    or a materialisation takes."""
+    with _workdir_lock(project.id):
+        try:
+            st = hop.path.lstat()
+            same = (
+                stat.S_ISLNK(st.st_mode)
+                and (st.st_dev, st.st_ino) == hop.ident
+                and str(hop.path.readlink()) == hop.target
+            )
+        except OSError:
+            return
+        if same:
+            hop.path.unlink(missing_ok=True)
+
+
+def _fetch_if_lazy(project: Project, leaf: Path, target: Path) -> None:
     """Fetch a missing tier blob when a fetcher is installed.
 
-    A blob gone from every source takes its dangling link with it, the one case
-    that makes the file absent in the tree.
+    A blob gone from every source takes the dangling link into the tier with it,
+    the one case that makes the file absent in the tree. Aliases in front of that
+    link stay, and a file written over the link meanwhile is left alone.
     """
     digest = _tier_blob_digest(target)
     if digest is not None and _tier_fetcher is not None:
+        hop = _last_hop(leaf)
         try:
             _tier_fetcher(digest, None)
         except BlobGoneError:
-            leaf.unlink(missing_ok=True)
+            if hop is not None:
+                _drop_gone_hop(project, hop)
             raise
 
 
@@ -229,7 +292,7 @@ def resolve_visible(
     if target != leaf:
         if _is_link_root(target):
             if must_exist and fetch and not target.exists():
-                _fetch_if_lazy(leaf, target)
+                _fetch_if_lazy(project, leaf, target)
             if must_exist and not target.exists() and not is_lazy_link(target):
                 msg = f"File not found: {leaf.name}"
                 raise NotFoundError(msg)

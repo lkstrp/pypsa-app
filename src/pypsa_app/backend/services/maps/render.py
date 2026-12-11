@@ -7,7 +7,7 @@ from __future__ import annotations
 from pathlib import PurePosixPath
 from typing import TYPE_CHECKING
 
-from pypsa_app.backend.errors import NotFoundError
+from pypsa_app.backend.errors import BlobGoneError, NotFoundError
 from pypsa_app.backend.schemas.maps import (
     MapLayerMissing,
     MapLayerReady,
@@ -39,12 +39,14 @@ async def render_layer(
 ) -> MapLayerRender:
     """The layer drawn with the hash of every path it reads.
 
-    A source that is gone answers `missing`. A live run's file raises as
-    `/charts/render` does.
+    A source that is gone, or whose blob left every cluster, answers `missing`.
+    A live run's file raises as `/charts/render` does.
     """
     definition = definition_of(layer)
     try:
         chart, bound = await render_chart_bound(db, project, definition)
+    except BlobGoneError:
+        return MapLayerRender(MapLayerMissing(path=layer.source.path))
     except NotFoundError as exc:
         if isinstance(exc, MissingFileError):
             return MapLayerRender(MapLayerMissing(path=exc.file_state.path))

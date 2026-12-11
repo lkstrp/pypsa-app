@@ -59,6 +59,7 @@ class FakePullMirror(HubMirror):
         self.mark_fails = mark_fails
         self.delivered = False
         self.pulls = 0
+        self.set_aside = 0
 
     async def deliver_proposal(
         self, job_id: str, workdir: str
@@ -75,6 +76,9 @@ class FakePullMirror(HubMirror):
             msg = "login node unreachable"
             raise TransportError(msg)
         self.delivered = True
+
+    async def set_proposal_aside(self, job_id: str, workdir: str) -> None:
+        self.set_aside += 1
 
 
 class FakeComputeBackend:
@@ -148,6 +152,7 @@ class FakeComputeBackend:
         self.proposal_state: ProposalState | Exception = "none"
         # When set, `deliver_proposal` runs the real adapter over this mirror.
         self.pull_mirror: FakePullMirror | None = None
+        self.acknowledgements: list[tuple[str, str]] = []
         self.proposals: list[tuple[str, str]] = []
         # Every (stream, offset) a tail call was made with, in order, so a
         # test can assert an offset actually carried forward across ticks.
@@ -214,7 +219,7 @@ class FakeComputeBackend:
         return TailResponse(
             stream=stream,
             offset=offset,
-            next_offset=offset + len(data),
+            next_offset=offset + len(data.encode("utf-8")),
             data=data,
             exited=exited,
         )
@@ -275,6 +280,20 @@ class FakeComputeBackend:
         if isinstance(self.proposal_state, Exception):
             raise self.proposal_state
         return self.proposal_state
+
+    async def set_proposal_aside(self, job_id: str, workdir: str) -> None:
+        pass
+
+    async def acknowledge_proposal(self, job_id: str, workdir: str) -> None:
+        self.acknowledgements.append((job_id, workdir))
+        if self.pull_mirror is not None:
+            adapter = ComputeAdapter(
+                ShellBackend(
+                    FakeTransport(), RunnerConfig(local_runtime="unsafe-process")
+                ),
+                mirror=self.pull_mirror,
+            )
+            await adapter.acknowledge_proposal(job_id, workdir)
 
 
 def install_fake_backend(fake: FakeComputeBackend) -> FakeComputeBackend:

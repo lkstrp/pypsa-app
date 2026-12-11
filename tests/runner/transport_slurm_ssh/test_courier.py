@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import shutil
+import tempfile
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -12,8 +14,9 @@ import pytest
 from runner import control
 from runner.errors import TransportError
 from runner.models import JobCreate, SiteStore
-from runner.transports.slurm_ssh import PulledProposal
+from runner.transports.slurm_ssh import PulledProposal, SiteProbe
 from tests.runner.transport_slurm_ssh.helpers import JOB_ID, _rctl
+from tests.support.site_tier import stock
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -24,15 +27,6 @@ if TYPE_CHECKING:
 pytestmark = pytest.mark.skipif(
     shutil.which("rsync") is None, reason="rsync is not installed"
 )
-
-
-def _put(tier: Path, data: bytes) -> str:
-    digest = hashlib.sha256(data).hexdigest()
-    path = tier / "objects" / digest[:2] / digest
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_bytes(data)
-    path.chmod(0o444)
-    return digest
 
 
 def _row(path: str, digest: str, size: int = 1) -> dict[str, Any]:
@@ -90,8 +84,11 @@ def _rsyncs(shim_dir: Path) -> int:
 async def test_ssh_stage_writes_the_rows_and_pushes_the_missing_hub_objects(
     rig: Rig, workdir: Path
 ) -> None:
-    a, b = _put(rig.hub, b"alpha"), _put(rig.hub, b"beta")
-    bundle = _put(rig.hub, b"bundle")
+    a, b = (
+        stock(rig.hub, b"alpha", read_only=True),
+        stock(rig.hub, b"beta", read_only=True),
+    )
+    bundle = stock(rig.hub, b"bundle", read_only=True)
     dangling = "f" * 64
     rig.set_rows([_row("a.txt", a), _row("b.txt", b), _row("c.txt", dangling)], bundle)
 
@@ -106,27 +103,67 @@ async def test_ssh_stage_writes_the_rows_and_pushes_the_missing_hub_objects(
 async def test_a_second_ssh_stage_pushes_nothing(
     rig: Rig, workdir: Path, shim_dir: Path
 ) -> None:
-    rig.set_rows([_row("a.txt", _put(rig.hub, b"alpha"))])
+    rig.set_rows([_row("a.txt", stock(rig.hub, b"alpha", read_only=True))])
     await rig.transport.stage(JOB_ID, str(workdir), _ssh_spec(workdir))
     assert _rsyncs(shim_dir) == 1
-    objects = {p: p.stat().st_mtime_ns for p in rig.site.rglob("*") if p.is_file()}
+
+    def identities() -> dict[Path, tuple[int, int]]:
+        return {
+            p: (p.stat().st_ino, p.stat().st_mtime_ns)
+            for p in rig.site.rglob("*")
+            if p.is_file()
+        }
+
+    objects = identities()
 
     await rig.transport.stage(JOB_ID, str(workdir), _ssh_spec(workdir))
 
-    assert {p: p.stat().st_mtime_ns for p in objects} == objects
+    assert identities() == objects
 
 
-async def test_ssh_stage_without_a_version_pushes_no_objects(
+async def test_ssh_stage_without_rows_refuses_before_launch(
     rig: Rig, workdir: Path
 ) -> None:
-    await rig.transport.stage(JOB_ID, str(workdir), _ssh_spec(workdir))
+    with pytest.raises(TransportError):
+        await rig.transport.stage(JOB_ID, str(workdir), _ssh_spec(workdir))
 
     assert not (await _ctl(rig, workdir) / control.SNAPSHOT_ROWS_FILE).exists()
     assert not rig.site.exists()
 
 
+async def test_a_tilde_site_tier_is_not_created_literally(
+    make_transport: Callable[..., SlurmSshTransport],
+    tmp_path: Path,
+    workdir: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    home = tmp_path / "home"
+    home.mkdir()
+    cwd = tmp_path / "cwd"
+    cwd.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.chdir(cwd)
+    hub = tmp_path / "hubtier"
+    hub.mkdir()
+    held = stock(hub, b"held", read_only=True)
+    rows = json.dumps({"bundle_hash": None, "files": [_row("a", held)]}).encode()
+    transport = make_transport(
+        hub_tier=hub,
+        site_tier="~/pa/.cache",
+        current_rows=lambda _workdir: rows,
+        roots=lambda _workdir: ("/resources",),
+    )
+
+    await transport.stage(JOB_ID, str(workdir), _ssh_spec(workdir))
+
+    assert list(tmp_path.rglob("~")) == []
+    assert _tier_files(home / "pa" / ".cache") == {held}
+    assert await transport.fetch_object(held) is True
+    assert await transport.fetch_object("a" * 64) is False
+
+
 async def test_bucket_stage_pushes_nothing(rig: Rig, workdir: Path) -> None:
-    rig.set_rows([_row("a.txt", _put(rig.hub, b"alpha"))])
+    rig.set_rows([_row("a.txt", stock(rig.hub, b"alpha", read_only=True))])
     spec = JobCreate(workdir_path=str(workdir), site_store=SiteStore(project_id="p"))
 
     await rig.transport.stage(JOB_ID, str(workdir), spec)
@@ -139,8 +176,8 @@ async def _proposal(rig: Rig, workdir: Path, blobs: dict[str, bytes]) -> dict[st
     """A proposal on the cluster whose blobs sit in the cluster tier."""
     ctl = await _ctl(rig, workdir)
     ctl.mkdir(parents=True, exist_ok=True)
-    held = {path: _put(rig.site, data) for path, data in blobs.items()}
-    bundle = _put(rig.site, b"new bundle")
+    held = {path: stock(rig.site, data, read_only=True) for path, data in blobs.items()}
+    bundle = stock(rig.site, b"new bundle", read_only=True)
     document = {
         "project_id": "p",
         "bundle_hash": bundle,
@@ -177,7 +214,7 @@ async def test_a_retrieved_row_already_in_the_base_is_still_site_held(
     rig: Rig, workdir: Path
 ) -> None:
     document = await _proposal(rig, workdir, {"results/out.txt": b"out"})
-    old = _put(rig.site, b"old")
+    old = stock(rig.site, b"old", read_only=True)
     document["files"].append(_row("resources/old.nc", old, 3))
     ctl = await _ctl(rig, workdir)
     (ctl / control.PROPOSAL_FILE).write_text(json.dumps(document))
@@ -201,6 +238,83 @@ async def test_an_unreachable_host_raises_a_transport_error(
 
 async def test_no_proposal_is_none(rig: Rig, workdir: Path) -> None:
     assert await rig.transport.deliver_proposal(JOB_ID, str(workdir)) == "none"
+
+
+async def test_a_bucketless_run_staged_without_the_marker_is_unstaged(
+    rig: Rig, workdir: Path
+) -> None:
+    ctl = await _ctl(rig, workdir)
+    ctl.mkdir(parents=True)
+
+    assert await rig.transport.deliver_proposal(JOB_ID, str(workdir)) == "unstaged"
+
+    (ctl / control.SNAPSHOT_ROWS_FILE).write_text("{}")
+    assert await rig.transport.deliver_proposal(JOB_ID, str(workdir)) == "none"
+
+
+async def test_a_job_cancelled_before_it_proposed_proposes_on_delivery(
+    rig: Rig, workdir: Path
+) -> None:
+    ctl = await _ctl(rig, workdir)
+    ctl.mkdir(parents=True)
+    (ctl / control.SNAPSHOT_ROWS_FILE).write_text("{}")
+    document = await _proposal(rig, workdir, {"results/out.txt": b"out"})
+    proposal = (ctl / control.PROPOSAL_FILE).read_text()
+    (ctl / control.PROPOSAL_FILE).unlink()
+    (ctl / control.PROPOSAL_SCRIPT).write_text(
+        f"#!/bin/bash\ncat > {ctl / control.PROPOSAL_FILE} <<'EOF'\n{proposal}\nEOF\n"
+    )
+
+    pulled = await rig.transport.deliver_proposal(JOB_ID, str(workdir))
+
+    assert isinstance(pulled, PulledProposal)
+    assert pulled.document == document
+
+
+@pytest.mark.parametrize("reason", [True, False])
+async def test_a_job_whose_inline_propose_failed_is_not_proposed_again(
+    rig: Rig, workdir: Path, *, reason: bool
+) -> None:
+    ctl = await _ctl(rig, workdir)
+    ctl.mkdir(parents=True)
+    (ctl / control.SNAPSHOT_ROWS_FILE).write_text("{}")
+    (ctl / control.PROPOSAL_SCRIPT).write_text("#!/bin/bash\nexit 1\n")
+    (ctl / control.PROPOSE_ATTEMPTED_FILE).write_text("")
+    if reason:
+        (ctl / control.REASON_FILE).write_text("proposing the outputs failed\n")
+
+    assert await rig.transport.deliver_proposal(JOB_ID, str(workdir)) == "none"
+
+
+async def test_an_object_the_cluster_no_longer_holds_makes_the_proposal_lost(
+    rig: Rig, workdir: Path
+) -> None:
+    document = await _proposal(rig, workdir, {"results/out.txt": b"out"})
+    gone = hashlib.sha256(b"out").hexdigest()
+    (rig.site / "objects" / gone[:2] / gone).unlink()
+    ctl = await _ctl(rig, workdir)
+    (ctl / control.SNAPSHOT_ROWS_FILE).write_text("{}")
+
+    assert await rig.transport.deliver_proposal(JOB_ID, str(workdir)) == "lost"
+
+    assert not (ctl / control.PROPOSAL_FILE).exists()
+    assert json.loads((ctl / f"{control.PROPOSAL_FILE}.lost").read_text()) == document
+    assert await rig.transport.deliver_proposal(JOB_ID, str(workdir)) == "none"
+
+
+async def test_a_pull_that_fails_over_an_outage_stays_pending(
+    rig: Rig, workdir: Path, shim_dir: Path
+) -> None:
+    await _proposal(rig, workdir, {"results/out.txt": b"out"})
+    rsync = shim_dir / "rsync"
+    rsync.write_text("#!/bin/bash\necho 'connection lost' >&2\nexit 12\n")
+    rsync.chmod(0o755)
+
+    with pytest.raises(TransportError):
+        await rig.transport.deliver_proposal(JOB_ID, str(workdir))
+
+    ctl = await _ctl(rig, workdir)
+    assert (ctl / control.PROPOSAL_FILE).exists()
 
 
 async def test_delivered_json_reads_as_delivered(rig: Rig, workdir: Path) -> None:
@@ -227,7 +341,7 @@ async def test_mark_delivered_makes_the_next_call_delivered(
 async def test_fetch_object_places_a_held_object_and_refuses_an_unknown_one(
     rig: Rig,
 ) -> None:
-    held = _put(rig.site, b"held")
+    held = stock(rig.site, b"held", read_only=True)
 
     assert await rig.transport.fetch_object(held) is True
     assert (rig.hub / "objects" / held[:2] / held).read_bytes() == b"held"
@@ -238,7 +352,7 @@ async def test_fetch_object_places_a_held_object_and_refuses_an_unknown_one(
 async def test_fetch_object_raises_when_the_cluster_has_it_but_the_copy_fails(
     rig: Rig, shim_dir: Path
 ) -> None:
-    held = _put(rig.site, b"held")
+    held = stock(rig.site, b"held", read_only=True)
     rsync = shim_dir / "rsync"
     rsync.write_text("#!/bin/bash\necho 'Permission denied' >&2\nexit 23\n")
     rsync.chmod(0o755)
@@ -313,7 +427,7 @@ async def test_fetch_object_refuses_bytes_that_do_not_hash_to_the_digest(
 async def test_fetch_object_installs_verified_bytes_and_leaves_no_staging(
     rig: Rig,
 ) -> None:
-    digest = _put(rig.site, b"good")
+    digest = stock(rig.site, b"good", read_only=True)
 
     assert await rig.transport.fetch_object(digest) is True
 
@@ -361,7 +475,7 @@ async def test_a_required_output_already_in_the_base_reaches_the_hub(
     rig: Rig, workdir: Path
 ) -> None:
     data = b"cutout"
-    digest = _put(rig.site, data)
+    digest = stock(rig.site, data, read_only=True)
     ctl = await _ctl(rig, workdir)
     ctl.mkdir(parents=True, exist_ok=True)
     # The base holds the hash under resources/, so site.propose omits it from
@@ -382,3 +496,49 @@ async def test_a_required_output_already_in_the_base_reaches_the_hub(
     assert isinstance(pulled, PulledProposal)
     assert _tier_files(rig.hub) == {digest}
     assert pulled.site_held == {}
+
+
+async def test_an_unsearchable_object_dir_is_not_a_miss(
+    rig: Rig, shim_dir: Path
+) -> None:
+    held = stock(rig.site, b"held", read_only=True)
+    rsync = shim_dir / "rsync"
+    rsync.write_text("#!/bin/bash\necho 'Permission denied' >&2\nexit 23\n")
+    rsync.chmod(0o755)
+    parent = rig.site / "objects" / held[:2]
+    parent.chmod(0o000)
+    try:
+        assert await rig.transport.probe_site_object(held) is SiteProbe.UNKNOWN
+        with pytest.raises(TransportError):
+            await rig.transport.fetch_object(held)
+    finally:
+        parent.chmod(0o755)
+    assert await rig.transport.probe_site_object(held) is SiteProbe.PRESENT
+    assert await rig.transport.probe_site_object("a" * 64) is SiteProbe.ABSENT
+
+
+async def test_cancelling_a_pull_leaves_no_list_file_or_staging_dir(
+    rig: Rig, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    held = stock(rig.site, b"held", read_only=True)
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(scratch))
+    before = set(tmp_path.iterdir())
+
+    running = asyncio.Event()
+
+    async def hang(*_args: object, **_kwargs: object) -> None:
+        running.set()
+        await asyncio.Event().wait()
+
+    rig.transport.session.rsync = hang  # type: ignore[method-assign]
+    task = asyncio.create_task(rig.transport.fetch_object(held))
+    await asyncio.wait_for(running.wait(), timeout=10)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+    assert list(scratch.iterdir()) == []
+    assert set(tmp_path.iterdir()) == before
+    assert not list(rig.hub.parent.glob(".pypsa-app-staging-*"))

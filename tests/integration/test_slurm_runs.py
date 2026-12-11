@@ -22,6 +22,7 @@ from tests.integration.helpers import (
     TOOL_TIMEOUT,
     assert_stored_in_tier,
     cache_outcome,
+    complete_run,
     create_session,
     ensure_workflow,
     poll_run,
@@ -110,16 +111,8 @@ def test_round_trip_and_rerun_are_both_clean(
     The rerun is a no-op only if the push kept the never-pulled `benchmarks/`.
     """
     ensure_workflow(api, project)
-    run = submit_run(api, project, slurm_backend_id, "config/config.yaml")
-    status = poll_run(api, run["id"], until=TERMINAL, timeout=RUN_TIMEOUT)
-    if status != "COMPLETED":
-        got = api.get(f"/api/v1/runs/{run['id']}").json()
-        log = api.get(f"/api/v1/runs/{run['id']}/logs", params={"format": "text"})
-        pytest.fail(f"{status}: {got.get('status_reason')}\n{log.text[-3000:]}")
-
-    finished = api.get(f"/api/v1/runs/{run['id']}")
-    assert finished.status_code == 200, finished.text
-    body = finished.json()
+    run = complete_run(api, project, slurm_backend_id, "config/config.yaml")
+    body = run
 
     assert body["published"] is True, body
 
@@ -191,9 +184,7 @@ def test_round_trip_and_rerun_are_both_clean(
     for job in per_sample_jobs:
         assert job["status"] == "COMPLETED", job
 
-    second_run = submit_run(api, project, slurm_backend_id, "config/config.yaml")
-    second_status = poll_run(api, second_run["id"], until=TERMINAL, timeout=RUN_TIMEOUT)
-    assert second_status == "COMPLETED", second_status
+    second_run = complete_run(api, project, slurm_backend_id, "config/config.yaml")
 
     logs = api.get(f"/api/v1/runs/{second_run['id']}/logs", params={"format": "text"})
     assert logs.status_code == 200, logs.text
@@ -209,10 +200,7 @@ def test_a_second_project_of_the_same_workflow_shares_the_environment(
 ) -> None:
     """The env store is keyed by lockfile content, so a second project reuses it."""
     ensure_workflow(api, project)
-    first = submit_run(api, project, slurm_backend_id, "config/config.yaml")
-    assert poll_run(api, first["id"], until=TERMINAL, timeout=RUN_TIMEOUT) == (
-        "COMPLETED"
-    )
+    first = complete_run(api, project, slurm_backend_id, "config/config.yaml")
     first_logs = api.get(f"/api/v1/runs/{first['id']}/logs", params={"format": "text"})
     env_line = _environment_line(first_logs.text)
 
@@ -221,9 +209,9 @@ def test_a_second_project_of_the_same_workflow_shares_the_environment(
     second_project = created.json()
     try:
         ensure_workflow(api, second_project)
-        second = submit_run(api, second_project, slurm_backend_id, "config/config.yaml")
-        status = poll_run(api, second["id"], until=TERMINAL, timeout=RUN_TIMEOUT)
-        assert status == "COMPLETED", status
+        second = complete_run(
+            api, second_project, slurm_backend_id, "config/config.yaml"
+        )
         logs = api.get(f"/api/v1/runs/{second['id']}/logs", params={"format": "text"})
         assert _environment_line(logs.text) == env_line, logs.text[-2000:]
     finally:
@@ -331,9 +319,7 @@ def test_cancel_proposes_the_partial_outputs(
     assert "results/output.txt" in paths, sorted(paths)[:50]
     assert "results/slow.txt" not in paths, sorted(paths)[:50]
 
-    third_run = submit_run(api, project, slurm_backend_id, "config/config.yaml")
-    third_status = poll_run(api, third_run["id"], until=TERMINAL, timeout=RUN_TIMEOUT)
-    assert third_status == "COMPLETED", third_status
+    complete_run(api, project, slurm_backend_id, "config/config.yaml")
 
 
 def test_a_chat_dispatched_run_naming_slurm_completes_on_it(
@@ -370,10 +356,7 @@ def test_a_second_project_hits_the_shared_step_in_the_cluster_tier(
     `output-cache/` entry is written, and the hub reads them back as files.
     """
     ensure_workflow(api, project)
-    first = submit_run(api, project, slurm_backend_id, "config/config.yaml")
-    assert poll_run(api, first["id"], until=TERMINAL, timeout=RUN_TIMEOUT) == (
-        "COMPLETED"
-    )
+    first = complete_run(api, project, slurm_backend_id, "config/config.yaml")
     first_jobs = run_jobs(api, first["id"])
     first_outcome = cache_outcome(first_jobs, "build_shared")
     assert first_outcome in {"STORED", "HIT"}, first_jobs
@@ -386,9 +369,9 @@ def test_a_second_project_hits_the_shared_step_in_the_cluster_tier(
     second_project = created.json()
     try:
         ensure_workflow(api, second_project)
-        second = submit_run(api, second_project, slurm_backend_id, "config/config.yaml")
-        status = poll_run(api, second["id"], until=TERMINAL, timeout=RUN_TIMEOUT)
-        assert status == "COMPLETED", status
+        second = complete_run(
+            api, second_project, slurm_backend_id, "config/config.yaml"
+        )
         second_jobs = run_jobs(api, second["id"])
         for rule in ("build_shared", "build_shared_run"):
             assert cache_outcome(second_jobs, rule) == "HIT", second_jobs

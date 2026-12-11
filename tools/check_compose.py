@@ -5,6 +5,8 @@ The exec host is the only service with KVM, VM settings, the guest image and the
 Stdlib only, so it runs under `python -I`.
 """
 
+from __future__ import annotations
+
 import json
 import re
 import sys
@@ -16,6 +18,9 @@ CORE_SERVICES = frozenset({"api", "worker", "exec-host", "postgres", "redis"})
 TEST_SERVICES = frozenset(
     {"dex", "fakellm", "garage", "garage-init", "gitserver", "slurm"}
 )
+# A local-mode hub runs in the api alone, against the slurm fixture.
+LOCAL_SERVICES = frozenset({"api", "slurm"})
+LOCAL_REFUSED = frozenset({"worker", "postgres", "redis", EXEC_HOST})
 RUNNER_VOLUME = "runner"
 EXEC_ONLY_ENV = re.compile(r"^(VM_|KVM_GID$)")
 EXEC_HOST_FORBIDDEN_ENV = (
@@ -36,6 +41,18 @@ def _env_keys(service: dict[str, Any]) -> list[str]:
     if isinstance(env, dict):
         return list(env)
     return [str(item).split("=", 1)[0] for item in env]
+
+
+def _env_value(service: dict[str, Any], key: str) -> str | None:
+    env = service.get("environment") or {}
+    if isinstance(env, dict):
+        value = env.get(key)
+        return None if value is None else str(value)
+    for item in env:
+        name, _, value = str(item).partition("=")
+        if name == key:
+            return value
+    return None
 
 
 def _device_paths(service: dict[str, Any]) -> list[str]:
@@ -85,15 +102,22 @@ def check(render: dict[str, Any]) -> list[str]:
     violations = []
     protected = _exec_only_sources(render)
     services = render.get("services", {})
+    local = _env_value(services.get("api", {}), "MODE") == "local"
+    required = LOCAL_SERVICES if local else CORE_SERVICES
     violations.extend(
-        f"services: missing {name}" for name in sorted(CORE_SERVICES - services.keys())
+        f"services: missing {name}" for name in sorted(required - services.keys())
     )
+    if local:
+        violations.extend(
+            f"services: {name} does not belong in local mode"
+            for name in sorted(LOCAL_REFUSED & services.keys())
+        )
     violations.extend(
         f"services: unexpected {name}"
         for name in sorted(services.keys() - CORE_SERVICES - TEST_SERVICES)
     )
     for name, service in services.items():
-        if name != EXEC_HOST:
+        if name != EXEC_HOST or local:
             if _runner_volume_mounted(service):
                 violations.append(f"{name}: runner volume outside {EXEC_HOST}")
             if "/dev/kvm" in _device_paths(service):

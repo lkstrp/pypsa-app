@@ -39,6 +39,7 @@ from pypsa_app.backend.services.projects.publish import request_publish
 from pypsa_app.backend.services.runs.live import (
     RunInProgressError,
     live_run,
+    publish_pending,
     require_workdir_writable,
 )
 from pypsa_app.backend.settings import settings
@@ -557,6 +558,10 @@ def _reconcile_upload(
     staged = _staged_stat(project, upload.upload_id)
     if staged is None:
         return
+    with new_session() as db:
+        # Left queued: a claim here would burn an attempt on a refused conversion.
+        if publish_pending(db, project):
+            return
     _path, size, mtime_ns = staged
     claim = _claim(
         project,

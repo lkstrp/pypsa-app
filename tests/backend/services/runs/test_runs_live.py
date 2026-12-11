@@ -1,17 +1,21 @@
 """The run guard: the live run of a project and the workdir-write refusal."""
 
 import uuid
-from datetime import datetime
+from datetime import datetime, timedelta
 
 import pytest
+from sqlalchemy import update
 
+from pypsa_app.backend import jobs
+from pypsa_app.backend.database import db_now
 from pypsa_app.backend.errors import PublishPendingError
-from pypsa_app.backend.models import Run, RunStatus
+from pypsa_app.backend.models import Job, Run, RunStatus
 from pypsa_app.backend.services.runs.live import (
     RunInProgressError,
     current_run_id,
     live_run,
     require_workdir_writable,
+    started_run,
 )
 from tests.support.settings import settings_override
 from tests.support.workdir import add_live_run
@@ -131,3 +135,39 @@ def test_a_pending_proposal_does_not_block_writes_with_a_bucket(
     settings_override(mode="server")
 
     require_workdir_writable(db, project)
+
+
+def test_started_run_counts_a_queued_run_only_while_its_claim_is_live(
+    store_env,
+) -> None:
+    db, _user, project = store_env
+    run = add_live_run(db, project, RunStatus.QUEUED)
+    assert started_run(db, project) is None
+
+    jobs.enqueue(db, "run", run.id, group_key=str(project.id))
+    db.commit()
+    assert started_run(db, project) is None
+
+    job = jobs.open_job(db, "run", run.id)
+    assert job is not None
+    db.execute(
+        update(Job)
+        .where(Job.id == job.id)
+        .values(claimed_by=uuid.uuid4(), lease_until=db_now(timedelta(minutes=5)))
+    )
+    db.commit()
+    assert started_run(db, project) is not None
+
+    db.execute(
+        update(Job)
+        .where(Job.id == job.id)
+        .values(lease_until=db_now(-timedelta(seconds=1)))
+    )
+    db.commit()
+    assert started_run(db, project) is None
+
+
+def test_started_run_counts_a_running_run_regardless_of_its_lease(store_env) -> None:
+    db, _user, project = store_env
+    run = add_live_run(db, project, RunStatus.RUNNING)
+    assert started_run(db, project) == run

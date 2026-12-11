@@ -183,6 +183,30 @@ def submit_run_once_published(
     )
 
 
+def complete_run(
+    api: httpx.Client,
+    project: dict[str, Any],
+    backend_id: str,
+    configfile: str,
+    *,
+    timeout: float = RUN_TIMEOUT,
+) -> dict[str, Any]:
+    """Submit a run, wait for it to finish and return it, failing unless COMPLETED.
+
+    The failure carries the run's status reason and the tail of its log.
+    """
+    run = submit_run(api, project, backend_id, configfile)
+    status = poll_run(api, run["id"], until=TERMINAL, timeout=timeout)
+    finished = get_run(api, run["id"])
+    if status != "COMPLETED":
+        log = api.get(f"/api/v1/runs/{run['id']}/logs", params={"format": "text"})
+        pytest.fail(
+            f"run {run['id']} ended {status}: {finished.get('status_reason')}\n"
+            f"{log.text[-3000:]}"
+        )
+    return finished
+
+
 def run_jobs(api: httpx.Client, run_id: str) -> dict[str, Any]:
     """The run's jobs body, `GET /api/v1/runs/{run_id}/jobs`."""
     response = api.get(f"/api/v1/runs/{run_id}/jobs")

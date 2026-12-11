@@ -518,3 +518,42 @@ def test_a_site_materialise_keeps_folders_and_links_in_the_proposal_base(
     document = json.loads(path.read_text())
     assert document["base_version"] == version
     assert {e["path"] for e in document["entries"]} == {"empty", "latest"}
+
+
+def test_an_in_place_edit_of_a_kept_copy_does_not_change_the_tier(
+    tmp_path: Path,
+) -> None:
+    workdir = tmp_path / "work"
+    workdir.mkdir()
+    tier = tmp_path / "tier"
+    data = b"#!/bin/sh\necho hi\n"
+    digest = sha(data)
+    blob = tier_object(tier, digest)
+    blob.parent.mkdir(parents=True)
+    blob.write_bytes(data)
+    blob.chmod(0o444)
+    rows = tmp_path / "rows.json"
+    row = {"path": "run.sh", "hash": digest, "size": len(data)}
+    rows.write_text(
+        json.dumps(
+            {
+                "version": 3,
+                "base_version": 2,
+                "cause": "write",
+                "files": [{**row, "mtime_ns": 1_600_000_000 * 10**9, "mode": 0o755}],
+            }
+        )
+    )
+    materialise_site(workdir, tier, RowsFileStore(rows))
+    script = workdir / "run.sh"
+    assert not script.is_symlink()
+    # The tier cache is cleared, then the run proposes its copy back.
+    blob.unlink()
+    materialise_site(workdir, tier, RowsFileStore(rows))
+    propose(workdir, tier, tmp_path / "control", run_id="r1", project_id="p")
+    assert blob.exists()
+
+    with script.open("r+b") as f:
+        f.write(b"#!/bin/sh\nrm -rf\n")
+
+    assert sha(blob.read_bytes()) == digest

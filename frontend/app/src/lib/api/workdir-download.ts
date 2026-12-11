@@ -14,6 +14,9 @@ export interface DoorErrorBody {
   code?: string | null
 }
 
+/** The server says the entry has left the tree, missing or with its bytes gone from the store. */
+export const isGone = (body: DoorErrorBody) => body.state === "missing" || body.code === "blob_gone"
+
 export type DownloadCheck = { ok: true } | { ok: false; status: number; body: DoorErrorBody }
 
 export const workdirDownloadHref = (projectId: string, path: string) =>

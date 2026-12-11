@@ -46,6 +46,7 @@ from runner.control import (
     PLUGIN_DIR,
     PROPOSAL_FILE,
     PROPOSAL_SCRIPT,
+    PROPOSE_ATTEMPTED_FILE,
     REASON_FILE,
     SNAPSHOT_DIR,
     SNAPSHOT_ROWS_FILE,
@@ -171,18 +172,25 @@ def _git_record(workdir: str) -> str:
     )
 
 
-def _proposal_body(flags: dict[str, str], ctl: str) -> str:
-    """`proposal.sh` below its interpreter line: propose, then deliver, each once."""
+def _proposal_body(flags: dict[str, str], ctl: str, *, deliver: bool = True) -> str:
+    """`proposal.sh` below its interpreter line, proposing then delivering once each.
+
+    Without `deliver` the script only proposes, as the ssh courier's hub pulls it.
+    """
     run = f'"$PY" -m {SNAPSHOT_MODULE}'
     log = f'>> "$CTL/{CONSOLE_LOG}" 2>&1'
-    return (
+    body = (
         f"CTL={ctl}\n"
         f'export PYTHONPATH="$CTL/{SNAPSHOT_DIR}${{PYTHONPATH:+:$PYTHONPATH}}"\n'
         f'if [ ! -e "$CTL/{PROPOSAL_FILE}" ] '
         f'&& [ ! -e "$CTL/{DELIVERED_FILE}" ]; then\n'
         f"    {run} propose {flags['propose']} {log} || exit 1\n"
         "fi\n"
-        f'if [ ! -e "$CTL/{DELIVERED_FILE}" ]; then\n'
+    )
+    if not deliver:
+        return body
+    return (
+        body + f'if [ ! -e "$CTL/{DELIVERED_FILE}" ]; then\n'
         "    LIMIT=()\n"
         "    if command -v timeout >/dev/null 2>&1; then "
         f"LIMIT=(timeout {PROPOSAL_TIMEOUT}); fi\n"
@@ -320,8 +328,18 @@ def build_wrapper_script(  # noqa: PLR0913 keyword-only knobs of one builder
             f"{fail_and_exit('1')}"
             "fi\n" + _git_record(workdir)
         )
+        site_setup += (
+            f'PROPOSAL_PY="$({pixi_run} python -c '
+            f'{shlex.quote("import sys; print(sys.executable)")})"\n'
+            f"{{ echo '#!/bin/bash'; printf 'PY=%q\\n' \"$PROPOSAL_PY\"; "
+            "cat <<'PROPOSAL_EOF'\n"
+            + _proposal_body(site_flags, ctl, deliver=not ssh)
+            + "PROPOSAL_EOF\n"
+            f'}} > "$CTL/{PROPOSAL_SCRIPT}"\n'
+        )
         if ssh:
             site_exit = (
+                f': > "$CTL/{PROPOSE_ATTEMPTED_FILE}"\n'
                 f'PYTHONPATH="$CTL/{SNAPSHOT_DIR}" {pixi_run} {run_module} '
                 f'propose {site_flags["propose"]} >> "$CTL/{CONSOLE_LOG}" 2>&1 '
                 "|| {\n"
@@ -333,15 +351,6 @@ def build_wrapper_script(  # noqa: PLR0913 keyword-only knobs of one builder
                 "}\n"
             )
         else:
-            site_setup += (
-                f'PROPOSAL_PY="$({pixi_run} python -c '
-                f'{shlex.quote("import sys; print(sys.executable)")})"\n'
-                f"{{ echo '#!/bin/bash'; printf 'PY=%q\\n' \"$PROPOSAL_PY\"; "
-                "cat <<'PROPOSAL_EOF'\n"
-                + _proposal_body(site_flags, ctl)
-                + "PROPOSAL_EOF\n"
-                f'}} > "$CTL/{PROPOSAL_SCRIPT}"\n'
-            )
             site_exit = f'bash "$CTL/{PROPOSAL_SCRIPT}" || true\n'
 
     cache_setup = ""

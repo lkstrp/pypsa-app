@@ -7,7 +7,7 @@
  * file is fetched from its cluster on request; a refusal shows the server's
  * message as one line under the row.
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { useCallback, useEffect, useMemo, useState } from "react"
 import { Link } from "react-router"
 import { ChevronRight, Download, FileText, Folder } from "lucide-react"
 import { Collapsible, CollapsibleContent } from "@/components/ui/collapsible"
@@ -17,15 +17,11 @@ import { Spinner } from "@/components/ui/spinner"
 import { EmptyList, Row } from "@/components/list-rows"
 import { formatBytes } from "@/lib/format"
 import { cn } from "@/lib/utils"
-import { useRefetchWorkdirDir, useWorkdirDir } from "@/lib/api/queries"
+import { useWorkdirDir } from "@/lib/api/queries"
 import type { WorkdirEntry } from "@/lib/api/types"
-import {
-  checkWorkdirDownload,
-  startBrowserDownload,
-  workdirDownloadHref,
-  type DoorErrorBody,
-} from "@/lib/api/workdir-download"
+import { isGone, type DoorErrorBody } from "@/lib/api/workdir-download"
 import { tabHref } from "@/workspace"
+import { useWorkdirDownload } from "./use-workdir-download"
 
 /** The chevron's box, shared by a file row's spacer so file and folder names line up. */
 const CHEVRON_SLOT = "size-3 shrink-0"
@@ -40,9 +36,6 @@ export interface Answer {
   /** The row itself has left the listing, so the answer names what it was about. */
   gone?: boolean
 }
-
-/** The server says the entry has left the tree, so its answer outlives the row. */
-const isGone = (body: DoorErrorBody) => body.state === "missing" || body.code === "BLOB_GONE"
 
 /** The door's answer in words, sized from the body and never from a setting. */
 function answerText(answer: Answer, projectId: string) {
@@ -72,12 +65,20 @@ function answerText(answer: Answer, projectId: string) {
 
 const DOOR_STATES = ["live"]
 
-export function RowAnswer({ answer, projectId }: { answer: Answer; projectId: string }) {
+export function RowAnswer({
+  answer,
+  projectId,
+  className,
+}: {
+  answer: Answer
+  projectId: string
+  className?: string
+}) {
   const destructive = !DOOR_STATES.includes(answer.body.state)
   return (
     <Alert
       variant={destructive ? "destructive" : "default"}
-      className="rounded-none border-0 bg-transparent px-5 py-1 text-panel"
+      className={cn("rounded-none border-0 bg-transparent px-5 py-1 text-panel", className)}
     >
       <AlertDescription className="text-2xs">{answerText(answer, projectId)}</AlertDescription>
     </Alert>
@@ -237,14 +238,11 @@ export function WorkdirTree({
   live?: boolean
 }) {
   const [openPaths, setOpenPaths] = useState<string[]>([])
-  const [answer, setAnswer] = useState<Answer | null>(null)
-  const refetchDir = useRefetchWorkdirDir(projectId)
-  // Each download bumps this, so a slower earlier check never lands its answer.
-  const latest = useRef(0)
+  const { answer, setAnswer, download } = useWorkdirDownload(projectId)
   const forget = useCallback(
     (path: string) =>
       setAnswer((prev) => (prev?.path === path && !isGone(prev.body) ? null : prev)),
-    [],
+    [setAnswer],
   )
 
   const tree = useMemo<Tree>(
@@ -259,27 +257,9 @@ export function WorkdirTree({
           prev.includes(path) ? prev.filter((p) => p !== path) : [...prev, path],
         )
       },
-      download: async (entry) => {
-        if (!projectId) return
-        const ticket = ++latest.current
-        setAnswer(null)
-        const result = await checkWorkdirDownload(projectId, entry.path).catch(
-          (): Awaited<ReturnType<typeof checkWorkdirDownload>> => ({
-            ok: false,
-            status: 0,
-            body: { detail: "Download failed. Try again.", state: "error" },
-          }),
-        )
-        if (ticket !== latest.current) return
-        if (result.ok) {
-          startBrowserDownload(workdirDownloadHref(projectId, entry.path))
-          return
-        }
-        setAnswer({ path: entry.path, body: result.body })
-        if (isGone(result.body)) void refetchDir(parentOf(entry.path))
-      },
+      download: (entry) => download(entry.path),
     }),
-    [openPaths, answer, projectId, refetchDir, forget],
+    [openPaths, answer, setAnswer, download, forget],
   )
 
   if (!projectId) return <EmptyList>No files yet.</EmptyList>

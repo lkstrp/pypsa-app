@@ -593,3 +593,30 @@ def test_a_run_is_claimed_once_its_groups_proposal_is_done(engine_db) -> None:
     claimed = _claim(engine_db)
     assert claimed is not None
     assert claimed.id == run.id
+
+
+def test_a_lapsed_run_claim_does_not_block_its_groups_proposal(engine_db) -> None:
+    run = _enqueue(engine_db, "run", group="g", age=10)
+    claimed = _claim(engine_db, WORKER, kinds=("run",))
+    assert claimed is not None
+    assert claimed.id == run.id
+    _expire(engine_db, run.id)
+    proposal = _enqueue(engine_db, "proposal", group="g", age=1)
+
+    nxt = _claim(engine_db, kinds=("run", "proposal"))
+    assert nxt is not None
+    assert nxt.id == proposal.id
+    assert jobs.mark_done(engine_db, "proposal", proposal.ref_id)
+    engine_db.commit()
+    again = _claim(engine_db)
+    assert again is not None
+    assert again.id == run.id
+
+
+def test_a_live_run_claim_blocks_its_groups_proposal(engine_db) -> None:
+    run = _enqueue(engine_db, "run", group="g", age=10)
+    assert _claim(engine_db, WORKER, kinds=("run",)) is not None
+    _enqueue(engine_db, "proposal", group="g", age=1)
+
+    assert _claim(engine_db, kinds=("run", "proposal")) is None
+    assert run.id

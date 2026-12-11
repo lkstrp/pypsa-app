@@ -6,7 +6,6 @@ import hashlib
 import json
 import os
 import stat
-import subprocess
 import time
 from dataclasses import replace
 from pathlib import Path
@@ -36,34 +35,22 @@ from runner.plugin.pypsa_app_snapshot.walk import (
     save_state,
     tier_object,
 )
+from tests.runner.snapshot.helpers import (
+    REGISTERED,
+    SECOND,
+    _linked_repo,
+    _two_versions,
+    git,
+    put,
+)
 
 if TYPE_CHECKING:
     from runner.plugin.pypsa_app_snapshot import HttpStore
     from tests.support.fakes.storeapi import FakeStoreApi
 
-SECOND = 10**9
-
 
 def sha(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
-
-
-def put(workdir: Path, rel: str, data: bytes, mtime_s: int, mode: int = 0o644) -> None:
-    path = workdir / rel
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_bytes(data)
-    path.chmod(mode)
-    os.utime(path, ns=(mtime_s * SECOND,) * 2)
-
-
-def git(workdir: Path, *args: str) -> str:
-    return subprocess.run(
-        ["git", "-c", "user.name=t", "-c", "user.email=t@t", *args],
-        cwd=workdir,
-        check=True,
-        capture_output=True,
-        text=True,
-    ).stdout.strip()
 
 
 @pytest.fixture
@@ -518,25 +505,6 @@ def test_a_workdir_that_already_shares_an_inode_is_split_again(
         assert (work / f"bin/run{i}.sh").lstat().st_nlink == 1
 
 
-def _two_versions(
-    tmp_path: Path, store: HttpStore, files: dict[str, bytes]
-) -> tuple[Path, Path, Path, object]:
-    """Publish `files` as a first version, materialise it with the registered
-    arguments, and return the source, workdir, tier and first snapshot."""
-    src = tmp_path / "src"
-    for rel, data in files.items():
-        put(src, rel, data, 1_600_000_001)
-    publish(src, tmp_path / "src-tier", store, base=None, producer=Producer("run"))
-    first = store.snapshot(None)
-    assert first is not None
-    work, tier = tmp_path / "dst", tmp_path / "dst-tier"
-    materialise(first, work, tier, store, copy_if=lambda _r: True, **REGISTERED)
-    return src, work, tier, first
-
-
-REGISTERED = {"prune": "none", "keep_local": True}
-
-
 def test_a_registered_file_edited_after_the_walk_survives_settlement(
     tmp_path: Path, store: HttpStore
 ) -> None:
@@ -659,16 +627,6 @@ def test_a_failed_copy_materialise_leaves_the_users_file_alone(
     st = (work / "mine.txt").stat()
     assert st.st_nlink == 1
     assert st.st_mode & 0o200
-
-
-def _linked_repo(src: Path, links: dict[str, str]) -> None:
-    (src / "config").mkdir(parents=True)
-    git(src, "init", "-q", "-b", "main")
-    (src / "config/base.yaml").write_text("scenario: a\n")
-    for rel, target in links.items():
-        (src / rel).symlink_to(target)
-    git(src, "add", "config")
-    git(src, "commit", "-qm", "init")
 
 
 def test_a_tracked_relative_symlink_reaches_a_fresh_mirror(

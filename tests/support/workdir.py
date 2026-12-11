@@ -5,9 +5,11 @@ from __future__ import annotations
 import os
 import stat
 import uuid
+from contextlib import contextmanager
 from typing import TYPE_CHECKING
 
 from pypsa_app.backend.models import Project, Run, RunStatus
+from pypsa_app.backend.workdir import tree
 from pypsa_app.backend.workdir.paths import project_dir
 from tests.support.git import mark_checkout
 from tests.support.jobs import drain_jobs
@@ -15,12 +17,25 @@ from tests.support.waiting import wait_for
 from tests.support.xattr import plant_guest_stat
 
 if TYPE_CHECKING:
+    from collections.abc import Callable, Iterator
     from pathlib import Path
 
     from fastapi.testclient import TestClient
 
 API = "/api/v1"
 JSON = {"Accept": "application/json"}
+
+
+@contextmanager
+def tier_fetcher(fetch: Callable[[str, int | None], Path]) -> Iterator[None]:
+    """Register `fetch` as the tier blob fetcher, and put the previous one back."""
+    previous = tree._tier_fetcher
+    tree.register_tier_fetcher(fetch)
+    try:
+        yield
+    finally:
+        if previous is not None:
+            tree.register_tier_fetcher(previous)
 
 
 def materialize(project: Project) -> Path:

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import os
-import posixpath
 import shutil
 import stat
 import tempfile
@@ -106,7 +105,7 @@ def _fetch_missing(
             done += 1
             if progress:
                 progress(done, len(missing))
-    return len(missing)
+    return done
 
 
 def fetch_lazy(
@@ -124,6 +123,11 @@ def fetch_lazy(
     blobs: dict[str, int | None] = {entry[3]: entry[1] for entry in links.values()}
     paths = {entry[3]: path for path, entry in links.items()}
     return _fetch_missing(store, tier, blobs, None, jobs, set(blobs), paths)
+
+
+def _prune_keeps(rel: str, keep: set[str], only: set[str] | None) -> bool:
+    """Whether the prune leaves the non-folder `rel` in place."""
+    return is_excluded(rel) or rel in keep or (only is not None and rel not in only)
 
 
 def _remove_stale(workdir: Path, keep: set[str], only: set[str] | None) -> None:
@@ -146,7 +150,7 @@ def _remove_stale(workdir: Path, keep: set[str], only: set[str] | None) -> None:
                     holds = True
                 else:
                     Path(entry.path).rmdir()
-            elif rel in keep or (only is not None and rel not in only):
+            elif _prune_keeps(rel, keep, only):
                 holds = True
             else:
                 Path(entry.path).unlink()
@@ -224,11 +228,13 @@ def _edited_since_walk(
 
     A path the walk never saw counts as changed when it holds anything but the row's
     bytes, and a walked path counts as changed when its type is no longer the walked
-    one, so neither is overwritten nor removed.
+    one, so neither is overwritten nor removed. So does a path below a non-folder.
     """
     path = workdir / row.path
     try:
         st = path.lstat()
+    except NotADirectoryError:
+        return True  # a file sits where a folder of the row's path should be
     except OSError:
         return False
     if entry is None:
@@ -318,6 +324,34 @@ def _parent_is_plain(workdir: Path, path: str) -> bool:
     return Path(os.path.realpath(parent)) == expected
 
 
+def _is_blocked(workdir: Path, path: str) -> bool:
+    """Whether a link or a non-folder sits among the folders above `path`."""
+    if not _parent_is_plain(workdir, path):
+        return True
+    for parent in Path(path).parents:
+        if parent == Path():
+            break
+        try:
+            if not stat.S_ISDIR((workdir / parent).lstat().st_mode):
+                return True
+        except OSError:
+            continue
+    return False
+
+
+def _blocking_entry(workdir: Path, path: str) -> str | None:
+    """The outermost link or non-folder above `path`, None when all are folders."""
+    for parent in reversed(Path(path).parents):
+        if parent == Path():
+            continue
+        try:
+            if not stat.S_ISDIR((workdir / parent).lstat().st_mode):
+                return parent.as_posix()
+        except OSError:
+            return None
+    return None
+
+
 def _place_entry(entry: EntryRow, workdir: Path) -> bool:
     """Create the folder or relative link `entry` names, False when it is refused."""
     dest = workdir / entry.path
@@ -387,26 +421,19 @@ def _restore_git(
     links = {
         path: target
         for path, target in gitbundle.tracked_links(workdir).items()
-        if _link_inside(path, target)
+        if link_destination(path, target) is not None
     }
     return tracked, links, fetched
-
-
-def _link_inside(path: str, target: str) -> bool:
-    """Whether the link at `path` names a relative target inside the workdir."""
-    if not target or posixpath.isabs(target):
-        return False
-    resolved = posixpath.normpath(posixpath.join(posixpath.dirname(path), target))
-    return resolved != ".." and not resolved.startswith("../")
 
 
 def _place_links(workdir: Path, links: dict[str, str], rows: set[str]) -> None:
     """Create the tracked symlinks the walk leaves out of the snapshot. A row, or a
     file or directory already at the path, wins over the link."""
     root = workdir.resolve()
+    placed: list[str] = []
     for path, target in links.items():
         dest = workdir / path
-        if path in rows:
+        if path in rows or not dest.parent.resolve().is_relative_to(root):
             continue
         if dest.is_symlink():
             if str(dest.readlink()) == target:
@@ -414,10 +441,13 @@ def _place_links(workdir: Path, links: dict[str, str], rows: set[str]) -> None:
             dest.unlink()
         elif dest.exists():
             continue
-        if not dest.parent.resolve().is_relative_to(root):
-            continue
         dest.parent.mkdir(parents=True, exist_ok=True)
         dest.symlink_to(target)
+        placed.append(path)
+    # Only now do links reached through other links resolve, so check them last.
+    for path in placed:
+        if not _inside(workdir, path):
+            (workdir / path).unlink()
 
 
 def _absent(
@@ -443,15 +473,23 @@ def _place_plan(
     edited: set[str],
     workdir: Path,
     tier: Path,
-) -> tuple[int, int, int, dict[str, list[Any]]]:
-    """Place the rows that are not kept. Returns the linked, copied and kept counts and
-    the walk state entries."""
-    linked = copied = nkept = 0
+    *,
+    keep_local: bool = False,
+) -> tuple[int, int, int, int, dict[str, list[Any]]]:
+    """Place the rows that are not kept. With `keep_local`, a row edited since the scan
+    stays as it is. Returns the linked, copied, kept and newly skipped counts and the
+    walk state entries."""
+    linked = copied = nkept = skipped = 0
     entries: dict[str, list[Any]] = {p: known[p] for p in edited if p in known}
     for row, copy, kept in plan:
         if kept:
             nkept += 1
             entries[row.path] = known[row.path]
+            continue
+        if keep_local and _edited_since_walk(row, workdir, tier, known.get(row.path)):
+            skipped += 1
+            if row.path in known:
+                entries[row.path] = known[row.path]
             continue
         _place(row, workdir, tier, copy=copy)
         if copy:
@@ -462,7 +500,7 @@ def _place_plan(
             linked += 1
             mtime = (workdir / row.path).lstat().st_mtime_ns
             entries[row.path] = [0, row.size, mtime, row.hash, row.mode]
-    return linked, copied, nkept, entries
+    return linked, copied, nkept, skipped, entries
 
 
 def materialise(  # noqa: PLR0913
@@ -503,6 +541,18 @@ def materialise(  # noqa: PLR0913
     required: set[str] = set()
     adopted = 0
     edited = _edited_paths(snapshot, workdir, tier, known) if keep_local else set()
+    entry_paths = {e.path for e in snapshot.entries}
+    file_paths = {f.path for f in snapshot.files}
+    only = None if prune == "all" else set(known) | set(load_other(workdir))
+    # A row under a link or file the prune will leave is decided now, before any
+    # fetch or adopt can touch it. A path absent after the fetch is not predicted.
+    keep = file_paths | entry_paths | set(links)
+    for row in snapshot.files:
+        ancestor = _blocking_entry(workdir, row.path)
+        if ancestor is not None and (
+            prune == "none" or _prune_keeps(ancestor, keep, only)
+        ):
+            edited.add(row.path)
     for row in snapshot.files:
         if row.path in edited:
             continue
@@ -530,16 +580,22 @@ def materialise(  # noqa: PLR0913
 
     absent = _absent(plan, blobs, tier, lazy)
     plan = [p for p in plan if p[0].path not in absent]
-    entry_paths = {e.path for e in snapshot.entries}
     if prune != "none":
         _remove_stale(
             workdir,
-            ({f.path for f in snapshot.files} - absent) | entry_paths | set(links),
-            None if prune == "all" else set(known) | set(load_other(workdir)),
+            (file_paths - absent) | entry_paths | set(links),
+            None if only is None else only | absent,
         )
-    linked, copied, nkept, entries = _place_plan(plan, known, edited, workdir, tier)
+    # Safety net for a row the prediction missed (a kept row left absent), counted
+    # as skipped, never placed.
+    blocked = {p[0].path for p in plan if _is_blocked(workdir, p[0].path)}
+    plan = [p for p in plan if p[0].path not in blocked]
+    edited |= blocked
+    linked, copied, nkept, late, entries = _place_plan(
+        plan, known, edited, workdir, tier, keep_local=keep_local
+    )
     other, refused = _place_entries(snapshot.entries, workdir)
-    _place_links(workdir, links, {f.path for f in snapshot.files} | entry_paths)
+    _place_links(workdir, links, file_paths | entry_paths)
     save_state(workdir, started, entries, other)
     _write_marker(workdir, header.version)
     return Materialised(
@@ -548,6 +604,6 @@ def materialise(  # noqa: PLR0913
         fetched,
         nkept,
         adopted,
-        skipped=len(edited),
+        skipped=len(edited) + late,
         refused=refused,
     )

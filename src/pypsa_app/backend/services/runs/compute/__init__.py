@@ -106,6 +106,10 @@ class Mirror(Protocol):
         """Record on the backend that the hub committed the proposal."""
         ...
 
+    async def set_proposal_aside(self, job_id: str, workdir: str) -> None:
+        """Move an undeliverable proposal out of the way so it is not read again."""
+        ...
+
     @property
     def shares_storage(self) -> bool:
         """Whether the workdir is the hub's own filesystem."""
@@ -133,6 +137,10 @@ class ComputeBackend(JobSurface, Mirror, Protocol):
 
     async def deliver_proposal(self, job_id: str, workdir: str) -> ProposalState:
         """Report where the run's site proposal stands."""
+        ...
+
+    async def acknowledge_proposal(self, job_id: str, workdir: str) -> None:
+        """Re-send the delivered marker of a proposal the hub already committed."""
         ...
 
 

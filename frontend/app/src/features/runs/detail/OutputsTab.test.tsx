@@ -1,6 +1,7 @@
 /** The outputs tab: the files a run produced, by stage. */
-import { screen, within } from "@testing-library/react"
-import { describe, expect, it } from "vitest"
+import { act, screen, within } from "@testing-library/react"
+import { apiRequests } from "@/test/query-harness"
+import { afterEach, describe, expect, it, vi } from "vitest"
 import {
   PROJECT_ID,
   RUN_ID,
@@ -64,6 +65,31 @@ async function openOutputs() {
 }
 
 describe("RunPage outputs tab", () => {
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it.each([
+    [false, true],
+    [true, false],
+  ])("with published %s, keeps polling the jobs listing: %s", async (published, polls) => {
+    const { default: userEvent } = await import("@testing-library/user-event")
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    setup({ runOverrides: { status: "COMPLETED", published } })
+    routeAll()
+    await loaded()
+    await userEvent.click(screen.getByRole("tab", { name: /outputs/i }))
+    await screen.findAllByRole("heading", { level: 3 })
+    const jobsRequests = () =>
+      apiRequests(http).filter((r) => r.path === `/api/v1/runs/${RUN_ID}/jobs`)
+    const before = jobsRequests().length
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5500)
+    })
+    if (polls) expect(jobsRequests().length).toBeGreaterThan(before)
+    else expect(jobsRequests().length).toBe(before)
+  })
+
   it("omits files a later job consumed and shows the last stage first", async () => {
     await openOutputs()
     const headings = await screen.findAllByRole("heading", { level: 3 })

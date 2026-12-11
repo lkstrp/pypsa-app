@@ -257,7 +257,8 @@ def _next_job(
     """Oldest due open job of ``kinds``, not in ``exclude``, with a free group.
 
     A run job also waits while its group has an open proposal job, so the run
-    starts from the snapshot that proposal commits.
+    starts from the snapshot that proposal commits. A proposal job does not wait
+    for a run job whose claim lapsed, which would otherwise deadlock the group.
     """
     held = aliased(Job)
     group_busy = exists().where(
@@ -265,6 +266,11 @@ def _next_job(
         held.claimed_by.is_not(None),
         held.done_at.is_(None),
         held.id != Job.id,
+        or_(
+            Job.kind != "proposal",
+            held.kind != "run",
+            held.lease_until > db_now(),
+        ),
     )
     proposal = aliased(Job)
     proposal_open = exists().where(
@@ -289,6 +295,36 @@ def _next_job(
     )
 
 
+def _release_lapsed_runs(
+    db: Session, kinds: Collection[JobKind], exclude: Collection[uuid.UUID]
+) -> None:
+    """Unclaim the lapsed run jobs of the group a proposal is about to be claimed in.
+
+    The index allows one held row per group, so the proposal cannot be claimed while
+    a lapsed run job still holds it. The run job stays open and is reclaimable once
+    the proposal is done.
+    """
+    due = db.execute(
+        select(Job.kind, Job.group_key).where(
+            Job.id == _next_job(kinds, exclude).scalar_subquery()
+        )
+    ).first()
+    if due is None or due.kind != "proposal" or due.group_key is None:
+        return
+    db.execute(
+        update(Job)
+        .where(
+            Job.kind == "run",
+            Job.group_key == due.group_key,
+            Job.claimed_by.is_not(None),
+            Job.done_at.is_(None),
+            Job.lease_until <= db_now(),
+        )
+        .values(claimed_by=None)
+        .execution_options(synchronize_session=False)
+    )
+
+
 def claim_job(
     db: Session,
     *,
@@ -304,6 +340,7 @@ def claim_job(
     """
     sqlite = db.get_bind().dialect.name == "sqlite"
     begin_write(db)
+    _release_lapsed_runs(db, kinds, exclude)
     candidate = _next_job(kinds, exclude)
     if not sqlite:
         candidate = for_update_skip_locked(candidate)

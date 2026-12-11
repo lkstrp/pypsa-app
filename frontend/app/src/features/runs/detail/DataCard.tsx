@@ -14,7 +14,7 @@ import { Link } from "react-router"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
-import { workdirDownloadHref } from "@/lib/api/workdir-download"
+import { RowAnswer, useWorkdirDownload } from "@/features/projects"
 import { formatBytes } from "@/lib/format"
 import { tabHref } from "@/workspace"
 import { baseName, dirName, type DataFile, type FileKind } from "./data-card-model"
@@ -68,6 +68,7 @@ export function DataCard({
   const Icon = KIND_ICON[file.kind]
   const name = baseName(file.path)
   const ready = file.state === "ready"
+  const { answer, download } = useWorkdirDownload(projectId)
 
   const title = <span className="block truncate font-mono text-xs font-medium">{name}</span>
 
@@ -116,13 +117,14 @@ export function DataCard({
           </Badge>
         )}
       </div>
+      {answer && <RowAnswer answer={answer} projectId={projectId} className="px-2.5 pt-0 pb-2.5" />}
       {ready && (
         <div className="absolute top-1.5 right-1.5 z-raised flex gap-1 opacity-0 transition-opacity group-focus-within/card:opacity-100 group-hover/card:opacity-100">
           <Button
             size="sm"
             variant="secondary"
             className="h-7"
-            render={<a href={workdirDownloadHref(projectId, file.path)} download />}
+            onClick={() => void download(file.path)}
           >
             <Download className="size-3.5" />
             Download

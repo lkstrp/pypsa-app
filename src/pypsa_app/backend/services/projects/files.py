@@ -215,14 +215,14 @@ async def materialize(
     """A state per requested path, each lazy link fetched into the hub tier.
 
     A directory path expands to a state per file beneath it. While a run is live
-    nothing is fetched and every path not on the hub is `live`. A tier blob gone
-    from every source raises `BlobGoneError`, an unreachable cluster
+    lazy links are still fetched and only a path not on the hub is `live`. A tier
+    blob gone from every source raises `BlobGoneError`, an unreachable cluster
     `UnavailableError`.
     """
     wanted = [normalize(p) for p in paths]
     live = current_run_id(db, project)
     states = await asyncio.to_thread(
-        _materialize, project, wanted, file_only=file_only, fetch=live is None
+        _materialize, project, wanted, file_only=file_only, fetch=True
     )
     return states if live is None else _all_live(states, live)
 

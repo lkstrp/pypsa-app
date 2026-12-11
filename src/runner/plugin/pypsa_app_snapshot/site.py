@@ -7,7 +7,6 @@ until that succeeds as the pending marker.
 
 from __future__ import annotations
 
-import errno
 import json
 import os
 import shutil
@@ -109,23 +108,18 @@ def _base(workdir: Path) -> Snapshot | None:
 
 
 def _into_tier(source: Path, dest: Path) -> None:
-    """Hardlink `source` to `dest`, copying when they sit on different devices."""
+    """Copy `source` into the tier as a read-only object that shares no inode with
+    the workdir file, so an in-place edit there cannot change the stored bytes."""
     if dest.exists():
         return
     dest.parent.mkdir(parents=True, exist_ok=True)
+    tmp = dest.with_name(f".copy-{os.urandom(8).hex()}-{dest.name}")
     try:
-        os.link(source, dest)
-    except FileExistsError:
-        return
-    except OSError as exc:
-        if exc.errno != errno.EXDEV:
-            raise
-        tmp = dest.with_name(f".copy-{os.getpid()}-{dest.name}")
-        try:
-            shutil.copyfile(source, tmp)
-            tmp.replace(dest)
-        finally:
-            tmp.unlink(missing_ok=True)
+        shutil.copyfile(source, tmp)
+        tmp.chmod(0o444)
+        tmp.replace(dest)
+    finally:
+        tmp.unlink(missing_ok=True)
 
 
 def propose(

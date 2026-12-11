@@ -7,7 +7,6 @@ slurm-ssh transport (needs rsync).
 
 from __future__ import annotations
 
-import hashlib
 import shutil
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
@@ -21,6 +20,7 @@ from runner.errors import JobNotFoundError, NoLockfileError, WorkdirBusyError
 from runner.models import JobCreate
 from runner.transports.process import ProcessTransport
 from runner.transports.slurm_envs import RemoteEnvStore
+from runner.transports.slurm_ssh import mirror_name
 from tests.support.fakes.transport import FakeTransport
 from tests.support.git import git
 from tests.support.pixi import write_fake_pixi
@@ -116,8 +116,7 @@ def _seed_mirror(workdir: Path, remote_root: Path) -> None:
     The transport pushes nothing without a site store, and these cases test the
     job surface, not staging. The path matches `SlurmSshTransport.mirror`.
     """
-    digest = hashlib.sha256(str(workdir).encode()).hexdigest()[:8]
-    shutil.copytree(workdir, remote_root / f"{workdir.name}-{digest}", symlinks=True)
+    shutil.copytree(workdir, remote_root / mirror_name(str(workdir)), symlinks=True)
 
 
 @pytest.fixture

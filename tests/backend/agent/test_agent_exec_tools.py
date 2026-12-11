@@ -912,6 +912,25 @@ async def test_fetch_files_aggregation_leaves_the_event_loop_free(
     assert agent_files._aggregate_paths in offloaded
 
 
+def test_aggregate_paths_counts_a_file_once_across_overlapping_requests() -> None:
+    from pypsa_app.backend.services.projects.files import FileState
+
+    states = [
+        FileState("out/a.nc", "present", size=4),
+        FileState("out/a.nc", "present", size=4),
+        FileState("out/b.nc", "present", size=2),
+    ]
+
+    results = agent_files._aggregate_paths(
+        ["out", "out/a.nc"], ["out", "out/a.nc"], states
+    )
+
+    assert [(r.path, r.files, r.size) for r in results] == [
+        ("out", 2, 6),
+        ("out/a.nc", 1, 4),
+    ]
+
+
 def _vm_result(seconds: float = 10.0, cpus: int = 2) -> ExecResult:
     return ExecResult(
         stdout="",

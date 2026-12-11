@@ -102,7 +102,11 @@ export function useRun(id: string | undefined, opts?: ReadOptions) {
   const query = runQuery(id)
   return useQuery({
     ...query,
-    refetchInterval: (q) => (q.state.data && NON_TERMINAL.has(q.state.data.status) ? 5000 : false),
+    // A terminal run keeps polling until its outputs are delivered to the project.
+    refetchInterval: (q) =>
+      q.state.data && (NON_TERMINAL.has(q.state.data.status) || q.state.data.published === false)
+        ? 5000
+        : false,
     ...gated(query, opts),
   })
 }

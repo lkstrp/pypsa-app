@@ -297,7 +297,7 @@ describe("WorkdirTree downloads", () => {
   it("shows a gone file's detail and refetches the listing", async () => {
     const detail = "This file is no longer on the cluster; the next run retrieves it again"
     routeDirs({ "": [file("config.yaml", 100)] })
-    routeDownload("config.yaml", { detail, code: "BLOB_GONE" }, 404)
+    routeDownload("config.yaml", { detail, code: "blob_gone" }, 404)
     mount()
     await screen.findByText("config.yaml")
     const before = dirRequests("").length

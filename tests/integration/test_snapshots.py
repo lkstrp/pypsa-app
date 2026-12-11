@@ -8,14 +8,11 @@ import pytest
 
 from tests.integration.helpers import (
     RUN_TIMEOUT,
-    TERMINAL,
+    complete_run,
     compose_start,
     compose_stop,
     ensure_workflow,
-    get_run,
-    poll_run,
     service_shell,
-    submit_run,
     wait_published,
 )
 
@@ -26,9 +23,7 @@ _PROJECTS_ROOT = "/data/projects"
 def _complete(
     api: httpx.Client, project: dict[str, Any], backend_id: str, timeout: float
 ) -> dict[str, Any]:
-    run = submit_run(api, project, backend_id, "config/config.yaml")
-    assert poll_run(api, run["id"], until=TERMINAL, timeout=timeout) == "COMPLETED"
-    return get_run(api, run["id"])
+    return complete_run(api, project, backend_id, "config/config.yaml", timeout=timeout)
 
 
 def test_wiped_workdir_is_rebuilt_from_the_snapshot(
