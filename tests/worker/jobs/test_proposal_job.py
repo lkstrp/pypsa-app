@@ -174,17 +174,15 @@ def test_a_proposal_past_the_cap_settles_the_study_as_infra_error(
     assert _open_settles(db, run) == 1
 
 
-def test_past_the_cap_the_verdict_is_written_before_delivery(
-    world, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_past_the_cap_the_verdict_is_written_before_delivery(world) -> None:
     db, project, _bkt = world
-    _fake, run = _unpublished(db, project, "pending", study_id=study_of(db, project).id)
+    fake, run = _unpublished(db, project, "pending", study_id=study_of(db, project).id)
     _open_proposal(db, run, TASK_ATTEMPTS_CAP + 1)
 
-    def crash(*_args: object) -> None:
+    def crash() -> None:
         raise SystemExit(1)
 
-    monkeypatch.setattr(job, "_deliver", crash)
+    fake.on_proposal = crash
     with pytest.raises(SystemExit):
         job.entry(run.id)
 
