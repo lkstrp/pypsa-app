@@ -205,10 +205,31 @@ def _ssh_script(directory: Path) -> str:
 def _squeue_script(directory: Path) -> str:
     log_path = shlex.quote(str(directory / "calls.log"))
     squeue_path = shlex.quote(str(directory / "squeue.txt"))
+    fail = shlex.quote(str(directory / "squeue.fail"))
+    late = shlex.quote(str(directory / "squeue.late"))
     return f"""#!/bin/bash
 printf '%s\\n' "squeue $*" >> {log_path}
+[ -f {fail} ] && exit 1
 if [ -f {squeue_path} ]; then
     cat {squeue_path}
+fi
+if [ -f {late} ]; then
+    cat {late} >> {squeue_path}
+    rm -f {late}
+fi
+exit 0
+"""
+
+
+def _scancel_script(directory: Path) -> str:
+    log_path = shlex.quote(str(directory / "calls.log"))
+    squeue_path = shlex.quote(str(directory / "squeue.txt"))
+    sticky = shlex.quote(str(directory / "scancel.sticky"))
+    return f"""#!/bin/bash
+printf '%s\\n' "scancel $*" >> {log_path}
+if [ ! -f {sticky} ] && [ -f {squeue_path} ]; then
+    awk -v ids=" $* " 'index(ids, " " $1 " ") == 0' {squeue_path} > {squeue_path}.new
+    mv {squeue_path}.new {squeue_path}
 fi
 exit 0
 """
@@ -237,7 +258,11 @@ def write_slurm_shims(directory: Path) -> Path:
 
     `ssh` (the remote command it was handed), `scancel`, `squeue` and `sinfo`
     append their argv, one call per line, to `<directory>/calls.log`.
-    `squeue` then prints `<directory>/squeue.txt` when it exists, else nothing.
+    `squeue` then prints `<directory>/squeue.txt` when it exists, else nothing,
+    exits 1 when `squeue.fail` exists, and appends `squeue.late` to
+    `squeue.txt` once, after its first print (a submission landing late).
+    `scancel` drops the lines of the ids it got from `squeue.txt`, unless
+    `scancel.sticky` exists.
     `sacct` logs its argv, then prints `<directory>/sacct.txt` when it exists and
     exits 1 when `sacct.fail` exists.
     `srun` logs its args the same way, drops leading `--` options and `exec`s
@@ -245,7 +270,7 @@ def write_slurm_shims(directory: Path) -> Path:
     """
     directory.mkdir(parents=True, exist_ok=True)
     _write_executable(directory / "ssh", _ssh_script(directory))
-    _write_executable(directory / "scancel", _log_script("scancel", directory))
+    _write_executable(directory / "scancel", _scancel_script(directory))
     _write_executable(directory / "sinfo", _log_script("sinfo", directory))
     _write_executable(directory / "squeue", _squeue_script(directory))
     _write_executable(directory / "sacct", _sacct_script(directory))

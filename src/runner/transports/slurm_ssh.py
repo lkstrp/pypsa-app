@@ -57,6 +57,12 @@ __all__ = [
 
 logger = logging.getLogger(__name__)
 
+# `terminate`'s readback: rounds of `squeue` + `scancel`, seconds apart.
+_CANCEL_READBACKS = 10
+_CANCEL_READBACK_INTERVAL = 1
+_SQUEUE_FAILED_EXIT = 3
+_CANCEL_UNCONFIRMED_EXIT = 4
+
 REASON_PROFILE_MISSING = (
     "Snakemake profile {name!r} not found on {host}: create"
     " ~/.config/snakemake/{name}/config.yaml under the cluster account,"
@@ -396,20 +402,65 @@ class SlurmSshTransport(Transport):
     async def terminate(
         self, job_id: str, workdir: str, *, force: bool = False
     ) -> bool:
+        """Signal the run's group, then cancel its allocations until none is left.
+
+        The group is signalled first so it stops submitting. Then a readback
+        loop keeps cancelling the allocations named in the run's recorded job
+        names until a `squeue` read finds none, so a submission still in flight
+        at the first read is cancelled too. A later run in the same mirror
+        records its own names and outlives this cancel. A forced call also
+        waits for the group to be gone; a soft one leaves that to the caller's
+        liveness polling. Raises `TransportError` when `squeue` fails, or when
+        allocations outlive the group past the readback rounds: the cancel
+        cannot be confirmed then.
+        """
         pid_path = await self._remote(
             str(control.control_file(workdir, job_id, control.PID_FILE))
         )
         runs = await self._slurm_runs(workdir, job_id)
         user = self._user()
         signal_name = "KILL" if force else "TERM"
-        # Only the allocations this run named: a later run in the same mirror
-        # shares its WorkDir and must outlive a retried stop of this one.
+        # Only the forced call waits out the group: the soft one runs inside the
+        # backend's cancel budget, whose `is_alive` polls cover that wait.
+        group_gone = '[ -z "$live" ] && ' if force else ""
         result = await self._session.run(
-            f"sort -u {runs} 2>/dev/null | while read -r n; do "
-            f'scancel --user={user} --name="$n"; done; '
-            f"kill -{signal_name} -- -$(cat {shlex.quote(pid_path)}) 2>/dev/null",
+            f"pid=$(cat {shlex.quote(pid_path)} 2>/dev/null); hit=1; "
+            f'[ -n "$pid" ] && kill -{signal_name} -- -"$pid" 2>/dev/null && hit=0; '
+            # Only the allocations this run named: a later run in the same mirror
+            # shares its WorkDir and must outlive a retried stop of this one.
+            f"n=\" $(sort -u {runs} 2>/dev/null | tr '\\n' ' ')\"; i=0; "
+            "while :; do "
+            f"out=$(squeue --user={user} --noheader --format='%i %T %j') "
+            f"|| exit {_SQUEUE_FAILED_EXIT}; "
+            # A COMPLETING allocation is already cancelled and only winding down.
+            "ids=$(printf '%s\\n' \"$out\" | "
+            'awk -v n="$n" \'index(n, " " $3 " ") && $2!="COMPLETING" {print $1}\'); '
+            # A zombie leader still holds its group id, so only live members count.
+            'live=$([ -n "$pid" ] && ps -A -o pgid= -o stat= | '
+            "awk -v g=\"$pid\" '$1==g && $2 !~ /^Z/'); "
+            f'[ -z "$ids" ] && {group_gone}break; '
+            '[ -n "$ids" ] && { hit=0; scancel $ids; }; '
+            "i=$((i+1)); "
+            f'if [ "$i" -ge {_CANCEL_READBACKS} ]; then '
+            # Live group: the caller escalates to a forced kill, which reads back again.
+            '[ -n "$ids" ] && [ -z "$live" ] && '
+            f"{{ echo $ids; exit {_CANCEL_UNCONFIRMED_EXIT}; }}; "
+            "break; fi; "
+            f"sleep {_CANCEL_READBACK_INTERVAL}; "
+            "done; "
+            'exit "$hit"',
             check=False,
+            timeout=DEFAULT_RUN_TIMEOUT + _CANCEL_READBACKS * _CANCEL_READBACK_INTERVAL,
         )
+        if result.exit_status == _SQUEUE_FAILED_EXIT:
+            msg = f"squeue failed, cannot confirm the cancel: {result.stderr.strip()}"
+            raise TransportError(msg)
+        if result.exit_status == _CANCEL_UNCONFIRMED_EXIT:
+            msg = (
+                "Slurm allocations survived the cancel: "
+                f"{' '.join(result.stdout.split())}"
+            )
+            raise TransportError(msg)
         return result.exit_status == 0
 
     async def usage(
