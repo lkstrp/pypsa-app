@@ -27,6 +27,7 @@ from runner.contentstore import is_digest, stream_digest
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
+    from os import stat_result
     from pathlib import Path
 
     from sqlalchemy.orm import Session
@@ -39,7 +40,7 @@ __all__ = ["Bound", "bind", "bind_all", "materialize", "materialize_now"]
 
 _MEMO_TTL = 7 * 24 * 3600
 
-_Stamp = tuple[str, int, int]
+_Stamp = tuple[str, int, int, int, int]
 
 
 @dataclass(frozen=True)
@@ -70,9 +71,8 @@ def _content_hash(local: Path) -> tuple[_Stamp | None, str]:
     """
     if is_digest(local.name):
         return None, local.name
-    stat = local.stat()
-    stamp = (str(local), stat.st_size, stat.st_mtime_ns)
-    key = f"filehash:{local}:{stat.st_size}:{stat.st_mtime_ns}"
+    stamp = _of(local, local.stat())
+    key = "filehash:" + ":".join(map(str, stamp))
     memo = get_cache_service()
     hit = memo.get(key)
     if isinstance(hit, str) and is_digest(hit):
@@ -83,9 +83,14 @@ def _content_hash(local: Path) -> tuple[_Stamp | None, str]:
     return stamp, digest
 
 
+def _of(local: Path, stat: stat_result) -> _Stamp:
+    """Inode and ctime catch a replacement that keeps size and mtime: utime
+    cannot set ctime, and unlink plus create changes it."""
+    return (str(local), stat.st_size, stat.st_mtime_ns, stat.st_ino, stat.st_ctime_ns)
+
+
 def _stamp(local: Path) -> _Stamp:
-    stat = local.stat()
-    return (str(local), stat.st_size, stat.st_mtime_ns)
+    return _of(local, local.stat())
 
 
 def _hashes(locals_: Mapping[str, Path]) -> dict[str, tuple[_Stamp | None, str]]:

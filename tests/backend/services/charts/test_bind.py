@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import os
 import pathlib
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
@@ -75,7 +76,10 @@ def test_a_present_file_is_hashed_once(store_env, memo: MemoCache) -> None:
     assert bound.version == _combined(("a.csv", _sha(b"abc")))
     [key] = memo.store
     stat = local.stat()
-    assert key == f"filehash:{local}:{stat.st_size}:{stat.st_mtime_ns}"
+    assert key == (
+        f"filehash:{local}:{stat.st_size}:{stat.st_mtime_ns}"
+        f":{stat.st_ino}:{stat.st_ctime_ns}"
+    )
     memo.store[key] = "0" * 64  # a hit skips hashing
     assert bind(db, project, _grid("a.csv")).version == _combined(("a.csv", "0" * 64))
 
@@ -285,3 +289,19 @@ def test_a_write_landing_after_the_hash_re_keys_on_materialize(
     done = asyncio.run(materialize(db, project, bound))
 
     assert done.version == _combined(("a.csv", _sha(b"two!")))
+
+
+def test_a_replacement_keeping_size_and_mtime_re_keys_on_materialize(
+    store_env,
+) -> None:
+    db, _user, project = store_env
+    local = put_file(project, "a.csv", b"one")
+    mtime_ns = local.stat().st_mtime_ns
+    bound = bind(db, project, _grid("a.csv"))
+    local.unlink()
+    put_file(project, "a.csv", b"two")
+    os.utime(local, ns=(mtime_ns, mtime_ns))
+
+    done = asyncio.run(materialize(db, project, bound))
+
+    assert done.version == _combined(("a.csv", _sha(b"two")))
