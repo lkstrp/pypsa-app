@@ -40,12 +40,14 @@ def _handler(sink: StubSink) -> type[BaseHTTPRequestHandler]:
                 )
             )
             self.send_response(sink.status)
-            self.send_header("Content-Type", "application/json")
+            if sink.body:
+                self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(sink.body)))
             for name, value in sink.headers.items():
                 self.send_header(name, value)
             self.end_headers()
-            self.wfile.write(sink.body)
+            if sink.body:
+                self.wfile.write(sink.body)
 
         def log_message(self, *_args: object) -> None:
             pass

@@ -2,6 +2,8 @@
 
 import asyncio
 import re
+import shutil
+from collections.abc import Iterator
 from dataclasses import replace
 from pathlib import Path
 
@@ -9,6 +11,8 @@ import pytest
 from pydantic_ai import ModelRetry
 from sqlalchemy import select
 
+from knowledge import Registry
+from knowledge.quantities import extraction_script
 from pypsa_app.backend.agent import calls, exec_tools
 from pypsa_app.backend.agent.calls import workflow_not_ready
 from pypsa_app.backend.agent.deps import TurnDeps
@@ -30,8 +34,9 @@ from pypsa_app.backend.services.agent import files as agent_files
 from pypsa_app.backend.services.agent import turn_actions
 from pypsa_app.backend.services.execution.local import build_local_exec
 from pypsa_app.backend.services.metering.llm import UsageContext, usage_context
-from pypsa_app.backend.services.projects import files
+from pypsa_app.backend.services.projects import publish as hub
 from pypsa_app.backend.workdir import tree
+from pypsa_app.backend.workdir.paths import project_dir
 from runner.calls.call import ExecResult
 from runner.errors import EnvInstallError, RuntimeUnavailableError, TransportError
 from tests.support.agent import (
@@ -47,15 +52,20 @@ from tests.support.agent_services import (
     stub_service,
     stub_workflow,
 )
-from tests.support.fakes.compute import FakeComputeBackend, install_fake_backend
 from tests.support.fakes.envs import MANIFEST, FakeEnvs
-from tests.support.fakes.executor import BusyExecutor, RecordingExecutor
+from tests.support.fakes.executor import (
+    BusyExecutor,
+    RaisingExecutor,
+    RecordingExecutor,
+)
+from tests.support.hubstore import hub_bucket
+from tests.support.knowledge import FIXTURE_TREE, METHOD_SCRIPT, add_method_script
 from tests.support.pixi import write_fake_pixi
 from tests.support.settings import settings_override
-from tests.support.study import add_backend
 from tests.support.users import add_member, add_user
-from tests.support.workdir import add_live_run
+from tests.support.workdir import add_live_run, put_file
 
+LAZY = b"b" * 500
 PROJECT_ID = "11111111-1111-1111-1111-111111111111"
 
 
@@ -481,15 +491,6 @@ async def test_run_shell_reports_executor_error_as_error_dict(deps: TurnDeps) ->
     assert result == {"error": "no VM slot available, try again shortly"}
 
 
-class _RaisingExecutor(BusyExecutor):
-    def __init__(self, exc: Exception) -> None:
-        self.exc = exc
-
-    async def stream(self, call):
-        raise self.exc
-        yield
-
-
 @pytest.mark.parametrize(
     "exc",
     [
@@ -500,7 +501,7 @@ class _RaisingExecutor(BusyExecutor):
 async def test_run_shell_reports_exec_host_refusal_as_error_dict(
     deps: TurnDeps, exc: Exception
 ) -> None:
-    deps.exec = replace(deps.exec, executor=_RaisingExecutor(exc))
+    deps.exec = replace(deps.exec, executor=RaisingExecutor(exc))
 
     result = await exec_tools.run_shell(run_context(deps), "ls")
 
@@ -838,61 +839,46 @@ def test_exec_off_text_says_analysis_needs_code_execution() -> None:
     assert "analysis needs code execution" in off.lower()
 
 
-async def _cluster_only(
-    engine_db, project_row: Project, remote: dict[str, bytes]
-) -> FakeComputeBackend:
-    add_backend(engine_db, "slurm", local=False)
-    fake = install_fake_backend(
-        FakeComputeBackend(shares_storage=False, remote_files=remote)
-    )
-    await files.refresh(engine_db, project_row, "slurm")
-    return fake
+@pytest.fixture
+def lazy_project(
+    engine_db, project_row: Project, monkeypatch: pytest.MonkeyPatch
+) -> Iterator[Project]:
+    """A project whose large published file is a dangling tier link."""
+    for _ in hub_bucket(monkeypatch):
+        settings_override(mode="server", store_lazy_min_bytes=100)
+        put_file(project_row, "out/big.nc", LAZY)
+        hub.request_publish(engine_db, project_row.id, cause="write")
+        engine_db.commit()
+        assert hub.publish_project(project_row.id).version is not None
+        shutil.rmtree(project_dir(project_row))
+        hub.ensure_current(project_row.id)
+        assert not (project_dir(project_row) / "out/big.nc").exists()
+        yield project_row
 
 
-async def test_read_file_fetches_a_small_cluster_only_file(
-    deps: TurnDeps, engine_db, project_row: Project
+async def test_read_file_fetches_a_lazy_link(
+    deps: TurnDeps, lazy_project: Project
 ) -> None:
-    await _cluster_only(engine_db, project_row, {"out/small.txt": b"hello"})
+    result = await exec_tools.read_file(run_context(deps), "out/big.nc")
 
-    assert await exec_tools.read_file(run_context(deps), "out/small.txt") == "hello"
+    assert result == LAZY.decode()
+    assert (_project_path(deps) / "out/big.nc").read_bytes() == LAZY
 
 
-async def test_read_file_above_the_cap_refuses_and_names_fetch_files(
-    deps: TurnDeps, engine_db, project_row: Project
+async def test_fetch_files_reports_a_lazy_link_present_with_its_size(
+    deps: TurnDeps, lazy_project: Project
 ) -> None:
-    fake = await _cluster_only(
-        engine_db, project_row, {"out/big.nc": b"x" * (1024 * 1024 + 1)}
-    )
-
-    with pytest.raises(
-        ModelRetry, match=r"fetch_files.*out/big\.nc|out/big\.nc.*fetch_files"
-    ) as e:
-        await exec_tools.read_file(run_context(deps), "out/big.nc")
-    assert "slurm" in str(e.value)
-    assert fake.fetched == []
-
-
-async def test_fetch_files_reports_filling_with_progress_above_the_threshold(
-    deps: TurnDeps, engine_db, project_row: Project
-) -> None:
-    await _cluster_only(
-        engine_db, project_row, {"out/a.nc": b"aaaa", "out/b.nc": b"bb"}
-    )
-    settings_override(files_inline_fetch_mib=0)
-
     result = await exec_tools.fetch_files(run_context(deps), ["out"])
 
-    assert "out: filling, 2 files, 6 bytes" in result
-    assert "/6 bytes" in result
+    assert "out: present, 1 files, 500 bytes" in result
+    assert (_project_path(deps) / "out/big.nc").read_bytes() == LAZY
 
 
 async def test_fetch_files_repeated_directory_matches_the_deduped_request(
     deps: TurnDeps, engine_db, project_row: Project
 ) -> None:
-    await _cluster_only(
-        engine_db, project_row, {"out/a.nc": b"aaaa", "out/b.nc": b"bb"}
-    )
-    settings_override(files_inline_fetch_mib=0)
+    put_file(project_row, "out/a.nc", b"aaaa")
+    put_file(project_row, "out/b.nc", b"bb")
 
     once = await exec_tools.fetch_files(run_context(deps), ["out"])
     many = await exec_tools.fetch_files(run_context(deps), ["out"] * 50)
@@ -912,8 +898,7 @@ async def test_fetch_files_refuses_more_than_the_path_cap(
 async def test_fetch_files_aggregation_leaves_the_event_loop_free(
     deps: TurnDeps, engine_db, project_row: Project, monkeypatch
 ) -> None:
-    await _cluster_only(engine_db, project_row, {"out/a.nc": b"aaaa"})
-    settings_override(files_inline_fetch_mib=0)
+    put_file(project_row, "out/a.nc", b"aaaa")
     real = asyncio.to_thread
     offloaded = []
 
@@ -1009,3 +994,193 @@ async def test_a_call_outside_a_usage_context_writes_no_row(
     await exec_tools.run_python(run_context(deps), "print(1)")
 
     assert _exec_rows(engine_db) == []
+
+
+# --- copy_analysis_code ---------------------------------------------------------
+
+EXTRACT = "python analysis/extract_quantities.py --files <solved files or a glob>"
+PROGRAM = (
+    "python analysis/flat_program.py --quantities analysis/quantities "
+    "--inputs analysis/inputs.json --out analysis/results"
+)
+
+
+def _with_program(deps: TurnDeps, tmp_path: Path, model: str | None = "alpha") -> Path:
+    """Bind `deps` to a copy of the fixture tree whose method flat has a program."""
+    root = tmp_path / "registry"
+    shutil.copytree(FIXTURE_TREE, root)
+    add_method_script(root)
+    deps.knowledge = Registry.open(root).knowledge(model)
+    return root
+
+
+def _extraction(deps: TurnDeps, *ids: str) -> str:
+    handle = deps.knowledge
+    assert handle is not None
+    return extraction_script(
+        handle.driver(),
+        [r for r in handle.recipes() if r.id in ids],
+        [q for q in handle.quantities() if q.id in ids],
+    )
+
+
+async def test_a_method_program_is_copied_unchanged_with_its_extraction(
+    deps: TurnDeps, tmp_path: Path
+) -> None:
+    _with_program(deps, tmp_path)
+
+    copied = await exec_tools.copy_analysis_code(run_context(deps), "flat")
+
+    analysis = _project_path(deps) / "analysis"
+    assert (analysis / "flat_program.py").read_text() == METHOD_SCRIPT
+    extraction = (analysis / "extract_quantities.py").read_text()
+    assert extraction == _extraction(deps, "system-cost")
+    assert copied == {
+        "written": [
+            {
+                "path": "analysis/extract_quantities.py",
+                "bytes_written": len(extraction.encode()),
+            },
+            {
+                "path": "analysis/flat_program.py",
+                "bytes_written": len(METHOD_SCRIPT.encode()),
+            },
+        ],
+        "commands": [f"{EXTRACT} --quantities system-cost", PROGRAM],
+        "recipes": [
+            {
+                "id": "system-cost",
+                "how": "capital cost times capacity",
+                "caveats": ["Fixture only."],
+            }
+        ],
+        "inputs_file": "analysis/inputs.json",
+        "inputs": {
+            "site_heat": "site.heat_mw: the heat the site needs, MW.",
+            "hp_cop": "tech.hp_cop: heat out per electricity in.",
+            "loan": "fin.loan_share: the share of the cost a loan pays.",
+            "support": "support.kind: the support scheme that applies.",
+        },
+    }
+
+
+async def test_named_quantities_alone_copy_only_the_extraction(
+    deps: TurnDeps, tmp_path: Path
+) -> None:
+    _with_program(deps, tmp_path)
+
+    copied = await exec_tools.copy_analysis_code(
+        run_context(deps), quantity_ids=["system-cost"]
+    )
+
+    assert [w["path"] for w in copied["written"]] == ["analysis/extract_quantities.py"]
+    assert copied["commands"] == [f"{EXTRACT} --quantities system-cost"]
+    assert not (_project_path(deps) / "analysis" / "flat_program.py").exists()
+
+
+async def test_a_recipe_brings_the_recipes_it_requires(
+    deps: TurnDeps, tmp_path: Path
+) -> None:
+    root = _with_program(deps, tmp_path)
+    path = root / "models" / "alpha" / "quantities.yaml"
+    path.write_text(
+        path.read_text()
+        + """- id: wind-share
+  how: wind output over all output
+  requires: [system-cost]
+  code: |
+    def wind_share(ds, args):
+        return [{"value": 0.5}]
+"""
+    )
+
+    copied = await exec_tools.copy_analysis_code(
+        run_context(deps), quantity_ids=["wind-share"]
+    )
+
+    extraction = (_project_path(deps) / "analysis/extract_quantities.py").read_text()
+    assert extraction == _extraction(deps, "system-cost", "wind-share")
+    assert copied["commands"] == [f"{EXTRACT} --quantities system-cost,wind-share"]
+
+
+async def test_a_recipe_that_requires_one_without_a_recipe_is_named(
+    deps: TurnDeps, tmp_path: Path
+) -> None:
+    root = _with_program(deps, tmp_path)
+    path = root / "models" / "alpha" / "quantities.yaml"
+    path.write_text(
+        path.read_text()
+        + """- id: wind-share
+  how: wind output over all output
+  requires: [optimal-capacity]
+  code: |
+    def wind_share(ds, args):
+        return [{"value": 0.5}]
+"""
+    )
+
+    with pytest.raises(ModelRetry, match="requires optimal-capacity, which has none"):
+        await exec_tools.copy_analysis_code(
+            run_context(deps), quantity_ids=["wind-share"]
+        )
+
+
+async def test_without_a_model_the_program_is_copied_and_the_gap_named(
+    deps: TurnDeps, tmp_path: Path
+) -> None:
+    _with_program(deps, tmp_path, model=None)
+
+    copied = await exec_tools.copy_analysis_code(run_context(deps), "flat")
+
+    assert [w["path"] for w in copied["written"]] == ["analysis/flat_program.py"]
+    assert copied["commands"] == [PROGRAM]
+    assert copied["no_recipe"] == ["system-cost"]
+    assert copied["note"] == (
+        "No model is bound, so there is no recipe for system-cost; the program "
+        "needs these tables under analysis/quantities."
+    )
+
+
+@pytest.mark.parametrize(
+    ("method_id", "quantity_ids", "match"),
+    [
+        (None, None, "Name a method, quantities or both"),
+        ("dir", None, "The method dir has no program"),
+        ("nope", None, "No method 'nope'"),
+        (None, ["nope"], "No quantity 'nope'"),
+        (None, ["wind-share"], "alpha has no recipe for wind-share"),
+    ],
+)
+async def test_what_cannot_be_copied_is_a_retry_and_writes_nothing(
+    deps: TurnDeps,
+    tmp_path: Path,
+    method_id: str | None,
+    quantity_ids: list[str] | None,
+    match: str,
+) -> None:
+    _with_program(deps, tmp_path)
+
+    with pytest.raises(ModelRetry, match=match):
+        await exec_tools.copy_analysis_code(run_context(deps), method_id, quantity_ids)
+
+    assert not (_project_path(deps) / "analysis").exists()
+
+
+async def test_copying_refuses_without_a_knowledge_base(deps: TurnDeps) -> None:
+    deps.knowledge = None
+
+    with pytest.raises(ModelRetry, match="no knowledge base"):
+        await exec_tools.copy_analysis_code(run_context(deps), "flat")
+
+
+async def test_copying_refuses_while_a_run_is_live(
+    engine_db, deps: TurnDeps, project_row: Project, tmp_path: Path
+) -> None:
+    _with_program(deps, tmp_path)
+    run = add_live_run(engine_db, project_row, RunStatus.RUNNING)
+
+    copied = await exec_tools.copy_analysis_code(run_context(deps), "flat")
+
+    assert f"cancel_run({run.id})" in copied["error"]
+    assert copied["written"] == []
+    assert not (_project_path(deps) / "analysis").exists()

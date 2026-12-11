@@ -5,7 +5,11 @@ from pathlib import Path
 
 from knowledge import Knowledge, Registry, default_root
 from tests.support.card_checks import citation_errors, reference_errors
-from tests.support.knowledge import FIXTURE_TREE, fixture_knowledge
+from tests.support.knowledge import (
+    FIXTURE_TREE,
+    add_method_script,
+    fixture_knowledge,
+)
 
 
 def _copy(tmp_path: Path) -> Knowledge:
@@ -75,3 +79,94 @@ def test_reference_errors_name_each_broken_reference(tmp_path: Path) -> None:
         "configs/alpha-variant/alpha: based_on gone is not a config",
         "runs/alpha-base/alpha: config gone is not a config",
     ]
+
+
+FITTING = """analysis: flat
+quantities: [{id: system-cost}]
+user_inputs:
+- {kind: number, key: site_heat, question: How much heat?, default: 40}
+deliverables:
+- id: verdict
+  kind: table
+  title: Verdict
+  shows: whether it pays
+  file: analysis/results/verdict.csv
+  columns: [metric, value]
+- id: cash
+  kind: figure
+  title: Cash flow
+  shows: the running total
+  file: analysis/results/cash_flow.csv
+  chart:
+    form: line
+    query: {x: year, value: total}
+    facet: case
+when_to_use:"""
+
+
+def _answer(handle: Knowledge, answer: str) -> None:
+    topic = handle.root / "general" / "topics" / "beta.md"
+    topic.write_text(topic.read_text().replace("when_to_use:", answer))
+
+
+def test_a_topic_that_fits_the_script_of_its_analysis_has_no_errors(
+    tmp_path: Path,
+) -> None:
+    handle = _copy(tmp_path)
+    add_method_script(handle.root)
+    _answer(handle, FITTING)
+
+    assert reference_errors(handle) == []
+
+
+def test_a_topic_that_departs_from_the_script_names_each_departure(
+    tmp_path: Path,
+) -> None:
+    handle = _copy(tmp_path)
+    add_method_script(handle.root)
+    _answer(
+        handle,
+        FITTING.replace("quantities: [{id: system-cost}]", "quantities: []")
+        .replace("key: site_heat", "key: site_size")
+        .replace("columns: [metric, value]", "columns: [metric, unit]")
+        .replace("results/cash_flow.csv", "cash_flow.csv"),
+    )
+
+    assert reference_errors(handle) == [
+        "topics/beta: user input site_size is not an input of flat_program.py",
+        "topics/beta: flat_program.py reads system-cost, which the topic does not list",
+        "topics/beta: deliverable verdict: verdict.csv has no column unit",
+        (
+            "topics/beta: deliverable cash: analysis/cash_flow.csv is not an output "
+            "of flat_program.py"
+        ),
+    ]
+
+
+def test_a_chart_column_the_script_does_not_write_is_named(tmp_path: Path) -> None:
+    handle = _copy(tmp_path)
+    add_method_script(handle.root)
+    _answer(
+        handle,
+        FITTING.replace(
+            "{x: year, value: total}", "{x: year, value: sum, series: kind}"
+        ).replace("facet: case", "facet: run"),
+    )
+
+    assert reference_errors(handle) == [
+        "topics/beta: deliverable cash: cash_flow.csv has no column kind",
+        "topics/beta: deliverable cash: cash_flow.csv has no column sum",
+        "topics/beta: deliverable cash: cash_flow.csv has no column run",
+    ]
+
+
+def test_a_script_that_does_not_load_is_a_reference_error(tmp_path: Path) -> None:
+    handle = _copy(tmp_path)
+    name = add_method_script(handle.root)
+    (handle.root / "general" / "methods" / name).unlink()
+
+    (error,) = reference_errors(handle)
+    assert error == (
+        "methods/flat: The knowledge card 'methods/flat' names the script "
+        "flat_program.py, which is not beside it"
+    )

@@ -43,6 +43,9 @@ REPORT = {
     "images": [{"name": "a.png", "media_type": "image/png", "data": "AAAA"}],
 }
 
+# One byte over the dialog's 256 KB snapshot budget, as compact JSON.
+BIG = {"messages": ["x" * (256 * 1024 - len('{"messages":[""]}') + 1)]}
+
 
 @pytest.fixture
 def settings_overrides(stub_sink: StubSink) -> dict[str, object]:
@@ -89,6 +92,20 @@ def test_forwarded_body_matches_the_contract(
     assert context["app_version"] == __version__
 
 
+def test_long_user_agent_is_cut_not_refused(
+    client: TestClient,
+    stub_sink: StubSink,
+) -> None:
+    import copy
+
+    report = copy.deepcopy(REPORT)
+    report["context"]["user_agent"] = "u" * 2000
+
+    assert client.post(PATH, json=report).status_code == 201
+    (request,) = stub_sink.requests
+    assert request.body["context"]["user_agent"] == "u" * 512
+
+
 def test_service_name_follows_otel_service_name(
     client: TestClient,
     stub_sink: StubSink,
@@ -110,6 +127,18 @@ def test_server_mode_adds_a_hash_and_drops_the_snapshot(
     body = stub_sink.requests[0].body
     assert re.fullmatch(r"[0-9a-f]{32}", body["context"]["user_hash"])
     assert body["diagnostics"]["snapshot"] is None
+
+
+def test_server_mode_drops_an_oversized_snapshot_before_validation(
+    client: TestClient,
+    stub_sink: StubSink,
+) -> None:
+    report = {**REPORT, "diagnostics": {**REPORT["diagnostics"], "snapshot": BIG}}
+
+    response = client.post(PATH, json=report)
+
+    assert response.status_code == 201
+    assert stub_sink.requests[0].body["diagnostics"]["snapshot"] is None
 
 
 def test_hash_is_null_without_a_salt(
@@ -149,6 +178,21 @@ def test_console_429_passes_through_with_retry_after(
     assert response.status_code == 429
     assert response.json() == {"detail": "slow down"}
     assert response.headers["retry-after"] == "120"
+
+
+@pytest.mark.parametrize("status", [204, 200])
+def test_an_empty_success_from_the_console_is_a_bodyless_204(
+    client: TestClient,
+    stub_sink: StubSink,
+    status: int,
+) -> None:
+    stub_sink.status = status
+    stub_sink.body = b""
+
+    response = client.post(PATH, json=REPORT)
+
+    assert response.status_code == 204
+    assert response.content == b""
 
 
 def test_console_401_becomes_502(
@@ -199,6 +243,14 @@ def test_unreachable_sink_is_502(client: TestClient) -> None:
         lambda r: r["images"][0].update(extra=1),
         lambda r: r.update(comment=""),
         lambda r: r.update(images=[REPORT["images"][0]] * 4),
+        lambda r: r["context"].update(route="/" * 2049),
+        lambda r: r["diagnostics"]["client_errors"][0].update(message="m" * 4001),
+        lambda r: r["diagnostics"]["client_errors"][0].update(kind="k" * 33),
+        lambda r: r["diagnostics"]["client_errors"][0].update(at="t" * 65),
+        lambda r: r["diagnostics"]["api_failures"][0].update(at="t" * 65),
+        lambda r: r["diagnostics"]["api_failures"][0].update(path="/" * 2049),
+        lambda r: r["diagnostics"]["api_failures"][0].update(method="G" * 2049),
+        lambda r: r["diagnostics"]["api_failures"][0].update(request_id="r" * 257),
     ],
 )
 def test_bad_shapes_are_422(
@@ -252,3 +304,14 @@ class TestLocalMode:
         assert body["context"]["mode"] == "local"
         assert body["context"]["user_hash"] is None
         assert body["diagnostics"]["snapshot"] == {"messages": []}
+
+    def test_a_snapshot_over_256_kb_is_422(
+        self,
+        client: TestClient,
+        stub_sink: StubSink,
+    ) -> None:
+        diagnostics = {**REPORT["diagnostics"], "snapshot": BIG}
+        report = {**REPORT, "diagnostics": diagnostics}
+
+        assert client.post(PATH, json=report).status_code == 422
+        assert stub_sink.requests == []

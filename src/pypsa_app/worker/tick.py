@@ -6,7 +6,8 @@ skips the next. Phase 0 runs the reaper. Phase 1 runs ``sweep_stuck_runs`` and f
 callbacks, skipped when runs are disabled. Phase 2 runs ``evaluate_armed``, which
 also enqueues the ``delivery`` jobs the worker serves. Phase 3 tops up wallets whose
 month is behind, when billing is on. ``TickHealth``'s counter moves at most once per
-tick however many of the four tries raised.
+tick however many of the four tries raised. ``store_gc`` and ``site_sweep`` run in
+``run_paced`` in a task of their own, outside the tick and ``TickHealth``.
 
 This module, not ``services/runs/reconcile.py``, imports the agent services, which keeps
 ``sweep_stuck_runs`` off the agent import graph and breaks the reconcile-imports-agent
@@ -30,6 +31,8 @@ from pypsa_app.backend.services.runs.callback import send_async
 from pypsa_app.backend.services.runs.reconcile import sweep_stuck_runs
 from pypsa_app.backend.settings import current
 from pypsa_app.worker.reaper import reap
+from pypsa_app.worker.site_sweep import site_sweep
+from pypsa_app.worker.store_gc import store_gc
 
 if TYPE_CHECKING:
     import uuid
@@ -98,6 +101,8 @@ class TickPhases:
     evaluate_armed: Callable[[], Iterable[uuid.UUID]]
     announce_monitors: Callable[[SessionLog, uuid.UUID], Awaitable[None]]
     top_up_wallets: Callable[[], object]
+    store_gc: Callable[[], object]
+    site_sweep: Callable[[], object]
 
 
 def top_up_wallets() -> int:
@@ -114,6 +119,8 @@ REAL_PHASES = TickPhases(
     evaluate_armed=evaluate_armed,
     announce_monitors=announce_monitors,
     top_up_wallets=top_up_wallets,
+    store_gc=store_gc,
+    site_sweep=site_sweep,
 )
 
 
@@ -154,6 +161,22 @@ async def _top_up_phase(phases: TickPhases) -> Exception | None:
     except Exception as exc:  # noqa: BLE001 fault isolation, result read by the caller
         return exc
     return None
+
+
+async def run_paced(phases: TickPhases) -> None:
+    """The paced maintenance phases, outside the tick so a slow one cannot delay it.
+
+    Retention, the cache cap and the collector, then the hub's site sweep, each paced
+    by its own interval. A failing phase is logged and the next still runs.
+    """
+    for name, phase in (
+        ("store gc", phases.store_gc),
+        ("site sweep", phases.site_sweep),
+    ):
+        try:
+            await asyncio.to_thread(phase)
+        except Exception:
+            logger.warning("Paced phase %s failed", name, exc_info=True)
 
 
 def _record_tick(health: TickHealth, last_exc: Exception | None) -> None:
@@ -201,7 +224,12 @@ async def tick_once(
     last_exc = next(
         (
             exc
-            for exc in (top_up_exc, evaluate_exc, reconcile_exc, reap_exc)
+            for exc in (
+                top_up_exc,
+                evaluate_exc,
+                reconcile_exc,
+                reap_exc,
+            )
             if exc is not None
         ),
         None,
@@ -209,4 +237,11 @@ async def tick_once(
     _record_tick(health, last_exc)
 
 
-__all__ = ["REAL_PHASES", "ReconcileProbe", "TickHealth", "TickPhases", "tick_once"]
+__all__ = [
+    "REAL_PHASES",
+    "ReconcileProbe",
+    "TickHealth",
+    "TickPhases",
+    "run_paced",
+    "tick_once",
+]

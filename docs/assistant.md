@@ -11,7 +11,7 @@ condition holds, so the list a session sees depends on the mode and the project.
 
 | Family | Tools | Available when |
 | --- | --- | --- |
-| `exec` | run Python and shell, read, write and edit files, fetch cluster files, dry-run a workflow | execution is active |
+| `exec` | run Python and shell, read, write and edit files, copy a knowledge card's analysis code into the project, fetch cluster files, dry-run a workflow | execution is active |
 | `runs` | start a run from a config, cancel a run, clone the workflow, read a run's status, monitor a run or clone | always |
 | `reports` | read, edit and save a report | always |
 | `charts` | create a chart | always |
@@ -52,13 +52,11 @@ writes the image into the project with Python, under `figures/`, and embeds it a
 relative path resolves against the report's project directory, and the image displays inline
 under the project's access rules. PNG, JPEG, GIF and WebP display; an SVG still downloads,
 and an absolute `https://` image renders as before. A missing file shows as a broken image
-with its caption.
+with its caption. The same line in a chat reply displays the image the same way.
 
-Files that live only on a compute cluster are visible to the assistant. It reads one of
-up to 1 MiB without asking, fetching it to the project on the way. Larger files and whole
-directories it fetches on purpose with `fetch_files`; a big fetch runs in the background
-and shows as `filling` with its progress, and `fetch_files` can first re-index the cluster
-listing.
+Files that live only on a compute cluster are visible to the assistant. It reads one
+without asking, fetching it to the hub on the way. Whole directories it fetches on purpose
+with `fetch_files`.
 
 ## Choosing the model
 

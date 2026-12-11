@@ -148,7 +148,7 @@ interface StampedFrame {
 }
 
 /** The view query's options, which the open's fetch must reuse or `fetchQuery` drops `merge`. */
-function sessionViewQuery(sessionId: string | undefined) {
+export function sessionViewQuery(sessionId: string | undefined) {
   return {
     queryKey: agentKeys.session(sessionId),
     queryFn: async ({ signal }: QueryFunctionContext) =>

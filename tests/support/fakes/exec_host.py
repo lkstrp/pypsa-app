@@ -7,7 +7,7 @@
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 import httpx
 
@@ -68,10 +68,17 @@ def exec_host_settings(
     *,
     runtime: Literal["unsafe-process", "microvm"] = "unsafe-process",
     secret: str = DEFAULT_SECRET,
+    **overrides: Any,
 ) -> ExecHostSettings:
-    """Host settings confining the app to `tmp_path` as its projects root."""
+    """Host settings confining the app to `tmp_path` as its projects root.
+
+    `overrides` are further settings fields, such as `idle_days`.
+    """
     return ExecHostSettings(
-        secret=secret, projects_root=str(tmp_path), EXEC_RUNTIME=runtime
+        secret=secret,
+        projects_root=str(tmp_path),
+        EXEC_RUNTIME=runtime,
+        **overrides,
     )
 
 

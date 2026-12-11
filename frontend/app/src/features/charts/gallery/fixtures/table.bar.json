@@ -14,7 +14,8 @@
    "series": null,
    "series_specs": {},
    "time": false,
-   "x": "technology"
+   "x": "technology",
+   "x_order": null
   },
   "kind": "table",
   "rows": [
@@ -34,6 +35,7 @@
  },
  "definition": {
   "facet": null,
+  "facet_axes": null,
   "files": [
    "costs.csv"
   ],

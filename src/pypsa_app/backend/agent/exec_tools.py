@@ -13,6 +13,14 @@ from pydantic import Field
 from pydantic_ai import ModelRetry, RunContext
 from pydantic_ai.toolsets import FunctionToolset
 
+from knowledge import Knowledge, KnowledgeError
+from knowledge.quantities import (
+    ANALYSIS_DIR,
+    EXTRACTION_FILE,
+    Quantity,
+    Recipe,
+    extraction_script,
+)
 from pypsa_app.backend.agent import calls, effects, family
 from pypsa_app.backend.agent.calls import CallError, CallRefusal
 from pypsa_app.backend.agent.deps import Exec, TurnDeps
@@ -341,12 +349,137 @@ async def edit_file(
     return await edit_file_impl(ctx.deps, path, old_string, new_string)
 
 
+def _recipes_for(
+    knowledge: Knowledge, asked: list[str], implied: tuple[str, ...]
+) -> tuple[list[Quantity], list[Recipe], list[str]]:
+    """The quantities to extract with their recipes, and the implied ones without.
+
+    `asked` ids must each have the model's recipe; `implied` ones (a script's own
+    list) are skipped when they have none. A recipe's `requires` come along.
+    """
+    recipes = {recipe.id: recipe for recipe in knowledge.recipes()}
+    wanted: list[str] = []
+    for slug in asked:
+        knowledge.quantity(slug)
+        if slug not in recipes:
+            msg = (
+                f"{knowledge.model or 'No model'} has no recipe for {slug}; "
+                "get_quantity says how a quantity is defined"
+            )
+            raise KnowledgeError(msg)
+        wanted.append(slug)
+    absent = [slug for slug in implied if slug not in recipes]
+    wanted.extend(slug for slug in implied if slug in recipes)
+    queue = list(wanted)
+    while queue:
+        slug = queue.pop()
+        needs = [n for n in recipes[slug].requires if n not in wanted]
+        gone = [n for n in needs if n not in recipes]
+        if gone:
+            msg = f"The recipe for {slug} requires {', '.join(gone)}, which has none"
+            raise KnowledgeError(msg)
+        wanted.extend(needs)
+        queue.extend(needs)
+    chosen = [recipe for slug, recipe in recipes.items() if slug in wanted]
+    quantities = [q for q in knowledge.quantities() if q.id in wanted]
+    return quantities, chosen, absent
+
+
+async def copy_analysis_code_impl(
+    deps: TurnDeps, method_id: str | None, quantity_ids: list[str]
+) -> dict[str, Any]:
+    """Write a method's program and the quantity extraction into the project."""
+    knowledge = deps.knowledge
+    if knowledge is None:
+        msg = "This turn has no knowledge base, so there is no card code to copy."
+        raise ModelRetry(msg)
+    if method_id is None and not quantity_ids:
+        msg = "Name a method, quantities or both."
+        raise ModelRetry(msg)
+    await _require_project_dir(deps)
+    files: dict[str, str] = {}
+    commands: list[str] = []
+    found: dict[str, Any] = {}
+    with family.model_facing():
+        script = None if method_id is None else knowledge.method_script(method_id)
+        if method_id is not None and script is None:
+            msg = f"The method {method_id} has no program; follow its card instead."
+            raise ModelRetry(msg)
+        quantities, recipes, absent = _recipes_for(
+            knowledge, quantity_ids, () if script is None else script.quantities
+        )
+        if recipes:
+            path = f"{ANALYSIS_DIR}/{EXTRACTION_FILE}"
+            files[path] = extraction_script(knowledge.driver(), recipes, quantities)
+            ids = ",".join(q.id for q in quantities)
+            commands.append(
+                f"python {path} --files <solved files or a glob> --quantities {ids}"
+            )
+            found["recipes"] = [
+                {"id": r.id, "how": r.how, "caveats": list(r.caveats)} for r in recipes
+            ]
+    if script is not None:
+        path = f"{ANALYSIS_DIR}/{script.file}"
+        files[path] = script.text
+        commands.append(
+            f"python {path} --quantities {ANALYSIS_DIR}/quantities "
+            f"--inputs {ANALYSIS_DIR}/inputs.json --out {ANALYSIS_DIR}/results"
+        )
+        found["inputs_file"] = f"{ANALYSIS_DIR}/inputs.json"
+        found["inputs"] = dict(script.inputs)
+    if absent:
+        found["no_recipe"] = absent
+        why = (
+            f"{knowledge.model} has no recipe for"
+            if knowledge.model
+            else "No model is bound, so there is no recipe for"
+        )
+        found["note"] = (
+            f"{why} {', '.join(absent)}; the program needs these tables under "
+            f"{ANALYSIS_DIR}/quantities."
+        )
+    written: list[dict[str, Any]] = []
+    for path, content in files.items():
+        if error := await _write(deps, path, content, "copy_analysis_code"):
+            return {"error": error, "written": written}
+        written.append({"path": path, "bytes_written": len(content.encode())})
+    return {"written": written, "commands": commands, **found}
+
+
+@effects.tool(toolset, touches=frozenset({"workdir"}))
+async def copy_analysis_code(
+    ctx: RunContext[TurnDeps],
+    method_id: str | None = None,
+    quantity_ids: list[str] | None = None,
+) -> dict[str, Any]:
+    """Copy the knowledge base's own analysis code into the project, unchanged.
+
+    With `method_id`, the method's program is written to `analysis/<file>` as
+    shipped, together with the extraction of the quantities it reads. With
+    `quantity_ids`, `analysis/extract_quantities.py` is written: the model's
+    driver and the recipe of each named quantity. Both may be given; the
+    extraction then covers the union.
+
+    `written` lists the files, `commands` the command line of each: run them
+    with `run_shell` as given, the extraction first. `recipes` says how each
+    quantity is read, with any `--arg key=value` its recipe needs on the
+    extraction's command line and the caveats to pass on with the numbers. The
+    program reads its settings from `inputs_file`, which you write from the
+    user's answers: `inputs` says which settings each answer's key sets, and
+    a setting left out keeps the program's default. Never retype or edit the
+    copied code; a number it does not compute is not part of the method.
+
+    Args:
+        method_id: A method whose `get_method` result carries `script`.
+        quantity_ids: Quantity ids, as a topic card or `find_runs` names them.
+    """
+    return await copy_analysis_code_impl(ctx.deps, method_id, quantity_ids or [])
+
+
 def _fetched_line(f: agent_files.FetchedPath) -> str:
     line = f"{f.path}: {f.state}, {f.files} files"
     if f.size is not None:
         line += f", {f.size} bytes"
-    if f.bytes_total is not None:
-        line += f", {f.bytes_done}/{f.bytes_total} bytes fetched"
     if f.detail:
         line += f" ({f.detail})"
     return line
@@ -356,22 +489,17 @@ def _fetched_line(f: agent_files.FetchedPath) -> str:
 async def fetch_files(
     ctx: RunContext[TurnDeps],
     paths: Annotated[list[str], Field(max_length=agent_files.MAX_FETCH_PATHS)],
-    refresh: bool = False,  # noqa: FBT001, FBT002 a tool argument
 ) -> str:
-    """Bring cluster-only files to the project dir, one line per path.
+    """Bring cluster-only files into the hub tier, one line per path.
 
     A path is a file or a directory. A directory reports its file count, the size
-    sum and its worst state: live, too_large, filling, remote, missing, fetched,
-    present. Large fetches run in the background and report filling with progress, so
-    call again to check. Set refresh to re-index the cluster listing first.
+    sum and its worst state: live, missing, present.
     """
     surface, _ = await _require_project_dir(ctx.deps)
     try:
         fetched = await calls.acall(
             ctx.deps,
-            lambda db, access: agent_files.fetch_project_files(
-                db, access, paths, refresh
-            ),
+            lambda db, access: agent_files.fetch_project_files(db, access, paths),
             action="fetch_files",
         )
     except CallRefusal as e:

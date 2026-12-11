@@ -49,11 +49,6 @@ describe("compileSankey", () => {
       rich: { amount: { fontSize: 9.5, color: theme.muted } },
     })
     expect(series.labelLayout).toEqual({ hideOverlap: true })
-    expect(series.emphasis?.label).toMatchObject({
-      backgroundColor: theme.surface,
-      borderColor: theme.ink,
-      padding: [2, 5],
-    })
     expect(height).toBe(300)
     expect(series.data?.map((node) => node.name)).toEqual([
       "wind",
@@ -118,6 +113,23 @@ describe("compileSankey", () => {
       AC: half,
       "AC load": half,
       "battery net charge": half,
+    })
+  })
+
+  it("draws a hover card only where the label is clipped, not fitted to a width", () => {
+    // A fitted label keeps its width when hovered: a card there would span the column pitch.
+    const [fitted] = seriesOf(compileChart(payload, compileOptions(payload, false)).option)
+    if (fitted?.type !== "sankey") throw new Error("expected a sankey series")
+    expect(fitted.label?.width).toBeGreaterThan(0)
+    expect(fitted.emphasis).toEqual({ focus: "adjacency" })
+    const narrow = { ...compileOptions(payload, false), width: 120 }
+    const [clipped] = seriesOf(compileChart(payload, narrow).option)
+    if (clipped?.type !== "sankey") throw new Error("expected a sankey series")
+    expect(clipped.label?.width).toBeUndefined()
+    expect(clipped.emphasis?.label).toMatchObject({
+      backgroundColor: chartTheme(false).surface,
+      borderColor: chartTheme(false).ink,
+      padding: [2, 5],
     })
   })
 

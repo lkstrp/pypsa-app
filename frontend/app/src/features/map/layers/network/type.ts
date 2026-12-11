@@ -5,7 +5,7 @@ import {
   componentDataQuery,
   mapGeoQuery,
   mapSnapshotsQuery,
-  mapSourcesQuery,
+  networkMapSourcesQuery,
   mapValuesQuery,
   networkDetailQuery,
 } from "@/lib/api/queries"
@@ -15,9 +15,17 @@ import type {
   MapSourcesResponse,
   SourceValuesResponse,
 } from "@/lib/api/types"
+import { isNotFound } from "@/lib/api/errors"
 import { buildCarrierMap, carrierColor, carrierName } from "@/lib/registry/carriers"
 import { axisOf } from "../../clock/axis"
-import type { BuildContext, BuiltLayer, FrameContext, FrameQuery, LayerType } from "../contract"
+import type {
+  BuildContext,
+  BuiltLayer,
+  FrameContext,
+  FrameQuery,
+  LayerLoad,
+  LayerType,
+} from "../contract"
 import type { LayerLegend } from "../presentation"
 import { networkSource } from "../source"
 import { CHANNELS, encodingOf } from "./encoding"
@@ -38,6 +46,7 @@ export { networkParams, type NetworkParams }
 export interface NetworkQuery {
   projectId: string
   path: string
+  /** The record version the geometry was read from, so values never pair with another version's geometry. */
   version: string | null
   carrier: string
 }
@@ -205,6 +214,7 @@ export const networkType: LayerType<NetworkParams, NetworkData, SourceValuesResp
   label: "Network",
   source: networkSource,
   params: networkParams,
+  accepts: (source) => source.kind === "network",
   load: (source, params, ctx) => {
     const projectId = ctx.projectId
     const path = source.path
@@ -212,11 +222,16 @@ export const networkType: LayerType<NetworkParams, NetworkData, SourceValuesResp
     const carrier = params.carrier
     return {
       queryKey: ["network-data", projectId, path, version, "map-layer", carrier],
-      queryFn: async ({ client }): Promise<NetworkData> => {
-        // Geo is the only required read.
-        const geoRead = client.fetchQuery(mapGeoQuery(projectId, path, version, carrier))
+      queryFn: async ({ client }): Promise<LayerLoad<NetworkData>> => {
+        // A 404 on geo, the only required read, means the network is gone.
+        const geoRead = client
+          .fetchQuery(mapGeoQuery(projectId, path, version, carrier))
+          .catch((error: unknown) => {
+            if (isNotFound(error)) return null
+            throw error
+          })
         const rest = Promise.allSettled([
-          client.fetchQuery(mapSourcesQuery(projectId, path, version, carrier)),
+          client.fetchQuery(networkMapSourcesQuery(projectId, path, version, carrier)),
           client.fetchQuery(mapSnapshotsQuery(projectId, path, version)),
           client.fetchQuery(networkDetailQuery(projectId, path, version)),
           client.fetchQuery(
@@ -224,13 +239,15 @@ export const networkType: LayerType<NetworkParams, NetworkData, SourceValuesResp
           ),
         ])
         const geo = await geoRead
+        if (!geo) return { state: "missing", path }
         const [sourcesRead, snapshotsRead, detailRead, tableRead] = await rest
         const sources = sourcesRead.status === "fulfilled" ? sourcesRead.value : NO_SOURCES
         const snapshots = snapshotsRead.status === "fulfilled" ? snapshotsRead.value : NO_SNAPSHOTS
         const detail = detailRead.status === "fulfilled" ? detailRead.value : undefined
         const table = tableRead.status === "fulfilled" ? tableRead.value : undefined
         const map = buildCarrierMap(detail, table)
-        return {
+        // The record version is the network's hash: a re-run or re-upload moves it.
+        const data: NetworkData = {
           geo,
           sources,
           snapshots,
@@ -238,8 +255,9 @@ export const networkType: LayerType<NetworkParams, NetworkData, SourceValuesResp
             colorFor: (name, isDark) => carrierColor(name ?? "unknown", map, isDark),
             nameFor: (name) => carrierName(name, map),
           },
-          query: { projectId, path, version, carrier },
+          query: { projectId, path, version: geo.version, carrier },
         }
+        return { state: "ready", hash: version ?? "", data }
       },
     }
   },

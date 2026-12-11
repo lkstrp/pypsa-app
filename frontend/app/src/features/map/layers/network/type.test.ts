@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest"
 import type { MapGeoResponse, MapSnapshotsResponse, MapSourcesResponse } from "@/lib/api/types"
 import type { SourceEntry } from "@/lib/api/types"
-import type { LayerInstance, LayerState } from "../contract"
+import { ApiError } from "@/lib/api/errors"
+import type { LayerInstance, LayerLoad, LayerState } from "../contract"
 import { LAYER_TYPES } from "../registry"
 import { resolveLayers, routeHover } from "../resolve"
 import { encodingOf } from "./encoding"
@@ -10,6 +11,7 @@ import { networkType, type NetworkData } from "./type"
 
 function geoOf(names: string[]): MapGeoResponse {
   return {
+    version: "v1",
     carrier: "AC",
     carriers: [],
     conversions: {},
@@ -88,7 +90,7 @@ const inst = (id: string, path: string): LayerInstance<NetworkParams> => ({
   params: networkParams.parse({}),
   visible: true,
 })
-const ready = (data: NetworkData): LayerState<unknown> => ({ kind: "ready", data })
+const ready = (data: NetworkData): LayerState<unknown> => ({ kind: "ready", hash: "v1", data })
 const ctx = {
   isDark: false,
   times: {},
@@ -280,10 +282,36 @@ describe("network layer type", () => {
       projectId: "p",
       version: null,
     } as never)
-    const data = (await (query.queryFn as (a: unknown) => Promise<NetworkData>)({
+    const load = (await (query.queryFn as (a: unknown) => Promise<LayerLoad<NetworkData>>)({
       client,
-    })) as NetworkData
+    })) as Extract<LayerLoad<NetworkData>, { state: "ready" }>
+    const { data } = load
     expect(data.carriers.colorFor("", false)).not.toBe(data.carriers.colorFor("unknown", false))
+  })
+
+  it("answers missing when the geometry read is a 404, and hashes by the record version", async () => {
+    const geo = { carrier: "AC", carriers: ["AC"], locations: { name: [], x: [], y: [] } }
+    const load = (fetchQuery: (q: { queryKey: readonly unknown[] }) => Promise<unknown>) =>
+      (
+        networkType.load({ kind: "network", path: "n.nc" } as never, { carrier: "" } as never, {
+          projectId: "p",
+          version: "v7",
+        }) as unknown as {
+          queryFn: (c: { client: { fetchQuery: typeof fetchQuery } }) => Promise<unknown>
+        }
+      ).queryFn({ client: { fetchQuery } })
+    await expect(
+      load(async (q) => {
+        if (JSON.stringify(q.queryKey).includes("geo")) throw new ApiError(404, "gone")
+        return {}
+      }),
+    ).resolves.toEqual({ state: "missing", path: "n.nc" })
+    await expect(
+      load(async (q) => {
+        if (JSON.stringify(q.queryKey).includes("geo")) return geo
+        throw new Error("only the geometry answers")
+      }),
+    ).resolves.toMatchObject({ state: "ready", hash: "v7" })
   })
 
   it("still loads the geometry when only the carrier metadata read fails", async () => {
@@ -299,7 +327,28 @@ describe("network layer type", () => {
       { kind: "network", path: "n.nc" } as never,
       { carrier: "" } as never,
       { projectId: "p", version: undefined },
-    ) as unknown as { queryFn: (c: { client: typeof client }) => Promise<{ geo: unknown }> }
-    await expect(opts.queryFn({ client })).resolves.toMatchObject({ geo })
+    ) as unknown as {
+      queryFn: (c: { client: typeof client }) => Promise<LayerLoad<{ geo: unknown }>>
+    }
+    await expect(opts.queryFn({ client })).resolves.toMatchObject({ state: "ready", data: { geo } })
+  })
+
+  it("keys its value frames on the record version the geometry was read from", async () => {
+    const client = {
+      fetchQuery: async (q: { queryKey: readonly unknown[] }) => {
+        if (q.queryKey.includes("map-geo")) return { ...geoOf(["a"]), version: "geo-read" }
+        throw new Error("not under test")
+      },
+    }
+    const opts = networkType.load(
+      { kind: "network", path: "n.nc" } as never,
+      { carrier: "AC" } as never,
+      { projectId: "p", version: "board-hash" },
+    ) as unknown as {
+      queryFn: (c: { client: typeof client }) => Promise<LayerLoad<NetworkData>>
+    }
+    const load = await opts.queryFn({ client })
+    if (load.state !== "ready") throw new Error(`expected a ready load, got ${load.state}`)
+    expect(load.data.query.version).toBe("geo-read")
   })
 })

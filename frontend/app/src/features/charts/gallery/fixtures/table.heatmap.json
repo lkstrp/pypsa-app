@@ -15,7 +15,8 @@
    "series": "technology",
    "series_specs": {},
    "time": false,
-   "x": "year"
+   "x": "year",
+   "x_order": null
   },
   "kind": "table",
   "rows": [
@@ -68,6 +69,7 @@
  },
  "definition": {
   "facet": null,
+  "facet_axes": null,
   "files": [
    "costs.csv"
   ],

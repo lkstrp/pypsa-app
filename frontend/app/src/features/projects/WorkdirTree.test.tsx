@@ -31,8 +31,6 @@ const file = (path: string, size: number, extra: Partial<WorkdirEntry> = {}): Wo
   path,
   kind: "file",
   size,
-  state: "present",
-  source: null,
   ...extra,
 })
 
@@ -41,8 +39,6 @@ const dir = (path: string, extra: Partial<WorkdirEntry> = {}): WorkdirEntry => (
   path,
   kind: "dir",
   size: null,
-  state: "present",
-  source: null,
   ...extra,
 })
 
@@ -154,38 +150,20 @@ describe("WorkdirTree", () => {
     expect(dirRequests("results")).toHaveLength(resultsBefore)
   })
 
-  it("shows bytes done over total with a bar on a filling file", async () => {
-    routeDirs({
-      "": [
-        file("base.nc", 4096, { state: "filling", bytes_done: 1024, bytes_total: 4096 }),
-        file("config.yaml", 100),
-      ],
-    })
+  it("renders a lazily linked file as an ordinary file, with no fill bar", async () => {
+    routeDirs({ "": [file("base.nc", 4096), file("config.yaml", 100)] })
     mount()
 
     const row = await screen.findByTitle("base.nc")
-    expect(within(row).getByText("1.0 KB / 4.0 KB")).toBeInTheDocument()
-    expect(within(row).getByRole("progressbar")).toBeInTheDocument()
-    expect(within(screen.getByTitle("config.yaml")).queryByRole("progressbar")).toBeNull()
+    expect(within(row).getByText("4.0 KB")).toBeInTheDocument()
+    expect(screen.queryByRole("progressbar")).toBeNull()
   })
 
-  it("polls a non-live listing while it holds a filling file, and stops once it lands", async () => {
+  it("polls a non-live listing never", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
-    const listing = {
-      "": [file("base.nc", 4096, { state: "filling", bytes_done: 1024, bytes_total: 4096 })],
-    }
-    routeDirs(listing)
+    routeDirs({ "": [file("base.nc", 4096)] })
     mount()
-    await screen.findByRole("progressbar")
-
-    const before = dirRequests("").length
-    await vi.advanceTimersByTimeAsync(5000)
-    expect(dirRequests("").length).toBeGreaterThan(before)
-
-    listing[""] = [file("base.nc", 4096)]
-    await vi.advanceTimersByTimeAsync(5000)
-    await vi.waitFor(() => expect(screen.queryByRole("progressbar")).toBeNull())
-    expect(within(screen.getByTitle("base.nc")).getByText("4.0 KB")).toBeInTheDocument()
+    await screen.findByText("base.nc")
 
     const settled = dirRequests("").length
     await vi.advanceTimersByTimeAsync(15000)
@@ -290,76 +268,53 @@ describe("WorkdirTree", () => {
 })
 
 describe("WorkdirTree downloads", () => {
-  const REMOTE = file("base.nc", 4096, { state: "remote", source: "cluster" })
-
-  it("downloads a present file through its plain link, with no check in front", async () => {
+  it("starts the browser download of a file once the check succeeds", async () => {
     routeDirs({ "": [file("config.yaml", 100)] })
+    routeDownload("config.yaml", {}, 200)
     mount()
     await screen.findByText("config.yaml")
 
-    await userEvent.click(
-      within(screen.getByTitle("config.yaml")).getByRole("button", { name: /actions/i }),
-    )
-    const item = await screen.findByRole("menuitem", { name: /^download$/i })
+    await clickDownload("config.yaml")
 
-    expect(item).toHaveAttribute("href", `${WORKDIR}/config.yaml`)
-    expect(item).toHaveAttribute("download")
-    expect(downloadRequests("config.yaml")).toHaveLength(0)
+    await vi.waitFor(() => expect(anchorClicks).toEqual([`${WORKDIR}/config.yaml`]))
+    expect(downloadRequests("config.yaml")).toHaveLength(1)
   })
 
-  it("starts the browser download of a remote file once the door says it is servable", async () => {
-    routeDirs({ "": [REMOTE] })
-    routeDownload("base.nc", {}, 200)
+  it("shows the server's detail under a file whose check fails", async () => {
+    const detail =
+      "The cluster that holds this file is unreachable; open it again once the cluster is back"
+    routeDirs({ "": [file("config.yaml", 100)] })
+    routeDownload("config.yaml", { detail }, 503)
     mount()
-    await screen.findByText("base.nc")
+    await screen.findByText("config.yaml")
 
-    await clickDownload("base.nc")
+    await clickDownload("config.yaml")
 
-    await vi.waitFor(() => expect(anchorClicks).toEqual([`${WORKDIR}/base.nc`]))
-    expect(downloadRequests("base.nc")).toHaveLength(1)
-    expect(screen.queryByRole("alert")).toBeNull()
-  })
-
-  it("says a background fetch started on a filling answer, and refetches the listing", async () => {
-    routeDirs({ "": [REMOTE, file("config.yaml", 100)] })
-    routeDownload(
-      "base.nc",
-      { detail: "filling", state: "filling", code: "filling", size: 4096, bytes_done: 0 },
-      409,
-    )
-    mount()
-    await screen.findByText("base.nc")
-    const before = dirRequests("").length
-
-    await clickDownload("base.nc")
-
-    const alert = await screen.findByRole("alert")
-    expect(alert).toHaveTextContent("Fetching to the hub in the background (4.0 KB).")
-    expect(screen.getByTitle("base.nc").nextElementSibling).toBe(alert)
-    await vi.waitFor(() => expect(dirRequests("").length).toBeGreaterThan(before))
+    expect(await screen.findByRole("alert")).toHaveTextContent(detail)
     expect(anchorClicks).toEqual([])
   })
 
-  it("says a file above the cap is too large, with its size", async () => {
-    routeDirs({ "": [REMOTE] })
-    routeDownload("base.nc", { detail: "too large", state: "too_large", size: 3 * 1024 ** 3 }, 413)
+  it("shows a gone file's detail and refetches the listing", async () => {
+    const detail = "This file is no longer on the cluster; the next run retrieves it again"
+    routeDirs({ "": [file("config.yaml", 100)] })
+    routeDownload("config.yaml", { detail, code: "BLOB_GONE" }, 404)
     mount()
-    await screen.findByText("base.nc")
+    await screen.findByText("config.yaml")
+    const before = dirRequests("").length
 
-    await clickDownload("base.nc")
+    await clickDownload("config.yaml")
 
-    expect(await screen.findByRole("alert")).toHaveTextContent(
-      "Too large to bring to the hub (3.0 GB).",
-    )
+    expect(await screen.findByRole("alert")).toHaveTextContent(detail)
+    await vi.waitFor(() => expect(dirRequests("").length).toBeGreaterThan(before))
   })
 
   it("says a run is in progress during a live run, linking to the run", async () => {
-    routeDirs({ "": [REMOTE] })
-    routeDownload("base.nc", { detail: "live", state: "live", run_id: "run-7" }, 409)
+    routeDirs({ "": [dir("results")] })
+    routeDownload("results", { detail: "live", state: "live", run_id: "run-7" }, 409)
     mount()
-    await screen.findByText("base.nc")
+    await screen.findByText("results")
 
-    await clickDownload("base.nc")
+    await clickDownload("results", /download folder/i)
 
     const alert = await screen.findByRole("alert")
     expect(alert).toHaveTextContent("A run is in progress.")
@@ -369,58 +324,45 @@ describe("WorkdirTree downloads", () => {
     )
   })
 
-  it("says a missing file is gone, and refetches the listing", async () => {
-    routeDirs({ "": [REMOTE] })
-    routeDownload("base.nc", { detail: "missing", state: "missing" }, 404)
+  it("says a missing folder is gone, and refetches the listing", async () => {
+    routeDirs({ "": [dir("results")] })
+    routeDownload("results", { detail: "missing", state: "missing" }, 404)
     mount()
-    await screen.findByText("base.nc")
+    await screen.findByText("results")
     const before = dirRequests("").length
 
-    await clickDownload("base.nc")
+    await clickDownload("results", /download folder/i)
 
     expect(await screen.findByRole("alert")).toHaveTextContent("No longer available.")
     await vi.waitFor(() => expect(dirRequests("").length).toBeGreaterThan(before))
   })
 
-  it("keeps the missing answer once the refetched listing drops the file", async () => {
-    const listing = { "": [REMOTE, file("config.yaml", 100)] }
+  it("keeps the missing answer once the refetched listing drops the folder", async () => {
+    const listing = { "": [dir("results"), file("config.yaml", 100)] }
     routeDirs(listing)
-    routeDownload("base.nc", { detail: "missing", state: "missing" }, 404)
+    routeDownload("results", { detail: "missing", state: "missing" }, 404)
     mount()
-    await screen.findByText("base.nc")
+    await screen.findByText("results")
     listing[""] = [file("config.yaml", 100)]
 
-    await clickDownload("base.nc")
+    await clickDownload("results", /download folder/i)
 
-    await vi.waitFor(() => expect(screen.queryByTitle("base.nc")).toBeNull())
-    expect(screen.getByRole("alert")).toHaveTextContent("base.nc is no longer available.")
+    await vi.waitFor(() => expect(screen.queryByTitle("results")).toBeNull())
+    expect(screen.getByRole("alert")).toHaveTextContent("results is no longer available.")
   })
 
-  it("says a remote answer is not on the hub yet", async () => {
-    routeDirs({ "": [REMOTE] })
-    routeDownload("base.nc", { detail: "remote", state: "remote", size: 4096 }, 409)
+  it("clears an answer when another folder is downloaded", async () => {
+    routeDirs({ "": [dir("results"), dir("other")] })
+    routeDownload("results", { detail: "live", state: "live" }, 409)
+    routeDownload("other", {}, 200)
     mount()
-    await screen.findByText("base.nc")
+    await screen.findByText("results")
 
-    await clickDownload("base.nc")
-
-    expect(await screen.findByRole("alert")).toHaveTextContent("Not on the hub yet.")
-  })
-
-  it("clears an answer when another file is downloaded", async () => {
-    routeDirs({
-      "": [REMOTE, file("other.nc", 10, { state: "remote" })],
-    })
-    routeDownload("base.nc", { detail: "remote", state: "remote" }, 409)
-    routeDownload("other.nc", {}, 200)
-    mount()
-    await screen.findByText("base.nc")
-
-    await clickDownload("base.nc")
+    await clickDownload("results", /download folder/i)
     await screen.findByRole("alert")
-    await clickDownload("other.nc")
+    await clickDownload("other", /download folder/i)
 
-    await vi.waitFor(() => expect(anchorClicks).toEqual([`${WORKDIR}/other.nc`]))
+    await vi.waitFor(() => expect(anchorClicks).toEqual([`${WORKDIR}/other`]))
     expect(screen.queryByRole("alert")).toBeNull()
   })
 })
@@ -435,19 +377,6 @@ describe("WorkdirTree folder downloads", () => {
     await clickDownload("results", /download folder/i)
 
     await vi.waitFor(() => expect(anchorClicks).toEqual([`${WORKDIR}/results`]))
-  })
-
-  it("says a folder is too large with its total size, and to take its files one by one", async () => {
-    routeDirs({ "": [dir("results", { state: "remote" })] })
-    routeDownload("results", { detail: "too large", state: "too_large", size: 5 * 1024 ** 3 }, 413)
-    mount()
-    await screen.findByText("results")
-
-    await clickDownload("results", /download folder/i)
-
-    expect(await screen.findByRole("alert")).toHaveTextContent(
-      "Too large to bring to the hub (5.0 GB). Download its files one by one.",
-    )
   })
 
   it("opening the folder menu does not expand the folder", async () => {
@@ -467,18 +396,18 @@ describe("WorkdirTree folder downloads", () => {
   it("collapsing a folder removes the answer on a row inside it", async () => {
     routeDirs({
       "": [dir("results")],
-      results: [file("results/base.nc", 2048, { state: "remote" })],
+      results: [dir("results/inner")],
     })
-    routeDownload("results/base.nc", { detail: "remote", state: "remote" }, 409)
+    routeDownload("results/inner", { detail: "live", state: "live" }, 409)
     mount()
     await userEvent.click(await screen.findByText("results"))
-    await screen.findByText("base.nc")
+    await screen.findByText("inner")
 
-    await clickDownload("results/base.nc")
+    await clickDownload("results/inner", /download folder/i)
     await screen.findByRole("alert")
     await userEvent.click(screen.getByText("results"))
     await userEvent.click(screen.getByText("results"))
-    await screen.findByText("base.nc")
+    await screen.findByText("inner")
 
     expect(screen.queryByRole("alert")).toBeNull()
   })

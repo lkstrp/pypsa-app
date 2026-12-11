@@ -14,8 +14,7 @@ import pytest
 from pypsa_app.backend.database import new_session
 from pypsa_app.backend.models import Project, Run, RunStatus
 from pypsa_app.backend.services.projects import publish as hub
-from pypsa_app.backend.workdir.manifest import link_hash
-from pypsa_app.backend.workdir.paths import project_dir, store_dir
+from pypsa_app.backend.workdir.paths import local_store, project_dir, store_dir
 from runner.plugin.pypsa_app_snapshot.walk import WALK_STATE, tier_object
 from runner.sitetier import tier_root
 from tests.support.git import git
@@ -73,7 +72,7 @@ def test_a_deleted_workdir_is_rebuilt_with_link_mtimes_and_git_refs(world) -> No
     assert (root / "results/net.nc").read_bytes() == b"netcdf" * 100
     assert (root / "results/net.nc").is_symlink()
     assert (root / "results/net.nc").lstat().st_mtime_ns == 1_600_000_000 * 10**9
-    assert link_hash(root / "results/net.nc") is not None
+    assert (root / "results/net.nc").readlink().name
     assert git("rev-parse", "HEAD", cwd=root) == head
     assert git("rev-parse", "refs/pypsa-app/anchor-1", cwd=root) == head
 
@@ -178,17 +177,6 @@ def test_a_live_run_keeps_the_workdir_but_its_own_entry_may_rebuild(world) -> No
     assert (root / "a.txt").read_bytes() == b"a"
 
 
-def test_a_registered_project_is_never_rebuilt(world) -> None:
-    db, project = world
-    put_file(project, "a.txt", b"a")
-    _publish(db, project)
-    shutil.rmtree(project_dir(project))
-    project.path = "/somewhere"
-    db.commit()
-
-    assert hub.ensure_current(project.id) is None
-
-
 def _lazy_world(world, monkeypatch: pytest.MonkeyPatch):
     db, project = world
     settings_override(mode="server", store_lazy_min_bytes=100)
@@ -235,7 +223,7 @@ def test_fetch_into_tier_fetches_once_and_returns_the_object(
 ) -> None:
     project, root, _v = _lazy_world(world, monkeypatch)
     hub.ensure_current(project.id)
-    digest = link_hash(root / "big.nc")
+    digest = (root / "big.nc").readlink().name
 
     path = hub.fetch_into_tier(digest, 500)
 
@@ -256,6 +244,88 @@ def test_eager_fills_dangling_links_at_the_current_version(
 
     assert (root / "big.nc").read_bytes() == b"b" * 500
     assert hub.ensure_current(project.id, eager=True) is None
+
+
+@pytest.mark.parametrize("settings_overrides", [{"mode": "local"}])
+def test_local_ensure_current_links_large_rows_and_copies_small_ones(
+    store_env,
+) -> None:
+    db, _user, project = store_env
+    settings_override(store_lazy_min_bytes=100)
+    root = project_dir(project)
+    put_file(project, "big.nc", b"b" * 500)
+    put_file(project, "small.nc", b"s" * 10)
+    _publish(db, project)
+    shutil.rmtree(root)
+
+    assert hub.ensure_current(project.id) is not None
+
+    assert (root / "big.nc").is_symlink()
+    assert (root / "big.nc").read_bytes() == b"b" * 500
+    assert not (root / "small.nc").is_symlink()
+    assert (root / "small.nc").read_bytes() == b"s" * 10
+
+
+@pytest.mark.parametrize("settings_overrides", [{"mode": "local"}])
+def test_a_registered_project_gets_copies_and_no_link_for_a_missing_retrieved_blob(
+    registered_env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db, _user, project = registered_env
+    settings_override(store_lazy_min_bytes=100)
+    project.model_id = "pypsa-eur"
+    db.commit()
+    root = project_dir(project)
+    put_file(project, "big.nc", b"b" * 500)
+    cutout = put_file(project, "cutouts/c.nc", b"c" * 500)
+    _publish(db, project)
+    local_store().local_path(hashlib.sha256(b"c" * 500).hexdigest()).unlink()
+    (root / "big.nc").unlink()
+    cutout.unlink()
+    hub._write_marker(root, 0)
+
+    assert hub.ensure_current(project.id) is not None
+
+    assert not (root / "big.nc").is_symlink()
+    assert (root / "big.nc").read_bytes() == b"b" * 500
+    assert not (root / "cutouts" / "c.nc").is_symlink()
+    assert not (root / "cutouts" / "c.nc").exists()
+
+
+def test_a_registered_git_directory_keeps_its_refs_and_head(
+    registered_env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db, _user, project = registered_env
+    root = project_dir(project)
+    _init_repo(project)
+    _publish(db, project)
+    git("checkout", "-q", "-b", "mine", cwd=root)
+    git("update-ref", "-d", "refs/pypsa-app/anchor-1", cwd=root)
+    head = git("rev-parse", "HEAD", cwd=root)
+    refs = git("for-each-ref", cwd=root)
+    hub._write_marker(root, 0)
+
+    assert hub.ensure_current(project.id) is not None
+
+    assert git("symbolic-ref", "HEAD", cwd=root).strip() == "refs/heads/mine"
+    assert git("rev-parse", "HEAD", cwd=root) == head
+    assert git("for-each-ref", cwd=root) == refs
+
+
+def test_a_bucket_eager_materialise_fills_retrieved_rows(
+    world, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db, project = world
+    settings_override(mode="server", store_lazy_min_bytes=100)
+    project.model_id = "pypsa-eur"
+    db.commit()
+    root = project_dir(project)
+    put_file(project, "cutouts/c.nc", b"c" * 500)
+    _publish(db, project)
+    shutil.rmtree(root)
+
+    assert hub.ensure_current(project.id, eager=True) is not None
+
+    assert (root / "cutouts" / "c.nc").read_bytes() == b"c" * 500
 
 
 def _tree_state(root) -> dict[str, tuple[int, int, int]]:

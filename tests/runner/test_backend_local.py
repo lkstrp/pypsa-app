@@ -23,7 +23,7 @@ from runner.config import RunnerConfig
 from runner.envstore import EnvStore
 from runner.errors import LaunchError, WorkdirBusyError
 from runner.events import JobStarted, WorkflowStarted, parse_events
-from runner.models import JobCreate, JobStatusResponse
+from runner.models import JobCreate, JobStatusResponse, SiteStore
 from runner.pixi import PixiLayout
 from runner.plugin import LOGGER_PACKAGE, STORAGE_PACKAGE, plugin_files
 from runner.runstate import REASON_NEVER_STARTED
@@ -188,7 +188,9 @@ class TestCreate:
     async def test_app_dir_configfile_is_staged_into_the_control_dir(
         self, workdir: Path, pixi_dir: Path
     ) -> None:
-        source = workdir / control.APP_DIR / "sessions" / "s1" / "config.yaml"
+        source = (
+            workdir / control.APP_DIR / "sessions" / "s1" / "runs" / "1" / "config.yaml"
+        )
         source.parent.mkdir(parents=True)
         source.write_text("fail: false\n")
         pixi = write_fake_pixi(pixi_dir)
@@ -198,7 +200,7 @@ class TestCreate:
             JOB_ID,
             JobCreate(
                 workdir_path=str(workdir),
-                configfile=".pypsa-app/sessions/s1/config.yaml",
+                configfile=".pypsa-app/sessions/s1/runs/1/config.yaml",
             ),
         )
 
@@ -234,7 +236,7 @@ class TestCreate:
                 JOB_ID,
                 JobCreate(
                     workdir_path=str(workdir),
-                    configfile=".pypsa-app/sessions/s1/config.yaml",
+                    configfile=".pypsa-app/sessions/s1/runs/1/config.yaml",
                 ),
             )
         assert not (_control_dir(workdir) / control.RUN_SCRIPT).exists()
@@ -551,6 +553,24 @@ class TestStoreToken:
         run_sh = (_control_dir(workdir) / control.RUN_SCRIPT).read_text()
         assert "pypsa-app://h" in run_sh
         assert "s3cret" not in run_sh
+
+    async def test_no_token_file_for_an_ssh_courier(
+        self, workdir: Path, pixi_dir: Path
+    ) -> None:
+        pixi = write_fake_pixi(pixi_dir, sleep=0.2)
+        backend = _backend(pixi, site_tier=str(workdir.parent / "cache"))
+
+        await backend.create(
+            JOB_ID,
+            JobCreate(
+                workdir_path=str(workdir),
+                store_token="s3cret",
+                store_host="h",
+                site_store=SiteStore(project_id="p", courier="ssh"),
+            ),
+        )
+
+        assert not (_control_dir(workdir) / control.STORE_TOKEN_FILE).exists()
 
     async def test_no_token_file_without_a_token(
         self, workdir: Path, pixi_dir: Path

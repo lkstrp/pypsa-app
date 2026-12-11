@@ -5,15 +5,12 @@ import { redirectOnUnauthorized } from "./client"
 /** The door's error body, typed here because the OpenAPI schema omits it. */
 export interface DoorErrorBody {
   detail: string
-  /** Branch on this, not on `code`, which only a fill sets. */
+  /** Branch on this, not on `code`. */
   state: string
   /** The file the answer is about, on a chart render's refusal. */
   path?: string | null
   size?: number | null
-  source?: string | null
   run_id?: string | null
-  bytes_done?: number | null
-  bytes_total?: number | null
   code?: string | null
 }
 
@@ -21,6 +18,19 @@ export type DownloadCheck = { ok: true } | { ok: false; status: number; body: Do
 
 export const workdirDownloadHref = (projectId: string, path: string) =>
   `/api/v1/projects/${projectId}/workdir/${encodeUrlPath(path)}`
+
+const SCHEME = /^[a-z][a-z0-9+.-]*:/i
+
+/** Where an image written as a path in the project workdir, such as `figures/x.png`, loads
+ * from: the workdir route, which serves raster images inline. A `src` that is no such path
+ * (`..`, a leading slash, a scheme) stays as written and finds nothing there; the server's
+ * path containment is the real guard either way. */
+export function workdirImageSrc(src: string, projectId: string | null | undefined): string {
+  if (!projectId || !src) return src
+  if (SCHEME.test(src) || /^[/#?]/.test(src)) return src
+  if (src.split("/").includes("..")) return src
+  return workdirDownloadHref(projectId, src)
+}
 
 /** Ask the door for `path`, aborting a 2xx before its body so nothing loads into memory. */
 export async function checkWorkdirDownload(

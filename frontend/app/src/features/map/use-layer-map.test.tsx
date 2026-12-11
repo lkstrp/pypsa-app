@@ -17,6 +17,7 @@ const registry = createRegistry([{ ...networkType, frames: undefined } as never]
 
 function geoOf(names: string[]): MapGeoResponse {
   return {
+    version: "v1",
     carrier: "AC",
     carriers: [],
     conversions: {},
@@ -100,8 +101,8 @@ const inst = (id: string, visible = true): LayerInstance<NetworkParams> => ({
 
 // B's axis runs 00:00-02:00, an hour before A's 01:00-03:00.
 const preloaded: Record<string, LayerState<unknown>> = {
-  A: { kind: "ready", data: dataOf(["A1", "A2"], hourly(1, 3)) },
-  B: { kind: "ready", data: dataOf(["B1", "B2"], hourly(0, 3)) },
+  A: { kind: "ready", hash: "h", data: dataOf(["A1", "A2"], hourly(1, 3)) },
+  B: { kind: "ready", hash: "h", data: dataOf(["B1", "B2"], hourly(0, 3)) },
 }
 const A_LAST = Date.parse("2030-01-01T03:00:00Z")
 

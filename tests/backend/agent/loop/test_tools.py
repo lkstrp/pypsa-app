@@ -265,7 +265,6 @@ async def test_run_config_passes_the_route_kwargs(
         "configfile": "config.yaml",
         "targets": None,
         "snakemake_args": None,
-        "pull": None,
         "backend": None,
     }
 

@@ -1,5 +1,5 @@
-"""`Executor` fakes: one that records every `Call`, one that is always busy, one
-that holds a VM cap slot per call."""
+"""`Executor` fakes: one that records every `Call`, one that raises a given error
+(and its always-busy specialisation), one that holds a VM cap slot per call."""
 
 from __future__ import annotations
 
@@ -50,14 +50,24 @@ class RecordingExecutor:
         yield self.result
 
 
-class BusyExecutor:
-    """Always raises VmBusyError, simulating admission exhaustion."""
+class RaisingExecutor:
+    """Raises `exc` on every call, before streaming anything."""
 
     pixi = "pixi"
 
-    async def stream(self, call: Call):
-        raise VmBusyError("no VM slot available, try again shortly")
+    def __init__(self, exc: Exception) -> None:
+        self.exc = exc
+
+    async def stream(self, call: Call) -> AsyncGenerator[str | ExecResult]:
+        raise self.exc
         yield
+
+
+class BusyExecutor(RaisingExecutor):
+    """Always raises VmBusyError, simulating admission exhaustion."""
+
+    def __init__(self) -> None:
+        super().__init__(VmBusyError("no VM slot available, try again shortly"))
 
 
 class HoldingExecutor:

@@ -1,7 +1,7 @@
 import asyncio
 from pathlib import Path
 
-from runner.calls.locks import WorkdirLocks
+from runner.calls.locks import WorkdirLeases, WorkdirLocks
 
 
 async def test_the_same_path_gives_the_same_lock(tmp_path: Path) -> None:
@@ -43,3 +43,30 @@ async def test_a_held_lock_serialises_a_second_caller(tmp_path: Path) -> None:
     release.set()
     await asyncio.gather(*tasks)
     assert order == ["first in", "first out", "second in"]
+
+
+async def test_a_call_in_a_parent_blocks_removal_below_it() -> None:
+    leases = WorkdirLeases()
+    async with leases.call(Path("/projects/team")):
+        assert not leases.try_remove(Path("/projects/team/inner"))
+
+
+async def test_a_removal_below_blocks_a_call_in_the_parent() -> None:
+    leases = WorkdirLeases()
+    assert leases.try_remove(Path("/projects/team/inner"))
+    entering = asyncio.create_task(_enter(leases, Path("/projects/team")))
+    await asyncio.sleep(0)  # the call tries once and goes back to polling
+    assert not entering.done()
+    leases.done_removing(Path("/projects/team/inner"))
+    await asyncio.wait_for(entering, 1)
+
+
+async def test_disjoint_workdirs_stay_independent() -> None:
+    leases = WorkdirLeases()
+    async with leases.call(Path("/projects/team")):
+        assert leases.try_remove(Path("/projects/other"))
+
+
+async def _enter(leases: WorkdirLeases, cwd: Path) -> None:
+    async with leases.call(cwd):
+        pass

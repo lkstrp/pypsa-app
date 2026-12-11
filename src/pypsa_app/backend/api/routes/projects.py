@@ -39,8 +39,6 @@ from pypsa_app.backend.schemas.project import (
     ProjectUpdate,
     WorkdirEntryResponse,
     WorkdirListingResponse,
-    WorkdirRefreshRequest,
-    WorkdirRefreshResponse,
     WorkflowCloneRequest,
     WorkflowStatusResponse,
 )
@@ -61,7 +59,6 @@ from pypsa_app.backend.services.projects.project import (
 )
 from pypsa_app.backend.services.projects.workdir import (
     WorkdirArchive,
-    refresh_workdir,
     upload_workdir_file,
     workdir_download,
     workdir_listing,
@@ -220,19 +217,6 @@ def list_project_workdir(
     return workdir_listing(db, auth.model, path)
 
 
-@router.post("/{project_id}/workdir/refresh")
-async def refresh_project_workdir(
-    body: WorkdirRefreshRequest,
-    auth: Annotated[Authorized[Project], Depends(require_project)],
-    db: Annotated[Session, Depends(get_db)],
-) -> WorkdirRefreshResponse:
-    """Re-index one source's files, or every source, keeping the last run's id.
-
-    Answers 409 while a run is live and 404 for an unknown or inactive source.
-    """
-    return await refresh_workdir(db, auth.model, body.source)
-
-
 @router.get("/{project_id}/workdir/{path:path}")
 async def download_project_workdir_file(
     path: Annotated[str, PathParam(description="File path relative to the workdir")],
@@ -247,10 +231,10 @@ async def download_project_workdir_file(
 
     A PNG, JPEG, GIF or WebP image is served inline with its image type, so a
     report can embed it by relative path. A directory downloads as a zip once
-    every file in it is on the hub. A file that lives only on a compute backend
-    is fetched first when small. Otherwise the answer
-    is an error body with `state`, `size` and `source`: 409 remote, live or filling,
-    413 too_large, 404 missing. For a directory `size` is the sum.
+    every file in it is on the hub. A lazy link is fetched into the hub tier
+    first: 404 when the blob is gone, 503 when the cluster is unreachable. Otherwise
+    the answer is an error body with `state` and `size`: 409 live, 404 missing. For a
+    directory `size` is the sum.
     """
     target = await workdir_download(db, auth.model, path)
     if isinstance(target, WorkdirArchive):

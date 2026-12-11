@@ -15,11 +15,4 @@ describe("scopeTab", () => {
       section: "inputs",
     })
   })
-
-  it("points the map scope at the project's Map tab on layers", () => {
-    expect(scopeTab("map", "p", "p")).toEqual({
-      desc: { kind: "map", projectId: "p" },
-      section: "layers",
-    })
-  })
 })

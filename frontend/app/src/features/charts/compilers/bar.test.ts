@@ -3,7 +3,7 @@ import type { EChartsOption, ScatterSeriesOption } from "echarts"
 import type { ChartRenderResponse } from "@/lib/api/types"
 import { carrierColor } from "@/lib/registry/carriers"
 import { chartTheme } from "@/lib/registry/chart-tokens"
-import { compileBar } from "./bar"
+import { barLayout, compileBar } from "./bar"
 import { houseViolations } from "../gallery/invariants"
 import { BASE, stackedPayload } from "./compare-fixtures"
 import { compileChart } from "./index"
@@ -364,5 +364,41 @@ describe("compileBar with totals", () => {
     const payload = stackedPayload()
     const { option } = compile(payload, { net: true, share: false }, isDark)
     expect(houseViolations(option, chartTheme(isDark))).toEqual([])
+  })
+})
+
+describe("barLayout", () => {
+  const frame = {
+    columns: ["carrier", "value"],
+    rows: [
+      ["coal plant with a long name", 300],
+      ["gas turbine with a long name", 100],
+      ["direct air capture with a long name", -500],
+    ],
+  }
+  const enc = {
+    x: "carrier",
+    series: null,
+    time: false,
+    facet: null,
+    facet_axes: "shared" as const,
+    layout: "overlay" as const,
+  }
+  const nameFor = (id: string) => id
+
+  it("sorts horizontal bars by size", () => {
+    const layout = barLayout(frame, enc, nameFor)
+    expect(layout.horizontal).toBe(true)
+    expect(layout.categories[0]).toBe("direct air capture with a long name")
+  })
+
+  it("keeps the order a source gives", () => {
+    const order = [
+      "coal plant with a long name",
+      "gas turbine with a long name",
+      "direct air capture with a long name",
+    ]
+    const layout = barLayout(frame, { ...enc, x_order: order }, nameFor)
+    expect(layout.categories).toEqual(order)
   })
 })

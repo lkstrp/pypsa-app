@@ -1,0 +1,90 @@
+import { render, screen } from "@testing-library/react"
+import userEvent from "@testing-library/user-event"
+import { describe, expect, it, vi } from "vitest"
+import type { GeoPayload } from "@/features/charts/geo-style"
+import { capacityMapParams } from "../capacity-map"
+import { CapacityMapControls } from "./CapacityMapControls"
+
+const data = {
+  carriers: {
+    gas: { color: "red", nice_name: "Gas" },
+    wind: { color: "blue", nice_name: null },
+  },
+  data: { kind: "geo", pies: [] },
+} as unknown as GeoPayload
+
+const setup = (params = capacityMapParams.parse({})) => {
+  const onParams = vi.fn()
+  render(<CapacityMapControls params={params} data={data} onParams={onParams} />)
+  return onParams
+}
+
+describe("CapacityMapControls", () => {
+  it("switches the metric", async () => {
+    const onParams = setup()
+    await userEvent.click(screen.getByRole("combobox", { name: "Metric" }))
+    await userEvent.click(await screen.findByRole("option", { name: "Installed capacity" }))
+    expect(onParams).toHaveBeenLastCalledWith(
+      capacityMapParams.parse({ query: { metric: "installed_capacity" } }),
+    )
+  })
+
+  it("lists the payload's carriers and writes the ticked ones", async () => {
+    const onParams = setup()
+    await userEvent.click(screen.getByRole("checkbox", { name: "Gas" }))
+    expect(screen.getByRole("checkbox", { name: "wind" })).toBeInTheDocument()
+    expect(onParams).toHaveBeenLastCalledWith(
+      capacityMapParams.parse({ query: { carrier: ["gas"] } }),
+    )
+  })
+
+  it("still offers the other carriers once one alone is selected", () => {
+    // The render filters by `carrier`, so its styles and pies hold gas only; `choices` does not.
+    const filtered = {
+      carriers: { gas: { color: "red", nice_name: "Gas" } },
+      data: { kind: "geo", pies: [], choices: ["gas", "wind"] },
+    } as unknown as GeoPayload
+    render(
+      <CapacityMapControls
+        params={capacityMapParams.parse({ query: { carrier: ["gas"] } })}
+        data={filtered}
+        onParams={vi.fn()}
+      />,
+    )
+    expect(screen.getByRole("checkbox", { name: "Gas" })).toBeChecked()
+    expect(screen.getByRole("checkbox", { name: "wind" })).not.toBeChecked()
+  })
+
+  it("unticking the last carrier keeps all", async () => {
+    const onParams = setup(capacityMapParams.parse({ query: { carrier: ["gas"] } }))
+    await userEvent.click(screen.getByRole("checkbox", { name: "Gas" }))
+    expect(onParams).toHaveBeenLastCalledWith(capacityMapParams.parse({ query: { carrier: null } }))
+  })
+
+  it("writes the bus carrier on Enter, not per keystroke", async () => {
+    const onParams = setup()
+    await userEvent.type(screen.getByLabelText("Bus carrier"), "AC")
+    expect(onParams).not.toHaveBeenCalled()
+    await userEvent.keyboard("{Enter}")
+    expect(onParams).toHaveBeenCalledOnce()
+    expect(onParams).toHaveBeenLastCalledWith(
+      capacityMapParams.parse({ query: { bus_carrier: "AC" } }),
+    )
+  })
+
+  it("writes the bus carrier on blur and clears it when emptied", async () => {
+    const onParams = setup(capacityMapParams.parse({ query: { bus_carrier: "AC" } }))
+    await userEvent.clear(screen.getByLabelText("Bus carrier"))
+    await userEvent.tab()
+    expect(onParams).toHaveBeenLastCalledWith(
+      capacityMapParams.parse({ query: { bus_carrier: null } }),
+    )
+  })
+
+  it("does not rewrite an unchanged bus carrier on blur", async () => {
+    const onParams = setup()
+    await userEvent.click(screen.getByLabelText("Bus carrier"))
+    await userEvent.tab()
+    expect(onParams).not.toHaveBeenCalled()
+  })
+})

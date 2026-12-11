@@ -18,6 +18,7 @@ function fake(id: string, extra: Partial<LayerType<object, Data>> = {}): LayerTy
     label: id,
     source: z.object({ kind: z.literal("file"), path: z.string() }) as never,
     params: z.strictObject({}),
+    accepts: () => true,
     load: () => ({}) as never,
     build: (data) => ({
       scene: {
@@ -56,7 +57,7 @@ const inst = (id: string, type = "a", extra: Partial<LayerInstance> = {}): Layer
   visible: true,
   ...extra,
 })
-const ready = (west: number): LayerState<unknown> => ({ kind: "ready", data: { west } })
+const ready = (west: number): LayerState<unknown> => ({ kind: "ready", hash: "h", data: { west } })
 
 describe("resolveLayers", () => {
   it("emits groups in instance order, so reversing the list reverses them", () => {
@@ -149,7 +150,7 @@ describe("resolveLayers", () => {
     const { layers } = resolveLayers(
       timed,
       [inst("one", "t")],
-      { one: { kind: "ready", data: { west: 0 }, frames: ["f"] } },
+      { one: { kind: "ready", hash: "h", data: { west: 0 }, frames: ["f"] } },
       { ...ctx, times: { one: t } },
     )
     expect(seen).toEqual([{ time: t, frames: ["f"] }])
@@ -203,7 +204,7 @@ describe("resolveLayers view dependence", () => {
       resolveLayers(
         reg,
         instances,
-        { one: { kind: "ready", data, frames: f }, two: states.two },
+        { one: { kind: "ready", hash: "h", data, frames: f }, two: states.two },
         { ...ctx, times: { one: t } },
       )
     const f = ["x"]

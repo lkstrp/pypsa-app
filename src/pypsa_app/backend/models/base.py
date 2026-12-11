@@ -20,6 +20,17 @@ def utcnow() -> datetime:
     return datetime.now(UTC).replace(tzinfo=None)
 
 
+def stamp_matches(stored: datetime, token: datetime) -> bool:
+    """Whether a client-echoed ``updated_at`` matches the stored naive-UTC one.
+
+    A zoned echo is converted first, else it would never match and every save
+    would 409.
+    """
+    if token.tzinfo is not None:
+        token = token.astimezone(UTC).replace(tzinfo=None)
+    return token == stored
+
+
 def str_enum(enum_cls: type[enum.Enum]) -> Enum:
     """Store an enum's values as a VARCHAR(32), never a native database enum.
 

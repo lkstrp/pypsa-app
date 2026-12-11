@@ -15,7 +15,7 @@ import {
 import { barLayout, barPanel } from "./bar"
 import { durationPanel } from "./duration-curve"
 import { axisScale, type AxisScale } from "../format"
-import { scaleLabel } from "./labels"
+import { scaleLabel, wrapLabel } from "./labels"
 import { houseLegend } from "./legend"
 import { linePanel } from "./line"
 import { applyReferenceLines, isValueLine } from "./reference-lines"
@@ -28,7 +28,7 @@ import {
   xLabels,
   type Frame,
 } from "./series"
-import { applyTheme, titleStyle } from "./theme"
+import { applyTheme, FONT, titleStyle } from "./theme"
 import { nonZero, tableTooltip } from "./tooltip"
 import type {
   CartesianSeries,
@@ -58,6 +58,8 @@ const BAR_FORMS: readonly FacetForm[] = ["bar", "stacked_bar", "stacked", "delta
 const ZERO_FORMS: readonly FacetForm[] = ["bar", "stacked_bar", "stacked", "delta", "area"]
 
 export const TITLE_PX = 24
+/** The second line of a panel title that is too long for its column, in px. */
+const TITLE_LINE_PX = 14
 export const UNIT_PX = 20
 export const PANEL_PX = 200
 export const GAP_PX = 12
@@ -182,9 +184,16 @@ export function compileFacets(
     width,
     palette.theme,
   )
-  const height = options.height ?? clampHeight(rows * CELL_PX + MARGIN_PX) + legend.height
+  // A panel name too long for its column takes a second line, and every panel makes room for it.
+  const titles = values.map((value) =>
+    wrapLabel(palette.nameFor(value, facet), width / cols - MARGIN_PX, 2, FONT.text),
+  )
+  const wrapped = titles.some((text) => text.includes("\n"))
+  const titlePx = TITLE_PX + (wrapped ? TITLE_LINE_PX : 0)
+  const height =
+    options.height ?? clampHeight(rows * (CELL_PX - TITLE_PX + titlePx) + MARGIN_PX) + legend.height
   const cell = (height - legend.height - MARGIN_PX) / rows
-  const panelPx = Math.round(cell - TITLE_PX - UNIT_PX - GAP_PX)
+  const panelPx = Math.round(cell - titlePx - UNIT_PX - GAP_PX)
 
   const plotWidth = Math.round((width * (100 / cols - RIGHT_PCT)) / 100)
   // Categories and the bar orientation come from the whole table, so panels compare.
@@ -261,7 +270,7 @@ export function compileFacets(
     : undefined
 
   const grids: GridComponentOption[] = []
-  const titles: TitleComponentOption[] = []
+  const headings: TitleComponentOption[] = []
   const xAxes: CartesianAxis[] = []
   const yAxes: CartesianAxis[] = []
   const series: CartesianSeries[] = []
@@ -274,15 +283,18 @@ export function compileFacets(
     grids.push({
       left: inset ? Math.max(inset, GRID_LEFT) : col === 0 ? MARGIN_PX : left,
       width: pct(100 / cols - RIGHT_PCT),
-      top: top + TITLE_PX + UNIT_PX,
+      top: top + titlePx + UNIT_PX,
       height: panelPx,
       containLabel: true,
     })
-    titles.push({
-      text: palette.nameFor(values[i], facet),
+    headings.push({
+      text: titles[i],
       left,
       top,
-      textStyle: titleStyle(palette.theme),
+      textStyle: {
+        ...titleStyle(palette.theme),
+        ...(wrapped && { lineHeight: TITLE_LINE_PX }),
+      },
     })
     const bottomRow = i + cols >= count
     // Each panel names its own unit when its axis is its own.
@@ -315,7 +327,7 @@ export function compileFacets(
 
   const option = applyTheme(
     {
-      title: titles,
+      title: headings,
       grid: grids,
       xAxis: xAxes,
       yAxis: yAxes,

@@ -216,7 +216,6 @@ async def run_config(
                 configfile=configfile,
                 targets=targets,
                 snakemake_args=extra_args,
-                pull=None,
                 backend=backend,
             ),
             action="run",
@@ -289,7 +288,7 @@ async def cancel_run(ctx: RunContext[TurnDeps], run_id: str) -> dict[str, Any]:
     Refused for a run the user or another session started. A run that already
     finished answers `cancelled: false` with its status. A run a worker holds
     answers `cancelling: true` and settles CANCELLED within a monitor tick plus
-    the pull.
+    its final settle.
     """
     try:
         cancelled = await calls.acall(

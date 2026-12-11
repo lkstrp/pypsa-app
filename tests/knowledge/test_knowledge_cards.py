@@ -7,7 +7,12 @@ import pytest
 
 import knowledge
 from knowledge import Knowledge, KnowledgeError, Registry
-from tests.support.knowledge import FIXTURE_TREE, fixture_knowledge
+from tests.support.knowledge import (
+    FIXTURE_TREE,
+    METHOD_SCRIPT,
+    add_method_script,
+    fixture_knowledge,
+)
 
 ALPHA_PIN = "ee7c6d86e475ee17a6af6d49ebf5ba8118b16723"
 
@@ -356,6 +361,95 @@ def test_method_unknown_slug_raises():
         fixture_knowledge().method("nope")
 
 
+def test_a_method_without_a_script_has_none():
+    assert fixture_knowledge().method("flat")[0].script is None
+    assert fixture_knowledge().method_script("flat") is None
+
+
+def test_a_method_script_is_read_as_shipped_with_what_it_declares(tree: Path):
+    name = add_method_script(tree)
+
+    script = alpha(tree).method_script("flat")
+
+    assert script is not None
+    assert (script.file, script.text) == (name, METHOD_SCRIPT)
+    assert list(script.inputs) == ["site_heat", "hp_cop", "loan", "support"]
+    assert script.quantities == ("system-cost",)
+    assert script.outputs["verdict.csv"] == ("metric", "value")
+
+
+def test_a_method_script_is_the_same_without_a_model(tree: Path):
+    add_method_script(tree)
+
+    script = Registry.open(tree).knowledge(None).method_script("flat")
+
+    assert script is not None
+    assert script.text == METHOD_SCRIPT
+
+
+@pytest.mark.parametrize(
+    ("change", "match"),
+    [
+        (lambda path: path.unlink(), "names the script flat_program.py, which is not"),
+        (
+            lambda path: path.write_text(METHOD_SCRIPT.replace("OUTPUTS", "OUT")),
+            r"flat_program\.py does not define OUTPUTS",
+        ),
+        (
+            lambda path: path.write_text("INPUTS = {\n"),
+            r"flat_program\.py cannot be parsed: ",
+        ),
+        (
+            lambda path: path.write_text(
+                METHOD_SCRIPT.replace('("system-cost",)', "tuple(NAMES)")
+            ),
+            r"flat_program\.py sets QUANTITIES to no literal",
+        ),
+        (
+            lambda path: path.write_text(
+                METHOD_SCRIPT.replace('("system-cost",)', "7")
+            ),
+            r"methods/flat \(flat_program\.py\)' is invalid at quantities",
+        ),
+    ],
+    ids=["missing", "no-constant", "no-python", "no-literal", "wrong-type"],
+)
+def test_a_broken_method_script_names_the_fault(tree: Path, change, match: str):
+    change(tree / "general" / "methods" / add_method_script(tree))
+
+    with pytest.raises(KnowledgeError, match=match):
+        alpha(tree).method_script("flat")
+
+
+def test_a_method_script_is_read_and_never_run(tree: Path):
+    name = add_method_script(tree)
+    path = tree / "general" / "methods" / name
+    path.write_text('raise SystemExit("ran")\n' + METHOD_SCRIPT)
+
+    script = alpha(tree).method_script("flat")
+
+    assert script is not None
+    assert script.quantities == ("system-cost",)
+
+
+def test_a_script_does_not_take_the_name_of_the_extraction(tree: Path):
+    name = add_method_script(tree)
+    base = tree / "general" / "methods"
+    (base / name).rename(base / "extract_quantities.py")
+    edit(tree, "general/methods/flat.md", name, "extract_quantities.py")
+
+    with pytest.raises(KnowledgeError, match="the name of the quantity extraction"):
+        alpha(tree).method_script("flat")
+
+
+@pytest.mark.parametrize("name", ["../x.py", "Flat.py", "flat.sh", "sub/flat.py"])
+def test_a_script_name_is_a_plain_python_file_name(tree: Path, name: str):
+    edit(tree, "general/methods/flat.md", "\nid:", f"\nscript: {name}\nid:")
+
+    with pytest.raises(KnowledgeError, match=r"'methods/flat' is invalid at script"):
+        alpha(tree).method("flat")
+
+
 def test_method_rejects_absolute_slug(tmp_path: Path):
     """An absolute slug must not turn `<slug>.md` into an arbitrary read."""
     (tmp_path / "evil.md").write_text("---\nid: evil\n---\n")
@@ -627,3 +721,129 @@ def test_a_non_strict_door_on_the_general_only_handle_returns_the_concept():
 
     assert section is None
     assert not topic.covered
+
+
+# --- ladder entry data and pointer cards ------------------------------------------
+
+HYDRO = "models/alpha/carriers/generation_conversion/hydro.md"
+LOAD = "models/alpha/carriers/demand/electricity-load.md"
+
+
+def _point(tree: Path, rel: str, target: str, extra: str = "", body: str = "") -> None:
+    (tree / rel).write_text(f"---\npart_of: {target}\n{extra}---\n{body}")
+
+
+def test_a_pointer_card_composes_to_the_cards_it_is_part_of(tree: Path):
+    _point(tree, HYDRO, "wind")
+
+    carrier, section = alpha(tree).carrier("hydro")
+    _, wind = alpha(tree).carrier("wind")
+
+    assert carrier.part_of == "wind"
+    assert carrier.covered
+    assert section == wind
+    assert carrier.general_text.startswith("---\nid: hydro\n")
+    assert (
+        "alpha covers this in carriers/wind: read and cite that card." in carrier.text
+    )
+    assert carrier.model_text is not None
+    assert carrier.text.endswith(carrier.model_text)
+    assert "renewable.onwind.capacity_per_sqkm" in carrier.model_text
+
+
+def test_a_card_that_is_not_a_pointer_has_no_part_of():
+    carrier, _ = fixture_knowledge().carrier("wind")
+
+    assert carrier.part_of is None
+
+
+def test_a_pointer_to_a_pointer_raises(tree: Path):
+    _point(tree, HYDRO, "wind")
+    _point(tree, LOAD, "hydro")
+
+    with pytest.raises(KnowledgeError, match="which is itself part of another card"):
+        alpha(tree).carrier("electricity-load")
+
+
+def test_a_pointer_to_no_card_raises(tree: Path):
+    _point(tree, HYDRO, "solar")
+
+    with pytest.raises(KnowledgeError, match="part of 'solar', which has no card"):
+        alpha(tree).carrier("hydro")
+
+
+def test_a_pointer_with_another_field_raises(tree: Path):
+    _point(tree, HYDRO, "wind", extra="boundary: []\n")
+
+    with pytest.raises(
+        KnowledgeError, match="no other field, and this one has boundary"
+    ):
+        alpha(tree).carrier("hydro")
+
+
+def test_a_pointer_with_a_body_raises(tree: Path):
+    _point(tree, HYDRO, "wind", body="\n## Approach\n\nText.\n")
+
+    with pytest.raises(KnowledgeError, match="part of another card and has a body"):
+        alpha(tree).carrier("hydro")
+
+
+@pytest.mark.parametrize(
+    "entry",
+    [
+        {"variant": "v", "rung": "L1", "config": {"a.b": 1, "a.c.<year>": "<share>"}},
+        {"variant": "v", "rung": "L2", "edit": {"file": "scripts/x.py", "place": "f"}},
+        {"variant": "v", "rung": "L3", "edit": {"file": "data/x.csv"}},
+        {
+            "variant": "v",
+            "rung": "L2",
+            "edit": [{"file": "scripts/x.py", "place": "f"}, {"file": "data/x.csv"}],
+            "config": {"a.b": True},
+        },
+        {"variant": "v", "rung": "L5", "nearest": "the share entry"},
+    ],
+)
+def test_a_ladder_entry_carries_the_content_its_rung_allows(entry: dict):
+    rung = knowledge.cards.BoundaryRung.model_validate(entry)
+
+    assert rung.rung == entry["rung"]
+
+
+def test_a_ladder_entry_lists_its_edit_places():
+    one = knowledge.cards.BoundaryRung.model_validate(
+        {"variant": "v", "rung": "L3", "edit": {"file": "data/x.csv"}}
+    )
+    two = knowledge.cards.BoundaryRung.model_validate(
+        {
+            "variant": "v",
+            "rung": "L2",
+            "edit": [{"file": "scripts/x.py", "place": "f"}, {"file": "data/x.csv"}],
+        }
+    )
+
+    assert [p.file for p in one.edits] == ["data/x.csv"]
+    assert [p.file for p in two.edits] == ["scripts/x.py", "data/x.csv"]
+
+
+@pytest.mark.parametrize(
+    ("entry", "match"),
+    [
+        ({"variant": "v", "rung": "L2", "config": {"a": 1}}, "config only on L0/L1"),
+        ({"variant": "v", "rung": "L2", "edit": []}, "edit names no place"),
+        (
+            {"variant": "v", "rung": "L3", "edit": [{"file": "rules/x.smk"}]},
+            "not under scripts/ or data/",
+        ),
+        ({"variant": "v", "rung": "L1", "edit": {"file": "scripts/x.py"}}, "edit only"),
+        (
+            {"variant": "v", "rung": "L2", "edit": {"file": "rules/x.smk"}},
+            "not under scripts/ or data/",
+        ),
+        ({"variant": "v", "rung": "L1", "nearest": "x"}, "nearest only on L4/L5"),
+    ],
+)
+def test_a_ladder_entry_refuses_content_its_rung_does_not_allow(
+    entry: dict, match: str
+):
+    with pytest.raises(ValueError, match=match):
+        knowledge.cards.BoundaryRung.model_validate(entry)

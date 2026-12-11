@@ -10,23 +10,29 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import uuid
 from contextlib import contextmanager
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
+from pypsa_app.backend.database import new_session
 from pypsa_app.backend.errors import (
     ConflictError,
     NotFoundError,
     UnavailableError,
     UnprocessableError,
 )
+from pypsa_app.backend.schemas.store import SnapshotPublish
 from pypsa_app.backend.services.execution.local import build_local_exec
 from pypsa_app.backend.services.runs.compute import (
     BackendBusyError,
     ProfileError,
+    PulledProposal,
     require_valid_job_id,
     require_valid_workdir,
 )
 from pypsa_app.backend.services.runs.compute.mirror import HubMirror
+from pypsa_app.backend.services.store.snapshots import commit_proposal
+from pypsa_app.backend.services.store.tier import durable_tier
 from pypsa_app.backend.settings import settings
 from pypsa_app.backend.workdir.paths import pixi_store_dir, store_dir
 from runner.backend import ShellBackend, build_backend
@@ -54,20 +60,17 @@ from runner.sitetier import tier_root
 from runner.transports.slurm_envs import RemoteEnvStore
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator
+    from collections.abc import Iterator
 
     from pypsa_app.backend.services.runs.backends_file import SlurmSshBackendSpec
     from pypsa_app.backend.services.runs.compute import (
-        CollectResult,
         ComputeBackend,
         Mirror,
         ProposalState,
     )
     from pypsa_app.backend.settings import Settings
-    from runner.contentstore import Store
     from runner.control import Stream
     from runner.envstore import EnvRef
-    from runner.mirrorfiles import FetchOutcome, FetchRequest, MirrorEntry
     from runner.models import (
         JobCreate,
         JobStatusResponse,
@@ -117,6 +120,31 @@ def slurm_backend(
     envs = RemoteEnvStore(transport, pixi_cache_dir=spec.pixi_cache_dir)
     shell = ShellBackend(transport, slurm_runner_config(spec), envs=envs)
     return ComputeAdapter(shell, mirror=transport)
+
+
+def _commit_pulled(job_id: str, pulled: PulledProposal) -> None:
+    """Commit a pulled proposal in-process, the way the proposal route does."""
+    document = pulled.document
+    body = SnapshotPublish(
+        base_version=document["base_version"],
+        bundle_hash=document["bundle_hash"],
+        refs_digest=document["refs_digest"],
+        origin_url=document["origin_url"],
+        pinned_ref=document["pinned_ref"],
+        run_id=document["run_id"],
+        cause="run",
+        files=document["files"],
+    )
+    with new_session() as db:
+        commit_proposal(
+            db,
+            durable_tier(),
+            uuid.UUID(document["project_id"]),
+            body,
+            caller_run_id=uuid.UUID(job_id),
+            site_held=pulled.site_held,
+        )
+        db.commit()
 
 
 @contextmanager
@@ -245,8 +273,6 @@ class ComputeAdapter:
         require_valid_job_id(job_id)
         with _map_errors():
             await self.start()
-            # The client's job calls answer within 30 s, an install can take minutes.
-            await self._shell.ensure_env(spec.workdir_path)
             return await self._shell.create(job_id, spec)
 
     async def status(self, job_id: str, workdir: str) -> JobStatusResponse:
@@ -310,41 +336,37 @@ class ComputeAdapter:
                 detail=str(exc),
             )
 
-    async def collect(
-        self, job_id: str, workdir: str, pull: list[str] | None
-    ) -> CollectResult:
-        with _map_errors():
-            return await self._mirror.collect(job_id, workdir, pull)
-
     async def deliver_proposal(self, job_id: str, workdir: str) -> ProposalState:
         with _map_errors():
-            return await self._mirror.deliver_proposal(job_id, workdir)
+            pulled = await self._mirror.deliver_proposal(job_id, workdir)
+        if not isinstance(pulled, PulledProposal):
+            return pulled
+        try:
+            await asyncio.to_thread(_commit_pulled, job_id, pulled)
+        except UnprocessableError:
+            logger.warning(
+                "The hub refused the pulled proposal, the job retries",
+                exc_info=True,
+            )
+            return "pending"
+        try:
+            await self._mirror.mark_delivered(job_id, workdir, pulled.document)
+        except TransportError:
+            logger.warning(
+                "Marking the proposal delivered failed after the hub committed it",
+                exc_info=True,
+            )
+        return "delivered"
+
+    async def mark_delivered(
+        self, job_id: str, workdir: str, document: dict[str, Any]
+    ) -> None:
+        with _map_errors():
+            await self._mirror.mark_delivered(job_id, workdir, document)
 
     @property
     def shares_storage(self) -> bool:
         return self._mirror.shares_storage
-
-    async def index(self, workdir: str, *, hash_budget: float) -> list[MirrorEntry]:
-        with _map_errors():
-            return await self._mirror.index(workdir, hash_budget=hash_budget)
-
-    async def fetch(
-        self,
-        workdir: str,
-        requests: list[FetchRequest],
-        store: Store,
-        *,
-        on_progress: Callable[[int], None] | None = None,
-        discard_mismatch: bool = False,
-    ) -> list[FetchOutcome]:
-        with _map_errors():
-            return await self._mirror.fetch(
-                workdir,
-                requests,
-                store,
-                on_progress=on_progress,
-                discard_mismatch=discard_mismatch,
-            )
 
     async def workdir_relative(self, workdir: str, path: str) -> str | None:
         with _map_errors():

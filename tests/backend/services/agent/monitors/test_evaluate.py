@@ -4,6 +4,7 @@ set, `_ref_part` and the frames evaluation publishes."""
 from __future__ import annotations
 
 import json
+import os
 import uuid
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING
@@ -23,6 +24,7 @@ from pypsa_app.backend.models import (
     AgentMonitor,
     MonitorKind,
     MonitorState,
+    Run,
     RunStatus,
 )
 from pypsa_app.backend.schemas.network import NetworkEntry
@@ -45,6 +47,7 @@ from tests.support.agent_monitors import (
 )
 from tests.support.study import study_for
 from tests.support.users import add_project, add_user, editor_access
+from tests.support.workdir import put_file
 
 # --- arm_monitor -------------------------------------------------------------
 
@@ -733,6 +736,52 @@ def test_a_passing_study_run_fires_at_the_wait_cap_with_converting(
     assert monitor.outcome["records"] == [
         {"path": "a.nc", "stage": "solved", "state": "converting", "error": None}
     ]
+
+
+def _earlier_runs_record(db: Session, written: timedelta) -> AgentMonitor:
+    """A passing study run whose one verify path holds a ready record of an
+    earlier run, the file written `written` relative to the run's start."""
+    monitor, _ = _delivery_monitor(
+        db, {}, verify=[{"stage": "prepared", "path": "p.nc"}]
+    )
+    run = db.get(Run, monitor.subject_id)
+    assert run is not None
+    started = datetime.now(UTC) - timedelta(minutes=5)
+    run.started_at = started.replace(tzinfo=None)
+    db.commit()
+    source = put_file(run.project, "p.nc")
+    stamp = (started + written).timestamp()
+    os.utime(source, (stamp, stamp))
+    entry = NetworkEntry(
+        path="p.record",
+        source_path="p.nc",
+        state="ready",
+        name="p",
+        run_id=uuid.uuid4(),
+        origin="workflow",
+    )
+    evaluate_armed(listing=lambda *_: [entry])
+    db.refresh(monitor)
+    return monitor
+
+
+def test_an_earlier_runs_record_of_a_file_the_run_left_alone_counts(
+    db: Session,
+) -> None:
+    monitor = _earlier_runs_record(db, written=timedelta(hours=-1))
+
+    assert monitor.state == MonitorState.FIRED
+    assert monitor.outcome["records"] == [
+        {"path": "p.nc", "stage": "prepared", "state": "ready", "error": None}
+    ]
+
+
+def test_an_earlier_runs_record_of_a_file_the_run_rewrote_still_converts(
+    db: Session,
+) -> None:
+    monitor = _earlier_runs_record(db, written=timedelta(minutes=1))
+
+    assert monitor.state == MonitorState.ARMED
 
 
 @pytest.mark.parametrize("verdict", ["fail", "transient", "infra-error"])
