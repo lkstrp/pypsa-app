@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import posixpath
@@ -39,6 +40,7 @@ if TYPE_CHECKING:
 
 _DEFAULT_MODE = 0o644
 _LINK_ENTRY = 5
+_CHUNK = 1 << 20
 
 
 @dataclass(frozen=True)
@@ -49,7 +51,7 @@ class Materialised:
     kept: int = 0
     adopted: int = 0
     skipped: int = 0
-    refused: int = 0
+    refused: tuple[str, ...] = ()
 
 
 def fetch_blob(store: SnapshotStore, tier: Path, digest: str, size: int | None) -> None:
@@ -276,18 +278,21 @@ def _adopt(row: FileRow, workdir: Path, tier: Path) -> bool:
         return False
     if not stat.S_ISREG(st.st_mode) or st.st_size != row.size:
         return False
-    if hash_file(src) != row.hash:
-        return False
     dest = tier_object(tier, row.hash)
     dest.parent.mkdir(parents=True, exist_ok=True)
-    if dest.exists():
-        touch_use(tier, row.hash)
-        return True
     fd, name = tempfile.mkstemp(dir=dest.parent, prefix=".adopt-")
-    os.close(fd)
     tmp = Path(name)
+    digest = hashlib.sha256()
     try:
-        shutil.copyfile(src, tmp)
+        with os.fdopen(fd, "wb") as out, src.open("rb") as inp:
+            while chunk := inp.read(_CHUNK):
+                digest.update(chunk)
+                out.write(chunk)
+        if digest.hexdigest() != row.hash:
+            return False
+        if dest.exists():
+            touch_use(tier, row.hash)
+            return True
         os.utime(tmp, ns=(st.st_atime_ns, st.st_mtime_ns))
         tmp.chmod(0o444)
         tmp.replace(dest)
@@ -297,17 +302,21 @@ def _adopt(row: FileRow, workdir: Path, tier: Path) -> bool:
     return True
 
 
-def _inside(workdir: Path, resolved: str) -> bool:
+def _inside(workdir: Path, tier: Path, resolved: str) -> bool:
     """Whether `resolved` stays under the workdir once its folders and links resolve.
 
-    A file link into the tier is how a blob sits in the tree, so only the folders on
-    the way and a final folder must stay inside.
+    A final target outside the workdir is accepted only as a non-folder under the
+    tier's objects.
     """
     root = Path(os.path.realpath(workdir))
     real = Path(os.path.realpath(workdir / resolved))
     parent = Path(os.path.realpath((workdir / resolved).parent))
-    return parent.is_relative_to(root) and (
-        real.is_relative_to(root) or not real.is_dir()
+    if not parent.is_relative_to(root):
+        return False
+    if real.is_relative_to(root):
+        return True
+    return real.is_relative_to(Path(os.path.realpath(tier / "objects"))) and (
+        not real.is_dir()
     )
 
 
@@ -318,10 +327,24 @@ def _parent_is_plain(workdir: Path, path: str) -> bool:
     return Path(os.path.realpath(parent)) == expected
 
 
-def _place_entry(entry: EntryRow, workdir: Path) -> bool:
+def _is_special(path: Path) -> bool:
+    """Whether `path` holds something other than a link, a file or a folder, such as
+    a FIFO, which is not ours to delete."""
+    try:
+        mode = path.lstat().st_mode
+    except FileNotFoundError:
+        return False
+    return not (stat.S_ISLNK(mode) or stat.S_ISREG(mode) or stat.S_ISDIR(mode))
+
+
+def _place_entry(entry: EntryRow, workdir: Path, tier: Path) -> bool:
     """Create the folder or relative link `entry` names, False when it is refused."""
     dest = workdir / entry.path
-    if holds_excluded(entry.path) or not _parent_is_plain(workdir, entry.path):
+    if (
+        holds_excluded(entry.path)
+        or _is_special(dest)
+        or not _parent_is_plain(workdir, entry.path)
+    ):
         return False
     if entry.kind == "dir":
         if dest.is_symlink() or (dest.exists() and not dest.is_dir()):
@@ -332,7 +355,7 @@ def _place_entry(entry: EntryRow, workdir: Path) -> bool:
         return True
     target = entry.target
     resolved = None if target is None else link_destination(entry.path, target)
-    if target is None or resolved is None or not _inside(workdir, resolved):
+    if target is None or resolved is None or not _inside(workdir, tier, resolved):
         return False
     if dest.is_symlink() and str(dest.readlink()) == target:
         return True
@@ -349,19 +372,29 @@ def _place_entry(entry: EntryRow, workdir: Path) -> bool:
 
 
 def _place_entries(
-    rows: list[EntryRow], workdir: Path
-) -> tuple[dict[str, list[Any]], int]:
-    """Place every folder and link, returning the walk-state rows and refused count."""
+    rows: list[EntryRow], workdir: Path, tier: Path
+) -> tuple[dict[str, list[Any]], list[str]]:
+    """Place every folder, then every link, and return the walk-state rows and the
+    refused paths, sorted.
+
+    A refused entry is retried until a full pass places nothing new, as a later
+    entry can make its path placeable.
+    """
     other: dict[str, list[Any]] = {}
-    refused = 0
-    for entry in sorted(rows, key=lambda e: e.path):
-        if _place_entry(entry, workdir):
-            other[entry.path] = (
-                ["dir"] if entry.kind == "dir" else ["link", entry.target]
-            )
-        else:
-            refused += 1
-    return other, refused
+    pending = sorted(rows, key=lambda e: (e.kind != "dir", e.path))
+    while pending:
+        refused: list[EntryRow] = []
+        for entry in pending:
+            if _place_entry(entry, workdir, tier):
+                other[entry.path] = (
+                    ["dir"] if entry.kind == "dir" else ["link", entry.target]
+                )
+            else:
+                refused.append(entry)
+        if len(refused) == len(pending):
+            break
+        pending = refused
+    return other, sorted(e.path for e in pending)
 
 
 def _ensure_bundle(store: SnapshotStore, tier: Path, digest: str) -> int:
@@ -538,10 +571,11 @@ def materialise(  # noqa: PLR0913
             None if prune == "all" else set(known) | set(load_other(workdir)),
         )
     linked, copied, nkept, entries = _place_plan(plan, known, edited, workdir, tier)
-    other, refused = _place_entries(snapshot.entries, workdir)
+    other, refused = _place_entries(snapshot.entries, workdir, tier)
     _place_links(workdir, links, {f.path for f in snapshot.files} | entry_paths)
     save_state(workdir, started, entries, other)
-    _write_marker(workdir, header.version)
+    if not refused:
+        _write_marker(workdir, header.version)
     return Materialised(
         linked,
         copied,
@@ -549,5 +583,5 @@ def materialise(  # noqa: PLR0913
         nkept,
         adopted,
         skipped=len(edited),
-        refused=refused,
+        refused=tuple(refused),
     )

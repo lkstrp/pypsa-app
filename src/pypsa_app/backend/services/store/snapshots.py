@@ -1,9 +1,9 @@
 """Snapshots: versioned file sets of a project's workdir, held as pointer rows."""
 
 import uuid
+from bisect import bisect_left
 from collections.abc import Mapping, Sequence
 from datetime import datetime
-from posixpath import normpath
 
 from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
@@ -42,9 +42,8 @@ from pypsa_app.backend.services.store.pending import claim_digests, clear_pendin
 from pypsa_app.backend.services.store.tier import BlobTier
 from runner.plugin.pypsa_app_snapshot.rules import (
     climbs_after_name,
-    holds_excluded,
-    is_excluded,
     link_destination,
+    path_problem,
 )
 
 MAX_SNAPSHOT_FILES = 100_000
@@ -61,17 +60,9 @@ class SnapshotConflictError(ConflictError):
 
 
 def _check_path(path: str) -> None:
-    if (
-        not path
-        or path.startswith("/")
-        or "\\" in path
-        or normpath(path) != path
-        or {".", ".."} & set(path.split("/"))
-    ):
-        msg = f"invalid snapshot path {path!r}"
-        raise UnprocessableError(msg)
-    if is_excluded(path) or holds_excluded(path):
-        msg = f"excluded snapshot path {path!r}"
+    problem = path_problem(path)
+    if problem is not None:
+        msg = f"{problem} snapshot path {path!r}"
         raise UnprocessableError(msg)
 
 
@@ -155,6 +146,13 @@ def _key(r: _Row) -> _RowKey:
     return (r.path, r.kind, r.target, None, r.mtime_ns, r.mode)
 
 
+def _cmp_key(r: _Row) -> tuple[object, ...]:
+    """`_key` for a file, a folder or link leaves out its mtime."""
+    if isinstance(r, SnapshotFile):
+        return _key(r)
+    return (r.path, r.kind, r.mode, r.target)
+
+
 def _content(r: _Row | None) -> _ContentKey | None:
     """What a row holds, without its mtime."""
     if r is None:
@@ -235,8 +233,8 @@ def _same(db: Session, snapshot: StoreSnapshot, body: SnapshotPublish) -> bool:
     )
     if (files or 0) + (entries or 0) != len(_proposed(body)):
         return False
-    return {_key(r) for r in _all_rows(db, snapshot).values()} == {
-        _key(r) for r in _proposed(body)
+    return {_cmp_key(r) for r in _all_rows(db, snapshot).values()} == {
+        _cmp_key(r) for r in _proposed(body)
     }
 
 
@@ -403,7 +401,7 @@ def _write_snapshot(  # noqa: PLR0913 one writer for both commit paths
         for e in entries
     )
     project.snapshot_version = version
-    _mark_published(db, project.id, body.run_id)
+    _mark_published(db, project.id, body.run_id, conflicts or [])
     clear_pending(db, [*(f.hash for f in files), git.bundle_hash], body.run_id)
     try:
         db.flush()
@@ -415,15 +413,19 @@ def _write_snapshot(  # noqa: PLR0913 one writer for both commit paths
 
 
 def _mark_published(
-    db: Session, project_id: uuid.UUID, run_id: uuid.UUID | None
+    db: Session,
+    project_id: uuid.UUID,
+    run_id: uuid.UUID | None,
+    conflicts: list[str],
 ) -> None:
-    """Flag ``run_id`` published, only when it belongs to ``project_id``."""
+    """Flag ``run_id`` published and keep its ``conflicts``, only when it belongs
+    to ``project_id``."""
     if run_id is None:
         return
     db.execute(
         update(Run)
         .where(Run.id == run_id, Run.project_id == project_id)
-        .values(published=True)
+        .values(published=True, publish_conflicts=conflicts)
     )
 
 
@@ -467,13 +469,49 @@ def _merge(
             merged[path] = row
     _resolve_subtrees(merged, from_run, conflicts)
     # A folder holding a merged path is no longer empty.
-    parents = {parent for path in merged for parent in _parents(path)}
+    paths = sorted(merged)
     merged = {
         path: row
         for path, row in merged.items()
-        if not (_is_dir(row) and path in parents)
+        if not (_is_dir(row) and _has_below(paths, path))
     }
+    _drop_dangling(merged, conflicts)
     return merged, sorted(conflicts)
+
+
+def _has_below(sorted_paths: list[str], path: str) -> bool:
+    """Whether a path lies under `path`."""
+    prefix = path + "/"
+    i = bisect_left(sorted_paths, prefix)
+    return i < len(sorted_paths) and sorted_paths[i].startswith(prefix)
+
+
+def _drop_dangling(merged: dict[str, _Row], conflicts: set[str]) -> None:
+    """Drop links whose destination the merge left out, and list them.
+
+    A drop can leave another link dangling, so repeat until a pass drops nothing.
+    """
+    for _ in range(len(merged) + 1):
+        paths = sorted(merged)
+        links = {
+            path: row.target or ""
+            for path, row in merged.items()
+            if isinstance(row, SnapshotEntry) and row.kind == "link"
+        }
+        dangling = []
+        for path, target in links.items():
+            dest = link_destination(path, target)
+            if dest is None or not (
+                dest in merged
+                or _has_below(paths, dest)
+                or any(a in links for a in _parents(dest))
+            ):
+                dangling.append(path)
+        if not dangling:
+            return
+        for path in dangling:
+            del merged[path]
+            conflicts.add(path)
 
 
 def _resolve_subtrees(
@@ -553,6 +591,38 @@ def _check_run_may_propose(
         raise ForbiddenError(msg)
 
 
+def _replay(
+    db: Session, project_id: uuid.UUID, run_id: uuid.UUID, current_version: int
+) -> SnapshotPublished | None:
+    """Answer a proposal the run already settled: by its version, or, when it
+    wrote none, by the conflicts kept on the run row."""
+    snapshot = db.scalar(
+        select(StoreSnapshot).where(
+            StoreSnapshot.project_id == project_id, StoreSnapshot.run_id == run_id
+        )
+    )
+    if snapshot is not None:
+        _mark_published(db, project_id, run_id, list(snapshot.conflicts))
+        db.commit()
+        return SnapshotPublished(
+            version=snapshot.version,
+            written=False,
+            merged=snapshot.base_version != snapshot.version - 1,
+            conflicts=list(snapshot.conflicts),
+        )
+    run = db.scalar(select(Run).where(Run.id == run_id, Run.project_id == project_id))
+    if (
+        run is None
+        or run.status in (RunStatus.QUEUED, RunStatus.RUNNING)
+        or run.published is not True
+        or run.publish_conflicts is None
+    ):
+        return None
+    return SnapshotPublished(
+        version=current_version, written=False, conflicts=list(run.publish_conflicts)
+    )
+
+
 def commit_proposal(
     db: Session,
     tier: BlobTier,
@@ -593,21 +663,9 @@ def commit_proposal(
             raise ForbiddenError(msg)
 
     if body.run_id is not None:
-        replay = db.scalar(
-            select(StoreSnapshot).where(
-                StoreSnapshot.project_id == project_id,
-                StoreSnapshot.run_id == body.run_id,
-            )
-        )
-        if replay is not None:
-            _mark_published(db, project_id, body.run_id)
-            db.commit()
-            return SnapshotPublished(
-                version=replay.version,
-                written=False,
-                merged=replay.base_version != replay.version - 1,
-                conflicts=list(replay.conflicts),
-            )
+        answer = _replay(db, project_id, body.run_id, current_version)
+        if answer is not None:
+            return answer
 
     _check_count(len(_proposed(body)))
     if caller_run_id is not None:
@@ -643,13 +701,14 @@ def commit_proposal(
     _check_count(len(rows))
 
     if latest is not None and (
-        {_key(f) for f in rows.values()} == {_key(f) for f in current_rows.values()}
+        {_cmp_key(f) for f in rows.values()}
+        == {_cmp_key(f) for f in current_rows.values()}
         and git.refs_digest == latest.refs_digest
         and git.bundle_hash == latest.bundle_hash
         and git.origin_url == latest.origin_url
         and git.pinned_ref == latest.pinned_ref
     ):
-        _mark_published(db, project_id, body.run_id)
+        _mark_published(db, project_id, body.run_id, conflicts)
         db.commit()
         return SnapshotPublished(
             version=current_version, written=False, merged=merged, conflicts=conflicts

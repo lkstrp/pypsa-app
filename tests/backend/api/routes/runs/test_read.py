@@ -769,3 +769,16 @@ def test_run_work_is_not_up_to_date_when_telemetry_is_missing(
     work = TestClient(app).get(f"/runs/{run.id}").json()["work"]
 
     assert work["up_to_date"] is False
+
+
+def test_get_run_prefers_the_conflicts_stored_on_the_run(
+    app: FastAPI, db: Session
+) -> None:
+    project = add_project(db, admin_user(db))
+    run = add_run(db, project)
+    run.publish_conflicts = ["b"]
+    db.commit()
+
+    res = TestClient(app).get(f"/runs/{run.id}")
+
+    assert res.json()["publish_conflicts"] == ["b"]

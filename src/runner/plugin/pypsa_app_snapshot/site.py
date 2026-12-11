@@ -69,7 +69,7 @@ def materialise_site(
     def progress(done: int, total: int) -> None:
         print(f"materialise: fetched {done}/{total}", flush=True)  # noqa: T201
 
-    materialise(
+    done = materialise(
         snapshot,
         workdir,
         tier,
@@ -80,14 +80,19 @@ def materialise_site(
         optional=lambda r: matches_any(r.path, retrieved),
         prune="known",
     )
+    # Without a refused entry's row the run's proposal matches the base at that path,
+    # so the hub keeps its row instead of reading a deletion.
+    refused = set(done.refused)
     _write_json(
         workdir / _BASE,
         {
             "header": asdict(snapshot.header),
             "files": [asdict(f) for f in snapshot.files],
-            "entries": [asdict(e) for e in snapshot.entries],
+            "entries": [asdict(e) for e in snapshot.entries if e.path not in refused],
         },
     )
+    if refused:
+        _write_json(workdir / _MARKER, {"version": snapshot.header.version})
     return snapshot.header.version or 0
 
 

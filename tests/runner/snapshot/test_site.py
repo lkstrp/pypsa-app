@@ -518,3 +518,24 @@ def test_a_site_materialise_keeps_folders_and_links_in_the_proposal_base(
     document = json.loads(path.read_text())
     assert document["base_version"] == version
     assert {e["path"] for e in document["entries"]} == {"empty", "latest"}
+
+
+def test_a_site_materialise_saves_a_base_without_the_refused_entry(
+    workdir: Path, tier: Path, tmp_path: Path, store: HttpStore
+) -> None:
+    src = tmp_path / "src"
+    src.mkdir()
+    put(src, "a/b.txt", b"alpha")
+    (src / "latest").symlink_to("a/b.txt")
+    publish(src, tmp_path / "st", store, base=None, producer=Producer("write"))
+    (workdir / "latest").mkdir()
+    (workdir / "latest" / "untracked.txt").write_text("u")
+
+    version = materialise_site(workdir, tier, store)
+
+    base = json.loads((workdir / ".pypsa-app/state/base.json").read_text())
+    assert base["entries"] == []
+    marker = json.loads((workdir / ".pypsa-app/state/snapshot.json").read_text())
+    assert marker == {"version": version}
+    path = propose(workdir, tier, tmp_path / "control", run_id="r1", project_id=PROJECT)
+    assert json.loads(path.read_text())["base_version"] == version

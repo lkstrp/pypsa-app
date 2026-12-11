@@ -267,6 +267,7 @@ class Run(Base):
     # None when there is nothing to publish, False while pending, True once the
     # snapshot landed.
     published: Mapped[bool | None] = mapped_column(Boolean)
+    publish_conflicts: Mapped[list[str] | None] = mapped_column(JSON)
     status: Mapped[RunStatus] = mapped_column(
         str_enum(RunStatus),
         default=RunStatus.QUEUED,

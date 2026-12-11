@@ -85,6 +85,48 @@ describe("useRunJobs", () => {
 })
 
 describe("useRun", () => {
+  it("keeps polling a terminal run until its publish settles", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    http.route("/api/v1/runs/r1", { ...RUN, status: "COMPLETED", published: false })
+    const { result } = renderAppHook(() => useRun("r1"), { stub: http })
+
+    await waitFor(() => expect(result.current.isSuccess).toBe(true))
+    expect(apiRequests(http)).toHaveLength(1)
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5000)
+    })
+    expect(apiRequests(http)).toHaveLength(2)
+  })
+
+  it("stops polling once a terminal run publishes, conflicts included", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    http.route("/api/v1/runs/r1", { ...RUN, status: "COMPLETED", published: false })
+    const { result, rerender } = renderAppHook(() => useRun("r1"), { stub: http })
+    await waitFor(() => expect(result.current.isSuccess).toBe(true))
+    expect(apiRequests(http)).toHaveLength(1)
+
+    http.route("/api/v1/runs/r1", {
+      ...RUN,
+      status: "COMPLETED",
+      published: true,
+      publish_conflicts: ["results/a.csv"],
+    })
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5000)
+    })
+    expect(apiRequests(http)).toHaveLength(2)
+    rerender()
+    expect(result.current.data?.published).toBe(true)
+    expect(result.current.data?.publish_conflicts).toEqual(["results/a.csv"])
+
+    // Settled: the interval is off, so no further request follows.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(15000)
+    })
+    expect(apiRequests(http)).toHaveLength(2)
+  })
+
   it("fetches the run once", async () => {
     http.route("/api/v1/runs/r1", RUN)
     const { result } = renderAppHook(() => useRun("r1"), { stub: http })

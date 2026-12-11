@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import hashlib
+import importlib
 import json
 import os
 import stat
 import time
+from pathlib import Path
 from typing import TYPE_CHECKING
 
+from pypsa_app.backend.services.store.snapshots import _check_path
 from runner.plugin.pypsa_app_snapshot.walk import (
     hash_file,
     load_other,
@@ -18,9 +21,9 @@ from runner.plugin.pypsa_app_snapshot.walk import (
 from tests.support.xattr import plant_guest_stat
 
 if TYPE_CHECKING:
-    from pathlib import Path
-
     import pytest
+
+walk_mod = importlib.import_module("runner.plugin.pypsa_app_snapshot.walk")
 
 
 def sha(data: bytes) -> str:
@@ -339,6 +342,33 @@ def test_a_link_chain_to_an_unfetched_lazy_blob_is_kept(tmp_path: Path) -> None:
     }
 
 
+def test_an_absolute_link_to_a_tier_linked_file_names_that_file(
+    tmp_path: Path,
+) -> None:
+    work, tier = tmp_path / "work", tmp_path / "tier"
+    blob = put(tier, f"objects/{sha(b'y')[:2]}/{sha(b'y')}", b"y")
+    (work / "data").mkdir(parents=True)
+    (work / "data/y.nc").symlink_to(blob)
+    (work / "abs").symlink_to(work.resolve() / "data/y.nc")
+    (work / "rel").symlink_to("data/y.nc")
+    put(tmp_path, "outside/z.nc", b"")
+    (tmp_path / "outside/z.nc").unlink()
+    (tmp_path / "outside/z.nc").symlink_to(blob)
+    (work / "ext").symlink_to(tmp_path.resolve() / "outside")
+    (work / "via-ext").symlink_to(work.resolve() / "ext/z.nc")
+
+    result = walk(work, tier)
+
+    assert {(e.path, e.target) for e in result.entries} == {
+        ("abs", "data/y.nc"),
+        ("rel", "data/y.nc"),
+    }
+    assert {(s.path, s.reason) for s in result.skipped} == {
+        ("ext", "outside_root"),
+        ("via-ext", "outside_root"),
+    }
+
+
 def test_the_state_keeps_folders_and_links_under_other(tmp_path: Path) -> None:
     work, tier = tmp_path / "work", tmp_path / "tier"
     put(work, "a.txt", b"a")
@@ -358,3 +388,73 @@ def test_the_root_and_non_empty_folders_get_no_entry(tmp_path: Path) -> None:
     assert walk(work, tier).entries == []
     put(work, "d/a.txt", b"a")
     assert walk(work, tier).entries == []
+
+
+def test_a_dotdot_after_a_link_keeps_the_os_destination(tmp_path: Path) -> None:
+    work, tier = tmp_path / "work", tmp_path / "tier"
+    put(work, "sub/deep/keep", b"k")
+    put(work, "sub/file", b"right")
+    put(work, "file", b"wrong")
+    (work / "alias").symlink_to("sub/deep")
+    (work / "l").symlink_to("alias/../file")
+    assert (work / "l").read_bytes() == b"right"
+
+    links = {e.path: e.target for e in walk(work, tier).entries if e.kind == "link"}
+
+    stored = os.path.normpath(work / links["l"])
+    assert Path(stored).read_bytes() == b"right", links["l"]
+
+
+def test_a_guest_link_through_a_guest_link_is_kept(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    work, tier = tmp_path / "work", tmp_path / "tier"
+    put(work, "data/a.txt", b"a")
+    pseudo = {
+        put(work, "alias", b"data"): "data",
+        put(work, "out", b"alias/a.txt"): "alias/a.txt",
+    }
+    monkeypatch.setattr(walk_mod, "guest_symlink_target", lambda p: pseudo.get(p))
+    monkeypatch.setattr(walk_mod, "raw_link_target", lambda p, _st=None: pseudo.get(p))
+
+    result = walk(work, tier)
+
+    links = {e.path: e.target for e in result.entries if e.kind == "link"}
+    assert links.get("alias") == "data"
+    assert links.get("out") == "alias/a.txt", result.skipped
+
+
+def test_an_absolute_link_under_the_real_root_survives_a_linked_workdir(
+    tmp_path: Path,
+) -> None:
+    real = tmp_path / "real"
+    real.mkdir()
+    (real / "a").write_text("a")
+    view = tmp_path / "view"
+    view.symlink_to(real)
+    (real / "l").symlink_to(real / "a")
+
+    result = walk(view, tmp_path / "tier")
+
+    assert [(e.path, e.target) for e in result.entries] == [("l", "a")]
+
+
+def test_a_backslash_path_is_skipped_as_invalid(tmp_path: Path) -> None:
+    work = tmp_path / "work"
+    put(work, "ok/f", b"f")
+    (work / "bad\\name").mkdir()
+    put(work, "bad\\file", b"x")
+    (work / "ok" / "l").symlink_to("f")
+    put(work, "ok\\f", b"g")
+    (work / "back").symlink_to("ok\\f")
+
+    result = walk(work, tmp_path / "tier")
+
+    for row in [*result.files, *result.entries]:
+        _check_path(row.path)
+    assert {s.path for s in result.skipped if s.reason == "invalid"} == {
+        "bad\\name",
+        "bad\\file",
+        "ok\\f",
+        "back",
+    }

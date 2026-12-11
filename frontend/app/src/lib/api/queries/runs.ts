@@ -102,7 +102,12 @@ export function useRun(id: string | undefined, opts?: ReadOptions) {
   const query = runQuery(id)
   return useQuery({
     ...query,
-    refetchInterval: (q) => (q.state.data && NON_TERMINAL.has(q.state.data.status) ? 5000 : false),
+    // A finished run keeps polling until the worker settles its publish
+    // (`published` false while a proposal is pending), so conflicts show up.
+    refetchInterval: (q) => {
+      const run = q.state.data
+      return run && (NON_TERMINAL.has(run.status) || run.published === false) ? 5000 : false
+    },
     ...gated(query, opts),
   })
 }

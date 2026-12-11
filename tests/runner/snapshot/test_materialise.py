@@ -27,7 +27,7 @@ from runner.plugin.pypsa_app_snapshot import (
     publish,
     walk,
 )
-from runner.plugin.pypsa_app_snapshot.materialise import _place_entries
+from runner.plugin.pypsa_app_snapshot.materialise import _adopt, _place_entries
 from runner.plugin.pypsa_app_snapshot.publish import Producer
 from runner.plugin.pypsa_app_snapshot.uses import touch_use, use_record
 from runner.plugin.pypsa_app_snapshot.walk import (
@@ -36,6 +36,7 @@ from runner.plugin.pypsa_app_snapshot.walk import (
     save_state,
     tier_object,
 )
+from tests.support.snapshot_tree import link_tree
 
 if TYPE_CHECKING:
     from runner.plugin.pypsa_app_snapshot import HttpStore
@@ -707,22 +708,10 @@ def test_a_tracked_symlink_leaving_the_workdir_is_not_recreated(
     assert not (mirror / "config/abs.yaml").is_symlink()
 
 
-def _entry_tree(src: Path, tmp_path: Path) -> None:
-    put(src, "results/2026-12-01/a.csv", b"a", 1_600_000_001)
-    (src / "results/plots").mkdir()
-    (src / "latest").symlink_to("results/2026-12-01")
-    (src / "abs").symlink_to(src.resolve() / "results/2026-12-01/a.csv")
-    outside = tmp_path / "outside.txt"
-    outside.write_text("x")
-    (src / "out").symlink_to(outside)
-    (src / "dangling").symlink_to("nowhere")
-    os.mkfifo(src / "pipe")
-
-
 def _publish_entries(tmp_path: Path, store: HttpStore) -> Path:
     src = tmp_path / "src"
     src.mkdir()
-    _entry_tree(src, tmp_path)
+    link_tree(src, tmp_path, file_mtime_ns=1_600_000_001 * SECOND)
     publish(src, tmp_path / "src-tier", store, base=None, producer=Producer("run"))
     return src
 
@@ -737,7 +726,7 @@ def test_a_round_trip_rebuilds_folders_and_in_tree_links(
 
     done = materialise(snap, work, tier, store)
 
-    assert done.refused == 0
+    assert done.refused == ()
     assert (work / "results/plots").is_dir()
     assert str((work / "latest").readlink()) == "results/2026-12-01"
     assert (work / "latest/a.csv").read_bytes() == b"a"
@@ -760,7 +749,7 @@ def test_a_link_escaping_the_workdir_is_refused_and_not_created(
 
     done = materialise(planted, work, tier, store)
 
-    assert done.refused == 1
+    assert done.refused == ("evil",)
     assert not (work / "evil").is_symlink()
     assert (work / "latest").is_symlink()
 
@@ -779,9 +768,9 @@ def test_a_dotdot_after_a_placed_link_is_refused(tmp_path: Path) -> None:
         EntryRow("leak", "link", "a/b/c/../../secret", None, None),
     ]
 
-    _, refused = _place_entries(rows, work)
+    _, refused = _place_entries(rows, work, tmp_path / "tier")
 
-    assert refused == 1
+    assert refused == ["leak"]
     assert not (work / "leak").is_symlink()
     assert not _outside(work, "a/b/c")
 
@@ -796,9 +785,10 @@ def test_a_row_beneath_a_placed_link_is_refused(tmp_path: Path) -> None:
         EntryRow("d/alias/l", "link", "../y", None, None),
     ]
 
-    _, refused = _place_entries(rows, work)
+    _, refused = _place_entries(rows, work, tmp_path / "tier")
 
-    assert refused == 2
+    # Folders go first, so the link finds the folder holding its children.
+    assert refused == ["d/alias"]
     assert not (work / "x" / "child").exists()
     assert not (work / "x" / "l").is_symlink()
 
@@ -813,10 +803,12 @@ def test_a_link_over_a_folder_holding_excluded_state_is_refused(
     state.write_text("{}")
 
     _, refused = _place_entries(
-        [EntryRow(".pypsa-app", "link", "results", None, None)], work
+        [EntryRow(".pypsa-app", "link", "results", None, None)],
+        work,
+        tmp_path / "tier",
     )
 
-    assert refused == 1
+    assert refused == [".pypsa-app"]
     assert state.exists()
 
 
@@ -833,11 +825,152 @@ def test_a_link_over_a_folder_with_kept_contents_is_refused(tmp_path: Path) -> N
             EntryRow("e", "link", "results", None, None),
         ],
         work,
+        tmp_path / "tier",
     )
 
-    assert refused == 1
+    assert refused == ["d"]
     assert (work / "d" / "untracked.txt").exists()
     assert (work / "e").is_symlink()
+
+
+def test_a_link_through_a_retargeted_link_is_placed(tmp_path: Path) -> None:
+    work, tier = tmp_path / "work", tmp_path / "tier"
+    blob = tier / "objects" / "ab" / "abcd"
+    blob.parent.mkdir(parents=True)
+    blob.write_text("a")
+    (work / "data").mkdir(parents=True)
+    (work / "data" / "f.txt").write_text("f")
+    (work / "a.txt").symlink_to(blob)
+    (work / "z").symlink_to("a.txt")
+
+    _, refused = _place_entries(
+        [
+            EntryRow("alias", "link", "z/f.txt", None, None),
+            EntryRow("z", "link", "data", None, None),
+        ],
+        work,
+        tier,
+    )
+
+    assert refused == []
+    assert (work / "alias").read_text() == "f"
+
+
+def test_a_link_to_a_folder_replacing_an_outside_link_is_placed(
+    tmp_path: Path,
+) -> None:
+    work, outside = tmp_path / "work", tmp_path / "outside"
+    work.mkdir()
+    outside.mkdir()
+    (work / "z").symlink_to(outside)
+    rows = [
+        EntryRow("a", "link", "z", None, None),
+        EntryRow("z", "dir", None, None, None),
+    ]
+
+    _, refused = _place_entries(rows, work, tmp_path / "tier")
+
+    assert refused == []
+    assert (work / "a").is_symlink()
+    assert (work / "z").is_dir()
+    assert not (work / "z").is_symlink()
+
+
+def test_a_link_through_an_outside_alias_is_refused(tmp_path: Path) -> None:
+    work = tmp_path / "work"
+    work.mkdir()
+    (tmp_path / "secret.txt").write_text("s")
+    (work / "alias").symlink_to(tmp_path / "secret.txt")
+    (work / "local").symlink_to("../secret.txt")
+    rows = [
+        EntryRow("l", "link", "alias", None, None),
+        EntryRow("x", "link", "local", None, None),
+    ]
+
+    _, refused = _place_entries(rows, work, tmp_path / "tier")
+
+    assert refused == ["l", "x"]
+    assert not (work / "l").is_symlink()
+    assert not (work / "x").is_symlink()
+
+
+def test_a_link_to_a_tier_blob_is_placed(tmp_path: Path) -> None:
+    work, tier = tmp_path / "work", tmp_path / "tier"
+    blob = tier / "objects" / "ab" / "abcd"
+    blob.parent.mkdir(parents=True)
+    blob.write_text("a")
+    work.mkdir()
+    (work / "a.txt").symlink_to(blob)
+
+    _, refused = _place_entries(
+        [EntryRow("l", "link", "a.txt", None, None)], work, tier
+    )
+
+    assert refused == []
+    assert (work / "l").read_text() == "a"
+
+
+def test_a_fifo_at_a_link_path_is_refused_not_raised(tmp_path: Path) -> None:
+    work = tmp_path / "work"
+    (work / "t").mkdir(parents=True)
+    os.mkfifo(work / "l")
+
+    _, refused = _place_entries(
+        [EntryRow("l", "link", "t", None, None)], work, tmp_path / "tier"
+    )
+
+    assert refused == ["l"]
+    assert stat.S_ISFIFO((work / "l").lstat().st_mode)
+
+
+def test_a_tampered_adopt_source_leaves_no_tier_object(tmp_path: Path) -> None:
+    work, tier = tmp_path / "work", tmp_path / "tier"
+    work.mkdir()
+    (work / "f").write_bytes(b"tampered")
+    row = FileRow("f", sha(b"genuine"), len(b"tampered"), None, None)
+
+    assert not _adopt(row, work, tier)
+    assert not any(p.is_file() for p in tier.rglob("*"))
+
+
+def test_a_refused_entry_leaves_the_marker_unwritten(
+    tmp_path: Path, store: HttpStore
+) -> None:
+    _publish_entries(tmp_path, store)
+    snap = store.snapshot(None)
+    assert snap is not None
+    bad = EntryRow("evil", "link", "../outside.txt", None, None)
+    work, tier = tmp_path / "dst", tmp_path / "dst-tier"
+
+    done = materialise(replace(snap, entries=[*snap.entries, bad]), work, tier, store)
+
+    assert done.refused == ("evil",)
+    assert not (work / ".pypsa-app/state/snapshot.json").exists()
+    clean = materialise(snap, work, tier, store)
+    assert clean.refused == ()
+    assert (work / ".pypsa-app/state/snapshot.json").exists()
+
+
+def test_a_link_to_a_lazy_file_row_is_placed_and_the_marker_written(
+    published: Path, tmp_path: Path, store: HttpStore
+) -> None:
+    snap = store.snapshot(None)
+    assert snap is not None
+    entry = EntryRow("latest.nc", "link", "results/net.nc", None, None)
+    work, tier = tmp_path / "dst", tmp_path / "dst-tier"
+
+    done = materialise(
+        replace(snap, entries=[*snap.entries, entry]),
+        work,
+        tier,
+        store,
+        lazy=lambda row: row.path == "results/net.nc",
+    )
+
+    assert done.refused == ()
+    assert (work / "latest.nc").is_symlink()
+    assert not (work / "latest.nc").exists()
+    assert (work / ".pypsa-app/state/snapshot.json").exists()
 
 
 @pytest.mark.parametrize("prune", ["all", "known"])
