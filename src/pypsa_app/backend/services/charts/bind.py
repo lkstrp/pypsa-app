@@ -61,23 +61,26 @@ def _combine(paths: Sequence[str], versions: Sequence[str]) -> str:
     return hashlib.sha256(json.dumps(pairs).encode()).hexdigest()
 
 
-def _content_hash(local: Path) -> str:
-    """The sha256 of hub file `local`: store name, memo, else read.
+def _content_hash(local: Path) -> tuple[_Stamp | None, str]:
+    """The stamp and sha256 of hub file `local`: store name, memo, else read.
 
-    A store name needs no stat, so a lazy tier link binds without a fetch.
+    A store name needs no stat, so a lazy tier link binds without a fetch. The
+    stamp is the stat taken before reading, so a write landing during or after
+    the read leaves it stale and `materialize` re-hashes.
     """
     if is_digest(local.name):
-        return local.name
+        return None, local.name
     stat = local.stat()
+    stamp = (str(local), stat.st_size, stat.st_mtime_ns)
     key = f"filehash:{local}:{stat.st_size}:{stat.st_mtime_ns}"
     memo = get_cache_service()
     hit = memo.get(key)
     if isinstance(hit, str) and is_digest(hit):
-        return hit
+        return stamp, hit
     with local.open("rb") as handle:
         digest = stream_digest(handle)
     memo.set(key, digest, ttl=_MEMO_TTL)
-    return digest
+    return stamp, digest
 
 
 def _stamp(local: Path) -> _Stamp:
@@ -85,7 +88,7 @@ def _stamp(local: Path) -> _Stamp:
     return (str(local), stat.st_size, stat.st_mtime_ns)
 
 
-def _hashes(locals_: Mapping[str, Path]) -> dict[str, str]:
+def _hashes(locals_: Mapping[str, Path]) -> dict[str, tuple[_Stamp | None, str]]:
     return {path: _content_hash(local) for path, local in locals_.items()}
 
 
@@ -128,14 +131,15 @@ def _bind_files(
         for p in union
         if states[p].state == "present"
     }
-    hashes = _hashes(present)
-    stamps = {
-        p: _stamp(local) for p, local in present.items() if not is_digest(local.name)
-    }
+    read_all = _hashes(present)
     out = []
     for paths in path_lists:
-        versions = [hashes.get(path, states[path].state) for path in paths]
-        read = {p: (stamps[p], hashes[p]) for p in paths if p in stamps}
+        versions = [read_all[p][1] if p in read_all else states[p].state for p in paths]
+        read = {
+            p: (stamp, read_all[p][1])
+            for p in paths
+            if p in read_all and (stamp := read_all[p][0]) is not None
+        }
         out.append(Bound("files", paths, _combine(paths, versions), read=read))
     return out
 
@@ -180,7 +184,7 @@ def _rekeyed(bound: Bound, locals_: Mapping[str, Path]) -> Bound:
         and bound.read[p][0] == _stamp(local)
     }
     fresh = {p: local for p, local in locals_.items() if p not in hashes}
-    hashes |= _hashes(fresh)
+    hashes |= {p: digest for p, (_, digest) in _hashes(fresh).items()}
     version = _combine(bound.paths, [hashes[p] for p in bound.paths])
     return Bound(bound.binds, bound.paths, version, locals_)
 
