@@ -255,6 +255,43 @@ async def test_a_delta_after_a_flush_gets_its_own_frame_but_joins_the_text_part(
     assert _stored(turn.row(engine_db)) == [TextPart(type="text", text="ab")]
 
 
+async def test_a_flush_publishes_its_frames_before_it_saves_the_parts(
+    turn: _Turn,
+    sink: TurnSink,
+    log: MemorySessionLog,
+    engine_db: Session,
+) -> None:
+    """A reader that sees a text-delta in the log may still read empty parts.
+
+    Another connection holds the SQLite write lock, so the flush's commit waits.
+    """
+    if engine_db.get_bind().dialect.name != "sqlite":
+        pytest.skip("SQLite's single write lock")
+    holder = get_engine().raw_connection()
+    try:
+        holder.execute("BEGIN IMMEDIATE")
+        sink.put(TextDelta("a"))
+
+        async def _published() -> bool | None:
+            return True if await _events(log, turn) else None
+
+        await async_wait_for(
+            _published,
+            timeout=5,
+            interval=WINDOW,
+            message="no text-delta published",
+        )
+        assert await _events(log, turn) == ["text-delta"]
+        assert turn.row(engine_db).parts == {}
+        engine_db.rollback()
+        holder.commit()
+    finally:
+        holder.close()
+
+    assert await sink.finish("complete") is True
+    assert _stored(turn.row(engine_db)) == [TextPart(type="text", text="a")]
+
+
 async def test_a_part_after_text_starts_a_new_text_part(
     turn: _Turn, sink: TurnSink, log: MemorySessionLog, engine_db: Session
 ) -> None:

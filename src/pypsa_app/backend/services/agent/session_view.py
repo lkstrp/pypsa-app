@@ -76,7 +76,9 @@ async def session_view(
 ) -> AgentSessionView:
     """One session in full. The log head is read before the rows, and the session
     row is refreshed with them, so every frame at or below ``seq`` is already in
-    the view; later ones may repeat, idempotently."""
+    the view, except the live ones (``text-delta``, ``part``, ``tool-result``): the
+    turn sink publishes those before it saves the row, so clients gate them on the
+    row's ``parts_seq``. Later frames may repeat, idempotently."""
     seq = await log.head(session.id)
     fields = await run_in_threadpool(_view_fields, db, session)
     return AgentSessionView(**fields, seq=seq)
