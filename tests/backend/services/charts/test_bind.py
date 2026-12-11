@@ -267,26 +267,24 @@ def test_materialize_on_records_resolves_the_record_dirs(store_env) -> None:
     assert done.version == bound.version
 
 
-def test_a_write_landing_after_the_hash_re_keys_on_materialize(
-    store_env, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    from pypsa_app.backend.services.charts import bind as bind_module
-
+def test_a_write_landing_after_the_hash_re_keys_on_materialize(store_env) -> None:
     db, _user, project = store_env
     put_file(project, "a.csv", b"one")
-    real = bind_module._hashes
-    calls: list[int] = []
 
-    def write_after_hash(locals_: Any) -> Any:
-        out = real(locals_)
-        if not calls:
-            calls.append(1)
-            put_file(project, "a.csv", b"two!")
-        return out
+    class WriteAfterHash(MemoCache):
+        """Rewrites the file when bind memoizes its first hash."""
 
-    monkeypatch.setattr(bind_module, "_hashes", write_after_hash)
-    bound = bind(db, project, _grid("a.csv"))
-    done = asyncio.run(materialize(db, project, bound))
+        def set(self, key: str, value: Any, ttl: int) -> bool:
+            if not self.store:
+                put_file(project, "a.csv", b"two!")
+            return super().set(key, value, ttl)
+
+    cache_module.service.install(WriteAfterHash())  # type: ignore[arg-type]
+    try:
+        bound = bind(db, project, _grid("a.csv"))
+        done = asyncio.run(materialize(db, project, bound))
+    finally:
+        cache_module.service.reset()
 
     assert done.version == _combined(("a.csv", _sha(b"two!")))
 
