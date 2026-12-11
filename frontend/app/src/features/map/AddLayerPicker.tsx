@@ -1,6 +1,6 @@
 /** The add-layer popover, a searchable list of the project's sources. */
 import { useState, type RefObject } from "react"
-import { useQueryClient } from "@tanstack/react-query"
+import { hashKey, useQueryClient } from "@tanstack/react-query"
 import { Grid3x3, PieChart, Shapes, type LucideIcon } from "lucide-react"
 import { PypsaIcon } from "@/components/PypsaIcon"
 import {
@@ -12,9 +12,9 @@ import {
   CommandList,
 } from "@/components/ui/command"
 import { Popover, PopoverContent } from "@/components/ui/popover"
-import { useMapSources } from "@/lib/api/queries"
+import { fileState, useMapSources } from "@/lib/api/queries"
 import { useScratch } from "@/workspace"
-import { useMapDoc } from "./doc"
+import { holdDraft, useMapDoc, useMapDocStore } from "./doc"
 import { LAYER_TYPES } from "./layers/registry"
 import { newLayerId, repairSource, addLayer, patchLayer } from "./spec"
 import { pickerGroups, type PickerEntry } from "./sources"
@@ -49,39 +49,74 @@ export function AddLayerPicker({
   const groups = (sources ? pickerGroups(sources, accepts) : [])
     .map((g) => ({
       value: g.label,
-      items: g.entries.filter((e) => e.name.toLowerCase().includes(needle)),
+      items: g.entries.filter(
+        (e) =>
+          e.name.toLowerCase().includes(needle) || e.source.path.toLowerCase().includes(needle),
+      ),
     }))
     .filter((g) => g.items.length > 0)
 
   // Swaps a new layer's defaults for params its source draws, unless the user edited them first.
-  // A successful try warms the cache the layer's own render then reads.
+  // The draft is held while the probes run, so closing the tab does not drop the layer or the seed.
   const seedParams = async (
     id: string,
     type: string,
     source: PickerEntry["source"],
     defaults: unknown,
-  ) => {
+  ): Promise<void> => {
     const layerType = LAYER_TYPES.get(type)
     if (!layerType.initialParams) return
-    const params = await layerType.initialParams((p) =>
-      queryClient
-        .fetchQuery({
-          ...layerType.load(source, p, { projectId, version: undefined }),
-          retry: false,
-        })
-        .then(
-          () => true,
-          () => false,
-        ),
-    )
     const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
-    if (same(params, defaults)) return
-    update((s) => {
-      const layer = s.layers?.find((l) => l.id === id)
-      return layer && layer.type === type && same(layer.params, defaults)
-        ? patchLayer(s, id, { params } as never)
-        : s
-    })
+    const stillDefaults = () => {
+      const layer = useMapDocStore.getState().drafts[mapId]?.spec.layers?.find((l) => l.id === id)
+      return !!layer && layer.type === type && same(layer.params, defaults)
+    }
+    const release = holdDraft(mapId, queryClient)
+    try {
+      // A file a run holds live cannot say what it draws yet.
+      let blocked = false
+      let drew = false
+      const params = await layerType.initialParams((p) =>
+        queryClient
+          .fetchQuery({
+            ...layerType.load(source, p, { projectId, version: undefined }),
+            retry: false,
+          })
+          .then(
+            () => (drew = true),
+            (error) => {
+              if (fileState(error)) blocked = true
+              return false
+            },
+          ),
+      )
+      if (!same(params, defaults)) {
+        update((s) => {
+          const layer = s.layers?.find((l) => l.id === id)
+          return layer && layer.type === type && same(layer.params, defaults)
+            ? patchLayer(s, id, { params } as never)
+            : s
+        })
+      } else if (blocked && !drew) {
+        // The layer's own render polls the file, so probe again once it settles.
+        const hash = hashKey(
+          layerType.load(source, defaults, { projectId, version: undefined }).queryKey,
+        )
+        const unsubscribe = queryClient.getQueryCache().subscribe((event) => {
+          if (event.query.queryHash !== hash) return
+          if (event.type === "removed") {
+            unsubscribe()
+            return
+          }
+          const { fetchStatus, status, error } = event.query.state
+          if (fetchStatus !== "idle" || (status === "error" && fileState(error))) return
+          unsubscribe()
+          if (stillDefaults()) void seedParams(id, type, source, defaults)
+        })
+      }
+    } finally {
+      release()
+    }
   }
 
   const close = () => {
@@ -131,7 +166,14 @@ export function AddLayerPicker({
                       onClick={() => pick(entry)}
                     >
                       <Icon className="size-4 shrink-0" />
-                      <span className="truncate">{entry.name}</span>
+                      <span className="flex min-w-0 flex-col">
+                        <span className="truncate">{entry.name}</span>
+                        {entry.source.path !== entry.name && (
+                          <span className="truncate font-mono text-xs text-muted-foreground">
+                            {entry.source.path}
+                          </span>
+                        )}
+                      </span>
                     </CommandItem>
                   )
                 })}

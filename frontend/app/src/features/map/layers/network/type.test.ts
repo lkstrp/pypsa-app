@@ -289,13 +289,16 @@ describe("network layer type", () => {
     expect(data.carriers.colorFor("", false)).not.toBe(data.carriers.colorFor("unknown", false))
   })
 
-  it("answers missing when the geometry read is a 404, and hashes by the record version", async () => {
+  it("answers missing when the geometry read is a 404 and the listing has no version, and hashes by the record version", async () => {
     const geo = { carrier: "AC", carriers: ["AC"], locations: { name: [], x: [], y: [] } }
-    const load = (fetchQuery: (q: { queryKey: readonly unknown[] }) => Promise<unknown>) =>
+    const load = (
+      fetchQuery: (q: { queryKey: readonly unknown[] }) => Promise<unknown>,
+      version: string | null = "v7",
+    ) =>
       (
         networkType.load({ kind: "network", path: "n.nc" } as never, { carrier: "" } as never, {
           projectId: "p",
-          version: "v7",
+          version: version ?? undefined,
         }) as unknown as {
           queryFn: (c: { client: { fetchQuery: typeof fetchQuery } }) => Promise<unknown>
         }
@@ -304,8 +307,15 @@ describe("network layer type", () => {
       load(async (q) => {
         if (JSON.stringify(q.queryKey).includes("geo")) throw new ApiError(404, "gone")
         return {}
-      }),
+      }, null),
     ).resolves.toEqual({ state: "missing", path: "n.nc" })
+    // A listed network 404s on an unknown carrier, shown inline.
+    await expect(
+      load(async (q) => {
+        if (JSON.stringify(q.queryKey).includes("geo")) throw new ApiError(404, "no such carrier")
+        return {}
+      }),
+    ).rejects.toMatchObject({ status: 404 })
     await expect(
       load(async (q) => {
         if (JSON.stringify(q.queryKey).includes("geo")) return geo

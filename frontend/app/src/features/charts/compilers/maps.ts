@@ -8,6 +8,7 @@ import type {
   ScatterSeriesOption,
   SeriesOption,
 } from "echarts"
+import type { Colormap } from "@/components/map"
 import type { Schemas } from "@/lib/api/types"
 import type { ChartTheme, MapTokens } from "@/lib/registry/chart-tokens"
 import type { GeoJson } from "../basemaps"
@@ -284,6 +285,8 @@ export interface ScaleSpec {
   unit: string | null | undefined
   bands?: number | number[] | null
   range?: [number, number] | null
+  /** Overrides the automatic ramp; null keeps it. */
+  colormap?: Colormap | null
   theme: ChartTheme
   /** The value dimension of the series the scale colours. */
   dimension?: number

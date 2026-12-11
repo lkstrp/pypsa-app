@@ -23,6 +23,15 @@ function stateTextOf(state: ResolvedLayer["state"]): string | null {
   return state.kind === "ready" ? (state.notice?.text ?? null) : null
 }
 
+const PROGRESS_CODES = new Set(["filling", "live", "remote"])
+
+/** True for a failure, false for a file still on its way. */
+function stateIsError(state: ResolvedLayer["state"]): boolean {
+  if (state.kind === "missing") return true
+  const shown = state.kind === "state" ? state : state.kind === "ready" ? state.notice : undefined
+  return !!shown && !PROGRESS_CODES.has(shown.code ?? "")
+}
+
 /** One row of the layers list, top-first. */
 export interface LayerRowModel {
   id: string
@@ -32,6 +41,8 @@ export interface LayerRowModel {
   /** `changed`: the source's hash differs from the one saved with the layer. */
   status: "ok" | "changed" | "missing"
   stateText: string | null
+  /** The state text reports a failure rather than progress. */
+  stateError: boolean
   /** The opacity drawn: the layer's own, else its type's default. */
   opacity: number
   legend: LayerLegend | null
@@ -70,7 +81,7 @@ export function layerRows(
       const status =
         state.kind === "missing"
           ? "missing"
-          : state.kind === "ready" && saved && state.hash !== saved
+          : state.kind === "ready" && state.hash && saved && state.hash !== saved
             ? "changed"
             : "ok"
       return {
@@ -80,6 +91,7 @@ export function layerRows(
         hidden: !layer.visible,
         status,
         stateText: stateTextOf(state),
+        stateError: stateIsError(state),
         opacity: r.opacity,
         legend: r.built?.legend ?? null,
         instance: r.instance,

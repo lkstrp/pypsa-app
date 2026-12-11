@@ -10,7 +10,8 @@ import {
   type FetchStub,
 } from "@/test/query-harness"
 import type { MapLayerSpec, MapResponse, MapSpec } from "@/lib/api/types"
-import { hasDraft, useMapDocStore, useMapDoc } from "./doc"
+import { mapKeys } from "@/lib/api/queries/maps"
+import { CONFLICT_MESSAGE, discardDraft, hasDraft, useMapDocStore, useMapDoc } from "./doc"
 import { addLayer } from "./spec"
 
 let http: FetchStub
@@ -35,13 +36,22 @@ const map = (partial: Partial<MapResponse> = {}): MapResponse => ({
 
 const puts = () => http.requests.filter((r) => r.method === "PUT")
 
-function setup(role: "editor" | "viewer" = "editor") {
+function setup(role: "editor" | "viewer" = "editor", client = testQueryClient()) {
   http.route("/api/v1/projects/p1", { ...PROJECT, id: "p1", effective_role: role })
   http.route("/api/v1/maps/m1", (req: { method: string; body: unknown }) =>
     req.method === "PUT" ? { ...map(), updated_at: "2026-08-04T10:00:05" } : map(),
   )
-  return renderAppHook(() => useMapDoc("m1"), { stub: http, client: testQueryClient() })
+  return renderAppHook(() => useMapDoc("m1"), { stub: http, client })
 }
+
+/** An editor's hook once the role and the map have loaded. */
+async function ready() {
+  const hook = setup()
+  await waitFor(() => expect(hook.result.current.editable).toBe(true))
+  await waitFor(() => expect(hook.result.current.spec).toBeTruthy())
+  return hook
+}
+const advance = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)))
 
 beforeEach(() => {
   vi.useFakeTimers({ shouldAdvanceTime: true })
@@ -156,5 +166,146 @@ describe("useMapDoc", () => {
     })
     expect(puts()).toHaveLength(0)
     expect(result.current.spec?.layers).toEqual([])
+  })
+})
+
+describe("a refused or failed save", () => {
+  it("shows the server's message when a save is refused", async () => {
+    const { result } = await ready()
+    http.route("/api/v1/maps/m1", { detail: "You need the editor role on this project." }, 403)
+    act(() => result.current.update((s) => ({ ...s, basemap: "dark" })))
+    await advance(700)
+    await waitFor(() => expect(toasts().length).toBeGreaterThan(0))
+    expect(toasts().map((t) => t.message)).toContain("You need the editor role on this project.")
+  })
+
+  it("retries the dirty draft without a further edit", async () => {
+    const { result } = await ready()
+    act(() => result.current.update((s) => addLayer(s, layer("a"))))
+    http.reply({ detail: "unavailable" }, 503)
+    await advance(700)
+    await waitFor(() => expect(puts()).toHaveLength(1))
+    expect(useMapDocStore.getState().drafts.m1!.dirty).toBe(true)
+
+    await advance(60_000)
+    expect(puts().length).toBeGreaterThan(1)
+  })
+
+  it("stops after three retries of a 5xx", async () => {
+    const { result } = await ready()
+    http.route("/api/v1/maps/m1", { detail: "down" }, 503)
+    act(() => result.current.update((s) => addLayer(s, layer("a"))))
+    await advance(700)
+    await advance(2000)
+    await advance(5000)
+    await advance(15000)
+    await advance(120_000)
+    expect(puts()).toHaveLength(4)
+    expect(useMapDocStore.getState().drafts.m1!.dirty).toBe(true)
+  })
+
+  it("does not retry a 4xx", async () => {
+    const { result } = await ready()
+    http.route("/api/v1/maps/m1", { detail: "nope" }, 403)
+    act(() => result.current.update((s) => addLayer(s, layer("a"))))
+    await advance(700)
+    await advance(60_000)
+    expect(puts()).toHaveLength(1)
+    expect(toasts().map((t) => t.message)).toContain("nope")
+  })
+
+  it("starts the backoff over after a new edit", async () => {
+    const { result } = await ready()
+    http.route("/api/v1/maps/m1", { detail: "down" }, 503)
+    act(() => result.current.update((s) => addLayer(s, layer("a"))))
+    await advance(700)
+    await advance(2000)
+    await advance(5000)
+    expect(puts()).toHaveLength(3)
+    act(() => result.current.update((s) => ({ ...s, basemap: "dark" })))
+    await advance(700)
+    await advance(2000)
+    await advance(5000)
+    await advance(15000)
+    expect(puts()).toHaveLength(7)
+  })
+})
+
+describe("a 409", () => {
+  it("stores the adopted server copy in the detail cache", async () => {
+    const theirs = map({ name: "Theirs", updated_at: "2026-08-04T11:00:00" })
+    const client = testQueryClient()
+    const { result } = setup("editor", client)
+    await waitFor(() => expect(result.current.editable).toBe(true))
+    act(() => result.current.update((s) => addLayer(s, layer("a"))))
+    http.reply({ detail: "changed", map: theirs }, 409)
+    await advance(700)
+    await waitFor(() => expect(useMapDocStore.getState().drafts.m1?.token).toBe(theirs.updated_at))
+    expect(client.getQueryData<MapResponse>(mapKeys.detail("m1"))?.updated_at).toBe(
+      theirs.updated_at,
+    )
+  })
+
+  it("matching what was sent adopts the token, keeps the edits and saves again without a toast", async () => {
+    const { result } = await ready()
+    act(() => result.current.update((s) => addLayer(s, layer("a"))))
+    const sent = { ...map(), spec: { version: 1, layers: [layer("a")] } }
+    http.reply(
+      { detail: "changed", map: { ...sent, updated_at: "2026-08-04T10:00:05.000007" } },
+      409,
+    )
+    http.reply({ ...sent, updated_at: "2026-08-04T10:00:09" })
+    await advance(700)
+    await waitFor(() => expect(puts()).toHaveLength(1))
+    await advance(700)
+    await waitFor(() => expect(puts()).toHaveLength(2))
+    expect((puts()[1]!.body as { updated_at: string }).updated_at).toBe(
+      "2026-08-04T10:00:05.000007",
+    )
+    expect(toasts().map((t) => t.message)).not.toContain(CONFLICT_MESSAGE)
+    await waitFor(() => expect(useMapDocStore.getState().drafts.m1!.dirty).toBe(false))
+    expect(useMapDocStore.getState().drafts.m1!.spec.layers).toHaveLength(1)
+  })
+})
+
+describe("deleting a map whose last save failed", () => {
+  it("sends no PUT for the deleted map when its tabs close", async () => {
+    const { result, unmount } = await ready()
+    act(() => result.current.update((s) => addLayer(s, layer("a"))))
+    http.reply({ detail: "boom" }, 500)
+    await advance(700)
+    await waitFor(() => expect(puts()).toHaveLength(1))
+    expect(hasDraft("m1")).toBe(true)
+
+    // DeleteMapConfirm closes the map's tabs after the DELETE succeeded.
+    http.route("/api/v1/maps/m1", { detail: "Map not found" }, 404)
+    const before = toasts().length
+    discardDraft("m1")
+    unmount()
+    await advance(700)
+
+    expect(puts()).toHaveLength(1)
+    expect(
+      toasts()
+        .slice(before)
+        .map((t) => t.message),
+    ).not.toContain("Could not save the map")
+    expect(hasDraft("m1")).toBe(false)
+  })
+})
+
+describe("beforeunload", () => {
+  it("is prevented while a draft is dirty and not once it is saved", async () => {
+    const { result } = await ready()
+    act(() => result.current.update((s) => addLayer(s, layer("a"))))
+    const dirty = new Event("beforeunload", { cancelable: true })
+    window.dispatchEvent(dirty)
+    expect(dirty.defaultPrevented).toBe(true)
+
+    await advance(700)
+    await waitFor(() => expect(useMapDocStore.getState().drafts.m1!.dirty).toBe(false))
+    const clean = new Event("beforeunload", { cancelable: true })
+    window.dispatchEvent(clean)
+    expect(clean.defaultPrevented).toBe(false)
   })
 })

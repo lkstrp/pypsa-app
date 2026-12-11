@@ -123,6 +123,22 @@ describe("compileGrid", () => {
     expect([map.min, map.max]).toEqual([0, 1])
   })
 
+  it("paints with the colormap the style names and keeps the automatic ramp for null", () => {
+    const withStyle = (colormap: "magma" | null): ChartRenderResponse => {
+      const base = gridWith({})
+      return {
+        ...base,
+        definition: { ...base.definition, style: { colormap } },
+      } as ChartRenderResponse
+    }
+    const colorsOf = (payload: ChartRenderResponse) => {
+      const { map } = visualMapOf(payload)
+      return (map.inRange as { color: string[] }).color
+    }
+    expect(colorsOf(withStyle("magma"))).not.toEqual(colorsOf(gridWith({})))
+    expect(colorsOf(withStyle(null))).toEqual(colorsOf(gridWith({})))
+  })
+
   it("turns a band count and a list of edges into piecewise pieces", () => {
     const counted = visualMapOf(gridWith({ bands: 4, range: [0, 0.7] })).map
     if (counted.type !== "piecewise") throw new Error("expected piecewise")

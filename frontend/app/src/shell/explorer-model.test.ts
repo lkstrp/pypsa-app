@@ -396,13 +396,13 @@ describe("buildExplorer", () => {
     })
   })
 
-  it("gives an empty map list a New map action for editors only", () => {
+  it("gives an empty map list a Create map action for editors only", () => {
     const lists = [{ kind: "map" as const, items: [] }]
     const body = (canEdit: boolean) => section(buildExplorer(input({ lists, canEdit })), "map").body
     expect(body(true)).toMatchObject({
       state: "empty",
       message: "No maps yet",
-      action: { label: "New map" },
+      action: { label: "Create map" },
     })
     expect(body(false)).toEqual({ state: "empty", message: "No maps yet", action: undefined })
   })

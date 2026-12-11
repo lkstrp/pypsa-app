@@ -207,7 +207,7 @@ defines or exemplifies it.
 
 - Sentence case everywhere. No ALL CAPS, no `uppercase tracking-wide` section labels; use
   `text-xs font-medium text-muted-foreground` (`shell/SidebarExplorer.tsx`).
-- CTAs are verb + noun with one concrete verb per action app-wide: Create (project, user, report,
+- CTAs are verb + noun with one concrete verb per action app-wide: Create (project, user, report, map,
   account), Import (network), Open (folder, project, run, report, chat), Start (chat), Delete, Save,
   Rename, Cancel run, Copy, Download, Edit, Stop, Send, Browse, Reload, Retry, Confirm, Sign in, Log out,
   Change password, Reset password, Approve, Reject, Enable, Disable, Unregister. The issue that adds

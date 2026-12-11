@@ -4,7 +4,9 @@ import { monitorForElements } from "@atlaskit/pragmatic-drag-and-drop/element/ad
 import { extractClosestEdge } from "@atlaskit/pragmatic-drag-and-drop-hitbox/closest-edge"
 import { Plus } from "lucide-react"
 import { IconButton } from "@/components/icon-button"
-import { EmptyList } from "@/components/list-rows"
+import { EmptyList, ErrorState } from "@/components/list-rows"
+import { isNotFound } from "@/lib/api/errors"
+import { useMap } from "@/lib/api/queries"
 import { AddLayerPicker } from "./AddLayerPicker"
 import { useMapDoc } from "./doc"
 import { LAYER_DRAG, LayerRow } from "./LayerRow"
@@ -17,6 +19,7 @@ import { useMapLayers } from "./use-map-layers"
 export default function LayersView({ desc }: { desc: MapDescriptor }) {
   const { projectId, mapId } = desc
   const { spec, editable, update } = useMapDoc(mapId)
+  const { error, refetch } = useMap(mapId, { throwOnError: isNotFound })
   const { openPicker, closePicker, picker } = useMapUi(mapId)
 
   const { map, states, rows } = useMapLayers(spec, projectId, editable ? update : undefined)
@@ -75,7 +78,11 @@ export default function LayersView({ desc }: { desc: MapDescriptor }) {
           </IconButton>
         )}
       </header>
-      {rows.length === 0 && <EmptyList>No layers yet</EmptyList>}
+      {!spec && error ? (
+        <ErrorState error={error} onRetry={() => void refetch()} />
+      ) : (
+        rows.length === 0 && <EmptyList>No layers yet</EmptyList>
+      )}
       <ul className="min-h-0 flex-1 overflow-y-auto">
         {rows.map((row, i) => {
           const state = states[row.id]

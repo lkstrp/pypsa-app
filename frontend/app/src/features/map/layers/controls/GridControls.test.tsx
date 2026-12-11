@@ -36,7 +36,11 @@ describe("GridControls", () => {
   })
 
   it("offers no range for a classed grid", () => {
-    setup(gridParams.parse({ query: { classes: [{ codes: [1], label: "Forest" }] } }))
+    setup(
+      gridParams.parse({
+        query: { classes: [{ codes: [1], label: "Forest" }] },
+      }),
+    )
     expect(screen.queryByLabelText("Range min")).not.toBeInTheDocument()
     expect(screen.queryByLabelText("Range max")).not.toBeInTheDocument()
     expect(screen.getByLabelText("Colormap")).toBeInTheDocument()
@@ -55,6 +59,15 @@ describe("GridControls", () => {
     await userEvent.type(screen.getByLabelText("Range min"), "1")
     await userEvent.type(screen.getByLabelText("Range max"), "5")
     expect(onParams).toHaveBeenLastCalledWith(gridParams.parse({ query: { range: [1, 5] } }))
+  })
+
+  it("rounds the extent placeholder of a float32 grid, without grouping", () => {
+    const floats = {
+      data: { ...data.data, values: [[Math.fround(0.1), Math.fround(123456.7)]] },
+    } as GridPayload
+    render(<GridControls params={gridParams.parse({})} data={floats} onParams={vi.fn()} />)
+    expect(screen.getByLabelText("Range min")).toHaveAttribute("placeholder", "0.1")
+    expect(screen.getByLabelText("Range max")).toHaveAttribute("placeholder", "123500")
   })
 
   it("refuses a half-filled range", async () => {
@@ -104,5 +117,49 @@ describe("GridControls", () => {
     await userEvent.click(screen.getByRole("combobox", { name: "Colormap" }))
     await userEvent.click(await screen.findByRole("option", { name: "Plasma" }))
     expect(onParams).toHaveBeenLastCalledWith(gridParams.parse({ style: { colormap: "plasma" } }))
+  })
+
+  it("flags an inverted range on both inputs and writes nothing", async () => {
+    const onParams = setup()
+    await userEvent.type(screen.getByLabelText("Range min"), "10")
+    await userEvent.type(screen.getByLabelText("Range max"), "5")
+    expect(onParams).not.toHaveBeenCalled()
+    expect(screen.getByLabelText("Range min")).toHaveAttribute("aria-invalid", "true")
+    expect(screen.getByLabelText("Range max")).toHaveAttribute("aria-invalid", "true")
+    expect(screen.getByRole("alert")).toHaveTextContent("Min is above Max")
+    expect(screen.getByLabelText("Range min")).toHaveValue(10)
+    expect(screen.getByLabelText("Range max")).toHaveValue(5)
+  })
+
+  it("clears the range error on the next valid range", async () => {
+    const onParams = setup()
+    await userEvent.type(screen.getByLabelText("Range min"), "10")
+    await userEvent.type(screen.getByLabelText("Range max"), "5")
+    await userEvent.clear(screen.getByLabelText("Range min"))
+    await userEvent.type(screen.getByLabelText("Range min"), "1")
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument()
+    expect(screen.getByLabelText("Range min")).not.toHaveAttribute("aria-invalid", "true")
+    expect(onParams).toHaveBeenLastCalledWith(gridParams.parse({ query: { range: [1, 5] } }))
+  })
+
+  it("labels the range as a group of its two inputs", () => {
+    setup()
+    const group = screen.getByRole("group", { name: "Range" })
+    expect(group).toContainElement(screen.getByLabelText("Range min"))
+    expect(group).toContainElement(screen.getByLabelText("Range max"))
+  })
+
+  it("focuses the control when its label is clicked", async () => {
+    setup()
+    await userEvent.click(screen.getByText("Band"))
+    expect(screen.getByLabelText("Band")).toHaveFocus()
+  })
+
+  it("disables every control when told to", () => {
+    render(<GridControls params={gridParams.parse({})} data={data} onParams={vi.fn()} disabled />)
+    expect(screen.getByLabelText("Band")).toBeDisabled()
+    expect(screen.getByRole("combobox", { name: "Colormap" })).toBeDisabled()
+    expect(screen.getByLabelText("Range min")).toBeDisabled()
+    expect(screen.getByLabelText("Range max")).toBeDisabled()
   })
 })

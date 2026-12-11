@@ -228,3 +228,13 @@ def test_point_cap_note_without_value_says_first() -> None:
     notes: list[str] = []
     assert len(_cap_points(points, "point", None, notes)) == MAX_VERTICES
     assert notes == [f"kept the first {MAX_VERTICES} points"]
+
+
+def test_an_unreadable_file_is_named_by_its_workdir_path(tmp_path: Path) -> None:
+    local = tmp_path / ("3f" * 32)
+    local.write_text("{not json")
+    with pytest.raises(UnprocessableError) as raised:
+        _geometry({}, {"shapes/regions.geojson": local})
+    assert str(raised.value) == (
+        "shapes/regions.geojson could not be read as a vector file"
+    )

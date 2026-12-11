@@ -12,6 +12,7 @@ import {
 import { Slider } from "@/components/ui/slider"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { useState } from "react"
+import { cn } from "@/lib/utils"
 import { useMapDoc } from "./doc"
 import type { LayerState } from "./layers/contract"
 import { Field, Section } from "./layers/controls/parts"
@@ -48,7 +49,10 @@ export function LayerSheet({
 
   const typeIds = LAYER_TYPES.typesFor(source)
   if (!typeIds.includes(row.type)) typeIds.unshift(row.type)
-  const typeItems = typeIds.map((id) => ({ value: id, label: LAYER_TYPES.get(id).label }))
+  const typeItems = typeIds.map((id) => ({
+    value: id,
+    label: LAYER_TYPES.get(id).label,
+  }))
 
   return (
     <aside aria-label="Layer properties" className="flex h-full min-h-0 flex-col">
@@ -64,8 +68,7 @@ export function LayerSheet({
           <TabsTrigger value="data">Data</TabsTrigger>
         </TabsList>
         <TabsContent value="style" className="min-h-0 overflow-y-auto p-3">
-          {/* inert: a viewer reads the sheet but cannot edit through it. */}
-          <div inert={!editable} className="flex flex-col gap-4">
+          <div className="flex flex-col gap-4">
             {row.legend && (
               <Section title="Legend">
                 <div className="flex flex-col gap-1.5">
@@ -77,20 +80,26 @@ export function LayerSheet({
               <Controls
                 params={row.instance.params}
                 data={data}
+                disabled={!editable}
                 onParams={(params) => update((s) => patchLayer(s, row.id, { params } as never))}
               />
             )}
             <Section title="Display">
-              <Field label="Opacity">
+              <Field label="Opacity" group>
                 <div className="flex items-center gap-2">
                   <Slider
                     aria-label="Opacity"
                     min={0}
                     max={100}
                     step={5}
+                    disabled={!editable}
                     value={Math.round(row.opacity * 100)}
                     onValueChange={(v) =>
-                      update((s) => patchLayer(s, row.id, { opacity: (v as number) / 100 }))
+                      update((s) =>
+                        patchLayer(s, row.id, {
+                          opacity: (v as number) / 100,
+                        }),
+                      )
                     }
                   />
                   <span className="w-9 shrink-0 text-right tabular-nums text-muted-foreground">
@@ -104,7 +113,7 @@ export function LayerSheet({
         <TabsContent value="data" className="min-h-0 overflow-y-auto p-3">
           <div className="flex flex-col gap-4">
             <Section title="Source">
-              <p className="text-xs break-all">{source.path}</p>
+              <p className="font-mono text-xs break-all">{source.path}</p>
               {row.status === "changed" && (
                 <p className="text-xs text-muted-foreground">
                   Source changed since this map was saved
@@ -112,6 +121,17 @@ export function LayerSheet({
               )}
               {row.status === "missing" && (
                 <p className="text-xs text-muted-foreground">Source missing</p>
+              )}
+              {row.stateText && row.status === "ok" && (
+                <p
+                  title={row.stateText}
+                  className={cn(
+                    "line-clamp-3 text-xs break-words",
+                    row.stateError ? "text-destructive" : "text-muted-foreground",
+                  )}
+                >
+                  {row.stateText}
+                </p>
               )}
               {editable && onMarkSeen && (
                 <Button type="button" size="sm" variant="outline" onClick={onMarkSeen}>

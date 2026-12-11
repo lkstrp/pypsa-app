@@ -16,7 +16,7 @@ from pypsa_app.backend.schemas.maps import (
     MapSourceNetwork,
     MapSources,
 )
-from pypsa_app.backend.services.charts.inputs.kinds import NETCDF, RASTER
+from pypsa_app.backend.services.charts.inputs.kinds import NETCDF, RASTER, VECTOR
 from pypsa_app.backend.services.charts.render import render_chart_bound
 from pypsa_app.backend.services.maps.layers import definition_of
 from pypsa_app.backend.services.networks.scan import ready_networks
@@ -31,7 +31,7 @@ if TYPE_CHECKING:
     from pypsa_app.backend.schemas.maps import MapLayer
 
 # What the grid and geometry sources read.
-PICKABLE_SUFFIXES = NETCDF | RASTER | {".geojson"}
+PICKABLE_SUFFIXES = NETCDF | RASTER | VECTOR
 
 
 async def render_layer(

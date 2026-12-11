@@ -7,6 +7,7 @@ import { screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { useLocation } from "react-router"
+import type { MapListItem } from "@/lib/api/types"
 import { useDialogStore } from "@/stores/dialogs"
 import { groupsOf, useTabStore } from "@/workspace"
 import { useThemeStore } from "@/lib/theme"
@@ -219,15 +220,16 @@ const runRow = (id: string, projectId: string, configfile: string) => ({
 const setupScoped = () => {
   const http = stubFetch()
   http.route("/api/v1/projects/", projectList("A", "editor"))
-  http.route("/api/v1/maps/", () => [
+  const maps: MapListItem[] = [
     {
       id: "ma",
       name: "Alpha map",
       project_id: "A",
-      created_at: "2026-01-01T00:00:00",
+      layer_count: 0,
       updated_at: "2026-01-01T00:00:00",
     },
-  ])
+  ]
+  http.route("/api/v1/maps/", () => maps)
   http.route("/api/v1/projects/A/contents", {
     ...EMPTY_CONTENTS,
     reports: [

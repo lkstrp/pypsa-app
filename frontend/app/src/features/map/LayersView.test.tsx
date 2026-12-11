@@ -34,7 +34,11 @@ const draft = () => useMapDocStore.getState().drafts.m1!.spec.layers!
 
 function setup(
   layers: MapLayerSpec[],
-  opts: { role?: "viewer" | "editor"; missing?: string[] } = {},
+  opts: {
+    role?: "viewer" | "editor"
+    missing?: string[]
+    renderError?: string
+  } = {},
 ) {
   const spec: MapSpec = { version: 1, layers }
   const map: MapResponse = {
@@ -45,25 +49,39 @@ function setup(
     created_at: "2026-08-04T10:00:00",
     updated_at: "2026-08-04T10:00:00",
   }
-  http.route("/api/v1/projects/p1", { ...PROJECT, id: "p1", effective_role: opts.role ?? "editor" })
-  http.route("/api/v1/maps/m1", map)
-  http.route("/api/v1/maps/sources", { networks: [], run_files: [], project_files: [] })
-  http.route("/api/v1/maps/layers/render", (req: { body: unknown }) => {
-    const { source } = (req.body as { layer: MapLayerSpec }).layer
-    const name = FIXTURES.find((n) => layer(n).source.path === source.path)!
-    if (opts.missing?.includes(name)) return { state: "missing", path: source.path }
-    return { state: "ready", hash: "fresh", chart: fixture(name) }
+  http.route("/api/v1/projects/p1", {
+    ...PROJECT,
+    id: "p1",
+    effective_role: opts.role ?? "editor",
   })
+  http.route("/api/v1/maps/m1", map)
+  http.route("/api/v1/maps/sources", {
+    networks: [],
+    run_files: [],
+    project_files: [],
+  })
+  if (opts.renderError) {
+    http.route("/api/v1/maps/layers/render", { detail: opts.renderError }, 400)
+  } else {
+    http.route("/api/v1/maps/layers/render", (req: { body: unknown }) => {
+      const { source } = (req.body as { layer: MapLayerSpec }).layer
+      const name = FIXTURES.find((n) => layer(n).source.path === source.path)!
+      if (opts.missing?.includes(name)) return { state: "missing", path: source.path }
+      return { state: "ready", hash: "fresh", chart: fixture(name) }
+    })
+  }
   seedMapTab()
+  const client = testQueryClient()
   renderApp(
     <InMapTab>
       <LayersView desc={{ kind: "map", projectId: "p1", mapId: "m1" }} />
     </InMapTab>,
     {
       stub: http,
-      client: testQueryClient(),
+      client,
     },
   )
+  return client
 }
 
 const rowOf = (name: string) => screen.getByText(name).closest("[role=button]") as HTMLElement
@@ -82,7 +100,9 @@ describe("LayersView", () => {
 
   it("lists the layers top-first and selects on click", async () => {
     setup([layer("grid.cells"), layer("geometry.points")])
-    const rows = await screen.findAllByRole("button", { name: /^(grid|geometry)\./ })
+    const rows = await screen.findAllByRole("button", {
+      name: /^(grid|geometry)\./,
+    })
     expect(rows.map((r) => r.textContent)).toEqual(
       expect.arrayContaining([expect.stringContaining("geometry.points")]),
     )
@@ -123,12 +143,14 @@ describe("LayersView", () => {
 
   it("a viewer leaves a missing baseline hash alone", async () => {
     const { path } = layer("grid.cells").source
-    setup([layer("grid.cells", { source: { kind: "file", path } })], { role: "viewer" })
+    const client = setup([layer("grid.cells", { source: { kind: "file", path } })], {
+      role: "viewer",
+    })
     await screen.findByText("grid.cells")
     await waitFor(() =>
       expect(http.requests.some((r) => r.path === "/api/v1/maps/layers/render")).toBe(true),
     )
-    await new Promise((r) => setTimeout(r, 50))
+    await waitFor(() => expect(client.isFetching()).toBe(0))
     expect(draft()[0]!.source.hash).toBeUndefined()
   })
 
@@ -156,7 +178,9 @@ describe("LayersView", () => {
 
   it("the grip reorders through moveLayers", async () => {
     setup([layer("grid.cells"), layer("geometry.points")])
-    const grip = await screen.findByRole("button", { name: "Reorder geometry.points" })
+    const grip = await screen.findByRole("button", {
+      name: "Reorder geometry.points",
+    })
     grip.focus()
     await userEvent.keyboard("{ArrowDown}")
     expect(draft().map((l) => l.id)).toEqual(["e-geometry.points", "e-grid.cells"])
@@ -176,5 +200,15 @@ describe("LayersView", () => {
     expect(screen.queryByRole("button", { name: /Reorder/ })).toBeNull()
     expect(screen.queryByRole("button", { name: /Actions for/ })).toBeNull()
     expect(screen.queryByRole("button", { name: /^(Hide|Show) / })).toBeNull()
+  })
+
+  it("shows a failed layer render in its row", async () => {
+    setup([layer("grid.cells")], { renderError: "Render exploded" })
+    await screen.findByText("grid.cells")
+    await waitFor(() =>
+      expect(screen.getByRole("region", { name: "Layers" }).textContent).toMatch(
+        /Render exploded|error|failed/i,
+      ),
+    )
   })
 })

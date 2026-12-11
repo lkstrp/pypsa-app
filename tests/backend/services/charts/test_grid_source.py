@@ -412,6 +412,23 @@ def test_a_corrupt_tif_is_a_422(tmp_path: Path) -> None:
         _raster(path, {})
 
 
+_DIGEST = "3f" * 32
+
+
+@pytest.mark.parametrize(
+    ("bound", "kind"),
+    [("maps/wind.tif", "GeoTIFF"), ("maps/wind.nc", "NetCDF")],
+)
+def test_an_unreadable_file_is_named_by_its_workdir_path(
+    tmp_path: Path, bound: str, kind: str
+) -> None:
+    local = tmp_path / _DIGEST
+    local.write_bytes(b"not a file of that kind")
+    with pytest.raises(UnprocessableError) as raised:
+        render_file_chart("grid", {"variable": "v"}, {bound: local})
+    assert str(raised.value) == f"{bound} could not be read as a {kind} file"
+
+
 def test_unknown_band_names_the_band_count(tmp_path: Path) -> None:
     path = _tif(tmp_path / "b.tif", _ramp())
     with pytest.raises(UnprocessableError, match="1 band"):

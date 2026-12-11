@@ -5,29 +5,13 @@ from typing import Any
 import pytest
 
 from pypsa_app.backend.errors import UnprocessableError
-from pypsa_app.backend.schemas.maps import MapLayer, MapSource, MapSpec
-from pypsa_app.backend.services.maps.layers import definition_of, validate_spec
-
-
-def layer(
-    type_: str = "grid",
-    *,
-    kind: str = "file",
-    path: str = "data/era5.nc",
-    params: dict[str, Any] | None = None,
-    id_: str = "l1",
-) -> MapLayer:
-    return MapLayer(
-        id=id_,
-        type=type_,
-        name=None,
-        source=MapSource(kind=kind, path=path, hash=None),  # type: ignore[arg-type]
-        params={"form": "cells", "query": {"variable": "t2m"}}
-        if params is None
-        else params,
-        visible=True,
-        opacity=None,
-    )
+from pypsa_app.backend.schemas.maps import MapLayer, MapSpec
+from pypsa_app.backend.services.maps.layers import (
+    NetworkLayerParams,
+    definition_of,
+    validate_spec,
+)
+from tests.support.maps import map_layer as layer
 
 
 def test_grid_becomes_a_file_chart() -> None:
@@ -132,6 +116,9 @@ def test_a_network_layer_validates_its_params_by_the_frontend_keys() -> None:
         _network({"surprise": 1}),
         _network({"bus_color": "s:x"}),
         _network({"scale": "big"}),
+        _network({"flow": "false"}),
+        _network({"scale": "2"}),
+        _network({"pie": 0}),
         layer("network", kind="file", path="networks/base.nc", params={}),
     ],
 )
@@ -151,3 +138,7 @@ def test_a_spec_keeps_its_clock() -> None:
     spec = MapSpec.model_validate({"version": 1, "clock": "D:2020-01-02T00:00:00.000Z"})
 
     assert spec.clock == "D:2020-01-02T00:00:00.000Z"
+
+
+def test_strict_params_still_take_an_int_scale() -> None:
+    assert NetworkLayerParams.model_validate({"scale": 2}).scale == 2

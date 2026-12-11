@@ -53,25 +53,28 @@ def local_path(locals_: Mapping[str, Path], file: str) -> Path:
 
 
 @contextmanager
-def open_dataset(path: Path) -> Iterator[xr.Dataset]:
+def open_dataset(path: Path, name: str | None = None) -> Iterator[xr.Dataset]:
     """The NetCDF file at `path`, opened lazily under the HDF5 lock.
 
-    Select and `.load()` what is needed inside the block: the lock is held and the
-    file open until it exits.
+    `name` is the workdir path a failure names, as `path` may be a store copy
+    named by its hash. Select and `.load()` what is needed inside the block: the
+    lock is held and the file open until it exits.
     """
     with HDF5_LOCK:
         try:
             ds = xr.open_dataset(path)
         except Exception as exc:
-            msg = f"{path.name} could not be read as a NetCDF file: {exc}"
+            msg = f"{name or path.name} could not be read as a NetCDF file"
             raise UnprocessableError(msg) from exc
         with ds:
             yield ds
 
 
 @contextmanager
-def open_raster(path: Path) -> Iterator[rasterio.DatasetReader]:
-    """The GeoTIFF at `path`, open for the block.
+def open_raster(
+    path: Path, name: str | None = None
+) -> Iterator[rasterio.DatasetReader]:
+    """The GeoTIFF at `path`, open for the block; `name` as for `open_dataset`.
 
     The driver is pinned to GTiff so a file cannot pull in other files, as a VRT
     saved under a .tif name would. Sibling files (.ovr, .msk, .aux.xml) are
@@ -82,7 +85,7 @@ def open_raster(path: Path) -> Iterator[rasterio.DatasetReader]:
         try:
             src = rasterio.open(path, driver="GTiff")
         except rasterio.errors.RasterioIOError as exc:
-            msg = f"{path.name} could not be read as a GeoTIFF file: {exc}"
+            msg = f"{name or path.name} could not be read as a GeoTIFF file"
             raise UnprocessableError(msg) from exc
         with src:
             yield src
@@ -101,7 +104,9 @@ def _is_laea_europe(crs: rasterio.crs.CRS) -> bool:
     )
 
 
-def raster_crs(src: rasterio.DatasetReader) -> rasterio.crs.CRS:
+def raster_crs(
+    src: rasterio.DatasetReader, name: str | None = None
+) -> rasterio.crs.CRS:
     """The CRS of the open GeoTIFF `src`.
 
     A code-less Lambert azimuthal equal area CRS with the parameters of EPSG:3035
@@ -111,25 +116,26 @@ def raster_crs(src: rasterio.DatasetReader) -> rasterio.crs.CRS:
     """
     crs = src.crs
     if crs is None:
-        msg = f"{Path(src.name).name} has no CRS, so it cannot be placed on the map"
+        shown = name or Path(src.name).name
+        msg = f"{shown} has no CRS, so it cannot be placed on the map"
         raise UnprocessableError(msg)
     if crs.to_epsg() is None and _is_laea_europe(crs):
         return rasterio.crs.CRS.from_epsg(3035)
     return crs
 
 
-def read_frame(path: Path) -> pd.DataFrame:
-    """The CSV at `path` as a frame."""
+def read_frame(path: Path, name: str | None = None) -> pd.DataFrame:
+    """The CSV at `path` as a frame; `name` as for `open_dataset`."""
     try:
         return pd.read_csv(path)
     except Exception as exc:
-        msg = f"{path.name} could not be read as a CSV file: {exc}"
+        msg = f"{name or path.name} could not be read as a CSV file"
         raise UnprocessableError(msg) from exc
 
 
-def _columns_error(path: Path, frame: pd.DataFrame) -> UnprocessableError:
+def _columns_error(shown: str, frame: pd.DataFrame) -> UnprocessableError:
     msg = (
-        f"{path.name} has no geometry columns; name lon and lat or wkt. "
+        f"{shown} has no geometry columns; name lon and lat or wkt. "
         f"Columns: {', '.join(map(str, frame.columns))}"
     )
     return UnprocessableError(msg)
@@ -146,7 +152,7 @@ def need(frame: pd.DataFrame, *names: str | None) -> None:
 
 
 def _csv_geometry(
-    path: Path,
+    shown: str,
     frame: pd.DataFrame,
     lon: str | None,
     lat: str | None,
@@ -169,8 +175,8 @@ def _csv_geometry(
             return _points(frame, lowered[x], lowered[y])
     for name in _WKT_COLUMNS:
         if name in lowered:
-            return _csv_geometry(path, frame, None, None, lowered[name])
-    raise _columns_error(path, frame)
+            return _csv_geometry(shown, frame, None, None, lowered[name])
+    raise _columns_error(shown, frame)
 
 
 def _points(frame: pd.DataFrame, lon: str, lat: str) -> gpd.GeoSeries:
@@ -189,26 +195,28 @@ def read_vector(
     lon: str | None = None,
     lat: str | None = None,
     wkt: str | None = None,
+    name: str | None = None,
 ) -> gpd.GeoDataFrame:
-    """Features of a GeoJSON or CSV file in EPSG:4326.
+    """Features of a GeoJSON or CSV file in EPSG:4326; `name` as for `open_dataset`.
 
     The GeoJSON driver is pinned so a file cannot pull in other files, as an OGR
     VRT saved under a .geojson name would.
     """
-    if path.suffix.lower() == ".csv":
-        frame = read_frame(path)
+    shown = name or path.name
+    if Path(shown).suffix.lower() == ".csv":
+        frame = read_frame(path, shown)
         try:
-            geometry = _csv_geometry(path, frame, lon, lat, wkt)
+            geometry = _csv_geometry(shown, frame, lon, lat, wkt)
         except UnprocessableError:
             raise
         except Exception as exc:
-            msg = f"{path.name} has unreadable geometry: {exc}"
+            msg = f"{shown} has unreadable geometry"
             raise UnprocessableError(msg) from exc
         return gpd.GeoDataFrame(frame, geometry=geometry, crs="EPSG:4326")
     try:
         features = gpd.read_file(f"GeoJSON:{path}")
     except Exception as exc:
-        msg = f"{path.name} could not be read as a vector file: {exc}"
+        msg = f"{shown} could not be read as a vector file"
         raise UnprocessableError(msg) from exc
     if features.crs is None:
         return features.set_crs("EPSG:4326")

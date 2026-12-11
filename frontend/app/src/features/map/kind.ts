@@ -1,4 +1,4 @@
-import { createElement, lazy } from "react"
+import { createElement, lazy, useMemo } from "react"
 import { Copy, Layers, Pencil, Plus, Trash2 } from "lucide-react"
 import type { MapListItem } from "@/lib/api/types"
 import {
@@ -13,7 +13,7 @@ import {
 } from "@/lib/api/queries"
 import { showDialog } from "@/stores/dialogs"
 import type { ExplorerCtx, RowMenuItem, TabKind } from "@/workspace"
-import { hasDraft, renameDraft, useMapDoc } from "./doc"
+import { hasDraft, renameDraft, useMapDoc, useMapDocStore } from "./doc"
 import { MAP_TAB_FIELDS, MAP_TAB_SCRATCH } from "./fields"
 
 export type MapDescriptor = { kind: "map"; projectId: string; mapId: string }
@@ -54,13 +54,17 @@ export const MAP_KIND = {
   content: lazy(() => import("./MapTab")),
   View: lazy(() => import("./LayersView")),
   Icon: Layers,
-  useName: (desc) => useMap(desc.mapId, { throwOnError: false }).data?.name ?? "Map",
+  useName: (desc) => {
+    const draftName = useMapDocStore((s) => s.drafts[desc.mapId]?.name)
+    const served = useMap(desc.mapId, { throwOnError: false }).data?.name
+    return draftName ?? served ?? "Map"
+  },
   useRename: (desc) => {
     const { editable, rename } = useMapDoc(desc.mapId)
     return editable ? rename : null
   },
   useOwner: (desc) => ({
-    projectId: useMap(desc.mapId, { throwOnError: false }).data?.project_id,
+    projectId: useMap(desc.mapId).data?.project_id,
   }),
   references: false,
   explorer: {
@@ -68,7 +72,17 @@ export const MAP_KIND = {
     order: 3,
     useList: (projectId) => {
       const { data } = useMaps(projectId)
-      return { items: data }
+      const drafts = useMapDocStore((s) => s.drafts)
+      // An open draft's name wins until its save lands.
+      const items = useMemo(
+        () =>
+          data?.map((m) => {
+            const name = drafts[m.id]?.name
+            return name !== undefined && name !== m.name ? { ...m, name } : m
+          }),
+        [data, drafts],
+      )
+      return { items }
     },
     rowOf: (map, projectId) => ({
       desc: { kind: "map", projectId, mapId: map.id },
@@ -79,7 +93,7 @@ export const MAP_KIND = {
       links: [],
     }),
     empty: "No maps yet",
-    emptyAction: { label: "New map", run: newMap },
+    emptyAction: { label: "Create map", run: newMap },
     actions: (map, ctx): RowMenuItem[] =>
       ctx.canEdit
         ? [
@@ -104,18 +118,16 @@ export const MAP_KIND = {
           ]
         : [],
     categoryActions: (ctx): RowMenuItem[] =>
-      ctx.canEdit ? [{ label: "New map", icon: Plus, onSelect: () => newMap(ctx) }] : [],
+      ctx.canEdit ? [{ label: "Create map", icon: Plus, onSelect: () => newMap(ctx) }] : [],
     rename: (map, name, ctx) => {
       if (hasDraft(map.id)) {
         renameDraft(ctx.queryClient, map.id, name)
         return
       }
       renameMapById(ctx.queryClient, map.id, name, map.updated_at).catch((error) =>
-        toast.error(
-          error instanceof MapConflictError
-            ? "Someone else changed this map; the rename was not saved"
-            : "Could not rename the map",
-        ),
+        error instanceof MapConflictError
+          ? toast.error("Someone else changed this map; the rename was not saved")
+          : showApiError(error),
       )
     },
   },

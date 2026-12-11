@@ -1,5 +1,5 @@
 /** The add-layer picker, driven through the Layers pane's "+" and Repair… entries. */
-import { screen, waitFor } from "@testing-library/react"
+import { cleanup, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { beforeEach, describe, expect, it } from "vitest"
 import type { MapLayerSpec, MapResponse, MapSources, MapSpec } from "@/lib/api/types"
@@ -141,6 +141,40 @@ describe("AddLayerPicker", () => {
     await userEvent.type(search, "region")
     expect(screen.queryByText("cf.tif")).toBeNull()
     expect(screen.getByText("regions.geojson")).toBeInTheDocument()
+  })
+
+  it("shows each source's path and searches it as well as the name", async () => {
+    setup([])
+    const search = await openAdd()
+    expect(await screen.findByText("geo/regions.geojson")).toBeInTheDocument()
+    await userEvent.type(search, "geo/")
+    expect(screen.queryByText("cf.tif")).toBeNull()
+    expect(screen.getByText("regions.geojson")).toBeInTheDocument()
+  })
+
+  it("still seeds a layer's params after the tab is closed, and saves them", async () => {
+    setup([])
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => (release = resolve))
+    http.route("/api/v1/maps/layers/render", async (request) => {
+      await gate
+      const { layer } = request.body as { layer: MapLayerSpec }
+      if ((layer.params as { form: string }).form !== "points")
+        throw new Error("the choropleth form cannot draw Point features")
+      return { state: "missing", path: "geo/regions.geojson" }
+    })
+    await openAdd()
+    await userEvent.click(await screen.findByText("regions.geojson"))
+    await waitFor(() => expect(draft()).toHaveLength(1))
+    cleanup()
+    release()
+    await waitFor(() =>
+      expect(
+        http.requests.some(
+          (r) => r.method === "PUT" && JSON.stringify(r.body).includes('"form":"points"'),
+        ),
+      ).toBe(true),
+    )
   })
 
   it("repairs a grid layer with the sources it accepts, keeping params and type", async () => {

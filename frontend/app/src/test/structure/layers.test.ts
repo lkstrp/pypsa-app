@@ -143,6 +143,7 @@ const ALLOWED_THROW_OPT_OUT = [
   "features/map/MapStage.tsx",
   "features/boards/BoardView.tsx",
   "features/map/MapTab.tsx",
+  "features/map/LayersView.tsx", // a map that fails to load shows its error in the layer list
   "features/reports/at-items.ts",
   // The session bootstrap decides the app's mode, so it reads the error itself.
   "stores/auth-provider.tsx",
@@ -158,7 +159,8 @@ const ALLOWED_THROW_OPT_OUT = [
   "features/feedback/FeedbackDialog.tsx", // optional transcript, a failed read sends the report without it
 ]
 
-const THROW_OPT_OUT = /\bthrowOnError:\s*false\b/
+// `isNotFound` sends only a 404 to the boundary; every other error is read inline.
+const THROW_OPT_OUT = /\bthrowOnError:\s*(?:false|isNotFound)\b/
 
 /** Sources outside lib/api/ that opt out of the boundary but are not listed. */
 export function unlistedOptOuts(files: Record<string, string>, allowed: string[]): string[] {
@@ -436,9 +438,10 @@ describe("data-layer rules", () => {
       const files = {
         "features/x/A.tsx": "useRun(id, { throwOnError: false })",
         "features/x/B.tsx": "useRun(id)",
+        "features/x/C.tsx": "useRun(id, { throwOnError: isNotFound })",
       }
-      expect(unlistedOptOuts(files, [])).toEqual(["features/x/A.tsx"])
-      expect(unlistedOptOuts(files, ["features/x/A.tsx"])).toEqual([])
+      expect(unlistedOptOuts(files, [])).toEqual(["features/x/A.tsx", "features/x/C.tsx"])
+      expect(unlistedOptOuts(files, ["features/x/A.tsx", "features/x/C.tsx"])).toEqual([])
       expect(staleOptOuts(files, ["features/x/B.tsx"])).toEqual(["features/x/B.tsx"])
       expect(unlistedOptOuts({ "lib/api/queries/x.ts": "throwOnError: false" }, [])).toEqual([])
     })

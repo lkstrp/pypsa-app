@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from pathlib import PurePosixPath
 from typing import TYPE_CHECKING, Final, Literal
 
 import pandas as pd
@@ -49,9 +50,9 @@ def _columns(frame: pd.DataFrame) -> str:
 
 
 def _netcdf_frame(
-    path: Path, query: TableQuery, keep: set[str]
+    path: Path, shown: str, query: TableQuery, keep: set[str]
 ) -> tuple[pd.DataFrame, list[str]]:
-    with open_dataset(path) as ds:
+    with open_dataset(path, shown) as ds:
         names = [str(v) for v in ds.data_vars]
         variable = query.variable
         if variable is None:
@@ -141,20 +142,23 @@ class TableSource:
         if definition.form == "heatmap" and query.series is None:
             msg = "a heatmap needs a series: name the column on its rows"
             raise UnprocessableError(msg)
-        path = local_path(bound.locals, definition.files[0])
-        if query.variable is not None and path.suffix.lower() not in NETCDF:
+        shown = definition.files[0]
+        path = local_path(bound.locals, shown)
+        # The suffix of the workdir path, as a store copy is named by its hash.
+        netcdf = PurePosixPath(shown).suffix.lower() in NETCDF
+        if query.variable is not None and not netcdf:
             msg = "`variable` names a NetCDF variable; a CSV plots its `value` column"
             raise UnprocessableError(msg)
         notes: list[str] = []
         keys = [k for k in (query.x, query.series, facet) if k is not None]
-        if path.suffix.lower() in NETCDF:
-            frame, notes = _netcdf_frame(path, query, set(keys))
+        if netcdf:
+            frame, notes = _netcdf_frame(path, shown, query, set(keys))
         else:
-            frame = read_frame(path)
+            frame = read_frame(path, shown)
         need(frame, *keys)
         frame = apply_filters(frame, query.filters)
         if frame.empty:
-            msg = f"no rows of {path.name} remain after filtering"
+            msg = f"no rows of {shown} remain after filtering"
             raise UnprocessableError(msg)
         value = _value_column(frame, query, set(keys))
         if not pd.api.types.is_numeric_dtype(

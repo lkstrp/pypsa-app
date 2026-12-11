@@ -54,20 +54,23 @@ export function markSeen(spec: MapSpec, id: string, hash: string): MapSpec {
   return layer ? patchLayer(spec, id, { source: { ...layer.source, hash } }) : spec
 }
 
+/** Key of a ready hash, so a repaired layer never takes the old hash. */
+export const hashKey = (id: string, source: { kind: string; path: string }) =>
+  `${id}\n${source.kind}\n${source.path}`
+
 /**
  * Save the first ready hash of each layer that has none, the baseline the "changed"
  * status compares against. Returns the same spec when nothing needed one.
  */
 export function seedHashes(spec: MapSpec, readyHashes: Record<string, string>): MapSpec {
   const layers = layersOf(spec)
-  const unseeded = layers.filter((l) => !l.source.hash && readyHashes[l.id])
+  const hashOf = (l: MapLayerSpec) => readyHashes[hashKey(l.id, l.source)]
+  const unseeded = layers.filter((l) => !l.source.hash && hashOf(l))
   if (unseeded.length === 0) return spec
   return {
     ...spec,
     layers: layers.map((l) =>
-      !l.source.hash && readyHashes[l.id]
-        ? { ...l, source: { ...l.source, hash: readyHashes[l.id] } }
-        : l,
+      !l.source.hash && hashOf(l) ? { ...l, source: { ...l.source, hash: hashOf(l) } } : l,
     ),
   }
 }

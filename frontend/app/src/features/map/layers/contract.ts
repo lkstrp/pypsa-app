@@ -102,7 +102,9 @@ export interface LayerView<P, D, F = never> {
 }
 
 /** A layer's hover card body: the view plus the hover its `built.hover` returned. */
-export type HoverProps<P, D, F = never> = LayerView<P, D, F> & { hover: LayerHover }
+export type HoverProps<P, D, F = never> = LayerView<P, D, F> & {
+  hover: LayerHover
+}
 
 /** A layer's inspector: the view plus the ways it changes the map's selection or jumps to the tables. */
 export type InspectorProps<P, D, F = never> = LayerView<P, D, F> & {
@@ -136,7 +138,13 @@ export interface LayerType<P, D, F = never> {
    * Hand-written params editor; `data` is the last loaded payload, for options the schema leaves
    * open, and null while the layer has not rendered (pending, or failed on these params).
    */
-  Controls?: ComponentType<{ params: P; data: D | null; onParams(next: P): void }>
+  Controls?: ComponentType<{
+    params: P
+    data: D | null
+    onParams(next: P): void
+    /** Set for a viewer: the controls show the params but write nothing. */
+    disabled?: boolean
+  }>
   Legend?: ComponentType<LayerView<P, D, F>>
   Hover?: ComponentType<HoverProps<P, D, F>>
   Inspector?: ComponentType<InspectorProps<P, D, F>>

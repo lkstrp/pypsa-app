@@ -98,6 +98,7 @@ describe("ChatChart", () => {
     const grid = { ...fixture("grid.cells"), definition: DEFINITION }
     mount(grid)
     await screen.findByRole("button", { name: "Fullscreen" })
+    await waitFor(() => expect(setOption).toHaveBeenCalled())
     expect(screen.queryByRole("button", { name: "Open on map" })).not.toBeInTheDocument()
     expect(screen.queryByRole("button", { name: "Add to map" })).not.toBeInTheDocument()
   })

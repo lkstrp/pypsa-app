@@ -5676,6 +5676,8 @@
         "type": "number"
        },
        {
+        "maximum": 90.0,
+        "minimum": -90.0,
         "type": "number"
        }
       ],
@@ -5683,6 +5685,8 @@
       "type": "array"
      },
      "zoom": {
+      "maximum": 24.0,
+      "minimum": 0.0,
       "title": "Zoom",
       "type": "number"
      }
@@ -6065,6 +6069,7 @@
     "properties": {
      "id": {
       "minLength": 1,
+      "pattern": "^[^/]+$",
       "title": "Id",
       "type": "string"
      },

@@ -48,7 +48,7 @@ def resolve_window(
             msg = "window must be [west, south, east, north] west<east, south<north"
             raise UnprocessableError(msg)
         return Frame((west, south, east, north))
-    features = read_vector(local_path(locals_, window.file))
+    features = read_vector(local_path(locals_, window.file), name=window.file)
     if window.property is not None and window.values is not None:
         if window.property not in features.columns:
             msg = (

@@ -1,6 +1,12 @@
 /** The map stage of the Map tab. */
 import { useMemo, useRef, useState, type ReactNode } from "react"
-import { MapCanvas, type MapCanvasHandle, type SceneHover, type Viewport } from "@/components/map"
+import {
+  MapCanvas,
+  type Bounds,
+  type MapCanvasHandle,
+  type SceneHover,
+  type Viewport,
+} from "@/components/map"
 import { useVersion } from "@/lib/api/queries"
 import { LayersHover } from "./LayersHover"
 import { LayersPalette } from "./LayersPalette"
@@ -27,7 +33,7 @@ export function MapStage({
   /** Whether the map has no layers: nothing to fit, and `emptyState` shows over the canvas. */
   empty: boolean
   viewport: Viewport | null
-  onViewport(viewport: Viewport): void
+  onViewport(viewport: Viewport, bounds: Bounds | null): void
   /** The active layer's inspector asks to open a table row. */
   onShowInTables?(layerId: string, component: string, row: string): void
   /** Opens the properties sheet; the palette shows its button only while this is given. */

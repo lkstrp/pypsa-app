@@ -26,9 +26,11 @@ function Harness() {
   )
 }
 
+const setOption = vi.hoisted(() => vi.fn())
+
 vi.mock("echarts", () => ({
   init: vi.fn(() => ({
-    setOption: vi.fn(),
+    setOption,
     dispose: vi.fn(),
     resize: vi.fn(),
     on: vi.fn(),
@@ -65,6 +67,7 @@ describe("InputsSection geo figure", () => {
     }))
     renderApp(<InputsSection entity={run()} />, { stub: http })
     await screen.findByRole("button", { name: "Fullscreen" })
+    await waitFor(() => expect(setOption).toHaveBeenCalled())
     expect(screen.queryByRole("button", { name: "Open on map" })).not.toBeInTheDocument()
     expect(screen.queryByRole("button", { name: "Add to map" })).not.toBeInTheDocument()
   })
