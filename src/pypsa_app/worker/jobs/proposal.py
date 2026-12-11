@@ -43,8 +43,12 @@ async def _deliver(
 
 
 def _settle(run_id: uuid.UUID) -> int:
-    """Close the job once the workdir holds the run's snapshot, else stay open."""
-    if not settle_run_version(run_id):
+    """Close the job once the workdir holds the run's snapshot, else stay open.
+
+    A queued run holds the sync only once claimed: this open job keeps an unclaimed
+    one from starting, so waiting on it would block both.
+    """
+    if not settle_run_version(run_id, started_only=True):
         return jobs.Outcome.FAILED
     return _close(run_id)
 

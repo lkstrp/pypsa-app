@@ -17,12 +17,19 @@ from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from sqlalchemy import select, text, update
+from sqlalchemy import and_, or_, select, text, true, update
 
 from pypsa_app.backend import jobs
 from pypsa_app.backend.bucket import bucket
 from pypsa_app.backend.errors import NotFoundError, UnavailableError
-from pypsa_app.backend.models import Project, Run, SnapshotCause, StorePublishRequest
+from pypsa_app.backend.models import (
+    Job,
+    Project,
+    Run,
+    RunStatus,
+    SnapshotCause,
+    StorePublishRequest,
+)
 from pypsa_app.backend.schemas.store import (
     SnapshotEntry,
     SnapshotFile,
@@ -313,12 +320,14 @@ def store_run_log(run_id: uuid.UUID) -> str | None:
     raise UnavailableError(msg)
 
 
-def settle_run_version(run_id: uuid.UUID) -> bool:
+def settle_run_version(run_id: uuid.UUID, *, started_only: bool = False) -> bool:
     """Bring the hub's workdir to the version a delivered proposal wrote and convert
     the run's networks, so the hub's view and records show the run's files.
 
     Returns False when the sync is held, by another live run or a pending publish,
     and the workdir still lags the snapshot; the networks are then left unconverted.
+    With `started_only` a queued run holds it only once its run job is claimed: the
+    open `proposal` job keeps an unclaimed one from starting.
     """
     from pypsa_app.backend.database import new_session  # noqa: PLC0415
     from pypsa_app.backend.services.networks.reconcile import (  # noqa: PLC0415
@@ -331,7 +340,7 @@ def settle_run_version(run_id: uuid.UUID) -> bool:
             return True
         project = run.project
         db.expunge_all()
-    _, held = _sync(project.id, own_run=run_id)
+    _, held = _sync(project.id, own_run=run_id, started_only=started_only)
     if held:
         return False
     reconcile(project, run=run)
@@ -518,6 +527,7 @@ def _sync(
     progress: Callable[[int, int], None] | None = None,
     own_run: uuid.UUID | None = None,
     eager: bool = False,
+    started_only: bool = False,
 ) -> tuple[Materialised | None, bool]:
     """`ensure_current`, also reporting whether the sync was held, by another live run
     or a pending publish, with the workdir below the snapshot."""
@@ -537,7 +547,13 @@ def _sync(
         return None, False
     with workdir_lock(project_id):
         done, held = _materialise_locked(
-            project_id, durable_tier(), workdir, progress, own_run, eager=eager
+            project_id,
+            durable_tier(),
+            workdir,
+            progress,
+            own_run,
+            eager=eager,
+            started_only=started_only,
         )
     if done is not None:
         logger.info(
@@ -556,6 +572,7 @@ def _materialise_locked(
     own_run: uuid.UUID | None,
     *,
     eager: bool = False,
+    started_only: bool = False,
 ) -> tuple[Materialised | None, bool]:
     """Materialise under the workdir lock; the flag is whether a hold left the workdir
     below the snapshot."""
@@ -573,8 +590,11 @@ def _materialise_locked(
             marker > version or (marker == version and not eager)
         ):
             return None, False
-        live = live_run(db, project)
-        busy = live is not None and live.id != own_run
+        if started_only:
+            busy = _started_run(db, project_id, own_run) is not None
+        else:
+            live = live_run(db, project)
+            busy = live is not None and live.id != own_run
         pending = db.scalar(
             select(StorePublishRequest.id)
             .where(StorePublishRequest.project_id == project_id)
@@ -635,6 +655,34 @@ def _materialise_locked(
         keep_local=registered,
     )
     return done, False
+
+
+def _started_run(
+    db: Session, project_id: uuid.UUID, own_run: uuid.UUID | None
+) -> uuid.UUID | None:
+    """Another run on the project, RUNNING or QUEUED with its run job claimed."""
+    claimed = (
+        select(Job.id)
+        .where(
+            Job.kind == "run",
+            Job.ref_id == Run.id,
+            Job.claimed_by.is_not(None),
+            Job.done_at.is_(None),
+        )
+        .exists()
+    )
+    return db.scalar(
+        select(Run.id)
+        .where(
+            Run.project_id == project_id,
+            Run.id != own_run if own_run is not None else true(),
+            or_(
+                Run.status == RunStatus.RUNNING,
+                and_(Run.status == RunStatus.QUEUED, claimed),
+            ),
+        )
+        .limit(1)
+    )
 
 
 def _retrieved_rows(retrieved: Sequence[str]) -> Callable[[FileRow], bool]:

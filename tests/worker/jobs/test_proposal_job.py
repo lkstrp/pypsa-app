@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import uuid
 from typing import TYPE_CHECKING
 
 import pytest
@@ -196,9 +197,9 @@ def test_a_backendless_run_closes_the_job_and_queues_the_settlement(world) -> No
     assert db.get(Run, run.id).published is None
 
 
-def _held_by_a_queued_run(db: Session, project: Project, **kwargs: object):
+def _behind_a_queued_run(db: Session, project: Project, **kwargs: object):
     """A completed run with a delivered proposal whose snapshot v2 the workdir, still
-    at v1, cannot take because another run is queued on the project."""
+    at v1, has not taken, and another run queued on the project, its job unclaimed."""
     put_file(project, "a.txt", b"a")
     hub.publish_project(project.id)
     put_file(project, "results/out.csv", b"1\n")
@@ -210,6 +211,15 @@ def _held_by_a_queued_run(db: Session, project: Project, **kwargs: object):
     run.status = RunStatus.COMPLETED
     db.commit()
     other = _queued_run(db, project, _backend(db))
+    return fake, run, other, workdir
+
+
+def _held_by_a_queued_run(db: Session, project: Project, **kwargs: object):
+    """As `_behind_a_queued_run`, the queued run's job claimed, so it holds the sync."""
+    fake, run, other, workdir = _behind_a_queued_run(db, project, **kwargs)
+    claimed = jobs.claim_job(db, kinds=["run"], claimed_by=uuid.uuid4())
+    assert claimed is not None
+    assert claimed.ref_id == other.id
     return fake, run, other, workdir
 
 
@@ -361,3 +371,19 @@ def test_a_failed_marking_still_settles_the_waiting_run(store_env) -> None:
         hub._marker_version(project_dir(project))
         == db.get(Project, project.id).snapshot_version
     )
+
+
+def test_an_unclaimed_queued_run_does_not_hold_the_sync(world) -> None:
+    db, project, _bkt = world
+    _fake, run, other, workdir = _behind_a_queued_run(db, project)
+    run.published = True
+    jobs.enqueue(db, "proposal", run.id, group_key=f"project:{project.id}")
+    db.commit()
+
+    assert job.entry(run.id) == Outcome.SETTLED
+    assert hub._marker_version(workdir) == 2
+    db.expire_all()
+    db.commit()
+    claimed = jobs.claim_job(db, kinds=["run"], claimed_by=uuid.uuid4())
+    assert claimed is not None
+    assert claimed.ref_id == other.id
