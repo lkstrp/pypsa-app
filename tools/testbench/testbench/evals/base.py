@@ -37,8 +37,14 @@ class TurnErroredTwiceError(Exception):
 
 
 def consultant_text(turn: TurnResult) -> str:
-    """The turn's text plus one [tool: name] line per tool call."""
-    lines = [turn.text, *(f"[tool: {name}]" for name in turn.tool_calls)]
+    """The turn's text, with a line per tool call and per ask question."""
+    questions = [
+        f"[question {ask.key}: {ask.question}"
+        + (f" | options: {', '.join(ask.options)}" if ask.options else "")
+        + "]"
+        for ask in turn.asks
+    ]
+    lines = [turn.text, *(f"[tool: {name}]" for name in turn.tool_calls), *questions]
     return "\n".join(lines)
 
 
@@ -111,15 +117,23 @@ class BaseInterview:
 
     # the exchange
 
-    async def _sim_reply(self, dialog: Dialog) -> SimReply:
+    async def _sim_reply(self, dialog: Dialog, extra: str = "") -> SimReply:
+        """The sim's next line; `extra` is appended to the persona instructions
+        for this reply only."""
+        persona = self._persona_text + extra
         try:
-            return await self.sim.reply(self._persona_text, dialog)
+            return await self.sim.reply(persona, dialog)
         except Exception as exc:  # noqa: BLE001 - retry once, then infra
             self.log(f"sim reply failed ({exc!r}), retrying")
             await asyncio.sleep(SIM_RETRY_DELAY)
-            return await self.sim.reply(self._persona_text, dialog)
+            return await self.sim.reply(persona, dialog)
 
-    async def _send_retrying(self, session_id: UUID, content: str) -> TurnResult:
+    async def _send_retrying(
+        self,
+        session_id: UUID,
+        content: str,
+        answers: list[dict[str, Any]] | None = None,
+    ) -> TurnResult:
         """Send one user message, resending once on an errored turn.
 
         A 409 means the session is mid-turn (a resume the app started on its
@@ -127,16 +141,16 @@ class BaseInterview:
         retried once.
         """
         try:
-            turn = await self.client.send(session_id, content)
+            turn = await self.client.send(session_id, content, answers)
         except TurnInProgress:
             self.log("a turn is already in progress, waiting for it")
             live = await self.client.live_message_id(session_id)
             if live is not None:
                 await self.client.wait_for_turn(session_id, live)
-            turn = await self.client.send(session_id, content)
+            turn = await self.client.send(session_id, content, answers)
         if turn.status == "error":
             self.log("turn errored, resending")
-            turn = await self.client.send(session_id, content)
+            turn = await self.client.send(session_id, content, answers)
             if turn.status == "error":
                 msg = "consultant turn errored twice"
                 raise TurnErroredTwiceError(msg)

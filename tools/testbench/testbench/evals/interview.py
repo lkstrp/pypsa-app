@@ -8,31 +8,41 @@ bookkeeping and evidence live on `BaseInterview`.
 
 from __future__ import annotations
 
+import copy
 import json
+import random
 import re
 import time
-from typing import TYPE_CHECKING, Any, Literal
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING, Any, Literal, cast
 from uuid import UUID
 
 import httpx
 
 from testbench.client import BUNDLE_VERDICT_RE, AppError, TokenTotals
 from testbench.evals.base import BaseInterview, elapsed, over_budget
+from testbench.evals.branching import parse_point
 from testbench.evals.budget import BudgetExhausted, BudgetWatch
-from testbench.evals.outcome import RunRecord, StudySnapshot
-from testbench.evals.sim import assign_closure, build_persona, is_done
+from testbench.evals.outcome import Outcome, RunRecord, StudySnapshot
+from testbench.evals.sim import (
+    assign_closure,
+    build_persona,
+    is_confirmed,
+    is_done,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
     from random import Random
 
-    from testbench.client import AppClient, TurnResult
+    from testbench.client import AppClient, AskQuestion, TurnResult
     from testbench.config import BenchConfig
+    from testbench.evals.branching import BranchStep
     from testbench.evals.budget import Budget
-    from testbench.evals.outcome import Outcome, Stage, Status
+    from testbench.evals.outcome import Stage, Status
     from testbench.evals.personas import Persona
-    from testbench.evals.sim import SimUser
+    from testbench.evals.sim import Closure, SimUser
 
 Until = Literal["bundle", "results"]
 
@@ -84,6 +94,68 @@ def _parse_verdict(event_text: str) -> str:
     return match.group(1)
 
 
+@dataclass(frozen=True)
+class PointWatch:
+    """The decision points `drive` pauses at: `ask:<key>`, `plan`, `closure`."""
+
+    points: frozenset[str] = frozenset()
+
+    def asks(self, asks: list[AskQuestion]) -> str | None:
+        """The first watched `ask:<key>` point among a turn's questions."""
+        for ask in asks:
+            if f"ask:{ask.key}" in self.points:
+                return f"ask:{ask.key}"
+        return None
+
+
+@dataclass
+class Reached:
+    """A paused interview, ready to fork.
+
+    `message_id` is the assistant message to fork the session at. `asks` are
+    the questions of that message. `carried_reply` is, at `plan`, the
+    confirmation the sim wrote but the interview has not sent.
+    """
+
+    point: str
+    message_id: UUID
+    asks: list[AskQuestion] = field(default_factory=list)
+    carried_reply: str | None = None
+
+
+@dataclass
+class _InterviewState:
+    """What the loop carries between turns, so `drive` can pause and a fork copy it."""
+
+    status: Status = "max-turns"
+    error: str | None = None
+    tokens: TokenTotals = field(default_factory=TokenTotals)
+    sim_tokens: TokenTotals = field(default_factory=TokenTotals)
+    runs: list[RunRecord] = field(default_factory=list)
+    checks: dict[Stage, StudySnapshot | None] = field(
+        default_factory=lambda: {
+            "scoping": None,
+            "pre-bundle": None,
+            "post-oracle": None,
+        }
+    )
+    bundle_produced: bool = False
+    post_result_turns: int = 0
+    turns_used: int = 0
+    results_presented: bool = False
+    oracle_attempts: int = 0
+    # Loop iterations so far, against the turn cap.
+    iterations: int = 0
+    # Message ids from before the latest bundle turn, for the resume wait.
+    known: set[UUID] = field(default_factory=set)
+    # The latest assistant message and its ask questions.
+    last_message_id: UUID | None = None
+    last_asks: list[AskQuestion] = field(default_factory=list)
+    # The confirmation a plan pause held back, for a `confirm` branch to send.
+    carried_reply: str | None = None
+    wall_seconds: float = 0.0
+
+
 class Interview(BaseInterview):
     """One simulated study interview against a live pypsa-app instance."""
 
@@ -123,6 +195,81 @@ class Interview(BaseInterview):
         self._max_oracle = config.max_oracle + (1 if needs_bonus else 0)
         # The latest bundle run, whose executed config joins the evidence.
         self._last_run_id: UUID | None = None
+        self._state = _InterviewState()
+        # The branch answer the next loop iteration plays, set by `fork`.
+        self._pending: BranchStep | None = None
+        # The structured answers the next send carries, set with `_pending`.
+        self._answers: list[dict[str, Any]] | None = None
+
+    def fork(
+        self,
+        step: BranchStep,
+        session_id: UUID | None,
+        project_id: UUID | None,
+        name: str,
+    ) -> Interview:
+        """A copy of this paused interview on a forked session, taking `step`.
+
+        The state, dialog and turns are deep copies. A `None` session is for a
+        leaf that never got one.
+        """
+        child = copy.copy(self)
+        vars(child).update(
+            {
+                "_state": copy.deepcopy(self._state),
+                "dialog": copy.deepcopy(self.dialog),
+                "turns": copy.deepcopy(self.turns),
+                "_charts": copy.deepcopy(self._charts),
+                "_report_ids": list(self._report_ids),
+                "_session_id": session_id,
+                "_project_id": project_id,
+                "project_id": project_id,
+                "name": name,
+                "_pending": None,
+            }
+        )
+        child.apply(step)
+        return child
+
+    def apply(self, step: BranchStep) -> None:
+        """Take `step` on this interview, in place.
+
+        An ask or plan answer is played by the next loop iteration of `drive`
+        (a `confirm` at a plan pause sends the held-back reply). A closure
+        answer rebuilds the persona text now; its explore count is drawn from
+        the interview's current name.
+        """
+        kind, _key = parse_point(step.point)
+        if kind == "closure":
+            vars(self).update(self._closure_fields(step.answer.value, self.name))
+        else:
+            self._pending = step
+
+    async def abandon(self, reason: str) -> Outcome:
+        """End the interview as `infra` with `reason`, keeping what it recorded."""
+        self._state.status, self._state.error = "infra", reason
+        return await self._finish()
+
+    def _closure_fields(self, closure: str, name: str) -> dict[str, Any]:
+        """The closure-dependent attributes for `closure`: the persona text and
+        the oracle cap. The explore count comes from the leaf's `name`, so a
+        leaf draws the same on every run."""
+        n_explore = (
+            random.Random(name).randint(1, 3)  # noqa: S311 - a draw, not a secret
+            if closure == "explore"
+            else 0
+        )
+        needs_bonus = closure in _NEEDS_RERUN_CLOSURES
+        return {
+            "closure": closure,
+            "_persona_text": build_persona(
+                self.cand,
+                cast("Closure", closure),
+                n_explore,
+                self.cand.voice,
+            ),
+            "_max_oracle": self.config.max_oracle + (1 if needs_bonus else 0),
+        }
 
     def skipped(self, reason: str) -> Outcome:
         """The outcome of an interview the batch never started (its cap was
@@ -202,70 +349,136 @@ class Interview(BaseInterview):
             return {}
         return {"cost": cost, "eur": cost.eur}
 
-    async def run(self) -> Outcome:  # noqa: PLR0912, PLR0915 - the state machine is one flow
-        start = time.monotonic()
-        status: Status = "max-turns"
-        error: str | None = None
-        tokens = TokenTotals()
-        sim_tokens = TokenTotals()
-        runs: list[RunRecord] = []
-        checks: dict[Stage, StudySnapshot | None] = {
-            "scoping": None,
-            "pre-bundle": None,
-            "post-oracle": None,
-        }
-        bundle_produced = False
-        post_result_turns = 0
-        turns_used = 0
-        results_presented = False
-        oracle_attempts = 0
+    async def run(self) -> Outcome:
+        outcome = await self.drive(None)
+        if isinstance(outcome, Reached):  # nothing is watched, so never
+            msg = f"paused at {outcome.point} with nothing watched"
+            raise TypeError(msg)
+        return outcome
 
+    async def _next_reply(self, watch: PointWatch | None) -> tuple[str, Reached | None]:
+        """The user's next line: the pending branch answer, else the sim's.
+
+        A confirmation the sim writes at a watched `plan` comes back as a
+        `Reached` instead, unsent.
+        """
+        state = self._state
+        pending, self._pending = self._pending, None
+        extra = ""
+        if pending is not None:
+            kind, key = parse_point(pending.point)
+            if kind == "plan":
+                carried = state.carried_reply
+                if pending.answer.value == "confirm" and carried is not None:
+                    return carried, None
+                return pending.answer.value, None
+            if kind == "ask":
+                extra = (
+                    f"\nFor this reply only: the consultant has an open question "
+                    f"'{key}'. Answer it by choosing '{pending.answer.value}'.\n"
+                )
+                self._answers = self._ask_answers(key, pending.answer.value)
+        reply = await self._sim_reply(self.dialog, extra)
+        state.sim_tokens = state.sim_tokens + reply.tokens
+        if (
+            pending is None
+            and watch is not None
+            and "plan" in watch.points
+            and state.last_message_id is not None
+            and is_confirmed(reply.text)
+        ):
+            state.carried_reply = reply.text
+            return reply.text, Reached(
+                "plan", state.last_message_id, state.last_asks, reply.text
+            )
+        return reply.text, None
+
+    def _ask_answers(self, key: str | None, value: str) -> list[dict[str, Any]]:
+        for ask in self._state.last_asks:
+            if ask.key == key:
+                return [{"question_id": ask.id, "values": [value]}]
+        msg = f"no open question {key!r} to answer"
+        raise ValueError(msg)
+
+    def _reached_after(
+        self, turn: TurnResult, watch: PointWatch | None, *, closure: bool = False
+    ) -> Reached | None:
+        if watch is None:
+            return None
+        if closure and "closure" in watch.points:
+            return Reached("closure", turn.message_id, turn.asks)
+        point = watch.asks(turn.asks)
+        if point is not None:
+            return Reached(point, turn.message_id, turn.asks)
+        return None
+
+    async def drive(self, watch: PointWatch | None) -> Outcome | Reached:  # noqa: PLR0912, PLR0915 - the state machine is one flow
+        """Run the loop to an outcome, or to the first watched decision point.
+
+        A `Reached` leaves the interview resumable: `fork` it, or `apply` a
+        step and call `drive` again. Watched points are `ask:<key>`, `plan`
+        (a sim confirmation, unsent) and `closure`, which wins over an ask on
+        the same turn.
+        """
+        state = self._state
+        segment = time.monotonic()
         try:
-            project_id = await self._ensure_project(workflow=True)
-            session_id = await self._open_session(project_id)
+            session_id = self._session_id
+            if session_id is None:
+                project_id = await self._ensure_project(workflow=True)
+                session_id = await self._open_session(project_id)
 
-            for _ in range(self.cand.turn_cap(self.config.max_turns)):
-                reply = await self._sim_reply(self.dialog)
-                sim_tokens = sim_tokens + reply.tokens
-                if results_presented:
-                    post_result_turns += 1
-                self.dialog.append(("user", reply.text))
+            while state.iterations < self.cand.turn_cap(self.config.max_turns):
+                reply_text, reached = await self._next_reply(watch)
+                if reached is not None:
+                    return reached
+                state.iterations += 1
+                answers, self._answers = self._answers, None
+                if state.results_presented:
+                    state.post_result_turns += 1
+                self.dialog.append(("user", reply_text))
 
-                if results_presented and is_done(reply.text):
-                    status = "complete"
+                if state.results_presented and is_done(reply_text):
+                    state.status = "complete"
                     break
 
-                turns_used += 1
-                known = await self.client.message_ids(session_id)
+                state.turns_used += 1
+                state.known = await self.client.message_ids(session_id)
                 t0 = time.monotonic()
-                turn = await self._send_retrying(session_id, reply.text)
-                tokens = tokens + turn.tokens
-                self._record(turn, user=reply.text, seconds=elapsed(t0))
+                turn = await self._send_retrying(session_id, reply_text, answers)
+                self._note_turn(turn)
+                state.tokens = state.tokens + turn.tokens
+                self._record(turn, user=reply_text, seconds=elapsed(t0))
 
-                if over_budget(tokens, self.config.token_cap):
-                    status = "budget"
+                if over_budget(state.tokens, self.config.token_cap):
+                    state.status = "budget"
                     break
 
                 if not _is_bundle_turn(turn):
-                    if not bundle_produced:
-                        checks["scoping"] = await self._snapshot(session_id, "scoping")
+                    if not state.bundle_produced:
+                        state.checks["scoping"] = await self._snapshot(
+                            session_id, "scoping"
+                        )
+                    if (reached := self._reached_after(turn, watch)) is not None:
+                        return reached
                     continue
 
                 # The bundle stage may repeat if a fail verdict's resume turn
                 # resubmits a bundle.
-                bundle_produced = True
+                state.bundle_produced = True
                 terminal_status: Status | None = None
                 dispatched = _dispatched_run_id(turn)
                 self._last_run_id = dispatched or self._last_run_id
+                reached = None
                 while True:
-                    checks["pre-bundle"] = await self._snapshot(
+                    state.checks["pre-bundle"] = await self._snapshot(
                         session_id, "pre-bundle"
                     )
-                    oracle_attempts += 1
+                    state.oracle_attempts += 1
                     if self.until == "bundle":
                         terminal_status = "complete"
                         break
-                    if oracle_attempts > self._max_oracle:
+                    if state.oracle_attempts > self._max_oracle:
                         terminal_status = "stalled"
                         break
 
@@ -276,14 +489,17 @@ class Interview(BaseInterview):
                             event_run_ids,
                             resume_turn,
                         ) = await self.client.wait_for_resume(
-                            session_id, known, on_poll=self._budget_watch(dispatched)
+                            session_id,
+                            state.known,
+                            on_poll=self._budget_watch(dispatched),
                         )
                     except BudgetExhausted as exc:
                         self.log(str(exc))
                         terminal_status = "budget"
                         break
                     wall = elapsed(t0)
-                    tokens = tokens + resume_turn.tokens
+                    self._note_turn(resume_turn)
+                    state.tokens = state.tokens + resume_turn.tokens
                     self._record(resume_turn, user=None, seconds=wall, event=event_text)
 
                     # The settle event names the run(s) it reports on. The
@@ -294,7 +510,7 @@ class Interview(BaseInterview):
                     for run_id in event_run_ids:
                         self._last_run_id = run_id
                         run_status = await self.client.run_status(run_id)
-                        runs.append(
+                        state.runs.append(
                             RunRecord(
                                 run_id=run_id,
                                 status=run_status,
@@ -304,12 +520,15 @@ class Interview(BaseInterview):
                             )
                         )
                     if verdict == "pass":
-                        checks["post-oracle"] = await self._snapshot(
+                        state.checks["post-oracle"] = await self._snapshot(
                             session_id, "post-oracle"
                         )
-                        results_presented = True
+                        state.results_presented = True
+                    reached = self._reached_after(
+                        resume_turn, watch, closure=verdict == "pass"
+                    )
 
-                    if over_budget(tokens, self.config.token_cap):
+                    if over_budget(state.tokens, self.config.token_cap):
                         terminal_status = "budget"
                         break
                     if verdict == "pass":
@@ -321,31 +540,44 @@ class Interview(BaseInterview):
                     # resume turn resubmitted a bundle.
                     if not _is_bundle_turn(resume_turn):
                         break
+                    reached = None
                     dispatched = _dispatched_run_id(resume_turn)
                     self._last_run_id = dispatched or self._last_run_id
-                    known = await self.client.message_ids(session_id)
+                    state.known = await self.client.message_ids(session_id)
 
                 if terminal_status is not None:
-                    status = terminal_status
+                    state.status = terminal_status
                     break
+                if reached is not None:
+                    return reached
             # Falling out of the loop without a break leaves status at its
             # initial max-turns value.
         except Exception as exc:  # noqa: BLE001 - recorded as infra, never raised
-            status, error = "infra", repr(exc)
+            state.status, state.error = "infra", repr(exc)
+        finally:
+            state.wall_seconds += elapsed(segment)
 
+        return await self._finish()
+
+    async def _finish(self) -> Outcome:
+        state = self._state
         assistant_cost = await self._assistant_cost()
         return self._outcome(
-            status=status,
+            status=state.status,
             assistant_cost=assistant_cost,
-            error=error,
-            turns_used=turns_used,
-            bundle_produced=bundle_produced,
-            runs=runs,
+            error=state.error,
+            turns_used=state.turns_used,
+            bundle_produced=state.bundle_produced,
+            runs=state.runs,
             run_dispatched=self._last_run_id is not None,
-            checks=checks,
+            checks=state.checks,
             closure=self.closure,
-            post_result_turns=post_result_turns,
-            wall_seconds=elapsed(start),
-            tokens=tokens,
-            sim_tokens=sim_tokens,
+            post_result_turns=state.post_result_turns,
+            wall_seconds=state.wall_seconds,
+            tokens=state.tokens,
+            sim_tokens=state.sim_tokens,
         )
+
+    def _note_turn(self, turn: TurnResult) -> None:
+        self._state.last_message_id = turn.message_id
+        self._state.last_asks = turn.asks

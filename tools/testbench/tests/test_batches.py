@@ -11,7 +11,10 @@ import pytest
 
 from testbench.batches import BatchStore
 from testbench.client import TokenTotals
+from testbench.evals.branching import BranchNode, BranchStep
+from testbench.evals.gate import regression_gate
 from testbench.evals.outcome import ExpectationResult, Outcome
+from testbench.evals.personas import BranchAnswer
 from testbench.evals.pricing import CostParts
 from testbench.evals.report import BatchManifest
 
@@ -253,3 +256,83 @@ def test_record_keeps_judge_tokens_and_cost_parts(store: BatchStore) -> None:
     [row] = store.rows("b1")
     assert row.judge_tokens == TokenTotals(input=7, output=8)
     assert row.cost_parts == parts
+
+
+def _path(*ids: str) -> list[BranchStep]:
+    return [
+        BranchStep(point=f"ask:q{n}", answer=BranchAnswer(value=i, id=i, expect=None))
+        for n, i in enumerate(ids)
+    ]
+
+
+def test_a_leaf_row_carries_its_path_and_case_name(store: BatchStore) -> None:
+    path = _path("eu", "a")
+    store.record(
+        "b1",
+        _outcome(name="b1-case+eu+a", branch_path=path, tier="regression"),
+        "k",
+        0,
+    )
+    store.record("b1", _outcome(name="b1-plain", key="plain"), "k2", 0)
+
+    rows = {row.interview: row for row in store.rows("b1")}
+
+    assert rows["b1-case+eu+a"].case_name == "case+eu+a"
+    assert rows["b1-case+eu+a"].branch_path == path
+    assert rows["b1-plain"].case_name == "plain"
+    assert rows["b1-plain"].branch_path == []
+
+
+def test_trees_round_trip(store: BatchStore) -> None:
+    tree = BranchNode(
+        point="trunk",
+        answer="",
+        state="leaf",
+        children=[
+            BranchNode(point="ask:q0", answer="eu", state="leaf", name="b1-case+eu"),
+            BranchNode(
+                point="ask:q0", answer="de", state="cut", reason="cut by the budget"
+            ),
+        ],
+    )
+    store.record_tree("b1", "case", 1, tree)
+    store.record_tree("b1", "case", 1, tree)
+    store.record_tree("b2", "case", 0, tree)
+
+    assert store.trees("b1") == [("case", 1, tree)]
+    assert store.trees("nope") == []
+
+
+def test_the_gate_counts_per_leaf(store: BatchStore) -> None:
+    store.record(
+        "b1",
+        _outcome(name="b1-c+eu", branch_path=_path("eu"), tier="regression"),
+        "k1",
+        0,
+    )
+    store.record(
+        "b1",
+        _outcome(
+            name="b1-c+de",
+            branch_path=_path("de"),
+            tier="regression",
+            passed=False,
+        ),
+        "k2",
+        0,
+    )
+
+    result = regression_gate(store.rows("b1"), 1, 1.0)
+
+    assert (result.passing, result.cases) == (1, 2)
+    assert result.failed
+
+
+def test_an_outcome_error_round_trips_through_rows(store: BatchStore) -> None:
+    store.record("b1", _outcome(status="infra", passed=None, error="boom"), "k", 0)
+    store.record("b1", _outcome(name="b1-ok", key="ok"), "k2", 0)
+
+    rows = {row.interview: row for row in store.rows("b1")}
+
+    assert rows["b1-case"].error == "boom"
+    assert rows["b1-ok"].error is None

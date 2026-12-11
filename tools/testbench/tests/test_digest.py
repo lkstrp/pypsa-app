@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 from testbench.batches import TrialRow
 from testbench.evals import digest
 from testbench.evals import digest as digest_module
+from testbench.evals.branching import BranchNode
 from testbench.evals.digest import aa_split, interval
 from testbench.evals.gate import GateResult, regression_gate
 from testbench.evals.outcome import ExpectationResult
@@ -32,10 +33,13 @@ def _manifest() -> BatchManifest:
 
 
 def build(
-    manifest: BatchManifest, rows: list[TrialRow], gate: GateResult | None = None
+    manifest: BatchManifest,
+    rows: list[TrialRow],
+    gate: GateResult | None = None,
+    trees: list[tuple[str, int, BranchNode]] | None = None,
 ) -> str:
     return digest_module.build(
-        manifest, rows, gate or regression_gate(rows, None, None)
+        manifest, rows, gate or regression_gate(rows, None, None), trees or ()
     )
 
 
@@ -49,6 +53,7 @@ def _row(
     failed: tuple[str, ...] = (),
     cost: float | None = None,
     reused: bool = False,
+    error: str | None = None,
 ) -> TrialRow:
     return TrialRow(
         batch="b1",
@@ -69,6 +74,7 @@ def _row(
         ],
         reused=reused,
         cost_eur=cost,
+        error=error,
     )
 
 
@@ -291,3 +297,120 @@ def test_drift_head_line_names_both_commits() -> None:
     assert "commit drift" not in build(manifest, [_row("a", 0)])
     manifest.commit_drift = CommitDrift(pinned="abc123", seen="def456")
     assert "commit drift: abc123 -> def456" in build(manifest, [_row("a", 0)])
+
+
+def _node(
+    answer: str,
+    state: str = "leaf",
+    *,
+    name: str | None = None,
+    reason: str | None = None,
+    children: list[BranchNode] | None = None,
+) -> BranchNode:
+    return BranchNode(
+        point="plan",
+        answer=answer,
+        state=state,  # type: ignore[arg-type]
+        name=name,
+        reason=reason,
+        children=children or [],
+    )
+
+
+def _tree(*children: BranchNode) -> BranchNode:
+    return BranchNode(point="trunk", answer="", state="leaf", children=list(children))
+
+
+def _branched() -> tuple[list[TrialRow], list[tuple[str, int, BranchNode]]]:
+    rows = [
+        _row("p+a", 1, passed=True),
+        _row("p+a", 2, passed=True),
+        _row("p+b+x", 1, passed=False),
+        _row("p+b+x", 2, passed=True),
+        _row("p+b+y", 1, passed=False, status="infra"),
+    ]
+    tree = _tree(
+        _node("a", name="p+a"),
+        _node(
+            "b",
+            "leaf",
+            children=[
+                _node("x", name="p+b+x"),
+                _node("y", "infra", name="p+b+y", reason="fork refused (409)"),
+            ],
+        ),
+        _node("c", "cut", reason="budget"),
+    )
+    return rows, [("p", 1, tree), ("p", 2, tree)]
+
+
+def test_branches_block_follows_pass_k_with_counts_and_leaf_lines() -> None:
+    rows, trees = _branched()
+    text = build(_manifest(), rows, trees=trees)
+    block = text.split("branches:\n")[1].split("\n\n")[0].splitlines()
+    assert block[0] == "- p: 3 leaves run, 1 infra, 1 cut"
+    assert block[1:] == [
+        "  - a: pass^2 yes",
+        "  - b+x: pass^2 no",
+        "  - b+y: infra: fork refused (409)",
+    ]
+    assert text.index("pass^k:") < text.index("branches:")
+
+
+def test_a_leaf_node_whose_row_ended_infra_shows_the_row_error() -> None:
+    rows = [
+        _row("p+y", 1, passed=None, status="infra", error="model pin mismatch"),
+        _row("p+z", 1, passed=None, status="sim-error", error="fidelity hit"),
+    ]
+    tree = _tree(_node("y", name="p+y"), _node("z", name="p+z"))
+    text = build(_manifest(), rows, trees=[("p", 1, tree)])
+    assert "- p: 2 leaves run, 2 infra, 0 cut" in text
+    assert "  - y: infra: model pin mismatch" in text
+    assert "  - z: infra: sim-error: fidelity hit" in text
+    assert "no counted trial" not in text
+
+
+def test_trunk_that_never_forks_is_its_own_leaf_with_its_reason() -> None:
+    tree = BranchNode(
+        point="trunk",
+        answer="",
+        state="infra",
+        name="p",
+        reason="decision point plan never reached",
+    )
+    rows = [_row("p", 1, passed=False, status="infra")]
+    text = build(_manifest(), rows, trees=[("p", 1, tree)])
+    block = text.split("branches:\n")[1].split("\n\n")[0].splitlines()
+    assert block == [
+        "- p: 1 leaves run, 1 infra, 0 cut",
+        "  - trunk: infra: decision point plan never reached",
+    ]
+
+
+def test_leaf_infra_in_one_trial_does_not_hide_the_counted_trial() -> None:
+    infra = _tree(_node("a", "infra", name="p+a", reason="fork refused"))
+    ran = _tree(_node("a", name="p+a"))
+    rows = [_row("p+a", 2, passed=True)]
+    for order in ([infra, ran], [ran, infra]):
+        trees = [("p", i + 1, t) for i, t in enumerate(order)]
+        text = build(_manifest(), rows, trees=trees)
+        block = text.split("branches:\n")[1].split("\n\n")[0].splitlines()
+        assert block == [
+            "- p: 1 leaves run, 1 infra, 0 cut",
+            "  - a: infra: fork refused",
+            "  - a: pass^1 yes",
+        ]
+
+
+def test_no_trees_no_branches_block() -> None:
+    assert "branches:" not in build(_manifest(), [_row("a")])
+
+
+def test_branches_block_shrinks_inside_budget(monkeypatch: pytest.MonkeyPatch) -> None:
+    rows, trees = _branched()
+    plain = build(_manifest(), rows)
+    monkeypatch.setattr(digest_module, "BUDGET", len(plain) + 60)
+    text = build(_manifest(), rows, trees=trees)
+    assert len(text) <= len(plain) + 60
+    assert "- p: 3 leaves run, 1 infra, 1 cut" in text
+    assert "  - b+x" not in text

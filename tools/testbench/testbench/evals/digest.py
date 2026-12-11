@@ -15,9 +15,10 @@ from testbench.evals.pins import Pins
 from testbench.evals.pricing import unpriced_local
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Sequence
 
     from testbench.batches import TrialRow
+    from testbench.evals.branching import BranchNode
     from testbench.evals.report import BatchManifest
 
 BUDGET = 20_000
@@ -26,6 +27,7 @@ LEVEL = 0.90
 _PINS = tuple(Pins.model_fields)
 _HEADER = "| case | tier | trials | passes | failed expectations | reused |"
 _RULE = "|---|---|---|---|---|---|"
+_COUNTS_ONLY = 2
 _NOT_FAILED = ("pass", "skipped")
 
 
@@ -91,7 +93,94 @@ def _by_case(rows: list[TrialRow]) -> dict[str, list[TrialRow]]:
     return cases
 
 
-def _tier_section(tier: str, rows: list[TrialRow], seed: int) -> list[str]:
+def _walk(node: BranchNode, ids: tuple[str, ...] = ()) -> list[tuple[str, BranchNode]]:
+    """The leaf, infra and cut nodes under `node`, each with its `+`-joined path ids."""
+    if not node.children and not ids:
+        return [("", node)]
+    out: list[tuple[str, BranchNode]] = []
+    for child in node.children:
+        path = (*ids, child.answer)
+        if child.children:
+            out += _walk(child, path)
+        else:
+            out.append(("+".join(path), child))
+    return out
+
+
+def _leaf_reasons(nodes: list[BranchNode], rows: list[TrialRow]) -> list[str]:
+    """Why a leaf ended infra: its infra nodes' reasons, else its uncounted
+    rows' errors (the CLI marks rows after the tree is recorded)."""
+    from_rows = [
+        r.error or r.status
+        if r.status == "infra"
+        else f"{r.status}: {r.error}"
+        if r.error
+        else r.status
+        for r in rows
+        if r.status in ("infra", "sim-error") and not _counted(r)
+    ]
+    from_nodes = [
+        n.reason or (from_rows[0] if from_rows else "unknown")
+        for n in nodes
+        if n.state == "infra"
+    ]
+    return from_nodes or from_rows[:1]
+
+
+def _branch_block(
+    rows: list[TrialRow], trees: Sequence[tuple[str, int, BranchNode]], detail: int
+) -> list[str]:
+    """The `branches:` lines of one tier. `detail` 0 lists every leaf, 1 only
+    the leaves that did not pass, 2 only the per-persona counts."""
+    cases = _by_case(rows)
+    keys = sorted({key for key, _, _ in trees})
+    lines: list[str] = []
+    for key in keys:
+        if not any(name == key or name.startswith(f"{key}+") for name in cases):
+            continue
+        leaves: dict[str, list[BranchNode]] = {}
+        cuts: set[str] = set()
+        for tree_key, _, tree in trees:
+            if tree_key != key:
+                continue
+            for path, node in _walk(tree):
+                if node.state == "cut":
+                    cuts.add(path)
+                else:
+                    leaves.setdefault(path, []).append(node)
+
+        reasons_of = {
+            path: _leaf_reasons(nodes, cases.get(f"{key}+{path}" if path else key, []))
+            for path, nodes in leaves.items()
+        }
+        infra = sum(bool(r) for r in reasons_of.values())
+        lines.append(
+            f"- {key}: {len(leaves)} leaves run, {infra} infra, {len(cuts)} cut"
+        )
+        if detail >= _COUNTS_ONLY:
+            continue
+        for path in sorted(leaves):
+            label = path or "trunk"
+            reasons = reasons_of[path]
+            if reasons:
+                lines.append(f"  - {label}: infra: {reasons[0]}")
+            name = f"{key}+{path}" if path else key
+            outcomes = [bool(r.passed) for r in cases.get(name, []) if _counted(r)]
+            ok = bool(outcomes) and all(outcomes)
+            if (reasons and not outcomes) or (detail == 1 and ok):
+                continue
+            verdict = f"pass^{len(outcomes)} {'yes' if ok else 'no'}"
+            lines.append(f"  - {label}: {verdict if outcomes else 'no counted trial'}")
+    return lines
+
+
+def _tier_section(
+    tier: str,
+    rows: list[TrialRow],
+    seed: int,
+    trees: Sequence[tuple[str, int, BranchNode]] = (),
+    detail: int = 0,
+) -> list[str]:
     counted = [row for row in rows if _counted(row)]
     cases = {
         name: [bool(r.passed) for r in group if _counted(r)]
@@ -127,6 +216,9 @@ def _tier_section(tier: str, rows: list[TrialRow], seed: int) -> list[str]:
             f"- {name}: pass^{len(o)} {'yes' if all(o) else 'no'}"
             for name, o in sorted(repeated.items())
         ]
+    block = _branch_block(rows, trees, detail) if trees else []
+    if block:
+        lines += ["branches:", *block]
     return lines
 
 
@@ -287,32 +379,46 @@ def _unpriced(manifest: BatchManifest, rows: list[TrialRow]) -> list[str]:
     return sorted(names)
 
 
-def build(manifest: BatchManifest, rows: list[TrialRow], gate: GateResult) -> str:
-    """The digest of one batch's rows, shrunk to `BUDGET` in a fixed order:
-    failed names become counts, passing cases leave the table, then the table
-    is cut. The header and the per-tier totals always stay."""
+def build(
+    manifest: BatchManifest,
+    rows: list[TrialRow],
+    gate: GateResult,
+    trees: Sequence[tuple[str, int, BranchNode]] = (),
+) -> str:
+    """The digest of one batch's rows, shrunk to `BUDGET` in a fixed order.
+
+    The header and the per-tier totals always stay.
+    """
     seed = seed_of(manifest)
-    head = [
-        f"# Digest: {manifest.batch}",
-        "",
-        "pins: " + " ".join(f"{n}={v}" for n, v in _pins(manifest)),
-        f"trials: {len(rows)}",
-        "unpriced: " + (", ".join(_unpriced(manifest, rows)) or "none"),
-        _gate_line(gate),
-    ]
-    if manifest.commit_drift is not None:
-        drift = manifest.commit_drift
-        head.append(f"commit drift: {drift.pinned} -> {drift.seen}")
-    if manifest.aa:
-        head += ["", *_aa_section(rows, seed)]
-    for tier in sorted({row.tier for row in rows}):
-        head += ["", *_tier_section(tier, [r for r in rows if r.tier == tier], seed)]
-    for names, passing in ((True, True), (False, True), (False, False)):
-        text = _render(head, _case_lines(rows, names=names, passing=passing))
+
+    def head(detail: int) -> list[str]:
+        lines = [
+            f"# Digest: {manifest.batch}",
+            "",
+            "pins: " + " ".join(f"{n}={v}" for n, v in _pins(manifest)),
+            f"trials: {len(rows)}",
+            "unpriced: " + (", ".join(_unpriced(manifest, rows)) or "none"),
+            _gate_line(gate),
+        ]
+        if manifest.commit_drift is not None:
+            drift = manifest.commit_drift
+            lines.append(f"commit drift: {drift.pinned} -> {drift.seen}")
+        if manifest.aa:
+            lines += ["", *_aa_section(rows, seed)]
+        for tier in sorted({row.tier for row in rows}):
+            tier_rows = [r for r in rows if r.tier == tier]
+            lines += ["", *_tier_section(tier, tier_rows, seed, trees, detail)]
+        return lines
+
+    steps = [(0, True, True), (0, False, True), (0, False, False)]
+    steps += [(1, False, False), (_COUNTS_ONLY, False, False)]
+    for detail, names, passing in steps:
+        text = _render(head(detail), _case_lines(rows, names=names, passing=passing))
         if len(text) <= BUDGET:
             return text
+    final = head(_COUNTS_ONLY)
     table = _case_lines(rows, names=False, passing=False)
     total = len(table)
-    while table and len(_render(head, table, total - len(table))) > BUDGET:
+    while table and len(_render(final, table, total - len(table))) > BUDGET:
         table.pop()
-    return _render(head, table, total - len(table))
+    return _render(final, table, total - len(table))

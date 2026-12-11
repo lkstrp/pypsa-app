@@ -18,6 +18,7 @@ from uuid import uuid4
 from pydantic import BaseModel, Field
 
 from testbench.client import TokenTotals
+from testbench.evals.branching import BranchNode, BranchStep, case_name
 from testbench.evals.outcome import ExpectationResult
 from testbench.evals.pricing import CostParts
 from testbench.evals.report import BatchManifest
@@ -49,6 +50,9 @@ CREATE TABLE IF NOT EXISTS outcomes (
   trial_id TEXT PRIMARY KEY, status TEXT NOT NULL, passed INTEGER,
   expectations TEXT NOT NULL, metrics TEXT, judges TEXT NOT NULL,
   tokens TEXT NOT NULL, sim_tokens TEXT NOT NULL, cost_eur REAL);
+CREATE TABLE IF NOT EXISTS branch_trees (
+  batch TEXT NOT NULL, case_name TEXT NOT NULL, trial_index INTEGER NOT NULL,
+  tree TEXT NOT NULL, PRIMARY KEY (batch, case_name, trial_index));
 """
 
 _NEW_COLUMNS = {
@@ -63,8 +67,9 @@ _NEW_COLUMNS = {
         "pr_number": "INTEGER",
         "pr_sha": "TEXT",
     },
-    "outcomes": {"judge_tokens": "TEXT", "cost_parts": "TEXT"},
+    "outcomes": {"judge_tokens": "TEXT", "cost_parts": "TEXT", "error": "TEXT"},
     "interviews": {"deleted_at": "TEXT"},
+    "trials": {"branch_path": "TEXT"},
 }
 
 BatchState = Literal["queued", "running", "finished", "failed", "cancelled", "skipped"]
@@ -88,8 +93,8 @@ def _migrate(conn: sqlite3.Connection) -> None:
 _ROW_SQL = """
 SELECT i.batch, i.name, i.session_id, i.project_id, i.reused, t.trial_id,
   t.trial_key, t.case_name, t.kind, t.tier, t.trial_index, t.origin_batch,
-  t.recorded_at, o.status, o.passed, o.expectations, o.metrics, o.judges, o.tokens,
-  o.sim_tokens, o.cost_eur, o.judge_tokens, o.cost_parts
+  t.recorded_at, t.branch_path, o.status, o.passed, o.expectations, o.metrics,
+  o.judges, o.tokens, o.sim_tokens, o.cost_eur, o.judge_tokens, o.cost_parts, o.error
 FROM interviews i
 JOIN trials t ON t.trial_id = i.trial_id
 JOIN outcomes o ON o.trial_id = i.trial_id
@@ -153,6 +158,8 @@ class TrialRow(BaseModel):
     trial_key: str | None
     origin_batch: str
     recorded_at: datetime
+    # The answers a branch leaf took, empty for an unbranched interview.
+    branch_path: list[BranchStep] = Field(default_factory=list)
     status: str
     passed: bool | None
     expectations: list[ExpectationResult] = Field(default_factory=list)
@@ -164,6 +171,7 @@ class TrialRow(BaseModel):
     cost_parts: CostParts | None = None
     judges: dict[str, Any] = Field(default_factory=dict)
     retrieval: RetrievalScore | None = None
+    error: str | None = None
     session_id: str | None = None
     project_id: str | None = None
 
@@ -217,6 +225,11 @@ def _to_row(raw: sqlite3.Row) -> TrialRow:
         trial_key=raw["trial_key"],
         origin_batch=raw["origin_batch"],
         recorded_at=_parse(raw["recorded_at"]),
+        branch_path=(
+            [BranchStep.model_validate(item) for item in json.loads(raw["branch_path"])]
+            if raw["branch_path"]
+            else []
+        ),
         status=raw["status"],
         passed=None if raw["passed"] is None else bool(raw["passed"]),
         expectations=[
@@ -239,6 +252,7 @@ def _to_row(raw: sqlite3.Row) -> TrialRow:
         ),
         judges=json.loads(raw["judges"]),
         retrieval=retrieval,
+        error=raw["error"],
         session_id=raw["session_id"],
         project_id=raw["project_id"],
     )
@@ -325,16 +339,21 @@ class BatchStore:
         with self._lock, self._conn:
             self._drop_interview(batch, outcome.name)
             self._conn.execute(
-                "INSERT INTO trials VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                "INSERT INTO trials (trial_id, trial_key, case_name, kind, tier, "
+                "trial_index, origin_batch, recorded_at, branch_path) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     trial_id,
                     trial_key,
-                    outcome.key,
+                    case_name(outcome.key, outcome.branch_path),
                     outcome.kind,
                     outcome.tier,
                     trial_index,
                     batch,
                     recorded,
+                    json.dumps([s.model_dump(mode="json") for s in outcome.branch_path])
+                    if outcome.branch_path
+                    else None,
                 ),
             )
             self._conn.execute(
@@ -351,8 +370,8 @@ class BatchStore:
             self._conn.execute(
                 "INSERT INTO outcomes (trial_id, status, passed, expectations, "
                 "metrics, judges, tokens, sim_tokens, cost_eur, judge_tokens, "
-                "cost_parts) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "cost_parts, error) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     trial_id,
                     outcome.status,
@@ -365,9 +384,38 @@ class BatchStore:
                     cost_eur,
                     (judge_tokens or outcome.judge_tokens).model_dump_json(),
                     cost_parts.model_dump_json() if cost_parts else None,
+                    outcome.error,
                 ),
             )
         return trial_id
+
+    def record_tree(
+        self, batch: str, case_name: str, trial_index: int, tree: BranchNode
+    ) -> None:
+        """Store a persona's branch tree for one trial, replacing an earlier one."""
+        with self._lock, self._conn:
+            self._conn.execute(
+                "INSERT OR REPLACE INTO branch_trees "
+                "(batch, case_name, trial_index, tree) VALUES (?, ?, ?, ?)",
+                (batch, case_name, trial_index, tree.model_dump_json()),
+            )
+
+    def trees(self, batch: str) -> list[tuple[str, int, BranchNode]]:
+        """The batch's branch trees as `(case_name, trial_index, tree)`."""
+        with self._lock:
+            raws = self._conn.execute(
+                "SELECT case_name, trial_index, tree FROM branch_trees "
+                "WHERE batch = ? ORDER BY case_name, trial_index",
+                (batch,),
+            ).fetchall()
+        return [
+            (
+                raw["case_name"],
+                raw["trial_index"],
+                BranchNode.model_validate_json(raw["tree"]),
+            )
+            for raw in raws
+        ]
 
     def record_reused(self, batch: str, interview: str, trial: TrialRow) -> None:
         """An interview of `batch` that ran nothing and points at `trial`."""

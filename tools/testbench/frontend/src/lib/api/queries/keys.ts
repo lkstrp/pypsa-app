@@ -32,6 +32,7 @@ export const keys = {
   personas: () => ["personas"],
   triggers: () => ["triggers"],
   batches: () => ["batches"],
+  batchBranches: (batch: string) => ["batches", batch, "branches"],
   settings: () => ["settings"],
   inbox: (filters: InboxFilters = {}) => ["inbox", filters],
   inboxReport: (id: string) => ["inbox", "report", id],

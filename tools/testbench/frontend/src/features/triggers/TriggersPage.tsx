@@ -1,5 +1,6 @@
 /** The Triggers page, trigger table, batch queue and settings. */
 import { Fragment, useState } from "react"
+import { Link } from "react-router"
 import { ChevronDown, ChevronRight, Pencil, Play, Plus, Trash2 } from "lucide-react"
 import { Header } from "@/components/shell/Header"
 import { Badge } from "@/components/ui/badge"
@@ -242,7 +243,9 @@ function BatchesTable({ triggers }: { triggers: Trigger[] }) {
               <Fragment key={batch.batch}>
                 <tr className="border-b border-border last:border-0">
                   <td className="px-3 py-2 font-mono text-xs">
-                    {batch.batch}
+                    <Link to={`/batches/${batch.batch}`} className="underline underline-offset-2 hover:text-foreground relative after:absolute after:-inset-x-1 after:-inset-y-3 after:content-[''] sm:after:hidden">
+                      {batch.batch}
+                    </Link>
                     {batch.pr_number != null && (
                       <div className="text-muted-foreground">
                         PR #{batch.pr_number}

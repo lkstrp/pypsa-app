@@ -91,6 +91,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/batches/{batch}/branches": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Batch Branches */
+        get: operations["batch_branches_api_batches__batch__branches_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/batches/{batch}/cancel": {
         parameters: {
             query?: never;
@@ -545,6 +562,17 @@ export interface components {
             snapshots: components["schemas"]["StudySnapshot"][];
         };
         /**
+         * BatchBranches
+         * @description The branch tree of one persona's trial in a batch.
+         */
+        BatchBranches: {
+            /** Case Name */
+            case_name: string;
+            /** Trial Index */
+            trial_index: number;
+            tree: components["schemas"]["BranchView"];
+        };
+        /**
          * BatchManifest
          * @description What a batch ran, against which build, with which models.
          */
@@ -664,6 +692,35 @@ export interface components {
             /** Finished At */
             finished_at: string | null;
             manifest: components["schemas"]["BatchManifest"] | null;
+        };
+        /**
+         * BranchView
+         * @description One node of a persona's branch tree; a leaf carries its row's result.
+         */
+        BranchView: {
+            /** Point */
+            point: string;
+            /** Answer */
+            answer: string;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "leaf" | "cut" | "infra";
+            /** Name */
+            name?: string | null;
+            /** Reason */
+            reason?: string | null;
+            /** Status */
+            status?: string | null;
+            /** Passed */
+            passed?: boolean | null;
+            /** Error */
+            error?: string | null;
+            /** Session Id */
+            session_id?: string | null;
+            /** Children */
+            children?: components["schemas"]["BranchView"][];
         };
         /** ClientError */
         ClientError: {
@@ -1544,6 +1601,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["BatchRow"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    batch_branches_api_batches__batch__branches_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                batch: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BatchBranches"][];
                 };
             };
             /** @description Validation Error */

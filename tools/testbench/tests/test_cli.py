@@ -29,6 +29,7 @@ from testbench.launch import _stop_child
 from testbench.triggers import Settings, TriggerStore
 from tests.conftest import fidelity_model
 from tests.fake_app import FakeApp, FakeTurn, chart_ref_part
+from tests.test_interview import _cand
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -1335,3 +1336,69 @@ def test_a_failed_version_read_leaves_the_batch_running(tmp_path: Path) -> None:
     summary = _drift_run(tmp_path, ["1.0+gaaa111", 500])
 
     assert sorted(summary["interviews"].values()) == ["complete", "complete"]
+
+
+def test_a_branched_persona_records_one_leaf_per_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    persona = _cand(
+        branches=[{"point": "ask:scope", "answers": ["eu", "de"]}], branch_budget=2
+    )
+    monkeypatch.setattr(cli_module, "load_personas", lambda: [persona])
+    fake = FakeApp()
+    trunk, eu, de = (uuid4() for _ in range(3))
+    for session_id in (trunk, eu, de):
+        fake.queue_session_id(session_id)
+    card = {
+        "type": "ask",
+        "questions": [
+            {
+                "id": "id-scope",
+                "kind": "choice",
+                "key": "scope",
+                "question": "Which scope?",
+                "options": [
+                    {"value": "eu", "label": "eu"},
+                    {"value": "de", "label": "de"},
+                ],
+            }
+        ],
+    }
+    fake.script(
+        trunk,
+        [FakeTurn(text="scope?", parts=[{"type": "text", "text": "scope?"}, card])],
+    )
+    fake.script(eu, [FakeTurn(text="done eu")])
+    fake.script(de, [FakeTurn(text="done de")])
+    config = _config()
+
+    code = main(
+        [
+            *("evals", "run", "--kind", "study", "--n", "1", "--until", "results"),
+            *("--batch", "br", "--results", str(tmp_path)),
+        ],
+        client=AppClient(config, transport=fake.transport),
+        sim=_scripted_sim(config, ["Hello there.", "Anything.", "Anything."]),
+    )
+
+    store = BatchStore(BenchConfig().db_path)
+    try:
+        rows = store.rows("br")
+        trees = store.trees("br")
+    finally:
+        store.close()
+    assert code in (0, 1)
+    assert sorted(r.case_name for r in rows) == [
+        f"{persona.key}+de",
+        f"{persona.key}+eu",
+    ]
+    assert len({r.trial_key for r in rows}) == 2
+    assert {r.session_id for r in rows} == {str(eu), str(de)}
+    [(case, index, tree)] = trees
+    assert (case, index) == (persona.key, 0)
+    assert [c.answer for c in tree.children] == ["eu", "de"]
+    trunk_dir = tmp_path / "br" / _interview_name("br", persona)
+    assert json.loads((trunk_dir / "branches.json").read_text())["state"] == "leaf"
+    assert (
+        tmp_path / "br" / f"{_interview_name('br', persona)}+eu" / "outcome.json"
+    ).exists()

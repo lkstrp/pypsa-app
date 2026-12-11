@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { BrowserRouter, Route, Routes } from "react-router"
+import { BatchPage } from "@/features/batches"
 import { InboxDetailPage, InboxPage } from "@/features/inbox"
 import { SessionPage } from "@/features/session"
 import { SessionsPage } from "@/features/sessions"
@@ -13,6 +14,7 @@ export function AppRoutes() {
       <Route path="/sessions/:sessionId" element={<SessionPage />} />
       <Route path="/inbox" element={<InboxPage />} />
       <Route path="/inbox/:id" element={<InboxDetailPage />} />
+      <Route path="/batches/:batch" element={<BatchPage />} />
       <Route path="/triggers" element={<TriggersPage />} />
     </Routes>
   )

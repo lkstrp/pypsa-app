@@ -258,6 +258,10 @@ class FakeApp:
         self.delete_status: int | None = None
         self._queued_session_ids: list[UUID] = []
         self.messages: dict[UUID, list[dict[str, Any]]] = {}
+        # Per session, each posted message as `(content, answers)`.
+        self.posted: dict[UUID, list[tuple[str, list[dict[str, Any]]]]] = {}
+        # Each fork as `(source session, target message, new session)`.
+        self.forks: list[tuple[UUID, UUID, UUID]] = []
         self.unreachable = False
         # When on, every route but setup, login and version answers 401 unless
         # the request carries the current session cookie.
@@ -426,7 +430,7 @@ class FakeApp:
         if method == "POST" and (match := _MESSAGES.match(path)):
             return self._post_message(UUID(match.group("sid")), request)
         if method == "POST" and (match := _FORK.match(path)):
-            return self._fork_session(UUID(match.group("sid")))
+            return self._fork_session(UUID(match.group("sid")), request)
         if method == "GET" and (match := _STREAM.match(path)):
             return self._stream(UUID(match.group("sid")))
         if method == "GET" and (match := _STUDY.match(path)):
@@ -597,10 +601,29 @@ class FakeApp:
         self.session_records[session_id] = record
         return httpx.Response(201, json=self._view(session_id))
 
-    def _fork_session(self, session_id: UUID) -> httpx.Response:
+    def _fork_session(self, session_id: UUID, request: httpx.Request) -> httpx.Response:
         source = self.session_records.get(session_id)
         if source is None:
             return httpx.Response(404, json={"detail": "Session not found"})
+        message_id = str(json.loads(request.content)["message_id"])
+        rows = self.messages.get(session_id, [])
+        index = next((i for i, r in enumerate(rows) if r["id"] == message_id), None)
+        if index is None:
+            return httpx.Response(404, json={"detail": "Message not found"})
+        target = rows[index]
+        if target["role"] == "event":
+            return httpx.Response(
+                422,
+                json={
+                    "detail": "A fork needs a user message or a completed "
+                    "assistant message"
+                },
+            )
+        if target["role"] == "assistant" and target["status"] != "complete":
+            return httpx.Response(
+                422,
+                json={"detail": "Only a completed assistant message can be forked at"},
+            )
         if self._live_message_id(session_id) is not None:
             return httpx.Response(409, json={"detail": "A turn is already in progress"})
         project_id = uuid4()
@@ -611,7 +634,12 @@ class FakeApp:
             self._queued_session_ids.pop(0) if self._queued_session_ids else uuid4()
         )
         self.sessions.add(new_id)
-        self.messages[new_id] = []
+        # The rows up to the target. A fork at an assistant message stops
+        # before the user row that answered it, so its ask stays open.
+        self.messages[new_id] = [
+            {**row, "id": str(uuid4())} for row in rows[: index + 1]
+        ]
+        self.forks.append((session_id, UUID(message_id), new_id))
         self.session_records[new_id] = {
             **source,
             "id": str(new_id),
@@ -684,8 +712,32 @@ class FakeApp:
             # The real app's partial unique index: one open row per session.
             return httpx.Response(409, json={"detail": "A turn is already in progress"})
         body = json.loads(request.content)
+        answers = list(body.get("answers") or [])
+        keys = {
+            q["id"]: q["key"]
+            for row in self.messages.get(session_id, [])
+            for part in row["parts"]["parts"]
+            if part["type"] == "ask"
+            for q in part["questions"]
+        }
+        for answer in answers:
+            if answer["question_id"] not in keys:
+                detail = f"unknown question '{answer['question_id']}'"
+                return httpx.Response(422, json={"detail": detail})
+        self.posted.setdefault(session_id, []).append((str(body["content"]), answers))
         user_turn = FakeTurn(text=str(body["content"]))
-        self.messages.setdefault(session_id, []).append(_message_row("user", user_turn))
+        user_row = _message_row("user", user_turn)
+        user_row["parts"]["parts"].extend(
+            {
+                "type": "answer",
+                "question_id": a["question_id"],
+                "key": keys[a["question_id"]],
+                "values": a["values"],
+                "other": False,
+            }
+            for a in answers
+        )
+        self.messages.setdefault(session_id, []).append(user_row)
 
         if session_id in self._hang_next:
             self._hang_next.discard(session_id)

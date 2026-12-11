@@ -273,6 +273,36 @@ interview: `stage` (`scoping`, `bundle`, `run`, `results`), `report`, `charts`, 
 passes when every expectation holds; an expectation `--until bundle` makes unreachable is
 `skipped`, and `hidden_asked` without fidelity data is `unknown`, which fails the case.
 
+#### Branches
+
+A `study` persona may declare `branches`: decision points where the driver forks the session
+once per answer (the app's own variation on a path stays a trial, covered by pass^k). A point
+is `ask:<question key>`, `plan` or `closure`, and each is declared at most once. `answers` is a
+list of strings (or `{value, id, expect}` entries), or `all` on an `ask:` or `closure` point:
+every option of the card, or every closure (`scripted` only when `followup` is set). A `plan`
+answer is `confirm` or free text, a closure answer a closure name. An answer's `id` (default: a
+slug of the value, at most 24 characters) names its segment of the leaf path, and its `expect`
+fields apply over the persona's `expect` for the leaves below it. `branch_budget` (at least 1,
+required with `branches`) caps the leaf interviews and is split evenly down the tree, the
+remainder to the first answers; an answer left with no share is cut.
+
+```yaml
+- kind: study
+  topic: capacity-expansion
+  country: DE
+  # ...
+  branch_budget: 4
+  branches:
+    - point: ask:horizon
+      answers: all
+    - point: plan
+      answers:
+        - confirm
+        - {value: "use hourly resolution", id: hourly, expect: {stage: run}}
+```
+
+A leaf's interview is named `<interview name>+<answer ids>` and its case `<key>+<answer ids>`.
+
 #### `testbench evals run`
 
 Drives a batch of simulated interviews, chat kinds and studies alike:

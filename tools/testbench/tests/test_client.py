@@ -334,29 +334,159 @@ async def test_post_message_raises_turn_in_progress_on_409() -> None:
         assert await client.live_message_id(session_id) is not None
 
 
-async def test_fork_session_registers_the_branch_and_returns_the_view() -> None:
+_ASK_PART = {
+    "type": "ask",
+    "questions": [
+        {
+            "id": "q1",
+            "kind": "choice",
+            "key": "scope",
+            "question": "Which scope?",
+            "options": [
+                {"value": "eu", "label": "Europe"},
+                {"value": "de", "label": "Germany"},
+            ],
+        },
+        {"id": "q2", "kind": "text", "key": "note", "question": "Anything else?"},
+    ],
+}
+
+
+async def _session_with_ask(
+    fake: FakeApp, client: AppClient
+) -> tuple[UUID, list[dict[str, Any]]]:
+    """A session with two exchanges, the first assistant turn asking."""
+    session_id = UUID((await client.create_session(uuid4(), "s"))["id"])
+    fake.script(
+        session_id,
+        [
+            FakeTurn(
+                text="which?",
+                parts=[{"type": "text", "text": "which?"}, _ASK_PART],
+            ),
+            FakeTurn(text="done"),
+        ],
+    )
+    await client.send(session_id, "start")
+    await client.send(
+        session_id, "eu", answers=[{"question_id": "q1", "values": ["eu"]}]
+    )
+    return session_id, await client.messages(session_id)
+
+
+async def test_ask_parts_fold_into_asks() -> None:
     fake = FakeApp()
     async with AppClient(_config(), transport=fake.transport) as client:
-        project_id = uuid4()
-        session_id = UUID((await client.create_session(project_id, "s"))["id"])
-        message_id = uuid4()
-        forked = await client.fork_session(session_id, message_id)
+        session_id = UUID((await client.create_session(uuid4(), "s"))["id"])
+        fake.script(
+            session_id,
+            [
+                FakeTurn(
+                    text="which?", parts=[{"type": "text", "text": "which?"}, _ASK_PART]
+                )
+            ],
+        )
+        turn = await client.send(session_id, "hi")
+
+    assert [(a.id, a.key, a.kind, a.question, a.options) for a in turn.asks] == [
+        ("q1", "scope", "choice", "Which scope?", ["eu", "de"]),
+        ("q2", "note", "text", "Anything else?", []),
+    ]
+
+
+async def test_answers_reach_the_posted_body_and_the_user_row() -> None:
+    fake = FakeApp()
+    async with AppClient(_config(), transport=fake.transport) as client:
+        session_id, rows = await _session_with_ask(fake, client)
+
+    answers = [{"question_id": "q1", "values": ["eu"]}]
+    assert fake.posted[session_id] == [("start", []), ("eu", answers)]
+    answer_parts = [p for p in rows[2]["parts"]["parts"] if p["type"] == "answer"]
+    assert [(p["question_id"], p["key"], p["values"]) for p in answer_parts] == [
+        ("q1", "scope", ["eu"])
+    ]
+
+
+async def test_an_answer_to_an_unknown_question_is_rejected() -> None:
+    fake = FakeApp()
+    async with AppClient(_config(), transport=fake.transport) as client:
+        session_id, _rows = await _session_with_ask(fake, client)
+        posted = list(fake.posted[session_id])
+        with pytest.raises(AppError, match="unknown question 'nope'"):
+            await client.send(
+                session_id, "x", answers=[{"question_id": "nope", "values": ["a"]}]
+            )
+
+    assert fake.posted[session_id] == posted
+
+
+async def test_fork_copies_the_prefix_only() -> None:
+    fake = FakeApp()
+    async with AppClient(_config(), transport=fake.transport) as client:
+        session_id, rows = await _session_with_ask(fake, client)
+        forked = await client.fork_session(session_id, UUID(rows[2]["id"]))
         new_id = UUID(forked["session"]["id"])
-        assert new_id != session_id
-        assert forked["project"]["id"] != str(project_id)
-        assert forked["message_id"] is None
-        assert (await client.session_view(new_id))["id"] == str(new_id)
+        copied = await client.messages(new_id)
+
+    assert [r["role"] for r in copied] == ["user", "assistant", "user"]
+    assert fake.forks == [(session_id, UUID(rows[2]["id"]), new_id)]
+    assert new_id != session_id
+    assert forked["project"]["id"]
+    assert len(fake.messages[session_id]) == 4
+
+
+async def test_fork_at_an_assistant_message_leaves_the_ask_open() -> None:
+    fake = FakeApp()
+    async with AppClient(_config(), transport=fake.transport) as client:
+        session_id, rows = await _session_with_ask(fake, client)
+        forked = await client.fork_session(session_id, UUID(rows[1]["id"]))
+        copied = await client.messages(UUID(forked["session"]["id"]))
+        turn_after = copied[-1]
+
+    assert [r["role"] for r in copied] == ["user", "assistant"]
+    assert not [p for r in copied for p in r["parts"]["parts"] if p["type"] == "answer"]
+    assert [p["type"] for p in turn_after["parts"]["parts"]] == ["text", "ask"]
+    assert forked["message_id"] is None
+
+
+async def test_fork_rejects_unknown_event_and_incomplete_targets() -> None:
+    fake = FakeApp()
+    async with AppClient(
+        _config(turn_timeout=0.05), transport=fake.transport
+    ) as client:
+        session_id, rows = await _session_with_ask(fake, client)
+        with pytest.raises(AppError) as unknown:
+            await client.fork_session(session_id, uuid4())
+        assert unknown.value.status == 404
+        fake.messages[session_id].append(
+            {**rows[0], "id": str(uuid4()), "role": "event"}
+        )
+        event_id = UUID(fake.messages[session_id][-1]["id"])
+        with pytest.raises(AppError) as event:
+            await client.fork_session(session_id, event_id)
+        assert event.value.status == 422
+        fake.messages[session_id].pop()
+        fake.hang_next_events(session_id)
+        with pytest.raises(TurnTimeout):
+            await client.send(session_id, "hang")
+        hung = fake.messages[session_id][-1]
+        with pytest.raises(AppError) as incomplete:
+            await client.fork_session(session_id, UUID(hung["id"]))
+        assert incomplete.value.status == 422
 
 
 async def test_fork_session_raises_turn_in_progress_on_409() -> None:
     fake = FakeApp()
-    async with AppClient(_config(), transport=fake.transport) as client:
+    async with AppClient(
+        _config(turn_timeout=0.05), transport=fake.transport
+    ) as client:
         session_id = UUID((await client.create_session(uuid4(), "s"))["id"])
         fake.hang_next_events(session_id)
         with pytest.raises(TurnTimeout):
             await client.send(session_id, "hi")
+        user_id = UUID(fake.messages[session_id][0]["id"])
         with pytest.raises(TurnInProgress):
-            await client.fork_session(session_id, uuid4())
+            await client.fork_session(session_id, user_id)
 
 
 async def test_wait_for_turn_resolves_a_turn_started_elsewhere() -> None:
@@ -823,3 +953,26 @@ def test_cost_of_reads_the_cost_block_and_converts_to_eur() -> None:
 
 def test_cost_of_is_none_when_the_app_sends_no_block() -> None:
     assert cost_of({"messages": []}) is None
+
+
+async def test_consultant_text_lists_each_question_with_its_options() -> None:
+    from testbench.evals.base import consultant_text
+
+    fake = FakeApp()
+    async with AppClient(_config(), transport=fake.transport) as client:
+        session_id = UUID((await client.create_session(uuid4(), "s"))["id"])
+        fake.script(
+            session_id,
+            [
+                FakeTurn(
+                    text="which?", parts=[{"type": "text", "text": "which?"}, _ASK_PART]
+                )
+            ],
+        )
+        turn = await client.send(session_id, "hi")
+
+    assert consultant_text(turn).splitlines() == [
+        "which?",
+        "[question scope: Which scope? | options: eu, de]",
+        "[question note: Anything else?]",
+    ]

@@ -279,3 +279,26 @@ class FeedbackDetail(FeedbackRow):
     diagnostics: FeedbackDiagnostics
     has_spans: bool = False
     image_urls: list[str] = Field(default_factory=list)
+
+
+class BranchView(BaseModel):
+    """One node of a persona's branch tree; a leaf carries its row's result."""
+
+    point: str
+    answer: str
+    state: Literal["leaf", "cut", "infra"]
+    name: str | None = None
+    reason: str | None = None
+    status: str | None = None
+    passed: bool | None = None
+    error: str | None = None
+    session_id: str | None = None
+    children: list[BranchView] = Field(default_factory=list)
+
+
+class BatchBranches(BaseModel):
+    """The branch tree of one persona's trial in a batch."""
+
+    case_name: str
+    trial_index: int
+    tree: BranchView

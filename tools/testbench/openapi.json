@@ -253,6 +253,49 @@
         }
       }
     },
+    "/api/batches/{batch}/branches": {
+      "get": {
+        "summary": "Batch Branches",
+        "operationId": "batch_branches_api_batches__batch__branches_get",
+        "parameters": [
+          {
+            "name": "batch",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Batch"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/BatchBranches"
+                  },
+                  "title": "Response Batch Branches Api Batches  Batch  Branches Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/batches/{batch}/cancel": {
       "post": {
         "summary": "Cancel Batch",
@@ -1505,6 +1548,29 @@
         "title": "ArtifactsView",
         "description": "The session's study specs and bundle, plus its snapshot at each stage."
       },
+      "BatchBranches": {
+        "properties": {
+          "case_name": {
+            "type": "string",
+            "title": "Case Name"
+          },
+          "trial_index": {
+            "type": "integer",
+            "title": "Trial Index"
+          },
+          "tree": {
+            "$ref": "#/components/schemas/BranchView"
+          }
+        },
+        "type": "object",
+        "required": [
+          "case_name",
+          "trial_index",
+          "tree"
+        ],
+        "title": "BatchBranches",
+        "description": "The branch tree of one persona's trial in a batch."
+      },
       "BatchManifest": {
         "properties": {
           "batch": {
@@ -1917,6 +1983,108 @@
         ],
         "title": "BatchRow",
         "description": "One batch with the console's state columns and its manifest."
+      },
+      "BranchView": {
+        "properties": {
+          "point": {
+            "type": "string",
+            "title": "Point"
+          },
+          "answer": {
+            "type": "string",
+            "title": "Answer"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "leaf",
+              "cut",
+              "infra"
+            ],
+            "title": "State"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          },
+          "passed": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Passed"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "session_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Session Id"
+          },
+          "children": {
+            "items": {
+              "$ref": "#/components/schemas/BranchView"
+            },
+            "type": "array",
+            "title": "Children"
+          }
+        },
+        "type": "object",
+        "required": [
+          "point",
+          "answer",
+          "state"
+        ],
+        "title": "BranchView",
+        "description": "One node of a persona's branch tree; a leaf carries its row's result."
       },
       "ClientError": {
         "properties": {

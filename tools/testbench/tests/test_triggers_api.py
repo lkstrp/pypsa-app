@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -12,7 +13,12 @@ from pydantic import SecretStr
 
 from testbench.api import create_app
 from testbench.batches import BatchStore
+from testbench.client import TokenTotals
 from testbench.config import BenchConfig
+from testbench.evals.branching import BranchNode, BranchStep
+from testbench.evals.outcome import Outcome
+from testbench.evals.personas import BranchAnswer
+from testbench.evals.report import BatchManifest
 from testbench.triggers import TriggerStore
 from tests.helpers.batch_fakes import FakeStarter, VersionClient, settle
 
@@ -216,3 +222,101 @@ async def test_run_pr_trigger_without_env_is_409(
     assert run.status_code == 409
     assert "TESTBENCH_REPO_TOKEN" in run.json()["detail"]
     assert (await h.http.get("/api/batches")).json() == []
+
+
+async def test_branches_join_each_leaf_to_its_row(h: Harness) -> None:
+    store: BatchStore = h.http._transport.app.state.batches  # type: ignore[attr-defined]
+    store.start_batch(BatchManifest(batch="b1", started_at=datetime.now(UTC)))
+    step = BranchStep(point="ask:q", answer=BranchAnswer(value="eu", id="eu"))
+    store.record(
+        "b1",
+        Outcome.model_validate(
+            {
+                "name": "b1-p+eu",
+                "batch": "b1",
+                "kind": "study",
+                "key": "p",
+                "assistant_model": "m",
+                "session_id": "11111111-1111-1111-1111-111111111111",
+                "project_id": None,
+                "status": "complete",
+                "passed": True,
+                "expectations": [],
+                "error": None,
+                "turns_used": 1,
+                "wall_seconds": 1.0,
+                "tokens": TokenTotals(),
+                "sim_tokens": TokenTotals(),
+                "branch_path": [step],
+            }
+        ),
+        "k",
+        1,
+    )
+    tree = BranchNode(
+        point="trunk",
+        answer="",
+        state="leaf",
+        children=[
+            BranchNode(point="ask:q", answer="eu", state="leaf", name="b1-p+eu"),
+            BranchNode(point="ask:q", answer="de", state="cut", reason="cut by budget"),
+        ],
+    )
+    store.record_tree("b1", "p", 1, tree)
+
+    body = (await h.http.get("/api/batches/b1/branches")).json()
+
+    [entry] = body
+    assert (entry["case_name"], entry["trial_index"]) == ("p", 1)
+    root = entry["tree"]
+    eu, de = root["children"]
+    assert (eu["status"], eu["passed"]) == ("complete", True)
+    assert eu["session_id"] == "11111111-1111-1111-1111-111111111111"
+    assert (de["state"], de["reason"], de["status"]) == ("cut", "cut by budget", None)
+
+
+async def test_branches_return_a_leaf_rows_error(h: Harness) -> None:
+    store: BatchStore = h.http._transport.app.state.batches  # type: ignore[attr-defined]
+    store.start_batch(BatchManifest(batch="b1", started_at=datetime.now(UTC)))
+    store.record(
+        "b1",
+        Outcome.model_validate(
+            {
+                "name": "b1-p+eu",
+                "batch": "b1",
+                "kind": "study",
+                "key": "p",
+                "assistant_model": "m",
+                "session_id": None,
+                "project_id": None,
+                "status": "infra",
+                "passed": None,
+                "expectations": [],
+                "error": "assistant went away",
+                "turns_used": 1,
+                "wall_seconds": 1.0,
+                "tokens": TokenTotals(),
+                "sim_tokens": TokenTotals(),
+            }
+        ),
+        "k",
+        1,
+    )
+    tree = BranchNode(
+        point="trunk",
+        answer="",
+        state="leaf",
+        children=[
+            BranchNode(point="ask:q", answer="eu", state="leaf", name="b1-p+eu"),
+        ],
+    )
+    store.record_tree("b1", "p", 1, tree)
+
+    [entry] = (await h.http.get("/api/batches/b1/branches")).json()
+
+    [eu] = entry["tree"]["children"]
+    assert (eu["status"], eu["error"]) == ("infra", "assistant went away")
+
+
+async def test_branches_of_an_unknown_batch_is_404(h: Harness) -> None:
+    assert (await h.http.get("/api/batches/nope/branches")).status_code == 404

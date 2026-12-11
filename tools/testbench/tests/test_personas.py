@@ -282,6 +282,120 @@ def test_pick_rejects_an_unknown_tier() -> None:
         pick(load_personas(), tiers=["flaky"])
 
 
+def _branched(**overrides: object) -> Persona:
+    defaults: dict[str, object] = {
+        "branches": [{"point": "plan", "answers": ["confirm"]}],
+        "branch_budget": 2,
+    }
+    defaults.update(overrides)
+    return _study(**defaults)
+
+
+def test_branches_default_empty() -> None:
+    persona = _study()
+    assert persona.branches == []
+    assert persona.branch_budget is None
+
+
+def test_branch_ids_default_to_slugs_with_index_on_collision() -> None:
+    persona = _branched(
+        branches=[
+            {
+                "point": "ask:horizon",
+                "answers": [
+                    "Two Years!",
+                    "two years",
+                    "x" * 40,
+                    {"value": "q", "id": "two-years-1"},
+                ],
+            }
+        ]
+    )
+    ids = [a.id for a in persona.branches[0].answers]
+    assert ids == ["two-years", "two-years-2", "x" * 24, "two-years-1"]
+
+
+@pytest.mark.parametrize(
+    ("overrides", "message"),
+    [
+        ({"kind": "concept", "slug": "s"}, "study persona"),
+        ({"branch_budget": None}, "branch_budget"),
+        ({"branch_budget": 0}, "branch_budget"),
+        ({"branches": [], "branch_budget": 2}, "branch_budget"),
+        ({"branches": [{"point": "finish", "answers": ["a"]}]}, "point"),
+        (
+            {
+                "branches": [
+                    {"point": "plan", "answers": ["a"]},
+                    {"point": "plan", "answers": ["b"]},
+                ]
+            },
+            "once",
+        ),
+        ({"branches": [{"point": "plan", "answers": "all"}]}, "all"),
+        ({"branches": [{"point": "closure", "answers": ["maybe"]}]}, "closure"),
+        (
+            {"branches": [{"point": "closure", "answers": ["scripted"]}]},
+            "followup",
+        ),
+        ({"branches": [{"point": "plan", "answers": []}]}, "at least one answer"),
+        (
+            {
+                "branches": [
+                    {"point": "plan", "answers": [{"value": "a", "id": "Bad Id"}]}
+                ]
+            },
+            "id",
+        ),
+        (
+            {
+                "branches": [
+                    {
+                        "point": "plan",
+                        "answers": [
+                            {"value": "a", "id": "same"},
+                            {"value": "b", "id": "same"},
+                        ],
+                    }
+                ]
+            },
+            "unique",
+        ),
+        (
+            {
+                "branches": [
+                    {
+                        "point": "plan",
+                        "answers": [{"value": "a", "expect": {"hidden_asked": 5}}],
+                    }
+                ]
+            },
+            "hidden",
+        ),
+    ],
+)
+def test_branch_validation_errors(overrides: dict[str, object], message: str) -> None:
+    with pytest.raises(ValidationError, match=message):
+        _branched(**overrides)
+
+
+def test_branch_budget_forbidden_without_branches() -> None:
+    with pytest.raises(ValidationError, match="branch_budget"):
+        _study(branch_budget=2)
+
+
+def test_closure_all_and_scripted_with_followup() -> None:
+    persona = _branched(
+        followup="ask for more",
+        branches=[{"point": "closure", "answers": ["scripted", "satisfied"]}],
+    )
+    assert [a.id for a in persona.branches[0].answers] == ["scripted", "satisfied"]
+    assert (
+        _branched(branches=[{"point": "ask:k", "answers": "all"}]).branches[0].answers
+        == "all"
+    )
+
+
 def test_every_persona_network_is_a_pinned_key_or_a_tracked_file() -> None:
     repo = Path(__file__).resolve().parents[3]
     pins = tomllib.loads(

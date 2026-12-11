@@ -22,6 +22,8 @@ from pydantic import ValidationError
 from testbench.batches import BatchStore, TrialRow
 from testbench.client import AppClient, AppError, TokenTotals
 from testbench.config import BenchConfig
+from testbench.evals.branch_driver import run_tree
+from testbench.evals.branching import BranchNode, leaf_expect
 from testbench.evals.budget import Budget
 from testbench.evals.capability import build_capability_sheet, tile_seeds
 from testbench.evals.caps import BatchCaps
@@ -83,11 +85,12 @@ from testbench.evals.sim import SimUser
 from testbench.triggers import Settings, TriggerStore
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Sequence
 
     import pydantic_ai.models
 
     from testbench.evals.base import BaseInterview
+    from testbench.evals.branching import BranchStep
     from testbench.evals.interview import Until
     from testbench.evals.personas import Persona
 
@@ -473,12 +476,14 @@ async def _run_one(
     plan: _Plan,
     pins: Pins,
     budget: Budget | None = None,
-) -> Outcome:
-    reused = _reused_outcome(trial, plan)
+) -> list[Outcome]:
+    """Run one trial. A persona with branches yields one outcome per leaf,
+    any other trial exactly one."""
+    branched = trial.persona.kind == "study" and bool(trial.persona.branches)
+    reused = None if branched else _reused_outcome(trial, plan)
     if reused is not None:
-        return reused
+        return [reused]
     interview = _build_interview(trial, client, sim, config, plan, budget)
-    interview_dir = plan.results_dir / interview.name
     capped = budget is not None and budget.exhausted()
     crossed = plan.caps.crossed()
     await _check_drift(client, plan.watch)
@@ -489,9 +494,53 @@ async def _run_one(
         outcome = interview.skipped("run cost cap reached before the interview")
     elif crossed is not None:
         outcome = interview.skipped(f"{crossed} cap reached before the interview")
+    elif branched:
+        if not isinstance(interview, Interview):
+            msg = f"branched persona {trial.persona.key} built no study Interview"
+            raise TypeError(msg)
+        return await _run_branches(interview, trial, plan, pins)
     else:
         outcome = await interview.run()
-    outcome.trial_key = trial.key
+    await _finish(interview, outcome, trial, plan, pins)
+    return [outcome]
+
+
+async def _run_branches(
+    trunk: Interview, trial: _Trial, plan: _Plan, pins: Pins
+) -> list[Outcome]:
+    """Drive the trunk and its forks, then record every leaf under its path."""
+    persona = trial.persona
+    if persona.branch_budget is None:
+        msg = f"branched persona {persona.key} has no branch_budget"
+        raise TypeError(msg)
+    run = await run_tree(trunk, persona, persona.branch_budget)
+    if plan.store is not None:
+        plan.store.record_tree(plan.batch, persona.key, trial.index, run.tree)
+    (plan.results_dir / trunk.name / "branches.json").write_text(
+        run.tree.model_dump_json(indent=2) + "\n"
+    )
+    outcomes: list[Outcome] = []
+    for leaf, outcome in run.leaves:
+        path = outcome.branch_path
+        leaf.persona = persona.model_copy(update={"expect": leaf_expect(persona, path)})
+        (plan.results_dir / leaf.name).mkdir(parents=True, exist_ok=True)
+        await _finish(leaf, outcome, trial, plan, pins, path)
+        outcomes.append(outcome)
+    return outcomes
+
+
+async def _finish(
+    interview: BaseInterview,
+    outcome: Outcome,
+    trial: _Trial,
+    plan: _Plan,
+    pins: Pins,
+    path: Sequence[BranchStep] = (),
+) -> None:
+    """Pin-check, persist, price and record one finished interview."""
+    interview_dir = plan.results_dir / interview.name
+    key = trial_key(trial.persona, pins, trial.index, path) if path else trial.key
+    outcome.trial_key = key
     outcome.trial_index = trial.index
     if (
         outcome.status != "infra"
@@ -514,7 +563,7 @@ async def _run_one(
         plan.store.record(
             plan.batch,
             outcome,
-            trial.key,
+            key,
             trial.index,
             judges=_read_judges(interview_dir),
             cost_eur=cost_parts.total(),
@@ -522,7 +571,6 @@ async def _run_one(
             cost_parts=cost_parts,
         )
     interview.log(f"DONE status={outcome.status} wall={outcome.wall_seconds}s")
-    return outcome
 
 
 async def _run_batch(
@@ -534,16 +582,18 @@ async def _run_batch(
     pins: Pins,
     budget: Budget | None = None,
 ) -> list[Outcome]:
-    """Chat kinds share `workers` slots, studies their own `study_workers`."""
+    """Chat kinds share `workers` slots, studies their own `study_workers`.
+    A branched persona's leaves all run inside its one study slot."""
     chat_slots = asyncio.Semaphore(plan.workers)
     study_slots = asyncio.Semaphore(plan.study_workers)
 
-    async def _bounded(trial: _Trial) -> Outcome:
+    async def _bounded(trial: _Trial) -> list[Outcome]:
         slots = study_slots if trial.persona.kind == "study" else chat_slots
         async with slots:
             return await _run_one(trial, client, sim, config, plan, pins, budget)
 
-    return list(await asyncio.gather(*(_bounded(trial) for trial in trials)))
+    grouped = await asyncio.gather(*(_bounded(trial) for trial in trials))
+    return [outcome for group in grouped for outcome in group]
 
 
 def _load_config() -> BenchConfig | None:
@@ -912,6 +962,15 @@ def _store_rows(config: BenchConfig, batch: str) -> list[TrialRow]:
         store.close()
 
 
+def _store_trees(config: BenchConfig, batch: str) -> list[tuple[str, int, BranchNode]]:
+    """The batch's branch trees from the store."""
+    store = BatchStore(config.db_path)
+    try:
+        return store.trees(batch)
+    finally:
+        store.close()
+
+
 def _gate_of(config: BenchConfig, rows: list[TrialRow]) -> GateResult:
     """The regression gate over `rows`, with the k and threshold set now."""
     settings = _read_settings(config)
@@ -1035,7 +1094,9 @@ def _cmd_run(  # noqa: PLR0911, PLR0915 - one flow from flags to the written rep
     write_summary(results_dir, summary)
     manifest.finished_at = now()
     write_manifest(results_dir, manifest)
-    (results_dir / "digest.md").write_text(build_digest(manifest, rows, gate))
+    (results_dir / "digest.md").write_text(
+        build_digest(manifest, rows, gate, _store_trees(config, batch))
+    )
     index = write_index(results_dir, summary, manifest, config.app_url)
     print(summary.model_dump_json(indent=2))  # noqa: T201, the batch's own report to the operator
     print(f"index: {index}", file=sys.stderr)  # noqa: T201, operator-facing pointer
@@ -1184,7 +1245,9 @@ def _cmd_review(
     )
     if manifest is not None:
         gate = _gate_of(config, rows)
-        (batch_dir / "digest.md").write_text(build_digest(manifest, rows, gate))
+        (batch_dir / "digest.md").write_text(
+            build_digest(manifest, rows, gate, _store_trees(config, args.batch))
+        )
     base_url = args.base_url or (
         f"http://127.0.0.1:{manifest.port_at_run}"
         if manifest and manifest.port_at_run

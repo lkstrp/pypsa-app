@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import random
 from typing import TYPE_CHECKING, Any
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from pydantic_ai.messages import ModelResponse, TextPart
@@ -14,10 +14,12 @@ from pydantic_ai.models.function import FunctionModel
 import testbench.evals.base as base_module
 from testbench.client import AppClient, TokenTotals
 from testbench.config import BenchConfig
+from testbench.evals.branching import BranchStep
 from testbench.evals.budget import Budget
-from testbench.evals.interview import Interview
-from testbench.evals.personas import Persona
-from testbench.evals.sim import SimUser
+from testbench.evals.interview import Interview, PointWatch, Reached
+from testbench.evals.outcome import Outcome
+from testbench.evals.personas import BranchAnswer, Persona
+from testbench.evals.sim import SimUser, build_persona
 from tests.fake_app import FakeApp, FakeTurn
 
 if TYPE_CHECKING:
@@ -586,3 +588,298 @@ async def test_interview_turn_held_queued_resolves_to_its_text() -> None:
 
     assert [turn.text for turn in interview.turns] == ["Worker was slow."]
     assert interview.turns[0].status == "complete"
+
+
+# pausing and forking at decision points
+
+_ASK = {
+    "type": "ask",
+    "questions": [
+        {
+            "id": "q1",
+            "kind": "choice",
+            "key": "scope",
+            "question": "Which scope?",
+            "options": [
+                {"value": "eu", "label": "Europe"},
+                {"value": "de", "label": "Germany"},
+            ],
+        }
+    ],
+}
+
+
+def _recording_sim(config: BenchConfig, replies: list[str], seen: list[str]) -> SimUser:
+    """A scripted sim that keeps the instructions of each call in `seen`."""
+    it = iter(replies)
+
+    def function(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        seen.append(info.instructions or "")
+        return ModelResponse(parts=[TextPart(content=next(it))])
+
+    return SimUser(config, model=FunctionModel(function))
+
+
+async def _fork(
+    trunk: Interview, reached: Reached, point: str, answer: str, name: str
+) -> Interview:
+    assert trunk.session_id is not None
+    forked = await trunk.client.fork_session(trunk.session_id, reached.message_id)
+    return trunk.fork(
+        BranchStep(point=point, answer=BranchAnswer(value=answer, id=answer)),
+        UUID(forked["session"]["id"]),
+        UUID(forked["project"]["id"]),
+        name,
+    )
+
+
+def _asking_trunk(fake: FakeApp, config: BenchConfig, replies: list[str]) -> Interview:
+    return _interview(_cand(), fake, replies, config)
+
+
+async def test_drive_pauses_at_an_ask_key_and_reports_the_card() -> None:
+    fake = FakeApp()
+    config = _config()
+    session_id = uuid4()
+    fake.queue_session_id(session_id)
+    fake.script(
+        session_id,
+        [FakeTurn(text="which?", parts=[{"type": "text", "text": "which?"}, _ASK])],
+    )
+    trunk = _asking_trunk(fake, config, ["I need a study."])
+
+    reached = await trunk.drive(PointWatch(frozenset({"ask:scope"})))
+
+    assert isinstance(reached, Reached)
+    assert reached.point == "ask:scope"
+    assert str(reached.message_id) == fake.messages[session_id][-1]["id"]
+    assert [(a.id, a.key, a.options) for a in reached.asks] == [
+        ("q1", "scope", ["eu", "de"])
+    ]
+    assert reached.carried_reply is None
+
+
+async def test_drive_ignores_a_card_with_another_key() -> None:
+    fake = FakeApp()
+    config = _config(max_turns=1)
+    session_id = uuid4()
+    fake.queue_session_id(session_id)
+    fake.script(
+        session_id,
+        [FakeTurn(text="which?", parts=[{"type": "text", "text": "which?"}, _ASK])],
+    )
+    trunk = _asking_trunk(fake, config, ["I need a study."])
+
+    outcome = await trunk.drive(PointWatch(frozenset({"ask:other"})))
+
+    assert isinstance(outcome, Outcome)
+    assert outcome.status == "max-turns"
+
+
+async def test_forked_ask_branch_answers_through_structured_answers() -> None:
+    fake = FakeApp()
+    config = _config(max_turns=2)
+    session_id = uuid4()
+    fake.queue_session_id(session_id)
+    fake.script(
+        session_id,
+        [FakeTurn(text="which?", parts=[{"type": "text", "text": "which?"}, _ASK])],
+    )
+    seen: list[str] = []
+    client = AppClient(config, transport=fake.transport)
+    trunk = Interview(
+        _cand(),
+        client,
+        _recording_sim(config, ["I need a study.", "Germany please"], seen),
+        config,
+        batch="batch",
+        rng=random.Random(0),
+        until="results",
+        log=lambda _msg: None,
+    )
+    reached = await trunk.drive(PointWatch(frozenset({"ask:scope"})))
+    assert isinstance(reached, Reached)
+    trunk_turns = len(trunk.turns)
+
+    child = await _fork(trunk, reached, "ask:scope", "de", "batch-p+de")
+    fake.script(child.session_id, [FakeTurn(text="Germany it is.")])
+    outcome = await child.drive(None)
+
+    assert isinstance(outcome, Outcome)
+    assert outcome.name == "batch-p+de"
+    assert outcome.session_id == child.session_id != session_id
+    assert fake.posted[child.session_id] == [
+        ("Germany please", [{"question_id": "q1", "values": ["de"]}])
+    ]
+    assert "'de'" in seen[-1]
+    assert "'de'" not in seen[0]
+    assert outcome.turns_used == 2
+    assert len(child.turns) == trunk_turns + 1
+    # The fork's own bookkeeping leaves the trunk as it was.
+    assert len(trunk.turns) == trunk_turns
+    assert len(trunk.dialog) == len(child.dialog) - 2
+
+
+async def _plan_trunk(
+    fake: FakeApp, config: BenchConfig
+) -> tuple[Interview, Any, Reached]:
+    session_id = uuid4()
+    fake.queue_session_id(session_id)
+    fake.script(session_id, [FakeTurn(text="Here is the plan.")])
+    trunk = _interview(_cand(), fake, ["Open.", "CONFIRMED - go ahead"], config)
+    reached = await trunk.drive(PointWatch(frozenset({"plan"})))
+    assert isinstance(reached, Reached)
+    return trunk, session_id, reached
+
+
+async def test_drive_pauses_at_the_plan_before_sending_the_confirmation() -> None:
+    fake = FakeApp()
+    trunk, session_id, reached = await _plan_trunk(fake, _config())
+
+    assert reached.point == "plan"
+    assert str(reached.message_id) == fake.messages[session_id][-1]["id"]
+    assert reached.carried_reply == "CONFIRMED - go ahead"
+    assert fake.posted[session_id] == [("Open.", [])]
+    assert trunk.dialog[-1][0] == "consultant"
+
+
+async def test_plan_branch_confirm_sends_the_carried_reply() -> None:
+    fake = FakeApp()
+    config = _config(max_turns=2)
+    trunk, _session_id, reached = await _plan_trunk(fake, config)
+
+    child = await _fork(trunk, reached, "plan", "confirm", "batch-p+confirm")
+    fake.script(child.session_id, [FakeTurn(text="Bundle soon.")])
+    outcome = await child.drive(None)
+
+    assert isinstance(outcome, Outcome)
+    assert fake.posted[child.session_id] == [("CONFIRMED - go ahead", [])]
+    assert outcome.turns_used == 2
+
+
+async def test_plan_branch_free_text_goes_out_verbatim() -> None:
+    fake = FakeApp()
+    config = _config(max_turns=2)
+    trunk, _session_id, reached = await _plan_trunk(fake, config)
+
+    child = await _fork(trunk, reached, "plan", "Use the cheaper plan", "batch-p+x")
+    fake.script(child.session_id, [FakeTurn(text="Re-planning.")])
+    await child.drive(None)
+
+    assert fake.posted[child.session_id] == [("Use the cheaper plan", [])]
+
+
+async def _closure_trunk(
+    fake: FakeApp, config: BenchConfig
+) -> tuple[Any, Interview, Any]:
+    session_id = uuid4()
+    fake.queue_session_id(session_id)
+    run_id = uuid4()
+    fake.runs[run_id] = "complete"
+    fake.script(
+        session_id,
+        [
+            FakeTurn(text="Let's scope."),
+            FakeTurn(text="Bundle ready.", tool_calls=["submit_bundle"]),
+        ],
+    )
+    trunk = _interview(_cand(), fake, ["Open.", "CONFIRMED", "DONE"], config)
+    task = asyncio.ensure_future(trunk.drive(PointWatch(frozenset({"closure"}))))
+    await _wait_until(lambda: _check_calls(fake) >= 2)
+    fake.release_resume(
+        session_id,
+        FakeTurn(text="Results.", event="Bundle verdict: pass", run_ids=[run_id]),
+    )
+    reached = await asyncio.wait_for(task, timeout=5.0)
+    return session_id, trunk, reached
+
+
+async def test_drive_pauses_at_the_closure_after_a_pass_verdict() -> None:
+    fake = FakeApp()
+    session_id, _trunk, reached = await _closure_trunk(fake, _config())
+
+    assert isinstance(reached, Reached)
+    assert reached.point == "closure"
+    assert str(reached.message_id) == fake.messages[session_id][-1]["id"]
+
+
+async def test_closure_branch_rebuilds_the_persona_and_finishes() -> None:
+    fake = FakeApp()
+    config = _config()
+    _session_id, trunk, reached = await _closure_trunk(fake, config)
+    assert isinstance(reached, Reached)
+
+    child = await _fork(trunk, reached, "closure", "rerun-compare", "batch-p+rc")
+    outcome = await child.drive(None)
+
+    assert isinstance(outcome, Outcome)
+    assert outcome.status == "complete"
+    assert outcome.closure == "rerun-compare"
+    assert child._persona_text == build_persona(_cand(), "rerun-compare", 0, None)
+    assert child._max_oracle == config.max_oracle + 1
+    assert len(outcome.runs) == 1
+    assert outcome.post_result_turns == 1
+
+
+async def test_closure_branch_draws_explore_count_from_the_leaf_name() -> None:
+    fake = FakeApp()
+    config = _config()
+    _session_id, trunk, reached = await _closure_trunk(fake, config)
+    assert isinstance(reached, Reached)
+
+    child = await _fork(trunk, reached, "closure", "explore", "batch-p+explore")
+
+    n = random.Random("batch-p+explore").randint(1, 3)
+    assert child._persona_text == build_persona(_cand(), "explore", n, None)
+
+
+async def test_apply_plan_confirm_in_place_sends_the_carried_reply() -> None:
+    fake = FakeApp()
+    config = _config(max_turns=2)
+    trunk, session_id, reached = await _plan_trunk(fake, config)
+    assert reached.carried_reply == "CONFIRMED - go ahead"
+
+    trunk.apply(BranchStep(point="plan", answer=BranchAnswer(value="confirm", id="c")))
+    fake.script(session_id, [FakeTurn(text="Bundle soon.")])
+    outcome = await trunk.drive(PointWatch(frozenset({"plan"})))
+
+    assert isinstance(outcome, Outcome)
+    assert fake.posted[session_id] == [("Open.", []), ("CONFIRMED - go ahead", [])]
+
+
+async def test_apply_ask_in_place_answers_the_open_card() -> None:
+    fake = FakeApp()
+    config = _config(max_turns=2)
+    session_id = uuid4()
+    fake.queue_session_id(session_id)
+    fake.script(
+        session_id,
+        [FakeTurn(text="which?", parts=[{"type": "text", "text": "which?"}, _ASK])],
+    )
+    trunk = _asking_trunk(fake, config, ["I need a study.", "Germany please"])
+    reached = await trunk.drive(PointWatch(frozenset({"ask:scope"})))
+    assert isinstance(reached, Reached)
+
+    trunk.apply(BranchStep(point="ask:scope", answer=BranchAnswer(value="de", id="de")))
+    fake.script(session_id, [FakeTurn(text="Germany it is.")])
+    outcome = await trunk.drive(PointWatch(frozenset()))
+
+    assert isinstance(outcome, Outcome)
+    assert fake.posted[session_id][-1] == (
+        "Germany please",
+        [{"question_id": "q1", "values": ["de"]}],
+    )
+
+
+async def test_apply_closure_in_place_rebuilds_the_persona() -> None:
+    fake = FakeApp()
+    config = _config()
+    _session_id, trunk, reached = await _closure_trunk(fake, config)
+    assert isinstance(reached, Reached)
+
+    trunk.apply(
+        BranchStep(point="closure", answer=BranchAnswer(value="rerun-compare", id="rc"))
+    )
+
+    assert trunk.closure == "rerun-compare"
+    assert trunk._max_oracle == config.max_oracle + 1
