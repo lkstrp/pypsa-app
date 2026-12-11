@@ -609,8 +609,6 @@ def commit_proposal(
             == body.refs_digest
         )
         git = latest if keep_current and latest is not None else body
-    _check_count(len(rows))
-
     if latest is not None and (
         {_key(f) for f in rows.values()} == {_key(f) for f in current_rows.values()}
         and git.refs_digest == latest.refs_digest
@@ -624,6 +622,7 @@ def commit_proposal(
             version=current_version, written=False, merged=merged, conflicts=conflicts
         )
 
+    _check_count(len(rows))
     version = _write_merged(
         db,
         bucket,

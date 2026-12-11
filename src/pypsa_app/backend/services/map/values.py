@@ -119,9 +119,8 @@ def _statistic(
     )
     stepped = reader.steps(step, start, end) if time_varying else None
     if stepped is not None:
-        require_within_cell_budget(
-            _member_count(reader, target, resolved), len(stepped.start)
-        )
+        # Counts the transmission carriers too, which `_collapse` drops after the fetch.
+        require_within_cell_budget(reader.statistics_members(query), len(stepped.start))
     answer = reader.statistics(query)
     frame = _collapse(reader, answer.frame, metric, target, resolved)
     keys = ["bus", "carrier"] if target == "bus" else ["component", "name"]
@@ -147,55 +146,6 @@ def _statistic(
         ),
         values=values,
     )
-
-
-def _member_count(reader: RecordReader, target: MapTarget, resolved: str) -> int:
-    """Upper bound on the members statistics returns, read before they run."""
-    if target == "bus":
-        return _bus_pair_count(reader, resolved)
-    return _port0_branch_count(reader, resolved)
-
-
-def _port0_branch_count(reader: RecordReader, resolved: str) -> int:
-    """Branches whose port 0 sits at one of `resolved`'s buses.
-
-    The branch query fetches all of them, the conversion links `_collapse` drops
-    afterwards included.
-    """
-    buses = reader.static("Bus", ["carrier"])
-    at = buses.loc[buses["carrier"] == resolved, "name"]
-    count = 0
-    for component in sorted(
-        set(BRANCH_COMPONENTS) & reader.connected & reader.components
-    ):
-        ports = reader.connections(component)
-        ports = ports[(ports["order_key"] == 0) & ports["bus"].isin(at)]
-        count += ports["name"].nunique()
-    return count
-
-
-def _bus_pair_count(reader: RecordReader, resolved: str) -> int:
-    """Distinct `(bus, carrier)` pairs of the ports at `resolved`'s buses.
-
-    A member's carrier is null where its component has no carrier column.
-    """
-    buses = reader.static("Bus", ["carrier"])
-    at = buses.loc[buses["carrier"] == resolved, "name"]
-    dropped = transmission_carriers(reader, resolved)
-    pairs = []
-    for component in sorted(reader.connected):
-        ports = reader.connections(component)[["name", "bus"]]
-        ports = ports[ports["bus"].isin(at)]
-        if ports.empty:
-            continue
-        if "carrier" in reader.static_columns(component):
-            ports = ports.merge(reader.static(component, ["carrier"]), on="name")
-        else:
-            ports = ports.assign(carrier=None)
-        pairs.append(ports[~ports["carrier"].isin(dropped)][["bus", "carrier"]])
-    if not pairs:
-        return 0
-    return len(pd.concat(pairs).drop_duplicates())
 
 
 def _collapse(

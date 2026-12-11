@@ -1185,6 +1185,14 @@ def test_repro_merged_proposal_exceeds_the_file_cap(
     with pytest.raises(Exception, match="at most"):
         commit_proposal(db, bkt, project.id, second, caller_run_id=None)
 
+    db.rollback()
+    assert db.get(Project, project.id).snapshot_version == 1
+    versions = db.scalars(
+        select(StoreSnapshot.version).where(StoreSnapshot.project_id == project.id)
+    ).all()
+    assert versions == [1]
+    assert db.get(Run, second.run_id).published is None
+
 
 def test_repro_a_merged_proposal_over_the_cap_is_refused(
     client: TestClient,
@@ -1206,6 +1214,17 @@ def test_repro_a_merged_proposal_over_the_cap_is_refused(
     )
 
     assert res.status_code == 422, (res.status_code, _paths(client, project, auth))
+    db.expire_all()
+    assert db.get(Project, project.id).snapshot_version == 2
+    versions = db.scalars(
+        select(StoreSnapshot.version).where(StoreSnapshot.project_id == project.id)
+    ).all()
+    assert sorted(versions) == [1, 2]
+    assert _paths(client, project, auth) == {
+        "a": _entry("a", b"a")["hash"],
+        "h": _entry("h", b"h")["hash"],
+    }
+    assert db.get(Run, run_id).published is False
 
 
 def test_repro_a_replay_of_a_committed_oversized_snapshot_is_acknowledged(
@@ -1241,6 +1260,34 @@ def test_a_proposal_replay_by_run_id_is_acknowledged_after_the_cap_drops(
 
     assert res.status_code == 200, res.text
     assert res.json()["written"] is False
+
+
+def test_a_proposal_converging_on_an_oversized_current_is_acknowledged(
+    client: TestClient,
+    db: Session,
+    project: Project,
+    editor: dict[str, str],
+    cap_files: Callable[[int], None],
+) -> None:
+    auth, run_id = _run_auth(db, project)
+    a = _entry("a", b"a")
+    _seed(client, project, editor, [a])
+    over = [a, _entry("g", b"g"), _entry("h", b"h")]
+    assert client.post(_url(project), json=_body(2, over), headers=editor).json()[
+        "written"
+    ]
+    # The current snapshot predates the cap and the run changes nothing in it.
+    cap_files(2)
+
+    res = client.post(_url(project), json=_proposal(1, run_id, [a]), headers=auth)
+
+    assert res.status_code == 200, res.text
+    assert res.json() == {
+        "version": 2,
+        "written": False,
+        "merged": True,
+        "conflicts": [],
+    }
 
 
 def test_a_session_presign_records_nothing(

@@ -12,7 +12,9 @@ from datetime import UTC, datetime, timedelta
 from pathlib import PurePosixPath
 from typing import TYPE_CHECKING, Any, Self
 
+import httpcore
 import httpx
+from httpcore._backends.sync import SyncStream
 
 from pypsa_app.backend.database import db_now, new_session
 from pypsa_app.backend.errors import (
@@ -46,7 +48,11 @@ from pypsa_app.backend.utils.uploads import (
     max_upload_bytes,
     stream_to_file_with_limit,
 )
-from pypsa_app.backend.utils.validation import validate_external_url
+from pypsa_app.backend.utils.validation import (
+    INTERNAL_ADDRESS_MESSAGE,
+    is_internal_address,
+    validate_external_url,
+)
 from pypsa_app.backend.workdir import networks as workdir_networks
 from pypsa_app.backend.workdir import tree as workdir_tree
 from pypsa_app.backend.workdir import uploads as workdir_uploads
@@ -425,6 +431,76 @@ class _Watchdog:
         self._done.set()
 
 
+class _DeadlineBackend(httpcore.SyncBackend):
+    """Connects with each attempt capped by the time left before `deadline`.
+
+    `public_only` refuses a host that resolves to an internal address. Proxy
+    pools turn it off: they dial the configured proxy, not the user's host.
+    """
+
+    def __init__(self, deadline: float, *, public_only: bool) -> None:
+        super().__init__()
+        self._deadline = deadline
+        self._public_only = public_only
+
+    def connect_tcp(
+        self,
+        host: str,
+        port: int,
+        timeout: float | None = None,
+        local_address: str | None = None,
+        socket_options: Iterable[Any] | None = None,
+    ) -> httpcore.NetworkStream:
+        try:
+            addresses = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+        except OSError as exc:
+            raise httpcore.ConnectError(str(exc)) from exc
+        # A second lookup can answer differently from `validate_external_url`'s.
+        if self._public_only and any(
+            is_internal_address(info[4][0]) for info in addresses
+        ):
+            raise UnprocessableError(INTERNAL_ADDRESS_MESSAGE)
+        last: Exception | None = None
+        for family, kind, proto, _name, address in addresses:
+            left = self._deadline - time.monotonic()
+            if left <= 0:
+                break
+            sock = socket.socket(family, kind, proto)
+            try:
+                sock.settimeout(left if timeout is None else min(timeout, left))
+                if local_address is not None:
+                    sock.bind((local_address, 0))
+                sock.connect(address)
+                for option in socket_options or ():
+                    sock.setsockopt(*option)
+                sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+            except OSError as exc:
+                sock.close()
+                last = exc
+                continue
+            return SyncStream(sock)
+        if last is None or time.monotonic() >= self._deadline:
+            msg = "the connection did not open before the deadline"
+            raise httpcore.ConnectTimeout(msg)
+        if isinstance(last, TimeoutError):
+            raise httpcore.ConnectTimeout(str(last)) from last
+        raise httpcore.ConnectError(str(last)) from last
+
+
+def _build_client(timeout: httpx.Timeout, deadline: float) -> httpx.Client:
+    """An httpx client whose connections are opened by a `_DeadlineBackend`."""
+    client = httpx.Client(timeout=timeout, follow_redirects=False)
+    transports = [client._transport, *client._mounts.values()]  # noqa: SLF001
+    for transport in transports:
+        if isinstance(transport, httpx.HTTPTransport):
+            pool = transport._pool  # noqa: SLF001
+            proxied = isinstance(pool, (httpcore.HTTPProxy, httpcore.SOCKSProxy))
+            pool._network_backend = _DeadlineBackend(  # noqa: SLF001
+                deadline, public_only=not proxied
+            )
+    return client
+
+
 def _download(project: Project, upload_id: str, url: str) -> None:
     """Download `url` into the staged upload, refusing redirects and oversize bodies."""
     try:
@@ -458,7 +534,7 @@ def _fetch(
     max_bytes: int,
 ) -> None:
     with (
-        httpx.Client(timeout=timeout, follow_redirects=False) as client,
+        _build_client(timeout, deadline) as client,
         client.stream("GET", url, extensions={"trace": watchdog.trace}) as resp,
     ):
         if resp.is_redirect:

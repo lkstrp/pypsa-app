@@ -15,13 +15,10 @@ import requests
 from botocore.exceptions import ClientError
 from fastapi import APIRouter, FastAPI
 from fastapi.testclient import TestClient
-from limits.aio.storage import MemoryStorage
 from moto import mock_aws
 from sqlalchemy import event, false
 from sqlalchemy.orm import ORMExecuteState, Session
 
-from pypsa_app.backend import settings as settings_module
-from pypsa_app.backend.api.ratelimit import build_rate_limiter
 from pypsa_app.backend.api.routes.store import router as store_router
 from pypsa_app.backend.bucket.client import Bucket
 from pypsa_app.backend.models import (
@@ -36,7 +33,7 @@ from pypsa_app.backend.schemas.store import MAX_UPLOAD_PARTS
 from pypsa_app.backend.services.runs.tokens import mint_run_token
 from pypsa_app.backend.services.store import access, pending_upload_live
 from tests.support.hubstore import pending
-from tests.support.settings import settings_override
+from tests.support.settings import install_memory_rate_limiter, settings_override
 from tests.support.users import anonymous
 
 NAME = "store"
@@ -927,9 +924,7 @@ def _limit_expensive(app: FastAPI) -> None:
         store_part_size=PART,
         ratelimit_expensive="1/minute",
     )
-    app.state.rate_limiter = build_rate_limiter(
-        settings_module.settings, storage=MemoryStorage()
-    )
+    install_memory_rate_limiter(app)
 
 
 @pytest.mark.usefixtures("small_parts")
@@ -973,9 +968,14 @@ def test_repro_a_refused_completion_of_another_run_spends_this_runs_budget(
         headers=other_auth,
     )
     own = client.post("/store/uploads/complete", json=body, headers=auth)
+    # The refusal came before the limiter, so it spent none of that run's budget.
+    follow_up = client.post("/store/uploads/complete", json=body, headers=other_auth)
 
     assert foreign.status_code == 403, foreign.status_code
     assert own.status_code != 429, "another run's refused request spent this budget"
+    assert follow_up.status_code != 429, (
+        "a refused request spent the refused run's budget"
+    )
 
 
 @pytest.mark.usefixtures("small_parts")

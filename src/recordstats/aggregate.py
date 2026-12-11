@@ -100,6 +100,18 @@ def group_sql(ctx: Computation, relation: str, time_col: str | None = None) -> s
     kept) plus `value`. The result's columns are `dimension_columns` then
     `value`.
     """
+    select, not_null = _group_keys(ctx)
+    if time_col is not None:
+        select.append(f"p.{time_col} AS {time_col}")
+    return (
+        f"SELECT {', '.join(select)}, {_SAFE_SUM} AS value "  # noqa: S608
+        f"FROM ({relation}) p LEFT JOIN {ctx.buses} b ON b.name = p.bus "
+        f"WHERE {not_null} GROUP BY ALL ORDER BY ALL"
+    )
+
+
+def _group_keys(ctx: Computation) -> tuple[list[str], str]:
+    """The key selects of `group_sql` over `p` and `b`, and their not-null guard."""
     keys = ctx.groupby if ctx.groupby is not None else ("name",)
     expressions = {name: GROUPERS[name].sql for name in keys}
     select = ["p.component AS component"]
@@ -109,14 +121,23 @@ def group_sql(ctx: Computation, relation: str, time_col: str | None = None) -> s
     if meta.stochastic:
         select.append("p.scenario AS scenario")
     select.extend(f"{expr} AS {name}" for name, expr in expressions.items())
-    if time_col is not None:
-        select.append(f"p.{time_col} AS {time_col}")
     not_null = " AND ".join(f"({expr}) IS NOT NULL" for expr in expressions.values())
-    return (
-        f"SELECT {', '.join(select)}, {_SAFE_SUM} AS value "  # noqa: S608
-        f"FROM ({relation}) p LEFT JOIN {ctx.buses} b ON b.name = p.bus "
-        f"WHERE {not_null} GROUP BY ALL ORDER BY ALL"
+    return select, not_null
+
+
+def group_count(ctx: Computation, relation: str | None = None) -> int:
+    """How many rows `group_sql` gives per time step over `relation`'s port rows.
+
+    `relation` defaults to all of `ctx.ports`, which bounds any metric's pieces.
+    """
+    select, not_null = _group_keys(ctx)
+    source = ctx.ports if relation is None else f"({relation})"
+    row = ctx.reader.query(
+        f"SELECT count(*) AS n FROM (SELECT DISTINCT {', '.join(select)} "  # noqa: S608
+        f"FROM {source} p LEFT JOIN {ctx.buses} b ON b.name = p.bus "
+        f"WHERE {not_null})"
     )
+    return int(row["n"].iloc[0])
 
 
 def group_ports(

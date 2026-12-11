@@ -172,6 +172,12 @@ class RecordReader:
 
         return metric_unit(query, self)
 
+    def statistics_members(self, query: StatisticsQuery) -> int:
+        """An upper bound on the rows per step `statistics(query)` fetches."""
+        from recordstats.engine import metric_members  # noqa: PLC0415
+
+        return metric_members(query, self)
+
     @property
     def flat(self) -> bool:
         """Whether the record is single-period and deterministic."""

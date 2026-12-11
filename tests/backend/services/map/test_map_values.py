@@ -42,6 +42,7 @@ from recordstats import (
     open_record,
 )
 from tests.recordstats.fixtures import FixtureStore
+from tests.recordstats.networks import solved as recordstats_solved
 from tests.support.networks import dispatch_network, solved
 
 if TYPE_CHECKING:
@@ -408,15 +409,20 @@ class _NoStatistics:
         raise AssertionError(msg)
 
 
-def _refused_before_statistics(path: Path, target: MapTarget = "bus") -> None:
+def _refused_before_statistics(
+    path: Path,
+    target: MapTarget = "bus",
+    metric: str = "energy_balance",
+    bus_carrier: str | None = None,
+) -> None:
     with open_record(path) as reader:
-        resolved = resolve_carrier(reader, None)
+        resolved = resolve_carrier(reader, bus_carrier)
         with pytest.raises(StatisticsQueryError, match="coarser step"):
             _statistic(
                 cast("RecordReader", _NoStatistics(reader)),
                 resolved,
                 target,
-                "energy_balance",
+                metric,
                 step="snapshot",
                 start=None,
                 end=None,
@@ -486,3 +492,104 @@ def test_a_branch_read_budgets_every_branch_the_query_fetches(
     cell_budget(len(drawn.drop_duplicates()) * steps)
 
     _refused_before_statistics(path, "branch")
+
+
+def test_a_stepped_read_within_budget_for_its_statistic_is_not_refused(
+    tmp_path: Path, cell_budget: Callable[[int], None]
+) -> None:
+    n = dispatch_network()
+    n.generators_t.p_max_pu["wind1"] = [1.0, 0.9, 1.0, 0.95, 1.0, 0.9]
+    path = tmp_path / "budget"
+    write_network_record(solved(n), path)
+    full = network_source_values(
+        path, None, "bus", "s:curtailment", step="snapshot", start=None, end=None
+    )
+    assert full.steps is not None
+    assert len(full.members) == 1
+    cell_budget(len(full.members) * len(full.steps.start))
+
+    network_source_values(
+        path, None, "bus", "s:curtailment", step="snapshot", start=None, end=None
+    )
+
+
+def test_a_capacity_factor_read_within_budget_is_not_refused_by_the_estimate(
+    tmp_path: Path, cell_budget: Callable[[int], None]
+) -> None:
+    path = tmp_path / "budget"
+    write_network_record(solved(dispatch_network()), path)
+    full = network_source_values(
+        path, None, "bus", "s:capacity_factor", step="snapshot", start=None, end=None
+    )
+    assert full.steps is not None
+    # The fetch carries Line rows `_collapse` drops, so count fetched rows.
+    with open_record(path) as reader:
+        resolved = resolve_carrier(reader, None)
+        assert resolved is not None
+        query = statistic_query(
+            "capacity_factor",
+            "bus",
+            resolved,
+            step=reader.effective_step("snapshot"),
+            is_datetime=reader.snapshot_is_timestamp,
+        )
+        fetched = reader.statistics(query).frame[["component", "bus", "carrier"]]
+    cell_budget(len(fetched.drop_duplicates()) * len(full.steps.start))
+
+    network_source_values(
+        path, None, "bus", "s:capacity_factor", step="snapshot", start=None, end=None
+    )
+
+
+def _market_value_network(path: Path) -> None:
+    n = pypsa.Network()
+    n.set_snapshots(pd.date_range("2020-01-01", periods=4, freq="h"))
+    n.add("Carrier", ["AC", "H2", "gas", "h2gen"])
+    n.add("Bus", "ac", carrier="AC")
+    n.add("Generator", "g_ac", bus="ac", carrier="gas", p_nom=10, marginal_cost=1)
+    n.add("Load", "l_ac", bus="ac", p_set=1)
+    for i in range(20):
+        n.add("Bus", f"h{i}", carrier="H2")
+        n.add(
+            "Generator",
+            f"g{i}",
+            bus=f"h{i}",
+            carrier="h2gen",
+            p_nom=10,
+            marginal_cost=1,
+        )
+        n.add("Load", f"l{i}", bus=f"h{i}", p_set=1)
+    write_network_record(recordstats_solved(n), path)
+
+
+def _market_value_members(path: Path) -> int:
+    with open_record(path) as reader:
+        query = statistic_query(
+            "market_value", "bus", "AC", is_datetime=reader.snapshot_is_timestamp
+        )
+        return reader.statistics_members(query)
+
+
+def test_repro_market_value_denominator_rows_stay_within_the_budget(
+    tmp_path: Path, cell_budget: Callable[[int], None]
+) -> None:
+    path = tmp_path / "mv"
+    _market_value_network(path)
+    members = _market_value_members(path)
+    # Two AC numerator rows, then the denominator's 21 generators and 21 loads
+    # on every bus, since pypsa drops its bus carrier filter.
+    assert members == 2 + 42
+    cell_budget(members * 4)
+    network_source_values(
+        path, "AC", "bus", "s:market_value", step="snapshot", start=None, end=None
+    )
+
+
+def test_a_market_value_read_over_budget_through_its_denominator_is_refused(
+    tmp_path: Path, cell_budget: Callable[[int], None]
+) -> None:
+    path = tmp_path / "mv"
+    _market_value_network(path)
+    cell_budget(_market_value_members(path) * 4 - 1)
+
+    _refused_before_statistics(path, "bus", "market_value", "AC")

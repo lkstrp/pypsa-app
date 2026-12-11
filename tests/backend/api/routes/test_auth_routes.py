@@ -13,13 +13,10 @@ from uuid import UUID
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from limits.aio.storage import MemoryStorage
 from sqlalchemy import event, func, select
 from sqlalchemy.orm import Session
 
-import pypsa_app.backend.settings as settings_module
 from pypsa_app.backend.api.error_handlers import install_exception_handlers
-from pypsa_app.backend.api.ratelimit import build_rate_limiter
 from pypsa_app.backend.api.routes.admin import router as admin_router
 from pypsa_app.backend.api.routes.auth import router as auth_router
 from pypsa_app.backend.api.routes.version import router as version_router
@@ -33,7 +30,7 @@ from pypsa_app.backend.schemas.auth import SetupRequest
 from pypsa_app.backend.services import runtime_settings
 from pypsa_app.backend.services.accounts import auth as auth_service
 from pypsa_app.backend.settings import API_V1_PREFIX, SESSION_COOKIE_NAME, Settings
-from tests.support.settings import settings_override
+from tests.support.settings import install_memory_rate_limiter, settings_override
 from tests.support.worker import IdleWorker
 
 GOOD_PASSWORD = "correct-horse"
@@ -423,9 +420,7 @@ def test_login_tier_429s_before_password_verification(
 ) -> None:
     """The sixth login attempt is a 429 while the first five are 401s."""
     app = build_app(ratelimit_login="5/minute")
-    app.state.rate_limiter = build_rate_limiter(
-        settings_module.settings, storage=MemoryStorage()
-    )
+    install_memory_rate_limiter(app)
     _seed_user("victim")
 
     client = TestClient(app)
@@ -812,9 +807,7 @@ def test_verification_routes_are_rate_limited(
     build_app: Callable[..., FastAPI], mails: _Mails, path: str, body: dict
 ) -> None:
     app = _verifying_app(build_app, ratelimit_login="2/minute")
-    app.state.rate_limiter = build_rate_limiter(
-        settings_module.settings, storage=MemoryStorage()
-    )
+    install_memory_rate_limiter(app)
     client = TestClient(app)
 
     codes = [client.post(path, json=body).status_code for _ in range(3)]

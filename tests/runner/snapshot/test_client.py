@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from runner.plugin.pypsa_app_snapshot import Producer, StoreError, publish
+from tests.support.urlopen import rate_limited_urlopen
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -74,35 +75,7 @@ def test_a_timeout_while_fetching_is_a_store_error(
 def test_repro_a_rate_limited_chunked_completion_is_retried(
     store: HttpStore, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import email.message
-    import io
-    import urllib.error
-
-    calls: list[str] = []
-
-    class _Ok:
-        status = 200
-
-        def __enter__(self) -> _Ok:  # noqa: PYI034
-            return self
-
-        def __exit__(self, *_a: object) -> None:
-            return None
-
-        def read(self) -> bytes:
-            return b"{}"
-
-    def limited(request: urllib.request.Request, **_k: object) -> _Ok:
-        calls.append(request.full_url)
-        if len(calls) == 1:
-            headers = email.message.Message()
-            headers["Retry-After"] = "0"
-            raise urllib.error.HTTPError(
-                request.full_url, 429, "Too Many Requests", headers, io.BytesIO(b"")
-            )
-        return _Ok()
-
-    monkeypatch.setattr(urllib.request, "urlopen", limited)
+    calls = rate_limited_urlopen(monkeypatch, rejections=1, retry_after=0)
 
     store.complete_upload(GOOD, 2, [GOOD, GOOD])
 
@@ -112,22 +85,8 @@ def test_repro_a_rate_limited_chunked_completion_is_retried(
 def test_a_persistent_429_raises_after_four_calls(
     store: HttpStore, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import email.message
-    import io
-    import urllib.error
-
-    calls: list[str] = []
+    calls = rate_limited_urlopen(monkeypatch, rejections=99, retry_after=99)
     sleeps: list[float] = []
-
-    def limited(request: urllib.request.Request, **_k: object) -> None:
-        calls.append(request.full_url)
-        headers = email.message.Message()
-        headers["Retry-After"] = "99"
-        raise urllib.error.HTTPError(
-            request.full_url, 429, "Too Many Requests", headers, io.BytesIO(b"")
-        )
-
-    monkeypatch.setattr(urllib.request, "urlopen", limited)
     monkeypatch.setattr(time, "sleep", sleeps.append)
 
     with pytest.raises(StoreError, match="429"):

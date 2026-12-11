@@ -9,10 +9,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 from fastapi.testclient import TestClient
-from limits.aio.storage import MemoryStorage
 
-from pypsa_app.backend import settings as settings_module
-from pypsa_app.backend.api.ratelimit import build_rate_limiter
 from pypsa_app.backend.api.routes.charts import router as charts_router
 from pypsa_app.backend.models import ProjectRole
 from pypsa_app.backend.schemas.directive import (
@@ -24,7 +21,7 @@ from pypsa_app.backend.workdir.paths import content_store, project_dir
 from tests.backend.services.charts.inputs import write_grid
 from tests.support.door import add_pypsa_eur_run, index_remote, open_fill_row
 from tests.support.networks import add_record_network, dispatch_network, solved
-from tests.support.settings import settings_override
+from tests.support.settings import install_memory_rate_limiter, settings_override
 from tests.support.users import (
     add_member,
     add_project,
@@ -181,9 +178,7 @@ def test_an_invalid_query_is_422(app: FastAPI, db: Session) -> None:
 
 def test_a_rate_limited_render_is_429(app: FastAPI, db: Session) -> None:
     settings_override(mode="server", ratelimit_expensive="2/minute")
-    app.state.rate_limiter = build_rate_limiter(
-        settings_module.settings, storage=MemoryStorage()
-    )
+    install_memory_rate_limiter(app)
     owner = add_user(db)
     project = add_project(db, owner)
     authenticate_as(app, owner)

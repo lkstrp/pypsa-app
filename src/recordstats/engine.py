@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Literal
 import pandas as pd
 
 from recordstats import capacity, costs, emissions, market, operation
+from recordstats.aggregate import group_count
 from recordstats.assets import Computation, _create_buses, prepare
 from recordstats.cache import open_record
 from recordstats.query import COMPONENTS, StatisticsFrame, StatisticsQuery
@@ -57,6 +58,8 @@ class MetricSpec:
     signed: bool = False
     # Notes naming how the metric read this record, for the result's reader.
     notes: Callable[[Computation], tuple[str, ...]] = lambda _ctx: ()
+    # An upper bound on the rows per step the metric fetches, before it runs.
+    members: Callable[[Computation], int] = group_count
 
 
 _CAPACITY = {
@@ -150,6 +153,7 @@ METRICS: dict[str, MetricSpec] = {
         default_groupby=("carrier",),
         compute=operation.curtailment,
         unit=lambda _ctx: "MWh",
+        members=operation.curtailment_members,
     ),
     "capacity_factor": MetricSpec(
         name="Capacity Factor",
@@ -172,6 +176,7 @@ METRICS: dict[str, MetricSpec] = {
         default_groupby=("carrier",),
         compute=market.market_value,
         unit=market.market_value_unit,
+        members=market.market_value_members,
         at_port="all",
         additive=False,
         signed=True,
@@ -254,6 +259,22 @@ def metric_unit(query: StatisticsQuery, reader: RecordReader) -> str | None:
             frozenset(),
         )
     )
+
+
+def metric_members(query: StatisticsQuery, reader: RecordReader) -> int:
+    """An upper bound on the rows per step `query` fetches over `reader`.
+
+    Reads only the record's static tables, so it is cheap next to the compute.
+    """
+    spec = _spec_of(query)
+    ctx = prepare(
+        reader,
+        _with_at_port(query, spec),
+        spec.components(query),
+        spec.default_groupby,
+        check_groupby=not spec.defer_groupby_check,
+    )
+    return spec.members(ctx)
 
 
 def compute_on_reader(query: StatisticsQuery, reader: RecordReader) -> StatisticsFrame:

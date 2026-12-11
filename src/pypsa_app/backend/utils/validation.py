@@ -87,13 +87,22 @@ def validate_external_url(url: str) -> None:
         raise ValueError(msg) from exc
 
     for _family, _type, _proto, _canon, sockaddr in infos:
-        addr = ipaddress.ip_address(sockaddr[0])
-        if (
-            addr.is_private
-            or addr.is_loopback
-            or addr.is_link_local
-            or addr.is_reserved
-            or addr.is_multicast
-        ):
-            msg = "URLs pointing to internal or reserved networks are not allowed"
-            raise ValueError(msg)
+        if is_internal_address(sockaddr[0]):
+            raise ValueError(INTERNAL_ADDRESS_MESSAGE)
+
+
+INTERNAL_ADDRESS_MESSAGE = (
+    "URLs pointing to internal or reserved networks are not allowed"
+)
+
+
+def is_internal_address(ip: str | int) -> bool:
+    """Whether `ip` is private, loopback, link-local, reserved or multicast."""
+    addr = ipaddress.ip_address(ip)
+    return (
+        addr.is_private
+        or addr.is_loopback
+        or addr.is_link_local
+        or addr.is_reserved
+        or addr.is_multicast
+    )

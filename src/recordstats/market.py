@@ -33,6 +33,7 @@ from recordstats.aggregate import (
     bucketed_weightings,
     dimension_columns,
     empty_values,
+    group_count,
     group_sql,
 )
 from recordstats.assets import (
@@ -175,6 +176,15 @@ def market_value(ctx: Computation) -> pd.DataFrame:
             "value_operation"
         ].to_numpy(float)
     return both[keys].assign(value=value)
+
+
+def market_value_members(ctx: Computation) -> int:
+    """The rows per step `market_value` fetches: its numerator, then its denominator."""
+    numerator = group_count(ctx)
+    denominator_ctx = prepare(
+        ctx.reader, _denominator_query(ctx), ctx.components, None, check_groupby=False
+    )
+    return numerator + group_count(denominator_ctx)
 
 
 def market_value_unit(_ctx: Computation) -> str:

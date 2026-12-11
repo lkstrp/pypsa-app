@@ -25,6 +25,7 @@ from recordstats import capacity
 from recordstats.aggregate import (
     dimension_columns,
     empty_values,
+    group_count,
     group_sql,
     weight_time_ports,
 )
@@ -261,12 +262,8 @@ def curtailment(ctx: Computation) -> pd.DataFrame:
     """`clip(p_max_pu * p_nom_opt - p, lower=0)` for assets with a `p_max_pu` series."""
     reader = ctx.reader
     pieces = []
-    for c in ctx.components:
+    for c in _curtailed_components(ctx):
         specs = reader.attribute_specs(c)
-        if "p_max_pu" not in specs or "p_nom" not in reader.static_columns(c):
-            continue
-        if _p_unstored(ctx, c):
-            continue
         columns = reader.static_columns(c)
         static = (
             "CAST(s.p_max_pu AS DOUBLE)"
@@ -313,6 +310,32 @@ def curtailment(ctx: Computation) -> pd.DataFrame:
             f"AND {in_scenario('po.scenario', 'b.scenario', stochastic=stochastic)}"
         )
     return grouped(ctx, pieces, "sum")
+
+
+def _curtailed_components(ctx: Computation) -> list[str]:
+    """The components with a `p_max_pu` and a `p_nom` that curtailment reads."""
+    reader = ctx.reader
+    return [
+        c
+        for c in ctx.components
+        if "p_max_pu" in reader.attribute_specs(c)
+        and "p_nom" in reader.static_columns(c)
+        and not _p_unstored(ctx, c)
+    ]
+
+
+def curtailment_members(ctx: Computation) -> int:
+    """The rows per step `curtailment` fetches: its ports with a `p_max_pu` series."""
+    components = _curtailed_components(ctx)
+    if not components:
+        return 0
+    limit = ctx.reader.attribute_view("p_max_pu")
+    names = ", ".join(lit(c) for c in components)
+    return group_count(
+        ctx,
+        f"SELECT * FROM {ctx.ports} WHERE component IN ({names}) "  # noqa: S608
+        f'AND name IN (SELECT name FROM "{limit}" WHERE snapshot IS NOT NULL)',
+    )
 
 
 def _p_unstored(ctx: Computation, c: str) -> bool:

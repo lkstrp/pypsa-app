@@ -9,7 +9,7 @@ from contextlib import contextmanager
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Callable, Iterator
 
 
 _HEAD = b"HTTP/1.1 200 OK\r\nX-Pad: " + b"a" * 200
@@ -49,3 +49,29 @@ def header_drip_server(*, body: bool = False) -> Iterator[str]:
     finally:
         stop.set()
         server.close()
+
+
+def drip_bytes(conn: socket.socket, data: bytes, interval: float = 0.05) -> None:
+    """Send ``data`` over ``conn`` a byte every ``interval`` s, until it closes."""
+    for byte in data:
+        try:
+            conn.sendall(bytes([byte]))
+        except OSError:
+            return
+        time.sleep(interval)
+
+
+def stalled_connect(
+    attempts: list[object], seconds: float = 0.5
+) -> Callable[[socket.socket, object], None]:
+    """A `socket.socket.connect` stand-in that hangs ``seconds`` and then times out.
+
+    Each address it is called with is appended to ``attempts``.
+    """
+
+    def connect(_sock: socket.socket, address: object) -> None:
+        attempts.append(address)
+        time.sleep(seconds)
+        raise TimeoutError("timed out")
+
+    return connect

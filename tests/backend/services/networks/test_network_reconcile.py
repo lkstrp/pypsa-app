@@ -9,6 +9,7 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING
 
+import httpcore
 import httpx
 import pytest
 import respx
@@ -47,7 +48,7 @@ from pypsa_app.backend.workdir.uploads import (
 )
 from pypsa_app.worker.jobs import reconcile as worker_reconcile
 from pypsa_app.worker.jobs.reconcile import entry
-from tests.support.drip import header_drip_server
+from tests.support.drip import drip_bytes, header_drip_server, stalled_connect
 from tests.support.git import mark_checkout
 from tests.support.networks import (
     add_network,
@@ -79,6 +80,12 @@ def env(db: Session, monkeypatch: pytest.MonkeyPatch):
     root = project_dir(project)
     mark_checkout(root)
     return db, project, root
+
+
+@pytest.fixture
+def loopback_allowed(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Lets the download dial the drip server on 127.0.0.1."""
+    monkeypatch.setattr(reconcile_module, "is_internal_address", lambda _ip: False)
 
 
 def verdicts(db: Session, project: Project) -> dict[str, NetworkSourceVerdict]:
@@ -746,7 +753,7 @@ def test_the_watchdog_shuts_down_the_socket_a_tls_wrap_returns() -> None:
     assert shut == ["tcp", "tls", "late"]
 
 
-@pytest.mark.usefixtures("fast_clock")
+@pytest.mark.usefixtures("fast_clock", "loopback_allowed")
 def test_a_slow_header_drip_is_bounded_by_the_deadline(env) -> None:
     _db, project, _root = env
     settings_override(mode="server", network_import_timeout=60)
@@ -760,7 +767,7 @@ def test_a_slow_header_drip_is_bounded_by_the_deadline(env) -> None:
     assert elapsed < 3
 
 
-@pytest.mark.usefixtures("fast_clock")
+@pytest.mark.usefixtures("fast_clock", "loopback_allowed")
 def test_a_header_drip_past_the_deadline_is_recorded_as_a_final_failure(env) -> None:
     db, project, _root = env
     settings_override(mode="server", network_import_timeout=60)
@@ -773,7 +780,7 @@ def test_a_header_drip_past_the_deadline_is_recorded_as_a_final_failure(env) -> 
     assert verdict.detail == "the download did not finish within 60 s"
 
 
-@pytest.mark.usefixtures("fast_clock")
+@pytest.mark.usefixtures("fast_clock", "loopback_allowed")
 def test_a_close_framed_body_cut_at_the_deadline_is_not_published(env) -> None:
     db, project, root = env
     settings_override(mode="server", network_import_timeout=60)
@@ -787,3 +794,184 @@ def test_a_close_framed_body_cut_at_the_deadline_is_not_published(env) -> None:
     assert not partial.exists()
     assert list_staged_uploads(project) == []
     assert not (root / "networks" / "grid.record").exists()
+
+
+@pytest.mark.usefixtures("fast_clock")
+def test_repro_connection_establishment_is_bounded_by_the_deadline(
+    env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import socket
+
+    _db, project, _root = env
+    settings_override(mode="server", network_import_timeout=60)
+    url = "http://stalled.example.com/grid.nc"
+    upload_id = stage_url(project, url)
+    attempts: list[object] = []
+
+    def addresses(*_args: object, **_kwargs: object) -> list[tuple]:
+        return [
+            (socket.AF_INET, socket.SOCK_STREAM, 6, "", (f"93.184.216.{n}", 80))
+            for n in range(1, 6)
+        ]
+
+    monkeypatch.setattr(socket, "getaddrinfo", addresses)
+    monkeypatch.setattr(socket.socket, "connect", stalled_connect(attempts))
+    started = time.perf_counter()
+    with pytest.raises(UnprocessableError, match="did not finish within 60 s"):
+        reconcile_module._download(project, upload_id, url)
+    elapsed = time.perf_counter() - started
+    assert elapsed < 2, f"connection setup ran {elapsed:.1f} s past a 0.6 s deadline"
+    assert len(attempts) < 5
+
+
+def test_a_host_rebinding_to_an_internal_address_is_refused_at_connect(
+    env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import socket
+
+    _db, project, _root = env
+    url = "http://rebind.example.com/grid.nc"
+    upload_id = stage_url(project, url)
+    attempts: list[object] = []
+
+    def addresses(*_args: object, **_kwargs: object) -> list[tuple]:
+        return [
+            (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("127.0.0.1", 80)),
+            (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("169.254.169.254", 80)),
+        ]
+
+    def connect(_sock: socket.socket, address: object) -> None:
+        attempts.append(address)
+
+    monkeypatch.setattr(socket, "getaddrinfo", addresses)
+    monkeypatch.setattr(socket.socket, "connect", connect)
+    with pytest.raises(UnprocessableError, match="internal or reserved networks"):
+        reconcile_module._download(project, upload_id, url)
+    assert attempts == []
+
+
+def _transport_pool(url: str) -> object:
+    """The connection pool the `_fetch` client picks for `url`."""
+    client = reconcile_module._build_client(httpx.Timeout(10), time.monotonic() + 60)
+    try:
+        return client._transport_for_url(httpx.URL(url))._pool
+    finally:
+        client.close()
+
+
+def test_a_port_qualified_no_proxy_entry_bypasses_the_proxy(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    for name in ("HTTPS_PROXY", "https_proxy", "NO_PROXY", "no_proxy", "all_proxy"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("HTTPS_PROXY", "http://proxy.internal:3128")
+    monkeypatch.setenv("NO_PROXY", "data.example.com:8443")
+
+    pool = _transport_pool("https://data.example.com:8443/grid.nc")
+    assert not isinstance(pool, httpcore.HTTPProxy)
+
+
+def test_a_leading_dot_no_proxy_entry_still_proxies_the_apex_domain(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    for name in ("HTTPS_PROXY", "https_proxy", "NO_PROXY", "no_proxy", "all_proxy"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("HTTPS_PROXY", "http://proxy.internal:3128")
+    monkeypatch.setenv("NO_PROXY", ".example.com")
+
+    # httpx reads `.example.com` as subdomains only, so the apex goes via the proxy.
+    pool = _transport_pool("https://example.com/grid.nc")
+    assert isinstance(pool, httpcore.HTTPProxy)
+
+
+def test_the_deadline_backend_is_installed_on_proxy_pools(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("HTTPS_PROXY", "http://proxy.internal:3128")
+    pool = _transport_pool("https://example.com/grid.nc")
+    assert isinstance(pool._network_backend, reconcile_module._DeadlineBackend)
+    # The proxy is the operator's, so an internal proxy address is allowed.
+    assert not pool._network_backend._public_only
+
+
+def test_a_direct_pool_refuses_internal_addresses(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    for name in ("HTTPS_PROXY", "https_proxy", "NO_PROXY", "no_proxy", "all_proxy"):
+        monkeypatch.delenv(name, raising=False)
+    pool = _transport_pool("https://example.com/grid.nc")
+    assert pool._network_backend._public_only
+
+
+def test_a_tls_in_tls_read_stops_at_the_deadline(tmp_path: Path) -> None:
+    import contextlib
+    import datetime as dt
+    import socket
+    import ssl
+    import threading
+
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from cryptography.x509.oid import NameOID
+    from httpcore._backends.sync import TLSinTLSStream
+
+    key = ec.generate_private_key(ec.SECP256R1())
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "localhost")])
+    now = dt.datetime.now(dt.UTC)
+    cert = (
+        x509.CertificateBuilder()
+        .subject_name(name)
+        .issuer_name(name)
+        .public_key(key.public_key())
+        .serial_number(1)
+        .not_valid_before(now - dt.timedelta(days=1))
+        .not_valid_after(now + dt.timedelta(days=1))
+        .add_extension(
+            x509.SubjectAlternativeName([x509.DNSName("localhost")]), critical=False
+        )
+        .add_extension(x509.BasicConstraints(ca=True, path_length=None), critical=True)
+        .sign(key, hashes.SHA256())
+    )
+    cert_file, key_file = tmp_path / "c.pem", tmp_path / "k.pem"
+    cert_file.write_bytes(cert.public_bytes(serialization.Encoding.PEM))
+    key_file.write_bytes(
+        key.private_bytes(
+            serialization.Encoding.PEM,
+            serialization.PrivateFormat.PKCS8,
+            serialization.NoEncryption(),
+        )
+    )
+    server_ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    server_ctx.load_cert_chain(cert_file, key_file)
+    client_ctx = ssl.create_default_context(cafile=str(cert_file))
+
+    # `client` stands in for the CONNECT tunnel through an https:// proxy.
+    client, server = socket.socketpair()
+
+    def serve() -> None:
+        incoming, outgoing = ssl.MemoryBIO(), ssl.MemoryBIO()
+        obj = server_ctx.wrap_bio(incoming, outgoing, server_side=True)
+        while True:
+            try:
+                obj.do_handshake()
+                break
+            except ssl.SSLWantReadError:
+                server.sendall(outgoing.read())
+                incoming.write(server.recv(16384))
+        server.sendall(outgoing.read())
+        obj.write(b"x" * 64)
+        drip_bytes(server, outgoing.read())  # one TLS record, a byte every 50 ms
+
+    threading.Thread(target=serve, daemon=True).start()
+    tls = TLSinTLSStream(client, client_ctx, "localhost", timeout=5)
+    watchdog = reconcile_module._Watchdog(time.monotonic() + 0.3)
+    with watchdog:
+        watchdog.trace("proxy.start_tls.complete", {"return_value": tls})
+        start = time.monotonic()
+        with contextlib.suppress(Exception):
+            tls.read(65536)
+        elapsed = time.monotonic() - start
+    client.close()
+    server.close()
+    assert elapsed < 1.0, f"read ran {elapsed:.1f} s past a 0.3 s deadline"

@@ -27,7 +27,12 @@ from pypsa_app.backend.api.routes.charts import router as charts_router
 from pypsa_app.backend.main import create_app
 from pypsa_app.backend.migrations import run_migrations
 from pypsa_app.backend.settings import API_V1_PREFIX, Settings
-from tests.support.settings import BUCKET_ENV, BUCKET_SETTINGS, settings_override
+from tests.support.settings import (
+    BUCKET_ENV,
+    BUCKET_SETTINGS,
+    install_memory_rate_limiter,
+    settings_override,
+)
 from tests.support.worker import IdleWorker
 
 _SERVER_ENV = {
@@ -319,9 +324,7 @@ def test_default_tier_covers_routes_mounted_by_create_app(real_app) -> None:
         mode="server",
         ratelimit_default="3/minute",
     )
-    app.state.rate_limiter = build_rate_limiter(
-        settings_module.settings, storage=MemoryStorage()
-    )
+    install_memory_rate_limiter(app)
     client = TestClient(app)
     codes = [client.get(f"{API_V1_PREFIX}/version/").status_code for _ in range(4)]
     assert codes == [200] * 3 + [429], codes
@@ -347,9 +350,7 @@ def test_expensive_route_enforces_the_configured_tier(app: FastAPI) -> None:
     proves the limiter ran before the handler body did.
     """
     limit = _EXPENSIVE_LIMIT
-    app.state.rate_limiter = build_rate_limiter(
-        settings_module.settings, storage=MemoryStorage()
-    )
+    install_memory_rate_limiter(app)
 
     body = {
         "project_id": str(uuid.uuid4()),
