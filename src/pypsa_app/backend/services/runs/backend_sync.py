@@ -2,19 +2,27 @@
 into `ComputeBackendRow`s.
 """
 
+import logging
 from collections.abc import Sequence
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from pypsa_app.backend.errors import UnavailableError
-from pypsa_app.backend.models import BackendType, ComputeBackendRow
+from pypsa_app.backend.models import BackendType, ComputeBackendRow, Run, RunStatus
 from pypsa_app.backend.services.runs.backends_file import (
     BackendSpec,
     LocalBackendSpec,
     load_backends_file,
 )
+from pypsa_app.backend.services.runs.callback import PendingCallback
+from pypsa_app.backend.services.runs.status import (
+    REASON_LOCAL_BACKEND_OFF,
+    transition,
+)
 from pypsa_app.backend.settings import settings
+
+logger = logging.getLogger(__name__)
 
 # Local mode's single backend row, built in-process by `compute_backend_for`.
 LOCAL_BACKEND_NAME = "local"
@@ -61,9 +69,37 @@ def load_configured_backends(db: Session) -> list[ComputeBackendRow]:
         msg = f"BACKENDS_FILE={settings.backends_file} does not exist"
         raise UnavailableError(msg)
     specs: list[BackendSpec] = list(load_backends_file(settings.backends_file_path))
-    if settings.resolved_exec_runtime != "disabled":
+    if settings.local_backend_enabled:
         specs.insert(0, LocalBackendSpec())
     return sync_backends(db, specs)
+
+
+def fail_orphaned_local_runs(db: Session) -> list[PendingCallback]:
+    """Fail QUEUED and RUNNING runs on an inactive local backend row. Commits.
+
+    Such a run was left behind when RUNS_LOCAL_ENABLED went off, and no worker
+    will settle it. Returns the callbacks for the caller to send.
+    """
+    orphans = db.scalars(
+        select(Run.id)
+        .join(ComputeBackendRow, Run.backend_id == ComputeBackendRow.id)
+        .where(
+            ComputeBackendRow.type == BackendType.LOCAL,
+            ComputeBackendRow.is_active.is_(False),
+            Run.status.in_((RunStatus.QUEUED, RunStatus.RUNNING)),
+        )
+    ).all()
+    callbacks: list[PendingCallback] = []
+    for run_id in orphans:
+        won = transition(db, run_id, RunStatus.FAILED, reason=REASON_LOCAL_BACKEND_OFF)
+        if won is not None and won.callback is not None:
+            callbacks.append(won.callback)
+    db.commit()
+    if orphans:
+        logger.info(
+            "Failed %d run(s) left on the turned-off local backend", len(orphans)
+        )
+    return callbacks
 
 
 def is_local_backend(backend: ComputeBackendRow | None) -> bool:
@@ -75,6 +111,7 @@ def is_local_backend(backend: ComputeBackendRow | None) -> bool:
 
 __all__ = [
     "LOCAL_BACKEND_NAME",
+    "fail_orphaned_local_runs",
     "is_local_backend",
     "load_configured_backends",
     "sync_backends",

@@ -9,15 +9,22 @@ The lifespan assertion (a real `create_app` run syncing the rows) lives in
 `test_run_reconcile.py`, extending its existing lifespan test.
 """
 
+import uuid
+
 import pytest
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from pypsa_app.backend.errors import UnavailableError
-from pypsa_app.backend.models import BackendType, ComputeBackendRow
-from pypsa_app.backend.services.runs.access import default_backend
+from pypsa_app.backend.errors import ForbiddenError, UnavailableError
+from pypsa_app.backend.models import BackendType, ComputeBackendRow, Run, RunStatus
+from pypsa_app.backend.services.runs.access import (
+    default_backend,
+    get_user_backends,
+    select_backend,
+)
 from pypsa_app.backend.services.runs.backend_sync import (
     LOCAL_BACKEND_NAME,
+    fail_orphaned_local_runs,
     is_local_backend,
     load_configured_backends,
     sync_backends,
@@ -28,8 +35,10 @@ from pypsa_app.backend.services.runs.backends_file import (
 )
 from pypsa_app.backend.services.runs.compute import compute_backend_for
 from pypsa_app.backend.services.runs.compute.adapter import ComputeAdapter
+from pypsa_app.backend.services.runs.status import REASON_LOCAL_BACKEND_OFF
 from pypsa_app.backend.settings import settings
 from tests.support.settings import settings_override
+from tests.support.users import add_project, add_user
 
 
 @pytest.fixture
@@ -259,3 +268,93 @@ def test_load_configured_backends_fails_on_an_explicit_missing_file(
 
     with pytest.raises(UnavailableError, match="does not exist"):
         load_configured_backends(db)
+
+
+# --- runs_local_enabled ---------------------------------------------------------
+
+_EXEC_HOST = {"exec_host_url": "http://exec-host:8000", "exec_host_secret": "s" * 16}
+
+
+def _server_with_local(*, enabled: bool) -> None:
+    settings_override(
+        mode="server",
+        exec_runtime="unsafe-process",
+        runs_local_enabled=enabled,
+        **_EXEC_HOST,
+    )
+
+
+def test_load_configured_backends_retires_local_when_the_setting_is_off(
+    db: Session,
+) -> None:
+    _server_with_local(enabled=True)
+    settings.backends_file_path.write_text("backends:\n" + _CLUSTER_ENTRY)
+    load_configured_backends(db)
+
+    _server_with_local(enabled=False)
+    rows = {r.name: r for r in load_configured_backends(db)}
+
+    assert rows[LOCAL_BACKEND_NAME].is_active is False
+    assert rows["cluster"].is_active is True
+
+
+def test_load_configured_backends_reactivates_local_when_the_setting_is_back_on(
+    db: Session,
+) -> None:
+    settings.backends_file_path.write_text("backends:\n" + _CLUSTER_ENTRY)
+    _server_with_local(enabled=False)
+    add_backend(db, LOCAL_BACKEND_NAME, is_active=False)
+
+    _server_with_local(enabled=True)
+    rows = {r.name: r for r in load_configured_backends(db)}
+
+    assert rows[LOCAL_BACKEND_NAME].is_active is True
+    assert rows["cluster"].is_active is True
+
+
+def _local_run(db: Session, backend: ComputeBackendRow, status: RunStatus) -> Run:
+    project = add_project(db, add_user(db))
+    run = Run(
+        id=uuid.uuid4(),
+        project_id=project.id,
+        workflow="pypsa-eur",
+        status=status,
+        backend_id=backend.id,
+    )
+    db.add(run)
+    db.commit()
+    return run
+
+
+def test_fail_orphaned_local_runs_fails_only_active_runs_on_an_inactive_local_row(
+    db: Session,
+) -> None:
+    retired = add_backend(db, LOCAL_BACKEND_NAME, is_active=False)
+    live = add_backend(db, "local-live")
+    orphan = _local_run(db, retired, RunStatus.RUNNING)
+    finished = _local_run(db, retired, RunStatus.COMPLETED)
+    elsewhere = _local_run(db, live, RunStatus.QUEUED)
+
+    fail_orphaned_local_runs(db)
+
+    db.expire_all()
+    assert orphan.status is RunStatus.FAILED
+    assert orphan.status_reason == REASON_LOCAL_BACKEND_OFF
+    assert finished.status is RunStatus.COMPLETED
+    assert elsewhere.status is RunStatus.QUEUED
+
+
+def test_a_run_on_local_is_refused_and_the_default_is_the_file_backend_with_local_off(
+    db: Session,
+) -> None:
+    settings.backends_file_path.write_text("backends:\n" + _CLUSTER_ENTRY)
+    _server_with_local(enabled=True)
+    load_configured_backends(db)
+    _server_with_local(enabled=False)
+    load_configured_backends(db)
+
+    available = get_user_backends(add_user(db), db)
+
+    with pytest.raises(ForbiddenError, match="access to the requested backend"):
+        select_backend(available, name=LOCAL_BACKEND_NAME)
+    assert select_backend(available).name == "cluster"

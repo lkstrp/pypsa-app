@@ -108,6 +108,7 @@ The Mode column reads `both`, `server` or `local` for the app's own settings, th
 | Variable | Description | Default | Mode | Editable |
 |----------|-------------|---------|------|----------|
 | `EXEC_RUNTIME` | The runtime the exec host runs jobs and tool calls under, which this app expects it to report: 'disabled' refuses runs and tool calls, 'unsafe-process' runs them unconfined on the exec host, 'microvm' runs each in an ephemeral microVM. Local mode always resolves to 'unsafe-process' (see resolved_exec_runtime). | `disabled` | server | restart |
+| `RUNS_LOCAL_ENABLED` | Offer the exec-host as a run backend. Off keeps tool calls and dry runs on it but sends every run to a backends-file backend. | `true` | server | restart |
 | `EXEC_HOST_URL` | Base URL of the exec host that runs jobs and tool calls. Required in server mode when EXEC_RUNTIME is not 'disabled'. | - | server | restart |
 | `EXEC_HOST_SECRET` | Bearer secret the exec host requires; shared with it. Required whenever EXEC_HOST_URL is set. | - | server | restart |
 

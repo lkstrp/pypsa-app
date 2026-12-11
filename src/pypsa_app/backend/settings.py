@@ -1158,6 +1158,18 @@ class Settings(BaseSettings):
             "category": "Execution",
         },
     )
+    runs_local_enabled: bool = Field(
+        default=True,
+        description=(
+            "Offer the exec-host as a run backend. Off keeps tool calls and "
+            "dry runs on it but sends every run to a backends-file backend."
+        ),
+        json_schema_extra={
+            "scope": "server",
+            "editable": "restart",
+            "category": "Execution",
+        },
+    )
     exec_host_url: str | None = Field(
         default=None,
         description=(
@@ -1195,6 +1207,11 @@ class Settings(BaseSettings):
     def exec_active(self) -> bool:
         """Whether job and tool-call execution is available at all."""
         return self.resolved_exec_runtime != "disabled"
+
+    @property
+    def local_backend_enabled(self) -> bool:
+        """Whether the exec host is offered as the `local` run backend."""
+        return self.exec_active and (self.is_local or self.runs_local_enabled)
 
     # Agent
     agent_llm_api_key: str | None = Field(
@@ -1624,9 +1641,10 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def decide_runs_enabled(self) -> Self:
-        """Local mode always runs, server needs an exec runtime or a backends file."""
+        """Local mode always runs, server needs the local backend or a backends file."""
         self._runs_enabled = self.is_local or (
-            self.exec_runtime != "disabled" or self.backends_file_path.exists()
+            (self.exec_runtime != "disabled" and self.runs_local_enabled)
+            or self.backends_file_path.exists()
         )
         return self
 

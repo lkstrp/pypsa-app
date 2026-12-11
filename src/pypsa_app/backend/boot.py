@@ -32,7 +32,11 @@ from pypsa_app.backend.services.execution.local import (
     build_local_exec,
 )
 from pypsa_app.backend.services.llm import allowed_models, sync_on_boot
-from pypsa_app.backend.services.runs.backend_sync import load_configured_backends
+from pypsa_app.backend.services.runs.backend_sync import (
+    fail_orphaned_local_runs,
+    load_configured_backends,
+)
+from pypsa_app.backend.services.runs.callback import PendingCallback, send_async
 from pypsa_app.backend.services.runs.exec_host import (
     ExecHostHealthProbe,
     verify_exec_host_runtime,
@@ -79,18 +83,28 @@ def _start_auth() -> None:
 
 
 async def _sync_backends() -> None:
-    """Sync configured backends into the DB."""
+    """Sync configured backends into the DB and fail runs left on a retired `local`."""
     if settings.is_local:
         logger.info("Local runs enabled, executing from the jobs table")
-    elif settings.exec_runtime != "disabled":
+    elif settings.local_backend_enabled:
         logger.info("Server-mode runs enabled, executing on the exec host")
 
     db = new_session()
+    callbacks: list[PendingCallback] = []
     try:
-        rows = load_configured_backends(db)
+        any_active = any(row.is_active for row in load_configured_backends(db))
+        try:
+            callbacks = fail_orphaned_local_runs(db)
+        except Exception:
+            db.rollback()
+            logger.warning(
+                "Failing runs left on the local backend failed", exc_info=True
+            )
     finally:
         db.close()
-    if not any(row.is_active for row in rows):
+    for pending in callbacks:
+        await send_async(pending)
+    if not any_active:
         logger.info("No compute backends configured")
 
 

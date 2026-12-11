@@ -49,6 +49,10 @@ REASON_JOB_UNKNOWN = "The execution backend no longer knows the job"
 REASON_ADOPTION_FAILED = "Monitoring could not be resumed after the run was re-adopted"
 REASON_BACKEND_UNREACHABLE = "The execution backend stopped answering status polls"
 REASON_SUBMIT_FAILED = "Submitting the job to the execution backend failed"
+REASON_LOCAL_BACKEND_OFF = (
+    "The local run backend was turned off (RUNS_LOCAL_ENABLED=false or "
+    "EXEC_RUNTIME=disabled) while this run was active"
+)
 
 
 # --- backend status application ---------------------------------------------

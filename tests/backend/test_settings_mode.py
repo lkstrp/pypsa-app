@@ -40,6 +40,7 @@ EXPECTED_SERVER_ONLY = {
     "run_sync_interval",
     "run_max_queue_age",
     "exec_runtime",
+    "runs_local_enabled",
     "exec_host_url",
     "exec_host_secret",
     "callback_url_allowed_domains",
@@ -91,6 +92,7 @@ NEWLY_SERVER_ONLY = [
     "run_sync_interval",
     "run_max_queue_age",
     "exec_runtime",
+    "runs_local_enabled",
     "exec_host_url",
     "exec_host_secret",
 ]
@@ -104,6 +106,7 @@ NEWLY_SERVER_ONLY_VALUES: dict[str, object] = {
     "run_sync_interval": 5.0,
     "run_max_queue_age": 3600,
     "exec_runtime": "unsafe-process",
+    "runs_local_enabled": False,
     "exec_host_url": "http://exec-host:8000",
     "exec_host_secret": "s" * 16,
 }
@@ -318,6 +321,31 @@ def test_runs_enabled_server_with_runtime_is_true(tmp_path: Path) -> None:
 def test_runs_enabled_server_with_backends_file_is_true(tmp_path: Path) -> None:
     (tmp_path / "backends.yaml").write_text("backends: []\n")
     assert _server(data_dir=str(tmp_path)).runs_enabled is True
+
+
+def test_runs_enabled_server_with_local_off_and_no_file_is_false(
+    tmp_path: Path,
+) -> None:
+    s = _server(
+        data_dir=str(tmp_path),
+        exec_runtime="unsafe-process",
+        runs_local_enabled=False,
+        **EXEC_HOST,
+    )
+    assert s.runs_enabled is False
+
+
+def test_runs_enabled_server_with_local_off_and_a_file_is_true(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "backends.yaml").write_text("backends: []\n")
+    s = _server(
+        data_dir=str(tmp_path),
+        exec_runtime="unsafe-process",
+        runs_local_enabled=False,
+        **EXEC_HOST,
+    )
+    assert s.runs_enabled is True
 
 
 def test_runs_enabled_is_fixed_at_construction(tmp_path: Path) -> None:
