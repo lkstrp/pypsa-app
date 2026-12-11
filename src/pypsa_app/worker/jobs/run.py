@@ -106,10 +106,6 @@ LAUNCH_ATTEMPTS = 3
 # Bytes requested per tail call, a chunk this long may be only part of the backlog.
 TAIL_LIMIT = 65536
 
-# Consecutive `UnavailableError`s `monitor` tolerates before giving up on the job
-# as unreachable, about 4 minutes at the default interval.
-_MAX_CONSECUTIVE_MONITOR_ERRORS = 120
-
 
 class RunNotFoundError(RuntimeError):
     """There is no runnable row (or backend, or project) behind this job."""
@@ -383,16 +379,22 @@ async def launch(
 
     A `BackendBusyError` keeps the run QUEUED and polling until it is admitted, settled
     or cancelled. An `UnavailableError` is retried `LAUNCH_ATTEMPTS` times before it
-    propagates.
+    propagates. The stamp is that of the first attempt that may have created the VM:
+    a lost reply may hide a spawned VM, so an `UnavailableError` keeps it, while a
+    `BackendBusyError` created nothing and resets it. An exhausted retry window can
+    therefore overbill by at most `LAUNCH_ATTEMPTS * launch_retry_seconds`.
     """
     retries = 0
+    launched_at: datetime | None = None
     while True:
         try:
             # Ahead of `create` so an install of minutes stays out of the billed span.
             await backend.ensure_env(str(spec.workdir))
-            launched_at = timing.now()
+            if launched_at is None:
+                launched_at = timing.now()
             status, created = await backend.create(str(spec.run_id), _job_create(spec))
         except BackendBusyError as exc:
+            launched_at = None
             if (stop := _stop_requested(spec.run_id)) is not None:
                 raise stop from exc
             await timing.sleep(timing.busy_poll_seconds)
@@ -505,7 +507,7 @@ async def monitor(
     once and gives it `timing.settled_exit_timeout` to exit.
 
     An `UnavailableError` is retried in place, even once the job has exited, so the
-    final drain is not dropped. Past `_MAX_CONSECUTIVE_MONITOR_ERRORS` in a row it
+    final drain is not dropped. Past `timing.max_monitor_errors` in a row it
     raises `_BackendUnreachableError`. The console drain is persisted before the events
     drain, so a transient events error never re-fetches it. An events header with
     another schema version stops the events drain for the rest of the run.
@@ -519,6 +521,9 @@ async def monitor(
     while True:
         try:
             status = await backend.status(str(spec.run_id), str(spec.workdir))
+            if status.state == "exited":
+                # Stamped before the drains, so a drain retry never moves it later.
+                _commit_stop(spec, timing)
             console_text, console_offset = await _drain(
                 backend, spec, "console", console_offset
             )
@@ -533,7 +538,7 @@ async def monitor(
             # Any other `DomainError` (`NotFoundError` included) propagates, only an
             # `UnavailableError` is retried in place.
             consecutive_errors += 1
-            if consecutive_errors >= _MAX_CONSECUTIVE_MONITOR_ERRORS:
+            if consecutive_errors >= timing.max_monitor_errors:
                 raise _BackendUnreachableError from exc
             if stop_deadline is not None and timing.monotonic() >= stop_deadline:
                 return MonitorResult(
@@ -575,7 +580,7 @@ async def monitor(
             and status.state != "exited"
             and stop_deadline is None
         ):
-            stop_confirmed = await _best_effort_cancel(spec, backend)
+            stop_confirmed = await _cancel_and_stamp(spec, backend, timing)
             stop_deadline = timing.monotonic() + timing.settled_exit_timeout
         if status.state == "exited":
             return MonitorResult(
@@ -631,6 +636,27 @@ def _stamp_stop(db: Session, run: Run, timing: Timing) -> None:
         .values(stopped_at=func.coalesce(Run.stopped_at, timing.now()))
     )
     db.refresh(run, ["stopped_at"])
+
+
+def _commit_stop(spec: RunSpec, timing: Timing) -> None:
+    """Stamp and commit the stop of a run in its own session."""
+    with new_session() as db:
+        run = db.get(Run, spec.run_id)
+        if run is None:
+            msg = f"run {spec.run_id} vanished mid-monitor"
+            raise RunNotFoundError(msg)
+        _stamp_stop(db, run, timing)
+        db.commit()
+
+
+async def _cancel_and_stamp(
+    spec: RunSpec, backend: ComputeBackend, timing: Timing
+) -> bool:
+    """Ask the job to stop, fixing the billing cutoff once the stop is confirmed."""
+    confirmed = await _best_effort_cancel(spec, backend)
+    if confirmed:
+        _commit_stop(spec, timing)
+    return confirmed
 
 
 async def _meter_tick(
@@ -853,7 +879,10 @@ def _ending_for(  # noqa: PLR0911 one flat mapping table, one return per ending
     if isinstance(exc, NotFoundError):
         return _Outcome(RunStatus.CRASHED, reason=REASON_JOB_UNKNOWN)
     if isinstance(exc, _BackendUnreachableError):
-        return _Outcome(RunStatus.CRASHED, reason=REASON_BACKEND_UNREACHABLE)
+        # The epilogue cancels before it stamps, so a host still down leaves no cutoff.
+        return _Outcome(
+            RunStatus.CRASHED, reason=REASON_BACKEND_UNREACHABLE, stop_job=True
+        )
     stop_job = may_be_live
     if not isinstance(exc, Exception):
         return _Outcome(RunStatus.CANCELLED, stop_job=stop_job)

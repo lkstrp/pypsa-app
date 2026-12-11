@@ -27,7 +27,7 @@ from runner.errors import (
 from runner.exechost.app import create_app
 from runner.exechost.client import ExecHostClient
 from runner.models import JobCreate, UsageSample
-from runner.transport import CommandResult, VmHealth
+from runner.transport import CommandResult
 from tests.runner.exechost.helpers import (
     SECRET,
     backend,
@@ -38,7 +38,7 @@ from tests.runner.exechost.helpers import (
     workdir,
 )
 from tests.support.fakes.exec_host import ExecutorRuntime
-from tests.support.fakes.transport import FakeTransport
+from tests.support.fakes.transport import FakeTransport, make_vm_health
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, AsyncIterator
@@ -103,15 +103,7 @@ async def test_job_methods_round_trip(tmp_path: Path) -> None:
     wd = workdir(tmp_path)
     transport = FakeTransport(live_on_spawn=True)
     _git_ready(transport)
-    transport.health_report = VmHealth(
-        kvm_available=True,
-        image_digest="sha256:x",
-        vm_cpus=4,
-        vm_memory_mib=8192,
-        max_vms=2,
-        host_memory_mib=65536,
-        view_roots=[],
-    )
+    transport.health_report = make_vm_health()
     console = str(control.control_file(wd, "job-1", control.CONSOLE_LOG))
     async with _client(tmp_path, transport) as client:
         spec = JobCreate(workdir_path=wd)

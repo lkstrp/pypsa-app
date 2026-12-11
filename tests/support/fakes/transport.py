@@ -2,13 +2,27 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from runner import control
 from runner.transport import CommandResult, Transport, VmHealth
 
 if TYPE_CHECKING:
     from runner.models import JobCreate, UsageSample
+
+
+def make_vm_health(**overrides: Any) -> VmHealth:
+    """A `VmHealth` with the usual test values; `overrides` replace fields."""
+    fields: dict[str, Any] = {
+        "kvm_available": True,
+        "image_digest": "sha256:x",
+        "vm_cpus": 4,
+        "vm_memory_mib": 8192,
+        "max_vms": 2,
+        "host_memory_mib": 65536,
+        "view_roots": [],
+    }
+    return VmHealth(**{**fields, **overrides})
 
 
 class FakeTransport(Transport):

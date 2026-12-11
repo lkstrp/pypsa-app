@@ -25,6 +25,7 @@ from pypsa_app.backend.services.runs.status import (
 from pypsa_app.backend.workdir.paths import project_dir
 from pypsa_app.backend.workdir.record import read_stamp
 from pypsa_app.worker.jobs import run as run_job
+from pypsa_app.worker.timing import REAL
 from runner.models import JobStatusResponse
 from tests.support.callbacks import record_callbacks
 from tests.support.fakes.compute import (
@@ -274,7 +275,7 @@ async def test_monitor_returns_at_the_settled_deadline_despite_transient_errors(
     await _execute(run, fast_timing(settled_exit_timeout=0.2, monitor_interval=0.05))
 
     assert fake.cancelled == [str(run.id)]
-    assert fake._position < run_job._MAX_CONSECUTIVE_MONITOR_ERRORS
+    assert fake._position < REAL.max_monitor_errors
     db.expire_all()
     assert db.get(Run, run.id).status is RunStatus.CANCELLED
 

@@ -47,6 +47,9 @@ class Timing:
     launch_retry_seconds: float = 5.0
     busy_poll_seconds: float = 10.0
     settled_exit_timeout: float = 5.0
+    # Consecutive `UnavailableError`s the monitor tolerates before giving up on the job
+    # as unreachable, about 4 minutes at the default `monitor_interval`.
+    max_monitor_errors: int = 120
 
 
 REAL = Timing()

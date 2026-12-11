@@ -37,8 +37,8 @@ from runner.runstate import (
     REASON_UNREADABLE_EXIT,
 )
 from runner.sitetier import storage_prefix_path
-from runner.transport import CommandResult, VmHealth
-from tests.support.fakes.transport import FakeTransport
+from runner.transport import CommandResult
+from tests.support.fakes.transport import FakeTransport, make_vm_health
 from tests.support.timing import FakeClock
 
 if TYPE_CHECKING:
@@ -673,15 +673,7 @@ class TestCreateVmCpus:
     @staticmethod
     def _backend() -> ShellBackend:
         transport = _git_ok(FakeTransport(live_on_spawn=True))
-        transport.health_report = VmHealth(
-            kvm_available=True,
-            image_digest="sha256:x",
-            vm_cpus=4,
-            vm_memory_mib=8192,
-            max_vms=2,
-            host_memory_mib=65536,
-            view_roots=[],
-        )
+        transport.health_report = make_vm_health()
         return ShellBackend(transport, _config())
 
     async def test_fresh_and_repeated_create_report_vm_cpus(self) -> None:
@@ -1456,15 +1448,7 @@ class TestHealth:
 
     async def test_reports_all_six_fields_from_vm_health(self) -> None:
         transport = FakeTransport()
-        transport.health_report = VmHealth(
-            kvm_available=True,
-            image_digest="sha256:x",
-            vm_cpus=4,
-            vm_memory_mib=8192,
-            max_vms=2,
-            host_memory_mib=65536,
-            view_roots=[],
-        )
+        transport.health_report = make_vm_health()
         backend = ShellBackend(transport, RunnerConfig(local_runtime="microvm"))
 
         result = await backend.health()

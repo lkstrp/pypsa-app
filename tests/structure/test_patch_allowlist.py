@@ -135,7 +135,6 @@ GRANDFATHERED: dict[tuple[str, str], int] = {
     ("pypsa_app.worker.child", "child_entry"): 2,
     ("pypsa_app.worker.jobs.clone", "clone_workflow"): 1,
     ("pypsa_app.worker.jobs.reconcile", "reconcile"): 1,
-    ("pypsa_app.worker.jobs.run", "_MAX_CONSECUTIVE_MONITOR_ERRORS"): 1,
     ("pypsa_app.worker.jobs.run", "apply_backend_status"): 1,
     ("pypsa_app.worker.jobs.run", "ensure_current"): 1,
     ("pypsa_app.worker.jobs.run", "new_session"): 1,
