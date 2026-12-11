@@ -174,8 +174,12 @@ def test_an_existing_bundle_gets_its_use_recorded(
     old = time.time() - 30 * 86400
     touch_use(tier, digest, old)
     os.utime(use_record(tier, digest), (old, old))
-    monkeypatch.setattr(gitbundle, "restore", lambda *_a: set())
-    monkeypatch.setattr(gitbundle, "tracked_links", lambda *_a: {})
+
+    def restore(workdir: Path, *_a: object) -> set[str]:
+        gitbundle.git(workdir.parent, "init", "-q", str(workdir))
+        return set()
+
+    monkeypatch.setattr(gitbundle, "restore", restore)
 
     snap = Snapshot(Header(version=1, base_version=0, bundle_hash=digest), [])
     materialise(snap, tmp_path / "wd", tier, store=None)  # type: ignore[arg-type]

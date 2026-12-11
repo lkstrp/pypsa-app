@@ -41,6 +41,7 @@ BOUNDARY: frozenset[tuple[str, str]] = frozenset(
         ("pypsa_app.backend.utils.validation.socket", "getaddrinfo"),
         # The process-cached S3 client, swapped for a moto-backed one.
         ("pypsa_app.backend.services.store.access", "bucket"),
+        ("pypsa_app.backend.services.projects.publish", "bucket"),
     }
 )
 
