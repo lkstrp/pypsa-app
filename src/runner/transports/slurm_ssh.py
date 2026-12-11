@@ -439,12 +439,8 @@ class SlurmSshTransport(Transport):
             check=False,
         )
         if result.exit_status != 0:
-            logger.warning(
-                "sacct failed for job %s: %s",
-                job_id,
-                result.stderr.strip(),
-            )
-            return []
+            msg = f"sacct failed for job {job_id}: {result.stderr.strip()}"
+            raise TransportError(msg)
         resolved, _, text = result.stdout.partition("\n")
         samples = parse_sacct(text, resolved.strip())
         self._usage_memo[job_id] = (now, samples)

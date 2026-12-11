@@ -1015,9 +1015,9 @@ async def _epilogue(
                     timing=timing,
                     final=True,
                 )
-            except WorkerStopping:
-                # A row settled elsewhere is skipped on adoption, so the stop job
-                # must commit before the stop propagates.
+            except (WorkerStopping, asyncio.CancelledError):
+                # SIGTERM surfaces as CancelledError, and a row settled elsewhere is
+                # skipped on adoption, so the stop job must commit first.
                 if not stopped:
                     db.rollback()
                     with stop_deferred():
