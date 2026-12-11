@@ -421,3 +421,24 @@ def test_an_unclaimed_queued_run_does_not_hold_the_sync(world) -> None:
     claimed = jobs.claim_job(db, kinds=["run"], claimed_by=uuid.uuid4())
     assert claimed is not None
     assert claimed.ref_id == other.id
+
+
+def test_a_pending_edit_does_not_deadlock_a_delivered_proposal(world) -> None:
+    from pypsa_app.worker.jobs import publish as publish_job
+
+    db, project, _bkt = world
+    _fake, run, _other, _workdir = _behind_a_queued_run(db, project)
+    run.published = True
+    jobs.enqueue(db, "proposal", run.id, group_key=f"project:{project.id}")
+    hub.request_publish(db, project.id, cause="write")
+    db.commit()
+
+    proposal = job.entry(run.id)
+    snoozed = publish_job._waiting_for_live_run(project.id)
+    db.expire_all()
+    db.commit()
+    claimed = jobs.claim_job(db, kinds=["run"], claimed_by=uuid.uuid4())
+    # Some job of the three must make progress.
+    assert proposal == Outcome.SETTLED or not snoozed or claimed is not None, (
+        f"proposal={proposal} publish snoozed={snoozed} run claimed={claimed}"
+    )

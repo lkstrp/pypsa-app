@@ -657,6 +657,26 @@ def _materialise_locked(
     return done, False
 
 
+def publish_waits_for_run(db: Session, project: Project) -> bool:
+    """Whether the `publish` job must step aside for a run on the project.
+
+    A live run makes it wait, except a queued one an open `proposal` job holds
+    back: that proposal waits for this publish, so waiting on the run deadlocks.
+    """
+    proposal_open = db.scalar(
+        select(Job.id)
+        .where(
+            Job.kind == "proposal",
+            Job.group_key == f"project:{project.id}",
+            Job.done_at.is_(None),
+        )
+        .limit(1)
+    )
+    if proposal_open is not None:
+        return _started_run(db, project.id, None) is not None
+    return live_run(db, project) is not None
+
+
 def _started_run(
     db: Session, project_id: uuid.UUID, own_run: uuid.UUID | None
 ) -> uuid.UUID | None:
