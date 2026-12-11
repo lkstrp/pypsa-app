@@ -9,6 +9,7 @@ import uuid
 from datetime import timedelta
 
 import pytest
+from argon2 import PasswordHasher
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
@@ -563,6 +564,34 @@ def test_login_by_email(db: Session) -> None:
     assert user.last_login is not None
 
 
+def test_login_by_email_not_shadowed_by_username_equal_to_it(db: Session) -> None:
+    # The squatter is inserted first so a first-row lookup would pick it.
+    _seed_user(
+        db, "victim@example.com", password="squatter-password", email="s@example.com"
+    )
+    victim = _seed_user(db, "victim", email="victim@example.com")
+
+    user = auth_service.login(
+        db, LoginRequest(identifier="victim@example.com", password=GOOD_PASSWORD)
+    )
+
+    assert user.id == victim.id
+
+
+def test_login_by_username_equal_to_other_email_still_works(db: Session) -> None:
+    squatter = _seed_user(
+        db, "victim@example.com", password="squatter-password", email="s@example.com"
+    )
+    _seed_user(db, "victim", email="victim@example.com")
+
+    user = auth_service.login(
+        db,
+        LoginRequest(identifier="victim@example.com", password="squatter-password"),
+    )
+
+    assert user.id == squatter.id
+
+
 def test_login_by_email_matches_a_mixed_case_stored_email(db: Session) -> None:
     _seed_user(db, "alice", email="Alice@example.com")
 
@@ -583,6 +612,44 @@ def test_login_unknown_and_wrong_password_are_identical(db: Session) -> None:
 
     assert wrong_exc.value.status_code == missing_exc.value.status_code == 401
     assert wrong_exc.value.detail == missing_exc.value.detail
+
+
+@pytest.mark.parametrize(
+    ("identifier", "password"),
+    [
+        ("ghost", GOOD_PASSWORD),
+        ("alice", "nope"),
+        ("alice", GOOD_PASSWORD),
+        ("victim@example.com", "nope"),
+        ("victim@example.com", GOOD_PASSWORD),
+        ("victim@example.com", "squatter-password"),
+    ],
+)
+def test_login_runs_the_same_number_of_hash_checks(
+    db: Session, monkeypatch: pytest.MonkeyPatch, identifier: str, password: str
+) -> None:
+    # A collision between one account's email and another's username must not
+    # be measurable from how many hashes a login attempt verifies.
+    _seed_user(db, "alice", email="alice@example.com")
+    _seed_user(
+        db, "victim@example.com", password="squatter-password", email="s@example.com"
+    )
+    _seed_user(db, "victim", email="victim@example.com")
+    calls: list[str] = []
+    real_verify = PasswordHasher.verify
+
+    def counting_verify(self: PasswordHasher, digest: str, password: str) -> bool:
+        calls.append(digest)
+        return real_verify(self, digest, password)
+
+    monkeypatch.setattr(PasswordHasher, "verify", counting_verify)
+
+    try:
+        auth_service.login(db, LoginRequest(identifier=identifier, password=password))
+    except UnauthenticatedError:
+        pass
+
+    assert len(calls) == auth_service._LOGIN_HASH_CHECKS
 
 
 def test_login_pending_with_correct_password_is_403_pending(db: Session) -> None:

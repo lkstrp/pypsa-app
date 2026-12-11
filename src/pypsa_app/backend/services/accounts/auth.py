@@ -174,6 +174,8 @@ class ResendOutcome:
 # Verified against when the identifier matches no user, so a missing account
 # costs the same argon2 work as a wrong password and cannot be timed apart.
 _DUMMY_HASH = hash_password("timing-equalizer")
+# Most accounts one identifier can match: one by username, one by email.
+_LOGIN_HASH_CHECKS = 2
 _INVALID_CREDENTIALS = "Invalid credentials"
 _SETUP_DONE = "Setup has already been completed"
 
@@ -441,16 +443,30 @@ def resend_verification(db: Session, email: str) -> ResendOutcome:
 
 def login(db: Session, body: LoginRequest) -> User:
     """Sign in by username or email. 401 on bad creds, 403 for pending/disabled."""
-    user = db.scalar(
-        select(User).where(
-            or_(User.username == body.identifier, email_matches(body.identifier))
-        )
+    # The identifier can match one account's email and another's username, so
+    # try each candidate, the email owner first, and take the one the password fits.
+    identifier = body.identifier.lower()
+    candidates = sorted(
+        (
+            u
+            for u in db.scalars(
+                select(User).where(
+                    or_(
+                        User.username == body.identifier, email_matches(body.identifier)
+                    )
+                )
+            )
+            if u.password_hash is not None
+        ),
+        key=lambda u: (u.email or "").lower() != identifier,
     )
-    if user is None or user.password_hash is None:
-        # Still verify against a dummy hash so the timing matches a real miss.
-        verify_password(body.password, _DUMMY_HASH)
-        raise UnauthenticatedError(_INVALID_CREDENTIALS)
-    if not verify_password(body.password, user.password_hash):
+    # Verify a fixed number of hashes, padding with the dummy, so neither an
+    # unknown identifier nor a collision shows in the response time.
+    digests = [u.password_hash for u in candidates if u.password_hash is not None]
+    digests += [_DUMMY_HASH] * (_LOGIN_HASH_CHECKS - len(digests))
+    matches = [verify_password(body.password, d) for d in digests]
+    user = next((u for u, ok in zip(candidates, matches, strict=False) if ok), None)
+    if user is None:
         raise UnauthenticatedError(_INVALID_CREDENTIALS)
 
     # Credentials are correct past this point, so account status is disclosed
