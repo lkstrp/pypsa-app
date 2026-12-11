@@ -342,6 +342,8 @@ def test_settle_undelivered_leaves_a_settled_verdict_alone(
 ) -> None:
     _project, study = _study(db, tmp_path)
     run = study_run(db, study=study)
+    run.published = False
+    db.commit()
 
     settle_undelivered(db, run.id, 4)
     db.commit()
@@ -355,3 +357,17 @@ def test_settle_undelivered_leaves_a_settled_verdict_alone(
     settle_undelivered(db, run.id, 5)
     db.commit()
     assert db.get(StudyRun, run.id).verdict == "pass"
+
+
+def test_settle_undelivered_skips_a_run_without_a_proposal(
+    db: Session, tmp_path: Path
+) -> None:
+    _project, study = _study(db, tmp_path)
+    run = study_run(db, study=study)
+    run.published = None
+    db.commit()
+
+    settle_undelivered(db, run.id, 4)
+    db.commit()
+
+    assert db.get(StudyRun, run.id).verdict is None
