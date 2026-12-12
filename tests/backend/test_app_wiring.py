@@ -18,7 +18,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 import pypsa_app.backend.settings as settings_module
-from pypsa_app.backend import boot, jobs_nudge, liveness
+from pypsa_app.backend import boot, jobs_nudge, liveness, spa
 from pypsa_app.backend import cache as cache_module
 from pypsa_app.backend.api.no_store import NO_STORE
 from pypsa_app.backend.database import new_session
@@ -27,9 +27,12 @@ from pypsa_app.backend.main import create_app
 from pypsa_app.backend.migrations import run_migrations
 from pypsa_app.backend.models import Instance, User, UserRole, UserStatus
 from pypsa_app.backend.settings import API_V1_PREFIX, Settings
+from pypsa_app.backend.workdir.paths import projects_dir, store_dir
 from pypsa_app.worker.loop import Worker
+from runner.sitesweep import HUB_OWNED_MARKER
 from tests.support.agent_llm import forbid_http, seed_agent_models
 from tests.support.app import (
+    LOCAL_BASE_URL,
     POSTGRES_URL,
     REDIS_URL,
     VERSION_PATH,
@@ -94,21 +97,28 @@ def test_oauth_login_route_is_gone() -> None:
     app = build()
 
     # No context manager, so lifespan (and the database) is never touched.
-    response = TestClient(app).get(f"{API_V1_PREFIX}/auth/login/github")
+    response = TestClient(app, base_url=LOCAL_BASE_URL).get(
+        f"{API_V1_PREFIX}/auth/login/github"
+    )
 
     assert response.status_code == 404
 
 
-def test_api_responses_are_not_cacheable() -> None:
+def test_api_responses_are_not_cacheable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     # Cloudflare caches a .csv URL by extension and would replay it to anyone.
-    client = TestClient(build())
+    # The /assets mount needs a directory, which a checkout without a build lacks.
+    (tmp_path / "assets").mkdir()
+    monkeypatch.setattr(spa, "SPA_DIR", tmp_path)
+    client = TestClient(build(), base_url=LOCAL_BASE_URL)
 
     api = client.get(f"{API_V1_PREFIX}/nope/data.csv")
-    spa = client.get("/assets/missing.csv")
+    asset = client.get("/assets/missing.csv")
 
     assert api.status_code == 404
     assert api.headers["cache-control"] == NO_STORE
-    assert "no-store" not in spa.headers.get("cache-control", "")
+    assert "no-store" not in asset.headers.get("cache-control", "")
 
 
 def test_oidc_router_is_absent_when_oidc_unconfigured() -> None:
@@ -180,7 +190,7 @@ def test_every_deployment_serves_health_and_the_api_root() -> None:
 def test_local_health_reports_memory_cache() -> None:
     """Local health never dials Redis; the cache is in-memory by definition."""
     # No `with`, so the lifespan (and its migrations) never runs.
-    body = TestClient(build()).get("/health").json()
+    body = TestClient(build(), base_url=LOCAL_BASE_URL).get("/health").json()
 
     assert body["mode"] == "local"
     assert body["checks"]["cache"] == {"status": "healthy", "detail": "memory"}
@@ -212,7 +222,7 @@ def test_version_reports_local_mode_without_auth(
 ) -> None:
     _migrate(tmp_path)
 
-    body = TestClient(build()).get(VERSION_PATH).json()
+    body = TestClient(build(), base_url=LOCAL_BASE_URL).get(VERSION_PATH).json()
 
     assert body["mode"] == "local"
     assert body["auth_enabled"] is False
@@ -225,7 +235,7 @@ def test_version_reports_runs_enabled_in_local_mode(
     """A plain local install always carries runs, no extra gates it."""
     _migrate(tmp_path)
 
-    body = TestClient(build()).get(VERSION_PATH).json()
+    body = TestClient(build(), base_url=LOCAL_BASE_URL).get(VERSION_PATH).json()
 
     assert body["runs_enabled"] is True
 
@@ -254,7 +264,7 @@ def test_version_agent_flags_flip_after_a_settings_put(
     with new_session() as db:
         db.add(User(username="system", role=UserRole.ADMIN, status=UserStatus.ACTIVE))
         db.commit()
-    client = TestClient(build())
+    client = TestClient(build(), base_url=LOCAL_BASE_URL)
 
     before = client.get(VERSION_PATH).json()
     assert before["agent"] == "unconfigured"
@@ -351,27 +361,6 @@ def test_browse_is_mounted_before_the_project_id_route() -> None:
     )
 
 
-FEEDBACK_MESSAGE_PATH = (
-    f"{API_V1_PREFIX}/agent/sessions/{{session_id}}/messages/{{message_id}}/feedback"
-)
-
-
-def test_local_mode_omits_the_feedback_routes() -> None:
-    """Feedback is server-mode only, local mode stores nothing."""
-    local_paths = paths(build())
-
-    assert f"{API_V1_PREFIX}/feedback" not in local_paths
-    assert FEEDBACK_MESSAGE_PATH not in local_paths
-
-
-def test_server_mode_mounts_the_feedback_routes() -> None:
-    server_paths = paths(build_authenticated())
-
-    assert f"{API_V1_PREFIX}/feedback" in server_paths
-    assert FEEDBACK_MESSAGE_PATH in server_paths
-    assert f"{API_V1_PREFIX}/admin/feedback" in server_paths
-
-
 def test_create_app_installs_the_settings_it_was_given() -> None:
     given = Settings()
 
@@ -385,7 +374,7 @@ def test_version_in_local_mode_reports_both_sharing_flags_false(
 ) -> None:
     _migrate(tmp_path)
 
-    body = TestClient(build()).get(VERSION_PATH).json()
+    body = TestClient(build(), base_url=LOCAL_BASE_URL).get(VERSION_PATH).json()
 
     assert body["sharing"] == {"instance_visible": False, "member_lookup": False}
 
@@ -394,7 +383,7 @@ def test_local_lifespan_runs_the_worker_loop_and_stops_it(engine_db) -> None:
     """The worker loop serves under the lifespan, `/health` reads it, stop ends it."""
     app = create_app()
 
-    with TestClient(app) as client:
+    with TestClient(app, base_url=LOCAL_BASE_URL) as client:
         task = app.state.worker_task
         assert task is not None
         assert not task.done()
@@ -406,9 +395,9 @@ def test_local_lifespan_runs_the_worker_loop_and_stops_it(engine_db) -> None:
             "reconcile",
             "turn",
             "delivery",
-            "fill",
             "publish",
             "proposal",
+            "stop",
         }
         checks = client.get("/health").json()["checks"]
         assert checks["worker"]["status"] == "healthy"
@@ -417,6 +406,13 @@ def test_local_lifespan_runs_the_worker_loop_and_stops_it(engine_db) -> None:
 
     assert task.done()
     assert task.exception() is None
+
+
+def test_lifespan_marks_the_hub_dirs_before_any_sweep(engine_db) -> None:
+    """An exec host sharing the volumes sees the marker from boot, not first sweep."""
+    with TestClient(create_app(worker_factory=IdleWorker), base_url=LOCAL_BASE_URL):
+        assert (projects_dir() / HUB_OWNED_MARKER).exists()
+        assert (store_dir() / HUB_OWNED_MARKER).exists()
 
 
 def test_lifespan_seeds_the_catalogue_from_an_env_connection(
@@ -528,7 +524,7 @@ def test_a_crashed_worker_loop_is_logged_and_unhealthy(
 
     with (
         caplog.at_level(logging.ERROR, logger=boot.__name__),
-        TestClient(app) as client,
+        TestClient(app, base_url=LOCAL_BASE_URL) as client,
     ):
         wait_for(
             lambda: True if app.state.worker_task.done() else None,

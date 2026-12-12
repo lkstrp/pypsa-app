@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from typing import TYPE_CHECKING
 
 import pandas as pd
@@ -13,6 +14,7 @@ from recordstats.assets import (
 )
 from recordstats.cache import open_record
 from recordstats.errors import StatisticsQueryError
+from recordstats.operation import energy_unit
 from recordstats.query import StatisticsQuery
 from tests.recordstats.networks import (
     dispatch_network,
@@ -182,3 +184,40 @@ def test_a_bad_regex_that_names_no_carrier_is_refused(
 ) -> None:
     with pytest.raises(StatisticsQueryError, match=field):
         _generators(odd_names, **{field: "b("})
+
+
+@pytest.fixture(scope="module")
+def unit_buses(tmp_path_factory: pytest.TempPathFactory) -> Iterator[RecordReader]:
+    n = timed_network()
+    n.add("Carrier", ["gas", "gas_hp", "AC", "heat"])
+    n.add("Bus", "b0", carrier="gas", unit="MWh_th")
+    n.add("Bus", "b1", carrier="gas_hp", unit="MWh_th")
+    n.add("Bus", "b2", carrier="AC", unit="MWh_el")
+    n.add("Bus", "b3", carrier="heat", unit="MWh_th")
+    path: Path = tmp_path_factory.mktemp("units") / "record"
+    write_record_dir(n, path)
+    with open_record(path) as handle:
+        yield handle
+
+
+def _unit(reader: RecordReader, bus_carrier: str | list[str]) -> str | None:
+    query = StatisticsQuery(
+        metric="supply", networks=["n"], filters={"bus_carrier": bus_carrier}
+    )
+    return energy_unit(prepare(reader, query, ["Generator"], ("carrier",)))
+
+
+def test_the_energy_unit_follows_the_filters_selection(
+    unit_buses: RecordReader,
+) -> None:
+    assert _unit(unit_buses, "gas") == "MWh_th"  # exact, though also a prefix
+    assert _unit(unit_buses, "gas_.*") == "MWh_th"
+    assert _unit(unit_buses, "^(gas|heat)$") == "MWh_th"
+    assert _unit(unit_buses, "a|C") is None  # partial, gas, gas_hp, AC, heat
+    assert _unit(unit_buses, ["AC", "heat"]) is None
+
+
+def test_a_pathological_pattern_returns_quickly(unit_buses: RecordReader) -> None:
+    start = time.monotonic()
+    assert _unit(unit_buses, "(a*)*" * 20) is None
+    assert time.monotonic() - start < 5

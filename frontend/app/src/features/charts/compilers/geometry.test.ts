@@ -49,6 +49,50 @@ describe("compileGeometry", () => {
     expect(option.legend).toBeDefined()
   })
 
+  it("rims each point in ink, and above 300 points with a hairline in the card's ground", () => {
+    const base = fixture("geometry.points")
+    if (base.data.kind !== "geometry") throw new Error("not geometry")
+    const source = base.data.features
+    const rims = (count: number) => {
+      const features = Array.from({ length: count }, (_, i) => source[i % source.length]!)
+      const payload = { ...base, data: { ...base.data, features } } as typeof base
+      const options = compileOptions(payload, false)
+      const { option } = compileChart(payload, options)
+      const styles = seriesOf(option).map((series) => {
+        if (series.type !== "scatter") throw new Error("expected scatter")
+        return series.itemStyle
+      })
+      return { styles, theme: options.palette.theme }
+    }
+    const few = rims(300)
+    for (const style of few.styles) {
+      expect(style).toMatchObject({ borderColor: few.theme.ink, borderWidth: INK.mark })
+    }
+    const many = rims(301)
+    for (const style of many.styles) {
+      expect(style).toMatchObject({ borderColor: many.theme.surface, borderWidth: 0.5 })
+    }
+  })
+
+  it("compiles many points with unique categories in linear time", () => {
+    const payload = fixture("geometry.points")
+    if (payload.data.kind !== "geometry") throw new Error("not geometry")
+    const base = payload.data.features[0].properties as object
+    const N = 20000
+    const features = Array.from({ length: N }, (_, i) => ({
+      type: "Feature" as const,
+      properties: { ...base, cat: `c${i}` },
+      geometry: { type: "Point" as const, coordinates: [i % 180, (i % 80) - 40] },
+    }))
+    const big = { ...payload, data: { ...payload.data, category: "cat", features } }
+    const start = performance.now()
+    const { option } = compileChart(big, compileOptions(big, false))
+    expect(performance.now() - start).toBeLessThan(1500)
+    const series = seriesOf(option)
+    expect(series).toHaveLength(N)
+    expect(series[N - 1]?.name).toBe(`c${N - 1}`)
+  })
+
   it("expands a MultiPoint into one point per part", () => {
     const payload = fixture("geometry.points")
     if (payload.data.kind !== "geometry") throw new Error("not geometry")

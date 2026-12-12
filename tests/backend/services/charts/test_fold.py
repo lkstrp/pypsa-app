@@ -47,6 +47,26 @@ def test_fold_unit() -> None:
     assert other.to_dict() == {"x": 3.0, "y": 3.0}
 
 
+def test_a_store_ranks_by_magnitude_not_its_net() -> None:
+    frame = pd.DataFrame(
+        {"carrier": ["store", "store", "pv"], "value": [100.0, -100.0, 50.0]}
+    )
+    out, _ = fold_series(frame, "carrier", 1)
+    assert set(out["carrier"]) == {"store", "Other"}
+
+
+def test_share_within_keeps_the_main_series_of_a_small_panel() -> None:
+    frame = pd.DataFrame(
+        {
+            "sector": ["big", "big", "small"],
+            "carrier": ["a", "b", "c"],
+            "value": [900.0, 100.0, 1.0],
+        }
+    )
+    out, _ = fold_series(frame, "carrier", 1, share_within="sector")
+    assert set(out["carrier"]) == {"c", "Other"}
+
+
 def test_rank_within_keeps_a_group_that_is_large_in_one_member() -> None:
     frame = pd.DataFrame(
         {

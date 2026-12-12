@@ -346,6 +346,299 @@
         }
       }
     },
+    "/api/feedback": {
+      "post": {
+        "summary": "Post Feedback",
+        "operationId": "post_feedback_api_feedback_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FeedbackIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "type": "object",
+                  "title": "Response Post Feedback Api Feedback Post"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Bearer token given but wrong, or no token configured"
+          },
+          "413": {
+            "description": "Body over 8 MB or an image over 2 MB decoded"
+          },
+          "422": {
+            "description": "Bad shape, content type, base64 or image bytes"
+          },
+          "429": {
+            "description": "Rate limit reached; see the Retry-After header"
+          }
+        }
+      }
+    },
+    "/api/inbox": {
+      "get": {
+        "summary": "List Inbox",
+        "operationId": "list_inbox_api_inbox_get",
+        "parameters": [
+          {
+            "name": "kind",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "bug",
+                    "idea",
+                    "other"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Kind"
+            }
+          },
+          {
+            "name": "service_name",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Service Name"
+            }
+          },
+          {
+            "name": "trusted",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Trusted"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/FeedbackRow"
+                  },
+                  "title": "Response List Inbox Api Inbox Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/inbox/{feedback_id}": {
+      "get": {
+        "summary": "Get Report",
+        "operationId": "get_report_api_inbox__feedback_id__get",
+        "parameters": [
+          {
+            "name": "feedback_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Feedback Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FeedbackDetail"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "summary": "Set Seen",
+        "operationId": "set_seen_api_inbox__feedback_id__patch",
+        "parameters": [
+          {
+            "name": "feedback_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Feedback Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SeenIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FeedbackDetail"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "summary": "Delete Report",
+        "operationId": "delete_report_api_inbox__feedback_id__delete",
+        "parameters": [
+          {
+            "name": "feedback_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Feedback Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/inbox/{feedback_id}/images/{index}": {
+      "get": {
+        "summary": "Get Image",
+        "operationId": "get_image_api_inbox__feedback_id__images__index__get",
+        "parameters": [
+          {
+            "name": "feedback_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Feedback Id"
+            }
+          },
+          {
+            "name": "index",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Index"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/traces": {
       "post": {
         "summary": "Receive Traces",
@@ -1105,6 +1398,45 @@
   },
   "components": {
     "schemas": {
+      "ApiFailure": {
+        "properties": {
+          "at": {
+            "type": "string",
+            "title": "At"
+          },
+          "method": {
+            "type": "string",
+            "title": "Method"
+          },
+          "path": {
+            "type": "string",
+            "title": "Path"
+          },
+          "status": {
+            "type": "integer",
+            "title": "Status"
+          },
+          "request_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Request Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "at",
+          "method",
+          "path",
+          "status"
+        ],
+        "title": "ApiFailure"
+      },
       "AppFingerprint": {
         "properties": {
           "sha": {
@@ -1586,6 +1918,29 @@
         "title": "BatchRow",
         "description": "One batch with the console's state columns and its manifest."
       },
+      "ClientError": {
+        "properties": {
+          "at": {
+            "type": "string",
+            "title": "At"
+          },
+          "kind": {
+            "type": "string",
+            "title": "Kind"
+          },
+          "message": {
+            "type": "string",
+            "title": "Message"
+          }
+        },
+        "type": "object",
+        "required": [
+          "at",
+          "kind",
+          "message"
+        ],
+        "title": "ClientError"
+      },
       "CommitDrift": {
         "properties": {
           "pinned": {
@@ -1619,6 +1974,274 @@
         ],
         "title": "ComposeRequest",
         "description": "One message to post as the acting user."
+      },
+      "FeedbackContext": {
+        "properties": {
+          "service_name": {
+            "type": "string",
+            "title": "Service Name"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "local",
+              "server"
+            ],
+            "title": "Mode"
+          },
+          "app_version": {
+            "type": "string",
+            "title": "App Version"
+          },
+          "route": {
+            "type": "string",
+            "title": "Route"
+          },
+          "user_agent": {
+            "type": "string",
+            "title": "User Agent"
+          },
+          "session_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Session Id"
+          },
+          "user_hash": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[0-9a-f]{32}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User Hash"
+          }
+        },
+        "type": "object",
+        "required": [
+          "service_name",
+          "mode",
+          "app_version",
+          "route",
+          "user_agent"
+        ],
+        "title": "FeedbackContext",
+        "description": "Where a report came from, as the app's client states it."
+      },
+      "FeedbackDetail": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "received_at": {
+            "type": "string",
+            "title": "Received At"
+          },
+          "service_name": {
+            "type": "string",
+            "title": "Service Name"
+          },
+          "trusted": {
+            "type": "boolean",
+            "title": "Trusted"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "bug",
+              "idea",
+              "other"
+            ],
+            "title": "Kind"
+          },
+          "comment": {
+            "type": "string",
+            "title": "Comment"
+          },
+          "contact": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Contact"
+          },
+          "session_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Session Id"
+          },
+          "image_count": {
+            "type": "integer",
+            "title": "Image Count",
+            "default": 0
+          },
+          "seen": {
+            "type": "boolean",
+            "title": "Seen",
+            "default": false
+          },
+          "context": {
+            "$ref": "#/components/schemas/FeedbackContext"
+          },
+          "diagnostics": {
+            "$ref": "#/components/schemas/FeedbackDiagnostics"
+          },
+          "has_spans": {
+            "type": "boolean",
+            "title": "Has Spans",
+            "default": false
+          },
+          "image_urls": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Image Urls"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "received_at",
+          "service_name",
+          "trusted",
+          "kind",
+          "comment",
+          "context",
+          "diagnostics"
+        ],
+        "title": "FeedbackDetail",
+        "description": "A full report; `has_spans` says whether the session link resolves."
+      },
+      "FeedbackDiagnostics": {
+        "properties": {
+          "client_errors": {
+            "items": {
+              "$ref": "#/components/schemas/ClientError"
+            },
+            "type": "array",
+            "maxItems": 50,
+            "title": "Client Errors"
+          },
+          "api_failures": {
+            "items": {
+              "$ref": "#/components/schemas/ApiFailure"
+            },
+            "type": "array",
+            "maxItems": 50,
+            "title": "Api Failures"
+          },
+          "snapshot": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Snapshot"
+          }
+        },
+        "type": "object",
+        "title": "FeedbackDiagnostics"
+      },
+      "FeedbackRow": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "received_at": {
+            "type": "string",
+            "title": "Received At"
+          },
+          "service_name": {
+            "type": "string",
+            "title": "Service Name"
+          },
+          "trusted": {
+            "type": "boolean",
+            "title": "Trusted"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "bug",
+              "idea",
+              "other"
+            ],
+            "title": "Kind"
+          },
+          "comment": {
+            "type": "string",
+            "title": "Comment"
+          },
+          "contact": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Contact"
+          },
+          "session_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Session Id"
+          },
+          "image_count": {
+            "type": "integer",
+            "title": "Image Count",
+            "default": 0
+          },
+          "seen": {
+            "type": "boolean",
+            "title": "Seen",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "received_at",
+          "service_name",
+          "trusted",
+          "kind",
+          "comment"
+        ],
+        "title": "FeedbackRow",
+        "description": "A report as the inbox list shows it."
       },
       "HTTPValidationError": {
         "properties": {
@@ -1881,6 +2504,19 @@
         ],
         "title": "PromptDocument",
         "description": "The turn's first model request, reconstructed as a deterministic document."
+      },
+      "SeenIn": {
+        "properties": {
+          "seen": {
+            "type": "boolean",
+            "title": "Seen"
+          }
+        },
+        "type": "object",
+        "required": [
+          "seen"
+        ],
+        "title": "SeenIn"
       },
       "SessionArtifact": {
         "properties": {
@@ -3169,6 +3805,88 @@
           "type"
         ],
         "title": "ValidationError"
+      },
+      "FeedbackImage": {
+        "description": "One screenshot: base64 `data`, decoded by the route.",
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "media_type": {
+            "enum": [
+              "image/png",
+              "image/jpeg"
+            ],
+            "title": "Media Type",
+            "type": "string"
+          },
+          "data": {
+            "title": "Data",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "media_type",
+          "data"
+        ],
+        "title": "FeedbackImage",
+        "type": "object"
+      },
+      "FeedbackIn": {
+        "description": "The body of `POST /api/feedback`.",
+        "properties": {
+          "kind": {
+            "enum": [
+              "bug",
+              "idea",
+              "other"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "comment": {
+            "maxLength": 4000,
+            "minLength": 1,
+            "title": "Comment",
+            "type": "string"
+          },
+          "contact": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Contact"
+          },
+          "context": {
+            "$ref": "#/components/schemas/FeedbackContext"
+          },
+          "diagnostics": {
+            "$ref": "#/components/schemas/FeedbackDiagnostics"
+          },
+          "images": {
+            "items": {
+              "$ref": "#/components/schemas/FeedbackImage"
+            },
+            "maxItems": 3,
+            "title": "Images",
+            "type": "array"
+          }
+        },
+        "required": [
+          "kind",
+          "comment",
+          "context"
+        ],
+        "title": "FeedbackIn",
+        "type": "object"
       }
     }
   }

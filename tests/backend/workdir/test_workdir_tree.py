@@ -568,6 +568,33 @@ def test_write_creates_parents_and_reports_the_entry(store_env) -> None:
     assert written.read_bytes() == b"abcd"
 
 
+def test_write_breaks_a_hardlink_instead_of_rewriting_its_sibling(store_env) -> None:
+    _db, _user, project = store_env
+    write_workdir_file(project, "bin/a.sh", [b"same"], max_bytes=100)
+    root = project_dir(project)
+    (root / "bin" / "b.sh").hardlink_to(root / "bin" / "a.sh")
+
+    write_workdir_file(project, "bin/a.sh", [b"edited"], max_bytes=100)
+
+    assert (root / "bin" / "a.sh").read_bytes() == b"edited"
+    assert (root / "bin" / "b.sh").read_bytes() == b"same"
+
+
+def test_write_keeps_the_mode_of_an_executable_hardlinked_file(store_env) -> None:
+    _db, _user, project = store_env
+    write_workdir_file(project, "bin/a.sh", [b"same"], max_bytes=100)
+    root = project_dir(project)
+    (root / "bin" / "a.sh").chmod(0o755)
+    (root / "bin" / "b.sh").hardlink_to(root / "bin" / "a.sh")
+
+    write_workdir_file(project, "bin/a.sh", [b"edited"], max_bytes=100)
+
+    assert (root / "bin" / "a.sh").read_bytes() == b"edited"
+    assert (root / "bin" / "a.sh").stat().st_mode & 0o777 == 0o755
+    assert (root / "bin" / "b.sh").read_bytes() == b"same"
+    assert (root / "bin" / "b.sh").stat().st_mode & 0o777 == 0o755
+
+
 def test_write_accepts_a_networks_key_as_repo_content(store_env) -> None:
     _db, _user, project = store_env
 
@@ -786,16 +813,13 @@ def test_a_directory_archive_walk_fetches_and_keeps_a_dangling_tier_link(
     ]
 
 
-def test_a_peek_walk_keeps_a_dangling_tier_link_without_fetching(
-    lazy_world, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    from pypsa_app.backend.services.projects import files
-
+def test_a_walk_without_fetch_keeps_a_dangling_tier_link(lazy_world) -> None:
     project, _hub = lazy_world
 
-    (state,) = files._hub_states(project, "results", files.on_hub(project, "results"))
+    listed = tree.walk_visible(project, "results", fetch=False)
 
-    assert (state.path, state.state, state.size) == ("results/big.nc", "present", 500)
+    assert [rel for rel, _target in listed] == ["big.nc"]
+    assert not (project_dir(project) / "results/big.nc").exists()
 
 
 def test_the_network_sniff_fetches_a_dangling_tier_link(lazy_world) -> None:
@@ -834,3 +858,71 @@ def test_settle_counts_a_dangling_tier_link_present_without_fetching(
     project, _hub = lazy_world
 
     assert settle._is_file(project, "results/big.nc") is True
+
+
+@pytest.fixture
+def ssh_site(store_env, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """A local-mode project over one slurm-ssh backend, a link to `digest` dangling."""
+    import hashlib
+
+    if shutil.which("rsync") is None:
+        pytest.skip("rsync is not installed")
+
+    import yaml
+
+    from pypsa_app.backend.services.projects import publish  # noqa: F401
+    from tests.support.runner import build_slurm_transport
+
+    _db, _user, project = store_env
+    _transport, spec = build_slurm_transport(tmp_path, monkeypatch)
+    backends = tmp_path / "backends.yaml"
+    backends.write_text(yaml.safe_dump({"backends": [spec.model_dump()]}))
+    settings_override(backends_file=str(backends))
+    data = b"held on the cluster"
+    digest = hashlib.sha256(data).hexdigest()
+    site = tmp_path / "remote" / ".cache" / "objects" / digest[:2] / digest
+    site.parent.mkdir(parents=True)
+    site.write_bytes(data)
+    link = project_dir(project) / "resources/big.nc"
+    link.parent.mkdir(parents=True, exist_ok=True)
+    link.symlink_to(Path(tier_root(str(store_dir()))) / "objects" / digest[:2] / digest)
+    return project, link, site, tmp_path / "shims", data
+
+
+@pytest.mark.parametrize("settings_overrides", [{"mode": "local"}])
+def test_a_dangling_retrieved_link_opens_through_the_cluster_that_holds_it(
+    ssh_site,
+) -> None:
+    project, link, _site, _shims, data = ssh_site
+
+    path = resolve_visible(project, "resources/big.nc", must_exist=True, fetch=True)
+
+    assert path.read_bytes() == data
+    assert link.read_bytes() == data
+
+
+@pytest.mark.parametrize("settings_overrides", [{"mode": "local"}])
+def test_an_unreachable_cluster_asks_to_wait_and_keeps_the_link(ssh_site) -> None:
+    from pypsa_app.backend.errors import UnavailableError
+
+    project, link, _site, shims, _data = ssh_site
+    (shims / "ssh").write_text("#!/bin/bash\necho refused >&2\nexit 255\n")
+
+    with pytest.raises(UnavailableError, match="open it again once the cluster"):
+        resolve_visible(project, "resources/big.nc", must_exist=True, fetch=True)
+
+    assert link.is_symlink()
+
+
+@pytest.mark.parametrize("settings_overrides", [{"mode": "local"}])
+def test_a_blob_gone_from_the_cluster_drops_its_link(ssh_site) -> None:
+    from pypsa_app.backend.errors import BlobGoneError
+
+    project, link, site, _shims, _data = ssh_site
+    site.unlink()
+
+    with pytest.raises(BlobGoneError, match="next run retrieves it again"):
+        resolve_visible(project, "resources/big.nc", must_exist=True, fetch=True)
+
+    assert not link.is_symlink()
+    assert "big.nc" not in {e.name for e in list_workdir(project, "resources")}

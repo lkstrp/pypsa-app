@@ -7,6 +7,7 @@ and `.env`) on top. No setting is env-only by mode. Each field carries a `scope`
 """
 
 import logging
+import os
 import types
 import typing
 import urllib.parse
@@ -24,7 +25,14 @@ from pydantic import (
     ValidationError,
     model_validator,
 )
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic.fields import FieldInfo
+from pydantic_settings import (
+    BaseSettings,
+    DotEnvSettingsSource,
+    EnvSettingsSource,
+    PydanticBaseSettingsSource,
+    SettingsConfigDict,
+)
 
 from knowledge import KnowledgeError, Registry, default_root
 
@@ -36,6 +44,10 @@ SESSION_COOKIE_NAME = "pypsa_session"
 # Sentinel value: when database_url equals this, it is derived from data_dir.
 DERIVED_DATABASE_URL = "__derived_from_data_dir__"
 
+
+# Host names local mode always answers; a wildcard bind adds nothing to them.
+LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "[::1]"})
+WILDCARD_HOSTS = frozenset({"0.0.0.0", "[::]"})  # noqa: S104 names, not a bind
 
 Scope = Literal["both", "server", "local"]
 SCOPES: tuple[Scope, ...] = ("both", "server", "local")
@@ -61,6 +73,40 @@ AGENT_LIMIT_DEFAULTS: dict[str, dict[str, int]] = {
 }
 
 
+FEEDBACK_SINK_LOCAL_DEFAULT = "https://testbench.pypsa.org/api/feedback"
+
+
+def _feedback_sink_default(data: dict[str, Any]) -> str | None:
+    """Local mode reports to the public console, server mode to nobody."""
+    return FEEDBACK_SINK_LOCAL_DEFAULT if data["mode"] == "local" else None
+
+
+class _EmptyFeedbackSink(PydanticBaseSettingsSource):
+    """Keeps an empty FEEDBACK_SINK that `env_ignore_empty` would drop.
+
+    `source` reads the same env or dotenv files with empties kept; only an
+    empty feedback_sink is passed on, so it beats the mode default.
+    """
+
+    def __init__(
+        self,
+        settings_cls: type[BaseSettings],
+        source: EnvSettingsSource,
+    ) -> None:
+        super().__init__(settings_cls)
+        self._empty = source.env_vars.get("feedback_sink") == ""
+
+    def get_field_value(
+        self,
+        field: FieldInfo,  # noqa: ARG002
+        field_name: str,
+    ) -> tuple[Any, str, bool]:
+        return None, field_name, False
+
+    def __call__(self) -> dict[str, Any]:
+        return {"feedback_sink": ""} if self._empty else {}
+
+
 def _limit_default(name: str) -> Any:
     """Default factory returning the limit for the validated mode."""
     return lambda data: AGENT_LIMIT_DEFAULTS[data["mode"]][name]
@@ -74,9 +120,9 @@ JobKind = Literal[
     "settle",
     "delivery",
     "reconcile",
-    "fill",
     "publish",
     "proposal",
+    "stop",
 ]
 JOB_KINDS: tuple[JobKind, ...] = (
     "run",
@@ -85,9 +131,9 @@ JOB_KINDS: tuple[JobKind, ...] = (
     "settle",
     "delivery",
     "reconcile",
-    "fill",
     "publish",
     "proposal",
+    "stop",
 )
 # The lanes an operator names in WORKER_KINDS and caps, each job kind counts under one.
 Capacity = Literal["run", "task", "turn"]
@@ -129,6 +175,33 @@ class Settings(BaseSettings):
         frozen=True,
     )
 
+    @classmethod
+    def settings_customise_sources(
+        cls,
+        settings_cls: type[BaseSettings],
+        init_settings: PydanticBaseSettingsSource,
+        env_settings: PydanticBaseSettingsSource,
+        dotenv_settings: PydanticBaseSettingsSource,
+        file_secret_settings: PydanticBaseSettingsSource,
+    ) -> tuple[PydanticBaseSettingsSource, ...]:
+        """Keep an empty FEEDBACK_SINK: it turns feedback off."""
+        env_file = cast("DotEnvSettingsSource", dotenv_settings).env_file
+        return (
+            init_settings,
+            env_settings,
+            _EmptyFeedbackSink(
+                settings_cls, EnvSettingsSource(settings_cls, env_ignore_empty=False)
+            ),
+            dotenv_settings,
+            _EmptyFeedbackSink(
+                settings_cls,
+                DotEnvSettingsSource(
+                    settings_cls, env_file=env_file, env_ignore_empty=False
+                ),
+            ),
+            file_secret_settings,
+        )
+
     # Application
     mode: Literal["local", "server"] = Field(
         default="local",
@@ -160,6 +233,18 @@ class Settings(BaseSettings):
         json_schema_extra={
             "scope": "server",
             "editable": "live",
+            "category": "Application",
+        },
+    )
+    bind_host: str | None = Field(
+        default=None,
+        description=(
+            "Host the CLI bound to, set by `--host`. Local mode also accepts "
+            "requests addressed to it, unless it is a wildcard."
+        ),
+        json_schema_extra={
+            "scope": "local",
+            "editable": "boot",
             "category": "Application",
         },
     )
@@ -195,60 +280,21 @@ class Settings(BaseSettings):
             "compute backends. Defaults to a directory inside data_dir."
         ),
         json_schema_extra={
-            "scope": "server",
-            "editable": "live",
-            "category": "Application",
-        },
-    )
-
-    files_index_hash_budget: float = Field(
-        default=30.0,
-        ge=0,
-        description=(
-            "Seconds a collect may spend hashing files on a compute backend while "
-            "indexing its mirror. Files left unhashed are hashed on first fetch."
-        ),
-        json_schema_extra={
             "scope": "both",
             "editable": "live",
             "category": "Application",
         },
     )
 
-    files_claim_wait: float = Field(
-        default=30.0,
-        ge=0,
+    osm_tiles_url: str = Field(
+        default="https://tiles.openfreemap.org/planet/20261004_113936_pt",
         description=(
-            "Seconds a request waits for another request's fetch of the same file "
-            "before it answers that the file is remote."
-        ),
-        json_schema_extra={
-            "scope": "both",
-            "editable": "live",
-            "category": "Application",
-        },
-    )
-
-    files_inline_fetch_mib: int = Field(
-        default=256,
-        ge=0,
-        description=(
-            "Largest total size in MiB of backend-only files a request fetches "
-            "inline. A larger request answers that the files are remote."
-        ),
-        json_schema_extra={
-            "scope": "both",
-            "editable": "live",
-            "category": "Application",
-        },
-    )
-
-    files_fetch_cap_mib: int = Field(
-        default=20480,
-        ge=0,
-        description=(
-            "Hard cap in MiB on the total size of backend-only files one request may "
-            "bring to the hub. A larger request answers too large."
+            "Vector tile build (OpenMapTiles schema, `{z}/{x}/{y}.pbf` under it) "
+            "the chart maps draw their water, roads, borders and towns from, "
+            "fetched by the server and kept under the data dir. Pinned so a "
+            "chart renders the same twice. Empty or `none` draws the maps "
+            "without that context and makes no request, for a deployment "
+            "without egress."
         ),
         json_schema_extra={
             "scope": "both",
@@ -410,6 +456,34 @@ class Settings(BaseSettings):
         },
     )
 
+    feedback_sink: str | None = Field(
+        default_factory=_feedback_sink_default,
+        description=(
+            "URL of the console feedback route the Send feedback dialog relays "
+            "to. Local mode defaults to the public console; server mode has no "
+            "default. Empty turns feedback off."
+        ),
+        json_schema_extra={
+            "scope": "both",
+            "editable": "boot",
+            "category": "Observability",
+        },
+    )
+    feedback_sink_token: SecretStr | None = Field(
+        default=None,
+        description=(
+            "Bearer token sent to the feedback sink. Falls back to the "
+            "Authorization entry of OTEL_EXPORTER_OTLP_HEADERS when "
+            "FEEDBACK_SINK is set explicitly."
+        ),
+        json_schema_extra={
+            "secret": True,
+            "scope": "both",
+            "editable": "boot",
+            "category": "Observability",
+        },
+    )
+
     @model_validator(mode="after")
     def check_telemetry_salt(self) -> Self:
         salt = self.telemetry_salt
@@ -480,6 +554,19 @@ class Settings(BaseSettings):
         description=(
             "Require admin approval before a self-registered account can sign "
             "in. Off activates new accounts immediately."
+        ),
+        json_schema_extra={
+            "scope": "server",
+            "editable": "live",
+            "category": "Authentication",
+            "depends_on": "auth_registration_enabled",
+        },
+    )
+    auth_registration_verify_email: bool = Field(
+        default=True,
+        description=(
+            "Require a self-registering user to confirm their email address "
+            "before the account is created. Needs SMTP (SMTP_HOST)."
         ),
         json_schema_extra={
             "scope": "server",
@@ -601,14 +688,56 @@ class Settings(BaseSettings):
         return self.mode == "server"
 
     @property
+    def allowed_hosts(self) -> frozenset[str] | None:
+        """Host names local mode answers, or None in server mode (no check).
+
+        IPv6 names are bracketed, as they appear in a Host header.
+        """
+        if self.mode != "local":
+            return None
+        hosts = set(LOOPBACK_HOSTS)
+        bind = (self.bind_host or "").strip().lower()
+        if bind and not bind.startswith("[") and ":" in bind:
+            bind = f"[{bind}]"
+        if bind and bind not in WILDCARD_HOSTS:
+            hosts.add(bind)
+        return frozenset(hosts)
+
+    @property
     def local_files_enabled(self) -> bool:
         """The app may browse and register directories on the user's disk."""
         return self.mode == "local"
 
     @property
-    def feedback_inbox_enabled(self) -> bool:
-        """The app stores feedback and turn ratings."""
+    def feedback_enabled(self) -> bool:
+        """Feedback is relayed to a sink; an empty sink turns it off."""
+        return bool(self.feedback_sink)
+
+    @property
+    def feedback_pseudonymized(self) -> bool:
+        """The relay hashes the user and drops the transcript snapshot."""
         return self.mode == "server"
+
+    @property
+    def feedback_sink_bearer(self) -> str | None:
+        """Bearer for the sink: the token, else the OTLP Authorization header.
+
+        The OTLP fallback needs an explicitly set sink, so the default public
+        console never receives a bearer meant for the user's own collector.
+        """
+        if self.feedback_sink_token is not None:
+            token = self.feedback_sink_token.get_secret_value()
+            if token:
+                return token
+        if "feedback_sink" not in self.model_fields_set:
+            return None
+        for entry in os.environ.get("OTEL_EXPORTER_OTLP_HEADERS", "").split(","):
+            name, _, value = entry.partition("=")
+            if name.strip().lower() == "authorization":
+                scheme, _, token = urllib.parse.unquote(value.strip()).partition(" ")
+                if scheme.lower() == "bearer" and token.strip():
+                    return token.strip()
+        return None
 
     @property
     def oidc_enabled(self) -> bool:
@@ -631,6 +760,19 @@ class Settings(BaseSettings):
     max_upload_size_mb: int = Field(
         default=2000,
         description="Maximum network file upload size in megabytes",
+        json_schema_extra={
+            "scope": "server",
+            "editable": "live",
+            "category": "Networks",
+        },
+    )
+    network_import_timeout: int = Field(
+        default=1800,
+        ge=60,
+        description=(
+            "Seconds a network import from a URL may take in total "
+            "before it is abandoned"
+        ),
         json_schema_extra={
             "scope": "server",
             "editable": "live",
@@ -849,6 +991,71 @@ class Settings(BaseSettings):
             "shared content store when someone opens it. Smaller files and "
             "git-tracked files are fetched up front."
         ),
+        json_schema_extra={"scope": "both", "editable": "live", "category": "Runs"},
+    )
+    store_retention_runs: int = Field(
+        default=10,
+        ge=0,
+        description=(
+            "Run snapshots kept per project by the collector, newest first. "
+            "Only run versions count."
+        ),
+        json_schema_extra={"scope": "server", "editable": "live", "category": "Runs"},
+    )
+    store_retention_days: int = Field(
+        default=30,
+        ge=0,
+        description=(
+            "Days the collector keeps a turn, upload, write or backfill snapshot."
+        ),
+        json_schema_extra={"scope": "server", "editable": "live", "category": "Runs"},
+    )
+    store_cache_cap_bytes: int | None = Field(
+        default=None,
+        ge=0,
+        description=(
+            "Cap in bytes on the shared output cache, counted over pointer file "
+            "sizes. The collector drops least recently used entries above it. "
+            "Unset keeps the cache unbounded."
+        ),
+        json_schema_extra={"scope": "server", "editable": "live", "category": "Runs"},
+    )
+    store_gc_grace_seconds: int = Field(
+        default=86400,
+        ge=0,
+        description=(
+            "Seconds a blob stays unreachable, and its bucket object older, "
+            "before the collector deletes it."
+        ),
+        json_schema_extra={"scope": "server", "editable": "live", "category": "Runs"},
+    )
+    store_gc_interval_seconds: int = Field(
+        default=3600,
+        ge=0,
+        description=("Minimum seconds between collector passes."),
+        json_schema_extra={"scope": "server", "editable": "live", "category": "Runs"},
+    )
+    store_site_cap_bytes: int | None = Field(
+        default=None,
+        ge=0,
+        description=(
+            "Cap in bytes on a site tier, enforced by the hub sweep. Unset "
+            "keeps it unbounded."
+        ),
+        json_schema_extra={"scope": "server", "editable": "live", "category": "Runs"},
+    )
+    store_site_idle_days: int = Field(
+        default=14,
+        ge=1,
+        description=(
+            "Days an unused site tier object or environment survives the hub sweep."
+        ),
+        json_schema_extra={"scope": "server", "editable": "live", "category": "Runs"},
+    )
+    store_sweep_interval_seconds: int = Field(
+        default=3600,
+        ge=0,
+        description=("Minimum seconds between hub site sweeps."),
         json_schema_extra={"scope": "server", "editable": "live", "category": "Runs"},
     )
     run_token_grace: int = Field(
@@ -866,7 +1073,7 @@ class Settings(BaseSettings):
             "the one way to keep paths out of the store."
         ),
         json_schema_extra={
-            "scope": "server",
+            "scope": "both",
             "editable": "restart",
             "category": "Runs",
         },
@@ -1238,7 +1445,8 @@ class Settings(BaseSettings):
         ge=0,
         description=(
             "Price of one exec-host cpu-hour in the billing currency, for run VMs, "
-            "tool calls and dry runs alike."
+            "tool calls and dry runs alike. Run VMs are billed on their CPU count "
+            "times the wall-clock span from launch to the exit the worker sees."
         ),
         json_schema_extra={"scope": "both", "category": "Billing", "editable": "live"},
     )
@@ -1318,21 +1526,47 @@ class Settings(BaseSettings):
             raise ValueError(msg)
         return self
 
-    def _check_upstream_url(self) -> None:
-        """Accept an https URL, or http for a loopback host, as the plugin does."""
-        if not self.upstream_url:
-            return
-        parsed = urllib.parse.urlparse(self.upstream_url)
-        host = parsed.hostname
-        loopback = host in {"localhost", "127.0.0.1", "::1"}
-        if not host or not (
-            parsed.scheme == "https" or (parsed.scheme == "http" and loopback)
-        ):
+    @model_validator(mode="after")
+    def validate_osm_tiles_url(self) -> Self:
+        """Accept empty, `none` or an http(s) URL with a host and a valid port."""
+        url = self.osm_tiles_url.strip()
+        if url.lower() in ("", "none"):
+            return self
+        parsed = urllib.parse.urlparse(url)
+        try:
+            parsed.port  # noqa: B018 - raises on a malformed port
+        except ValueError:
+            parsed = parsed._replace(scheme="")
+        if parsed.scheme not in ("http", "https") or not parsed.hostname:
             msg = (
-                f"UPSTREAM_URL {self.upstream_url!r} must be an https:// URL "
-                "with a host, or http:// for a loopback host"
+                f"OSM_TILES_URL {self.osm_tiles_url!r} must be an http(s):// URL "
+                "with a host, or empty or none"
             )
             raise ValueError(msg)
+        return self
+
+    def _check_https_urls(self) -> None:
+        """Accept an https URL, or http for a loopback host, as the plugin does.
+
+        The feedback sink gets the same rule since the relay sends it a bearer.
+        """
+        for name, url in (
+            ("UPSTREAM_URL", self.upstream_url),
+            ("FEEDBACK_SINK", self.feedback_sink),
+        ):
+            if not url:
+                continue
+            parsed = urllib.parse.urlparse(url)
+            host = parsed.hostname
+            loopback = host in {"localhost", "127.0.0.1", "::1"}
+            if not host or not (
+                parsed.scheme == "https" or (parsed.scheme == "http" and loopback)
+            ):
+                msg = (
+                    f"{name} {url!r} must be an https:// URL "
+                    "with a host, or http:// for a loopback host"
+                )
+                raise ValueError(msg)
 
     @model_validator(mode="after")
     def refuse_retired_names(self) -> Self:
@@ -1353,7 +1587,7 @@ class Settings(BaseSettings):
             if scope not in ("both", self.mode):
                 msg = f"{field.upper()} is a {scope}-mode setting and MODE={self.mode}"
                 raise ValueError(msg)
-        self._check_upstream_url()
+        self._check_https_urls()
         return self
 
     @model_validator(mode="after")
@@ -1587,6 +1821,32 @@ def boot_base() -> Settings:
     return instance
 
 
+# The fields `registration_verification_problem` reads.
+REGISTRATION_VERIFICATION_FIELDS = frozenset(
+    {"auth_registration_enabled", "auth_registration_verify_email", "smtp_host"}
+)
+
+
+def registration_verification_problem(instance: Settings) -> str | None:
+    """Why verified self-registration cannot send its links, None when it can.
+
+    Not a model validator: SMTP may come from a stored override, so only the
+    layered settings can tell.
+    """
+    if (
+        instance.mode == "server"
+        and instance.auth_registration_enabled
+        and instance.auth_registration_verify_email
+        and not instance.smtp_enabled
+    ):
+        return (
+            "AUTH_REGISTRATION_ENABLED with AUTH_REGISTRATION_VERIFY_EMAIL "
+            "requires SMTP_HOST to be set; configure SMTP or turn "
+            "AUTH_REGISTRATION_VERIFY_EMAIL off"
+        )
+    return None
+
+
 def _base_mode(base: Mapping[str, Any]) -> Literal["local", "server"]:
     default = Settings.model_fields["mode"].get_default()
     return cast("Literal['local', 'server']", base.get("mode", default))
@@ -1667,6 +1927,9 @@ def install_layered(overrides: Mapping[str, Any], *, at_boot: bool) -> Settings:
         _boot_restart = {
             k: v for k, v in applied.items() if FIELD_EDITABLE[k] == "restart"
         }
+        problem = registration_verification_problem(instance)
+        if problem is not None:
+            logger.error("Self-registration is refused until fixed: %s", problem)
     return instance
 
 

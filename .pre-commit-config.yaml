@@ -7,6 +7,8 @@ repos:
   - id: trailing-whitespace
   - id: end-of-file-fixer
   - id: check-yaml
+    # Compose's !override and !reset tags are not plain YAML.
+    exclude: ^compose/compose\.slurm-local\.yaml$
   - id: check-json
     # JSONC by design (tsconfig comments, oxlint's schema allows them too).
     exclude: ^(frontend/app|tools/testbench/frontend)/(tsconfig\.(node|app)\.json|\.oxlintrc(\.fixtures)?\.json)$
@@ -89,12 +91,6 @@ repos:
     language: system
     files: ^(src/pypsa_app/backend/settings\.py|tools/generate_settings_docs\.py)$
     pass_filenames: false
-  - id: generate-architecture-docs
-    name: architecture docs are current
-    entry: uv run --no-sync python tools/generate_architecture_docs.py
-    language: system
-    pass_filenames: false
-    files: ^(src/(pypsa_app|knowledge|runner|recordstats)/.*\.py|frontend/app/src/features/[^/]+/index\.ts|tests/structure/[^/]+\.py|tools/generate_architecture_docs\.py|pyproject\.toml)$
   - id: dump-openapi
     name: openapi.json is current
     entry: uv run --no-sync python tools/dump_openapi.py

@@ -16,7 +16,6 @@ from pypsa_app.backend.schemas.agent import (
 )
 from pypsa_app.backend.schemas.cost import CostBlock
 from pypsa_app.backend.schemas.session_events import MessageFrame, SessionFrame
-from pypsa_app.backend.services.agent.feedback import ratings_for_session
 from pypsa_app.backend.services.agent.monitors import active_monitors
 from pypsa_app.backend.services.agent.versions import active_messages, version_fields
 from pypsa_app.backend.services.metering import message_costs, prices, session_cost
@@ -27,7 +26,7 @@ if TYPE_CHECKING:
 
     from sqlalchemy.orm import Session
 
-    from pypsa_app.backend.models import AgentSession, User
+    from pypsa_app.backend.models import AgentSession
     from pypsa_app.backend.services.agent.session_log import SessionLog
 
 
@@ -53,7 +52,7 @@ def _total_tokens(db: Session, session_id: uuid.UUID) -> int | None:
     return None if total is None else int(total)
 
 
-def _view_fields(db: Session, user: User, session: AgentSession) -> dict[str, Any]:
+def _view_fields(db: Session, session: AgentSession) -> dict[str, Any]:
     db.refresh(session)
     return {
         "id": session.id,
@@ -66,28 +65,25 @@ def _view_fields(db: Session, user: User, session: AgentSession) -> dict[str, An
         "created_at": session.created_at,
         "updated_at": session.updated_at,
         "monitors": active_monitors(db, [session.id]).get(session.id, []),
-        "messages": message_responses(db, user, session),
+        "messages": message_responses(db, session),
         "total_tokens": _total_tokens(db, session.id),
         "cost": CostBlock.model_validate(asdict(session_cost(db, session.id))),
     }
 
 
 async def session_view(
-    log: SessionLog, db: Session, user: User, session: AgentSession
+    log: SessionLog, db: Session, session: AgentSession
 ) -> AgentSessionView:
     """One session in full. The log head is read before the rows, and the session
     row is refreshed with them, so every frame at or below ``seq`` is already in
     the view; later ones may repeat, idempotently."""
     seq = await log.head(session.id)
-    fields = await run_in_threadpool(_view_fields, db, user, session)
+    fields = await run_in_threadpool(_view_fields, db, session)
     return AgentSessionView(**fields, seq=seq)
 
 
-def message_responses(
-    db: Session, user: User, session: AgentSession
-) -> list[AgentMessageResponse]:
-    """The session's messages, each carrying the caller's own rating if any."""
-    ratings = ratings_for_session(db, user, session.id)
+def message_responses(db: Session, session: AgentSession) -> list[AgentMessageResponse]:
+    """The session's messages, with cost and version fields."""
     versions = version_fields(session)
     rows = active_messages(session)
     costs = message_costs(db, [m.id for m in rows]) if prices.any_priced() else {}
@@ -95,7 +91,6 @@ def message_responses(
     for message in rows:
         response = AgentMessageResponse.model_validate(message)
         response.cost = costs.get(message.id)
-        response.rating = ratings.get(message.id)
         if message.id in versions:
             response.version_index, response.version_count = versions[message.id]
         responses.append(response)

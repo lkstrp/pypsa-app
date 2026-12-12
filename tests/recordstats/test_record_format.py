@@ -16,6 +16,8 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import pandas as pd
+import pyarrow as pa
+import pyarrow.parquet as pq
 import pypsa
 import pytest
 
@@ -29,6 +31,7 @@ from recordstats.record import (
     record_name,
 )
 from recordstats.views import LONG_COLUMNS
+from tests.recordstats.fixtures import _scigrid
 from tests.recordstats.networks import (
     dispatch_network,
     solved,
@@ -39,8 +42,6 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
 EUR_MINI = Path(__file__).parents[1] / "fixtures" / "networks" / "eur_mini.nc"
-
-SCIGRID_SEED = Path(__file__).parents[2] / "scripts" / "seed-networks" / "scigrid-de.nc"
 
 
 def _record(n: pypsa.Network, tmp_path: Path) -> Path:
@@ -204,8 +205,18 @@ def test_eur_mini_imports_with_the_names_pypsa_gives_on_load(tmp_path: Path) -> 
     assert list(load_network(path).buses.index) == list(n.buses.index)
 
 
-def test_the_committed_scigrid_seed_round_trips(tmp_path: Path) -> None:
-    n = pypsa.Network(SCIGRID_SEED)
+def test_a_solved_scigrid_network_round_trips(tmp_path: Path) -> None:
+    n = _scigrid()
+    # The example reuses bus names for lines, loads and transformers, which a record
+    # rejects as labels claimed by more than one category.
+    for component in ("Line", "Load", "Transformer"):
+        c = n.components[component]
+        suffix = f"-{component}"
+        c.static = c.static.rename(index=lambda name, suffix=suffix: f"{name}{suffix}")
+        for attr, frame in c.dynamic.items():
+            c.dynamic[attr] = frame.rename(
+                columns=lambda name, suffix=suffix: f"{name}{suffix}"
+            )
     path = _record(n, tmp_path)
 
     back = load_network(path)
@@ -424,3 +435,32 @@ def test_descriptions_pass_through_the_reader(tmp_path: Path) -> None:
     assert component == registry.description
     assert missing is None
     assert bus.description
+
+
+def _duplicate_first_row(parquet: Path) -> None:
+    table = pq.read_table(parquet)
+    pq.write_table(pa.concat_tables([table, table.slice(0, 1)]), parquet)
+
+
+def test_a_duplicate_static_row_is_refused_naming_the_table(tmp_path: Path) -> None:
+    n = _sited()
+    n.buses["v_nom"] = 110.0
+    path = _record(n, tmp_path)
+    _duplicate_first_row(path / "attributes" / "v_nom.parquet")
+
+    with (
+        open_record(path) as reader,
+        pytest.raises(CorruptRecordError, match="v_nom"),
+    ):
+        reader.query(f"SELECT * FROM {reader.static_view('Bus')}")
+
+
+def test_a_duplicate_snapshot_weighting_row_is_refused(tmp_path: Path) -> None:
+    path = _record(_sited(), tmp_path)
+    _duplicate_first_row(path / "attributes" / "snapshot_weighting_generators.parquet")
+
+    with (
+        open_record(path) as reader,
+        pytest.raises(CorruptRecordError, match="snapshot_weighting_generators"),
+    ):
+        reader.query(f"SELECT * FROM {reader.snapshot_weightings}")

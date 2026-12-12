@@ -32,6 +32,11 @@ SOURCE_ROOT = Path(__file__).resolve().parent.parent
 # Poll interval and give-up timeout before opening the browser.
 BROWSER_POLL_SECONDS = 0.25
 BROWSER_READY_TIMEOUT = 30.0
+WILDCARD_BINDS = frozenset({"0.0.0.0", "::"})  # noqa: S104 names, not a bind
+WILDCARD_WARNING = (
+    "Local mode accepts only localhost, 127.0.0.1 and [::1] as hostnames; "
+    "LAN clients get a 400. Use server mode for network access."
+)
 
 _INFO_ENV_KEYS = ("DATA_DIR", "DATABASE_URL", "REDIS_URL")
 
@@ -158,6 +163,12 @@ def serve(
         host = "0.0.0.0" if public else "127.0.0.1"  # noqa: S104
 
     url = f"http://{host}:{port}/"
+    if not public:
+        # LocalHostMiddleware also accepts requests addressed to this bind.
+        os.environ["BIND_HOST"] = host
+        if host in WILDCARD_BINDS:
+            click.echo(WILDCARD_WARNING, err=True)
+            url = f"http://localhost:{port}/"
     click.echo(f"   App: {url}")
     click.echo(f"   API docs: {url}docs")
     click.echo(f"\n   Database: {_redact_url(app_settings.database_url)}")
@@ -416,6 +427,35 @@ def publish_all() -> None:
     if failed:
         msg = f"{failed} of {len(projects)} projects failed"
         raise click.ClickException(msg)
+
+
+@manage.command("reindex")
+def reindex_cmd() -> None:
+    """Rebuild cache pointers and snapshot versions from the bucket (server mode)."""
+    from pypsa_app.backend.database import new_session  # noqa: PLC0415
+    from pypsa_app.backend.errors import ConflictError  # noqa: PLC0415
+    from pypsa_app.backend.services.store import access, reindex  # noqa: PLC0415
+    from pypsa_app.backend.settings import settings  # noqa: PLC0415
+
+    if not settings.store_bucket_enabled:
+        msg = "reindex needs MODE=server"
+        raise click.UsageError(msg)
+    _prepare_db()
+    try:
+        with new_session() as db:
+            report = reindex.reindex(db, access.require_bucket())
+    except ConflictError as exc:
+        raise click.ClickException(str(exc)) from exc
+    click.echo(
+        f"restored {report.pointers} pointers and {report.snapshots} snapshots, "
+        f"updated {report.projects_updated} projects"
+    )
+    for key in report.orphans:
+        click.echo(f"orphan (unknown project): {key}")
+    for key in report.unparseable:
+        click.echo(f"unparseable: {key}")
+    for key in report.incomplete:
+        click.echo(f"incomplete (blobs missing): {key}")
 
 
 if __name__ == "__main__":

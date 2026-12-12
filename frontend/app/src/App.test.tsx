@@ -23,7 +23,6 @@ import {
   stubFetch,
   VERSION,
   type FetchStub,
-  emptyMapBoard,
 } from "@/test/query-harness"
 import { AppRoutes } from "./App"
 // Warm the lazy page chunks. A redirect only commits once its target chunk has
@@ -113,8 +112,6 @@ const setup = (path: string, extra?: (http: FetchStub) => void) => {
   http.route("/api/v1/projects/p1", { ...PROJECT, id: "p1" })
   http.route("/api/v1/projects/p2", { ...PROJECT, id: "p2" })
   http.route("/api/v1/projects/p1/contents", EMPTY_CONTENTS)
-  http.route("/api/v1/projects/p1/boards/map", emptyMapBoard("p1"))
-  http.route("/api/v1/projects/p2/boards/map", emptyMapBoard("p2"))
   http.route("/api/v1/projects/p1/workflow", {
     status: "ready",
     error: null,
@@ -362,7 +359,6 @@ describe("AppRoutes bare project route", () => {
         name_is_default: true,
       })
       h.route(`/api/v1/projects/${NEW_ID}/contents`, EMPTY_CONTENTS)
-      h.route(`/api/v1/projects/${NEW_ID}/boards/map`, emptyMapBoard(NEW_ID))
       h.route(`/api/v1/projects/${NEW_ID}/networks`, { data: [] })
     })
     const { default: userEvent } = await import("@testing-library/user-event")

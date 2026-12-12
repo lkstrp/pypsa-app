@@ -34,6 +34,10 @@ from testbench.batches import BatchStore
 from testbench.client import AppClient, AppError
 from testbench.evals.outcome import StudySnapshot
 from testbench.evals.sim import SimUser
+from testbench.feedback import FeedbackStore
+from testbench.feedback_routes import RateLimiter, with_feedback_schemas
+from testbench.feedback_routes import router as feedback_router
+from testbench.inbox_routes import router as inbox_router
 from testbench.live import SpanBroker, live_stream_response, sse_response
 from testbench.otlp import OtlpDecodeError, decode_traces
 from testbench.prompt import NoModelRequest, prompt_diff, prompt_document
@@ -439,6 +443,7 @@ def _seed_owned_state(
     sim: SimUser | None,
     batches: BatchStore | None,
     triggers: TriggerStore | None = None,
+    feedback: FeedbackStore | None = None,
 ) -> None:
     """Land caller-owned `store`/`client`/`sim` on `app.state` up front.
 
@@ -454,6 +459,8 @@ def _seed_owned_state(
         app.state.client = client
     if triggers is not None:
         app.state.triggers = triggers
+    if feedback is not None:
+        app.state.feedback = feedback
     app.state.sim = sim
 
 
@@ -469,7 +476,7 @@ def _make_runner(
     )
 
 
-def create_app(  # noqa: PLR0915 - one route per resource
+def create_app(  # noqa: PLR0913, PLR0915 - one route per resource
     config: BenchConfig,
     *,
     store: SpanStore | None = None,
@@ -477,6 +484,7 @@ def create_app(  # noqa: PLR0915 - one route per resource
     sim: SimUser | None = None,
     batches: BatchStore | None = None,
     triggers: TriggerStore | None = None,
+    feedback: FeedbackStore | None = None,
     starter: Starter | None = None,
 ) -> FastAPI:
     """Build the testbench app.
@@ -492,9 +500,10 @@ def create_app(  # noqa: PLR0915 - one route per resource
     owns_client = client is None
     owns_batches = batches is None
     owns_triggers = triggers is None
+    owns_feedback = feedback is None
 
     @asynccontextmanager
-    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:  # noqa: PLR0912
         if owns_store:
             app.state.store = SpanStore(config.db_path)
         if owns_batches:
@@ -503,6 +512,10 @@ def create_app(  # noqa: PLR0915 - one route per resource
             app.state.client = AppClient(config)
         if owns_triggers:
             app.state.triggers = TriggerStore(config.db_path)
+        if owns_feedback:
+            app.state.feedback = FeedbackStore(
+                config.db_path, config.data_dir / "feedback"
+            )
         if not hasattr(app.state, "runner"):
             app.state.runner = _make_runner(app, config, starter)
         runner: BatchRunner = app.state.runner
@@ -523,6 +536,8 @@ def create_app(  # noqa: PLR0915 - one route per resource
                     await task
             if owns_client:
                 await app.state.client.__aexit__(None, None, None)
+            if owns_feedback:
+                app.state.feedback.close()
             if owns_triggers:
                 app.state.triggers.close()
             if owns_batches:
@@ -533,10 +548,20 @@ def create_app(  # noqa: PLR0915 - one route per resource
     app = FastAPI(lifespan=lifespan)
     app.state.config = config
     app.state.broker = SpanBroker()
-    _seed_owned_state(app, store, client, sim, batches, triggers)
+    app.state.feedback_limiter = RateLimiter()
+    _seed_owned_state(app, store, client, sim, batches, triggers, feedback)
     if batches is not None and triggers is not None and client is not None:
         app.state.runner = _make_runner(app, config, starter)
     app.include_router(trigger_router)
+    app.include_router(feedback_router)
+    app.include_router(inbox_router)
+
+    def _openapi() -> dict[str, Any]:
+        if app.openapi_schema is None:
+            app.openapi_schema = with_feedback_schemas(FastAPI.openapi(app))
+        return app.openapi_schema
+
+    app.openapi = _openapi  # type: ignore[method-assign]
 
     @app.get("/healthz", include_in_schema=False)
     async def healthz(request: Request) -> Response:

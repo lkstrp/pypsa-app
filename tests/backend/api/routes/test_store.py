@@ -15,16 +15,27 @@ import requests
 from botocore.exceptions import ClientError
 from fastapi import APIRouter, FastAPI
 from fastapi.testclient import TestClient
+from limits.aio.storage import MemoryStorage
 from moto import mock_aws
 from sqlalchemy import event, false
 from sqlalchemy.orm import ORMExecuteState, Session
 
+from pypsa_app.backend import settings as settings_module
+from pypsa_app.backend.api.ratelimit import build_rate_limiter
 from pypsa_app.backend.api.routes.store import router as store_router
 from pypsa_app.backend.bucket.client import Bucket
-from pypsa_app.backend.models import Project, Run, RunStatus, StorePointer
+from pypsa_app.backend.models import (
+    Project,
+    Run,
+    RunStatus,
+    StorePendingUpload,
+    StorePointer,
+)
 from pypsa_app.backend.models.base import utcnow
+from pypsa_app.backend.schemas.store import MAX_UPLOAD_PARTS
 from pypsa_app.backend.services.runs.tokens import mint_run_token
-from pypsa_app.backend.services.store import access
+from pypsa_app.backend.services.store import access, pending_upload_live
+from tests.support.hubstore import pending
 from tests.support.settings import settings_override
 from tests.support.users import anonymous
 
@@ -757,3 +768,245 @@ def test_racing_identical_rewrite_is_not_written(
 
     assert r.status_code == 200
     assert r.json() == {"written": False}
+
+
+def test_a_run_presign_records_the_digest_for_the_run(
+    client: TestClient, db: Session, run: Run, auth: dict[str, str]
+) -> None:
+    body = {"hash": "b" * 64, "size": 10}
+
+    client.post("/store/uploads", json=body, headers=auth)
+    client.post("/store/uploads", json=body, headers=auth)
+
+    assert pending(db) == {("b" * 64, run.id)}
+
+
+def test_a_present_blob_is_recorded_for_the_run(
+    client: TestClient, bkt: Bucket, db: Session, run: Run, auth: dict[str, str]
+) -> None:
+    digest, size = _put_blob(bkt, b"here")
+
+    client.post("/store/uploads", json={"hash": digest, "size": size}, headers=auth)
+
+    assert pending(db) == {(digest, run.id)}
+
+
+@pytest.mark.usefixtures("small_parts")
+def test_part_presign_records_the_blob_and_each_part(
+    client: TestClient, db: Session, run: Run, auth: dict[str, str]
+) -> None:
+    data = b"0123456789abcdefghijklmno"
+    digest, parts = _put_parts(client, auth, data)
+
+    assert pending(db) == {(h, run.id) for h in [digest, *parts]}
+
+
+def test_a_pointer_write_clears_the_pending_row(
+    client: TestClient, bkt: Bucket, db: Session, auth: dict[str, str]
+) -> None:
+    digest, size = _put_blob(bkt, b"named")
+    client.post("/store/uploads", json={"hash": digest, "size": 99}, headers=auth)
+    assert len(pending(db)) == 1
+
+    r = client.put(
+        "/store/pointers/n", json={"files": [_file(digest, size)]}, headers=auth
+    )
+
+    assert r.status_code == 200
+    assert pending(db) == set()
+
+
+def test_pending_rows_expire_with_the_run_token(db: Session, run: Run) -> None:
+    now = utcnow()
+    db.add_all([StorePendingUpload(digest="a" * 64, run_id=run.id)])
+    db.commit()
+
+    assert pending_upload_live(db, now) == {"a" * 64}  # run still running
+
+    run.status = RunStatus.COMPLETED
+    run.completed_at = now
+    db.commit()
+    assert pending_upload_live(db, now) == {"a" * 64}  # inside the grace
+    assert pending_upload_live(db, now + timedelta(hours=2)) == set()
+    assert pending(db) == set()
+
+
+def test_an_unpublished_terminal_run_keeps_its_rows(db: Session, run: Run) -> None:
+    db.add(StorePendingUpload(digest="a" * 64, run_id=run.id))
+    run.status = RunStatus.COMPLETED
+    run.completed_at = utcnow()
+    run.published = False
+    db.commit()
+
+    assert pending_upload_live(db, utcnow() + timedelta(days=9)) == {"a" * 64}
+
+
+@pytest.mark.usefixtures("small_parts")
+def test_a_blob_of_identical_parts_completes(
+    client: TestClient, auth: dict[str, str]
+) -> None:
+    data = b"\0" * PART * 3 + b"tail"
+    digest, hashes = _put_parts(client, auth, data)
+    assert len(set(hashes)) == 2
+
+    r = _complete(client, auth, digest, len(data), hashes)
+
+    assert r.json() == {"state": "present"}
+    _publish(client, auth, digest, len(data))
+    assert client.get(f"/store/objects/{digest}").content == data
+
+
+@pytest.mark.usefixtures("small_parts")
+def test_a_part_list_over_the_cap_is_422(
+    client: TestClient, auth: dict[str, str]
+) -> None:
+    parts = [f"{i:064x}" for i in range(MAX_UPLOAD_PARTS + 1)]
+
+    done = _complete(client, auth, "c" * 64, PART * len(parts), parts)
+    listed = client.post(
+        "/store/uploads/parts",
+        json={"hash": "c" * 64, "size": PART * len(parts), "parts": parts},
+        headers=auth,
+    )
+
+    assert done.status_code == 422
+    assert listed.status_code == 422
+
+
+@pytest.mark.usefixtures("small_parts")
+def test_a_normal_chunked_completion_still_succeeds(
+    client: TestClient, auth: dict[str, str]
+) -> None:
+    data = bytes(range(25))
+    digest, hashes = _put_parts(client, auth, data)
+
+    assert _complete(client, auth, digest, len(data), hashes).status_code == 200
+
+
+@pytest.mark.usefixtures("small_parts")
+def test_the_parts_route_is_rate_limited(
+    app: FastAPI, client: TestClient, auth: dict[str, str]
+) -> None:
+    _limit_expensive(app)
+    body = {"hash": "c" * 64, "size": 11, "parts": ["a" * 64, "b" * 64]}
+
+    codes = [
+        client.post("/store/uploads/parts", json=body, headers=auth).status_code
+        for _ in range(2)
+    ]
+
+    assert codes[-1] == 429, codes
+
+
+@pytest.mark.usefixtures("small_parts")
+def test_a_chunked_completion_is_rate_limited_but_a_single_one_is_not(
+    app: FastAPI, client: TestClient, auth: dict[str, str]
+) -> None:
+    _limit_expensive(app)
+    single = {"hash": "c" * 64, "size": 1}
+    chunked = {**single, "parts": ["a" * 64]}
+
+    singles = [
+        client.post("/store/uploads/complete", json=single, headers=auth).status_code
+        for _ in range(3)
+    ]
+    chunks = [
+        client.post("/store/uploads/complete", json=chunked, headers=auth).status_code
+        for _ in range(2)
+    ]
+
+    assert 429 not in singles, singles
+    assert chunks[-1] == 429, chunks
+
+
+def _limit_expensive(app: FastAPI) -> None:
+    settings_override(
+        mode="server",
+        database_url="postgresql://x/y",
+        redis_url="redis://localhost:6379/0",
+        store_part_size=PART,
+        ratelimit_expensive="1/minute",
+    )
+    app.state.rate_limiter = build_rate_limiter(
+        settings_module.settings, storage=MemoryStorage()
+    )
+
+
+@pytest.mark.usefixtures("small_parts")
+def test_repro_a_refused_completion_spends_another_runs_budget(
+    app: FastAPI, client: TestClient, db: Session, auth: dict[str, str]
+) -> None:
+    _limit_expensive(app)
+    foreign = str(_run(db).project_id)
+    other = mint_run_token(db, _run(db).id)
+    db.commit()
+    body = {"hash": "c" * 64, "size": 11, "parts": ["a" * 64, "b" * 64]}
+
+    refused = client.post(
+        "/store/uploads/complete", json={**body, "project_id": foreign}, headers=auth
+    )
+    victim = client.post(
+        "/store/uploads/complete",
+        json=body,
+        headers={"Authorization": f"Bearer {other}"},
+    )
+
+    assert refused.status_code == 403, refused.status_code
+    assert victim.status_code != 429, (
+        "another run's refused call spent this run's budget"
+    )
+
+
+@pytest.mark.usefixtures("small_parts")
+def test_repro_a_refused_completion_of_another_run_spends_this_runs_budget(
+    app: FastAPI, client: TestClient, db: Session, auth: dict[str, str], run: Run
+) -> None:
+    _limit_expensive(app)
+    other = _run(db)
+    other_auth = {"Authorization": f"Bearer {mint_run_token(db, other.id)}"}
+    db.commit()
+    body = {"hash": "c" * 64, "size": 1, "parts": ["a" * 64]}
+
+    foreign = client.post(
+        "/store/uploads/complete",
+        json={**body, "project_id": str(run.project_id)},
+        headers=other_auth,
+    )
+    own = client.post("/store/uploads/complete", json=body, headers=auth)
+
+    assert foreign.status_code == 403, foreign.status_code
+    assert own.status_code != 429, "another run's refused request spent this budget"
+
+
+@pytest.mark.usefixtures("small_parts")
+def test_two_runs_from_one_ip_have_separate_parts_budgets(
+    app: FastAPI, client: TestClient, db: Session, auth: dict[str, str]
+) -> None:
+    _limit_expensive(app)
+    other_auth = {"Authorization": f"Bearer {mint_run_token(db, _run(db).id)}"}
+    db.commit()
+    body = {"hash": "c" * 64, "size": 11, "parts": ["a" * 64, "b" * 64]}
+
+    first = client.post("/store/uploads/parts", json=body, headers=auth)
+    second = client.post("/store/uploads/parts", json=body, headers=other_auth)
+
+    assert first.status_code == 200, first.status_code
+    assert second.status_code == 200, second.status_code
+
+
+@pytest.mark.usefixtures("small_parts")
+def test_a_refused_parts_call_spends_no_budget(
+    app: FastAPI, client: TestClient, db: Session, auth: dict[str, str]
+) -> None:
+    _limit_expensive(app)
+    foreign = str(_run(db).project_id)
+    db.commit()
+    body = {"hash": "c" * 64, "size": 11, "parts": ["a" * 64, "b" * 64]}
+
+    refused = client.post(
+        "/store/uploads/parts", json={**body, "project_id": foreign}, headers=auth
+    )
+    allowed = client.post("/store/uploads/parts", json=body, headers=auth)
+
+    assert refused.status_code == 403, refused.status_code
+    assert allowed.status_code == 200, allowed.status_code

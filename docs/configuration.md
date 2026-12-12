@@ -11,13 +11,11 @@ The Mode column reads `both`, `server` or `local` for the app's own settings, th
 | `MODE` | Deployment mode. local is single-user on SQLite, server is multi-user on PostgreSQL. | `local` | both | boot |
 | `UPSTREAM_URL` | URL of the hosted pypsa-app instance this local install consumes services from (today: shared content store reads). | `` | local | live |
 | `BASE_URL` | Publicly accessible URL of the application | `http://localhost:5173` | server | live |
+| `BIND_HOST` | Host the CLI bound to, set by `--host`. Local mode also accepts requests addressed to it, unless it is a wildcard. | - | local | boot |
 | `DATA_DIR` | File storage directory to store application data and network files | - | both | boot |
 | `PROJECTS_ROOT` | Root directory for project workdirs. Defaults to a directory inside data_dir. | - | server | live |
-| `STORE_DIR` | Directory of the content-addressed store for run files fetched from compute backends. Defaults to a directory inside data_dir. | - | server | live |
-| `FILES_INDEX_HASH_BUDGET` | Seconds a collect may spend hashing files on a compute backend while indexing its mirror. Files left unhashed are hashed on first fetch. | `30.0` | both | live |
-| `FILES_CLAIM_WAIT` | Seconds a request waits for another request's fetch of the same file before it answers that the file is remote. | `30.0` | both | live |
-| `FILES_INLINE_FETCH_MIB` | Largest total size in MiB of backend-only files a request fetches inline. A larger request answers that the files are remote. | `256` | both | live |
-| `FILES_FETCH_CAP_MIB` | Hard cap in MiB on the total size of backend-only files one request may bring to the hub. A larger request answers too large. | `20480` | both | live |
+| `STORE_DIR` | Directory of the content-addressed store for run files fetched from compute backends. Defaults to a directory inside data_dir. | - | both | live |
+| `OSM_TILES_URL` | Vector tile build (OpenMapTiles schema, `{z}/{x}/{y}.pbf` under it) the chart maps draw their water, roads, borders and towns from, fetched by the server and kept under the data dir. Pinned so a chart renders the same twice. Empty or `none` draws the maps without that context and makes no request, for a deployment without egress. | `https://tiles.openfreemap.org/planet/20261004_113936_pt` | both | live |
 | `MAP_STYLE_URL` | MapLibre style URL used for the map in light mode | `https://tiles.openfreemap.org/styles/positron` | both | live |
 | `MAP_STYLE_URL_DARK` | MapLibre style URL used for the map in dark mode | `https://tiles.openfreemap.org/styles/dark` | both | live |
 | `DEFAULT_MODEL` | Registry model id a new project is bound to when its creation names none, and the Projects page model select's preselection. | `pypsa-eur` | both | live |
@@ -33,6 +31,8 @@ The Mode column reads `both`, `server` or `local` for the app's own settings, th
 | `SENTRY_ENVIRONMENT` | Sentry environment tag. | `production` | server | boot |
 | `TELEMETRY_LEVEL` | What assistant tracing exports. off exports nothing, whatever the OTEL endpoint says. metadata exports span names, timings, token counts, tool names and salted user and project hashes, no prompt, tool argument, tool result or message content. content also exports that content, for an instance whose users have been told. Any level other than off needs TELEMETRY_SALT. | `off` | both | boot |
 | `TELEMETRY_SALT` | Per-instance secret that keys the user and project id hashes in exported traces. Required when TELEMETRY_LEVEL is not off. | - | both | boot |
+| `FEEDBACK_SINK` | URL of the console feedback route the Send feedback dialog relays to. Local mode defaults to the public console; server mode has no default. Empty turns feedback off. | `https://testbench.pypsa.org/api/feedback` (local), `None` (server) | both | boot |
+| `FEEDBACK_SINK_TOKEN` | Bearer token sent to the feedback sink. Falls back to the Authorization entry of OTEL_EXPORTER_OTLP_HEADERS when FEEDBACK_SINK is set explicitly. | - | both | boot |
 
 ## Database
 
@@ -48,6 +48,7 @@ The Mode column reads `both`, `server` or `local` for the app's own settings, th
 | `SESSION_TTL` | Session time-to-live in seconds (default: 7 days) | `604800` | server | live |
 | `AUTH_REGISTRATION_ENABLED` | Allow self-service account registration in server mode. | `false` | server | live |
 | `AUTH_REGISTRATION_APPROVAL` | Require admin approval before a self-registered account can sign in. Off activates new accounts immediately. | `true` | server | live |
+| `AUTH_REGISTRATION_VERIFY_EMAIL` | Require a self-registering user to confirm their email address before the account is created. Needs SMTP (SMTP_HOST). | `true` | server | live |
 | `OIDC_ISSUER_URL` | OIDC provider issuer URL (e.g. https://accounts.example.com). Enables SSO login when set together with the client id and secret. | - | server | restart |
 | `OIDC_CLIENT_ID` | OIDC client id registered with the provider. | - | server | restart |
 | `OIDC_CLIENT_SECRET` | OIDC client secret registered with the provider. | - | server | restart |
@@ -61,6 +62,7 @@ The Mode column reads `both`, `server` or `local` for the app's own settings, th
 | Variable | Description | Default | Mode | Editable |
 |----------|-------------|---------|------|----------|
 | `MAX_UPLOAD_SIZE_MB` | Maximum network file upload size in megabytes | `2000` | server | live |
+| `NETWORK_IMPORT_TIMEOUT` | Seconds a network import from a URL may take in total before it is abandoned | `1800` | server | live |
 | `RECORD_CACHE_SIZE` | Open network records kept per process; eviction drops the least recently opened one, closing it once idle. | `8` | both | boot |
 
 ## Worker
@@ -88,9 +90,17 @@ The Mode column reads `both`, `server` or `local` for the app's own settings, th
 | `STORE_BUCKET_REGION` | Signing region of the shared content store bucket. | `garage` | server | restart |
 | `STORE_PRESIGN_SECONDS` | Lifetime in seconds of presigned bucket URLs. | `3600` | server | restart |
 | `STORE_PART_SIZE` | Largest single object in bytes in the shared content store; the store keeps blobs above it as chunks of this size. The default is the AWS single-PUT limit, Garage accepts larger values. | `5368709120` | server | live |
-| `STORE_LAZY_MIN_BYTES` | Smallest linked file in bytes the hub keeps as a dangling link into the tier when it materialises a project; it is fetched from the shared content store when someone opens it. Smaller files and git-tracked files are fetched up front. | `16777216` | server | live |
+| `STORE_LAZY_MIN_BYTES` | Smallest linked file in bytes the hub keeps as a dangling link into the tier when it materialises a project; it is fetched from the shared content store when someone opens it. Smaller files and git-tracked files are fetched up front. | `16777216` | both | live |
+| `STORE_RETENTION_RUNS` | Run snapshots kept per project by the collector, newest first. Only run versions count. | `10` | server | live |
+| `STORE_RETENTION_DAYS` | Days the collector keeps a turn, upload, write or backfill snapshot. | `30` | server | live |
+| `STORE_CACHE_CAP_BYTES` | Cap in bytes on the shared output cache, counted over pointer file sizes. The collector drops least recently used entries above it. Unset keeps the cache unbounded. | - | server | live |
+| `STORE_GC_GRACE_SECONDS` | Seconds a blob stays unreachable, and its bucket object older, before the collector deletes it. | `86400` | server | live |
+| `STORE_GC_INTERVAL_SECONDS` | Minimum seconds between collector passes. | `3600` | server | live |
+| `STORE_SITE_CAP_BYTES` | Cap in bytes on a site tier, enforced by the hub sweep. Unset keeps it unbounded. | - | server | live |
+| `STORE_SITE_IDLE_DAYS` | Days an unused site tier object or environment survives the hub sweep. | `14` | server | live |
+| `STORE_SWEEP_INTERVAL_SECONDS` | Minimum seconds between hub site sweeps. | `3600` | server | live |
 | `RUN_TOKEN_GRACE` | Seconds a run bearer token stays valid after its run finishes. | `3600` | server | live |
-| `STORE_EXCLUDE` | Workdir path patterns excluded from every snapshot, as a JSON list of fnmatch patterns. A pattern also excludes everything under a matching directory, so `results` covers a whole directory. This is the one way to keep paths out of the store. | `[]` | server | restart |
+| `STORE_EXCLUDE` | Workdir path patterns excluded from every snapshot, as a JSON list of fnmatch patterns. A pattern also excludes everything under a matching directory, so `results` covers a whole directory. This is the one way to keep paths out of the store. | `[]` | both | restart |
 | `BACKENDS_FILE` | Path to a YAML file declaring compute backends. Defaults to backends.yaml under data_dir. | - | both | live |
 
 ## Execution
@@ -156,7 +166,7 @@ The Mode column reads `both`, `server` or `local` for the app's own settings, th
 |----------|-------------|---------|------|----------|
 | `BILLING_CURRENCY` | Currency code the usage ledger and its prices are denominated in. | `EUR` | both | live |
 | `BILLING_LLM_PRICES` | LLM price per model id, as JSON, in the billing currency per million tokens: {"model-id": {"input": 3, "output": 15, "cache_read": 0.3, "cache_write": 3.75}}. A model without an entry is metered at zero. | - | both | live |
-| `BILLING_EXEC_CPU_HOUR_RATE` | Price of one exec-host cpu-hour in the billing currency, for run VMs, tool calls and dry runs alike. | `0` | both | live |
+| `BILLING_EXEC_CPU_HOUR_RATE` | Price of one exec-host cpu-hour in the billing currency, for run VMs, tool calls and dry runs alike. Run VMs are billed on their CPU count times the wall-clock span from launch to the exit the worker sees. | `0` | both | live |
 | `BILLING_BACKEND_CORE_HOUR_RATES` | Price of one core-hour per compute backend name, as JSON, in the billing currency. A backend without an entry is metered at zero. | - | both | live |
 | `BILLING_ENABLED` | Gate turns and run dispatch on each user's wallet balance, and top wallets up monthly. Off leaves usage metered but never refused. | `false` | server | live |
 | `BILLING_DEFAULT_MONTHLY_CREDIT` | Monthly credit in the billing currency that seeds each new wallet. Unset gives new wallets no monthly credit. | - | server | live |
@@ -195,5 +205,7 @@ The Mode column reads `both`, `server` or `local` for the app's own settings, th
 | `EXEC_HOST_BUSY_WAIT` | Seconds a tool call waits for a free VM slot before a 503. | `30.0` | exec-host | - |
 | `EXEC_HOST_PIXI_PATH` | Path to the `pixi` binary. | `pixi` | exec-host | - |
 | `EXEC_HOST_LAUNCH_TIMEOUT` | Seconds a launched run counts as queued while its pid file may still appear. | `10.0` | exec-host | - |
+| `EXEC_HOST_CACHE_QUOTA_MIB` | Cap in MiB on the exec host's output cache, which its sweep trims least recently used first. Unset keeps the cache unbounded. | - | exec-host | - |
+| `EXEC_HOST_IDLE_DAYS` | Days an unused output-cache object or environment survives the exec host's sweep. A projects root or store dir shared with the hub carries a `.hub-owned` marker and is left to the hub sweep. | `14` | exec-host | - |
 | `EXEC_HOST_HOST` | Interface the exec host binds. | `0.0.0.0` | exec-host | - |
 | `EXEC_HOST_PORT` | Port the exec host binds. | `8000` | exec-host | - |

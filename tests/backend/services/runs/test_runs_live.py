@@ -5,6 +5,7 @@ from datetime import datetime
 
 import pytest
 
+from pypsa_app.backend.errors import PublishPendingError
 from pypsa_app.backend.models import Run, RunStatus
 from pypsa_app.backend.services.runs.live import (
     RunInProgressError,
@@ -12,6 +13,7 @@ from pypsa_app.backend.services.runs.live import (
     live_run,
     require_workdir_writable,
 )
+from tests.support.settings import settings_override
 from tests.support.workdir import add_live_run
 
 
@@ -89,3 +91,43 @@ def test_live_run_detail_hides_an_absolute_workflow_path(store_env) -> None:
 
     assert "/home/me" not in exc.value.detail
     assert f"run {run.id} (workflow) is RUNNING" in exc.value.detail
+
+
+@pytest.mark.parametrize("published", [None, True])
+def test_a_terminal_run_that_settled_or_never_proposed_does_not_block_writes(
+    store_env, published
+) -> None:
+    db, _user, project = store_env
+    run = add_live_run(db, project, RunStatus.COMPLETED)
+    run.published = published
+    db.commit()
+
+    require_workdir_writable(db, project)
+
+
+@pytest.mark.parametrize("settings_overrides", [{"mode": "local"}])
+def test_require_workdir_writable_refuses_while_a_proposal_is_pending(
+    store_env,
+) -> None:
+    db, _user, project = store_env
+    run = add_live_run(db, project, RunStatus.FAILED)
+    run.published = False
+    db.commit()
+
+    with pytest.raises(PublishPendingError) as exc:
+        require_workdir_writable(db, project)
+
+    assert exc.value.status_code == 409
+    assert exc.value.body()["run_id"] == str(run.id)
+
+
+def test_a_pending_proposal_does_not_block_writes_with_a_bucket(
+    store_env,
+) -> None:
+    db, _user, project = store_env
+    run = add_live_run(db, project, RunStatus.COMPLETED)
+    run.published = False
+    db.commit()
+    settings_override(mode="server")
+
+    require_workdir_writable(db, project)

@@ -10,11 +10,12 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 import { useBasemap } from "@/components/map"
 import { useBasemapStore } from "@/components/map/basemap"
 import { renderApp } from "@/test/query-harness"
-import { branchKeys } from "./layers/scene"
+import { branchKeys } from "@/features/map"
 import { MapPalette } from "./palette"
 import type { MapGeoResponse } from "@/lib/api/types"
 
 const GEO: MapGeoResponse = {
+  version: "v1",
   carrier: "AC",
   carriers: [],
   conversions: {},
@@ -158,5 +159,14 @@ describe("MapPalette search popover", () => {
     expect(screen.getByText("bus-7")).toBeInTheDocument()
     expect(screen.queryByText("bus-8")).not.toBeInTheDocument()
     expect(screen.queryByText("bus-11")).not.toBeInTheDocument()
+  })
+
+  it("labels the search input for assistive tech", async () => {
+    const user = userEvent.setup()
+    renderPalette({ search: { query: "", onQuery: vi.fn(), hits: [], onPick: vi.fn() } })
+
+    await user.click(screen.getByRole("button", { name: "Search buses" }))
+
+    expect(await screen.findByRole("textbox", { name: "Search buses" })).toBeInTheDocument()
   })
 })

@@ -65,7 +65,11 @@ export const compileGrid: Compiler<"grid"> = (payload, options) => {
       style: { fill: api.visual("color") as string },
     }
   }
-  const { map, maps, basemap } = frameMap({ bbox: data.bbox, context: data.context })
+  const frame = frameMap(
+    { bbox: fit.bbox, extent: data.bbox, context: data.context, ground: payload.ground },
+    palette.theme,
+    scale.reserve,
+  )
   const series: CustomSeriesOption = {
     type: "custom",
     coordinateSystem: "geo",
@@ -77,8 +81,9 @@ export const compileGrid: Compiler<"grid"> = (payload, options) => {
   }
   const option = applyTheme(
     {
-      geo: geoComponent(fit.bbox, map, palette.theme, scale.reserve),
-      visualMap: scale.visualMap,
+      geo: geoComponent(fit.bbox, frame.map, palette.theme, scale.reserve, 0, frame.regions),
+      ...(frame.graphic && { graphic: frame.graphic }),
+      visualMap: { ...scale.visualMap, seriesIndex: frame.series.length },
       tooltip: itemTooltip((p) => {
         const [lon, lat] = Array.isArray(p.value) ? p.value : []
         const where = formatLonLat(Number(lon), Number(lat))
@@ -90,14 +95,14 @@ export const compileGrid: Compiler<"grid"> = (payload, options) => {
         }
         return `${escapeHtml(where)} ${formatValue(numberAt(p, 2), unit)}`
       }, palette.theme),
-      series,
+      series: [...frame.series, series],
     },
     palette.theme,
   )
   return {
     option,
     height: options.height ?? clampHeight(HEIGHT) + scale.reserve,
-    maps,
-    basemap,
+    maps: frame.maps,
+    basemap: frame.basemap,
   }
 }

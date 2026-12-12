@@ -44,13 +44,18 @@ class ErrorCode(StrEnum):
     WORKFLOW_READY = "workflow_ready"
     WORKFLOW_NOT_READY = "workflow_not_ready"
     REPORT_CONFLICT = "report_conflict"
+    MAP_CONFLICT = "map_conflict"
     OIDC_FAILED = "oidc_failed"
     PROVISIONING_DISABLED = "provisioning_disabled"
     EMAIL_CONFLICT = "email_conflict"
-    FILE_FILLING = "file_filling"
+    EMAIL_UNVERIFIED = "email_unverified"
+    VERIFICATION_TOKEN_INVALID = "verification_token_invalid"  # noqa: S105
+    SIGNUP_CONFLICT = "signup_conflict"
+    SIGNUP_PASSWORD_MISMATCH = "signup_password_mismatch"  # noqa: S105
     SNAPSHOT_CONFLICT = "snapshot_conflict"
     PUBLISH_PENDING = "publish_pending"
     BUDGET_EXHAUSTED = "budget_exhausted"
+    BLOB_GONE = "blob_gone"
 
 
 class DomainError(Exception):
@@ -100,6 +105,12 @@ class NotFoundError(DomainError):
     """A looked-up resource does not exist, or is not the caller's to see."""
 
     status_code = 404
+
+
+class BlobGoneError(NotFoundError):
+    """A file's bytes are no longer anywhere the hub can fetch them from."""
+
+    code = ErrorCode.BLOB_GONE
 
 
 class ConflictError(DomainError):

@@ -18,6 +18,7 @@ from pypsa_app.backend.schemas.directive import chart_directive
 from pypsa_app.backend.services.charts.bind import bind, materialize, materialize_now
 from pypsa_app.backend.services.charts.cache import cached_payload
 from pypsa_app.backend.services.charts.definition import parse_definition
+from pypsa_app.backend.services.charts.osm import OFFLINE_NOTE
 from pypsa_app.backend.services.charts.registry import (
     lint_of,
     render_definition,
@@ -37,6 +38,7 @@ __all__ = [
     "chart_response",
     "render_bound",
     "render_cached",
+    "render_chart_bound",
     "render_chart_request",
     "render_chart_response",
     "with_style_lines",
@@ -80,6 +82,7 @@ def render_cached(definition: ChartDefinition, bound: Bound) -> ChartPayload:
         cache_dump(definition),
         bound.version,
         lambda: render_definition(definition, bound),
+        keep=lambda payload: OFFLINE_NOTE not in payload.notes,
     )
     return with_style_lines(payload, definition)
 
@@ -132,6 +135,7 @@ def chart_response(
         carriers=payload.carriers,
         reference=payload.reference,
         ordinal=payload.ordinal,
+        ground=payload.ground,
         networks=networks,
         title=getattr(query, "title", None) or payload.title or title_of(definition),
         credit=getattr(query, "credit", None),
@@ -155,6 +159,22 @@ def render_chart_response(
     return chart_response(rendered.definition, rendered.payload, rendered.networks)
 
 
+async def render_chart_bound(
+    db: Session, project: Project, definition: ChartDefinition
+) -> tuple[ChartRenderResponse, Bound]:
+    """`definition` drawn off the event loop, with the `Bound` it was drawn from.
+
+    Files go through the door: one the hub cannot serve raises its
+    `FileStateError`.
+    """
+    checked = parse_definition(definition)
+    bound = await asyncio.to_thread(bind, db, project, checked)
+    bound = await materialize(db, project, bound)
+    rendered = await asyncio.to_thread(render_bound, checked, bound)
+    response = chart_response(rendered.definition, rendered.payload, rendered.networks)
+    return response, bound
+
+
 async def render_chart_request(
     db: Session, project: Project, definition: ChartDefinition
 ) -> ChartRenderResponse:
@@ -162,8 +182,5 @@ async def render_chart_request(
 
     A file the hub cannot serve raises the door's `FileStateError`.
     """
-    checked = parse_definition(definition)
-    bound = await asyncio.to_thread(bind, db, project, checked)
-    bound = await materialize(db, project, bound)
-    rendered = await asyncio.to_thread(render_bound, checked, bound)
-    return chart_response(rendered.definition, rendered.payload, rendered.networks)
+    response, _bound = await render_chart_bound(db, project, definition)
+    return response

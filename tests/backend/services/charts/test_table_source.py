@@ -11,6 +11,9 @@ import xarray as xr
 
 from pypsa_app.backend.errors import UnprocessableError
 from pypsa_app.backend.schemas.charts import TableData
+from pypsa_app.backend.services.charts.definition import parse_definition
+from pypsa_app.backend.services.charts.registry import render_definition
+from tests.backend.services.charts.helpers import bound_over
 from tests.backend.services.charts.inputs import render_file_chart
 
 if TYPE_CHECKING:
@@ -44,6 +47,22 @@ def _costs(tmp_path: Path) -> Path:
         }
     ).to_csv(path, index=False)
     return path
+
+
+def test_scale_multiplies_the_aggregated_values(tmp_path: Path) -> None:
+    payload = _table(
+        {
+            "x": "technology",
+            "value": "cost",
+            "filters": {"measure": "capex"},
+            "scale": 0.5,
+            "unit": "EUR/kW",
+        },
+        _costs(tmp_path),
+    )
+
+    assert sorted(_data(payload).rows) == [["gas", 1.5], ["solar", 0.5], ["wind", 1.0]]
+    assert payload.unit == "EUR/kW"
 
 
 def test_filtered_and_faceted_costs(tmp_path: Path) -> None:
@@ -175,4 +194,55 @@ def test_reducing_a_drawn_dimension_is_unprocessable(tmp_path: Path) -> None:
         _table(
             {"x": "time", "series": "name", "reduce": {"time": "mean"}},
             _cube(tmp_path, ("load",)),
+        )
+
+
+def _panels(tmp_path: Path, large: float) -> Path:
+    path = tmp_path / "panels.csv"
+    pd.DataFrame(
+        {
+            "panel": ["flow", "flow", "price", "price"],
+            "hour": [0, 1, 0, 1],
+            "value": [-3.0, 2.0, large, large / 2],
+        }
+    ).to_csv(path, index=False)
+    return path
+
+
+@pytest.mark.parametrize(("large", "axes"), [(12.0, "shared"), (12.1, "own")])
+def test_panels_far_apart_in_size_get_their_own_axes(
+    tmp_path: Path, large: float, axes: str
+) -> None:
+    payload = _table({"x": "hour"}, _panels(tmp_path, large), "line", facet="panel")
+    assert _data(payload).encoding.facet_axes == axes
+
+
+@pytest.mark.parametrize(("asked", "large"), [("own", 3.0), ("shared", 300.0)])
+def test_facet_axes_follow_the_definition(
+    tmp_path: Path, asked: str, large: float
+) -> None:
+    path = _panels(tmp_path, large)
+    definition = parse_definition(
+        {
+            "source": "table",
+            "form": "line",
+            "query": {"x": "hour"},
+            "files": [path.name],
+            "facet": "panel",
+            "facet_axes": asked,
+        }
+    )
+    payload = render_definition(definition, bound_over("files", {path.name: path}))
+    assert _data(payload).encoding.facet_axes == asked
+
+
+def test_facet_axes_need_a_facet() -> None:
+    with pytest.raises(UnprocessableError, match="facet_axes needs a facet"):
+        parse_definition(
+            {
+                "source": "table",
+                "query": {"x": "hour"},
+                "files": ["panels.csv"],
+                "facet_axes": "own",
+            }
         )

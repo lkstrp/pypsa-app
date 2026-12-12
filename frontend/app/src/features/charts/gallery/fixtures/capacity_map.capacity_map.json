@@ -11,6 +11,10 @@
  },
  "credit": null,
  "data": {
+  "choices": [
+   "gas",
+   "wind"
+  ],
   "kind": "geo",
   "pies": [
    {

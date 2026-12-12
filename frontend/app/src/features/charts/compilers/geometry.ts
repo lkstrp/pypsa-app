@@ -19,6 +19,7 @@ import {
   geoComponent,
   layoutBox,
   valueScale,
+  Z_MARK,
 } from "./maps"
 import { applyTheme, INK } from "./theme"
 import { escapeHtml, formatValue, itemTooltip, numberAt } from "./tooltip"
@@ -26,6 +27,9 @@ import type { Compiled, Compiler, GeometryData } from "./types"
 
 const HEIGHT = 480
 const POINT_PX = 8
+/** Above this many points an ink rim on each turns the map dark; they get a hairline in the card's ground instead. */
+const DENSE_POINTS = 300
+const DENSE_RIM_PX = 0.5
 const TOTAL = "total"
 
 const featuresOf = (data: GeometryData): Feature[] => data.features as Feature[]
@@ -67,15 +71,6 @@ export const compileGeometry: Compiler<"geometry"> = (payload, options) => {
   const unit = unitOf(payload)
   const query = definition.source === "geometry" ? definition.query : null
   const features = named(featuresOf(data))
-  const {
-    map: frame,
-    maps: frameMaps,
-    basemap,
-  } = frameMap({ bbox: data.bbox, context: data.context, key: data.key })
-  const maps: NonNullable<Compiled["maps"]> = [
-    ...(frameMaps ?? []),
-    { key: data.key, geojson: featureCollection(features) },
-  ]
   const tooltipName = (name: string) => escapeHtml(name)
   let series: SeriesOption[]
   let extra: Record<string, unknown> = {}
@@ -128,13 +123,15 @@ export const compileGeometry: Compiler<"geometry"> = (payload, options) => {
     })
     const values = located.map(({ feature }) => numberProp(feature, data.value) ?? 0)
     const largest = values.reduce((m, v) => Math.max(m, Math.abs(v)), 0)
-    const categories = data.category
-      ? [
-          ...new Set(
-            located.map(({ feature }) => String(feature.properties?.[data.category!] ?? "")),
-          ),
-        ]
-      : [TOTAL]
+    const byCategory = new Map<string, number[]>()
+    located.forEach(({ feature }, i) => {
+      const key = data.category ? String(feature.properties?.[data.category] ?? "") : TOTAL
+      const indices = byCategory.get(key)
+      if (indices) indices.push(i)
+      else byCategory.set(key, [i])
+    })
+    const categories = data.category ? [...byCategory.keys()] : [TOTAL]
+    const dense = located.length > DENSE_POINTS
     const size = (value: unknown): number => {
       const v = Array.isArray(value) ? Number(value[2]) : 0
       if (!data.value || !(largest > 0)) return POINT_PX
@@ -158,18 +155,19 @@ export const compileGeometry: Compiler<"geometry"> = (payload, options) => {
       type: "scatter",
       name: category,
       coordinateSystem: "geo",
+      z: Z_MARK,
       symbolSize: size,
       itemStyle: {
         color: palette.colorFor(category, data.category ?? TOTAL),
-        borderColor: palette.theme.ink,
-        borderWidth: INK.mark,
+        ...(dense
+          ? { borderColor: palette.theme.surface, borderWidth: DENSE_RIM_PX }
+          : { borderColor: palette.theme.ink, borderWidth: INK.mark }),
       },
       emphasis: { disabled: true },
-      data: located.flatMap(({ feature, at }, i) =>
-        !data.category || String(feature.properties?.[data.category] ?? "") === category
-          ? [{ name: nameOf(feature, i), value: [at[0], at[1], values[i]!] }]
-          : [],
-      ),
+      data: (byCategory.get(category) ?? []).map((i) => {
+        const { feature, at } = located[i]!
+        return { name: nameOf(feature, i), value: [at[0], at[1], values[i]!] }
+      }),
     }))
     extra.tooltip = itemTooltip((p) => {
       const value = data.value ? ` ${formatValue(numberAt(p, 2), unit)}` : ""
@@ -207,9 +205,32 @@ export const compileGeometry: Compiler<"geometry"> = (payload, options) => {
     }, palette.theme)
   }
 
+  const frame = frameMap(
+    { bbox: data.bbox, context: data.context, key: data.key, ground: payload.ground },
+    palette.theme,
+    reserve,
+  )
+  const maps: NonNullable<Compiled["maps"]> = [
+    ...(frame.maps ?? []),
+    { key: data.key, geojson: featureCollection(features) },
+  ]
   const option = applyTheme(
-    { geo: geoComponent(data.bbox, frame, palette.theme, reserve, pad), ...extra, series },
+    {
+      geo: geoComponent(data.bbox, frame.map, palette.theme, reserve, pad, frame.regions),
+      ...(frame.graphic && { graphic: frame.graphic }),
+      ...extra,
+      // the scale colours the data layer only, never the ground series before it
+      ...(extra.visualMap
+        ? { visualMap: { ...(extra.visualMap as object), seriesIndex: frame.series.length } }
+        : {}),
+      series: [...frame.series, ...series],
+    },
     palette.theme,
   )
-  return { option, height: options.height ?? clampHeight(HEIGHT) + reserve, maps, basemap }
+  return {
+    option,
+    height: options.height ?? clampHeight(HEIGHT) + reserve,
+    maps,
+    basemap: frame.basemap,
+  }
 }

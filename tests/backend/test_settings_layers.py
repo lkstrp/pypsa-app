@@ -89,11 +89,11 @@ def test_restart_override_applies_at_boot_not_on_rebuild(
     boot_base()
     install_layered({"worker_runs": 5}, at_boot=True)
 
-    install_layered({"worker_runs": 8, "files_inline_fetch_mib": 4}, at_boot=False)
+    install_layered({"worker_runs": 8, "store_lazy_min_bytes": 4}, at_boot=False)
 
     assert current().worker_runs == 5
     assert configured_value("worker_runs") == 8
-    assert current().files_inline_fetch_mib == 4
+    assert current().store_lazy_min_bytes == 4
 
 
 def test_failing_override_falls_back_at_boot(
@@ -190,3 +190,40 @@ def test_settings_module_state_is_cleared_by_install() -> None:
 
 def test_server_env_fixture_is_importable() -> None:
     assert "STORE_BUCKET_NAME" in BUCKET_ENV
+
+
+# Settings needs no SMTP on its own, the effective layering is what counts.
+_SERVER = {
+    "mode": "server",
+    "database_url": "postgresql+psycopg2://u:p@localhost:5432/db",
+    "redis_url": "redis://localhost:6379/0",
+}
+
+
+def test_env_registration_boots_with_a_stored_smtp_host(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("SMTP_HOST", raising=False)
+    settings_override(**_SERVER, auth_registration_enabled=True)
+
+    install_layered({"smtp_host": "mail"}, at_boot=True)
+
+    assert current().smtp_enabled
+    assert settings_module.registration_verification_problem(current()) is None
+
+
+def test_stored_registration_without_smtp_keeps_the_other_overrides(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    for key in ("SMTP_HOST", "AUTH_REGISTRATION_ENABLED", "WORKER_RUNS"):
+        monkeypatch.delenv(key, raising=False)
+    settings_override(**_SERVER)
+
+    with caplog.at_level(logging.ERROR):
+        install_layered(
+            {"auth_registration_enabled": True, "worker_runs": 9}, at_boot=True
+        )
+
+    assert current().worker_runs == 9
+    assert current().auth_registration_enabled is True
+    assert "SMTP_HOST" in caplog.text

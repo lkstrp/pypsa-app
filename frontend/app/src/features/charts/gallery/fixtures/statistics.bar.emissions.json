@@ -13,12 +13,16 @@
   ],
   "encoding": {
    "facet": null,
+   "facet_axes": "shared",
    "layout": "overlay",
    "reference_lines": [],
    "series": null,
    "series_specs": {},
    "time": false,
-   "x": "carrier"
+   "x": "carrier",
+   "x_order": [
+    "gas"
+   ]
   },
   "kind": "table",
   "rows": [
@@ -62,6 +66,8 @@
  "lint": {
   "facet": null,
   "notes": [
+   "1 kt CO\u2082 emitted in total",
+   "the network caps CO2 at 1 kt CO\u2082",
    "emissions: carrier emission factors \u00d7 generator primary energy"
   ],
   "panels": 1,
@@ -78,6 +84,8 @@
   }
  ],
  "notes": [
+  "1 kt CO\u2082 emitted in total",
+  "the network caps CO2 at 1 kt CO\u2082",
   "emissions: carrier emission factors \u00d7 generator primary energy"
  ],
  "ordinal": false,

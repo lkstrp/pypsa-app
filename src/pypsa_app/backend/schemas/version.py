@@ -16,6 +16,8 @@ class AuthCapabilities(BaseModel):
     # True when a self-registered account lands PENDING instead of ACTIVE, so
     # the register page can word its success message accordingly.
     registration_approval: bool
+    # True when a self-registered account must confirm its email first.
+    registration_verify_email: bool
     # True only while auth is on and no user exists yet, i.e. first-run bootstrap.
     setup_required: bool
     password_login_enabled: bool
@@ -50,8 +52,8 @@ class VersionResponse(BaseModel):
     sharing: SharingCapabilities
     # The app can browse and register directories on the user's disk.
     local_files: bool
-    # The app stores feedback and turn ratings.
-    feedback_inbox: bool
+    # Feedback is relayed to a configured sink.
+    feedback_enabled: bool
     # Where the current user configures models, None when they may not.
     model_management: Literal["admin_page", "settings_dialog"] | None
     # Where the current user edits instance settings, None when they may not.

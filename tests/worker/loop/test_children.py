@@ -12,6 +12,7 @@ import time
 import uuid
 from dataclasses import replace
 from datetime import datetime, timedelta
+from typing import TYPE_CHECKING
 
 import pytest
 from sqlalchemy import select, update
@@ -32,6 +33,7 @@ from pypsa_app.worker import loop
 from pypsa_app.worker.loop import Worker
 from tests.support.timing import FakeClock, fast_timing
 from tests.support.waiting import async_wait_for
+from tests.support.workdir import materialize
 from tests.worker.jobs.run.helpers import _backend, _queued_run
 from tests.worker.loop.helpers import (
     INTERVAL,
@@ -52,6 +54,9 @@ from tests.worker.loop.helpers import (
     _running,
     _worker,
 )
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 
 async def test_an_enqueue_wakes_the_worker_before_the_poll(engine_db) -> None:
@@ -498,21 +503,29 @@ async def test_a_slow_tick_does_not_delay_renewals(
     engine_db, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _enqueue("run")
-    renewals: list[float] = []
+    renewals: list[None] = []
     real = jobs.renew
 
     def spy(db, job_id, claimed_by, *args, **kwargs):
-        renewals.append(time.monotonic())
+        renewals.append(None)
         return real(db, job_id, claimed_by, *args, **kwargs)
 
     monkeypatch.setattr(jobs, "renew", spy)
+    blocked = threading.Event()
     release = threading.Event()
+    returned = threading.Event()
+
+    def slow_reap() -> None:
+        blocked.set()
+        release.wait(10)
+        returned.set()
+
     spawner = FakeSpawner()
     worker = _worker(
         spawner,
         caps={"run": 1, "task": 0},
         tick_interval=INTERVAL,
-        phases=_reap_only(lambda: release.wait(10)),
+        phases=_reap_only(slow_reap),
     )
 
     async with _running(worker):
@@ -523,14 +536,21 @@ async def test_a_slow_tick_does_not_delay_renewals(
             message="claimed",
         )
         await async_wait_for(
-            lambda: len(renewals) >= 4 or None,
+            lambda: blocked.is_set() or None,
             timeout=5.0,
             interval=0.02,
-            message="renewals keep coming",
+            message="the tick is blocked",
         )
+        start = len(renewals)
+        await async_wait_for(
+            lambda: len(renewals) - start >= 4 or None,
+            timeout=5.0,
+            interval=0.02,
+            message="renewals keep coming while the tick is blocked",
+        )
+        assert not release.is_set()
+        assert not returned.is_set()
         release.set()
-    gaps = [b - a for a, b in itertools.pairwise(renewals)]
-    assert max(gaps) < INTERVAL * 6
 
 
 async def test_a_worker_on_a_fake_clock_renews_as_the_clock_advances(
@@ -998,12 +1018,15 @@ async def test_a_child_exiting_zero_with_its_job_open_is_released_for_reclaim(
     assert _job(ref).run_after is None
 
 
-def _child_exit_code(job_kind: str, ref_id: uuid.UUID) -> int:
+def _child_exit_code(
+    job_kind: str, ref_id: uuid.UUID, extra_env: dict[str, str] | None = None
+) -> int:
     settings = settings_module.current()
     env = {
         **os.environ,
         "MODE": settings.mode,
         "DATA_DIR": str(settings.data_dir),
+        **(extra_env or {}),
     }
     return subprocess.run(
         [sys.executable, "-m", "pypsa_app.worker.child", job_kind, str(ref_id)],
@@ -1015,16 +1038,26 @@ def _child_exit_code(job_kind: str, ref_id: uuid.UUID) -> int:
 
 
 def test_the_publish_child_exits_snooze_for_a_live_run_and_failed_on_a_raise(
-    store_env,
+    store_env, tmp_path: Path
 ) -> None:
     db, _user, project = store_env
     if db.get_bind().dialect.name != "sqlite":
         pytest.skip("the child reads the database from its environment")
     _queued_run(db, project, _backend(db))
+    idle = Project(name="idle", workflow_sha="b" * 40)
+    db.add(idle)
     db.commit()
+    db.refresh(idle)
+    materialize(idle)
+    not_a_directory = tmp_path / "store-is-a-file"
+    not_a_directory.write_text("")
 
     assert _child_exit_code("publish", project.id) == jobs.Outcome.SNOOZE
-    assert _child_exit_code("publish", uuid.uuid4()) == jobs.Outcome.FAILED
+    assert _child_exit_code("publish", uuid.uuid4()) == jobs.Outcome.SETTLED
+    assert (
+        _child_exit_code("publish", idle.id, {"STORE_DIR": str(not_a_directory)})
+        == jobs.Outcome.FAILED
+    )
 
 
 async def test_stop_applies_the_outcome_of_a_child_that_exited_unreaped(
@@ -1051,3 +1084,104 @@ async def test_stop_applies_the_outcome_of_a_child_that_exited_unreaped(
     at_least, at_most = _wait_bounds(job, exited_at)
     assert 27 <= at_least
     assert at_most <= 33
+
+
+async def test_a_slow_paced_phase_does_not_delay_the_next_tick(engine_db) -> None:
+    ticks: list[float] = []
+    started: list[float] = []
+    release = threading.Event()
+
+    def slow_gc() -> None:
+        started.append(time.monotonic())
+        release.wait(timeout=10)
+
+    phases = replace(
+        _reap_only(lambda: ticks.append(time.monotonic())), store_gc=slow_gc
+    )
+    worker = _worker(FakeSpawner(), tick_interval=0.05, phases=phases)
+
+    try:
+        async with _running(worker):
+            await async_wait_for(
+                lambda: len(ticks) >= 4 or None,
+                timeout=5,
+                interval=0.02,
+                message="ticks keep coming while a paced phase runs",
+            )
+            assert len(started) == 1
+    finally:
+        release.set()
+
+
+async def test_a_paced_phase_still_running_is_not_started_twice(engine_db) -> None:
+    started: list[None] = []
+    release = threading.Event()
+
+    def slow_site_sweep() -> None:
+        started.append(None)
+        release.wait(timeout=10)
+
+    phases = replace(_reap_only(lambda: None), site_sweep=slow_site_sweep)
+    ticks: list[None] = []
+    phases = replace(phases, reap=lambda: ticks.append(None))
+    worker = _worker(FakeSpawner(), tick_interval=0.05, phases=phases)
+
+    try:
+        async with _running(worker):
+            await async_wait_for(
+                lambda: len(ticks) >= 4 or None,
+                timeout=5,
+                interval=0.02,
+                message="ticks",
+            )
+        assert len(started) == 1
+    finally:
+        release.set()
+
+
+async def test_a_failing_paced_phase_does_not_stop_the_loop(engine_db) -> None:
+    calls: list[None] = []
+
+    def failing_gc() -> None:
+        calls.append(None)
+        msg = "boom-gc"
+        raise RuntimeError(msg)
+
+    phases = replace(_reap_only(lambda: None), store_gc=failing_gc)
+    worker = _worker(FakeSpawner(), tick_interval=0.05, phases=phases)
+
+    async with _running(worker):
+        await async_wait_for(
+            lambda: len(calls) >= 3 or None,
+            timeout=5,
+            interval=0.02,
+            message="the paced task restarts after a failure",
+        )
+
+    assert worker.tick_health.consecutive_failures == 0
+
+
+async def test_stopping_the_worker_cancels_the_paced_task(engine_db) -> None:
+    started = threading.Event()
+    release = threading.Event()
+
+    def slow_gc() -> None:
+        started.set()
+        release.wait(timeout=10)
+
+    phases = replace(_reap_only(lambda: None), store_gc=slow_gc)
+    worker = _worker(FakeSpawner(), tick_interval=0.05, phases=phases)
+
+    try:
+        async with _running(worker):
+            await async_wait_for(
+                lambda: started.is_set() or None,
+                timeout=5,
+                interval=0.02,
+                message="the paced phase starts",
+            )
+            task = worker._paced_task
+        assert task is not None
+        assert task.done()
+    finally:
+        release.set()

@@ -8,6 +8,7 @@ import {
   EXPLORER_KINDS,
   type ExplorerInput,
   type ExplorerRowModel,
+  sectionBadgeLabel,
 } from "./explorer-model"
 
 const net = (path: string, over: Record<string, unknown> = {}) => ({
@@ -32,6 +33,7 @@ const input = (over: Partial<ExplorerInput> = {}): ExplorerInput => ({
   foldedGroups: {},
   canEdit: true,
   open: () => {},
+  startRename: () => {},
   queryClient: testQueryClient(),
   activeKey: undefined,
   source: null,
@@ -243,7 +245,12 @@ describe("buildExplorer", () => {
       }),
     )
     expect(rowsOf(converting, "network")[0]!.note).toBe("Converting…")
-    expect(section(converting, "network").badge).toEqual({ active: 1, failed: false })
+    expect(section(converting, "network").badge).toEqual({
+      running: 1,
+      queued: 0,
+      failed: false,
+      words: { running: "converting", noun: "network" },
+    })
 
     const failed = buildExplorer(
       input({
@@ -258,19 +265,54 @@ describe("buildExplorer", () => {
         ],
       }),
     )
-    expect(section(failed, "network").badge).toEqual({ active: 1, failed: true })
+    expect(section(failed, "network").badge).toEqual({
+      running: 1,
+      queued: 0,
+      failed: true,
+      words: { running: "converting", noun: "network" },
+    })
   })
 
-  it("counts a live run as active and gives a clean history no badge", () => {
+  it("counts running and queued runs apart and gives a clean history no badge", () => {
+    const badgeOf = (...rs: ReturnType<typeof run>[]) =>
+      section(buildExplorer(input({ lists: [{ kind: "run", items: rs }] })), "run").badge
+
+    expect(badgeOf(run("r1", "RUNNING"), run("r2", "COMPLETED"))).toEqual({
+      running: 1,
+      queued: 0,
+      failed: false,
+      words: { running: "running", noun: "run" },
+    })
+    expect(badgeOf(run("r1", "QUEUED"))).toEqual({
+      running: 0,
+      queued: 1,
+      failed: false,
+      words: { running: "running", noun: "run" },
+    })
+    expect(badgeOf(run("r1", "FAILED"), run("r2", "RUNNING"), run("r3", "QUEUED"))).toEqual({
+      running: 1,
+      queued: 1,
+      failed: true,
+      words: { running: "running", noun: "run" },
+    })
+    expect(badgeOf(run("r1", "COMPLETED"), run("r2", "FAILED"))).toBeNull()
+    expect(badgeOf(run("r1", "COMPLETED"))).toBeNull()
+
     const live = buildExplorer(
       input({ lists: [{ kind: "run", items: [run("r1", "RUNNING"), run("r2", "COMPLETED")] }] }),
     )
-    expect(section(live, "run").badge).toEqual({ active: 1, failed: false })
     expect(section(live, "run").count).toBe(2)
-    const clean = buildExplorer(
-      input({ lists: [{ kind: "run", items: [run("r2", "COMPLETED")] }] }),
-    )
-    expect(section(clean, "run").badge).toBeNull()
+  })
+
+  it("words the badge per section", () => {
+    const runWords = { running: "running", noun: "run" }
+    const b = (running: number, queued: number, failed: boolean, words = runWords) =>
+      sectionBadgeLabel({ running, queued, failed, words })
+    expect(b(1, 0, false)).toBe("1 running")
+    expect(b(0, 1, false)).toBe("1 queued")
+    expect(b(0, 0, true)).toBe("Latest run failed")
+    expect(b(1, 2, true)).toBe("1 running · 2 queued · Latest run failed")
+    expect(b(1, 0, false, { running: "converting", noun: "network" })).toBe("1 converting")
   })
 
   describe("links", () => {
@@ -352,6 +394,17 @@ describe("buildExplorer", () => {
       state: "empty",
       message: "The assistant starts runs.",
     })
+  })
+
+  it("gives an empty map list a New map action for editors only", () => {
+    const lists = [{ kind: "map" as const, items: [] }]
+    const body = (canEdit: boolean) => section(buildExplorer(input({ lists, canEdit })), "map").body
+    expect(body(true)).toMatchObject({
+      state: "empty",
+      message: "No maps yet",
+      action: { label: "New map" },
+    })
+    expect(body(false)).toEqual({ state: "empty", message: "No maps yet", action: undefined })
   })
 
   describe("networks grouped by run", () => {

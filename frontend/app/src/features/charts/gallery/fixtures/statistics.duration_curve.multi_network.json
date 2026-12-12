@@ -9,12 +9,14 @@
   ],
   "encoding": {
    "facet": null,
+   "facet_axes": "shared",
    "layout": "overlay",
    "reference_lines": [],
    "series": "network",
    "series_specs": {},
    "time": true,
-   "x": "snapshot"
+   "x": "snapshot",
+   "x_order": null
   },
   "kind": "table",
   "rows": [

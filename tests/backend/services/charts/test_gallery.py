@@ -28,6 +28,7 @@ from pypsa_app.backend.schemas.charts import (
     TreeNode,
 )
 from pypsa_app.backend.services.charts.definition import parse_definition, source_of
+from pypsa_app.backend.services.charts.osm import with_ground
 from pypsa_app.backend.services.charts.registry import render_definition
 from pypsa_app.backend.services.charts.render import chart_response, with_style_lines
 from tests.backend.services.charts.gallery_cases import (
@@ -38,6 +39,7 @@ from tests.backend.services.charts.gallery_cases import (
 )
 from tests.backend.services.charts.helpers import bound_over
 from tests.recordstats.fixtures import group_of
+from tests.support.tiles import SyntheticTileStore
 
 if TYPE_CHECKING:
     from pypsa_app.backend.schemas.charts import ChartData
@@ -101,6 +103,8 @@ def gallery_response(case: GalleryCase, fixture: Fixture) -> ChartRenderResponse
         ),
         definition,
     )
+    if case.ground:
+        payload = with_ground(payload, SyntheticTileStore())
     networks = [
         ChartNetwork(id=i, name=f"Network {letter.upper()}")
         for i, letter in zip(ids, letters, strict=True)

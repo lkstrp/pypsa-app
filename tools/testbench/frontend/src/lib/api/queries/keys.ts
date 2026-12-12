@@ -9,6 +9,12 @@ export interface SessionFilters {
   status?: string
 }
 
+export interface InboxFilters {
+  kind?: "bug" | "idea" | "other"
+  service_name?: string
+  trusted?: boolean
+}
+
 export const keys = {
   sessions: (filters: SessionFilters = {}) => ["sessions", filters],
   session: (id: string) => ["session", id],
@@ -27,5 +33,7 @@ export const keys = {
   triggers: () => ["triggers"],
   batches: () => ["batches"],
   settings: () => ["settings"],
+  inbox: (filters: InboxFilters = {}) => ["inbox", filters],
+  inboxReport: (id: string) => ["inbox", "report", id],
   prAccess: () => ["pr-access"],
 }

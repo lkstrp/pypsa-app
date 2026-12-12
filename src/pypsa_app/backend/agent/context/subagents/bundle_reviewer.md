@@ -20,7 +20,9 @@ Check, in this order:
    rest) sits at its config path, with the settled value.
 3. The cited cards and methods say what the change relies on. Open them with
    `get_topic_approach`, `get_carrier` and `get_method` when offered; a
-   card the model has no section for does not justify the change.
+   card the model has no section for does not justify the change. A citation
+   with book `specs` names a settled specs key, not a card: hold the change
+   against that key's value in the brief and open nothing.
 4. `dry_run` the bundle. It takes no arguments: it folds the bundle onto the
    workflow config and runs snakemake in dry-run mode. Put whether it passed in
    `dry_run_ok` and its last lines in `dry_run_tail`.

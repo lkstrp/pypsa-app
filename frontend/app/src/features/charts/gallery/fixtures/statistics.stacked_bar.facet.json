@@ -26,12 +26,14 @@
   ],
   "encoding": {
    "facet": "network",
+   "facet_axes": "shared",
    "layout": "overlay",
    "reference_lines": [],
    "series": null,
    "series_specs": {},
    "time": false,
-   "x": "carrier"
+   "x": "carrier",
+   "x_order": null
   },
   "kind": "table",
   "rows": [

@@ -21,7 +21,6 @@ from pypsa_app.backend.workdir.git import (
     current_branch,
     diff_summary,
     head_sha_at,
-    ls_files,
     origin_url,
     show_file,
     snapshot_tree,
@@ -445,21 +444,3 @@ def test_host_git_hardening_keeps_caller_config_entries(
     assert header.stdout.strip() == "Authorization: Basic abc"
     assert fsmonitor.stdout.strip() == "false"
     assert hooks_path.stdout.strip() == "/dev/null"
-
-
-def test_ls_files_lists_an_ignored_untracked_file_under_a_root(
-    project: tuple[Project, Path],
-) -> None:
-    _proj, wd = project
-    (wd / "resources").mkdir()
-    (wd / "resources" / "big.nc").write_text("x")
-
-    listed = ls_files(
-        wd, "--others", "--ignored", "--exclude-standard", "--", "resources"
-    )
-
-    assert listed == ["resources/big.nc"]
-
-
-def test_ls_files_is_none_outside_a_repository(tmp_path: Path) -> None:
-    assert ls_files(tmp_path) is None

@@ -1,4 +1,8 @@
-/** Facets: one table fanned out into panels on ECharts grids with shared value and time axes, titled by the facet's display names. */
+/**
+ * Facets: one table fanned out into panels on ECharts grids, titled by the facet's display names.
+ * The panels share the time axis and, unless the encoding gives each its own (`facet_axes` "own",
+ * panels of different sizes such as sectors), the value axis.
+ */
 import type { GridComponentOption, TitleComponentOption } from "echarts"
 import {
   clampHeight,
@@ -11,7 +15,7 @@ import {
 import { barLayout, barPanel } from "./bar"
 import { durationPanel } from "./duration-curve"
 import { axisScale, type AxisScale } from "../format"
-import { scaleLabel } from "./labels"
+import { scaleLabel, wrapLabel } from "./labels"
 import { houseLegend } from "./legend"
 import { linePanel } from "./line"
 import { applyReferenceLines, isValueLine } from "./reference-lines"
@@ -24,7 +28,7 @@ import {
   xLabels,
   type Frame,
 } from "./series"
-import { applyTheme, titleStyle } from "./theme"
+import { applyTheme, FONT, titleStyle } from "./theme"
 import { nonZero, tableTooltip } from "./tooltip"
 import type {
   CartesianSeries,
@@ -54,6 +58,8 @@ const BAR_FORMS: readonly FacetForm[] = ["bar", "stacked_bar", "stacked", "delta
 const ZERO_FORMS: readonly FacetForm[] = ["bar", "stacked_bar", "stacked", "delta", "area"]
 
 export const TITLE_PX = 24
+/** The second line of a panel title that is too long for its column, in px. */
+const TITLE_LINE_PX = 14
 export const UNIT_PX = 20
 export const PANEL_PX = 200
 export const GAP_PX = 12
@@ -121,7 +127,7 @@ function extent(panels: Panel[], form: FacetForm): [number, number] | null {
   return ZERO_FORMS.includes(form) ? [Math.min(low, 0), Math.max(high, 0)] : [low, high]
 }
 
-/** The shared bounds, with the shared scale's unit name and tick labels so every panel reads alike. */
+/** The bounds, with the scale's unit name and tick labels so the panels sharing them read alike. */
 const withBounds = (axis: CartesianAxis, bounds: Bounds, scale: AxisScale): CartesianAxis =>
   axis.type === "value"
     ? {
@@ -149,8 +155,14 @@ export function compileFacets(
   const facet = enc.facet
   if (!facet) throw new Error("facets need a facet column")
   const { palette, width } = options
-  const order = facet === "network" ? payload.networks.map((network) => network.id) : undefined
+  const order =
+    facet === "network"
+      ? payload.networks.map((network) => network.id)
+      : facet === "sector"
+        ? Object.keys(palette.theme.sectors)
+        : undefined
   const values = panelValues(data, facet, order)
+  const own = enc.facet_axes === "own"
   const inner: Encoding = {
     x: enc.x,
     series: enc.series,
@@ -158,6 +170,7 @@ export function compileFacets(
     series_order: enc.series_order,
     time: enc.time,
     facet: null,
+    facet_axes: "shared",
     layout: "overlay",
   }
   const count = values.length
@@ -171,9 +184,16 @@ export function compileFacets(
     width,
     palette.theme,
   )
-  const height = options.height ?? clampHeight(rows * CELL_PX + MARGIN_PX) + legend.height
+  // A panel name too long for its column takes a second line, and every panel makes room for it.
+  const titles = values.map((value) =>
+    wrapLabel(palette.nameFor(value, facet), width / cols - MARGIN_PX, 2, FONT.text),
+  )
+  const wrapped = titles.some((text) => text.includes("\n"))
+  const titlePx = TITLE_PX + (wrapped ? TITLE_LINE_PX : 0)
+  const height =
+    options.height ?? clampHeight(rows * (CELL_PX - TITLE_PX + titlePx) + MARGIN_PX) + legend.height
   const cell = (height - legend.height - MARGIN_PX) / rows
-  const panelPx = Math.round(cell - TITLE_PX - UNIT_PX - GAP_PX)
+  const panelPx = Math.round(cell - titlePx - UNIT_PX - GAP_PX)
 
   const plotWidth = Math.round((width * (100 / cols - RIGHT_PCT)) / 100)
   // Categories and the bar orientation come from the whole table, so panels compare.
@@ -183,8 +203,8 @@ export function compileFacets(
     : undefined
   const categories = enc.time ? undefined : xLabels(data, enc)
   const horizontal = layout?.horizontal ?? false
-  // Value labels read the shared scale when they draw, after the panels fix it.
-  const shared: { scale?: AxisScale } = {}
+  // Value labels read their panel's scale when they draw, after the panels fix it.
+  const scales: AxisScale[] = []
   const lone = seriesGroups(data, inner).length === 1
   const refs = (enc.reference_lines ?? []).filter((line) => line.axis === "primary")
   const withLines = (panel: Panel): Panel => {
@@ -193,7 +213,7 @@ export function compileFacets(
     })
     return panel
   }
-  const panels = values.map((value): Panel => {
+  const panels = values.map((value, index): Panel => {
     const part = filterRows(data, facet, value)
     if (layout) {
       return withLines(
@@ -204,9 +224,9 @@ export function compileFacets(
           plotWidth,
           lone,
           labelScale: () => {
-            if (!shared.scale)
-              throw new Error("facet value labels read the scale before it was set")
-            return shared.scale
+            const scale = scales[index]
+            if (!scale) throw new Error("facet value labels read the scale before it was set")
+            return scale
           },
         }),
       )
@@ -214,20 +234,31 @@ export function compileFacets(
     if (form === "duration_curve")
       return durationPanel(part, inner, unit, palette, enc.reference_lines ?? [])
     return withLines(
-      linePanel(part, inner, unit, palette, { area: form === "area", categories, cols, plotWidth }),
+      linePanel(part, inner, unit, palette, {
+        area: form === "area",
+        categories,
+        cols,
+        plotWidth,
+      }),
     )
   })
 
-  const range = extent(panels, form)
-  // ECharts drops a mark line outside the axis, so the shared bounds stretch to every reference value.
+  // ECharts drops a mark line outside the axis, so the bounds stretch to every reference value.
   const refValues = refs.filter(isValueLine).map((line) => Number(line.value))
-  const bounds = range
-    ? niceBounds(Math.min(range[0], ...refValues), Math.max(range[1], ...refValues))
-    : undefined
-  // One scale from the data extent (not the rounded-up bounds, so 990 MW stays MW as it does
-  // unfaceted), so tick labels and the one visible unit name agree.
-  const scale = axisScale(range ? Math.max(Math.abs(range[0]), Math.abs(range[1])) : 0, unit)
-  shared.scale = scale
+  // A scale from the data extent (not the rounded-up bounds, so 990 MW stays MW as it does
+  // unfaceted), so tick labels and the unit name agree.
+  const axisFor = (group: Panel[]): { bounds?: Bounds; scale: AxisScale } => {
+    const range = extent(group, form)
+    return {
+      bounds: range
+        ? niceBounds(Math.min(range[0], ...refValues), Math.max(range[1], ...refValues))
+        : undefined,
+      scale: axisScale(range ? Math.max(Math.abs(range[0]), Math.abs(range[1])) : 0, unit),
+    }
+  }
+  const sharedAxis = own ? undefined : axisFor(panels)
+  const axes = panels.map((panel) => sharedAxis ?? axisFor([panel]))
+  axes.forEach((axis, i) => (scales[i] = axis.scale))
   const stamps = enc.time
     ? panels.flatMap((panel) =>
         panel.series.flatMap((series) => points(series).map(([key]) => String(key))),
@@ -239,7 +270,7 @@ export function compileFacets(
     : undefined
 
   const grids: GridComponentOption[] = []
-  const titles: TitleComponentOption[] = []
+  const headings: TitleComponentOption[] = []
   const xAxes: CartesianAxis[] = []
   const yAxes: CartesianAxis[] = []
   const series: CartesianSeries[] = []
@@ -252,18 +283,23 @@ export function compileFacets(
     grids.push({
       left: inset ? Math.max(inset, GRID_LEFT) : col === 0 ? MARGIN_PX : left,
       width: pct(100 / cols - RIGHT_PCT),
-      top: top + TITLE_PX + UNIT_PX,
+      top: top + titlePx + UNIT_PX,
       height: panelPx,
       containLabel: true,
     })
-    titles.push({
-      text: palette.nameFor(values[i], facet),
+    headings.push({
+      text: titles[i],
       left,
       top,
-      textStyle: titleStyle(palette.theme),
+      textStyle: {
+        ...titleStyle(palette.theme),
+        ...(wrapped && { lineHeight: TITLE_LINE_PX }),
+      },
     })
     const bottomRow = i + cols >= count
-    const keepsUnit = horizontal ? bottomRow : col === 0
+    // Each panel names its own unit when its axis is its own.
+    const keepsUnit = own || (horizontal ? bottomRow : col === 0)
+    const { bounds, scale } = axes[i]
     let xAxis: CartesianAxis = { ...panel.xAxis, gridIndex: i }
     let yAxis: CartesianAxis = { ...panel.yAxis, gridIndex: i }
     // The value-axis side only: a duration curve's x is a value axis of shares.
@@ -291,7 +327,7 @@ export function compileFacets(
 
   const option = applyTheme(
     {
-      title: titles,
+      title: headings,
       grid: grids,
       xAxis: xAxes,
       yAxis: yAxes,

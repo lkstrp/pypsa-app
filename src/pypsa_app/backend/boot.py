@@ -38,6 +38,7 @@ from pypsa_app.backend.services.runs.exec_host import (
     verify_exec_host_runtime,
 )
 from pypsa_app.backend.settings import Capacity, settings
+from pypsa_app.worker.site_sweep import mark_hub_dirs
 from pypsa_app.worker.tick import ReconcileProbe
 
 if TYPE_CHECKING:
@@ -306,6 +307,7 @@ def make_lifespan() -> Callable[[FastAPI], AbstractAsyncContextManager[None]]:
 
         _verify_workflow_profiles()
         _prepare_database()
+        mark_hub_dirs()
         _start_auth()
         # Local mode hands this same nudge to its in-process worker.
         nudge = build_job_nudge(settings)

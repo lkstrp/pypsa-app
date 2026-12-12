@@ -5,8 +5,8 @@ import { CHART_PILL_HOVER_REVEAL_CLASSES, ChartPill, ChartView } from "@/feature
 import type { BoardFigure as Figure, ChartRenderResponse } from "@/lib/api/types"
 import { cn } from "@/lib/utils"
 
-const ORIGIN_LABEL: Record<Figure["origin"], string> = {
-  catalogue: "From the catalogue",
+/** A figure the board draws by default says nothing about where it came from. */
+const ORIGIN_LABEL: Partial<Record<Figure["origin"], string>> = {
   asked: "Asked for in chat",
   adjusted: "Adjusted in chat",
   added: "Added to the map",
@@ -19,7 +19,6 @@ export function BoardFigure({
   ringed,
   adjust,
   extra,
-  mapActions,
   onRemove,
 }: {
   projectId: string
@@ -30,8 +29,6 @@ export function BoardFigure({
   adjust?: ReactNode
   /** Fills the pill's extra slot once the chart has rendered. */
   extra?: (payload: ChartRenderResponse) => ReactNode
-  /** Fills the pill's map-actions slot once the chart has rendered. */
-  mapActions?: (payload: ChartRenderResponse) => ReactNode
   /** Absent for a viewer: the pill then has no Delete. */
   onRemove?: () => void
 }) {
@@ -50,7 +47,9 @@ export function BoardFigure({
         <div className="min-w-0">
           <h3 className="text-sm font-medium text-foreground">{figure.title}</h3>
           {figure.gist && <p className="text-sm text-muted-foreground">{figure.gist}</p>}
-          <p className="text-xs text-muted-foreground">{ORIGIN_LABEL[figure.origin]}</p>
+          {ORIGIN_LABEL[figure.origin] && (
+            <p className="text-xs text-muted-foreground">{ORIGIN_LABEL[figure.origin]}</p>
+          )}
         </div>
         {adjust}
       </header>
@@ -64,7 +63,6 @@ export function BoardFigure({
             payload,
             title: figure.title,
             extra: payload && extra ? extra(payload) : null,
-            mapActions: payload && mapActions ? mapActions(payload) : null,
             edit: onRemove && { onDelete: onRemove },
           }}
           className={CHART_PILL_HOVER_REVEAL_CLASSES}

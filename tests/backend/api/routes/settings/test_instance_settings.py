@@ -10,6 +10,7 @@ from pypsa_app.backend.api.routes import settings as settings_routes
 from pypsa_app.backend.models import RuntimeSetting, UserRole
 from pypsa_app.backend.services.access.audit import AUDIT_LOGGER
 from pypsa_app.backend.settings import FIELD_CATEGORIES
+from tests.support.app import LOCAL_BASE_URL
 from tests.support.settings import settings_override
 from tests.support.users import add_user, anonymous, authenticate_as
 
@@ -30,7 +31,7 @@ def routers() -> tuple[tuple[APIRouter, str], ...]:
 @pytest.fixture
 def client(app: FastAPI, db) -> TestClient:
     authenticate_as(app, add_user(db, role=UserRole.ADMIN))
-    return TestClient(app)
+    return TestClient(app, base_url=LOCAL_BASE_URL)
 
 
 def _field(client: TestClient, name: str) -> dict:

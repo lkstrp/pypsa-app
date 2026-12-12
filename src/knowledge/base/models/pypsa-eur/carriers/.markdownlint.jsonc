@@ -1,6 +1,7 @@
 {
-  // Each model card is a frontmatter block, then the kind's sections.
-  "MD043": { "headings": ["## Approach", "## Mechanism", "## Not covered"] },
+  // Each model card is a frontmatter block, then the kind's sections, or a pointer
+  // (part_of) with no body. The reader checks the headings of both.
+  "MD043": false,
   "MD013": false,
   "MD041": false,
   "MD011": false,

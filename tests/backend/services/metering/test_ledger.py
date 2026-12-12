@@ -102,6 +102,19 @@ def test_samples_write_deltas_above_the_watermark(db: Session) -> None:
     assert _sample(db, user, 300, 20) is None
 
 
+def test_a_decreasing_sample_writes_nothing_and_a_later_one_recovers(
+    db: Session,
+) -> None:
+    user = add_user(db)
+    _sample(db, user, 100, 10)
+    before = balance(db, user.id)
+    assert _sample(db, user, 40, 20) is None
+    assert balance(db, user.id) == before
+    assert len(db.scalars(select(LedgerEntry)).all()) == 1
+    later = _sample(db, user, 130, 30)
+    assert later.quantity == 30
+
+
 def test_balance_sums_grants_and_usage(db: Session) -> None:
     user = add_user(db)
     other = add_user(db)

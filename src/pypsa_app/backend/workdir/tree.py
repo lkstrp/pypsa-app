@@ -9,8 +9,10 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, BinaryIO, Literal, NamedTuple
 
 from pypsa_app.backend.errors import (
+    BlobGoneError,
     ForbiddenError,
     NotFoundError,
+    UnavailableError,
     UnprocessableError,
 )
 from pypsa_app.backend.utils.uploads import stream_to_file_with_limit
@@ -141,11 +143,19 @@ def visible_stat(project: Project, rel_path: str, target: Path) -> tuple[int, in
     return st.st_size, st.st_mtime_ns
 
 
-def _fetch_if_lazy(target: Path) -> None:
-    """Fetch a missing tier blob from the shared store when a fetcher is installed."""
+def _fetch_if_lazy(leaf: Path, target: Path) -> None:
+    """Fetch a missing tier blob when a fetcher is installed.
+
+    A blob gone from every source takes its dangling link with it, the one case
+    that makes the file absent in the tree.
+    """
     digest = _tier_blob_digest(target)
     if digest is not None and _tier_fetcher is not None:
-        _tier_fetcher(digest, None)
+        try:
+            _tier_fetcher(digest, None)
+        except BlobGoneError:
+            leaf.unlink(missing_ok=True)
+            raise
 
 
 def _resolve_guest_target(leaf: Path, raw_target: str) -> Path:
@@ -219,7 +229,7 @@ def resolve_visible(
     if target != leaf:
         if _is_link_root(target):
             if must_exist and fetch and not target.exists():
-                _fetch_if_lazy(target)
+                _fetch_if_lazy(leaf, target)
             if must_exist and not target.exists() and not is_lazy_link(target):
                 msg = f"File not found: {leaf.name}"
                 raise NotFoundError(msg)
@@ -231,7 +241,7 @@ def resolve_visible(
             return _resolve_pseudo_symlink(
                 root, leaf, raw_target, must_exist=must_exist
             )
-        # No second resolve, it would follow a store link a concurrent fill placed.
+        # No second resolve, it would follow a store link a concurrent fetch placed.
         path = leaf
         if must_exist and not path.exists():
             msg = f"File not found: {path.name}"
@@ -345,6 +355,8 @@ def walk_visible(
                 target = resolve_visible(
                     project, child.path, must_exist=True, fetch=fetch
                 )
+            except (BlobGoneError, UnavailableError):
+                raise
             except (NotFoundError, ForbiddenError, FileNotFoundError):
                 continue
             if target.is_file() or is_lazy_link(target):
@@ -379,8 +391,8 @@ def write_workdir_file(
 ) -> WorkdirEntry:
     """Stream chunks to a key inside the workdir, or with `tiered` into the local tier.
 
-    An existing symlink key is replaced, so a write never goes through it into
-    the cache.
+    An existing symlink or hardlinked key is replaced, so a write never goes through
+    it into the cache or into a sibling sharing its inode.
     """
     root = project_dir(project)
     # Key first, so an escape is refused as one whether or not a clone exists.
@@ -395,14 +407,27 @@ def write_workdir_file(
     if tiered:
         size = _write_into_tier(path, chunks, max_bytes)
         return WorkdirEntry(path.name, rel.as_posix(), "file", size)
-    if path.is_symlink() or is_pseudo_symlink:
+    shared = _is_shared_inode(path)
+    mode = stat.S_IMODE(path.lstat().st_mode) if shared else None
+    if path.is_symlink() or is_pseudo_symlink or shared:
         path.unlink()
     try:
         size = stream_to_file_with_limit(chunks, path, max_bytes)
+        if mode is not None:
+            path.chmod(mode)
     except Exception:
         path.unlink(missing_ok=True)
         raise
     return WorkdirEntry(path.name, rel.as_posix(), "file", size)
+
+
+def _is_shared_inode(path: Path) -> bool:
+    """Whether an in-place write to `path` would rewrite other hardlinks."""
+    try:
+        st = path.lstat()
+    except FileNotFoundError:
+        return False
+    return stat.S_ISREG(st.st_mode) and st.st_nlink > 1
 
 
 def _write_into_tier(path: Path, chunks: Iterable[bytes], max_bytes: int) -> int:

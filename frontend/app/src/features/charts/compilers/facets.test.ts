@@ -36,6 +36,15 @@ describe("facets", () => {
     expect(height).toBe(256 + 8)
   })
 
+  it("gives a panel name too long for its column a second line and moves the panels down by it", () => {
+    const wide = compileChart(payload, compileOptions(payload, false))
+    const narrow = compileChart(payload, compileOptions(payload, false, { width: 120 }))
+    expect(titlesOf(narrow.option).map((title) => title.text)).toEqual(["Network\nA", "Network\nB"])
+    const top = (compiled: typeof wide) => Number(gridsOf(compiled.option)[0].top)
+    expect(top(narrow) - top(wide)).toBe(14)
+    expect(narrow.height).toBe(wide.height + 14)
+  })
+
   it("keeps the recorded x and series orders in every panel", () => {
     const base = tableFixture("statistics.stacked_bar.facet")
     const rows = ["network-a", "network-b"].flatMap((network) =>
@@ -212,7 +221,12 @@ describe("facets of lone bars", () => {
       ],
       {
         columns: ["network", "carrier", "kind", "value"],
-        encoding: { facet: "network", series: "kind", time: false, x: "carrier" },
+        encoding: {
+          facet: "network",
+          series: "kind",
+          time: false,
+          x: "carrier",
+        },
       },
     )
     const { option } = compileChart(payload, compileOptions(payload, false))
@@ -226,8 +240,17 @@ describe("facets of a duration curve", () => {
     if (base.data.kind !== "table") throw new Error("expected a table")
     const faceted = {
       ...base,
-      lint: { ...base.lint, facet: "network", panels: 2, series: null, series_count: 1 },
-      data: { ...base.data, encoding: { ...base.data.encoding, series: null, facet: "network" } },
+      lint: {
+        ...base.lint,
+        facet: "network",
+        panels: 2,
+        series: null,
+        series_count: 1,
+      },
+      data: {
+        ...base.data,
+        encoding: { ...base.data.encoding, series: null, facet: "network" },
+      },
     }
     const { option } = compileChart(faceted, compileOptions(faceted, false))
     const xs = xAxesOf(option)
@@ -245,5 +268,78 @@ describe("facets of a duration curve", () => {
     expect(ys[0].max).toBe(ys[1].max)
     expect(ys[0].max).toBeGreaterThan(0)
     expect(option.legend).toBeUndefined()
+  })
+
+  it("gives each sector panel its own value axis and unit, panels in sector order", () => {
+    const base = tableFixture("statistics.stacked_bar.facet")
+    const rows = [
+      ["Heat", "a", "boiler", 3],
+      ["Power", "a", "wind", 4000],
+      ["Power", "b", "wind", 5000],
+      ["Heat", "b", "boiler", 2],
+    ]
+    const sectors: TablePayload = {
+      ...base,
+      unit: "MW",
+      data: {
+        ...base.data,
+        columns: ["sector", "x", "carrier", "value"],
+        rows,
+        encoding: {
+          ...base.data.encoding,
+          x: "x",
+          series: "carrier",
+          facet: "sector",
+          facet_axes: "own",
+        },
+      },
+    }
+    const { option } = compileChart(sectors, compileOptions(sectors, false))
+    expect(titlesOf(option).map((title) => title.text)).toEqual(["Power", "Heat"])
+    const [power, heat] = yAxesOf(option)
+    expect(power.name).toBe("GW")
+    expect(heat.name).toBe("MW")
+    expect(Number(power.max)).toBeGreaterThan(Number(heat.max))
+  })
+})
+
+describe("facets of a file table", () => {
+  const payload = fixture("table.line.facet.hours")
+
+  it("lays the panels out into the height the style asks for", () => {
+    const { option, height } = compileChart(payload, compileOptions(payload, false))
+    expect(height).toBe(520)
+    const [flow, price] = gridsOf(option)
+    const legend = 520 - 8 - 24 - 20 - 12 - Number(flow.height)
+    // one row of panels takes the canvas but for its title, unit, gap and the legend
+    expect(legend).toBeGreaterThan(0)
+    expect(legend).toBeLessThan(60)
+    expect(price.height).toBe(flow.height)
+  })
+
+  it("gives panels of different measures their own value axes", () => {
+    const { option } = compileChart(payload, compileOptions(payload, false))
+    const [flow, price] = yAxesOf(option)
+    expect([flow.min, flow.max]).toEqual([-1.5, 1.5])
+    expect([price.min, price.max]).toEqual([0, 150])
+  })
+
+  it("ticks the hours at round values", () => {
+    const { option } = compileChart(payload, compileOptions(payload, false))
+    const [axis] = xAxesOf(option)
+    const { interval } = axis.axisLabel as { interval: (index: number, value: string) => boolean }
+    const hours = (axis as { data: string[] }).data
+    expect(hours.filter((hour, i) => interval(i, hour))).toEqual([
+      "0",
+      "5",
+      "10",
+      "15",
+      "20",
+      "25",
+      "30",
+      "35",
+      "40",
+      "45",
+    ])
   })
 })

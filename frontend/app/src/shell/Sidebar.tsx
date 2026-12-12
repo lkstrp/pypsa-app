@@ -6,9 +6,10 @@
  * project's explorer, nothing off a project route. The footer ends in the
  * account profile. Collapsed, labels move into right-side tooltips.
  */
-import { useEffect, type ComponentType } from "react"
+import { Suspense, useEffect, type ComponentType } from "react"
 import { ChevronsUpDown, LogOut, MessageSquare, Search, Settings, Shield } from "lucide-react"
 import { NavLink, Link, useLocation } from "react-router"
+import { QueryBoundary } from "@/components/QueryBoundary"
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar"
 import { Button } from "@/components/ui/button"
 import { Kbd } from "@/components/ui/kbd"
@@ -33,10 +34,13 @@ import {
   Sidebar as SidebarRoot,
   useSidebar,
 } from "@/components/ui/sidebar"
+import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable"
+import { Spinner } from "@/components/ui/spinner"
 import { isMac, KEYS } from "@/lib/keys"
 import { readJson, writeJson } from "@/lib/storage"
 import { useLogout } from "@/lib/api/queries"
 import { useAuth } from "@/stores/auth"
+import { FocusedTabProvider, kindOf, tabKey, useFocusedDescriptor } from "@/workspace"
 import { openSettings, showDialog } from "@/stores/dialogs"
 import { BalanceCue } from "./BalanceCue"
 import { useShellStore } from "./store"
@@ -180,9 +184,43 @@ function AccountMenu() {
   )
 }
 
+/** The explorer, with the focused tab kind's own view (the map's layers) below it while the sidebar is open. */
+function SidebarBody({ expanded }: { expanded: boolean }) {
+  const focused = useFocusedDescriptor()
+  const View = focused && expanded ? kindOf(focused).View : undefined
+  // One tree for both layouts, so the explorer keeps its state when the view appears or goes.
+  return (
+    <ResizablePanelGroup orientation="vertical" className="min-h-0 flex-1">
+      <ResizablePanel id="sidebar-explorer" minSize="20%" className="overflow-y-auto">
+        <SidebarExplorer expanded={expanded} />
+      </ResizablePanel>
+      {focused && View && (
+        <>
+          <ResizableHandle />
+          <ResizablePanel
+            id="sidebar-view"
+            defaultSize="40%"
+            minSize="15%"
+            className="flex flex-col"
+          >
+            {/* A failed read in the view stays in its panel, not the shell's boundary. */}
+            <QueryBoundary resetKey={tabKey(focused)}>
+              <Suspense fallback={<Spinner className="py-4" />}>
+                <FocusedTabProvider>
+                  <View desc={focused} />
+                </FocusedTabProvider>
+              </Suspense>
+            </QueryBoundary>
+          </ResizablePanel>
+        </>
+      )}
+    </ResizablePanelGroup>
+  )
+}
+
 export function Sidebar() {
   const openPalette = useShellStore((s) => s.setPaletteOpen)
-  const { canAdminister } = useAuth()
+  const { canAdminister, feedbackEnabled } = useAuth()
   const { open, isMobile, toggleSidebar } = useSidebar()
   // The mobile sheet always shows labels, whatever the desktop flag says.
   const expanded = open || isMobile
@@ -230,20 +268,22 @@ export function Sidebar() {
       </SidebarHeader>
 
       <SidebarContent>
-        <SidebarExplorer expanded={expanded} />
+        <SidebarBody expanded={expanded} />
       </SidebarContent>
 
       <SidebarFooter>
         <SidebarMenu>
-          <SidebarMenuItem>
-            <SidebarMenuButton
-              tooltip="Send feedback"
-              onClick={() => showDialog({ kind: "feedback" })}
-            >
-              <MessageSquare className="size-4" />
-              <span>Send feedback</span>
-            </SidebarMenuButton>
-          </SidebarMenuItem>
+          {feedbackEnabled && (
+            <SidebarMenuItem>
+              <SidebarMenuButton
+                tooltip="Send feedback"
+                onClick={() => showDialog({ kind: "feedback" })}
+              >
+                <MessageSquare className="size-4" />
+                <span>Send feedback</span>
+              </SidebarMenuButton>
+            </SidebarMenuItem>
+          )}
           <SidebarMenuItem>
             <SidebarMenuButton
               aria-label="Settings"

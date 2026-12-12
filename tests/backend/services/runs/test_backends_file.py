@@ -499,3 +499,25 @@ def test_slurm_ssh_keeps_reserved_snakemake_flags(tmp_path: Path) -> None:
 
     [spec] = load_backends_file(path)
     assert spec.snakemake_args == args
+
+
+def test_slurm_ssh_sweep_knobs_default_and_parse(tmp_path: Path) -> None:
+    path = write(
+        tmp_path,
+        """
+        backends:
+          - name: a
+            type: slurm-ssh
+            host: a.example.com
+          - name: b
+            type: slurm-ssh
+            host: b.example.com
+            cache_cap_mib: 2048
+            idle_days: 3
+        """,
+    )
+
+    a, b = load_backends_file(path)
+
+    assert (a.cache_cap_mib, a.idle_days) == (None, 14)
+    assert (b.cache_cap_mib, b.idle_days) == (2048, 3)

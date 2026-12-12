@@ -11,7 +11,7 @@ condition holds, so the list a session sees depends on the mode and the project.
 
 | Family | Tools | Available when |
 | --- | --- | --- |
-| `exec` | run Python and shell, read, write and edit files, fetch cluster files, dry-run a workflow | execution is active |
+| `exec` | run Python and shell, read, write and edit files, copy a knowledge card's analysis code into the project, fetch cluster files, dry-run a workflow | execution is active |
 | `runs` | start a run from a config, cancel a run, clone the workflow, read a run's status, monitor a run or clone | always |
 | `reports` | read, edit and save a report | always |
 | `charts` | create a chart | always |
@@ -52,13 +52,11 @@ writes the image into the project with Python, under `figures/`, and embeds it a
 relative path resolves against the report's project directory, and the image displays inline
 under the project's access rules. PNG, JPEG, GIF and WebP display; an SVG still downloads,
 and an absolute `https://` image renders as before. A missing file shows as a broken image
-with its caption.
+with its caption. The same line in a chat reply displays the image the same way.
 
-Files that live only on a compute cluster are visible to the assistant. It reads one of
-up to 1 MiB without asking, fetching it to the project on the way. Larger files and whole
-directories it fetches on purpose with `fetch_files`; a big fetch runs in the background
-and shows as `filling` with its progress, and `fetch_files` can first re-index the cluster
-listing.
+Files that live only on a compute cluster are visible to the assistant. It reads one
+without asking, fetching it to the hub on the way. Whole directories it fetches on purpose
+with `fetch_files`.
 
 ## Choosing the model
 
@@ -132,3 +130,19 @@ The user and project hashes are keyed with `TELEMETRY_SALT`, which is required f
 To send traces to a receiver that requires a bearer token (the testbench console's
 `TESTBENCH_RECEIVER_TOKEN`), set the standard
 `OTEL_EXPORTER_OTLP_HEADERS=Authorization=Bearer%20<token>`.
+
+#### Feedback
+
+**Send feedback** in the sidebar relays a report (kind, comment, optional contact, up to three
+screenshots) through the app to the console route named by `FEEDBACK_SINK`. Nothing leaves the
+machine until the user presses Send. Local mode defaults `FEEDBACK_SINK` to the public console at
+`https://testbench.pypsa.org/api/feedback`. Server mode has no default and sends nothing until an
+operator sets it. An empty value turns feedback off in either mode and hides the sidebar item.
+
+The relay sends `FEEDBACK_SINK_TOKEN` as the bearer token, or the `Authorization` entry of
+`OTEL_EXPORTER_OTLP_HEADERS` when no token is set and `FEEDBACK_SINK` is set explicitly; the default
+public console never gets the OTLP bearer. Every report carries the service name, mode and
+app version. The dialog's **Include diagnostics** switch gates the rest: the route, the user agent,
+the open chat's id, the last client errors and failed API calls, and, in local mode only, a snapshot
+of the open chat's transcript. Server mode never sends a transcript; it sends the user id hashed with
+`TELEMETRY_SALT`, or no user id when no salt is set.

@@ -126,6 +126,76 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/feedback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Post Feedback */
+        post: operations["post_feedback_api_feedback_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/inbox": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Inbox */
+        get: operations["list_inbox_api_inbox_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/inbox/{feedback_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Report */
+        get: operations["get_report_api_inbox__feedback_id__get"];
+        put?: never;
+        post?: never;
+        /** Delete Report */
+        delete: operations["delete_report_api_inbox__feedback_id__delete"];
+        options?: never;
+        head?: never;
+        /** Set Seen */
+        patch: operations["set_seen_api_inbox__feedback_id__patch"];
+        trace?: never;
+    };
+    "/api/inbox/{feedback_id}/images/{index}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Image */
+        get: operations["get_image_api_inbox__feedback_id__images__index__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/traces": {
         parameters: {
             query?: never;
@@ -437,6 +507,19 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** ApiFailure */
+        ApiFailure: {
+            /** At */
+            at: string;
+            /** Method */
+            method: string;
+            /** Path */
+            path: string;
+            /** Status */
+            status: number;
+            /** Request Id */
+            request_id?: string | null;
+        };
         /**
          * AppFingerprint
          * @description What build of the app a batch ran against.
@@ -582,6 +665,15 @@ export interface components {
             finished_at: string | null;
             manifest: components["schemas"]["BatchManifest"] | null;
         };
+        /** ClientError */
+        ClientError: {
+            /** At */
+            at: string;
+            /** Kind */
+            kind: string;
+            /** Message */
+            message: string;
+        };
         /**
          * CommitDrift
          * @description The app commit moved mid-batch: the one pinned and the one seen.
@@ -599,6 +691,119 @@ export interface components {
         ComposeRequest: {
             /** Content */
             content: string;
+        };
+        /**
+         * FeedbackContext
+         * @description Where a report came from, as the app's client states it.
+         */
+        FeedbackContext: {
+            /** Service Name */
+            service_name: string;
+            /**
+             * Mode
+             * @enum {string}
+             */
+            mode: "local" | "server";
+            /** App Version */
+            app_version: string;
+            /** Route */
+            route: string;
+            /** User Agent */
+            user_agent: string;
+            /** Session Id */
+            session_id?: string | null;
+            /** User Hash */
+            user_hash?: string | null;
+        };
+        /**
+         * FeedbackDetail
+         * @description A full report; `has_spans` says whether the session link resolves.
+         */
+        FeedbackDetail: {
+            /** Id */
+            id: string;
+            /** Received At */
+            received_at: string;
+            /** Service Name */
+            service_name: string;
+            /** Trusted */
+            trusted: boolean;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "bug" | "idea" | "other";
+            /** Comment */
+            comment: string;
+            /** Contact */
+            contact?: string | null;
+            /** Session Id */
+            session_id?: string | null;
+            /**
+             * Image Count
+             * @default 0
+             */
+            image_count: number;
+            /**
+             * Seen
+             * @default false
+             */
+            seen: boolean;
+            context: components["schemas"]["FeedbackContext"];
+            diagnostics: components["schemas"]["FeedbackDiagnostics"];
+            /**
+             * Has Spans
+             * @default false
+             */
+            has_spans: boolean;
+            /** Image Urls */
+            image_urls?: string[];
+        };
+        /** FeedbackDiagnostics */
+        FeedbackDiagnostics: {
+            /** Client Errors */
+            client_errors?: components["schemas"]["ClientError"][];
+            /** Api Failures */
+            api_failures?: components["schemas"]["ApiFailure"][];
+            /** Snapshot */
+            snapshot?: {
+                [key: string]: unknown;
+            } | null;
+        };
+        /**
+         * FeedbackRow
+         * @description A report as the inbox list shows it.
+         */
+        FeedbackRow: {
+            /** Id */
+            id: string;
+            /** Received At */
+            received_at: string;
+            /** Service Name */
+            service_name: string;
+            /** Trusted */
+            trusted: boolean;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "bug" | "idea" | "other";
+            /** Comment */
+            comment: string;
+            /** Contact */
+            contact?: string | null;
+            /** Session Id */
+            session_id?: string | null;
+            /**
+             * Image Count
+             * @default 0
+             */
+            image_count: number;
+            /**
+             * Seen
+             * @default false
+             */
+            seen: boolean;
         };
         /** HTTPValidationError */
         HTTPValidationError: {
@@ -694,6 +899,11 @@ export interface components {
             tools: string[];
             /** Text */
             text: string;
+        };
+        /** SeenIn */
+        SeenIn: {
+            /** Seen */
+            seen: boolean;
         };
         /**
          * SessionArtifact
@@ -1100,6 +1310,43 @@ export interface components {
             /** Context */
             ctx?: Record<string, never>;
         };
+        /**
+         * FeedbackImage
+         * @description One screenshot: base64 `data`, decoded by the route.
+         */
+        FeedbackImage: {
+            /** Name */
+            name: string;
+            /**
+             * Media Type
+             * @enum {string}
+             */
+            media_type: "image/png" | "image/jpeg";
+            /** Data */
+            data: string;
+        };
+        /**
+         * FeedbackIn
+         * @description The body of `POST /api/feedback`.
+         */
+        FeedbackIn: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "bug" | "idea" | "other";
+            /** Comment */
+            comment: string;
+            /**
+             * Contact
+             * @default null
+             */
+            contact: string | null;
+            context: components["schemas"]["FeedbackContext"];
+            diagnostics?: components["schemas"]["FeedbackDiagnostics"];
+            /** Images */
+            images?: components["schemas"]["FeedbackImage"][];
+        };
     };
     responses: never;
     parameters: never;
@@ -1381,6 +1628,220 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SettingsOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_feedback_api_feedback_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FeedbackIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: string;
+                    };
+                };
+            };
+            /** @description Bearer token given but wrong, or no token configured */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Body over 8 MB or an image over 2 MB decoded */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Bad shape, content type, base64 or image bytes */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Rate limit reached; see the Retry-After header */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    list_inbox_api_inbox_get: {
+        parameters: {
+            query?: {
+                kind?: ("bug" | "idea" | "other") | null;
+                service_name?: string | null;
+                trusted?: boolean | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FeedbackRow"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_report_api_inbox__feedback_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                feedback_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FeedbackDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_report_api_inbox__feedback_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                feedback_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_seen_api_inbox__feedback_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                feedback_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SeenIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FeedbackDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_image_api_inbox__feedback_id__images__index__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                feedback_id: string;
+                index: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
                 };
             };
             /** @description Validation Error */

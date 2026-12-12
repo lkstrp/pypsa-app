@@ -49,6 +49,9 @@ dependencies = [
     # Already installed transitively via pypsa, declared directly since
     # services/map/geo.py imports it to parse branch WKT geometry.
     "shapely>=2.1,<3",
+    # services/charts/osm.py decodes the vector tiles a chart map draws its
+    # coast, water, roads, borders and towns from.
+    "mapbox-vector-tile>=2.2,<3",
     # Transitive via pypsa, declared directly since services/charts/sources/conversion_graph.py imports it.
     "networkx>=3,<4",
     # Transitive via pypsa, declared directly since services/charts/inputs (grid,
@@ -116,8 +119,8 @@ dev = [
     "coverage>=7.14.1,<8",
     "pre-commit>=4.6.0",
     "respx>=0.22,<0.24",
-    # Mechanical enforcement of the import-direction rules AGENTS.md states in
-    # prose, run as a pre-commit hook over [tool.importlinter] below.
+    # Enforces the import-direction rules in [tool.importlinter] below, run as a
+    # pre-commit hook.
     "import-linter>=2.3,<3",
 ]
 
@@ -143,7 +146,7 @@ where = ["src"]
 
 [tool.setuptools.package-data]
 "knowledge" = ["base/**/*", "schemas/*.schema.json"]
-"pypsa_app.backend" = ["static/**/*", "schemas/*.json", "templates/*.j2", "alembic/script.py.mako"]
+"pypsa_app.backend" = ["static/**/*", "schemas/*.json", "services/charts/*.json", "templates/*.j2", "alembic/script.py.mako"]
 "pypsa_app.backend.agent" = ["context/**/*"]
 
 [tool.setuptools_scm]
@@ -199,6 +202,7 @@ markers = [
     "integration: needs the running compose stack",
     "kvm: boots microVMs, needs /dev/kvm and a guest image",
     "slurm: needs the Slurm fixture container in the test stack",
+    "slurm_local: needs the Slurm fixture container behind a local-mode hub, STACK=slurm-local",
     "scale: statistics over a full-year hourly record, run by the nightly workflow",
     "benchmark: timed read-path cases with budgets, run by the nightly workflow",
     "slow: a correctness test too heavy for the PR gate, excluded by default",
@@ -220,7 +224,7 @@ exclude_also = [
 ]
 
 [tool.importlinter]
-# The import-direction rules AGENTS.md states in prose, made mechanical.
+# The import-direction rules between the top-level packages.
 # Run via the local `lint-imports` pre-commit hook.
 root_packages = ["pypsa_app", "knowledge", "runner", "recordstats"]
 include_external_packages = true
@@ -526,6 +530,10 @@ ignore = [
 "scripts/*.py" = ['INP001'] # standalone scripts, not a package
 "e2e/fixtures/*.py" = ['INP001'] # standalone fixture generator, not a package
 "src/pypsa_app/backend/alembic/**" = ["ALL"]
+"src/knowledge/base/**/*.py" = [
+    'INP001', # reference scripts shipped beside their cards, not a package
+    'T201',   # they report on stdout
+]
 "tests/runner/**" = [
     'ASYNC240', # Pathlib in async test helpers
     'E501',     # Line length, kept as upstream

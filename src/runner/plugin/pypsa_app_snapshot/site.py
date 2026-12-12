@@ -16,7 +16,7 @@ from dataclasses import asdict
 from typing import TYPE_CHECKING, Any
 
 from . import gitbundle
-from .client import FileRow, Header, Snapshot
+from .client import EntryRow, FileRow, Header, Snapshot
 from .materialise import materialise
 from .publish import upload_blob
 from .rules import matches_any
@@ -54,10 +54,12 @@ def materialise_site(
     store: SnapshotStore,
     *,
     lazy: Sequence[str] = (),
+    retrieved: Sequence[str] = (),
     jobs: int = 8,
 ) -> int:
     """Bring `workdir` to the project's current snapshot and return its version, 0
-    when there is none."""
+    when there is none. A row under a `retrieved` prefix whose blob the store lacks
+    stays absent for the workflow to rebuild."""
     snapshot = store.snapshot(None)
     if snapshot is None:
         _write_json(workdir / _MARKER, {"version": 0})
@@ -75,6 +77,7 @@ def materialise_site(
         progress=progress,
         jobs=jobs,
         lazy=lambda r: matches_any(r.path, lazy),
+        optional=lambda r: matches_any(r.path, retrieved),
         prune="known",
     )
     _write_json(
@@ -82,6 +85,7 @@ def materialise_site(
         {
             "header": asdict(snapshot.header),
             "files": [asdict(f) for f in snapshot.files],
+            "entries": [asdict(e) for e in snapshot.entries],
         },
     )
     return snapshot.header.version or 0
@@ -97,7 +101,11 @@ def _base(workdir: Path) -> Snapshot | None:
     header = Header(**saved["header"])
     if header.version != marker["version"]:
         return None
-    return Snapshot(header, [FileRow(**f) for f in saved["files"]])
+    return Snapshot(
+        header,
+        [FileRow(**f) for f in saved["files"]],
+        [EntryRow(**e) for e in saved.get("entries", [])],
+    )
 
 
 def _into_tier(source: Path, dest: Path) -> None:
@@ -131,10 +139,13 @@ def propose(
 ) -> Path:
     """Write the proposal for the workdir's tree and put its new blobs into the tier."""
     base = _base(workdir)
-    walked = walk(workdir, tier, exclude=exclude)
+    result = walk(workdir, tier, exclude=exclude)
+    walked = result.files
     known = {f.hash for f in base.files} if base else set()
-    for w in (w for w in walked if w.hash not in known):
-        _into_tier(w.source, tier_object(tier, w.hash))
+    for w in walked:
+        # A lazy link whose blob left the tier has no bytes to put back.
+        if w.source.exists():
+            _into_tier(w.source, tier_object(tier, w.hash))
 
     digest = gitbundle.refs_digest(workdir)
     header = base.header if base else None
@@ -174,6 +185,8 @@ def propose(
             }
             for w in walked
         ],
+        "entries": [asdict(e) for e in result.entries],
+        "skipped": [asdict(k) for k in result.skipped],
         "blobs": [{"hash": h, "size": blobs[h]} for h in sorted(blobs)],
     }
     path = control / PROPOSAL
@@ -201,9 +214,15 @@ def deliver(control: Path, tier: Path, store: SnapshotStore) -> dict[str, Any]:
         cause="run",
     )
     files = [FileRow(**f) for f in document["files"]]
-    version, written, merged = store.publish(header, files)
-    document |= {"version": version, "written": written, "merged": merged}
+    entries = [EntryRow(**e) for e in document["entries"]]
+    done = store.publish(header, files, entries)
+    document |= {
+        "version": done.version,
+        "written": done.written,
+        "merged": done.merged,
+        "conflicts": done.conflicts,
+    }
     _write_json(control / DELIVERED, document)
     path.unlink()
-    print(f"deliver: version {version}", file=sys.stdout, flush=True)  # noqa: T201
+    print(f"deliver: version {done.version}", file=sys.stdout, flush=True)  # noqa: T201
     return document

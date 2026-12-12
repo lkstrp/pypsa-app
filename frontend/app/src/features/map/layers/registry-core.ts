@@ -1,12 +1,15 @@
 import { z } from "zod"
 import type { LayerInstance, LayerRegistry, LayerType } from "./contract"
 
+// `F = never` (no frames) is its own member: `QueryOptions<never>` is not assignable to `QueryOptions<any>`.
 // oxlint-disable-next-line typescript/no-explicit-any
-export function createRegistry(types: LayerType<any, any>[]): LayerRegistry {
-  const byId = new Map<string, LayerType<unknown, unknown>>()
+type AnyLayerType = LayerType<any, any, any> | LayerType<any, any, never>
+
+export function createRegistry(types: AnyLayerType[]): LayerRegistry {
+  const byId = new Map<string, LayerType<unknown, unknown, unknown>>()
   for (const type of types) {
     if (byId.has(type.id)) throw new Error(`Duplicate layer type "${type.id}"`)
-    byId.set(type.id, type)
+    byId.set(type.id, type as LayerType<unknown, unknown, unknown>)
   }
 
   const branches = types.map((type) =>
@@ -17,6 +20,7 @@ export function createRegistry(types: LayerType<any, any>[]): LayerRegistry {
       params: type.params,
       visible: z.boolean(),
       opacity: z.number().min(0).max(1).optional(),
+      name: z.string().optional(),
     }),
   )
   if (branches.length === 0) throw new Error("A layer registry needs at least one type")
@@ -33,6 +37,8 @@ export function createRegistry(types: LayerType<any, any>[]): LayerRegistry {
 
   return {
     get,
+    typesFor: (source) => types.filter((t) => t.accepts(source)).map((t) => t.id),
+    inferType: (source) => types.find((t) => t.accepts(source))?.id ?? null,
     defaults: (type) => get(type).params.parse({}),
     parse: (raw) => instanceSchema.parse(raw),
     instanceSchema,

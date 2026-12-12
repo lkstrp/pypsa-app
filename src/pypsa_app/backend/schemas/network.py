@@ -87,6 +87,8 @@ class MapGeoResponse(BaseModel):
     See `services.map.geo.network_map`.
     """
 
+    # The record version the payload was read from, comparable with the listing's.
+    version: str
     carrier: str | None
     carriers: list[str]
     dropped: int

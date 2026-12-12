@@ -8,6 +8,8 @@ from pypsa_app.backend.errors import UnprocessableError
 
 MAX_ROWS = 100_000
 MAX_PANELS = 9
+MAX_SANKEY_NODES = 1_000
+MAX_SANKEY_EDGES = 10_000
 
 
 def require_within_row_limit(rows: int) -> None:

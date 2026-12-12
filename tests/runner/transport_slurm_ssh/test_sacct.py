@@ -18,6 +18,7 @@ if TYPE_CHECKING:
     from runner.transports.slurm_ssh import SlurmSshTransport
 
 WORKDIR = "/beegfs/scratch/run-ab12cd34"
+RUN_UUID = "0f8e2a4c-1b3d-4e5f-8a9b-0c1d2e3f4a5b"
 
 
 def _sample(job_id: str, cpus: int, seconds: int) -> UsageSample:
@@ -73,6 +74,7 @@ class TestTransportUsage:
         )
         marker.parent.mkdir(parents=True, exist_ok=True)
         marker.touch()
+        (marker.parent / control.SLURM_RUNS_FILE).write_text(f"{RUN_UUID}\n")
         return str(mirror.resolve())
 
     @staticmethod
@@ -84,7 +86,7 @@ class TestTransportUsage:
         log = (shim_dir / "calls.log").read_text().splitlines()
         return sum(1 for line in log if line.startswith("sacct "))
 
-    async def test_asks_sacct_for_the_mirrors_jobs(
+    async def test_asks_sacct_for_the_runs_named_jobs(
         self,
         make_transport: Callable[..., SlurmSshTransport],
         workdir: Path,
@@ -103,6 +105,7 @@ class TestTransportUsage:
             if line.startswith("sacct ")
         )
         assert "--user=u" in call
+        assert f"--name={RUN_UUID}" in call
         assert "-X -n -P" in call
         assert "-o JobIDRaw,AllocCPUS,ElapsedRaw,WorkDir" in call
 
@@ -157,3 +160,22 @@ class TestTransportUsage:
         self._answer(shim_dir, f"101|4|60|{mirror.resolve()}\n")
 
         assert await transport.usage("job", str(workdir)) == []
+
+    async def test_a_run_without_recorded_job_names_answers_nothing(
+        self,
+        make_transport: Callable[..., SlurmSshTransport],
+        workdir: Path,
+        shim_dir: Path,
+    ) -> None:
+        transport = make_transport()
+        mirror = await self._mirror(transport, workdir)
+        Path(
+            await transport._remote(
+                str(control.control_file(str(workdir), "job", control.SLURM_RUNS_FILE))
+            )
+        ).unlink()
+        # A later run's allocation in the same mirror.
+        self._answer(shim_dir, f"101|4|60|{mirror}\n")
+
+        assert await transport.usage("job", str(workdir)) == []
+        assert self._calls(shim_dir) == 0

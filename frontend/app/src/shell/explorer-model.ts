@@ -6,8 +6,10 @@ import {
   kindOf,
   tabKey,
   type ExplorerCtx,
+  type ExplorerRowSpec,
   type ExplorerGroupSpec,
   type LinkRef,
+  type Renaming,
   type RowMenuItem,
   type TabDescriptor,
   type TabKind,
@@ -35,6 +37,7 @@ export interface ExplorerInput {
   foldedGroups: Readonly<Record<string, boolean>>
   canEdit: boolean
   open(desc: TabDescriptor): void
+  startRename(renaming: Renaming): void
   queryClient: QueryClient
   activeKey: string | undefined
   source: LinkSource | null
@@ -79,15 +82,34 @@ export interface ExplorerGroupModel {
   more: ExplorerRowModel[]
 }
 
+/** Live status of a section: rows in progress, and whether the newest row failed. */
+export interface SectionBadge {
+  running: number
+  queued: number
+  failed: boolean
+  words: { running: string; noun: string }
+}
+
+const DEFAULT_STATUS_WORDS = { running: "running", noun: "item" }
+
+/** The marker's text in words, e.g. "1 running · 2 queued · Latest run failed". */
+export function sectionBadgeLabel(b: SectionBadge): string {
+  const parts: string[] = []
+  if (b.running > 0) parts.push(`${b.running} ${b.words.running}`)
+  if (b.queued > 0) parts.push(`${b.queued} queued`)
+  if (b.failed) parts.push(`Latest ${b.words.noun} failed`)
+  return parts.join(" · ")
+}
+
 export interface ExplorerSectionModel {
   kind: TabKindId
   label: string
   folded: boolean
   count: number
-  badge: { active: number; failed: boolean } | null
+  badge: SectionBadge | null
   actions: RowMenuItem[]
   body:
-    | { state: "empty"; message: string }
+    | { state: "empty"; message: string; action?: { label: string; run(): void } }
     | { state: "loading" }
     | {
         state: "rows"
@@ -99,7 +121,7 @@ export interface ExplorerSectionModel {
 
 interface RawRow {
   kind: TabKind
-  status: "active" | "failed" | undefined
+  status: ExplorerRowSpec["status"]
   row: Omit<ExplorerRowModel, "pinned" | "attention" | "unseen" | "active" | "link" | "menu">
   links: readonly LinkRef[]
   group: string | undefined
@@ -115,6 +137,7 @@ export function buildExplorer(input: ExplorerInput): ExplorerSectionModel[] {
     projectId: input.projectId,
     canEdit: input.canEdit,
     open: input.open,
+    startRename: input.startRename,
     queryClient: input.queryClient,
   }
 
@@ -213,19 +236,31 @@ export function buildExplorer(input: ExplorerInput): ExplorerSectionModel[] {
       ]
     })
 
-    const active = raw.filter((r) => r.status === "active").length
+    const running = raw.filter((r) => r.status === "running").length
+    const queued = raw.filter((r) => r.status === "queued").length
     const failed = raw[0]?.status === "failed"
+    const words = explorer.statusWords ?? DEFAULT_STATUS_WORDS
 
     return {
       kind: id,
       label: explorer.label,
       folded: input.foldedKinds.includes(id),
       count: raw.length,
-      badge: active > 0 || failed ? { active, failed } : null,
+      badge: running > 0 || queued > 0 || failed ? { running, queued, failed, words } : null,
       actions: explorer.categoryActions(ctx),
       body:
         items && items.length === 0 && explorer.empty
-          ? { state: "empty" as const, message: explorer.empty }
+          ? {
+              state: "empty" as const,
+              message: explorer.empty,
+              action:
+                explorer.emptyAction && input.canEdit
+                  ? {
+                      label: explorer.emptyAction.label,
+                      run: () => explorer.emptyAction!.run(ctx),
+                    }
+                  : undefined,
+            }
           : specs === null
             ? { state: "loading" as const }
             : {

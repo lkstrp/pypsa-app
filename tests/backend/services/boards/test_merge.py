@@ -22,7 +22,8 @@ if TYPE_CHECKING:
 
 
 def entries() -> list[CatalogueEntry]:
-    return catalogue(make(), "n")
+    """The catalogue without first-look entries: every slot starts shown."""
+    return [e.model_copy(update={"first_look": False}) for e in catalogue(make(), "n")]
 
 
 def drawable(items: list[CatalogueEntry]) -> list[CatalogueEntry]:
@@ -150,3 +151,30 @@ def test_fingerprint_duplicate_shows_once() -> None:
     other = variant(items)
     figures, _ = merge(items, [row(definition=other), row(definition=other)])
     assert len(figures) == len(drawable(items)) + 1
+
+
+def test_first_look_entries_start_shown_and_the_rest_hidden() -> None:
+    items = catalogue(make(), "n")
+    picked = [e.slug for e in drawable(items) if e.first_look]
+    rest = [e.slug for e in drawable(items) if not e.first_look]
+    assert picked
+    assert rest
+
+    figures, hidden = merge(items, [])
+    assert [f.entry_id for f in figures] == picked
+    assert [h.slug for h in hidden] == rest
+
+    order = [e.slug for e in items].index
+    figures, hidden = merge(items, [row(slug=rest[0]), row(slug=picked[0])])
+    assert [f.entry_id for f in figures] == sorted([rest[0], *picked[1:]], key=order)
+    assert [h.slug for h in hidden] == sorted([picked[0], *rest[1:]], key=order)
+
+
+def test_a_board_without_a_drawn_first_look_entry_shows_everything() -> None:
+    items = [
+        e.model_copy(update={"definition": None}) if e.first_look else e
+        for e in catalogue(make(), "n")
+    ]
+    figures, hidden = merge(items, [])
+    assert [f.entry_id for f in figures] == [e.slug for e in drawable(items)]
+    assert hidden == []

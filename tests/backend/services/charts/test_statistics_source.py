@@ -13,6 +13,7 @@ from pypsa_app.backend.errors import UnprocessableError
 from pypsa_app.backend.schemas.charts import (
     CHART_VARIANTS,
     CompareChart,
+    Encoding,
     StatisticsChart,
     TableChart,
 )
@@ -23,7 +24,7 @@ from pypsa_app.backend.services.charts.encoding import (
 from pypsa_app.backend.services.charts.registry import SOURCES
 from pypsa_app.backend.services.charts.sources import statistics as statistics_source
 from pypsa_app.backend.workdir.record import write_network_record
-from recordstats import StatisticsFrame
+from recordstats import StatisticsFrame, StatisticsParams
 from tests.backend.services.charts.helpers import render_payload, synthetic
 from tests.recordstats.fixtures import group_of
 from tests.recordstats.networks import timed_network
@@ -72,6 +73,8 @@ def encoding(**fields: Any) -> dict[str, Any]:
         "series": None,
         "time": False,
         "facet": None,
+        "facet_axes": "shared",
+        "x_order": None,
         "series_specs": {},
         "reference_lines": [],
         "layout": "overlay",
@@ -700,3 +703,166 @@ def test_a_metric_note_reaches_the_payload_notes(stats_fixtures: FixtureStore) -
     note = "emissions: carrier emission factors \u00d7 generator primary energy"
     assert payload["notes"].count(note) == 1
     assert payload["unit"] == "t_co2"
+
+
+def sector_result(unit: str | None = None) -> StatisticsFrame:
+    frame = pd.DataFrame(
+        {
+            "snapshot": ["t0"] * 4,
+            "carrier": ["heat pump", "distribution", "distribution", "boiler"],
+            "bus_carrier": ["urban central heat", "AC", "low voltage", "misc"],
+            "value": [5.0, -10.0, 9.5, 1.0],
+        }
+    )
+    dims = ("snapshot", "carrier", "bus_carrier")
+    return StatisticsFrame(frame=frame, unit=unit, dimensions=dims)
+
+
+def test_by_sector_nets_within_a_sector_in_sector_order() -> None:
+    out = statistics_source.by_sector(sector_result(), "energy_balance")
+    assert out.dimensions == ("snapshot", "carrier", "sector")
+    rows = list(out.frame[["sector", "carrier", "value"]].itertuples(index=False))
+    assert [tuple(r) for r in rows] == [
+        ("Power", "distribution", -0.5),
+        ("Heat", "heat pump", 5.0),
+        ("Other", "boiler", 1.0),
+    ]
+    assert out.unit == "MWh"
+    assert statistics_source.MIXED_NOTE in out.notes
+    kept = statistics_source.by_sector(sector_result("MWh_el"), "energy_balance")
+    assert kept.unit == "MWh_el"
+    assert kept.notes == ()
+    unfiltered = statistics_source.by_sector(
+        sector_result(), "energy_balance", filtered=False
+    )
+    assert (unfiltered.unit, unfiltered.notes) == (None, ())
+
+
+def test_by_sector_keeps_a_netted_zero_without_drop_zero() -> None:
+    result = sector_result()
+    result.frame.loc[2, "value"] = 10.0  # AC -10 and low voltage +10 net to 0
+    kept = statistics_source.by_sector(result, "energy_balance", drop_zero=False)
+    assert "Power" in set(kept.frame["sector"])
+    dropped = statistics_source.by_sector(result, "energy_balance")
+    assert "Power" not in set(dropped.frame["sector"])
+
+
+def test_by_sector_needs_bus_carrier_and_an_additive_metric() -> None:
+    result = sector_result()
+    bare = StatisticsFrame(
+        frame=result.frame.drop(columns=["bus_carrier"]),
+        unit=None,
+        dimensions=("snapshot", "carrier"),
+    )
+    with pytest.raises(UnprocessableError, match="add bus_carrier to groupby"):
+        statistics_source.by_sector(bare, "energy_balance")
+    with pytest.raises(UnprocessableError, match="summed within a sector"):
+        statistics_source.by_sector(result, "capacity_factor")
+
+
+@pytest.mark.parametrize(
+    ("unit", "mode", "x", "expected"),
+    [
+        ("MWh", "none", "snapshot", "MW"),
+        ("MWh", "mean", "snapshot", "MW"),
+        ("MWh_el", "none", "snapshot", "MW_el"),
+        ("GWh", "mean", "snapshot", "GW"),
+        ("MWh", "sum", "snapshot", "MWh"),
+        ("MWh", None, "snapshot", "MWh"),
+        ("MWh", "none", "carrier", "MWh"),
+        ("EUR/MWh", "mean", "snapshot", "EUR/MWh"),
+        (None, "none", "snapshot", None),
+    ],
+)
+def test_power_unit(
+    unit: str | None, mode: str | None, x: str, expected: str | None
+) -> None:
+    params = StatisticsParams(metric="energy_balance", groupby_time=mode)
+    enc = Encoding(x=x, time=x == "snapshot")
+    assert statistics_source.power_unit(unit, params, enc) == expected
+
+
+def test_an_area_over_too_many_snapshots_is_refused() -> None:
+    enc = Encoding(x="snapshot", series="carrier", time=True)
+    frame = pd.DataFrame({"snapshot": range(1001), "value": 1.0})
+    with pytest.raises(UnprocessableError, match='step of "D" or "W"'):
+        statistics_source.check_area_points("area", frame, enc)
+    statistics_source.check_area_points("line", frame, enc)
+    statistics_source.check_area_points("area", frame.iloc[:1000], enc)
+
+
+def test_sector_facet_renders_own_axes(stats_fixtures: FixtureStore) -> None:
+    f = stats_fixtures.get("model_energy")
+    payload = render_payload(
+        "statistics",
+        {
+            "metric": "energy_balance",
+            "groupby": ["carrier", "bus_carrier"],
+            "groupby_time": "mean",
+            "step": "W",
+        },
+        f.records,
+        f.networks,
+        "area",
+        facet="sector",
+        fold=MAX_SERIES - 1,
+    ).model_dump()
+    enc = payload["data"]["encoding"]
+    assert (enc["facet"], enc["facet_axes"], enc["series"]) == (
+        "sector",
+        "own",
+        "carrier",
+    )
+    # unfiltered, the buses' unit is unknown, so none is guessed
+    assert payload["unit"] is None
+    assert set(column(payload, "sector")) == {"Power", "Hydrogen"}
+
+
+def test_emissions_arrange_sources_then_removals_with_pools() -> None:
+    values = {
+        "gas": 100.0,
+        "coal": 300.0,
+        "oil": 3.0,
+        "lignite": 2.0,
+        "peat": 0.1,
+        "DAC": -50.0,
+        "biomass CC": -80.0,
+        "noise": 1e-12,
+    }
+    bars, notes = statistics_source.arrange_emissions(values, "t_co2")
+    assert bars == [
+        ("coal", 300.0),
+        ("gas", 100.0),
+        ("other sources", 5.1),
+        ("biomass CC", -80.0),
+        ("DAC", -50.0),
+    ]
+    assert notes[0].startswith("net ")
+    assert "emitted" in notes[0]
+    assert "removed" in notes[0]
+    assert any(
+        "3 sources under 1% of the gross pooled as other sources" in n for n in notes
+    )
+
+
+def test_emissions_without_removals_note_the_total() -> None:
+    bars, notes = statistics_source.arrange_emissions({"gas": 10.0}, "t_co2")
+    assert bars == [("gas", 10.0)]
+    assert notes == ["10 t CO₂ emitted in total"]
+    assert statistics_source.arrange_emissions({"gas": 0.0}, "t_co2") == ([], [])
+
+
+def test_emissions_chart_carries_its_order(stats_fixtures: FixtureStore) -> None:
+    payload = render_form(
+        stats_fixtures,
+        "ac_dc_meshed",
+        "bar",
+        {"metric": "emissions", "groupby": ["carrier"]},
+    )
+    enc = payload["data"]["encoding"]
+    assert enc["x"] == "carrier"
+    assert enc["x_order"] == column(payload, "carrier")
+    values = column(payload, "value")
+    signs = [v > 0 for v in values]
+    assert signs == sorted(signs, reverse=True)
+    assert any("emitted" in n for n in payload["notes"])

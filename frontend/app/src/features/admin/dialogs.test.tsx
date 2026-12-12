@@ -177,5 +177,43 @@ describe("UserWalletDialog", () => {
       }),
     )
     expect(await screen.findByTestId("wallet-balance")).toHaveTextContent("5.50 EUR")
+    await waitFor(() => expect(screen.getAllByLabelText(/Amount/)[1]).toHaveValue(""))
+    expect(screen.getByLabelText(/^Note/)).toHaveValue("")
+    expect(screen.getByRole("button", { name: "Grant credit" })).toBeDisabled()
+  })
+
+  it("keeps the grant disabled for a hex amount", async () => {
+    http.route(url, wallet)
+    setup()
+
+    await userEvent.type(await screen.findAllByLabelText(/Amount/).then((l) => l[1]), "0x10")
+    const grant = screen.getByRole("button", { name: "Grant credit" })
+    expect(grant).toBeDisabled()
+    await userEvent.click(grant)
+    expect(sent("POST", `${url}/grants`)).toBeUndefined()
+  })
+
+  it("keeps save disabled for an exponent credit", async () => {
+    http.route(url, wallet)
+    setup()
+    const input = await screen.findAllByLabelText(/Amount/).then((l) => l[0])
+
+    await userEvent.clear(input)
+    await userEvent.type(input, "1e3")
+    await userEvent.click(screen.getByRole("switch", { name: "Hard limit" }))
+    expect(screen.getByRole("button", { name: "Save limits" })).toBeDisabled()
+  })
+
+  it("grants the smallest amount as one micro-unit", async () => {
+    http.route(url, wallet)
+    http.route(`${url}/grants`, wallet)
+    setup()
+
+    await userEvent.type(await screen.findAllByLabelText(/Amount/).then((l) => l[1]), "0.000001")
+    await userEvent.click(screen.getByRole("button", { name: "Grant credit" }))
+
+    await waitFor(() =>
+      expect(sent("POST", `${url}/grants`)?.body).toEqual({ amount: 1, note: null }),
+    )
   })
 })

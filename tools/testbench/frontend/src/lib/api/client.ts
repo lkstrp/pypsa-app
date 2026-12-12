@@ -25,6 +25,8 @@ export type BatchRow = Schemas["BatchRow"]
 export type Settings = Schemas["Settings"]
 export type SettingsOut = Schemas["SettingsOut"]
 export type ModelPrice = Schemas["ModelPrice"]
+export type FeedbackRow = Schemas["FeedbackRow"]
+export type FeedbackDetail = Schemas["FeedbackDetail"]
 
 export class ApiError extends Error {
   status: number

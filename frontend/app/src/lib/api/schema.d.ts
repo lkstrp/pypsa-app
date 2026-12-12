@@ -121,23 +121,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/admin/feedback": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** List Feedback */
-        get: operations["list_feedback_api_v1_admin_feedback_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/admin/projects": {
         parameters: {
             query?: never;
@@ -583,24 +566,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/agent/sessions/{session_id}/messages/{message_id}/feedback": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        /** Rate */
-        put: operations["rate_api_v1_agent_sessions__session_id__messages__message_id__feedback_put"];
-        post?: never;
-        /** Clear */
-        delete: operations["clear_api_v1_agent_sessions__session_id__messages__message_id__feedback_delete"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/agent/sessions/{session_id}/messages/{message_id}/regenerate": {
         parameters: {
             query?: never;
@@ -815,7 +780,7 @@ export interface paths {
         put?: never;
         /**
          * Register
-         * @description Register a pending account awaiting admin approval.
+         * @description Register an account, or email a verification link if required.
          */
         post: operations["register_api_v1_auth_register_post"];
         delete?: never;
@@ -847,6 +812,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/auth/verify": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Verify
+         * @description Confirm a pending signup. Opens no session, the user signs in afterwards.
+         */
+        post: operations["verify_api_v1_auth_verify_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/verify/resend": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Resend Verification
+         * @description Send a new link for a waiting signup, answering alike whether one exists.
+         */
+        post: operations["resend_verification_api_v1_auth_verify_resend_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/charts/render": {
         parameters: {
             query?: never;
@@ -864,8 +869,8 @@ export interface paths {
          *     that is no record in it (naming the path); 422 for a definition the union
          *     refuses (unknown source or form, invalid query, too many networks) or a
          *     facet the form does not draw. A file-bound chart answers a file the hub
-         *     cannot serve with the files door's status and body: 409 for remote, filling
-         *     and live, 413 for too_large, 404 for missing.
+         *     cannot serve with the files door's status and body: 409 for live, 404 for
+         *     missing.
          */
         post: operations["render_chart_route_api_v1_charts_render_post"];
         delete?: never;
@@ -883,8 +888,119 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Submit */
+        /**
+         * Submit
+         * @description Forward the report to the console; its status and JSON body come back as-is.
+         */
         post: operations["submit_api_v1_feedback_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/maps/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Maps
+         * @description The project's maps, newest first.
+         */
+        get: operations["list_maps_api_v1_maps__get"];
+        put?: never;
+        /**
+         * Create Map
+         * @description Create a map in a project the caller can edit.
+         */
+        post: operations["create_map_api_v1_maps__post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/maps/layers/render": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Render Map Layer
+         * @description Draw one layer with the hash of its source.
+         *
+         *     `missing` with the path for a source that is gone. A file a live run may
+         *     still write answers 409, as `/charts/render` does.
+         */
+        post: operations["render_map_layer_api_v1_maps_layers_render_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/maps/sources": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Sources
+         * @description The ready networks and the grid or geometry files a layer can read.
+         */
+        get: operations["list_sources_api_v1_maps_sources_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/maps/{map_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Map */
+        get: operations["get_map_api_v1_maps__map_id__get"];
+        /**
+         * Save Map
+         * @description Replace the whole document, refusing a write based on a replaced version.
+         *
+         *     The 409 carries the current map. A rename is a PUT with ``name`` only.
+         */
+        put: operations["save_map_api_v1_maps__map_id__put"];
+        post?: never;
+        /** Delete Map */
+        delete: operations["delete_map_api_v1_maps__map_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/maps/{map_id}/duplicate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Duplicate Map */
+        post: operations["duplicate_map_api_v1_maps__map_id__duplicate_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1559,28 +1675,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/projects/{project_id}/workdir/refresh": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Refresh Project Workdir
-         * @description Re-index one source's files, or every source, keeping the last run's id.
-         *
-         *     Answers 409 while a run is live and 404 for an unknown or inactive source.
-         */
-        post: operations["refresh_project_workdir_api_v1_projects__project_id__workdir_refresh_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/projects/{project_id}/workdir/{path}": {
         parameters: {
             query?: never;
@@ -1594,10 +1688,10 @@ export interface paths {
          *
          *     A PNG, JPEG, GIF or WebP image is served inline with its image type, so a
          *     report can embed it by relative path. A directory downloads as a zip once
-         *     every file in it is on the hub. A file that lives only on a compute backend
-         *     is fetched first when small. Otherwise the answer
-         *     is an error body with `state`, `size` and `source`: 409 remote, live or filling,
-         *     413 too_large, 404 missing. For a directory `size` is the sum.
+         *     every file in it is on the hub. A lazy link is fetched into the hub tier
+         *     first: 404 when the blob is gone, 503 when the cluster is unreachable. Otherwise
+         *     the answer is an error body with `state` and `size`: 409 live, 404 missing. For a
+         *     directory `size` is the sum.
          */
         get: operations["download_project_workdir_file_api_v1_projects__project_id__workdir__path__get"];
         put?: never;
@@ -1903,10 +1997,9 @@ export interface paths {
          * Download Run Output
          * @description Download an output file, or display inline with ?format=text.
          *
-         *     Reads the project's current files, not a snapshot of this run. A file that lives
-         *     only on a compute backend is fetched first when small. Otherwise the answer is an
-         *     error body with `state`, `size` and `source`: 409 remote or live, 413 too_large,
-         *     404 missing.
+         *     Reads the project's current files, not a snapshot of this run. A lazy link is
+         *     fetched into the hub tier first. Otherwise the answer is an error body with
+         *     `state` and `size`: 409 live, 404 missing.
          */
         get: operations["download_run_output_api_v1_runs__run_id__outputs__path__get"];
         put?: never;
@@ -2458,8 +2551,6 @@ export interface components {
             parts_seq: string;
             /** Prompt Id */
             prompt_id?: string | null;
-            /** Rating */
-            rating?: (1 | -1) | null;
             /**
              * Role
              * @enum {string}
@@ -2699,6 +2790,21 @@ export interface components {
             /** Values */
             values: string[];
         };
+        /** ApiFailure */
+        ApiFailure: {
+            /** At */
+            at: string;
+            /** Method */
+            method: string;
+            /** Path */
+            path: string;
+            /** Request Id */
+            request_id?: string | null;
+            /** Status */
+            status: number;
+        };
+        /** @enum {string} */
+        AreaRole: "water" | "forest" | "builtUp";
         /**
          * AskPart
          * @description A batch of questions, drawn as cards after the assistant's text.
@@ -2785,6 +2891,8 @@ export interface components {
             registration_approval: boolean;
             /** Registration Enabled */
             registration_enabled: boolean;
+            /** Registration Verify Email */
+            registration_verify_email: boolean;
             /** Setup Required */
             setup_required: boolean;
         };
@@ -3036,6 +3144,12 @@ export interface components {
          */
         CatalogueEntry: {
             definition?: components["schemas"]["ChartDefinition"] | null;
+            /**
+             * First Look
+             * @description On a board that has a drawable first-look entry, only those are shown at first; the others wait under the hidden line.
+             * @default false
+             */
+            first_look: boolean;
             /** Role */
             role: string;
             /** Skipped */
@@ -3184,6 +3298,7 @@ export interface components {
             definition: components["schemas"]["ChartDefinition"];
             /** Directive */
             directive: string;
+            ground?: components["schemas"]["MapContext"] | null;
             lint: components["schemas"]["ChartLint"];
             /** Networks */
             networks: components["schemas"]["ChartNetwork"][];
@@ -3208,6 +3323,11 @@ export interface components {
         ChartStyle: {
             /** @description Axis range and log scale. */
             axes?: components["schemas"]["AxesStyle"] | null;
+            /**
+             * Colormap
+             * @description Colour scale of a grid raster; only on the `grid` source.
+             */
+            colormap?: ("viridis" | "plasma" | "inferno" | "magma") | null;
             /**
              * Colors
              * @description Series name to colour: a CSS name, #hex, rgb() or hsl().
@@ -3286,6 +3406,15 @@ export interface components {
         ClearCacheResponse: {
             /** Deleted Keys */
             deleted_keys: number;
+            /** Message */
+            message: string;
+        };
+        /** ClientError */
+        ClientError: {
+            /** At */
+            at: string;
+            /** Kind */
+            kind: string;
             /** Message */
             message: string;
         };
@@ -3704,7 +3833,7 @@ export interface components {
         DispatchQuery: {
             /**
              * Carrier
-             * @description The carrier to draw; the source picks one if unset.
+             * @description The carrier to draw. Unset, storage picks the one that cycles most and generator draws every technology that feeds the power buses.
              */
             carrier?: string | null;
             /**
@@ -3744,11 +3873,21 @@ export interface components {
          *
          *     `series_specs` is keyed by series value, `reference_lines` draws on the
          *     plot, and `layout` "stacked" puts primary-axis series in an upper grid and
-         *     secondary-axis series in a lower one sharing x.
+         *     secondary-axis series in a lower one sharing x. `facet_axes` "own" gives
+         *     each panel its own value axis (panels of different sizes, such as sectors),
+         *     "shared" one axis for all so the panels compare. `x_order` is the order
+         *     the source puts the x categories in (emissions: sources, then removals);
+         *     None leaves them in first-seen order.
          */
         Encoding: {
             /** Facet */
             facet?: string | null;
+            /**
+             * Facet Axes
+             * @default shared
+             * @enum {string}
+             */
+            facet_axes: "shared" | "own";
             /**
              * Layout
              * @default overlay
@@ -3770,130 +3909,67 @@ export interface components {
             time: boolean;
             /** X */
             x?: string | null;
+            /** X Order */
+            x_order?: string[] | null;
         };
         /** @enum {string} */
         FailureKind: "budget" | "provider" | "timeout" | "refused" | "workdir";
-        /**
-         * FeedbackAdminResponse
-         * @description One feedback row as the admin listing sees it, with the rater's
-         *     username and the ratings-only conversation snapshot.
-         */
-        FeedbackAdminResponse: {
-            /** Comment */
-            comment: string | null;
-            /** Context */
-            context: {
-                [key: string]: unknown;
-            };
-            /**
-             * Created At
-             * Format: date-time
-             */
-            created_at: string;
-            /**
-             * Id
-             * Format: uuid
-             */
-            id: string;
-            /**
-             * Kind
-             * @enum {string}
-             */
-            kind: "rating" | "bug" | "idea" | "other";
-            /** Message Id */
-            message_id: string | null;
-            /** Rating */
-            rating: number | null;
+        /** FeedbackDiagnostics */
+        FeedbackDiagnostics: {
+            /** Api Failures */
+            api_failures?: components["schemas"]["ApiFailure"][];
+            /** Client Errors */
+            client_errors?: components["schemas"]["ClientError"][];
             /** Snapshot */
-            snapshot: {
+            snapshot?: {
                 [key: string]: unknown;
             } | null;
-            /** Tags */
-            tags: string[];
-            /**
-             * User Id
-             * Format: uuid
-             */
-            user_id: string;
-            /** Username */
-            username: string;
         };
         /**
-         * FeedbackContext
-         * @description Where feedback was raised from, captured client-side at submit time.
+         * FeedbackImage
+         * @description One screenshot: base64 `data`, capped at the dialog's 2 MiB per image.
          */
-        FeedbackContext: {
-            /** App Version */
-            app_version: string;
+        FeedbackImage: {
+            /** Data */
+            data: string;
             /**
-             * Mode
+             * Media Type
              * @enum {string}
              */
-            mode: "local" | "server";
-            /** Route */
-            route: string;
-            /** Session Id */
-            session_id?: string | null;
-            /** User Agent */
-            user_agent: string;
+            media_type: "image/png" | "image/jpeg";
+            /** Name */
+            name: string;
         };
         /**
-         * FeedbackCreate
-         * @description A general report (bug, idea, or other), not tied to a message.
+         * FeedbackReport
+         * @description The body of the app's `POST /feedback`, sent by the Send feedback dialog.
          */
-        FeedbackCreate: {
+        FeedbackReport: {
             /** Comment */
             comment: string;
-            context: components["schemas"]["FeedbackContext"];
+            /** Contact */
+            contact?: string | null;
+            context: components["schemas"]["FeedbackReportContext"];
+            diagnostics?: components["schemas"]["FeedbackDiagnostics"];
+            /** Images */
+            images?: components["schemas"]["FeedbackImage"][];
             /**
              * Kind
              * @enum {string}
              */
             kind: "bug" | "idea" | "other";
         };
-        /** FeedbackListResponse */
-        FeedbackListResponse: {
-            /** Data */
-            data: components["schemas"]["FeedbackAdminResponse"][];
-            meta: components["schemas"]["ListMeta"];
-        };
         /**
-         * FeedbackResponse
-         * @description One feedback row as its own author sees it, no snapshot or username.
+         * FeedbackReportContext
+         * @description Where the report came from, as the client states it.
          */
-        FeedbackResponse: {
-            /** Comment */
-            comment: string | null;
-            /** Context */
-            context: {
-                [key: string]: unknown;
-            };
-            /**
-             * Created At
-             * Format: date-time
-             */
-            created_at: string;
-            /**
-             * Id
-             * Format: uuid
-             */
-            id: string;
-            /**
-             * Kind
-             * @enum {string}
-             */
-            kind: "rating" | "bug" | "idea" | "other";
-            /** Message Id */
-            message_id: string | null;
-            /** Rating */
-            rating: number | null;
-            /** Tags */
-            tags: string[];
-            /**
-             * User Id
-             * Format: uuid
-             */
-            user_id: string;
+        FeedbackReportContext: {
+            /** Route */
+            route: string;
+            /** Session Id */
+            session_id?: string | null;
+            /** User Agent */
+            user_agent: string;
         };
         /** @enum {string} */
         FigureOrigin: "catalogue" | "asked" | "adjusted" | "added";
@@ -3943,6 +4019,11 @@ export interface components {
          * @description Pies on a map; the client picks the outline under them from the pies' bounds.
          */
         GeoData: {
+            /**
+             * Choices
+             * @description Every carrier with capacity under this bus carrier and metric, before the `carrier` selection: what an editor can pick from.
+             */
+            choices?: string[];
             /**
              * @description discriminator enum property added by openapi-typescript
              * @enum {string}
@@ -4030,6 +4111,11 @@ export interface components {
             kind: "geometry";
             /** Name */
             name: string;
+            /**
+             * Numeric
+             * @description The file's numeric properties, joined value included, in file order; `features` carry only the drawn ones.
+             */
+            numeric?: string[];
             /** Simplified */
             simplified?: number | null;
             /** Value */
@@ -4438,6 +4524,8 @@ export interface components {
         JsonValue: string | number | boolean | components["schemas"]["JsonValue"][] | {
             [key: string]: components["schemas"]["JsonValue"];
         } | null;
+        /** @enum {string} */
+        LineRole: "river" | "trunk" | "motorway" | "rail" | "coast" | "stateBorder" | "countryBorder";
         /**
          * ListMeta
          * @description List endpoint metadata: pagination offsets and counts.
@@ -4462,6 +4550,58 @@ export interface components {
             /** Password */
             password: string;
         };
+        /** MapCamera */
+        MapCamera: {
+            /** Center */
+            center: [
+                number,
+                number
+            ];
+            /** Zoom */
+            zoom: number;
+        };
+        /**
+         * MapContext
+         * @description What a map stands on, read from OpenStreetMap vector tiles for `bbox`:
+         *     water and land cover, rivers, roads, rail, the coast, borders and towns.
+         */
+        MapContext: {
+            /**
+             * Areas
+             * @description One GeoJSON geometry per role, in lon/lat.
+             */
+            areas: {
+                [key: string]: {
+                    [key: string]: unknown;
+                };
+            };
+            /** Bbox */
+            bbox: [
+                number,
+                number,
+                number,
+                number
+            ];
+            /**
+             * Credit
+             * @description Whom the map credits; the licences ask it.
+             */
+            credit: string;
+            /**
+             * Lines
+             * @description Polylines of lon/lat pairs per role.
+             */
+            lines: {
+                [key: string]: number[][][];
+            };
+            /** Places */
+            places: components["schemas"]["MapPlace"][];
+            /**
+             * Zoom
+             * @description The tile zoom it was read at; sets line weights.
+             */
+            zoom: number;
+        };
         /** MapConversion */
         MapConversion: {
             /** Carrier */
@@ -4472,6 +4612,20 @@ export interface components {
             name: string;
             /** To Carrier */
             to_carrier: string;
+        };
+        /** MapCreate */
+        MapCreate: {
+            /**
+             * Name
+             * @default Untitled map
+             */
+            name: string;
+            /**
+             * Project Id
+             * Format: uuid
+             */
+            project_id: string;
+            spec?: components["schemas"]["MapSpec"] | null;
         };
         /** MapEdges */
         MapEdges: {
@@ -4521,6 +4675,8 @@ export interface components {
             units: {
                 [key: string]: components["schemas"]["MapUnitGroup"][];
             };
+            /** Version */
+            version: string;
         };
         /** MapHorizon */
         MapHorizon: {
@@ -4530,6 +4686,88 @@ export interface components {
             end: string;
             /** Start */
             start: string;
+        };
+        /** MapLayer */
+        MapLayer: {
+            /** Id */
+            id: string;
+            /** Name */
+            name?: string | null;
+            /** Opacity */
+            opacity?: number | null;
+            /** Params */
+            params: {
+                [key: string]: unknown;
+            };
+            source: components["schemas"]["MapSource"];
+            /** Type */
+            type: string;
+            /**
+             * Visible
+             * @default true
+             */
+            visible: boolean;
+        };
+        /** MapLayerMissing */
+        MapLayerMissing: {
+            /** Path */
+            path: string;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            state: "missing";
+        };
+        /** MapLayerReady */
+        MapLayerReady: {
+            chart: components["schemas"]["ChartRenderResponse"];
+            /** Hash */
+            hash: string;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            state: "ready";
+        };
+        /**
+         * MapLayerRender
+         * @description What a layer render answers: the chart with its source hash, or the
+         *     path of a source that is gone.
+         */
+        MapLayerRender: components["schemas"]["MapLayerReady"] | components["schemas"]["MapLayerMissing"];
+        /**
+         * MapLayerRenderBody
+         * @description A layer to draw and the project whose files and networks it reads.
+         */
+        MapLayerRenderBody: {
+            layer: components["schemas"]["MapLayer"];
+            /**
+             * Project Id
+             * Format: uuid
+             */
+            project_id: string;
+        };
+        /** MapListItem */
+        MapListItem: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Layer Count */
+            layer_count: number;
+            /** Name */
+            name: string;
+            /**
+             * Project Id
+             * Format: uuid
+             */
+            project_id: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
         };
         /** MapLocations */
         MapLocations: {
@@ -4545,6 +4783,49 @@ export interface components {
             x: number[];
             /** Y */
             y: number[];
+        };
+        /**
+         * MapPlace
+         * @description A town a map labels, with the weight its label carries.
+         */
+        MapPlace: {
+            /** Lat */
+            lat: number;
+            /** Lon */
+            lon: number;
+            /** Name */
+            name: string;
+            /**
+             * Tier
+             * @description 0 a capital, 1 a major city, 2 a city, 3 a town.
+             */
+            tier: number;
+        };
+        /** MapResponse */
+        MapResponse: {
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Name */
+            name: string;
+            /**
+             * Project Id
+             * Format: uuid
+             */
+            project_id: string;
+            spec: components["schemas"]["MapSpec"];
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
         };
         /**
          * MapSnapshotsResponse
@@ -4563,6 +4844,53 @@ export interface components {
                 [key: string]: string[];
             };
         };
+        /** MapSource */
+        MapSource: {
+            /** Hash */
+            hash?: string | null;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "file" | "network";
+            /** Path */
+            path: string;
+        };
+        /** MapSourceFile */
+        MapSourceFile: {
+            /** Name */
+            name: string;
+            /** Path */
+            path: string;
+        };
+        /** MapSourceNetwork */
+        MapSourceNetwork: {
+            /** Name */
+            name: string;
+            /** Path */
+            path: string;
+        };
+        /** MapSourceRunFile */
+        MapSourceRunFile: {
+            /** Name */
+            name: string;
+            /** Path */
+            path: string;
+            /**
+             * Run Id
+             * Format: uuid
+             */
+            run_id: string;
+        };
+        /** MapSources */
+        MapSources: {
+            /** Networks */
+            networks: components["schemas"]["MapSourceNetwork"][];
+            /** Project Files */
+            project_files: components["schemas"]["MapSourceFile"][];
+            /** Run Files */
+            run_files: components["schemas"]["MapSourceRunFile"][];
+        };
         /**
          * MapSourcesResponse
          * @description The whole map source catalog for one network: statistics plus attributes.
@@ -4578,6 +4906,21 @@ export interface components {
             statistics: {
                 [key: string]: components["schemas"]["SourceEntry"][];
             };
+        };
+        /** MapSpec */
+        MapSpec: {
+            /** Basemap */
+            basemap?: string | null;
+            camera?: components["schemas"]["MapCamera"] | null;
+            /** Clock */
+            clock?: string | null;
+            /** Layers */
+            layers?: components["schemas"]["MapLayer"][];
+            /**
+             * Version
+             * @constant
+             */
+            version: 1;
         };
         /** MapSteps */
         MapSteps: {
@@ -4598,6 +4941,20 @@ export interface components {
             component: string;
             /** Count */
             count: number;
+        };
+        /**
+         * MapUpdate
+         * @description A whole-document save, carrying the updated_at it was based on.
+         */
+        MapUpdate: {
+            /** Name */
+            name?: string | null;
+            spec?: components["schemas"]["MapSpec"] | null;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
         };
         /** MeUsageResponse */
         MeUsageResponse: {
@@ -5295,25 +5652,6 @@ export interface components {
             values: string[];
         };
         /**
-         * RatingRequest
-         * @description A thumbs rating on one assistant message. The message and rater come
-         *     from the route path and session, never the body.
-         */
-        RatingRequest: {
-            /** Comment */
-            comment?: string | null;
-            /**
-             * Rating
-             * @enum {integer}
-             */
-            rating: 1 | -1;
-            /**
-             * Tags
-             * @default []
-             */
-            tags: ("not_factual" | "ignored_instructions" | "wrong_data" | "too_long" | "other")[];
-        };
-        /**
          * RecordProfile
          * @description What a record holds, as far as choosing charts for it needs.
          */
@@ -5424,6 +5762,17 @@ export interface components {
             password: string;
             /** Username */
             username: string;
+        };
+        /**
+         * RegisterResponse
+         * @description What register did. No user data returns before the address is verified.
+         */
+        RegisterResponse: {
+            /**
+             * Outcome
+             * @enum {string}
+             */
+            outcome: "verify_email" | "pending" | "active";
         };
         /**
          * ReportAppend
@@ -5551,6 +5900,17 @@ export interface components {
              */
             updated_at: string;
         };
+        /**
+         * ResendVerificationRequest
+         * @description Body for asking for a fresh verification link.
+         */
+        ResendVerificationRequest: {
+            /**
+             * Email
+             * Format: email
+             */
+            email: string;
+        };
         /** @enum {string} */
         Resource: "runs" | "session" | "project-contents" | "workflow" | "workdir" | "networks" | "reports" | "boards" | "study";
         /** ResourceUsage */
@@ -5637,11 +5997,6 @@ export interface components {
              * @description Project the run belongs to and executes inside.
              */
             project_id: string;
-            /**
-             * Pull
-             * @description rsync filter patterns, workdir-relative, selecting what a backend that pulls outputs back to the hub brings back. None pulls everything the backend allows.
-             */
-            pull?: string[] | null;
             /**
              * Snakemake Args
              * @description Additional snakemake arguments appended to the backend's execution defaults. No need to pass own execution defaults like `--cores` or `--profile`.
@@ -5880,12 +6235,10 @@ export interface components {
              * Format: uuid
              */
             project_id: string;
+            /** Publish Conflicts */
+            publish_conflicts?: string[] | null;
             /** Published */
             published?: boolean | null;
-            /** Pull */
-            pull?: string[] | null;
-            /** Skipped Paths */
-            skipped_paths?: string[] | null;
             /** Snakemake Args */
             snakemake_args?: string[] | null;
             /** Started At */
@@ -6017,7 +6370,8 @@ export interface components {
             networks: string[];
             /**
              * @default {
-             *       "threshold": 0.01
+             *       "merge_chains": true,
+             *       "threshold": 0.02
              *     }
              */
             query: components["schemas"]["SankeyQuery"];
@@ -6065,7 +6419,8 @@ export interface components {
         };
         /**
          * SankeyNode
-         * @description A sankey node: its unique name and the dimension and id it is coloured by.
+         * @description A sankey node: its unique name and the dimension and id it is coloured
+         *     by; `members` are the nodes a one-to-one chain merged into it.
          */
         SankeyNode: {
             /**
@@ -6075,6 +6430,8 @@ export interface components {
             dimension: "carrier" | "bus_carrier";
             /** Id */
             id: string;
+            /** Members */
+            members?: string[];
             /** Name */
             name: string;
         };
@@ -6089,16 +6446,22 @@ export interface components {
              */
             bus_carrier?: string | null;
             /**
+             * Merge Chains
+             * @description Draw a one-to-one chain (a supply and its bus, a bus and its only load) as one node; false draws every step. A focused chart never merges.
+             * @default true
+             */
+            merge_chains: boolean;
+            /**
              * Threshold
-             * @description Flows under this share of the total flow are left out.
-             * @default 0.01
+             * @description Flows under this share of their bus carrier's throughput are pooled into one `other supply` / `other use` node per bus carrier, and a pool still under it is left out with a note; bus carriers under this share of the largest fold into their neighbours. 0 draws every flow.
+             * @default 0.02
              */
             threshold: number;
             /** @description Restrict the balance to a snapshot range. */
             window?: components["schemas"]["SnapshotWindow"] | null;
         };
         /** @enum {string} */
-        ScopeKind: "network" | "run" | "compare" | "map";
+        ScopeKind: "network" | "run" | "compare";
         /**
          * SeriesSpec
          * @description One series' axis, unit and colouring carrier.
@@ -6217,6 +6580,25 @@ export interface components {
             member_lookup: boolean;
         };
         /**
+         * SnapshotEntry
+         * @description An empty folder or an in-project symlink of a snapshot, no blob behind it.
+         */
+        SnapshotEntry: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "dir" | "link";
+            /** Mode */
+            mode?: number | null;
+            /** Mtime Ns */
+            mtime_ns?: number | null;
+            /** Path */
+            path: string;
+            /** Target */
+            target?: string | null;
+        };
+        /**
          * SnapshotFile
          * @description One file of a snapshot with the metadata that restores it.
          */
@@ -6249,6 +6631,11 @@ export interface components {
              * @enum {string}
              */
             cause: "run" | "turn" | "upload" | "write" | "backfill";
+            /**
+             * Entries
+             * @default []
+             */
+            entries: components["schemas"]["SnapshotEntry"][];
             /** Files */
             files: components["schemas"]["SnapshotFile"][];
             /** Message Id */
@@ -6269,6 +6656,11 @@ export interface components {
          * @description The version now current for the request, ``written`` false for a replay.
          */
         SnapshotPublished: {
+            /**
+             * Conflicts
+             * @default []
+             */
+            conflicts: string[];
             /**
              * Merged
              * @default false
@@ -6295,6 +6687,8 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
+            /** Entries */
+            entries: components["schemas"]["SnapshotEntry"][];
             /** Files */
             files: components["schemas"]["SnapshotFile"][];
             /** Message Id */
@@ -6404,12 +6798,12 @@ export interface components {
             } | null;
             /**
              * Facet
-             * @description Split into small multiples, one panel per value of `network` or a groupby column.
+             * @description Split into small multiples, one panel per value of `network` or a groupby column; `sector` reads bus_carrier as its sector, one panel and value axis per sector.
              */
             facet?: string | null;
             /**
              * Fold
-             * @description Keep the top n series (or x values, without a series) by absolute total and sum the rest into one `Other`. For additive metrics only.
+             * @description Keep the top n series (or x values, without a series) by size (the sum of their magnitudes; on a facet, their largest share of a panel) and sum the rest into one `Other`. For additive metrics only.
              */
             fold?: number | null;
             /**
@@ -6596,6 +6990,11 @@ export interface components {
              * @description Split into small multiples, one panel per value of a column.
              */
             facet?: string | null;
+            /**
+             * Facet Axes
+             * @description With `facet`: "own" gives each panel its own value axis (panels of different measures or units), "shared" one axis for all so the panels compare. Unset shares the axis unless the panels differ several times over in size.
+             */
+            facet_axes?: ("shared" | "own") | null;
             /** Files */
             files: string[];
             /**
@@ -6664,6 +7063,11 @@ export interface components {
             reduce?: {
                 [key: string]: ("mean" | "sum" | "first") | number | string;
             };
+            /**
+             * Scale
+             * @description Multiply every value, e.g. 0.001 to draw EUR/MW as EUR/kW.
+             */
+            scale?: number | null;
             /**
              * Series
              * @description The column splitting series.
@@ -7009,6 +7413,27 @@ export interface components {
             /** Error Type */
             type: string;
         };
+        /**
+         * VerifyRequest
+         * @description Body for confirming a pending signup with the emailed token and its password.
+         */
+        VerifyRequest: {
+            /** Password */
+            password: string;
+            /** Token */
+            token: string;
+        };
+        /**
+         * VerifyResponse
+         * @description The status of the account a confirmed signup created.
+         */
+        VerifyResponse: {
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "pending" | "active";
+        };
         /** VersionResponse */
         VersionResponse: {
             /**
@@ -7025,8 +7450,8 @@ export interface components {
             billing: boolean;
             /** Currency */
             currency: string;
-            /** Feedback Inbox */
-            feedback_inbox: boolean;
+            /** Feedback Enabled */
+            feedback_enabled: boolean;
             /** Instance Settings */
             instance_settings: ("admin_page" | "settings_dialog") | null;
             /** Local Files */
@@ -7090,10 +7515,6 @@ export interface components {
          * @description One child of a listed workdir directory, keyed by its relative path.
          */
         WorkdirEntryResponse: {
-            /** Bytes Done */
-            bytes_done?: number | null;
-            /** Bytes Total */
-            bytes_total?: number | null;
             /**
              * Kind
              * @enum {string}
@@ -7105,14 +7526,6 @@ export interface components {
             path: string;
             /** Size */
             size?: number | null;
-            /** Source */
-            source?: string | null;
-            /**
-             * State
-             * @default present
-             * @enum {string}
-             */
-            state: "present" | "remote" | "filling";
         };
         /**
          * WorkdirListingResponse
@@ -7130,39 +7543,6 @@ export interface components {
              * @default false
              */
             stale: boolean;
-        };
-        /**
-         * WorkdirRefreshRequest
-         * @description Re-index one source's mirror, or every source when `source` is null.
-         */
-        WorkdirRefreshRequest: {
-            /** Source */
-            source?: string | null;
-        };
-        /**
-         * WorkdirRefreshResponse
-         * @description The headers of the sources a refresh re-indexed.
-         */
-        WorkdirRefreshResponse: {
-            /** Sources */
-            sources: components["schemas"]["WorkdirSourceResponse"][];
-        };
-        /**
-         * WorkdirSourceResponse
-         * @description One source's manifest header: the last collect and the last refresh.
-         */
-        WorkdirSourceResponse: {
-            /**
-             * Indexed At
-             * Format: date-time
-             */
-            indexed_at: string;
-            /** Name */
-            name: string;
-            /** Refreshed At */
-            refreshed_at?: string | null;
-            /** Run Id */
-            run_id: string | null;
         };
         /**
          * WorkflowCloneRequest
@@ -7355,43 +7735,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RedisStatsResponse"];
-                };
-            };
-        };
-    };
-    list_feedback_api_v1_admin_feedback_get: {
-        parameters: {
-            query?: {
-                offset?: number;
-                limit?: number;
-                sort_by?: string | null;
-                sort_dir?: ("asc" | "desc") | null;
-                /** @description JSON-encoded FilterAst (see backend.listing). */
-                filter_q?: string | null;
-                after?: string | null;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["FeedbackListResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -8294,72 +8637,6 @@ export interface operations {
             };
         };
     };
-    rate_api_v1_agent_sessions__session_id__messages__message_id__feedback_put: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                session_id: string;
-                message_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["RatingRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["FeedbackResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    clear_api_v1_agent_sessions__session_id__messages__message_id__feedback_delete: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                session_id: string;
-                message_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
     regenerate_message_api_v1_agent_sessions__session_id__messages__message_id__regenerate_post: {
         parameters: {
             query?: never;
@@ -8659,7 +8936,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["UserResponse"];
+                    "application/json": components["schemas"]["RegisterResponse"];
                 };
             };
             /** @description Validation Error */
@@ -8693,6 +8970,72 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UserResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    verify_api_v1_auth_verify_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VerifyRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VerifyResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    resend_verification_api_v1_auth_verify_resend_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResendVerificationRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MessageResponse"];
                 };
             };
             /** @description Validation Error */
@@ -8748,7 +9091,72 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["FeedbackCreate"];
+                "application/json": components["schemas"]["FeedbackReport"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_maps_api_v1_maps__get: {
+        parameters: {
+            query: {
+                /** @description The project whose maps to list */
+                project_id: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MapListItem"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_map_api_v1_maps__post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MapCreate"];
             };
         };
         responses: {
@@ -8758,7 +9166,202 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["FeedbackResponse"];
+                    "application/json": components["schemas"]["MapResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    render_map_layer_api_v1_maps_layers_render_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MapLayerRenderBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MapLayerRender"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_sources_api_v1_maps_sources_get: {
+        parameters: {
+            query: {
+                /** @description The project to list sources of */
+                project_id: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MapSources"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_map_api_v1_maps__map_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Map UUID */
+                map_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MapResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    save_map_api_v1_maps__map_id__put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Map UUID */
+                map_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MapUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MapResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_map_api_v1_maps__map_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Map UUID */
+                map_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    duplicate_map_api_v1_maps__map_id__duplicate_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Map UUID */
+                map_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MapResponse"];
                 };
             };
             /** @description Validation Error */
@@ -9148,7 +9751,7 @@ export interface operations {
             };
             header?: never;
             path: {
-                scope_kind: "network" | "run" | "compare" | "map";
+                scope_kind: "network" | "run" | "compare";
                 /** @description Project UUID */
                 project_id: string;
             };
@@ -9183,7 +9786,7 @@ export interface operations {
             };
             header?: never;
             path: {
-                scope_kind: "network" | "run" | "compare" | "map";
+                scope_kind: "network" | "run" | "compare";
                 /** @description Project UUID */
                 project_id: string;
             };
@@ -9222,7 +9825,7 @@ export interface operations {
             };
             header?: never;
             path: {
-                scope_kind: "network" | "run" | "compare" | "map";
+                scope_kind: "network" | "run" | "compare";
                 entry_id: string;
                 /** @description Project UUID */
                 project_id: string;
@@ -9258,7 +9861,7 @@ export interface operations {
             };
             header?: never;
             path: {
-                scope_kind: "network" | "run" | "compare" | "map";
+                scope_kind: "network" | "run" | "compare";
                 /** @description Project UUID */
                 project_id: string;
             };
@@ -9298,7 +9901,7 @@ export interface operations {
             };
             header?: never;
             path: {
-                scope_kind: "network" | "run" | "compare" | "map";
+                scope_kind: "network" | "run" | "compare";
                 /** @description Project UUID */
                 project_id: string;
             };
@@ -10020,42 +10623,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["WorkdirEntryResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    refresh_project_workdir_api_v1_projects__project_id__workdir_refresh_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description Project UUID */
-                project_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["WorkdirRefreshRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["WorkdirRefreshResponse"];
                 };
             };
             /** @description Validation Error */

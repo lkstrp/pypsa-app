@@ -70,6 +70,18 @@ def test_choropleth_with_value(tmp_path: Path) -> None:
     assert payload.unit == "people"
 
 
+def test_numeric_lists_the_number_properties_the_features_drop(tmp_path: Path) -> None:
+    path = tmp_path / "r.geojson"
+    path.write_text(
+        '{"type":"FeatureCollection","features":['
+        '{"type":"Feature","properties":{"name":"A","mw":3.5,"n":2,"ok":true},'
+        '"geometry":{"type":"Polygon","coordinates":[[[0,0],[2,0],[2,2],[0,2],[0,0]]]}}]}'
+    )
+    data = _data(_geometry({}, {"r.geojson": path}))
+    assert data.features[0]["properties"] == {"name": "A"}
+    assert data.numeric == ["mw", "n"]
+
+
 def test_outline_only_choropleth_has_null_value(tmp_path: Path) -> None:
     payload = _geometry({}, {"regions.geojson": _regions(tmp_path)})
     data = _data(payload)

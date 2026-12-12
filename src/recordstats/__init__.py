@@ -44,6 +44,7 @@ if TYPE_CHECKING:
         StatisticsQueryError,
     )
     from recordstats.groupers import known_groupers
+    from recordstats.limits import MAX_PATTERN_LENGTH, require_within_cell_budget
     from recordstats.query import (
         CAPACITY_METRICS,
         COMPONENTS,
@@ -54,7 +55,7 @@ if TYPE_CHECKING:
     )
     from recordstats.reader import RecordReader, sliced
     from recordstats.record import load_network
-    from recordstats.time import Window
+    from recordstats.time import Window, to_naive_utc
     from recordstats.views import (
         PeriodWeighting,
         RecordMeta,
@@ -111,15 +112,19 @@ _EXPORTS: dict[str, str] = {
     "known_groupers": "recordstats.groupers",
     "load_network": "recordstats.record",
     "open_record": "recordstats.cache",
+    "MAX_PATTERN_LENGTH": "recordstats.limits",
+    "require_within_cell_budget": "recordstats.limits",
     "parse_query": "recordstats.query",
     "record_cache_misses": "recordstats.cache",
     "set_cache_capacity": "recordstats.cache",
     "sliced": "recordstats.reader",
+    "to_naive_utc": "recordstats.time",
 }
 
 __all__ = [
     "CAPACITY_METRICS",
     "COMPONENTS",
+    "MAX_PATTERN_LENGTH",
     "METRICS",
     "STATIC_METRICS",
     "AttributeNotFoundError",
@@ -160,8 +165,10 @@ __all__ = [
     "open_record",
     "parse_query",
     "record_cache_misses",
+    "require_within_cell_budget",
     "set_cache_capacity",
     "sliced",
+    "to_naive_utc",
 ]
 
 

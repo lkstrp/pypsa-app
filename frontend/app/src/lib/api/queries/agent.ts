@@ -148,7 +148,7 @@ interface StampedFrame {
 }
 
 /** The view query's options, which the open's fetch must reuse or `fetchQuery` drops `merge`. */
-function sessionViewQuery(sessionId: string | undefined) {
+export function sessionViewQuery(sessionId: string | undefined) {
   return {
     queryKey: agentKeys.session(sessionId),
     queryFn: async ({ signal }: QueryFunctionContext) =>
@@ -172,7 +172,11 @@ function sessionViewQuery(sessionId: string | undefined) {
 export function useSessionView(
   sessionId: string | undefined,
   projectId?: string,
-  opts?: { onChartRef?(part: ChartRefPart): void },
+  opts?: {
+    onChartRef?(part: ChartRefPart): void
+    /** False for an optional read whose failure must not reach the error boundary. */
+    throwOnError?: boolean
+  },
 ): UseQueryResult<AgentSessionView> {
   const qc = useQueryClient()
   // Held in a ref like the project, so a new callback never reopens the stream.
@@ -182,7 +186,12 @@ export function useSessionView(
   const projectIdRef = useRef(projectId)
   projectIdRef.current = projectId
 
-  const query = useQuery({ ...sessionViewQuery(sessionId), enabled: !!sessionId })
+  const query = useQuery({
+    ...sessionViewQuery(sessionId),
+    enabled: !!sessionId,
+    // Spread only when set: an explicit undefined would mask the client's default.
+    ...(opts?.throwOnError !== undefined && { throwOnError: opts.throwOnError }),
+  })
 
   useEffect(() => {
     if (!sessionId) return

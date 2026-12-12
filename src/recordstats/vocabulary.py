@@ -7,9 +7,11 @@ take) live with the engine, not here.
 """
 
 from datetime import datetime
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
+
+from recordstats.limits import MAX_PATTERN_LENGTH
 
 type Step = Literal["all", "M", "W", "D", "snapshot"]
 
@@ -53,7 +55,11 @@ class StatisticsFilters(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     carrier: str | list[str] | None = None
-    bus_carrier: str | list[str] | None = None
+    bus_carrier: (
+        Annotated[str, Field(max_length=MAX_PATTERN_LENGTH)]
+        | list[Annotated[str, Field(max_length=MAX_PATTERN_LENGTH)]]
+        | None
+    ) = None
     at_port: int | list[int] | Literal["all"] | None = None
     components: list[str] | None = None
 

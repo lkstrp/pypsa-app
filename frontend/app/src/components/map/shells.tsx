@@ -53,6 +53,7 @@ export function HoverShell({
   y,
   frame,
   className,
+  maxWidth,
   children,
 }: {
   x: number
@@ -60,10 +61,14 @@ export function HoverShell({
   /** The map's size, so the popover flips to stay inside it. */
   frame: { width: number; height: number }
   className?: string
+  /** A cap in px that the room-sized inline width must not exceed, since inline beats a `max-w-*` class. */
+  maxWidth?: number
   children: ReactNode
 }) {
   const left = frame.width > 0 && x > frame.width / 2
   const top = frame.height > 0 && y > frame.height / 2
+  /** The card shrinks to the room on its side of the cursor (less its offset and an edge gap) instead of running off the map. */
+  const room = left ? x : frame.width - x
   return (
     <div
       data-testid="map-hover"
@@ -73,7 +78,15 @@ export function HoverShell({
         top ? "-mt-3 -translate-y-full" : "mt-3",
         className,
       )}
-      style={{ "--x": `${x}px`, "--y": `${y}px` } as CSSProperties}
+      style={
+        {
+          "--x": `${x}px`,
+          "--y": `${y}px`,
+          ...(frame.width > 0 && {
+            maxWidth: `${Math.max(Math.min(room - 20, maxWidth ?? Infinity), 0)}px`,
+          }),
+        } as CSSProperties
+      }
     >
       {children}
     </div>

@@ -16,11 +16,13 @@ from botocore.exceptions import BotoCoreError, ClientError
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
+    from datetime import datetime
     from pathlib import Path
 
     from pypsa_app.backend.settings import Settings
 
 _READ_CHUNK = 1024 * 1024
+_DELETE_BATCH = 1000
 _NOT_FOUND = {"404", "NoSuchKey", "NotFound"}
 
 
@@ -38,6 +40,15 @@ def _chunks_key(digest: str) -> str:
 
 class BucketUnavailableError(Exception):
     """The bucket could not be reached or refused a write."""
+
+
+@dataclass(frozen=True)
+class ListedObject:
+    """One bucket listing entry, ``last_modified`` timezone-aware."""
+
+    key: str
+    size: int
+    last_modified: datetime
 
 
 @dataclass(frozen=True)
@@ -145,6 +156,39 @@ class Bucket:
         for page in pages:
             keys.extend(obj["Key"] for obj in page.get("Contents", []))
         return keys
+
+    def list_objects(self, prefix: str) -> list[ListedObject]:
+        """Every object under ``prefix`` with its size and last-modified time."""
+        found: list[ListedObject] = []
+        pages = self._client.get_paginator("list_objects_v2").paginate(
+            Bucket=self.name, Prefix=prefix
+        )
+        for page in pages:
+            found.extend(
+                ListedObject(obj["Key"], int(obj["Size"]), obj["LastModified"])
+                for obj in page.get("Contents", [])
+            )
+        return found
+
+    def delete_keys(self, keys: list[str]) -> None:
+        """Delete the objects at ``keys``, missing ones included."""
+        try:
+            for start in range(0, len(keys), _DELETE_BATCH):
+                batch = keys[start : start + _DELETE_BATCH]
+                resp = self._client.delete_objects(
+                    Bucket=self.name,
+                    Delete={"Objects": [{"Key": k} for k in batch], "Quiet": True},
+                )
+                # Garage reports a missing key as NoSuchKey even in quiet mode.
+                errors = [
+                    e for e in resp.get("Errors", []) if e.get("Code") != "NoSuchKey"
+                ]
+                if errors:
+                    msg = f"the bucket refused to delete {errors[0]['Key']}"
+                    raise BucketUnavailableError(msg)
+        except (ClientError, BotoCoreError) as exc:
+            msg = "the bucket refused a delete"
+            raise BucketUnavailableError(msg) from exc
 
     def chunk_list(self, digest: str) -> ChunkList | None:
         raw = self.get_bytes(_chunks_key(digest))

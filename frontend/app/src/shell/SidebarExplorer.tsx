@@ -2,9 +2,10 @@
 import { useQueryClient } from "@tanstack/react-query"
 import { Fragment, useMemo, useState, type ReactNode } from "react"
 import { QueryBoundary } from "@/components/QueryBoundary"
-import { ChevronDown, ChevronRight, CircleAlert, Plus } from "lucide-react"
+import { ChevronDown, ChevronRight, Plus } from "lucide-react"
 import { EmptyList } from "@/components/list-rows"
-import { Badge } from "@/components/ui/badge"
+import { RunStatusGlyph } from "@/components/run-status"
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { Separator } from "@/components/ui/separator"
 import { useProject } from "@/lib/api/queries"
 import { canEdit } from "@/lib/roles"
@@ -15,7 +16,9 @@ import {
   kindOf,
   openTab,
   unseenLabels,
+  finishRename,
   useProjectId,
+  useRenameStore,
   useTabStore,
   useUnseenMap,
   type LinkRef,
@@ -24,14 +27,16 @@ import {
 } from "@/workspace"
 import { useShellStore } from "./store"
 import { ExplorerGroupHeader } from "./ExplorerGroupHeader"
+import { RenameInput } from "@/components/rename-input"
 import { ExplorerRow } from "./ExplorerRow"
 import type { LinkSource } from "./explorer-links"
 import {
   buildExplorer,
   EXPLORER_KINDS,
   type ExplorerRowModel,
-  type ExplorerSectionModel,
   type KindList,
+  sectionBadgeLabel,
+  type SectionBadge,
 } from "./explorer-model"
 
 /** A foldable explorer category, with the count outside the heading button so its accessible name stays the bare title. */
@@ -88,18 +93,36 @@ function Category({
   )
 }
 
-/** The category's active count, red when its newest row failed. */
-function CategoryBadge({ badge }: { badge: NonNullable<ExplorerSectionModel["badge"]> }) {
-  const label = `${badge.active} active${badge.failed ? ", latest failed" : ""}`
+/**
+ * The category's live status: a spinner and count while rows run, a clock and
+ * count while they only wait, a red alert while the newest row failed. It is a
+ * status, so opening a row does not clear it; the tooltip says it in words.
+ */
+function CategoryBadge({ badge }: { badge: SectionBadge }) {
+  const label = sectionBadgeLabel(badge)
+  const liveCount = badge.running > 0 ? badge.running : badge.queued
   return (
-    <Badge
-      role="status"
-      aria-label={label}
-      size="sm"
-      variant={badge.failed ? "destructive" : "default"}
-    >
-      {badge.active || <CircleAlert aria-hidden />}
-    </Badge>
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <span
+            tabIndex={0}
+            role="status"
+            aria-label={label}
+            className="inline-flex items-center gap-1 rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          />
+        }
+      >
+        {liveCount > 0 && (
+          <>
+            <RunStatusGlyph status={badge.running > 0 ? "RUNNING" : "QUEUED"} className="size-3" />
+            <span className="text-xs tabular-nums text-muted-foreground">{liveCount}</span>
+          </>
+        )}
+        {badge.failed && <RunStatusGlyph status="FAILED" className="size-3" />}
+      </TooltipTrigger>
+      <TooltipContent>{label}</TooltipContent>
+    </Tooltip>
   )
 }
 
@@ -145,6 +168,8 @@ function ExplorerBody({ expanded }: { expanded: boolean }) {
       : null
 
   const queryClient = useQueryClient()
+  const renaming = useRenameStore((s) => s.renaming)
+  const startRename = useRenameStore((s) => s.startRename)
   const editable = !!project && canEdit(project.effective_role)
   const sections = useMemo(
     () =>
@@ -157,6 +182,7 @@ function ExplorerBody({ expanded }: { expanded: boolean }) {
             foldedGroups,
             canEdit: editable,
             open: openTab,
+            startRename,
             queryClient,
             activeKey,
             source,
@@ -166,12 +192,29 @@ function ExplorerBody({ expanded }: { expanded: boolean }) {
     // `lists` is rebuilt each render; its contents change only with the queries.
     // oxfmt-ignore
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [projectId, ...lists.flatMap((l) => [l.items, l.unavailable, l.groupSource]), pins, foldedKinds, foldedGroups, editable, queryClient, activeKey, live, activeDesc, unseen],
+    [projectId, ...lists.flatMap((l) => [l.items, l.unavailable, l.groupSource]), pins, foldedKinds, foldedGroups, editable, startRename, queryClient, activeKey, live, activeDesc, unseen],
   )
 
   if (!expanded || !projectId) return null
 
+  /** The commit of an inline rename of this row, when one is running on it and its kind can rename. */
+  const rowRename = (row: ExplorerRowModel): ((name: string) => void) | null => {
+    if (!editable || renaming?.where !== "row") return null
+    if (renaming.kind !== row.ref.kind || renaming.key !== row.ref.id) return null
+    const explorer = kindOf(row.desc).explorer
+    const item = lists
+      .find((l) => l.kind === row.ref.kind)
+      ?.items?.find((i) => {
+        const desc = explorer?.rowOf(i, projectId).desc
+        return desc && kindOf(desc).key(desc) === row.ref.id
+      })
+    if (!explorer?.rename || item === undefined) return null
+    const ctx = { projectId, canEdit: editable, open: openTab, startRename, queryClient }
+    return (name) => explorer.rename!(item, name, ctx)
+  }
+
   const renderRow = (row: ExplorerRowModel) => {
+    const rename = row.note ? null : rowRename(row)
     const content = row.note ? (
       <ExplorerRow
         key={row.key}
@@ -194,10 +237,20 @@ function ExplorerBody({ expanded }: { expanded: boolean }) {
         active={row.active}
         attention={row.attention}
         unseen={row.unseen}
-        onClick={() => openTab(row.desc)}
+        onClick={rename ? undefined : () => openTab(row.desc)}
         menu={row.menu}
         icon={row.icon}
-        label={row.label}
+        label={
+          rename ? (
+            <RenameInput
+              initial={row.label}
+              label={`Rename ${row.label}`}
+              onDone={(value) => finishRename(value, row.label, rename)}
+            />
+          ) : (
+            row.label
+          )
+        }
         title={row.title ?? row.label}
         trailing={row.trailing}
       />
@@ -220,7 +273,21 @@ function ExplorerBody({ expanded }: { expanded: boolean }) {
           actions={section.actions}
         >
           {section.body.state === "empty" ? (
-            <EmptyList>{section.body.message}</EmptyList>
+            <EmptyList>
+              {section.body.message}
+              {section.body.action && (
+                <>
+                  {" · "}
+                  <button
+                    type="button"
+                    onClick={section.body.action.run}
+                    className="underline-offset-2 hover:text-foreground hover:underline"
+                  >
+                    {section.body.action.label}
+                  </button>
+                </>
+              )}
+            </EmptyList>
           ) : section.body.state === "loading" ? null : (
             // One keyed array, so a row moving between pinned and unpinned keeps its focus.
             [

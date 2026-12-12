@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+import contextlib
 import logging
+import socket
 import sys
+import threading
+import time
 from datetime import UTC, datetime, timedelta
 from pathlib import PurePosixPath
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, Self
 
 import httpx
 
@@ -54,7 +58,7 @@ from pypsa_app.backend.workdir.record import (
 from pypsa_app.backend.workflows.profile import profile_for_project
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Iterable, Iterator, Sequence
     from pathlib import Path
 
     from sqlalchemy.orm import Session
@@ -357,6 +361,70 @@ def _convert_due(
             _log_failure(project, "Network reconcile failed", source_path=source.path)
 
 
+def _within_deadline(
+    chunks: Iterable[bytes], deadline: float, limit: int
+) -> Iterator[bytes]:
+    """Yield `chunks`, refusing the next one once `deadline` has passed."""
+    for chunk in chunks:
+        if time.monotonic() > deadline:
+            msg = f"the download did not finish within {limit} s"
+            raise UnprocessableError(msg)
+        yield chunk
+
+
+class _Watchdog:
+    """Shuts down every socket a download opened once its deadline passes.
+
+    A shutdown wakes any blocked read, nested TLS and slow header drips included.
+    """
+
+    def __init__(self, deadline: float) -> None:
+        self._deadline = deadline
+        self._sockets: list[socket.socket] = []
+        self._lock = threading.Lock()
+        self._done = threading.Event()
+        self.fired = False
+        self._thread = threading.Thread(target=self._watch, daemon=True)
+
+    def _watch(self) -> None:
+        # ponytail: polls every 0.5 s, so the cut lands up to 0.5 s past the deadline
+        while not self._done.wait(0.5):
+            if time.monotonic() >= self._deadline:
+                self._fire()
+                return
+
+    def trace(self, event: str, info: dict[str, Any]) -> None:
+        """httpx `trace` extension hook collecting each new socket.
+
+        TLS wraps detach the plain socket, so the wrapped one is collected too.
+        """
+        if not event.endswith(("connect_tcp.complete", "start_tls.complete")):
+            return
+        sock = info["return_value"].get_extra_info("socket")
+        with self._lock:
+            self._sockets.append(sock)
+            if self.fired:
+                self._shutdown(sock)
+
+    def _fire(self) -> None:
+        with self._lock:
+            self.fired = True
+            for sock in self._sockets:
+                self._shutdown(sock)
+
+    @staticmethod
+    def _shutdown(sock: socket.socket) -> None:
+        with contextlib.suppress(OSError):
+            sock.shutdown(socket.SHUT_RDWR)
+
+    def __enter__(self) -> Self:
+        self._thread.start()
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        self._done.set()
+
+
 def _download(project: Project, upload_id: str, url: str) -> None:
     """Download `url` into the staged upload, refusing redirects and oversize bodies."""
     try:
@@ -367,7 +435,32 @@ def _download(project: Project, upload_id: str, url: str) -> None:
     path = workdir_uploads.staged_upload_path(project, upload_id)
     partial = workdir_uploads.partial_upload_path(path)
     timeout = httpx.Timeout(connect=10, read=30, write=None, pool=5)
-    with httpx.stream("GET", url, follow_redirects=False, timeout=timeout) as resp:
+    limit = settings.network_import_timeout
+    deadline = time.monotonic() + limit
+    with _Watchdog(deadline) as watchdog:
+        try:
+            _fetch(url, partial, timeout, watchdog, deadline, limit, max_bytes)
+        except httpx.TransportError as exc:
+            if not watchdog.fired and time.monotonic() <= deadline:
+                raise
+            msg = f"the download did not finish within {limit} s"
+            raise UnprocessableError(msg) from exc
+    workdir_uploads.finish_staged_upload(path)
+
+
+def _fetch(
+    url: str,
+    partial: Path,
+    timeout: httpx.Timeout,
+    watchdog: _Watchdog,
+    deadline: float,
+    limit: int,
+    max_bytes: int,
+) -> None:
+    with (
+        httpx.Client(timeout=timeout, follow_redirects=False) as client,
+        client.stream("GET", url, extensions={"trace": watchdog.trace}) as resp,
+    ):
         if resp.is_redirect:
             msg = "URL returned a redirect. Provide a direct download link."
             raise UnprocessableError(msg)
@@ -378,8 +471,17 @@ def _download(project: Project, upload_id: str, url: str) -> None:
         if content_length and int(content_length) > max_bytes:
             msg = f"Remote file too large. Maximum: {settings.max_upload_size_mb} MB"
             raise UnprocessableError(msg)
-        stream_to_file_with_limit(resp.iter_bytes(), partial, max_bytes)
-    workdir_uploads.finish_staged_upload(path)
+        chunks = _within_deadline(resp.iter_bytes(), deadline, limit)
+        try:
+            stream_to_file_with_limit(chunks, partial, max_bytes)
+        except BaseException:
+            partial.unlink(missing_ok=True)
+            raise
+        # A cut socket ends a body framed by connection close as if complete.
+        if watchdog.fired:
+            partial.unlink(missing_ok=True)
+            msg = f"the download did not finish within {limit} s"
+            raise UnprocessableError(msg)
 
 
 def _convert_upload(project: Project, upload_id: str) -> str:

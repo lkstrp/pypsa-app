@@ -1,6 +1,7 @@
 """Per route rate limiting, dependency-injected on top of the limits library.
 
-Keyed by `user:<id>` for authenticated users, otherwise by client IP.
+Keyed by `user:<id>` for authenticated users, `run:<id>` for run-token callers,
+otherwise by client IP.
 Counters live in the storage of `app.state.rate_limiter` (Redis in server mode),
 and an app without that attribute is not rate limited at all. Storage failure is
 a 503 on the request, fail closed rather than open.
@@ -10,7 +11,9 @@ import logging
 import time
 from dataclasses import dataclass
 from math import ceil
+from uuid import UUID
 
+import anyio.from_thread
 from fastapi import Depends, Request
 from limits import RateLimitItem, parse_many
 from limits.aio.storage import RedisStorage, Storage
@@ -35,9 +38,13 @@ def get_client_ip(request: Request) -> str:
     return "unknown"
 
 
-def rate_limit_key(request: Request, user: User | None) -> str:
+def rate_limit_key(
+    request: Request, user: User | None, run_id: UUID | str | None = None
+) -> str:
     if user is not None:
         return f"user:{user.id}"
+    if run_id is not None:
+        return f"run:{run_id}"
     return f"ip:{get_client_ip(request)}"
 
 
@@ -71,7 +78,12 @@ def build_rate_limiter(
     )
 
 
-async def _enforce(request: Request, user: User | None, tier: str) -> None:
+async def _enforce(
+    request: Request,
+    user: User | None,
+    tier: str,
+    run_id: UUID | str | None = None,
+) -> None:
     """Count this request against every window of the tier, 429 when one is spent.
 
     The tier name is an extra counter identifier, so two tiers configured with
@@ -81,7 +93,7 @@ async def _enforce(request: Request, user: User | None, tier: str) -> None:
     limiter: RateLimiter | None = getattr(request.app.state, "rate_limiter", None)
     if limiter is None:
         return
-    key = rate_limit_key(request, user)
+    key = rate_limit_key(request, user, run_id)
     items: list[RateLimitItem] = getattr(limiter, tier)
     try:
         for item in items:
@@ -121,3 +133,10 @@ async def rate_limit_expensive(
     request: Request, user: User | None = Depends(get_current_user_optional)
 ) -> None:
     await _enforce(request, user, "expensive")
+
+
+def enforce_expensive(
+    request: Request, user: User | None, run_id: UUID | str | None = None
+) -> None:
+    """Count one request against the expensive tier from a sync route body."""
+    anyio.from_thread.run(_enforce, request, user, "expensive", run_id)

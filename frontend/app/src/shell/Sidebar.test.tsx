@@ -5,7 +5,7 @@
  * profile. These tests pin the block order, the gating, the edge rail
  * toggle, and the collapsed rail a refactor could quietly break.
  */
-import { screen, waitFor } from "@testing-library/react"
+import { act, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { useLocation } from "react-router"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
@@ -321,12 +321,19 @@ describe("Sidebar footer", SLOW, () => {
     expect(screen.queryByRole("link", { name: "Runs" })).not.toBeInTheDocument()
   })
 
-  it("shows Send feedback without a feedback inbox", async () => {
-    routeSession({ feedback_inbox: false })
+  it("shows Send feedback when feedback is enabled", async () => {
+    routeSession({ feedback_enabled: true })
     renderSidebar("/projects")
     expect(
       await screen.findByRole("button", { name: "Send feedback" }, SLOW_FIND),
     ).toBeInTheDocument()
+  })
+
+  it("hides Send feedback when feedback is disabled", async () => {
+    routeSession({ feedback_enabled: false })
+    renderSidebar("/projects")
+    await accountReady()
+    expect(screen.queryByRole("button", { name: "Send feedback" })).not.toBeInTheDocument()
   })
 })
 
@@ -341,5 +348,83 @@ describe("Sidebar gating", SLOW, () => {
   it("shows Admin when the user may administer", async () => {
     renderSidebar()
     expect(await screen.findByRole("link", { name: "Admin" }, SLOW_FIND)).toBeInTheDocument()
+  })
+})
+
+describe("Sidebar tab view", SLOW, () => {
+  beforeEach(() => useTabStore.setState(useTabStore.getInitialState()))
+  const focusMap = () =>
+    useTabStore.setState({
+      projects: {
+        A: {
+          groups: [
+            {
+              id: "g1",
+              entries: [
+                {
+                  key: "m1",
+                  desc: { kind: "map", projectId: "A", mapId: "m1" },
+                  state: { fields: {}, scratch: {} },
+                },
+              ],
+              activeKey: "m1",
+            },
+          ],
+          focusedGroupId: "g1",
+        },
+      },
+    })
+  const routeMap = () => {
+    http.route("/api/v1/maps/m1", {
+      id: "m1",
+      name: "Plan",
+      project_id: "A",
+      spec: { version: 1, layers: [] },
+      created_at: "2026-08-04T10:00:00",
+      updated_at: "2026-08-04T10:00:00",
+    })
+    http.route("/api/v1/maps/", () => [])
+  }
+
+  it("shows the Layers view below the explorer only while a map tab is focused", async () => {
+    focusMap()
+    routeMap()
+    renderSidebar("/projects/A")
+    expect(await screen.findByRole("region", { name: "Layers" }, SLOW_FIND)).toBeInTheDocument()
+  })
+
+  it("keeps the explorer mounted when a map tab gains focus", async () => {
+    routeMap()
+    renderSidebar("/projects/A")
+    const before = await screen.findByText("Networks", {}, SLOW_FIND)
+    act(() => focusMap())
+    await screen.findByRole("region", { name: "Layers" }, SLOW_FIND)
+    expect(screen.getByText("Networks")).toBe(before)
+  })
+
+  it("keeps the full-height explorer without a focused map tab", async () => {
+    renderSidebar("/projects/A")
+    await accountReady()
+    expect(screen.queryByRole("region", { name: "Layers" })).not.toBeInTheDocument()
+  })
+
+  it("keeps a failed read in the view's panel, not the whole shell", async () => {
+    focusMap()
+    routeMap()
+    http.route("/api/v1/maps/sources", { detail: "boom" }, 400)
+    renderSidebar("/projects/A")
+    await screen.findByText("Networks", {}, SLOW_FIND)
+    await userEvent.click(await screen.findByRole("button", { name: "Add layer" }, SLOW_FIND))
+    expect(await screen.findByText(/boom/, {}, SLOW_FIND)).toBeInTheDocument()
+    expect(screen.getByText("Networks")).toBeInTheDocument()
+  })
+
+  it("hides the view while the sidebar is collapsed", async () => {
+    focusMap()
+    routeMap()
+    useShellStore.setState({ desktopExpanded: false })
+    renderSidebar("/projects/A")
+    await accountReady()
+    expect(screen.queryByRole("region", { name: "Layers" })).not.toBeInTheDocument()
   })
 })

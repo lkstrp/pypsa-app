@@ -28,6 +28,9 @@ const DeleteRunConfirm = lazy(() =>
 const DeleteReportConfirm = lazy(() =>
   import("@/features/reports/confirms").then((m) => ({ default: m.DeleteReportConfirm })),
 )
+const DeleteMapConfirm = lazy(() =>
+  import("@/features/map/confirms").then((m) => ({ default: m.DeleteMapConfirm })),
+)
 const DiscardEditsConfirm = lazy(() =>
   import("@/features/reports/confirms").then((m) => ({ default: m.DiscardEditsConfirm })),
 )
@@ -130,6 +133,11 @@ export function AppDialogs() {
       {open?.kind === "delete-report" && (
         <DialogBoundary onOpenChange={onOpenChange}>
           <DeleteReportConfirm request={open} onOpenChange={onOpenChange} />
+        </DialogBoundary>
+      )}
+      {open?.kind === "delete-map" && (
+        <DialogBoundary onOpenChange={onOpenChange}>
+          <DeleteMapConfirm request={open} onOpenChange={onOpenChange} />
         </DialogBoundary>
       )}
       {open?.kind === "insert-chart" && (

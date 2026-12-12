@@ -14,7 +14,7 @@ import { OPAQUE_NAME } from "./opaque-block"
 export interface ChartDirectiveOptions {
   /** The project the chart renders against; the node view reads it. */
   projectId?: string
-  /** Reads the report's current title; set only on the editable mount, which is where "Add to map" shows. */
+  /** Reads the report's current title; set only on the editable mount. */
   getReportName?: () => string | undefined
   /** Reads the report's slug for "Adjust in chat"; set only on the editable mount. */
   getReportSlug?: () => string | undefined

@@ -23,10 +23,9 @@ import { IconButton } from "@/components/icon-button"
 import { ReferenceChip } from "@/components/references/ReferenceChip"
 import type { CostBlock, MessagePart, TokenUsage } from "@/lib/api/types"
 import { copyToClipboard } from "@/lib/clipboard"
-import { compactTokens } from "@/lib/format"
+import { compactTokens, parseServerDate } from "@/lib/format"
 import { ChangeCard } from "./ChangeCard"
-import { TurnFeedback } from "@/features/feedback"
-import { useAuth, useMoney } from "@/stores/auth"
+import { useMoney } from "@/stores/auth"
 import { openSettings } from "@/stores/dialogs"
 import { RunChip } from "@/features/runs"
 import { ChartRefCard } from "./ChartRefCard"
@@ -278,9 +277,7 @@ function TurnActions({
   const resetTimer = useRef<ReturnType<typeof setTimeout>>(undefined)
   useEffect(() => () => clearTimeout(resetTimer.current), [])
 
-  const { feedbackInbox } = useAuth()
-  const showFeedback = view.role === "assistant" && view.status === "complete" && feedbackInbox
-  const empty = !text && !usage && !view.createdAt && !showFeedback
+  const empty = !text && !usage && !view.createdAt
 
   const copy = async () => {
     if (await copyToClipboard(text)) {
@@ -350,9 +347,6 @@ function TurnActions({
           </IconButton>
         </div>
       )}
-      {showFeedback && (
-        <TurnFeedback sessionId={view.sessionId} messageId={view.id} rating={view.rating} />
-      )}
       {usage && isLast && (
         <Tooltip>
           <TooltipTrigger
@@ -370,9 +364,11 @@ function TurnActions({
       {view.createdAt && (
         <Tooltip>
           <TooltipTrigger render={<span />}>
-            {format(new Date(view.createdAt), "d MMM, HH:mm")}
+            {format(parseServerDate(view.createdAt), "d MMM, HH:mm")}
           </TooltipTrigger>
-          <TooltipContent>{format(new Date(view.createdAt), "d MMM yyyy, HH:mm")}</TooltipContent>
+          <TooltipContent>
+            {format(parseServerDate(view.createdAt), "d MMM yyyy, HH:mm")}
+          </TooltipContent>
         </Tooltip>
       )}
     </div>

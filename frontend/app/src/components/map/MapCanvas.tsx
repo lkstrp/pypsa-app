@@ -16,20 +16,35 @@ import { cn } from "@/lib/utils"
 import { useIsDark } from "@/lib/theme"
 import { useBasemapStyle, type StyleUrls } from "./basemap"
 import { useMapHost } from "./host"
-import { buildBaseLayers, buildGlyphLayers, type BuiltLayers, type LayerTarget } from "./layers"
-import type {
-  Bounds,
-  LngLat,
-  PickMode,
-  Scene,
-  SceneGroup,
-  SceneHover,
-  ScenePick,
-  Viewport,
+import {
+  buildBaseLayers,
+  buildGlyphLayers,
+  newShapeCache,
+  type BuiltLayers,
+  type LayerTarget,
+  type ShapeCache,
+} from "./layers"
+import {
+  sameViewport,
+  type Bounds,
+  type LngLat,
+  type PickMode,
+  type Scene,
+  type SceneGroup,
+  type SceneHover,
+  type ScenePick,
+  type Viewport,
 } from "./scene"
 
 type ClickHandler = NonNullable<MapboxOverlayProps["onClick"]>
 type HoverHandler = NonNullable<MapboxOverlayProps["onHover"]>
+
+interface BaseEntry {
+  scene: Scene
+  pickable: boolean
+  shapes: ShapeCache
+  built: BuiltLayers
+}
 
 export interface MapCanvasHandle {
   /** Frame `fitBounds`. */
@@ -119,9 +134,6 @@ function checkGroups(groups: readonly SceneGroup[], allowEmpty: boolean): void {
   }
 }
 
-const sameViewport = (a: Viewport, b: Viewport | null): boolean =>
-  b !== null && a.zoom === b.zoom && a.center[0] === b.center[0] && a.center[1] === b.center[1]
-
 /** The latest value of a prop, for effects that must not re-run when the caller passes a fresh callback. */
 function useLatest<T>(value: T): { readonly current: T } {
   const ref = useRef(value)
@@ -174,21 +186,24 @@ export function MapCanvas(props: MapCanvasProps) {
   const generation = host.generation
   const baseCache = useRef<{
     generation: number
-    byGroup: Map<string, { scene: Scene; pickable: boolean; built: BuiltLayers }>
+    byGroup: Map<string, BaseEntry>
   }>({ generation, byGroup: new Map() })
   const bases = useMemo(() => {
     if (baseCache.current.generation !== generation)
       baseCache.current = { generation, byGroup: new Map() }
-    const byGroup = new Map<string, { scene: Scene; pickable: boolean; built: BuiltLayers }>()
+    const byGroup = new Map<string, BaseEntry>()
     const built = groups.map((g) => {
       const pickable = g.pick !== "none"
       let entry = baseCache.current.byGroup.get(g.id)
-      if (!entry || entry.scene !== g.scene || entry.pickable !== pickable)
+      if (!entry || entry.scene !== g.scene || entry.pickable !== pickable) {
+        const shapes = entry?.shapes ?? newShapeCache()
         entry = {
           scene: g.scene,
           pickable,
-          built: buildBaseLayers(g.scene, g.id, pickable),
+          shapes,
+          built: buildBaseLayers(g.scene, g.id, pickable, shapes),
         }
+      }
       byGroup.set(g.id, entry)
       return entry.built
     })

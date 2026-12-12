@@ -22,7 +22,10 @@ files are drawn from the files in its workdir (see [runs.md](runs.md#input-chart
 - **Dispatch**: storage charge, discharge and state of charge, or generator output, of one carrier
   in one network. It needs a time axis.
 - **Sankey**: the energy flows of one network, carriers supplying and drawing from each bus
-  carrier.
+  carrier, laid out sector by sector. A flow under the threshold (2 % by default) of its bus
+  carrier's throughput pools into one "other" node per side. A pool that stays under the threshold
+  itself is left out and counted in a note. A one-to-one chain (a supply and its bus, a bus and its
+  only load) is drawn as one node; its hover names what it took in.
 - **Cost treemap**: the system cost of one network, sectors outside and carriers inside, sized by
   cost. Small items are summed as Other; revenues under 1 % of the cost are a note, not a panel.
 - **Capacity map**: the capacity of one network as a pie per bus on a map, sliced by carrier.
@@ -53,8 +56,6 @@ and the surface:
 - **Download PNG** and **Download CSV** export the figure and its data table. A sankey, treemap,
   graph or map has no table, so no CSV.
 - **Fullscreen** opens the chart large.
-- **Open on map** and **Add to map** show on grid, geometry and capacity-map charts. On a
-  network's Results tab only Open on map shows. See [maps.md](maps.md).
 - **Adjust in chat** opens a small box where you say what to change; the message goes to the
   assistant naming the chart. The boards show it as a button labelled Adjust.
 - **Add to report** appends the chart to a report.
@@ -80,5 +81,9 @@ what you asked and sends the whole chart again. It can set:
 
 ## Maps
 
-Grid, geometry and capacity-map charts also draw on the app's map. The Map tab, its layer panel and
-the basemap pick are in [maps.md](maps.md). The inline figure never uses map tiles.
+Grid, geometry and capacity-map layers are built in a stored map document, not placed from a chart.
+Map documents, the Layers pane and the basemap pick are in [maps.md](maps.md). The inline figure
+never uses map tiles: it stands on OpenStreetMap context (water, land cover, rivers, roads, rail, the
+coast, borders and towns), read by the server from the vector tile build `OSM_TILES_URL` names and
+credited in the map's corner. With that setting empty or `none` the figure draws on a plain land
+frame and nothing is fetched.

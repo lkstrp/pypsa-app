@@ -37,7 +37,6 @@ from pypsa_app.backend.services.agent.run_view import build_run_view, get_projec
 from pypsa_app.backend.services.projects.workflow import clone_project_workflow
 from pypsa_app.backend.services.reports import document
 from pypsa_app.backend.services.runs import control
-from pypsa_app.backend.services.runs.access import get_user_backends, select_backend
 from pypsa_app.backend.services.runs.callback import send_async
 from pypsa_app.backend.services.runs.dispatch import (
     RunCreateParams,
@@ -188,7 +187,7 @@ def edit_report_action(
     return AgentReportResponse.from_report(edited)
 
 
-async def start_session_run(  # noqa: PLR0913 - the run tool's own arguments
+async def start_session_run(
     db: Session,
     access: Access,
     session: AgentSession,
@@ -196,7 +195,6 @@ async def start_session_run(  # noqa: PLR0913 - the run tool's own arguments
     configfile: str,
     targets: list[str] | None,
     snakemake_args: list[str] | None,
-    pull: list[str] | None,
     backend: str | None,
 ) -> AgentRunCreatedResponse:
     """Dispatch a run in the session's project workdir, in place for a registered
@@ -215,7 +213,6 @@ async def start_session_run(  # noqa: PLR0913 - the run tool's own arguments
         workflow=workflow,
         configfile=configfile,
         snakemake_args=args,
-        pull=pull,
         agent_session_id=session.id,
     )
     run = await dispatch_run(db, access=access, backend=run_backend, params=params)
@@ -315,14 +312,12 @@ async def submit_session_bundle(
 ) -> AgentBundleSubmitResponse:
     """Gate the open study's bundle and dispatch it as a study run.
 
-    The model and every input are read off the study row. Backend selection is
-    ``start_session_run``'s, ``submit_bundle`` then refuses anything but the
-    local backend.
+    The model and every input are read off the study row. ``backend`` names the
+    compute backend, or ``None`` for the default.
     """
     require(access, ProjectRole.EDITOR)
-    run_backend = select_backend(get_user_backends(access.user, db), name=backend)
     submitted = await submit_bundle(
-        db, access, session, run_backend, require_review=require_review
+        db, access, session, backend=backend, require_review=require_review
     )
     run = submitted.run
     name = f"bundle-o{submitted.ordinal}"

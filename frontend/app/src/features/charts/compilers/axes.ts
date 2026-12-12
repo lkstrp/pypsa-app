@@ -138,6 +138,33 @@ export function tiltInset(categories: string[], plotWidth?: number): number {
   return Math.max(0, Math.ceil(Math.cos((TILT * Math.PI) / 180) * firstWidth - firstSlot / 2))
 }
 
+/** The widest label of `categories` in px, with the gap that keeps two of them apart. */
+const labelRoom = (categories: string[]) =>
+  Math.max(...categories.map((c) => c.length)) * LABEL_FONT * GLYPH_EM + 12
+
+/**
+ * Which of the numeric categories (hours, years) print their label so the labels fit `plotWidth`:
+ * the ones at round values, 1, 2 or 5 times a power of ten, or every n-th when the round values
+ * land on too few of them (3-hourly stamps against a step of 50). Undefined when the categories
+ * are not all numbers.
+ */
+export function numericLabels(
+  categories: string[],
+  plotWidth = 640,
+): ((index: number) => boolean) | undefined {
+  const values = categories.map((c) => (c.trim() === "" ? Number.NaN : Number(c)))
+  if (values.length < 2 || !values.every(Number.isFinite)) return undefined
+  const fit = Math.max(1, Math.floor(plotWidth / labelRoom(categories)))
+  const raw = (Math.max(...values) - Math.min(...values)) / fit
+  if (!(raw > 0)) return undefined
+  const power = 10 ** Math.floor(Math.log10(raw))
+  const step = [1, 2, 5, 10].map((m) => m * power).find((candidate) => candidate >= raw)!
+  const round = values.map((value) => Math.abs(value / step - Math.round(value / step)) < 1e-9)
+  if (round.filter(Boolean).length * 2 >= Math.min(fit, values.length)) return (i) => round[i]!
+  const every = Math.ceil(values.length / fit)
+  return (i) => i % every === 0
+}
+
 /** A category axis; horizontal lists the first category at the top, vertical gives each label a slot and breaks hyphens. */
 export function categoryAxis(
   categories: string[],
@@ -165,6 +192,11 @@ export function categoryAxis(
     }
   }
   const room = slotRoom(categories, opts.plotWidth)
+  const printed = room < MIN_SLOT ? numericLabels(categories, opts.plotWidth) : undefined
+  if (printed) {
+    // Numbers too many to print each: flat labels at round values, as a value axis would tick.
+    return { ...base, axisLabel: { ...chrome.axisLabel, interval: printed, formatter } }
+  }
   // Facet panels tilt only when their slot is too narrow for a flat label.
   if (cols > 1 && (opts.plotWidth === undefined || room < MIN_SLOT)) {
     return {

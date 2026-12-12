@@ -1,5 +1,5 @@
 /** What the ECharts compilers and the map scene share for geo figures, with no renderer import. */
-import { colorRamp, radiusFor } from "@/components/map"
+import { colorRamp, radiusFor, type Colormap } from "@/components/map"
 import type { ChartRenderResponse } from "@/lib/api/types"
 import type { ChartTheme } from "@/lib/registry/chart-tokens"
 import { mix } from "@/lib/registry/colour"
@@ -12,7 +12,7 @@ export type ChartPayload = Pick<
   ChartRenderResponse,
   "definition" | "data" | "unit" | "notes" | "carriers" | "networks" | "lint" | "credit"
 > &
-  Partial<Pick<ChartRenderResponse, "reference" | "ordinal">>
+  Partial<Pick<ChartRenderResponse, "reference" | "ordinal" | "ground">>
 
 type DataOf<K extends string> = Extract<ChartRenderResponse["data"], { kind: K }>
 type PayloadOfKind<K extends string> = Omit<ChartPayload, "data"> & { data: DataOf<K> }
@@ -40,6 +40,8 @@ export interface GeoScaleSpec {
   unit: string | null | undefined
   bands?: number | number[] | null
   range?: [number, number] | null
+  /** Overrides the automatic choice of viridis or a diverging ramp. */
+  colormap?: Colormap | null
 }
 
 export type BandPiece = {
@@ -85,7 +87,7 @@ export function geoScale(spec: GeoScaleSpec): GeoScale {
     low = -bound
     high = bound
   }
-  const name = diverging ? "rdbu" : "viridis"
+  const name = spec.colormap ?? (diverging ? "rdbu" : "viridis")
   if (bands !== undefined && bands !== null) {
     const edges = Array.isArray(bands)
       ? bands

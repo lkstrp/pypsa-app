@@ -60,6 +60,14 @@ EVIDENCE_TIMEOUT_SECONDS = 15.0
 
 SCHEDULER_LOG_DIRS = ("logs/slurm", ".snakemake/slurm_logs")
 
+# Beside the events file, one Slurm executor run id per line: the job name of
+# every allocation that Snakemake invocation submits. Mirrors `runner.control`.
+SLURM_RUNS_FILE = "slurm-runs"
+# The Slurm executor's one log line per invocation naming that run id.
+_SLURM_RUN_ID = re.compile(
+    r"SLURM run ID: (?P<uuid>[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\s*"
+)
+
 
 def _to_jsonsafe(value: object) -> Any:
     """Coerce one attribute value into something `json.dumps` can render."""
@@ -523,6 +531,8 @@ class LogHandler(LogHandlerBase):
     def emit(self, record: LogRecord) -> None:
         event = getattr(record, "event", None)
         event_name = str(event) if event is not None else None
+        if event_name is None:
+            self._remember_slurm_run(record)
         if event_name not in EVENT_NAMES:
             return
         if event_name == "job_info":
@@ -549,6 +559,16 @@ class LogHandler(LogHandlerBase):
             self._outputs.pop(built.jobid, None)
             self._started.pop(built.jobid, None)
             self._emit_benchmark(built)
+
+    def _remember_slurm_run(self, record: LogRecord) -> None:
+        if not isinstance(record.msg, str) or "SLURM run ID" not in record.msg:
+            return
+        found = _SLURM_RUN_ID.fullmatch(record.getMessage())
+        if found is None:
+            return
+        runs = self._events_path.parent / SLURM_RUNS_FILE
+        with runs.open("a", encoding="utf-8") as file:
+            file.write(found["uuid"] + "\n")
 
     def _remember_benchmark(self, record: LogRecord) -> None:
         jobid = _attr(record, "jobid")

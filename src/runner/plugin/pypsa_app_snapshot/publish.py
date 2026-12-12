@@ -7,8 +7,8 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from . import gitbundle
-from .client import FileRow, Header, part_hashes, put_part
-from .walk import STATE_DIR, hash_file, walk
+from .client import EntryRow, FileRow, Header, part_hashes, put_part
+from .walk import STATE_DIR, Skipped, hash_file, walk
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -34,10 +34,17 @@ class PublishResult:
     written: bool
     uploaded: int
     merged: bool = False
+    conflicts: tuple[str, ...] = ()
+    skipped: tuple[Skipped, ...] = ()
 
 
 def _key(f: FileRow) -> tuple[object, ...]:
     return (f.path, f.hash, f.size, f.mtime_ns, f.mode)
+
+
+def _entry_key(e: EntryRow) -> tuple[object, ...]:
+    # No mtime, a rebuilt folder or link cannot keep the row's.
+    return (e.path, e.kind, e.target, e.mode)
 
 
 def _bundle(workdir: Path, digest: str) -> tuple[str, int, Path]:
@@ -58,9 +65,13 @@ def _bundle(workdir: Path, digest: str) -> tuple[str, int, Path]:
     return bundle_hash, size, path
 
 
+def _under(path: str, roots: Sequence[str]) -> bool:
+    return any(path == k or path.startswith(f"{k}/") for k in roots)
+
+
 def upload_blob(store: SnapshotStore, digest: str, size: int, source: Path) -> bool:
     """Make the store hold the blob, True when bytes were sent."""
-    upload = store.request_upload(digest, size)
+    upload = store.request_upload(digest, size, source=source)
     if upload.state == "present":
         return False
     if upload.state == "single":
@@ -81,7 +92,7 @@ def upload_blob(store: SnapshotStore, digest: str, size: int, source: Path) -> b
     return True
 
 
-def publish(
+def publish(  # noqa: PLR0913 the options are keyword-only
     workdir: Path,
     tier: Path,
     store: SnapshotStore,
@@ -89,21 +100,44 @@ def publish(
     base: Snapshot | None,
     producer: Producer,
     exclude: Sequence[str] = (),
+    keep_absent: Sequence[str] = (),
+    held: Sequence[str] = (),
 ) -> PublishResult:
     """Propose the tree from `base` and let the store merge it, or send nothing when
-    the tree equals `base`."""
-    walked = walk(workdir, tier, exclude=exclude)
+    the tree equals `base`.
+
+    A base row under a `keep_absent` prefix that is not on disk carries into the
+    proposal unchanged, for files another site owns. A link under a `held` prefix
+    whose blob is not in the tier is proposed without an upload."""
+    result = walk(workdir, tier, exclude=exclude)
+    walked, entries = result.files, result.entries
+    skipped = tuple(result.skipped)
     digest = gitbundle.refs_digest(workdir)
     bundle = _bundle(workdir, digest) if digest else None
     files = [FileRow(w.path, w.hash, w.size, w.mtime_ns, w.mode) for w in walked]
+    if base is not None and keep_absent:
+        present = {f.path for f in files}
+        files += [
+            f
+            for f in base.files
+            if f.path not in present and _under(f.path, keep_absent)
+        ]
+        files.sort(key=lambda f: f.path)
     if (
         base is not None
         and base.header.refs_digest == digest
         and {_key(f) for f in base.files} == {_key(f) for f in files}
+        and {_entry_key(e) for e in base.entries} == {_entry_key(e) for e in entries}
     ):
-        return PublishResult(base.header.version, written=False, uploaded=0)
+        return PublishResult(
+            base.header.version, written=False, uploaded=0, skipped=skipped
+        )
 
-    blobs = {w.hash: (w.size, w.source) for w in walked}
+    blobs = {
+        w.hash: (w.size, w.source)
+        for w in walked
+        if not (_under(w.path, held) and not w.source.exists())
+    }
     if bundle:
         blobs[bundle[0]] = (bundle[1], bundle[2])
     uploaded = sum(
@@ -121,5 +155,12 @@ def publish(
         message_id=producer.message_id,
         cause=producer.cause,
     )
-    published, written, merged = store.publish(header, files)
-    return PublishResult(published, written, uploaded, merged)
+    done = store.publish(header, files, entries)
+    return PublishResult(
+        done.version,
+        done.written,
+        uploaded,
+        done.merged,
+        tuple(done.conflicts),
+        skipped,
+    )

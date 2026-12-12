@@ -15,6 +15,7 @@ from pypsa_app.backend.api.deps import (
     require_run_token_or_session,
     require_store_upload,
 )
+from pypsa_app.backend.api.ratelimit import enforce_expensive
 from pypsa_app.backend.bucket.client import ChunkList
 from pypsa_app.backend.errors import ForbiddenError
 from pypsa_app.backend.schemas.store import (
@@ -87,7 +88,7 @@ def post_upload(
 ) -> UploadPresent | UploadSingle | UploadChunked:
     """Negotiate how to upload a blob."""
     require_store_upload(request, db, caller, body.project_id)
-    return store.request_upload(db, body)
+    return store.request_upload(db, body, caller.run_id)
 
 
 @router.post("/uploads/parts")
@@ -99,7 +100,8 @@ def post_upload_parts(
 ) -> UploadPartUrls:
     """Presigned PUTs for the parts of a chunked blob."""
     require_store_upload(request, db, caller, body.project_id)
-    return store.request_part_urls(body)
+    enforce_expensive(request, caller.user, run_id=caller.run_id)
+    return store.request_part_urls(db, body, caller.run_id)
 
 
 @router.post("/uploads/complete")
@@ -111,6 +113,8 @@ def post_upload_complete(
 ) -> UploadPresent:
     """Finish an upload and verify the stored size or parts."""
     require_store_upload(request, db, caller, body.project_id)
+    if body.parts is not None:
+        enforce_expensive(request, caller.user, run_id=caller.run_id)
     return store.complete_upload(db, body)
 
 

@@ -42,11 +42,10 @@ interface Sample {
 
 const SAMPLES: Record<keyof typeof KINDS, Sample> = {
   map: {
-    desc: { kind: "map", projectId: "p1" },
-    id: "",
-    entities: [{ count: 0 }],
+    desc: { kind: "map", projectId: "p1", mapId: "m1" },
+    id: "m1",
+    entities: [{ id: "m1", name: "Plan" }],
     idKind: false,
-    singleton: true,
   },
   network: {
     desc: { kind: "network", path: "results/base.nc", projectId: "p1" },
@@ -295,15 +294,15 @@ describe("scratch persistence", () => {
       "p1",
     ).groups[0].entries[0].state.scratch
 
-  it("drops a map slot with a non-list selection and keeps a sibling tables slot", () => {
-    expect(load({ map: { selection: "a" }, tables: { buses: { sortBy: "x" } } })).toEqual({
+  it("drops a map slot with non-list keys and keeps a sibling tables slot", () => {
+    expect(load({ map: { keys: "a" }, tables: { buses: { sortBy: "x" } } })).toEqual({
       tables: { buses: { sortBy: "x" } },
     })
   })
 
-  it("fills a map slot missing branch and drops a key the map no longer keeps", () => {
-    expect(load({ map: { selection: ["a"], basemap: "dark" } })).toEqual({
-      map: { selection: ["a"], branch: "" },
+  it("fills a map slot missing active and drops a key the map no longer keeps", () => {
+    expect(load({ map: { keys: ["a"], basemap: "dark" } })).toEqual({
+      map: { keys: ["a"], active: "" },
     })
   })
 
@@ -436,6 +435,7 @@ describe("explorer contract", () => {
     projectId: "p1",
     canEdit,
     open,
+    startRename: vi.fn(),
     queryClient: new QueryClient(),
   })
   const net = (over: Partial<NetworkEntry>) =>
@@ -453,12 +453,12 @@ describe("explorer contract", () => {
 
   beforeEach(() => useDialogStore.setState({ open: null }))
 
-  it("sorts the explorer kinds Reports, Networks, Runs, Map by order", () => {
+  it("sorts the explorer kinds Reports, Networks, Runs, Maps by order", () => {
     const explorers = Object.values(KINDS)
       .map((k) => ("explorer" in k ? (k.explorer as ExplorerKind<unknown>) : null))
       .filter((e): e is ExplorerKind<unknown> => !!e)
       .sort((a, b) => a.order - b.order)
-    expect(explorers.map((e) => e.label)).toEqual(["Reports", "Networks", "Runs", "Map"])
+    expect(explorers.map((e) => e.label)).toEqual(["Reports", "Networks", "Runs", "Maps"])
   })
 
   describe("reports", () => {
@@ -520,7 +520,7 @@ describe("explorer contract", () => {
         group: "folder:",
         minor: false,
         title: "x.nc",
-        status: "active",
+        status: "running",
         note: "Converting…",
         links: [],
       })
@@ -565,10 +565,11 @@ describe("explorer contract", () => {
       expect(explorer.rowOf(listedRun("RUNNING"), "p1")).toMatchObject({
         desc: { kind: "run", runId: "r1", projectId: "p1" },
         label: "test.yaml",
-        status: "active",
+        status: "running",
         links: [],
       })
       expect(explorer.rowOf(listedRun("FAILED"), "p1").status).toBe("failed")
+      expect(explorer.rowOf(listedRun("QUEUED"), "p1").status).toBe("queued")
       expect(explorer.rowOf(listedRun("CRASHED"), "p1").status).toBe("failed")
       expect(explorer.rowOf(listedRun("COMPLETED"), "p1").status).toBeUndefined()
       expect(explorer.empty).toBe("The assistant starts runs.")
