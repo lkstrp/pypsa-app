@@ -192,7 +192,7 @@ def verify(token: str, keys: list[FileHostKey], now: float) -> Claims:
     if key is None:
         raise TokenError(SIGNATURE)
     expected = _b64(_mac(key, f"{kid}.{payload_b64}".encode()))
-    if not hmac.compare_digest(expected, sig):
+    if not hmac.compare_digest(expected.encode(), sig.encode()):
         raise TokenError(SIGNATURE)
     try:
         data = json.loads(_unb64(payload_b64))

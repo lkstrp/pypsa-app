@@ -141,6 +141,12 @@ def test_tampered_filename(png: Path) -> None:
     assert get(make_client(), url.rsplit("/", 1)[0] + "/other.html").status_code == 403
 
 
+def test_non_ascii_signature_is_403() -> None:
+    c = make_client()
+    r = c.get("/k1.e30.%C3%A9/a.png", headers={"host": "x.files.example.org"})
+    assert r.status_code == 403
+
+
 def test_garbage_token(png: Path) -> None:
     c = make_client()
     label = label_for(ref_for(png), KEY)
