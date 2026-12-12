@@ -330,13 +330,32 @@ def _plain_name(name: str) -> bool:
     return True
 
 
+def _snapshot_dir_exists(db: Session, snapshot: StoreSnapshot, path: str) -> bool:
+    """Whether a DIR row names `path` or sits under it, for a folder with no files."""
+    return (
+        db.scalars(
+            select(StoreSnapshotEntry.id)
+            .where(
+                StoreSnapshotEntry.snapshot_id == snapshot.id,
+                StoreSnapshotEntry.kind == SnapshotEntryKind.DIR,
+                or_(
+                    StoreSnapshotEntry.path == path,
+                    StoreSnapshotEntry.path.startswith(path + "/", autoescape=True),
+                ),
+            )
+            .limit(1)
+        ).first()
+        is not None
+    )
+
+
 def _snapshot_entries(
     db: Session, project: Project, version: int | Run, path: str
 ) -> list[ZipEntry]:
     """The visible files of a snapshot folder, plain values read with the session."""
     snapshot = _snapshot_of(db, project, version)
     rows = snapshot_files_under(db, snapshot.id, path)
-    if not rows and path:
+    if not rows and path and not _snapshot_dir_exists(db, snapshot, path):
         msg = f"Folder not found in version {snapshot.version}: {path}"
         raise NotFoundError(msg)
     entries: list[ZipEntry] = []

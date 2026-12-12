@@ -23,7 +23,7 @@ from pypsa_app.backend.api.deps import Authorized
 from pypsa_app.backend.api.routes.project_files import router
 from pypsa_app.backend.errors import BlobCorruptError, ErrorCode
 from pypsa_app.backend.filehost.tokens import verify, window_exp
-from pypsa_app.backend.models import RunStatus
+from pypsa_app.backend.models import RunStatus, SnapshotEntryKind, StoreSnapshotEntry
 from pypsa_app.backend.schemas.project_files import LinkError, LinkRequest, LinkResult
 from pypsa_app.backend.services.projects import file_links
 from pypsa_app.backend.services.projects import publish as hub
@@ -788,3 +788,21 @@ def test_a_version_link_still_refuses_unsafe_paths(local, path: str) -> None:
     out = one(app, project, path=path, at="v1")
 
     assert "url" not in out, out
+
+
+def test_an_empty_snapshot_folder_can_be_zipped(local) -> None:
+    db, project, app = local
+    settings_override(mode="server")
+    snap = add_snapshot(db, project, {"a.txt": b"a"}, version=1)
+    db.add(
+        StoreSnapshotEntry(
+            snapshot_id=snap.id, path="empty", kind=SnapshotEntryKind.DIR
+        )
+    )
+    db.commit()
+    listed = TestClient(app).get(f"/projects/{project.id}/files", params={"at": "v1"})
+    assert "empty" in [e["path"] for e in listed.json()["entries"]]
+
+    out = one(app, project, path="empty", at="v1", **{"as": "zip"})
+
+    assert "url" in out, out
