@@ -2,6 +2,7 @@
 
 import uuid
 
+import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
@@ -173,6 +174,30 @@ def test_anonymous_gets_401(app: FastAPI, db: Session) -> None:
 
     assert client.get("/runs/").status_code == 401
     assert client.get(f"/runs/{run.id}").status_code == 401
+
+
+@pytest.mark.parametrize("output_format", [None, "text", "json"])
+def test_run_logs_for_an_anonymous_caller_are_401(
+    app: FastAPI, db: Session, output_format: str | None
+) -> None:
+    run = add_run(db, add_project(db, admin_user(db)), status=RunStatus.RUNNING)
+    anonymous(app)
+    params = {"format": output_format} if output_format else {}
+
+    res = TestClient(app).get(f"/runs/{run.id}/logs", params=params)
+
+    assert res.status_code == 401
+
+
+@pytest.mark.parametrize("output_format", [None, "text", "json"])
+def test_run_logs_of_an_unknown_run_are_404(
+    app: FastAPI, output_format: str | None
+) -> None:
+    params = {"format": output_format} if output_format else {}
+
+    res = TestClient(app).get(f"/runs/{uuid.uuid4()}/logs", params=params)
+
+    assert res.status_code == 404
 
 
 def test_pending_user_gets_403(app: FastAPI, db: Session) -> None:

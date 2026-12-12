@@ -1,9 +1,11 @@
 """Agent session routes: create, CRUD, visibility, rename and report binding."""
 
+import asyncio
 import uuid
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
+import httpx
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -33,7 +35,9 @@ from pypsa_app.backend.models import (
     Study,
     User,
 )
+from pypsa_app.backend.schemas.session_events import TextDeltaFrame
 from pypsa_app.backend.services.agent import monitors as monitors_module
+from pypsa_app.backend.services.agent.session_log import publish
 from pypsa_app.backend.services.agent.session_view import message_frame
 from pypsa_app.backend.services.agent.turn_input import build_turn_input
 from pypsa_app.backend.services.agent.versions import BLANK_TOPIC_PROMPT, last_reply
@@ -55,7 +59,8 @@ from tests.support.agent import instructions_text, networks_payload
 from tests.support.agent_llm import seed_agent_models
 from tests.support.knowledge import FIXTURE_TREE
 from tests.support.settings import settings_override
-from tests.support.users import add_member, authenticate_as, editor_access
+from tests.support.streaming_asgi import StreamingASGITransport
+from tests.support.users import add_member, anonymous, authenticate_as, editor_access
 
 
 @pytest.fixture
@@ -332,6 +337,52 @@ def test_get_other_users_session_is_404(
 def test_get_random_session_id_is_404(agent_client) -> None:
     r = agent_client.get(f"{AGENT_PREFIX}/sessions/{uuid.uuid4()}")
     assert r.status_code == 404
+
+
+def test_stream_of_an_unknown_session_is_404(agent_client) -> None:
+    r = agent_client.get(f"{AGENT_PREFIX}/sessions/{uuid.uuid4()}/stream")
+    assert r.status_code == 404
+
+
+def test_stream_for_an_anonymous_caller_is_401(
+    agent_client, app: FastAPI, db: Session
+) -> None:
+    project = _add_project(db, _caller(db))
+    session_id = _create_session(agent_client, str(project.id))
+    anonymous(app)
+
+    r = agent_client.get(f"{AGENT_PREFIX}/sessions/{session_id}/stream")
+
+    assert r.status_code == 401
+
+
+async def test_stream_delivers_a_frame_published_after_connect(
+    agent_client, app: FastAPI, db: Session
+) -> None:
+    project = _add_project(db, _caller(db))
+    session_id = _create_session(agent_client, str(project.id))
+    url = f"{AGENT_PREFIX}/sessions/{session_id}/stream"
+
+    async with (
+        httpx.AsyncClient(
+            transport=StreamingASGITransport(app), base_url="http://t"
+        ) as client,
+        client.stream("GET", url) as response,
+    ):
+        assert response.status_code == 200
+        [frame_id] = await publish(
+            app.state.session_log,
+            uuid.UUID(session_id),
+            [TextDeltaFrame(message_id=uuid.uuid4(), delta="a")],
+        )
+
+        async def _first_id() -> str:
+            async for line in response.aiter_lines():
+                if line.startswith("id:"):
+                    return line
+            raise AssertionError("stream ended without a frame")
+
+        assert await asyncio.wait_for(_first_id(), 5) == f"id: {frame_id}"
 
 
 def test_event_role_message_serializes(agent_client, db: Session) -> None:

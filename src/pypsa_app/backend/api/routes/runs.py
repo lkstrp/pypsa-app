@@ -7,11 +7,13 @@ from fastapi import APIRouter, BackgroundTasks, Depends, Query, Request
 from fastapi import Path as PathParam
 from fastapi.responses import PlainTextResponse, Response, StreamingResponse
 from sqlalchemy.orm import Session
+from starlette.concurrency import run_in_threadpool
 
 from pypsa_app.backend.api.deps import (
     Authorized,
     get_active_user,
     get_db,
+    release_db,
     require_run,
     resolve_body_project,
 )
@@ -180,6 +182,7 @@ def get_run_config_deviations(
 )
 async def stream_run_logs(
     auth: Annotated[Authorized[Run], Depends(require_run)],
+    db: Annotated[Session, Depends(get_db)],
     output_format: Annotated[
         Literal["text", "json"] | None,
         Query(
@@ -195,6 +198,7 @@ async def stream_run_logs(
     or lines land.
     """
     run_id = auth.model.id
+    await run_in_threadpool(release_db, db)
     if output_format == "json":
         return Response(await console_json_bytes(run_id), media_type="application/json")
     if output_format == "text":

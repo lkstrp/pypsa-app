@@ -54,6 +54,17 @@ def get_db() -> Generator[Session]:
         db.close()
 
 
+def release_db(db: Session) -> None:
+    """Close the request's session once a long-lived streaming route has authorized.
+
+    Yield-dependency teardown waits for the response to end, so a stream would
+    otherwise hold a pooled connection, idle in transaction, until the client
+    disconnects. Read every value the stream needs before calling this; the
+    teardown's later close is a no-op.
+    """
+    db.close()
+
+
 def get_session_log(request: Request) -> SessionLog:
     """The session log, set on ``app.state`` by ``create_app``."""
     log: SessionLog = request.app.state.session_log
