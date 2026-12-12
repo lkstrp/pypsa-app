@@ -806,3 +806,13 @@ def test_an_empty_snapshot_folder_can_be_zipped(local) -> None:
     out = one(app, project, path="empty", at="v1", **{"as": "zip"})
 
     assert "url" in out, out
+
+
+def test_the_redirect_with_an_overlong_path_is_a_client_error(local) -> None:
+    _db, project, app = local
+
+    res = TestClient(app, raise_server_exceptions=False).get(
+        f"/projects/{project.id}/files/{'a' * 1025}", follow_redirects=False
+    )
+
+    assert res.status_code == 422, res.status_code

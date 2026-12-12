@@ -17808,6 +17808,7 @@
       "name": "path",
       "required": true,
       "schema": {
+       "maxLength": 1024,
        "title": "Path",
        "type": "string"
       }

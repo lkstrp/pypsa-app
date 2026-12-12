@@ -3,7 +3,7 @@
 import time
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, Depends, Path, Query, Request
 from fastapi.responses import RedirectResponse
 from sqlalchemy.orm import Session
 
@@ -57,7 +57,7 @@ async def create_file_links(
 @router.get("/{project_id}/files/{path:path}", status_code=307)
 async def redirect_to_file(
     request: Request,
-    path: str,
+    path: Annotated[str, Path(max_length=1024)],
     auth: Annotated[Authorized[Project], Depends(require_project)],
     db: Annotated[Session, Depends(get_db)],
     at: Annotated[str, Query(description="'', 'v<N>' or 'run:<id>'")] = "",
