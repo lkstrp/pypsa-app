@@ -72,18 +72,17 @@ async def test_taken_port_in_local_mode_falls_back_to_a_free_one(
         await handle.stop()
 
 
-async def test_configured_url_wins_over_the_picked_port(taken: socket.socket) -> None:
-    handle = await start_file_host(
-        settings_override(
-            mode="local",
-            file_host_port=taken.getsockname()[1],
-            file_host_url="http://files.localhost:9",
+async def test_configured_url_does_not_fall_back_to_another_port(
+    taken: socket.socket,
+) -> None:
+    with pytest.raises(OSError):  # noqa: PT011
+        await start_file_host(
+            settings_override(
+                mode="local",
+                file_host_port=taken.getsockname()[1],
+                file_host_url="http://files.localhost:9",
+            )
         )
-    )
-    try:
-        assert handle.origin == "http://files.localhost:9"
-    finally:
-        await handle.stop()
 
 
 async def test_taken_port_in_server_mode_raises() -> None:

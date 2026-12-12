@@ -51,7 +51,11 @@ def _bind(host: str, port: int) -> socket.socket:
 
 
 def _bind_with_fallback(settings: Settings) -> socket.socket:
-    """Bind the file-host port. A taken port falls back to a free one locally."""
+    """Bind the file-host port.
+
+    A taken port falls back to a free one in local mode, unless FILE_HOST_URL is
+    set: links would then name a port nobody listens on.
+    """
     if settings.serves_publicly:
         if settings.file_host_port is None:
             msg = "file_host_port must be set in server mode"
@@ -61,7 +65,7 @@ def _bind_with_fallback(settings: Settings) -> socket.socket:
     try:
         return _bind(host, settings.file_host_port or 0)
     except OSError as exc:
-        if exc.errno != errno.EADDRINUSE:
+        if exc.errno != errno.EADDRINUSE or settings.file_host_url:
             raise
     sock = _bind(host, 0)
     logger.warning(
