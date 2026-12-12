@@ -158,17 +158,22 @@ def test_a_changed_workdir_entry_cuts_the_stream(
     tmp_path: Path, store: DirectoryStore, cache: FakeCache
 ) -> None:
     entries = entries_for(tmp_path, store)
-    url, total = zip_url(entries)
+    _url, total = zip_url(entries)
     ref = entries[1].source
     assert isinstance(ref, WorkdirRef)
     with Path(ref.path).open("ab") as f:
         f.write(b"more")
 
-    got = b""
-    with pytest.raises(StreamCutError):
-        got = get(make_client(), url).content
+    got = bytearray()
 
-    assert len(got) < total
+    def drain() -> None:
+        for chunk in zipstream.ZipStream(entries).iter_range(0, total - 1):
+            got.extend(chunk)
+
+    with pytest.raises(StreamCutError):
+        drain()
+
+    assert 0 < len(got) < total
 
 
 def test_a_missing_manifest_is_410(
