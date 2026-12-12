@@ -2,6 +2,7 @@ import hashlib
 import os
 import time
 from pathlib import Path
+from typing import Any
 
 import pytest
 from pydantic import SecretStr
@@ -319,3 +320,40 @@ def test_host_for_forms() -> None:
         host_for("https://files.example.org:8443", "abc")
         == "abc.files.example.org:8443"
     )
+
+
+def test_huge_range_bound_is_unsatisfiable_and_closes_the_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    p = tmp_path / "a.png"
+    p.write_bytes(PNG)
+    fds: list[int] = []
+    real_open = os.open
+
+    def tracking_open(path: str, *a: Any, **k: Any) -> int:
+        fd = real_open(path, *a, **k)
+        if str(path) == str(p):
+            fds.append(fd)
+        return fd
+
+    closed: list[int] = []
+    real_close = os.close
+
+    def tracking_close(fd: int) -> None:
+        closed.append(fd)
+        real_close(fd)
+
+    monkeypatch.setattr(os, "open", tracking_open)
+    monkeypatch.setattr(os, "close", tracking_close)
+    r = get(make_client(), mint(p), range="bytes=" + "9" * 5000 + "-")
+    assert r.status_code == 416
+    assert fds
+    assert set(fds) <= set(closed)
+
+
+def test_huge_range_end_and_suffix_are_clamped(png: Path) -> None:
+    c, url = make_client(), mint(png)
+    r = get(c, url, range="bytes=0-" + "9" * 5000)
+    assert (r.status_code, len(r.content)) == (206, len(PNG))
+    r = get(c, url, range="bytes=-" + "9" * 5000)
+    assert (r.status_code, len(r.content)) == (206, len(PNG))

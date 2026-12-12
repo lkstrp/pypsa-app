@@ -132,43 +132,49 @@ def create_file_host_app(
             logger.exception("blob %s does not match its digest", e.digest)
             return refuse(request, 502, "blob_corrupt")
 
-        size = opened.size
-        kind = detect(opened.head)
-        rules = decide(
-            kind, claims.as_, request.headers.get("sec-fetch-dest"), size, policy
-        )
-        headers = {
-            **base_headers(request),
-            "Content-Type": rules.content_type,
-            "Content-Security-Policy": rules.csp,
-            "Content-Disposition": content_disposition(
-                rules.disposition, claims.filename
-            ),
-            "Cache-Control": f"private, max-age={max(claims.exp - int(now), 0)}, "
-            "immutable",
-            "Accept-Ranges": "bytes",
-        }
-        byte_range = parse_range(request.headers.get("range"), size)
-        if byte_range == "unsatisfiable":
-            opened.close()
-            return Response(
-                status_code=416, headers={**headers, "Content-Range": f"bytes */{size}"}
+        # The response owns `opened` once built; until then any failure closes it.
+        try:
+            size = opened.size
+            kind = detect(opened.head)
+            rules = decide(
+                kind, claims.as_, request.headers.get("sec-fetch-dest"), size, policy
             )
-        status = 200
-        start, end = 0, size - 1
-        if byte_range is not None:
-            status = 206
-            start, end = byte_range
-            headers["Content-Range"] = f"bytes {start}-{end}/{size}"
-        headers["Content-Length"] = str(max(end - start + 1, 0))
-        if request.method == "HEAD" or size == 0:
+            headers = {
+                **base_headers(request),
+                "Content-Type": rules.content_type,
+                "Content-Security-Policy": rules.csp,
+                "Content-Disposition": content_disposition(
+                    rules.disposition, claims.filename
+                ),
+                "Cache-Control": f"private, max-age={max(claims.exp - int(now), 0)}, "
+                "immutable",
+                "Accept-Ranges": "bytes",
+            }
+            byte_range = parse_range(request.headers.get("range"), size)
+            if byte_range == "unsatisfiable":
+                opened.close()
+                return Response(
+                    status_code=416,
+                    headers={**headers, "Content-Range": f"bytes */{size}"},
+                )
+            status = 200
+            start, end = 0, size - 1
+            if byte_range is not None:
+                status = 206
+                start, end = byte_range
+                headers["Content-Range"] = f"bytes {start}-{end}/{size}"
+            headers["Content-Length"] = str(max(end - start + 1, 0))
+            if request.method == "HEAD" or size == 0:
+                opened.close()
+                return Response(status_code=status, headers=headers)
+            return StreamingResponse(
+                _stream(opened.iter_range(start, end), opened),
+                status_code=status,
+                headers=headers,
+            )
+        except BaseException:
             opened.close()
-            return Response(status_code=status, headers=headers)
-        return StreamingResponse(
-            _stream(opened.iter_range(start, end), opened),
-            status_code=status,
-            headers=headers,
-        )
+            raise
 
     async def not_routed(request: Request, _exc: Exception) -> Response:
         return refuse(request, 404, "not found")
