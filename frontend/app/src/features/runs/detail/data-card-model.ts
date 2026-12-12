@@ -7,11 +7,12 @@ import {
   projectFilesQuery,
   workdirPollInterval,
 } from "@/lib/api/queries"
-import { isNotFound } from "@/lib/api/errors"
+import { ApiError, isNotFound } from "@/lib/api/errors"
 import type { RunJob, WorkdirEntry } from "@/lib/api/types"
 
 export type FileKind = "network" | "grid" | "geometry" | "table" | "figure" | "log" | "other"
-export type CardState = "ready" | "not_produced" | "pending" | "missing"
+/** `gone`: the server no longer keeps the run's version of the files, only the current ones. */
+export type CardState = "ready" | "not_produced" | "pending" | "missing" | "gone"
 
 export interface DataFile {
   path: string
@@ -22,6 +23,9 @@ export interface DataFile {
   producer: number | null
   gist: string
 }
+
+const isVersionGone = (error: unknown) =>
+  error instanceof ApiError && error.status === 404 && error.code === "run_version_gone"
 
 export const dirName = (path: string) => path.split("/").slice(0, -1).join("/")
 export const baseName = (path: string) => path.split("/").at(-1) ?? path
@@ -95,19 +99,21 @@ export function useDataFiles(
       ...projectFilesQuery(projectId, dir, at),
       refetchInterval: workdirPollInterval(live),
       ...gated(projectFilesQuery(projectId, dir, at)),
-      // A directory no job has written yet answers 404, which reads as empty here.
+      // A directory no job has written yet answers 404, which reads as empty here. A dropped
+      // run version also answers 404 but is read off the query's error as the `gone` state.
       throwOnError: (error: Error, query: { state: { data: unknown } }) =>
         !isNotFound(error) && query.state.data === undefined,
     })),
   })
   const entries = new Map<string, WorkdirEntry>()
+  const goneDirs = new Set(dirs.filter((_, i) => isVersionGone(listings[i]?.error)))
   for (const q of listings) for (const e of q.data?.entries ?? []) entries.set(e.path, e)
 
   return paths.map((path) => {
     const kind = fileKind(path, networkPaths)
     const entry = entries.get(path)
     const producerJob = producerOf.get(path)
-    const state = stateOf(entry, producerJob, live)
+    const state = !entry && goneDirs.has(dirName(path)) ? "gone" : stateOf(entry, producerJob, live)
     const size = entry?.size ?? null
     return {
       path,

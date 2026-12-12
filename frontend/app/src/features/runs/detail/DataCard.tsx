@@ -16,6 +16,7 @@ import { Button } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
 import { LinkErrorNotice } from "@/components/references/file-link"
 import { useFileLink } from "@/components/use-file-link"
+import type { LinkError } from "@/lib/api/project-files"
 import { formatBytes } from "@/lib/format"
 import { tabHref } from "@/workspace"
 import { baseName, dirName, type DataFile, type FileKind } from "./data-card-model"
@@ -47,6 +48,9 @@ function Slot({ file }: { file: DataFile }) {
     case "missing":
       body = <span>missing</span>
       break
+    case "gone":
+      body = <span>no longer kept</span>
+      break
   }
   return (
     <div className="flex aspect-2/1 items-center justify-center rounded-t-md bg-muted/40 text-2xs text-muted-foreground">
@@ -70,6 +74,15 @@ export function DataCard({
   const name = baseName(file.path)
   const ready = file.state === "ready"
   const link = useFileLink(projectId)
+  const goneError: LinkError | null =
+    file.state === "gone"
+      ? {
+          path: file.path,
+          status: 404,
+          code: "run_version_gone",
+          detail: "The files of this run are no longer kept.",
+        }
+      : null
 
   const title = <span className="block truncate font-mono text-xs font-medium">{name}</span>
 
@@ -118,11 +131,15 @@ export function DataCard({
           </Badge>
         )}
       </div>
-      {link.error && (
+      {(link.error ?? goneError) && (
         <LinkErrorNotice
-          error={link.error}
+          error={(link.error ?? goneError)!}
           projectId={projectId}
-          onOpenCurrent={link.openCurrent}
+          onOpenCurrent={
+            link.error
+              ? link.openCurrent
+              : () => void link.open(file.path, { at: "", as: "download" })
+          }
           className="relative z-raised rounded-none border-0 bg-transparent px-2.5 py-1 text-panel"
         />
       )}

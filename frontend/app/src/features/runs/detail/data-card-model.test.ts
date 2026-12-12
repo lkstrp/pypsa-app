@@ -130,3 +130,23 @@ describe("useDataFiles", () => {
     await waitFor(() => expect(result.current.map((f) => f.state)).toEqual(["pending", "pending"]))
   })
 })
+
+describe("useDataFiles with a dropped run version", () => {
+  it("reports every output of a run whose snapshot is gone as gone, not missing", async () => {
+    const http = stubFetch()
+    http.route("/api/v1/projects/p1/networks", { data: [] })
+    http.route(
+      "/api/v1/projects/p1/files",
+      { detail: "The files of this run are no longer kept", code: "run_version_gone" },
+      404,
+    )
+    const jobs = [
+      { snakemake_job_id: 5, rule: "r", status: "COMPLETED", outputs: ["a/x.csv"] },
+    ] as RunJob[]
+    const { result } = renderAppHook(
+      () => useDataFiles("p1", ["a/x.csv"], { jobs, live: false, runId: "r1" }),
+      { stub: http },
+    )
+    await waitFor(() => expect(result.current[0].state).toBe("gone"))
+  })
+})

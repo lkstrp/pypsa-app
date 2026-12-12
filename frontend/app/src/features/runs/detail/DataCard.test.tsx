@@ -45,6 +45,32 @@ describe("DataCard", () => {
     expect(screen.getByText("not produced")).toBeInTheDocument()
   })
 
+  it("says no longer kept for a dropped run version, and opens the current file", async () => {
+    http.route(LINKS, {
+      items: [
+        {
+          url: "https://f.test/t/costs.csv",
+          expires_at: "2030-01-01T00:00:00Z",
+          digest: null,
+          size: 1,
+        },
+      ],
+    })
+    const clicks: string[] = []
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (
+      this: HTMLAnchorElement,
+    ) {
+      clicks.push(this.href)
+    })
+    mount(file({ state: "gone", size: null }))
+    expect(screen.getByText("no longer kept")).toBeInTheDocument()
+    await userEvent.click(screen.getByRole("button", { name: /open current file/i }))
+    await vi.waitFor(() => expect(clicks).toEqual(["https://f.test/t/costs.csv"]))
+    expect(http.last()?.body).toEqual({
+      items: [{ path: "results/costs.csv", at: "", as: "download" }],
+    })
+  })
+
   it("links a ready network card to its network tab", () => {
     mount(file({ path: "results/networks/base.record", kind: "network" }))
     const link = screen.getByRole("link", { name: "base.record" })
