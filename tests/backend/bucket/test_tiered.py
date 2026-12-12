@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import os
 import threading
@@ -296,6 +297,36 @@ def test_a_failing_fill_thread_start_leaves_no_temp_file(
     assert not list(tiered.tmp_dir().glob("*"))
     got = tiered.local.begin(digest, wait=False)
     assert isinstance(got, Fill)
+    got.close()
+
+
+class _FullDisk:
+    """A writer that fails like a full disk: write, flush and close all raise."""
+
+    def __init__(self, fd: int) -> None:
+        os.close(fd)
+
+    def write(self, _data: bytes) -> int:
+        raise OSError(errno.EFBIG, "File too large")
+
+    def flush(self) -> None:
+        raise OSError(errno.EFBIG, "File too large")
+
+    def close(self) -> None:
+        raise OSError(errno.EFBIG, "File too large")
+
+
+def test_a_failing_writer_close_still_releases_the_fill_claim(
+    tiered: TieredStore, bucket: Bucket, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    digest = publish(bucket)
+    monkeypatch.setattr(os, "fdopen", lambda fd, _mode: _FullDisk(fd))
+    with pytest.raises(OSError, match="File too large"):
+        list(tiered.stream_fill(digest))
+    wait_for_fill_threads()
+    assert not list(tiered.tmp_dir().glob("*"))
+    got = tiered.local.begin(digest, wait=False)
+    assert isinstance(got, Fill), got
     got.close()
 
 

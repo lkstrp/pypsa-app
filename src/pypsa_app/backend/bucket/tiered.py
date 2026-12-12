@@ -258,10 +258,16 @@ class _FillThread:
                 self._error = e
                 self._cond.notify_all()
         finally:
-            self._out.close()
-            with contextlib.suppress(FileNotFoundError):
-                self._tmp.unlink()
-            self._fill.close()
+            # Each step is guarded so a failed close cannot keep the claim.
+            try:
+                with contextlib.suppress(OSError):
+                    self._out.close()
+            finally:
+                try:
+                    with contextlib.suppress(OSError):
+                        self._tmp.unlink()
+                finally:
+                    self._fill.close()
 
     def _ready(self, pos: int) -> bool:
         return self._error is not None or self._done or self._safe > pos
