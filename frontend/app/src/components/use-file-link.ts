@@ -8,12 +8,16 @@ import { followLink, type FileTarget, type LinkError } from "@/lib/api/project-f
 export function useFileLink(projectId: string) {
   const [error, setError] = useState<LinkError | null>(null)
   const last = useRef<{ path: string; target: FileTarget } | null>(null)
+  const latest = useRef(0)
 
   const open = useCallback(
     async (path: string, target: FileTarget) => {
       last.current = { path, target }
+      const mine = ++latest.current
       setError(null)
-      setError(await followLink(projectId, path, target))
+      const result = await followLink(projectId, path, target)
+      // A slower earlier click must not overwrite the answer of a later one.
+      if (mine === latest.current) setError(result)
     },
     [projectId],
   )
