@@ -27,11 +27,15 @@ from pypsa_app.backend.workdir.tree import (
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from pathlib import Path
 
     from sqlalchemy.orm import Session
 
     from pypsa_app.backend.models import Project
+
+    # Supplies the walk state's entries, so many lookups parse it once.
+    WalkEntries = Callable[[], dict[str, list[Any]]]
 
 
 def _state_body(s: FileState) -> dict[str, Any]:
@@ -95,7 +99,12 @@ def _lookup(project: Project, path: str) -> Path | None:
 
 
 def _states(
-    project: Project, path: str, *, file_only: bool, fetch: bool
+    project: Project,
+    path: str,
+    *,
+    file_only: bool,
+    fetch: bool,
+    walk_entries: WalkEntries | None = None,
 ) -> list[FileState]:
     """The `present` states of a path, the file or each file under a directory.
 
@@ -109,7 +118,8 @@ def _states(
     if hub.is_file() or is_lazy_link(hub):
         if fetch:
             hub = resolve_workdir_file(project, path)
-        return [FileState(path, "present", size=visible_stat(project, path, hub)[0])]
+        size = visible_stat(project, path, hub, walk_entries)[0]
+        return [FileState(path, "present", size=size)]
     if file_only or not hub.is_dir():
         return [FileState(path, "missing")]
     listed = walk_visible(project, path, fetch=fetch)
@@ -119,7 +129,11 @@ def _states(
     for rel, target in listed:
         child = posixpath.join(path, rel)
         out.append(
-            FileState(child, "present", size=visible_stat(project, child, target)[0])
+            FileState(
+                child,
+                "present",
+                size=visible_stat(project, child, target, walk_entries)[0],
+            )
         )
     return out
 
@@ -137,14 +151,18 @@ def _all_live(states: list[FileState], run_id: str) -> list[FileState]:
     return out
 
 
-def _stamped(project: Project, state: FileState) -> FileState:
+def _stamped(
+    project: Project, state: FileState, walk_entries: WalkEntries | None = None
+) -> FileState:
     """A `present` state with the hub file's mtime."""
     if state.state != "present":
         return state
     hub = _lookup(project, state.path)
     try:
         mtime_ns = (
-            visible_stat(project, state.path, hub)[1] if hub is not None else None
+            visible_stat(project, state.path, hub, walk_entries)[1]
+            if hub is not None
+            else None
         )
     except FileNotFoundError:
         return FileState(state.path, "missing")
@@ -152,17 +170,29 @@ def _stamped(project: Project, state: FileState) -> FileState:
 
 
 def peek_on_disk(
-    project: Project, paths: list[str], current_run: str | None
+    project: Project,
+    paths: list[str],
+    current_run: str | None,
+    walk_entries: WalkEntries | None = None,
 ) -> list[FileState]:
-    """`peek` for a caller that already read the live run, so no session is needed."""
+    """`peek` for a caller that already read the live run, so no session is needed.
+
+    `walk_entries` lets a caller peeking many paths parse the walk state once.
+    """
     planned = [
         s
         for p in paths
-        for s in _states(project, normalize(p), file_only=True, fetch=False)
+        for s in _states(
+            project,
+            normalize(p),
+            file_only=True,
+            fetch=False,
+            walk_entries=walk_entries,
+        )
     ]
     if current_run is not None:
         planned = _all_live(planned, current_run)
-    return [_stamped(project, s) for s in planned]
+    return [_stamped(project, s, walk_entries) for s in planned]
 
 
 def peek(db: Session, project: Project, paths: list[str]) -> list[FileState]:

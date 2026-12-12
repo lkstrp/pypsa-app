@@ -816,3 +816,16 @@ def test_the_redirect_with_an_overlong_path_is_a_client_error(local) -> None:
     )
 
     assert res.status_code == 422, res.status_code
+
+
+def test_a_folder_zip_reads_the_walk_state_once_per_mint(hubenv) -> None:
+    _db, project, _app = hubenv
+    walk = file_links._WalkState(project)
+    assert "results/big.nc" in walk.entries()
+    # Any second read now finds no state, and the cold file would be missing.
+    (project_dir(project) / ".pypsa-app/state/walk.json").unlink()
+
+    entries = file_links._zip_current_entries(project, "results", None, walk)
+
+    sizes = {e.path: e.size for e in entries}
+    assert sizes == {"results/big.nc": len(BIG), "results/small.csv": 3}

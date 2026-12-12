@@ -164,11 +164,18 @@ class _WalkState:
         self._project = project
         self._loaded: tuple[int, dict[str, list[Any]]] | None = None
 
-    def digest(self, path: str, st: os.stat_result) -> str | None:
-        """The walk state's digest of a file, when its stats still match."""
+    def _load(self) -> tuple[int, dict[str, list[Any]]]:
         if self._loaded is None:
             self._loaded = load_state(project_dir(self._project))
-        written_ns, entries = self._loaded
+        return self._loaded
+
+    def entries(self) -> dict[str, list[Any]]:
+        """The walk state's entries, `{path: [ino, size, mtime_ns, digest]}`."""
+        return self._load()[1]
+
+    def digest(self, path: str, st: os.stat_result) -> str | None:
+        """The walk state's digest of a file, when its stats still match."""
+        written_ns, entries = self._load()
         entry = entries.get(path)
         if (
             entry is not None
@@ -231,7 +238,7 @@ def _current_with_mtime(
         msg = "A directory can only be linked as a zip"
         raise UnprocessableError(msg)
     try:
-        state = files.peek_on_disk(project, [path], current_run)[0]
+        state = files.peek_on_disk(project, [path], current_run, walk.entries)[0]
         files.raise_unless_servable(state)
         target = resolve_visible(project, path, must_exist=True, fetch=False)
         digest = _tier_blob_digest(target)
