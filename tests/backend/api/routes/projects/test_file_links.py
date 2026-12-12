@@ -744,3 +744,13 @@ def test_a_folder_over_the_entry_limit_is_refused_per_item(
 
     assert res["status"] == 413
     assert "2" in res["detail"]
+
+
+def test_a_zipped_file_keeps_the_mode_of_its_one_stat(local) -> None:
+    _db, project, app = local
+    put_file(project, "d/run.sh")
+    (project_dir(project) / "d/run.sh").chmod(0o755)
+
+    _out, zf = zip_of(app, project, path="d")
+
+    assert zf.getinfo("d/run.sh").external_attr >> 16 & 0o777 == 0o755

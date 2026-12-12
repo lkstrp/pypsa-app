@@ -194,8 +194,11 @@ def _current_on_disk(
 
 def _current_with_mtime(
     project: Project, path: str, current_run: str | None, walk: _WalkState
-) -> tuple[WorkdirRef | BlobSource, int]:
-    """`_current_on_disk` with the file's mtime, a lazy link's from the walk state."""
+) -> tuple[WorkdirRef | BlobSource, int, int]:
+    """`_current_on_disk` with the file's mtime and mode, from one stat.
+
+    A lazy link takes its mtime from the walk state and the default mode.
+    """
     if _is_directory(project, path):
         msg = "A directory can only be linked as a zip"
         raise UnprocessableError(msg)
@@ -213,7 +216,7 @@ def _current_with_mtime(
                 st.st_mtime_ns,
                 walk.digest(path, st),
             )
-            return ref, ref.mtime_ns
+            return ref, ref.mtime_ns, st.st_mode
         if not target.exists() and bucket() is None:
             # No bucket to serve a cold blob from, so fetch it as a download would.
             resolve_workdir_file(project, path)
@@ -229,7 +232,7 @@ def _current_with_mtime(
     if size is None or state.mtime_ns is None:
         msg = f"File not found: {path}"
         raise NotFoundError(msg)
-    return BlobSource(digest, size), state.mtime_ns
+    return BlobSource(digest, size), state.mtime_ns, _DEFAULT_MODE
 
 
 def _settled(db: Session, project: Project, at: At) -> int | Run | None:
@@ -274,16 +277,14 @@ def _zip_current_entries(
         raise UnprocessableError(msg)
     prefix = posixpath.basename(path)
     entries: list[ZipEntry] = []
-    for inner, target in walk_visible(project, path, fetch=False):
+    for inner, _target in walk_visible(project, path, fetch=False):
         if not all(_plain_name(part) for part in inner.split("/")):
             continue
         if len(entries) >= MAX_ZIP_ENTRIES:
             msg = f"This folder has more than {MAX_ZIP_ENTRIES} files to zip"
             raise PayloadTooLargeError(msg)
         rel = posixpath.join(path, inner) if path else inner
-        source, mtime_ns = _current_with_mtime(project, rel, current_run, walk)
-        # A lazy link dangles until fetched, so it has no mode of its own.
-        mode = target.stat().st_mode if target.exists() else _DEFAULT_MODE
+        source, mtime_ns, mode = _current_with_mtime(project, rel, current_run, walk)
         entries.append(
             ZipEntry(posixpath.join(prefix, inner), mode, source.size, mtime_ns, source)
         )
