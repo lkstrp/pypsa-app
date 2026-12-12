@@ -57,8 +57,13 @@ def apply_pagination(  # noqa: PLR0913
     # ascends, and the endpoint's default column uses its default direction —
     # newest first, which is not what "asc" would give.
     direction = params.sort_dir or ("asc" if params.sort_by else default_sort_dir)
-    sort_col = sort_col.desc() if direction == "desc" else sort_col.asc()
-    query = query.order_by(sort_col)
+    # The id tiebreaker keeps tied rows in one order across page queries;
+    # Postgres otherwise returns them in any order, repeating and skipping rows.
+    tiebreak = model.id  # type: ignore[attr-defined]
+    if direction == "desc":
+        query = query.order_by(sort_col.desc(), tiebreak.desc())
+    else:
+        query = query.order_by(sort_col.asc(), tiebreak.asc())
 
     query = query.offset(params.offset).limit(params.limit)
     return query, total
