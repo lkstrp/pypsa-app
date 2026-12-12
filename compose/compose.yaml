@@ -20,6 +20,8 @@ services:
       BASE_URL: http://localhost:${APP_PORT:-8000}
       # Project files are served from their own origin, never the app's. The .env value wins.
       FILE_HOST_URL: ${FILE_HOST_URL:-http://localhost:${FILE_HOST_PORT:-8001}}
+      # The listener stays on the published target port, whatever .env sets for the host side.
+      FILE_HOST_PORT: "8001"
       BACKENDS_FILE: /etc/pypsa-app/backends.yaml
       EXEC_HOST_URL: http://exec-host:8000
       # Absolute in-container mount path, shared with the worker.
