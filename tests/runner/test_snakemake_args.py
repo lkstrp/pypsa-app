@@ -352,6 +352,7 @@ def test_denied_flags_raise(argv: list[str], flag: str) -> None:
         (["--set-resources", "foo"], "--set-resources"),
         (["--config=foo"], "--config"),
         (["-C"], "--config"),
+        (["--set-thr", "foo"], "--set-threads"),
     ],
 )
 def test_malformed_sticky_raises(argv: list[str], flag: str) -> None:
@@ -359,3 +360,94 @@ def test_malformed_sticky_raises(argv: list[str], flag: str) -> None:
         parse(argv)
     assert exc.value.flag == flag
     assert flag in str(exc.value)
+
+
+def test_ambiguous_config_prefix_stays_in_the_tail() -> None:
+    argv = ["--cores", "1", "--conf", "x", "--keep-going"]
+    parsed = parse(argv)
+    assert parsed.sticky == {}
+    assert render(parsed) == argv
+
+
+@pytest.mark.parametrize(
+    ("argv", "flag", "family"),
+    [
+        (["--set-resources", "a:mem=1"], "--set-resources", {"a:mem": "1"}),
+        (["--set-resources=a:mem=1"], "--set-resources", {"a:mem": "1"}),
+        (["--set-threads", "a=1"], "--set-threads", {"a": "1"}),
+        (["--set-threads=a=1"], "--set-threads", {"a": "1"}),
+        (["--set-scatter", "s=2"], "--set-scatter", {"s": "2"}),
+        (["--set-scatter=s=2"], "--set-scatter", {"s": "2"}),
+        (["--set-resource-scopes", "r=local"], "--set-resource-scopes", {"r": "local"}),
+        (["--set-resource-scopes=r=local"], "--set-resource-scopes", {"r": "local"}),
+        (["--config", "k=v"], "--config", {"k": "v"}),
+        (["--config=k=v"], "--config", {"k": "v"}),
+        (["-C", "k=v"], "--config", {"k": "v"}),
+        (["-Ck=v"], "--config", {"k": "v"}),
+    ],
+)
+def test_exact_and_inline_sticky_spellings_parse_into_their_family(
+    argv: list[str], flag: str, family: dict[str, str]
+) -> None:
+    parsed = parse(argv)
+    assert parsed.sticky == {flag: family}
+    assert parsed.tail == ()
+
+
+def test_abbreviated_client_sticky_flag_overrides_the_default_per_key() -> None:
+    merged = merge(
+        parse(["--set-threads", "a=2", "b=3"]),
+        parse_client_args(["--set-thr", "a=4"]),
+    )
+    assert merged.sticky["--set-threads"] == {"a": "4", "b": "3"}
+    rendered = render(merged)
+    assert rendered.count("--set-threads") == 1
+    assert "--set-thr" not in rendered
+
+
+@pytest.mark.parametrize(
+    ("token", "flag"),
+    [
+        ("--set-t", "--set-threads"),
+        ("--set-thr", "--set-threads"),
+        ("--set-s", "--set-scatter"),
+        ("--set-scat", "--set-scatter"),
+        ("--set-resource-", "--set-resource-scopes"),
+        ("--set-resource-sc", "--set-resource-scopes"),
+        ("--set-resources", "--set-resources"),
+    ],
+)
+def test_unique_sticky_prefix_parses_into_its_family(token: str, flag: str) -> None:
+    parsed = parse([token, "k=v", "--keep-going"])
+    assert parsed.sticky == {flag: {"k": "v"}}
+    assert parsed.tail == ("--keep-going",)
+    assert render(parsed) == ["--keep-going", flag, "k=v"]
+
+
+def test_inline_abbreviated_sticky_flag_takes_one_value() -> None:
+    parsed = parse(["--set-thr=a=4", "target"])
+    assert parsed.sticky == {"--set-threads": {"a": "4"}}
+    assert parsed.tail == ("target",)
+
+
+def test_abbreviated_sticky_flag_in_the_default_layer_merges() -> None:
+    merged = merge(
+        parse(["--set-thr", "a=2"]),
+        parse_client_args(["--set-threads", "a=4", "b=1"]),
+    )
+    assert merged.sticky["--set-threads"] == {"a": "4", "b": "1"}
+    assert render(merged) == ["--set-threads", "a=4", "b=1"]
+
+
+def test_abbreviated_sticky_flag_after_double_dash_is_a_positional() -> None:
+    parsed = parse(["--", "--set-thr", "a=4"])
+    assert parsed.sticky == {}
+    assert parsed.positionals == ("--set-thr", "a=4")
+
+
+@pytest.mark.parametrize("token", ["--set-res", "--conf", "--confi"])
+def test_ambiguous_sticky_prefix_stays_opaque(token: str) -> None:
+    argv = [token, "a=1"]
+    parsed = parse(argv)
+    assert parsed.sticky == {}
+    assert parsed.tail == tuple(argv)
