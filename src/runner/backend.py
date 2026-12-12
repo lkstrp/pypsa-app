@@ -61,6 +61,44 @@ _POLL_INTERVAL = 0.5
 _MAX_TAIL_LIMIT = 1 << 20  # 1 MiB
 
 
+def _utf8_boundary(raw: bytes) -> bytes:
+    """`raw` without a UTF-8 sequence its last three bytes leave unfinished.
+
+    Never empties the chunk: a chunk with no boundary to back off to comes
+    back unchanged and is decoded with replacement characters.
+    """
+    for back in range(1, min(3, len(raw)) + 1):
+        # A byte's leading one bits: 0 for ASCII, 1 for a continuation byte,
+        # else the length of the sequence it starts.
+        ones = 8 - (0xFF ^ raw[-back]).bit_length()
+        if ones == 0:
+            return raw
+        if ones == 1:
+            continue
+        return raw[:-back] if ones > back and len(raw) > back else raw
+    return raw
+
+
+def cut_chunk(raw: bytes, *, exited: bool, filled: bool, stream: Stream) -> bytes:
+    """The part of a read chunk `tail` may emit.
+
+    A running job's chunk ends at its last newline, because the events
+    parser drops a partial line for good. A full console chunk without a
+    newline is emitted anyway, since console text is only appended and a
+    split line joins up again. A chunk that filled its limit and is not cut
+    at a newline never ends inside a UTF-8 character; a short read is the
+    end of the file and is kept as it is.
+    """
+    if exited:
+        return _utf8_boundary(raw) if filled else raw
+    newline_at = raw.rfind(b"\n")
+    if newline_at != -1:
+        return raw[: newline_at + 1]
+    if stream == "console" and filled:
+        return _utf8_boundary(raw)
+    return b""
+
+
 def _parse_git(text: str) -> tuple[str | None, bool | None, bool]:
     """`(sha, dirty, corrupt)` from a git.json body; bad parts read as None."""
     try:
@@ -458,19 +496,29 @@ class ShellBackend:
     async def tail(
         self, job_id: str, workdir: str, stream: Stream, offset: int, limit: int
     ) -> TailResponse:
-        """One chunk of `stream`, cut at the last newline unless the job has exited."""
+        """One chunk of `stream`, cut by `cut_chunk`.
+
+        On events, a running job's line longer than `limit` is read whole, so
+        the response may carry more than `limit` bytes, up to 1 MiB.
+        """
         capped_limit = max(0, min(limit, _MAX_TAIL_LIMIT))
         current = await self.status(job_id, workdir)
         exited = current.state == "exited"
 
         path = str(control.control_file(workdir, job_id, control.STREAM_FILES[stream]))
         raw = await self._transport.read_range(path, offset, capped_limit)
+        filled = capped_limit > 0 and len(raw) >= capped_limit
+        if (
+            not exited
+            and stream == "events"
+            and filled
+            and b"\n" not in raw
+            and capped_limit < _MAX_TAIL_LIMIT
+        ):
+            raw = await self._transport.read_range(path, offset, _MAX_TAIL_LIMIT)
+            filled = len(raw) >= _MAX_TAIL_LIMIT
 
-        if exited:
-            kept = raw
-        else:
-            newline_at = raw.rfind(b"\n")
-            kept = b"" if newline_at == -1 else raw[: newline_at + 1]
+        kept = cut_chunk(raw, exited=exited, filled=filled, stream=stream)
 
         return TailResponse(
             stream=stream,

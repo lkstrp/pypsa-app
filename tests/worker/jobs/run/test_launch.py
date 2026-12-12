@@ -35,7 +35,10 @@ from pypsa_app.backend.services.runs.status import (
 )
 from pypsa_app.backend.workdir.paths import project_dir
 from pypsa_app.worker.jobs import run as run_job
-from runner.events import SCHEMA_VERSION, JobError
+from runner import control
+from runner.backend import ShellBackend
+from runner.config import RunnerConfig
+from runner.events import SCHEMA_VERSION, JobError, parse_events
 from runner.models import JobStatusResponse, TailResponse
 from tests.support.events import (
     TS,
@@ -50,6 +53,7 @@ from tests.support.fakes.compute import (
     FakeComputeBackend,
     install_fake_backend,
 )
+from tests.support.fakes.transport import FakeTransport
 from tests.support.git import mark_checkout
 from tests.support.settings import settings_override
 
@@ -851,3 +855,38 @@ async def test_drain_measures_consumed_bytes_not_characters() -> None:
     assert text == first + second
     assert backend.calls == 2
     assert offset == len(first.encode("utf-8")) + len(second.encode("utf-8"))
+
+
+async def test_drain_applies_an_event_line_over_the_tail_limit() -> None:
+    """A running job's event line longer than one chunk arrives whole, and the
+    events after it are not held back until the run exits."""
+    run_id = uuid.uuid4()
+    workdir, job_id = "/work/project", str(run_id)
+    transport = FakeTransport()
+    transport.files[str(control.control_file(workdir, job_id, control.RUN_SCRIPT))] = (
+        b"#!/bin/bash\n"
+    )
+    transport.touch(str(control.control_file(workdir, job_id, control.HEARTBEAT_FILE)))
+    transport.alive_jobs.add(job_id)
+    big = job_info(1, shellcmd="x" * (run_job.TAIL_LIMIT + 1000))
+    content = jsonl(big, job_started(1))
+    events_path = control.control_file(workdir, job_id, control.STREAM_FILES["events"])
+    transport.files[str(events_path)] = content.encode()
+    backend = ShellBackend(transport, RunnerConfig())
+    spec = run_job.RunSpec(
+        run_id=run_id,
+        project_id=uuid.uuid4(),
+        backend_id=uuid.uuid4(),
+        backend_name="b",
+        workdir=Path(workdir),
+        in_place=False,
+        workflow_url="https://example.invalid/wf.git",
+        configfile=None,
+        snakemake_args=None,
+        keep=[],
+    )
+
+    text, offset = await run_job._drain(backend, spec, "events", 0)
+
+    assert parse_events(text) == [big, job_started(1)]
+    assert offset == len(content.encode())

@@ -17,7 +17,13 @@ from typing import TYPE_CHECKING
 import pytest
 
 from runner import control
-from runner.backend import ShellBackend, _dump_git, _parse_git, build_backend
+from runner.backend import (
+    ShellBackend,
+    _dump_git,
+    _parse_git,
+    build_backend,
+    cut_chunk,
+)
 from runner.config import RunnerConfig
 from runner.envstore import EnvRef
 from runner.errors import (
@@ -43,6 +49,8 @@ from tests.support.timing import FakeClock
 
 if TYPE_CHECKING:
     from pathlib import Path
+
+    from runner.control import Stream
 
 WORKDIR = "/work/project"
 JOB_ID = "job-1"
@@ -96,6 +104,17 @@ def _reason_path(job_id: str = JOB_ID) -> str:
 
 def _console_path() -> str:
     return str(control.control_file(WORKDIR, JOB_ID, control.CONSOLE_LOG))
+
+
+def _events_path() -> str:
+    return str(control.control_file(WORKDIR, JOB_ID, control.STREAM_FILES["events"]))
+
+
+def _running(transport: FakeTransport) -> None:
+    """Make `JOB_ID` read as running: marker, fresh heartbeat, live process."""
+    transport.files[_marker()] = b"#!/bin/bash\n"
+    transport.touch(_heartbeat_path())
+    transport.alive_jobs.add(JOB_ID)
 
 
 class _Recording(FakeTransport):
@@ -1191,6 +1210,48 @@ class TestStatusProbeOrder:
         ]
 
 
+_EURO = "€".encode()  # 3 bytes
+_TWO = "é".encode()
+_FOUR = "😀".encode()
+
+
+@pytest.mark.parametrize(
+    ("raw", "exited", "filled", "stream", "expected"),
+    [
+        # Exited, short read: everything, invalid tail bytes included.
+        (b"a\nb", True, False, "console", b"a\nb"),
+        (b"a" + _EURO[:2], True, False, "events", b"a" + _EURO[:2]),
+        # Exited, filled: backed off to a character boundary.
+        (b"a\nb", True, True, "console", b"a\nb"),
+        (b"a" + _TWO[:1], True, True, "console", b"a"),
+        (b"a" + _EURO[:2], True, True, "events", b"a"),
+        (b"a" + _FOUR[:3], True, True, "console", b"a"),
+        (b"a" + _FOUR, True, True, "console", b"a" + _FOUR),
+        # Running, newline in the chunk: cut after the last one.
+        (b"a\nb\nc", False, False, "console", b"a\nb\n"),
+        (b"a\nb\nc", False, True, "console", b"a\nb\n"),
+        (b"a\nb\nc", False, False, "events", b"a\nb\n"),
+        (b"a\nb\nc", False, True, "events", b"a\nb\n"),
+        # Running, no newline: only a full console chunk is emitted.
+        (b"abc", False, False, "console", b""),
+        (b"abc", False, True, "console", b"abc"),
+        (b"abc", False, False, "events", b""),
+        (b"abc", False, True, "events", b""),
+        (b"a" + _TWO[:1], False, True, "console", b"a"),
+        (b"a" + _EURO[:2], False, True, "console", b"a"),
+        (b"a" + _FOUR[:3], False, True, "console", b"a"),
+        # Nothing to back off to: the chunk comes back unchanged.
+        (b"\x80\x80\x80\x80", True, True, "console", b"\x80\x80\x80\x80"),
+        (_EURO[:2], True, True, "console", _EURO[:2]),
+        (b"", True, False, "console", b""),
+    ],
+)
+def test_cut_chunk(
+    *, raw: bytes, exited: bool, filled: bool, stream: Stream, expected: bytes
+) -> None:
+    assert cut_chunk(raw, exited=exited, filled=filled, stream=stream) == expected
+
+
 class TestTail:
     async def test_negative_limit_is_clamped_instead_of_reading_the_whole_file(
         self,
@@ -1205,6 +1266,107 @@ class TestTail:
 
         assert tail.data == ""
         assert tail.next_offset == 0
+
+    async def test_running_job_cuts_after_the_last_newline(self) -> None:
+        transport = FakeTransport()
+        _running(transport)
+        transport.files[_console_path()] = b"line one\nline two\npartial"
+        backend = ShellBackend(transport, _config())
+
+        tail = await backend.tail(JOB_ID, WORKDIR, "console", 0, 65536)
+
+        assert tail.data == "line one\nline two\n"
+        assert tail.next_offset == len(b"line one\nline two\n")
+
+    async def test_running_job_holds_back_a_short_partial_line(self) -> None:
+        transport = FakeTransport()
+        _running(transport)
+        transport.files[_console_path()] = b"partial"
+        backend = ShellBackend(transport, _config())
+
+        tail = await backend.tail(JOB_ID, WORKDIR, "console", 0, 65536)
+
+        assert tail.data == ""
+        assert tail.next_offset == 0
+
+    async def test_exited_job_emits_a_short_read_whole(self) -> None:
+        transport = FakeTransport()
+        transport.files[_marker()] = b"#!/bin/bash\n"
+        transport.files[_exit_path()] = b"0"
+        transport.files[_console_path()] = b"line one\npartial"
+        backend = ShellBackend(transport, _config())
+
+        tail = await backend.tail(JOB_ID, WORKDIR, "console", 0, 65536)
+
+        assert tail.data == "line one\npartial"
+        assert tail.next_offset == len(b"line one\npartial")
+
+    async def test_running_console_delivers_a_full_chunk_without_a_newline(
+        self,
+    ) -> None:
+        transport = FakeTransport()
+        _running(transport)
+        transport.files[_console_path()] = b"x" * 70000
+        backend = ShellBackend(transport, _config())
+
+        tail = await backend.tail(JOB_ID, WORKDIR, "console", 0, 65536)
+
+        assert tail.data == "x" * 65536
+        assert tail.next_offset == 65536
+
+    async def test_running_events_deliver_a_line_longer_than_the_limit_whole(
+        self,
+    ) -> None:
+        transport = FakeTransport()
+        _running(transport)
+        long_line = b"e" * 69999 + b"\n"
+        content = long_line + b"short\n"
+        transport.files[_events_path()] = content
+        backend = ShellBackend(transport, _config())
+
+        tail = await backend.tail(JOB_ID, WORKDIR, "events", 0, 65536)
+
+        assert tail.data == content.decode()
+        assert tail.next_offset == len(content)
+
+    async def test_running_events_hold_back_an_unfinished_long_line(self) -> None:
+        transport = FakeTransport()
+        _running(transport)
+        transport.files[_events_path()] = b"e" * 70000
+        backend = ShellBackend(transport, _config())
+
+        tail = await backend.tail(JOB_ID, WORKDIR, "events", 0, 65536)
+
+        assert tail.data == ""
+        assert tail.next_offset == 0
+
+    async def test_exited_job_never_splits_a_character_across_chunks(self) -> None:
+        transport = FakeTransport()
+        transport.files[_marker()] = b"#!/bin/bash\n"
+        transport.files[_exit_path()] = b"0"
+        content = b"a" * 65535 + "€".encode() + b"b"
+        transport.files[_console_path()] = content
+        backend = ShellBackend(transport, _config())
+
+        first = await backend.tail(JOB_ID, WORKDIR, "console", 0, 65536)
+        second = await backend.tail(
+            JOB_ID, WORKDIR, "console", first.next_offset, 65536
+        )
+
+        assert "\ufffd" not in first.data + second.data
+        assert first.data + second.data == content.decode()
+        assert second.next_offset == len(content)
+
+    async def test_running_console_never_splits_a_character(self) -> None:
+        transport = FakeTransport()
+        _running(transport)
+        transport.files[_console_path()] = b"a" * 65535 + "€".encode() + b"b"
+        backend = ShellBackend(transport, _config())
+
+        tail = await backend.tail(JOB_ID, WORKDIR, "console", 0, 65536)
+
+        assert "\ufffd" not in tail.data
+        assert tail.next_offset == 65535
 
 
 class TestCancel:
