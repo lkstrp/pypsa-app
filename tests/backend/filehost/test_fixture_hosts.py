@@ -12,7 +12,7 @@ from urllib.parse import urlsplit
 
 import pytest
 
-from pypsa_app.backend.settings import Settings
+from pypsa_app.backend.settings import FILE_HOST_CODE_HOSTS, FILE_HOST_DATA_HOSTS
 
 RICH = Path(__file__).parents[3] / "e2e" / "fixtures" / "rich"
 FIXTURES = sorted(RICH.glob("*.html"))
@@ -24,8 +24,8 @@ NOT_LOADS = {
 }
 
 _URL = re.compile(r"https?://[^\s\"'<>()\\,]+")
-_CODE_HOSTS = Settings().file_host_code_hosts
-_DATA_HOSTS = Settings().file_host_data_hosts
+_CODE_HOSTS = list(FILE_HOST_CODE_HOSTS)
+_DATA_HOSTS = list(FILE_HOST_DATA_HOSTS)
 
 
 class _Loads(HTMLParser):
