@@ -2,7 +2,8 @@ import { NodeViewWrapper, type ReactNodeViewProps } from "@tiptap/react"
 import { fileImageSrc, workdirImagePath } from "@/lib/api/project-files"
 import { useReportImages } from "./report-images-context"
 
-/** A workdir image waits for the batch mint, any other `src` loads as written. After the second
+/** A workdir image waits for the batch mint, any other `src` loads as written. A re-mint can
+ * return the same URL, so the `<img>` is keyed on the retry count to load again. After the second
  * failure the browser's own broken image stays. */
 export function ReportImageView({ node, extension }: ReactNodeViewProps) {
   const images = useReportImages()
@@ -17,6 +18,7 @@ export function ReportImageView({ node, extension }: ReactNodeViewProps) {
   return (
     <NodeViewWrapper data-drag-handle>
       <img
+        key={path ? (images?.retries.get(path) ?? 0) : 0}
         src={resolved}
         alt={alt ?? undefined}
         title={title ?? undefined}

@@ -7,12 +7,15 @@ const request = (path: string): LinkRequest => ({ path, as: "inline", at: "" })
 export interface FileImages {
   /** Path to the URL to load it from; absent while the batch is in flight. */
   srcs: Map<string, string>
+  /** Re-mints so far per path: key the `<img>` on it, as a re-mint can return the same URL. */
+  retries: Map<string, number>
   /** For an `<img onError>`: the first failure of a path re-mints it, the next leaves it broken. */
   onError: (path: string) => Promise<void>
 }
 
 export function useFileImages(projectId: string | undefined, paths: string[]): FileImages {
   const [srcs, setSrcs] = useState<Map<string, string>>(new Map())
+  const [retries, setRetries] = useState<Map<string, number>>(new Map())
   const requested = useRef(new Set<string>())
   const reminted = useRef(new Set<string>())
   // The 307 route re-authorizes on every load, so it is the answer where a mint has none.
@@ -47,6 +50,7 @@ export function useFileImages(projectId: string | undefined, paths: string[]): F
     requested.current.clear()
     reminted.current.clear()
     setSrcs(new Map())
+    setRetries(new Map())
   }, [projectId])
   useEffect(() => {
     // A path that left the document starts over when it comes back: fresh mint, fresh retry.
@@ -62,6 +66,11 @@ export function useFileImages(projectId: string | undefined, paths: string[]): F
         gone.forEach((p) => next.delete(p))
         return next
       })
+      setRetries((prev) => {
+        const next = new Map(prev)
+        gone.forEach((p) => next.delete(p))
+        return next
+      })
     }
     const fresh = key ? key.split("\n").filter((p) => !requested.current.has(p)) : []
     fresh.forEach((p) => requested.current.add(p))
@@ -73,9 +82,10 @@ export function useFileImages(projectId: string | undefined, paths: string[]): F
       if (reminted.current.has(path)) return
       reminted.current.add(path)
       await resolve([path])
+      setRetries((prev) => new Map(prev).set(path, (prev.get(path) ?? 0) + 1))
     },
     [resolve],
   )
 
-  return { srcs, onError }
+  return { srcs, retries, onError }
 }

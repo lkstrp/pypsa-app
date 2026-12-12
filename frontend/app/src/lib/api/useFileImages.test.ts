@@ -77,4 +77,15 @@ describe("useFileImages", () => {
     expect(mint).toHaveBeenCalledTimes(4)
     expect(result.current.srcs.get("a.png")).toBe("https://a/4")
   })
+
+  it("marks a re-mint that returns the same URL so the image reloads", async () => {
+    mint.mockResolvedValue([link("https://a/1")])
+    const { result } = renderHook(() => useFileImages("p1", ["a.png"]))
+    await waitFor(() => expect(result.current.srcs.get("a.png")).toBe("https://a/1"))
+    expect(result.current.retries.get("a.png") ?? 0).toBe(0)
+    await act(() => result.current.onError("a.png"))
+    expect(mint).toHaveBeenCalledTimes(2)
+    expect(result.current.srcs.get("a.png")).toBe("https://a/1")
+    expect(result.current.retries.get("a.png")).toBe(1)
+  })
 })
