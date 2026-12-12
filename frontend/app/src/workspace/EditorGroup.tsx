@@ -108,9 +108,10 @@ export function EmptyEditor() {
 
 /**
  * An editor group is a tab strip and the content of its active tab. Clicking
- * anywhere inside focuses the group. A group with no tabs at all is the empty
- * workbench; one that merely lacks an active tab is showing an unresolvable
- * URL, which is exactly the notFound case.
+ * anywhere inside focuses the group. An unresolvable URL shows not found,
+ * even in a group with no tabs. Otherwise a group with no tabs at all is the
+ * empty workbench, and one that merely lacks an active tab or content kind
+ * shows not found too.
  */
 export function EditorGroup({
   group,
@@ -132,9 +133,11 @@ export function EditorGroup({
       onPointerDownCapture={() => useTabStore.getState().focusGroup(group.id)}
     >
       <TabStrip group={group} trailing={trailing} />
-      {group.entries.length === 0 ? (
+      {notFound ? (
+        <NotFound variant="link" className="bg-editor" />
+      ) : group.entries.length === 0 ? (
         <EmptyEditor />
-      ) : notFound || !entry || !Content ? (
+      ) : !entry || !Content ? (
         <NotFound variant="link" className="bg-editor" />
       ) : (
         // Keyed by the tab: content never has to handle its artifact changing under it.

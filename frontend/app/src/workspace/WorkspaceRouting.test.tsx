@@ -163,6 +163,13 @@ describe("workspace page routing", () => {
     expect(router.state.location.pathname).toBe("/projects/A/overview")
   })
 
+  it("shows not found for an unknown subpath in a project with no tabs", async () => {
+    const router = renderAt("/projects/A/no-such-tab", true)
+
+    expect(await screen.findByText(/not found/i)).toBeVisible()
+    expect(router.state.location.pathname).toBe("/projects/A/no-such-tab")
+  })
+
   it("opens a run URL as a tab beside an open network tab, and back restores the network", async () => {
     fetchStub.route("/api/v1/runs/r1", {
       ...RUN_DETAIL,

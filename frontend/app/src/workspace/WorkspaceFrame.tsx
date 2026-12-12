@@ -3,7 +3,8 @@
  * anything open and whether the chat is showing, all rendered from one stable
  * tree so switching layouts never remounts the chat. An empty editor in an untouched
  * project hands the whole frame to the chat, full width - there is nothing else
- * to look at yet. Once a tab is open, or the project has any content, the frame
+ * to look at yet - unless the URL is unresolvable, which the editor area shows
+ * as not found beside the chat. Once a tab is open, or the project has any content, the frame
  * splits the editor and the chat side by side (draggable, remembered per
  * session), or shows the editor alone when the chat is closed. On mobile there
  * is never a split. The chat toggle swaps the whole frame between the editor
