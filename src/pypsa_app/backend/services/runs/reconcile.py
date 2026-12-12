@@ -52,7 +52,7 @@ def _sweep_stuck(db: Session) -> _Swept:
     """Fail queue-aged and over-long rows through ``transition``, one transaction."""
     out = _Swept([], [])
 
-    candidates: list[tuple[Run, RunStatus, str, bool]] = []
+    candidates: list[tuple[uuid.UUID, RunStatus, str, bool]] = []
     if not live_worker_exists(db, "run"):
         queue_cutoff = db_now(-timedelta(seconds=settings.run_max_queue_age))
         unserved = exists().where(
@@ -62,9 +62,9 @@ def _sweep_stuck(db: Session) -> _Swept:
             or_(Job.claimed_by.is_(None), Job.lease_until <= db_now()),
         )
         candidates += [
-            (row, RunStatus.QUEUED, REASON_NO_WORKER, False)
-            for row in db.scalars(
-                select(Run).where(
+            (run_id, RunStatus.QUEUED, REASON_NO_WORKER, False)
+            for run_id in db.scalars(
+                select(Run.id).where(
                     Run.status == RunStatus.QUEUED,
                     Run.created_at < queue_cutoff,
                     unserved,
@@ -73,16 +73,15 @@ def _sweep_stuck(db: Session) -> _Swept:
         ]
     duration_cutoff = db_now(-timedelta(seconds=settings.run_max_duration))
     candidates += [
-        (row, RunStatus.RUNNING, REASON_TIMED_OUT, True)
-        for row in db.scalars(
-            select(Run).where(
+        (run_id, RunStatus.RUNNING, REASON_TIMED_OUT, True)
+        for run_id in db.scalars(
+            select(Run.id).where(
                 Run.status == RunStatus.RUNNING,
                 Run.started_at < duration_cutoff,
             )
         )
     ]
-    for row, only_from, reason, stop in candidates:
-        run_id = row.id
+    for run_id, only_from, reason, stop in candidates:
         won = transition(
             db, run_id, RunStatus.FAILED, reason=reason, only_from=only_from
         )
