@@ -1832,11 +1832,13 @@ class Settings(BaseSettings):
         self.__pydantic_fields_set__.discard(name)
 
     def _check_local_file_host(self) -> None:
+        # The default links name localhost, which a browser resolves to
+        # 127.0.0.1 or ::1 only: any other bind needs its own URL.
         bind = (self.bind_host or "").strip().lower().strip("[]")
-        if bind and not _is_loopback_host(bind) and not self.file_host_url:
+        if bind and bind not in FILE_HOST_LOOPBACK_NAMES and not self.file_host_url:
             msg = (
-                f"FILE_HOST_URL is required when BIND_HOST={bind} is reachable "
-                "beyond this machine, set it to the file host's public URL"
+                f"FILE_HOST_URL is required when BIND_HOST={bind}, the default "
+                "file links name localhost; set it to a URL that reaches the bind"
             )
             raise ValueError(msg)
 

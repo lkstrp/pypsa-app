@@ -647,9 +647,16 @@ def test_server_accepts_a_32_character_file_host_secret() -> None:
     assert Settings(**server_kwargs(file_host_keys=keys)).file_host_keys
 
 
-def test_loopback_ip_bind_needs_no_file_host_url() -> None:
-    Settings(mode="local", bind_host="127.0.0.2")
+def test_a_default_loopback_bind_needs_no_file_host_url() -> None:
+    Settings(mode="local", bind_host="127.0.0.1")
     Settings(mode="local", bind_host="::1")
+    Settings(mode="local", bind_host="localhost")
+
+
+def test_a_bind_localhost_links_cannot_reach_needs_file_host_url() -> None:
+    # Links name *.localhost, which browsers resolve to 127.0.0.1/::1, not the bind.
+    with pytest.raises(ValidationError, match="FILE_HOST_URL"):
+        Settings(mode="local", bind_host="127.0.0.2", app_port=8000)
 
 
 @pytest.mark.parametrize("kid", ["2026.12", "", "a b", "k/1"])
