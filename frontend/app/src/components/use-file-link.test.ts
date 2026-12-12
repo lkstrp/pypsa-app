@@ -1,20 +1,32 @@
 import { act, renderHook } from "@testing-library/react"
-import { afterEach, expect, it, vi } from "vitest"
-import { followLink, type LinkError } from "@/lib/api/project-files"
+import { beforeEach, expect, it, vi } from "vitest"
+import { stubFetch } from "@/test/query-harness"
 import { useFileLink } from "./use-file-link"
 
-vi.mock("@/lib/api/project-files", async (orig) => ({
-  ...(await orig<typeof import("@/lib/api/project-files")>()),
-  followLink: vi.fn(),
-}))
-const follow = vi.mocked(followLink)
-afterEach(() => vi.resetAllMocks())
+const LINKS = "/api/v1/projects/p1/files/links"
+const LINK = {
+  url: "https://f.test/t/x",
+  expires_at: "2030-01-01T00:00:00Z",
+  digest: null,
+  size: 1,
+}
+const DOWN = { path: "a.csv", status: 503, code: null, detail: "down" }
+
+beforeEach(() => {
+  // jsdom cannot download, so the browser hand-off is a no-op.
+  vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {})
+})
 
 it("a slow failed first click does not overwrite a later successful one", async () => {
-  let failFirst!: (e: LinkError) => void
-  follow
-    .mockImplementationOnce(() => new Promise((r) => (failFirst = r)))
-    .mockResolvedValueOnce(null)
+  const http = stubFetch()
+  let failFirst!: () => void
+  const firstAnswer = new Promise<void>((r) => (failFirst = r))
+  let calls = 0
+  http.route(LINKS, async () => {
+    if (++calls > 1) return { items: [LINK] }
+    await firstAnswer
+    return { items: [DOWN] }
+  })
   const { result } = renderHook(() => useFileLink("p1"))
   let first!: Promise<void>
   act(() => {
@@ -22,8 +34,9 @@ it("a slow failed first click does not overwrite a later successful one", async 
   })
   await act(() => result.current.open("a.csv", { as: "download" }))
   await act(async () => {
-    failFirst({ path: "a.csv", status: 503, code: null, detail: "down" })
+    failFirst()
     await first
   })
+  expect(calls).toBe(2)
   expect(result.current.error).toBeNull()
 })

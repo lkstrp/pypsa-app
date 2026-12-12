@@ -204,10 +204,7 @@ def test_a_directory_is_422_for_a_single_file_link(local) -> None:
 def zip_of(app: FastAPI, project: Project, **item: Any) -> tuple[dict[str, Any], Any]:
     out = one(app, project, **{"as": "zip"}, **item)
     assert "url" in out, out
-    res = follow(
-        file_host_client(None if current().is_local else current().file_host_url),
-        out["url"],
-    )
+    res = follow(file_host_client(app.state.file_host_origin), out["url"])
     assert res.status_code == 200
     return out, zipfile.ZipFile(io.BytesIO(res.content))
 

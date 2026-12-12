@@ -18,6 +18,7 @@ from recordstats import (
 __all__ = [
     "KINDS",
     "RECORDSTATS_STATUS",
+    "BadGatewayError",
     "BlobCorruptError",
     "BudgetExhaustedError",
     "ConflictError",
@@ -164,6 +165,12 @@ class UnavailableError(DomainError):
     status_code = 503
 
 
+class BadGatewayError(DomainError):
+    """A store the request reads from answered with broken data."""
+
+    status_code = 502
+
+
 KINDS: tuple[type[DomainError], ...] = (
     UnauthenticatedError,
     ForbiddenError,
@@ -175,6 +182,7 @@ KINDS: tuple[type[DomainError], ...] = (
     UnprocessableError,
     TooManyRequestsError,
     UnavailableError,
+    BadGatewayError,
 )
 
 
@@ -197,10 +205,9 @@ class RunVersionGoneError(NotFoundError):
         return {"run_id": str(self.run_id)}
 
 
-class BlobCorruptError(DomainError):
+class BlobCorruptError(BadGatewayError):
     """Stored bytes do not hash to their digest."""
 
-    status_code = 502
     code = ErrorCode.BLOB_CORRUPT
 
     def __init__(self, detail: str, digest: str) -> None:

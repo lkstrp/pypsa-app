@@ -12,8 +12,13 @@ STATE_COOKIE_NAME = "pypsa_oidc_state"
 STATE_COOKIE_MAX_AGE = 600
 
 
-def cookie_secure(base_url: str) -> bool:
-    """Whether a cookie must be Secure. Off only for localhost dev."""
+def cookie_secure(base_url: str | None) -> bool:
+    """Whether a cookie must be Secure. Off only for localhost dev.
+
+    No `base_url` is a local app served over plain http, so off too.
+    """
+    if not base_url:
+        return False
     is_localhost = urlparse(base_url).hostname in ("localhost", "127.0.0.1", "::1")
     return not is_localhost
 
@@ -30,7 +35,7 @@ def attach_session_cookie[R: Response](response: R, user_id: UUID) -> R:
         key=SESSION_COOKIE_NAME,
         value=session_id,
         httponly=True,
-        secure=cookie_secure(settings.public_base_url),
+        secure=cookie_secure(settings.base_url),
         samesite="lax",
     )
     return response
@@ -42,7 +47,7 @@ def clear_session_cookie[R: Response](response: R) -> R:
         key=SESSION_COOKIE_NAME,
         path="/",
         httponly=True,
-        secure=cookie_secure(settings.public_base_url),
+        secure=cookie_secure(settings.base_url),
         samesite="lax",
     )
     return response
@@ -54,7 +59,7 @@ def attach_state_cookie[R: Response](response: R, state: str) -> R:
         key=STATE_COOKIE_NAME,
         value=state,
         httponly=True,
-        secure=cookie_secure(settings.public_base_url),
+        secure=cookie_secure(settings.base_url),
         samesite="lax",
         max_age=STATE_COOKIE_MAX_AGE,
     )

@@ -11,7 +11,7 @@ BUCKET_SETTINGS: dict[str, Any] = {
     "store_bucket_name": "store",
     "store_bucket_access_key_id": "testing",
     "store_bucket_secret_access_key": "testing",
-    "base_url": "https://app.example.org",
+    "base_url": "http://localhost:5173",
     "file_host_url": "https://usercontent.example.net",
     "file_host_keys": [
         {"kid": "k1", "secret": "test-file-host-secret-0123456789abcdef"}
