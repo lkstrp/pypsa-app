@@ -88,4 +88,21 @@ describe("useFileImages", () => {
     expect(result.current.srcs.get("a.png")).toBe("https://a/1")
     expect(result.current.retries.get("a.png")).toBe(1)
   })
+
+  it("an obsolete mint of a removed-and-restored path does not overwrite the newer one", async () => {
+    let releaseA!: () => void
+    mint
+      .mockImplementationOnce(
+        () => new Promise((res) => (releaseA = () => res([link("https://a/old")]))),
+      )
+      .mockResolvedValueOnce([link("https://a/new")])
+    const { result, rerender } = renderHook(({ paths }) => useFileImages("p1", paths), {
+      initialProps: { paths: ["a.png"] },
+    })
+    rerender({ paths: [] })
+    rerender({ paths: ["a.png"] })
+    await waitFor(() => expect(result.current.srcs.get("a.png")).toBe("https://a/new"))
+    await act(async () => releaseA())
+    expect(result.current.srcs.get("a.png")).toBe("https://a/new")
+  })
 })
