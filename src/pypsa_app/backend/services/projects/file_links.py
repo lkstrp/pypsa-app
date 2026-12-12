@@ -20,6 +20,7 @@ from pypsa_app.backend.bucket import bucket
 from pypsa_app.backend.errors import (
     BlobGoneError,
     DomainError,
+    ForbiddenError,
     NotFoundError,
     PayloadTooLargeError,
     RunVersionGoneError,
@@ -176,6 +177,33 @@ class _WalkState:
         ):
             return str(entry[3])
         return None
+
+
+def _check_snapshot_path(path: str) -> None:
+    """Refuse a path a snapshot lookup must not take: escapes and hidden segments.
+
+    A version or settled run is read from its rows, so the current workdir, which
+    may have changed since, takes no part in the check.
+    """
+    parts = path.split("/")
+    if path.startswith("/") or ".." in parts:
+        msg = "Access denied: Path outside allowed directory"
+        raise ForbiddenError(msg)
+    if any(part.startswith(".") and part != "." for part in parts):
+        msg = f"File not found: {posixpath.basename(path)}"
+        raise NotFoundError(msg)
+
+
+async def _check_path(db: Session, project: Project, path: str, at: At) -> None:
+    """Refuses escapes and dot segments before any lookup.
+
+    A current file is resolved against the workdir. A snapshot is not, so a folder
+    that left the project since the version is still reachable there.
+    """
+    if _settled(db, project, at) is None:
+        await asyncio.to_thread(resolve_visible, project, path, must_exist=False)
+    else:
+        _check_snapshot_path(path)
 
 
 def _is_directory(project: Project, path: str) -> bool:
@@ -387,9 +415,8 @@ async def _mint_item(
     current_run: str | None,
     walk: _WalkState,
 ) -> LinkResult:
-    # Refuses escapes and dot segments before any lookup.
-    await asyncio.to_thread(resolve_visible, project, item.path, must_exist=False)
     at = parse_at(item.at)
+    await _check_path(db, project, item.path, at)
     if item.as_ == "zip":
         claims, total = await _mint_zip(
             db, project, item, at, now=now, current_run=current_run, walk=walk
@@ -583,8 +610,7 @@ async def list_files(
     project = auth.model
     here = files.normalize(path)
     point = parse_at(at)
-    # Refuses escapes and dot segments before any lookup.
-    await asyncio.to_thread(resolve_visible, project, here, must_exist=False)
+    await _check_path(db, project, here, point)
     settled = _settled(db, project, point)
     if settled is not None:
         return ProjectFilesListing(

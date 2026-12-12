@@ -754,3 +754,37 @@ def test_a_zipped_file_keeps_the_mode_of_its_one_stat(local) -> None:
     _out, zf = zip_of(app, project, path="d")
 
     assert zf.getinfo("d/run.sh").external_attr >> 16 & 0o777 == 0o755
+
+
+def test_a_version_is_linked_though_the_current_folder_left_the_project(
+    local, tmp_path: Path
+) -> None:
+    db, project, app = local
+    settings_override(mode="server")
+    add_snapshot(db, project, {"d/a.txt": b"old"}, version=1)
+    (tmp_path / "elsewhere").mkdir()
+    (project_dir(project) / "d").symlink_to(tmp_path / "elsewhere")
+
+    out = one(app, project, path="d/a.txt", at="v1")
+    listed = TestClient(app).get(f"/projects/{project.id}/files", params={"at": "v1"})
+
+    assert "url" in out, out
+    assert listed.status_code == 200, listed.text
+
+
+@pytest.mark.parametrize(
+    "path", ["../d/a.txt", "d/../d/a.txt", "/d/a.txt", ".h/a.txt", "d/.h/a.txt"]
+)
+def test_a_version_link_still_refuses_unsafe_paths(local, path: str) -> None:
+    db, project, app = local
+    settings_override(mode="server")
+    add_snapshot(
+        db,
+        project,
+        {"d/a.txt": b"old", ".h/a.txt": b"h", "d/.h/a.txt": b"h"},
+        version=1,
+    )
+
+    out = one(app, project, path=path, at="v1")
+
+    assert "url" not in out, out
