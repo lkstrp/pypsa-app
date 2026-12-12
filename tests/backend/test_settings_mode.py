@@ -506,7 +506,7 @@ def test_tool_call_budget_has_a_floor() -> None:
 
 # --- file host ---------------------------------------------------------------
 
-KEYS = [{"kid": "k1", "secret": "s1" * 8}, {"kid": "k2", "secret": "s2" * 8}]
+KEYS = [{"kid": "k1", "secret": "s1" * 16}, {"kid": "k2", "secret": "s2" * 16}]
 
 
 def test_file_host_fields_carry_valid_scopes() -> None:
@@ -608,7 +608,7 @@ def test_keyring_signs_with_the_first_key() -> None:
     s = Settings(**server_kwargs(file_host_keys=KEYS))
     ring = s.file_host_keyring
     assert [k.kid for k in ring] == ["k1", "k2"]
-    assert ring[0].secret.get_secret_value() == "s1" * 8
+    assert ring[0].secret.get_secret_value() == "s1" * 16
 
 
 def test_local_mode_without_keys_gets_one_stable_random_key() -> None:
@@ -620,5 +620,28 @@ def test_local_mode_without_keys_gets_one_stable_random_key() -> None:
 def test_file_host_keys_parse_from_json_in_the_environment(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setenv("FILE_HOST_KEYS", '[{"kid": "e1", "secret": "abc"}]')
+    monkeypatch.setenv(
+        "FILE_HOST_KEYS",
+        '[{"kid": "e1", "secret": "abcdefghij0123456789abcdefghij012"}]',
+    )
     assert Settings().file_host_keyring[0].kid == "e1"
+
+
+@pytest.mark.parametrize(
+    "secret",
+    [
+        "changeme",
+        "dev-file-host-secret-not-for-production",
+        "short-secret",
+        "x" * 31,
+    ],
+)
+def test_server_rejects_placeholder_or_weak_file_host_secrets(secret: str) -> None:
+    keys = [{"kid": "k1", "secret": secret}]
+    with pytest.raises(ValueError, match="FILE_HOST_KEYS"):
+        Settings(**server_kwargs(file_host_keys=keys))
+
+
+def test_server_accepts_a_32_character_file_host_secret() -> None:
+    keys = [{"kid": "k1", "secret": "x" * 32}]
+    assert Settings(**server_kwargs(file_host_keys=keys)).file_host_keys

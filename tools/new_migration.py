@@ -41,7 +41,9 @@ _DUMMY_BUCKET: dict[str, object] = {
     "store_bucket_secret_access_key": "dummy",
     "base_url": "https://app.example.invalid",
     "file_host_url": "https://usercontent.example.net",
-    "file_host_keys": [{"kid": "dummy", "secret": "dummy"}],
+    "file_host_keys": [
+        {"kid": "dummy", "secret": "dummy-migration-secret-0123456789abcdef"}
+    ],
 }
 _DEFAULT_VERSIONS_DIR = _REPO_ROOT / "src/pypsa_app/backend/alembic/versions"
 

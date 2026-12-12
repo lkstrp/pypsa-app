@@ -159,6 +159,11 @@ class FileHostKey(BaseModel):
 
 
 FILE_HOST_DEFAULT_PORT = 8001
+FILE_HOST_MIN_SECRET_LENGTH = 32
+# Secrets that ship in examples and dev defaults, publicly known.
+FILE_HOST_PLACEHOLDER_SECRETS = frozenset(
+    {"changeme", "dev-file-host-secret-not-for-production"}
+)
 FILE_HOST_DATA_HOSTS = (
     "cdn.plot.ly",
     # folium: Leaflet's marker icons, resolved at runtime beside leaflet.css.
@@ -510,10 +515,13 @@ class Settings(BaseSettings):
         description=(
             "Link signing keys as a JSON list of {kid, secret} objects. The "
             "first key signs, all of them verify, so a rotation lists the new "
-            "key first. Required in server mode. Local mode without keys "
-            "signs with a random key per process."
+            "key first. Required in server mode, where each secret needs at "
+            "least 32 characters and may not be a placeholder: generate one "
+            "with python -c 'import secrets; print(secrets.token_urlsafe(32))'. "
+            "Local mode without keys signs with a random key per process."
         ),
         json_schema_extra={
+            "example": '[{"kid": "k1", "secret": "<generated secret>"}]',
             "secret": True,
             "scope": "both",
             "editable": "boot",
@@ -1829,6 +1837,19 @@ class Settings(BaseSettings):
         if not self.file_host_keys:
             msg = "FILE_HOST_KEYS is required in MODE=server"
             raise ValueError(msg)
+        for key in self.file_host_keys:
+            secret = key.secret.get_secret_value()
+            if (
+                secret.lower() in FILE_HOST_PLACEHOLDER_SECRETS
+                or len(secret) < FILE_HOST_MIN_SECRET_LENGTH
+            ):
+                msg = (
+                    f"FILE_HOST_KEYS key {key.kid!r} is a placeholder or shorter "
+                    f"than {FILE_HOST_MIN_SECRET_LENGTH} characters; generate one "
+                    "with python -c 'import secrets; "
+                    "print(secrets.token_urlsafe(32))'"
+                )
+                raise ValueError(msg)
         app_host = (urllib.parse.urlparse(self.base_url).hostname or "").lower()
         file_host = (urllib.parse.urlparse(self.file_host_url).hostname or "").lower()
         if not file_host:

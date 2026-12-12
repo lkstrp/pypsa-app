@@ -23,6 +23,10 @@ from runner.exechost.settings import ExecHostSettings, VmSettings
 ROOT = Path(__file__).parent.parent
 logger = logging.getLogger(__name__)
 
+# Fields rendered commented even though their example is a value: it is a
+# placeholder the operator must replace (a weak one is refused at boot).
+ALWAYS_COMMENTED = frozenset({"file_host_keys"})
+
 # Fields rendered uncommented with this fixed value instead of the code
 # default, so the generated env example actually boots server mode.
 SERVER_TEMPLATE: dict[str, str] = {
@@ -30,7 +34,6 @@ SERVER_TEMPLATE: dict[str, str] = {
     "app_port": "8000",
     "base_url": "https://pypsa.example.com",
     "file_host_url": "https://pypsa-usercontent.example.net",
-    "file_host_keys": '[{"kid": "k1", "secret": "changeme"}]',
     "data_dir": "/var/lib/pypsa-app",
     "database_url": "postgresql://pypsa_app:changeme@localhost:5432/pypsa_app",
     "redis_url": "redis://localhost:6379/0",
@@ -134,7 +137,8 @@ def render_env_field(
         val = format_val(default_for_env(field))
         if val is None:
             val = get_extra(field, "example")
-        prefix = "# " if (force_commented or is_commented(field)) else ""
+        commented = force_commented or is_commented(field)
+        prefix = "# " if commented or field_name in ALWAYS_COMMENTED else ""
     lines += [f"{prefix}{env_name}={val or ''}", ""]
 
 
