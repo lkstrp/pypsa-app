@@ -322,10 +322,13 @@ describe("AppRoutes bare project route", () => {
     })
 
     expect(await screen.findByText(/enable a model/i)).toBeInTheDocument()
-    expect(screen.queryByRole("heading", { name: "Acme" })).not.toBeInTheDocument()
-    expect(screen.queryByText("https://github.com/PyPSA/pypsa-eur")).not.toBeInTheDocument()
-    expect(screen.queryByRole("button", { name: "Import network" })).not.toBeInTheDocument()
-    expect(screen.queryByRole("button", { name: "Start chat" })).not.toBeInTheDocument()
+    // The explorer lists the contents with its own "Import network"; wait for it, then check the frame.
+    await screen.findByRole("button", { name: "Import network" })
+    const frame = within(document.querySelector<HTMLElement>('[data-slot="sidebar-inset"]')!)
+    expect(frame.queryByRole("heading", { name: "Acme" })).not.toBeInTheDocument()
+    expect(frame.queryByText("https://github.com/PyPSA/pypsa-eur")).not.toBeInTheDocument()
+    expect(frame.queryByRole("button", { name: "Import network" })).not.toBeInTheDocument()
+    expect(frame.queryByRole("button", { name: "Start chat" })).not.toBeInTheDocument()
   })
 
   it("keeps a half-typed message in the workspace composer across opening and closing Settings", async () => {
