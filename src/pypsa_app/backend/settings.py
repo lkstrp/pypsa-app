@@ -1305,6 +1305,13 @@ class Settings(BaseSettings):
                 f"http://localhost:{self.app_port}",
                 f"http://127.0.0.1:{self.app_port}",
             ]
+            # The CLI opens the app on its bind host, so that origin embeds too.
+            bind = (self.bind_host or "").strip().lower()
+            if bind and not bind.startswith("[") and ":" in bind:
+                bind = f"[{bind}]"
+            bind_origin = f"http://{bind}:{self.app_port}"
+            if bind and bind not in WILDCARD_HOSTS and bind_origin not in origins:
+                origins.append(bind_origin)
         return origins
 
     @property

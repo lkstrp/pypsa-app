@@ -664,3 +664,20 @@ def test_file_host_key_kid_accepts_word_characters() -> None:
         {"kid": "dev_2026-12", "secret": "y" * 32},
     ]
     assert len(Settings(file_host_keys=keys).file_host_keys) == 2
+
+
+def test_a_loopback_bind_is_an_allowed_app_origin() -> None:
+    s = Settings(
+        mode="local",
+        bind_host="127.0.0.2",
+        app_port=8000,
+        file_host_url="http://files.localhost:8001",
+    )
+    assert "http://127.0.0.2:8000" in s.app_origins
+    assert "http://localhost:8000" in s.app_origins
+    v6 = Settings(
+        mode="local",
+        bind_host="::1",
+        app_port=8000,
+    )
+    assert "http://[::1]:8000" in v6.app_origins
