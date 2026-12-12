@@ -24,7 +24,9 @@ from tests.integration.helpers import (
     cache_outcome,
     create_session,
     ensure_workflow,
+    list_project_files,
     poll_run,
+    read_project_file,
     rule_cached_count,
     run_jobs,
     run_turn,
@@ -138,41 +140,27 @@ def test_round_trip_and_rerun_are_both_clean(
     assert body["jobs_finished"] is not None, missing
     assert body["total_job_count"] == body["jobs_finished"] >= 1, body
 
-    listing = api.get(
-        f"/api/v1/projects/{project['id']}/workdir", params={"path": "results"}
-    )
-    assert listing.status_code == 200, listing.text
-    paths = [entry["path"] for entry in listing.json()["entries"]]
+    paths = list_project_files(api, project, "results")
     assert "results/output.txt" in paths, paths
     assert "results/samples" in paths, paths
 
-    root_listing = api.get(f"/api/v1/projects/{project['id']}/workdir")
-    assert root_listing.status_code == 200, root_listing.text
-    root_paths = [entry["path"] for entry in root_listing.json()["entries"]]
+    root_paths = list_project_files(api, project)
     assert "results" in root_paths, root_paths
     assert "logs" in root_paths, root_paths
 
     # The listing is one level deep, so the samples themselves need their own
     # directory's listing rather than turning up under "results" directly.
-    samples_listing = api.get(
-        f"/api/v1/projects/{project['id']}/workdir",
-        params={"path": "results/samples"},
-    )
-    assert samples_listing.status_code == 200, samples_listing.text
-    sample_paths = [entry["path"] for entry in samples_listing.json()["entries"]]
+    sample_paths = list_project_files(api, project, "results/samples")
     assert "results/samples/a.txt" in sample_paths, sample_paths
     assert "results/samples/b.txt" in sample_paths, sample_paths
 
-    content = api.get(
-        f"/api/v1/projects/{project['id']}/workdir/results/output.txt",
-        params={"format": "text"},
-    )
+    content = read_project_file(api, project, "results/output.txt")
     assert content.status_code == 200, content.text
     assert "fixture workflow ok" in content.text, content.text
 
     # Opening a result file through the API returns its bytes, fetched from the
     # bucket when the hub holds the row lazily.
-    raw = api.get(f"/api/v1/projects/{project['id']}/workdir/results/output.txt")
+    raw = read_project_file(api, project, "results/output.txt", as_="download")
     assert raw.status_code == 200, raw.text
     assert b"fixture workflow ok" in raw.content, raw.content[:200]
 
@@ -415,10 +403,7 @@ def test_a_second_project_hits_the_shared_step_in_the_cluster_tier(
             ["fixture workflow: shared step", "fixture workflow: shared run step"],
             strict=True,
         ):
-            content = api.get(
-                f"/api/v1/projects/{second_project['id']}/workdir/{output}",
-                params={"format": "text"},
-            )
+            content = read_project_file(api, second_project, output)
             assert content.status_code == 200, content.text
             assert text in content.text, content.text
     finally:

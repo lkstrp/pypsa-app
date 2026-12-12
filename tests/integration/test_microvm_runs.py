@@ -24,6 +24,7 @@ from tests.integration.helpers import (
     TERMINAL,
     ensure_workflow,
     poll_run,
+    read_project_file,
     submit_run,
     submit_run_once_published,
 )
@@ -73,10 +74,7 @@ def test_network_probe_reaches_only_the_public_control(
     status = poll_run(api, run["id"], until=TERMINAL, timeout=RUN_TIMEOUT)
     assert status == "COMPLETED", status
 
-    content = api.get(
-        f"/api/v1/projects/{project['id']}/workdir/results/network-probe.txt",
-        params={"format": "text"},
-    )
+    content = read_project_file(api, project, "results/network-probe.txt")
     assert content.status_code == 200, content.text
 
     lines = [line for line in content.text.splitlines() if line.strip()]
@@ -176,10 +174,7 @@ def test_two_concurrent_runs_share_the_pixi_and_snakemake_locks(
             for job in build_shared_jobs:
                 assert job["cache"] in {"HIT", "STORED"}, jobs_body
 
-            content = api.get(
-                f"/api/v1/projects/{proj['id']}/workdir/results/output.txt",
-                params={"format": "text"},
-            )
+            content = read_project_file(api, proj, "results/output.txt")
             assert content.status_code == 200, content.text
             assert "fixture workflow ok" in content.text, content.text
     finally:
