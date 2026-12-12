@@ -65,8 +65,16 @@ def add_spa_routes(app: FastAPI) -> None:
         """SPA fallback, client-side routes get index.html and real files get served."""
         if full_path.startswith(SPA_EXCLUDED_PREFIXES):
             return PlainTextResponse("Not found", status_code=404)
-        candidate = (SPA_DIR / full_path).resolve()
-        if candidate.is_file() and candidate.is_relative_to(SPA_DIR.resolve()):
+        try:
+            candidate = (SPA_DIR / full_path).resolve()
+        except ValueError:
+            # A decoded NUL byte has no file on disk; it is a client route.
+            candidate = None
+        if (
+            candidate is not None
+            and candidate.is_file()
+            and candidate.is_relative_to(SPA_DIR.resolve())
+        ):
             return FileResponse(candidate)
         if not SPA_INDEX.exists():
             return missing_build_response()
