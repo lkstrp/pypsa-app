@@ -20,7 +20,7 @@ import time
 from dataclasses import dataclass
 from functools import partial
 from pathlib import Path, PurePosixPath
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Any, Literal, NoReturn
 
 import yaml
 
@@ -39,7 +39,7 @@ from runner.transports.site_sweep import (
 from runner.transports.ssh import DEFAULT_RUN_TIMEOUT, PROBE_TIMEOUT
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Collection, Iterable
+    from collections.abc import Callable, Collection, Iterable, Sequence
 
     from runner.models import JobCreate, UsageSample
     from runner.transports.site_sweep import SweepReport
@@ -51,8 +51,10 @@ __all__ = [
     "SYSTEM_PROFILE_ROOT",
     "ProfileError",
     "ProfileResources",
+    "PullPlan",
     "SlurmSshTransport",
     "parse_profile_resources",
+    "pull_plan",
 ]
 
 logger = logging.getLogger(__name__)
@@ -161,11 +163,87 @@ def parse_profile_resources(text: str) -> ProfileResources:
     return ProfileResources(partition=found["partition"], account=found["account"])
 
 
+_PROPOSAL = "the cluster's proposal.json"
+
+
 def _require_digests(digests: Iterable[str], source: str) -> None:
     """Raise `TransportError` unless every entry is a well-formed digest."""
     if not all(is_digest(d) for d in digests):
         msg = f"{source} names a malformed hash"
         raise TransportError(msg)
+
+
+@dataclass(frozen=True)
+class PullPlan:
+    """What a pull moves: `pull` the hashes the hub fetches, `site_held` the rest.
+
+    `site_held` maps the hash of each blob left on the cluster to its size.
+    """
+
+    pull: frozenset[str]
+    site_held: dict[str, int]
+
+
+def _refuse(what: str) -> NoReturn:
+    """Raise the `TransportError` of a malformed proposal, naming only `what`."""
+    msg = f"{_PROPOSAL} is malformed: {what}"
+    raise TransportError(msg)
+
+
+def _entries(document: dict[str, Any], key: str) -> list[dict[str, Any]]:
+    """The `key` list of the proposal, refused unless it is a list of objects."""
+    entries = document.get(key)
+    if not isinstance(entries, list):
+        _refuse(f"`{key}` is not a list")
+    if not all(isinstance(entry, dict) for entry in entries):
+        _refuse(f"an entry of `{key}` is not an object")
+    return entries
+
+
+def _require_shape(document: Any) -> None:
+    """Refuse a proposal the pull rules cannot read, never echoing its contents."""
+    if not isinstance(document, dict):
+        _refuse("not a JSON object")
+    for row in _entries(document, "files"):
+        for field in ("hash", "path"):
+            if not isinstance(row.get(field), str):
+                _refuse(f"a file row lacks a string `{field}`")
+    for blob in _entries(document, "blobs"):
+        if not isinstance(blob.get("hash"), str):
+            _refuse("a blob lacks a string `hash`")
+        if "size" not in blob:
+            _refuse("a blob lacks its `size`")
+    bundle = document.get("bundle_hash")
+    if bundle and not isinstance(bundle, str):
+        _refuse("`bundle_hash` is not a string")
+
+
+def pull_plan(document: Any, roots: Sequence[str]) -> PullPlan:
+    """The pull of a cluster proposal, `TransportError` when it is malformed.
+
+    `roots` are the cluster-owned roots: a file row under one stays on the cluster.
+    """
+    _require_shape(document)
+    stripped = [r.strip("/") for r in roots]
+    # Every required hash, not only the proposal's blobs: site.propose omits
+    # a hash the base already holds, which a non-retrieved row may still need.
+    pull = {
+        row["hash"]
+        for row in document["files"]
+        if not matches_any(row["path"], stripped)
+    }
+    if document.get("bundle_hash"):
+        pull.add(document["bundle_hash"])
+    blobs = {b["hash"]: b["size"] for b in document["blobs"]}
+    files = {row["hash"] for row in document["files"]}
+    _require_digests(pull | blobs.keys() | files, _PROPOSAL)
+    # Every retrieved row, not only the new ones: the hub never pulls them.
+    if any("size" not in row for row in document["files"] if row["hash"] not in pull):
+        _refuse("a cluster-held file row lacks its `size`")
+    held = {
+        row["hash"]: row["size"] for row in document["files"] if row["hash"] not in pull
+    }
+    return PullPlan(pull=frozenset(pull), site_held=held)
 
 
 def _object_list(hub_tier: Path, digests: Iterable[str], *, push: bool) -> Path | None:
@@ -621,31 +699,13 @@ class SlurmSshTransport(Transport):
         except ValueError as exc:
             msg = "the cluster's proposal.json is not valid JSON"
             raise TransportError(msg) from exc
-        roots = [r.strip("/") for r in await self._retrieved_roots(workdir)]
-        pull = {
-            row["hash"]
-            for row in document["files"]
-            if not matches_any(row["path"], roots)
-        }
-        if document.get("bundle_hash"):
-            pull.add(document["bundle_hash"])
-        blobs = {b["hash"]: b["size"] for b in document["blobs"]}
-        files = {row["hash"] for row in document["files"]}
-        _require_digests(pull | blobs.keys() | files, "the cluster's proposal.json")
-        # Every required hash, not only the proposal's blobs: site.propose omits
-        # a hash the base already holds, which a non-retrieved row may still need.
-        await self._rsync_objects(hub_tier, pull, push=False)
-        unverified = await asyncio.to_thread(_missing_objects, hub_tier, pull)
+        plan = pull_plan(document, await self._retrieved_roots(workdir))
+        await self._rsync_objects(hub_tier, plan.pull, push=False)
+        unverified = await asyncio.to_thread(_missing_objects, hub_tier, plan.pull)
         if unverified:
             msg = f"the cluster's objects do not hash to their digests: {unverified}"
             raise TransportError(msg)
-        # Every retrieved row, not only the new ones: the hub never pulls them.
-        held = {
-            row["hash"]: row["size"]
-            for row in document["files"]
-            if row["hash"] not in pull
-        }
-        return PulledProposal(document=document, site_held=held)
+        return PulledProposal(document=document, site_held=plan.site_held)
 
     async def mark_delivered(
         self, job_id: str, workdir: str, document: dict[str, Any]
