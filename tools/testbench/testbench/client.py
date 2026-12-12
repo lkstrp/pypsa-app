@@ -614,9 +614,13 @@ class AppClient:
                 return rows
 
     async def has_admin(self) -> bool:
-        """Whether the account may use the admin routes, probed with one row."""
-        response = await self._client.get(
-            route("admin_sessions"), params={"offset": 0, "limit": 1}
+        """Whether the account may use the admin routes, probed with one row.
+
+        A 403 or 404 means no admin rights. A 401 means not logged in: the
+        request logs in again, and a 401 that survives it raises.
+        """
+        response = await self._request(
+            "admin_sessions", params={"offset": 0, "limit": 1}
         )
         if response.status_code in _NO_ADMIN_STATUSES:
             return False
@@ -625,16 +629,16 @@ class AppClient:
 
     async def delete_project(self, project_id: UUID | str) -> None:
         """Delete a project; one already gone is not an error."""
-        response = await self._client.delete(
-            route("project_delete", project_id=str(project_id))
+        response = await self._request(
+            "project_delete", path_params={"project_id": str(project_id)}
         )
         if response.status_code != HTTPStatus.NOT_FOUND:
             _raise_for_status(response)
 
     async def admin_delete_session(self, session_id: UUID | str) -> None:
         """Delete any user's session; one already gone is not an error."""
-        response = await self._client.delete(
-            route("admin_session_delete", session_id=str(session_id))
+        response = await self._request(
+            "admin_session_delete", path_params={"session_id": str(session_id)}
         )
         if response.status_code != HTTPStatus.NOT_FOUND:
             _raise_for_status(response)

@@ -355,6 +355,26 @@ async def test_eval_sweep_failure_keeps_the_row_for_next_time(
     assert session_id not in fake.sessions
 
 
+async def test_eval_sweep_logs_a_cold_client_in_without_a_service_name(
+    batches: BatchStore,
+) -> None:
+    fake = FakeApp()
+    fake.require_auth = True
+    project_id, session_id = _interview(batches, fake, "old", age_days=10)
+    config = BenchConfig(
+        retention_days=5,
+        app_user="alice",
+        app_email="alice@example.com",
+        app_password="secret",
+    )
+    async with AppClient(config, transport=fake.transport) as client:
+        await run_evals_once(batches, client, config, now=_NOW)
+
+    assert project_id not in fake.projects
+    assert session_id not in fake.sessions
+    assert batches.expired_interviews(_NOW) == []
+
+
 def _auth_config() -> BenchConfig:
     return BenchConfig(
         app_service_name=_SERVICE,

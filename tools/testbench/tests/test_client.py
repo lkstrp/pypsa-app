@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 import json
 from typing import TYPE_CHECKING, Any
 from uuid import UUID, uuid4
@@ -26,6 +27,7 @@ from testbench.config import BenchConfig
 from tests.fake_app import FakeApp, FakeTurn, chart_part, chart_ref_part
 
 if TYPE_CHECKING:
+    from collections.abc import Awaitable, Callable
     from pathlib import Path
 
 
@@ -765,6 +767,75 @@ async def test_admin_sessions_relogs_in_on_401_instead_of_reading_no_admin() -> 
     assert len(rows) == 1
 
 
+async def test_has_admin_logs_in_on_a_cold_client_and_follows_the_account() -> None:
+    fake = FakeApp()
+    fake.require_auth = True
+    async with AppClient(_auth_config(), transport=fake.transport) as client:
+        assert await client.has_admin() is True
+        assert fake.last_request_params["limit"] == "1"
+    fake.admin = False
+    async with AppClient(_auth_config(), transport=fake.transport) as client:
+        assert await client.has_admin() is False
+
+
+async def test_has_admin_logs_in_again_after_an_expired_session() -> None:
+    fake = FakeApp()
+    fake.require_auth = True
+    async with AppClient(_auth_config(), transport=fake.transport) as client:
+        await client.login()
+        before = _logins(fake)
+        fake.expire_session()
+        assert await client.has_admin() is True
+    assert _logins(fake) == before + 1
+
+
+def _seed_project_and_session(fake: FakeApp) -> tuple[UUID, UUID]:
+    # Seeded on the fake directly: creating them through the client would log
+    # in first and hide the cold-client case.
+    project_id, session_id = uuid4(), uuid4()
+    fake.projects.add(project_id)
+    fake.sessions.add(session_id)
+    return project_id, session_id
+
+
+async def test_deletes_log_in_on_a_cold_client() -> None:
+    fake = FakeApp()
+    fake.require_auth = True
+    project_id, session_id = _seed_project_and_session(fake)
+    async with AppClient(_auth_config(), transport=fake.transport) as client:
+        await client.delete_project(project_id)
+        await client.admin_delete_session(session_id)
+    assert project_id not in fake.projects
+    assert session_id not in fake.sessions
+
+
+async def test_deletes_log_in_again_after_an_expired_session() -> None:
+    fake = FakeApp()
+    fake.require_auth = True
+    project_id, session_id = _seed_project_and_session(fake)
+    async with AppClient(_auth_config(), transport=fake.transport) as client:
+        await client.login()
+        fake.expire_session()
+        await client.delete_project(project_id)
+        fake.expire_session()
+        await client.admin_delete_session(session_id)
+    assert project_id not in fake.projects
+    assert session_id not in fake.sessions
+
+
+async def test_has_admin_raises_on_a_wrong_password_instead_of_reading_no_admin() -> (
+    None
+):
+    fake = FakeApp()
+    fake.require_auth = True
+    fake.setup_done = True
+    fake._login = lambda: httpx.Response(401, json={"detail": "Bad credentials"})  # type: ignore[method-assign]
+    async with AppClient(_auth_config(), transport=fake.transport) as client:
+        with pytest.raises(AppError) as excinfo:
+            await client.has_admin()
+    assert excinfo.value.status == 401
+
+
 @pytest.mark.parametrize("status", [403, 404])
 async def test_admin_sessions_is_none_on_403_and_404(status: int) -> None:
     fake = FakeApp()
@@ -809,6 +880,175 @@ async def test_upload_network_resends_the_whole_file_after_a_relogin(
     assert _logins(fake) == before + 1
     assert len(fake.uploads) == 1
     assert payload in fake.last_request_body
+
+
+# Guard: every public client call logs in on its own. A driver seeds the fake
+# through a separate, logged-in client and returns the call to make on a cold
+# one, so a method that skips the request seam meets a 401.
+
+type _Call = Callable[[AppClient], Awaitable[object]]
+type _Driver = Callable[[AppClient, FakeApp, Path], Awaitable[_Call]]
+
+
+async def _seed_session(seed: AppClient, fake: FakeApp) -> UUID:
+    session_id = UUID((await seed.create_session(uuid4(), "s"))["id"])
+    fake.script(session_id, [FakeTurn(text="hello")])
+    return session_id
+
+
+def _on_nothing(call: Callable[[AppClient, Path], Awaitable[object]]) -> _Driver:
+    async def drive(_seed: AppClient, _fake: FakeApp, tmp_path: Path) -> _Call:
+        return lambda c: call(c, tmp_path)
+
+    return drive
+
+
+def _on_session(call: Callable[[AppClient, UUID], Awaitable[object]]) -> _Driver:
+    async def drive(seed: AppClient, fake: FakeApp, _tmp: Path) -> _Call:
+        session_id = await _seed_session(seed, fake)
+        return lambda c: call(c, session_id)
+
+    return drive
+
+
+def _on_project(call: Callable[[AppClient, UUID], Awaitable[object]]) -> _Driver:
+    async def drive(seed: AppClient, _fake: FakeApp, _tmp: Path) -> _Call:
+        project_id = await seed.create_project("p")
+        return lambda c: call(c, project_id)
+
+    return drive
+
+
+def _on_run(call: Callable[[AppClient, UUID], Awaitable[object]]) -> _Driver:
+    async def drive(_seed: AppClient, fake: FakeApp, _tmp: Path) -> _Call:
+        run_id = uuid4()
+        fake.set_run_status(run_id, "success")
+        return lambda c: call(c, run_id)
+
+    return drive
+
+
+def _on_report(call: Callable[[AppClient, UUID], Awaitable[object]]) -> _Driver:
+    async def drive(seed: AppClient, _fake: FakeApp, _tmp: Path) -> _Call:
+        report_id = UUID((await seed.create_report(uuid4(), "r", "# v1\n"))["id"])
+        return lambda c: call(c, report_id)
+
+    return drive
+
+
+def _network_file(tmp_path: Path) -> Path:
+    network = tmp_path / "net.nc"
+    network.write_bytes(b"\x89HDF-fake")
+    return network
+
+
+async def _stream_one_frame(client: AppClient, session_id: UUID) -> object:
+    async with client.stream_session(session_id) as frames:
+        await client.post_message(session_id, "hi")
+        return await anext(frames)
+
+
+async def _drive_wait_for_turn(seed: AppClient, fake: FakeApp, _tmp: Path) -> _Call:
+    session_id = await _seed_session(seed, fake)
+    message_id = await seed.post_message(session_id, "hi")
+    return lambda c: c.wait_for_turn(session_id, message_id)
+
+
+async def _drive_wait_for_resume(seed: AppClient, fake: FakeApp, _tmp: Path) -> _Call:
+    session_id = UUID((await seed.create_session(uuid4(), "s"))["id"])
+    fake.release_resume(
+        session_id, FakeTurn(text="r", event="Bundle verdict: pass (submission 1)")
+    )
+    return lambda c: c.wait_for_resume(session_id, set())
+
+
+async def _drive_wait_network(seed: AppClient, _fake: FakeApp, tmp_path: Path) -> _Call:
+    project_id = uuid4()
+    await seed.upload_network(project_id, _network_file(tmp_path))
+    return lambda c: c.wait_network(project_id, "net")
+
+
+async def _drive_board(_seed: AppClient, fake: FakeApp, _tmp: Path) -> _Call:
+    fake.set_board("network", "n.nc", [("e1", "dispatch", "Dispatch")])
+    return lambda c: c.board(uuid4(), "network", "n.nc")
+
+
+_DRIVERS: dict[str, _Driver] = {
+    "create_project": _on_nothing(lambda c, _: c.create_project("p")),
+    "ensure_workflow": _on_project(lambda c, p: c.ensure_workflow(p)),
+    "create_session": _on_nothing(lambda c, _: c.create_session(uuid4(), "s")),
+    "post_message": _on_session(lambda c, s: c.post_message(s, "hi")),
+    "fork_session": _on_session(lambda c, s: c.fork_session(s, uuid4())),
+    "session_cost": _on_session(lambda c, s: c.session_cost(s)),
+    "session_view": _on_session(lambda c, s: c.session_view(s)),
+    "stream_session": _on_session(_stream_one_frame),
+    "messages": _on_session(lambda c, s: c.messages(s)),
+    "live_message_id": _on_session(lambda c, s: c.live_message_id(s)),
+    "wait_for_turn": _drive_wait_for_turn,
+    "send": _on_session(lambda c, s: c.send(s, "hi")),
+    "list_sessions": _on_nothing(lambda c, _: c.list_sessions()),
+    "admin_sessions": _on_nothing(lambda c, _: c.admin_sessions()),
+    "has_admin": _on_nothing(lambda c, _: c.has_admin()),
+    "delete_project": _on_project(lambda c, p: c.delete_project(p)),
+    "admin_delete_session": _on_session(lambda c, s: c.admin_delete_session(s)),
+    "wait_for_resume": _drive_wait_for_resume,
+    "message_ids": _on_session(lambda c, s: c.message_ids(s)),
+    "study": _on_session(lambda c, s: c.study(s)),
+    "topics": _on_project(lambda c, p: c.topics(p)),
+    "report": _on_report(lambda c, r: c.report(str(r))),
+    "board": _drive_board,
+    "create_report": _on_nothing(lambda c, _: c.create_report(uuid4(), "r", "# r\n")),
+    "update_report": _on_report(lambda c, r: c.update_report(r, "r", "# v2\n")),
+    "upload_network": _on_nothing(
+        lambda c, t: c.upload_network(uuid4(), _network_file(t))
+    ),
+    "wait_network": _drive_wait_network,
+    "configure_assistant": _on_nothing(
+        lambda c, _: c.configure_assistant("http://llm", "key", ["gpt-test"])
+    ),
+    "run": _on_run(lambda c, r: c.run(str(r))),
+    "run_cost": _on_run(lambda c, r: c.run_cost(r)),
+    "run_status": _on_run(lambda c, r: c.run_status(r)),
+    "run_config": _on_run(lambda c, r: c.run_config(r)),
+    "list_projects": _on_nothing(lambda c, _: c.list_projects()),
+    "version": _on_nothing(lambda c, _: c.version()),
+}
+
+# Public calls the fake cannot serve yet, each with the reason.
+_UNDRIVEN: dict[str, str] = {
+    "cancel_run": "FakeApp has no run cancel route",
+}
+
+
+def test_every_public_client_call_has_a_cold_client_driver() -> None:
+    public = {
+        name
+        for name, member in inspect.getmembers(AppClient, inspect.isfunction)
+        if not name.startswith("_") and name != "login"
+    }
+    assert public == set(_DRIVERS) | set(_UNDRIVEN)
+    assert not set(_DRIVERS) & set(_UNDRIVEN)
+
+
+@pytest.mark.parametrize("name", sorted(_DRIVERS))
+async def test_every_public_client_call_logs_in_from_a_cold_client(
+    name: str, tmp_path: Path
+) -> None:
+    fake = FakeApp()
+    fake.require_auth = True
+    fake.setup_done = True
+    async with AppClient(_auth_config(), transport=fake.transport) as seed:
+        call = await _DRIVERS[name](seed, fake, tmp_path)
+    fake.calls.clear()
+    async with AppClient(_auth_config(), transport=fake.transport) as client:
+        await call(client)
+    if name == "version":
+        assert ("POST", "/api/v1/auth/login") not in fake.calls
+    else:
+        assert fake.calls[:2] == [
+            ("POST", "/api/v1/auth/setup"),
+            ("POST", "/api/v1/auth/login"),
+        ]
 
 
 def test_cost_of_reads_the_cost_block_and_converts_to_eur() -> None:
