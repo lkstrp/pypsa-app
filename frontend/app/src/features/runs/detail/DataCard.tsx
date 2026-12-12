@@ -16,7 +16,7 @@ import { Button } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
 import { LinkErrorNotice } from "@/components/references/file-link"
 import { useFileLink } from "@/components/use-file-link"
-import type { LinkError } from "@/lib/api/project-files"
+import { isRunVersionGone, type LinkError } from "@/lib/api/project-files"
 import { formatBytes } from "@/lib/format"
 import { tabHref } from "@/workspace"
 import { baseName, dirName, type DataFile, type FileKind } from "./data-card-model"
@@ -58,6 +58,8 @@ function Slot({ file }: { file: DataFile }) {
     </div>
   )
 }
+
+const NOTICE_CLASS = "relative z-raised rounded-none border-0 bg-transparent px-2.5 py-1 text-panel"
 
 export function DataCard({
   file,
@@ -131,16 +133,21 @@ export function DataCard({
           </Badge>
         )}
       </div>
-      {(link.error ?? goneError) && (
+      {goneError && (
         <LinkErrorNotice
-          error={(link.error ?? goneError)!}
+          error={goneError}
           projectId={projectId}
-          onOpenCurrent={
-            link.error
-              ? link.openCurrent
-              : () => void link.open(file.path, { at: "", as: "download" })
-          }
-          className="relative z-raised rounded-none border-0 bg-transparent px-2.5 py-1 text-panel"
+          onOpenCurrent={() => void link.open(file.path, { at: "", as: "download" })}
+          className={NOTICE_CLASS}
+        />
+      )}
+      {/* A gone card keeps its own notice, so a failed current-file request adds one. */}
+      {link.error && !(goneError && isRunVersionGone(link.error)) && (
+        <LinkErrorNotice
+          error={link.error}
+          projectId={projectId}
+          onOpenCurrent={link.openCurrent}
+          className={NOTICE_CLASS}
         />
       )}
       {ready && (

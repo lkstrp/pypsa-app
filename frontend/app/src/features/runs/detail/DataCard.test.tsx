@@ -149,6 +149,14 @@ describe("DataCard", () => {
     )
   })
 
+  it("keeps the current-file action on a gone card after the current-file request fails", async () => {
+    http.route(LINKS, { detail: "unavailable" }, 503)
+    mount(file({ state: "gone", size: null }))
+    await userEvent.click(screen.getByRole("button", { name: /open current file/i }))
+    await screen.findByText(/unavailable|try again|could not/i)
+    expect(screen.getByRole("button", { name: /open current file/i })).toBeInTheDocument()
+  })
+
   it("shows the producer chip only with onOpenProducer", async () => {
     const calls: number[] = []
     const { unmount } = mount(file())
