@@ -650,3 +650,17 @@ def test_server_accepts_a_32_character_file_host_secret() -> None:
 def test_loopback_ip_bind_needs_no_file_host_url() -> None:
     Settings(mode="local", bind_host="127.0.0.2")
     Settings(mode="local", bind_host="::1")
+
+
+@pytest.mark.parametrize("kid", ["2026.12", "", "a b", "k/1"])
+def test_file_host_key_kid_must_be_token_safe(kid: str) -> None:
+    with pytest.raises(ValueError, match="kid"):
+        Settings(file_host_keys=[{"kid": kid, "secret": "x" * 32}])
+
+
+def test_file_host_key_kid_accepts_word_characters() -> None:
+    keys = [
+        {"kid": "k1", "secret": "x" * 32},
+        {"kid": "dev_2026-12", "secret": "y" * 32},
+    ]
+    assert len(Settings(file_host_keys=keys).file_host_keys) == 2

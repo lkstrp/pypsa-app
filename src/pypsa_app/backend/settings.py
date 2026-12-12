@@ -154,7 +154,8 @@ DB_POOL_RECYCLE = 3600
 class FileHostKey(BaseModel):
     """One HMAC key of the file-host link signer, named by `kid` inside tokens."""
 
-    kid: str
+    # Dot-free: a token is kid.payload.signature.
+    kid: str = Field(pattern=r"^[A-Za-z0-9_-]+$")
     secret: SecretStr
 
 
