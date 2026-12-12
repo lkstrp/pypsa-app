@@ -398,7 +398,13 @@ def edit_report(
             "add more context"
         )
         raise UnprocessableError(msg)
-    _write_locked(db, locked, name=None, markdown=text.replace(old, new, 1))
+    body = text.replace(old, new, 1)
+    try:
+        check_length("markdown", body)
+    except UnprocessableError:
+        db.rollback()
+        raise
+    _write_locked(db, locked, name=None, markdown=body)
     return report_response(locked, access)
 
 
