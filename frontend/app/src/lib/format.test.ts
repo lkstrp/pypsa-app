@@ -126,6 +126,18 @@ describe("formatRelativeDetailed", () => {
     vi.useRealTimers()
     vi.unstubAllEnvs()
   })
+
+  it("never reads an age just under a year as 12 months", () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date("2026-12-12T00:00:00Z"))
+    for (const days of [360, 362, 364]) {
+      expect(formatRelativeDetailed(ago(days * DAY))).not.toMatch(/^12 months/)
+    }
+    expect(formatRelativeDetailed(ago(364 * DAY))).toBe("11 months, 29 days ago")
+    expect(formatRelativeDetailed(ago(365 * DAY))).toBe("1 year ago")
+    expect(formatRelativeDetailed(ago(30 * DAY))).toBe("30 days ago")
+    vi.useRealTimers()
+  })
 })
 
 describe("relativeDateGroup", () => {
