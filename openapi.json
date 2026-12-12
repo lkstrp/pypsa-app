@@ -13895,6 +13895,7 @@
       "required": false,
       "schema": {
        "default": 0,
+       "maximum": 9223372036854775807,
        "minimum": 0,
        "title": "Offset",
        "type": "integer"
@@ -14006,6 +14007,7 @@
       "required": false,
       "schema": {
        "default": 0,
+       "maximum": 9223372036854775807,
        "minimum": 0,
        "title": "Offset",
        "type": "integer"
@@ -14163,6 +14165,7 @@
       "required": false,
       "schema": {
        "default": 0,
+       "maximum": 9223372036854775807,
        "minimum": 0,
        "title": "Offset",
        "type": "integer"
@@ -14362,6 +14365,7 @@
       "required": false,
       "schema": {
        "default": 0,
+       "maximum": 9223372036854775807,
        "minimum": 0,
        "title": "Offset",
        "type": "integer"
@@ -16591,6 +16595,7 @@
       "required": false,
       "schema": {
        "default": 0,
+       "maximum": 9223372036854775807,
        "minimum": 0,
        "title": "Offset",
        "type": "integer"
@@ -17942,6 +17947,7 @@
       "required": false,
       "schema": {
        "default": 0,
+       "maximum": 9223372036854775807,
        "minimum": 0,
        "title": "Offset",
        "type": "integer"
@@ -19184,6 +19190,7 @@
       "required": false,
       "schema": {
        "default": 0,
+       "maximum": 9223372036854775807,
        "minimum": 0,
        "title": "Offset",
        "type": "integer"
