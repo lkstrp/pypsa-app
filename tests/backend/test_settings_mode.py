@@ -645,3 +645,8 @@ def test_server_rejects_placeholder_or_weak_file_host_secrets(secret: str) -> No
 def test_server_accepts_a_32_character_file_host_secret() -> None:
     keys = [{"kid": "k1", "secret": "x" * 32}]
     assert Settings(**server_kwargs(file_host_keys=keys)).file_host_keys
+
+
+def test_loopback_ip_bind_needs_no_file_host_url() -> None:
+    Settings(mode="local", bind_host="127.0.0.2")
+    Settings(mode="local", bind_host="::1")

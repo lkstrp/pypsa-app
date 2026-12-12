@@ -197,7 +197,12 @@ def _origin(url: str) -> str:
 
 
 def _is_loopback_host(host: str) -> bool:
-    return host in FILE_HOST_LOOPBACK_NAMES or host.endswith(".localhost")
+    if host in FILE_HOST_LOOPBACK_NAMES or host.endswith(".localhost"):
+        return True
+    try:
+        return ipaddress.ip_address(host.strip("[]")).is_loopback
+    except ValueError:
+        return False
 
 
 def _site_of(host: str) -> str:
