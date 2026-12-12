@@ -56,4 +56,25 @@ describe("useFileImages", () => {
       expect(result.current.srcs.get("a.png")).toMatch(/\/files\/a\.png\?as=inline$/),
     )
   })
+
+  it("gives a restored image a fresh mint and a fresh retry", async () => {
+    mint
+      .mockResolvedValueOnce([link("https://a/1")])
+      .mockResolvedValueOnce([link("https://a/2")])
+      .mockResolvedValueOnce([link("https://a/3")])
+      .mockResolvedValueOnce([link("https://a/4")])
+    const { result, rerender } = renderHook(({ paths }) => useFileImages("p1", paths), {
+      initialProps: { paths: ["a.png"] },
+    })
+    await waitFor(() => expect(result.current.srcs.get("a.png")).toBe("https://a/1"))
+    await act(() => result.current.onError("a.png"))
+    rerender({ paths: [] })
+    expect(result.current.srcs.has("a.png")).toBe(false)
+    rerender({ paths: ["a.png"] })
+    await waitFor(() => expect(result.current.srcs.get("a.png")).toBe("https://a/3"))
+    // The restored node's link expired meanwhile: it fails and may re-mint again.
+    await act(() => result.current.onError("a.png"))
+    expect(mint).toHaveBeenCalledTimes(4)
+    expect(result.current.srcs.get("a.png")).toBe("https://a/4")
+  })
 })

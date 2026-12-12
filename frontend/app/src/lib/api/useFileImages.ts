@@ -49,6 +49,20 @@ export function useFileImages(projectId: string | undefined, paths: string[]): F
     setSrcs(new Map())
   }, [projectId])
   useEffect(() => {
+    // A path that left the document starts over when it comes back: fresh mint, fresh retry.
+    const current = new Set(key ? key.split("\n") : [])
+    const gone = [...requested.current].filter((p) => !current.has(p))
+    if (gone.length > 0) {
+      gone.forEach((p) => {
+        requested.current.delete(p)
+        reminted.current.delete(p)
+      })
+      setSrcs((prev) => {
+        const next = new Map(prev)
+        gone.forEach((p) => next.delete(p))
+        return next
+      })
+    }
     const fresh = key ? key.split("\n").filter((p) => !requested.current.has(p)) : []
     fresh.forEach((p) => requested.current.add(p))
     void resolve(fresh)
