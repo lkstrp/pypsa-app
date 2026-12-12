@@ -263,8 +263,8 @@ def test_cors_echoes_app_origin_only(png: Path) -> None:
     assert "access-control-allow-credentials" not in r.headers
     r = get(c, url, origin="https://evil.example")
     assert "access-control-allow-origin" not in r.headers
-    assert r.headers["vary"] == "Origin"
-    assert get(c, url).headers["vary"] == "Origin"
+    assert r.headers["vary"] == "Origin, Sec-Fetch-Dest"
+    assert get(c, url).headers["vary"] == "Origin, Sec-Fetch-Dest"
 
 
 def test_a_loopback_base_requires_the_localhost_host(png: Path) -> None:

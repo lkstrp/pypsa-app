@@ -85,8 +85,9 @@ def create_file_host_app(
     allowed_origins = set(app_origins)
 
     def base_headers(request: Request) -> dict[str, str]:
-        # A no-cors load cached without CORS headers must not serve a later CORS fetch.
-        headers = {**SECURITY_HEADERS, "Vary": "Origin"}
+        # A no-cors load cached without CORS headers must not serve a later CORS fetch,
+        # nor an iframe's inline response a top-level navigation.
+        headers = {**SECURITY_HEADERS, "Vary": "Origin, Sec-Fetch-Dest"}
         origin = request.headers.get("origin")
         if origin in allowed_origins:
             headers["Access-Control-Allow-Origin"] = origin
