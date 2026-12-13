@@ -520,7 +520,7 @@ def test_a_site_materialise_keeps_folders_and_links_in_the_proposal_base(
     assert {e["path"] for e in document["entries"]} == {"empty", "latest"}
 
 
-def test_a_site_materialise_saves_a_base_without_the_refused_entry(
+def test_a_site_materialise_holds_the_refused_entry_in_the_proposal(
     workdir: Path, tier: Path, tmp_path: Path, store: HttpStore
 ) -> None:
     src = tmp_path / "src"
@@ -534,8 +534,33 @@ def test_a_site_materialise_saves_a_base_without_the_refused_entry(
     version = materialise_site(workdir, tier, store)
 
     base = json.loads((workdir / ".pypsa-app/state/base.json").read_text())
-    assert base["entries"] == []
+    assert base["held"] == ["latest"]
     marker = json.loads((workdir / ".pypsa-app/state/snapshot.json").read_text())
     assert marker == {"version": version}
     path = propose(workdir, tier, tmp_path / "control", run_id="r1", project_id=PROJECT)
-    assert json.loads(path.read_text())["base_version"] == version
+    document = json.loads(path.read_text())
+    assert document["base_version"] == version
+    assert document["held"] == ["latest"]
+    assert [f["path"] for f in document["files"]] == ["a/b.txt"]
+
+
+def test_a_refused_entry_survives_the_runs_publication(
+    workdir: Path, tier: Path, tmp_path: Path, store: HttpStore
+) -> None:
+    src = tmp_path / "src"
+    src.mkdir()
+    put(src, "a/b.txt", b"alpha")
+    (src / "latest").symlink_to("a/b.txt")
+    publish(src, tmp_path / "st", store, base=None, producer=Producer("write"))
+    (workdir / "latest").mkdir()
+    (workdir / "latest" / "untracked.txt").write_text("u")
+    materialise_site(workdir, tier, store)
+    control = tmp_path / "control"
+    propose(workdir, tier, control, run_id="r1", project_id=PROJECT)
+
+    deliver(control, tier, store)
+
+    current = store.snapshot(None)
+    assert current is not None
+    assert "latest" in {e.path for e in current.entries}
+    assert "latest/untracked.txt" not in {f.path for f in current.files}

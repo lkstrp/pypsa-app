@@ -159,7 +159,12 @@ class HubStore:
             )
 
     def publish(
-        self, header: Header, files: list[FileRow], entries: list[EntryRow]
+        self,
+        header: Header,
+        files: list[FileRow],
+        entries: list[EntryRow],
+        *,
+        held: Sequence[str] = (),
     ) -> Published:
         body = SnapshotPublish(
             base_version=header.base_version,
@@ -192,6 +197,7 @@ class HubStore:
                 )
                 for e in entries
             ],
+            held=list(held),
         )
         with self._db() as db:
             done = snapshots.commit_proposal(

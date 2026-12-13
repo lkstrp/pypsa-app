@@ -11133,6 +11133,14 @@
       "title": "Files",
       "type": "array"
      },
+     "held": {
+      "default": [],
+      "items": {
+       "type": "string"
+      },
+      "title": "Held",
+      "type": "array"
+     },
      "message_id": {
       "anyOf": [
        {

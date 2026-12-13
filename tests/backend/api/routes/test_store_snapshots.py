@@ -1463,3 +1463,101 @@ def test_a_replayed_merged_no_op_still_answers_merged(
 
     assert res.json()["conflicts"] == ["b"]
     assert res.json()["merged"] is True
+
+
+def _current_rows(
+    client: TestClient, project: Project, auth: dict[str, str]
+) -> dict[str, dict]:
+    current = client.get(_url(project, "/current"), headers=auth).json()
+    return {r["path"]: r for r in current["files"] + current["entries"]}
+
+
+def test_a_held_path_keeps_the_hubs_row_on_a_same_version_proposal(
+    client: TestClient, db: Session, project: Project, editor: dict[str, str]
+) -> None:
+    auth, run_id = _run_auth(db, project)
+    a = _entry("a", b"a")
+    res = client.post(
+        _url(project),
+        json=_with_entries(_body(1, [a]), [_link("latest", "a")]),
+        headers=editor,
+    )
+    assert res.json()["written"] is True
+    local = _entry("latest/untracked.txt", b"u")
+
+    res = client.post(
+        _url(project),
+        json={**_proposal(1, run_id, [a, local]), "held": ["latest"]},
+        headers=auth,
+    )
+
+    assert res.json()["written"] is False
+    rows = _current_rows(client, project, auth)
+    assert set(rows) == {"a", "latest"}
+    assert rows["latest"]["target"] == "a"
+
+
+def test_a_held_path_survives_a_stale_proposal(
+    client: TestClient, db: Session, project: Project, editor: dict[str, str]
+) -> None:
+    auth, run_id = _run_auth(db, project)
+    a, b = _entry("a", b"a"), _entry("b", b"b")
+    client.post(
+        _url(project),
+        json=_with_entries(_body(1, [a]), [_link("latest", "a")]),
+        headers=editor,
+    )
+    client.post(
+        _url(project),
+        json=_with_entries(_body(2, [a, b]), [_link("latest", "a")]),
+        headers=editor,
+    )
+
+    res = client.post(
+        _url(project),
+        json={**_proposal(1, run_id, [a, _entry("c", b"c")]), "held": ["latest"]},
+        headers=auth,
+    )
+
+    assert res.json()["written"] is True
+    assert set(_current_rows(client, project, auth)) == {"a", "b", "c", "latest"}
+
+
+def test_a_held_path_keeps_the_hubs_concurrent_change(
+    client: TestClient, db: Session, project: Project, editor: dict[str, str]
+) -> None:
+    auth, run_id = _run_auth(db, project)
+    a, b = _entry("a", b"a"), _entry("b", b"b")
+    client.post(
+        _url(project),
+        json=_with_entries(_body(1, [a, b]), [_link("latest", "a")]),
+        headers=editor,
+    )
+    client.post(
+        _url(project),
+        json=_with_entries(_body(2, [a, b]), [_link("latest", "b")]),
+        headers=editor,
+    )
+
+    res = client.post(
+        _url(project),
+        json={**_proposal(1, run_id, [a, b, _entry("c", b"c")]), "held": ["latest"]},
+        headers=auth,
+    )
+
+    assert res.json()["conflicts"] == []
+    assert _current_rows(client, project, auth)["latest"]["target"] == "b"
+
+
+def test_an_invalid_held_path_is_a_422(
+    client: TestClient, db: Session, project: Project, editor: dict[str, str]
+) -> None:
+    auth, run_id = _run_auth(db, project)
+
+    res = client.post(
+        _url(project),
+        json={**_proposal(0, run_id, []), "held": ["../x"]},
+        headers=auth,
+    )
+
+    assert res.status_code == 422

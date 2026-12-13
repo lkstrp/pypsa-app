@@ -291,6 +291,8 @@ class FakeStoreApi(urllib.request.BaseHandler):
         if "version" not in body:
             # A proposal: the fake never merges, it appends unless nothing changed.
             merged = body["base_version"] != len(history)
+            if body.get("held") and history:
+                body = _hold(body, history[-1], body["held"])
             if history and _snapshot_key(history[-1]) == _snapshot_key(body):
                 last = history[-1]["version"]
                 return self._reply(
@@ -331,6 +333,19 @@ class FakeStoreApi(urllib.request.BaseHandler):
             )
         history.append({**body, "created_at": "2026-01-01T00:00:00Z"})
         return self._reply(req, 200, {"version": version, "written": True})
+
+
+def _hold(body: dict, current: dict, held: list[str]) -> dict:
+    """`body` with the current snapshot's rows at and under each held path."""
+
+    def is_held(path: str) -> bool:
+        return any(path == h or path.startswith(h + "/") for h in held)
+
+    def rows(key: str) -> list[dict]:
+        kept = [r for r in body.get(key, []) if not is_held(r["path"])]
+        return kept + [r for r in current.get(key, []) if is_held(r["path"])]
+
+    return {**body, "files": rows("files"), "entries": rows("entries")}
 
 
 def _snapshot_key(snapshot: dict[str, Any]) -> tuple[Any, frozenset, frozenset]:

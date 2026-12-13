@@ -127,6 +127,9 @@ class SnapshotPublish(BaseModel):
     cause: SnapshotCauseName
     files: list[SnapshotFile]
     entries: list[SnapshotEntry] = []
+    # Paths of the base a site could not restore: the proposal leaves them as the
+    # hub has them, and its rows at or under them are ignored.
+    held: list[str] = []
 
     @model_validator(mode="after")
     def _one_of_version_and_base(self) -> Self:
