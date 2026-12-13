@@ -29,7 +29,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from enum import Enum, auto
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 from sqlalchemy import func, select, update
 
@@ -891,10 +891,13 @@ def _convert_outputs(spec: RunSpec) -> None:
         )
 
 
-async def _deliver_proposal(spec: RunSpec, backend: ComputeBackend) -> ProposalState:
+async def _deliver_proposal(
+    spec: RunSpec, backend: ComputeBackend
+) -> ProposalState | Literal["held"]:
     """Deliver the site's proposal and settle the hub's view of a delivered one.
 
-    Any error reads as pending, so the `proposal` job retries it.
+    Any error reads as pending, so the `proposal` job retries it. A delivered proposal
+    whose sync is held reads as held, so the `proposal` job settles it later.
     """
     try:
         state = await backend.deliver_proposal(str(spec.run_id), str(spec.workdir))
@@ -905,7 +908,8 @@ async def _deliver_proposal(spec: RunSpec, backend: ComputeBackend) -> ProposalS
         return "pending"
     if state == "delivered":
         try:
-            await asyncio.to_thread(settle_run_version, spec.run_id)
+            if not await asyncio.to_thread(settle_run_version, spec.run_id):
+                return "held"
         except Exception:
             logger.warning(
                 "Settling run %s's version failed", spec.run_id, exc_info=True
@@ -925,7 +929,7 @@ async def finalize(
     settle: a store-mode run delivers its site's proposal, any other converts the
     networks in the hub workdir.
     """
-    proposal: ProposalState | None = None
+    proposal: ProposalState | Literal["held"] | None = None
     if outcome.settle_outputs and spec.store_mode:
         proposal = await _deliver_proposal(spec, backend)
     elif outcome.settle_outputs:
@@ -943,6 +947,9 @@ async def finalize(
                 reason=outcome.reason,
                 exit_code=outcome.exit_code,
                 backfill_started=outcome.from_job,
+                # A pending proposal or a held sync leaves the run's networks off the
+                # hub, so the `proposal` job settles the study once they land.
+                settle=proposal not in ("pending", "held"),
             )
             if (
                 outcome.telemetry_missing is not None
@@ -953,8 +960,9 @@ async def finalize(
             # changed all the same.
             if not spec.store_mode:
                 request_publish(db, run.project_id, cause="run", run_id=spec.run_id)
-            elif proposal == "pending":
-                run.published = False
+            elif proposal in ("pending", "held"):
+                if proposal == "pending":
+                    run.published = False
                 jobs.enqueue(
                     db,
                     "proposal",

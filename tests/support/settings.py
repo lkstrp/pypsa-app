@@ -3,6 +3,7 @@
 import json
 from typing import Any
 
+from pypsa_app.backend import settings as settings_module
 from pypsa_app.backend.settings import Settings, install_overrides
 
 # Dummy bucket, app URL and cross-site file host that server mode requires.
@@ -37,3 +38,20 @@ BUCKET_ENV: dict[str, str] = {
     k.upper(): v if isinstance(v, str) else json.dumps(v)
     for k, v in BUCKET_SETTINGS.items()
 }
+
+
+def drop_knowledge_from_base() -> None:
+    """Let a stored `knowledge_dir` override apply over the test base.
+
+    The autouse `_process_state` fixture reinstalls the test's settings after.
+    """
+    instance = settings_module.current()
+    settings_module.install(
+        Settings(
+            **{
+                name: getattr(instance, name)
+                for name in instance.model_fields_set
+                if name not in {"knowledge_dir", "default_model"}
+            }
+        )
+    )

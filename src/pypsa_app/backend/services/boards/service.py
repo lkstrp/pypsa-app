@@ -53,6 +53,7 @@ from pypsa_app.backend.services.networks.scan import scan
 from pypsa_app.backend.services.projects import files
 from pypsa_app.backend.services.runs.live import run_label
 from pypsa_app.backend.workdir.record import record_version
+from pypsa_app.backend.workdir.tree import list_workdir
 from pypsa_app.backend.workflows.profile import knowledge_for
 
 if TYPE_CHECKING:
@@ -142,10 +143,10 @@ def _resolve_inputs(db: Session, project: Project, run: str) -> _Resolved:
 
     def list_files(folder: str) -> list[str]:
         try:
-            listing = files.index(db, project, folder)
+            entries = list_workdir(project, files.normalize(folder))
         except NotFoundError:
             return []
-        return [e.name for e in listing.entries if e.kind == "file"]
+        return [e.name for e in entries if e.kind == "file"]
 
     entries, present = (
         inputs_catalogue(knowledge_for(project.model_id), posix.as_posix(), list_files)
