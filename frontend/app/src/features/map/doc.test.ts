@@ -266,6 +266,24 @@ describe("a 409", () => {
     await waitFor(() => expect(useMapDocStore.getState().drafts.m1!.dirty).toBe(false))
     expect(useMapDocStore.getState().drafts.m1!.spec.layers).toHaveLength(1)
   })
+
+  it("matches what was sent when the server fills absent optional keys with null", async () => {
+    const { result } = await ready()
+    act(() => result.current.update((s) => addLayer(s, layer("a"))))
+    // The server dumps every optional field, so a picker-added layer comes back with nulls.
+    const echoed = { ...layer("a"), name: null, opacity: null }
+    const sent = { ...map(), spec: { version: 1, layers: [echoed] } } as unknown as MapResponse
+    http.reply(
+      { detail: "changed", map: { ...sent, updated_at: "2026-08-04T10:00:05.000007" } },
+      409,
+    )
+    http.reply({ ...sent, updated_at: "2026-08-04T10:00:09" })
+    await advance(700)
+    await waitFor(() => expect(puts()).toHaveLength(1))
+    await advance(700)
+    await waitFor(() => expect(puts()).toHaveLength(2))
+    expect(toasts().map((t) => t.message)).not.toContain(CONFLICT_MESSAGE)
+  })
 })
 
 describe("deleting a map whose last save failed", () => {

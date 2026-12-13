@@ -55,19 +55,18 @@ export const RETRY_BACKOFF_MS = [2000, 5000, 15000]
 /** The client each map's drafts save through, for a held draft with no mounted hook. */
 const clients = new Map<string, QueryClient>()
 
-function deepEqual(a: unknown, b: unknown): boolean {
+/** Deep equality where an absent key equals a null one, as the server dumps unset optional fields. */
+function sameContent(a: unknown, b: unknown): boolean {
   if (a === b) return true
   if (!a || !b || typeof a !== "object" || typeof b !== "object") return false
   if (Array.isArray(a) !== Array.isArray(b)) return false
-  const ka = Object.keys(a)
-  const kb = Object.keys(b)
-  return (
-    ka.length === kb.length &&
-    ka.every(
-      (k) =>
-        k in b && deepEqual((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k]),
-    )
-  )
+  if (Array.isArray(a) && a.length !== (b as unknown[]).length) return false
+  const ra = a as Record<string, unknown>
+  const rb = b as Record<string, unknown>
+  const set = (r: Record<string, unknown>) => Object.keys(r).filter((k) => r[k] != null)
+  const ka = set(ra)
+  const kb = set(rb)
+  return ka.length === kb.length && ka.every((k) => rb[k] != null && sameContent(ra[k], rb[k]))
 }
 
 /** A failure worth retrying: the server or the network, not a refusal of this request. */
@@ -106,7 +105,7 @@ async function sendDraft(qc: QueryClient, mapId: string): Promise<void> {
     if (error instanceof MapConflictError && error.current) {
       clearTimer()
       const theirs = error.current
-      if (theirs.name === current.name && deepEqual(theirs.spec, current.spec)) {
+      if (theirs.name === current.name && sameContent(theirs.spec, current.spec)) {
         // Our PUT landed and its response was lost, so only the token is stale.
         setDraft(mapId, {
           token: theirs.updated_at,
