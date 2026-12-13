@@ -313,6 +313,31 @@ describe("a lost response followed by a newer edit", () => {
     expect(useMapDocStore.getState().drafts.m1!.spec.layers!.map((l) => l.id)).toEqual(["a", "b"])
     expect(toasts().map((t) => t.message)).not.toContain(CONFLICT_MESSAGE)
   })
+
+  it("keeps the newer edit after two lost responses when the 409 copy is the first save", async () => {
+    const { result } = await ready()
+    act(() => result.current.update((s) => addLayer(s, layer("a"))))
+    http.reply(() => {
+      throw new TypeError("Failed to fetch")
+    })
+    await advance(700)
+    await waitFor(() => expect(puts()).toHaveLength(1))
+    act(() => result.current.update((s) => addLayer(s, layer("b"))))
+    http.reply(() => {
+      throw new TypeError("Failed to fetch")
+    })
+    await advance(700)
+    await waitFor(() => expect(puts()).toHaveLength(2))
+    const committed = { ...map(), spec: { version: 1, layers: [layer("a")] } }
+    http.reply({ detail: "changed", map: { ...committed, updated_at: "2026-08-04T10:00:05" } }, 409)
+    // The retry gets the 409, adopts the token and sends B again.
+    await advance(3000)
+    await waitFor(() => expect(puts()).toHaveLength(4))
+    expect((puts()[3]!.body as { updated_at: string }).updated_at).toBe("2026-08-04T10:00:05")
+    await waitFor(() => expect(useMapDocStore.getState().drafts.m1!.dirty).toBe(false))
+    expect(useMapDocStore.getState().drafts.m1!.spec.layers!.map((l) => l.id)).toEqual(["a", "b"])
+    expect(toasts().map((t) => t.message)).not.toContain(CONFLICT_MESSAGE)
+  })
 })
 
 describe("deleting a map whose last save failed", () => {

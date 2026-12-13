@@ -52,8 +52,8 @@ const timers = new Map<string, ReturnType<typeof setTimeout>>()
 const attempts = new Map<string, number>()
 /** Waits before the first, second and third retry of a failed save. */
 export const RETRY_BACKOFF_MS = [2000, 5000, 15000]
-/** The last sent content per map whose PUT may have committed without a response. */
-const unacked = new Map<string, { name: string; spec: MapSpec }>()
+/** Content sent with the current token whose PUT may have committed without a response, per map. */
+const unacked = new Map<string, { name: string; spec: MapSpec }[]>()
 /** The client each map's drafts save through, for a held draft with no mounted hook. */
 const clients = new Map<string, QueryClient>()
 
@@ -111,7 +111,7 @@ async function sendDraft(qc: QueryClient, mapId: string): Promise<void> {
       const ours = (sent: { name: string; spec: MapSpec } | undefined) =>
         !!sent && theirs.name === sent.name && sameContent(theirs.spec, sent.spec)
       // This PUT, or an earlier one whose response was lost, landed, so only the token is stale.
-      if (ours(current) || ours(unacked.get(mapId))) {
+      if (ours(current) || (unacked.get(mapId) ?? []).some(ours)) {
         unacked.delete(mapId)
         setDraft(mapId, {
           token: theirs.updated_at,
@@ -129,7 +129,11 @@ async function sendDraft(qc: QueryClient, mapId: string): Promise<void> {
       toast.error(CONFLICT_MESSAGE)
     } else {
       // A transport or server failure may still have committed the PUT.
-      if (isTransient(error)) unacked.set(mapId, { name: current.name, spec: current.spec })
+      if (isTransient(error))
+        unacked.set(mapId, [
+          ...(unacked.get(mapId) ?? []),
+          { name: current.name, spec: current.spec },
+        ])
       setDraft(mapId, { saving: false })
       showApiError(error)
       const tried = attempts.get(mapId) ?? 0
