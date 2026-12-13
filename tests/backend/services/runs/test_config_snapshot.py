@@ -224,10 +224,11 @@ def test_a_non_utf8_study_config_snapshots_to_none(tmp_path: Path) -> None:
 
 
 @respx.mock
-def test_a_non_utf8_workdir_config_falls_through_to_the_fetch(tmp_path: Path) -> None:
+def test_a_non_utf8_workdir_config_records_no_remote_copy(tmp_path: Path) -> None:
     project = Project(name="p", path=str(tmp_path))
     (tmp_path / CONFIGFILE).parent.mkdir(parents=True)
     (tmp_path / CONFIGFILE).write_bytes(b"a: 1  # \xe9\n")
     respx.get(RAW_URL).mock(return_value=httpx.Response(200, text=CONFIG_BODY))
 
-    assert capture_config_snapshot(project, WORKFLOW, CONFIGFILE, None) == CONFIG_BODY
+    # The local file is what runs, so a remote copy would misreport its config.
+    assert capture_config_snapshot(project, WORKFLOW, CONFIGFILE, None) is None
