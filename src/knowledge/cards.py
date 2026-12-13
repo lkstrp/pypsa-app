@@ -478,14 +478,29 @@ class Method(MethodFrontmatter):
     model_text: str | None
 
 
+class BoardSlot(_Card):
+    """One figure of an input file that a run's Inputs board shows by itself.
+
+    `values` fills the placeholders of the file's path other than `{run}`. One
+    left open takes the first value found among the run's files.
+    """
+
+    slug: str
+    title: str
+    shows: str | None = None
+    values: dict[str, str] = {}
+
+
 class InputFile(_Card):
     """A project file worth drawing, and the query that draws it."""
 
     path: str
     source: Literal["grid", "geometry", "table"]
+    form: str | None = None
     shows: str
     question: str
     query: dict[str, Any]
+    board: list[BoardSlot] = []
 
 
 class InputFigures(_Card):
@@ -494,6 +509,15 @@ class InputFigures(_Card):
     id: str
     title: str
     files: list[InputFile]
+
+    @model_validator(mode="after")
+    def _slugs_are_unique(self) -> Self:
+        slugs = [slot.slug for file in self.files for slot in file.board]
+        twice = sorted({slug for slug in slugs if slugs.count(slug) > 1})
+        if twice:
+            msg = f"board slugs used twice: {', '.join(twice)}"
+            raise ValueError(msg)
+        return self
 
 
 class DataQuality(_Lenient):
@@ -664,7 +688,13 @@ class Knowledge:
 
     def input_files(self) -> list[InputFile]:
         """The model's input files over every inputs card, sorted by card id."""
-        return [file for card in self.input_cards() for file in card.files]
+        files = [file for card in self.input_cards() for file in card.files]
+        slugs = [slot.slug for file in files for slot in file.board]
+        twice = sorted({slug for slug in slugs if slugs.count(slug) > 1})
+        if twice:
+            msg = f"inputs cards of {self.model} reuse board slugs: {', '.join(twice)}"
+            raise KnowledgeError(msg)
+        return files
 
     def data_quality_cards(self) -> list[DataQuality]:
         """Every country scorecard for the model, sorted by file name."""

@@ -718,7 +718,10 @@ async def get_input_figures(ctx: RunContext[TurnDeps]) -> list[dict[str, Any]]:
     knowledge = _need_model(ctx.deps, "input figures")
     with family.model_facing():
         files = knowledge.input_files()
-    return [file.model_dump(mode="json") for file in files]
+    return [
+        file.model_dump(mode="json", exclude={"board"}, exclude_none=True)
+        for file in files
+    ]
 
 
 @effects.tool(toolset, touches=frozenset())

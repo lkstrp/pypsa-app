@@ -249,7 +249,7 @@ describe("effectKeys", () => {
       session: [agentKeys.session("s1")],
       "project-contents": [projectKeys.contents("p1")],
       workflow: [projectKeys.detail("p1")],
-      workdir: [projectKeys.workdirRoot("p1")],
+      workdir: [projectKeys.workdirRoot("p1"), ["boards", "p1", "inputs"]],
       networks: [networkKeys.list("p1")],
       reports: [reportKeys.lists()],
       boards: [boardKeys.all("p1")],
