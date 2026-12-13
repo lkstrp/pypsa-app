@@ -17,12 +17,19 @@ from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from sqlalchemy import select, text, update
+from sqlalchemy import and_, or_, select, text, true, update
 
 from pypsa_app.backend import jobs
 from pypsa_app.backend.bucket import bucket
 from pypsa_app.backend.errors import NotFoundError, UnavailableError
-from pypsa_app.backend.models import Project, Run, SnapshotCause, StorePublishRequest
+from pypsa_app.backend.models import (
+    Job,
+    Project,
+    Run,
+    RunStatus,
+    SnapshotCause,
+    StorePublishRequest,
+)
 from pypsa_app.backend.schemas.store import (
     SnapshotEntry,
     SnapshotFile,
@@ -313,9 +320,15 @@ def store_run_log(run_id: uuid.UUID) -> str | None:
     raise UnavailableError(msg)
 
 
-def settle_run_version(run_id: uuid.UUID) -> None:
+def settle_run_version(run_id: uuid.UUID, *, started_only: bool = False) -> bool:
     """Bring the hub's workdir to the version a delivered proposal wrote and convert
-    the run's networks, so the hub's view and records show the run's files."""
+    the run's networks, so the hub's view and records show the run's files.
+
+    Returns False when the sync is held, by another live run or a pending publish,
+    and the workdir still lags the snapshot; the networks are then left unconverted.
+    With `started_only` a queued run holds it only once its run job is claimed: the
+    open `proposal` job keeps an unclaimed one from starting.
+    """
     from pypsa_app.backend.database import new_session  # noqa: PLC0415
     from pypsa_app.backend.services.networks.reconcile import (  # noqa: PLC0415
         reconcile,
@@ -324,11 +337,14 @@ def settle_run_version(run_id: uuid.UUID) -> None:
     with new_session() as db:
         run = db.get(Run, run_id)
         if run is None:
-            return
+            return True
         project = run.project
         db.expunge_all()
-    ensure_current(project.id, own_run=run_id)
+    _, held = _sync(project.id, own_run=run_id, started_only=started_only)
+    if held:
+        return False
     reconcile(project, run=run)
+    return True
 
 
 def publish_project(
@@ -501,12 +517,26 @@ def ensure_current(
 
     Linked rows of `store_lazy_min_bytes` or more stay dangling links unless `eager`,
     which also fills them when the workdir is already current."""
+    done, _held = _sync(project_id, progress=progress, own_run=own_run, eager=eager)
+    return done
+
+
+def _sync(
+    project_id: uuid.UUID,
+    *,
+    progress: Callable[[int, int], None] | None = None,
+    own_run: uuid.UUID | None = None,
+    eager: bool = False,
+    started_only: bool = False,
+) -> tuple[Materialised | None, bool]:
+    """`ensure_current`, also reporting whether the sync was held, by another live run
+    or a pending publish, with the workdir below the snapshot."""
     from pypsa_app.backend.database import new_session  # noqa: PLC0415
 
     with new_session() as db:
         project = db.get(Project, project_id)
         if project is None or project.snapshot_version is None:
-            return None
+            return None, False
         version = project.snapshot_version
         workdir = project_dir(project)
         # Without a bucket the cluster delivers retrieved rows, so they may dangle.
@@ -514,19 +544,24 @@ def ensure_current(
     if _marker_version(workdir) == version and not (
         eager and _has_dangling(workdir, retrieved)
     ):
-        return None
+        return None, False
     with workdir_lock(project_id):
-        done = _materialise_locked(
-            project_id, durable_tier(), workdir, progress, own_run, eager=eager
+        done, held = _materialise_locked(
+            project_id,
+            durable_tier(),
+            workdir,
+            progress,
+            own_run,
+            eager=eager,
+            started_only=started_only,
         )
-    if done is None:
-        return None
-    logger.info(
-        "Materialised snapshot %s",
-        _marker_version(workdir),
-        extra={"project_id": str(project_id), "fetched": done.fetched},
-    )
-    return done
+    if done is not None:
+        logger.info(
+            "Materialised snapshot %s",
+            _marker_version(workdir),
+            extra={"project_id": str(project_id), "fetched": done.fetched},
+        )
+    return done, held
 
 
 def _materialise_locked(
@@ -537,13 +572,16 @@ def _materialise_locked(
     own_run: uuid.UUID | None,
     *,
     eager: bool = False,
-) -> Materialised | None:
+    started_only: bool = False,
+) -> tuple[Materialised | None, bool]:
+    """Materialise under the workdir lock; the flag is whether a hold left the workdir
+    below the snapshot."""
     from pypsa_app.backend.database import new_session  # noqa: PLC0415
 
     with new_session() as db:
         project = db.get(Project, project_id)
         if project is None or project.snapshot_version is None:
-            return None
+            return None, False
         version = project.snapshot_version
         registered = project.path is not None
         retrieved = retrieved_rows(project)
@@ -551,25 +589,29 @@ def _materialise_locked(
         if marker is not None and (
             marker > version or (marker == version and not eager)
         ):
-            return None
-        live = live_run(db, project)
-        busy = live is not None and live.id != own_run
+            return None, False
+        if started_only:
+            busy = _started_run(db, project_id, own_run) is not None
+        else:
+            live = live_run(db, project)
+            busy = live is not None and live.id != own_run
         pending = db.scalar(
             select(StorePublishRequest.id)
             .where(StorePublishRequest.project_id == project_id)
             .limit(1)
         )
     hold = busy or (pending is not None and workdir.is_dir())
+    held = hold and (marker is None or marker < version)
     if hold and not eager:
-        return None
+        return None, held
     store = HubStore(new_session, tier, project_id)
     if hold:
         # The tree must not be relinked, so only the tier is filled.
         fetched = fetch_lazy(workdir, Path(tier_root(str(store_dir()))), store)
-        return Materialised(0, 0, fetched) if fetched else None
+        return (Materialised(0, 0, fetched) if fetched else None), held
     snap = store.snapshot(version)
     if snap is None:
-        return None
+        return None, False
     objects = Path(tier_root(str(store_dir())))
     min_bytes = settings.store_lazy_min_bytes
     optional: Callable[[FileRow], bool] | None
@@ -600,7 +642,7 @@ def _materialise_locked(
         # A retrieved row the cluster never delivered stays absent, an executable one
         # included: it is copied, so its missing blob would otherwise fail the fetch.
         optional = None if settings.store_bucket_enabled else _retrieved_rows(retrieved)
-    return materialise(
+    done = materialise(
         snap,
         workdir,
         objects,
@@ -611,6 +653,55 @@ def _materialise_locked(
         optional=optional,
         prune="none" if registered else "all",
         keep_local=registered,
+    )
+    return done, False
+
+
+def publish_waits_for_run(db: Session, project: Project) -> bool:
+    """Whether the `publish` job must step aside for a run on the project.
+
+    A live run makes it wait, except a queued one an open `proposal` job holds
+    back: that proposal waits for this publish, so waiting on the run deadlocks.
+    """
+    proposal_open = db.scalar(
+        select(Job.id)
+        .where(
+            Job.kind == "proposal",
+            Job.group_key == f"project:{project.id}",
+            Job.done_at.is_(None),
+        )
+        .limit(1)
+    )
+    if proposal_open is not None:
+        return _started_run(db, project.id, None) is not None
+    return live_run(db, project) is not None
+
+
+def _started_run(
+    db: Session, project_id: uuid.UUID, own_run: uuid.UUID | None
+) -> uuid.UUID | None:
+    """Another run on the project, RUNNING or QUEUED with its run job claimed."""
+    claimed = (
+        select(Job.id)
+        .where(
+            Job.kind == "run",
+            Job.ref_id == Run.id,
+            Job.claimed_by.is_not(None),
+            Job.done_at.is_(None),
+        )
+        .exists()
+    )
+    return db.scalar(
+        select(Run.id)
+        .where(
+            Run.project_id == project_id,
+            Run.id != own_run if own_run is not None else true(),
+            or_(
+                Run.status == RunStatus.RUNNING,
+                and_(Run.status == RunStatus.QUEUED, claimed),
+            ),
+        )
+        .limit(1)
     )
 
 
