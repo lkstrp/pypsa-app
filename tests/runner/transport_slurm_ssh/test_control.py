@@ -14,7 +14,7 @@ import pytest
 
 from runner import control
 from runner.errors import TransportError
-from runner.models import JobCreate
+from runner.models import JobCreate, JobStatusResponse
 from runner.transports.slurm_ssh import (
     REASON_PROFILE_INVALID,
     REASON_PROFILE_MISSING,
@@ -468,3 +468,50 @@ async def test_cancel_reads_the_queue_after_the_group_is_gone(
     await _running_shell(transport).cancel(JOB_ID, str(workdir))
 
     assert (shim_dir / "squeue.txt").read_text() == ""
+
+
+async def test_retry_after_failed_squeue_reconciles_the_scheduler(
+    make_transport: Callable[..., SlurmSshTransport],
+    workdir: Path,
+    shim_dir: Path,
+    live_group: subprocess.Popen[bytes],
+) -> None:
+    transport = make_transport()
+    await transport.write_file(
+        str(control.control_file(str(workdir), JOB_ID, "pid")), str(live_group.pid)
+    )
+    await _record_runs(transport, workdir, JOB_ID, RUN_UUID)
+    (shim_dir / "squeue.txt").write_text(f"12345 RUNNING {RUN_UUID}\n")
+    (shim_dir / "squeue.fail").touch()
+    shell = _running_shell(transport)
+
+    with pytest.raises(TransportError):
+        await shell.cancel(JOB_ID, str(workdir))
+    assert live_group.wait(timeout=5) is not None
+
+    # squeue is back; the retry sees the group gone, so the run reads exited.
+    (shim_dir / "squeue.fail").unlink()
+
+    async def _exited(*_: object) -> JobStatusResponse:
+        return JobStatusResponse(job_id=JOB_ID, state="exited")
+
+    shell.status = _exited
+    await shell.cancel(JOB_ID, str(workdir))
+
+    assert (shim_dir / "squeue.txt").read_text() == ""
+
+
+async def test_failed_squeue_falls_back_to_a_name_scoped_scancel(
+    make_transport: Callable[..., SlurmSshTransport],
+    workdir: Path,
+    shim_dir: Path,
+) -> None:
+    transport = make_transport()
+    await _record_runs(transport, workdir, JOB_ID, RUN_UUID)
+    (shim_dir / "squeue.fail").touch()
+
+    with pytest.raises(TransportError):
+        await transport.confirm_stopped(JOB_ID, str(workdir))
+
+    calls = (shim_dir / "calls.log").read_text().splitlines()
+    assert f"scancel --user=u --name={RUN_UUID}" in calls

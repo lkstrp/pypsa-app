@@ -508,13 +508,19 @@ class ShellBackend:
     async def cancel(self, job_id: str, workdir: str) -> JobStatusResponse:
         """Terminate the run, escalating to a forced kill if needed.
 
-        A no-op, returning the current status, when the job already exited.
+        Returns the current status when the job already exited, after
+        confirming the transport's stop unless a cancel already did: an earlier
+        cancel that raised may have left scheduler work behind.
+
         Wall-clock time, not a poll count, bounds the soft phase, so a slow
         transport reaches the forced kill within `_CANCEL_TIMEOUT` plus at
         most one poll interval and one liveness probe.
         """
         current = await self.status(job_id, workdir)
         if current.state == "exited":
+            marker = control.control_file(workdir, job_id, control.CANCELLED_FILE)
+            if await self._transport.file_size(str(marker)) is None:
+                await self._transport.confirm_stopped(job_id, workdir)
             return current
 
         deadline = time.monotonic() + _CANCEL_TIMEOUT

@@ -412,8 +412,9 @@ class SlurmSshTransport(Transport):
         waits for the group to be gone; a soft one reads once while the group
         lives, leaving that wait to the caller's liveness polling.
 
-        Raises `TransportError` when `squeue` fails (a soft call whose group
-        still lives leaves that to the forced one), or when allocations, or
+        Raises `TransportError` when `squeue` fails, after a name-scoped
+        `scancel` of the recorded names (a soft call whose group still lives
+        leaves both to the forced one), or when allocations, or
         for a forced call the group, outlive the readback rounds: the cancel
         cannot be confirmed then.
         """
@@ -468,7 +469,10 @@ class SlurmSshTransport(Transport):
             'live=$([ -n "$pid" ] && ps -A -o pgid= -o stat= | '
             "awk -v g=\"$pid\" '$1==g && $2 !~ /^Z/'); "
             f"out=$(squeue --user={user} --noheader --format='%i %T %j') "
-            f"|| {{ {soft_stop}exit {_SQUEUE_FAILED_EXIT}; }}; "
+            # Unread, the queue still gets the base's name-scoped cancel request.
+            f"|| {{ {soft_stop}c=$(sort -u {runs} 2>/dev/null | paste -sd, -); "
+            f'[ -n "$c" ] && scancel --user={user} --name="$c"; '
+            f"exit {_SQUEUE_FAILED_EXIT}; }}; "
             # A COMPLETING allocation is already cancelled and only winding down.
             "ids=$(printf '%s\\n' \"$out\" | "
             'awk -v n="$n" \'index(n, " " $3 " ") && $2!="COMPLETING" {print $1}\'); '
