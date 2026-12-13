@@ -473,9 +473,14 @@ class SlurmSshTransport(Transport):
             f"|| {{ {soft_stop}c=$(sort -u {runs} 2>/dev/null | paste -sd, -); "
             f'[ -n "$c" ] && scancel --user={user} --name="$c"; '
             f"exit {_SQUEUE_FAILED_EXIT}; }}; "
-            # A COMPLETING allocation is already cancelled and only winding down.
+            # The whole name, which may hold spaces, must equal a recorded one;
+            # neither the id nor the state ever does. A COMPLETING allocation
+            # is already cancelled and only winding down.
             "ids=$(printf '%s\\n' \"$out\" | "
-            'awk -v n="$n" \'index(n, " " $3 " ") && $2!="COMPLETING" {print $1}\'); '
+            'awk -v n="$n" \'BEGIN { k = split(n, w, " "); '
+            "for (j = 1; j <= k; j++) want[w[j]] } "
+            '{ name = $0; sub(/^[^ ]+ [^ ]+ /, "", name) } '
+            '(name in want) && $2 != "COMPLETING" {print $1}\'); '
             f'[ -z "$ids" ] && {group_gone}break; '
             '[ -n "$ids" ] && { hit=0; scancel $ids; }; '
             f"{soft_stop}"

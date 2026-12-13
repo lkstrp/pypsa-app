@@ -536,3 +536,21 @@ async def test_delete_keeps_the_recorded_names_while_the_stop_is_unconfirmed(
         await shell.delete(JOB_ID, str(workdir))
 
     assert (_rctl(mirror) / control.SLURM_RUNS_FILE).exists()
+
+
+async def test_queue_matcher_skips_a_multiword_name_sharing_the_first_word(
+    make_transport: Callable[..., SlurmSshTransport],
+    workdir: Path,
+    shim_dir: Path,
+    live_group: subprocess.Popen[bytes],
+) -> None:
+    transport = make_transport()
+    await transport.write_file(
+        str(control.control_file(str(workdir), JOB_ID, "pid")), str(live_group.pid)
+    )
+    await _record_runs(transport, workdir, JOB_ID, RUN_UUID)
+    (shim_dir / "squeue.txt").write_text(f"999 RUNNING {RUN_UUID} other job\n")
+
+    assert await transport.terminate(JOB_ID, str(workdir), force=True) is True
+
+    assert "999" in (shim_dir / "squeue.txt").read_text()
