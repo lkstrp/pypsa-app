@@ -210,7 +210,12 @@ class ColdBlob:
     """A bucket-only blob streamed through `TieredStore.stream_fill`.
 
     The head is peeked before the headers go out, which also runs the whole
-    check of a blob that fits in the peek.
+    check of a blob that fits in the peek. A larger blob streams before its
+    digest is known, with the final piece withheld: a mismatch cuts the
+    response short of its Content-Length, so no client completes a corrupt
+    transfer, but one that consumes bytes as they arrive may already have
+    read an unverified prefix. A Range request avoids this by pulling and
+    checking the whole blob first.
     """
 
     def __init__(self, store: TieredStore, digest: str, size: int) -> None:
