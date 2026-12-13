@@ -458,3 +458,24 @@ def test_a_backslash_path_is_skipped_as_invalid(tmp_path: Path) -> None:
         "ok\\f",
         "back",
     }
+
+
+def test_a_link_to_a_tier_link_counts_through_a_linked_root(tmp_path: Path) -> None:
+    real = tmp_path / "real"
+    digest = "aa" + "0" * 62
+    blob = real / "tier" / "objects" / "aa" / digest
+    blob.parent.mkdir(parents=True)
+    blob.write_bytes(b"x")
+    (real / "work").mkdir()
+    (real / "work" / "data").symlink_to(f"../tier/objects/aa/{digest}")
+    (real / "work" / "out").symlink_to("data")
+    view = tmp_path / "view"
+    view.symlink_to(real)
+
+    result = walk(view / "work", view / "tier", hasher=lambda p: digest)
+
+    assert result.skipped == []
+    assert {e.path for e in result.entries} | {f.path for f in result.files} >= {
+        "data",
+        "out",
+    }

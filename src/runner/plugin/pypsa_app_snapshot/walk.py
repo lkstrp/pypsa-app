@@ -295,8 +295,15 @@ def _project_destination(
     """The project path a link resolving to `final` through `followed` names, None
     when it leaves the project. A tier blob lies outside it, so the project file
     linking into the tier stands in for it."""
-    if _under(str(final), os.path.realpath(objects)) is not None and final.is_file():
-        tier_links = [p for p in followed if _is_tier_link(p, root, objects)]
+    real_objects = Path(os.path.realpath(objects))
+    if _under(str(final), str(real_objects)) is not None and final.is_file():
+        # `followed` holds real paths, so a relative tier link among them names the
+        # real tier; an absolute one may still name the lexical one.
+        tier_links = [
+            p
+            for p in followed
+            if _is_tier_link(p, root, real_objects) or _is_tier_link(p, root, objects)
+        ]
         return tier_links[-1] if tier_links else None
     inside = _under(str(final), root)
     if inside is None or inside == "." or is_excluded(inside):
