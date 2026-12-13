@@ -332,7 +332,7 @@ def _is_special(path: Path) -> bool:
     a FIFO, which is not ours to delete."""
     try:
         mode = path.lstat().st_mode
-    except FileNotFoundError:
+    except (FileNotFoundError, NotADirectoryError):
         return False
     return not (stat.S_ISLNK(mode) or stat.S_ISREG(mode) or stat.S_ISDIR(mode))
 
@@ -340,10 +340,11 @@ def _is_special(path: Path) -> bool:
 def _place_entry(entry: EntryRow, workdir: Path, tier: Path) -> bool:
     """Create the folder or relative link `entry` names, False when it is refused."""
     dest = workdir / entry.path
+    # The parent goes first: a file or link above `dest` makes its lstat fail.
     if (
         holds_excluded(entry.path)
-        or _is_special(dest)
         or not _parent_is_plain(workdir, entry.path)
+        or _is_special(dest)
     ):
         return False
     if entry.kind == "dir":

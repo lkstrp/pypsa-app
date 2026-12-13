@@ -1034,3 +1034,17 @@ def test_an_old_snapshot_without_entries_materialises_as_before(
 
     assert snap.entries == []
     assert json.loads((work / ".pypsa-app/state/walk.json").read_text())["other"] == {}
+
+
+def test_an_entry_under_a_link_to_a_file_is_refused(tmp_path: Path) -> None:
+    workdir, tier = tmp_path / "work", tmp_path / "tier"
+    workdir.mkdir()
+    (tier / "objects" / "aa").mkdir(parents=True)
+    (tier / "objects" / "aa" / "blob").write_text("x")
+    (workdir / "d").symlink_to(tier / "objects" / "aa" / "blob")
+
+    _, refused = _place_entries(
+        [EntryRow("d/empty", "dir", None, None, None)], workdir, tier
+    )
+
+    assert refused == ["d/empty"]
