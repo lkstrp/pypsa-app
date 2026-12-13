@@ -490,13 +490,11 @@ def _hold(
     proposal: dict[str, _Row],
     base: dict[str, _Row],
     held: list[str],
-    site_held: Mapping[str, int],
-) -> tuple[dict[str, _Row], Mapping[str, int]]:
+) -> tuple[dict[str, _Row], dict[str, _Row]]:
     """`proposal` with the base's rows at and under each held path in place of its
-    own, so the merge reads those paths as unchanged by the run, and `site_held`
-    with the blobs of those rows."""
+    own, so the merge reads those paths as unchanged by the run, and those rows."""
     if not held:
-        return proposal, site_held
+        return proposal, {}
     held_set = set(held)
 
     def is_held(path: str) -> bool:
@@ -504,9 +502,17 @@ def _hold(
 
     from_base = {path: row for path, row in base.items() if is_held(path)}
     kept = {path: row for path, row in proposal.items() if not is_held(path)}
-    # The base committed earlier, so the blobs of its rows were checked then.
-    blobs = {f.hash: f.size for f in from_base.values() if isinstance(f, SnapshotFile)}
-    return kept | from_base, {**site_held, **blobs}
+    return kept | from_base, from_base
+
+
+def _kept_blobs(rows: dict[str, _Row], earlier: dict[str, _Row]) -> dict[str, int]:
+    """The blobs of the `earlier` rows that `rows` keeps at their path: an earlier
+    snapshot committed them, so their blobs were checked then."""
+    return {
+        f.hash: f.size
+        for path, f in rows.items()
+        if isinstance(f, SnapshotFile) and earlier.get(path) is f
+    }
 
 
 def _has_below(sorted_paths: list[str], path: str) -> bool:
@@ -747,27 +753,23 @@ def commit_proposal(
     merged = base_version != current_version
     git: SnapshotPublish | StoreSnapshot
     if not merged:
-        rows, site_held = _hold(proposal, current_rows, body.held, site_held)
+        rows, held_rows = _hold(proposal, current_rows, body.held)
         git = body
     else:
         base_rows = {} if base_header is None else _all_rows(db, base_header)
-        proposal, site_held = _hold(proposal, base_rows, body.held, site_held)
+        proposal, held_rows = _hold(proposal, base_rows, body.held)
         rows, conflicts = _merge(base_rows, current_rows, proposal)
-        # Rows kept from the current snapshot were checked when it committed.
-        site_held = {
-            **site_held,
-            **{
-                f.hash: f.size
-                for path, f in rows.items()
-                if isinstance(f, SnapshotFile) and current_rows.get(path) is f
-            },
-        }
         keep_current = (
             latest is not None
             and (None if base_header is None else base_header.refs_digest)
             == body.refs_digest
         )
         git = latest if keep_current and latest is not None else body
+    site_held = {
+        **site_held,
+        **_kept_blobs(rows, held_rows),
+        **_kept_blobs(rows, current_rows),
+    }
     _check_count(len(rows))
 
     if latest is not None and (

@@ -1561,3 +1561,23 @@ def test_an_invalid_held_path_is_a_422(
     )
 
     assert res.status_code == 422
+
+
+def test_a_held_row_the_merge_drops_exempts_no_blob(
+    client: TestClient, db: Session, project: Project, editor: dict[str, str]
+) -> None:
+    auth, run_id = _run_auth(db, project)
+    a, h = _entry("a", b"a"), _entry("h", b"gone")
+    client.post(_url(project), json=_body(1, [a, h]), headers=editor)
+    client.post(_url(project), json=_body(2, [a]), headers=editor)
+    boto3.client("s3", region_name="us-east-1").delete_object(
+        Bucket=NAME, Key=f"objects/{h['hash']}"
+    )
+
+    res = client.post(
+        _url(project),
+        json={**_proposal(1, run_id, [a, {**h, "path": "n"}]), "held": ["h"]},
+        headers=auth,
+    )
+
+    assert res.status_code == 422, res.json()
