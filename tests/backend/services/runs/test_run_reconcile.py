@@ -34,6 +34,7 @@ from pypsa_app.backend.services.runs import reconcile
 from pypsa_app.backend.services.runs.backend_sync import LOCAL_BACKEND_NAME
 from pypsa_app.backend.services.runs.exec_host import ExecHostMismatchError
 from pypsa_app.backend.services.runs.status import REASON_NO_WORKER, REASON_TIMED_OUT
+from tests.support.callbacks import record_callbacks
 from tests.support.fakes.compute import FakeComputeBackend, install_fake_backend
 from tests.support.settings import settings_override
 from tests.support.users import add_project, add_user
@@ -457,6 +458,46 @@ def test_lifespan_server_boot_deactivates_the_local_sentinel_once_exec_runtime_d
             )
         ).one()
         assert row.is_active is False
+
+
+def test_lifespan_server_boot_with_local_off_fails_a_queued_local_run(
+    engine_db: Session,
+    monkeypatch: pytest.MonkeyPatch,
+    fake_session_store,
+    tmp_path: Path,
+) -> None:
+    """RUNS_LOCAL_ENABLED=false retires the sentinel and fails a run still queued
+    on it, naming the setting, while boot completes."""
+    monkeypatch.setattr(boot, "check_server_infrastructure", lambda _settings: None)
+    backends_path = tmp_path / "backends.yaml"
+    backends_path.write_text(
+        "backends:\n  - {name: cluster, type: slurm-ssh, host: cluster.invalid}\n"
+    )
+    settings_override(
+        redis_url="redis://localhost:6379/0",
+        ratelimit_enabled=False,
+        exec_runtime="unsafe-process",
+        runs_local_enabled=False,
+        backends_file=str(backends_path),
+    )
+    cache_module.service.install(SimpleNamespace(ping=lambda: True))
+    recorder = record_callbacks()
+    run_id = _run(engine_db, status=RunStatus.QUEUED)
+    local = ComputeBackendRow(name=LOCAL_BACKEND_NAME, type=BackendType.LOCAL)
+    engine_db.add(local)
+    engine_db.flush()
+    engine_db.get(Run, run_id).backend_id = local.id
+    engine_db.commit()
+
+    with TestClient(create_app(worker_factory=IdleWorker)):
+        assert _active_backend_names() == {"cluster"}
+
+    engine_db.expire_all()
+    run = engine_db.get(Run, run_id)
+    assert run.status is RunStatus.FAILED
+    assert "RUNS_LOCAL_ENABLED" in run.status_reason
+    assert engine_db.get(ComputeBackendRow, local.id).is_active is False
+    assert [p.payload["run_id"] for p in recorder.awaited] == [str(run_id)]
 
 
 def test_lifespan_server_boot_with_an_explicit_missing_backends_file_refuses_to_boot(

@@ -23,14 +23,24 @@ name inserts an active row, and a row whose name is no longer present in the fil
 deactivated (`is_active = False`), never deleted -- a run that still points at it keeps a
 display name instead of losing its backend reference. Local mode always prepends a reserved
 sentinel row, the in-process `local` backend, ahead of the file's own entries; server mode
-prepends the same sentinel whenever `EXEC_RUNTIME` is not `disabled`, so the `exec-host`
+prepends the same sentinel whenever `EXEC_RUNTIME` is not `disabled` and
+`RUNS_LOCAL_ENABLED` is on, so the `exec-host`
 service executes those runs, running the runtime `EXEC_RUNTIME` names (`microvm` needs the
 exec host's own `/dev/kvm`; `unsafe-process` needs none). Server mode therefore requires
 `EXEC_HOST_URL` and `EXEC_HOST_SECRET` (the same secret the exec host is started with) whenever
 `EXEC_RUNTIME` is not `disabled`. Turning `EXEC_RUNTIME` back to `disabled` retires the row the next
-time boot syncs, the same deactivation a removed file entry gets. A file entry is not
+time boot syncs, the same deactivation a removed file entry gets, and fails any run still
+queued or running on it the same way `RUNS_LOCAL_ENABLED=false` does. A file entry is not
 allowed to name itself `local` (`RESERVED_LOCAL_NAME`), and a duplicate name within the file
 itself fails to load.
+
+In server mode, `RUNS_LOCAL_ENABLED=false` (setting `runs_local_enabled`, default on) leaves
+the sentinel out while `EXEC_RUNTIME` stays set: agent tool calls and dry runs keep executing on
+the exec host, but every run goes to a backends-file backend. It applies at the next restart,
+where the `local` row goes inactive (old runs keep its name, and turning the setting back on
+reactivates it) and any run still queued or running on it is failed with a reason naming both
+settings. There is no drain, so let local runs finish before flipping it. With the setting off and
+no backends file, runs are disabled. Local mode ignores the setting.
 
 `unsafe-process` runs workflow code directly inside the `exec-host` container, with that
 container's own network position (it holds no database or Redis credentials), so it is for

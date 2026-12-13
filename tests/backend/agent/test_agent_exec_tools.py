@@ -620,6 +620,30 @@ async def test_local_exec_dry_runs_with_the_configured_pixi(
     assert f"PWD={workdir}" in logged
 
 
+async def test_local_exec_dry_runs_with_the_local_run_backend_off(
+    deps: TurnDeps, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("PATH", "/usr/bin:/bin")
+    (tmp_path / "bin").mkdir()
+    pixi = write_fake_pixi(tmp_path / "bin", argv_log=tmp_path / "argv.log")
+    configured = settings_override(
+        mode="server",
+        exec_runtime="unsafe-process",
+        runs_local_enabled=False,
+        pixi_path=str(pixi),
+        data_dir=str(tmp_path / "data"),
+    )
+    workdir = _project_path(deps)
+    (workdir / "pixi.lock").write_text("version: 6\n")
+    (workdir / "pixi.toml").write_text("[project]\nname = 'x'\n")
+    surface = build_local_exec(configured).surface()
+    deps.exec = replace(deps.exec, executor=surface.executor, envs=surface.envs)
+
+    result = await exec_tools.dry_run(run_context(deps))
+
+    assert result["exit_code"] == 0, result
+
+
 async def test_dry_run_merges_repeated_sticky_flags(
     deps: TurnDeps,
 ) -> None:
