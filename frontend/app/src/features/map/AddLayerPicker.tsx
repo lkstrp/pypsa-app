@@ -1,6 +1,6 @@
 /** The add-layer popover, a searchable list of the project's sources. */
 import { useState, type RefObject } from "react"
-import { hashKey, useQueryClient } from "@tanstack/react-query"
+import { hashKey, useQueryClient, type Query } from "@tanstack/react-query"
 import { Grid3x3, PieChart, Shapes, type LucideIcon } from "lucide-react"
 import { PypsaIcon } from "@/components/PypsaIcon"
 import {
@@ -102,17 +102,27 @@ export function AddLayerPicker({
         const hash = hashKey(
           layerType.load(source, defaults, { projectId, version: undefined }).queryKey,
         )
-        const unsubscribe = queryClient.getQueryCache().subscribe((event) => {
+        const cache = queryClient.getQueryCache()
+        let done = false
+        const settle = (query: Query) => {
+          const { fetchStatus, status, error } = query.state
+          if (done || fetchStatus !== "idle" || (status === "error" && fileState(error))) return
+          done = true
+          unsubscribe()
+          if (stillDefaults()) void seedParams(id, type, source, defaults)
+        }
+        const unsubscribe = cache.subscribe((event) => {
           if (event.query.queryHash !== hash) return
           if (event.type === "removed") {
+            done = true
             unsubscribe()
             return
           }
-          const { fetchStatus, status, error } = event.query.state
-          if (fetchStatus !== "idle" || (status === "error" && fileState(error))) return
-          unsubscribe()
-          if (stillDefaults()) void seedParams(id, type, source, defaults)
+          settle(event.query)
         })
+        // The query may have settled while a later probe was still pending.
+        const now = cache.get(hash)
+        if (now) settle(now)
       }
     } finally {
       release()

@@ -91,3 +91,49 @@ it("starts a geometry layer on the form its file draws once the file has settled
   })
   await waitFor(() => expect(draft()[0]).toMatchObject({ params: { form: "points" } }))
 })
+
+it("re-probes when the default form's query settles while a later probe is pending", async () => {
+  setup([])
+  const live = { detail: "live", state: "live", code: "live", path: "geo/regions.geojson" }
+  let releasePoints!: () => void
+  const pointsGate = new Promise<void>((r) => (releasePoints = r))
+  let choropleths = 0
+  let settled = false
+  http.route(
+    "/api/v1/maps/layers/render",
+    async (request: { body: unknown }) => {
+      const form = ((request.body as { layer: MapLayerSpec }).layer.params as { form: string }).form
+      if (form === "choropleth") {
+        choropleths += 1
+        // The first answer is the probe's; the layer's own poll then settles on a plain failure.
+        if (choropleths > 1) {
+          settled = true
+          throw new Error("the choropleth form cannot draw Point features")
+        }
+        return live
+      }
+      if (form === "points") await pointsGate
+      return live
+    },
+    409,
+  )
+  await openAdd()
+  await userEvent.click(await screen.findByText("regions.geojson"))
+  await waitFor(() => expect(draft()).toHaveLength(1))
+  // The layer's own render polls the live default form while the points probe hangs.
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(6000)
+  })
+  await waitFor(() => expect(settled).toBe(true))
+  // Now the file is settled: only points draws.
+  http.route("/api/v1/maps/layers/render", (request: { body: unknown }) => {
+    const form = ((request.body as { layer: MapLayerSpec }).layer.params as { form: string }).form
+    if (form !== "points") throw new Error("the choropleth form cannot draw Point features")
+    return { state: "missing", path: "geo/regions.geojson" }
+  })
+  releasePoints()
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(20000)
+  })
+  await waitFor(() => expect(draft()[0]).toMatchObject({ params: { form: "points" } }))
+})
