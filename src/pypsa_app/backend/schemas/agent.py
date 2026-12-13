@@ -253,7 +253,7 @@ class AgentSessionUpdate(BaseModel):
     here. A null ``name`` is a no-op; only a real value renames.
     """
 
-    name: str | None = Field(default=None, max_length=255)
+    name: str | None = Field(default=None, min_length=1, max_length=255, pattern=r"\S")
     model: str | None = Field(default=None, max_length=255)
 
 
