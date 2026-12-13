@@ -937,3 +937,31 @@ def test_clear_monitor_settles_to_cleared_with_json_safe_outcome() -> None:
     assert monitor.state == MonitorState.CLEARED
     assert isinstance(monitor.outcome["id"], str)
     assert monitor.settled_at == now
+
+
+async def test_a_rewrite_rendered_before_the_sweep_is_not_delivered_twice(
+    db: Session,
+) -> None:
+    monitor, row, session = _fired_on_provisional(db)
+    await evaluate_monitors(MemorySessionLog())
+    db.refresh(monitor)
+    assert monitor.state == MonitorState.FIRED
+    # The rewrite commits before the pending wake is delivered.
+    row.verdict = "pass"
+    row.settled_at = utcnow() + timedelta(seconds=1)
+    db.commit()
+
+    wakes = monitors_module.pending_wakes(db, session.id)
+    won, notes = resume_module._stamp_and_note(
+        db, wakes.settled, wakes.early, uuid.uuid4()
+    )
+    db.commit()
+    assert [m.id for m in won] == [monitor.id]
+    assert "Bundle verdict: pass" in notes[0]
+
+    await evaluate_monitors(MemorySessionLog())
+    db.refresh(monitor)
+    assert monitor.delivered_message_id is not None, (
+        "the pass verdict the session already got is re-armed: "
+        f"state={monitor.state}, outcome={monitor.outcome}"
+    )
