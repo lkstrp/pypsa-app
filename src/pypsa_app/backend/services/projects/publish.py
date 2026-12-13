@@ -613,7 +613,15 @@ def _materialise_locked(
     if hold or marker == version:
         # The tree must not be relinked, so only the tier is filled: a current tree
         # may hold an unpublished edit, and its links resolve once their blobs land.
-        fetched = fetch_lazy(workdir, Path(tier_root(str(store_dir()))), store)
+        # Without a bucket a retrieved row may stay dangling, any other miss raises.
+        fetched = fetch_lazy(
+            workdir,
+            Path(tier_root(str(store_dir()))),
+            store,
+            optional=None
+            if settings.store_bucket_enabled
+            else lambda path: _under(path, retrieved),
+        )
         return (Materialised(0, 0, fetched) if fetched else None), held
     snap = store.snapshot(version)
     if snap is None:

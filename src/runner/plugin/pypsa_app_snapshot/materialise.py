@@ -106,15 +106,21 @@ def _fetch_missing(
             done += 1
             if progress:
                 progress(done, len(missing))
-    return len(missing)
+    return done
 
 
 def fetch_lazy(
-    workdir: Path, tier: Path, store: SnapshotStore, *, jobs: int = 8
+    workdir: Path,
+    tier: Path,
+    store: SnapshotStore,
+    *,
+    optional: Callable[[str], bool] | None = None,
+    jobs: int = 8,
 ) -> int:
     """Fetch the missing blobs of the walk state's links into the tier, never
-    touching `workdir`. A blob the store lacks stays missing, as a retrieved row the
-    cluster never delivered may still be a dangling link."""
+    touching `workdir`, and return how many landed. A blob the store lacks raises
+    `BlobMissing`, unless every link to it is a path `optional` accepts: a retrieved
+    row the cluster never delivered may stay a dangling link."""
     _written, entries = load_state(workdir)
     links = {
         path: entry
@@ -122,8 +128,13 @@ def fetch_lazy(
         if len(entry) == _LINK_ENTRY and not tier_object(tier, entry[3]).exists()
     }
     blobs: dict[str, int | None] = {entry[3]: entry[1] for entry in links.values()}
-    paths = {entry[3]: path for path, entry in links.items()}
-    return _fetch_missing(store, tier, blobs, None, jobs, set(blobs), paths)
+    paths: dict[str, str] = {}
+    for path, entry in links.items():
+        if optional is None or not optional(path):
+            paths.setdefault(entry[3], path)
+    return _fetch_missing(
+        store, tier, blobs, None, jobs, set(blobs) - set(paths), paths
+    )
 
 
 def _remove_stale(workdir: Path, keep: set[str], only: set[str] | None) -> None:

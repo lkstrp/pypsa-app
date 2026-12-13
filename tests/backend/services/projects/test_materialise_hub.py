@@ -18,6 +18,7 @@ from pypsa_app.backend.models import Project, Run, RunStatus
 from pypsa_app.backend.services.projects import files
 from pypsa_app.backend.services.projects import publish as hub
 from pypsa_app.backend.workdir.paths import local_store, project_dir, store_dir
+from runner.plugin.pypsa_app_snapshot.materialise import BlobMissing
 from runner.plugin.pypsa_app_snapshot.walk import WALK_STATE, tier_object
 from runner.sitetier import tier_root
 from tests.support.git import git
@@ -443,3 +444,18 @@ def test_a_deleted_workdir_gets_its_folder_and_link_back(world) -> None:
     assert (root / "results/plots").is_dir()
     assert str((root / "latest").readlink()) == "results/a.csv"
     assert (root / "latest").read_bytes() == b"a"
+
+
+def test_eager_on_a_current_tree_raises_for_a_required_blob_the_store_lacks(
+    world, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project, _root, _v = _lazy_world(world, monkeypatch)
+    hub.ensure_current(project.id)
+    digest = hashlib.sha256(b"b" * 500).hexdigest()
+    local_store().local_path(digest).unlink(missing_ok=True)
+    tier_object(Path(tier_root(str(store_dir()))), digest).unlink(missing_ok=True)
+    hub.bucket().delete_keys([f"objects/{digest}"])
+
+    # The merge base raised here, so the worker recorded `workdir_unavailable`.
+    with pytest.raises((BlobMissing, FileNotFoundError)):
+        hub.ensure_current(project.id, eager=True)
