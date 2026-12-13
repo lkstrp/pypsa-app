@@ -7,6 +7,7 @@ import getpass
 import os
 import shutil
 import subprocess
+import time
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -202,9 +203,10 @@ async def test_terminate_raises_when_an_allocation_survives_the_readback(
     workdir: Path,
     shim_dir: Path,
 ) -> None:
-    # The readback sleeps between rounds; a no-op `sleep` keeps all rounds instant.
+    # The readback sleeps 1 s between rounds; a no-op for that keeps all rounds
+    # instant and leaves `timeout`'s own watchdog sleep real.
     sleep = shim_dir / "sleep"
-    sleep.write_text("#!/bin/sh\nexit 0\n")
+    sleep.write_text('#!/bin/sh\n[ "$1" = 1 ] || exec /bin/sleep "$@"\n')
     sleep.chmod(0o755)
     transport = make_transport()
     await _record_runs(transport, workdir, JOB_ID, RUN_UUID)
@@ -379,7 +381,10 @@ async def test_soft_terminate_stays_within_the_cancel_budget(
     term_proof_group: subprocess.Popen[bytes],
 ) -> None:
     sleep = shim_dir / "sleep"
-    sleep.write_text(f'#!/bin/sh\necho "sleep $*" >> {shim_dir / "calls.log"}\n')
+    sleep.write_text(
+        '#!/bin/sh\n[ "$1" = 1 ] || exec /bin/sleep "$@"\n'
+        f'echo "sleep $*" >> {shim_dir / "calls.log"}\n'
+    )
     sleep.chmod(0o755)
     transport = make_transport()
     await transport.write_file(
@@ -554,3 +559,25 @@ async def test_queue_matcher_skips_a_multiword_name_sharing_the_first_word(
     assert await transport.terminate(JOB_ID, str(workdir), force=True) is True
 
     assert "999" in (shim_dir / "squeue.txt").read_text()
+
+
+async def test_soft_terminate_bounds_a_slow_squeue(
+    make_transport: Callable[..., SlurmSshTransport],
+    workdir: Path,
+    shim_dir: Path,
+    term_proof_group: subprocess.Popen[bytes],
+) -> None:
+    (shim_dir / "squeue").write_text("#!/bin/sh\nexec sleep 30\n")
+    transport = make_transport()
+    await transport.write_file(
+        str(control.control_file(str(workdir), JOB_ID, "pid")),
+        str(term_proof_group.pid),
+    )
+    await _record_runs(transport, workdir, JOB_ID, RUN_UUID)
+
+    started = time.monotonic()
+    await transport.terminate(JOB_ID, str(workdir))
+
+    # ShellBackend's soft budget is 5 s; a hung read must leave room for the KILL.
+    assert time.monotonic() - started < 5
+    assert term_proof_group.poll() is None

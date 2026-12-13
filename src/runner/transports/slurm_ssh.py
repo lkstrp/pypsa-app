@@ -61,6 +61,9 @@ logger = logging.getLogger(__name__)
 _CANCEL_READBACKS = 10
 _CANCEL_READBACK_INTERVAL = 1
 _SQUEUE_FAILED_EXIT = 3
+# A soft terminate's one queue read, well inside ShellBackend's 5 s soft budget;
+# a timed-out read fails like any other and leaves the stop to the KILL.
+_SOFT_SQUEUE_TIMEOUT = 2
 _CANCEL_UNCONFIRMED_EXIT = 4
 
 REASON_PROFILE_MISSING = (
@@ -414,9 +417,10 @@ class SlurmSshTransport(Transport):
 
         Raises `TransportError` when `squeue` fails, after a name-scoped
         `scancel` of the recorded names (a soft call whose group still lives
-        leaves both to the forced one), or when allocations, or
-        for a forced call the group, outlive the readback rounds: the cancel
-        cannot be confirmed then.
+        leaves both to the forced one, as it does a read slower than
+        `_SOFT_SQUEUE_TIMEOUT`), or when allocations, or for a forced call the
+        group, outlive the readback rounds: the cancel cannot be confirmed
+        then.
         """
         return await self._readback(
             job_id, workdir, signal_name="KILL" if force else "TERM"
@@ -451,6 +455,7 @@ class SlurmSshTransport(Transport):
         # failed read must not keep that caller from escalating to the KILL.
         group_gone = '[ -z "$live" ] && ' if force else ""
         soft_stop = '[ -n "$live" ] && break; ' if signal_name == "TERM" else ""
+        bound = f"timeout {_SOFT_SQUEUE_TIMEOUT} " if signal_name == "TERM" else ""
         # A sent KILL does not prove the group gone: a member in D state outlives it.
         group_outlived = (
             '[ -n "$live" ] && { echo process group "$pid" outlived the KILL; '
@@ -468,7 +473,7 @@ class SlurmSshTransport(Transport):
             # A zombie leader still holds its group id, so only live members count.
             'live=$([ -n "$pid" ] && ps -A -o pgid= -o stat= | '
             "awk -v g=\"$pid\" '$1==g && $2 !~ /^Z/'); "
-            f"out=$(squeue --user={user} --noheader --format='%i %T %j') "
+            f"out=$({bound}squeue --user={user} --noheader --format='%i %T %j') "
             # Unread, the queue still gets the base's name-scoped cancel request.
             f"|| {{ {soft_stop}c=$(sort -u {runs} 2>/dev/null | paste -sd, -); "
             f'[ -n "$c" ] && scancel --user={user} --name="$c"; '
