@@ -369,3 +369,28 @@ def test_parse_profile_resources(text: str, expected: ProfileResources) -> None:
 def test_parse_profile_resources_rejects_a_non_mapping() -> None:
     with pytest.raises(ProfileError):
         parse_profile_resources("- a\n")
+
+
+async def test_soft_terminate_stays_within_the_cancel_budget(
+    make_transport: Callable[..., SlurmSshTransport],
+    workdir: Path,
+    shim_dir: Path,
+    term_proof_group: subprocess.Popen[bytes],
+) -> None:
+    sleep = shim_dir / "sleep"
+    sleep.write_text(f"#!/bin/sh\necho \"sleep $*\" >> {shim_dir / 'calls.log'}\n")
+    sleep.chmod(0o755)
+    transport = make_transport()
+    await transport.write_file(
+        str(control.control_file(str(workdir), JOB_ID, "pid")),
+        str(term_proof_group.pid),
+    )
+    await _record_runs(transport, workdir, JOB_ID, RUN_UUID)
+    (shim_dir / "squeue.txt").write_text(f"12345 RUNNING {RUN_UUID}\n")
+    (shim_dir / "scancel.sticky").touch()
+
+    await transport.terminate(JOB_ID, str(workdir))
+
+    calls = (shim_dir / "calls.log").read_text().splitlines()
+    # ShellBackend's soft budget is 5 s; the soft call alone must not exceed it.
+    assert len([c for c in calls if c.startswith("sleep")]) < 5

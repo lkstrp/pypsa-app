@@ -409,8 +409,8 @@ class SlurmSshTransport(Transport):
         names until a `squeue` read finds none, so a submission still in flight
         at the first read is cancelled too. A later run in the same mirror
         records its own names and outlives this cancel. A forced call also
-        waits for the group to be gone; a soft one leaves that to the caller's
-        liveness polling. Raises `TransportError` when `squeue` fails, or when
+        waits for the group to be gone; a soft one reads once while the group
+        lives, leaving that wait to the caller's liveness polling. Raises `TransportError` when `squeue` fails, or when
         allocations outlive the group past the readback rounds: the cancel
         cannot be confirmed then.
         """
@@ -420,9 +420,11 @@ class SlurmSshTransport(Transport):
         runs = await self._slurm_runs(workdir, job_id)
         user = self._user()
         signal_name = "KILL" if force else "TERM"
-        # Only the forced call waits out the group: the soft one runs inside the
-        # backend's cancel budget, whose `is_alive` polls cover that wait.
+        # Only the forced call waits out the group. A soft one runs inside the
+        # backend's cancel budget, so it reads once while the group lives and
+        # leaves the wait to its `is_alive` polls and the forced readback.
         group_gone = '[ -z "$live" ] && ' if force else ""
+        soft_stop = "" if force else '[ -n "$live" ] && break; '
         result = await self._session.run(
             f"pid=$(cat {shlex.quote(pid_path)} 2>/dev/null); hit=1; "
             f'[ -n "$pid" ] && kill -{signal_name} -- -"$pid" 2>/dev/null && hit=0; '
@@ -440,6 +442,7 @@ class SlurmSshTransport(Transport):
             "awk -v g=\"$pid\" '$1==g && $2 !~ /^Z/'); "
             f'[ -z "$ids" ] && {group_gone}break; '
             '[ -n "$ids" ] && { hit=0; scancel $ids; }; '
+            f"{soft_stop}"
             "i=$((i+1)); "
             f'if [ "$i" -ge {_CANCEL_READBACKS} ]; then '
             # Live group: the caller escalates to a forced kill, which reads back again.
