@@ -378,6 +378,26 @@ def test_save_and_edit_past_the_text_limit_are_unprocessable(
         report_service.edit_report(db, access, report, long, "x")
 
 
+def test_an_edit_growing_the_body_past_the_text_limit_writes_nothing(
+    db: Session, project: Project
+) -> None:
+    access = editor_access(project)
+    body = "Q" + "x" * (REPORT_TEXT_MAX - 10)
+    created = report_service.create_report(db, access, "R", body)
+    report = report_service.load_report(db, created.id)
+    assert report is not None
+    before = report.updated_at
+
+    with pytest.raises(UnprocessableError, match="markdown must be 0 to"):
+        report_service.edit_report(db, access, report, "Q", "y" * 1000)
+
+    db.expire_all()
+    row = db.get(Report, created.id)
+    assert row is not None
+    assert row.markdown == body
+    assert row.updated_at == before
+
+
 def test_two_saves_in_the_same_second_get_distinct_tokens(
     client: TestClient, db: Session, project: Project
 ) -> None:
