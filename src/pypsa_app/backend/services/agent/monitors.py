@@ -445,8 +445,10 @@ def _replaces_delivered(
         AgentMonitor.subject_id == monitor.subject_id,
         AgentMonitor.id != monitor.id,
     )
+    # An expired wake carries no verdict, so only a fired one was a verdict seen.
     older = exists().where(
         sibling,
+        AgentMonitor.state == MonitorState.FIRED,
         AgentMonitor.delivered_message_id.is_not(None),
         AgentMonitor.settled_at < study_run.settled_at,
     )

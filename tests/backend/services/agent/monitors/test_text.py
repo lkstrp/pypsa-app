@@ -997,3 +997,29 @@ async def test_a_rewrite_landing_after_the_rearm_scan_marks_the_armed_twin(
     assert second.state == MonitorState.FIRED
     assert second.delivered_message_id is None
     assert (second.outcome or {}).get("corrected") is True, second.outcome
+
+
+async def test_an_expired_delivered_sibling_does_not_mark_a_first_verdict(
+    db: Session,
+) -> None:
+    monitor, row, session = _fired_on_provisional(db)
+    expired = AgentMonitor(
+        id=uuid.uuid4(),
+        session_id=session.id,
+        subject_id=monitor.subject_id,
+        kind=MonitorKind.RUN,
+        name="w",
+        message="watching",
+        state=MonitorState.EXPIRED,
+        outcome={"expired": True, "status": "RUNNING"},
+        settled_at=row.settled_at - timedelta(minutes=1),
+        delivered_message_id=uuid.uuid4(),
+    )
+    db.add(expired)
+    db.commit()
+
+    await evaluate_monitors(MemorySessionLog())
+
+    db.refresh(monitor)
+    assert monitor.state == MonitorState.FIRED
+    assert not monitor.outcome.get("corrected"), monitor.outcome
