@@ -97,7 +97,7 @@ class SnapshotEntry(BaseModel):
 
     path: str = Field(max_length=512)
     kind: Literal["dir", "link"]
-    target: str | None = None
+    target: str | None = Field(None, max_length=1024)
     mtime_ns: int | None = None
     mode: int | None = None
 

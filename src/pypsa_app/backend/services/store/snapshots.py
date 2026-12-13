@@ -550,11 +550,13 @@ def _drop_dangling(merged: dict[str, _Row], conflicts: set[str]) -> None:
             if dest is None:
                 return False, seen
             seen.append(dest)
-            parents = _parents(dest)
-            seen += parents
-            link = next((a for a in parents if a in dests), None)
+            # Only a link above `dest` can drop and take `dest` with it, so only the
+            # followed one is watched: indexing every ancestor costs memory
+            # quadratic in the target's depth.
+            link = next((a for a in _parents(dest) if a in dests), None)
             if link is None:
                 return dest in merged or below[dest] > 0, seen
+            seen.append(link)
             if link not in merged:
                 return False, seen
             rest, nxt = dest[len(link) + 1 :], dests[link]

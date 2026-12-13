@@ -1,3 +1,8 @@
+import tracemalloc
+
+import pytest
+from pydantic import ValidationError
+
 from pypsa_app.backend.schemas.store import SnapshotEntry, SnapshotFile
 from pypsa_app.backend.services.store import snapshots
 
@@ -90,3 +95,22 @@ def test_a_link_loop_beneath_a_destination_keeps_the_link() -> None:
     snapshots._drop_dangling(merged, conflicts)
 
     assert set(merged) == {"a", "b", "y"}
+
+
+def test_deep_link_destinations_index_in_bounded_memory() -> None:
+    deep = "a/" * 500 + "end"
+    merged = {f"l{i}": _link(f"l{i}", f"u{i}/{deep}") for i in range(50)}
+    conflicts: set[str] = set()
+
+    tracemalloc.start()
+    snapshots._drop_dangling(merged, conflicts)
+    _size, peak = tracemalloc.get_traced_memory()
+    tracemalloc.stop()
+
+    assert len(conflicts) == 50
+    assert peak < 2_000_000, f"peak {peak} bytes"
+
+
+def test_a_link_target_longer_than_the_bound_is_refused() -> None:
+    with pytest.raises(ValidationError):
+        _link("l", "a/" * 600)
