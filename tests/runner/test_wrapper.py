@@ -17,6 +17,7 @@ from runner.wrapper import (
     REASON_LOGGER_UNAVAILABLE,
     REASON_MATERIALISE_FAILED,
     REASON_PIXI_INSTALL_FAILED,
+    REASON_PROPOSE_FAILED,
     build_wrapper_script,
 )
 from tests.support.pixi import write_fake_pixi
@@ -829,6 +830,66 @@ class TestSiteStepScript:
         bare = build_wrapper_script(**SITE_KWARGS)
         assert with_tier == (GOLDEN / "wrapper_no_site_store.sh").read_text()
         assert bare == (GOLDEN / "wrapper_no_site_store_no_tier.sh").read_text()
+
+    def _ssh(self, **overrides):
+        store = SiteStore(
+            project_id="proj",
+            exclude=["tmp/*"],
+            lazy=["big/*"],
+            courier="ssh",
+            retrieved=["data", "cutouts"],
+        )
+        return self._site(site_store=store, store_host="", **overrides)
+
+    def test_the_ssh_courier_matches_its_golden(self):
+        assert self._ssh() == (GOLDEN / "wrapper_site_store_ssh.sh").read_text()
+
+    def test_the_ssh_courier_has_no_host_token_or_proposal_script(self):
+        script = self._ssh()
+        assert "--host" not in script
+        assert "--token-file" not in script
+        assert "proposal.sh" not in script
+        assert '--rows "$CTL/snapshot.json"' in script
+        assert "--retrieved data --retrieved cutouts" in script
+        assert script.count(" propose ") == 1
+        tail = script[script.index(" propose ") :]
+        assert "|| true" not in tail.split("\n", 1)[0]
+        assert REASON_PROPOSE_FAILED in tail
+
+    def test_a_failed_propose_after_a_clean_snakemake_settles_failed(self, tmp_path):
+        workdir = tmp_path / "work"
+        control_dir = workdir / ".pypsa-app" / "runs" / "job-1"
+        control_dir.mkdir(parents=True)
+        snap = tmp_path / "snap.sh"
+        snap.write_text(
+            '#!/bin/bash\ncase "$3" in propose) echo "propose: disk full" >&2; '
+            "exit 1;; *) exit 0;; esac\n"
+        )
+        snap.chmod(0o755)
+        pixi_home = tmp_path / "pixi_home"
+        pixi_home.mkdir()
+        pixi = write_fake_pixi(pixi_home, snapshot_python=str(snap))
+        script = build_wrapper_script(
+            pixi_path=str(pixi),
+            control_dir=str(control_dir),
+            configfile=None,
+            snakemake_args=[],
+            job_id="job-1",
+            heartbeat_interval=1,
+            site_tier=str(tmp_path / "tier"),
+            store_host="",
+            site_store=SiteStore(project_id="proj", courier="ssh"),
+        )
+        script_path = control_dir / "run.sh"
+        script_path.write_text(script)
+        script_path.chmod(0o755)
+
+        subprocess.run([str(script_path)], cwd=workdir, check=False, timeout=30)
+
+        assert "propose: disk full" in (control_dir / "stdout.log").read_text()
+        assert not (control_dir / "proposal.json").exists()
+        assert (control_dir / "exitcode").read_text().strip() != "0"
+        assert (control_dir / "reason").read_text().strip() == REASON_PROPOSE_FAILED
 
     def test_materialises_between_the_probe_and_snakemake(self):
         script = self._site()

@@ -52,9 +52,19 @@ Every geo kind has both: `grid`, `geometry` and `geo` each have a compiler (`com
 scale, radii and colours from `features/charts/geo-style.ts`, which imports no renderer, so the figure and
 the map style a payload the same way.
 
-The inline figure never uses tiles. `frameMap` (`compilers/maps.ts`) picks its map from the payload: the
-context features when the payload has them, else the bundled `europe_countries` basemap
-(`features/charts/basemaps`) when the data lies inside its extent, else an empty frame. The engine's
+The server attaches a map's OpenStreetMap context in one place: `registry.render_definition` runs every
+payload through `osm.with_ground`, which sets `ChartPayload.ground` (a typed `MapContext`: areas, lines,
+places, the credit, and the `bbox` it was cut for) on a `geo`, `grid` or `geometry` payload. The tiles come
+from the pinned `osm_tiles_url` build, one zoom per window scale, and are kept under
+`<data dir>/cache/osm-tiles/<build>/`. A tile that cannot be fetched leaves the payload bare with a note, and
+the render cache does not keep that payload; an empty or `none` setting makes no request. The suite sets
+`OSM_TILES_URL=none`; `tests/support/tiles.py` serves a synthetic tile for tests and the `.ground` gallery case.
+
+`frameMap` (`compilers/maps.ts`) picks the map from the payload: the ground when there is one (land, water and
+land cover as one registered map styled through `geo.regions`, lines and towns as silent series, the credit as
+a graphic), else the context features when the payload has them, else the bundled `europe_countries` basemap
+(`features/charts/basemaps`) when the data lies inside its extent, else an empty frame. Its colours are the
+`map` block of `chart-tokens.json`. The engine's
 basemap is the user's `light`, `dark` or `none` preference (`components/map/basemap.ts`).
 
 ## Style and patch
@@ -65,6 +75,13 @@ server (`with_style_lines`). The patch is checked by `check_patch` against `echa
 outside it are refused with their path. The client merges in two steps (`present/`): `applyStyle` applies
 the knobs (axis range, legend, height) to the compiled option, then `applyPatch` merges the patch, which
 filters with the same allowlist but drops refusals instead of raising.
+
+`applyPatch` matches a `series` entry by name and drops one that matches nothing, so a patch can be valid
+and change nothing. Where a definition is written (`create_chart`, a figure placed on a board) the drawn
+chart is therefore held against its patch: `ChartLint.series_names` lists the names a patch can match
+(a table's series values, `total` without a series column; unset where the source does not say, which
+skips the check), and `refuse_unmatched_patch` (`services/charts/lint.py`) refuses an entry that names
+none of them. A stored definition is never refused on the way to the screen.
 
 ## Directive
 

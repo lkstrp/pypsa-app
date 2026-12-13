@@ -77,11 +77,6 @@ def _read_chat(db: Session, session_id: uuid.UUID, ref: ChatChartRef) -> dict[st
 
 def _read_board(db: Session, access: Access, ref: BoardChartRef) -> dict[str, Any]:
     scope = ref.scope
-    if ref.board == "map":
-        scope = scope or str(access.project.id)
-    elif scope is None:
-        msg = f"A {ref.board} board needs a scope."
-        raise UnprocessableError(msg)
     figure = boards.figure(db, access, ref.board, scope, ref.entry)
     frame = {"title": figure.title}
     if figure.gist:

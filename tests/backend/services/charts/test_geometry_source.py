@@ -70,6 +70,18 @@ def test_choropleth_with_value(tmp_path: Path) -> None:
     assert payload.unit == "people"
 
 
+def test_numeric_lists_the_number_properties_the_features_drop(tmp_path: Path) -> None:
+    path = tmp_path / "r.geojson"
+    path.write_text(
+        '{"type":"FeatureCollection","features":['
+        '{"type":"Feature","properties":{"name":"A","mw":3.5,"n":2,"ok":true},'
+        '"geometry":{"type":"Polygon","coordinates":[[[0,0],[2,0],[2,2],[0,2],[0,0]]]}}]}'
+    )
+    data = _data(_geometry({}, {"r.geojson": path}))
+    assert data.features[0]["properties"] == {"name": "A"}
+    assert data.numeric == ["mw", "n"]
+
+
 def test_outline_only_choropleth_has_null_value(tmp_path: Path) -> None:
     payload = _geometry({}, {"regions.geojson": _regions(tmp_path)})
     data = _data(payload)
@@ -216,3 +228,13 @@ def test_point_cap_note_without_value_says_first() -> None:
     notes: list[str] = []
     assert len(_cap_points(points, "point", None, notes)) == MAX_VERTICES
     assert notes == [f"kept the first {MAX_VERTICES} points"]
+
+
+def test_an_unreadable_file_is_named_by_its_workdir_path(tmp_path: Path) -> None:
+    local = tmp_path / ("3f" * 32)
+    local.write_text("{not json")
+    with pytest.raises(UnprocessableError) as raised:
+        _geometry({}, {"shapes/regions.geojson": local})
+    assert str(raised.value) == (
+        "shapes/regions.geojson could not be read as a vector file"
+    )

@@ -62,7 +62,7 @@ export function JobPeek({
   const inputs = useMemo(() => job.inputs ?? [], [job])
   const outputs = useMemo(() => job.outputs ?? [], [job])
   const paths = useMemo(() => [...inputs, ...outputs], [inputs, outputs])
-  const files = useDataFiles(projectId, paths, { jobs, live })
+  const files = useDataFiles(projectId, paths, { jobs, live, runId })
 
   const wildcards = formatWildcards(job.wildcards)
   const wall = jobDuration(job, now)

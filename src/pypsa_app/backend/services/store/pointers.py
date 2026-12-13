@@ -25,7 +25,7 @@ from pypsa_app.backend.models import (
 from pypsa_app.backend.models.base import utcnow
 from pypsa_app.backend.schemas.store import PointerResponse, PointerWritten, StoreFile
 from pypsa_app.backend.services.store import access, index
-from pypsa_app.backend.services.store.pending import clear_pending
+from pypsa_app.backend.services.store.pending import claim_digests, clear_pending
 
 MAX_NAME = 255
 _TOUCH_EVERY = timedelta(hours=1)
@@ -111,8 +111,9 @@ def lookup_pointer(db: Session, name: str) -> PointerResponse:
         msg = "no such pointer"
         raise NotFoundError(msg)
     created = min(r.created_at for r in rows)
+    files = _files(name, rows)
     _touch(db, rows)
-    return PointerResponse(files=_files(name, rows), created_at=created)
+    return PointerResponse(files=files, created_at=created)
 
 
 def write_pointer(
@@ -126,8 +127,11 @@ def write_pointer(
     _check_name(name)
     _check_files(name, files)
     bucket = access.require_bucket()
+    # Claims the blobs from the collector in this transaction before the heads.
+    stored = claim_digests(db, bucket, [f.hash for f in files])
     for f in files:
-        if bucket.head_blob(f.hash) != f.size:
+        if stored[f.hash] != f.size:
+            db.rollback()
             msg = f"the bucket does not hold {f.hash} at {f.size} bytes"
             raise UnprocessableError(msg)
 
@@ -146,7 +150,7 @@ def write_pointer(
         for f in files
     ]
     db.add_all(rows)
-    clear_pending(db, [f.hash for f in files])
+    clear_pending(db, [f.hash for f in files], run_id)
     try:
         db.flush()
     except IntegrityError:

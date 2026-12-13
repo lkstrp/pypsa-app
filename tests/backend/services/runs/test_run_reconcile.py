@@ -355,7 +355,7 @@ def test_lifespan_server_boot_with_a_backends_file_syncs_the_slurm_ssh_backend(
     cache_module.service.install(SimpleNamespace(ping=lambda: True))
     install_fake_backend(FakeComputeBackend())
 
-    app = create_app(worker_factory=IdleWorker)
+    app = create_app(worker_factory=IdleWorker, serve_file_host=False)
     with TestClient(app):
         assert _active_backend_names() == {"cluster"}
 
@@ -387,7 +387,7 @@ def test_lifespan_server_boot_with_no_backends_file_deactivates_stale_rows(
         db.commit()
     cache_module.service.install(SimpleNamespace(ping=lambda: True))
 
-    app = create_app(worker_factory=IdleWorker)
+    app = create_app(worker_factory=IdleWorker, serve_file_host=False)
     with caplog.at_level(logging.INFO, logger=boot.__name__), TestClient(app):
         assert _active_backend_names() == set()
     assert "No compute backends configured" in caplog.text
@@ -413,7 +413,7 @@ def test_lifespan_server_boot_with_exec_runtime_syncs_the_local_sentinel(
     )
     cache_module.service.install(SimpleNamespace(ping=lambda: True))
 
-    app = create_app(worker_factory=IdleWorker)
+    app = create_app(worker_factory=IdleWorker, serve_file_host=False)
     with TestClient(app):
         assert _active_backend_names() == {LOCAL_BACKEND_NAME}
 
@@ -441,13 +441,13 @@ def test_lifespan_server_boot_deactivates_the_local_sentinel_once_exec_runtime_d
     )
     cache_module.service.install(SimpleNamespace(ping=lambda: True))
 
-    with TestClient(create_app(worker_factory=IdleWorker)):
+    with TestClient(create_app(worker_factory=IdleWorker, serve_file_host=False)):
         pass
 
     settings_override(exec_runtime="disabled")
     assert settings_module.settings.runs_enabled is False
 
-    with TestClient(create_app(worker_factory=IdleWorker)):
+    with TestClient(create_app(worker_factory=IdleWorker, serve_file_host=False)):
         pass
 
     with new_session() as db:
@@ -478,7 +478,7 @@ def test_lifespan_server_boot_with_an_explicit_missing_backends_file_refuses_to_
     )
     cache_module.service.install(SimpleNamespace(ping=lambda: True))
 
-    app = create_app(worker_factory=IdleWorker)
+    app = create_app(worker_factory=IdleWorker, serve_file_host=False)
     with pytest.raises(UnavailableError, match=str(missing_path)), TestClient(app):
         pass
 
@@ -501,7 +501,7 @@ class TestLocalBoot:
 
         monkeypatch.setattr(boot, "verify_exec_host_runtime", _raise)
 
-        app = create_app(worker_factory=IdleWorker)
+        app = create_app(worker_factory=IdleWorker, serve_file_host=False)
         with (
             pytest.raises(RuntimeError, match="EXEC_RUNTIME"),
             TestClient(app),
@@ -526,7 +526,7 @@ class TestLocalBoot:
         )
         settings_override(backends_file=str(backends_path))
 
-        app = create_app(worker_factory=IdleWorker)
+        app = create_app(worker_factory=IdleWorker, serve_file_host=False)
         with TestClient(app):
             assert _active_backend_names() == {"local", "cluster"}
 
@@ -539,6 +539,6 @@ class TestLocalBoot:
         backends_path.write_text("not-a-backends-document: true\n")
         settings_override(backends_file=str(backends_path))
 
-        app = create_app(worker_factory=IdleWorker)
+        app = create_app(worker_factory=IdleWorker, serve_file_host=False)
         with pytest.raises(UnavailableError, match="backends"), TestClient(app):
             pass

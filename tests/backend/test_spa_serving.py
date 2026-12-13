@@ -101,3 +101,16 @@ def test_excluded_prefixes_answer_404_not_found(spa_client, path: str) -> None:
 
     assert response.status_code == 404
     assert response.text == "Not found"
+
+
+@pytest.mark.parametrize("path", ["/%00", "/projects/%00", "/admin/%00"])
+def test_nul_byte_in_client_route_serves_index(spa_client, path: str) -> None:
+    """A path the filesystem cannot resolve is a client route, not a 500."""
+    client, spa_dir = spa_client
+    spa_dir.mkdir(parents=True)
+    (spa_dir / "index.html").write_text("<html><body>app</body></html>")
+
+    response = client.get(path)
+
+    assert response.status_code == 200
+    assert response.text == "<html><body>app</body></html>"

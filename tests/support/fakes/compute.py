@@ -6,39 +6,75 @@ because one run body (`worker/jobs/run.py`) drives local and HPC runs alike.
 
 from __future__ import annotations
 
-import asyncio
-import hashlib
 import posixpath
-import tempfile
 import time
-from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from pypsa_app.backend.services.runs import compute
 from pypsa_app.backend.services.runs.compute import (
-    CollectResult,
     ProposalState,
+    PulledProposal,
     contained_path,
 )
-from runner.mirrorfiles import FetchOutcome, FetchRequest, MirrorEntry
+from pypsa_app.backend.services.runs.compute.adapter import ComputeAdapter
+from pypsa_app.backend.services.runs.compute.mirror import HubMirror
+from runner.backend import ShellBackend
+from runner.config import RunnerConfig
+from runner.errors import TransportError
 from runner.models import HealthResponse, JobStatusResponse, TailResponse
+from tests.support.fakes.transport import FakeTransport
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from runner.contentstore import Store
     from runner.control import Stream
     from runner.models import JobCreate, UsageSample
 
 __all__ = [
-    "BlockingCollectBackend",
     "FakeComputeBackend",
+    "FakePullMirror",
     "install_fake_backend",
 ]
 
 # The default `health()` answer, matching the fixed value every caller got
 # before `health_response` became settable.
 _DEFAULT_HEALTH = HealthResponse(status="ok", transport=True, runtime="unsafe-process")
+
+
+class FakePullMirror(HubMirror):
+    """A cluster that holds one proposal the hub pulls, then marks delivered.
+
+    `mark_fails` makes the marking fail the way an unreachable login node does.
+    """
+
+    def __init__(
+        self,
+        document: dict[str, Any],
+        site_held: dict[str, int] | None = None,
+        *,
+        mark_fails: bool = False,
+    ) -> None:
+        self.document = document
+        self.site_held = site_held or {}
+        self.mark_fails = mark_fails
+        self.delivered = False
+        self.pulls = 0
+
+    async def deliver_proposal(
+        self, job_id: str, workdir: str
+    ) -> ProposalState | PulledProposal:
+        if self.delivered:
+            return "delivered"
+        self.pulls += 1
+        return PulledProposal(document=self.document, site_held=self.site_held)
+
+    async def mark_delivered(
+        self, job_id: str, workdir: str, document: dict[str, Any]
+    ) -> None:
+        if self.mark_fails:
+            msg = "login node unreachable"
+            raise TransportError(msg)
+        self.delivered = True
 
 
 class FakeComputeBackend:
@@ -71,12 +107,9 @@ class FakeComputeBackend:
     entry is raised. ``usage_calls`` records ``(job_id, workdir, final)`` and
     ``events`` the order of ``usage`` and ``delete`` calls.
 
-    ``collect()`` returns ``collect_result`` verbatim (default: an empty
-    ``CollectResult``), mutable on the instance after construction the same
-    way ``health_response`` is. An ``Exception`` instance is raised instead
-    of returned, same as a ``statuses`` entry. ``on_collect``, when set, is
-    called inside ``collect`` after the call is recorded and before it returns
-    or raises, so a test can sleep or inspect the database mid-pull.
+    ``deliver_proposal()`` records the call, runs ``on_proposal`` when set (so a
+    test can sleep or inspect the database mid-settle), then answers
+    ``proposal_state`` or raises it.
     """
 
     def __init__(
@@ -85,28 +118,11 @@ class FakeComputeBackend:
         console: list[str | Exception] = (),  # type: ignore[assignment]
         events: list[str | Exception] = (),  # type: ignore[assignment]
         health_response: HealthResponse | None = _DEFAULT_HEALTH,
-        collect_result: CollectResult | Exception = CollectResult(),
         *,
         shares_storage: bool = True,
         usage_samples: list[list[UsageSample] | Exception] = (),  # type: ignore[assignment]
-        remote_files: dict[str, bytes] = {},
     ) -> None:
         self._shares_storage = shares_storage
-        # Workdir-relative path -> bytes, what `index` lists and `fetch` serves.
-        self.remote_files: dict[str, bytes] = dict(remote_files)
-        # Paths `index` reports without a hash.
-        self.hashless: set[str] = set()
-        # Paths `index` reports as `find -L` does a file behind a link: kind "symlink"
-        # with the target's size and hash.
-        self.linked: set[str] = set()
-        # Paths `fetch` skips: no `FetchOutcome` at all, no progress.
-        self.omitted: set[str] = set()
-        # Paths `fetch` answers `stored=False` without writing to the store.
-        self.unstored: set[str] = set()
-        # The paths of each `fetch` call, in order.
-        self.fetched: list[list[str]] = []
-        # When set, `fetch` parks until the event is set.
-        self.fetch_gate: asyncio.Event | None = None
         self.usage_samples = list(usage_samples)
         self.usage_calls: list[tuple[str, str, bool]] = []
         self.events: list[str] = []
@@ -114,25 +130,25 @@ class FakeComputeBackend:
         self._console = list(console)
         self._events = list(events)
         self.health_response = health_response
-        self.collect_result = collect_result
-        self.on_collect: Callable[[], None] | None = None
+        self.on_proposal: Callable[[], None] | None = None
         self._position = 0
         self._console_calls = 0
         self._events_calls = 0
         self._current: JobStatusResponse | None = None
         self.created: list[tuple[str, JobCreate]] = []
+        # When set, `create` reports it handed back an existing job.
+        self.adopts = False
         # One `time.monotonic()` reading per `create` call, in order, so a
         # test can prove one run's launch happened only after another's.
         self.created_at: list[float] = []
         self.cancelled: list[str] = []
         self.deleted: list[str] = []
         self.created_keep: list[list[str]] = []
-        # Every (job_id, workdir, pull) a collect call was made with, in order.
-        self.collected: list[tuple[str, str, list[str] | None]] = []
         # What `deliver_proposal` answers or raises, and the calls it recorded.
         self.proposal_state: ProposalState | Exception = "none"
+        # When set, `deliver_proposal` runs the real adapter over this mirror.
+        self.pull_mirror: FakePullMirror | None = None
         self.proposals: list[tuple[str, str]] = []
-        self.index_calls = 0
         # Every (stream, offset) a tail call was made with, in order, so a
         # test can assert an offset actually carried forward across ticks.
         self.tail_calls: list[tuple[Stream, int]] = []
@@ -169,7 +185,7 @@ class FakeComputeBackend:
         self.created.append((job_id, spec))
         self.created_keep.append(spec.keep)
         self.created_at.append(time.monotonic())
-        return self._next(job_id), True
+        return self._next(job_id), not self.adopts
 
     async def status(self, job_id: str, workdir: str) -> JobStatusResponse:
         return self._next(job_id)
@@ -244,114 +260,21 @@ class FakeComputeBackend:
     def shares_storage(self) -> bool:
         return self._shares_storage
 
-    async def index(self, workdir: str, *, hash_budget: float) -> list[MirrorEntry]:
-        self.index_calls += 1
-        entries: list[MirrorEntry] = []
-        dirs: set[str] = set()
-        for path, data in self.remote_files.items():
-            parent = posixpath.dirname(path)
-            while parent:
-                dirs.add(parent)
-                parent = posixpath.dirname(parent)
-            digest = None if path in self.hashless else hashlib.sha256(data).hexdigest()
-            entries.append(
-                MirrorEntry(
-                    path=path,
-                    kind="symlink" if path in self.linked else "file",
-                    size=len(data),
-                    mtime=0,
-                    hash=digest,
-                    link_target=None,
-                )
-            )
-        entries.extend(
-            MirrorEntry(
-                path=d, kind="dir", size=None, mtime=0, hash=None, link_target=None
-            )
-            for d in sorted(dirs)
-        )
-        return entries
-
-    async def fetch(
-        self,
-        workdir: str,
-        requests: list[FetchRequest],
-        store: Store,
-        *,
-        on_progress: Callable[[int], None] | None = None,
-        discard_mismatch: bool = False,
-    ) -> list[FetchOutcome]:
-        self.fetched.append([r.path for r in requests])
-        if self.fetch_gate is not None:
-            await asyncio.wait_for(self.fetch_gate.wait(), timeout=30)
-        outcomes: list[FetchOutcome] = []
-        for request in requests:
-            if request.path in self.omitted:
-                continue
-            data = self.remote_files.get(request.path)
-            if data is None:
-                outcomes.append(
-                    FetchOutcome(path=request.path, digest=None, expected=request.hash)
-                )
-                continue
-            if on_progress is not None:
-                on_progress(len(data) // 2)
-                on_progress(len(data))
-            if request.path in self.unstored or (
-                discard_mismatch
-                and request.hash is not None
-                and hashlib.sha256(data).hexdigest() != request.hash
-            ):
-                outcomes.append(
-                    FetchOutcome(
-                        path=request.path,
-                        digest=hashlib.sha256(data).hexdigest(),
-                        expected=request.hash,
-                        stored=False,
-                    )
-                )
-                continue
-            scratch = store.tmp_dir()
-            scratch.mkdir(parents=True, exist_ok=True)
-            with tempfile.NamedTemporaryFile(dir=scratch, delete=False) as handle:
-                handle.write(data)
-            digest = store.put(Path(handle.name), move=True)
-            outcomes.append(
-                FetchOutcome(path=request.path, digest=digest, expected=request.hash)
-            )
-        return outcomes
-
-    async def collect(
-        self, job_id: str, workdir: str, pull: list[str] | None
-    ) -> CollectResult:
-        self.collected.append((job_id, workdir, pull))
-        if self.on_collect is not None:
-            self.on_collect()
-        if isinstance(self.collect_result, Exception):
-            raise self.collect_result
-        return self.collect_result
-
     async def deliver_proposal(self, job_id: str, workdir: str) -> ProposalState:
         self.proposals.append((job_id, workdir))
+        if self.on_proposal is not None:
+            self.on_proposal()
+        if self.pull_mirror is not None:
+            adapter = ComputeAdapter(
+                ShellBackend(
+                    FakeTransport(), RunnerConfig(local_runtime="unsafe-process")
+                ),
+                mirror=self.pull_mirror,
+            )
+            return await adapter.deliver_proposal(job_id, workdir)
         if isinstance(self.proposal_state, Exception):
             raise self.proposal_state
         return self.proposal_state
-
-
-class BlockingCollectBackend(FakeComputeBackend):
-    """A fake whose ``collect`` parks until ``release_collect`` is set."""
-
-    def __init__(self, *args: object, **kwargs: object) -> None:
-        super().__init__(*args, **kwargs)  # type: ignore[arg-type]
-        self.collect_entered = asyncio.Event()
-        self.release_collect = asyncio.Event()
-
-    async def collect(
-        self, job_id: str, workdir: str, pull: list[str] | None
-    ) -> CollectResult:
-        self.collect_entered.set()
-        await asyncio.wait_for(self.release_collect.wait(), timeout=30)
-        return await super().collect(job_id, workdir, pull)
 
 
 def install_fake_backend(fake: FakeComputeBackend) -> FakeComputeBackend:

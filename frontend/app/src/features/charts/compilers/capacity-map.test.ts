@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest"
 import { carrierColor } from "@/lib/registry/carriers"
 import { chartTheme } from "@/lib/registry/chart-tokens"
+import { basemapViolations, colourViolations } from "../gallery/invariants"
 import { compileChart } from "./index"
 import {
   compileOptions,
@@ -101,5 +102,80 @@ describe("compileCapacityMap", () => {
     const { option } = compileChart(payload, compileOptions(payload, true))
     expect(seriesOf(option)).toHaveLength(489)
     expect(legendLabels(legendOf(option)).length).toBe(15)
+  })
+
+  it("stands on the OpenStreetMap ground when the payload carries one", () => {
+    const payload = fixture("capacity_map.capacity_map")
+    if (payload.data.kind !== "geo") throw new Error("expected a map")
+    const theme = chartTheme(false)
+    const bbox: [number, number, number, number] = [-2, 40, 20, 58]
+    const square = (x: number, y: number) => ({
+      type: "Polygon",
+      coordinates: [
+        [
+          [x, y],
+          [x + 1, y],
+          [x + 1, y + 1],
+          [x, y],
+        ],
+      ],
+    })
+    const ground = {
+      bbox,
+      zoom: 5,
+      areas: { water: square(0, 50), forest: square(5, 50) },
+      lines: {
+        countryBorder: [
+          [
+            [5, 45],
+            [5, 55],
+          ],
+        ],
+        motorway: [
+          [
+            [0, 45],
+            [10, 45],
+          ],
+        ],
+      },
+      places: [
+        { name: "Town", lon: 3, lat: 52, tier: 3 },
+        { name: "Capital", lon: 4, lat: 51, tier: 0 },
+      ],
+      credit: "OpenFreeMap © OpenMapTiles © OpenStreetMap contributors",
+    }
+    const compiled = compileChart({ ...payload, ground }, compileOptions(payload, false))
+    const { option } = compiled
+    const geo = one(option.geo, "geo")
+    expect(geo.map).toMatch(/^osm-/)
+    expect(compiled.basemap).toBeUndefined()
+    const registered = compiled.maps?.[0]?.geojson as {
+      features: { properties: { name: string } }[]
+    }
+    expect(registered.features.map((f) => f.properties.name)).toEqual(["land", "forest", "water"])
+    expect(geo.regions).toEqual([
+      { name: "land", itemStyle: { areaColor: theme.land, borderWidth: 0 } },
+      { name: "forest", itemStyle: { areaColor: theme.map.forest, borderWidth: 0 } },
+      { name: "water", itemStyle: { areaColor: theme.map.water, borderWidth: 0 } },
+    ])
+    const [[west, north], [east, south]] = geo.boundingCoords ?? []
+    expect([west, south, east, north]).toEqual(bbox)
+    const series = seriesOf(option)
+    const lines = series.flatMap((s) => (s.type === "lines" ? [s] : []))
+    // the motorway cased under its road, the border over the data at continent weight
+    expect(lines.map((s) => [s.name, s.z, s.lineStyle?.width])).toEqual([
+      ["motorway", 1, 2.4],
+      ["motorway", 1, 1.1],
+      ["countryBorder", 3, 0.81],
+    ])
+    const places = series.find((s) => s.type === "scatter")
+    if (places?.type !== "scatter") throw new Error("expected the towns")
+    const towns = (places.data ?? []) as { name: string }[]
+    expect(towns.map((d) => d.name)).toEqual(["Capital", "Town"])
+    expect(series.filter((s) => s.type === "pie").every((s) => s.z === 5)).toBe(true)
+    expect(option.graphic).toMatchObject([{ id: "credit", style: { text: ground.credit } }])
+    const context = series.filter((s) => s.type !== "pie")
+    expect(colourViolations({ geo, context, graphic: option.graphic }, theme)).toEqual([])
+    expect(basemapViolations(compiled)).toEqual([])
   })
 })

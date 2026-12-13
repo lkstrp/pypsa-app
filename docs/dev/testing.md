@@ -71,8 +71,8 @@ CI runs in tiers:
 | Tier | When | Jobs |
 |---|---|---|
 | PR | every pull request and the merge queue; each job blocks the merge | `lint`, `compose`, `frontend`, `testbench`, `pytest-shard` (four shards, 30 min each), `pytest` (the fan-in that the ruleset requires), `kvm`, `integration` (fakellm) |
-| PR with `ci:full` | a human adds the label, which re-runs the workflow | the PR tier, where `integration` adds its kvm and slurm legs |
-| main | every push to main | `integration` (kvm and slurm) alone, then `push-images`, which moves the main and short-SHA image tags. A v* tag runs the Release workflow, which adds semver tags, latest, SBOM and provenance |
+| PR with `ci:full` | a human adds the label, which re-runs the workflow | the PR tier, where `integration` adds its kvm, slurm and slurm-local legs |
+| main | every push to main | `integration` (kvm, slurm and slurm-local) alone, then `push-images`, which moves the main and short-SHA image tags. A v* tag runs the Release workflow, which adds semver tags, latest, SBOM and provenance |
 | nightly | schedule, or manual dispatch | three independent jobs on `ubuntu-latest`, each under its own cap and pinned to `PYPSA_APP_TEST_BACKENDS=sqlite` so no containers start (moto stands in for Garage): `slow` runs `make test-slow` (90 min), `scale` runs `make test-scale` on `tests/recordstats/test_scale.py` (120 min) and keeps the scale record cache, `bench` runs `make bench` (270 min) and uploads `benchmark-results` even when red. One nightly runs at a time; a second trigger queues. A manual dispatch takes `suite` (`all`, `slow`, `scale`, `bench`; default `all`). The scale network build peaks near 46 GB, above the runner's memory, as the workflow comment says |
 
 ## Layout
@@ -112,7 +112,7 @@ fixtures, is `slow`.
 ## Markers
 
 `pyproject.toml` sets `addopts = "--strict-markers -m 'not integration and not scale and not
-benchmark and not slow'"`, so a plain `uv run pytest` skips those four and an unregistered marker fails collection. The seven below are the whole vocabulary. A command-line `-m` replaces the default and re-selects one
+benchmark and not slow'"`, so a plain `uv run pytest` skips those four and an unregistered marker fails collection. The eight below are the whole vocabulary. A command-line `-m` replaces the default and re-selects one
 (`pytest tests/integration -m integration`).
 
 | Marker | Meaning | Needs |
@@ -121,6 +121,7 @@ benchmark and not slow'"`, so a plain `uv run pytest` skips those four and an un
 | `kvm` | boots microVMs | `/dev/kvm` and a guest image |
 | `fork` | reads `workflows/pypsa-eur` at the manifest's `pinned_ref` | the fork fetched with `make deps`; `REQUIRE_FORK_TESTS=1` fails instead of skipping |
 | `slurm` | needs the Slurm fixture container | a stack booted with `STACK=slurm` |
+| `slurm_local` | needs the Slurm fixture container behind a local-mode hub | a stack booted with `STACK=slurm-local` |
 | `scale` | statistics over a full-year hourly record | nightly workflow (`make test-scale`); excluded by default |
 | `benchmark` | timed read-path cases with budgets | nightly workflow (`make bench`), serial; excluded by default |
 | `slow` | a correctness test too heavy for the PR gate | nightly workflow (`make test-slow`); excluded by default |
@@ -234,6 +235,15 @@ the bootstrap from nothing. The stack carries Garage. The site step speaks plain
 stack's `BASE_URL` is `localhost:<APP_PORT>`, so the fixture's entrypoint forwards that loopback port to
 the api, while Garage resolves by its service name. The suite therefore runs the bucket path:
 materialise, propose and deliver, with the run's snapshot read back through the store API.
+
+**Slurm behind a local-mode hub.** `STACK=slurm-local make test-stack-up` boots the same cluster
+behind an api running `MODE=local` (its worker in-process) on SQLite in the data volume
+(`compose/compose.slurm-local.yaml`, stacked on the slurm overlay): no Garage, Postgres, Redis, OIDC,
+server worker or exec host, and no sign-in, since local mode has no auth. `STACK=slurm-local make test-integration`
+runs the `pytest.mark.slurm_local` test (`-m "integration and slurm_local"`), the SSH courier's
+round trip: a run publishes, its outputs list and open, and a second run of the unchanged project
+adds nothing to the cluster tier but its own proposal's objects. `PYPSA_APP_TEST_REQUIRE_SLURM=1` makes a stack
+that is not a local-mode hub a failure, and the CI leg sets it.
 
 **Bootstrap credentials.** Both stack suites create the first admin through
 `POST /api/v1/auth/setup`, which succeeds exactly once per database; whichever suite runs second

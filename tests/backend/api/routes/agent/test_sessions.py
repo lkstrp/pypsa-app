@@ -657,6 +657,21 @@ def test_null_name_patch_is_a_no_op(agent_client, db: Session) -> None:
     assert r.json()["name"] == "Q1 scenarios"
 
 
+@pytest.mark.parametrize("name", ["", "   "])
+def test_blank_name_patch_is_refused(agent_client, db: Session, name: str) -> None:
+    project = _add_project(db, _caller(db))
+    session_id = _create_session(agent_client, str(project.id))
+    agent_client.patch(
+        f"{AGENT_PREFIX}/sessions/{session_id}", json={"name": "Q1 scenarios"}
+    )
+
+    r = agent_client.patch(f"{AGENT_PREFIX}/sessions/{session_id}", json={"name": name})
+
+    assert r.status_code == 422
+    r = agent_client.get(f"{AGENT_PREFIX}/sessions/{session_id}")
+    assert r.json()["name"] == "Q1 scenarios"
+
+
 def test_empty_patch_leaves_name_and_model_alone(agent_client, db: Session) -> None:
     db.query(AgentModel).delete()
     seed_agent_models(db, "model-a")

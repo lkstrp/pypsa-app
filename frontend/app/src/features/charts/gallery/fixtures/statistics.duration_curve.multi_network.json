@@ -15,7 +15,8 @@
    "series": "network",
    "series_specs": {},
    "time": true,
-   "x": "snapshot"
+   "x": "snapshot",
+   "x_order": null
   },
   "kind": "table",
   "rows": [
@@ -162,6 +163,10 @@
   "points": 20,
   "series": "network",
   "series_count": 2,
+  "series_names": [
+   "network-a",
+   "network-b"
+  ],
   "unit": null,
   "x": "snapshot"
  },

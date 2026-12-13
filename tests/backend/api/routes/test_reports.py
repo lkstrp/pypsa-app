@@ -378,6 +378,26 @@ def test_save_and_edit_past_the_text_limit_are_unprocessable(
         report_service.edit_report(db, access, report, long, "x")
 
 
+def test_an_edit_growing_the_body_past_the_text_limit_writes_nothing(
+    db: Session, project: Project
+) -> None:
+    access = editor_access(project)
+    body = "Q" + "x" * (REPORT_TEXT_MAX - 10)
+    created = report_service.create_report(db, access, "R", body)
+    report = report_service.load_report(db, created.id)
+    assert report is not None
+    before = report.updated_at
+
+    with pytest.raises(UnprocessableError, match="markdown must be 0 to"):
+        report_service.edit_report(db, access, report, "Q", "y" * 1000)
+
+    db.expire_all()
+    row = db.get(Report, created.id)
+    assert row is not None
+    assert row.markdown == body
+    assert row.updated_at == before
+
+
 def test_two_saves_in_the_same_second_get_distinct_tokens(
     client: TestClient, db: Session, project: Project
 ) -> None:
@@ -551,6 +571,30 @@ def test_a_repeated_block_is_not_appended_again(
     assert second.json()["appended"] is False
     assert second.json()["report"]["markdown"] == "::chart"
     assert second.json()["report"]["updated_at"] == first.json()["report"]["updated_at"]
+
+
+def test_a_block_found_only_inside_other_text_is_appended(
+    client: TestClient, project: Project
+) -> None:
+    report = create(client, project, markdown="# Introduction\n\nResults follow.")
+
+    res = client.post(f"/reports/{report['id']}/append", json={"markdown": "Intro"})
+
+    assert res.json()["appended"] is True
+    assert (
+        res.json()["report"]["markdown"] == "# Introduction\n\nResults follow.\n\nIntro"
+    )
+
+
+def test_a_block_between_others_is_not_appended_again(
+    client: TestClient, project: Project
+) -> None:
+    report = create(client, project, markdown="a\n\n::chart\n\n\nb")
+
+    res = client.post(f"/reports/{report['id']}/append", json={"markdown": "::chart"})
+
+    assert res.json()["appended"] is False
+    assert res.json()["report"]["markdown"] == "a\n\n::chart\n\n\nb"
 
 
 def test_a_viewer_cannot_append(app: FastAPI, client: TestClient, db: Session) -> None:

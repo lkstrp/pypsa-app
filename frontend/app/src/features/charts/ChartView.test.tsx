@@ -69,9 +69,7 @@ describe("ChartView", () => {
   })
 
   it.each([
-    [409, "remote", `${FILE_PATH} is on the compute backend; ask the assistant to fetch it`],
     [409, "live", `A run is live; ${FILE_PATH} is not settled`],
-    [413, "too_large", `${FILE_PATH} is too large to bring to the hub`],
     [404, "missing", `${FILE_PATH} not found`],
   ])("shows the %i %s state in the frame and asks once", async (status, state, text) => {
     const http = stubFetch()
@@ -190,22 +188,17 @@ describe("ChartView", () => {
     expect(await screen.findByText("2 empty series dropped")).toBeInTheDocument()
   })
 
-  it("re-queries while the file fills with its progress, then draws after a 200", async () => {
+  it("re-queries while a run holds the file live, then draws after a 200", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
     try {
       const http = stubFetch()
-      http.route(
-        "/api/v1/charts/render",
-        doorBody("filling", { bytes_done: 1024, bytes_total: 4096 }),
-        409,
-      )
+      http.route("/api/v1/charts/render", doorBody("live"), 409)
 
       mount(http, GEOMETRY.definition)
 
       expect(await screen.findByRole("status")).toHaveTextContent(
-        `Fetching ${FILE_PATH} to the hub`,
+        `A run is live; ${FILE_PATH} is not settled`,
       )
-      expect(screen.getByRole("progressbar")).toBeInTheDocument()
       expect(setOption).not.toHaveBeenCalled()
 
       http.route("/api/v1/charts/render", GEOMETRY)

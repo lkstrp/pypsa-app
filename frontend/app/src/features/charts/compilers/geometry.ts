@@ -19,6 +19,7 @@ import {
   geoComponent,
   layoutBox,
   valueScale,
+  Z_MARK,
 } from "./maps"
 import { applyTheme, INK } from "./theme"
 import { escapeHtml, formatValue, itemTooltip, numberAt } from "./tooltip"
@@ -70,15 +71,6 @@ export const compileGeometry: Compiler<"geometry"> = (payload, options) => {
   const unit = unitOf(payload)
   const query = definition.source === "geometry" ? definition.query : null
   const features = named(featuresOf(data))
-  const {
-    map: frame,
-    maps: frameMaps,
-    basemap,
-  } = frameMap({ bbox: data.bbox, context: data.context, key: data.key })
-  const maps: NonNullable<Compiled["maps"]> = [
-    ...(frameMaps ?? []),
-    { key: data.key, geojson: featureCollection(features) },
-  ]
   const tooltipName = (name: string) => escapeHtml(name)
   let series: SeriesOption[]
   let extra: Record<string, unknown> = {}
@@ -163,6 +155,7 @@ export const compileGeometry: Compiler<"geometry"> = (payload, options) => {
       type: "scatter",
       name: category,
       coordinateSystem: "geo",
+      z: Z_MARK,
       symbolSize: size,
       itemStyle: {
         color: palette.colorFor(category, data.category ?? TOTAL),
@@ -212,9 +205,32 @@ export const compileGeometry: Compiler<"geometry"> = (payload, options) => {
     }, palette.theme)
   }
 
+  const frame = frameMap(
+    { bbox: data.bbox, context: data.context, key: data.key, ground: payload.ground },
+    palette.theme,
+    reserve,
+  )
+  const maps: NonNullable<Compiled["maps"]> = [
+    ...(frame.maps ?? []),
+    { key: data.key, geojson: featureCollection(features) },
+  ]
   const option = applyTheme(
-    { geo: geoComponent(data.bbox, frame, palette.theme, reserve, pad), ...extra, series },
+    {
+      geo: geoComponent(data.bbox, frame.map, palette.theme, reserve, pad, frame.regions),
+      ...(frame.graphic && { graphic: frame.graphic }),
+      ...extra,
+      // the scale colours the data layer only, never the ground series before it
+      ...(extra.visualMap
+        ? { visualMap: { ...(extra.visualMap as object), seriesIndex: frame.series.length } }
+        : {}),
+      series: [...frame.series, ...series],
+    },
     palette.theme,
   )
-  return { option, height: options.height ?? clampHeight(HEIGHT) + reserve, maps, basemap }
+  return {
+    option,
+    height: options.height ?? clampHeight(HEIGHT) + reserve,
+    maps,
+    basemap: frame.basemap,
+  }
 }

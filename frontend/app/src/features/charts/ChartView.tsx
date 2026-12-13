@@ -3,10 +3,9 @@
  */
 import { useEffect, useMemo, useRef, useState } from "react"
 import { EChart, loadEcharts, type ECharts } from "@/components/chart"
-import { FillProgress } from "@/components/fill-progress"
 import type { ChartDefinition, ChartRenderResponse } from "@/lib/api/types"
 import { fileState, useChartRender } from "@/lib/api/queries"
-import type { DoorErrorBody } from "@/lib/api/workdir-download"
+import type { DoorErrorBody } from "@/lib/api/project-files"
 import { cn } from "@/lib/utils"
 import { useIsDark } from "@/lib/theme"
 import { ensureBasemap } from "./basemaps"
@@ -75,7 +74,7 @@ function useMaps(maps: Compiled["maps"]): {
   return { ready: signature === null || registered === signature, error }
 }
 
-/** What a file's door state says in the frame, with a progress bar while filling. */
+/** What a file's door state says in the frame. */
 function FileState({ state, height }: { state: DoorErrorBody; height: number }) {
   return (
     <div
@@ -84,9 +83,6 @@ function FileState({ state, height }: { state: DoorErrorBody; height: number }) 
       style={{ height: Math.min(height, 240) }}
     >
       <span>{fileStateText(state)}</span>
-      {state.state === "filling" && (
-        <FillProgress done={state.bytes_done} total={state.bytes_total ?? state.size} />
-      )}
     </div>
   )
 }

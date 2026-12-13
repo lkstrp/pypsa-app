@@ -58,17 +58,15 @@ function stage(zoom: number) {
     <QueryClientProvider client={new QueryClient()}>
       <MapStage
         map={map}
-        rows={[{} as never]}
+        empty={false}
         viewport={{ center: [0, 0], zoom } as never}
         onViewport={vi.fn()}
-        panel
-        onPanel={vi.fn()}
-        renderPanel={() => (
+        legendCard={
           <>
             <input aria-label="slider" />
             {createPortal(<span>portaled</span>, document.body)}
           </>
-        )}
+        }
       />
     </QueryClientProvider>,
   )
@@ -109,7 +107,7 @@ describe("frame pointerdown focus", () => {
     expect(document.activeElement).toBe(frame)
   })
 
-  it("leaves focus alone for events from the panel or palette", () => {
+  it("leaves focus alone for events from the legend card or palette", () => {
     const { container } = stage(2)
     const frame = container.querySelector<HTMLElement>("[tabindex='-1']")!
     fireEvent.pointerDown(screen.getByLabelText("slider"))

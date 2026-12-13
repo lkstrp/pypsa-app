@@ -54,10 +54,12 @@ def materialise_site(
     store: SnapshotStore,
     *,
     lazy: Sequence[str] = (),
+    retrieved: Sequence[str] = (),
     jobs: int = 8,
 ) -> int:
     """Bring `workdir` to the project's current snapshot and return its version, 0
-    when there is none."""
+    when there is none. A row under a `retrieved` prefix whose blob the store lacks
+    stays absent for the workflow to rebuild."""
     snapshot = store.snapshot(None)
     if snapshot is None:
         _write_json(workdir / _MARKER, {"version": 0})
@@ -75,6 +77,7 @@ def materialise_site(
         progress=progress,
         jobs=jobs,
         lazy=lambda r: matches_any(r.path, lazy),
+        optional=lambda r: matches_any(r.path, retrieved),
         prune="known",
     )
     _write_json(
@@ -139,8 +142,10 @@ def propose(
     result = walk(workdir, tier, exclude=exclude)
     walked = result.files
     known = {f.hash for f in base.files} if base else set()
-    for w in (w for w in walked if w.hash not in known):
-        _into_tier(w.source, tier_object(tier, w.hash))
+    for w in walked:
+        # A lazy link whose blob left the tier has no bytes to put back.
+        if w.source.exists():
+            _into_tier(w.source, tier_object(tier, w.hash))
 
     digest = gitbundle.refs_digest(workdir)
     header = base.header if base else None

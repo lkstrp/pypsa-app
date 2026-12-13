@@ -19,7 +19,9 @@ from tests.integration.helpers import (
     assert_stored_in_tier,
     cache_outcome,
     ensure_workflow,
+    list_project_files,
     poll_run,
+    read_project_file,
     rule_cached_count,
     run_jobs,
     submit_run,
@@ -65,13 +67,9 @@ def test_successful_run_produces_logs_and_outputs(
     # snakemake itself talking, and it is printed by every version.
     assert "output.txt" in logs.text, logs.text[-2000:]
 
-    listing = api.get(
-        f"/api/v1/projects/{project['id']}/workdir", params={"path": "results"}
-    )
-    assert listing.status_code == 200, listing.text
     # Paths are relative to the project workdir, which is the workflow checkout
     # itself, so the rule's output is listed at `results/output.txt` with no prefix.
-    paths = [entry["path"] for entry in listing.json()["entries"]]
+    paths = list_project_files(api, project, "results")
     assert "results/output.txt" in paths, paths
     # build_shared's output is a cache symlink rather than a regular file, so its
     # presence here proves the workdir store follows cache symlinks when listing.
@@ -180,10 +178,7 @@ def test_failing_run_reaches_a_failed_status(
     assert "== tail of logs/write_output.log" in traceback, failed_job
     assert "fixture workflow: failing on purpose" in traceback, failed_job
     assert failed_job["log_path"] == "logs/write_output.log", failed_job
-    job_log = api.get(
-        f"/api/v1/projects/{project['id']}/workdir/{failed_job['log_path']}",
-        params={"format": "text"},
-    )
+    job_log = read_project_file(api, project, failed_job["log_path"])
     assert job_log.status_code == 200, job_log.text
     assert "fixture workflow: failing on purpose" in job_log.text, job_log.text
 
@@ -325,25 +320,16 @@ def test_second_project_run_obtains_the_shared_step_from_the_cache(
             _OLD_OUTPUT_CACHES,
         )
 
-        listing = api.get(
-            f"/api/v1/projects/{second_project['id']}/workdir",
-            params={"path": "results"},
-        )
-        assert listing.status_code == 200, listing.text
-        paths = [entry["path"] for entry in listing.json()["entries"]]
+        paths = list_project_files(api, second_project, "results")
         assert "results/shared.txt" in paths, paths
 
-        content = api.get(
-            f"/api/v1/projects/{second_project['id']}/workdir/results/shared.txt",
-            params={"format": "text"},
-        )
+        content = read_project_file(api, second_project, "results/shared.txt")
         assert content.status_code == 200, content.text
         assert "fixture workflow: shared step" in content.text, content.text
 
         # A run: job's cache hit must create the missing parent directory.
-        content = api.get(
-            f"/api/v1/projects/{second_project['id']}/workdir/results/shared-run/nested/shared.txt",
-            params={"format": "text"},
+        content = read_project_file(
+            api, second_project, "results/shared-run/nested/shared.txt"
         )
         assert content.status_code == 200, content.text
         assert "fixture workflow: shared run step" in content.text, content.text

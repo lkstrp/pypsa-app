@@ -1,4 +1,5 @@
-import type { ClockValue } from "../clock/clock"
+import type { MapSpec } from "@/lib/api/types"
+import { formatClock, type ClockValue } from "../clock/clock"
 import type { LayerInstance } from "../layers/contract"
 import type { NetworkParams } from "../layers/network/params"
 
@@ -30,5 +31,20 @@ export function seedNetworkMap(input: {
       },
     ],
     clock: input.clock,
+  }
+}
+
+/** The stored spec a seed creates: its layers and its clock in the tab's `t` format. */
+export function specOfSeed(seed: MapDocumentSeed): MapSpec {
+  return {
+    version: seed.version,
+    layers: seed.layers.map((l) => ({
+      id: l.id,
+      type: l.type,
+      source: { kind: l.source.kind, path: l.source.path },
+      params: { ...l.params },
+      visible: l.visible,
+    })),
+    clock: formatClock(seed.clock),
   }
 }

@@ -95,6 +95,26 @@ def test_patch_rejects_an_empty_name(app: FastAPI, db: Session) -> None:
     assert client.patch(f"/projects/{project.id}", json={"name": ""}).status_code == 422
 
 
+def test_create_rejects_a_blank_name(app: FastAPI) -> None:
+    client = TestClient(app)
+    assert client.post("/projects/", json={"name": "   "}).status_code == 422
+
+
+def test_patch_rejects_a_blank_name(app: FastAPI, db: Session) -> None:
+    client = TestClient(app)
+    project = add_project(db, admin_user(db))
+    assert (
+        client.patch(f"/projects/{project.id}", json={"name": "   "}).status_code == 422
+    )
+
+
+def test_a_name_with_surrounding_spaces_is_kept_as_given(app: FastAPI) -> None:
+    client = TestClient(app)
+    created = client.post("/projects/", json={"name": " grid "})
+    assert created.status_code == 201
+    assert created.json()["name"] == " grid "
+
+
 def test_create_with_no_name_assigns_the_first_untitled_project(
     app: FastAPI, db: Session
 ) -> None:

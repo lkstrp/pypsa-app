@@ -3,7 +3,6 @@ import { lazy } from "react"
 import { AddToReportMenu, requestChatMessage } from "@/features/assistant"
 import { BoardView } from "@/features/boards"
 import { AdjustPrompt } from "@/features/charts"
-import { MapActions } from "@/features/map"
 import { withCaption } from "@/lib/directive"
 import type { NetworkDescriptor } from "./kind"
 
@@ -29,7 +28,6 @@ export function ResultsSection({ entity }: { entity: NetworkDescriptor }) {
           onSend={(message) => requestChatMessage(entity.projectId, message)}
         />
       )}
-      renderMapActions={(figure, payload) => <MapActions payload={payload} title={figure.title} />}
       renderExtra={(figure, payload) => (
         <AddToReportMenu
           projectId={entity.projectId}

@@ -65,7 +65,7 @@ mode with reload and the vite dev server, no Docker. See
 - [docs/charts.md](docs/charts.md): the chart forms, the pill actions and what the assistant can adjust.
 - [docs/configuration.md](docs/configuration.md): generated settings reference.
 - [docs/glossary.md](docs/glossary.md): the store, bucket, site tier, snapshot, proposal and related terms.
-- [docs/maps.md](docs/maps.md): the network map, the project Map tab, "Open on map" and the basemap.
+- [docs/maps.md](docs/maps.md): the network map, stored map documents with their layers pane, and the basemap.
 - [docs/runs.md](docs/runs.md): runtimes, the KVM overlay, the pixi store, capacity, creating runs via the API.
 - [docs/threat-model.md](docs/threat-model.md): the sandbox boundary and the `unsafe-process` fallback.
 - [docs/workdirs.md](docs/workdirs.md): project directories and their git state.

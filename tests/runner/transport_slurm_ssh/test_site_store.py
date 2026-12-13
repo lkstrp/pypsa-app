@@ -199,18 +199,6 @@ async def test_stage_with_a_site_store_makes_the_directories_and_pushes_nothing(
     assert not (mirror / "Snakefile").exists()
 
 
-async def test_stage_without_a_site_store_pushes_the_workdir(
-    make_transport: Callable[..., SlurmSshTransport],
-    workdir: Path,
-) -> None:
-    await make_transport().stage(
-        JOB_ID, str(workdir), JobCreate(workdir_path=str(workdir))
-    )
-
-    mirror, _ = await _mirror_ctl(make_transport, workdir)
-    assert (mirror / "Snakefile").exists()
-
-
 def _git_source(src: Path) -> str:
     """A one-commit git checkout of `a.txt` at `src`, returning its HEAD sha."""
     src.mkdir()

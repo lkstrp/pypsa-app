@@ -5,7 +5,7 @@ The `_impl` functions are the bodies the diagnostician subagent narrows.
 
 import re
 import uuid
-from dataclasses import replace
+from dataclasses import asdict, replace
 from pathlib import Path, PurePosixPath
 from typing import Annotated, Any
 
@@ -28,6 +28,10 @@ from pypsa_app.backend.errors import ErrorCode
 from pypsa_app.backend.services.agent import files as agent_files
 from pypsa_app.backend.services.agent import turn_actions
 from pypsa_app.backend.services.metering.exec_calls import record_exec_call
+from pypsa_app.backend.services.projects.attach import (
+    SolvedFile,
+    attach_registered_run,
+)
 from pypsa_app.backend.services.projects.workdir import write_workdir_file
 from pypsa_app.backend.utils.uploads import max_upload_bytes
 from runner.calls.call import Call, ExecResult, JobClass, collect
@@ -218,6 +222,17 @@ async def _read(deps: TurnDeps, path: str, limit: int) -> bytes:
         raise ModelRetry(msg) from e
 
 
+def _live_run_error(e: CallRefusal) -> str | None:
+    """A live run's refusal of a workdir write with what to do, else None."""
+    run_id = e.body.get("run_id")
+    if run_id is None:
+        return None
+    return (
+        f"{e.detail}. Call cancel_run({run_id}) if this session dispatched it, "
+        "otherwise ask the user to cancel it from the run page or wait."
+    )
+
+
 async def _write(deps: TurnDeps, path: str, content: str, action: str) -> str | None:
     """Write through the workdir service: None on success, else the live-run error.
 
@@ -232,13 +247,10 @@ async def _write(deps: TurnDeps, path: str, content: str, action: str) -> str | 
     except CallRefusal as e:
         if e.code == ErrorCode.WORKFLOW_NOT_READY:
             raise ModelRetry((await calls.workflow_not_ready(deps))["error"]) from e
-        run_id = e.body.get("run_id")
-        if run_id is None:
+        live = _live_run_error(e)
+        if live is None:
             raise ModelRetry(e.detail) from e
-        return (
-            f"{e.detail}. Call cancel_run({run_id}) if this session dispatched it, "
-            "otherwise ask the user to cancel it from the run page or wait."
-        )
+        return live
     return None
 
 
@@ -476,12 +488,74 @@ async def copy_analysis_code(
     return await copy_analysis_code_impl(ctx.deps, method_id, quantity_ids or [])
 
 
+_PLACEHOLDER = re.compile(r"\{[a-z_]+\}")
+
+
+def _input_patterns(knowledge: Knowledge, run: str) -> list[str]:
+    """The model's input files worth drawing as globs for one run, in card order."""
+    patterns: list[str] = []
+    for file in knowledge.input_files():
+        window = file.query.get("window")
+        windows = [window.get("file")] if isinstance(window, dict) else []
+        for path in (file.path, *(w for w in windows if isinstance(w, str))):
+            pattern = _PLACEHOLDER.sub("*", path.replace("{run}", run))
+            if pattern not in patterns:
+                patterns.append(pattern)
+    return patterns
+
+
+async def attach_run_impl(deps: TurnDeps, run: str) -> dict[str, Any]:
+    """Bring one registered run's files into the project."""
+    knowledge = deps.knowledge
+    if knowledge is None or knowledge.model is None:
+        msg = "This project has no model, so there is no registered run to bring in."
+        raise ModelRetry(msg)
+    await _require_project_dir(deps)
+    model = knowledge.model
+    with family.model_facing():
+        entry = knowledge.run(run)
+        patterns = _input_patterns(knowledge, run)
+    if entry.status != "solved" or not entry.files:
+        msg = f"The run {run} is {entry.status} and has no solved files."
+        raise ModelRetry(msg)
+    files = [SolvedFile(path=f.path, size=f.size) for f in entry.files]
+    try:
+        attached = await calls.call(
+            deps,
+            lambda db, access: attach_registered_run(
+                db, access, model, files, patterns
+            ),
+            action="attach_run",
+        )
+    except CallError as e:
+        live = _live_run_error(e) if isinstance(e, CallRefusal) else None
+        return {"error": live} if live else await calls.error_result(deps, e)
+    return {"run": run, **asdict(attached)}
+
+
+@effects.tool(toolset, touches=frozenset({"workdir", "networks"}))
+async def attach_run(ctx: RunContext[TurnDeps], run: str) -> dict[str, Any]:
+    """Bring a registered run's files into this project, at the paths `find_runs` gives.
+
+    Do this for a run whose `files_in` is `instance` before reading it: code
+    here sees only the project. Nothing is converted or downloaded and a run
+    already in the project is left as it is. `networks` are the record paths
+    now in the project, for `create_chart` and the Networks tab;
+    `unconverted` are solved files that came without a record and convert in
+    the background; `input_files` are the run's input files now in the project
+    and `missing_inputs` the patterns of those this instance does not hold, so
+    figures of them cannot be drawn. The files are read-only.
+
+    Args:
+        run: A run's name from `find_runs`.
+    """
+    return await attach_run_impl(ctx.deps, run)
+
+
 def _fetched_line(f: agent_files.FetchedPath) -> str:
     line = f"{f.path}: {f.state}, {f.files} files"
     if f.size is not None:
         line += f", {f.size} bytes"
-    if f.bytes_total is not None:
-        line += f", {f.bytes_done}/{f.bytes_total} bytes fetched"
     if f.detail:
         line += f" ({f.detail})"
     return line
@@ -491,22 +565,17 @@ def _fetched_line(f: agent_files.FetchedPath) -> str:
 async def fetch_files(
     ctx: RunContext[TurnDeps],
     paths: Annotated[list[str], Field(max_length=agent_files.MAX_FETCH_PATHS)],
-    refresh: bool = False,  # noqa: FBT001, FBT002 a tool argument
 ) -> str:
-    """Bring cluster-only files to the project dir, one line per path.
+    """Bring cluster-only files into the hub tier, one line per path.
 
     A path is a file or a directory. A directory reports its file count, the size
-    sum and its worst state: live, too_large, filling, remote, missing, fetched,
-    present. Large fetches run in the background and report filling with progress, so
-    call again to check. Set refresh to re-index the cluster listing first.
+    sum and its worst state: live, missing, present.
     """
     surface, _ = await _require_project_dir(ctx.deps)
     try:
         fetched = await calls.acall(
             ctx.deps,
-            lambda db, access: agent_files.fetch_project_files(
-                db, access, paths, refresh
-            ),
+            lambda db, access: agent_files.fetch_project_files(db, access, paths),
             action="fetch_files",
         )
     except CallRefusal as e:

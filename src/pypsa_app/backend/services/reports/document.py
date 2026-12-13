@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import logging
 import re
-from datetime import UTC
 from typing import TYPE_CHECKING, Any, TypedDict, cast
 
 from sqlalchemy import select, update
@@ -21,7 +20,13 @@ from pypsa_app.backend.errors import (
     UnprocessableError,
 )
 from pypsa_app.backend.listing import FieldSpec, apply_filter_to_query, project_coercer
-from pypsa_app.backend.models import Project, ProjectRole, Report, utcnow
+from pypsa_app.backend.models import (
+    Project,
+    ProjectRole,
+    Report,
+    stamp_matches,
+    utcnow,
+)
 from pypsa_app.backend.schemas.common import MessageResponse
 from pypsa_app.backend.schemas.directive import (
     directive_networks,
@@ -174,15 +179,8 @@ def report_network_paths(
 
 
 def is_current(report: Report, token: datetime) -> bool:
-    """Whether a client-echoed ``updated_at`` still matches the report's
-    stored value.
-
-    Stored naive-UTC, so a client that echoed the timestamp back with a zone
-    would otherwise never match and every save would 409.
-    """
-    if token.tzinfo is not None:
-        token = token.astimezone(UTC).replace(tzinfo=None)
-    return token == report.updated_at
+    """Whether a client-echoed ``updated_at`` still matches the report's."""
+    return stamp_matches(report.updated_at, token)
 
 
 def load_report(db: Session, report_id: uuid.UUID) -> Report | None:
@@ -200,6 +198,7 @@ def load_report(db: Session, report_id: uuid.UUID) -> Report | None:
 
 _SLUG_MAX = 240
 _SLUG_ATTEMPTS = 3
+_BLANK_LINE = re.compile(r"\n[ \t]*\n")
 
 
 def _slug_base(name: str) -> str:
@@ -400,8 +399,29 @@ def edit_report(
             "add more context"
         )
         raise UnprocessableError(msg)
-    _write_locked(db, locked, name=None, markdown=text.replace(old, new, 1))
+    body = text.replace(old, new, 1)
+    try:
+        check_length("markdown", body)
+    except UnprocessableError:
+        db.rollback()
+        raise
+    _write_locked(db, locked, name=None, markdown=body)
     return report_response(locked, access)
+
+
+def _has_block(text: str, block: str) -> bool:
+    """Whether ``block`` is a contiguous run of whole blocks of ``text``.
+
+    Both sides are split on blank lines, stripped and rejoined with ``\\n\\n``.
+    A stripped block holds no blank line, so the separator marks block edges
+    and a plain substring search stays linear.
+    """
+
+    def normalize(s: str) -> str:
+        parts = (p.strip() for p in _BLANK_LINE.split(s))
+        return "\n\n" + "\n\n".join(p for p in parts if p) + "\n\n"
+
+    return normalize(block) in normalize(text)
 
 
 def append_report(
@@ -410,13 +430,13 @@ def append_report(
     """Append ``markdown`` to the body as a new block, under the row lock.
 
     The body is re-read after the lock, so an append composes with earlier saves.
-    A block whose trimmed text already occurs in the body is a no-op.
+    A block whose trimmed text is already a block of the body is a no-op.
     """
     require(access, ProjectRole.EDITOR)
     check_length("markdown", markdown)
     locked = lock_and_refresh(db, report)
     stored = locked.markdown
-    if markdown.strip() in stored:
+    if _has_block(stored, markdown.strip()):
         db.rollback()
         return ReportAppendResponse(
             report=report_response(locked, access), appended=False

@@ -34,8 +34,8 @@ export type { ChartPayload }
 
 export type ChartData = Schemas["ChartData"]
 export type TableData = Schemas["TableData"]
-/** The wire encoding, plus the label orders the style pre-pass computes for `xLabels` and `seriesGroups`. */
-export type Encoding = Schemas["Encoding"] & { x_order?: string[]; series_order?: string[] }
+/** The wire encoding, plus the series order the style pre-pass computes for `seriesGroups` (it may also set `x_order`). */
+export type Encoding = Schemas["Encoding"] & { series_order?: string[] }
 export type ReferenceLine = Schemas["ReferenceLine"]
 
 /** The payload with its `data` narrowed to one kind. */

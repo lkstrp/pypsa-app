@@ -27,7 +27,7 @@ export function OutputsTab({
   const jobs: RunJob[] = useMemo(() => data?.jobs ?? [], [data])
   const stages = useMemo(() => producedFiles(jobs), [jobs])
   const paths = useMemo(() => stages.flatMap((s) => s.paths.map((p) => p.path)), [stages])
-  const files = useDataFiles(projectId, paths, { jobs, live })
+  const files = useDataFiles(projectId, paths, { jobs, live, runId })
   const fileByPath = useMemo(() => new Map(files.map((f) => [f.path, f])), [files])
   const labels = useMemo(() => new Map(buildRows(jobs).map((r) => [r.depth, r.label])), [jobs])
 

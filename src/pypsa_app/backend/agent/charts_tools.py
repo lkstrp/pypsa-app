@@ -4,6 +4,7 @@
 the presets come from `services/charts/presets.py`.
 """
 
+from pathlib import PurePosixPath
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
@@ -33,7 +34,7 @@ from pypsa_app.backend.services.charts.encoding import MAX_SERIES
 from pypsa_app.backend.services.charts.inputs.describe import describe_input
 from pypsa_app.backend.services.charts.limits import MAX_PANELS
 from pypsa_app.backend.services.charts.presets import presets_prose
-from pypsa_app.backend.services.charts.render import render_chart_request
+from pypsa_app.backend.services.charts.render import render_chart_written
 from pypsa_app.backend.services.charts.sample import row_sample
 from recordstats import METRICS
 
@@ -113,9 +114,6 @@ instructions = family.instructions(
 
 
 _FILE_HINTS = {
-    "filling": (
-        "A background fetch is bringing the file; call create_chart again shortly."
-    ),
     "live": (
         "A run is live; wait for the run to finish, then call create_chart again."
     ),
@@ -126,12 +124,7 @@ def _file_state_result(refusal: CallRefusal) -> dict[str, Any]:
     """The result for an input file the hub cannot serve yet, with the next step."""
     state = refusal.body["state"]
     path = refusal.body["path"]
-    if state == "remote":
-        hint = f"Fetch the file first: fetch_files(['{path}']), then call again."
-    else:
-        hint = _FILE_HINTS.get(
-            state, "The file is unavailable; explain that to the user."
-        )
+    hint = _FILE_HINTS.get(state, "The file is unavailable; explain that to the user.")
     return {"error": str(refusal), "state": state, "path": path, "hint": hint}
 
 
@@ -167,7 +160,7 @@ async def create_chart(
     try:
         rendered = await calls.acall(
             ctx.deps,
-            lambda db, access: render_chart_request(db, access.project, definition),
+            lambda db, access: render_chart_written(db, access.project, definition),
             action="create_chart",
             write=False,
         )
@@ -223,23 +216,23 @@ async def place_charts(
     items: list[PlaceItem],
     network: str | None = None,
     run: str | None = None,
-    map: bool = False,  # noqa: A002, FBT001, FBT002
     compare: str | None = None,
+    inputs: str | None = None,
 ) -> dict[str, Any]:
     """Put figures on a board, where the user finds them again.
 
-    The board is a network's, a run's, a run's Compare board or the
-    project's map board.
+    The board is a network's, a run's, a run folder's Inputs board or a run's
+    Compare board.
 
     Give exactly one target. `network` is the record path from list_networks.
-    `run` is a run's uuid: its Inputs board takes file-bound definitions only
-    (as create_chart returns for a file), and a network's board refuses them.
+    `inputs` is a run folder, as list_networks names it under `run_folder`:
+    its Inputs board fills itself with the model's input figures over the
+    folder's files, and takes further file-bound definitions only (as
+    create_chart returns for a file). A network's board refuses them.
+    `run` is a run's uuid: its board takes file-bound definitions only too.
     `compare` is a run's uuid too: its Compare board takes compare-source
     definitions only. Its entries are the `entry_id`s `get_run_status` lists
     under `compare`.
-    `map=True` is the project's shared stack of file-bound grid and geometry
-    layers and capacity maps of the project's networks, shown on the Map tab;
-    it takes those definitions only.
     Each item is a definition or an entry. A definition item carries a
     `definition` (as for create_chart), an optional `caption`, and an optional
     `replace`: the entry id of a figure on the board to swap this one in for
@@ -260,17 +253,17 @@ async def place_charts(
         db: "Session", access: "Access"
     ) -> tuple[ScopeKind, str, list[PlacedEntry]]:
         kind: ScopeKind
-        match (network, run, compare, map):
-            case (str(), None, None, False):
+        match (network, run, compare, inputs):
+            case (str(), None, None, None):
                 kind, scope_id = "network", network
-            case (None, str(), None, False):
+            case (None, str(), None, None):
                 kind, scope_id = "run", str(calls.uuid_arg(run, "run"))
-            case (None, None, str(), False):
+            case (None, None, str(), None):
                 kind, scope_id = "compare", str(calls.uuid_arg(compare, "compare"))
-            case (None, None, None, True):
-                kind, scope_id = "map", str(ctx.deps.project.project_id)
+            case (None, None, None, str()):
+                kind, scope_id = "inputs", PurePosixPath(inputs).as_posix()
             case _:
-                msg = "give exactly one of network, run, compare and map"
+                msg = "give exactly one of network, run, compare and inputs"
                 raise UnprocessableError(msg)
         placed = boards.place_charts(
             db, access, kind, scope_id, items, ctx.deps.message_id
@@ -304,11 +297,11 @@ async def read_chart(ctx: RunContext[TurnDeps], ref: ChartRef) -> dict[str, Any]
 
     `ref` names the chart by its surface. `{"surface": "chat", "chart": <chart_id>}`
     is a chart of this chat, by the `chart_id` its create_chart result carried.
-    `{"surface": "board", "board": <network|run|compare|map>, "scope": <network
-    path or run uuid>, "entry": <slug or entry id>}` is a figure on a board
-    (leave `scope` out for the map). `{"surface": "report", "report": <slug>,
-    "chart": <n>}` is the n-th `::chart` line of a report, counted from 1 in
-    document order, rows included. The result is the `definition`, its `frame`
+    `{"surface": "board", "board": <network|run|compare|inputs>, "scope":
+    <network path, run uuid or run folder>, "entry": <slug or entry id>}` is a
+    figure on a board. `{"surface": "report", "report": <slug>, "chart": <n>}`
+    is the n-th `::chart` line of a report, counted from 1 in document order,
+    rows included. The result is the `definition`, its `frame`
     (title, caption and so on) and the `directive` line. A report chart also
     returns its stored `line`, to use as `old_string` in `edit_report`, and
     `updated_at`. To modify, send the whole definition again: create_chart for a

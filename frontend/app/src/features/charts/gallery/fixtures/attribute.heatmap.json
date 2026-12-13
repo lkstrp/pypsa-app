@@ -15,7 +15,8 @@
    "series": "member",
    "series_specs": {},
    "time": true,
-   "x": "step"
+   "x": "step",
+   "x_order": null
   },
   "kind": "table",
   "rows": [

@@ -12,7 +12,13 @@ from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from pypsa_app.backend.models import Run, RunStatus, StorePendingUpload
+from pypsa_app.backend.bucket.client import Bucket
+from pypsa_app.backend.models import (
+    Run,
+    RunStatus,
+    StoreGcCandidate,
+    StorePendingUpload,
+)
 from pypsa_app.backend.settings import settings
 
 # Mirrors services.runs.status.TERMINAL_STATUSES, which the store layer sits
@@ -22,11 +28,25 @@ _TERMINAL = frozenset(
 )
 
 
-def record_pending(db: Session, digests: Iterable[str], run_id: uuid.UUID) -> None:
-    """Record one (digest, run) row per digest, keeping an existing one."""
+def record_pending(
+    db: Session,
+    bucket: Bucket,
+    digests: Iterable[str],
+    run_id: uuid.UUID,
+    *,
+    check: Iterable[str] = (),
+    objects: bool = False,
+) -> set[str]:
+    """Record one (digest, run) row per digest, keeping an existing one.
+
+    Claims the digests from the collector in the same transaction and returns
+    those of ``check`` whose blob is gone from the bucket. Only they are headed,
+    by their single object alone with ``objects`` (upload parts), so a digest
+    held only as a chunk list counts as gone.
+    """
     wanted = set(digests)
     if not wanted:
-        return
+        return set()
     have = set(
         db.scalars(
             select(StorePendingUpload.digest).where(
@@ -41,15 +61,70 @@ def record_pending(db: Session, digests: Iterable[str], run_id: uuid.UUID) -> No
                 db.add(StorePendingUpload(digest=digest, run_id=run_id))
         except IntegrityError:
             continue  # a concurrent presign recorded the same row
+    sizes = claim_digests(db, bucket, wanted, check=check, objects=objects)
     db.commit()
+    return {d for d, size in sizes.items() if size is None}
 
 
-def clear_pending(db: Session, digests: Iterable[str | None]) -> None:
-    """Delete the rows naming these digests, in the caller's transaction."""
+def claim_digests(
+    db: Session,
+    bucket: Bucket,
+    digests: Iterable[str | None],
+    *,
+    check: Iterable[str] | None = None,
+    objects: bool = False,
+) -> dict[str, int | None]:
+    """Take these blobs out of the collector's reach, in the caller's transaction.
+
+    Deletes the candidate rows of the digests and of the parts of any chunked one,
+    locking them in digest order. The collector locks a candidate row before
+    deleting its blob, so on Postgres this waits for a delete in flight and, once
+    the caller commits, the collector finds the row gone and skips. Returns the
+    blob size of each digest in ``check`` (every digest by default), None for a
+    blob the collector already deleted. With ``objects`` the size is the single
+    object's, None for a blob held only as a chunk list.
+    """
+    wanted = {d for d in digests if d is not None}
+    if not wanted:
+        return {}
+    candidates = set(
+        db.scalars(
+            select(StoreGcCandidate.digest).where(StoreGcCandidate.digest.in_(wanted))
+        )
+    )
+    claimed = set(wanted)
+    for digest in sorted(candidates):
+        chunks = bucket.chunk_list(digest)
+        if chunks is not None:
+            claimed.update(part.hash for part in chunks.parts)
+    # One ordered statement, the order the collector locks in too.
+    locked = db.scalars(
+        select(StoreGcCandidate.digest)
+        .where(StoreGcCandidate.digest.in_(claimed))
+        .order_by(StoreGcCandidate.digest)
+        .with_for_update()
+    ).all()
+    if locked:
+        db.execute(delete(StoreGcCandidate).where(StoreGcCandidate.digest.in_(locked)))
+    headed = wanted if check is None else set(check)
+    head = bucket.head if objects else bucket.head_blob
+    return {d: head(d) for d in sorted(headed)}
+
+
+def clear_pending(
+    db: Session, digests: Iterable[str | None], run_id: uuid.UUID | None
+) -> None:
+    """Delete this run's rows naming these digests, in the caller's transaction.
+
+    Another run's row for the same digest stays. Does nothing without a run.
+    """
     named = {d for d in digests if d is not None}
-    if named:
+    if named and run_id is not None:
         db.execute(
-            delete(StorePendingUpload).where(StorePendingUpload.digest.in_(named))
+            delete(StorePendingUpload).where(
+                StorePendingUpload.digest.in_(named),
+                StorePendingUpload.run_id == run_id,
+            )
         )
 
 

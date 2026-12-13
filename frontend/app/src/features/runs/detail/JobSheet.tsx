@@ -12,6 +12,8 @@ import {
   SheetHeader,
   SheetTitle,
 } from "@/components/ui/sheet"
+import { LinkErrorNotice } from "@/components/references/file-link"
+import { useFileLink } from "@/components/use-file-link"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { copyToClipboard } from "@/lib/clipboard"
 import type { RunJob, RunResponse } from "@/lib/api/types"
@@ -183,7 +185,11 @@ function DataTab({
   const inputs = useMemo(() => (active ? (job.inputs ?? []) : []), [active, job])
   const outputs = useMemo(() => (active ? (job.outputs ?? []) : []), [active, job])
   const paths = useMemo(() => [...inputs, ...outputs], [inputs, outputs])
-  const files = useDataFiles(run.project_id, paths, { jobs, live })
+  const files = useDataFiles(run.project_id, paths, {
+    jobs,
+    live,
+    runId: run.id,
+  })
   return (
     <div className="flex flex-col gap-4">
       <TwoUp
@@ -214,6 +220,7 @@ function LogTab({
   loading: boolean
 }) {
   const own = useMemo(() => scopeLines(lines, new Set([job.snakemake_job_id])), [lines, job])
+  const link = useFileLink(run.project_id)
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-2">
       <div className="flex items-center justify-end gap-2">
@@ -221,7 +228,22 @@ function LogTab({
           <Button
             variant="link"
             size="xs"
-            render={<a href={jobLogHref(run.id, job.log_path)} target="_blank" rel="noopener" />}
+            render={
+              <a
+                href={jobLogHref(run.project_id, run.id, job.log_path)}
+                target="_blank"
+                rel="noopener"
+                onClick={(event) => {
+                  // Mint first so a dropped version shows here, not as a raw error page.
+                  if (event.metaKey || event.ctrlKey || event.shiftKey || event.button !== 0) return
+                  event.preventDefault()
+                  void link.open(job.log_path!, {
+                    at: `run:${run.id}`,
+                    as: "text",
+                  })
+                }}
+              />
+            }
           >
             Open job log
           </Button>
@@ -236,6 +258,14 @@ function LogTab({
           Copy
         </Button>
       </div>
+      {link.error && (
+        <LinkErrorNotice
+          error={link.error}
+          projectId={run.project_id}
+          onOpenCurrent={link.openCurrent}
+          className="rounded-md border-0 bg-transparent px-0 py-1 text-panel"
+        />
+      )}
       <div className="scrollbar-slim min-h-0 flex-1 overflow-auto whitespace-pre rounded-md border bg-surface-low p-2 font-mono text-xs leading-5">
         {own.length === 0 ? (
           <span className="text-muted-foreground">

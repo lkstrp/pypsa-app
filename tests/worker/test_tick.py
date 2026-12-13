@@ -115,51 +115,51 @@ async def test_tick_runs_phases_in_order(db: Session) -> None:
     assert calls == ["reap", "sweep", "evaluate"]
 
 
-async def test_store_gc_runs_last_and_its_failure_counts_once(db: Session) -> None:
+async def test_the_tick_leaves_the_paced_phases_to_run_paced(db: Session) -> None:
     calls: list[str] = []
-
-    def _gc() -> None:
-        calls.append("gc")
-        msg = "bucket down"
-        raise RuntimeError(msg)
-
-    phases = replace(
-        tick.REAL_PHASES,
-        reap=lambda: calls.append("reap"),
-        top_up_wallets=lambda: calls.append("top_up"),
-        store_gc=_gc,
-    )
-    health = tick.TickHealth()
-
-    await _ticks(health=health, phases=phases)
-
-    assert calls == ["reap", "top_up", "gc"]
-    assert health.consecutive_failures == 1
-
-
-async def test_site_sweep_runs_after_store_gc_and_its_failure_counts_once(
-    db: Session,
-) -> None:
-    calls: list[str] = []
-
-    def _sweep() -> None:
-        calls.append("sweep")
-        msg = "disk gone"
-        raise RuntimeError(msg)
-
     phases = replace(
         tick.REAL_PHASES,
         reap=lambda: calls.append("reap"),
         top_up_wallets=lambda: calls.append("top_up"),
         store_gc=lambda: calls.append("gc"),
-        site_sweep=_sweep,
+        site_sweep=lambda: calls.append("sweep"),
     )
-    health = tick.TickHealth()
 
-    await _ticks(health=health, phases=phases)
+    await _ticks(phases=phases)
 
-    assert calls == ["reap", "top_up", "gc", "sweep"]
-    assert health.consecutive_failures == 1
+    assert calls == ["reap", "top_up"]
+
+
+async def test_run_paced_runs_store_gc_then_site_sweep() -> None:
+    calls: list[str] = []
+    phases = replace(
+        tick.REAL_PHASES,
+        store_gc=lambda: calls.append("gc"),
+        site_sweep=lambda: calls.append("sweep"),
+    )
+
+    await tick.run_paced(phases)
+
+    assert calls == ["gc", "sweep"]
+
+
+async def test_run_paced_logs_a_failing_phase_and_runs_the_next(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    calls: list[str] = []
+
+    def _gc() -> None:
+        msg = "bucket down"
+        raise RuntimeError(msg)
+
+    phases = replace(
+        tick.REAL_PHASES, store_gc=_gc, site_sweep=lambda: calls.append("sweep")
+    )
+
+    await tick.run_paced(phases)
+
+    assert calls == ["sweep"]
+    assert "Paced phase store gc failed" in caplog.text
 
 
 async def test_failed_reap_counts_once_and_later_phases_still_run(db: Session) -> None:

@@ -32,6 +32,22 @@ export interface ChartTheme {
   pale: string
   /** One hue per energy sector, for the sector chrome. */
   sectors: Record<SectorName, string>
+  /** The OpenStreetMap context under a chart map: areas, lines and town labels. */
+  map: MapTokens
+}
+
+export interface MapTokens {
+  water: string
+  forest: string
+  builtUp: string
+  river: string
+  motorway: string
+  trunk: string
+  rail: string
+  coast: string
+  /** State and country borders. */
+  border: string
+  place: string
 }
 
 export type SectorName =

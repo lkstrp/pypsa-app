@@ -10,6 +10,7 @@ import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 from uuid import uuid4
 
 import httpx
@@ -70,6 +71,47 @@ def ensure_workflow(api: httpx.Client, project: dict[str, Any]) -> None:
             f"project {project['id']} workflow was not ready after 60s, "
             f"was still {last[0]!r}"
         ),
+    )
+
+
+def list_project_files(
+    api: httpx.Client, project: dict[str, Any], path: str = ""
+) -> list[str]:
+    """The project-relative paths of one directory's children, via `/files`."""
+    response = api.get(f"/api/v1/projects/{project['id']}/files", params={"path": path})
+    assert response.status_code == 200, response.text
+    return [entry["path"] for entry in response.json()["entries"]]
+
+
+def read_project_file(
+    api: httpx.Client, project: dict[str, Any], path: str, *, as_: str = "text"
+) -> httpx.Response:
+    """A project file's content: mint a signed link, then GET it on the file host.
+
+    The minted URL is absolute on a per-content subdomain of the file-host origin
+    (`<label>.localhost:<port>`) and carries its own authority, so it is fetched
+    without the api client's session. A `*.localhost` name is dialled as plain
+    `localhost` with the minted Host header, as not every resolver maps subdomains.
+    """
+    minted = api.post(
+        f"/api/v1/projects/{project['id']}/files/links",
+        json={"items": [{"path": path, "as": as_}]},
+    )
+    assert minted.status_code == 200, minted.text
+    (item,) = minted.json()["items"]
+    assert "url" in item, item
+
+    parts = urlsplit(item["url"])
+    host = parts.hostname or ""
+    dial = parts._replace(
+        netloc="localhost" + (f":{parts.port}" if parts.port else "")
+        if host.endswith(".localhost")
+        else parts.netloc
+    )
+    return httpx.get(
+        dial.geturl(),
+        headers={"Host": parts.netloc},
+        timeout=REQUEST_TIMEOUT,
     )
 
 

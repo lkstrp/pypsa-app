@@ -38,6 +38,7 @@ def _isolate_env():
         "MODE",
         "DATA_DIR",
         "BIND_HOST",
+        "APP_PORT",
         *(f.upper() for f in out_of_scope_fields("local")),
     ):
         os.environ.pop(key, None)
@@ -151,6 +152,11 @@ def test_explicit_host_wins_in_local(cli):
 def test_local_mode_hands_the_bind_host_to_the_app(cli, args, expected):
     cli(*args, "--no-browser")
     assert os.environ["BIND_HOST"] == expected
+
+
+def test_serve_exports_the_port_as_app_port(cli):
+    cli("--port", 9100, "--no-browser")
+    assert os.environ["APP_PORT"] == "9100"
 
 
 def test_server_mode_hands_no_bind_host_to_the_app(cli):

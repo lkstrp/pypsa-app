@@ -321,32 +321,6 @@ def test_create_is_refused_while_an_earlier_run_is_unpublished(
     assert db.scalar(select(Run).where(Run.id != pending.id)) is None
 
 
-def test_create_stores_and_echoes_pull(
-    app: FastAPI, db: Session, tmp_path: Path
-) -> None:
-    owner = add_user(db)
-    project = add_pinned_project(db, owner, str(tmp_path / "no-such-origin"))
-    add_local_backend(app, db)
-    editor = add_user(db)
-    add_member(db, project, editor, ProjectRole.EDITOR)
-    authenticate_as(app, editor)
-
-    res = TestClient(app).post(
-        "/runs/",
-        headers=JSON,
-        json={"project_id": str(project.id), "pull": ["results/**", "logs/**"]},
-    )
-
-    assert res.status_code == 201, res.text
-    body = res.json()
-    assert body["pull"] == ["results/**", "logs/**"]
-
-    with new_session() as session:
-        row = session.get(Run, uuid.UUID(body["id"]))
-        assert row is not None
-        assert row.pull == ["results/**", "logs/**"]
-
-
 def test_create_with_a_callback_host_outside_the_allowed_domains_is_422(
     app: FastAPI, db: Session, tmp_path: Path
 ) -> None:
@@ -423,40 +397,18 @@ def _stored_run(run_id: str) -> Run:
 def test_create_stores_the_workflows_declared_layout(
     app: FastAPI, db: Session, tmp_path: Path
 ) -> None:
-    project, client = _layout_project(
-        app, db, tmp_path, "pull: [results/**]\nkeep: [/resources/]\n"
-    )
+    project, client = _layout_project(app, db, tmp_path, "keep: [/resources/]\n")
 
     res = client.post("/runs/", headers=JSON, json={"project_id": str(project.id)})
 
     assert res.status_code == 201, res.text
     body = res.json()
-    assert body["pull"] == ["results/**"]
     assert body["keep"] == ["/resources/"]
     row = _stored_run(body["id"])
-    assert row.pull == ["results/**"]
     assert row.keep == ["/resources/"]
 
 
-def test_request_pull_overrides_the_file_but_keep_still_comes_from_it(
-    app: FastAPI, db: Session, tmp_path: Path
-) -> None:
-    project, client = _layout_project(
-        app, db, tmp_path, "pull: [results/**]\nkeep: [/resources/]\n"
-    )
-
-    res = client.post(
-        "/runs/",
-        headers=JSON,
-        json={"project_id": str(project.id), "pull": ["logs/**"]},
-    )
-
-    assert res.status_code == 201, res.text
-    assert res.json()["pull"] == ["logs/**"]
-    assert res.json()["keep"] == ["/resources/"]
-
-
-def test_create_without_a_layout_file_pulls_everything_and_keeps_nothing(
+def test_create_without_a_layout_file_keeps_nothing(
     app: FastAPI, db: Session, tmp_path: Path
 ) -> None:
     project, client = _layout_project(app, db, tmp_path, None)
@@ -464,15 +416,13 @@ def test_create_without_a_layout_file_pulls_everything_and_keeps_nothing(
     res = client.post("/runs/", headers=JSON, json={"project_id": str(project.id)})
 
     assert res.status_code == 201, res.text
-    assert res.json()["pull"] is None
     assert res.json()["keep"] == []
-    assert _stored_run(res.json()["id"]).pull is None
 
 
 @pytest.mark.parametrize(
     ("layout", "fragment"),
     [
-        ("pull: [unclosed", "not valid YAML"),
+        ("keep: [unclosed", "not valid YAML"),
         ("pul: [a]\n", "unknown key 'pul'"),
         ("keep: results\n", "'keep' must be a list of strings"),
     ],
@@ -509,7 +459,7 @@ def test_refused_snakemake_arg_is_422_and_leaves_no_run_behind(
     args: list[str],
     named: list[str],
 ) -> None:
-    project, client = _layout_project(app, db, tmp_path, "pull: []\n")
+    project, client = _layout_project(app, db, tmp_path, "keep: []\n")
     res = client.post(
         "/runs/",
         headers=JSON,
@@ -535,7 +485,7 @@ def test_refused_snakemake_arg_is_422_and_leaves_no_run_behind(
 def test_allowed_snakemake_args_are_accepted_and_stored_raw(
     app: FastAPI, db: Session, tmp_path: Path, args: list[str]
 ) -> None:
-    project, client = _layout_project(app, db, tmp_path, "pull: []\n")
+    project, client = _layout_project(app, db, tmp_path, "keep: []\n")
 
     res = client.post(
         "/runs/",

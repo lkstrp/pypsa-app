@@ -92,7 +92,7 @@ stay typed. Each current family stands on at least one leg:
 
 | Family | Gate | Criterion leg |
 | --- | --- | --- |
-| `exec` | exec active | Skill-plus-exec: the assistant composes analysis from the project's records. `read_file`, `write_file` and `edit_file` stay for the host-side verified read and the write refusals while a run is live. `read_file` fetches a cluster-only file up to 1 MiB through the door, and `fetch_files` fetches larger files and directories (`touches` workdir), both via `calls.acall` in `services/agent/files.py`. `dry_run` is the local validation; dispatch is `run_config` in `runs`. |
+| `exec` | exec active | Skill-plus-exec: the assistant composes analysis from the project's records. `read_file`, `write_file` and `edit_file` stay for the host-side verified read and the write refusals while a run is live. `read_file` fetches a cluster-only file through the door, and `fetch_files` fetches directories (`touches` workdir), both via `calls.acall` in `services/agent/files.py`. `dry_run` is the local validation; dispatch is `run_config` in `runs`. |
 | `runs` | always | Auth boundary and reliability: dispatch goes through the services, never a script. `monitor` arms a watch over a run or the project's workflow clone the session did not start and ends the turn; the session resumes when it fires. |
 | `reports` | always | Reliability-critical structured ops, with an `updated_at` token guarding concurrent edits, and a ref the UI renders. A report image is a workdir file referenced by relative path, which the editor resolves to the workdir route; `file_download_response` serves PNG, JPEG, GIF and WebP inline, but SVG stays an attachment, because inline SVG on the app origin could run script. |
 | `charts` | always | UI parts: the result adds chart and chart-ref parts the UI renders (`create_chart` a chart, `place_charts` one chart-ref card per placed entry). The prose lists the presets from `services/charts/presets.py`. A `place_charts` item may be an entry item, `{"entry": <catalogue slug or board row id>}`: it points at a figure already on the board, answers `existing=True` and renders nothing; a hidden catalogue slot is shown again (a network board opens on its first-look entries, the rest wait hidden); an undrawn slug or unknown id refuses the whole batch. `read_chart` reads a chart back by reference (a chat chart by the `chart_id` of its `create_chart` result, a board entry, or the n-th `::chart` line of a report) and returns the definition, frame attrs and directive, plus the stored `line` for a report chart; it touches nothing and adds no part (`services/agent/chart_readback.py`). |
@@ -162,7 +162,15 @@ preset, a figure from a CSV under `analysis/` with its table chart, or a table o
 the user inputs as question drafts for `ask`; `get_topic_approach` returns the model's side
 (methods, defaults, questions, Approach, Trade-offs, Limitations); `find_runs` lists the bound
 model's configs with their runs, ranked by the quantities a topic needs, solved first, and says
-whether the project holds a run's files.
+where a run's files are (`files_in`): `project` when the project holds them, else `instance`
+when, in local mode, `<data dir>/registered-runs/<model id>/` holds them, a folder laid out as
+the model checkout (`results/<run>/networks/solved_<year>.nc` with its `.record` beside it,
+`resources/<run>/...`) that no project writes. A file counts when it has the size the run entry
+states. `attach_run` (exec family) brings such a run into the project as clones at the same
+paths: each solved file after its record, so the record stays current and nothing converts, and
+the input files of `get_input_figures` that the folder holds. A solved file the folder holds
+without its record is converted in the project, so its charts wait for that. The run's networks
+then list in the project and every chart reads them there.
 
 A method card may name a `script`, a Python file beside the general card (plain file name,
 `^[a-z][a-z0-9_]*\.py$`) that computes the method's answer. It uses numpy and the standard

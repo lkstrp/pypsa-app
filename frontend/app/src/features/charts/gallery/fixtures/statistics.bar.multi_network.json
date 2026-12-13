@@ -32,7 +32,8 @@
    "series": "network",
    "series_specs": {},
    "time": false,
-   "x": "carrier"
+   "x": "carrier",
+   "x_order": null
   },
   "kind": "table",
   "rows": [
@@ -117,6 +118,10 @@
   "points": 8,
   "series": "network",
   "series_count": 2,
+  "series_names": [
+   "network-a",
+   "network-b"
+  ],
   "unit": "MW",
   "x": "carrier"
  },

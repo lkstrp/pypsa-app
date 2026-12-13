@@ -16,6 +16,7 @@ from pypsa_app.backend.models import (
     AgentSession,
     BoardEntry,
     EntryOrigin,
+    MapDocument,
     NetworkSourceVerdict,
     ProjectRole,
     Report,
@@ -284,3 +285,24 @@ def test_copy_project_files_removes_partial_dest_on_failure(
     with pytest.raises(OSError, match="disk full"):
         fork.copy_project_files(source, copy, session_ids={})
     assert not project_dir(copy).exists()
+
+
+def test_copy_project_copies_map_documents(db: Session, tmp_path: Path) -> None:
+    _, source = _source(db, tmp_path)
+    other = add_user(db)
+    spec = {"version": 1, "camera": None, "basemap": None, "layers": []}
+    doc = MapDocument(project_id=source.id, name="m", spec=spec)
+    db.add(doc)
+    db.flush()
+
+    copy, id_map = fork.copy_project(db, source, other)
+
+    (new_doc,) = db.scalars(
+        select(MapDocument).where(MapDocument.project_id == copy.id)
+    )
+    assert new_doc.id != doc.id
+    assert id_map.get(str(doc.id)) == str(new_doc.id)
+    assert (new_doc.name, new_doc.spec) == ("m", spec)
+    assert (
+        db.scalar(select(MapDocument).where(MapDocument.project_id == source.id)) is doc
+    )

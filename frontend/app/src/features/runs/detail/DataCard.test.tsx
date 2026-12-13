@@ -1,14 +1,13 @@
-import { useState } from "react"
-import { screen, waitFor } from "@testing-library/react"
+import { screen } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
-import { beforeEach, describe, expect, it } from "vitest"
-import { apiRequests, renderApp, stubFetch, type FetchStub } from "@/test/query-harness"
+import { beforeEach, describe, expect, it, vi } from "vitest"
+import { renderApp, stubFetch, type FetchStub } from "@/test/query-harness"
 import { tabHref } from "@/workspace"
 import { DataCard } from "./DataCard"
 import type { DataFile } from "./data-card-model"
 
 const PROJECT_ID = "11111111-1111-1111-1111-111111111111"
-const WORKDIR = `/api/v1/projects/${PROJECT_ID}/workdir`
+const LINKS = `/api/v1/projects/${PROJECT_ID}/files/links`
 
 let http: FetchStub
 beforeEach(() => {
@@ -20,10 +19,9 @@ const file = (over: Partial<DataFile> = {}): DataFile => ({
   kind: "table",
   state: "ready",
   size: 2048,
-  bytesDone: null,
-  bytesTotal: null,
   producer: 3,
   gist: "Table",
+  current: false,
   ...over,
 })
 
@@ -43,63 +41,49 @@ describe("DataCard", () => {
     expect(screen.getAllByText(/2\.0 KB/)).toHaveLength(1)
   })
 
-  it("offers Fetch with the size for a remote file, then refetches its directory", async () => {
-    http.route(`${WORKDIR}/results/costs.csv`, { detail: "filling", state: "filling" }, 202)
-    mount(file({ state: "remote" }))
-    expect(screen.getByText(/on remote · 2\.0 KB/)).toBeInTheDocument()
-    await userEvent.click(screen.getByRole("button", { name: "Fetch" }))
-    await waitFor(() =>
-      expect(apiRequests(http).some((r) => r.path === `${WORKDIR}/results/costs.csv`)).toBe(true),
+  it("labels a file read from the current files, not the run's own version", () => {
+    mount(file({ current: true }))
+    expect(screen.getByText("current files")).toHaveAttribute(
+      "title",
+      expect.stringContaining("No version of this run is kept"),
     )
   })
 
-  it("shows the door's answer when a fetch is refused", async () => {
-    http.route(
-      `${WORKDIR}/results/costs.csv`,
-      { detail: "too large", state: "too_large", size: 5000 },
-      413,
-    )
-    mount(file({ state: "remote" }))
-    await userEvent.click(screen.getByRole("button", { name: "Fetch" }))
-    expect(await screen.findByText(/Too large to bring to the hub/)).toBeInTheDocument()
-  })
-
-  it("clears the door's answer once the file's state moves on", async () => {
-    http.route(
-      `${WORKDIR}/results/costs.csv`,
-      { detail: "too large", state: "too_large", size: 5000 },
-      413,
-    )
-    function Host() {
-      const [f, setFile] = useState(file({ state: "remote" }))
-      return (
-        <>
-          <DataCard file={f} runId="run-1" projectId={PROJECT_ID} />
-          <button
-            onClick={() => setFile(file({ state: "fetching", bytesDone: 1, bytesTotal: 10 }))}
-          >
-            advance
-          </button>
-        </>
-      )
-    }
-    renderApp(<Host />, { stub: http })
-    await userEvent.click(screen.getByRole("button", { name: "Fetch" }))
-    expect(await screen.findByText(/Too large to bring to the hub/)).toBeInTheDocument()
-    await userEvent.click(screen.getByRole("button", { name: "advance" }))
-    expect(screen.queryByText(/Too large to bring to the hub/)).toBeNull()
-  })
-
-  it("shows progress for a fetching file", () => {
-    mount(file({ state: "fetching", bytesDone: 45, bytesTotal: 100 }))
-    expect(screen.getByRole("progressbar", { name: "Fetch progress" })).toBeInTheDocument()
-    expect(screen.getByText("45%")).toBeInTheDocument()
-    expect(screen.getByText("45 B / 100 B")).toBeInTheDocument()
+  it("carries no current-files label on a file of the run's own version", () => {
+    mount(file())
+    expect(screen.queryByText("current files")).not.toBeInTheDocument()
   })
 
   it("says not produced for a failed producer", () => {
     mount(file({ state: "not_produced", size: null }))
     expect(screen.getByText("not produced")).toBeInTheDocument()
+  })
+
+  it("says no longer kept for a dropped run version, and opens the current file", async () => {
+    http.route(LINKS, {
+      items: [
+        {
+          url: "https://f.test/t/costs.csv",
+          expires_at: "2030-01-01T00:00:00Z",
+          source: "current",
+          digest: null,
+          size: 1,
+        },
+      ],
+    })
+    const clicks: string[] = []
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (
+      this: HTMLAnchorElement,
+    ) {
+      clicks.push(this.href)
+    })
+    mount(file({ state: "gone", size: null }))
+    expect(screen.getByText("no longer kept")).toBeInTheDocument()
+    await userEvent.click(screen.getByRole("button", { name: /open current file/i }))
+    await vi.waitFor(() => expect(clicks).toEqual(["https://f.test/t/costs.csv"]))
+    expect(http.last()?.body).toEqual({
+      items: [{ path: "results/costs.csv", at: "", as: "download" }],
+    })
   })
 
   it("links a ready network card to its network tab", () => {
@@ -120,15 +104,74 @@ describe("DataCard", () => {
     expect(screen.queryByRole("link", { name: "costs.csv" })).not.toBeInTheDocument()
   })
 
-  it("holds Download only on a ready file", () => {
+  it("holds Download only on a ready file, and mints the link before downloading", async () => {
+    http.route(LINKS, {
+      items: [
+        {
+          url: "https://f.test/t/costs.csv",
+          expires_at: "2030-01-01T00:00:00Z",
+          source: "current",
+          digest: null,
+          size: 1,
+        },
+      ],
+    })
+    const clicks: string[] = []
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (
+      this: HTMLAnchorElement,
+    ) {
+      clicks.push(this.href)
+    })
     const { unmount } = mount(file())
-    expect(screen.getByRole("link", { name: /download/i })).toHaveAttribute(
-      "href",
-      `${WORKDIR}/results/costs.csv`,
-    )
+    await userEvent.click(screen.getByRole("button", { name: /download/i }))
+    await vi.waitFor(() => expect(clicks).toEqual(["https://f.test/t/costs.csv"]))
+    expect(http.last()?.body).toEqual({
+      items: [{ path: "results/costs.csv", at: "run:run-1", as: "download" }],
+    })
     unmount()
-    mount(file({ state: "remote" }))
-    expect(screen.queryByRole("link", { name: /download/i })).not.toBeInTheDocument()
+    mount(file({ state: "missing" }))
+    expect(screen.queryByRole("button", { name: /download/i })).not.toBeInTheDocument()
+  })
+
+  it("offers the current file when the run's version is gone, and keeps it a download", async () => {
+    http.route(LINKS, {
+      items: [
+        {
+          path: "results/costs.csv",
+          status: 404,
+          code: "run_version_gone",
+          detail: "gone",
+        },
+      ],
+    })
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {})
+    mount(file())
+    await userEvent.click(screen.getByRole("button", { name: /download/i }))
+    http.route(LINKS, {
+      items: [
+        {
+          url: "https://f.test/t/c",
+          expires_at: "2030-01-01T00:00:00Z",
+          source: "current",
+          digest: null,
+          size: 1,
+        },
+      ],
+    })
+    await userEvent.click(await screen.findByRole("button", { name: /open current file/i }))
+    await vi.waitFor(() =>
+      expect(http.last()?.body).toEqual({
+        items: [{ path: "results/costs.csv", at: "", as: "download" }],
+      }),
+    )
+  })
+
+  it("keeps the current-file action on a gone card after the current-file request fails", async () => {
+    http.route(LINKS, { detail: "unavailable" }, 503)
+    mount(file({ state: "gone", size: null }))
+    await userEvent.click(screen.getByRole("button", { name: /open current file/i }))
+    await screen.findByText(/unavailable|try again|could not/i)
+    expect(screen.getByRole("button", { name: /open current file/i })).toBeInTheDocument()
   })
 
   it("shows the producer chip only with onOpenProducer", async () => {

@@ -36,6 +36,8 @@ class GalleryCase(NamedTuple):
     """Further definition fields (`marks`) merged into the definition."""
     files: tuple[str, ...] = ()
     """Gallery input files the chart binds, relative to `gallery_inputs`."""
+    ground: bool = False
+    """Drawn on the OpenStreetMap ground of the synthetic tile store."""
 
 
 _CAPACITY = {"metric": "installed_capacity", "groupby": ["carrier"]}
@@ -231,6 +233,14 @@ GALLERY_CASES: tuple[GalleryCase, ...] = (
     ),
     GalleryCase(
         "capacity_map.capacity_map", "capacity_map", "capacity_map", "ac_dc_meshed", {}
+    ),
+    GalleryCase(
+        "capacity_map.capacity_map.ground",
+        "capacity_map",
+        "capacity_map",
+        "ac_dc_meshed",
+        {},
+        ground=True,
     ),
     GalleryCase(
         "capacity_map.capacity_map.americas",

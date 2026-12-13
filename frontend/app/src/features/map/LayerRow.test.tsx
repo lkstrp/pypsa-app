@@ -2,29 +2,45 @@ import { render, screen } from "@testing-library/react"
 import { describe, expect, it } from "vitest"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { LayerRow } from "./LayerRow"
-import type { LayerRow as Row } from "./model"
+import type { LayerRowModel } from "./model"
 
-function renderRow(note?: string) {
-  const row = { entryId: "a", title: "Network", hidden: false, opacity: 1, note } as unknown as Row
+function renderRow(extra: Partial<LayerRowModel> = {}) {
+  const row = {
+    id: "a",
+    name: "Network",
+    type: "network",
+    hidden: false,
+    status: "ok",
+    ...extra,
+  } as LayerRowModel
   return render(
     <TooltipProvider>
       <ul>
-        <LayerRow row={row} onOpacity={() => {}} />
+        <LayerRow row={row} selected={false} onSelect={() => {}} />
       </ul>
     </TooltipProvider>,
   )
 }
 
-describe("LayerRow note", () => {
-  it("shows a muted icon instead of dimming the title", () => {
-    renderRow("Not on the clock's time")
-    const title = screen.getByRole("button", { name: /Network/ })
-    expect(title).not.toHaveClass("opacity-60")
-    expect(title.querySelector("svg[aria-hidden='true']")).not.toBeNull()
+describe("LayerRow clock note", () => {
+  it("shows the note as the row's status mark", () => {
+    renderRow({ note: "No data at Jan, showing Feb" })
+    expect(screen.getByRole("img", { name: "No data at Jan, showing Feb" })).toBeInTheDocument()
   })
 
-  it("shows no icon without a note", () => {
+  it("lets a missing source win over the note", () => {
+    renderRow({ status: "missing", note: "No data at Jan, showing Feb" })
+    expect(screen.getByRole("img", { name: "Source missing" })).toBeInTheDocument()
+    expect(screen.queryByRole("img", { name: /No data/ })).toBeNull()
+  })
+
+  it("shows a layer's state text, such as a failed render, as its status mark", () => {
+    renderRow({ stateText: "Unknown column 'p_nom'" })
+    expect(screen.getByRole("img", { name: "Unknown column 'p_nom'" })).toBeInTheDocument()
+  })
+
+  it("shows no mark without a note or status", () => {
     renderRow()
-    expect(screen.getByRole("button", { name: /Network/ }).querySelector("svg")).toBeNull()
+    expect(screen.queryByRole("img")).toBeNull()
   })
 })

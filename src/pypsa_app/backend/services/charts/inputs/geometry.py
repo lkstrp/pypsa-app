@@ -70,6 +70,17 @@ def _check_kinds(features: gpd.GeoDataFrame, form: str, filename: str) -> None:
         raise UnprocessableError(msg)
 
 
+def _numeric_columns(features: gpd.GeoDataFrame) -> list[str]:
+    """The property columns holding numbers, booleans left out."""
+    return [
+        str(name)
+        for name, dtype in features.dtypes.items()
+        if name != features.geometry.name
+        and pd.api.types.is_numeric_dtype(dtype)
+        and not pd.api.types.is_bool_dtype(dtype)
+    ]
+
+
 def _numeric(values: pd.Series, column: str) -> pd.Series:
     if not pd.api.types.is_numeric_dtype(values) or pd.api.types.is_bool_dtype(values):
         msg = f"column {column!r} is not numeric"
@@ -87,10 +98,13 @@ def _key_strings(values: pd.Series) -> pd.Series:
 
 
 def _joined(
-    features: gpd.GeoDataFrame, join: Join, path: Path
+    features: gpd.GeoDataFrame, join: Join, path: Path, shown: str
 ) -> tuple[gpd.GeoDataFrame, str, int]:
-    """`features` with the aggregated join value, and the unmatched count."""
-    table = apply_filters(read_frame(path), join.filters)
+    """`features` with the aggregated join value, and the unmatched count.
+
+    `shown` is the workdir path of the table at `path`.
+    """
+    table = apply_filters(read_frame(path, shown), join.filters)
     key = join.key or join.on
     _check_columns(table, key, join.value)
     _check_columns(features, join.on)
@@ -217,22 +231,28 @@ class GeometrySource:
         """Read, join, clip, thin and simplify the bound features."""
         query = definition.query
         resolved = bound.locals
-        path = local_path(resolved, definition.files[0])
-        features = read_vector(path, lon=query.lon, lat=query.lat, wkt=query.wkt)
+        shown = definition.files[0]
+        path = local_path(resolved, shown)
+        features = read_vector(
+            path, lon=query.lon, lat=query.lat, wkt=query.wkt, name=shown
+        )
         features = features[~features.geometry.is_empty & features.geometry.notna()]
         features = apply_filters(features, query.filters)
         if features.empty:
-            msg = f"no features of {path.name} remain after filtering"
+            msg = f"no features of {shown} remain after filtering"
             raise UnprocessableError(msg)
         form = definition.form
-        _check_kinds(features, form, path.name)
+        _check_kinds(features, form, shown)
         kind = _KIND_OF[form]
         notes: list[str] = []
 
         value = query.value
         if query.join is not None:
             features, value, unmatched = _joined(
-                features, query.join, local_path(resolved, definition.files[1])
+                features,
+                query.join,
+                local_path(resolved, definition.files[1]),
+                definition.files[1],
             )
             if unmatched:
                 plural = "feature" if unmatched == 1 else "features"
@@ -240,6 +260,7 @@ class GeometrySource:
         _check_columns(features, value, query.category)
         if value is not None:
             _numeric(features[value], value)
+        numeric = _numeric_columns(features)
 
         default: Bbox = tuple(float(v) for v in features.total_bounds)  # type: ignore[assignment]
         frame = resolve_window(query.window, resolved, default)
@@ -277,6 +298,7 @@ class GeometrySource:
                 simplified=tolerance,
                 bbox=frame.bbox,
                 context=frame.context,
+                numeric=numeric,
             ),
             unit=query.unit,
             title=title,

@@ -537,6 +537,22 @@ def test_input_files_are_sorted_by_card_id(tree: Path):
     assert paths[2] == "resources/{run}/base.csv"
 
 
+def test_board_slugs_are_unique_across_input_cards(tree: Path):
+    inputs = tree / "models" / "alpha" / "inputs"
+    slotted = (
+        (inputs / "grids.yaml")
+        .read_text()
+        .replace(
+            "reduce: sum}", "reduce: sum}\n  board:\n  - {slug: lines, title: Lines}"
+        )
+    )
+    (inputs / "grids.yaml").write_text(slotted)
+    (inputs / "aaa.yaml").write_text(slotted.replace("id: grids", "id: aaa"))
+
+    with pytest.raises(KnowledgeError, match="reuse board slugs"):
+        alpha(tree).input_files()
+
+
 def test_input_files_are_empty_without_an_inputs_directory(tree: Path):
     shutil.rmtree(tree / "models" / "alpha" / "inputs")
 

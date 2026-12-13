@@ -16,7 +16,9 @@ import {
   kindOf,
   openTab,
   unseenLabels,
+  finishRename,
   useProjectId,
+  useRenameStore,
   useTabStore,
   useUnseenMap,
   type LinkRef,
@@ -25,6 +27,7 @@ import {
 } from "@/workspace"
 import { useShellStore } from "./store"
 import { ExplorerGroupHeader } from "./ExplorerGroupHeader"
+import { RenameInput } from "@/components/rename-input"
 import { ExplorerRow } from "./ExplorerRow"
 import type { LinkSource } from "./explorer-links"
 import {
@@ -165,6 +168,8 @@ function ExplorerBody({ expanded }: { expanded: boolean }) {
       : null
 
   const queryClient = useQueryClient()
+  const renaming = useRenameStore((s) => s.renaming)
+  const startRename = useRenameStore((s) => s.startRename)
   const editable = !!project && canEdit(project.effective_role)
   const sections = useMemo(
     () =>
@@ -177,6 +182,7 @@ function ExplorerBody({ expanded }: { expanded: boolean }) {
             foldedGroups,
             canEdit: editable,
             open: openTab,
+            startRename,
             queryClient,
             activeKey,
             source,
@@ -186,12 +192,29 @@ function ExplorerBody({ expanded }: { expanded: boolean }) {
     // `lists` is rebuilt each render; its contents change only with the queries.
     // oxfmt-ignore
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [projectId, ...lists.flatMap((l) => [l.items, l.unavailable, l.groupSource]), pins, foldedKinds, foldedGroups, editable, queryClient, activeKey, live, activeDesc, unseen],
+    [projectId, ...lists.flatMap((l) => [l.items, l.unavailable, l.groupSource]), pins, foldedKinds, foldedGroups, editable, startRename, queryClient, activeKey, live, activeDesc, unseen],
   )
 
   if (!expanded || !projectId) return null
 
+  /** The commit of an inline rename of this row, when one is running on it and its kind can rename. */
+  const rowRename = (row: ExplorerRowModel): ((name: string) => void) | null => {
+    if (!editable || renaming?.where !== "row") return null
+    if (renaming.kind !== row.ref.kind || renaming.key !== row.ref.id) return null
+    const explorer = kindOf(row.desc).explorer
+    const item = lists
+      .find((l) => l.kind === row.ref.kind)
+      ?.items?.find((i) => {
+        const desc = explorer?.rowOf(i, projectId).desc
+        return desc && kindOf(desc).key(desc) === row.ref.id
+      })
+    if (!explorer?.rename || item === undefined) return null
+    const ctx = { projectId, canEdit: editable, open: openTab, startRename, queryClient }
+    return (name) => explorer.rename!(item, name, ctx)
+  }
+
   const renderRow = (row: ExplorerRowModel) => {
+    const rename = row.note ? null : rowRename(row)
     const content = row.note ? (
       <ExplorerRow
         key={row.key}
@@ -214,10 +237,20 @@ function ExplorerBody({ expanded }: { expanded: boolean }) {
         active={row.active}
         attention={row.attention}
         unseen={row.unseen}
-        onClick={() => openTab(row.desc)}
+        onClick={rename ? undefined : () => openTab(row.desc)}
         menu={row.menu}
         icon={row.icon}
-        label={row.label}
+        label={
+          rename ? (
+            <RenameInput
+              initial={row.label}
+              label={`Rename ${row.label}`}
+              onDone={(value) => finishRename(value, row.label, rename)}
+            />
+          ) : (
+            row.label
+          )
+        }
         title={row.title ?? row.label}
         trailing={row.trailing}
       />
@@ -240,7 +273,21 @@ function ExplorerBody({ expanded }: { expanded: boolean }) {
           actions={section.actions}
         >
           {section.body.state === "empty" ? (
-            <EmptyList>{section.body.message}</EmptyList>
+            <EmptyList>
+              {section.body.message}
+              {section.body.action && (
+                <>
+                  {" · "}
+                  <button
+                    type="button"
+                    onClick={section.body.action.run}
+                    className="underline-offset-2 hover:text-foreground hover:underline"
+                  >
+                    {section.body.action.label}
+                  </button>
+                </>
+              )}
+            </EmptyList>
           ) : section.body.state === "loading" ? null : (
             // One keyed array, so a row moving between pinned and unpinned keeps its focus.
             [

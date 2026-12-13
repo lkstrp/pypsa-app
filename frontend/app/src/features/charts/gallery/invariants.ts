@@ -296,6 +296,7 @@ function themeColours(theme: ChartTheme): string[] {
     ...theme.sequential,
     ...theme.diverging,
     ...Object.values(theme.sectors),
+    ...Object.values(theme.map),
   ]
 }
 
