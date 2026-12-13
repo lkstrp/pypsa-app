@@ -1598,3 +1598,51 @@ def test_repro_a_link_beneath_an_ancestor_link_to_a_missing_path_is_dropped() ->
     assert "z" in merged
     assert "y" not in merged, sorted(merged)
     assert conflicts == {"y"}
+
+
+def test_repro_held_descendant_beneath_a_proposed_file(
+    client: TestClient, db: Session, project: Project, editor: dict[str, str]
+) -> None:
+    auth, run_id = _run_auth(db, project)
+    a = _entry("a", b"a")
+    res = client.post(
+        _url(project),
+        json=_with_entries(_body(1, [a]), [_dir("d/empty")]),
+        headers=editor,
+    )
+    assert res.json()["written"] is True
+
+    res = client.post(
+        _url(project),
+        json={**_proposal(1, run_id, [a, _entry("d", b"d")]), "held": ["d/empty"]},
+        headers=auth,
+    )
+
+    rows = _current_rows(client, project, auth)
+    assert not ({"d", "d/empty"} <= set(rows)), (res.status_code, sorted(rows))
+
+
+def test_a_held_subtree_wins_over_a_proposed_file_above_it_on_a_stale_proposal(
+    client: TestClient, db: Session, project: Project, editor: dict[str, str]
+) -> None:
+    auth, run_id = _run_auth(db, project)
+    a, b = _entry("a", b"a"), _entry("b", b"b")
+    client.post(
+        _url(project),
+        json=_with_entries(_body(1, [a]), [_dir("d/empty")]),
+        headers=editor,
+    )
+    client.post(
+        _url(project),
+        json=_with_entries(_body(2, [a, b]), [_dir("d/empty")]),
+        headers=editor,
+    )
+
+    res = client.post(
+        _url(project),
+        json={**_proposal(1, run_id, [a, _entry("d", b"d")]), "held": ["d/empty"]},
+        headers=auth,
+    )
+
+    assert res.status_code == 200
+    assert set(_current_rows(client, project, auth)) == {"a", "b", "d/empty"}

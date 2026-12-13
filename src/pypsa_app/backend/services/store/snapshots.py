@@ -494,7 +494,11 @@ def _hold(
     held: list[str],
 ) -> tuple[dict[str, _Row], dict[str, _Row]]:
     """`proposal` with the base's rows at and under each held path in place of its
-    own, so the merge reads those paths as unchanged by the run, and those rows."""
+    own, so the merge reads those paths as unchanged by the run, and those rows.
+
+    A proposed file or link above a held row yields to it, as the held subtree is
+    the hub's, and the composed tree is checked again.
+    """
     if not held:
         return proposal, {}
     held_set = set(held)
@@ -503,8 +507,18 @@ def _hold(
         return path in held_set or any(a in held_set for a in _parents(path))
 
     from_base = {path: row for path, row in base.items() if is_held(path)}
-    kept = {path: row for path, row in proposal.items() if not is_held(path)}
-    return kept | from_base, from_base
+    above = {a for path in from_base for a in _parents(path)}
+    kept = {
+        path: row
+        for path, row in proposal.items()
+        if not is_held(path) and (path not in above or _is_dir(row))
+    }
+    rows = kept | from_base
+    _check_files(
+        [r for r in rows.values() if isinstance(r, SnapshotFile)],
+        [r for r in rows.values() if isinstance(r, SnapshotEntry)],
+    )
+    return rows, from_base
 
 
 def _kept_blobs(rows: dict[str, _Row], earlier: dict[str, _Row]) -> dict[str, int]:
