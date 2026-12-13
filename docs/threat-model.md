@@ -124,7 +124,12 @@ it without popups, forms or top-level navigation. A `text` link is `text/plain`,
 else, SVG included, is an octet-stream attachment. Every response carries
 `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer` and CORS for the app origin
 without credentials. A blob is checked against its known digest and answers `blob_corrupt` on a
-mismatch. A workdir file with no known digest is served as is, and its subdomain is derived from
+mismatch found before the headers go out: a blob already in the local tier, one that fits in the
+first peek, or any blob read through a Range request, which pulls and checks it whole first. A
+larger blob only the bucket holds streams as it is pulled, with the final piece withheld until the
+digest checks, so a mismatch cuts the response short of its `Content-Length` instead. No client
+completes such a transfer, but one that acts on bytes as they arrive may have read an unverified
+prefix. A workdir file with no known digest is served as is, and its subdomain is derived from
 its path, inode, size and mtime.
 
 Minting does not read content. The listing, the batch links route and the redirect route only
