@@ -122,6 +122,7 @@ describe("ExecutionTab", () => {
           state: "present",
         })),
         stale: false,
+        source: "current",
       },
       200,
     )

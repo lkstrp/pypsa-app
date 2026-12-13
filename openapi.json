@@ -5673,7 +5673,7 @@
      },
      "at": {
       "default": "",
-      "description": "\"\" for the current state, \"v<N>\" for a version, \"run:<id>\" for the version a run produced",
+      "description": "\"\" for the current state, \"v<N>\" for a version, \"run:<id>\" for the version a run produced where one is kept, else the current files (see `source` on the answer)",
       "title": "At",
       "type": "string"
      },
@@ -5712,6 +5712,15 @@
       "title": "Size",
       "type": "integer"
      },
+     "source": {
+      "description": "\"version\" when a kept version answered `at`, \"current\" when the current files did, as for a run with no snapshot (live, pending, or local mode)",
+      "enum": [
+       "current",
+       "version"
+      ],
+      "title": "Source",
+      "type": "string"
+     },
      "url": {
       "title": "Url",
       "type": "string"
@@ -5721,7 +5730,8 @@
      "url",
      "expires_at",
      "digest",
-     "size"
+     "size",
+     "source"
     ],
     "title": "LinkResult",
     "type": "object"
@@ -8229,6 +8239,15 @@
       "description": "The live run behind `stale`",
       "title": "Run Id"
      },
+     "source": {
+      "description": "\"version\" when a kept version answered `at`, \"current\" when the current files did, as for a run with no snapshot (live, pending, or local mode)",
+      "enum": [
+       "current",
+       "version"
+      ],
+      "title": "Source",
+      "type": "string"
+     },
      "stale": {
       "description": "A live run may still change the current files",
       "title": "Stale",
@@ -8240,7 +8259,8 @@
      "at",
      "entries",
      "stale",
-     "run_id"
+     "run_id",
+     "source"
     ],
     "title": "ProjectFilesListing",
     "type": "object"

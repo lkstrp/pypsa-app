@@ -57,6 +57,7 @@ const routeDirs = (byPath: Record<string, WorkdirEntry[]>) =>
       at: "",
       entries: byPath[path] ?? [],
       stale: false,
+      source: "current",
       run_id: null,
     }
   })
@@ -69,6 +70,7 @@ const dirRequests = (path: string) =>
 const LINK = {
   url: "https://f.test/t/x",
   expires_at: "2030-01-01T00:00:00Z",
+  source: "current",
   digest: null,
   size: 1,
 }

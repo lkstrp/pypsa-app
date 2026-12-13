@@ -45,6 +45,7 @@ from pypsa_app.backend.models import (
     StoreSnapshotEntry,
 )
 from pypsa_app.backend.schemas.project_files import (
+    FileSource,
     LinkError,
     LinkRequest,
     LinkResult,
@@ -443,6 +444,9 @@ async def _mint_item(
 ) -> LinkResult:
     at = parse_at(item.at)
     await _check_path(db, project, item.path, at)
+    source_of: FileSource = (
+        "current" if _settled(db, project, at) is None else "version"
+    )
     if item.as_ == "zip":
         claims, total = await _mint_zip(
             db, project, item, at, now=now, current_run=current_run, walk=walk
@@ -452,6 +456,7 @@ async def _mint_item(
             expires_at=datetime.fromtimestamp(claims.exp, UTC),
             digest=None,
             size=total,
+            source=source_of,
         )
     path = files.normalize(item.path)
     source = await _resolve(db, project, path, at, current_run, walk)
@@ -468,6 +473,7 @@ async def _mint_item(
         expires_at=datetime.fromtimestamp(claims.exp, UTC),
         digest=_digest(source),
         size=source.size,
+        source=source_of,
     )
 
 
@@ -645,6 +651,7 @@ async def list_files(
             entries=_snapshot_children(db, project, settled, here),
             stale=False,
             run_id=None,
+            source="version",
         )
     live = live_run(db, project)
     entries = await asyncio.to_thread(_current_children, project, here)
@@ -654,4 +661,5 @@ async def list_files(
         entries=entries,
         stale=live is not None,
         run_id=str(live.id) if live else None,
+        source="current",
     )

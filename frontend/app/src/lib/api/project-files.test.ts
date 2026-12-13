@@ -55,6 +55,7 @@ describe("mintLinks", () => {
     const item = {
       url: "https://f/x",
       expires_at: "2030-01-01T00:00:00Z",
+      source: "current" as const,
       digest: null,
       size: 1,
     }
@@ -74,6 +75,7 @@ describe("downloadFile", () => {
         {
           url: "https://f.test/t/a.txt",
           expires_at: "2030-01-01T00:00:00Z",
+          source: "current",
           digest: null,
           size: 1,
         },
@@ -91,6 +93,7 @@ describe("downloadFile", () => {
           {
             url: "https://f.test/t/a.log",
             expires_at: "2030-01-01T00:00:00Z",
+            source: "current",
             digest: null,
             size: 1,
           },
@@ -112,6 +115,7 @@ describe("downloadFile", () => {
         {
           url: "https://f.test/t/r.zip",
           expires_at: "2030-01-01T00:00:00Z",
+          source: "current",
           digest: null,
           size: 1,
         },

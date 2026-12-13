@@ -4538,7 +4538,7 @@ export interface components {
             as: "download" | "inline" | "text" | "zip";
             /**
              * At
-             * @description "" for the current state, "v<N>" for a version, "run:<id>" for the version a run produced
+             * @description "" for the current state, "v<N>" for a version, "run:<id>" for the version a run produced where one is kept, else the current files (see `source` on the answer)
              * @default
              */
             at: string;
@@ -4559,6 +4559,12 @@ export interface components {
             expires_at: string;
             /** Size */
             size: number;
+            /**
+             * Source
+             * @description "version" when a kept version answered `at`, "current" when the current files did, as for a run with no snapshot (live, pending, or local mode)
+             * @enum {string}
+             */
+            source: "current" | "version";
             /** Url */
             url: string;
         };
@@ -5494,6 +5500,12 @@ export interface components {
              * @description The live run behind `stale`
              */
             run_id: string | null;
+            /**
+             * Source
+             * @description "version" when a kept version answered `at`, "current" when the current files did, as for a run with no snapshot (live, pending, or local mode)
+             * @enum {string}
+             */
+            source: "current" | "version";
             /**
              * Stale
              * @description A live run may still change the current files

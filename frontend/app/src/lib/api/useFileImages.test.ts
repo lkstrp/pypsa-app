@@ -12,6 +12,7 @@ const mint = vi.mocked(mintLinks)
 const link = (url: string) => ({
   url,
   expires_at: "2030-01-01T00:00:00Z",
+  source: "current" as const,
   digest: null,
   size: 1,
 })

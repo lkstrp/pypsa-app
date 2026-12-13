@@ -158,6 +158,7 @@ def test_local_mode_run_at_gives_the_current_disk(local) -> None:
 
     assert out["size"] == 3
     assert "digest" in out
+    assert out["source"] == "current"
 
 
 def test_local_mode_has_no_versions(local) -> None:
@@ -502,6 +503,7 @@ def test_a_version_gives_the_snapshots_bytes_after_the_disk_changed(hubenv) -> N
     assert cur["digest"] is None
     assert v1["digest"] == hashlib.sha256(b"abc").hexdigest()
     assert v1["size"] == 3
+    assert (cur["source"], v1["source"]) == ("current", "version")
 
 
 def test_a_version_that_does_not_exist_is_404(hubenv) -> None:
@@ -566,6 +568,7 @@ def test_a_live_run_gives_current_and_a_path_off_the_hub_is_409(hubenv) -> None:
     off = one(app, project, path="results/not-yet.csv", at=f"run:{run.id}")
 
     assert here["size"] == 3
+    assert here["source"] == "current"
     assert off["status"] == 409
     assert off["run_id"] == str(run.id)
 

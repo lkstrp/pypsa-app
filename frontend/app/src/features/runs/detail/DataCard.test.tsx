@@ -51,6 +51,7 @@ describe("DataCard", () => {
         {
           url: "https://f.test/t/costs.csv",
           expires_at: "2030-01-01T00:00:00Z",
+          source: "current",
           digest: null,
           size: 1,
         },
@@ -95,6 +96,7 @@ describe("DataCard", () => {
         {
           url: "https://f.test/t/costs.csv",
           expires_at: "2030-01-01T00:00:00Z",
+          source: "current",
           digest: null,
           size: 1,
         },
@@ -136,6 +138,7 @@ describe("DataCard", () => {
         {
           url: "https://f.test/t/c",
           expires_at: "2030-01-01T00:00:00Z",
+          source: "current",
           digest: null,
           size: 1,
         },

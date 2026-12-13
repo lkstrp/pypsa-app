@@ -7,6 +7,7 @@ const LINKS = "/api/v1/projects/p1/files/links"
 const LINK = {
   url: "https://f.test/t/x",
   expires_at: "2030-01-01T00:00:00Z",
+  source: "current",
   digest: null,
   size: 1,
 }

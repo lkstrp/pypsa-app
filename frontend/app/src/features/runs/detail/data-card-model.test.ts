@@ -46,6 +46,7 @@ const dirListing = (path: string, entries: object[]) => ({
   at: "",
   entries,
   stale: false,
+  source: "current",
   run_id: null,
 })
 const entry = (path: string, over: object = {}) => ({

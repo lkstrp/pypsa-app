@@ -179,6 +179,7 @@ export const setup = ({
     at: "",
     entries: [],
     stale: false,
+    source: "current",
     run_id: null,
   })
   // Overview's meta line names the project the role comes from.

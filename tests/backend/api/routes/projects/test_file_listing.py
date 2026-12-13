@@ -166,6 +166,16 @@ def test_a_listing_at_a_run_comes_from_the_snapshot_it_produced(local) -> None:
     body = listing(app, project, at=f"run:{run.id}")
 
     assert [e["path"] for e in body["entries"]] == ["out.txt"]
+    assert body["source"] == "version"
+
+
+def test_a_run_without_a_snapshot_lists_the_current_files_and_says_so(local) -> None:
+    db, project, app = local
+    put_file(project, "a.txt", b"a")
+    run = add_live_run(db, project, RunStatus.COMPLETED)
+
+    assert listing(app, project)["source"] == "current"
+    assert listing(app, project, at=f"run:{run.id}")["source"] == "current"
 
 
 def test_a_missing_version_or_folder_is_404(local) -> None:

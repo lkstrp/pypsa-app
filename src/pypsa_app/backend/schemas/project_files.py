@@ -11,6 +11,15 @@ from pypsa_app.backend.filehost.tokens import LinkAs
 MAX_LINK_ITEMS = 200
 
 
+# Which bytes answered: a kept version, or the current files. A run selector
+# falls back to the current files for a live or pending run and in local mode.
+FileSource = Literal["current", "version"]
+SOURCE_DESCRIPTION = (
+    '"version" when a kept version answered `at`, "current" when the current '
+    "files did, as for a run with no snapshot (live, pending, or local mode)"
+)
+
+
 class LinkRequest(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 
@@ -18,7 +27,8 @@ class LinkRequest(BaseModel):
     at: str = Field(
         default="",
         description='"" for the current state, "v<N>" for a version, "run:<id>" '
-        "for the version a run produced",
+        "for the version a run produced where one is kept, else the current "
+        "files (see `source` on the answer)",
     )
     as_: LinkAs = Field(default="download", alias="as")
 
@@ -28,6 +38,7 @@ class LinkResult(BaseModel):
     expires_at: datetime
     digest: str | None
     size: int
+    source: FileSource = Field(description=SOURCE_DESCRIPTION)
 
 
 class LinkError(BaseModel):
@@ -82,3 +93,4 @@ class ProjectFilesListing(BaseModel):
     entries: list[ProjectFileEntry]
     stale: bool = Field(description="A live run may still change the current files")
     run_id: str | None = Field(description="The live run behind `stale`")
+    source: FileSource = Field(description=SOURCE_DESCRIPTION)

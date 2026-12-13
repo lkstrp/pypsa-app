@@ -56,6 +56,7 @@ function routeAll() {
     at: "",
     entries: [],
     stale: false,
+    source: "current",
     run_id: null,
   })
 }

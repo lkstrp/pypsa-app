@@ -557,6 +557,7 @@ describe("AppRoutes run page", () => {
         at: "",
         entries: [],
         stale: false,
+        source: "current",
         run_id: null,
       })
     })
