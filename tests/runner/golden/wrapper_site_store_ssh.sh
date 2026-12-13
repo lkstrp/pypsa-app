@@ -55,7 +55,6 @@ fi
 /opt/pixi run --no-install snakemake "${LOGGER_ARGS[@]}" "${CACHE_ARGS[@]}" --configfile cfg.yaml --rerun-incomplete --cores 2 \
     >> "$CTL/stdout.log" 2>&1
 SNAKEMAKE_EXIT=$?
-rm -rf "$TMPDIR"
 rm -rf /tier/storage/job-1
 PYTHONPATH="$CTL/snapshot" /opt/pixi run --no-install python -m pypsa_app_snapshot propose --workdir /work/p --tier /tier --control "$CTL" --project proj --run-id job-1 --exclude 'tmp/*' >> "$CTL/stdout.log" 2>&1 || {
     if [ "$SNAKEMAKE_EXIT" -eq 0 ]; then
@@ -63,5 +62,6 @@ PYTHONPATH="$CTL/snapshot" /opt/pixi run --no-install python -m pypsa_app_snapsh
         SNAKEMAKE_EXIT=1
     fi
 }
+rm -rf "$TMPDIR"
 kill "$HEARTBEAT_PID" 2>/dev/null || true
 echo "$SNAKEMAKE_EXIT" > "$CTL/exitcode"
