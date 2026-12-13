@@ -683,8 +683,13 @@ async def _meter_tick(
     meter.last_usage = now
     await _record_usage(db, run, backend, spec, timing=timing)
     db.commit()
+    await _enforce_wallet(db, run, meter.soft_warning)
+
+
+async def _enforce_wallet(db: Session, run: Run, warning: SoftWarning) -> None:
+    """Settle the user's runs once a committed sample overdraws a hard wallet."""
     if settings.billing_enabled and run.user_id is not None:
-        for settled in enforce_wallet(db, run.user_id, meter.soft_warning):
+        for settled in enforce_wallet(db, run.user_id, warning):
             await stop_job(settled.run_id)
             if settled.callback is not None:
                 send_pending(settled.callback)

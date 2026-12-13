@@ -1,9 +1,10 @@
 """The `stop` job entry: own a run's backend job whose cancel was never confirmed.
 
 The run settles terminal all the same, so no monitor watches the job any more. Each
-attempt asks the backend to cancel again and meters the usage so far. An unconfirmed
-cancel exits failed and the worker retries after its backoff, until the backend
-confirms the stop or knows no such job, when a recorded final sample closes the job.
+attempt asks the backend to cancel again and meters the usage so far, then enforces
+the user's wallet as a monitor's metering tick does. An unconfirmed cancel exits
+failed and the worker retries after its backoff, until the backend confirms the stop
+or knows no such job, when a recorded final sample closes the job.
 """
 
 from __future__ import annotations
@@ -15,9 +16,11 @@ from typing import TYPE_CHECKING
 from pypsa_app.backend import jobs
 from pypsa_app.backend.database import new_session
 from pypsa_app.backend.models import Run
+from pypsa_app.backend.services.runs.budget import SoftWarning
 from pypsa_app.worker.jobs.run import (
     RunNotFoundError,
     _best_effort_cancel,
+    _enforce_wallet,
     _record_usage,
     _resolve_backend,
     _spec_from,
@@ -51,9 +54,14 @@ async def _attempt(spec: RunSpec) -> bool:
                 )
             # A failed final sample keeps the job, so a retry meters the tail.
             done = stopped and sampled
+            db.commit()
+            if run is not None:
+                # A retry's sample can overdraw a hard wallet like a monitor's tick.
+                # Ahead of closing the job, so a failed enforcement is retried.
+                await _enforce_wallet(db, run, SoftWarning())
             if done:
                 jobs.mark_done(db, "stop", spec.run_id)
-            db.commit()
+                db.commit()
     finally:
         await backend.stop()
     return done

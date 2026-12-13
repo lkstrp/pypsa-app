@@ -121,3 +121,34 @@ def test_a_failed_final_sample_keeps_the_job_open(db: Session) -> None:
     assert job.entry(run.id) == Outcome.FAILED
     assert calls == [True]
     assert _open(run)
+
+
+def test_a_stop_retry_that_overdraws_a_hard_wallet_cancels_the_users_runs(
+    db: Session,
+) -> None:
+    from pypsa_app.backend.services.metering import update_wallet
+    from pypsa_app.backend.services.runs.status import REASON_BUDGET
+    from tests.support.settings import settings_override
+
+    settings_override(
+        mode="server",
+        billing_enabled=True,
+        billing_default_monthly_credit=None,
+        billing_backend_core_hour_rates={},
+    )
+    run = _handed_over(db)
+    settings_override(billing_backend_core_hour_rates={run.backend.name: 3.6})
+    update_wallet(db, run.user_id, {"hard_limit": True})
+    sibling = _queued_run(db, run.project, run.backend, user_id=run.user_id)
+    db.commit()
+    fake = FakeComputeBackend(usage_samples=[[_sample(10)]])
+    _failing(fake, UnavailableError("exec host unreachable"))
+    install_fake_backend(fake)
+
+    assert job.entry(run.id) == Outcome.FAILED
+    assert _billed(db) == Decimal(10)
+
+    db.expire_all()
+    row = db.get(Run, sibling.id)
+    assert row.status is RunStatus.CANCELLED
+    assert row.status_reason == REASON_BUDGET
