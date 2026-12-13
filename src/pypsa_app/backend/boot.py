@@ -34,10 +34,12 @@ from pypsa_app.backend.services.execution.local import (
 )
 from pypsa_app.backend.services.llm import allowed_models, sync_on_boot
 from pypsa_app.backend.services.runs.backend_sync import (
+    OrphanedRuns,
     fail_orphaned_local_runs,
     load_configured_backends,
 )
-from pypsa_app.backend.services.runs.callback import PendingCallback, send_async
+from pypsa_app.backend.services.runs.callback import send_async
+from pypsa_app.backend.services.runs.control import stop_job
 from pypsa_app.backend.services.runs.exec_host import (
     ExecHostHealthProbe,
     verify_exec_host_runtime,
@@ -91,11 +93,11 @@ async def _sync_backends() -> None:
         logger.info("Server-mode runs enabled, executing on the exec host")
 
     db = new_session()
-    callbacks: list[PendingCallback] = []
+    orphaned = OrphanedRuns(callbacks=[], running=[])
     try:
         any_active = any(row.is_active for row in load_configured_backends(db))
         try:
-            callbacks = fail_orphaned_local_runs(db)
+            orphaned = fail_orphaned_local_runs(db)
         except Exception:
             db.rollback()
             logger.warning(
@@ -103,7 +105,15 @@ async def _sync_backends() -> None:
             )
     finally:
         db.close()
-    for pending in callbacks:
+    if orphaned.running and not settings.exec_active:
+        logger.warning(
+            "No exec host to stop %d failed local run(s) on, EXEC_RUNTIME=disabled",
+            len(orphaned.running),
+        )
+    elif orphaned.running:
+        for run_id in orphaned.running:
+            await stop_job(run_id, retired_local=True)
+    for pending in orphaned.callbacks:
         await send_async(pending)
     if not any_active:
         logger.info("No compute backends configured")

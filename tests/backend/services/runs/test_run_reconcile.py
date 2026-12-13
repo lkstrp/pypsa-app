@@ -583,3 +583,40 @@ class TestLocalBoot:
         app = create_app(worker_factory=IdleWorker, serve_file_host=False)
         with pytest.raises(UnavailableError, match="backends"), TestClient(app):
             pass
+
+
+def test_lifespan_server_boot_with_local_off_stops_a_running_local_run(
+    engine_db: Session,
+    monkeypatch: pytest.MonkeyPatch,
+    fake_session_store,
+    tmp_path: Path,
+) -> None:
+    """A RUNNING run failed on the retired sentinel gets a cancel sent to its job."""
+    monkeypatch.setattr(boot, "check_server_infrastructure", lambda _settings: None)
+    backends_path = tmp_path / "backends.yaml"
+    backends_path.write_text(
+        "backends:\n  - {name: cluster, type: slurm-ssh, host: cluster.invalid}\n"
+    )
+    settings_override(
+        redis_url="redis://localhost:6379/0",
+        ratelimit_enabled=False,
+        exec_runtime="unsafe-process",
+        runs_local_enabled=False,
+        backends_file=str(backends_path),
+    )
+    cache_module.service.install(SimpleNamespace(ping=lambda: True))
+    # The fake even bypasses the inactive-row refusal, so any stop attempt lands.
+    fake = install_fake_backend(FakeComputeBackend())
+    run_id = _run(engine_db, status=RunStatus.RUNNING)
+    local = ComputeBackendRow(name=LOCAL_BACKEND_NAME, type=BackendType.LOCAL)
+    engine_db.add(local)
+    engine_db.flush()
+    engine_db.get(Run, run_id).backend_id = local.id
+    engine_db.commit()
+
+    with TestClient(create_app(worker_factory=IdleWorker, serve_file_host=False)):
+        pass
+
+    engine_db.expire_all()
+    assert engine_db.get(Run, run_id).status is RunStatus.FAILED
+    assert fake.cancelled == [str(run_id)]

@@ -3,7 +3,9 @@ into `ComputeBackendRow`s.
 """
 
 import logging
+import uuid
 from collections.abc import Sequence
+from typing import NamedTuple
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -74,14 +76,22 @@ def load_configured_backends(db: Session) -> list[ComputeBackendRow]:
     return sync_backends(db, specs)
 
 
-def fail_orphaned_local_runs(db: Session) -> list[PendingCallback]:
+class OrphanedRuns(NamedTuple):
+    """What `fail_orphaned_local_runs` leaves for the caller to send after commit."""
+
+    callbacks: list[PendingCallback]
+    # Runs failed while RUNNING, whose job may still be on the exec host.
+    running: list[uuid.UUID]
+
+
+def fail_orphaned_local_runs(db: Session) -> OrphanedRuns:
     """Fail QUEUED and RUNNING runs on an inactive local backend row. Commits.
 
     Such a run was left behind when RUNS_LOCAL_ENABLED went off, and no worker
-    will settle it. Returns the callbacks for the caller to send.
+    will settle it.
     """
-    orphans = db.scalars(
-        select(Run.id)
+    orphans = db.execute(
+        select(Run.id, Run.status)
         .join(ComputeBackendRow, Run.backend_id == ComputeBackendRow.id)
         .where(
             ComputeBackendRow.type == BackendType.LOCAL,
@@ -89,17 +99,21 @@ def fail_orphaned_local_runs(db: Session) -> list[PendingCallback]:
             Run.status.in_((RunStatus.QUEUED, RunStatus.RUNNING)),
         )
     ).all()
-    callbacks: list[PendingCallback] = []
-    for run_id in orphans:
+    outcome = OrphanedRuns(callbacks=[], running=[])
+    for run_id, status in orphans:
         won = transition(db, run_id, RunStatus.FAILED, reason=REASON_LOCAL_BACKEND_OFF)
-        if won is not None and won.callback is not None:
-            callbacks.append(won.callback)
+        if won is None:
+            continue
+        if won.callback is not None:
+            outcome.callbacks.append(won.callback)
+        if status is RunStatus.RUNNING:
+            outcome.running.append(run_id)
     db.commit()
     if orphans:
         logger.info(
             "Failed %d run(s) left on the turned-off local backend", len(orphans)
         )
-    return callbacks
+    return outcome
 
 
 def is_local_backend(backend: ComputeBackendRow | None) -> bool:
@@ -111,6 +125,7 @@ def is_local_backend(backend: ComputeBackendRow | None) -> bool:
 
 __all__ = [
     "LOCAL_BACKEND_NAME",
+    "OrphanedRuns",
     "fail_orphaned_local_runs",
     "is_local_backend",
     "load_configured_backends",
