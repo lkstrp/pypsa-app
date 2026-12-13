@@ -203,6 +203,11 @@
   "points": 22,
   "series": "carrier",
   "series_count": 3,
+  "series_names": [
+   "gas",
+   "wind",
+   "load"
+  ],
   "unit": "",
   "x": "snapshot"
  },

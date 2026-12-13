@@ -553,6 +553,30 @@ def test_a_repeated_block_is_not_appended_again(
     assert second.json()["report"]["updated_at"] == first.json()["report"]["updated_at"]
 
 
+def test_a_block_found_only_inside_other_text_is_appended(
+    client: TestClient, project: Project
+) -> None:
+    report = create(client, project, markdown="# Introduction\n\nResults follow.")
+
+    res = client.post(f"/reports/{report['id']}/append", json={"markdown": "Intro"})
+
+    assert res.json()["appended"] is True
+    assert (
+        res.json()["report"]["markdown"] == "# Introduction\n\nResults follow.\n\nIntro"
+    )
+
+
+def test_a_block_between_others_is_not_appended_again(
+    client: TestClient, project: Project
+) -> None:
+    report = create(client, project, markdown="a\n\n::chart\n\n\nb")
+
+    res = client.post(f"/reports/{report['id']}/append", json={"markdown": "::chart"})
+
+    assert res.json()["appended"] is False
+    assert res.json()["report"]["markdown"] == "a\n\n::chart\n\n\nb"
+
+
 def test_a_viewer_cannot_append(app: FastAPI, client: TestClient, db: Session) -> None:
     owner = add_user(db)
     project = add_project(db, owner)

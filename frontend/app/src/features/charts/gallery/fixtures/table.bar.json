@@ -65,6 +65,9 @@
   "points": 3,
   "series": null,
   "series_count": 1,
+  "series_names": [
+   "total"
+  ],
   "unit": "EUR/kW",
   "x": "technology"
  },

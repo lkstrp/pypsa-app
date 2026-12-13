@@ -1145,6 +1145,8 @@
       "anyOf": [
        {
         "maxLength": 255,
+        "minLength": 1,
+        "pattern": "\\S",
         "type": "string"
        },
        {
@@ -2405,6 +2407,21 @@
      "series_count": {
       "title": "Series Count",
       "type": "integer"
+     },
+     "series_names": {
+      "anyOf": [
+       {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "The names an `echarts` patch can match a series by; unset where the chart does not say.",
+      "title": "Series Names"
      },
      "unit": {
       "anyOf": [
@@ -14172,6 +14189,7 @@
       "required": false,
       "schema": {
        "default": 0,
+       "maximum": 9223372036854775807,
        "minimum": 0,
        "title": "Offset",
        "type": "integer"
@@ -14283,6 +14301,7 @@
       "required": false,
       "schema": {
        "default": 0,
+       "maximum": 9223372036854775807,
        "minimum": 0,
        "title": "Offset",
        "type": "integer"
@@ -14440,6 +14459,7 @@
       "required": false,
       "schema": {
        "default": 0,
+       "maximum": 9223372036854775807,
        "minimum": 0,
        "title": "Offset",
        "type": "integer"
@@ -14639,6 +14659,7 @@
       "required": false,
       "schema": {
        "default": 0,
+       "maximum": 9223372036854775807,
        "minimum": 0,
        "title": "Offset",
        "type": "integer"
@@ -16868,6 +16889,7 @@
       "required": false,
       "schema": {
        "default": 0,
+       "maximum": 9223372036854775807,
        "minimum": 0,
        "title": "Offset",
        "type": "integer"
@@ -18432,6 +18454,7 @@
       "required": false,
       "schema": {
        "default": 0,
+       "maximum": 9223372036854775807,
        "minimum": 0,
        "title": "Offset",
        "type": "integer"
@@ -19542,6 +19565,7 @@
       "required": false,
       "schema": {
        "default": 0,
+       "maximum": 9223372036854775807,
        "minimum": 0,
        "title": "Offset",
        "type": "integer"

@@ -66,11 +66,11 @@ height is 240 to 960; lines draws up to 8 reference lines, each with a value,
 an axis (x or y) and a label, on the forms the catalog flags lines.
 
 Echarts. echarts is a partial ECharts option for what style lacks. It matches
-series by raw id through name and axes by index. Allowed: series colour, line and
-area style, symbol, label and mark lines, axis name, type, bounds, interval and
-label rotation, grid margins, animation. Never a formatter, rich text, HTML, CSS
-or URL, and not legend, title, tooltip or toolbox. At most 4 KB. A refusal names
-the path; drop or fix that path.
+series by name, one of the lint's series_names, and axes by index. Allowed:
+series colour, line and area style, symbol, label and mark lines, axis name, type,
+bounds, interval and label rotation, grid margins, animation. Never a formatter,
+rich text, HTML, CSS or URL, and not legend, title, tooltip or toolbox. At most
+4 KB. A refusal names the path; drop or fix that path.
 
 To adjust a chart, read it back and keep its style and echarts in the new call.
 

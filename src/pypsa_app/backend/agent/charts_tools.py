@@ -34,7 +34,7 @@ from pypsa_app.backend.services.charts.encoding import MAX_SERIES
 from pypsa_app.backend.services.charts.inputs.describe import describe_input
 from pypsa_app.backend.services.charts.limits import MAX_PANELS
 from pypsa_app.backend.services.charts.presets import presets_prose
-from pypsa_app.backend.services.charts.render import render_chart_request
+from pypsa_app.backend.services.charts.render import render_chart_written
 from pypsa_app.backend.services.charts.sample import row_sample
 from recordstats import METRICS
 
@@ -160,7 +160,7 @@ async def create_chart(
     try:
         rendered = await calls.acall(
             ctx.deps,
-            lambda db, access: render_chart_request(db, access.project, definition),
+            lambda db, access: render_chart_written(db, access.project, definition),
             action="create_chart",
             write=False,
         )

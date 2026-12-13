@@ -3198,6 +3198,11 @@ export interface components {
             series: string | null;
             /** Series Count */
             series_count: number;
+            /**
+             * Series Names
+             * @description The names an `echarts` patch can match a series by; unset where the chart does not say.
+             */
+            series_names?: string[] | null;
             /** Unit */
             unit: string | null;
             /** X */
