@@ -286,6 +286,35 @@ describe("a 409", () => {
   })
 })
 
+describe("a lost response followed by a newer edit", () => {
+  it("keeps the newer edit when the 409 copy is our own earlier committed save", async () => {
+    const { result } = await ready()
+    act(() => result.current.update((s) => addLayer(s, layer("a"))))
+    // The PUT commits on the server but its response never arrives.
+    http.reply(() => {
+      throw new TypeError("Failed to fetch")
+    })
+    await advance(700)
+    await waitFor(() => expect(puts()).toHaveLength(1))
+    act(() => result.current.update((s) => addLayer(s, layer("b"))))
+    const committed = { ...map(), spec: { version: 1, layers: [layer("a")] } }
+    http.reply({ detail: "changed", map: { ...committed, updated_at: "2026-08-04T10:00:05" } }, 409)
+    http.reply({
+      ...map(),
+      spec: { version: 1, layers: [layer("a"), layer("b")] },
+      updated_at: "2026-08-04T10:00:09",
+    })
+    await advance(700)
+    await waitFor(() => expect(puts()).toHaveLength(2))
+    await advance(700)
+    await waitFor(() => expect(puts()).toHaveLength(3))
+    expect((puts()[2]!.body as { updated_at: string }).updated_at).toBe("2026-08-04T10:00:05")
+    await waitFor(() => expect(useMapDocStore.getState().drafts.m1!.dirty).toBe(false))
+    expect(useMapDocStore.getState().drafts.m1!.spec.layers!.map((l) => l.id)).toEqual(["a", "b"])
+    expect(toasts().map((t) => t.message)).not.toContain(CONFLICT_MESSAGE)
+  })
+})
+
 describe("deleting a map whose last save failed", () => {
   it("sends no PUT for the deleted map when its tabs close", async () => {
     const { result, unmount } = await ready()

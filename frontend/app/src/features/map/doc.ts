@@ -52,6 +52,8 @@ const timers = new Map<string, ReturnType<typeof setTimeout>>()
 const attempts = new Map<string, number>()
 /** Waits before the first, second and third retry of a failed save. */
 export const RETRY_BACKOFF_MS = [2000, 5000, 15000]
+/** The last sent content per map whose PUT may have committed without a response. */
+const unacked = new Map<string, { name: string; spec: MapSpec }>()
 /** The client each map's drafts save through, for a held draft with no mounted hook. */
 const clients = new Map<string, QueryClient>()
 
@@ -88,6 +90,7 @@ async function sendDraft(qc: QueryClient, mapId: string): Promise<void> {
       spec: current.spec,
     })
     attempts.delete(mapId)
+    unacked.delete(mapId)
     const latest = useMapDocStore.getState().drafts[mapId]
     // Edits made while the PUT was in flight stay dirty and go in the next one.
     const more = !!latest && (latest.spec !== current.spec || latest.name !== current.name)
@@ -105,8 +108,11 @@ async function sendDraft(qc: QueryClient, mapId: string): Promise<void> {
     if (error instanceof MapConflictError && error.current) {
       clearTimer()
       const theirs = error.current
-      if (theirs.name === current.name && sameContent(theirs.spec, current.spec)) {
-        // Our PUT landed and its response was lost, so only the token is stale.
+      const ours = (sent: { name: string; spec: MapSpec } | undefined) =>
+        !!sent && theirs.name === sent.name && sameContent(theirs.spec, sent.spec)
+      // This PUT, or an earlier one whose response was lost, landed, so only the token is stale.
+      if (ours(current) || ours(unacked.get(mapId))) {
+        unacked.delete(mapId)
         setDraft(mapId, {
           token: theirs.updated_at,
           saving: false,
@@ -116,11 +122,14 @@ async function sendDraft(qc: QueryClient, mapId: string): Promise<void> {
         return
       }
       attempts.delete(mapId)
+      unacked.delete(mapId)
       useMapDocStore.setState((s) => ({
         drafts: { ...s.drafts, [mapId]: fromServer(theirs) },
       }))
       toast.error(CONFLICT_MESSAGE)
     } else {
+      // A transport or server failure may still have committed the PUT.
+      if (isTransient(error)) unacked.set(mapId, { name: current.name, spec: current.spec })
       setDraft(mapId, { saving: false })
       showApiError(error)
       const tried = attempts.get(mapId) ?? 0
@@ -172,6 +181,7 @@ export function discardDraft(mapId: string) {
   clearTimeout(timers.get(mapId))
   timers.delete(mapId)
   attempts.delete(mapId)
+  unacked.delete(mapId)
   useMapDocStore.setState((s) => {
     const { [mapId]: _gone, ...drafts } = s.drafts
     return { drafts }
