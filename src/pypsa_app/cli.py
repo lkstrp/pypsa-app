@@ -162,6 +162,8 @@ def serve(
     if host is None:
         host = "0.0.0.0" if public else "127.0.0.1"  # noqa: S104
 
+    # The file host's local port and the allowed app origins derive from it.
+    os.environ["APP_PORT"] = str(port)
     url = f"http://{host}:{port}/"
     if not public:
         # LocalHostMiddleware also accepts requests addressed to this bind.

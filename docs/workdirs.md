@@ -131,6 +131,31 @@ the blob the collector deletes.
 run. Storing is best effort: a failed upload leaves the hash unset and the log lives only on
 disk. The run routes read the log from disk and fall back to the blob.
 
+## Reading files
+
+The api does not serve project files. It lists them and mints links, and a separate file host
+serves the bytes (see the [threat model](threat-model.md#project-files)). Every route addresses
+a file as a project-relative path at a point in time `at`: empty for the current state, `v<N>` for
+a version, `run:<id>` for the version a run produced. A run with no snapshot (live, a pending
+proposal, or any run in local mode) is answered from the current files instead, and every listing
+and link says which answered in `source`: `version` or `current`.
+
+- `GET /api/v1/projects/{id}/files?path=&at=` lists one directory: name, path, kind, size,
+  `media_type` and `digest` per entry, and `stale` with the live `run_id` while a run may still
+  change the current files. `media_type` is a guess from the extension and only advisory.
+  A `digest` is present when a store link, a fresh walk-state entry or a snapshot row knows it,
+  and null otherwise. A listing never hashes and never opens a file. A version or run is listed
+  from its snapshot rows.
+- `POST /api/v1/projects/{id}/files/links` takes a batch of `{path, at, as}` with `as` one of
+  `download`, `inline`, `text` or `zip`, and returns `{url, expires_at, digest, size, source}` or an error
+  per item: 404 missing or `run_version_gone`, 403, 409 for a path that is not on the hub during
+  a live run, 503 when the cluster is unreachable. A folder is linked with `as: zip`.
+- `GET /api/v1/projects/{id}/files/{path}?at=&as=` answers 307 to the same link, with
+  `Cache-Control: no-store`.
+
+A run's console log (`GET /runs/{id}/logs`) and `networks/export` stay on the api. Uploads under
+`workdir/files` are unchanged.
+
 ## App-owned state
 
 App-owned state lives in a git-excluded `.pypsa-app/` inside the workdir, holding `project.json`,

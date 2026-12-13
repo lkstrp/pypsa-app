@@ -21,7 +21,7 @@ from sqlalchemy import and_, or_, select, text, true, update
 
 from pypsa_app.backend import jobs
 from pypsa_app.backend.bucket import bucket
-from pypsa_app.backend.errors import NotFoundError, UnavailableError
+from pypsa_app.backend.errors import BlobCorruptError, NotFoundError, UnavailableError
 from pypsa_app.backend.models import (
     Job,
     Project,
@@ -65,6 +65,7 @@ from runner.plugin.pypsa_app_snapshot import (
     Published,
     PublishResult,
     Snapshot,
+    StoreError,
     Upload,
     fetch_blob,
     fetch_lazy,
@@ -256,6 +257,9 @@ def fetch_into_tier(digest: str, size: int | None) -> Path:
     except FileNotFoundError as e:
         msg = f"Blob {digest} is not in the store"
         raise NotFoundError(msg) from e
+    except StoreError as e:
+        msg = f"Blob {digest} does not match its hash"
+        raise BlobCorruptError(msg, digest) from e
     return tier_object(tier, digest)
 
 

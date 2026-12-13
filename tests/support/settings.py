@@ -1,19 +1,27 @@
 """Build and install test settings."""
 
+import json
+from typing import Any
+
 from pypsa_app.backend import settings as settings_module
 from pypsa_app.backend.settings import Settings, install_overrides
 
-# Dummy coordinates, as server mode requires a bucket nothing connects to.
-BUCKET_SETTINGS: dict[str, str] = {
+# Dummy bucket, app URL and cross-site file host that server mode requires.
+BUCKET_SETTINGS: dict[str, Any] = {
     "store_bucket_endpoint": "http://localhost:9000",
     "store_bucket_name": "store",
     "store_bucket_access_key_id": "testing",
     "store_bucket_secret_access_key": "testing",
+    "base_url": "http://localhost:5173",
+    "file_host_url": "https://usercontent.example.net",
+    "file_host_keys": [
+        {"kid": "k1", "secret": "test-file-host-secret-0123456789abcdef"}
+    ],
 }
 
 
 def with_bucket(overrides: dict[str, object]) -> dict[str, object]:
-    """`overrides` plus dummy bucket coordinates when they ask for server mode."""
+    """`overrides` plus the dummy bucket and file host when they ask for server mode."""
     if overrides.get("mode") != "server":
         return overrides
     return {**BUCKET_SETTINGS, **overrides}
@@ -26,7 +34,10 @@ def settings_override(**overrides: object) -> Settings:
 
 
 # The same coordinates as environment variables.
-BUCKET_ENV: dict[str, str] = {k.upper(): v for k, v in BUCKET_SETTINGS.items()}
+BUCKET_ENV: dict[str, str] = {
+    k.upper(): v if isinstance(v, str) else json.dumps(v)
+    for k, v in BUCKET_SETTINGS.items()
+}
 
 
 def drop_knowledge_from_base() -> None:

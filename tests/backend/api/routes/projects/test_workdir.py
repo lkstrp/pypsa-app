@@ -8,8 +8,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from pypsa_app.backend.api.streaming import file_download_response
-from pypsa_app.backend.errors import ErrorCode, NotFoundError, UnprocessableError
+from pypsa_app.backend.errors import ErrorCode, UnprocessableError
 from pypsa_app.backend.models import (
     Job,
     Project,
@@ -26,7 +25,6 @@ from tests.support.users import (
     add_project,
     add_user,
     admin_user,
-    anonymous,
     authenticate_as,
 )
 
@@ -58,53 +56,6 @@ def test_a_non_active_user_gets_403_with_the_account_code(
 
     assert res.status_code == 403
     assert res.json()["code"] == code
-
-
-def test_read_only_user_can_browse_public_project_workdir(
-    app: FastAPI, db: Session
-) -> None:
-    project = add_project(db, add_user(db), instance_visible=True)
-    dest = project_dir(project) / "results" / "out.csv"
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    dest.write_bytes(b"data")
-    authenticate_as(app, add_user(db))
-
-    res = TestClient(app).get(
-        f"/projects/{project.id}/workdir", params={"path": "results"}
-    )
-
-    assert res.status_code == 200
-    body = res.json()
-    assert body["path"] == "results"
-    assert "results/out.csv" in [e["path"] for e in body["entries"]]
-
-
-def _project_with_image(db: Session) -> Project:
-    project = add_project(db, add_user(db))
-    dest = project_dir(project) / "figures" / "plot.png"
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    dest.write_bytes(b"\x89PNG")
-    return project
-
-
-def test_a_workdir_image_is_401_when_anonymous(app: FastAPI, db: Session) -> None:
-    project = _project_with_image(db)
-    anonymous(app)
-
-    res = TestClient(app).get(f"/projects/{project.id}/workdir/figures/plot.png")
-
-    assert res.status_code == 401
-
-
-def test_a_workdir_image_of_a_strangers_project_is_404(
-    app: FastAPI, db: Session
-) -> None:
-    project = _project_with_image(db)
-    authenticate_as(app, add_user(db))
-
-    res = TestClient(app).get(f"/projects/{project.id}/workdir/figures/plot.png")
-
-    assert res.status_code == 404
 
 
 def test_read_only_user_cannot_upload_to_public_project(
@@ -335,10 +286,3 @@ def test_browse_of_a_missing_directory_is_a_404(app: FastAPI, tmp_path: Path) ->
     )
 
     assert res.status_code == 404, res.text
-
-
-def test_a_missing_download_file_is_a_not_found_error(tmp_path: Path) -> None:
-    with pytest.raises(NotFoundError) as exc:
-        file_download_response(tmp_path / "gone.txt", "gone.txt", None)
-
-    assert exc.value.detail == "File not found"

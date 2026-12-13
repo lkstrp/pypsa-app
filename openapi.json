@@ -5631,6 +5631,169 @@
     ],
     "type": "string"
    },
+   "LinkError": {
+    "properties": {
+     "code": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Code"
+     },
+     "detail": {
+      "title": "Detail",
+      "type": "string"
+     },
+     "path": {
+      "title": "Path",
+      "type": "string"
+     },
+     "run_id": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Run Id"
+     },
+     "status": {
+      "title": "Status",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "path",
+     "status",
+     "detail"
+    ],
+    "title": "LinkError",
+    "type": "object"
+   },
+   "LinkRequest": {
+    "properties": {
+     "as": {
+      "default": "download",
+      "enum": [
+       "download",
+       "inline",
+       "text",
+       "zip"
+      ],
+      "title": "As",
+      "type": "string"
+     },
+     "at": {
+      "default": "",
+      "description": "\"\" for the current state, \"v<N>\" for a version, \"run:<id>\" for the version a run produced where one is kept, else the current files (see `source` on the answer)",
+      "title": "At",
+      "type": "string"
+     },
+     "path": {
+      "description": "Project-relative path",
+      "maxLength": 1024,
+      "title": "Path",
+      "type": "string"
+     }
+    },
+    "required": [
+     "path"
+    ],
+    "title": "LinkRequest",
+    "type": "object"
+   },
+   "LinkResult": {
+    "properties": {
+     "digest": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Digest"
+     },
+     "expires_at": {
+      "format": "date-time",
+      "title": "Expires At",
+      "type": "string"
+     },
+     "size": {
+      "title": "Size",
+      "type": "integer"
+     },
+     "source": {
+      "description": "\"version\" when a kept version answered `at`, \"current\" when the current files did, as for a run with no snapshot (live, pending, or local mode)",
+      "enum": [
+       "current",
+       "version"
+      ],
+      "title": "Source",
+      "type": "string"
+     },
+     "url": {
+      "title": "Url",
+      "type": "string"
+     }
+    },
+    "required": [
+     "url",
+     "expires_at",
+     "digest",
+     "size",
+     "source"
+    ],
+    "title": "LinkResult",
+    "type": "object"
+   },
+   "LinksRequest": {
+    "properties": {
+     "items": {
+      "items": {
+       "$ref": "#/components/schemas/LinkRequest"
+      },
+      "maxItems": 200,
+      "title": "Items",
+      "type": "array"
+     }
+    },
+    "required": [
+     "items"
+    ],
+    "title": "LinksRequest",
+    "type": "object"
+   },
+   "LinksResponse": {
+    "properties": {
+     "items": {
+      "items": {
+       "anyOf": [
+        {
+         "$ref": "#/components/schemas/LinkResult"
+        },
+        {
+         "$ref": "#/components/schemas/LinkError"
+        }
+       ]
+      },
+      "title": "Items",
+      "type": "array"
+     }
+    },
+    "required": [
+     "items"
+    ],
+    "title": "LinksResponse",
+    "type": "object"
+   },
    "ListMeta": {
     "description": "List endpoint metadata: pagination offsets and counts.",
     "properties": {
@@ -8023,6 +8186,128 @@
      }
     },
     "title": "ProjectCreate",
+    "type": "object"
+   },
+   "ProjectFileEntry": {
+    "description": "One child of a listed directory.",
+    "properties": {
+     "digest": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "sha256 when a store link, a fresh walk state or a snapshot row knows it, null otherwise; a listing never hashes",
+      "title": "Digest"
+     },
+     "kind": {
+      "enum": [
+       "dir",
+       "file"
+      ],
+      "title": "Kind",
+      "type": "string"
+     },
+     "media_type": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "Advisory: a guess from the file extension, never what the file host serves",
+      "title": "Media Type"
+     },
+     "name": {
+      "title": "Name",
+      "type": "string"
+     },
+     "path": {
+      "title": "Path",
+      "type": "string"
+     },
+     "size": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Size"
+     }
+    },
+    "required": [
+     "name",
+     "path",
+     "kind",
+     "size",
+     "media_type",
+     "digest"
+    ],
+    "title": "ProjectFileEntry",
+    "type": "object"
+   },
+   "ProjectFilesListing": {
+    "description": "The immediate children of one directory at a point in time.",
+    "properties": {
+     "at": {
+      "title": "At",
+      "type": "string"
+     },
+     "entries": {
+      "items": {
+       "$ref": "#/components/schemas/ProjectFileEntry"
+      },
+      "title": "Entries",
+      "type": "array"
+     },
+     "path": {
+      "title": "Path",
+      "type": "string"
+     },
+     "run_id": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "The live run behind `stale`",
+      "title": "Run Id"
+     },
+     "source": {
+      "description": "\"version\" when a kept version answered `at`, \"current\" when the current files did, as for a run with no snapshot (live, pending, or local mode)",
+      "enum": [
+       "current",
+       "version"
+      ],
+      "title": "Source",
+      "type": "string"
+     },
+     "stale": {
+      "description": "A live run may still change the current files",
+      "title": "Stale",
+      "type": "boolean"
+     }
+    },
+    "required": [
+     "path",
+     "at",
+     "entries",
+     "stale",
+     "run_id",
+     "source"
+    ],
+    "title": "ProjectFilesListing",
     "type": "object"
    },
    "ProjectFrame": {
@@ -13333,6 +13618,10 @@
       "title": "Feedback Enabled",
       "type": "boolean"
      },
+     "file_host_origin": {
+      "title": "File Host Origin",
+      "type": "string"
+     },
      "instance_settings": {
       "anyOf": [
        {
@@ -13407,6 +13696,7 @@
      "version",
      "pypsa_version",
      "mode",
+     "file_host_origin",
      "currency",
      "auth_enabled",
      "runs_enabled",
@@ -13601,44 +13891,6 @@
      "kind"
     ],
     "title": "WorkdirEntryResponse",
-    "type": "object"
-   },
-   "WorkdirListingResponse": {
-    "description": "The immediate children of one workdir directory.",
-    "properties": {
-     "entries": {
-      "items": {
-       "$ref": "#/components/schemas/WorkdirEntryResponse"
-      },
-      "title": "Entries",
-      "type": "array"
-     },
-     "path": {
-      "title": "Path",
-      "type": "string"
-     },
-     "run_id": {
-      "anyOf": [
-       {
-        "type": "string"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "title": "Run Id"
-     },
-     "stale": {
-      "default": false,
-      "title": "Stale",
-      "type": "boolean"
-     }
-    },
-    "required": [
-     "path",
-     "entries"
-    ],
-    "title": "WorkdirListingResponse",
     "type": "object"
    },
    "WorkflowCloneRequest": {
@@ -17497,6 +17749,214 @@
     ]
    }
   },
+  "/api/v1/projects/{project_id}/files": {
+   "get": {
+    "description": "List the immediate children of one directory with size, type and digest.",
+    "operationId": "list_project_files_api_v1_projects__project_id__files_get",
+    "parameters": [
+     {
+      "description": "Project UUID",
+      "in": "path",
+      "name": "project_id",
+      "required": true,
+      "schema": {
+       "description": "Project UUID",
+       "format": "uuid",
+       "title": "Project Id",
+       "type": "string"
+      }
+     },
+     {
+      "description": "Project-relative directory, default the root",
+      "in": "query",
+      "name": "path",
+      "required": false,
+      "schema": {
+       "default": "",
+       "description": "Project-relative directory, default the root",
+       "title": "Path",
+       "type": "string"
+      }
+     },
+     {
+      "description": "'', 'v<N>' or 'run:<id>'",
+      "in": "query",
+      "name": "at",
+      "required": false,
+      "schema": {
+       "default": "",
+       "description": "'', 'v<N>' or 'run:<id>'",
+       "title": "At",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ProjectFilesListing"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "List Project Files",
+    "tags": [
+     "projects"
+    ]
+   }
+  },
+  "/api/v1/projects/{project_id}/files/links": {
+   "post": {
+    "description": "A short-lived file-host URL per item, or its error, in order.",
+    "operationId": "create_file_links_api_v1_projects__project_id__files_links_post",
+    "parameters": [
+     {
+      "description": "Project UUID",
+      "in": "path",
+      "name": "project_id",
+      "required": true,
+      "schema": {
+       "description": "Project UUID",
+       "format": "uuid",
+       "title": "Project Id",
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/LinksRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/LinksResponse"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Create File Links",
+    "tags": [
+     "projects"
+    ]
+   }
+  },
+  "/api/v1/projects/{project_id}/files/{path}": {
+   "get": {
+    "description": "Redirect to the file's URL on the file host.",
+    "operationId": "redirect_to_file_api_v1_projects__project_id__files__path__get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "path",
+      "required": true,
+      "schema": {
+       "maxLength": 1024,
+       "title": "Path",
+       "type": "string"
+      }
+     },
+     {
+      "description": "Project UUID",
+      "in": "path",
+      "name": "project_id",
+      "required": true,
+      "schema": {
+       "description": "Project UUID",
+       "format": "uuid",
+       "title": "Project Id",
+       "type": "string"
+      }
+     },
+     {
+      "description": "'', 'v<N>' or 'run:<id>'",
+      "in": "query",
+      "name": "at",
+      "required": false,
+      "schema": {
+       "default": "",
+       "description": "'', 'v<N>' or 'run:<id>'",
+       "title": "At",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "as",
+      "required": false,
+      "schema": {
+       "default": "download",
+       "enum": [
+        "download",
+        "inline",
+        "text",
+        "zip"
+       ],
+       "title": "As",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "307": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Redirect To File",
+    "tags": [
+     "projects"
+    ]
+   }
+  },
   "/api/v1/projects/{project_id}/members": {
    "get": {
     "description": "List every membership row on a project, owners first.",
@@ -18649,64 +19109,6 @@
     ]
    }
   },
-  "/api/v1/projects/{project_id}/workdir": {
-   "get": {
-    "description": "List the immediate children of one workdir directory.",
-    "operationId": "list_project_workdir_api_v1_projects__project_id__workdir_get",
-    "parameters": [
-     {
-      "description": "Project UUID",
-      "in": "path",
-      "name": "project_id",
-      "required": true,
-      "schema": {
-       "description": "Project UUID",
-       "format": "uuid",
-       "title": "Project Id",
-       "type": "string"
-      }
-     },
-     {
-      "description": "Workdir-relative directory, default the root",
-      "in": "query",
-      "name": "path",
-      "required": false,
-      "schema": {
-       "default": "",
-       "description": "Workdir-relative directory, default the root",
-       "title": "Path",
-       "type": "string"
-      }
-     }
-    ],
-    "responses": {
-     "200": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/WorkdirListingResponse"
-        }
-       }
-      },
-      "description": "Successful Response"
-     },
-     "422": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/HTTPValidationError"
-        }
-       }
-      },
-      "description": "Validation Error"
-     }
-    },
-    "summary": "List Project Workdir",
-    "tags": [
-     "projects"
-    ]
-   }
-  },
   "/api/v1/projects/{project_id}/workdir/files": {
    "post": {
     "description": "Upload a file to a workdir-relative path. Needs a workflow checkout.",
@@ -18758,80 +19160,6 @@
      }
     },
     "summary": "Upload Project Workdir File",
-    "tags": [
-     "projects"
-    ]
-   }
-  },
-  "/api/v1/projects/{project_id}/workdir/{path}": {
-   "get": {
-    "description": "Download a workdir file, or display inline with ?format=text.\n\nA PNG, JPEG, GIF or WebP image is served inline with its image type, so a\nreport can embed it by relative path. A directory downloads as a zip once\nevery file in it is on the hub. A lazy link is fetched into the hub tier\nfirst: 404 when the blob is gone, 503 when the cluster is unreachable. Otherwise\nthe answer is an error body with `state` and `size`: 409 live, 404 missing. For a\ndirectory `size` is the sum.",
-    "operationId": "download_project_workdir_file_api_v1_projects__project_id__workdir__path__get",
-    "parameters": [
-     {
-      "description": "File path relative to the workdir",
-      "in": "path",
-      "name": "path",
-      "required": true,
-      "schema": {
-       "description": "File path relative to the workdir",
-       "title": "Path",
-       "type": "string"
-      }
-     },
-     {
-      "description": "Project UUID",
-      "in": "path",
-      "name": "project_id",
-      "required": true,
-      "schema": {
-       "description": "Project UUID",
-       "format": "uuid",
-       "title": "Project Id",
-       "type": "string"
-      }
-     },
-     {
-      "description": "'text' for inline plain text",
-      "in": "query",
-      "name": "format",
-      "required": false,
-      "schema": {
-       "anyOf": [
-        {
-         "const": "text",
-         "type": "string"
-        },
-        {
-         "type": "null"
-        }
-       ],
-       "description": "'text' for inline plain text",
-       "title": "Format"
-      }
-     }
-    ],
-    "responses": {
-     "200": {
-      "content": {
-       "application/json": {
-        "schema": {}
-       }
-      },
-      "description": "Successful Response"
-     },
-     "422": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/HTTPValidationError"
-        }
-       }
-      },
-      "description": "Validation Error"
-     }
-    },
-    "summary": "Download Project Workdir File",
     "tags": [
      "projects"
     ]
@@ -19772,80 +20100,6 @@
      }
     },
     "summary": "Stream Run Logs",
-    "tags": [
-     "runs"
-    ]
-   }
-  },
-  "/api/v1/runs/{run_id}/outputs/{path}": {
-   "get": {
-    "description": "Download an output file, or display inline with ?format=text.\n\nReads the project's current files, not a snapshot of this run. A lazy link is\nfetched into the hub tier first. Otherwise the answer is an error body with\n`state` and `size`: 409 live, 404 missing.",
-    "operationId": "download_run_output_api_v1_runs__run_id__outputs__path__get",
-    "parameters": [
-     {
-      "description": "File path relative to work directory",
-      "in": "path",
-      "name": "path",
-      "required": true,
-      "schema": {
-       "description": "File path relative to work directory",
-       "title": "Path",
-       "type": "string"
-      }
-     },
-     {
-      "description": "Run UUID",
-      "in": "path",
-      "name": "run_id",
-      "required": true,
-      "schema": {
-       "description": "Run UUID",
-       "format": "uuid",
-       "title": "Run Id",
-       "type": "string"
-      }
-     },
-     {
-      "description": "'text' for inline plain text",
-      "in": "query",
-      "name": "format",
-      "required": false,
-      "schema": {
-       "anyOf": [
-        {
-         "const": "text",
-         "type": "string"
-        },
-        {
-         "type": "null"
-        }
-       ],
-       "description": "'text' for inline plain text",
-       "title": "Format"
-      }
-     }
-    ],
-    "responses": {
-     "200": {
-      "content": {
-       "application/json": {
-        "schema": {}
-       }
-      },
-      "description": "Successful Response"
-     },
-     "422": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/HTTPValidationError"
-        }
-       }
-      },
-      "description": "Validation Error"
-     }
-    },
-    "summary": "Download Run Output",
     "tags": [
      "runs"
     ]

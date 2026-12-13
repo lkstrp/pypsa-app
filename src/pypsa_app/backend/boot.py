@@ -16,6 +16,7 @@ from pypsa_app.backend.auth import session
 from pypsa_app.backend.auth.authenticate import ensure_system_user
 from pypsa_app.backend.cache import CacheProbe, get_cache_service
 from pypsa_app.backend.database import DatabaseProbe, get_engine, new_session
+from pypsa_app.backend.filehost.listener import start_file_host
 from pypsa_app.backend.infrastructure import check_server_infrastructure
 from pypsa_app.backend.jobs_nudge import build_job_nudge
 from pypsa_app.backend.migrations import prepare_database
@@ -161,9 +162,16 @@ async def _stop_settings_watch(task: asyncio.Task[None]) -> None:
     await asyncio.gather(task, return_exceptions=True)
 
 
+async def _stop_file_host(app: FastAPI) -> None:
+    handle, app.state.file_host = app.state.file_host, None
+    if handle is not None:
+        await handle.stop()
+
+
 async def _abort_boot(app: FastAPI, heartbeat_task: asyncio.Task[None]) -> None:
     """Undo what a failed boot started: worker, heartbeat, its row."""
     await _stop_settings_watch(app.state.settings_watch)
+    await _stop_file_host(app)
     await _stop_worker(app)
     await _stop_liveness(heartbeat_task)
     await app.state.session_log.aclose()
@@ -344,6 +352,10 @@ def make_lifespan() -> Callable[[FastAPI], AbstractAsyncContextManager[None]]:
                     "enabled" if settings.runs_enabled else "disabled",
                 )
 
+            if app.state.serve_file_host:
+                app.state.file_host = await start_file_host(settings)
+                app.state.file_host_origin = app.state.file_host.origin
+
             yield
         except BaseException:
             await _abort_boot(app, heartbeat_task)
@@ -351,6 +363,7 @@ def make_lifespan() -> Callable[[FastAPI], AbstractAsyncContextManager[None]]:
 
         logger.info("Shutting down PyPSA Web App API")
         await _stop_settings_watch(app.state.settings_watch)
+        await _stop_file_host(app)
         await _stop_worker(app)
         await _stop_liveness(heartbeat_task)
         await app.state.session_log.aclose()

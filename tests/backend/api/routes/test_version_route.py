@@ -33,6 +33,12 @@ def test_version_carries_default_basemap_style_urls(app: FastAPI) -> None:
     assert body["map_style_url_dark"] == "https://tiles.openfreemap.org/styles/dark"
 
 
+def test_version_exposes_the_file_host_origin(app: FastAPI) -> None:
+    app.state.file_host_origin = "http://localhost:8001"
+    body = TestClient(app).get("/version/").json()
+    assert body["file_host_origin"] == "http://localhost:8001"
+
+
 def test_version_carries_the_billing_currency(app: FastAPI) -> None:
     body = TestClient(app).get("/version/").json()
     assert body["currency"] == "EUR"

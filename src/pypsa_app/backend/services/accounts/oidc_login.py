@@ -13,7 +13,7 @@ __all__ = ["begin_login", "callback_redirect_uri", "complete_login"]
 
 def callback_redirect_uri() -> str:
     """The fixed, absolute callback URL registered with the IdP."""
-    return f"{settings.base_url.rstrip('/')}{API_V1_PREFIX}/auth/oidc/callback"
+    return f"{settings.public_base_url.rstrip('/')}{API_V1_PREFIX}/auth/oidc/callback"
 
 
 def begin_login(next_path: str) -> tuple[str, str]:

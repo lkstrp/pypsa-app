@@ -13,7 +13,7 @@ from pypsa_app.backend.errors import BlobGoneError, NotFoundError
 from pypsa_app.backend.models import StorePublishRequest
 from pypsa_app.backend.services.projects import files
 from pypsa_app.backend.services.projects import publish as hub
-from pypsa_app.backend.services.projects import workdir as wd
+from pypsa_app.backend.services.projects.file_links import list_files
 from pypsa_app.backend.workdir import tree
 from pypsa_app.backend.workdir.paths import project_dir, store_dir
 from runner.plugin.pypsa_app_snapshot.walk import tier_object
@@ -29,6 +29,7 @@ if TYPE_CHECKING:
     from sqlalchemy.orm import Session
 
     from pypsa_app.backend.models import Project
+    from pypsa_app.backend.schemas.project_files import ProjectFilesListing
 
 BIG = b"b" * 500
 
@@ -52,31 +53,38 @@ def door(
         yield db, project
 
 
-def listing(result: files.DoorListing) -> list[tuple[str, str, int | None]]:
+class _Grant:
+    def __init__(self, project) -> None:
+        self.model = project
+
+
+def listing(result: ProjectFilesListing) -> list[tuple[str, str, int | None]]:
     return [(e.name, e.kind, e.size) for e in result.entries]
 
 
-def test_index_lists_real_files_and_lazy_links_as_files_with_sizes(door) -> None:
+async def test_a_listing_shows_real_files_and_lazy_links_as_files_with_sizes(
+    door,
+) -> None:
     db, project = door
 
-    result = files.index(db, project, "results")
+    result = await list_files(db, _Grant(project), "results", "")
 
     assert listing(result) == [("big.nc", "file", 500), ("small.csv", "file", 3)]
     assert (result.path, result.stale, result.run_id) == ("results", False, None)
     assert not (project_dir(project) / "results/big.nc").exists()
 
 
-def test_index_of_an_unknown_dir_is_not_found(door) -> None:
+async def test_a_listing_of_an_unknown_dir_is_not_found(door) -> None:
     db, project = door
     with pytest.raises(NotFoundError):
-        files.index(db, project, "nowhere")
+        await list_files(db, _Grant(project), "nowhere", "")
 
 
-def test_index_during_a_live_run_is_stale(door) -> None:
+async def test_a_listing_during_a_live_run_is_stale(door) -> None:
     db, project = door
     run = add_pypsa_eur_run(db, project)
 
-    result = files.index(db, project, "results")
+    result = await list_files(db, _Grant(project), "results", "")
 
     assert (result.stale, result.run_id) == (True, str(run.id))
 
@@ -147,16 +155,6 @@ async def test_materialize_of_a_directory_holding_a_gone_blob_fails_blob_gone(
 
     with pytest.raises(BlobGoneError):
         await files.materialize(db, project, ["results"])
-
-
-@pytest.mark.usefixtures("gone_link")
-async def test_download_of_a_directory_holding_a_gone_blob_fails_blob_gone(
-    door,
-) -> None:
-    db, project = door
-
-    with pytest.raises(BlobGoneError):
-        await wd.workdir_download(db, project, "results")
 
 
 async def test_materialize_of_no_file_is_missing(door) -> None:

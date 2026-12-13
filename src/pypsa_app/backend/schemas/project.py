@@ -119,15 +119,6 @@ class WorkdirEntryResponse(BaseModel):
     size: int | None = None
 
 
-class WorkdirListingResponse(BaseModel):
-    """The immediate children of one workdir directory."""
-
-    path: str
-    entries: list[WorkdirEntryResponse]
-    stale: bool = False
-    run_id: str | None = None
-
-
 class WorkflowCloneRequest(BaseModel):
     """Clone ``workflow`` at ``ref`` into a project's workdir.
 

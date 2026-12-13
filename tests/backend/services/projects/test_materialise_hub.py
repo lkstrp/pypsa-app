@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import os
 import shutil
@@ -12,7 +13,9 @@ from typing import TYPE_CHECKING
 import pytest
 
 from pypsa_app.backend.database import new_session
+from pypsa_app.backend.errors import BlobCorruptError
 from pypsa_app.backend.models import Project, Run, RunStatus
+from pypsa_app.backend.services.projects import files
 from pypsa_app.backend.services.projects import publish as hub
 from pypsa_app.backend.workdir.paths import local_store, project_dir, store_dir
 from runner.plugin.pypsa_app_snapshot.walk import WALK_STATE, tier_object
@@ -232,6 +235,22 @@ def test_fetch_into_tier_fetches_once_and_returns_the_object(
 
     assert path.read_bytes() == b"b" * 500
     assert (root / "big.nc").read_bytes() == b"b" * 500
+
+
+def test_a_lazy_link_with_corrupt_bucket_bytes_is_corrupt_not_gone(
+    world, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db, _project = world
+    project, root, _v = _lazy_world(world, monkeypatch)
+    hub.ensure_current(project.id)
+    digest = (root / "big.nc").readlink().name
+    hub.bucket().put_bytes(f"objects/{digest}", b"x" * 500)
+    tier_object(Path(tier_root(str(store_dir()))), digest).unlink(missing_ok=True)
+
+    with pytest.raises(BlobCorruptError) as caught:
+        asyncio.run(files.materialize_file(db, project, "big.nc"))
+
+    assert caught.value.digest == digest
 
 
 def test_eager_fills_dangling_links_at_the_current_version(

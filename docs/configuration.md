@@ -10,7 +10,9 @@ The Mode column reads `both`, `server` or `local` for the app's own settings, th
 |----------|-------------|---------|------|----------|
 | `MODE` | Deployment mode. local is single-user on SQLite, server is multi-user on PostgreSQL. | `local` | both | boot |
 | `UPSTREAM_URL` | URL of the hosted pypsa-app instance this local install consumes services from (today: shared content store reads). | `` | local | live |
-| `BASE_URL` | Publicly accessible URL of the application | `http://localhost:5173` | server | live |
+| `BASE_URL` | Publicly accessible URL of the application. Required in server mode, optional in local mode. | - | both | boot |
+| `STORE_URL` | URL a run's store plugin reaches the app at, when it differs from BASE_URL, such as a loopback port forwarded to the api inside the deployment's network. Defaults to BASE_URL; the shipped compose file defaults it to the api's loopback port, which the slurm fixture forwards, so set it to an https URL a remote cluster reaches. | - | server | boot |
+| `APP_PORT` | Port the CLI serves the app on, set by `--port`. Local mode derives the allowed app origins and the file host port from it. | - | both | boot |
 | `BIND_HOST` | Host the CLI bound to, set by `--host`. Local mode also accepts requests addressed to it, unless it is a wildcard. | - | local | boot |
 | `DATA_DIR` | File storage directory to store application data and network files | - | both | boot |
 | `PROJECTS_ROOT` | Root directory for project workdirs. Defaults to a directory inside data_dir. | - | server | live |
@@ -21,6 +23,19 @@ The Mode column reads `both`, `server` or `local` for the app's own settings, th
 | `DEFAULT_MODEL` | Registry model id a new project is bound to when its creation names none, and the Projects page model select's preselection. | `pypsa-eur` | both | live |
 | `KNOWLEDGE_DIR` | Registry root (holding `general/` and `models/`) to read the assistant's knowledge base from instead of the bundled one, e.g. from a checkout. Read in place, cards are re-read on every call. | - | both | live |
 | `CORS_ORIGINS` | Comma-separated list of allowed CORS origins for the separate frontend | `http://localhost:5173,http://localhost:5174` | server | restart |
+
+## File host
+
+| Variable | Description | Default | Mode | Editable |
+|----------|-------------|---------|------|----------|
+| `FILE_HOST_URL` | Public URL of the file host, which serves project files from its own site. Subdomains of its host carry one piece of content each. Required in server mode, where it must be https (http only for a loopback host) and sit on another registrable domain than BASE_URL. | - | both | boot |
+| `FILE_HOST_PORT` | Port the file host listens on inside the api process. Defaults to 8001 in server mode and to the app port plus one in local mode. | - | both | boot |
+| `FILE_HOST_KEYS` | Link signing keys as a JSON list of {kid, secret} objects. The first key signs, all of them verify, so a rotation lists the new key first. Required in server mode, where each secret needs at least 32 characters and may not be a placeholder: generate one with python -c 'import secrets; print(secrets.token_urlsafe(32))'. Local mode without keys signs with a random key per process. | - | both | boot |
+| `FILE_LINK_INLINE_TTL` | Lifetime in seconds of inline and text file links | `300` | both | restart |
+| `FILE_LINK_DOWNLOAD_TTL` | Lifetime in seconds of download and zip file links | `3600` | both | restart |
+| `FILE_LINK_ZIP_MAX_ENTRIES` | Most files a folder zip link may hold, since one cached manifest lists them all | `50000` | both | restart |
+| `FILE_HOST_CODE_HOSTS` | Hosts a served HTML page may load scripts and styles from, as a JSON list | - | both | restart |
+| `FILE_HOST_DATA_HOSTS` | Hosts a served HTML page may fetch data and images from, as a JSON list | - | both | restart |
 
 ## Observability
 
