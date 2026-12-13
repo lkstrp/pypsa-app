@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 from typing import TYPE_CHECKING
 
 import pytest
@@ -564,3 +565,27 @@ def test_a_refused_entry_survives_the_runs_publication(
     assert current is not None
     assert "latest" in {e.path for e in current.entries}
     assert "latest/untracked.txt" not in {f.path for f in current.files}
+
+
+def test_repro_held_path_beneath_a_walked_file_row(
+    workdir: Path, tier: Path, tmp_path: Path, store: HttpStore
+) -> None:
+    src = tmp_path / "src"
+    src.mkdir()
+    put(src, "a/b.txt", b"alpha")
+    (src / "d" / "empty").mkdir(parents=True)
+    publish(src, tmp_path / "st", store, base=None, producer=Producer("write"))
+    blob = tier_object(tier, sha(b"local"))
+    blob.parent.mkdir(parents=True, exist_ok=True)
+    blob.write_bytes(b"local")
+    (workdir / "d").symlink_to(os.path.relpath(blob, workdir))
+
+    materialise_site(workdir, tier, store)
+
+    path = propose(workdir, tier, tmp_path / "control", run_id="r1", project_id=PROJECT)
+    document = json.loads(path.read_text())
+    held = document["held"]
+    paths = {f["path"] for f in document["files"]} | {
+        e["path"] for e in document["entries"]
+    }
+    assert not any(h.startswith(p + "/") for h in held for p in paths), (held, paths)

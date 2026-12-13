@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING, Any
 from . import gitbundle
 from .client import EntryRow, FileRow, Header, Snapshot
 from .materialise import materialise
-from .publish import upload_blob
+from .publish import meets_held, upload_blob
 from .rules import matches_any
 from .walk import STATE_DIR, hash_file, tier_object, walk
 
@@ -147,14 +147,15 @@ def propose(
     """Write the proposal for the workdir's tree and put its new blobs into the tier.
 
     What lies at or under a path materialise could not restore is no run output,
-    so the proposal leaves it out and names the path as held.
+    so the proposal leaves it out and names the path as held. A file or link above
+    such a path would sit over the hub's rows there, so it is left out too.
     """
     saved = _base(workdir)
     base, held = saved if saved else (None, [])
     result = walk(workdir, tier, exclude=exclude)
 
     def is_held(path: str) -> bool:
-        return any(path == h or path.startswith(h + "/") for h in held)
+        return meets_held(path, held)
 
     walked = [w for w in result.files if not is_held(w.path)]
     entries = [e for e in result.entries if not is_held(e.path)]
