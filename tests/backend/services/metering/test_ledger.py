@@ -1,12 +1,13 @@
 """The usage ledger, append-only rows, idempotent samples, balance and usage queries."""
 
 import threading
+import time
 import uuid
 from datetime import timedelta
 from decimal import Decimal
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
 from pypsa_app.backend.database import new_session
@@ -119,6 +120,19 @@ def test_a_decreasing_sample_writes_nothing_and_a_later_one_recovers(
     assert later.quantity == 30
 
 
+def _wait_for_a_blocked_advisory_lock(db: Session, timeout: float = 5.0) -> None:
+    """Return once some connection waits on an advisory lock, fail after `timeout`."""
+    deadline = time.monotonic() + timeout
+    query = text(
+        "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted"
+    )
+    while time.monotonic() < deadline:
+        if db.scalar(query):
+            return
+        time.sleep(0.02)
+    pytest.fail("the second writer never waited on the source lock")
+
+
 def test_a_concurrent_sample_waits_for_the_open_one_and_writes_only_its_delta(
     db: Session,
 ) -> None:
@@ -136,7 +150,8 @@ def test_a_concurrent_sample_waits_for_the_open_one_and_writes_only_its_delta(
 
         thread = threading.Thread(target=other_owner)
         thread.start()
-        assert not written.wait(0.5)
+        _wait_for_a_blocked_advisory_lock(db)
+        assert not written.is_set()
         first.commit()
         thread.join(10)
         assert written.is_set()
