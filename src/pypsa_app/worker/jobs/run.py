@@ -381,8 +381,10 @@ async def launch(
     or cancelled. An `UnavailableError` is retried `LAUNCH_ATTEMPTS` times before it
     propagates. The stamp is that of the first attempt that may have created the VM:
     a lost reply may hide a spawned VM, so an `UnavailableError` keeps it, while a
-    `BackendBusyError` created nothing and resets it. An exhausted retry window can
-    therefore overbill by at most `LAUNCH_ATTEMPTS * launch_retry_seconds`.
+    `BackendBusyError` created nothing and resets it. The billed span therefore
+    includes, for up to `LAUNCH_ATTEMPTS` failed creates, each request's time (up to
+    the exec host's job-surface timeout, a 30 s read), its `launch_retry_seconds`
+    sleep and the `ensure_env` re-check that follows it.
     """
     retries = 0
     launched_at: datetime | None = None

@@ -30,6 +30,7 @@ from pypsa_app.backend.services.runs.compute.adapter import ComputeAdapter
 from pypsa_app.backend.services.runs.status import REASON_BUDGET
 from pypsa_app.backend.workdir.paths import project_dir
 from pypsa_app.worker.jobs.run import (
+    LAUNCH_ATTEMPTS,
     WorkerStopping,
     WorkflowFailedError,
     execute_run,
@@ -759,3 +760,34 @@ async def test_a_direct_worker_stopping_in_the_final_sample_keeps_the_handover(
 
     with new_session() as peek:
         assert jobs.open_job(peek, "stop", run.id) is not None
+
+
+async def test_a_timed_out_create_bills_its_request_time_and_the_retry_sleep(
+    db: Session,
+) -> None:
+    run = _run(db, backend_type=BackendType.LOCAL)
+    clock = FakeClock()
+    start = clock.wall
+    read_timeout, retry = 30.0, 5.0
+    fake = FakeComputeBackend([UnavailableError("read timeout"), _created(4), EXITED])
+    real_create = fake.create
+    created_at = []
+
+    async def timing_out_create(job_id, spec):
+        try:
+            result = await real_create(job_id, spec)
+        except UnavailableError:
+            clock.advance(read_timeout)
+            raise
+        created_at.append(clock.wall)
+        return result
+
+    fake.create = timing_out_create
+    install_fake_backend(fake)
+
+    await _execute(run, fast_timing(clock, launch_retry_seconds=retry))
+
+    assert _reload(db, run).launched_at == start
+    overbill = (created_at[0] - start).total_seconds()
+    assert overbill == read_timeout + retry
+    assert overbill <= LAUNCH_ATTEMPTS * (read_timeout + retry)
