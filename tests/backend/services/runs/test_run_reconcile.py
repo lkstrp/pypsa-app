@@ -653,7 +653,7 @@ def test_lifespan_server_boot_with_local_off_sends_boot_callbacks_concurrently(
             nonlocal in_flight, peak
             in_flight += 1
             peak = max(peak, in_flight)
-            await asyncio.sleep(0.05)
+            await asyncio.sleep(0)
             in_flight -= 1
             await super().send_async(pending)
 
