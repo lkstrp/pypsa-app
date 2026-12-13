@@ -592,10 +592,20 @@ def _check_run_may_propose(
 
 
 def _replay(
-    db: Session, project_id: uuid.UUID, run_id: uuid.UUID, current_version: int
+    db: Session,
+    project_id: uuid.UUID,
+    run_id: uuid.UUID,
+    *,
+    base_version: int,
+    current_version: int,
 ) -> SnapshotPublished | None:
     """Answer a proposal the run already settled: by its version, or, when it
-    wrote none, by the conflicts kept on the run row."""
+    wrote none, by the conflicts kept on the run row.
+
+    A replay that wrote none answers ``merged`` when the hub moved past its base:
+    the original answer while the hub stands still, and a merge once it has moved,
+    so a publisher never takes the current version for its own tree.
+    """
     snapshot = db.scalar(
         select(StoreSnapshot).where(
             StoreSnapshot.project_id == project_id, StoreSnapshot.run_id == run_id
@@ -619,7 +629,10 @@ def _replay(
     ):
         return None
     return SnapshotPublished(
-        version=current_version, written=False, conflicts=list(run.publish_conflicts)
+        version=current_version,
+        written=False,
+        merged=base_version != current_version,
+        conflicts=list(run.publish_conflicts),
     )
 
 
@@ -663,7 +676,13 @@ def commit_proposal(
             raise ForbiddenError(msg)
 
     if body.run_id is not None:
-        answer = _replay(db, project_id, body.run_id, current_version)
+        answer = _replay(
+            db,
+            project_id,
+            body.run_id,
+            base_version=base_version,
+            current_version=current_version,
+        )
         if answer is not None:
             return answer
 

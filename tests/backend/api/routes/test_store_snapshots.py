@@ -1447,3 +1447,19 @@ def test_a_proposal_commit_clears_the_pending_rows_of_its_blobs(
     client.post(_url(project), json=_proposal(0, run_id, [entry]), headers=auth)
 
     assert {digest for digest, _ in pending(db)} == {other}
+
+
+def test_a_replayed_merged_no_op_still_answers_merged(
+    client: TestClient, db: Session, project: Project, editor: dict[str, str]
+) -> None:
+    auth, run_id, body = _noop_conflict_proposal(client, db, project, editor)
+    db.expire_all()
+    run = db.get(Run, run_id)
+    run.status = RunStatus.COMPLETED
+    run.completed_at = utcnow()
+    db.commit()
+
+    res = client.post(_url(project), json=body, headers=auth)
+
+    assert res.json()["conflicts"] == ["b"]
+    assert res.json()["merged"] is True
