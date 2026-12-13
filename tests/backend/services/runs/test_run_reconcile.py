@@ -7,6 +7,7 @@ file's helpers.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import uuid
 from datetime import timedelta
@@ -30,11 +31,11 @@ from pypsa_app.backend.models import (
     Run,
     RunStatus,
 )
-from pypsa_app.backend.services.runs import reconcile
+from pypsa_app.backend.services.runs import callback, reconcile
 from pypsa_app.backend.services.runs.backend_sync import LOCAL_BACKEND_NAME
 from pypsa_app.backend.services.runs.exec_host import ExecHostMismatchError
 from pypsa_app.backend.services.runs.status import REASON_NO_WORKER, REASON_TIMED_OUT
-from tests.support.callbacks import record_callbacks
+from tests.support.callbacks import RecordingSender, record_callbacks
 from tests.support.fakes.compute import FakeComputeBackend, install_fake_backend
 from tests.support.settings import settings_override
 from tests.support.users import add_project, add_user
@@ -44,6 +45,8 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from sqlalchemy.orm import Session
+
+    from pypsa_app.backend.services.runs.callback import PendingCallback
 
 _HOOK = "http://listener.invalid/hook"
 
@@ -620,3 +623,52 @@ def test_lifespan_server_boot_with_local_off_stops_a_running_local_run(
     engine_db.expire_all()
     assert engine_db.get(Run, run_id).status is RunStatus.FAILED
     assert fake.cancelled == [str(run_id)]
+
+
+def test_lifespan_server_boot_with_local_off_sends_boot_callbacks_concurrently(
+    engine_db: Session,
+    monkeypatch: pytest.MonkeyPatch,
+    fake_session_store,
+    tmp_path: Path,
+) -> None:
+    """The callbacks of runs failed at boot go out together, so a slow endpoint
+    delays readiness by one request, not one per run."""
+    monkeypatch.setattr(boot, "check_server_infrastructure", lambda _settings: None)
+    backends_path = tmp_path / "backends.yaml"
+    backends_path.write_text(
+        "backends:\n  - {name: cluster, type: slurm-ssh, host: cluster.invalid}\n"
+    )
+    settings_override(
+        redis_url="redis://localhost:6379/0",
+        ratelimit_enabled=False,
+        exec_runtime="unsafe-process",
+        runs_local_enabled=False,
+        backends_file=str(backends_path),
+    )
+    cache_module.service.install(SimpleNamespace(ping=lambda: True))
+    in_flight = peak = 0
+
+    class SlowSender(RecordingSender):
+        async def send_async(self, pending: PendingCallback) -> None:
+            nonlocal in_flight, peak
+            in_flight += 1
+            peak = max(peak, in_flight)
+            await asyncio.sleep(0.05)
+            in_flight -= 1
+            await super().send_async(pending)
+
+    recorder = SlowSender()
+    callback.sender.install(recorder)
+    local = ComputeBackendRow(name=LOCAL_BACKEND_NAME, type=BackendType.LOCAL)
+    engine_db.add(local)
+    engine_db.flush()
+    run_ids = [_run(engine_db, status=RunStatus.QUEUED) for _ in range(3)]
+    for run_id in run_ids:
+        engine_db.get(Run, run_id).backend_id = local.id
+    engine_db.commit()
+
+    with TestClient(create_app(worker_factory=IdleWorker, serve_file_host=False)):
+        pass
+
+    assert len(recorder.awaited) == len(run_ids)
+    assert peak == len(run_ids)

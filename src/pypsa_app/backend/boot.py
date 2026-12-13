@@ -3,7 +3,7 @@
 import asyncio
 import contextlib
 import logging
-from collections.abc import AsyncIterator, Callable, Sequence
+from collections.abc import AsyncIterator, Callable, Coroutine, Sequence
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from typing import TYPE_CHECKING
 
@@ -105,16 +105,19 @@ async def _sync_backends() -> None:
             )
     finally:
         db.close()
+    # Both never raise. Sent together, so slow endpoints delay readiness by about
+    # one request timeout, not one per run.
+    sends: list[Coroutine[object, object, None]] = [
+        send_async(pending) for pending in orphaned.callbacks
+    ]
     if orphaned.running and not settings.exec_active:
         logger.warning(
             "No exec host to stop %d failed local run(s) on, EXEC_RUNTIME=disabled",
             len(orphaned.running),
         )
     elif orphaned.running:
-        for run_id in orphaned.running:
-            await stop_job(run_id, retired_local=True)
-    for pending in orphaned.callbacks:
-        await send_async(pending)
+        sends += [stop_job(run_id, retired_local=True) for run_id in orphaned.running]
+    await asyncio.gather(*sends)
     if not any_active:
         logger.info("No compute backends configured")
 
