@@ -21,6 +21,7 @@ const file = (over: Partial<DataFile> = {}): DataFile => ({
   size: 2048,
   producer: 3,
   gist: "Table",
+  current: false,
   ...over,
 })
 
@@ -38,6 +39,19 @@ describe("DataCard", () => {
     expect(screen.getByText("results")).toBeInTheDocument()
     expect(screen.getByText("Table")).toBeInTheDocument()
     expect(screen.getAllByText(/2\.0 KB/)).toHaveLength(1)
+  })
+
+  it("labels a file read from the current files, not the run's own version", () => {
+    mount(file({ current: true }))
+    expect(screen.getByText("current files")).toHaveAttribute(
+      "title",
+      expect.stringContaining("No version of this run is kept"),
+    )
+  })
+
+  it("carries no current-files label on a file of the run's own version", () => {
+    mount(file())
+    expect(screen.queryByText("current files")).not.toBeInTheDocument()
   })
 
   it("says not produced for a failed producer", () => {

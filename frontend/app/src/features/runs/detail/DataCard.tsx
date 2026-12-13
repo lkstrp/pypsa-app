@@ -75,6 +75,7 @@ export function DataCard({
   const Icon = KIND_ICON[file.kind]
   const name = baseName(file.path)
   const ready = file.state === "ready"
+  const chip = onOpenProducer !== undefined && file.producer !== null
   const link = useFileLink(projectId)
   const goneError: LinkError | null =
     file.state === "gone"
@@ -122,15 +123,27 @@ export function DataCard({
           </span>
           <span className="ml-auto shrink-0">{file.gist}</span>
         </div>
-        {onOpenProducer && file.producer !== null && (
-          <Badge
-            variant="outline"
-            render={<button type="button" />}
-            className="relative z-raised w-fit cursor-pointer"
-            onClick={() => onOpenProducer(file.producer!)}
-          >
-            job {file.producer}
-          </Badge>
+        {(chip || file.current) && (
+          <div className="flex items-center gap-1.5">
+            {chip && (
+              <Badge
+                variant="outline"
+                render={<button type="button" />}
+                className="relative z-raised w-fit cursor-pointer"
+                onClick={() => onOpenProducer!(file.producer!)}
+              >
+                job {file.producer}
+              </Badge>
+            )}
+            {file.current && (
+              <Badge
+                variant="muted"
+                title="No version of this run is kept: these are the current files, which a later run may have rewritten."
+              >
+                current files
+              </Badge>
+            )}
+          </div>
         )}
       </div>
       {goneError && (

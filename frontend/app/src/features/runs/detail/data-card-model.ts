@@ -22,6 +22,9 @@ export interface DataFile {
   /** The snakemake job id that writes this file, when the run knows one. */
   producer: number | null
   gist: string
+  /** No version of the settled run is kept, so the listing read the current files,
+   * which a later run may have rewritten. */
+  current: boolean
 }
 
 const isVersionGone = (error: unknown) =>
@@ -108,6 +111,10 @@ export function useDataFiles(
   const entries = new Map<string, WorkdirEntry>()
   const goneDirs = new Set(dirs.filter((_, i) => isVersionGone(listings[i]?.error)))
   for (const q of listings) for (const e of q.data?.entries ?? []) entries.set(e.path, e)
+  // A live run's current files are its own output, so only a settled run is marked.
+  const currentDirs = new Set(
+    live ? [] : dirs.filter((_, i) => listings[i]?.data?.source === "current"),
+  )
 
   return paths.map((path) => {
     const kind = fileKind(path, networkPaths)
@@ -122,6 +129,7 @@ export function useDataFiles(
       size,
       producer: producerJob?.snakemake_job_id ?? null,
       gist: KIND_LABEL[kind],
+      current: currentDirs.has(dirName(path)),
     }
   })
 }

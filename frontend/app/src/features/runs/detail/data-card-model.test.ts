@@ -41,12 +41,12 @@ describe("path parts", () => {
 })
 
 const PID = "p1"
-const dirListing = (path: string, entries: object[]) => ({
+const dirListing = (path: string, entries: object[], source = "version") => ({
   path,
   at: "",
   entries,
   stale: false,
-  source: "current",
+  source,
   run_id: null,
 })
 const entry = (path: string, over: object = {}) => ({
@@ -129,6 +129,31 @@ describe("useDataFiles", () => {
       expect(http.requests.filter((r) => r.path.endsWith("/files"))).toHaveLength(1),
     )
     await waitFor(() => expect(result.current.map((f) => f.state)).toEqual(["pending", "pending"]))
+  })
+})
+
+describe("useDataFiles with no version of the run kept", () => {
+  it("marks a settled run's files read from the current files, not while it is live", async () => {
+    const http = stubFetch()
+    http.route(`/api/v1/projects/${PID}/networks`, { data: [] })
+    http.route(`/api/v1/projects/${PID}/files`, (req) => {
+      const dir = new URL(req.url, "http://x").searchParams.get("path")
+      return dir === "a"
+        ? dirListing("a", [entry("a/x.csv")], "current")
+        : dirListing("b", [entry("b/y.csv")], "version")
+    })
+    const paths = ["a/x.csv", "b/y.csv"]
+    const settled = renderAppHook(
+      () => useDataFiles(PID, paths, { jobs: [], live: false, runId: "r1" }),
+      { stub: http },
+    )
+    await waitFor(() => expect(settled.result.current.map((f) => f.current)).toEqual([true, false]))
+    const live = renderAppHook(
+      () => useDataFiles(PID, paths, { jobs: [], live: true, runId: "r1" }),
+      { stub: http },
+    )
+    await waitFor(() => expect(live.result.current[0].state).toBe("ready"))
+    expect(live.result.current.map((f) => f.current)).toEqual([false, false])
   })
 })
 
