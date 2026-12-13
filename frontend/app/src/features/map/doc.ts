@@ -54,6 +54,8 @@ const attempts = new Map<string, number>()
 export const RETRY_BACKOFF_MS = [2000, 5000, 15000]
 /** Content sent with the current token whose PUT may have committed without a response, per map. */
 const unacked = new Map<string, { name: string; spec: MapSpec }[]>()
+/** Bumped by `discardDraft`, so a save started before the discard drops its result. */
+const generations = new Map<string, number>()
 /** The client each map's drafts save through, for a held draft with no mounted hook. */
 const clients = new Map<string, QueryClient>()
 
@@ -83,12 +85,16 @@ async function sendDraft(qc: QueryClient, mapId: string): Promise<void> {
   const current = useMapDocStore.getState().drafts[mapId]
   if (!current || !current.dirty || current.saving) return
   setDraft(mapId, { saving: true })
+  const generation = generations.get(mapId) ?? 0
+  const live = () => (generations.get(mapId) ?? 0) === generation
   try {
-    const saved = await putMap(qc, mapId, {
-      updated_at: current.token,
-      name: current.name,
-      spec: current.spec,
-    })
+    const saved = await putMap(
+      qc,
+      mapId,
+      { updated_at: current.token, name: current.name, spec: current.spec },
+      live,
+    )
+    if (!live()) return
     attempts.delete(mapId)
     unacked.delete(mapId)
     const latest = useMapDocStore.getState().drafts[mapId]
@@ -105,6 +111,7 @@ async function sendDraft(qc: QueryClient, mapId: string): Promise<void> {
         }))
     }
   } catch (error) {
+    if (!live()) return
     if (error instanceof MapConflictError && error.current) {
       clearTimer()
       const theirs = error.current
@@ -186,6 +193,7 @@ export function discardDraft(mapId: string) {
   timers.delete(mapId)
   attempts.delete(mapId)
   unacked.delete(mapId)
+  generations.set(mapId, (generations.get(mapId) ?? 0) + 1)
   useMapDocStore.setState((s) => {
     const { [mapId]: _gone, ...drafts } = s.drafts
     return { drafts }

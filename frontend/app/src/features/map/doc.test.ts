@@ -11,7 +11,14 @@ import {
 } from "@/test/query-harness"
 import type { MapLayerSpec, MapResponse, MapSpec } from "@/lib/api/types"
 import { mapKeys } from "@/lib/api/queries/maps"
-import { CONFLICT_MESSAGE, discardDraft, hasDraft, useMapDocStore, useMapDoc } from "./doc"
+import {
+  CONFLICT_MESSAGE,
+  discardDraft,
+  hasDraft,
+  holdDraft,
+  useMapDocStore,
+  useMapDoc,
+} from "./doc"
 import { addLayer } from "./spec"
 
 let http: FetchStub
@@ -362,6 +369,55 @@ describe("deleting a map whose last save failed", () => {
         .slice(before)
         .map((t) => t.message),
     ).not.toContain("Could not save the map")
+    expect(hasDraft("m1")).toBe(false)
+  })
+})
+
+describe("a save response arriving after the draft was discarded", () => {
+  it("does not recreate the draft or cache the copy on a 409", async () => {
+    const client = testQueryClient()
+    const { result, unmount } = setup("editor", client)
+    await waitFor(() => expect(result.current.editable).toBe(true))
+    await waitFor(() => expect(result.current.spec).toBeTruthy())
+    act(() => result.current.update((s) => addLayer(s, layer("a"))))
+    let release!: () => void
+    const gate = new Promise<void>((r) => (release = r))
+    http.reply(async () => {
+      await gate
+      return { detail: "changed", map: { ...map(), updated_at: "2026-08-04T10:00:03" } }
+    }, 409)
+    await advance(700)
+    await waitFor(() => expect(puts()).toHaveLength(1))
+    holdDraft("m1") // a geometry probe still holds the draft
+    // DeleteMapConfirm discards the draft, closes the tabs and resets the detail query.
+    discardDraft("m1")
+    unmount()
+    client.removeQueries({ queryKey: mapKeys.detail("m1") })
+    expect(hasDraft("m1")).toBe(false)
+    release()
+    await advance(10)
+    expect(hasDraft("m1")).toBe(false)
+    expect(client.getQueryData(mapKeys.detail("m1"))).toBeUndefined()
+    expect(toasts().map((t) => t.message)).not.toContain(CONFLICT_MESSAGE)
+  })
+
+  it("schedules no retry after a transient failure", async () => {
+    const { result, unmount } = await ready()
+    act(() => result.current.update((s) => addLayer(s, layer("a"))))
+    let release!: () => void
+    const gate = new Promise<void>((r) => (release = r))
+    http.reply(async () => {
+      await gate
+      throw new TypeError("Failed to fetch")
+    })
+    await advance(700)
+    await waitFor(() => expect(puts()).toHaveLength(1))
+    holdDraft("m1")
+    discardDraft("m1")
+    unmount()
+    release()
+    await advance(20000)
+    expect(puts()).toHaveLength(1)
     expect(hasDraft("m1")).toBe(false)
   })
 })

@@ -122,11 +122,15 @@ function cacheIfNewer(qc: QueryClient, map: MapResponse): void {
     qc.setQueryData(mapKeys.detail(map.id), map)
 }
 
-/** PUT a map with its base version, throwing `MapConflictError` when refused. */
+/**
+ * PUT a map with its base version, throwing `MapConflictError` when refused.
+ * `live` says whether the caller still wants the 409 copy cached; a discarded draft does not.
+ */
 export async function putMap(
   qc: QueryClient,
   id: string,
   body: { updated_at: string; name?: string; spec?: MapSpec },
+  live: () => boolean = () => true,
 ): Promise<MapResponse> {
   const result = await api.PUT("/api/v1/maps/{map_id}", {
     params: { path: { map_id: id } },
@@ -135,7 +139,7 @@ export async function putMap(
   if (result.response.status === 409) {
     const current = (result.error as { map?: MapResponse } | undefined)?.map
     // A reopen must not rebuild from an older token.
-    if (current) cacheIfNewer(qc, current)
+    if (current && live()) cacheIfNewer(qc, current)
     qc.invalidateQueries({ queryKey: mapKeys.lists() })
     throw new MapConflictError(current)
   }
