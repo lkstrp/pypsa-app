@@ -65,6 +65,14 @@ def _netcdf_frame(
             raise UnprocessableError(msg)
         da: xr.DataArray = ds[variable]
         dims = [str(d) for d in da.dims]
+        # Checked before reducing, as a key outside the dims reduces da to a scalar.
+        unknown = sorted(keep - {*dims, variable})
+        if unknown:
+            msg = (
+                f"unknown dimension {unknown[0]!r} of {variable}. "
+                f"Dimensions: {', '.join(dims)}"
+            )
+            raise UnprocessableError(msg)
         for dim in query.reduce:
             if dim not in dims or dim in keep:
                 msg = (
