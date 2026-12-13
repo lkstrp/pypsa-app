@@ -398,6 +398,12 @@ def test_geometry_window_masks_a_raster(tmp_path: Path) -> None:
     assert data.values[2][3] is None
 
 
+def test_a_store_tif_is_titled_by_its_declared_name(tmp_path: Path) -> None:
+    local = _tif(tmp_path / ("3f" * 32), _ramp())
+    payload = render_file_chart("grid", {}, {"maps/wind.tif": local})
+    assert _data(payload).name == "wind"
+
+
 def test_band_selects_the_band(tmp_path: Path) -> None:
     arr = np.concatenate([_ramp(), _ramp() + 100.0])
     path = _tif(tmp_path / "b.tif", arr)

@@ -405,7 +405,9 @@ class GridSource:
                 resampling,
                 vote_nodata=classed and factor > 1,
             )
-            title = query.title or src.descriptions[band - 1] or path.stem
+            title = (
+                query.title or src.descriptions[band - 1] or PurePosixPath(shown).stem
+            )
             unit = query.unit or src.units[band - 1]
         # Block centres from edges clamped to the data, so the padded last
         # block keeps a centre inside the window.
