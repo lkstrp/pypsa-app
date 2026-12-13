@@ -2,6 +2,7 @@
 
 import uuid
 from bisect import bisect_left
+from collections import defaultdict, deque
 from collections.abc import Mapping, Sequence
 from datetime import datetime
 
@@ -489,29 +490,48 @@ def _has_below(sorted_paths: list[str], path: str) -> bool:
 def _drop_dangling(merged: dict[str, _Row], conflicts: set[str]) -> None:
     """Drop links whose destination the merge left out, and list them.
 
-    A drop can leave another link dangling, so repeat until a pass drops nothing.
+    A drop can leave another link dangling, so each drop rechecks only the links
+    it can affect: those aiming at the dropped path or under it, and those aiming
+    at a folder the drop left empty.
     """
-    for _ in range(len(merged) + 1):
-        paths = sorted(merged)
-        links = {
-            path: row.target or ""
-            for path, row in merged.items()
-            if isinstance(row, SnapshotEntry) and row.kind == "link"
-        }
-        dangling = []
-        for path, target in links.items():
-            dest = link_destination(path, target)
-            if dest is None or not (
-                dest in merged
-                or _has_below(paths, dest)
-                or any(a in links for a in _parents(dest))
-            ):
-                dangling.append(path)
-        if not dangling:
-            return
-        for path in dangling:
-            del merged[path]
-            conflicts.add(path)
+    dests = {
+        path: link_destination(path, row.target or "")
+        for path, row in merged.items()
+        if isinstance(row, SnapshotEntry) and row.kind == "link"
+    }
+    below: dict[str, int] = defaultdict(int)
+    for path in merged:
+        for a in _parents(path):
+            below[a] += 1
+    at: dict[str, list[str]] = defaultdict(list)
+    under: dict[str, list[str]] = defaultdict(list)
+    for path, dest in dests.items():
+        if dest is not None:
+            at[dest].append(path)
+            for a in _parents(dest):
+                under[a].append(path)
+
+    def dangles(path: str) -> bool:
+        dest = dests[path]
+        return dest is None or not (
+            dest in merged
+            or below[dest] > 0
+            or any(a in merged and a in dests for a in _parents(dest))
+        )
+
+    queue = deque(dests)
+    while queue:
+        path = queue.popleft()
+        if path not in merged or not dangles(path):
+            continue
+        del merged[path]
+        conflicts.add(path)
+        queue.extend(at[path])
+        queue.extend(under[path])
+        for a in _parents(path):
+            below[a] -= 1
+            if below[a] == 0:
+                queue.extend(at[a])
 
 
 def _resolve_subtrees(
