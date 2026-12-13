@@ -206,8 +206,8 @@ as prefixes, and is added to the built-in exclusions (the engines' directories, 
 the runs' control directories under `.pypsa-app/`, so a run's control directory and its token never enter the store).
 
 The cluster reaches the hub and the bucket directly. The worker passes it the hub's host from
-`BASE_URL` and a per-run token, so `BASE_URL` must name an address the login node can reach over
-https (plain http works only for a loopback host), and the bucket endpoint must resolve there too. SSH carries launching, polling, cancelling and the
+`STORE_URL` (`BASE_URL` when unset) and a per-run token, so that URL must name an address the
+login node can reach over https (plain http works only for a loopback host), and the bucket endpoint must resolve there too. SSH carries launching, polling, cancelling and the
 delivery retry: when the bucket or the hub is down at the end of a run, the run turns terminal
 with `published` `false`, the proposal file stays in the control directory, and a `proposal`
 worker job re-runs the delivery over SSH until the hub lands it. Until then the hub refuses a new

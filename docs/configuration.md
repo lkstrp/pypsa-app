@@ -11,6 +11,7 @@ The Mode column reads `both`, `server` or `local` for the app's own settings, th
 | `MODE` | Deployment mode. local is single-user on SQLite, server is multi-user on PostgreSQL. | `local` | both | boot |
 | `UPSTREAM_URL` | URL of the hosted pypsa-app instance this local install consumes services from (today: shared content store reads). | `` | local | live |
 | `BASE_URL` | Publicly accessible URL of the application. Required in server mode, optional in local mode. | - | both | boot |
+| `STORE_URL` | URL a run's store plugin reaches the app at, when it differs from BASE_URL, such as a loopback port forwarded to the api inside the deployment's network. Defaults to BASE_URL; the shipped compose file defaults it to the api's loopback port, which the slurm fixture forwards, so set it to an https URL a remote cluster reaches. | - | server | boot |
 | `APP_PORT` | Port the CLI serves the app on, set by `--port`. Local mode derives the allowed app origins and the file host port from it. | - | both | boot |
 | `BIND_HOST` | Host the CLI bound to, set by `--host`. Local mode also accepts requests addressed to it, unless it is a wildcard. | - | local | boot |
 | `DATA_DIR` | File storage directory to store application data and network files | - | both | boot |

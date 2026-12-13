@@ -18,6 +18,8 @@ services:
       REDIS_URL: redis://redis:6379/0
       DATA_DIR: /data
       BASE_URL: http://localhost:${APP_PORT:-8000}
+      # Runs reach the store through the forwarded loopback port, not the public URL.
+      STORE_URL: ${STORE_URL:-http://localhost:${APP_PORT:-8000}}
       # Project files are served from their own origin, never the app's. The .env value wins.
       FILE_HOST_URL: ${FILE_HOST_URL:-http://localhost:${FILE_HOST_PORT:-8001}}
       # The listener stays on the published target port, whatever .env sets for the host side.
@@ -71,8 +73,9 @@ services:
       DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
       REDIS_URL: redis://redis:6379/0
       DATA_DIR: /data
-      # The api's, a run's store host derives from it.
+      # The api's, settings validate the same origins; a run's store host is STORE_URL.
       BASE_URL: http://localhost:${APP_PORT:-8000}
+      STORE_URL: ${STORE_URL:-http://localhost:${APP_PORT:-8000}}
       # Settings validate the same file host rule as the api's.
       FILE_HOST_URL: ${FILE_HOST_URL:-http://localhost:${FILE_HOST_PORT:-8001}}
       PROJECTS_ROOT: /data/projects

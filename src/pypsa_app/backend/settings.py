@@ -317,6 +317,21 @@ class Settings(BaseSettings):
             "category": "Application",
         },
     )
+    store_url: str | None = Field(
+        default=None,
+        description=(
+            "URL a run's store plugin reaches the app at, when it differs from "
+            "BASE_URL, such as a loopback port forwarded to the api inside the "
+            "deployment's network. Defaults to BASE_URL; the shipped compose "
+            "file defaults it to the api's loopback port, which the slurm "
+            "fixture forwards, so set it to an https URL a remote cluster reaches."
+        ),
+        json_schema_extra={
+            "scope": "server",
+            "editable": "boot",
+            "category": "Application",
+        },
+    )
     app_port: int | None = Field(
         default=None,
         description=(
@@ -1326,7 +1341,7 @@ class Settings(BaseSettings):
     def store_host(self) -> str:
         """host[:port] the store plugin talks to, empty when there is no store."""
         if self.store_bucket_enabled:
-            return urllib.parse.urlparse(self.public_base_url).netloc
+            return urllib.parse.urlparse(self.store_url or self.public_base_url).netloc
         if self.is_local:
             return urllib.parse.urlparse(self.upstream_url).netloc
         return ""
@@ -1782,6 +1797,7 @@ class Settings(BaseSettings):
         ]
         if not self.is_local:
             urls.append(("FILE_HOST_URL", self.file_host_url))
+            urls.append(("STORE_URL", self.store_url))
         for name, url in urls:
             if not url:
                 continue

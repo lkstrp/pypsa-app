@@ -32,6 +32,7 @@ EXPECTED_SERVER_ONLY = {
     "session_ttl",
     "database_url",
     "db_reset_on_drift",
+    "store_url",
     "cors_origins",
     "projects_root",
     "max_upload_size_mb",
@@ -449,6 +450,23 @@ def test_store_host_per_mode() -> None:
     local = Settings(mode="local", upstream_url="https://hosted.example.org/x")
     assert local.store_host == "hosted.example.org"
     assert Settings(mode="local").store_host == ""
+
+
+def test_a_store_url_sets_the_store_host_apart_from_the_public_base_url() -> None:
+    on = Settings(
+        **server_kwargs(
+            base_url="https://pypsa.example.com", store_url="http://localhost:8000"
+        )
+    )
+    assert on.store_host == "localhost:8000"
+    assert on.app_origins == ["https://pypsa.example.com"]
+
+
+def test_the_store_url_is_server_only_and_https_unless_loopback() -> None:
+    with pytest.raises(ValueError, match="STORE_URL is a server-mode setting"):
+        Settings(mode="local", store_url="http://localhost:8000")
+    with pytest.raises(ValueError, match=r"STORE_URL .* must be an https://"):
+        Settings(**server_kwargs(store_url="http://api:8000"))
 
 
 def test_store_numeric_floors() -> None:

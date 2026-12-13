@@ -22,6 +22,7 @@ BOOT = {
     "feedback_sink",
     "feedback_sink_token",
     "base_url",
+    "store_url",
     "app_port",
     "file_host_url",
     "file_host_port",
