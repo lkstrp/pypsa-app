@@ -108,6 +108,11 @@ def _note(db: Session, monitor: AgentMonitor, *, early: bool) -> str:
         )
 
 
+# Rows per guarded settled-stamp UPDATE: one OR term each, kept well under
+# SQLite's expression depth limit of 1000.
+_STAMP_CHUNK = 200
+
+
 def _stamp(
     db: Session,
     monitors: list[AgentMonitor],
@@ -120,15 +125,25 @@ def _stamp(
 
     A settled row is stamped only while its ``settled_at`` is the one read, so a row
     re-armed or fired again since then is left for the delivery of its new wake.
+    Settled rows go in chunks of ``_STAMP_CHUNK`` within the caller's transaction.
     """
     if not monitors:
         return []
     if early:
-        column = AgentMonitor.early_delivered_message_id
-        match = AgentMonitor.id.in_([m.id for m in monitors])
-        values = {"early_delivered_message_id": message_id}
-    else:
-        column = AgentMonitor.delivered_message_id
+        return list(
+            db.scalars(
+                update(AgentMonitor)
+                .where(
+                    AgentMonitor.id.in_([m.id for m in monitors]),
+                    AgentMonitor.early_delivered_message_id.is_(None),
+                )
+                .values(early_delivered_message_id=message_id)
+                .returning(AgentMonitor.id)
+                .execution_options(synchronize_session=False)
+            )
+        )
+    won: list[uuid.UUID] = []
+    for start in range(0, len(monitors), _STAMP_CHUNK):
         match = or_(
             *(
                 and_(
@@ -137,19 +152,17 @@ def _stamp(
                     if m.settled_at is None
                     else AgentMonitor.settled_at == m.settled_at,
                 )
-                for m in monitors
+                for m in monitors[start : start + _STAMP_CHUNK]
             )
         )
-        values = {"delivered_message_id": message_id}
-    return list(
-        db.scalars(
+        won += db.scalars(
             update(AgentMonitor)
-            .where(match, column.is_(None))
-            .values(**values)
+            .where(match, AgentMonitor.delivered_message_id.is_(None))
+            .values(delivered_message_id=message_id)
             .returning(AgentMonitor.id)
             .execution_options(synchronize_session=False)
         )
-    )
+    return won
 
 
 def _stamp_and_note(
