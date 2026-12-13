@@ -398,6 +398,29 @@ def test_geometry_window_masks_a_raster(tmp_path: Path) -> None:
     assert data.values[2][3] is None
 
 
+def test_a_store_tif_is_titled_by_its_declared_name(tmp_path: Path) -> None:
+    local = _tif(tmp_path / ("3f" * 32), _ramp())
+    payload = render_file_chart("grid", {}, {"maps/wind.tif": local})
+    assert _data(payload).name == "wind"
+
+
+@pytest.mark.parametrize("source", ["tif", "nc"])
+@pytest.mark.parametrize("local", ["3f" * 32, "s.csv"])
+def test_a_window_of_only_empty_geometry_is_a_422(
+    tmp_path: Path, local: str, source: str
+) -> None:
+    shapes = tmp_path / local
+    shapes.write_text("wkt\nPOLYGON EMPTY\n")
+    window = {"window": {"file": "data/s.csv"}}
+    if source == "tif":
+        path, query = _tif(tmp_path / "a.tif", _ramp()), window
+    else:
+        path = write_grid(tmp_path / "wind.nc")
+        query = {"variable": "wind", "x": "lon", "y": "lat", **window}
+    with pytest.raises(UnprocessableError, match="no features"):
+        _raster(path, query, **{"data/s.csv": shapes})
+
+
 def test_band_selects_the_band(tmp_path: Path) -> None:
     arr = np.concatenate([_ramp(), _ramp() + 100.0])
     path = _tif(tmp_path / "b.tif", arr)
@@ -410,6 +433,23 @@ def test_a_corrupt_tif_is_a_422(tmp_path: Path) -> None:
     path.write_bytes(b"not a tiff")
     with pytest.raises(UnprocessableError, match="could not be read as a GeoTIFF"):
         _raster(path, {})
+
+
+_DIGEST = "3f" * 32
+
+
+@pytest.mark.parametrize(
+    ("bound", "kind"),
+    [("maps/wind.tif", "GeoTIFF"), ("maps/wind.nc", "NetCDF")],
+)
+def test_an_unreadable_file_is_named_by_its_workdir_path(
+    tmp_path: Path, bound: str, kind: str
+) -> None:
+    local = tmp_path / _DIGEST
+    local.write_bytes(b"not a file of that kind")
+    with pytest.raises(UnprocessableError) as raised:
+        render_file_chart("grid", {"variable": "v"}, {bound: local})
+    assert str(raised.value) == f"{bound} could not be read as a {kind} file"
 
 
 def test_unknown_band_names_the_band_count(tmp_path: Path) -> None:

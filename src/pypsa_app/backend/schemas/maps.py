@@ -14,8 +14,13 @@ class _Strict(BaseModel):
 
 
 class MapCamera(_Strict):
-    center: tuple[float, float]
-    zoom: float
+    # MapLibre reports unwrapped longitudes past the antimeridian, so the
+    # longitude is finite but unbounded.
+    center: tuple[
+        Annotated[float, Field(allow_inf_nan=False)],
+        Annotated[float, Field(ge=-90, le=90, allow_inf_nan=False)],
+    ]
+    zoom: float = Field(ge=0, le=24, allow_inf_nan=False)
 
 
 class MapSource(_Strict):
@@ -27,7 +32,7 @@ class MapSource(_Strict):
 
 
 class MapLayer(_Strict):
-    id: str = Field(min_length=1)
+    id: str = Field(min_length=1, pattern=r"^[^/]+$")
     type: str
     name: str | None = None
     source: MapSource

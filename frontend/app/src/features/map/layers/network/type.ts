@@ -223,11 +223,11 @@ export const networkType: LayerType<NetworkParams, NetworkData, SourceValuesResp
     return {
       queryKey: ["network-data", projectId, path, version, "map-layer", carrier],
       queryFn: async ({ client }): Promise<LayerLoad<NetworkData>> => {
-        // A 404 on geo, the only required read, means the network is gone.
+        // A 404 on geo with no listed version means the network is gone.
         const geoRead = client
           .fetchQuery(mapGeoQuery(projectId, path, version, carrier))
           .catch((error: unknown) => {
-            if (isNotFound(error)) return null
+            if (isNotFound(error) && version === null) return null
             throw error
           })
         const rest = Promise.allSettled([

@@ -59,7 +59,10 @@ export const mapsQuery = (projectId: string | undefined) =>
     queryKey: mapKeys.list(projectId),
     queryFn: async ({ signal }) =>
       unwrap(
-        await api.GET("/api/v1/maps/", { signal, params: { query: { project_id: projectId! } } }),
+        await api.GET("/api/v1/maps/", {
+          signal,
+          params: { query: { project_id: projectId! } },
+        }),
       ),
     enabled: !!projectId,
   })
@@ -75,7 +78,10 @@ export const mapQuery = (id: string | undefined) =>
     queryKey: mapKeys.detail(id),
     queryFn: async ({ signal }) =>
       unwrapSchema<MapResponse>(
-        await api.GET("/api/v1/maps/{map_id}", { signal, params: { path: { map_id: id! } } }),
+        await api.GET("/api/v1/maps/{map_id}", {
+          signal,
+          params: { path: { map_id: id! } },
+        }),
       ),
     enabled: !!id,
     staleTime: 60_000,
@@ -105,21 +111,40 @@ export function useMapSources(projectId: string | undefined, opts?: ReadOptions)
   return useQuery({ ...query, ...gated(query, opts) })
 }
 
-/** PUT a map with its base version, throwing `MapConflictError` when refused. */
+/** The newer of two ISO version tokens, compared as text so microseconds count, a tie gives `b`. */
+export const newerToken = (a: string | undefined, b: string): string =>
+  a !== undefined && a > b ? a : b
+
+/** Cache `map` as its detail unless a newer version is already cached. */
+function cacheIfNewer(qc: QueryClient, map: MapResponse): void {
+  const cached = qc.getQueryData<MapResponse>(mapKeys.detail(map.id))
+  if (!cached || newerToken(cached.updated_at, map.updated_at) === map.updated_at)
+    qc.setQueryData(mapKeys.detail(map.id), map)
+}
+
+/**
+ * PUT a map with its base version, throwing `MapConflictError` when refused.
+ * `live` says whether the caller still wants the 409 copy cached; a discarded draft does not.
+ */
 export async function putMap(
   qc: QueryClient,
   id: string,
   body: { updated_at: string; name?: string; spec?: MapSpec },
+  live: () => boolean = () => true,
 ): Promise<MapResponse> {
   const result = await api.PUT("/api/v1/maps/{map_id}", {
     params: { path: { map_id: id } },
     body,
   })
   if (result.response.status === 409) {
-    throw new MapConflictError((result.error as { map?: MapResponse } | undefined)?.map)
+    const current = (result.error as { map?: MapResponse } | undefined)?.map
+    // A reopen must not rebuild from an older token.
+    if (current && live()) cacheIfNewer(qc, current)
+    qc.invalidateQueries({ queryKey: mapKeys.lists() })
+    throw new MapConflictError(current)
   }
   const map = unwrapSchema<MapResponse>(result)
-  qc.setQueryData(mapKeys.detail(map.id), map)
+  cacheIfNewer(qc, map)
   qc.invalidateQueries({ queryKey: mapKeys.lists() })
   return map
 }
@@ -127,7 +152,9 @@ export async function putMap(
 /** Duplicate a map; the copy opens nothing, the list refreshes. */
 export async function duplicateMap(qc: QueryClient, id: string): Promise<MapResponse> {
   const map = unwrapSchema<MapResponse>(
-    await api.POST("/api/v1/maps/{map_id}/duplicate", { params: { path: { map_id: id } } }),
+    await api.POST("/api/v1/maps/{map_id}/duplicate", {
+      params: { path: { map_id: id } },
+    }),
   )
   qc.setQueryData(mapKeys.detail(map.id), map)
   qc.invalidateQueries({ queryKey: mapKeys.lists() })
@@ -147,7 +174,11 @@ export function useDeleteMap() {
   const qc = useQueryClient()
   return useMutation({
     mutationFn: async (id: string) =>
-      unwrapVoid(await api.DELETE("/api/v1/maps/{map_id}", { params: { path: { map_id: id } } })),
+      unwrapVoid(
+        await api.DELETE("/api/v1/maps/{map_id}", {
+          params: { path: { map_id: id } },
+        }),
+      ),
     onSuccess: (_data, id) => {
       toast.success("Map deleted")
       // Reset, not remove: a mounted pane refetches and meets the 404.
@@ -167,7 +198,11 @@ export async function createMap(
 ): Promise<MapResponse> {
   const map = unwrapSchema<MapResponse>(
     await api.POST("/api/v1/maps/", {
-      body: { project_id: projectId, name: name ?? "Untitled map", ...(spec ? { spec } : {}) },
+      body: {
+        project_id: projectId,
+        name: name ?? "Untitled map",
+        ...(spec ? { spec } : {}),
+      },
     }),
   )
   qc.setQueryData(mapKeys.detail(map.id), map)
@@ -183,5 +218,8 @@ export async function renameMapById(
   token: string,
 ): Promise<void> {
   const current = qc.getQueryData<MapResponse>(mapKeys.detail(id))
-  await putMap(qc, id, { name, updated_at: current?.updated_at ?? token })
+  await putMap(qc, id, {
+    name,
+    updated_at: newerToken(current?.updated_at, token),
+  })
 }

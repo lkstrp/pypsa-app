@@ -23,14 +23,23 @@ export function CapacityMapControls({
   params,
   data,
   onParams,
+  disabled,
 }: {
   params: CapacityMapParams
   data: GeoPayload | null
   onParams(next: CapacityMapParams): void
+  disabled?: boolean
 }) {
   const query = (patch: Partial<CapacityMapParams["query"]>) =>
     writeParams(capacityMapParams, { ...params, query: { ...params.query, ...patch } }, onParams)
-  const [bus, setBus] = useState(params.query.bus_carrier ?? "")
+  const committed = params.query.bus_carrier ?? ""
+  const [bus, setBus] = useState(committed)
+  // Show params changed elsewhere, keep uncommitted typing while the committed value is unchanged.
+  const [seen, setSeen] = useState(committed)
+  if (seen !== committed) {
+    setSeen(committed)
+    setBus(committed)
+  }
   const chosen = params.query.carrier ?? []
   const labels = new Map(
     Object.entries(data?.carriers ?? {}).map(([name, c]) => [name, c.nice_name || name]),
@@ -54,32 +63,40 @@ export function CapacityMapControls({
     <>
       <Section title="Values">
         <Field label="Metric">
-          <Select
-            value={params.query.metric}
-            items={METRICS}
-            onValueChange={(v) => v && query({ metric: v as CapacityMapParams["query"]["metric"] })}
-          >
-            <SelectTrigger aria-label="Metric" size="sm" className="w-full">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {METRICS.map((m) => (
-                <SelectItem key={m.value} value={m.value}>
-                  {m.label}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+          {(id) => (
+            <Select
+              disabled={disabled}
+              value={params.query.metric}
+              items={METRICS}
+              onValueChange={(v) =>
+                v && query({ metric: v as CapacityMapParams["query"]["metric"] })
+              }
+            >
+              <SelectTrigger id={id} size="sm" className="w-full">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {METRICS.map((m) => (
+                  <SelectItem key={m.value} value={m.value}>
+                    {m.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          )}
         </Field>
         <Field label="Bus carrier">
-          <Input
-            aria-label="Bus carrier"
-            className="h-7 text-xs"
-            value={bus}
-            onChange={(e) => setBus(e.target.value)}
-            onBlur={commitBus}
-            onKeyDown={(e) => e.key === "Enter" && commitBus()}
-          />
+          {(id) => (
+            <Input
+              id={id}
+              disabled={disabled}
+              className="h-7 text-xs"
+              value={bus}
+              onChange={(e) => setBus(e.target.value)}
+              onBlur={commitBus}
+              onKeyDown={(e) => e.key === "Enter" && !e.nativeEvent.isComposing && commitBus()}
+            />
+          )}
         </Field>
       </Section>
       {names.length > 0 && (
@@ -89,6 +106,7 @@ export function CapacityMapControls({
               <li key={name}>
                 <label className="flex items-center gap-2 text-xs">
                   <Checkbox
+                    disabled={disabled}
                     checked={chosen.includes(name)}
                     onCheckedChange={(on) => toggle(name, on)}
                   />

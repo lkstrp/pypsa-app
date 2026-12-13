@@ -12,7 +12,7 @@ export { toast }
 /** The trailing options every read hook takes, spread last into its `useQuery`. */
 export interface ReadOptions {
   enabled?: boolean
-  throwOnError?: boolean
+  throwOnError?: boolean | ((error: Error) => boolean)
 }
 
 /**

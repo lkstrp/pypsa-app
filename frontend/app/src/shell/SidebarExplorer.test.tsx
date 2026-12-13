@@ -670,10 +670,10 @@ describe("the Maps section", () => {
     useRenameStore.setState(useRenameStore.getInitialState())
   })
 
-  it("shows one muted 'No maps yet · New map' row for an empty project", async () => {
+  it("shows one muted 'No maps yet · Create map' row for an empty project", async () => {
     renderExplorer()
     expect(await screen.findByText(/No maps yet/)).toBeInTheDocument()
-    expect(screen.getAllByRole("button", { name: "New map" })).toHaveLength(2)
+    expect(screen.getAllByRole("button", { name: "Create map" })).toHaveLength(2)
     expect(screen.queryByText("Map 0")).toBeNull()
   })
 
@@ -681,7 +681,7 @@ describe("the Maps section", () => {
     fetchStub.route("/api/v1/projects/A", projectSummary("A", "Alpha", "viewer"))
     renderExplorer()
     expect(await screen.findByText(/No maps yet/)).toBeInTheDocument()
-    expect(screen.queryByRole("button", { name: "New map" })).toBeNull()
+    expect(screen.queryByRole("button", { name: "Create map" })).toBeNull()
   })
 
   it("creates 'Untitled map', opens it and starts the tab rename from the empty row", async () => {
@@ -690,7 +690,7 @@ describe("the Maps section", () => {
     )
     renderExplorer()
     const empty = (await screen.findByText(/No maps yet/)).closest("div")!
-    await userEvent.click(within(empty).getByRole("button", { name: "New map" }))
+    await userEvent.click(within(empty).getByRole("button", { name: "Create map" }))
 
     await waitFor(() => expect(posts()).toHaveLength(1))
     expect(posts()[0].body).toMatchObject({ project_id: "A", name: "Untitled map" })
@@ -700,13 +700,13 @@ describe("the Maps section", () => {
     expect(useRenameStore.getState().renaming).toEqual({ kind: "map", key: "m2", where: "tab" })
   })
 
-  it("offers the same New map action as the header plus", async () => {
+  it("offers the same Create map action as the header plus", async () => {
     fetchStub.route("/api/v1/maps/", (req: { method: string }) =>
       req.method === "POST" ? { ...mapItem, id: "m2", name: "Untitled map", spec: {} } : [mapItem],
     )
     renderExplorer()
     await screen.findByText("Plan")
-    await userEvent.click(screen.getByRole("button", { name: "New map" }))
+    await userEvent.click(screen.getByRole("button", { name: "Create map" }))
     await waitFor(() => expect(posts()).toHaveLength(1))
   })
 
