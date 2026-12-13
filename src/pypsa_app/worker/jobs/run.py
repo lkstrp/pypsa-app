@@ -382,9 +382,10 @@ async def launch(
     propagates. The stamp is that of the first attempt that may have created the VM:
     a lost reply may hide a spawned VM, so an `UnavailableError` keeps it, while a
     `BackendBusyError` created nothing and resets it. The billed span therefore
-    includes, for up to `LAUNCH_ATTEMPTS` failed creates, each request's time (up to
-    the exec host's job-surface timeout, a 30 s read), its `launch_retry_seconds`
-    sleep and the `ensure_env` re-check that follows it.
+    includes, for up to `LAUNCH_ATTEMPTS` failed creates, the full elapsed time of
+    each failed request, its `launch_retry_seconds` sleep and the `ensure_env`
+    re-check that follows it. That time has no fixed bound: the exec host's read
+    timeout applies per read, not per request, and `ensure_env` has none.
     """
     retries = 0
     launched_at: datetime | None = None

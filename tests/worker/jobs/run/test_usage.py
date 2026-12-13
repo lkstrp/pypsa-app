@@ -30,7 +30,6 @@ from pypsa_app.backend.services.runs.compute.adapter import ComputeAdapter
 from pypsa_app.backend.services.runs.status import REASON_BUDGET
 from pypsa_app.backend.workdir.paths import project_dir
 from pypsa_app.worker.jobs.run import (
-    LAUNCH_ATTEMPTS,
     WorkerStopping,
     WorkflowFailedError,
     execute_run,
@@ -790,4 +789,3 @@ async def test_a_timed_out_create_bills_its_request_time_and_the_retry_sleep(
     assert _reload(db, run).launched_at == start
     overbill = (created_at[0] - start).total_seconds()
     assert overbill == read_timeout + retry
-    assert overbill <= LAUNCH_ATTEMPTS * (read_timeout + retry)
