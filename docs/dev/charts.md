@@ -76,6 +76,13 @@ outside it are refused with their path. The client merges in two steps (`present
 the knobs (axis range, legend, height) to the compiled option, then `applyPatch` merges the patch, which
 filters with the same allowlist but drops refusals instead of raising.
 
+`applyPatch` matches a `series` entry by name and drops one that matches nothing, so a patch can be valid
+and change nothing. Where a definition is written (`create_chart`, a figure placed on a board) the drawn
+chart is therefore held against its patch: `ChartLint.series_names` lists the names a patch can match
+(a table's series values, `total` without a series column; unset where the source does not say, which
+skips the check), and `refuse_unmatched_patch` (`services/charts/lint.py`) refuses an entry that names
+none of them. A stored definition is never refused on the way to the screen.
+
 ## Directive
 
 A report holds a chart as a `::chart{...}` line that carries the whole definition. `schemas/directive.py`

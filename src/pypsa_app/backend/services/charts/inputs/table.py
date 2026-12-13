@@ -201,7 +201,7 @@ class TableSource:
 
     def lint(self, definition: TableChart, payload: ChartPayload) -> ChartLint:
         """What the payload draws, counted as its kind."""
-        return table_lint(payload, definition.facet)
+        return table_lint(payload, definition.facet, named=definition.form != "heatmap")
 
     def check(self, definition: TableChart) -> None:
         """Refuse a facet that is no dimension to split by."""

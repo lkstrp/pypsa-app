@@ -263,6 +263,29 @@ def test_a_placement_appends(scope: Scope) -> None:
     assert figures[-1].entry_id == placed.entry_id
 
 
+DEAD_PATCH = {"series": [{"name": "AC", "lineStyle": {"width": 6}}]}
+
+
+def test_a_patch_naming_a_series_the_figure_lacks_is_not_placed(scope: Scope) -> None:
+    patched = variant(scope).model_copy(update={"echarts": DEAD_PATCH})
+
+    with pytest.raises(UnprocessableError, match="draws no series named 'AC'"):
+        scope.place(PlaceDefinition(definition=patched))
+
+    assert scope.rows() == []
+
+
+def test_a_stored_figure_with_such_a_patch_still_reads(
+    scope: Scope, db: Session
+) -> None:
+    [placed] = scope.place(PlaceDefinition(definition=variant(scope)))
+    row = scope.rows()[0]
+    row.definition = {**row.definition, "echarts": DEAD_PATCH}
+    db.commit()
+
+    assert scope.figure(placed.entry_id).definition.echarts == DEAD_PATCH
+
+
 def test_placing_a_catalogue_definition_is_a_no_op(scope: Scope) -> None:
     figure = scope.figure(FOLDED)
 

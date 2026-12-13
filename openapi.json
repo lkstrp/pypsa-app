@@ -2408,6 +2408,21 @@
       "title": "Series Count",
       "type": "integer"
      },
+     "series_names": {
+      "anyOf": [
+       {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "The names an `echarts` patch can match a series by; unset where the chart does not say.",
+      "title": "Series Names"
+     },
      "unit": {
       "anyOf": [
        {
