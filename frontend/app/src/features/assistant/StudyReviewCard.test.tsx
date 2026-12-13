@@ -1,5 +1,5 @@
-import { render, screen } from "@testing-library/react"
-import { describe, expect, it } from "vitest"
+import { fireEvent, render, screen } from "@testing-library/react"
+import { beforeEach, describe, expect, it } from "vitest"
 import type { StudyView } from "@/lib/api/types"
 import { StudyReviewCard } from "./StudyReviewCard"
 
@@ -40,6 +40,8 @@ const STUDY: StudyView = {
 }
 
 describe("StudyReviewCard", () => {
+  beforeEach(() => localStorage.clear())
+
   it("renders the summary and each finding", () => {
     render(<StudyReviewCard study={STUDY} />)
     expect(screen.getByText("One change cannot take effect.")).toBeInTheDocument()
@@ -72,5 +74,41 @@ describe("StudyReviewCard", () => {
   it("renders nothing without a study", () => {
     const { container } = render(<StudyReviewCard study={null} />)
     expect(container).toBeEmptyDOMElement()
+  })
+
+  it("closes on dismiss and stays closed for the same review", () => {
+    const { container, unmount } = render(<StudyReviewCard study={STUDY} />)
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss review" }))
+    expect(container).toBeEmptyDOMElement()
+    unmount()
+
+    const again = render(<StudyReviewCard study={STUDY} />)
+    expect(again.container).toBeEmptyDOMElement()
+  })
+
+  it("shows the next review of a study after an earlier one was dismissed", () => {
+    const { rerender } = render(<StudyReviewCard study={STUDY} />)
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss review" }))
+
+    const review = { ...STUDY.review!, plain_summary: "Every change takes effect.", findings: [] }
+    rerender(<StudyReviewCard study={{ ...STUDY, review }} />)
+    expect(screen.getByText("Every change takes effect.")).toBeInTheDocument()
+  })
+
+  it("shows a replaced review whose findings changed under the same summary and count", () => {
+    const { rerender } = render(<StudyReviewCard study={STUDY} />)
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss review" }))
+
+    const findings = STUDY.review!.findings!.map((f) => ({ ...f, severity: "blocking" as const }))
+    rerender(<StudyReviewCard study={{ ...STUDY, review: { ...STUDY.review!, findings } }} />)
+    expect(screen.getByText("One change cannot take effect.")).toBeInTheDocument()
+  })
+
+  it("keeps another study's review when one is dismissed", () => {
+    const { rerender } = render(<StudyReviewCard study={STUDY} />)
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss review" }))
+
+    rerender(<StudyReviewCard study={{ ...STUDY, id: "st2" }} />)
+    expect(screen.getByText("One change cannot take effect.")).toBeInTheDocument()
   })
 })

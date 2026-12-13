@@ -2168,7 +2168,8 @@
          "TOO_MANY_SNAPSHOTS",
          "FEW_MEMBERS",
          "TOO_MANY_MEMBERS",
-         "STOCHASTIC"
+         "STOCHASTIC",
+         "NO_FILE"
         ],
         "type": "string"
        },
@@ -7387,6 +7388,17 @@
       "title": "Path",
       "type": "string"
      },
+     "run_folder": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Run Folder"
+     },
      "run_id": {
       "anyOf": [
        {
@@ -7493,6 +7505,17 @@
      "path": {
       "title": "Path",
       "type": "string"
+     },
+     "run_folder": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Run Folder"
      },
      "run_id": {
       "anyOf": [
@@ -10677,7 +10700,8 @@
     "enum": [
      "network",
      "run",
-     "compare"
+     "compare",
+     "inputs"
     ],
     "type": "string"
    },
@@ -12142,7 +12166,8 @@
       "enum": [
        "network",
        "report",
-       "run"
+       "run",
+       "inputs"
       ],
       "title": "Kind",
       "type": "string"
@@ -17024,7 +17049,8 @@
        "enum": [
         "network",
         "run",
-        "compare"
+        "compare",
+        "inputs"
        ],
        "title": "Scope Kind",
        "type": "string"
@@ -17093,7 +17119,8 @@
        "enum": [
         "network",
         "run",
-        "compare"
+        "compare",
+        "inputs"
        ],
        "title": "Scope Kind",
        "type": "string"
@@ -17172,7 +17199,8 @@
        "enum": [
         "network",
         "run",
-        "compare"
+        "compare",
+        "inputs"
        ],
        "title": "Scope Kind",
        "type": "string"
@@ -17250,7 +17278,8 @@
        "enum": [
         "network",
         "run",
-        "compare"
+        "compare",
+        "inputs"
        ],
        "title": "Scope Kind",
        "type": "string"
@@ -17329,7 +17358,8 @@
        "enum": [
         "network",
         "run",
-        "compare"
+        "compare",
+        "inputs"
        ],
        "title": "Scope Kind",
        "type": "string"

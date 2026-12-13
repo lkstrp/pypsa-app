@@ -10,6 +10,19 @@ files:
     variable: capacity_factor
     window:
       file: resources/{run}/onshore_regions.geojson
+  board:
+  - slug: capacity-factor-onwind
+    title: Onshore wind capacity factor
+    shows: Average capacity factor of an onshore wind turbine in every weather cell
+      of the run's weather year.
+    values:
+      technology: onwind
+  - slug: capacity-factor-solar
+    title: Solar capacity factor
+    shows: Average capacity factor of a fixed-tilt solar panel in every weather cell
+      of the run's weather year.
+    values:
+      technology: solar
 - path: resources/{run}/cell_capacity_factor_{technology}.nc
   source: grid
   shows: Average capacity factor in every weather cell, for the offshore technologies
@@ -19,6 +32,13 @@ files:
     variable: capacity_factor
     window:
       file: resources/{run}/offshore_regions.geojson
+  board:
+  - slug: capacity-factor-offwind
+    title: Offshore wind capacity factor
+    shows: Average capacity factor of a fixed-bottom offshore wind turbine in every
+      weather cell at sea.
+    values:
+      technology: offwind-ac
 - path: resources/{run}/availability_matrix_{technology}.nc
   source: grid
   shows: Eligible land share of every weather cell, summed over the model regions,
@@ -29,6 +49,17 @@ files:
       bus: sum
     window:
       file: resources/{run}/onshore_regions.geojson
+  board:
+  - slug: land-share-onwind
+    title: Land open to onshore wind
+    shows: Share of every weather cell the land rules leave open to onshore wind.
+    values:
+      technology: onwind
+  - slug: land-share-solar
+    title: Land open to solar
+    shows: Share of every weather cell the land rules leave open to solar parks.
+    values:
+      technology: solar
 - path: resources/{run}/availability_matrix_{technology}.nc
   source: grid
   shows: Eligible sea share of every weather cell, summed over the model regions,
@@ -39,6 +70,13 @@ files:
       bus: sum
     window:
       file: resources/{run}/offshore_regions.geojson
+  board:
+  - slug: sea-share-offwind
+    title: Sea open to offshore wind
+    shows: Share of every weather cell at sea the depth, shipping and distance rules
+      leave open to fixed-bottom offshore wind.
+    values:
+      technology: offwind-ac
 - path: resources/{run}/availability_raster_{technology}.tif
   source: grid
   shows: The model's per-pixel verdict on where onwind, solar and solar-hsat may be
@@ -56,6 +94,19 @@ files:
       codes:
       - 1
       color: '#31a354'
+  board:
+  - slug: eligible-onwind
+    title: Where onshore wind may be built
+    shows: The land rules' verdict for onshore wind at the resolution they are applied
+      at.
+    values:
+      technology: onwind
+  - slug: eligible-solar
+    title: Where solar may be built
+    shows: The land rules' verdict for solar parks at the resolution they are applied
+      at.
+    values:
+      technology: solar
 - path: resources/{run}/availability_raster_{technology}.tif
   source: grid
   shows: The model's per-pixel verdict on where offwind-ac, offwind-dc and offwind-float
@@ -73,18 +124,32 @@ files:
       codes:
       - 1
       color: '#31a354'
+  board:
+  - slug: eligible-offwind
+    title: Where offshore wind may be built
+    shows: The sea rules' verdict for fixed-bottom offshore wind at the resolution
+      they are applied at.
+    values:
+      technology: offwind-ac
 - path: resources/{run}/onshore_regions.geojson
   source: geometry
   shows: The onshore regions the network is clustered into.
   question: Which regions does the model resolve?
   query: {}
+  board:
+  - slug: regions-onshore
+    title: Model regions
 - path: resources/{run}/offshore_regions.geojson
   source: geometry
   shows: The offshore regions attached to the clustered buses.
   question: Which offshore regions does the model resolve?
   query: {}
+  board:
+  - slug: regions-offshore
+    title: Offshore regions
 - path: resources/{run}/powerplants.csv
   source: geometry
+  form: points
   shows: Conventional power plants by location, split by fuel type and sized by capacity
     in MW.
   question: Where does the existing conventional fleet sit?
@@ -93,8 +158,12 @@ files:
     lat: lat
     category: Fueltype
     value: Capacity
+  board:
+  - slug: power-plants
+    title: Existing power plants
 - path: resources/{run}/costs_{horizon}_processed.csv
   source: table
+  form: bar
   shows: Investment cost in EUR/kW of a selection of the generation technologies (onwind,
     offwind, offwind-float, solar-hsat, OCGT, CCGT, nuclear, coal and lignite) for
     the planning horizon; the other rows of the file mix units (stores per MWh, lines
@@ -116,3 +185,6 @@ files:
       - nuclear
       - coal
       - lignite
+  board:
+  - slug: technology-costs
+    title: Investment cost of generation technologies, {horizon}

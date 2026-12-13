@@ -75,6 +75,8 @@ success_metric:
 
 ## What
 
+**Does not run in the app at this pin (checked 2026-12-09).** The payload this card names (the scripts and the Snakemake rule file) is not shipped with the app, and a study bundle has no way to add a rule file, so say so and do not write a bundle for it. The nearest runnable comparison is a national run against the nodal one ([[market-resolution]]: one region per country, GB keeps two, tested on nwe-power-50). That is a resolution sensitivity, not a bound on redispatch. Internal congestion can need redispatch even where cross-border flows match, and the national run re-optimises at country resolution, with no fixed market schedule and no remedial step. What follows describes the method for when the payload is shipped.
+
 The stage-2 of the two-stage market simulation (Thomassen et al. 2025 §3.4): the zonal market outcome is FIXED; the TSO buys upward/downward deviations so physical flows respect line ratings, minimising remedial cost plus a volume penalty, with cross-zonal countertrading capped. The wedge between stage 1 and stage 2 (redispatch volume, cost) is the answer to "what does the zonal design cost us". Standalone it clears its own NTC stage 1; set stage1: fbmc to consume the [[flow-based-market-coupling]] artifact instead.
 
 ## Notes

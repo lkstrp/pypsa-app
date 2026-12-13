@@ -7,6 +7,7 @@ the bundle, config-static, citation and pre-bundle specs verdicts.
 
 from __future__ import annotations
 
+import contextlib
 import json
 from dataclasses import dataclass
 from functools import partial
@@ -19,7 +20,9 @@ from knowledge import GENERIC_CONFIG
 from pypsa_app.backend.schemas.study import Bundle, Verdict
 from pypsa_app.backend.services.study.bundle import check_bundle
 from pypsa_app.backend.services.study.checks.config_static import grep_consumers
+from pypsa_app.backend.services.study.checks.reference import reference_config
 from pypsa_app.backend.services.study.lifecycle import prior_run_ids
+from pypsa_app.backend.services.study.run_spec import fold_config, run_folder
 from pypsa_app.backend.services.study.specs import check_specs
 from pypsa_app.backend.workdir.paths import project_dir
 from pypsa_app.backend.workflows.config import first_present
@@ -42,6 +45,8 @@ class Gated:
     bundle: Bundle | None
     profile: WorkflowProfile | None
     verdict: Verdict
+    # The config of the bundle's reference run, folded under its changes.
+    reference_config: dict[str, Any] | None = None
 
 
 def _load_default_config(
@@ -149,6 +154,15 @@ def gate(db: Session, study: Study, project: Project) -> Gated:
     consumers = partial(grep_consumers, model_root) if model_root.is_dir() else None
     cards = knowledge_for(project.model_id) if project.model_id is not None else None
 
+    reference = reference_config(bundle.reference, cards)
+    run_dir = None
+    if model_root.is_dir():
+        # An unparseable config already failed above; the folder check then skips.
+        with contextlib.suppress(yaml.YAMLError):
+            run_dir = run_folder(
+                model_root, profile, fold_config(profile, bundle, reference)
+            )
+
     specs = study.specs or {}
     verdict.merge(
         check_bundle(
@@ -160,10 +174,13 @@ def gate(db: Session, study: Study, project: Project) -> Gated:
             settled={key: entry["value"] for key, entry in specs.items()},
             cards=cards,
             workflow_sha=project.workflow_sha,
+            runs=cards,
+            in_project=lambda path: (model_root / path).is_file(),
+            run_dir=run_dir,
         )
     )
     verdict.merge(check_specs(specs, "pre-bundle", profile))
-    return Gated(bundle, profile, verdict)
+    return Gated(bundle, profile, verdict, reference)
 
 
 __all__ = ["Gated", "gate"]

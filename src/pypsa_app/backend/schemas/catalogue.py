@@ -33,6 +33,7 @@ SkipReason = Literal[
     "FEW_MEMBERS",
     "TOO_MANY_MEMBERS",
     "STOCHASTIC",
+    "NO_FILE",
 ]
 
 

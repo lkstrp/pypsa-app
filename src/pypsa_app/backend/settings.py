@@ -34,7 +34,7 @@ from pydantic_settings import (
     SettingsConfigDict,
 )
 
-from knowledge import Registry, default_root
+from knowledge import KnowledgeError, Registry, default_root
 
 logger = logging.getLogger(__name__)
 
@@ -389,6 +389,13 @@ class Settings(BaseSettings):
     def runs_path(self) -> Path:
         """Root of the app-side per-run console log storage."""
         return self.data_dir_path / "runs"
+
+    @property
+    def registered_runs_path(self) -> Path | None:
+        """Folder of the solved files of registered runs, one folder per model id
+        laid out as the model checkout, from which a project takes its clones.
+        None in server mode, where the store holds a run's files."""
+        return self.data_dir_path / "registered-runs" if self.is_local else None
 
     @property
     def scratch_path(self) -> Path:
@@ -1632,7 +1639,10 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def validate_default_model(self) -> Self:
-        known = Registry.open(self.knowledge_path).ids()
+        try:
+            known = Registry.open(self.knowledge_path).ids()
+        except KnowledgeError as exc:
+            raise ValueError(str(exc)) from exc
         if self.default_model in known:
             return self
         msg = (
