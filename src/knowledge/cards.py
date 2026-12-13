@@ -34,6 +34,7 @@ relative path. Cards are re-read on every call, with no cache.
 """
 
 import ast
+import copy
 from dataclasses import dataclass
 from importlib import resources
 from pathlib import Path
@@ -760,6 +761,36 @@ class Knowledge:
             raise KnowledgeError(msg)
         return entry.resolved(parent)
 
+    def config_mapping(self, slug: str) -> dict[str, Any]:
+        """The config file content of one config: its root's mapping with a
+        variation's changes set on top."""
+        from knowledge.runs import ConfigEntry  # noqa: PLC0415
+
+        entry = self._entry(ConfigEntry, "configs", self._entry_path("configs", slug))
+        if entry.based_on is None:
+            return copy.deepcopy(entry.config)
+        parent = self._entry(
+            ConfigEntry, "configs", self._entry_path("configs", entry.based_on)
+        )
+        if parent.based_on is not None:
+            msg = (
+                f"The config '{slug}' is based on '{entry.based_on}', which is "
+                "itself a variation; base it on a root config"
+            )
+            raise KnowledgeError(msg)
+        mapping = copy.deepcopy(parent.config)
+        for change in entry.changes:
+            node = mapping
+            *parents, leaf = change.key.split(".")
+            for part in parents:
+                key = _typed_key(node, part)
+                child = node.get(key)
+                if not isinstance(child, dict):
+                    child = node[key] = {}
+                node = child
+            node[_typed_key(node, leaf)] = copy.deepcopy(change.value)
+        return mapping
+
     def runs(self) -> "list[RunEntry]":
         """Every run entry of the model, sorted by name."""
         from knowledge.runs import RunEntry  # noqa: PLC0415
@@ -1237,3 +1268,10 @@ def _read(path: Path, kind: str, slug: str) -> dict[str, Any]:
         msg = f"The knowledge card '{kind}/{slug}' is malformed"
         raise KnowledgeError(msg)
     return doc
+
+
+def _typed_key(node: dict[Any, Any], part: str) -> Any:
+    """`part`, or the int key `node` already holds for it (a year like 2030)."""
+    if part not in node and part.isascii() and part.isdigit() and int(part) in node:
+        return int(part)
+    return part

@@ -1,6 +1,7 @@
-"""The bundle gate's pure merge: cross-field, config-static and citation checks."""
+"""The bundle gate's pure merge: cross-field, config-static, citation and
+reference checks."""
 
-from collections.abc import Collection, Mapping
+from collections.abc import Callable, Collection, Mapping
 from typing import Any
 from uuid import UUID
 
@@ -14,6 +15,10 @@ from pypsa_app.backend.services.study.checks.config_static import (
     check_config_static,
 )
 from pypsa_app.backend.services.study.checks.cross_field import check_cross_field
+from pypsa_app.backend.services.study.checks.reference import (
+    RunResolver,
+    check_reference,
+)
 
 
 def check_bundle(  # noqa: PLR0913 - one merge, the arguments are its checks' inputs
@@ -26,6 +31,9 @@ def check_bundle(  # noqa: PLR0913 - one merge, the arguments are its checks' in
     settled: Mapping[str, Any],
     cards: CardResolver | None,
     workflow_sha: str | None,
+    runs: RunResolver | None = None,
+    in_project: Callable[[str], bool] = lambda _path: False,
+    run_dir: str | None = None,
 ) -> Verdict:
     """Every pure check on a bundle, merged into one verdict. Pure."""
     verdict = check_cross_field(bundle, prior_run_ids=prior_run_ids)
@@ -40,6 +48,15 @@ def check_bundle(  # noqa: PLR0913 - one merge, the arguments are its checks' in
     verdict.merge(
         check_citations(
             bundle.changes, settled=settled, cards=cards, workflow_sha=workflow_sha
+        )
+    )
+    verdict.merge(
+        check_reference(
+            bundle.reference,
+            runs=runs,
+            workflow_sha=workflow_sha,
+            in_project=in_project,
+            run_dir=run_dir,
         )
     )
     return verdict
