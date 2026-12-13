@@ -33,6 +33,7 @@ The Mode column reads `both`, `server` or `local` for the app's own settings, th
 | `FILE_HOST_KEYS` | Link signing keys as a JSON list of {kid, secret} objects. The first key signs, all of them verify, so a rotation lists the new key first. Required in server mode, where each secret needs at least 32 characters and may not be a placeholder: generate one with python -c 'import secrets; print(secrets.token_urlsafe(32))'. Local mode without keys signs with a random key per process. | - | both | boot |
 | `FILE_LINK_INLINE_TTL` | Lifetime in seconds of inline and text file links | `300` | both | restart |
 | `FILE_LINK_DOWNLOAD_TTL` | Lifetime in seconds of download and zip file links | `3600` | both | restart |
+| `FILE_LINK_ZIP_MAX_ENTRIES` | Most files a folder zip link may hold, since one cached manifest lists them all | `50000` | both | restart |
 | `FILE_HOST_CODE_HOSTS` | Hosts a served HTML page may load scripts and styles from, as a JSON list | - | both | restart |
 | `FILE_HOST_DATA_HOSTS` | Hosts a served HTML page may fetch data and images from, as a JSON list | - | both | restart |
 

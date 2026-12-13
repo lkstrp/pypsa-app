@@ -732,13 +732,11 @@ def test_a_non_utf8_name_is_skipped_from_a_folder_zip(local) -> None:
     assert z.namelist() == ["d/a.txt"]
 
 
-def test_a_folder_over_the_entry_limit_is_refused_per_item(
-    local, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_a_folder_over_the_entry_limit_is_refused_per_item(local) -> None:
     _db, project, app = local
     for i in range(3):
         put_file(project, f"d/{i}.txt")
-    monkeypatch.setattr(file_links, "MAX_ZIP_ENTRIES", 2)
+    settings_override(file_link_zip_max_entries=2)
 
     res = one(app, project, path="d", **{"as": "zip"})
 

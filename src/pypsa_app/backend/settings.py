@@ -570,6 +570,19 @@ class Settings(BaseSettings):
             "category": "File host",
         },
     )
+    file_link_zip_max_entries: int = Field(
+        default=50_000,
+        ge=1,
+        description=(
+            "Most files a folder zip link may hold, since one cached manifest "
+            "lists them all"
+        ),
+        json_schema_extra={
+            "scope": "both",
+            "editable": "restart",
+            "category": "File host",
+        },
+    )
     file_host_code_hosts: list[str] = Field(
         default_factory=lambda: list(FILE_HOST_CODE_HOSTS),
         description=(

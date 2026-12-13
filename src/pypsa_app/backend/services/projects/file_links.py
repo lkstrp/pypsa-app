@@ -105,8 +105,6 @@ class RunAt:
 At = Current | Version | RunAt
 
 _DEFAULT_MODE = 0o100644
-# A folder zip lists every file in one cached manifest, so its size is bounded.
-MAX_ZIP_ENTRIES = 50_000
 _VERSION = re.compile(r"v([0-9]{1,9})")
 _RUN = re.compile(r"run:(.+)")
 
@@ -316,8 +314,11 @@ def _zip_current_entries(
     for inner, _target in walk_visible(project, path, fetch=False):
         if not all(_plain_name(part) for part in inner.split("/")):
             continue
-        if len(entries) >= MAX_ZIP_ENTRIES:
-            msg = f"This folder has more than {MAX_ZIP_ENTRIES} files to zip"
+        if len(entries) >= settings.file_link_zip_max_entries:
+            msg = (
+                "This folder has more than "
+                f"{settings.file_link_zip_max_entries} files to zip"
+            )
             raise PayloadTooLargeError(msg)
         rel = posixpath.join(path, inner) if path else inner
         source, mtime_ns, mode = _current_with_mtime(project, rel, current_run, walk)
@@ -371,8 +372,11 @@ def _snapshot_entries(
         inner = row.key.removeprefix(path + "/") if path else row.key
         if not all(_plain_name(part) for part in inner.split("/")):
             continue
-        if len(entries) >= MAX_ZIP_ENTRIES:
-            msg = f"This folder has more than {MAX_ZIP_ENTRIES} files to zip"
+        if len(entries) >= settings.file_link_zip_max_entries:
+            msg = (
+                "This folder has more than "
+                f"{settings.file_link_zip_max_entries} files to zip"
+            )
             raise PayloadTooLargeError(msg)
         entries.append(
             ZipEntry(

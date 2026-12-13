@@ -44,6 +44,8 @@ BOUNDARY: frozenset[tuple[str, str]] = frozenset(
         ("pypsa_app.backend.services.projects.publish", "bucket"),
         ("pypsa_app.backend.services.projects.file_links", "bucket"),
         ("pypsa_app.backend.workdir.paths", "bucket"),
+        # The content hash, stubbed to fail where a listing or mint must never hash.
+        ("runner.contentstore", "stream_digest"),
     }
 )
 
@@ -101,7 +103,6 @@ GRANDFATHERED: dict[tuple[str, str], int] = {
     ("pypsa_app.backend.services.networks.reconcile", "validate_external_url"): 2,
     ("pypsa_app.backend.services.networks.scan", "ORPHAN_GRACE_SECONDS"): 6,
     ("pypsa_app.backend.services.networks.scan", "enqueue_reconcile"): 1,
-    ("pypsa_app.backend.services.projects.file_links", "MAX_ZIP_ENTRIES"): 1,
     ("pypsa_app.backend.services.projects.file_links", "_tier_blob_digest"): 1,
     ("pypsa_app.backend.services.projects.file_links", "_zip_current_entries"): 1,
     ("pypsa_app.backend.services.projects.file_links", "load_state"): 1,
@@ -160,7 +161,6 @@ GRANDFATHERED: dict[tuple[str, str], int] = {
     ("recordstats.engine", "METRICS"): 1,
     ("recordstats.limits", "MAX_STEP_CELLS"): 5,
     ("recordstats.record", "Workspace"): 1,
-    ("runner.contentstore", "stream_digest"): 2,
     ("runner.envstore", "DEADLINE_GRACE"): 1,
     ("runner.envstore", "POLL_INTERVAL"): 1,
     ("runner.envstore", "_touch_ready"): 1,
