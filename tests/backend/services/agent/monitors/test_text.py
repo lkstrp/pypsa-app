@@ -30,6 +30,7 @@ from pypsa_app.backend.models import (
     RunJob,
     RunJobStatus,
     RunStatus,
+    StudyRun,
     utcnow,
 )
 from pypsa_app.backend.services import runtime_settings
@@ -965,3 +966,34 @@ async def test_a_rewrite_rendered_before_the_sweep_is_not_delivered_twice(
         "the pass verdict the session already got is re-armed: "
         f"state={monitor.state}, outcome={monitor.outcome}"
     )
+
+
+async def test_a_rewrite_landing_after_the_rearm_scan_marks_the_armed_twin(
+    db: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    first, row, session = _fired_on_provisional(db)
+    await evaluate_monitors(MemorySessionLog())
+    db.refresh(first)
+    _deliver(db, first)
+    second = arm_run(db, session, db.get(Run, first.subject_id))
+    run_id = row.run_id
+    later = utcnow() + timedelta(seconds=1)
+    orig = monitors_module._rearm_corrected
+
+    def scan_then_settle(evaluator: Session) -> set[uuid.UUID]:
+        out = orig(evaluator)
+        # Settlement commits after the scan, before the twin reads the verdict.
+        live = evaluator.get(StudyRun, run_id)
+        live.verdict = "pass"
+        live.settled_at = later
+        return out
+
+    monkeypatch.setattr(monitors_module, "_rearm_corrected", scan_then_settle)
+    await evaluate_monitors(MemorySessionLog())
+    monkeypatch.setattr(monitors_module, "_rearm_corrected", orig)
+    await evaluate_monitors(MemorySessionLog())
+
+    db.refresh(second)
+    assert second.state == MonitorState.FIRED
+    assert second.delivered_message_id is None
+    assert (second.outcome or {}).get("corrected") is True, second.outcome

@@ -428,6 +428,32 @@ def decide_run(  # noqa: PLR0911 one return per transition rule
     return RunDecision(None, stamp_early=stamp)
 
 
+def _replaces_delivered(
+    db: Session, monitor: AgentMonitor, study_run: StudyRun | None
+) -> bool:
+    """Whether another monitor of ``monitor``'s session on the same run already
+    delivered a verdict older than ``study_run``'s and none settled on this one yet,
+    so firing now corrects what the session saw.
+
+    Covers a rewrite that lands after the re-arm scan, which then never marks the
+    armed twin.
+    """
+    if study_run is None or study_run.settled_at is None:
+        return False
+    sibling = and_(
+        AgentMonitor.session_id == monitor.session_id,
+        AgentMonitor.subject_id == monitor.subject_id,
+        AgentMonitor.id != monitor.id,
+    )
+    older = exists().where(
+        sibling,
+        AgentMonitor.delivered_message_id.is_not(None),
+        AgentMonitor.settled_at < study_run.settled_at,
+    )
+    current = exists().where(sibling, AgentMonitor.settled_at >= study_run.settled_at)
+    return bool(db.scalar(select(and_(older, ~current))))
+
+
 def _apply_run_decision(
     db: Session,
     monitor: AgentMonitor,
@@ -467,7 +493,10 @@ def _apply_run_decision(
         clear_monitor(monitor, decision.outcome, now)
     elif decision.state is not None:
         outcome = decision.outcome
-        if (monitor.outcome or {}).get("corrected"):
+        if (monitor.outcome or {}).get("corrected") or (
+            decision.state is MonitorState.FIRED
+            and _replaces_delivered(db, monitor, study_run)
+        ):
             outcome = {**outcome, "corrected": True}
         _settle(monitor, decision.state, outcome, now)
         if study_run is not None and study_run.settled_at is not None:
