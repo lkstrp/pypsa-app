@@ -46,6 +46,7 @@ from pypsa_app.backend.schemas.questions import (
 )
 from pypsa_app.backend.services.charts.presets import PRESETS
 from pypsa_app.backend.services.models import model_listing
+from pypsa_app.backend.settings import settings
 
 logger = logging.getLogger(__name__)
 
@@ -387,19 +388,37 @@ async def get_topic_approach(
     return await get_topic_approach_impl(ctx.deps, topic_id)
 
 
+def _files_in(run: RunEntry, model: str | None, workdir: Path | None) -> str | None:
+    """Where a run's solved files are: `project`, `instance` or nowhere.
+
+    `project` when the project holds every file at the size the run states, the
+    cheap sign of the solved file and not a cut-off copy or another run's
+    output. Else `instance` when the model's folder among the instance's
+    registered runs holds them, from where they can be brought into the
+    project. Else None.
+    """
+    if not run.files:
+        return None
+    runs = settings.registered_runs_path
+    shared = runs / model if runs is not None and model else None
+    for root, name in ((workdir, "project"), (shared, "instance")):
+        if root is not None and all(_holds(root / f.path, f.size) for f in run.files):
+            return name
+    return None
+
+
 def _run_row(
     run: RunEntry, knowledge: Knowledge, workdir: Path | None
 ) -> dict[str, Any]:
     pin = knowledge.pin
     return {
         "name": run.id,
+        "ref": None if run.workflow_ref is None else run.workflow_ref[:8],
         "weather_year": run.weather_year,
         "status": run.status,
         "horizons": run.horizons,
         "files": [f.path for f in run.files],
-        "files_in_project": workdir is not None
-        and bool(run.files)
-        and all(_holds(workdir / f.path, f.size) for f in run.files),
+        "files_in": _files_in(run, knowledge.model, workdir),
         "known_issues": list(run.known_issues),
         "stale_ref": run.workflow_ref is not None
         and pin is not None
@@ -408,8 +427,7 @@ def _run_row(
 
 
 def _holds(path: Path, size: int) -> bool:
-    """Whether `path` is a file of the size the run entry states, the cheap sign
-    that it is the solved file and not a cut-off copy or another run's output."""
+    """Whether `path` is a file of the size the run entry states."""
     try:
         return path.is_file() and path.stat().st_size == size
     except OSError:
@@ -455,10 +473,12 @@ async def find_runs(
     `limitations`, the `estimate` of one execution and its `status`. With a
     topic, `missing` are the topic's quantities the config does not provide, and
     rows are sorted by fewest missing, solved first. `runs` are its executions:
-    weather year, status, horizons and solved `files` relative to the model
-    checkout; `files_in_project` says whether this project holds them;
-    `stale_ref` marks a run solved on another workflow commit than the model's
-    pin. Answer from a solved run before proposing a new one.
+    weather year, status, horizons and solved `files`; `files_in` says where
+    those files are: `project` when this project holds them, `instance` when
+    they first have to be brought into it, and null when they are not here;
+    `ref` is the workflow commit it was solved on, and
+    `stale_ref` marks one that is not the model's pin. Answer from a solved run
+    before proposing a new one.
 
     Args:
         topic_id: The topic whose quantities the runs should provide, if any.
