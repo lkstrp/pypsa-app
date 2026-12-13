@@ -567,6 +567,29 @@ async def test_a_rewritten_verdict_leaves_the_wake_to_an_armed_twin(
     assert monitor.delivered_message_id is not None
 
 
+
+async def test_a_correction_stamped_before_the_sweep_clock_rearms(
+    db: Session,
+) -> None:
+    monitor, row, _ = _fired_on_provisional(db)
+    provisional = utcnow() - timedelta(seconds=10)
+    row.settled_at = provisional
+    db.commit()
+    await evaluate_monitors(MemorySessionLog())
+    db.refresh(monitor)
+    assert monitor.state == MonitorState.FIRED
+    _deliver(db, monitor)
+
+    # Settlement stamped the verdict before the firing sweep's clock but committed
+    # it only after that sweep read the old one.
+    row.verdict = "pass"
+    row.settled_at = provisional + timedelta(milliseconds=1)
+    db.commit()
+    await evaluate_monitors(MemorySessionLog())
+
+    db.refresh(monitor)
+    assert monitor.delivered_message_id is None
+
 # --- early wake on the first failed job ------------------------------------
 
 

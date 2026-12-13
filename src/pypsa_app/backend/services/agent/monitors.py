@@ -472,8 +472,9 @@ def _apply_run_decision(
             outcome = {**outcome, "corrected": True}
         _settle(monitor, decision.state, outcome, now)
         if study_run is not None and study_run.settled_at is not None:
-            # A verdict written after `now` was read already, so it is no correction.
-            monitor.settled_at = max(now, study_run.settled_at)
+            # The verdict read here; one settled later is a correction, whatever
+            # the sweep clock says.
+            monitor.settled_at = study_run.settled_at
 
 
 def _apply_clone_decision(db: Session, monitor: AgentMonitor, now: datetime) -> None:
