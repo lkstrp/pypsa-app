@@ -424,7 +424,8 @@ def ensure_current(
     else return None.
 
     Linked rows of `store_lazy_min_bytes` or more stay dangling links unless `eager`,
-    which also fills them when the workdir is already current."""
+    which also fills them when the workdir is already current. That fill only
+    writes the hub's tier and never touches the tree."""
     from pypsa_app.backend.database import new_session  # noqa: PLC0415
 
     shared = bucket()
@@ -488,8 +489,9 @@ def _materialise_locked(
     if hold and not eager:
         return None
     store = HubStore(new_session, shared, project_id)
-    if hold:
-        # The tree must not be relinked, so only the tier is filled.
+    if hold or marker == version:
+        # The tree must not be relinked, so only the tier is filled: a current tree
+        # may hold an unpublished edit, and its links resolve once their blobs land.
         fetched = fetch_lazy(workdir, Path(tier_root(str(store_dir()))), store)
         return Materialised(0, 0, fetched) if fetched else None
     snap = store.snapshot(version)

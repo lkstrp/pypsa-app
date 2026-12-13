@@ -235,8 +235,7 @@ def test_create_accepts_a_cold_workdir_that_has_a_snapshot(
     ensured: list[uuid.UUID] = []
     holder: list[Project] = []
 
-    def restore(project_id: uuid.UUID, *, eager: bool = False) -> None:
-        assert not eager
+    def restore(project_id: uuid.UUID) -> None:
         ensured.append(project_id)
         mark_checkout(project_dir(holder[0]))
 
@@ -257,8 +256,7 @@ def test_create_refuses_when_ensure_current_leaves_the_workdir_cold(
 ) -> None:
     """ensure_current may return without restoring, e.g. while another run is live."""
     monkeypatch.setattr(
-        "pypsa_app.backend.services.runs.dispatch.ensure_current",
-        lambda _id, *, eager=False: None,
+        "pypsa_app.backend.services.runs.dispatch.ensure_current", lambda _id: None
     )
     project, client = _cold_editor_post(app, db, tmp_path)
 
@@ -271,7 +269,7 @@ def test_create_refuses_when_ensure_current_leaves_the_workdir_cold(
 def test_create_answers_503_when_the_workdir_cannot_be_restored(
     app: FastAPI, db: Session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    def fail(_id: uuid.UUID, *, eager: bool = False) -> None:
+    def fail(_id: uuid.UUID) -> None:
         raise BucketUnavailableError("bucket down")
 
     monkeypatch.setattr("pypsa_app.backend.services.runs.dispatch.ensure_current", fail)

@@ -303,6 +303,27 @@ def test_a_live_run_still_fills_the_tier_for_eager_and_leaves_the_tree_alone(
     assert hub.ensure_current(project.id, eager=True) is None
 
 
+def test_eager_on_a_current_tree_fills_the_tier_and_leaves_the_tree_alone(
+    world, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project, root, _v = _lazy_world(world, monkeypatch)
+    hub.ensure_current(project.id)
+    # An unpublished edit, with no publish request yet to hold the restore.
+    (root / "notes.md").write_bytes(b"unpublished")
+    before = _tree_state(root)
+    state = (root / WALK_STATE).read_bytes()
+    marker = hub.snapshot_marker(root).read_bytes()
+
+    done = hub.ensure_current(project.id, eager=True)
+
+    assert done is not None
+    assert done.fetched == 1
+    assert (root / "big.nc").read_bytes() == b"b" * 500
+    assert _tree_state(root) == before
+    assert (root / WALK_STATE).read_bytes() == state
+    assert hub.snapshot_marker(root).read_bytes() == marker
+
+
 def test_a_live_run_fetches_nothing_without_eager(
     world, monkeypatch: pytest.MonkeyPatch
 ) -> None:
