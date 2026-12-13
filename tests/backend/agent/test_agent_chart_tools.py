@@ -696,7 +696,7 @@ def test_place_charts_no_longer_accepts_a_map_target() -> None:
     schema = charts_tools.toolset.tools["place_charts"].tool_def.parameters_json_schema
 
     assert "map" not in schema["properties"]
-    assert set(schema["properties"]) == {"items", "network", "run", "compare"}
+    assert set(schema["properties"]) == {"items", "network", "run", "compare", "inputs"}
 
 
 _FILE_DEFINITION = {"source": "grid", "query": {}, "files": ["cutouts/wind.nc"]}

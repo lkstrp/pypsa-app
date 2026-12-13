@@ -16,6 +16,8 @@ const refOf = (desc: TabDescriptor): TabRef | null => {
       return { kind: "network", id: desc.path }
     case "run":
       return { kind: "run", id: desc.runId }
+    case "inputs":
+      return { kind: "inputs", id: desc.run }
   }
 }
 

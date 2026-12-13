@@ -41,6 +41,12 @@ interface Sample {
 }
 
 const SAMPLES: Record<keyof typeof KINDS, Sample> = {
+  inputs: {
+    desc: { kind: "inputs", run: "eu-sector-myopic", projectId: "p1" },
+    id: "eu-sector-myopic",
+    entities: [{ kind: "inputs", run: "eu-sector-myopic", projectId: "p1" }],
+    idKind: false,
+  },
   map: {
     desc: { kind: "map", projectId: "p1", mapId: "m1" },
     id: "m1",
@@ -453,12 +459,12 @@ describe("explorer contract", () => {
 
   beforeEach(() => useDialogStore.setState({ open: null }))
 
-  it("sorts the explorer kinds Reports, Networks, Runs, Maps by order", () => {
+  it("sorts the explorer kinds Reports, Networks, Inputs, Runs, Maps by order", () => {
     const explorers = Object.values(KINDS)
       .map((k) => ("explorer" in k ? (k.explorer as ExplorerKind<unknown>) : null))
       .filter((e): e is ExplorerKind<unknown> => !!e)
       .sort((a, b) => a.order - b.order)
-    expect(explorers.map((e) => e.label)).toEqual(["Reports", "Networks", "Runs", "Maps"])
+    expect(explorers.map((e) => e.label)).toEqual(["Reports", "Networks", "Inputs", "Runs", "Maps"])
   })
 
   describe("reports", () => {
