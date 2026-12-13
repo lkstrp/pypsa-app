@@ -86,10 +86,10 @@ def capture_config_snapshot(
         try:
             local = resolve_workdir_file(project, configfile)
             return local.read_text()
-        except UnicodeError:
-            return None
-        except (NotFoundError, ForbiddenError, OSError):
+        except (NotFoundError, FileNotFoundError):
             pass
+        except (ForbiddenError, OSError, UnicodeError):
+            return None
     return fetch_config_snapshot(workflow_url, configfile, ref)
 
 

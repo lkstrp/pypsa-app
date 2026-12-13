@@ -232,3 +232,18 @@ def test_a_non_utf8_workdir_config_records_no_remote_copy(tmp_path: Path) -> Non
 
     # The local file is what runs, so a remote copy would misreport its config.
     assert capture_config_snapshot(project, WORKFLOW, CONFIGFILE, None) is None
+
+
+@respx.mock
+def test_an_unreadable_workdir_config_records_no_remote_copy(tmp_path: Path) -> None:
+    project = Project(name="p", path=str(tmp_path))
+    (tmp_path / CONFIGFILE).parent.mkdir(parents=True)
+    (tmp_path / CONFIGFILE).write_text("a: 1\n")
+    (tmp_path / CONFIGFILE).chmod(0)
+    respx.get(RAW_URL).mock(return_value=httpx.Response(200, text=CONFIG_BODY))
+
+    # Only a missing file falls back to the remote copy.
+    try:
+        assert capture_config_snapshot(project, WORKFLOW, CONFIGFILE, None) is None
+    finally:
+        (tmp_path / CONFIGFILE).chmod(0o644)
