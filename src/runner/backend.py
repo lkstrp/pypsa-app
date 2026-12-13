@@ -530,6 +530,9 @@ class ShellBackend:
                 break
         if alive:
             await self._transport.terminate(job_id, workdir, force=True)
+        else:
+            # The soft stop's readback may predate work the run started late.
+            await self._transport.confirm_stopped(job_id, workdir)
 
         # The marker, not liveness, reads `exited`, so a heartbeat cannot revive it.
         await self._transport.write_file(

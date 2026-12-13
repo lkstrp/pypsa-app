@@ -379,7 +379,7 @@ async def test_soft_terminate_stays_within_the_cancel_budget(
     term_proof_group: subprocess.Popen[bytes],
 ) -> None:
     sleep = shim_dir / "sleep"
-    sleep.write_text(f"#!/bin/sh\necho \"sleep $*\" >> {shim_dir / 'calls.log'}\n")
+    sleep.write_text(f'#!/bin/sh\necho "sleep $*" >> {shim_dir / "calls.log"}\n')
     sleep.chmod(0o755)
     transport = make_transport()
     await transport.write_file(
@@ -449,3 +449,22 @@ async def test_forced_terminate_reports_a_group_that_outlives_kill(
     # A member stuck in D state survives the KILL: the stop is unconfirmed.
     with pytest.raises(TransportError):
         await transport.terminate(JOB_ID, str(workdir), force=True)
+
+
+async def test_cancel_reads_the_queue_after_the_group_is_gone(
+    make_transport: Callable[..., SlurmSshTransport],
+    workdir: Path,
+    shim_dir: Path,
+    live_group: subprocess.Popen[bytes],
+) -> None:
+    transport = make_transport()
+    await transport.write_file(
+        str(control.control_file(str(workdir), JOB_ID, "pid")), str(live_group.pid)
+    )
+    await _record_runs(transport, workdir, JOB_ID, RUN_UUID)
+    # Empty first read; a submission in flight lands right after it.
+    (shim_dir / "squeue.late").write_text(f"12346 PENDING {RUN_UUID}\n")
+
+    await _running_shell(transport).cancel(JOB_ID, str(workdir))
+
+    assert (shim_dir / "squeue.txt").read_text() == ""

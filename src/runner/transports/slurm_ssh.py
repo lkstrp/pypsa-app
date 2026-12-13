@@ -417,18 +417,39 @@ class SlurmSshTransport(Transport):
         for a forced call the group, outlive the readback rounds: the cancel
         cannot be confirmed then.
         """
+        return await self._readback(
+            job_id, workdir, signal_name="KILL" if force else "TERM"
+        )
+
+    async def confirm_stopped(self, job_id: str, workdir: str) -> None:
+        """Cancel the allocations a gone group left behind, until none is left.
+
+        A soft `terminate`'s one read may predate a submission still in
+        flight, so once the group is gone the queue is read back again.
+        """
+        await self._readback(job_id, workdir, signal_name=None)
+
+    async def _readback(
+        self, job_id: str, workdir: str, *, signal_name: str | None
+    ) -> bool:
+        """`terminate`'s script, signalling the group with `signal_name` first."""
         pid_path = await self._remote(
             str(control.control_file(workdir, job_id, control.PID_FILE))
         )
         runs = await self._slurm_runs(workdir, job_id)
         user = self._user()
-        signal_name = "KILL" if force else "TERM"
+        force = signal_name == "KILL"
+        signal = (
+            f'[ -n "$pid" ] && kill -{signal_name} -- -"$pid" 2>/dev/null && hit=0; '
+            if signal_name
+            else ""
+        )
         # Only the forced call waits out the group. A soft one runs inside the
         # backend's cancel budget, so it reads once while the group lives and
         # leaves the wait to its `is_alive` polls and the forced readback; a
         # failed read must not keep that caller from escalating to the KILL.
         group_gone = '[ -z "$live" ] && ' if force else ""
-        soft_stop = "" if force else '[ -n "$live" ] && break; '
+        soft_stop = '[ -n "$live" ] && break; ' if signal_name == "TERM" else ""
         # A sent KILL does not prove the group gone: a member in D state outlives it.
         group_outlived = (
             '[ -n "$live" ] && { echo process group "$pid" outlived the KILL; '
@@ -438,7 +459,7 @@ class SlurmSshTransport(Transport):
         )
         result = await self._session.run(
             f"pid=$(cat {shlex.quote(pid_path)} 2>/dev/null); hit=1; "
-            f'[ -n "$pid" ] && kill -{signal_name} -- -"$pid" 2>/dev/null && hit=0; '
+            f"{signal}"
             # Only the allocations this run named: a later run in the same mirror
             # shares its WorkDir and must outlive a retried stop of this one.
             f"n=\" $(sort -u {runs} 2>/dev/null | tr '\\n' ' ')\"; i=0; "
