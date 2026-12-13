@@ -48,7 +48,7 @@ def resolve_window(
             msg = "window must be [west, south, east, north] west<east, south<north"
             raise UnprocessableError(msg)
         return Frame((west, south, east, north))
-    features = read_vector(local_path(locals_, window.file))
+    features = read_vector(local_path(locals_, window.file), name=window.file)
     if window.property is not None and window.values is not None:
         if window.property not in features.columns:
             msg = (
@@ -58,6 +58,8 @@ def resolve_window(
             raise UnprocessableError(msg)
         wanted = {str(v) for v in window.values}
         features = features[features[window.property].astype(str).isin(wanted)]
+    # Null or empty shapes have NaN bounds, so they cannot frame a window.
+    features = features[~(features.geometry.isna() | features.geometry.is_empty)]
     if features.empty:
         msg = f"window selects no features of {window.file}"
         raise UnprocessableError(msg)

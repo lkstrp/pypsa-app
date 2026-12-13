@@ -20,6 +20,7 @@ const row = (extra: Partial<LayerRowModel> = {}): LayerRowModel => ({
   hidden: false,
   status: "ok",
   stateText: null,
+  stateError: false,
   opacity: 0.8,
   legend: { name: "Wind speed", unit: "m/s", scale: null, hint: null },
   instance: {
@@ -35,7 +36,15 @@ const row = (extra: Partial<LayerRowModel> = {}): LayerRowModel => ({
 const ready: LayerState<unknown> = {
   kind: "ready",
   hash: "new",
-  data: { data: { kind: "grid", values: [[1, 9]], x: [0, 1], y: [0], bbox: [0, 0, 1, 1] } },
+  data: {
+    data: {
+      kind: "grid",
+      values: [[1, 9]],
+      x: [0, 1],
+      y: [0],
+      bbox: [0, 0, 1, 1],
+    },
+  },
 }
 
 const spec = (): MapSpec =>
@@ -106,7 +115,14 @@ describe("LayerSheet", () => {
 
   it("resets params to the new type's defaults on a type change", async () => {
     vi.spyOn(LAYER_TYPES, "typesFor").mockReturnValue(["grid", "geometry"])
-    setup(row({ instance: { ...row().instance, params: { ...gridParams, query: { band: 4 } } } }))
+    setup(
+      row({
+        instance: {
+          ...row().instance,
+          params: { ...gridParams, query: { band: 4 } },
+        },
+      }),
+    )
     await userEvent.click(screen.getByRole("tab", { name: "Data" }))
     await userEvent.click(screen.getByRole("combobox", { name: "Layer type" }))
     await userEvent.click(await screen.findByRole("option", { name: "Geometry" }))
@@ -125,11 +141,17 @@ describe("LayerSheet", () => {
   })
 
   it("offers Repair for a missing source and opens the picker on it", async () => {
-    setup(row({ status: "missing" }), { kind: "missing", path: "data/wind.tif" })
+    setup(row({ status: "missing" }), {
+      kind: "missing",
+      path: "data/wind.tif",
+    })
     await userEvent.click(screen.getByRole("tab", { name: "Data" }))
     expect(screen.getByText("Source missing")).toBeInTheDocument()
     await userEvent.click(screen.getByRole("button", { name: "Repair…" }))
-    expect(useMapUiStore.getState().byMap.m1?.picker).toEqual({ mode: "repair", layerId: "l1" })
+    expect(useMapUiStore.getState().byMap.m1?.picker).toEqual({
+      mode: "repair",
+      layerId: "l1",
+    })
   })
 
   it("keeps the controls after the params fail to render", () => {
@@ -152,10 +174,44 @@ describe("LayerSheet", () => {
   it("is read-only for a viewer", async () => {
     doc.editable = false
     setup(row({ status: "changed" }))
-    expect(screen.getByLabelText("Band").closest("[inert]")).not.toBeNull()
+    expect(screen.getByLabelText("Band")).toBeDisabled()
+    expect(screen.getByRole("slider")).toBeDisabled()
+    expect(screen.getByText("Wind speed")).toBeInTheDocument()
     await userEvent.click(screen.getByRole("tab", { name: "Data" }))
     expect(screen.getByText("data/wind.tif")).toBeInTheDocument()
     expect(screen.queryByRole("button", { name: "Mark as seen" })).not.toBeInTheDocument()
     expect(screen.getByRole("combobox", { name: "Layer type" })).toBeDisabled()
+  })
+
+  it("shows the render error in the Source section", async () => {
+    setup(row({ stateText: "Unknown column 'p_nom'" }))
+    await userEvent.click(screen.getByRole("tab", { name: "Data" }))
+    expect(screen.getByText("Unknown column 'p_nom'")).toBeInTheDocument()
+  })
+
+  it("keeps the Band input focused while the edited band loads", async () => {
+    const view = setup()
+    await userEvent.type(screen.getByLabelText("Band"), "1")
+    expect(doc.update).toHaveBeenCalled()
+    // A new band is a new render query key, so the layer goes pending.
+    view.rerender(
+      <LayerSheet mapId="m1" row={row()} state={{ kind: "pending" }} onClose={vi.fn()} />,
+    )
+    expect(screen.getByLabelText("Band")).toHaveFocus()
+  })
+
+  it("colours a failure destructive and a file still arriving muted", async () => {
+    const view = setup(row({ stateText: "Unknown column 'p_nom'", stateError: true }))
+    await userEvent.click(screen.getByRole("tab", { name: "Data" }))
+    expect(screen.getByText("Unknown column 'p_nom'")).toHaveClass("text-destructive")
+    view.rerender(
+      <LayerSheet
+        mapId="m1"
+        row={row({ stateText: "Fetching x to the hub", stateError: false })}
+        state={ready}
+        onClose={vi.fn()}
+      />,
+    )
+    expect(screen.getByText("Fetching x to the hub")).not.toHaveClass("text-destructive")
   })
 })

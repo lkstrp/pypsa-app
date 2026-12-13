@@ -138,18 +138,22 @@ class TestTransportUsage:
         await transport.usage("job", str(workdir))
         assert self._calls(shim_dir) == 3
 
-    async def test_a_failed_sacct_raises_rather_than_answering_nothing(
+    @pytest.mark.parametrize("final", [False, True])
+    async def test_a_failed_sacct_raises(
         self,
         make_transport: Callable[..., SlurmSshTransport],
         workdir: Path,
         shim_dir: Path,
+        *,
+        final: bool,
     ) -> None:
         transport = make_transport()
         await self._mirror(transport, workdir)
         (shim_dir / "sacct.fail").write_text("")
 
         with pytest.raises(TransportError, match="sacct failed"):
-            await transport.usage("job", str(workdir), final=True)
+            await transport.usage("job", str(workdir), final=final)
+        assert "job" not in transport._usage_memo
 
     async def test_a_run_without_a_launch_marker_answers_nothing(
         self,

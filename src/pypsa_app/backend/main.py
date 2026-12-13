@@ -32,6 +32,7 @@ from pypsa_app.backend.api.routes import (
     maps,
     me,
     models,
+    project_files,
     project_members,
     project_networks,
     projects,
@@ -42,6 +43,7 @@ from pypsa_app.backend.api.routes import (
 )
 from pypsa_app.backend.api.routes import settings as settings_routes
 from pypsa_app.backend.database import new_session
+from pypsa_app.backend.filehost.listener import configured_origin
 from pypsa_app.backend.observability.bootstrap import bootstrap
 from pypsa_app.backend.observability.correlation import RequestIdMiddleware
 from pypsa_app.backend.observability.health import check_health
@@ -114,6 +116,11 @@ def _include_routers(app: FastAPI, settings: Settings) -> None:
         tags=["projects"],
     )
     api.include_router(
+        project_files.router,
+        prefix=f"{API_V1_PREFIX}/projects",
+        tags=["projects"],
+    )
+    api.include_router(
         project_members.router,
         prefix=f"{API_V1_PREFIX}/projects",
         tags=["projects"],
@@ -180,10 +187,12 @@ def create_app(
     settings: Settings | None = None,
     *,
     worker_factory: Callable[..., object] | None = None,
+    serve_file_host: bool = True,
 ) -> FastAPI:
     """Assemble the application, installing the given settings if any.
 
     ``worker_factory`` builds the local in-process worker, `Worker` when None.
+    ``serve_file_host`` False skips the file-host listener, so tests bind no port.
     """
     if settings is not None:
         install(settings)
@@ -213,6 +222,10 @@ def create_app(
     app.state.worker = None
     app.state.worker_task = None
     app.state.job_nudge = None
+    # The lifespan replaces the origin with the bound one when it serves.
+    app.state.serve_file_host = serve_file_host
+    app.state.file_host = None
+    app.state.file_host_origin = configured_origin(settings)
     boot.install_health_probes(app)
     _fold_openapi_pairs(app)
 

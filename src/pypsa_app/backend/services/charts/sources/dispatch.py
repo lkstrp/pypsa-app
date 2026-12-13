@@ -617,7 +617,7 @@ class DispatchSource:
 
     def lint(self, definition: DispatchChart, payload: ChartPayload) -> ChartLint:  # noqa: ARG002
         """What the payload draws, counted as its kind."""
-        return table_lint(payload)
+        return table_lint(payload, named=True)
 
     def check(self, definition: DispatchChart) -> None:
         """No rule beyond the variant's own."""

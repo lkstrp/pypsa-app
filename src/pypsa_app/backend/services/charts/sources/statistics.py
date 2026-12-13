@@ -373,7 +373,7 @@ class StatisticsSource:
 
     def lint(self, definition: StatisticsChart, payload: ChartPayload) -> ChartLint:
         """What the payload draws, counted as its kind."""
-        return table_lint(payload, definition.facet)
+        return table_lint(payload, definition.facet, named=definition.form != "heatmap")
 
     def check(self, definition: StatisticsChart) -> None:
         """Refuse a facet that is no dimension to split by."""

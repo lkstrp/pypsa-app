@@ -1,11 +1,12 @@
 /** A map document's tab: its layers stacked, bottom-first, over the shared basemap. */
-import { useEffect, useRef } from "react"
-import { sameViewport, type Viewport } from "@/components/map"
+import { useEffect, useRef, useState } from "react"
+import { sameViewport, type Bounds, type Viewport } from "@/components/map"
 import { Button } from "@/components/ui/button"
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty"
 import { Spinner } from "@/components/ui/spinner"
+import { isNotFound } from "@/lib/api/errors"
 import { useMap } from "@/lib/api/queries"
-import { useDescriptor, useTabField } from "@/workspace"
+import { useDescriptor, useTabEntry, useTabField } from "@/workspace"
 import { useMapDoc } from "./doc"
 import { AddLayerPicker } from "./AddLayerPicker"
 import { EmptyMap } from "./EmptyMap"
@@ -13,21 +14,37 @@ import { LayerSheet } from "./LayerSheet"
 import { LegendCard } from "./LegendCard"
 import { MapStage } from "./MapStage"
 import { showInTables } from "./show-in-tables"
-import { expandLegend, useHasLayersView, useMapUi } from "./ui"
+import {
+  expandLegend,
+  useHasLayersView,
+  useIsPickerHost,
+  PickerHostContext,
+  useMapUi,
+  useRegisterTabHost,
+} from "./ui"
 import { useMapLayers } from "./use-map-layers"
 
 export default function MapTab() {
   const { projectId, mapId } = useDescriptor("map")
-  const { error, isPending, refetch } = useMap(mapId, { throwOnError: false })
+  const { error, isPending, refetch } = useMap(mapId, { throwOnError: isNotFound })
   const { spec, editable, update } = useMapDoc(mapId)
   const { openPicker, sheet, legend, setSheet, setLegend } = useMapUi(mapId)
   const hasLayersView = useHasLayersView(mapId)
+  const { groupId } = useTabEntry()
+  useRegisterTabHost(mapId, groupId)
+  const hostsPicker = useIsPickerHost(mapId, groupId)
   const addButton = useRef<HTMLButtonElement>(null)
   const [cam, setCam] = useTabField("cam")
   // The engine's first report is its own fit, never a user move.
   const reported = useRef(false)
 
-  const { map, rows, states } = useMapLayers(spec, projectId, editable ? update : undefined)
+  const [viewBounds, setViewBounds] = useState<Bounds | null>(null)
+  const { map, rows, states } = useMapLayers(
+    spec,
+    projectId,
+    editable ? update : undefined,
+    viewBounds,
+  )
   const selected = map.selection.selection.active
   const selectedRow = rows.find((r) => r.id === selected)
   // A newly selected layer (a canvas pick or a row click) shows its legend card expanded.
@@ -51,8 +68,9 @@ export default function MapTab() {
   }
 
   const given = cam ?? spec.camera ?? null
-  const onViewport = (view: Viewport) => {
+  const onViewport = (view: Viewport, bounds: Bounds | null) => {
     setCam(view)
+    setViewBounds(bounds)
     const first = !reported.current
     reported.current = true
     // A report equal to the viewport we passed is the engine landing on it, not a user move.
@@ -81,7 +99,7 @@ export default function MapTab() {
     ) : undefined
 
   return (
-    <>
+    <PickerHostContext.Provider value={groupId}>
       <div className="@container absolute inset-0 flex">
         <div className="relative min-w-0 flex-1">
           <MapStage
@@ -96,7 +114,10 @@ export default function MapTab() {
             onShowSheet={selectedRow && !sheetOpen ? () => setSheet(true) : undefined}
             legendCard={legendCard}
             emptyState={
-              <EmptyMap buttonRef={addButton} onAdd={() => openPicker({ mode: "add" })} />
+              <EmptyMap
+                buttonRef={addButton}
+                onAdd={editable ? () => openPicker({ mode: "add", host: groupId }) : undefined}
+              />
             }
           />
         </div>
@@ -118,7 +139,9 @@ export default function MapTab() {
         )}
       </div>
       {/* The Layers view hosts the picker when it is mounted; with the sidebar collapsed the tab does. */}
-      {!hasLayersView && <AddLayerPicker projectId={projectId} mapId={mapId} anchor={addButton} />}
-    </>
+      {editable && !hasLayersView && hostsPicker && (
+        <AddLayerPicker projectId={projectId} mapId={mapId} anchor={addButton} />
+      )}
+    </PickerHostContext.Provider>
   )
 }

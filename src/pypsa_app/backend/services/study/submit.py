@@ -75,7 +75,9 @@ async def submit_bundle(
     if require_review and (refusal := review_refusal(study)) is not None:
         raise UnprocessableError(refusal)
     bundle = gated.bundle
-    spec = build_run_spec(project_dir(project), gated.profile, bundle)
+    spec = build_run_spec(
+        project_dir(project), gated.profile, bundle, gated.reference_config
+    )
 
     run_id = uuid.uuid4()
     study_run_config_file(project, session.id, run_id).write_text(spec.config_text)

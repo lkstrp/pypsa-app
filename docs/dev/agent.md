@@ -162,7 +162,15 @@ preset, a figure from a CSV under `analysis/` with its table chart, or a table o
 the user inputs as question drafts for `ask`; `get_topic_approach` returns the model's side
 (methods, defaults, questions, Approach, Trade-offs, Limitations); `find_runs` lists the bound
 model's configs with their runs, ranked by the quantities a topic needs, solved first, and says
-whether the project holds a run's files.
+where a run's files are (`files_in`): `project` when the project holds them, else `instance`
+when, in local mode, `<data dir>/registered-runs/<model id>/` holds them, a folder laid out as
+the model checkout (`results/<run>/networks/solved_<year>.nc` with its `.record` beside it,
+`resources/<run>/...`) that no project writes. A file counts when it has the size the run entry
+states. `attach_run` (exec family) brings such a run into the project as clones at the same
+paths: each solved file after its record, so the record stays current and nothing converts, and
+the input files of `get_input_figures` that the folder holds. A solved file the folder holds
+without its record is converted in the project, so its charts wait for that. The run's networks
+then list in the project and every chart reads them there.
 
 A method card may name a `script`, a Python file beside the general card (plain file name,
 `^[a-z][a-z0-9_]*\.py$`) that computes the method's answer. It uses numpy and the standard

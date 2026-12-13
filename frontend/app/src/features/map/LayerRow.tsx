@@ -73,6 +73,8 @@ export function LayerRow({
     enabled: !!edit,
   })
   const Icon = TYPE_ICONS[row.type] ?? Shapes
+  // Missing and changed rows use their mark, any other state is written out.
+  const showState = !!row.stateText && row.status === "ok"
   const muted = row.hidden || row.status === "missing" || !!row.note
 
   const status =
@@ -132,7 +134,13 @@ export function LayerRow({
       <Row
         active={selected}
         onClick={onSelect}
-        className={cn("pl-1", muted && "text-muted-foreground")}
+        className={cn(
+          "pl-1",
+          muted && "text-muted-foreground",
+          // With a second line the icons sit on the title line (20px), not the block's middle.
+          showState &&
+            "items-start [&>[data-slot=item-actions]]:h-5 [&>[data-slot=item-media]]:h-5 [&>[data-slot=row-leading]]:h-5 [&>[data-slot=row-leading]]:items-center",
+        )}
         leading={
           edit ? (
             <button
@@ -154,6 +162,16 @@ export function LayerRow({
           ) : undefined
         }
         icon={<Icon className="size-4" />}
+        subtitle={
+          showState ? (
+            <span
+              title={row.stateText ?? undefined}
+              className={cn("block truncate", row.stateError && "text-destructive")}
+            >
+              {row.stateText}
+            </span>
+          ) : undefined
+        }
         label={
           renaming && edit ? (
             <RenameInput

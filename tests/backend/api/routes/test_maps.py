@@ -13,6 +13,7 @@ from pypsa_app.backend.models import Project, ProjectRole
 from pypsa_app.backend.workdir.paths import project_dir
 from tests.backend.services.charts.inputs import write_project_grid
 from tests.support.door import add_pypsa_eur_run
+from tests.support.maps import map_layer_json
 from tests.support.networks import add_record_network, dispatch_network, solved
 from tests.support.users import (
     add_member,
@@ -39,16 +40,7 @@ def project(db: Session) -> Project:
 
 
 def grid_layer(id_: str = "l1", **over: Any) -> dict[str, Any]:
-    return {
-        "id": id_,
-        "type": "grid",
-        "name": None,
-        "source": {"kind": "file", "path": "data/era5.nc", "hash": None},
-        "params": {"form": "cells", "query": {"variable": "t2m"}},
-        "visible": True,
-        "opacity": None,
-        **over,
-    }
+    return {**map_layer_json(id_=id_), **over}
 
 
 def spec_of(*layers: dict[str, Any]) -> dict[str, Any]:
@@ -296,6 +288,7 @@ def test_sources_list_networks_and_workdir_files(
 ) -> None:
     write_project_grid(project, "data/wind.nc")
     write_project_grid(project, "runs/out/solar.nc")
+    (project_dir(project) / "data" / "regions.json").write_text("{}")
     (project_dir(project) / "data" / "notes.csv").write_text("a,b\n")
     add_record_network(project, "networks/a.record", solved(dispatch_network()))
 
@@ -306,6 +299,7 @@ def test_sources_list_networks_and_workdir_files(
     assert [n["path"] for n in body["networks"]] == ["networks/a.record"]
     assert body["run_files"] == []
     assert body["project_files"] == [
+        {"path": "data/regions.json", "name": "regions.json"},
         {"path": "data/wind.nc", "name": "wind.nc"},
         {"path": "runs/out/solar.nc", "name": "solar.nc"},
     ]

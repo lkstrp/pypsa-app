@@ -34,11 +34,16 @@ from pypsa_app.backend.settings import current, install_overrides
 _REPO_ROOT = Path(__file__).resolve().parent.parent
 _ALEMBIC_INI = _REPO_ROOT / "alembic.ini"
 # Dummy bucket, as server mode requires one nothing connects to.
-_DUMMY_BUCKET = {
+_DUMMY_BUCKET: dict[str, object] = {
     "store_bucket_endpoint": "http://bucket.invalid:3900",
     "store_bucket_name": "dummy",
     "store_bucket_access_key_id": "dummy",
     "store_bucket_secret_access_key": "dummy",
+    "base_url": "https://app.example.invalid",
+    "file_host_url": "https://usercontent.example.net",
+    "file_host_keys": [
+        {"kid": "dummy", "secret": "dummy-migration-secret-0123456789abcdef"}
+    ],
 }
 _DEFAULT_VERSIONS_DIR = _REPO_ROOT / "src/pypsa_app/backend/alembic/versions"
 

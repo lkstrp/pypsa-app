@@ -102,3 +102,37 @@ export async function cloneFixtureWorkflow(
     )
     .toBe("ready")
 }
+
+/** Upload a file into the project workdir through the (unchanged) upload route. Needs a workflow checkout. */
+export async function uploadWorkdirFile(
+  request: APIRequestContext,
+  projectId: string,
+  workdirPath: string,
+  content: Buffer,
+  mimeType = "application/octet-stream",
+): Promise<void> {
+  const response = await request.post(`/api/v1/projects/${projectId}/workdir/files`, {
+    multipart: {
+      path: workdirPath,
+      file: { name: path.basename(workdirPath), mimeType, buffer: content },
+    },
+  })
+  expect(response.status(), await response.text()).toBe(201)
+}
+
+/** Mint one file-host URL for a current-state project file through the batch endpoint. */
+export async function mintFileLink(
+  request: APIRequestContext,
+  projectId: string,
+  filePath: string,
+  as: "inline" | "download" | "text" | "zip",
+): Promise<string> {
+  const response = await request.post(`/api/v1/projects/${projectId}/files/links`, {
+    data: { items: [{ path: filePath, at: "", as }] },
+  })
+  expect(response.status(), await response.text()).toBe(200)
+  const { items } = (await response.json()) as { items: { url?: string; code?: string }[] }
+  const url = items[0]?.url
+  if (!url) throw new Error(`mint of ${filePath} failed: ${JSON.stringify(items[0])}`)
+  return url
+}

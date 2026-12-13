@@ -221,6 +221,10 @@ class Bucket:
         for part in chunks.parts:
             yield from self._iter_object(_key(part.hash))
 
+    def iter_part(self, part: Part) -> Iterator[bytes]:
+        """The bytes of one stored part of a chunked blob."""
+        yield from self._iter_object(_key(part.hash))
+
     def _iter_object(self, key: str) -> Iterator[bytes]:
         try:
             body = self._client.get_object(Bucket=self.name, Key=key)["Body"]
@@ -249,7 +253,8 @@ class Bucket:
     def presign_put(self, digest: str) -> str:
         """A PUT URL that signs ``x-amz-checksum-sha256`` over ``digest``.
 
-        The bucket refuses a body whose sha256 is not ``digest``.
+        The checksum is signed, but not every provider enforces it (#1257), so a
+        stored body may not hash to ``digest``.
         """
         checksum = base64.b64encode(bytes.fromhex(digest)).decode()
         return self._presign("put_object", digest, ChecksumSHA256=checksum)

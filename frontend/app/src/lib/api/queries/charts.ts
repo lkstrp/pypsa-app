@@ -3,7 +3,7 @@ import { queryOptions, useQuery } from "@tanstack/react-query"
 import { api, unwrapSchema } from "../client"
 import { ApiError } from "../errors"
 import type { ChartDefinition, ChartRenderResponse } from "../types"
-import type { DoorErrorBody } from "../workdir-download"
+import type { DoorErrorBody } from "../project-files"
 import { gated, type ReadOptions } from "./shared"
 
 export const chartKeys = {

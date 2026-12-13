@@ -74,6 +74,9 @@
   "points": 1,
   "series": null,
   "series_count": 1,
+  "series_names": [
+   "total"
+  ],
   "unit": "t_co2",
   "x": "carrier"
  },
