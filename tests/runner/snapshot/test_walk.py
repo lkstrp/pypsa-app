@@ -479,3 +479,26 @@ def test_a_link_to_a_tier_link_counts_through_a_linked_root(tmp_path: Path) -> N
         "data",
         "out",
     }
+
+
+def test_repro_lazy_link_through_a_guest_pseudo_link(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    work, tier = tmp_path / "work", tmp_path / "tier"
+    blob = put(tier, f"objects/{sha(b'p')[:2]}/{sha(b'p')}", b"p")
+    target = f"../tier/objects/{sha(b'p')[:2]}/{sha(b'p')}"
+    pseudo = {put(work, "data", target.encode()): target}
+    monkeypatch.setattr(walk_mod, "guest_symlink_target", lambda p: pseudo.get(p))
+    real = walk_mod.raw_link_target
+    monkeypatch.setattr(
+        walk_mod, "raw_link_target", lambda p, st=None: pseudo.get(p) or real(p, st)
+    )
+    (work / "out").symlink_to("data")
+    first = walk(work, tier)
+    assert [e.path for e in first.entries] == ["out"], first.skipped
+    blob.unlink()
+
+    result = walk(work, tier)
+
+    assert by_path(result.files) == {"data": sha(b"p")}
+    assert [e.path for e in result.entries] == ["out"], result.skipped

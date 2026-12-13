@@ -330,15 +330,16 @@ def _stored_target(raw_target: str, final: Path, real_parent: str) -> str:
 
 
 def _ends_in_tier(path: Path, objects: Path) -> bool:
-    """Whether the link chain from `path` ends at a tier object, giving up on a cycle
-    or after `_MAX_HOPS` links."""
+    """Whether the chain of real or guest pseudo-symlinks from `path` ends at a tier
+    object, giving up on a cycle or after `_MAX_HOPS` links."""
     seen: set[Path] = set()
     for _ in range(_MAX_HOPS):
-        if path in seen or not path.is_symlink():
+        text = None if path in seen else _link_text(path)
+        if text is None:
             return False
         seen.add(path)
         try:
-            path = _lexical_target(path, str(path.readlink()))
+            path = _lexical_target(path, text)
         except OSError:
             return False
         if _tier_digest(path, objects) is not None:
