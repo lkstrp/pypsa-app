@@ -477,6 +477,25 @@ class TestCreate:
 
         assert transport.files == {}
 
+    async def test_undecodable_app_dir_configfile_raises_launch_error(
+        self, tmp_path: Path
+    ) -> None:
+        """A non-UTF-8 study config is refused, never staged with its bytes
+        replaced."""
+        transport = FakeTransport(live_on_spawn=True)
+        transport.responses["rev-parse HEAD"] = CommandResult(0, "deadbeef\n", "")
+        transport.responses["status --porcelain"] = CommandResult(0, "", "")
+        source = _write_hub_config(tmp_path, b"a: \xe9\n")
+        backend = ShellBackend(transport, _config())
+
+        with pytest.raises(LaunchError):
+            await backend.create(
+                JOB_ID, JobCreate(workdir_path=str(tmp_path), configfile=source)
+            )
+
+        staged = control.control_file(str(tmp_path), JOB_ID, control.CONFIG_FILE)
+        assert str(staged) not in transport.files
+
     async def test_directory_app_dir_configfile_raises_launch_error(
         self, tmp_path: Path
     ) -> None:

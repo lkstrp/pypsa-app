@@ -361,7 +361,12 @@ class ShellBackend:
         data = await asyncio.to_thread(
             _read_app_file, workdir, configfile, _MAX_TAIL_LIMIT
         )
-        text = data.decode("utf-8", errors="replace")
+        try:
+            text = data.decode("utf-8")
+        except UnicodeDecodeError as exc:
+            # A replaced byte would run a value the user never wrote.
+            msg = f"configfile is not valid UTF-8: {configfile}"
+            raise LaunchError(msg) from exc
         staged = control.control_file(workdir, job_id, control.CONFIG_FILE)
         await self._transport.write_file(str(staged), text)
         return str(staged.relative_to(workdir))
