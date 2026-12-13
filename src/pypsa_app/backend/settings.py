@@ -494,8 +494,9 @@ class Settings(BaseSettings):
         description=(
             "Public URL of the file host, which serves project files from "
             "its own site. Subdomains of its host carry one piece of content "
-            "each. Required in server mode, and must sit on another "
-            "registrable domain than BASE_URL."
+            "each. Required in server mode, where it must be https (http "
+            "only for a loopback host) and sit on another registrable "
+            "domain than BASE_URL."
         ),
         json_schema_extra={
             "scope": "both",
@@ -1771,12 +1772,17 @@ class Settings(BaseSettings):
     def _check_https_urls(self) -> None:
         """Accept an https URL, or http for a loopback host, as the plugin does.
 
-        The feedback sink gets the same rule since the relay sends it a bearer.
+        The feedback sink gets the same rule since the relay sends it a bearer,
+        and so does a server's file host, whose URLs carry signed grants. A
+        local file host on a LAN bind may stay plain http.
         """
-        for name, url in (
+        urls = [
             ("UPSTREAM_URL", self.upstream_url),
             ("FEEDBACK_SINK", self.feedback_sink),
-        ):
+        ]
+        if not self.is_local:
+            urls.append(("FILE_HOST_URL", self.file_host_url))
+        for name, url in urls:
             if not url:
                 continue
             parsed = urllib.parse.urlparse(url)

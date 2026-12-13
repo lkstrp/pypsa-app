@@ -576,6 +576,19 @@ def test_file_host_on_another_site_passes(base_url: str, file_host_url: str) -> 
     assert s.file_host_port == 8001
 
 
+@pytest.mark.parametrize(
+    "file_host_url", ["http://files.example.net", "ftp://files.example.net"]
+)
+def test_server_file_host_needs_https_unless_loopback(file_host_url: str) -> None:
+    with pytest.raises(ValueError, match=r"FILE_HOST_URL .* must be an https://"):
+        Settings(**server_kwargs(file_host_url=file_host_url))
+
+
+def test_local_file_host_may_be_plain_http_on_a_lan() -> None:
+    s = Settings(bind_host="0.0.0.0", file_host_url="http://192.168.1.5:8001")
+    assert s.file_host_url == "http://192.168.1.5:8001"
+
+
 def test_local_wildcard_bind_without_a_file_host_url_is_refused() -> None:
     with pytest.raises(ValueError, match="FILE_HOST_URL"):
         Settings(bind_host="0.0.0.0")
