@@ -1,4 +1,4 @@
-"""0091 stamps fired run monitors with their study run's verdict time."""
+"""0093 stamps fired run monitors with their study run's verdict time."""
 
 from datetime import timedelta
 
@@ -14,10 +14,10 @@ from tests.support.study import study_for
 from tests.support.users import add_project, add_user
 
 
-def test_0091_marks_fired_run_monitors_as_seeing_the_current_verdict(
+def test_0093_marks_fired_run_monitors_as_seeing_the_current_verdict(
     db_engine: Engine,
 ) -> None:
-    command.upgrade(migrations._config(), "0090")
+    command.upgrade(migrations._config(), "0092")
     fired_at = utcnow().replace(microsecond=0)
     verdict_at = fired_at + timedelta(seconds=5)
     with new_session() as db:

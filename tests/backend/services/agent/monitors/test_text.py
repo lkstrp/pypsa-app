@@ -9,7 +9,9 @@ from datetime import timedelta
 from typing import TYPE_CHECKING, Any
 
 import pytest
-from sqlalchemy import func, select
+from sqlalchemy import event, func, select
+from sqlalchemy.orm import ORMExecuteState
+from sqlalchemy.orm import Session as OrmSession
 
 from tests.backend.services.agent.monitors.helpers import _fired_run_monitor, _monitor
 
@@ -969,7 +971,7 @@ async def test_a_rewrite_rendered_before_the_sweep_is_not_delivered_twice(
 
 
 async def test_a_rewrite_landing_after_the_rearm_scan_marks_the_armed_twin(
-    db: Session, monkeypatch: pytest.MonkeyPatch
+    db: Session,
 ) -> None:
     first, row, session = _fired_on_provisional(db)
     await evaluate_monitors(MemorySessionLog())
@@ -978,19 +980,28 @@ async def test_a_rewrite_landing_after_the_rearm_scan_marks_the_armed_twin(
     second = arm_run(db, session, db.get(Run, first.subject_id))
     run_id = row.run_id
     later = utcnow() + timedelta(seconds=1)
-    orig = monitors_module._rearm_corrected
+    scanned: list[bool] = []
+    settled: list[bool] = []
 
-    def scan_then_settle(evaluator: Session) -> set[uuid.UUID]:
-        out = orig(evaluator)
-        # Settlement commits after the scan, before the twin reads the verdict.
-        live = evaluator.get(StudyRun, run_id)
+    def settle_after_scan(state: ORMExecuteState) -> None:
+        # Settlement commits after the re-arm scan, before the twin reads the verdict.
+        if settled or state.session is db or not state.is_select:
+            return
+        if not scanned:
+            if "JOIN study_runs" in str(state.statement):
+                scanned.append(True)
+            return
+        settled.append(True)
+        live = state.session.get(StudyRun, run_id)
         live.verdict = "pass"
         live.settled_at = later
-        return out
 
-    monkeypatch.setattr(monitors_module, "_rearm_corrected", scan_then_settle)
-    await evaluate_monitors(MemorySessionLog())
-    monkeypatch.setattr(monitors_module, "_rearm_corrected", orig)
+    event.listen(OrmSession, "do_orm_execute", settle_after_scan)
+    try:
+        await evaluate_monitors(MemorySessionLog())
+    finally:
+        event.remove(OrmSession, "do_orm_execute", settle_after_scan)
+    assert settled, "the evaluator never read past the re-arm scan"
     await evaluate_monitors(MemorySessionLog())
 
     db.refresh(second)
