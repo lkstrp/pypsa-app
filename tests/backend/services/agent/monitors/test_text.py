@@ -18,6 +18,7 @@ if TYPE_CHECKING:
 
 
 from pypsa_app.backend import jobs as jobs_module
+from pypsa_app.backend.database import new_session
 from pypsa_app.backend.models import (
     AgentMessage,
     AgentMonitor,
@@ -34,6 +35,7 @@ from pypsa_app.backend.models import (
 from pypsa_app.backend.services import runtime_settings
 from pypsa_app.backend.services.agent import monitors as monitors_module
 from pypsa_app.backend.services.agent import outcomes as outcomes_module
+from pypsa_app.backend.services.agent import resume as resume_module
 from pypsa_app.backend.services.agent.monitors import clear_monitor
 from pypsa_app.backend.services.agent.session_log import (
     MemorySessionLog,
@@ -588,6 +590,37 @@ async def test_a_correction_stamped_before_the_sweep_clock_rearms(
     await evaluate_monitors(MemorySessionLog())
 
     db.refresh(monitor)
+    assert monitor.delivered_message_id is None
+
+
+async def test_a_delivery_read_before_a_rewrite_leaves_the_corrected_wake(
+    db: Session,
+) -> None:
+    monitor, row, session = _fired_on_provisional(db)
+    await evaluate_monitors(MemorySessionLog())
+    db.refresh(monitor)
+
+    with new_session() as stale:
+        wakes = monitors_module.pending_wakes(stale, session.id)
+        assert [m.id for m in wakes.settled] == [monitor.id]
+        # The provisional wake goes out elsewhere, then the rewrite fires the row
+        # again before the stale delivery stamps.
+        _deliver(db, monitor)
+        row.verdict = "pass"
+        row.settled_at = utcnow() + timedelta(seconds=1)
+        db.commit()
+        await evaluate_monitors(MemorySessionLog())
+        db.refresh(monitor)
+        assert monitor.state == MonitorState.FIRED
+        assert monitor.delivered_message_id is None
+
+        won, notes = resume_module._stamp_and_note(
+            stale, wakes.settled, wakes.early, uuid.uuid4()
+        )
+        stale.commit()
+
+    db.refresh(monitor)
+    assert (won, notes) == ([], [])
     assert monitor.delivered_message_id is None
 
 # --- early wake on the first failed job ------------------------------------

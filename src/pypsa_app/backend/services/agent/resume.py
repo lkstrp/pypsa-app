@@ -19,7 +19,7 @@ import uuid
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, cast
 
-from sqlalchemy import delete, select, update
+from sqlalchemy import and_, delete, or_, select, update
 
 if TYPE_CHECKING:
     from sqlalchemy.orm import Session
@@ -109,27 +109,41 @@ def _note(db: Session, monitor: AgentMonitor, *, early: bool) -> str:
 
 def _stamp(
     db: Session,
-    monitor_ids: list[uuid.UUID],
+    monitors: list[AgentMonitor],
     message_id: uuid.UUID,
     *,
     early: bool,
 ) -> list[uuid.UUID]:
-    """Stamp ``message_id`` on each of ``monitor_ids`` still unstamped, returning the
-    ids this call stamped. The caller commits."""
-    column = (
-        AgentMonitor.early_delivered_message_id
-        if early
-        else AgentMonitor.delivered_message_id
-    )
-    values = (
-        {"early_delivered_message_id": message_id}
-        if early
-        else {"delivered_message_id": message_id}
-    )
+    """Stamp ``message_id`` on each of ``monitors`` still unstamped, returning the
+    ids this call stamped. The caller commits.
+
+    A settled row is stamped only while its ``settled_at`` is the one read, so a row
+    re-armed or fired again since then is left for the delivery of its new wake.
+    """
+    if not monitors:
+        return []
+    if early:
+        column = AgentMonitor.early_delivered_message_id
+        match = AgentMonitor.id.in_([m.id for m in monitors])
+        values = {"early_delivered_message_id": message_id}
+    else:
+        column = AgentMonitor.delivered_message_id
+        match = or_(
+            *(
+                and_(
+                    AgentMonitor.id == m.id,
+                    AgentMonitor.settled_at.is_(None)
+                    if m.settled_at is None
+                    else AgentMonitor.settled_at == m.settled_at,
+                )
+                for m in monitors
+            )
+        )
+        values = {"delivered_message_id": message_id}
     return list(
         db.scalars(
             update(AgentMonitor)
-            .where(AgentMonitor.id.in_(monitor_ids), column.is_(None))
+            .where(match, column.is_(None))
             .values(**values)
             .returning(AgentMonitor.id)
             .execution_options(synchronize_session=False)
@@ -150,8 +164,8 @@ def _stamp_and_note(
     Returns the won settled monitors in input order and their notes, settled notes
     first, then early ones.
     """
-    won = set(_stamp(db, [m.id for m in settled], message_id, early=False))
-    won_early = set(_stamp(db, [m.id for m in early], message_id, early=True))
+    won = set(_stamp(db, settled, message_id, early=False))
+    won_early = set(_stamp(db, early, message_id, early=True))
     won_settled = [m for m in settled if m.id in won]
     notes = [_note(db, m, early=False) for m in won_settled]
     notes += [_note(db, m, early=True) for m in early if m.id in won_early]
