@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import getpass
 import os
 import shutil
@@ -394,3 +395,38 @@ async def test_soft_terminate_stays_within_the_cancel_budget(
     calls = (shim_dir / "calls.log").read_text().splitlines()
     # ShellBackend's soft budget is 5 s; the soft call alone must not exceed it.
     assert len([c for c in calls if c.startswith("sleep")]) < 5
+
+
+def _running_shell(transport: SlurmSshTransport) -> object:
+    from runner.backend import ShellBackend
+    from runner.config import RunnerConfig
+    from runner.models import JobStatusResponse
+
+    shell = ShellBackend(transport, RunnerConfig(local_runtime="slurm"))
+
+    async def _running(*_: object) -> JobStatusResponse:
+        return JobStatusResponse(job_id=JOB_ID, state="running")
+
+    shell.status = _running  # the run's control files are out of scope here
+    return shell
+
+
+async def test_cancel_escalates_to_kill_when_squeue_fails(
+    make_transport: Callable[..., SlurmSshTransport],
+    workdir: Path,
+    shim_dir: Path,
+    term_proof_group: subprocess.Popen[bytes],
+) -> None:
+    transport = make_transport()
+    await transport.write_file(
+        str(control.control_file(str(workdir), JOB_ID, "pid")),
+        str(term_proof_group.pid),
+    )
+    (shim_dir / "squeue.fail").touch()
+    shell = _running_shell(transport)
+
+    with contextlib.suppress(TransportError):
+        await shell.cancel(JOB_ID, str(workdir))
+
+    # A TERM-ignoring group must still be force-killed.
+    assert term_proof_group.wait(timeout=5) == -9

@@ -410,7 +410,8 @@ class SlurmSshTransport(Transport):
         at the first read is cancelled too. A later run in the same mirror
         records its own names and outlives this cancel. A forced call also
         waits for the group to be gone; a soft one reads once while the group
-        lives, leaving that wait to the caller's liveness polling. Raises `TransportError` when `squeue` fails, or when
+        lives, leaving that wait to the caller's liveness polling. Raises `TransportError` when `squeue` fails (a soft call
+        whose group still lives leaves that to the forced one), or when
         allocations outlive the group past the readback rounds: the cancel
         cannot be confirmed then.
         """
@@ -422,7 +423,8 @@ class SlurmSshTransport(Transport):
         signal_name = "KILL" if force else "TERM"
         # Only the forced call waits out the group. A soft one runs inside the
         # backend's cancel budget, so it reads once while the group lives and
-        # leaves the wait to its `is_alive` polls and the forced readback.
+        # leaves the wait to its `is_alive` polls and the forced readback; a
+        # failed read must not keep that caller from escalating to the KILL.
         group_gone = '[ -z "$live" ] && ' if force else ""
         soft_stop = "" if force else '[ -n "$live" ] && break; '
         result = await self._session.run(
@@ -432,14 +434,14 @@ class SlurmSshTransport(Transport):
             # shares its WorkDir and must outlive a retried stop of this one.
             f"n=\" $(sort -u {runs} 2>/dev/null | tr '\\n' ' ')\"; i=0; "
             "while :; do "
-            f"out=$(squeue --user={user} --noheader --format='%i %T %j') "
-            f"|| exit {_SQUEUE_FAILED_EXIT}; "
-            # A COMPLETING allocation is already cancelled and only winding down.
-            "ids=$(printf '%s\\n' \"$out\" | "
-            'awk -v n="$n" \'index(n, " " $3 " ") && $2!="COMPLETING" {print $1}\'); '
             # A zombie leader still holds its group id, so only live members count.
             'live=$([ -n "$pid" ] && ps -A -o pgid= -o stat= | '
             "awk -v g=\"$pid\" '$1==g && $2 !~ /^Z/'); "
+            f"out=$(squeue --user={user} --noheader --format='%i %T %j') "
+            f"|| {{ {soft_stop}exit {_SQUEUE_FAILED_EXIT}; }}; "
+            # A COMPLETING allocation is already cancelled and only winding down.
+            "ids=$(printf '%s\\n' \"$out\" | "
+            'awk -v n="$n" \'index(n, " " $3 " ") && $2!="COMPLETING" {print $1}\'); '
             f'[ -z "$ids" ] && {group_gone}break; '
             '[ -n "$ids" ] && { hit=0; scancel $ids; }; '
             f"{soft_stop}"
