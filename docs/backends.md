@@ -124,6 +124,10 @@ names every allocation with its own run id, which the app's logger plugin record
 control directory. `scancel` and `sacct` then select by that job name, never by the mirror's
 WorkDir, which later runs of the same project share.
 
+Runs launched before this version have no record of their job names, so cancelling one skips
+`scancel` and usage reports nothing for it. Drain such runs before upgrading, or cancel their
+jobs by hand on the cluster with `scancel`.
+
 ### Environment bootstrap
 
 The cluster account needs no pixi. A `slurm-ssh` backend runs over one ssh session through the same shell

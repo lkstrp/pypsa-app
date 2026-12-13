@@ -5,6 +5,7 @@ Lease, run_after, cancel flag, attempts and done_at are written only here, the
 business row keeps the domain status.
 """
 
+import math
 import random
 import uuid
 from collections.abc import Collection, Sequence
@@ -57,7 +58,9 @@ def backoff(kind: JobKind, failed_claims: int) -> timedelta:
     """The jittered wait after the ``failed_claims``-th failed claim, doubling up to
     the cap."""
     base, cap = BACKOFF[kind]
-    wait: timedelta = min(base * 2 ** max(failed_claims - 1, 0), cap)
+    # Stop doubling once base * 2**n reaches the cap, so the timedelta never overflows.
+    doublings = min(max(failed_claims - 1, 0), math.ceil(math.log2(cap / base)))
+    wait: timedelta = min(base * 2**doublings, cap)
     return wait * random.uniform(1 - BACKOFF_JITTER, 1 + BACKOFF_JITTER)  # noqa: S311
 
 
