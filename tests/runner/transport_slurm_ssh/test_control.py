@@ -430,3 +430,22 @@ async def test_cancel_escalates_to_kill_when_squeue_fails(
 
     # A TERM-ignoring group must still be force-killed.
     assert term_proof_group.wait(timeout=5) == -9
+
+
+async def test_forced_terminate_reports_a_group_that_outlives_kill(
+    make_transport: Callable[..., SlurmSshTransport],
+    workdir: Path,
+    shim_dir: Path,
+    live_group: subprocess.Popen[bytes],
+) -> None:
+    for name, body in (("sleep", "exit 0"), ("ps", f'echo "{live_group.pid} D"')):
+        (shim_dir / name).write_text(f"#!/bin/sh\n{body}\n")
+        (shim_dir / name).chmod(0o755)
+    transport = make_transport()
+    await transport.write_file(
+        str(control.control_file(str(workdir), JOB_ID, "pid")), str(live_group.pid)
+    )
+
+    # A member stuck in D state survives the KILL: the stop is unconfirmed.
+    with pytest.raises(TransportError):
+        await transport.terminate(JOB_ID, str(workdir), force=True)

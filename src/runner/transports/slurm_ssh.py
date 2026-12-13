@@ -410,9 +410,11 @@ class SlurmSshTransport(Transport):
         at the first read is cancelled too. A later run in the same mirror
         records its own names and outlives this cancel. A forced call also
         waits for the group to be gone; a soft one reads once while the group
-        lives, leaving that wait to the caller's liveness polling. Raises `TransportError` when `squeue` fails (a soft call
-        whose group still lives leaves that to the forced one), or when
-        allocations outlive the group past the readback rounds: the cancel
+        lives, leaving that wait to the caller's liveness polling.
+
+        Raises `TransportError` when `squeue` fails (a soft call whose group
+        still lives leaves that to the forced one), or when allocations, or
+        for a forced call the group, outlive the readback rounds: the cancel
         cannot be confirmed then.
         """
         pid_path = await self._remote(
@@ -427,6 +429,13 @@ class SlurmSshTransport(Transport):
         # failed read must not keep that caller from escalating to the KILL.
         group_gone = '[ -z "$live" ] && ' if force else ""
         soft_stop = "" if force else '[ -n "$live" ] && break; '
+        # A sent KILL does not prove the group gone: a member in D state outlives it.
+        group_outlived = (
+            '[ -n "$live" ] && { echo process group "$pid" outlived the KILL; '
+            f"exit {_CANCEL_UNCONFIRMED_EXIT}; }}; "
+            if force
+            else ""
+        )
         result = await self._session.run(
             f"pid=$(cat {shlex.quote(pid_path)} 2>/dev/null); hit=1; "
             f'[ -n "$pid" ] && kill -{signal_name} -- -"$pid" 2>/dev/null && hit=0; '
@@ -447,9 +456,11 @@ class SlurmSshTransport(Transport):
             f"{soft_stop}"
             "i=$((i+1)); "
             f'if [ "$i" -ge {_CANCEL_READBACKS} ]; then '
-            # Live group: the caller escalates to a forced kill, which reads back again.
-            '[ -n "$ids" ] && [ -z "$live" ] && '
-            f"{{ echo $ids; exit {_CANCEL_UNCONFIRMED_EXIT}; }}; "
+            # A soft call gets here only once its group is gone.
+            '[ -n "$ids" ] && '
+            f"{{ echo Slurm allocations survived the cancel: $ids; "
+            f"exit {_CANCEL_UNCONFIRMED_EXIT}; }}; "
+            f"{group_outlived}"
             "break; fi; "
             f"sleep {_CANCEL_READBACK_INTERVAL}; "
             "done; "
@@ -461,10 +472,7 @@ class SlurmSshTransport(Transport):
             msg = f"squeue failed, cannot confirm the cancel: {result.stderr.strip()}"
             raise TransportError(msg)
         if result.exit_status == _CANCEL_UNCONFIRMED_EXIT:
-            msg = (
-                "Slurm allocations survived the cancel: "
-                f"{' '.join(result.stdout.split())}"
-            )
+            msg = f"cannot confirm the cancel: {' '.join(result.stdout.split())}"
             raise TransportError(msg)
         return result.exit_status == 0
 
