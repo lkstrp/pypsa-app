@@ -22,7 +22,7 @@ never a script: dispatching runs (`run_config`), writing the
 report (`read_report`, `edit_report`, `save_report`), charts (`create_chart`)
 and refs.
 
-Files may live only on the cluster. `read_file` fetches one itself; for a directory call `fetch_files`. Fetch before a script reads the path.
+Files may live only on the cluster. `read_file` fetches one itself; for a directory call `fetch_files`. Fetch before a script reads the path. A registered run whose solved files are in the instance and not in the project is brought in with `attach_run` before anything reads it, never copied by a script.
 
 Check `git status` and `git diff` first, the tree may carry edits from
 earlier turns. Validate a workflow with `dry_run`, then dispatch it with `run_config`, never the shell, where it is rejected and would time out anyway. While any run on the project is queued

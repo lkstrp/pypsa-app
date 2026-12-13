@@ -334,7 +334,8 @@ async def test_a_title_error_is_logged_and_the_turn_stays_complete(
 async def test_a_turn_past_its_timeout_ends_in_error_with_the_timeout_failure(
     ready: Session, log: MemorySessionLog
 ) -> None:
-    settings_override(mode="server", agent_turn_timeout=1)
+    # The timeout spans claim and first chunk too, which is slow on a loaded runner.
+    settings_override(mode="server", agent_turn_timeout=5)
     reply = _enqueue(ready, "!hold 30")
 
     async with _worker(log):
