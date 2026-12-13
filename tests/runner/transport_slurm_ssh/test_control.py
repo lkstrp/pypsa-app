@@ -515,3 +515,24 @@ async def test_failed_squeue_falls_back_to_a_name_scoped_scancel(
 
     calls = (shim_dir / "calls.log").read_text().splitlines()
     assert f"scancel --user=u --name={RUN_UUID}" in calls
+
+
+async def test_delete_keeps_the_recorded_names_while_the_stop_is_unconfirmed(
+    make_transport: Callable[..., SlurmSshTransport],
+    workdir: Path,
+    shim_dir: Path,
+) -> None:
+    transport = make_transport()
+    mirror = await transport.mirror(str(workdir))
+    await _record_runs(transport, workdir, JOB_ID, RUN_UUID)
+    (shim_dir / "squeue.fail").touch()
+    shell = _running_shell(transport)
+
+    async def _exited(*_: object) -> JobStatusResponse:
+        return JobStatusResponse(job_id=JOB_ID, state="exited")
+
+    shell.status = _exited
+    with pytest.raises(TransportError):
+        await shell.delete(JOB_ID, str(workdir))
+
+    assert (_rctl(mirror) / control.SLURM_RUNS_FILE).exists()

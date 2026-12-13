@@ -548,12 +548,13 @@ class ShellBackend:
         return await self.status(job_id, workdir)
 
     async def delete(self, job_id: str, workdir: str) -> None:
-        """Cancel if still live, then remove the control directory. Nothing
-        else in `workdir` is ever touched.
+        """Cancel, then remove the control directory. Nothing else in
+        `workdir` is ever touched.
+
+        `cancel` also confirms an exited run's stop, so a raise keeps the
+        control directory and the scheduler names it records for a retry.
         """
-        current = await self.status(job_id, workdir)
-        if current.state != "exited":
-            await self.cancel(job_id, workdir)
+        await self.cancel(job_id, workdir)
         await self._transport.release(job_id, workdir)
         await self._remove_storage_prefix(job_id)
         await self._transport.remove_tree(str(control.control_dir(workdir, job_id)))
