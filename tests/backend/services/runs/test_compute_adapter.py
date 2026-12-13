@@ -10,7 +10,9 @@ underlying shell's `start()` runs, and the exact mapping from `Settings` to
 from __future__ import annotations
 
 import asyncio
+from contextlib import nullcontext
 from pathlib import Path
+from unittest.mock import MagicMock
 
 import httpx
 import pytest
@@ -24,6 +26,7 @@ from pypsa_app.backend.models import BackendType, ComputeBackendRow
 from pypsa_app.backend.services.runs.compute import (
     BackendBusyError,
     ProposalState,
+    adapter,
     compute_backend_for,
 )
 from pypsa_app.backend.services.runs.compute.adapter import (
@@ -48,7 +51,7 @@ from runner.exechost.client import ExecHostClient
 from runner.exechost.wire import ErrorBody
 from runner.models import JobCreate
 from runner.transport import CommandResult
-from runner.transports.slurm_ssh import ProfileError
+from runner.transports.slurm_ssh import ProfileError, PulledProposal
 from tests.support.fakes.transport import FakeTransport
 from tests.support.settings import settings_override
 
@@ -559,3 +562,34 @@ async def test_a_runtime_mismatch_still_lets_a_fresh_adapter_cancel() -> None:
     assert status.job_id == JOB_ID
     assert status.state == "exited"
     assert status.reason == "cancelled"
+
+
+def test_a_pulled_proposal_carries_its_held_paths(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    seen = []
+    monkeypatch.setattr(adapter, "new_session", lambda: nullcontext(MagicMock()))
+    monkeypatch.setattr(adapter, "durable_tier", lambda: None)
+    monkeypatch.setattr(
+        adapter,
+        "commit_proposal",
+        lambda _d, _t, _p, body, **_: seen.append(body),
+    )
+    document = {
+        "base_version": 1,
+        "bundle_hash": None,
+        "refs_digest": None,
+        "origin_url": None,
+        "pinned_ref": None,
+        "run_id": "00000000-0000-0000-0000-000000000001",
+        "project_id": "00000000-0000-0000-0000-000000000002",
+        "files": [],
+        "held": ["d/empty"],
+    }
+
+    adapter._commit_pulled(
+        "00000000-0000-0000-0000-000000000001",
+        PulledProposal(document=document, site_held={}),
+    )
+
+    assert [b.held for b in seen] == [["d/empty"]]

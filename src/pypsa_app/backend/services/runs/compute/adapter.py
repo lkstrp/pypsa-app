@@ -134,6 +134,7 @@ def _commit_pulled(job_id: str, pulled: PulledProposal) -> None:
         run_id=document["run_id"],
         cause="run",
         files=document["files"],
+        held=document.get("held", []),
     )
     with new_session() as db:
         commit_proposal(
