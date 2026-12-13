@@ -623,6 +623,30 @@ async def test_a_delivery_read_before_a_rewrite_leaves_the_corrected_wake(
     assert (won, notes) == ([], [])
     assert monitor.delivered_message_id is None
 
+
+async def test_a_rewrite_rearms_one_of_two_fired_siblings(db: Session) -> None:
+    first, row, session = _fired_on_provisional(db)
+    await evaluate_monitors(MemorySessionLog())
+    db.refresh(first)
+    _deliver(db, first)
+    second = arm_run(db, session, db.get(Run, first.subject_id))
+    await evaluate_monitors(MemorySessionLog())
+    db.refresh(second)
+    assert second.state == MonitorState.FIRED
+    _deliver(db, second)
+
+    row.verdict = "pass"
+    row.settled_at = utcnow() + timedelta(seconds=1)
+    db.commit()
+    await evaluate_monitors(MemorySessionLog())
+    await evaluate_monitors(MemorySessionLog())
+
+    db.refresh(first)
+    db.refresh(second)
+    assert first.delivered_message_id is not None
+    assert second.delivered_message_id is None
+    assert second.outcome["corrected"] is True
+
 # --- early wake on the first failed job ------------------------------------
 
 

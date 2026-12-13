@@ -19,7 +19,6 @@ from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any, NamedTuple, cast
 
 from sqlalchemy import and_, distinct, exists, or_, select, update
-from sqlalchemy.orm import aliased
 
 if TYPE_CHECKING:
     import uuid
@@ -494,47 +493,60 @@ def _apply_clone_decision(db: Session, monitor: AgentMonitor, now: datetime) -> 
 
 
 def _rearm_corrected(db: Session) -> set[uuid.UUID]:
-    """Re-arm every fired run monitor whose study run settled again after it fired,
-    returning their sessions.
+    """Re-arm one fired run monitor per session and run whose study run settled
+    again after it fired, returning their sessions.
 
     A provisional verdict (the infra-error of a proposal still undelivered) fires the
     monitor, and the settle job later overwrites it. Re-armed, the monitor fires again
-    on the corrected verdict in the same pass. It is skipped while another monitor of
-    the session on the same run is armed or settled on the newer verdict, since that
-    one delivers it.
+    on the corrected verdict in the same pass. Of several such monitors of a session
+    on one run, only the latest armed is re-armed, so one correction wakes the session
+    once. None is re-armed while another monitor of the session on the run is armed
+    or settled on the newer verdict, since that one delivers it.
     """
-    other = aliased(AgentMonitor)
-    corrected = db.scalars(
-        select(AgentMonitor)
+    stale = db.execute(
+        select(AgentMonitor, StudyRun.settled_at)
         .join(StudyRun, StudyRun.run_id == AgentMonitor.subject_id)
         .where(
             AgentMonitor.kind == MonitorKind.RUN,
             AgentMonitor.state == MonitorState.FIRED,
             StudyRun.verdict.is_not(None),
             StudyRun.settled_at > AgentMonitor.settled_at,
-            ~exists().where(
-                other.id != AgentMonitor.id,
-                other.session_id == AgentMonitor.session_id,
-                other.subject_id == AgentMonitor.subject_id,
-                or_(
-                    other.state == MonitorState.ARMED,
-                    other.settled_at >= StudyRun.settled_at,
-                ),
-            ),
         )
         .with_for_update(skip_locked=True, of=AgentMonitor)
     ).all()
-    for monitor in corrected:
-        monitor.state = MonitorState.ARMED
+    groups: dict[tuple[uuid.UUID, uuid.UUID], list[AgentMonitor]] = {}
+    verdict_at: dict[tuple[uuid.UUID, uuid.UUID], datetime] = {}
+    for monitor, settled_at in stale:
+        key = (monitor.session_id, monitor.subject_id)
+        groups.setdefault(key, []).append(monitor)
+        verdict_at[key] = settled_at
+    rearmed: set[uuid.UUID] = set()
+    for (session_id, subject_id), siblings in groups.items():
         # A rewrite before the last correction was delivered still corrects what
         # the session saw.
-        was_corrected = bool((monitor.outcome or {}).get("corrected"))
-        monitor.outcome = {
-            "corrected": monitor.delivered_message_id is not None or was_corrected
-        }
+        seen = any(
+            m.delivered_message_id is not None or (m.outcome or {}).get("corrected")
+            for m in siblings
+        )
+        current = db.scalars(
+            select(AgentMonitor).where(
+                AgentMonitor.session_id == session_id,
+                AgentMonitor.subject_id == subject_id,
+                or_(
+                    AgentMonitor.state == MonitorState.ARMED,
+                    AgentMonitor.settled_at >= verdict_at[(session_id, subject_id)],
+                ),
+            )
+        ).all()
+        if current:
+            continue
+        monitor = max(siblings, key=lambda m: m.created_at)
+        monitor.state = MonitorState.ARMED
+        monitor.outcome = {"corrected": seen}
         monitor.settled_at = None
         monitor.delivered_message_id = None
-    return {monitor.session_id for monitor in corrected}
+        rearmed.add(session_id)
+    return rearmed
 
 
 def _enqueue_deliveries(db: Session) -> None:
