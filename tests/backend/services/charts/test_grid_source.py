@@ -404,6 +404,23 @@ def test_a_store_tif_is_titled_by_its_declared_name(tmp_path: Path) -> None:
     assert _data(payload).name == "wind"
 
 
+@pytest.mark.parametrize("source", ["tif", "nc"])
+@pytest.mark.parametrize("local", ["3f" * 32, "s.csv"])
+def test_a_window_of_only_empty_geometry_is_a_422(
+    tmp_path: Path, local: str, source: str
+) -> None:
+    shapes = tmp_path / local
+    shapes.write_text("wkt\nPOLYGON EMPTY\n")
+    window = {"window": {"file": "data/s.csv"}}
+    if source == "tif":
+        path, query = _tif(tmp_path / "a.tif", _ramp()), window
+    else:
+        path = write_grid(tmp_path / "wind.nc")
+        query = {"variable": "wind", "x": "lon", "y": "lat", **window}
+    with pytest.raises(UnprocessableError, match="no features"):
+        _raster(path, query, **{"data/s.csv": shapes})
+
+
 def test_band_selects_the_band(tmp_path: Path) -> None:
     arr = np.concatenate([_ramp(), _ramp() + 100.0])
     path = _tif(tmp_path / "b.tif", arr)

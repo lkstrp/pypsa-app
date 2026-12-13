@@ -58,6 +58,8 @@ def resolve_window(
             raise UnprocessableError(msg)
         wanted = {str(v) for v in window.values}
         features = features[features[window.property].astype(str).isin(wanted)]
+    # Null or empty shapes have NaN bounds, so they cannot frame a window.
+    features = features[~(features.geometry.isna() | features.geometry.is_empty)]
     if features.empty:
         msg = f"window selects no features of {window.file}"
         raise UnprocessableError(msg)
