@@ -358,3 +358,15 @@ def test_a_run_on_local_is_refused_and_the_default_is_the_file_backend_with_loca
     with pytest.raises(ForbiddenError, match="access to the requested backend"):
         select_backend(available, name=LOCAL_BACKEND_NAME)
     assert select_backend(available).name == "cluster"
+
+
+def test_fail_orphaned_local_runs_stops_a_queued_run_whose_job_may_exist(
+    db: Session,
+) -> None:
+    """A worker can die after `create` and before it records RUNNING."""
+    retired = add_backend(db, LOCAL_BACKEND_NAME, is_active=False)
+    queued = _local_run(db, retired, RunStatus.QUEUED)
+
+    outcome = fail_orphaned_local_runs(db)
+
+    assert queued.id in outcome.stop_ids

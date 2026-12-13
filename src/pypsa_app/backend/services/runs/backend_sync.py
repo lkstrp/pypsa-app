@@ -80,8 +80,9 @@ class OrphanedRuns(NamedTuple):
     """What `fail_orphaned_local_runs` leaves for the caller to send after commit."""
 
     callbacks: list[PendingCallback]
-    # Runs failed while RUNNING, whose job may still be on the exec host.
-    running: list[uuid.UUID]
+    # Every failed run: a QUEUED one may have a job too, its worker died between
+    # creating the job and recording RUNNING.
+    stop_ids: list[uuid.UUID]
 
 
 def fail_orphaned_local_runs(db: Session) -> OrphanedRuns:
@@ -91,7 +92,7 @@ def fail_orphaned_local_runs(db: Session) -> OrphanedRuns:
     will settle it.
     """
     orphans = db.execute(
-        select(Run.id, Run.status)
+        select(Run.id)
         .join(ComputeBackendRow, Run.backend_id == ComputeBackendRow.id)
         .where(
             ComputeBackendRow.type == BackendType.LOCAL,
@@ -99,15 +100,14 @@ def fail_orphaned_local_runs(db: Session) -> OrphanedRuns:
             Run.status.in_((RunStatus.QUEUED, RunStatus.RUNNING)),
         )
     ).all()
-    outcome = OrphanedRuns(callbacks=[], running=[])
-    for run_id, status in orphans:
+    outcome = OrphanedRuns(callbacks=[], stop_ids=[])
+    for (run_id,) in orphans:
         won = transition(db, run_id, RunStatus.FAILED, reason=REASON_LOCAL_BACKEND_OFF)
         if won is None:
             continue
         if won.callback is not None:
             outcome.callbacks.append(won.callback)
-        if status is RunStatus.RUNNING:
-            outcome.running.append(run_id)
+        outcome.stop_ids.append(run_id)
     db.commit()
     if orphans:
         logger.info(

@@ -93,7 +93,7 @@ async def _sync_backends() -> None:
         logger.info("Server-mode runs enabled, executing on the exec host")
 
     db = new_session()
-    orphaned = OrphanedRuns(callbacks=[], running=[])
+    orphaned = OrphanedRuns(callbacks=[], stop_ids=[])
     try:
         any_active = any(row.is_active for row in load_configured_backends(db))
         try:
@@ -110,13 +110,13 @@ async def _sync_backends() -> None:
     sends: list[Coroutine[object, object, None]] = [
         send_async(pending) for pending in orphaned.callbacks
     ]
-    if orphaned.running and not settings.exec_active:
+    if orphaned.stop_ids and not settings.exec_active:
         logger.warning(
             "No exec host to stop %d failed local run(s) on, EXEC_RUNTIME=disabled",
-            len(orphaned.running),
+            len(orphaned.stop_ids),
         )
-    elif orphaned.running:
-        sends += [stop_job(run_id, retired_local=True) for run_id in orphaned.running]
+    elif orphaned.stop_ids:
+        sends += [stop_job(run_id, retired_local=True) for run_id in orphaned.stop_ids]
     await asyncio.gather(*sends)
     if not any_active:
         logger.info("No compute backends configured")
