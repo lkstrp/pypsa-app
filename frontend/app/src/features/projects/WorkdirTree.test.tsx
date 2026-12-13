@@ -17,10 +17,12 @@ import {
   type RecordedRequest,
 } from "@/test/query-harness"
 import type { WorkdirEntry } from "@/lib/api/types"
+import { tabHref } from "@/workspace"
 import { WorkdirTree } from "./WorkdirTree"
 
 const PROJECT_ID = "11111111-1111-1111-1111-111111111111"
-const WORKDIR = `/api/v1/projects/${PROJECT_ID}/workdir`
+const FILES = `/api/v1/projects/${PROJECT_ID}/files`
+const LINKS = `${FILES}/links`
 
 let http: FetchStub
 
@@ -31,8 +33,8 @@ const file = (path: string, size: number, extra: Partial<WorkdirEntry> = {}): Wo
   path,
   kind: "file",
   size,
-  state: "present",
-  source: null,
+  media_type: null,
+  digest: null,
   ...extra,
 })
 
@@ -41,29 +43,48 @@ const dir = (path: string, extra: Partial<WorkdirEntry> = {}): WorkdirEntry => (
   path,
   kind: "dir",
   size: null,
-  state: "present",
-  source: null,
+  media_type: null,
+  digest: null,
   ...extra,
 })
 
 /** Stub the workdir route per directory. The harness matches on pathname only. */
 const routeDirs = (byPath: Record<string, WorkdirEntry[]>) =>
-  http.route(WORKDIR, (request: RecordedRequest) => {
+  http.route(FILES, (request: RecordedRequest) => {
     const path = new URL(request.url).searchParams.get("path") ?? ""
-    return { path, entries: byPath[path] ?? [] }
+    return {
+      path,
+      at: "",
+      entries: byPath[path] ?? [],
+      stale: false,
+      source: "current",
+      run_id: null,
+    }
   })
 
 const dirRequests = (path: string) =>
   apiRequests(http).filter(
-    (r) => r.path === WORKDIR && (new URL(r.url).searchParams.get("path") ?? "") === path,
+    (r) => r.path === FILES && (new URL(r.url).searchParams.get("path") ?? "") === path,
   )
 
-/** The door route for one file or folder, answering `body` with `status`. */
-const routeDownload = (path: string, body: unknown, status: number) =>
-  http.route(`${WORKDIR}/${path}`, body, status)
+const LINK = {
+  url: "https://f.test/t/x",
+  expires_at: "2030-01-01T00:00:00Z",
+  source: "current",
+  digest: null,
+  size: 1,
+}
 
-const downloadRequests = (path: string) =>
-  apiRequests(http).filter((r) => r.path === `${WORKDIR}/${path}`)
+/** Answer the next mint with one item. */
+const routeMint = (item: object) => http.route(LINKS, { items: [item] }, 200)
+const mintError = (path: string, status: number, detail: string, code: string | null = null) => ({
+  path,
+  status,
+  code,
+  detail,
+})
+
+const mints = () => apiRequests(http).filter((r) => r.path === LINKS)
 
 /** Open the row's menu and pick its download item. */
 const clickDownload = async (name: string, item: RegExp = /^download$/i) => {
@@ -74,7 +95,9 @@ const clickDownload = async (name: string, item: RegExp = /^download$/i) => {
 let anchorClicks: string[]
 
 const mount = (props: { live?: boolean } = {}) => {
-  return renderApp(<WorkdirTree projectId={PROJECT_ID} {...props} />, { stub: http })
+  return renderApp(<WorkdirTree projectId={PROJECT_ID} {...props} />, {
+    stub: http,
+  })
 }
 
 beforeEach(() => {
@@ -85,7 +108,7 @@ beforeEach(() => {
   vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (
     this: HTMLAnchorElement,
   ) {
-    anchorClicks.push(new URL(this.href).pathname)
+    anchorClicks.push(this.href)
   })
 })
 
@@ -154,38 +177,20 @@ describe("WorkdirTree", () => {
     expect(dirRequests("results")).toHaveLength(resultsBefore)
   })
 
-  it("shows bytes done over total with a bar on a filling file", async () => {
-    routeDirs({
-      "": [
-        file("base.nc", 4096, { state: "filling", bytes_done: 1024, bytes_total: 4096 }),
-        file("config.yaml", 100),
-      ],
-    })
+  it("renders a lazily linked file as an ordinary file, with no fill bar", async () => {
+    routeDirs({ "": [file("base.nc", 4096), file("config.yaml", 100)] })
     mount()
 
     const row = await screen.findByTitle("base.nc")
-    expect(within(row).getByText("1.0 KB / 4.0 KB")).toBeInTheDocument()
-    expect(within(row).getByRole("progressbar")).toBeInTheDocument()
-    expect(within(screen.getByTitle("config.yaml")).queryByRole("progressbar")).toBeNull()
+    expect(within(row).getByText("4.0 KB")).toBeInTheDocument()
+    expect(screen.queryByRole("progressbar")).toBeNull()
   })
 
-  it("polls a non-live listing while it holds a filling file, and stops once it lands", async () => {
+  it("polls a non-live listing never", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
-    const listing = {
-      "": [file("base.nc", 4096, { state: "filling", bytes_done: 1024, bytes_total: 4096 })],
-    }
-    routeDirs(listing)
+    routeDirs({ "": [file("base.nc", 4096)] })
     mount()
-    await screen.findByRole("progressbar")
-
-    const before = dirRequests("").length
-    await vi.advanceTimersByTimeAsync(5000)
-    expect(dirRequests("").length).toBeGreaterThan(before)
-
-    listing[""] = [file("base.nc", 4096)]
-    await vi.advanceTimersByTimeAsync(5000)
-    await vi.waitFor(() => expect(screen.queryByRole("progressbar")).toBeNull())
-    expect(within(screen.getByTitle("base.nc")).getByText("4.0 KB")).toBeInTheDocument()
+    await screen.findByText("base.nc")
 
     const settled = dirRequests("").length
     await vi.advanceTimersByTimeAsync(15000)
@@ -247,7 +252,9 @@ describe("WorkdirTree", () => {
       ["results", /^download folder$/i],
     ] as const) {
       await userEvent.click(
-        within(screen.getByTitle(name)).getByRole("button", { name: /actions/i }),
+        within(screen.getByTitle(name)).getByRole("button", {
+          name: /actions/i,
+        }),
       )
       expect(await screen.findAllByRole("menuitem")).toHaveLength(1)
       expect(screen.getByRole("menuitem", { name: item })).toBeInTheDocument()
@@ -290,173 +297,142 @@ describe("WorkdirTree", () => {
 })
 
 describe("WorkdirTree downloads", () => {
-  const REMOTE = file("base.nc", 4096, { state: "remote", source: "cluster" })
-
-  it("downloads a present file through its plain link, with no check in front", async () => {
+  it("mints, then starts the browser download of a file", async () => {
     routeDirs({ "": [file("config.yaml", 100)] })
+    routeMint(LINK)
     mount()
     await screen.findByText("config.yaml")
 
-    await userEvent.click(
-      within(screen.getByTitle("config.yaml")).getByRole("button", { name: /actions/i }),
-    )
-    const item = await screen.findByRole("menuitem", { name: /^download$/i })
+    await clickDownload("config.yaml")
 
-    expect(item).toHaveAttribute("href", `${WORKDIR}/config.yaml`)
-    expect(item).toHaveAttribute("download")
-    expect(downloadRequests("config.yaml")).toHaveLength(0)
+    await vi.waitFor(() => expect(anchorClicks).toEqual([LINK.url]))
+    expect(mints()[0]?.body).toEqual({
+      items: [{ path: "config.yaml", at: "", as: "download" }],
+    })
   })
 
-  it("starts the browser download of a remote file once the door says it is servable", async () => {
-    routeDirs({ "": [REMOTE] })
-    routeDownload("base.nc", {}, 200)
+  it("shows the server's detail under a file whose mint fails with 503", async () => {
+    const detail = "The cluster that holds this file is unreachable"
+    routeDirs({ "": [file("config.yaml", 100)] })
+    http.route(LINKS, { detail }, 503)
     mount()
-    await screen.findByText("base.nc")
+    await screen.findByText("config.yaml")
 
-    await clickDownload("base.nc")
+    await clickDownload("config.yaml")
 
-    await vi.waitFor(() => expect(anchorClicks).toEqual([`${WORKDIR}/base.nc`]))
-    expect(downloadRequests("base.nc")).toHaveLength(1)
-    expect(screen.queryByRole("alert")).toBeNull()
-  })
-
-  it("says a background fetch started on a filling answer, and refetches the listing", async () => {
-    routeDirs({ "": [REMOTE, file("config.yaml", 100)] })
-    routeDownload(
-      "base.nc",
-      { detail: "filling", state: "filling", code: "filling", size: 4096, bytes_done: 0 },
-      409,
-    )
-    mount()
-    await screen.findByText("base.nc")
-    const before = dirRequests("").length
-
-    await clickDownload("base.nc")
-
-    const alert = await screen.findByRole("alert")
-    expect(alert).toHaveTextContent("Fetching to the hub in the background (4.0 KB).")
-    expect(screen.getByTitle("base.nc").nextElementSibling).toBe(alert)
-    await vi.waitFor(() => expect(dirRequests("").length).toBeGreaterThan(before))
+    expect(await screen.findByRole("alert")).toHaveTextContent(detail)
     expect(anchorClicks).toEqual([])
   })
 
-  it("says a file above the cap is too large, with its size", async () => {
-    routeDirs({ "": [REMOTE] })
-    routeDownload("base.nc", { detail: "too large", state: "too_large", size: 3 * 1024 ** 3 }, 413)
+  it("shows a gone file's message and refetches the listing", async () => {
+    routeDirs({ "": [file("config.yaml", 100)] })
+    routeMint(mintError("config.yaml", 404, "This file is no longer in the store", "blob_gone"))
     mount()
-    await screen.findByText("base.nc")
-
-    await clickDownload("base.nc")
-
-    expect(await screen.findByRole("alert")).toHaveTextContent(
-      "Too large to bring to the hub (3.0 GB).",
-    )
-  })
-
-  it("says a run is in progress during a live run, linking to the run", async () => {
-    routeDirs({ "": [REMOTE] })
-    routeDownload("base.nc", { detail: "live", state: "live", run_id: "run-7" }, 409)
-    mount()
-    await screen.findByText("base.nc")
-
-    await clickDownload("base.nc")
-
-    const alert = await screen.findByRole("alert")
-    expect(alert).toHaveTextContent("A run is in progress.")
-    expect(within(alert).getByRole("link")).toHaveAttribute(
-      "href",
-      expect.stringContaining("run-7"),
-    )
-  })
-
-  it("says a missing file is gone, and refetches the listing", async () => {
-    routeDirs({ "": [REMOTE] })
-    routeDownload("base.nc", { detail: "missing", state: "missing" }, 404)
-    mount()
-    await screen.findByText("base.nc")
+    await screen.findByText("config.yaml")
     const before = dirRequests("").length
 
-    await clickDownload("base.nc")
+    await clickDownload("config.yaml")
 
     expect(await screen.findByRole("alert")).toHaveTextContent("No longer available.")
     await vi.waitFor(() => expect(dirRequests("").length).toBeGreaterThan(before))
   })
 
-  it("keeps the missing answer once the refetched listing drops the file", async () => {
-    const listing = { "": [REMOTE, file("config.yaml", 100)] }
-    routeDirs(listing)
-    routeDownload("base.nc", { detail: "missing", state: "missing" }, 404)
+  it("says a file failed its integrity check", async () => {
+    routeDirs({ "": [file("config.yaml", 100)] })
+    routeMint(mintError("config.yaml", 500, "digest mismatch", "blob_corrupt"))
     mount()
-    await screen.findByText("base.nc")
+    await screen.findByText("config.yaml")
+
+    await clickDownload("config.yaml")
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(/integrity check/i)
+  })
+
+  it("says a run is in progress during a live run", async () => {
+    routeDirs({ "": [dir("results")] })
+    routeMint({ ...mintError("results", 409, "live"), run_id: "run-9" })
+    mount()
+    await screen.findByText("results")
+
+    await clickDownload("results", /download folder/i)
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("A run is in progress.")
+    expect(screen.getByRole("link", { name: "View run" })).toHaveAttribute(
+      "href",
+      tabHref({ kind: "run", runId: "run-9", projectId: PROJECT_ID }),
+    )
+  })
+
+  it("says a missing folder is gone, and refetches the listing", async () => {
+    routeDirs({ "": [dir("results")] })
+    routeMint(mintError("results", 404, "missing"))
+    mount()
+    await screen.findByText("results")
+    const before = dirRequests("").length
+
+    await clickDownload("results", /download folder/i)
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("No longer available.")
+    await vi.waitFor(() => expect(dirRequests("").length).toBeGreaterThan(before))
+  })
+
+  it("keeps the missing answer once the refetched listing drops the folder", async () => {
+    const listing = { "": [dir("results"), file("config.yaml", 100)] }
+    routeDirs(listing)
+    routeMint(mintError("results", 404, "missing"))
+    mount()
+    await screen.findByText("results")
     listing[""] = [file("config.yaml", 100)]
 
-    await clickDownload("base.nc")
+    await clickDownload("results", /download folder/i)
 
-    await vi.waitFor(() => expect(screen.queryByTitle("base.nc")).toBeNull())
-    expect(screen.getByRole("alert")).toHaveTextContent("base.nc is no longer available.")
+    await vi.waitFor(() => expect(screen.queryByTitle("results")).toBeNull())
+    expect(screen.getByRole("alert")).toHaveTextContent("results is no longer available.")
   })
 
-  it("says a remote answer is not on the hub yet", async () => {
-    routeDirs({ "": [REMOTE] })
-    routeDownload("base.nc", { detail: "remote", state: "remote", size: 4096 }, 409)
+  it("clears an answer when another folder is downloaded", async () => {
+    routeDirs({ "": [dir("results"), dir("other")] })
+    routeMint(mintError("results", 409, "live"))
     mount()
-    await screen.findByText("base.nc")
+    await screen.findByText("results")
 
-    await clickDownload("base.nc")
-
-    expect(await screen.findByRole("alert")).toHaveTextContent("Not on the hub yet.")
-  })
-
-  it("clears an answer when another file is downloaded", async () => {
-    routeDirs({
-      "": [REMOTE, file("other.nc", 10, { state: "remote" })],
-    })
-    routeDownload("base.nc", { detail: "remote", state: "remote" }, 409)
-    routeDownload("other.nc", {}, 200)
-    mount()
-    await screen.findByText("base.nc")
-
-    await clickDownload("base.nc")
+    await clickDownload("results", /download folder/i)
     await screen.findByRole("alert")
-    await clickDownload("other.nc")
+    routeMint(LINK)
+    await clickDownload("other", /download folder/i)
 
-    await vi.waitFor(() => expect(anchorClicks).toEqual([`${WORKDIR}/other.nc`]))
+    await vi.waitFor(() => expect(anchorClicks).toEqual([LINK.url]))
     expect(screen.queryByRole("alert")).toBeNull()
   })
 })
 
 describe("WorkdirTree folder downloads", () => {
-  it("starts the browser download of a folder the door can serve", async () => {
+  it("mints a zip of the folder and starts its download", async () => {
     routeDirs({ "": [dir("results")] })
-    routeDownload("results", {}, 200)
+    routeMint(LINK)
     mount()
     await screen.findByText("results")
 
     await clickDownload("results", /download folder/i)
 
-    await vi.waitFor(() => expect(anchorClicks).toEqual([`${WORKDIR}/results`]))
-  })
-
-  it("says a folder is too large with its total size, and to take its files one by one", async () => {
-    routeDirs({ "": [dir("results", { state: "remote" })] })
-    routeDownload("results", { detail: "too large", state: "too_large", size: 5 * 1024 ** 3 }, 413)
-    mount()
-    await screen.findByText("results")
-
-    await clickDownload("results", /download folder/i)
-
-    expect(await screen.findByRole("alert")).toHaveTextContent(
-      "Too large to bring to the hub (5.0 GB). Download its files one by one.",
-    )
+    await vi.waitFor(() => expect(anchorClicks).toEqual([LINK.url]))
+    expect(mints()[0]?.body).toEqual({
+      items: [{ path: "results", at: "", as: "zip" }],
+    })
   })
 
   it("opening the folder menu does not expand the folder", async () => {
-    routeDirs({ "": [dir("results")], results: [file("results/base.nc", 2048)] })
+    routeDirs({
+      "": [dir("results")],
+      results: [file("results/base.nc", 2048)],
+    })
     mount()
     await screen.findByText("results")
 
     await userEvent.click(
-      within(screen.getByTitle("results")).getByRole("button", { name: /actions/i }),
+      within(screen.getByTitle("results")).getByRole("button", {
+        name: /actions/i,
+      }),
     )
     await screen.findByRole("menuitem", { name: /download folder/i })
 
@@ -467,18 +443,18 @@ describe("WorkdirTree folder downloads", () => {
   it("collapsing a folder removes the answer on a row inside it", async () => {
     routeDirs({
       "": [dir("results")],
-      results: [file("results/base.nc", 2048, { state: "remote" })],
+      results: [dir("results/inner")],
     })
-    routeDownload("results/base.nc", { detail: "remote", state: "remote" }, 409)
+    routeMint(mintError("results/inner", 409, "live"))
     mount()
     await userEvent.click(await screen.findByText("results"))
-    await screen.findByText("base.nc")
+    await screen.findByText("inner")
 
-    await clickDownload("results/base.nc")
+    await clickDownload("results/inner", /download folder/i)
     await screen.findByRole("alert")
     await userEvent.click(screen.getByText("results"))
     await userEvent.click(screen.getByText("results"))
-    await screen.findByText("base.nc")
+    await screen.findByText("inner")
 
     expect(screen.queryByRole("alert")).toBeNull()
   })

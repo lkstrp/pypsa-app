@@ -29,6 +29,7 @@ from pypsa_app.backend.schemas.store import SnapshotPublish
 from pypsa_app.backend.services.runs.tokens import mint_run_token
 from pypsa_app.backend.services.store import access, snapshots
 from pypsa_app.backend.services.store.snapshots import commit_proposal
+from tests.support.hubstore import pending
 from tests.support.users import add_member, add_user, authenticate_as
 
 NAME = "store"
@@ -1252,7 +1253,7 @@ def test_a_session_presign_records_nothing(
         json={"hash": digest, "size": 1, "project_id": str(project.id)},
     )
 
-    assert db.scalar(select(StorePendingUpload)) is None
+    assert pending(db) == set()
 
 
 def test_a_proposal_commit_clears_the_pending_rows_of_its_blobs(
@@ -1271,5 +1272,4 @@ def test_a_proposal_commit_clears_the_pending_rows_of_its_blobs(
 
     client.post(_url(project), json=_proposal(0, run_id, [entry]), headers=auth)
 
-    db.expire_all()
-    assert {p.digest for p in db.scalars(select(StorePendingUpload))} == {other}
+    assert {digest for digest, _ in pending(db)} == {other}

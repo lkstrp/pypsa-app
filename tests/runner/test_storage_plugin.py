@@ -30,6 +30,7 @@ if importlib.util.find_spec("snakemake") is None:
     sys.modules.setdefault("snakemake", _smk)
     sys.modules.setdefault("snakemake.logging", _smk_logging)
 
+from runner.plugin.pypsa_app_snapshot.uses import use_record
 from runner.plugin.snakemake_storage_plugin_pypsa_app import (
     StorageProvider,
     StorageProviderSettings,
@@ -201,6 +202,7 @@ def test_578_file_pointer_is_a_hit(provider, root, tmp_path, run) -> None:
     run(obj.managed_retrieve())
     assert dest.read_bytes() == b"old"
     assert dest.is_symlink()
+    assert use_record(root, _digest(b"old")).exists()
 
 
 def test_578_tree_is_a_hit(provider, root, tmp_path, run) -> None:
@@ -217,6 +219,8 @@ def test_578_tree_is_a_hit(provider, root, tmp_path, run) -> None:
     assert run(obj.managed_exists())
     run(obj.managed_retrieve())
     assert (dest / "sub" / "b.txt").read_bytes() == b"bb"
+    assert use_record(root, _digest(b"aa")).exists()
+    assert use_record(root, _digest(b"bb")).exists()
 
 
 def test_half_written_578_tree_is_a_miss(provider, root, tmp_path, run) -> None:

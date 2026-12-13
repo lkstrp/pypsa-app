@@ -1,11 +1,9 @@
-"""The workflow's declared layout: a root ``workdir-layout.yaml`` (``pull``, ``keep``).
+"""The workflow's declared layout: a root ``workdir-layout.yaml`` (``keep``).
 
 Every failure is a 422 naming the file and the key, never a filesystem path.
 """
 
 from __future__ import annotations
-
-import re
 
 import yaml
 from pydantic import BaseModel, ConfigDict
@@ -13,23 +11,15 @@ from pydantic import BaseModel, ConfigDict
 from pypsa_app.backend.errors import UnprocessableError
 
 LAYOUT_FILE = "workdir-layout.yaml"
-_LIST_KEYS = ("pull", "keep")
+_LIST_KEYS = ("keep",)
 
 
 class WorkflowLayout(BaseModel):
-    """What the workflow declares: ``pull`` None means pull everything."""
+    """What the workflow declares."""
 
     model_config = ConfigDict(extra="forbid")
 
-    pull: list[str] | None = None
     keep: list[str] = []
-
-
-def escape_pattern(path: str) -> str:
-    """`path` as an rsync pattern matching only itself."""
-    if not any(char in path for char in "*?["):
-        return path
-    return re.sub(r"([\\*?\[])", r"\\\1", path)
 
 
 def parse_layout(text: str) -> WorkflowLayout:

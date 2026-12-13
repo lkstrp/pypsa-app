@@ -20,7 +20,9 @@ import {
 } from "@/features/charts/geo-style"
 import { chartPalette, type ChartPalette } from "@/features/charts/palette"
 import { parseColor } from "@/lib/registry/colour"
-import { chartLoad } from "./chart-query"
+import { layerLoad } from "./chart-query"
+import { GeometryControls } from "./controls/GeometryControls"
+import { GEOMETRY_EXTENSIONS, hasExtension } from "./source"
 import type { BuiltLayer, LayerType } from "./contract"
 import { emptyScene, geoWindow, hoverValue, legendScale } from "./geo-parts"
 import type { LayerLegend, LegendItem } from "./presentation"
@@ -63,8 +65,10 @@ export const geometryQuery = z.strictObject({
   wkt: z.string().nullish(),
 })
 
+const FORMS = ["choropleth", "points", "lines"] as const
+
 export const geometryParams = z.strictObject({
-  form: z.enum(["choropleth", "points", "lines"]).default("choropleth"),
+  form: z.enum(FORMS).default("choropleth"),
   query: geometryQuery.default(() => ({})),
   style: z.record(z.string(), z.unknown()).nullish(),
   echarts: z.record(z.string(), z.unknown()).nullish(),
@@ -199,8 +203,18 @@ export const geometryType: LayerType<GeometryParams, GeometryPayload> = {
   label: "Geometry",
   source: fileSource,
   params: geometryParams,
+  Controls: GeometryControls,
+  accepts: (source) => source.kind === "file" && hasExtension(source.path, GEOMETRY_EXTENSIONS),
+  // The backend refuses a form that does not match the file's geometry (points as choropleth).
+  async initialParams(draws) {
+    for (const form of FORMS) {
+      const params = geometryParams.parse({ form })
+      if (await draws(params)) return params
+    }
+    return geometryParams.parse({})
+  },
   load: (source, params, ctx) =>
-    chartLoad<GeometryPayload>({ type: "geometry", source, params }, ctx),
+    layerLoad<GeometryPayload>({ type: "geometry", source, params }, ctx),
   build(payload, params, ctx) {
     if (payload.data.kind !== "geometry")
       throw new Error(`geometry layer got a ${payload.data.kind} payload`)

@@ -65,9 +65,13 @@ def _bundle(workdir: Path, digest: str) -> tuple[str, int, Path]:
     return bundle_hash, size, path
 
 
+def _under(path: str, roots: Sequence[str]) -> bool:
+    return any(path == k or path.startswith(f"{k}/") for k in roots)
+
+
 def upload_blob(store: SnapshotStore, digest: str, size: int, source: Path) -> bool:
     """Make the store hold the blob, True when bytes were sent."""
-    upload = store.request_upload(digest, size)
+    upload = store.request_upload(digest, size, source=source)
     if upload.state == "present":
         return False
     if upload.state == "single":
@@ -88,7 +92,7 @@ def upload_blob(store: SnapshotStore, digest: str, size: int, source: Path) -> b
     return True
 
 
-def publish(
+def publish(  # noqa: PLR0913 the options are keyword-only
     workdir: Path,
     tier: Path,
     store: SnapshotStore,
@@ -96,15 +100,29 @@ def publish(
     base: Snapshot | None,
     producer: Producer,
     exclude: Sequence[str] = (),
+    keep_absent: Sequence[str] = (),
+    held: Sequence[str] = (),
 ) -> PublishResult:
     """Propose the tree from `base` and let the store merge it, or send nothing when
-    the tree equals `base`."""
+    the tree equals `base`.
+
+    A base row under a `keep_absent` prefix that is not on disk carries into the
+    proposal unchanged, for files another site owns. A link under a `held` prefix
+    whose blob is not in the tier is proposed without an upload."""
     result = walk(workdir, tier, exclude=exclude)
     walked, entries = result.files, result.entries
     skipped = tuple(result.skipped)
     digest = gitbundle.refs_digest(workdir)
     bundle = _bundle(workdir, digest) if digest else None
     files = [FileRow(w.path, w.hash, w.size, w.mtime_ns, w.mode) for w in walked]
+    if base is not None and keep_absent:
+        present = {f.path for f in files}
+        files += [
+            f
+            for f in base.files
+            if f.path not in present and _under(f.path, keep_absent)
+        ]
+        files.sort(key=lambda f: f.path)
     if (
         base is not None
         and base.header.refs_digest == digest
@@ -115,7 +133,11 @@ def publish(
             base.header.version, written=False, uploaded=0, skipped=skipped
         )
 
-    blobs = {w.hash: (w.size, w.source) for w in walked}
+    blobs = {
+        w.hash: (w.size, w.source)
+        for w in walked
+        if not (_under(w.path, held) and not w.source.exists())
+    }
     if bundle:
         blobs[bundle[0]] = (bundle[1], bundle[2])
     uploaded = sum(

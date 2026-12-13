@@ -13,6 +13,7 @@ import { markDirty } from "./close"
 import { groupsOf, useTabStore } from "./store"
 import type { TabEntry } from "./types"
 
+vi.mock("@/features/map/MapTab", () => ({ default: () => <p>map pane</p> }))
 vi.mock("@/features/networks/NetworkTab", () => ({ default: () => <p>network pane</p> }))
 const pane = vi.hoisted(() => ({ reads: false }))
 vi.mock("@/features/reports/ReportTab", async () => {
@@ -39,6 +40,11 @@ const entry = (reportId: string): TabEntry => ({
   state: { fields: {}, scratch: {} },
 })
 const [R1, R2, R3] = [entry("r1"), entry("r2"), entry("r3")]
+const M1: TabEntry = {
+  key: "map:m1",
+  desc: { kind: "map", mapId: "m1", projectId: "A" },
+  state: { fields: {}, scratch: {} },
+}
 
 const seed = (
   groups: { id: string; entries: TabEntry[]; activeKey: string | null }[],
@@ -210,6 +216,15 @@ describe("EditorGroup", () => {
 
       await waitFor(() => expect(keysOf("g1")).toEqual([R2.key]))
       expect(screen.queryByText("report pane")).toBeNull()
+    })
+
+    it("closes the tab of a map that 404s and renders no pane for it", async () => {
+      http.route("/api/v1/maps/m1", { detail: "Map not found" }, 404)
+      seed([{ id: "g1", entries: [M1, R2], activeKey: M1.key }])
+      renderGroup()
+
+      await waitFor(() => expect(keysOf("g1")).toEqual([R2.key]))
+      expect(screen.queryByText("map pane")).toBeNull()
     })
 
     it("relocates the tab of an artifact owned by another project", async () => {

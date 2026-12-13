@@ -3,6 +3,10 @@ methods:
 - id: co2-budget
   role: how the emissions target enters the model and what the shipped default already
     caps — the consultant settles emissions_target against this card, never a share
+- id: market-resolution
+  role: the plain market run — one region per country (administrative level 0, GB
+    keeps London apart), so each country clears at one price; the national benchmark
+    without flow-based coupling
 - id: investment-geography
   role: where auctioned capacity lands WITHOUT locational signals — eta-blended sub-market
     siting of fixed country targets (cost-optimal vs even spread, Thomassen §3.2);
@@ -31,13 +35,13 @@ defaults:
 
 ## Approach
 
-The full Thomassen two-stage pipeline — eta-blended siting, flow-based zonal clearing, priced nodal redispatch — is verified end-to-end here, on real bidding-zone geometries: build_bidding_zones ships ENTSO-E/TYNDP zone shapes and clustering.administrative.level 'bz' clusters straight onto them, so current-zones vs split vs nodal is configuration, not a data project. The pipeline prices the inefficiency wedge between a zonal market and the nodal optimum for whichever zone map the study chooses.
+The full Thomassen two-stage pipeline — eta-blended siting, flow-based zonal clearing, priced nodal redispatch — prices the zonal wedge, but its flow-based and redispatch stages do not run in the app at this pin (checked 2026-12-09, see [[flow-based-market-coupling]] and [[redispatch]]). Until they do, compare a [[market-resolution]] run with the nodal one and call it a resolution sensitivity. The zone geometry is in reach: build_bidding_zones ships ENTSO-E/TYNDP zone shapes and clustering.administrative.level 'bz' clusters straight onto them, so current-zones vs split vs nodal is configuration, not a data project.
 
 ## Trade-offs
 
 - one nodal solve is NOT 'the market after redispatch' — it is the efficient bound, and substituting it (Weber's shortcut) deletes exactly the inefficiency wedge being asked about; the two-stage design costs a second solve per case and is the study
 - the redispatch stage must minimise volume or weighted volume, never system cost, or stage 2 silently re-derives the nodal optimum and reports that zonal pricing is free
-- NTC border caps are the optimistic abstraction (no loop flows) — prefer the flow-based spec or state the bias direction
+- NTC border caps are the optimistic abstraction (no loop flows) — prefer the flow-based spec once it runs, until then state the bias direction
 - the zone MAP is chosen before any solving and dominates the verdict — run at least two maps unless the user brings a regulatory one; the map is where the study's compute goes
 
 ## Limitations

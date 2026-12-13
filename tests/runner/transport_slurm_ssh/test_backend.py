@@ -10,7 +10,7 @@ import pytest
 from runner.backend import ShellBackend
 from runner.config import RunnerConfig
 from runner.errors import WorkdirBusyError
-from runner.models import JobCreate
+from runner.models import JobCreate, SiteStore
 from tests.runner.transport_slurm_ssh.helpers import JOB_ID, _rctl
 from tests.support.pixi import write_fake_pixi
 from tests.support.runner import wait_for_state
@@ -24,6 +24,13 @@ if TYPE_CHECKING:
 pytestmark = pytest.mark.skipif(
     shutil.which("rsync") is None, reason="rsync is not installed"
 )
+
+
+def _spec(workdir: Path) -> JobCreate:
+    """A site-store spec: the mirror holds no checkout, the cluster materialises it."""
+    return JobCreate(
+        workdir_path=str(workdir), site_store=SiteStore(project_id="project")
+    )
 
 
 @pytest.fixture
@@ -47,7 +54,7 @@ async def test_create_queues_a_run_with_its_script_in_the_mirrors_control_dir(
     make_transport: Callable[..., SlurmSshTransport],
     workdir: Path,
 ) -> None:
-    status, created = await shell.create(JOB_ID, JobCreate(workdir_path=str(workdir)))
+    status, created = await shell.create(JOB_ID, _spec(workdir))
 
     assert created is True
     assert status.state == "queued"
@@ -60,11 +67,11 @@ async def test_create_queues_a_run_with_its_script_in_the_mirrors_control_dir(
 async def test_second_create_while_the_first_runs_is_refused(
     shell: ShellBackend, workdir: Path
 ) -> None:
-    await shell.create(JOB_ID, JobCreate(workdir_path=str(workdir)))
+    await shell.create(JOB_ID, _spec(workdir))
     await wait_for_state(shell, JOB_ID, str(workdir), "running", timeout=20.0)
 
     try:
         with pytest.raises(WorkdirBusyError):
-            await shell.create("job-2", JobCreate(workdir_path=str(workdir)))
+            await shell.create("job-2", _spec(workdir))
     finally:
         await shell.cancel(JOB_ID, str(workdir))

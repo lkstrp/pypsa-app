@@ -19,7 +19,6 @@ import {
 } from "@/features/charts"
 import type { ChartPart, ChartRenderResponse } from "@/lib/api/types"
 import { copyToClipboard } from "@/lib/clipboard"
-import { MapActions } from "@/features/map"
 import { AddToReportMenu } from "./AddToReportMenu"
 import { ChatProjectContext } from "./chat-project"
 import { requestChatMessage } from "./sessions"
@@ -51,13 +50,6 @@ export function ChatChart({ part }: { part: ChartPart }) {
           chart,
           payload,
           title: part.title || "chart",
-          mapActions: (
-            <MapActions
-              payload={payload}
-              title={part.title || "chart"}
-              add={{ projectId: part.project_id, caption: "Chat" }}
-            />
-          ),
           extra: (
             <>
               <IconButton

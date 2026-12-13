@@ -1,13 +1,13 @@
 """The periodic tick: reap and prune, sweep stuck runs, evaluate monitors.
 
 Each ``Worker`` (``worker/loop.py``) runs one tick per interval, runs enabled or not.
-Five phases run in order, each isolated in its own try/except so one failure never
+Four phases run in order, each isolated in its own try/except so one failure never
 skips the next. Phase 0 runs the reaper. Phase 1 runs ``sweep_stuck_runs`` and fires its
 callbacks, skipped when runs are disabled. Phase 2 runs ``evaluate_armed``, which
 also enqueues the ``delivery`` jobs the worker serves. Phase 3 tops up wallets whose
-month is behind, when billing is on. Phase 4 runs the store collector, paced to its
-own interval and gated on the bucket. ``TickHealth``'s counter moves at most once per
-tick however many of the five tries raised.
+month is behind, when billing is on. ``TickHealth``'s counter moves at most once per
+tick however many of the four tries raised. ``store_gc`` and ``site_sweep`` run in
+``run_paced`` in a task of their own, outside the tick and ``TickHealth``.
 
 This module, not ``services/runs/reconcile.py``, imports the agent services, which keeps
 ``sweep_stuck_runs`` off the agent import graph and breaks the reconcile-imports-agent
@@ -163,22 +163,20 @@ async def _top_up_phase(phases: TickPhases) -> Exception | None:
     return None
 
 
-async def _store_gc_phase(phases: TickPhases) -> Exception | None:
-    """Phase 4: retention, the cache cap and the collector, paced by its interval."""
-    try:
-        await asyncio.to_thread(phases.store_gc)
-    except Exception as exc:  # noqa: BLE001 fault isolation, result read by the caller
-        return exc
-    return None
+async def run_paced(phases: TickPhases) -> None:
+    """The paced maintenance phases, outside the tick so a slow one cannot delay it.
 
-
-async def _site_sweep_phase(phases: TickPhases) -> Exception | None:
-    """Phase 5: trim the hub's tier and envs, paced by its interval."""
-    try:
-        await asyncio.to_thread(phases.site_sweep)
-    except Exception as exc:  # noqa: BLE001 fault isolation, result read by the caller
-        return exc
-    return None
+    Retention, the cache cap and the collector, then the hub's site sweep, each paced
+    by its own interval. A failing phase is logged and the next still runs.
+    """
+    for name, phase in (
+        ("store gc", phases.store_gc),
+        ("site sweep", phases.site_sweep),
+    ):
+        try:
+            await asyncio.to_thread(phase)
+        except Exception:
+            logger.warning("Paced phase %s failed", name, exc_info=True)
 
 
 def _record_tick(health: TickHealth, last_exc: Exception | None) -> None:
@@ -222,15 +220,11 @@ async def tick_once(
     reconcile_exc = await _reconcile_phase(phases, track) if reconcile else None
     evaluate_exc = await _evaluate_phase(phases, log)
     top_up_exc = await _top_up_phase(phases)
-    store_gc_exc = await _store_gc_phase(phases)
-    site_sweep_exc = await _site_sweep_phase(phases)
 
     last_exc = next(
         (
             exc
             for exc in (
-                site_sweep_exc,
-                store_gc_exc,
                 top_up_exc,
                 evaluate_exc,
                 reconcile_exc,
@@ -243,4 +237,11 @@ async def tick_once(
     _record_tick(health, last_exc)
 
 
-__all__ = ["REAL_PHASES", "ReconcileProbe", "TickHealth", "TickPhases", "tick_once"]
+__all__ = [
+    "REAL_PHASES",
+    "ReconcileProbe",
+    "TickHealth",
+    "TickPhases",
+    "run_paced",
+    "tick_once",
+]

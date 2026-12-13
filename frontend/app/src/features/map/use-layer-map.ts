@@ -35,6 +35,8 @@ export interface UseLayerMapArgs {
   /** Bottom-first. Hosts memoise this. */
   instances: LayerInstance[]
   ctx: LoadContext
+  /** Record versions by source path, for types that load by version. */
+  versions?: Readonly<Record<string, string | null>>
   /** The committed clock (the tab's `t` field) and its writer. */
   clock: { value: ClockValue; onValue(v: ClockValue): void }
   /** The map's one selection (tab scratch) and its writer. */
@@ -80,7 +82,7 @@ export function useLayerMap(args: UseLayerMapArgs): LayerMap {
 
   // Stage 1, for every instance the host does not already hold.
   const toLoad = instances.filter((i) => !preloaded?.[i.id])
-  const fetched = useLoadStage(registry, toLoad, ctx)
+  const fetched = useLoadStage(registry, toLoad, ctx, args.versions)
   let at = 0
   const loaded = instances.map((i) => preloaded?.[i.id] ?? fetched[at++]!)
 
@@ -133,22 +135,23 @@ export function useLayerMap(args: UseLayerMapArgs): LayerMap {
   prevStates.current = stabilize(prevStates.current, merged)
   const states = prevStates.current
 
-  // Layers a pick can land on, and the one that owns the selection.
+  // Layers a pick can land on, and the one that owns the selection. A pick on a layer without
+  // `select` still makes it active, with no keys.
   const selectionLayers = useMemo(
     () =>
       instances.flatMap((instance): SelectionLayer[] => {
         const state = states[instance.id]
-        const type = registry.get(instance.type)
         if (!instance.visible || state?.kind !== "ready") return []
-        if (!type.select && !type.lasso && !type.search) return []
-        return [{ id: instance.id, type, data: state.data }]
+        return [{ id: instance.id, type: registry.get(instance.type), data: state.data }]
       }),
     [instances, states, registry],
   )
   const { value: stored, onValue } = args.selection
-  const activeId = selectionLayers.some((l) => l.id === stored.active)
+  // The layers panel can make a hidden or unloaded layer active, else the topmost selecting layer is.
+  const selectable = selectionLayers.filter((l) => l.type.select || l.type.lasso || l.type.search)
+  const activeId = instances.some((i) => i.id === stored.active)
     ? stored.active
-    : (selectionLayers[selectionLayers.length - 1]?.id ?? null)
+    : (selectable[selectable.length - 1]?.id ?? null)
   const effective = useMemo<MapSelection>(
     () => (activeId === stored.active ? stored : { active: activeId, keys: [] }),
     [activeId, stored],

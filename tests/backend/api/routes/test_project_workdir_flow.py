@@ -8,36 +8,29 @@ executes.
 
 from __future__ import annotations
 
-import asyncio
-import io
 import os
 import subprocess
 import uuid
-import zipfile
 from typing import TYPE_CHECKING
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import select
 
 from pypsa_app.backend.api.routes.projects import router as projects_router
 from pypsa_app.backend.api.routes.runs import router as runs_router
 from pypsa_app.backend.database import new_session
-from pypsa_app.backend.errors import ErrorCode, ForbiddenError, UnprocessableError
+from pypsa_app.backend.errors import ErrorCode, ForbiddenError
 from pypsa_app.backend.main import create_app
 from pypsa_app.backend.models import (
     BackendType,
     ComputeBackendRow,
-    FileFill,
     Project,
     ProjectRole,
     Run,
     RunStatus,
 )
-from pypsa_app.backend.services.projects import files
 from pypsa_app.backend.services.projects.workdir import (
     read_workdir_file,
-    workdir_download,
     write_workdir_file,
 )
 from pypsa_app.backend.services.runs import control
@@ -362,89 +355,6 @@ def _materialize_workspace(project_id: str) -> None:
         db.commit()
 
 
-def test_workdir_lists_and_downloads_files(local_app: TestClient) -> None:
-    project_id = create_project_full(local_app)
-    _write_workdir_file(project_id, "results/output.csv", b"a,b\n1,2\n")
-    # App state and git internals sit dot-hidden inside the same checkout.
-    _write_workdir_file(project_id, ".pypsa-app/project.json", b"{}")
-    _write_workdir_file(project_id, ".git/config", b"x")
-
-    listing = local_app.get(f"{API}/projects/{project_id}/workdir", headers=JSON)
-    assert listing.status_code == 200, listing.text
-    # Outputs sit at the root of the checkout, with no workflow/ level.
-    assert listing.json()["path"] == ""
-    assert [(e["path"], e["kind"]) for e in listing.json()["entries"]] == [
-        ("results", "dir")
-    ]
-
-    sub = local_app.get(
-        f"{API}/projects/{project_id}/workdir",
-        params={"path": "results"},
-        headers=JSON,
-    )
-    assert sub.status_code == 200, sub.text
-    assert [e["path"] for e in sub.json()["entries"]] == ["results/output.csv"]
-
-    dl = local_app.get(
-        f"{API}/projects/{project_id}/workdir/results/output.csv", headers=JSON
-    )
-    assert dl.status_code == 200
-    assert dl.content == b"a,b\n1,2\n"
-
-
-PNG = b"\x89PNG\r\n\x1a\nfake"
-
-
-def test_workdir_image_is_served_inline(local_app: TestClient) -> None:
-    project_id = create_project_full(local_app)
-    _write_workdir_file(project_id, "figures/plot.png", PNG)
-
-    res = local_app.get(f"{API}/projects/{project_id}/workdir/figures/plot.png")
-
-    assert res.status_code == 200, res.text
-    assert res.content == PNG
-    assert res.headers["content-type"] == "image/png"
-    assert res.headers["content-disposition"] == "inline; filename*=UTF-8''plot.png"
-    assert res.headers["cache-control"] == "private, no-store"
-
-
-@pytest.mark.parametrize("name", ["figures/plot.svg", "results/output.csv"])
-def test_non_raster_workdir_files_stay_attachments(
-    local_app: TestClient, name: str
-) -> None:
-    project_id = create_project_full(local_app)
-    _write_workdir_file(project_id, name, b"<svg><script>x</script></svg>")
-
-    res = local_app.get(f"{API}/projects/{project_id}/workdir/{name}")
-
-    assert res.status_code == 200, res.text
-    assert res.headers["content-type"] == "application/octet-stream"
-    assert res.headers["content-disposition"].startswith("attachment;")
-
-
-def test_missing_workdir_image_is_a_404(local_app: TestClient) -> None:
-    project_id = create_project_full(local_app)
-    _materialize_workspace(project_id)
-
-    res = local_app.get(
-        f"{API}/projects/{project_id}/workdir/figures/gone.png", headers=JSON
-    )
-
-    assert res.status_code == 404
-
-
-def test_image_traversal_is_refused(local_app: TestClient) -> None:
-    project_id = create_project_full(local_app)
-    _materialize_workspace(project_id)
-
-    res = local_app.get(
-        f"{API}/projects/{project_id}/workdir/%2e%2e%2f%2e%2e%2fsecret.png",
-        headers=JSON,
-    )
-
-    assert res.status_code == 403
-
-
 def test_upload_lands_at_relative_path(local_app: TestClient) -> None:
     project_id = create_project_full(local_app)
     _materialize_workspace(project_id)
@@ -460,10 +370,6 @@ def test_upload_lands_at_relative_path(local_app: TestClient) -> None:
         "path": "inputs/data.txt",
         "kind": "file",
         "size": 7,
-        "state": "present",
-        "source": None,
-        "bytes_done": None,
-        "bytes_total": None,
     }
     on_disk = provisioned_dir(project_id) / "inputs" / "data.txt"
     assert on_disk.read_bytes() == b"payload"
@@ -486,10 +392,6 @@ def test_upload_to_networks_is_ordinary_repo_content(local_app: TestClient) -> N
         "path": "networks/x.nc",
         "kind": "file",
         "size": 4,
-        "state": "present",
-        "source": None,
-        "bytes_done": None,
-        "bytes_total": None,
     }
 
 
@@ -598,30 +500,10 @@ def test_a_run_on_another_project_does_not_block_upload(
     assert _upload(local_app, project_id).status_code == 201
 
 
-def test_listing_and_reads_work_while_a_run_is_live(local_app: TestClient) -> None:
-    project_id = create_project_full(local_app)
-    _write_workdir_file(project_id, "results/output.csv", b"a,b\n")
-    _add_live_run(project_id, RunStatus.RUNNING)
-
-    listing = local_app.get(f"{API}/projects/{project_id}/workdir", headers=JSON)
-    assert listing.status_code == 200
-    dl = local_app.get(
-        f"{API}/projects/{project_id}/workdir/results/output.csv", headers=JSON
-    )
-    assert dl.status_code == 200
-    assert dl.content == b"a,b\n"
-
-
-def test_traversal_rejected_on_read_and_write(local_app: TestClient) -> None:
+def test_upload_traversal_is_rejected(local_app: TestClient) -> None:
     project_id = create_project_full(local_app)
     _materialize_workspace(project_id)
-    # Read escape via percent-encoded dot segments, which the URL keeps intact.
-    read = local_app.get(
-        f"{API}/projects/{project_id}/workdir/%2e%2e%2f%2e%2e%2fsecret",
-        headers=JSON,
-    )
-    assert read.status_code == 403
-    # Write escape via the form path field, untouched by URL normalization.
+    # The form path field is untouched by URL normalization.
     write = local_app.post(
         f"{API}/projects/{project_id}/workdir/files",
         headers=JSON,
@@ -629,17 +511,6 @@ def test_traversal_rejected_on_read_and_write(local_app: TestClient) -> None:
         files={"file": ("evil.txt", b"x", "text/plain")},
     )
     assert write.status_code == 403
-
-
-def test_run_output_download_serves_a_workdir_file(local_app: TestClient) -> None:
-    project_id = create_project_full(local_app)
-    run_id = _submit(local_app, project_id)
-    poll_run_status(local_app, run_id, "COMPLETED")
-    _write_workdir_file(project_id, "results/output.csv", b"data")
-
-    dl = local_app.get(f"{API}/runs/{run_id}/outputs/results/output.csv", headers=JSON)
-    assert dl.status_code == 200
-    assert dl.content == b"data"
 
 
 def test_write_workdir_file_writes_under_the_editor_gate(store_env) -> None:
@@ -674,95 +545,17 @@ def test_write_workdir_file_is_refused_under_a_live_run(store_env) -> None:
     assert not (root / "a.txt").exists()
 
 
-def _index_remote(remote: dict[str, bytes]) -> FakeComputeBackend:
-    """Give the one project a cluster backend whose mirror holds `remote`."""
-    with new_session() as db:
-        project = db.scalars(select(Project)).one()
-        db.add(ComputeBackendRow(name="slurm", type=BackendType.SLURM_SSH))
-        db.commit()
-        fake = install_fake_backend(
-            FakeComputeBackend(shares_storage=False, remote_files=remote)
-        )
-        asyncio.run(files.refresh(db, project, "slurm"))
-    return fake
+def _put(project_id: str, rel: str, data: bytes) -> None:
+    path = provisioned_dir(project_id) / rel
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(data)
 
 
-def test_listing_shows_a_remote_file_with_size_and_source(
-    local_app: TestClient,
-) -> None:
+def test_the_refresh_route_is_gone(local_app: TestClient) -> None:
     project_id = create_project_full(local_app)
-    _index_remote({"results/big.nc": b"x" * 7})
 
-    listing = local_app.get(
-        f"{API}/projects/{project_id}/workdir",
-        params={"path": "results"},
-        headers=JSON,
+    res = local_app.post(
+        f"{API}/projects/{project_id}/workdir/refresh", headers=JSON, json={}
     )
 
-    assert listing.status_code == 200, listing.text
-    assert listing.json()["entries"] == [
-        {
-            "name": "big.nc",
-            "path": "results/big.nc",
-            "kind": "file",
-            "size": 7,
-            "state": "remote",
-            "source": "slurm",
-            "bytes_done": None,
-            "bytes_total": None,
-        }
-    ]
-
-
-def test_download_fetches_a_small_remote_file_and_serves_its_bytes(
-    local_app: TestClient,
-) -> None:
-    project_id = create_project_full(local_app)
-    _index_remote({"results/small.csv": b"a,b\n1,2\n"})
-
-    dl = local_app.get(
-        f"{API}/projects/{project_id}/workdir/results/small.csv", headers=JSON
-    )
-
-    assert dl.status_code == 200, dl.text
-    assert dl.content == b"a,b\n1,2\n"
-
-
-def test_download_of_a_remote_only_directory_fetches_it_into_a_zip(
-    local_app: TestClient,
-) -> None:
-    project_id = create_project_full(local_app)
-    _index_remote({"results/a.csv": b"a", "results/b.csv": b"b"})
-
-    dl = local_app.get(f"{API}/projects/{project_id}/workdir/results", headers=JSON)
-
-    assert dl.status_code == 200, dl.text
-    with zipfile.ZipFile(io.BytesIO(dl.content)) as zf:
-        assert {n: zf.read(n) for n in zf.namelist()} == {
-            "a.csv": b"a",
-            "b.csv": b"b",
-        }
-
-
-def test_run_output_route_on_a_remote_only_directory_is_404_and_fetches_nothing(
-    local_app: TestClient,
-) -> None:
-    project_id = create_project_full(local_app)
-    run_id = _submit(local_app, project_id)
-    poll_run_status(local_app, run_id, "COMPLETED")
-    fake = _index_remote({"results/a.csv": b"a", "results/b.csv": b"b"})
-
-    resp = local_app.get(f"{API}/runs/{run_id}/outputs/results", headers=JSON)
-
-    assert resp.status_code == 404, resp.text
-    assert fake.fetched == []
-    with new_session() as db:
-        assert db.scalars(select(FileFill)).all() == []
-
-
-@pytest.mark.parametrize("path", ["", "."])
-def test_download_of_the_workdir_root_is_refused(store_env, path: str) -> None:
-    db, _user, project = store_env
-
-    with pytest.raises(UnprocessableError):
-        asyncio.run(workdir_download(db, project, path))
+    assert res.status_code in (404, 405)

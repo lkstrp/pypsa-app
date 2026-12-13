@@ -24,7 +24,8 @@
    "series": "carrier",
    "series_specs": {},
    "time": true,
-   "x": "snapshot"
+   "x": "snapshot",
+   "x_order": null
   },
   "kind": "table",
   "rows": [
@@ -152,6 +153,10 @@
   "points": 20,
   "series": "carrier",
   "series_count": 2,
+  "series_names": [
+   "wind",
+   "gas"
+  ],
   "unit": "MW",
   "x": "snapshot"
  },

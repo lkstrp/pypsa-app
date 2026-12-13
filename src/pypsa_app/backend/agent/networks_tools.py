@@ -42,7 +42,9 @@ async def list_networks(
     network tool takes that path. Only `ready` entries can be queried, plotted
     or cited (they carry a `ref`). A `converting` entry is still being
     converted, a `failed` one carries its `error`. `run_id` names the run
-    that produced it, when known.
+    that produced it, when known. `run_folder` names the run folder of a solved
+    result of the model; `place_charts` takes it as `inputs` for that run's
+    Inputs board.
     """
     try:
         listing = await calls.call(
@@ -57,7 +59,7 @@ async def list_networks(
     result: list[dict[str, Any]] = []
     for entry in body["data"]:
         item = {k: entry[k] for k in ("path", "state", "name") if k in entry}
-        for key in ("error", "run_id"):
+        for key in ("error", "run_id", "run_folder"):
             if entry.get(key) is not None:
                 item[key] = entry[key]
         if entry["state"] == "ready":

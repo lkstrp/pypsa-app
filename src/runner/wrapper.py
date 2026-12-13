@@ -48,6 +48,7 @@ from runner.control import (
     PROPOSAL_SCRIPT,
     REASON_FILE,
     SNAPSHOT_DIR,
+    SNAPSHOT_ROWS_FILE,
     STORAGE_PLUGIN_DIR,
     STORE_TOKEN_FILE,
     TMP_DIR,
@@ -93,6 +94,10 @@ REASON_PIXI_INSTALL_FAILED = (
 
 
 REASON_MATERIALISE_FAILED = "materialising the project's current version failed"
+REASON_PROPOSE_FAILED = (
+    "the workflow finished but its outputs could not be recorded on the cluster "
+    "(see the run log)"
+)
 SNAPSHOT_MODULE = "pypsa_app_snapshot"
 # The login node may lack coreutils' `timeout`, delivery then runs unbounded.
 PROPOSAL_TIMEOUT = 900
@@ -106,14 +111,20 @@ def _site_args(
     common = f"--tier {q(site_tier)}"
     token = f'--token-file "$CTL/{STORE_TOKEN_FILE}"'
     project = f"--project {q(site_store.project_id)}"
+    if site_store.courier == "ssh":
+        source = [
+            f'--rows "$CTL/{SNAPSHOT_ROWS_FILE}"',
+            project,
+            *[f"--retrieved {q(p)}" for p in site_store.retrieved],
+        ]
+    else:
+        source = [f"--host {q(store_host)}", token, project]
     return {
         "materialise": " ".join(
             [
                 f"--workdir {q(workdir)}",
                 common,
-                f"--host {q(store_host)}",
-                token,
-                project,
+                *source,
                 *[f"--lazy {q(p)}" for p in site_store.lazy],
             ]
         ),
@@ -224,6 +235,9 @@ def build_wrapper_script(  # noqa: PLR0913 keyword-only knobs of one builder
     after the probe (a failure writes `REASON_MATERIALISE_FAILED` and exits 1)
     and writes `proposal.sh`, which proposes then delivers each once. It runs
     after snakemake, before the heartbeat stops, and the worker re-runs it.
+    With the `ssh` courier materialise reads the hub's `snapshot.json` rows file
+    (no host or token), no `proposal.sh` is written, and `propose` runs once at
+    exit. The hub pulls the proposal over SSH.
 
     Without `env_manifest` a plain `pixi install` runs before the plugin probe.
     With it, a pre-installed shared env replaces the install and `ENV_LINE` is
@@ -296,6 +310,7 @@ def build_wrapper_script(  # noqa: PLR0913 keyword-only knobs of one builder
             job_id=job_id,
         )
         run_module = f"python -m {SNAPSHOT_MODULE}"
+        ssh = site_store.courier == "ssh"
         site_setup = (
             f'if ! PYTHONPATH="$CTL/{SNAPSHOT_DIR}" {pixi_run} {run_module} '
             f'materialise {site_flags["materialise"]} >> "$CTL/{CONSOLE_LOG}" 2>&1; '
@@ -303,15 +318,31 @@ def build_wrapper_script(  # noqa: PLR0913 keyword-only knobs of one builder
             f"    printf '%s\\n' {shlex.quote(REASON_MATERIALISE_FAILED)} "
             f'> "$CTL/{REASON_FILE}"\n'
             f"{fail_and_exit('1')}"
-            "fi\n" + _git_record(workdir) + f'PROPOSAL_PY="$({pixi_run} python -c '
-            f'{shlex.quote("import sys; print(sys.executable)")})"\n'
-            f"{{ echo '#!/bin/bash'; printf 'PY=%q\\n' \"$PROPOSAL_PY\"; "
-            "cat <<'PROPOSAL_EOF'\n"
-            + _proposal_body(site_flags, ctl)
-            + "PROPOSAL_EOF\n"
-            f'}} > "$CTL/{PROPOSAL_SCRIPT}"\n'
+            "fi\n" + _git_record(workdir)
         )
-        site_exit = f'bash "$CTL/{PROPOSAL_SCRIPT}" || true\n'
+        if ssh:
+            site_exit = (
+                f'PYTHONPATH="$CTL/{SNAPSHOT_DIR}" {pixi_run} {run_module} '
+                f'propose {site_flags["propose"]} >> "$CTL/{CONSOLE_LOG}" 2>&1 '
+                "|| {\n"
+                '    if [ "$SNAKEMAKE_EXIT" -eq 0 ]; then\n'
+                f"        printf '%s\\n' {shlex.quote(REASON_PROPOSE_FAILED)} "
+                f'> "$CTL/{REASON_FILE}"\n'
+                "        SNAKEMAKE_EXIT=1\n"
+                "    fi\n"
+                "}\n"
+            )
+        else:
+            site_setup += (
+                f'PROPOSAL_PY="$({pixi_run} python -c '
+                f'{shlex.quote("import sys; print(sys.executable)")})"\n'
+                f"{{ echo '#!/bin/bash'; printf 'PY=%q\\n' \"$PROPOSAL_PY\"; "
+                "cat <<'PROPOSAL_EOF'\n"
+                + _proposal_body(site_flags, ctl)
+                + "PROPOSAL_EOF\n"
+                f'}} > "$CTL/{PROPOSAL_SCRIPT}"\n'
+            )
+            site_exit = f'bash "$CTL/{PROPOSAL_SCRIPT}" || true\n'
 
     cache_setup = ""
     cache_args_part = ""

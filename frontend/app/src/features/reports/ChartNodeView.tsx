@@ -12,7 +12,6 @@ import {
   type WidthClass,
 } from "@/features/charts"
 import { requestChatMessage } from "@/features/assistant"
-import { MapActions } from "@/features/map"
 import type { ChartRenderResponse } from "@/lib/api/types"
 import {
   chartAttrsFromLine,
@@ -132,17 +131,6 @@ export function ChartNodeView({
               chart,
               payload,
               title: frame.title ?? payload?.title ?? "chart",
-              mapActions: (
-                <MapActions
-                  payload={payload}
-                  title={frame.title ?? payload?.title ?? "chart"}
-                  add={
-                    projectId && getReportName
-                      ? { projectId, caption: `Report ${getReportName() ?? ""}` }
-                      : undefined
-                  }
-                />
-              ),
               extra:
                 projectId && reportSlug && pos !== undefined ? (
                   <AdjustPrompt

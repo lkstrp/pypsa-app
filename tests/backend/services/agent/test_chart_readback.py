@@ -13,12 +13,11 @@ from pypsa_app.backend.schemas.agent import (
     ChatChartRef,
     ReportChartRef,
 )
-from pypsa_app.backend.schemas.boards import AddEntry
+from pypsa_app.backend.schemas.boards import PlaceDefinition
 from pypsa_app.backend.schemas.charts import StatisticsChart
 from pypsa_app.backend.schemas.directive import chart_directive, definition_payload
 from pypsa_app.backend.services import boards
 from pypsa_app.backend.services.agent import chart_readback
-from pypsa_app.backend.services.charts.definition import parse_definition
 from pypsa_app.backend.services.reports import document
 from tests.support.agent_monitors import add_session
 from tests.support.networks import add_record_network, example_network, solved
@@ -236,57 +235,41 @@ def test_a_malformed_report_directive_names_the_attr(turn: _Turn) -> None:
         turn.read(ReportChartRef(surface="report", report=created.slug, chart=1))
 
 
-def _map_entry(turn: _Turn) -> tuple[str, ChartDefinition]:
-    """A capacity map placed on the project's map board, and its entry id."""
+def _board_entry(turn: _Turn) -> tuple[str, ChartDefinition]:
+    """A chart placed on a network's board, and its entry id."""
     rel = add_record_network(
-        turn.project, "networks/a.record", solved(example_network("ac_dc_meshed"))
+        turn.project, NETWORK, solved(example_network("ac_dc_meshed"))
     )
-    definition = parse_definition({"source": "capacity_map", "networks": [rel]})
-    board = boards.add_entry(
+    definition = _definition()
+    [placed] = boards.place_charts(
         turn.db,
         turn.access,
-        "map",
-        str(turn.project.id),
-        AddEntry(definition=definition, title="Cap"),
+        "network",
+        rel,
+        [PlaceDefinition(definition=definition, caption="Cap")],
+        None,
     )
-    [figure] = board.figures
+    figure = boards.figure(turn.db, turn.access, "network", rel, placed.entry_id)
     return figure.entry_id, figure.definition
 
 
 def test_a_board_entry_reads_back_by_id(turn: _Turn) -> None:
-    entry_id, definition = _map_entry(turn)
-    scope = str(turn.project.id)
+    entry_id, definition = _board_entry(turn)
 
     result = turn.read(
-        BoardChartRef(surface="board", board="map", scope=scope, entry=entry_id)
+        BoardChartRef(surface="board", board="network", scope=NETWORK, entry=entry_id)
     )
 
-    assert result == {
-        "surface": "board",
-        "board": "map",
-        "scope": scope,
-        "entry_id": entry_id,
-        "origin": "added",
-        "definition": definition_payload(definition),
-        "frame": {"title": "Cap"},
-        "directive": chart_directive(definition, {"title": "Cap"}),
-    }
-
-
-def test_a_map_board_takes_the_project_id_as_its_scope(turn: _Turn) -> None:
-    entry_id, _ = _map_entry(turn)
-
-    result = turn.read(BoardChartRef(surface="board", board="map", entry=entry_id))
-
-    assert result["scope"] == str(turn.project.id)
+    assert result["surface"] == "board"
+    assert result["board"] == "network"
+    assert result["scope"] == NETWORK
     assert result["entry_id"] == entry_id
+    assert result["definition"] == definition_payload(definition)
 
 
 def test_an_unknown_board_entry_is_not_found(turn: _Turn) -> None:
+    add_record_network(turn.project, NETWORK, solved(example_network("ac_dc_meshed")))
     with pytest.raises(NotFoundError, match="not on this board"):
-        turn.read(BoardChartRef(surface="board", board="map", entry="nope"))
-
-
-def test_a_board_scope_is_required_off_the_map(turn: _Turn) -> None:
-    with pytest.raises(UnprocessableError, match="scope"):
-        turn.read(BoardChartRef(surface="board", board="network", entry="e1"))
+        turn.read(
+            BoardChartRef(surface="board", board="network", scope=NETWORK, entry="nope")
+        )

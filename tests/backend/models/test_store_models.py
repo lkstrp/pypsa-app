@@ -1,7 +1,5 @@
 """Store sweep and collector schema: pending uploads, GC candidates, new columns."""
 
-import uuid
-
 import pytest
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -18,16 +16,14 @@ from pypsa_app.backend.models import (
     StoreSnapshot,
     StoreTier,
 )
+from tests.support.workdir import add_live_run
 
 
 def _run(db: Session) -> Run:
     project = Project(name="p")
     db.add(project)
     db.commit()
-    run = Run(id=uuid.uuid4(), project_id=project.id, workflow="wf")
-    db.add(run)
-    db.commit()
-    return run
+    return add_live_run(db, project)
 
 
 def test_pending_upload_unique_and_cascade(db: Session) -> None:
@@ -71,7 +67,7 @@ def test_new_columns_default(db: Session) -> None:
 
 
 def test_sweep_locks_distinct() -> None:
-    keys = [m.value for m in SweepLock]
+    keys = [m.value for m in SweepLock.__members__.values()]
     assert len(set(keys)) == len(keys)
     assert SweepLock.STORE_GC in keys
     assert SweepLock.SITE_SWEEP in keys

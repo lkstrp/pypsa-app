@@ -22,6 +22,7 @@ from tests.integration.helpers import (
     create_session,
     ensure_workflow,
     poll_run,
+    read_project_file,
     run_turn,
     submit_run,
     tool_result,
@@ -64,10 +65,7 @@ def test_shell_tool_writes_and_reads_back_through_the_workdir(
     result = tool_result(turn)
     assert result["exit_code"] == 0, result
 
-    content = api.get(
-        f"/api/v1/projects/{project['id']}/workdir/results/probe.txt",
-        params={"format": "text"},
-    )
+    content = read_project_file(api, project, "results/probe.txt")
     assert content.status_code == 200, content.text
     assert marker in content.text, content.text
 
@@ -189,10 +187,7 @@ def test_python_tool_writes_land_on_host_with_default_mode(
     write_result = tool_result(write_turn)
     assert write_result["exit_code"] == 0, write_result
 
-    content = api.get(
-        f"/api/v1/projects/{project['id']}/workdir/results/from-python.txt",
-        params={"format": "text"},
-    )
+    content = read_project_file(api, project, "results/from-python.txt")
     assert content.status_code == 200, content.text
     assert marker in content.text, content.text
 

@@ -26,9 +26,11 @@ function Harness() {
   )
 }
 
+const setOption = vi.hoisted(() => vi.fn())
+
 vi.mock("echarts", () => ({
   init: vi.fn(() => ({
-    setOption: vi.fn(),
+    setOption,
     dispose: vi.fn(),
     resize: vi.fn(),
     on: vi.fn(),
@@ -37,10 +39,9 @@ vi.mock("echarts", () => ({
   })),
   registerMap: vi.fn(),
 }))
-vi.mock("@/features/map/MapDialog", () => ({ default: () => null }))
 
-describe("InputsSection map actions", () => {
-  it("offers Open on map and Add to map on an input figure", async () => {
+describe("InputsSection geo figure", () => {
+  it("renders an input figure inline with no map actions", async () => {
     const http = stubFetch()
     routeAuth(http)
     routeProject(http, PROJECT)
@@ -65,8 +66,10 @@ describe("InputsSection map actions", () => {
       skipped: [],
     }))
     renderApp(<InputsSection entity={run()} />, { stub: http })
-    expect(await screen.findByRole("button", { name: "Open on map" })).toBeInTheDocument()
-    expect(screen.getByRole("button", { name: "Add to map" })).toBeInTheDocument()
+    await screen.findByRole("button", { name: "Fullscreen" })
+    await waitFor(() => expect(setOption).toHaveBeenCalled())
+    expect(screen.queryByRole("button", { name: "Open on map" })).not.toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: "Add to map" })).not.toBeInTheDocument()
   })
 })
 

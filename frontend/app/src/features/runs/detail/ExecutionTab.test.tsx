@@ -111,7 +111,7 @@ describe("ExecutionTab", () => {
     http.route(`/api/v1/projects/${RUN.project_id}/networks`, { data: [] }, 200)
     // Both inputs and the build output exist, the failed job's output was never written.
     http.route(
-      `/api/v1/projects/${RUN.project_id}/workdir`,
+      `/api/v1/projects/${RUN.project_id}/files`,
       {
         path: "results",
         entries: ["a", "b"].map((n) => ({
@@ -122,6 +122,7 @@ describe("ExecutionTab", () => {
           state: "present",
         })),
         stale: false,
+        source: "current",
       },
       200,
     )

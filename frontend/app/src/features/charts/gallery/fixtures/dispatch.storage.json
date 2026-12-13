@@ -61,7 +61,8 @@
     }
    },
    "time": true,
-   "x": "snapshot"
+   "x": "snapshot",
+   "x_order": null
   },
   "kind": "table",
   "rows": [
@@ -270,6 +271,11 @@
   "points": 36,
   "series": "series",
   "series_count": 3,
+  "series_names": [
+   "Discharge",
+   "Charge",
+   "State of charge"
+  ],
   "unit": "MW",
   "x": "snapshot"
  },

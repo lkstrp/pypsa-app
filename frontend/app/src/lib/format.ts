@@ -100,7 +100,8 @@ export function dayGroupLabel(iso: string): string {
 
 const RELATIVE_UNITS: [label: string, seconds: number][] = [
   ["year", 365 * 24 * 3600],
-  ["month", 30 * 24 * 3600],
+  // A twelfth of a year, so twelve months never fall short of one year.
+  ["month", (365 / 12) * 24 * 3600],
   ["day", 24 * 3600],
   ["hour", 3600],
   ["minute", 60],

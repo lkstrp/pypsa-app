@@ -63,6 +63,24 @@ def test_walk_sees_a_changed_an_added_and_a_deleted_file(tmp_path: Path) -> None
     assert (edit.size, edit.mtime_ns) == (4, 1_600_000_100 * 10**9)
 
 
+def test_walk_takes_entry_types_from_the_scan_not_extra_lstats(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    work, tier = tmp_path / "work", tmp_path / "tier"
+    put(work, "small.txt", b"small")
+    put(work, "sub/also.txt", b"also")
+
+    def _no_lstat(self: Path) -> os.stat_result:
+        raise AssertionError(f"lstat of {self}")
+
+    monkeypatch.setattr(type(work), "lstat", _no_lstat)
+
+    assert by_path(walk(work, tier).files) == {
+        "small.txt": sha(b"small"),
+        "sub/also.txt": sha(b"also"),
+    }
+
+
 def test_unchanged_entries_are_not_rehashed(tmp_path: Path) -> None:
     work, tier = tmp_path / "work", tmp_path / "tier"
     path = put(work, "a.txt", b"aaaa")

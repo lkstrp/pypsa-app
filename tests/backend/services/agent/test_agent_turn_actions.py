@@ -368,7 +368,6 @@ async def test_start_run_dispatches_in_the_project_and_arms_its_monitor(
         configfile="config/a.yaml",
         targets=["results/n.nc"],
         snakemake_args=["--cores", "4"],
-        pull=["results/"],
         backend="zecm",
     )
 
@@ -378,7 +377,6 @@ async def test_start_run_dispatches_in_the_project_and_arms_its_monitor(
     assert run_params.workflow == "workflow-url"
     assert run_params.configfile == "config/a.yaml"
     assert run_params.snakemake_args == ["--cores", "4", "--", "results/n.nc"]
-    assert run_params.pull == ["results/"]
     assert run_params.agent_session_id == turn.session.id
     (monitor,) = _monitors(engine_db, turn)
     assert (response.run_id, response.status, response.name) == (
@@ -409,7 +407,6 @@ async def test_start_run_without_targets_or_args_passes_none(
         configfile="a.yaml",
         targets=None,
         snakemake_args=None,
-        pull=None,
         backend=None,
     )
 
@@ -425,7 +422,6 @@ async def test_start_run_refuses_a_viewer(engine_db: Session, turn: _Turn) -> No
             configfile="a.yaml",
             targets=None,
             snakemake_args=None,
-            pull=None,
             backend=None,
         )
 
@@ -635,7 +631,6 @@ async def test_start_run_refuses_a_configfile_out_of_range(
             configfile=configfile,
             targets=None,
             snakemake_args=None,
-            pull=None,
             backend=None,
         )
 

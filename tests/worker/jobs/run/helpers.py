@@ -82,9 +82,13 @@ class _RouteCancelsAfterFirstTick(FakeComputeBackend):
     """Simulates the cancel route settling the row between two monitor ticks."""
 
     def __init__(
-        self, statuses: list[JobStatusResponse | Exception], run_id: uuid.UUID
+        self,
+        statuses: list[JobStatusResponse | Exception],
+        run_id: uuid.UUID,
+        *,
+        shares_storage: bool = True,
     ) -> None:
-        super().__init__(statuses)
+        super().__init__(statuses, shares_storage=shares_storage)
         self._run_id = run_id
         self._cancelled_row = False
 
@@ -125,8 +129,8 @@ class _CancelsThenReports(FakeComputeBackend):
         return await super().status(job_id, workdir)
 
 
-def _row_at_collect(run_id: uuid.UUID, seen: list[dict[str, object]]) -> None:
-    """Snapshot the row (status, completed_at, open job) as `collect` sees it."""
+def _row_at_proposal(run_id: uuid.UUID, seen: list[dict[str, object]]) -> None:
+    """Snapshot the row (status, completed_at, job) as `deliver_proposal` sees it."""
     with new_session() as peek:
         row = peek.get(Run, run_id)
         seen.append(

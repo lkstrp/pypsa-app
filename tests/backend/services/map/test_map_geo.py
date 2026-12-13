@@ -20,6 +20,9 @@ from datarecord.tools.pypsa import PyPSA
 from fastapi.testclient import TestClient
 
 from pypsa_app.backend.api.routes.project_networks import router as networks_router
+from pypsa_app.backend.errors import ConflictError
+from pypsa_app.backend.services.map import geo
+from pypsa_app.backend.workdir.record import record_version
 from recordstats import (
     clear_record_cache,
     open_record,
@@ -33,6 +36,7 @@ from tests.support.networks import (
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from pathlib import Path
 
     import httpx
@@ -268,6 +272,37 @@ def test_a_missing_record_reads_as_gone(sited: MapClient) -> None:
 
     assert res.status_code == 404, res.text
     assert res.json()["detail"] == "Network not found"
+
+
+def test_the_payload_carries_the_record_version_it_was_read_from(
+    sited: MapClient,
+) -> None:
+    body = sited.fetch()
+
+    assert body["version"] == record_version(sited.network.record_dir)
+
+
+def _versions(*versions: str) -> Callable[[Path], str]:
+    """A version reader that sees the record at `versions`, one per version check."""
+    seen = iter(versions)
+    return lambda _path: next(seen)
+
+
+def test_a_record_replaced_mid_read_is_read_again_at_its_new_version(
+    sited: MapClient,
+) -> None:
+    payload = geo.network_map(
+        sited.network.record_dir, None, version_of=_versions("old", "new", "new", "new")
+    )
+
+    assert payload.version == "new"
+
+
+def test_a_record_replaced_under_every_read_is_a_conflict(sited: MapClient) -> None:
+    with pytest.raises(ConflictError):
+        geo.network_map(
+            sited.network.record_dir, None, version_of=_versions("v1", "v2", "v3", "v4")
+        )
 
 
 def test_a_map_request_opens_the_record_once_and_the_next_hits_the_cache(

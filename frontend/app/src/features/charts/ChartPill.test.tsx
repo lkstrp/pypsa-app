@@ -211,22 +211,18 @@ describe("ChartPill", () => {
     expect(names).toEqual(["Download PNG", "Download CSV", "Fullscreen", "Extra", "Delete"])
   })
 
-  describe("map actions slot", () => {
-    const pill = (a: ChartPillActions) =>
-      render(<ChartPill inRow={false} widthValue="full" onWidth={vi.fn()} actions={a} />)
-    const slot = <button type="button">Slot action</button>
-
-    it.each(["grid.cells", "geometry.choropleth", "statistics.bar"])(
-      "renders what the mount passes for %s",
-      (name) => {
-        pill(actions({ payload: fixture(name), mapActions: slot }))
-        expect(screen.getByRole("button", { name: "Slot action" })).toBeInTheDocument()
-      },
-    )
-
-    it("renders no Open on map of its own, for an input payload too", () => {
-      pill(actions({ payload: fixture("grid.cells") }))
-      expect(screen.queryByRole("button", { name: "Open on map" })).not.toBeInTheDocument()
-    })
-  })
+  it.each(["grid.cells", "geometry.choropleth", "statistics.bar"])(
+    "renders no map actions for %s",
+    (name) => {
+      render(
+        <ChartPill
+          inRow={false}
+          widthValue="full"
+          onWidth={vi.fn()}
+          actions={actions({ payload: fixture(name) })}
+        />,
+      )
+      expect(screen.queryByRole("button", { name: /map/i })).not.toBeInTheDocument()
+    },
+  )
 })

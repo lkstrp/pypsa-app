@@ -12,8 +12,13 @@ STATE_COOKIE_NAME = "pypsa_oidc_state"
 STATE_COOKIE_MAX_AGE = 600
 
 
-def cookie_secure(base_url: str) -> bool:
-    """Whether a cookie must be Secure. Off only for localhost dev."""
+def cookie_secure(base_url: str | None) -> bool:
+    """Whether a cookie must be Secure. Off only for localhost dev.
+
+    No `base_url` is a local app served over plain http, so off too.
+    """
+    if not base_url:
+        return False
     is_localhost = urlparse(base_url).hostname in ("localhost", "127.0.0.1", "::1")
     return not is_localhost
 

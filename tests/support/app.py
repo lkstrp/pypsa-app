@@ -23,7 +23,10 @@ def build(**overrides: object) -> FastAPI:
     """An app from the installed settings, rebuilt through the helper only when
     overridden: legacy attribute patches (server-only fields in local mode)
     would not survive a revalidation."""
-    return create_app(settings_override(**overrides) if overrides else None)
+    # No listener: route tests bind no ports. create_app seeds the origin from settings.
+    return create_app(
+        settings_override(**overrides) if overrides else None, serve_file_host=False
+    )
 
 
 def build_authenticated(**overrides: object) -> FastAPI:

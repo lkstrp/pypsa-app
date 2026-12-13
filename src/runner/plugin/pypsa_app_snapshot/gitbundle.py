@@ -122,3 +122,18 @@ def restore(
     git(workdir, "read-tree", "HEAD")
     names = git(workdir, "ls-files", "-z").stdout
     return {n for n in names.split("\0") if n}
+
+
+_LINK_MODE = "120000"
+
+
+def tracked_links(workdir: Path) -> dict[str, str]:
+    """The symlinks the index tracks, by path, with their target text."""
+    links: dict[str, str] = {}
+    for line in git(workdir, "ls-files", "-s", "-z").stdout.split("\0"):
+        meta, _, path = line.partition("\t")
+        mode, _, rest = meta.partition(" ")
+        if mode == _LINK_MODE and path:
+            blob = rest.split(" ", 1)[0]
+            links[path] = git(workdir, "cat-file", "blob", blob).stdout
+    return links

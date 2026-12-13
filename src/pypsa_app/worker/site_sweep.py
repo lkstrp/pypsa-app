@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -24,6 +25,7 @@ from pypsa_app.backend.models import (
     ComputeBackendRow,
     Project,
     Run,
+    StorePublishRequest,
 )
 from pypsa_app.backend.services.runs.backends_file import (
     SlurmSshBackendSpec,
@@ -45,6 +47,7 @@ from runner.sitesweep import (
     control_dirs,
     live_digests,
     mark_hub_owned,
+    pending_proposal_digests,
     prune_envs,
     sweep,
     undelivered,
@@ -59,6 +62,9 @@ if TYPE_CHECKING:
     TransportFor = Callable[[SlurmSshBackendSpec], SlurmSshTransport]
 
 logger = logging.getLogger(__name__)
+
+# A run whose work is not settled or whose snapshot is not yet published.
+LIVE_RUN = Run.status.not_in(TERMINAL_STATUSES) | Run.published.is_(False)
 
 # Seconds one backend's z3 sweep may run over ssh.
 Z3_SWEEP_BUDGET = 300.0
@@ -93,13 +99,8 @@ def plan_sweep() -> SitePlan:
     their locks name."""
     with new_session() as db:
         projects = list(db.scalars(select(Project)))
-        live_ids = set(
-            db.scalars(
-                select(Run.project_id)
-                .where(Run.status.not_in(TERMINAL_STATUSES))
-                .distinct()
-            )
-        )
+        live_ids = set(db.scalars(select(Run.project_id).where(LIVE_RUN).distinct()))
+        live_ids |= set(db.scalars(select(StorePublishRequest.project_id).distinct()))
         live_ids |= set(
             db.scalars(
                 select(AgentSession.project_id)
@@ -123,27 +124,29 @@ def plan_sweep() -> SitePlan:
     return SitePlan(workdirs, live, keep)
 
 
-def _sweep_tier(plan: SitePlan, now: float | None) -> int:
+def _sweep_tier(plan: SitePlan, now: float | None, started: float) -> int:
     """Delete idle or over-cap objects from the hub tier, none a live workdir links or
     an undelivered proposal names. Without a bucket nothing refills an object, so
     none is deleted."""
     settings = current()
     if not settings.store_bucket_enabled:
         return 0
-    controls = [c for w in plan.workdirs for c in undelivered(control_dirs(w))]
-    try:
-        protect = live_digests(plan.live_workdirs, controls)
-    except ValueError:
-        logger.warning("Site sweep: unreadable proposal, tier left alone")
-        return 0
     tier = Path(tier_root(str(store_dir())))
-    result = sweep(
-        tier,
-        cap_bytes=settings.store_site_cap_bytes,
-        idle_days=settings.store_site_idle_days,
-        protect=protect,
-        now=now,
-    )
+    try:
+        controls = [c for w in plan.workdirs for c in undelivered(control_dirs(w))]
+        protect = live_digests(plan.live_workdirs, controls)
+        result = sweep(
+            tier,
+            cap_bytes=settings.store_site_cap_bytes,
+            idle_days=settings.store_site_idle_days,
+            protect=protect,
+            now=now,
+            started=started,
+            rescan=lambda: pending_proposal_digests(plan.workdirs),
+        )
+    except (ValueError, OSError):
+        logger.warning("Site sweep: liveness unreadable, tier left alone")
+        return 0
     return len(result.deleted)
 
 
@@ -163,7 +166,7 @@ def _live_workdirs(backend_id: object) -> list[Path]:
             .join(Run, Run.project_id == Project.id)
             .where(
                 Run.backend_id == backend_id,
-                Run.status.not_in(TERMINAL_STATUSES) | (Run.published.is_(False)),
+                LIVE_RUN,
             )
             .distinct()
         )
@@ -192,27 +195,39 @@ async def _sweep_z3(
     spec: SlurmSshBackendSpec,
     workdirs: list[Path],
     plan: SitePlan,
+    now: int | None = None,
 ) -> tuple[int, str | None]:
     """One backend's sweep: items deleted and the reason it did not run, if any."""
     mirrors = [await transport.mirror(str(w)) for w in workdirs]
     cap = spec.cache_cap_mib * MIB if spec.cache_cap_mib else None
     keep = None if plan.env_keep is None else sorted(plan.env_keep)
     report = await transport.sweep(
-        mirrors, keep, Z3_SWEEP_BUDGET, cap_bytes=cap, idle_days=spec.idle_days
+        mirrors, keep, Z3_SWEEP_BUDGET, cap_bytes=cap, idle_days=spec.idle_days, now=now
     )
     return report.objects + report.mirrors + report.envs, report.skip_reason
 
 
-def _sweep_backends(plan: SitePlan, transport_for: TransportFor) -> int:
+def _sweep_backends(
+    plan: SitePlan, transport_for: TransportFor, clock: Callable[[], float] = time.time
+) -> int:
     """Sweep each active slurm-ssh backend's login node, a failure logged per backend.
+
+    Every backend protects the live workdirs of all slurm-ssh backends, as two of them
+    on one cluster share a cache. The clock is read before the live workdirs, so a run
+    that links a blob after that read stamps later than the sweep's start.
 
     Returns the number of objects, mirrors and envs deleted.
     """
     total = 0
-    for backend_id, spec in _z3_backends():
+    backends = _z3_backends()
+    for _backend_id, spec in backends:
         try:
+            now = int(clock())
+            live: dict[Path, None] = {}
+            for other_id, _other in backends:
+                live.update(dict.fromkeys(_live_workdirs(other_id)))
             deleted, skipped = asyncio.run(
-                _sweep_z3(transport_for(spec), spec, _live_workdirs(backend_id), plan)
+                _sweep_z3(transport_for(spec), spec, list(live), plan, now)
             )
         except Exception:
             logger.warning("Site sweep: backend %s failed", spec.name, exc_info=True)
@@ -251,8 +266,11 @@ def site_sweep(
     ) as go:
         if not go:
             return SiteSweepResult()
+        # Read before the plan: a run admitted after it stamps later than this, or is
+        # throttled because its record is under an hour old.
+        started = time.time() if now is None else now
         plan = plan_sweep()
-        objects = _sweep_tier(plan, now)
+        objects = _sweep_tier(plan, now, started)
         envs = _prune_envs(plan, now)
         z3 = _sweep_backends(plan, transport_for)
     logger.info(

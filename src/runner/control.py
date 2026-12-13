@@ -34,9 +34,12 @@ CANCELLED_FILE = "cancelled"
 CONFIG_FILE = "config.yaml"
 STORE_TOKEN_FILE = "store-token"  # noqa: S105 a file name
 SNAPSHOT_DIR = "snapshot"
+SNAPSHOT_ROWS_FILE = "snapshot.json"
 PROPOSAL_SCRIPT = "proposal.sh"
 PROPOSAL_FILE = "proposal.json"
 DELIVERED_FILE = "delivered.json"
+# The Slurm executor run ids, the job names of the allocations this run submitted.
+SLURM_RUNS_FILE = "slurm-runs"
 
 Stream = Literal["console", "events"]
 

@@ -6,7 +6,6 @@ import { compileOptions } from "@/features/charts/compilers/test-fixtures"
 import { parseColor } from "@/lib/registry/colour"
 import { PIE_MAX_RADIUS_PX, formatLonLat, pieBbox } from "@/features/charts/geo-style"
 import type { Schemas } from "@/lib/api/types"
-import { definitionOf, instanceOfDefinition } from "./chart-query"
 import { withOpacity } from "./opacity"
 import { capacityMapQuery, capacityMapType } from "./capacity-map"
 import { payloadOf, payloadOfKind } from "@/features/charts/compilers/map-payloads"
@@ -103,16 +102,6 @@ describe("capacity map layer type", () => {
     ).toBe(true)
     expect(capacityMapType.params.safeParse({ query: { metric: "peak" } }).success).toBe(false)
     expect(capacityMapType.params.safeParse({ query: { nope: 1 } }).success).toBe(false)
-  })
-
-  it("maps its network source to networks and round-trips a definition", () => {
-    const { definition } = payloadOfKind("capacity_map.capacity_map", "geo")
-    const instance = instanceOfDefinition("a", definition)
-    expect(instance.source).toEqual({
-      kind: "network",
-      path: "networks" in definition ? definition.networks[0] : undefined,
-    })
-    expect(definitionOf(instance)).toEqual(definition)
   })
 
   it("refuses a payload of another kind", () => {

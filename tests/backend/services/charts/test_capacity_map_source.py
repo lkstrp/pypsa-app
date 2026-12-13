@@ -204,6 +204,19 @@ def test_carrier_param_filters_slices(stats_fixtures: FixtureStore) -> None:
     assert all(set(p) == {carrier} for p in only.values())
 
 
+def test_choices_list_every_carrier_whatever_the_selection(
+    stats_fixtures: FixtureStore,
+) -> None:
+    full = render(stats_fixtures, "ac_dc_meshed")
+    drawn = {c for mix in pies(full).values() for c in mix}
+    assert len(drawn) > 1
+    assert full["data"]["choices"] == sorted(drawn)
+    one = sorted(drawn)[0]
+    only = render(stats_fixtures, "ac_dc_meshed", carrier=[one])
+    assert only["data"]["choices"] == sorted(drawn)
+    assert set(only["carriers"]) == drawn
+
+
 def test_buses_without_valid_coordinates_are_noted(tmp_path: Path) -> None:
     n = sited_network()
     n.buses.loc["a0", ["x", "y"]] = (10.0, 50.0)

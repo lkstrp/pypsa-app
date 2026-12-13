@@ -9,16 +9,19 @@ from pathlib import Path
 
 import pytest
 
+from pypsa_app.backend.errors import UnprocessableError
 from pypsa_app.backend.schemas.charts import (
     ChartDefinition,
+    ChartLint,
     ChartPayload,
+    ChartRenderResponse,
     Encoding,
     SeriesSpec,
     TableData,
 )
 from pypsa_app.backend.services.charts import render
 from pypsa_app.backend.services.charts.definition import parse_definition
-from pypsa_app.backend.services.charts.lint import table_lint
+from pypsa_app.backend.services.charts.lint import refuse_unmatched_patch, table_lint
 from pypsa_app.backend.services.charts.registry import SOURCES, lint_of, title_of
 
 HOOKS = ("title", "lint", "check")
@@ -92,3 +95,61 @@ def test_lint_of_dispatch_reads_the_table() -> None:
         definition, ChartPayload(data=_table("stacked", secondary=True), unit="MW")
     )
     assert (lint.series, lint.panels) == ("series", 2)
+
+
+def test_a_named_table_lint_lists_its_series_in_row_order() -> None:
+    payload = ChartPayload(data=_table("overlay", secondary=False), unit="MW")
+    assert table_lint(payload, named=True).series_names == ["P", "S"]
+    assert table_lint(payload).series_names is None
+
+
+def test_a_table_without_a_series_column_names_its_one_series() -> None:
+    table = TableData(
+        columns=["t", "value"], rows=[["0", 1.0]], encoding=Encoding(x="t")
+    )
+    lint = table_lint(ChartPayload(data=table, unit="MW"), named=True)
+    assert lint.series_names == ["total"]
+
+
+def _written(
+    source: str, patch: dict[str, object], names: list[str] | None
+) -> ChartRenderResponse:
+    definition = parse_definition(
+        {"source": source, "query": {}, "networks": ["a"], "echarts": patch}
+    )
+    return ChartRenderResponse(
+        definition=definition,
+        data=_table("overlay", secondary=False),
+        networks=[],
+        title="t",
+        directive="",
+        lint=ChartLint(
+            x="t",
+            series="series",
+            series_count=2,
+            points=3,
+            unit="MW",
+            notes=[],
+            facet=None,
+            panels=1,
+            series_names=names,
+        ),
+    )
+
+
+def test_a_patch_naming_a_series_the_chart_lacks_is_refused() -> None:
+    dead = {"series": [{"name": "AC", "lineStyle": {"width": 6}}]}
+    with pytest.raises(UnprocessableError) as refusal:
+        refuse_unmatched_patch(_written("dispatch", dead, ["P", "S"]))
+    assert str(refusal.value) == (
+        "echarts.series[0]: this chart draws no series named 'AC'; its series are P, S"
+    )
+    with pytest.raises(UnprocessableError, match="no series a patch can name"):
+        refuse_unmatched_patch(_written("dispatch", dead, []))
+
+
+def test_a_patch_that_matches_or_cannot_be_checked_passes() -> None:
+    patch = {"series": [{"name": "P", "lineStyle": {"width": 6}}]}
+    refuse_unmatched_patch(_written("dispatch", patch, ["P", "S"]))
+    refuse_unmatched_patch(_written("dispatch", patch, None))
+    refuse_unmatched_patch(_written("dispatch", {"animation": False}, ["P"]))

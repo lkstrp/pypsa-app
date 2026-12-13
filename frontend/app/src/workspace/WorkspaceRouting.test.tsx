@@ -93,10 +93,6 @@ beforeEach(() => {
     hidden: [],
     skipped: [],
   })
-  // The explorer's Map row counts the layers of each project's map board.
-  fetchStub.route("/api/v1/projects/A/boards/map", emptyMapBoard("A"))
-  fetchStub.route("/api/v1/projects/B/boards/map", emptyMapBoard("B"))
-  fetchStub.route("/api/v1/projects/C/boards/map", emptyMapBoard("C"))
   fetchStub.route("/api/v1/projects/A/networks/map", EMPTY_MAP_GEO)
   fetchStub.route("/api/v1/projects/A/networks/map/sources", EMPTY_MAP_SOURCES)
   fetchStub.route("/api/v1/projects/A/networks/components/Carrier", {
@@ -112,20 +108,10 @@ beforeEach(() => {
   })
   fetchStub.route("/api/v1/projects/", { data: [], meta: LIST_META })
   // Project Z does not exist: everything under it answers the way the server does.
-  for (const sub of ["", "/networks", "/contents", "/boards/network", "/boards/map"]) {
+  for (const sub of ["", "/networks", "/contents", "/boards/network"]) {
     fetchStub.route(`/api/v1/projects/Z${sub}`, { detail: "Project not found" }, 404)
   }
   useTabStore.setState({ projects: {}, activeProjectId: null })
-})
-
-const emptyMapBoard = (id: string) => ({
-  scope_kind: "map" as const,
-  scope_id: id,
-  name: "Map",
-  version: "v1",
-  figures: [],
-  hidden: [],
-  skipped: [],
 })
 
 /** What the tests drive and read of the router: navigate, and where it currently is. */
@@ -175,6 +161,13 @@ describe("workspace page routing", () => {
 
     expect(await screen.findByText(/not found/i)).toBeInTheDocument()
     expect(router.state.location.pathname).toBe("/projects/A/overview")
+  })
+
+  it("shows not found for an unknown subpath in a project with no tabs", async () => {
+    const router = renderAt("/projects/A/no-such-tab", true)
+
+    expect(await screen.findByText(/not found/i)).toBeVisible()
+    expect(router.state.location.pathname).toBe("/projects/A/no-such-tab")
   })
 
   it("opens a run URL as a tab beside an open network tab, and back restores the network", async () => {

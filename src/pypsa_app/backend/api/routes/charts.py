@@ -34,8 +34,8 @@ async def render_chart_route(
     that is no record in it (naming the path); 422 for a definition the union
     refuses (unknown source or form, invalid query, too many networks) or a
     facet the form does not draw. A file-bound chart answers a file the hub
-    cannot serve with the files door's status and body: 409 for remote, filling
-    and live, 413 for too_large, 404 for missing.
+    cannot serve with the files door's status and body: 409 for live, 404 for
+    missing.
     """
     access = resolve_body_project(db, user, body.project_id, request=request)
     return await render_chart_request(db, access.project, body.definition)

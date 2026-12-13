@@ -15,6 +15,7 @@ import shapely.wkt
 from shapely.geometry import LineString, MultiLineString
 from shapely.ops import linemerge
 
+from pypsa_app.backend.errors import ConflictError, NotFoundError
 from pypsa_app.backend.schemas.network import (
     MapConversion,
     MapEdges,
@@ -28,9 +29,11 @@ from pypsa_app.backend.services.map.catalog import (
     statistic_query,
 )
 from pypsa_app.backend.utils.serializers import clean_float
+from pypsa_app.backend.workdir.record import record_version
 from recordstats import open_record
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from pathlib import Path
 
     from recordstats import RecordReader
@@ -45,22 +48,51 @@ def _static_frame(reader: RecordReader, component: str) -> pd.DataFrame:
     return reader.static(component)
 
 
-def network_map(record_path: Path, bus_carrier: str | None) -> MapGeoResponse:
+# A record replaced mid-read is read again this many times before the request gives up.
+_READ_ATTEMPTS = 2
+
+
+def network_map(
+    record_path: Path,
+    bus_carrier: str | None,
+    *,
+    version_of: Callable[[Path], str] = record_version,
+) -> MapGeoResponse:
     """The map payload for one bus carrier of the record at `record_path`.
 
     `bus_carrier=None` resolves to AC when the network has AC buses, else the
     first carrier by name. Raises `NotFoundError` when `bus_carrier`
     is given and no bus carries it.
+
+    The payload carries the record version it was read from: the version is
+    taken before and after the read, and a read the record was replaced under
+    is retried, then refused as a `ConflictError`. `version_of` reads that version.
     """
-    with open_record(record_path) as reader:
-        reader.require_flat()
-        return _network_map(reader, bus_carrier)
+    for _ in range(_READ_ATTEMPTS):
+        version = _version(record_path, version_of)
+        with open_record(record_path) as reader:
+            reader.require_flat()
+            payload = _network_map(reader, bus_carrier, version)
+        if _version(record_path, version_of) == version:
+            return payload
+    msg = "The network was replaced while its map was read, try again"
+    raise ConflictError(msg)
 
 
-def _network_map(reader: RecordReader, bus_carrier: str | None) -> MapGeoResponse:
+def _version(record_path: Path, version_of: Callable[[Path], str]) -> str:
+    try:
+        return version_of(record_path)
+    except OSError as exc:
+        msg = "Network not found"
+        raise NotFoundError(msg) from exc
+
+
+def _network_map(
+    reader: RecordReader, bus_carrier: str | None, version: str
+) -> MapGeoResponse:
     located = reader.bus_locations()
     if located.empty:
-        return _empty_map()
+        return _empty_map(version)
 
     branch_ends = _branch_ends(reader)
     carrier_of_bus = dict(zip(located["name"], located["carrier"], strict=True))
@@ -71,7 +103,7 @@ def _network_map(reader: RecordReader, bus_carrier: str | None) -> MapGeoRespons
 
     carriers = _carrier_names(located)
     if not carriers:
-        return _empty_map()
+        return _empty_map(version)
     resolved = resolve_bus_carrier(carriers, bus_carrier)
 
     loc_of_bus = dict(zip(located["name"], located["location"], strict=True))
@@ -97,6 +129,7 @@ def _network_map(reader: RecordReader, bus_carrier: str | None) -> MapGeoRespons
     )
 
     return MapGeoResponse(
+        version=version,
         carrier=resolved,
         carriers=carriers,
         dropped=dropped,
@@ -109,8 +142,9 @@ def _network_map(reader: RecordReader, bus_carrier: str | None) -> MapGeoRespons
     )
 
 
-def _empty_map() -> MapGeoResponse:
+def _empty_map(version: str) -> MapGeoResponse:
     return MapGeoResponse(
+        version=version,
         carrier=None,
         carriers=[],
         dropped=0,

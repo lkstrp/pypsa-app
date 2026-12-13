@@ -62,10 +62,12 @@ def request_upload(
     bucket = access.require_bucket()
     stored = bucket.head_blob(req.hash)
     if stored == req.size:
-        if run_id is not None:
-            # Keeps a blob nothing names yet from the collector until the commit.
-            record_pending(db, [req.hash], run_id)
-        return UploadPresent()
+        if run_id is None:
+            return UploadPresent()
+        # Keeps a blob nothing names yet from the collector until the commit.
+        if not record_pending(db, bucket, [req.hash], run_id, check=[req.hash]):
+            return UploadPresent()
+        stored = None
     if stored is not None and is_published(db, req.hash):
         raise UnprocessableError(_PUBLISHED)
     part_size = settings.store_part_size
@@ -73,7 +75,7 @@ def request_upload(
         return UploadChunked(part_size=part_size)
     url = bucket.presign_put(req.hash)
     if run_id is not None:
-        record_pending(db, [req.hash], run_id)
+        record_pending(db, bucket, [req.hash], run_id)
     return UploadSingle(url=url)
 
 
@@ -86,11 +88,13 @@ def request_part_urls(
     """
     bucket = access.require_bucket()
     _check_part_layout(req.size, req.parts)
-    urls = [
-        None if bucket.head(h) is not None else bucket.presign_put(h) for h in req.parts
-    ]
     if run_id is not None:
-        record_pending(db, [req.hash, *req.parts], run_id)
+        gone = record_pending(
+            db, bucket, [req.hash, *req.parts], run_id, check=req.parts, objects=True
+        )
+    else:
+        gone = {h for h in req.parts if bucket.head(h) is None}
+    urls = [bucket.presign_put(h) if h in gone else None for h in req.parts]
     return UploadPartUrls(urls=urls)
 
 

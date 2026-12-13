@@ -9,8 +9,10 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, BinaryIO, Literal, NamedTuple
 
 from pypsa_app.backend.errors import (
+    BlobGoneError,
     ForbiddenError,
     NotFoundError,
+    UnavailableError,
     UnprocessableError,
 )
 from pypsa_app.backend.utils.uploads import stream_to_file_with_limit
@@ -127,25 +129,46 @@ def is_lazy_link(target: Path) -> bool:
     return not target.exists() and _tier_blob_digest(target) is not None
 
 
-def visible_stat(project: Project, rel_path: str, target: Path) -> tuple[int, int]:
-    """The (size, mtime_ns) of a resolved file, from the walk state for a lazy blob."""
+def visible_stat(
+    project: Project,
+    rel_path: str,
+    target: Path,
+    walk_entries: Callable[[], dict[str, list[Any]]] | None = None,
+) -> tuple[int, int]:
+    """The (size, mtime_ns) of a resolved file, from the walk state for a lazy blob.
+
+    `walk_entries` supplies the walk state's entries, so a caller resolving many
+    files parses it once; without it each lazy blob reads it from disk.
+    """
     try:
         st = target.stat()
     except FileNotFoundError:
         if not is_lazy_link(target):
             raise
-        entry = load_state(project_dir(project))[1].get(rel_path)
+        if walk_entries is None:
+            entries = load_state(project_dir(project))[1]
+        else:
+            entries = walk_entries()
+        entry = entries.get(rel_path)
         if entry is None:
             raise
         return entry[1], entry[2]
     return st.st_size, st.st_mtime_ns
 
 
-def _fetch_if_lazy(target: Path) -> None:
-    """Fetch a missing tier blob from the shared store when a fetcher is installed."""
+def _fetch_if_lazy(leaf: Path, target: Path) -> None:
+    """Fetch a missing tier blob when a fetcher is installed.
+
+    A blob gone from every source takes its dangling link with it, the one case
+    that makes the file absent in the tree.
+    """
     digest = _tier_blob_digest(target)
     if digest is not None and _tier_fetcher is not None:
-        _tier_fetcher(digest, None)
+        try:
+            _tier_fetcher(digest, None)
+        except BlobGoneError:
+            leaf.unlink(missing_ok=True)
+            raise
 
 
 def _resolve_guest_target(leaf: Path, raw_target: str) -> Path:
@@ -219,7 +242,7 @@ def resolve_visible(
     if target != leaf:
         if _is_link_root(target):
             if must_exist and fetch and not target.exists():
-                _fetch_if_lazy(target)
+                _fetch_if_lazy(leaf, target)
             if must_exist and not target.exists() and not is_lazy_link(target):
                 msg = f"File not found: {leaf.name}"
                 raise NotFoundError(msg)
@@ -231,7 +254,7 @@ def resolve_visible(
             return _resolve_pseudo_symlink(
                 root, leaf, raw_target, must_exist=must_exist
             )
-        # No second resolve, it would follow a store link a concurrent fill placed.
+        # No second resolve, it would follow a store link a concurrent fetch placed.
         path = leaf
         if must_exist and not path.exists():
             msg = f"File not found: {path.name}"
@@ -345,6 +368,8 @@ def walk_visible(
                 target = resolve_visible(
                     project, child.path, must_exist=True, fetch=fetch
                 )
+            except (BlobGoneError, UnavailableError):
+                raise
             except (NotFoundError, ForbiddenError, FileNotFoundError):
                 continue
             if target.is_file() or is_lazy_link(target):

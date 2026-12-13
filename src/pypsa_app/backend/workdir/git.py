@@ -153,14 +153,6 @@ def origin_url(path: Path) -> str | None:
     return result.stdout.strip() or None
 
 
-def ls_files(path: Path, *args: str) -> list[str] | None:
-    """Entries of `git ls-files -z *args` at a path, or None when git fails."""
-    result = run_git(["ls-files", "-z", *args], cwd=path, check=False)
-    if result.returncode != 0:
-        return None
-    return [entry for entry in result.stdout.split("\0") if entry]
-
-
 def _default_branch(dest: Path, url: str) -> str:
     """The remote's default branch name, read off its HEAD symref.
 

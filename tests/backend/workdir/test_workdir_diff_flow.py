@@ -20,6 +20,7 @@ from typing import TYPE_CHECKING
 import pytest
 from fastapi.testclient import TestClient
 
+from pypsa_app.backend.api.routes.project_files import router as files_router
 from pypsa_app.backend.api.routes.projects import router as projects_router
 from pypsa_app.backend.api.routes.runs import router as runs_router
 from pypsa_app.backend.database import new_session
@@ -60,7 +61,11 @@ WORKFLOW = "https://github.com/PyPSA/pypsa-eur"
 
 @pytest.fixture
 def routers() -> tuple[tuple[APIRouter, str], ...]:
-    return ((runs_router, "/runs"), (projects_router, "/projects"))
+    return (
+        (runs_router, "/runs"),
+        (projects_router, "/projects"),
+        (files_router, "/projects"),
+    )
 
 
 def add_backend(app: FastAPI, db) -> ComputeBackendRow:
@@ -329,7 +334,8 @@ def test_workflow_checkout_carries_an_app_dir(app: FastAPI, clone_stub: None) ->
     # The app dir carries the project identity and stays out of the listing.
     identity = provisioned_dir(project_id) / ".pypsa-app" / "project.json"
     assert json.loads(identity.read_text()) == {"project_id": project_id}
-    listing = client.get(f"/projects/{project_id}/workdir")
+    listing = client.get(f"/projects/{project_id}/files")
+    assert listing.status_code == 200, listing.text
     assert listing.json()["entries"] == []
 
 
@@ -347,7 +353,7 @@ def test_checkout_edit_shows_up_in_the_listing(app: FastAPI, clone_stub: None) -
     assert res.status_code == 201, res.text
 
     listing = client.get(
-        f"/projects/{project_id}/workdir", params={"path": "results"}
+        f"/projects/{project_id}/files", params={"path": "results"}
     ).json()
     assert [e["path"] for e in listing["entries"]] == ["results/output.txt"]
 

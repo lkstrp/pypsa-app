@@ -2,10 +2,7 @@
 
 from __future__ import annotations
 
-import os
 import shutil
-import time
-from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
@@ -14,17 +11,16 @@ from runner import control
 from runner.errors import (
     TransportError,
 )
-from runner.models import JobCreate
-from runner.transports.slurm_ssh import (
-    MirrorRules,
-    SlurmSshTransport,
-)
-from tests.runner.transport_slurm_ssh.helpers import JOB_ID, EnvRig, _rctl
+from tests.runner.transport_slurm_ssh.helpers import JOB_ID, EnvRig
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+    from pathlib import Path
 
     from runner.transports.slurm_envs import RemoteEnvStore
+    from runner.transports.slurm_ssh import (
+        SlurmSshTransport,
+    )
 
 pytestmark = pytest.mark.skipif(
     shutil.which("rsync") is None, reason="rsync is not installed"
@@ -95,67 +91,6 @@ async def test_mirror_normalizes_the_workdir_first(
     assert await transport.mirror(variant) == await transport.mirror("/hub/p")
 
 
-async def test_collect_restores_only_mtimes_of_files_the_pull_wrote(
-    pulled: tuple[SlurmSshTransport, Path], workdir: Path
-) -> None:
-    transport, mirror = pulled
-    referent = mirror / "store" / "blob"
-    referent.parent.mkdir()
-    referent.write_text("same")
-    now = int(time.time()) - 100
-    os.utime(referent, (now, now))
-    link = mirror / "cached.nc"
-    link.symlink_to(referent)
-    os.utime(link, (now - 5000, now - 5000), follow_symlinks=False)
-    # Already up to date on the hub, so the pull writes nothing there.
-    (workdir / "cached.nc").write_text("same")
-    os.utime(workdir / "cached.nc", (now, now))
-
-    await transport.collect(JOB_ID, str(workdir), None)
-
-    assert int((workdir / "cached.nc").stat().st_mtime) == now
-
-
-async def test_collect_survives_a_failing_symlink_listing(
-    pulled: tuple[SlurmSshTransport, Path], workdir: Path
-) -> None:
-    transport, mirror = pulled
-    (mirror / "out.txt").write_text("mirror output")
-    real_run = transport._session.run
-
-    async def _failing_find(command: str, **kwargs: object):
-        if " -type l " in command:
-            command = f"{command}; exit 1"
-        return await real_run(command, **kwargs)  # type: ignore[arg-type]
-
-    transport._session.run = _failing_find  # type: ignore[method-assign]
-
-    await transport.collect(JOB_ID, str(workdir), None)
-
-    assert (workdir / "out.txt").read_text() == "mirror output"
-
-
-async def test_collect_needs_only_the_retrieved_roots_not_the_ignored_listing(
-    make_transport: Callable[..., SlurmSshTransport], workdir: Path
-) -> None:
-    def _broken_rules(_wd: str) -> MirrorRules:
-        msg = "git ls-files failed"
-        raise RuntimeError(msg)
-
-    transport = make_transport(rules=_broken_rules, roots=lambda _wd: ("/data",))
-    mirror = Path(await transport.mirror(str(workdir)))
-    _rctl(str(mirror)).mkdir(parents=True)
-    (_rctl(str(mirror)) / control.RUN_SCRIPT).write_text("#!/bin/bash\n")
-    (mirror / "out.txt").write_text("mirror output")
-    (mirror / "data").mkdir()
-    (mirror / "data" / "cutout.nc").write_text("cluster")
-
-    await transport.collect(JOB_ID, str(workdir), None)
-
-    assert (workdir / "out.txt").read_text() == "mirror output"
-    assert not (workdir / "data").exists()
-
-
 @pytest.mark.parametrize(
     "path",
     [
@@ -184,30 +119,3 @@ async def test_target_path_refuses_a_sibling_sharing_the_roots_prefix(
 
     with pytest.raises(TransportError, match="path outside the remote root"):
         await transport.target_path(f"{remote_root}2/file")
-
-
-@pytest.mark.parametrize(
-    ("root", "expected"),
-    [("/data", "/data/***"), ("/data/", "/data/***")],
-)
-async def test_stage_protects_keep_and_retrieved_roots_in_the_rsync_argv(
-    make_transport: Callable[..., SlurmSshTransport],
-    workdir: Path,
-    root: str,
-    expected: str,
-) -> None:
-    transport = make_transport(rules=lambda _wd: MirrorRules(retrieved_roots=(root,)))
-    argvs: list[list[str]] = []
-
-    async def _record(args: list[str], **_kwargs: object):
-        argvs.append(list(args))
-        return
-
-    transport._session.rsync = _record  # type: ignore[method-assign]
-    spec = JobCreate(workdir_path=str(workdir), keep=["/kept/"])
-
-    await transport.stage(JOB_ID, str(workdir), spec)
-
-    (argv,) = argvs
-    assert "--filter=P /kept/***" in argv
-    assert f"--filter=P {expected}" in argv

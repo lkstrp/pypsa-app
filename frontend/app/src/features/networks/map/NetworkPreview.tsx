@@ -10,7 +10,7 @@ import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Spinner } from "@/components/ui/spinner"
 import {
   useMapGeo,
-  useMapSources,
+  useNetworkMapSources,
   useProjectNetworks,
   useRecordVersion,
   useVersion,
@@ -182,7 +182,7 @@ export default function NetworkPreview({
 
   // The toolbar and palette read the catalog as it arrives, not only once the whole layer is ready.
   const { data: geo } = useMapGeo(projectId, path, carrier, { throwOnError: false })
-  const { data: sources } = useMapSources(projectId, path, carrier, { throwOnError: false })
+  const { data: sources } = useNetworkMapSources(projectId, path, carrier, { throwOnError: false })
   const { data: styles } = useVersion({ throwOnError: false })
   const styleUrls = useMemo(
     () => ({

@@ -33,6 +33,7 @@ const input = (over: Partial<ExplorerInput> = {}): ExplorerInput => ({
   foldedGroups: {},
   canEdit: true,
   open: () => {},
+  startRename: () => {},
   queryClient: testQueryClient(),
   activeKey: undefined,
   source: null,
@@ -55,17 +56,19 @@ const bodyOf = (model: ReturnType<typeof buildExplorer>, kind: string) => {
 const ids = (rows: ExplorerRowModel[]) => rows.map((r) => r.ref.id)
 
 describe("buildExplorer", () => {
-  it("orders sections Reports, Networks, Runs, Map and omits an unavailable kind", () => {
-    expect(EXPLORER_KINDS.map((k) => k.id)).toEqual(["report", "network", "run", "map"])
+  it("orders sections Reports, Networks, Inputs, Runs, Map and omits an unavailable kind", () => {
+    expect(EXPLORER_KINDS.map((k) => k.id)).toEqual(["report", "network", "inputs", "run", "map"])
     const lists = [
       { kind: "map", items: [] },
       { kind: "run", items: [] },
+      { kind: "inputs", items: [] },
       { kind: "network", items: [] },
       { kind: "report", items: [] },
     ] as const
     expect(buildExplorer(input({ lists })).map((s) => s.kind)).toEqual([
       "report",
       "network",
+      "inputs",
       "run",
       "map",
     ])
@@ -73,6 +76,7 @@ describe("buildExplorer", () => {
     expect(buildExplorer(input({ lists: off })).map((s) => s.kind)).toEqual([
       "report",
       "network",
+      "inputs",
       "map",
     ])
   })
@@ -393,6 +397,17 @@ describe("buildExplorer", () => {
       state: "empty",
       message: "The assistant starts runs.",
     })
+  })
+
+  it("gives an empty map list a Create map action for editors only", () => {
+    const lists = [{ kind: "map" as const, items: [] }]
+    const body = (canEdit: boolean) => section(buildExplorer(input({ lists, canEdit })), "map").body
+    expect(body(true)).toMatchObject({
+      state: "empty",
+      message: "No maps yet",
+      action: { label: "Create map" },
+    })
+    expect(body(false)).toEqual({ state: "empty", message: "No maps yet", action: undefined })
   })
 
   describe("networks grouped by run", () => {

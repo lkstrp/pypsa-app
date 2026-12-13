@@ -1145,6 +1145,8 @@
       "anyOf": [
        {
         "maxLength": 255,
+        "minLength": 1,
+        "pattern": "\\S",
         "type": "string"
        },
        {
@@ -1354,6 +1356,14 @@
     ],
     "title": "ApiFailure",
     "type": "object"
+   },
+   "AreaRole": {
+    "enum": [
+     "water",
+     "forest",
+     "builtUp"
+    ],
+    "type": "string"
    },
    "AskPart": {
     "description": "A batch of questions, drawn as cards after the assistant's text.",
@@ -2160,7 +2170,8 @@
          "TOO_MANY_SNAPSHOTS",
          "FEW_MEMBERS",
          "TOO_MANY_MEMBERS",
-         "STOCHASTIC"
+         "STOCHASTIC",
+         "NO_FILE"
         ],
         "type": "string"
        },
@@ -2397,6 +2408,21 @@
       "title": "Series Count",
       "type": "integer"
      },
+     "series_names": {
+      "anyOf": [
+       {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "The names an `echarts` patch can match a series by; unset where the chart does not say.",
+      "title": "Series Names"
+     },
      "unit": {
       "anyOf": [
        {
@@ -2595,6 +2621,16 @@
       "title": "Directive",
       "type": "string"
      },
+     "ground": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/MapContext"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
      "lint": {
       "$ref": "#/components/schemas/ChartLint"
      },
@@ -2669,6 +2705,24 @@
        }
       ],
       "description": "Axis range and log scale."
+     },
+     "colormap": {
+      "anyOf": [
+       {
+        "enum": [
+         "viridis",
+         "plasma",
+         "inferno",
+         "magma"
+        ],
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "Colour scale of a grid raster; only on the `grid` source.",
+      "title": "Colormap"
      },
      "colors": {
       "additionalProperties": {
@@ -3969,7 +4023,7 @@
     "type": "object"
    },
    "Encoding": {
-    "description": "Which table column sits on x, which splits series, whether x is time, and\nwhich column splits the chart into panels.\n\n`series_specs` is keyed by series value, `reference_lines` draws on the\nplot, and `layout` \"stacked\" puts primary-axis series in an upper grid and\nsecondary-axis series in a lower one sharing x. `facet_axes` \"own\" gives\neach panel its own value axis (panels of different sizes, such as sectors),\n\"shared\" one axis for all so the panels compare.",
+    "description": "Which table column sits on x, which splits series, whether x is time, and\nwhich column splits the chart into panels.\n\n`series_specs` is keyed by series value, `reference_lines` draws on the\nplot, and `layout` \"stacked\" puts primary-axis series in an upper grid and\nsecondary-axis series in a lower one sharing x. `facet_axes` \"own\" gives\neach panel its own value axis (panels of different sizes, such as sectors),\n\"shared\" one axis for all so the panels compare. `x_order` is the order\nthe source puts the x categories in (emissions: sources, then removals);\nNone leaves them in first-seen order.",
     "properties": {
      "facet": {
       "anyOf": [
@@ -4040,6 +4094,20 @@
        }
       ],
       "title": "X"
+     },
+     "x_order": {
+      "anyOf": [
+       {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "X Order"
      }
     },
     "title": "Encoding",
@@ -4299,6 +4367,14 @@
    "GeoData": {
     "description": "Pies on a map; the client picks the outline under them from the pies' bounds.",
     "properties": {
+     "choices": {
+      "description": "Every carrier with capacity under this bus carrier and metric, before the `carrier` selection: what an editor can pick from.",
+      "items": {
+       "type": "string"
+      },
+      "title": "Choices",
+      "type": "array"
+     },
      "kind": {
       "const": "geo",
       "default": "geo",
@@ -4497,6 +4573,14 @@
      "name": {
       "title": "Name",
       "type": "string"
+     },
+     "numeric": {
+      "description": "The file's numeric properties, joined value included, in file order; `features` carry only the drawn ones.",
+      "items": {
+       "type": "string"
+      },
+      "title": "Numeric",
+      "type": "array"
      },
      "simplified": {
       "anyOf": [
@@ -5535,6 +5619,181 @@
      }
     ]
    },
+   "LineRole": {
+    "enum": [
+     "river",
+     "trunk",
+     "motorway",
+     "rail",
+     "coast",
+     "stateBorder",
+     "countryBorder"
+    ],
+    "type": "string"
+   },
+   "LinkError": {
+    "properties": {
+     "code": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Code"
+     },
+     "detail": {
+      "title": "Detail",
+      "type": "string"
+     },
+     "path": {
+      "title": "Path",
+      "type": "string"
+     },
+     "run_id": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Run Id"
+     },
+     "status": {
+      "title": "Status",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "path",
+     "status",
+     "detail"
+    ],
+    "title": "LinkError",
+    "type": "object"
+   },
+   "LinkRequest": {
+    "properties": {
+     "as": {
+      "default": "download",
+      "enum": [
+       "download",
+       "inline",
+       "text",
+       "zip"
+      ],
+      "title": "As",
+      "type": "string"
+     },
+     "at": {
+      "default": "",
+      "description": "\"\" for the current state, \"v<N>\" for a version, \"run:<id>\" for the version a run produced where one is kept, else the current files (see `source` on the answer)",
+      "title": "At",
+      "type": "string"
+     },
+     "path": {
+      "description": "Project-relative path",
+      "maxLength": 1024,
+      "title": "Path",
+      "type": "string"
+     }
+    },
+    "required": [
+     "path"
+    ],
+    "title": "LinkRequest",
+    "type": "object"
+   },
+   "LinkResult": {
+    "properties": {
+     "digest": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Digest"
+     },
+     "expires_at": {
+      "format": "date-time",
+      "title": "Expires At",
+      "type": "string"
+     },
+     "size": {
+      "title": "Size",
+      "type": "integer"
+     },
+     "source": {
+      "description": "\"version\" when a kept version answered `at`, \"current\" when the current files did, as for a run with no snapshot (live, pending, or local mode)",
+      "enum": [
+       "current",
+       "version"
+      ],
+      "title": "Source",
+      "type": "string"
+     },
+     "url": {
+      "title": "Url",
+      "type": "string"
+     }
+    },
+    "required": [
+     "url",
+     "expires_at",
+     "digest",
+     "size",
+     "source"
+    ],
+    "title": "LinkResult",
+    "type": "object"
+   },
+   "LinksRequest": {
+    "properties": {
+     "items": {
+      "items": {
+       "$ref": "#/components/schemas/LinkRequest"
+      },
+      "maxItems": 200,
+      "title": "Items",
+      "type": "array"
+     }
+    },
+    "required": [
+     "items"
+    ],
+    "title": "LinksRequest",
+    "type": "object"
+   },
+   "LinksResponse": {
+    "properties": {
+     "items": {
+      "items": {
+       "anyOf": [
+        {
+         "$ref": "#/components/schemas/LinkResult"
+        },
+        {
+         "$ref": "#/components/schemas/LinkError"
+        }
+       ]
+      },
+      "title": "Items",
+      "type": "array"
+     }
+    },
+    "required": [
+     "items"
+    ],
+    "title": "LinksResponse",
+    "type": "object"
+   },
    "ListMeta": {
     "description": "List endpoint metadata: pagination offsets and counts.",
     "properties": {
@@ -5587,6 +5846,123 @@
     "title": "LoginRequest",
     "type": "object"
    },
+   "MapCamera": {
+    "additionalProperties": false,
+    "properties": {
+     "center": {
+      "maxItems": 2,
+      "minItems": 2,
+      "prefixItems": [
+       {
+        "type": "number"
+       },
+       {
+        "maximum": 90.0,
+        "minimum": -90.0,
+        "type": "number"
+       }
+      ],
+      "title": "Center",
+      "type": "array"
+     },
+     "zoom": {
+      "maximum": 24.0,
+      "minimum": 0.0,
+      "title": "Zoom",
+      "type": "number"
+     }
+    },
+    "required": [
+     "center",
+     "zoom"
+    ],
+    "title": "MapCamera",
+    "type": "object"
+   },
+   "MapContext": {
+    "description": "What a map stands on, read from OpenStreetMap vector tiles for `bbox`:\nwater and land cover, rivers, roads, rail, the coast, borders and towns.",
+    "properties": {
+     "areas": {
+      "additionalProperties": {
+       "additionalProperties": true,
+       "type": "object"
+      },
+      "description": "One GeoJSON geometry per role, in lon/lat.",
+      "propertyNames": {
+       "$ref": "#/components/schemas/AreaRole"
+      },
+      "title": "Areas",
+      "type": "object"
+     },
+     "bbox": {
+      "maxItems": 4,
+      "minItems": 4,
+      "prefixItems": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "number"
+       },
+       {
+        "type": "number"
+       },
+       {
+        "type": "number"
+       }
+      ],
+      "title": "Bbox",
+      "type": "array"
+     },
+     "credit": {
+      "description": "Whom the map credits; the licences ask it.",
+      "title": "Credit",
+      "type": "string"
+     },
+     "lines": {
+      "additionalProperties": {
+       "items": {
+        "items": {
+         "items": {
+          "type": "number"
+         },
+         "type": "array"
+        },
+        "type": "array"
+       },
+       "type": "array"
+      },
+      "description": "Polylines of lon/lat pairs per role.",
+      "propertyNames": {
+       "$ref": "#/components/schemas/LineRole"
+      },
+      "title": "Lines",
+      "type": "object"
+     },
+     "places": {
+      "items": {
+       "$ref": "#/components/schemas/MapPlace"
+      },
+      "title": "Places",
+      "type": "array"
+     },
+     "zoom": {
+      "description": "The tile zoom it was read at; sets line weights.",
+      "title": "Zoom",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "bbox",
+     "zoom",
+     "areas",
+     "lines",
+     "places",
+     "credit"
+    ],
+    "title": "MapContext",
+    "type": "object"
+   },
    "MapConversion": {
     "properties": {
      "carrier": {
@@ -5620,6 +5996,38 @@
      "to_carrier"
     ],
     "title": "MapConversion",
+    "type": "object"
+   },
+   "MapCreate": {
+    "additionalProperties": false,
+    "properties": {
+     "name": {
+      "default": "Untitled map",
+      "maxLength": 255,
+      "minLength": 1,
+      "title": "Name",
+      "type": "string"
+     },
+     "project_id": {
+      "format": "uuid",
+      "title": "Project Id",
+      "type": "string"
+     },
+     "spec": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/MapSpec"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     }
+    },
+    "required": [
+     "project_id"
+    ],
+    "title": "MapCreate",
     "type": "object"
    },
    "MapEdges": {
@@ -5795,9 +6203,14 @@
       },
       "title": "Units",
       "type": "object"
+     },
+     "version": {
+      "title": "Version",
+      "type": "string"
      }
     },
     "required": [
+     "version",
      "carrier",
      "carriers",
      "dropped",
@@ -5830,6 +6243,183 @@
      "count"
     ],
     "title": "MapHorizon",
+    "type": "object"
+   },
+   "MapLayer": {
+    "additionalProperties": false,
+    "properties": {
+     "id": {
+      "minLength": 1,
+      "pattern": "^[^/]+$",
+      "title": "Id",
+      "type": "string"
+     },
+     "name": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Name"
+     },
+     "opacity": {
+      "anyOf": [
+       {
+        "maximum": 1.0,
+        "minimum": 0.0,
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Opacity"
+     },
+     "params": {
+      "additionalProperties": true,
+      "title": "Params",
+      "type": "object"
+     },
+     "source": {
+      "$ref": "#/components/schemas/MapSource"
+     },
+     "type": {
+      "title": "Type",
+      "type": "string"
+     },
+     "visible": {
+      "default": true,
+      "title": "Visible",
+      "type": "boolean"
+     }
+    },
+    "required": [
+     "id",
+     "type",
+     "source",
+     "params"
+    ],
+    "title": "MapLayer",
+    "type": "object"
+   },
+   "MapLayerMissing": {
+    "properties": {
+     "path": {
+      "title": "Path",
+      "type": "string"
+     },
+     "state": {
+      "const": "missing",
+      "default": "missing",
+      "title": "State",
+      "type": "string"
+     }
+    },
+    "required": [
+     "path"
+    ],
+    "title": "MapLayerMissing",
+    "type": "object"
+   },
+   "MapLayerReady": {
+    "properties": {
+     "chart": {
+      "$ref": "#/components/schemas/ChartRenderResponse"
+     },
+     "hash": {
+      "title": "Hash",
+      "type": "string"
+     },
+     "state": {
+      "const": "ready",
+      "default": "ready",
+      "title": "State",
+      "type": "string"
+     }
+    },
+    "required": [
+     "hash",
+     "chart"
+    ],
+    "title": "MapLayerReady",
+    "type": "object"
+   },
+   "MapLayerRender": {
+    "description": "What a layer render answers: the chart with its source hash, or the\npath of a source that is gone.",
+    "discriminator": {
+     "mapping": {
+      "missing": "#/components/schemas/MapLayerMissing",
+      "ready": "#/components/schemas/MapLayerReady"
+     },
+     "propertyName": "state"
+    },
+    "oneOf": [
+     {
+      "$ref": "#/components/schemas/MapLayerReady"
+     },
+     {
+      "$ref": "#/components/schemas/MapLayerMissing"
+     }
+    ],
+    "title": "MapLayerRender"
+   },
+   "MapLayerRenderBody": {
+    "additionalProperties": false,
+    "description": "A layer to draw and the project whose files and networks it reads.",
+    "properties": {
+     "layer": {
+      "$ref": "#/components/schemas/MapLayer"
+     },
+     "project_id": {
+      "format": "uuid",
+      "title": "Project Id",
+      "type": "string"
+     }
+    },
+    "required": [
+     "project_id",
+     "layer"
+    ],
+    "title": "MapLayerRenderBody",
+    "type": "object"
+   },
+   "MapListItem": {
+    "properties": {
+     "id": {
+      "format": "uuid",
+      "title": "Id",
+      "type": "string"
+     },
+     "layer_count": {
+      "title": "Layer Count",
+      "type": "integer"
+     },
+     "name": {
+      "title": "Name",
+      "type": "string"
+     },
+     "project_id": {
+      "format": "uuid",
+      "title": "Project Id",
+      "type": "string"
+     },
+     "updated_at": {
+      "format": "date-time",
+      "title": "Updated At",
+      "type": "string"
+     }
+    },
+    "required": [
+     "id",
+     "project_id",
+     "name",
+     "layer_count",
+     "updated_at"
+    ],
+    "title": "MapListItem",
     "type": "object"
    },
    "MapLocations": {
@@ -5902,6 +6492,79 @@
     "title": "MapLocations",
     "type": "object"
    },
+   "MapPlace": {
+    "description": "A town a map labels, with the weight its label carries.",
+    "properties": {
+     "lat": {
+      "title": "Lat",
+      "type": "number"
+     },
+     "lon": {
+      "title": "Lon",
+      "type": "number"
+     },
+     "name": {
+      "title": "Name",
+      "type": "string"
+     },
+     "tier": {
+      "description": "0 a capital, 1 a major city, 2 a city, 3 a town.",
+      "maximum": 3.0,
+      "minimum": 0.0,
+      "title": "Tier",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "name",
+     "lon",
+     "lat",
+     "tier"
+    ],
+    "title": "MapPlace",
+    "type": "object"
+   },
+   "MapResponse": {
+    "properties": {
+     "created_at": {
+      "format": "date-time",
+      "title": "Created At",
+      "type": "string"
+     },
+     "id": {
+      "format": "uuid",
+      "title": "Id",
+      "type": "string"
+     },
+     "name": {
+      "title": "Name",
+      "type": "string"
+     },
+     "project_id": {
+      "format": "uuid",
+      "title": "Project Id",
+      "type": "string"
+     },
+     "spec": {
+      "$ref": "#/components/schemas/MapSpec"
+     },
+     "updated_at": {
+      "format": "date-time",
+      "title": "Updated At",
+      "type": "string"
+     }
+    },
+    "required": [
+     "id",
+     "project_id",
+     "name",
+     "spec",
+     "created_at",
+     "updated_at"
+    ],
+    "title": "MapResponse",
+    "type": "object"
+   },
    "MapSnapshotsResponse": {
     "description": "The snapshot axis with its horizon, per-step bucket starts and offered steps.",
     "properties": {
@@ -5961,6 +6624,133 @@
     "title": "MapSnapshotsResponse",
     "type": "object"
    },
+   "MapSource": {
+    "additionalProperties": false,
+    "properties": {
+     "hash": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Hash"
+     },
+     "kind": {
+      "enum": [
+       "file",
+       "network"
+      ],
+      "title": "Kind",
+      "type": "string"
+     },
+     "path": {
+      "minLength": 1,
+      "title": "Path",
+      "type": "string"
+     }
+    },
+    "required": [
+     "kind",
+     "path"
+    ],
+    "title": "MapSource",
+    "type": "object"
+   },
+   "MapSourceFile": {
+    "properties": {
+     "name": {
+      "title": "Name",
+      "type": "string"
+     },
+     "path": {
+      "title": "Path",
+      "type": "string"
+     }
+    },
+    "required": [
+     "path",
+     "name"
+    ],
+    "title": "MapSourceFile",
+    "type": "object"
+   },
+   "MapSourceNetwork": {
+    "properties": {
+     "name": {
+      "title": "Name",
+      "type": "string"
+     },
+     "path": {
+      "title": "Path",
+      "type": "string"
+     }
+    },
+    "required": [
+     "path",
+     "name"
+    ],
+    "title": "MapSourceNetwork",
+    "type": "object"
+   },
+   "MapSourceRunFile": {
+    "properties": {
+     "name": {
+      "title": "Name",
+      "type": "string"
+     },
+     "path": {
+      "title": "Path",
+      "type": "string"
+     },
+     "run_id": {
+      "format": "uuid",
+      "title": "Run Id",
+      "type": "string"
+     }
+    },
+    "required": [
+     "path",
+     "name",
+     "run_id"
+    ],
+    "title": "MapSourceRunFile",
+    "type": "object"
+   },
+   "MapSources": {
+    "properties": {
+     "networks": {
+      "items": {
+       "$ref": "#/components/schemas/MapSourceNetwork"
+      },
+      "title": "Networks",
+      "type": "array"
+     },
+     "project_files": {
+      "items": {
+       "$ref": "#/components/schemas/MapSourceFile"
+      },
+      "title": "Project Files",
+      "type": "array"
+     },
+     "run_files": {
+      "items": {
+       "$ref": "#/components/schemas/MapSourceRunFile"
+      },
+      "title": "Run Files",
+      "type": "array"
+     }
+    },
+    "required": [
+     "networks",
+     "run_files",
+     "project_files"
+    ],
+    "title": "MapSources",
+    "type": "object"
+   },
    "MapSourcesResponse": {
     "description": "The whole map source catalog for one network: statistics plus attributes.\n\nSee `services.map.catalog.network_map_sources`.",
     "properties": {
@@ -5990,6 +6780,61 @@
      "attributes"
     ],
     "title": "MapSourcesResponse",
+    "type": "object"
+   },
+   "MapSpec": {
+    "additionalProperties": false,
+    "properties": {
+     "basemap": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Basemap"
+     },
+     "camera": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/MapCamera"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "clock": {
+      "anyOf": [
+       {
+        "maxLength": 64,
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Clock"
+     },
+     "layers": {
+      "items": {
+       "$ref": "#/components/schemas/MapLayer"
+      },
+      "title": "Layers",
+      "type": "array"
+     },
+     "version": {
+      "const": 1,
+      "title": "Version",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "version"
+    ],
+    "title": "MapSpec",
     "type": "object"
    },
    "MapSteps": {
@@ -6056,6 +6901,45 @@
      "capacity"
     ],
     "title": "MapUnitGroup",
+    "type": "object"
+   },
+   "MapUpdate": {
+    "additionalProperties": false,
+    "description": "A whole-document save, carrying the updated_at it was based on.",
+    "properties": {
+     "name": {
+      "anyOf": [
+       {
+        "maxLength": 255,
+        "minLength": 1,
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Name"
+     },
+     "spec": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/MapSpec"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "updated_at": {
+      "format": "date-time",
+      "title": "Updated At",
+      "type": "string"
+     }
+    },
+    "required": [
+     "updated_at"
+    ],
+    "title": "MapUpdate",
     "type": "object"
    },
    "MeUsageResponse": {
@@ -6689,6 +7573,17 @@
       "title": "Path",
       "type": "string"
      },
+     "run_folder": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Run Folder"
+     },
      "run_id": {
       "anyOf": [
        {
@@ -6795,6 +7690,17 @@
      "path": {
       "title": "Path",
       "type": "string"
+     },
+     "run_folder": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Run Folder"
      },
      "run_id": {
       "anyOf": [
@@ -7280,6 +8186,128 @@
      }
     },
     "title": "ProjectCreate",
+    "type": "object"
+   },
+   "ProjectFileEntry": {
+    "description": "One child of a listed directory.",
+    "properties": {
+     "digest": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "sha256 when a store link, a fresh walk state or a snapshot row knows it, null otherwise; a listing never hashes",
+      "title": "Digest"
+     },
+     "kind": {
+      "enum": [
+       "dir",
+       "file"
+      ],
+      "title": "Kind",
+      "type": "string"
+     },
+     "media_type": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "Advisory: a guess from the file extension, never what the file host serves",
+      "title": "Media Type"
+     },
+     "name": {
+      "title": "Name",
+      "type": "string"
+     },
+     "path": {
+      "title": "Path",
+      "type": "string"
+     },
+     "size": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Size"
+     }
+    },
+    "required": [
+     "name",
+     "path",
+     "kind",
+     "size",
+     "media_type",
+     "digest"
+    ],
+    "title": "ProjectFileEntry",
+    "type": "object"
+   },
+   "ProjectFilesListing": {
+    "description": "The immediate children of one directory at a point in time.",
+    "properties": {
+     "at": {
+      "title": "At",
+      "type": "string"
+     },
+     "entries": {
+      "items": {
+       "$ref": "#/components/schemas/ProjectFileEntry"
+      },
+      "title": "Entries",
+      "type": "array"
+     },
+     "path": {
+      "title": "Path",
+      "type": "string"
+     },
+     "run_id": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "The live run behind `stale`",
+      "title": "Run Id"
+     },
+     "source": {
+      "description": "\"version\" when a kept version answered `at`, \"current\" when the current files did, as for a run with no snapshot (live, pending, or local mode)",
+      "enum": [
+       "current",
+       "version"
+      ],
+      "title": "Source",
+      "type": "string"
+     },
+     "stale": {
+      "description": "A live run may still change the current files",
+      "title": "Stale",
+      "type": "boolean"
+     }
+    },
+    "required": [
+     "path",
+     "at",
+     "entries",
+     "stale",
+     "run_id",
+     "source"
+    ],
+    "title": "ProjectFilesListing",
     "type": "object"
    },
    "ProjectFrame": {
@@ -8623,21 +9651,6 @@
       "title": "Project Id",
       "type": "string"
      },
-     "pull": {
-      "anyOf": [
-       {
-        "items": {
-         "type": "string"
-        },
-        "type": "array"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "description": "rsync filter patterns, workdir-relative, selecting what a backend that pulls outputs back to the hub brings back. None pulls everything the backend allows.",
-      "title": "Pull"
-     },
      "snakemake_args": {
       "anyOf": [
        {
@@ -9429,34 +10442,6 @@
       ],
       "title": "Published"
      },
-     "pull": {
-      "anyOf": [
-       {
-        "items": {
-         "type": "string"
-        },
-        "type": "array"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "title": "Pull"
-     },
-     "skipped_paths": {
-      "anyOf": [
-       {
-        "items": {
-         "type": "string"
-        },
-        "type": "array"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "title": "Skipped Paths"
-     },
      "snakemake_args": {
       "anyOf": [
        {
@@ -10023,7 +11008,7 @@
      "network",
      "run",
      "compare",
-     "map"
+     "inputs"
     ],
     "type": "string"
    },
@@ -11488,7 +12473,8 @@
       "enum": [
        "network",
        "report",
-       "run"
+       "run",
+       "inputs"
       ],
       "title": "Kind",
       "type": "string"
@@ -12632,6 +13618,10 @@
       "title": "Feedback Enabled",
       "type": "boolean"
      },
+     "file_host_origin": {
+      "title": "File Host Origin",
+      "type": "string"
+     },
      "instance_settings": {
       "anyOf": [
        {
@@ -12706,6 +13696,7 @@
      "version",
      "pypsa_version",
      "mode",
+     "file_host_origin",
      "currency",
      "auth_enabled",
      "runs_enabled",
@@ -12866,28 +13857,6 @@
    "WorkdirEntryResponse": {
     "description": "One child of a listed workdir directory, keyed by its relative path.",
     "properties": {
-     "bytes_done": {
-      "anyOf": [
-       {
-        "type": "integer"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "title": "Bytes Done"
-     },
-     "bytes_total": {
-      "anyOf": [
-       {
-        "type": "integer"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "title": "Bytes Total"
-     },
      "kind": {
       "enum": [
        "dir",
@@ -12914,27 +13883,6 @@
        }
       ],
       "title": "Size"
-     },
-     "source": {
-      "anyOf": [
-       {
-        "type": "string"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "title": "Source"
-     },
-     "state": {
-      "default": "present",
-      "enum": [
-       "present",
-       "remote",
-       "filling"
-      ],
-      "title": "State",
-      "type": "string"
      }
     },
     "required": [
@@ -12943,123 +13891,6 @@
      "kind"
     ],
     "title": "WorkdirEntryResponse",
-    "type": "object"
-   },
-   "WorkdirListingResponse": {
-    "description": "The immediate children of one workdir directory.",
-    "properties": {
-     "entries": {
-      "items": {
-       "$ref": "#/components/schemas/WorkdirEntryResponse"
-      },
-      "title": "Entries",
-      "type": "array"
-     },
-     "path": {
-      "title": "Path",
-      "type": "string"
-     },
-     "run_id": {
-      "anyOf": [
-       {
-        "type": "string"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "title": "Run Id"
-     },
-     "stale": {
-      "default": false,
-      "title": "Stale",
-      "type": "boolean"
-     }
-    },
-    "required": [
-     "path",
-     "entries"
-    ],
-    "title": "WorkdirListingResponse",
-    "type": "object"
-   },
-   "WorkdirRefreshRequest": {
-    "description": "Re-index one source's mirror, or every source when `source` is null.",
-    "properties": {
-     "source": {
-      "anyOf": [
-       {
-        "type": "string"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "title": "Source"
-     }
-    },
-    "title": "WorkdirRefreshRequest",
-    "type": "object"
-   },
-   "WorkdirRefreshResponse": {
-    "description": "The headers of the sources a refresh re-indexed.",
-    "properties": {
-     "sources": {
-      "items": {
-       "$ref": "#/components/schemas/WorkdirSourceResponse"
-      },
-      "title": "Sources",
-      "type": "array"
-     }
-    },
-    "required": [
-     "sources"
-    ],
-    "title": "WorkdirRefreshResponse",
-    "type": "object"
-   },
-   "WorkdirSourceResponse": {
-    "description": "One source's manifest header: the last collect and the last refresh.",
-    "properties": {
-     "indexed_at": {
-      "format": "date-time",
-      "title": "Indexed At",
-      "type": "string"
-     },
-     "name": {
-      "title": "Name",
-      "type": "string"
-     },
-     "refreshed_at": {
-      "anyOf": [
-       {
-        "format": "date-time",
-        "type": "string"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "title": "Refreshed At"
-     },
-     "run_id": {
-      "anyOf": [
-       {
-        "type": "string"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "title": "Run Id"
-     }
-    },
-    "required": [
-     "name",
-     "run_id",
-     "indexed_at"
-    ],
-    "title": "WorkdirSourceResponse",
     "type": "object"
    },
    "WorkflowCloneRequest": {
@@ -13363,6 +14194,7 @@
       "required": false,
       "schema": {
        "default": 0,
+       "maximum": 9223372036854775807,
        "minimum": 0,
        "title": "Offset",
        "type": "integer"
@@ -13474,6 +14306,7 @@
       "required": false,
       "schema": {
        "default": 0,
+       "maximum": 9223372036854775807,
        "minimum": 0,
        "title": "Offset",
        "type": "integer"
@@ -13631,6 +14464,7 @@
       "required": false,
       "schema": {
        "default": 0,
+       "maximum": 9223372036854775807,
        "minimum": 0,
        "title": "Offset",
        "type": "integer"
@@ -13830,6 +14664,7 @@
       "required": false,
       "schema": {
        "default": 0,
+       "maximum": 9223372036854775807,
        "minimum": 0,
        "title": "Offset",
        "type": "integer"
@@ -15472,7 +16307,7 @@
   },
   "/api/v1/charts/render": {
    "post": {
-    "description": "Draw a chart definition fresh from the networks' current records.\n\n404 for an unknown project, one the caller may not view, or a network path\nthat is no record in it (naming the path); 422 for a definition the union\nrefuses (unknown source or form, invalid query, too many networks) or a\nfacet the form does not draw. A file-bound chart answers a file the hub\ncannot serve with the files door's status and body: 409 for remote, filling\nand live, 413 for too_large, 404 for missing.",
+    "description": "Draw a chart definition fresh from the networks' current records.\n\n404 for an unknown project, one the caller may not view, or a network path\nthat is no record in it (naming the path); 422 for a definition the union\nrefuses (unknown source or form, invalid query, too many networks) or a\nfacet the form does not draw. A file-bound chart answers a file the hub\ncannot serve with the files door's status and body: 409 for live, 404 for\nmissing.",
     "operationId": "render_chart_route_api_v1_charts_render_post",
     "requestBody": {
      "content": {
@@ -15549,6 +16384,364 @@
     "summary": "Submit",
     "tags": [
      "feedback"
+    ]
+   }
+  },
+  "/api/v1/maps/": {
+   "get": {
+    "description": "The project's maps, newest first.",
+    "operationId": "list_maps_api_v1_maps__get",
+    "parameters": [
+     {
+      "description": "The project whose maps to list",
+      "in": "query",
+      "name": "project_id",
+      "required": true,
+      "schema": {
+       "description": "The project whose maps to list",
+       "format": "uuid",
+       "title": "Project Id",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "$ref": "#/components/schemas/MapListItem"
+         },
+         "title": "Response List Maps Api V1 Maps  Get",
+         "type": "array"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "List Maps",
+    "tags": [
+     "maps"
+    ]
+   },
+   "post": {
+    "description": "Create a map in a project the caller can edit.",
+    "operationId": "create_map_api_v1_maps__post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/MapCreate"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "201": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/MapResponse"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Create Map",
+    "tags": [
+     "maps"
+    ]
+   }
+  },
+  "/api/v1/maps/layers/render": {
+   "post": {
+    "description": "Draw one layer with the hash of its source.\n\n`missing` with the path for a source that is gone. A file a live run may\nstill write answers 409, as `/charts/render` does.",
+    "operationId": "render_map_layer_api_v1_maps_layers_render_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/MapLayerRenderBody"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/MapLayerRender"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Render Map Layer",
+    "tags": [
+     "maps"
+    ]
+   }
+  },
+  "/api/v1/maps/sources": {
+   "get": {
+    "description": "The ready networks and the grid or geometry files a layer can read.",
+    "operationId": "list_sources_api_v1_maps_sources_get",
+    "parameters": [
+     {
+      "description": "The project to list sources of",
+      "in": "query",
+      "name": "project_id",
+      "required": true,
+      "schema": {
+       "description": "The project to list sources of",
+       "format": "uuid",
+       "title": "Project Id",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/MapSources"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "List Sources",
+    "tags": [
+     "maps"
+    ]
+   }
+  },
+  "/api/v1/maps/{map_id}": {
+   "delete": {
+    "operationId": "delete_map_api_v1_maps__map_id__delete",
+    "parameters": [
+     {
+      "description": "Map UUID",
+      "in": "path",
+      "name": "map_id",
+      "required": true,
+      "schema": {
+       "description": "Map UUID",
+       "format": "uuid",
+       "title": "Map Id",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "204": {
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Delete Map",
+    "tags": [
+     "maps"
+    ]
+   },
+   "get": {
+    "operationId": "get_map_api_v1_maps__map_id__get",
+    "parameters": [
+     {
+      "description": "Map UUID",
+      "in": "path",
+      "name": "map_id",
+      "required": true,
+      "schema": {
+       "description": "Map UUID",
+       "format": "uuid",
+       "title": "Map Id",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/MapResponse"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Get Map",
+    "tags": [
+     "maps"
+    ]
+   },
+   "put": {
+    "description": "Replace the whole document, refusing a write based on a replaced version.\n\nThe 409 carries the current map. A rename is a PUT with ``name`` only.",
+    "operationId": "save_map_api_v1_maps__map_id__put",
+    "parameters": [
+     {
+      "description": "Map UUID",
+      "in": "path",
+      "name": "map_id",
+      "required": true,
+      "schema": {
+       "description": "Map UUID",
+       "format": "uuid",
+       "title": "Map Id",
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/MapUpdate"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/MapResponse"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Save Map",
+    "tags": [
+     "maps"
+    ]
+   }
+  },
+  "/api/v1/maps/{map_id}/duplicate": {
+   "post": {
+    "operationId": "duplicate_map_api_v1_maps__map_id__duplicate_post",
+    "parameters": [
+     {
+      "description": "Map UUID",
+      "in": "path",
+      "name": "map_id",
+      "required": true,
+      "schema": {
+       "description": "Map UUID",
+       "format": "uuid",
+       "title": "Map Id",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "201": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/MapResponse"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Duplicate Map",
+    "tags": [
+     "maps"
     ]
    }
   },
@@ -15701,6 +16894,7 @@
       "required": false,
       "schema": {
        "default": 0,
+       "maximum": 9223372036854775807,
        "minimum": 0,
        "title": "Offset",
        "type": "integer"
@@ -16135,7 +17329,7 @@
         "network",
         "run",
         "compare",
-        "map"
+        "inputs"
        ],
        "title": "Scope Kind",
        "type": "string"
@@ -16205,7 +17399,7 @@
         "network",
         "run",
         "compare",
-        "map"
+        "inputs"
        ],
        "title": "Scope Kind",
        "type": "string"
@@ -16285,7 +17479,7 @@
         "network",
         "run",
         "compare",
-        "map"
+        "inputs"
        ],
        "title": "Scope Kind",
        "type": "string"
@@ -16364,7 +17558,7 @@
         "network",
         "run",
         "compare",
-        "map"
+        "inputs"
        ],
        "title": "Scope Kind",
        "type": "string"
@@ -16444,7 +17638,7 @@
         "network",
         "run",
         "compare",
-        "map"
+        "inputs"
        ],
        "title": "Scope Kind",
        "type": "string"
@@ -16550,6 +17744,214 @@
      }
     },
     "summary": "Get Project Contents",
+    "tags": [
+     "projects"
+    ]
+   }
+  },
+  "/api/v1/projects/{project_id}/files": {
+   "get": {
+    "description": "List the immediate children of one directory with size, type and digest.",
+    "operationId": "list_project_files_api_v1_projects__project_id__files_get",
+    "parameters": [
+     {
+      "description": "Project UUID",
+      "in": "path",
+      "name": "project_id",
+      "required": true,
+      "schema": {
+       "description": "Project UUID",
+       "format": "uuid",
+       "title": "Project Id",
+       "type": "string"
+      }
+     },
+     {
+      "description": "Project-relative directory, default the root",
+      "in": "query",
+      "name": "path",
+      "required": false,
+      "schema": {
+       "default": "",
+       "description": "Project-relative directory, default the root",
+       "title": "Path",
+       "type": "string"
+      }
+     },
+     {
+      "description": "'', 'v<N>' or 'run:<id>'",
+      "in": "query",
+      "name": "at",
+      "required": false,
+      "schema": {
+       "default": "",
+       "description": "'', 'v<N>' or 'run:<id>'",
+       "title": "At",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ProjectFilesListing"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "List Project Files",
+    "tags": [
+     "projects"
+    ]
+   }
+  },
+  "/api/v1/projects/{project_id}/files/links": {
+   "post": {
+    "description": "A short-lived file-host URL per item, or its error, in order.",
+    "operationId": "create_file_links_api_v1_projects__project_id__files_links_post",
+    "parameters": [
+     {
+      "description": "Project UUID",
+      "in": "path",
+      "name": "project_id",
+      "required": true,
+      "schema": {
+       "description": "Project UUID",
+       "format": "uuid",
+       "title": "Project Id",
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/LinksRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/LinksResponse"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Create File Links",
+    "tags": [
+     "projects"
+    ]
+   }
+  },
+  "/api/v1/projects/{project_id}/files/{path}": {
+   "get": {
+    "description": "Redirect to the file's URL on the file host.",
+    "operationId": "redirect_to_file_api_v1_projects__project_id__files__path__get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "path",
+      "required": true,
+      "schema": {
+       "maxLength": 1024,
+       "title": "Path",
+       "type": "string"
+      }
+     },
+     {
+      "description": "Project UUID",
+      "in": "path",
+      "name": "project_id",
+      "required": true,
+      "schema": {
+       "description": "Project UUID",
+       "format": "uuid",
+       "title": "Project Id",
+       "type": "string"
+      }
+     },
+     {
+      "description": "'', 'v<N>' or 'run:<id>'",
+      "in": "query",
+      "name": "at",
+      "required": false,
+      "schema": {
+       "default": "",
+       "description": "'', 'v<N>' or 'run:<id>'",
+       "title": "At",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "as",
+      "required": false,
+      "schema": {
+       "default": "download",
+       "enum": [
+        "download",
+        "inline",
+        "text",
+        "zip"
+       ],
+       "title": "As",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "307": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Redirect To File",
     "tags": [
      "projects"
     ]
@@ -17057,6 +18459,7 @@
       "required": false,
       "schema": {
        "default": 0,
+       "maximum": 9223372036854775807,
        "minimum": 0,
        "title": "Offset",
        "type": "integer"
@@ -17706,64 +19109,6 @@
     ]
    }
   },
-  "/api/v1/projects/{project_id}/workdir": {
-   "get": {
-    "description": "List the immediate children of one workdir directory.",
-    "operationId": "list_project_workdir_api_v1_projects__project_id__workdir_get",
-    "parameters": [
-     {
-      "description": "Project UUID",
-      "in": "path",
-      "name": "project_id",
-      "required": true,
-      "schema": {
-       "description": "Project UUID",
-       "format": "uuid",
-       "title": "Project Id",
-       "type": "string"
-      }
-     },
-     {
-      "description": "Workdir-relative directory, default the root",
-      "in": "query",
-      "name": "path",
-      "required": false,
-      "schema": {
-       "default": "",
-       "description": "Workdir-relative directory, default the root",
-       "title": "Path",
-       "type": "string"
-      }
-     }
-    ],
-    "responses": {
-     "200": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/WorkdirListingResponse"
-        }
-       }
-      },
-      "description": "Successful Response"
-     },
-     "422": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/HTTPValidationError"
-        }
-       }
-      },
-      "description": "Validation Error"
-     }
-    },
-    "summary": "List Project Workdir",
-    "tags": [
-     "projects"
-    ]
-   }
-  },
   "/api/v1/projects/{project_id}/workdir/files": {
    "post": {
     "description": "Upload a file to a workdir-relative path. Needs a workflow checkout.",
@@ -17815,136 +19160,6 @@
      }
     },
     "summary": "Upload Project Workdir File",
-    "tags": [
-     "projects"
-    ]
-   }
-  },
-  "/api/v1/projects/{project_id}/workdir/refresh": {
-   "post": {
-    "description": "Re-index one source's files, or every source, keeping the last run's id.\n\nAnswers 409 while a run is live and 404 for an unknown or inactive source.",
-    "operationId": "refresh_project_workdir_api_v1_projects__project_id__workdir_refresh_post",
-    "parameters": [
-     {
-      "description": "Project UUID",
-      "in": "path",
-      "name": "project_id",
-      "required": true,
-      "schema": {
-       "description": "Project UUID",
-       "format": "uuid",
-       "title": "Project Id",
-       "type": "string"
-      }
-     }
-    ],
-    "requestBody": {
-     "content": {
-      "application/json": {
-       "schema": {
-        "$ref": "#/components/schemas/WorkdirRefreshRequest"
-       }
-      }
-     },
-     "required": true
-    },
-    "responses": {
-     "200": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/WorkdirRefreshResponse"
-        }
-       }
-      },
-      "description": "Successful Response"
-     },
-     "422": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/HTTPValidationError"
-        }
-       }
-      },
-      "description": "Validation Error"
-     }
-    },
-    "summary": "Refresh Project Workdir",
-    "tags": [
-     "projects"
-    ]
-   }
-  },
-  "/api/v1/projects/{project_id}/workdir/{path}": {
-   "get": {
-    "description": "Download a workdir file, or display inline with ?format=text.\n\nA PNG, JPEG, GIF or WebP image is served inline with its image type, so a\nreport can embed it by relative path. A directory downloads as a zip once\nevery file in it is on the hub. A file that lives only on a compute backend\nis fetched first when small. Otherwise the answer\nis an error body with `state`, `size` and `source`: 409 remote, live or filling,\n413 too_large, 404 missing. For a directory `size` is the sum.",
-    "operationId": "download_project_workdir_file_api_v1_projects__project_id__workdir__path__get",
-    "parameters": [
-     {
-      "description": "File path relative to the workdir",
-      "in": "path",
-      "name": "path",
-      "required": true,
-      "schema": {
-       "description": "File path relative to the workdir",
-       "title": "Path",
-       "type": "string"
-      }
-     },
-     {
-      "description": "Project UUID",
-      "in": "path",
-      "name": "project_id",
-      "required": true,
-      "schema": {
-       "description": "Project UUID",
-       "format": "uuid",
-       "title": "Project Id",
-       "type": "string"
-      }
-     },
-     {
-      "description": "'text' for inline plain text",
-      "in": "query",
-      "name": "format",
-      "required": false,
-      "schema": {
-       "anyOf": [
-        {
-         "const": "text",
-         "type": "string"
-        },
-        {
-         "type": "null"
-        }
-       ],
-       "description": "'text' for inline plain text",
-       "title": "Format"
-      }
-     }
-    ],
-    "responses": {
-     "200": {
-      "content": {
-       "application/json": {
-        "schema": {}
-       }
-      },
-      "description": "Successful Response"
-     },
-     "422": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/HTTPValidationError"
-        }
-       }
-      },
-      "description": "Validation Error"
-     }
-    },
-    "summary": "Download Project Workdir File",
     "tags": [
      "projects"
     ]
@@ -18355,6 +19570,7 @@
       "required": false,
       "schema": {
        "default": 0,
+       "maximum": 9223372036854775807,
        "minimum": 0,
        "title": "Offset",
        "type": "integer"
@@ -18884,80 +20100,6 @@
      }
     },
     "summary": "Stream Run Logs",
-    "tags": [
-     "runs"
-    ]
-   }
-  },
-  "/api/v1/runs/{run_id}/outputs/{path}": {
-   "get": {
-    "description": "Download an output file, or display inline with ?format=text.\n\nReads the project's current files, not a snapshot of this run. A file that lives\nonly on a compute backend is fetched first when small. Otherwise the answer is an\nerror body with `state`, `size` and `source`: 409 remote or live, 413 too_large,\n404 missing.",
-    "operationId": "download_run_output_api_v1_runs__run_id__outputs__path__get",
-    "parameters": [
-     {
-      "description": "File path relative to work directory",
-      "in": "path",
-      "name": "path",
-      "required": true,
-      "schema": {
-       "description": "File path relative to work directory",
-       "title": "Path",
-       "type": "string"
-      }
-     },
-     {
-      "description": "Run UUID",
-      "in": "path",
-      "name": "run_id",
-      "required": true,
-      "schema": {
-       "description": "Run UUID",
-       "format": "uuid",
-       "title": "Run Id",
-       "type": "string"
-      }
-     },
-     {
-      "description": "'text' for inline plain text",
-      "in": "query",
-      "name": "format",
-      "required": false,
-      "schema": {
-       "anyOf": [
-        {
-         "const": "text",
-         "type": "string"
-        },
-        {
-         "type": "null"
-        }
-       ],
-       "description": "'text' for inline plain text",
-       "title": "Format"
-      }
-     }
-    ],
-    "responses": {
-     "200": {
-      "content": {
-       "application/json": {
-        "schema": {}
-       }
-      },
-      "description": "Successful Response"
-     },
-     "422": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/HTTPValidationError"
-        }
-       }
-      },
-      "description": "Validation Error"
-     }
-    },
-    "summary": "Download Run Output",
     "tags": [
      "runs"
     ]
