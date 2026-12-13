@@ -115,6 +115,13 @@ export function useMapSources(projectId: string | undefined, opts?: ReadOptions)
 export const newerToken = (a: string | undefined, b: string): string =>
   a !== undefined && a > b ? a : b
 
+/** Cache `map` as its detail unless a newer version is already cached. */
+function cacheIfNewer(qc: QueryClient, map: MapResponse): void {
+  const cached = qc.getQueryData<MapResponse>(mapKeys.detail(map.id))
+  if (!cached || newerToken(cached.updated_at, map.updated_at) === map.updated_at)
+    qc.setQueryData(mapKeys.detail(map.id), map)
+}
+
 /** PUT a map with its base version, throwing `MapConflictError` when refused. */
 export async function putMap(
   qc: QueryClient,
@@ -128,14 +135,12 @@ export async function putMap(
   if (result.response.status === 409) {
     const current = (result.error as { map?: MapResponse } | undefined)?.map
     // A reopen must not rebuild from an older token.
-    if (current) qc.setQueryData(mapKeys.detail(id), current)
+    if (current) cacheIfNewer(qc, current)
     qc.invalidateQueries({ queryKey: mapKeys.lists() })
     throw new MapConflictError(current)
   }
   const map = unwrapSchema<MapResponse>(result)
-  const cached = qc.getQueryData<MapResponse>(mapKeys.detail(map.id))
-  if (!cached || newerToken(cached.updated_at, map.updated_at) === map.updated_at)
-    qc.setQueryData(mapKeys.detail(map.id), map)
+  cacheIfNewer(qc, map)
   qc.invalidateQueries({ queryKey: mapKeys.lists() })
   return map
 }
