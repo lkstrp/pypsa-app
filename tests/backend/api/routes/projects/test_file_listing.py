@@ -169,6 +169,7 @@ def test_a_listing_at_a_run_comes_from_the_snapshot_it_produced(local) -> None:
     assert body["source"] == "version"
 
 
+@pytest.mark.parametrize("settings_overrides", [{"mode": "local"}])
 def test_a_run_without_a_snapshot_lists_the_current_files_and_says_so(local) -> None:
     db, project, app = local
     put_file(project, "a.txt", b"a")
