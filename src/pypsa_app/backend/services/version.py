@@ -71,7 +71,9 @@ def _admin_surface(
     return "admin_page" if settings.auth_enabled else "settings_dialog"
 
 
-def version_response(db: Session, user: User | None = None) -> VersionResponse:
+def version_response(
+    db: Session, user: User | None = None, *, file_host_origin: str
+) -> VersionResponse:
     """Versions, mode, feature flags and capabilities of this instance."""
     agent = agent_capability(db)
     surface = _admin_surface(user)
@@ -79,6 +81,7 @@ def version_response(db: Session, user: User | None = None) -> VersionResponse:
         version=__version__,
         pypsa_version=pypsa.__version__,
         mode=settings.mode,
+        file_host_origin=file_host_origin,
         currency=current().billing_currency,
         auth_enabled=settings.auth_enabled,
         runs_enabled=settings.runs_enabled,

@@ -42,6 +42,10 @@ BOUNDARY: frozenset[tuple[str, str]] = frozenset(
         # The process-cached S3 client, swapped for a moto-backed one.
         ("pypsa_app.backend.services.store.access", "bucket"),
         ("pypsa_app.backend.services.projects.publish", "bucket"),
+        ("pypsa_app.backend.services.projects.file_links", "bucket"),
+        ("pypsa_app.backend.workdir.paths", "bucket"),
+        # The content hash, stubbed to fail where a listing or mint must never hash.
+        ("runner.contentstore", "stream_digest"),
     }
 )
 
@@ -99,6 +103,11 @@ GRANDFATHERED: dict[tuple[str, str], int] = {
     ("pypsa_app.backend.services.networks.reconcile", "validate_external_url"): 2,
     ("pypsa_app.backend.services.networks.scan", "ORPHAN_GRACE_SECONDS"): 6,
     ("pypsa_app.backend.services.networks.scan", "enqueue_reconcile"): 1,
+    ("pypsa_app.backend.services.projects.file_links", "_tier_blob_digest"): 1,
+    ("pypsa_app.backend.services.projects.file_links", "_zip_current_entries"): 1,
+    ("pypsa_app.backend.services.projects.file_links", "load_state"): 1,
+    ("pypsa_app.backend.services.projects.file_links", "project_dir"): 1,
+    ("pypsa_app.backend.services.projects.file_links", "put_manifest"): 1,
     ("pypsa_app.backend.services.projects.local", "open_network_file"): 2,
     ("pypsa_app.backend.services.projects.local", "register_project_dir"): 2,
     ("pypsa_app.backend.services.projects.project", "write_project_identity"): 1,

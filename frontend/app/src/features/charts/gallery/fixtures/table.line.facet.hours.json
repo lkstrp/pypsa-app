@@ -928,6 +928,11 @@
   "points": 144,
   "series": "series",
   "series_count": 3,
+  "series_names": [
+   "A to B",
+   "A",
+   "B"
+  ],
   "unit": null,
   "x": "hour"
  },

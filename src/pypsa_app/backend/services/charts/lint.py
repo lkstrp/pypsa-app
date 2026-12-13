@@ -1,9 +1,12 @@
-"""What a payload draws, one helper per data kind, for the sources' `lint` hooks."""
+"""What a payload draws, one helper per data kind, for the sources' `lint` hooks,
+and the check of a written `echarts` patch against it.
+"""
 
 from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from pypsa_app.backend.errors import UnprocessableError
 from pypsa_app.backend.schemas.charts import (
     ChartLint,
     GeoData,
@@ -19,13 +22,18 @@ from pypsa_app.backend.services.charts.limits import MAX_PANELS
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
-    from pypsa_app.backend.schemas.charts import ChartPayload, TreeNode
+    from pypsa_app.backend.schemas.charts import (
+        ChartPayload,
+        ChartRenderResponse,
+        TreeNode,
+    )
 
 __all__ = [
     "geo_lint",
     "geometry_lint",
     "graph_lint",
     "grid_lint",
+    "refuse_unmatched_patch",
     "sankey_lint",
     "table_lint",
     "tree_lint",
@@ -42,6 +50,7 @@ def _lint(  # noqa: PLR0913 the fields of a lint
     series: str | None = None,
     facet: str | None = None,
     panels: int = 1,
+    series_names: list[str] | None = None,
 ) -> ChartLint:
     return ChartLint(
         x=x,
@@ -52,6 +61,7 @@ def _lint(  # noqa: PLR0913 the fields of a lint
         notes=[*payload.notes, *notes],
         facet=facet,
         panels=panels,
+        series_names=series_names,
     )
 
 
@@ -63,10 +73,33 @@ def _distinct(table: TableData, column: str | None) -> int:
     return len({row[at] for row in table.rows})
 
 
+# What the client calls the one series of a table without a series column.
+LONE_SERIES = "total"
+
+
+def _series_names(table: TableData) -> list[str]:
+    """The names the client gives a table's series: the series column's values in
+    row order, or the one name of a table without the column.
+    """
+    column = table.encoding.series
+    if column is None:
+        return [LONE_SERIES]
+    at = table.columns.index(column)
+    return list(dict.fromkeys(str(row[at]) for row in table.rows))
+
+
 def table_lint(
-    payload: ChartPayload, facet: str | None = None, notes: Sequence[str] = ()
+    payload: ChartPayload,
+    facet: str | None = None,
+    notes: Sequence[str] = (),
+    *,
+    named: bool = False,
 ) -> ChartLint:
-    """A table's encoding counted as series, rows and panels."""
+    """A table's encoding counted as series, rows and panels.
+
+    `named` says the form draws one series per series value under that value's
+    name, so the lint can list the names a patch may match.
+    """
     data = payload.data
     assert isinstance(data, TableData)  # noqa: S101 the source's kind
     enc = data.encoding
@@ -91,6 +124,7 @@ def table_lint(
         series=enc.series,
         facet=facet,
         panels=panels,
+        series_names=_series_names(data) if named else None,
     )
 
 
@@ -154,3 +188,37 @@ def geometry_lint(payload: ChartPayload) -> ChartLint:
         seen = {(f.get("properties") or {}).get(data.category) for f in data.features}
         categories = max(len(seen), 1)
     return _lint(payload, series_count=categories, points=len(data.features))
+
+
+# The most series names a refusal lists.
+_NAMES_SHOWN = 24
+
+
+def refuse_unmatched_patch(response: ChartRenderResponse) -> None:
+    """Refuse an `echarts` patch that would be saved and change nothing.
+
+    The client matches a patch's series by name and drops what matches nothing.
+    Asked where a definition is written (a chart made in chat, a figure placed
+    on a board), never where a stored one is drawn. A chart whose lint names no
+    series is not checked.
+    """
+    patch = response.definition.echarts
+    names = response.lint.series_names
+    if not patch or names is None:
+        return
+    series = patch.get("series")
+    entries = series if isinstance(series, list) else [series]
+    for i, entry in enumerate(entries):
+        if not isinstance(entry, dict):
+            continue
+        if entry.get("name") not in names:
+            have = (
+                "its series are " + ", ".join(names[:_NAMES_SHOWN])
+                if names
+                else "it has no series a patch can name"
+            )
+            msg = (
+                f"echarts.series[{i}]: this chart draws no series named "
+                f"{entry.get('name')!r}; {have}"
+            )
+            raise UnprocessableError(msg)

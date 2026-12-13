@@ -134,6 +134,30 @@ def test_a_profiled_project_passes_a_cited_carrier_at_l1(
     assert "lever-match" in _codes(gated.verdict, "pass")
 
 
+def test_a_reference_is_resolved_and_its_config_handed_on(
+    db: Session, tmp_path: Path
+) -> None:
+    project, study = _study(db, tmp_path, bundle_doc(reference="alpha-base"))
+
+    missing = gate(db, study, project)
+    solved = Path(project.path) / "results/alpha-base/networks/solved_2030.nc"
+    solved.parent.mkdir(parents=True)
+    solved.write_bytes(b"abc")
+    attached = gate(db, study, project)
+
+    assert fail_codes(missing.verdict) == ["reference-not-attached"]
+    assert not attached.verdict.failed, attached.verdict.fail_lines()
+    assert attached.reference_config == {"foresight": "myopic"}
+
+
+def test_a_bundle_without_a_reference_hands_on_none(
+    db: Session, tmp_path: Path
+) -> None:
+    project, study = _study(db, tmp_path, bundle_doc())
+
+    assert gate(db, study, project).reference_config is None
+
+
 def test_a_key_absent_from_the_workflow_schema_fails(
     db: Session, tmp_path: Path
 ) -> None:

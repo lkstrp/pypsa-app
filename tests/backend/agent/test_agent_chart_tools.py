@@ -113,7 +113,7 @@ async def test_create_chart_renders_the_definition_and_drops_the_data(
     deps: TurnDeps, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     render = stub_service(
-        monkeypatch, charts_tools, "render_chart_request", returns=_rendered()
+        monkeypatch, charts_tools, "render_chart_written", returns=_rendered()
     )
     definition = _definition()
 
@@ -147,7 +147,7 @@ async def test_create_chart_accepts_a_compare_definition(
     deps: TurnDeps, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     render = stub_service(
-        monkeypatch, charts_tools, "render_chart_request", returns=_rendered()
+        monkeypatch, charts_tools, "render_chart_written", returns=_rendered()
     )
     definition = parse_definition(
         {"source": "compare", "networks": [NETWORK_ID, "b"], "form": "delta"}
@@ -163,7 +163,7 @@ async def test_create_chart_passes_the_facet(
     deps: TurnDeps, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     render = stub_service(
-        monkeypatch, charts_tools, "render_chart_request", returns=_rendered()
+        monkeypatch, charts_tools, "render_chart_written", returns=_rendered()
     )
 
     await charts_tools.create_chart(run_context(deps), _definition(facet="network"))
@@ -186,7 +186,7 @@ async def test_create_chart_refusal_is_a_tool_error(
     stub_service(
         monkeypatch,
         charts_tools,
-        "render_chart_request",
+        "render_chart_written",
         raises=UnprocessableError(detail),
     )
 
@@ -212,7 +212,7 @@ async def test_a_disabled_user_cannot_render(
     from pypsa_app.backend.models import User, UserStatus
 
     render = stub_service(
-        monkeypatch, charts_tools, "render_chart_request", returns=_rendered()
+        monkeypatch, charts_tools, "render_chart_written", returns=_rendered()
     )
     user = engine_db.get(User, deps.user_id)
     user.status = UserStatus.DISABLED
@@ -227,7 +227,7 @@ async def test_a_disabled_user_cannot_render(
 async def test_create_chart_result_fires_a_chart_event(
     deps: TurnDeps, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    stub_service(monkeypatch, charts_tools, "render_chart_request", returns=_rendered())
+    stub_service(monkeypatch, charts_tools, "render_chart_written", returns=_rendered())
     result = await charts_tools.create_chart(run_context(deps), _definition())
 
     chart = effects.of(charts_tools.toolset.tools["create_chart"].tool_def)
@@ -247,7 +247,7 @@ async def test_create_chart_result_fires_a_chart_event(
 async def test_create_chart_uses_the_tool_call_id_as_chart_id(
     deps: TurnDeps, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    stub_service(monkeypatch, charts_tools, "render_chart_request", returns=_rendered())
+    stub_service(monkeypatch, charts_tools, "render_chart_written", returns=_rendered())
     ctx = dataclasses.replace(run_context(deps), tool_call_id="call_abc")
 
     result = await charts_tools.create_chart(ctx, _definition())
@@ -258,7 +258,7 @@ async def test_create_chart_uses_the_tool_call_id_as_chart_id(
 async def test_create_chart_mints_a_chart_id_without_a_tool_call_id(
     deps: TurnDeps, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    stub_service(monkeypatch, charts_tools, "render_chart_request", returns=_rendered())
+    stub_service(monkeypatch, charts_tools, "render_chart_written", returns=_rendered())
     ctx = run_context(deps)
     assert ctx.tool_call_id is None
 
@@ -696,7 +696,7 @@ def test_place_charts_no_longer_accepts_a_map_target() -> None:
     schema = charts_tools.toolset.tools["place_charts"].tool_def.parameters_json_schema
 
     assert "map" not in schema["properties"]
-    assert set(schema["properties"]) == {"items", "network", "run", "compare"}
+    assert set(schema["properties"]) == {"items", "network", "run", "compare", "inputs"}
 
 
 _FILE_DEFINITION = {"source": "grid", "query": {}, "files": ["cutouts/wind.nc"]}
@@ -709,7 +709,7 @@ async def test_create_chart_with_a_file_bound_definition_returns_the_directive(
     rendered = _rendered().model_copy(
         update={"definition": definition, "directive": chart_directive(definition)}
     )
-    stub_service(monkeypatch, charts_tools, "render_chart_request", returns=rendered)
+    stub_service(monkeypatch, charts_tools, "render_chart_written", returns=rendered)
 
     result = await charts_tools.create_chart(run_context(deps), definition)
 
@@ -730,7 +730,7 @@ async def test_create_chart_on_an_unservable_file_returns_state_and_hint(
     cls, detail = files.STATE_ERRORS[state]
     error = cls(f"{detail}: cutouts/wind.nc")
     error.file_state = FileState("cutouts/wind.nc", state, size=5)
-    stub_service(monkeypatch, charts_tools, "render_chart_request", raises=error)
+    stub_service(monkeypatch, charts_tools, "render_chart_written", raises=error)
 
     result = await charts_tools.create_chart(
         run_context(deps), parse_definition(_FILE_DEFINITION)

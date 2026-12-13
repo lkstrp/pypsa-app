@@ -700,6 +700,48 @@ def read_snapshot(
     )
 
 
+def snapshot_by_version(
+    db: Session, project_id: uuid.UUID, version: int
+) -> StoreSnapshot | None:
+    return _header(db, project_id, version)
+
+
+def run_snapshot(db: Session, run: Run) -> StoreSnapshot | None:
+    """The newest snapshot the run produced, None when it has none."""
+    return db.scalar(
+        select(StoreSnapshot)
+        .where(StoreSnapshot.run_id == run.id)
+        .order_by(StoreSnapshot.version.desc())
+        .limit(1)
+    )
+
+
+def snapshot_file(
+    db: Session, snapshot_id: uuid.UUID, path: str
+) -> StorePointer | None:
+    """One file row of a snapshot, via `uq_store_pointers_snapshot_path`."""
+    return db.scalar(
+        select(StorePointer).where(
+            StorePointer.namespace == StoreNamespace.SNAPSHOT,
+            StorePointer.snapshot_id == snapshot_id,
+            StorePointer.key == path,
+        )
+    )
+
+
+def snapshot_files_under(
+    db: Session, snapshot_id: uuid.UUID, prefix: str
+) -> list[StorePointer]:
+    """The file rows of a snapshot beneath a directory, `""` for all, by path."""
+    query = select(StorePointer).where(
+        StorePointer.namespace == StoreNamespace.SNAPSHOT,
+        StorePointer.snapshot_id == snapshot_id,
+    )
+    if prefix:
+        query = query.where(StorePointer.key.startswith(prefix + "/", autoescape=True))
+    return list(db.scalars(query.order_by(StorePointer.key)))
+
+
 def current_files(db: Session, project_id: uuid.UUID) -> dict[str, SnapshotFile]:
     """The files of the current snapshot by path, empty before the first."""
     try:
@@ -709,4 +751,13 @@ def current_files(db: Session, project_id: uuid.UUID) -> dict[str, SnapshotFile]
     return {f.path: f for f in files}
 
 
-__all__ = ["commit_proposal", "current_files", "publish_snapshot", "read_snapshot"]
+__all__ = [
+    "commit_proposal",
+    "current_files",
+    "publish_snapshot",
+    "read_snapshot",
+    "run_snapshot",
+    "snapshot_by_version",
+    "snapshot_file",
+    "snapshot_files_under",
+]

@@ -26,6 +26,7 @@ from pypsa_app.backend.api.routes.version import router as version_router
 from pypsa_app.backend.auth.password import hash_password
 from pypsa_app.backend.database import new_session
 from pypsa_app.backend.errors import ConflictError
+from pypsa_app.backend.filehost.listener import configured_origin
 from pypsa_app.backend.main import create_app
 from pypsa_app.backend.migrations import run_migrations
 from pypsa_app.backend.models import FederatedIdentity, User, UserRole, UserStatus
@@ -61,10 +62,12 @@ def build_app(
         config: dict[str, object] = {"mode": "server", **overrides}
         if config["mode"] == "server":
             config["database_url"] = f"sqlite:///{tmp_path}/test.db"
-        settings_override(data_dir=str(tmp_path), **config)
+        settings = settings_override(data_dir=str(tmp_path), **config)
         run_migrations()
 
         app = FastAPI()
+        # /version reads the origin create_app seeds.
+        app.state.file_host_origin = configured_origin(settings)
         install_exception_handlers(app)
         app.include_router(auth_router, prefix="/auth")
         app.include_router(version_router, prefix="/version")

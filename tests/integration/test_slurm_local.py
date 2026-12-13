@@ -15,7 +15,9 @@ from tests.integration.helpers import (
     RUN_TIMEOUT,
     TERMINAL,
     ensure_workflow,
+    list_project_files,
     poll_run,
+    read_project_file,
     service_shell,
     submit_run,
     wait_published,
@@ -74,15 +76,11 @@ def test_local_hub_round_trip_and_unchanged_rerun_pushes_nothing(
     ensure_workflow(api, project)
     _complete_run(api, project, slurm_local_backend_id)
 
-    listing = api.get(
-        f"/api/v1/projects/{project['id']}/workdir", params={"path": "results"}
-    )
-    assert listing.status_code == 200, listing.text
-    paths = [entry["path"] for entry in listing.json()["entries"]]
+    paths = list_project_files(api, project, "results")
     assert "results/output.txt" in paths, paths
     assert "results/samples" in paths, paths
 
-    opened = api.get(f"/api/v1/projects/{project['id']}/workdir/results/output.txt")
+    opened = read_project_file(api, project, "results/output.txt", as_="download")
     assert opened.status_code == 200, opened.text
     assert opened.content == b"fixture workflow ok\n", opened.content
 

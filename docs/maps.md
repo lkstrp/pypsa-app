@@ -87,7 +87,7 @@ the map's name.
 The **+** on the Maps header creates "Untitled map" and opens it with the name ready to edit
 (Enter or leaving the field saves, Escape cancels). Names may repeat. A map's row menu has
 Rename, Duplicate (named "<name> copy") and Delete, which asks first. With no maps the section
-shows "No maps yet · New map". An empty map shows an **Add a layer** button in its centre.
+shows "No maps yet · Create map". An empty map shows an **Add a layer** button in its centre.
 
 A map is a stack of layers over the basemap. Only project editors can create, change or delete
 maps; viewers can open and look at them.
@@ -131,9 +131,9 @@ On a narrow frame the sheet overlays the map.
 
 ### Source changed and repair
 
-A layer remembers a hash of its source when it is saved. If the source file changes afterwards the
-row gets a dot and the Data tab says "Source changed since this map was saved". **Mark as seen**
-(there and in the row menu) stores the current hash and clears the dot.
+A layer remembers its source's hash from the first time an editor sees it drawn. If the source file
+changes afterwards the row gets a dot and the Data tab says "Source changed since this map was saved".
+**Mark as seen** (there and in the row menu) moves that baseline to the current hash and clears the dot.
 
 If the source is gone, the row is muted with a warning icon and the layer is not drawn; its
 settings stay. **Repair...** (row menu and Data tab) opens the picker filtered to sources the

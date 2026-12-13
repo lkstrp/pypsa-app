@@ -11,6 +11,7 @@ import {
   removeLayer,
   repairSource,
   seedHashes,
+  hashKey,
 } from "./spec"
 
 const layer = (id: string, extra: Partial<MapLayerSpec> = {}): MapLayerSpec => ({
@@ -61,15 +62,22 @@ describe("spec edits", () => {
   it("seedHashes stores the first ready hash where none is saved", () => {
     const base = { ...spec("a", "b", "c") }
     base.layers![1] = layer("b", { source: { kind: "file", path: "data/b.tif", hash: "old" } })
-    const next = seedHashes(base, { a: "h1", b: "h2" })
+    const key = (id: string) => hashKey(id, { kind: "file", path: `data/${id}.tif` })
+    const next = seedHashes(base, { [key("a")]: "h1", [key("b")]: "h2" })
     expect(next.layers![0]!.source.hash).toBe("h1")
     expect(next.layers![1]!.source.hash).toBe("old")
     expect(next.layers![2]!.source.hash).toBeUndefined()
   })
 
+  it("seedHashes skips a hash read from another source than the layer now has", () => {
+    const base = spec("a")
+    const stale = hashKey("a", { kind: "file", path: "data/old.tif" })
+    expect(seedHashes(base, { [stale]: "h1" })).toBe(base)
+  })
+
   it("seedHashes returns the same spec when nothing needs a hash", () => {
     const base = markSeen(spec("a"), "a", "h0")
-    expect(seedHashes(base, { a: "h1" })).toBe(base)
+    expect(seedHashes(base, { [hashKey("a", base.layers![0]!.source)]: "h1" })).toBe(base)
     const bare = spec("a")
     expect(seedHashes(bare, {})).toBe(bare)
   })

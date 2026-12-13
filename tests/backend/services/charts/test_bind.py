@@ -5,11 +5,15 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import os
+import pathlib
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
 import pytest
 
+from pypsa_app.backend import cache as cache_module
+from pypsa_app.backend.cache import DummyCacheService
 from pypsa_app.backend.errors import NotFoundError, UnprocessableError
 from pypsa_app.backend.services.charts.bind import (
     bind,
@@ -72,7 +76,10 @@ def test_a_present_file_is_hashed_once(store_env, memo: MemoCache) -> None:
     assert bound.version == _combined(("a.csv", _sha(b"abc")))
     [key] = memo.store
     stat = local.stat()
-    assert key == f"filehash:{local}:{stat.st_size}:{stat.st_mtime_ns}"
+    assert key == (
+        f"filehash:{local}:{stat.st_size}:{stat.st_mtime_ns}"
+        f":{stat.st_ino}:{stat.st_ctime_ns}"
+    )
     memo.store[key] = "0" * 64  # a hit skips hashing
     assert bind(db, project, _grid("a.csv")).version == _combined(("a.csv", "0" * 64))
 
@@ -202,6 +209,44 @@ def test_materialize_hands_present_files_by_path(store_env) -> None:
     assert done.version == bound.version
 
 
+def test_materialize_keys_a_file_replaced_after_bind_by_its_new_bytes(
+    store_env,
+) -> None:
+    db, _user, project = store_env
+    put_file(project, "a.csv", b"one")
+    bound = bind(db, project, _grid("a.csv"))
+    put_file(project, "a.csv", b"two!")
+
+    done = asyncio.run(materialize(db, project, bound))
+
+    assert done.version == _combined(("a.csv", _sha(b"two!")))
+
+
+def test_materialize_reads_an_unchanged_file_once_without_a_memo(
+    store_env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db, _user, project = store_env
+    local = put_file(project, "a.csv", b"abc")
+    cache_module.service.install(DummyCacheService())
+    reads: list[Path] = []
+    real = pathlib.Path.open
+
+    def counted(self: Path, *args: Any, **kwargs: Any) -> Any:
+        if self == local:
+            reads.append(self)
+        return real(self, *args, **kwargs)
+
+    monkeypatch.setattr(pathlib.Path, "open", counted)
+    try:
+        bound = bind(db, project, _grid("a.csv"))
+        done = asyncio.run(materialize(db, project, bound))
+    finally:
+        cache_module.service.reset()
+
+    assert done.version == _combined(("a.csv", _sha(b"abc")))
+    assert len(reads) == 1
+
+
 def test_materialize_now_refuses_a_file_bound_definition(store_env) -> None:
     db, _user, project = store_env
     put_file(project, "a.csv", b"abc")
@@ -220,3 +265,41 @@ def test_materialize_on_records_resolves_the_record_dirs(store_env) -> None:
 
     assert done.locals == {rel: project_dir(project) / rel}
     assert done.version == bound.version
+
+
+def test_a_write_landing_after_the_hash_re_keys_on_materialize(store_env) -> None:
+    db, _user, project = store_env
+    put_file(project, "a.csv", b"one")
+
+    class WriteAfterHash(MemoCache):
+        """Rewrites the file when bind memoizes its first hash."""
+
+        def set(self, key: str, value: Any, ttl: int) -> bool:
+            if not self.store:
+                put_file(project, "a.csv", b"two!")
+            return super().set(key, value, ttl)
+
+    cache_module.service.install(WriteAfterHash())  # type: ignore[arg-type]
+    try:
+        bound = bind(db, project, _grid("a.csv"))
+        done = asyncio.run(materialize(db, project, bound))
+    finally:
+        cache_module.service.reset()
+
+    assert done.version == _combined(("a.csv", _sha(b"two!")))
+
+
+def test_a_replacement_keeping_size_and_mtime_re_keys_on_materialize(
+    store_env,
+) -> None:
+    db, _user, project = store_env
+    local = put_file(project, "a.csv", b"one")
+    mtime_ns = local.stat().st_mtime_ns
+    bound = bind(db, project, _grid("a.csv"))
+    local.unlink()
+    put_file(project, "a.csv", b"two")
+    os.utime(local, ns=(mtime_ns, mtime_ns))
+
+    done = asyncio.run(materialize(db, project, bound))
+
+    assert done.version == _combined(("a.csv", _sha(b"two")))

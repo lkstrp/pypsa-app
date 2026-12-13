@@ -75,8 +75,8 @@ def _label(var: xr.DataArray, key: str) -> str | None:
     return None if value is None else cut(value)
 
 
-def _netcdf(local: Path) -> NetcdfDescription:
-    with open_dataset(local) as ds:
+def _netcdf(local: Path, shown: str) -> NetcdfDescription:
+    with open_dataset(local, shown) as ds:
         return NetcdfDescription(
             variables=[
                 NetcdfVariable(
@@ -108,9 +108,9 @@ def _raster_values(src: rasterio.DatasetReader) -> tuple[list[RasterValue], bool
     return values[:RASTER_VALUES], len(values) > RASTER_VALUES
 
 
-def _raster(local: Path) -> RasterDescription:
-    with open_raster(local) as src:
-        crs = raster_crs(src)
+def _raster(local: Path, shown: str) -> RasterDescription:
+    with open_raster(local, shown) as src:
+        crs = raster_crs(src, shown)
         left, bottom, right, top = src.bounds
         integer = np.issubdtype(np.dtype(src.dtypes[0]), np.integer)
         values, truncated = _raster_values(src) if integer else (None, False)
@@ -129,8 +129,8 @@ def _raster(local: Path) -> RasterDescription:
         )
 
 
-def _vector(local: Path) -> VectorDescription:
-    features = read_vector(local)
+def _vector(local: Path, shown: str) -> VectorDescription:
+    features = read_vector(local, name=shown)
     bbox = None
     if len(features):
         west, south, east, north = (float(b) for b in features.total_bounds)
@@ -144,8 +144,8 @@ def _vector(local: Path) -> VectorDescription:
     )
 
 
-def _csv(local: Path) -> CsvDescription:
-    frame = read_frame(local)
+def _csv(local: Path, shown: str) -> CsvDescription:
+    frame = read_frame(local, shown)
     sample = json.loads(frame.head(SAMPLE_ROWS).to_json(orient="records"))
     return CsvDescription(
         columns=[
@@ -157,18 +157,24 @@ def _csv(local: Path) -> CsvDescription:
     )
 
 
-def describe_path(local: Path, suffix: str | None = None) -> FileDescription:
-    """The description of the file at `local`, its kind following the suffix."""
+def describe_path(
+    local: Path, suffix: str | None = None, name: str | None = None
+) -> FileDescription:
+    """The description of the file at `local`, its kind following the suffix.
+
+    `name` is the workdir path a failure names, `local`'s name by default.
+    """
     suffix = (suffix or local.suffix).lower()
+    shown = name or local.name
     if suffix not in _SUFFIXES:
-        raise UnprocessableError(_UNSUPPORTED.format(local.name))
+        raise UnprocessableError(_UNSUPPORTED.format(shown))
     if suffix in NETCDF:
-        return _netcdf(local)
+        return _netcdf(local, shown)
     if suffix in RASTER:
-        return _raster(local)
+        return _raster(local, shown)
     if suffix in VECTOR:
-        return _vector(local)
-    return _csv(local)
+        return _vector(local, shown)
+    return _csv(local, shown)
 
 
 async def describe_input(db: Session, project: Project, path: str) -> FileDescription:
@@ -181,4 +187,4 @@ async def describe_input(db: Session, project: Project, path: str) -> FileDescri
     if suffix not in _SUFFIXES:
         raise UnprocessableError(_UNSUPPORTED.format(path))
     local = await workdir_file(db, project, path)
-    return await asyncio.to_thread(describe_path, local, suffix)
+    return await asyncio.to_thread(describe_path, local, suffix, path)

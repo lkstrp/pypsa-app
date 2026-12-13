@@ -8,6 +8,7 @@ from __future__ import annotations
 import hashlib
 import json
 import uuid
+from pathlib import PurePosixPath
 from typing import TYPE_CHECKING, Any, NamedTuple
 
 from sqlalchemy import func, select
@@ -36,6 +37,8 @@ from pypsa_app.backend.services.charts.compare_catalogue import (
     compare_catalogue,
 )
 from pypsa_app.backend.services.charts.definition import parse_definition
+from pypsa_app.backend.services.charts.inputs_catalogue import inputs_catalogue
+from pypsa_app.backend.services.charts.lint import refuse_unmatched_patch
 from pypsa_app.backend.services.charts.profile import (
     network_catalogue,
     record_profile,
@@ -47,9 +50,12 @@ from pypsa_app.backend.services.networks.records import (
     optional_network,
     require_network,
 )
+from pypsa_app.backend.services.networks.scan import scan
 from pypsa_app.backend.services.projects import files
 from pypsa_app.backend.services.runs.live import run_label
 from pypsa_app.backend.workdir.record import record_version
+from pypsa_app.backend.workdir.tree import list_workdir
+from pypsa_app.backend.workflows.profile import knowledge_for
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -107,6 +113,8 @@ def _resolve(
             network_name(record, scope_id),
             lambda: record_version(record),
         )
+    if kind == "inputs":
+        return _resolve_inputs(db, access.project, scope_id)
     run = _project_run(db, access.project, scope_id)
     run_id = str(run.id)
     if kind == "compare":
@@ -123,6 +131,44 @@ def _resolve(
         run_label(run),
         lambda: "",
     )
+
+
+def _resolve_inputs(db: Session, project: Project, run: str) -> _Resolved:
+    """The Inputs board of the run folder `run`: the model's input rows over its files.
+
+    The folder is known when the project holds one of those files, or a solved
+    result of it.
+    """
+    posix = PurePosixPath(run)
+    safe = posix.parts and not posix.is_absolute() and ".." not in posix.parts
+
+    def list_files(folder: str) -> list[str]:
+        try:
+            entries = list_workdir(project, files.normalize(folder))
+        except NotFoundError:
+            return []
+        return [e.name for e in entries if e.kind == "file"]
+
+    entries, present = (
+        inputs_catalogue(knowledge_for(project.model_id), posix.as_posix(), list_files)
+        if safe
+        else ([], False)
+    )
+    drawn = [e.definition for e in entries if e.definition is not None]
+    if not present and (not safe or posix.as_posix() not in _run_folders(db, project)):
+        msg = f"Run {run!r} not found."
+        raise NotFoundError(msg)
+
+    def version() -> str:
+        bounds = bind_all(db, project, drawn)
+        return json.dumps([None if b is None else b.version for b in bounds])
+
+    return _Resolved(posix.as_posix(), entries, posix.as_posix(), version)
+
+
+def _run_folders(db: Session, project: Project) -> set[str]:
+    listing = scan(db, project, live=True)
+    return {e.run_folder for e in listing.entries if e.run_folder is not None}
 
 
 def _members_version(project: Project, member_ids: list[str]) -> str:
@@ -274,6 +320,14 @@ def _placed(figure: BoardFigure, *, existing: bool) -> PlacedEntry:
     )
 
 
+def _draw_checked(scope: _Scope, access: Access, definition: ChartDefinition) -> None:
+    """Draw `definition` once, so a figure that cannot be drawn, or whose patch
+    names a series it lacks, is refused before it is placed.
+    """
+    response = render_chart_response(scope.db, access.project, definition)
+    refuse_unmatched_patch(response)
+
+
 def _check_network_item(
     scope: _Scope, access: Access, index: int, item: PlaceDefinition
 ) -> None:
@@ -283,7 +337,7 @@ def _check_network_item(
             "Place input figures with run= on the run's board."
         )
         raise UnprocessableError(msg)
-    render_chart_response(scope.db, access.project, item.definition)
+    _draw_checked(scope, access, item.definition)
     if scope.scope_id not in bind(scope.db, access.project, item.definition).paths:
         msg = f"Item {index} does not draw the network {scope.scope_id!r}."
         raise UnprocessableError(msg)
@@ -316,7 +370,7 @@ def _check_compare_item(
         if not record_profile(record).solved:
             msg = f"Item {index}: the network {network!r} is not solved."
             raise UnprocessableError(msg)
-    render_chart_response(scope.db, access.project, definition)
+    _draw_checked(scope, access, definition)
 
 
 def _check_entry(scope: _Scope, index: int, item: PlaceEntry) -> None:
@@ -348,7 +402,7 @@ def _validate(scope: _Scope, access: Access, items: list[PlaceItem]) -> None:
             continue
         if scope.kind == "compare":
             _check_compare_item(scope, access, index, item)
-        elif scope.kind == "run":
+        elif scope.kind in {"run", "inputs"}:
             _check_run_item(scope, access, index, item)
         else:
             _check_network_item(scope, access, index, item)

@@ -21,6 +21,12 @@ BOOT = {
     "record_cache_size",
     "feedback_sink",
     "feedback_sink_token",
+    "base_url",
+    "store_url",
+    "app_port",
+    "file_host_url",
+    "file_host_port",
+    "file_host_keys",
 }
 
 
@@ -61,6 +67,7 @@ SECRETS = {
     "smtp_password",
     "telemetry_salt",
     "feedback_sink_token",
+    "file_host_keys",
 }
 
 
@@ -90,7 +97,8 @@ def test_every_field_resolves_to_a_control() -> None:
 
 def test_nullable_env_var_and_label() -> None:
     assert settings_module.field_nullable("agent_llm_api_key")
-    assert not settings_module.field_nullable("base_url")
+    assert settings_module.field_nullable("base_url")
+    assert not settings_module.field_nullable("file_link_inline_ttl")
     assert settings_module.env_var("agent_llm_base_url") == "AGENT_LLM_BASE_URL"
     assert settings_module.field_label("agent_llm_base_url") == "Agent LLM base URL"
     assert settings_module.field_label("oidc_client_id") == "OIDC client ID"

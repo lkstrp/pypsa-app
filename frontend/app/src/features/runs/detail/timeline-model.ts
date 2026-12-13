@@ -1,7 +1,7 @@
 import type { BadgeVariant } from "@/components/ui/badge-variants"
 import type { JobEdge, RuleAggregate, RunJob } from "@/lib/api/types"
 import { parseServerDate } from "@/lib/format"
-import { encodeUrlPath } from "@/lib/url-path"
+import { fileHref } from "@/lib/api/project-files"
 
 export interface TimelineRow {
   depth: number
@@ -368,9 +368,9 @@ export function totalCpuSeconds(rules: RuleAggregate[]): number | null {
   return values.reduce((sum, v) => sum + v, 0)
 }
 
-/** A job's console log, served as text through the app's outputs endpoint. */
-export function jobLogHref(runId: string, logPath: string): string {
-  return `/api/v1/runs/${runId}/outputs/${encodeUrlPath(logPath)}?format=text`
+/** A job's console log, as text from the version the run produced. */
+export function jobLogHref(projectId: string, runId: string, logPath: string): string {
+  return fileHref(projectId, logPath, { at: `run:${runId}`, as: "text" })
 }
 
 /** "key=value" pairs, in the order the job reported them. Null when there are none. */

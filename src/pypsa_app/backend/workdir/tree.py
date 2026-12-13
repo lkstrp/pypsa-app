@@ -129,14 +129,27 @@ def is_lazy_link(target: Path) -> bool:
     return not target.exists() and _tier_blob_digest(target) is not None
 
 
-def visible_stat(project: Project, rel_path: str, target: Path) -> tuple[int, int]:
-    """The (size, mtime_ns) of a resolved file, from the walk state for a lazy blob."""
+def visible_stat(
+    project: Project,
+    rel_path: str,
+    target: Path,
+    walk_entries: Callable[[], dict[str, list[Any]]] | None = None,
+) -> tuple[int, int]:
+    """The (size, mtime_ns) of a resolved file, from the walk state for a lazy blob.
+
+    `walk_entries` supplies the walk state's entries, so a caller resolving many
+    files parses it once; without it each lazy blob reads it from disk.
+    """
     try:
         st = target.stat()
     except FileNotFoundError:
         if not is_lazy_link(target):
             raise
-        entry = load_state(project_dir(project))[1].get(rel_path)
+        if walk_entries is None:
+            entries = load_state(project_dir(project))[1]
+        else:
+            entries = walk_entries()
+        entry = entries.get(rel_path)
         if entry is None:
             raise
         return entry[1], entry[2]

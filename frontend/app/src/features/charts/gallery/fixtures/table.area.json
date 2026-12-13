@@ -98,6 +98,11 @@
   "points": 9,
   "series": "technology",
   "series_count": 3,
+  "series_names": [
+   "wind",
+   "solar",
+   "gas"
+  ],
   "unit": "EUR/kW",
   "x": "year"
  },

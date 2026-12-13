@@ -48,6 +48,7 @@ def export_netcdf(record_dir: Path, *, scratch_dir: Path) -> Path:
 def export_response(record_dir: Path, path: str, *, scratch_dir: Path) -> FileResponse:
     """The record at `path` built fresh and returned as a netCDF download."""
     tmp_path = export_netcdf(record_dir, scratch_dir=scratch_dir)
+    disposition = f'attachment; filename="{export_filename(path)}"'
     try:
         return FileResponse(
             tmp_path,
@@ -55,7 +56,8 @@ def export_response(record_dir: Path, path: str, *, scratch_dir: Path) -> FileRe
             background=BackgroundTask(tmp_path.unlink, missing_ok=True),
             # Not `filename=`, which mangles names with spaces.
             headers={
-                "Content-Disposition": f'attachment; filename="{export_filename(path)}"'
+                "Content-Disposition": disposition,
+                "X-Content-Type-Options": "nosniff",
             },
         )
     except Exception:

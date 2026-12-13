@@ -124,6 +124,10 @@ names every allocation with its own run id, which the app's logger plugin record
 control directory. `scancel` and `sacct` then select by that job name, never by the mirror's
 WorkDir, which later runs of the same project share.
 
+Runs launched before this version have no record of their job names, so cancelling one skips
+`scancel` and usage reports nothing for it. Drain such runs before upgrading, or cancel their
+jobs by hand on the cluster with `scancel`.
+
 ### Environment bootstrap
 
 The cluster account needs no pixi. A `slurm-ssh` backend runs over one ssh session through the same shell
@@ -206,8 +210,8 @@ as prefixes, and is added to the built-in exclusions (the engines' directories, 
 the runs' control directories under `.pypsa-app/`, so a run's control directory and its token never enter the store).
 
 The cluster reaches the hub and the bucket directly. The worker passes it the hub's host from
-`BASE_URL` and a per-run token, so `BASE_URL` must name an address the login node can reach over
-https (plain http works only for a loopback host), and the bucket endpoint must resolve there too. SSH carries launching, polling, cancelling and the
+`STORE_URL` (`BASE_URL` when unset) and a per-run token, so that URL must name an address the
+login node can reach over https (plain http works only for a loopback host), and the bucket endpoint must resolve there too. SSH carries launching, polling, cancelling and the
 delivery retry: when the bucket or the hub is down at the end of a run, the run turns terminal
 with `published` `false`, the proposal file stays in the control directory, and a `proposal`
 worker job re-runs the delivery over SSH until the hub lands it. Until then the hub refuses a new
