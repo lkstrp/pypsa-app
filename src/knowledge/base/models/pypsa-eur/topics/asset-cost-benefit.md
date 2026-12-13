@@ -12,6 +12,10 @@ methods:
   role: 'the headline: PINT/TOOT run set against the fixed reference; B1 system-cost,
     B2 CO2 and B3 RES deltas monetise the asset mechanically, its own capex compared
     off-model'
+- id: market-resolution
+  role: the market view of the pair — both runs at one region per country when the
+    user asks for a market run; never mix resolutions between the with and without
+    cases
 - id: multi-scenario
   role: the guideline's scenario dimension — repeat the with/without pair across demand/CO2
     variants with harmonised collection to show the case holds beyond one future

@@ -58,7 +58,7 @@ describe("MAP_KIND", () => {
       "Duplicate",
       "Delete",
     ])
-    expect(explorer.categoryActions(ctx).map((a) => a.label)).toEqual(["New map"])
+    expect(explorer.categoryActions(ctx).map((a) => a.label)).toEqual(["Create map"])
     const viewer = { ...ctx, canEdit: false }
     expect(explorer.actions(map, viewer)).toEqual([])
     expect(explorer.categoryActions(viewer)).toEqual([])

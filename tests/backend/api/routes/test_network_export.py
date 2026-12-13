@@ -108,6 +108,7 @@ def test_export_content_disposition_names_the_file(
     assert disposition.startswith("attachment;")
     assert "filename=" in disposition
     assert disposition == 'attachment; filename="grid.nc"'
+    assert res.headers["x-content-type-options"] == "nosniff"
 
 
 @pytest.mark.parametrize(

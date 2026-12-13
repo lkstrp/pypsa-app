@@ -20,7 +20,9 @@ class MessageResponse(BaseModel):
 
 class PaginationParams(BaseModel):
     # Bounded here because SQLite clamps a negative offset and postgres raises.
-    offset: int = Field(0, ge=0)
+    # The upper bound is the signed 64-bit range both accept for an offset;
+    # past it the driver overflows.
+    offset: int = Field(0, ge=0, le=2**63 - 1)
     limit: int = Field(100, ge=1, le=500)
     sort_by: str | None = None
     # None lets the endpoint's own default direction apply.

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 import warnings
+from pathlib import PurePosixPath
 from typing import TYPE_CHECKING, Any, Final
 
 import numpy as np
@@ -292,7 +293,8 @@ class GridSource:
         query = definition.query
         resolved = bound.locals
         path = local_path(resolved, definition.files[0])
-        if path.suffix.lower() in RASTER:
+        # The suffix of the workdir path, as a store copy is named by its hash.
+        if PurePosixPath(definition.files[0]).suffix.lower() in RASTER:
             return self._render_raster(definition, path, resolved)
         if query.classes is not None:
             msg = "`classes` applies to GeoTIFF files only; a NetCDF variable has none"
@@ -300,7 +302,7 @@ class GridSource:
         if query.band is not None:
             msg = "`band` applies to GeoTIFF files only; a NetCDF variable has none"
             raise UnprocessableError(msg)
-        with open_dataset(path) as ds:
+        with open_dataset(path, definition.files[0]) as ds:
             da, variable, x, y = _variable(ds, query)
             da, notes = _reduce(da, query, x, y)
             da = da.load()
@@ -354,11 +356,12 @@ class GridSource:
         """A GeoTIFF band warped to a lon/lat grid over the window."""
         query = definition.query
         band = query.band or 1
-        with open_raster(path) as src:
-            crs = raster_crs(src)
+        shown = definition.files[0]
+        with open_raster(path, shown) as src:
+            crs = raster_crs(src, shown)
             if band > src.count:
                 msg = (
-                    f"unknown band {band}: {path.name} has {src.count} "
+                    f"unknown band {band}: {shown} has {src.count} "
                     f"band{'s' if src.count != 1 else ''}"
                 )
                 raise UnprocessableError(msg)
@@ -402,7 +405,9 @@ class GridSource:
                 resampling,
                 vote_nodata=classed and factor > 1,
             )
-            title = query.title or src.descriptions[band - 1] or path.stem
+            title = (
+                query.title or src.descriptions[band - 1] or PurePosixPath(shown).stem
+            )
             unit = query.unit or src.units[band - 1]
         # Block centres from edges clamped to the data, so the padded last
         # block keeps a centre inside the window.

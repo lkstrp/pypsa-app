@@ -17,7 +17,7 @@ function Slider({ className, ...props }: SliderPrimitive.Root.Props & { classNam
   return (
     <SliderPrimitive.Root
       data-slot="slider"
-      className={cn("relative flex w-full items-center", className)}
+      className={cn("relative flex w-full items-center data-disabled:opacity-50", className)}
       {...props}
     >
       <SliderPrimitive.Control

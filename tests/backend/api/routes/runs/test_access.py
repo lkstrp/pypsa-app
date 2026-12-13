@@ -14,7 +14,6 @@ from pypsa_app.backend.models import (
     UserStatus,
 )
 from pypsa_app.backend.services.runs import storage
-from pypsa_app.backend.workdir.paths import project_dir
 from tests.backend.api.routes.runs.helpers import add_run
 from tests.support.users import (
     add_member,
@@ -53,9 +52,6 @@ def test_viewer_reads_run_jobs_config_logs_and_outputs(
     run.config_snapshot = "run:\n  name: test\n"
     db.commit()
     storage.append_console(run.id, "line one\n")
-    output_path = project_dir(project) / "results" / "out.csv"
-    output_path.parent.mkdir(parents=True, exist_ok=True)
-    output_path.write_text("a,b\n1,2\n")
     viewer = add_user(db)
     add_member(db, project, viewer, ProjectRole.VIEWER)
     authenticate_as(app, viewer)
@@ -66,7 +62,6 @@ def test_viewer_reads_run_jobs_config_logs_and_outputs(
     assert client.get(f"/runs/{run.id}/jobs").status_code == 200
     assert client.get(f"/runs/{run.id}/config").status_code == 200
     assert logs.status_code == 200
-    assert client.get(f"/runs/{run.id}/outputs/results/out.csv").status_code == 200
 
 
 def test_viewer_is_403_on_cancel(app: FastAPI, db: Session) -> None:

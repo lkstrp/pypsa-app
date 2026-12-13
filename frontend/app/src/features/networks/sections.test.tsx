@@ -1,14 +1,16 @@
 /** The network tab's Results section renders an input figure inline, with no map actions. */
-import { screen } from "@testing-library/react"
+import { screen, waitFor } from "@testing-library/react"
 import { describe, expect, it, vi } from "vitest"
 import { fixture } from "@/features/charts/compilers/test-fixtures"
 import { PROJECT, renderApp, routeProject, stubFetch } from "@/test/query-harness"
 import type { NetworkDescriptor } from "./kind"
 import { ResultsSection } from "./sections"
 
+const setOption = vi.hoisted(() => vi.fn())
+
 vi.mock("echarts", () => ({
   init: vi.fn(() => ({
-    setOption: vi.fn(),
+    setOption,
     dispose: vi.fn(),
     resize: vi.fn(),
     on: vi.fn(),
@@ -46,6 +48,7 @@ describe("ResultsSection", () => {
     })
     renderApp(<ResultsSection entity={entity} />, { stub: http })
     await screen.findByRole("button", { name: "Fullscreen" })
+    await waitFor(() => expect(setOption).toHaveBeenCalled())
     expect(screen.queryByRole("button", { name: "Open on map" })).not.toBeInTheDocument()
     expect(screen.queryByRole("button", { name: "Add to map" })).not.toBeInTheDocument()
   })

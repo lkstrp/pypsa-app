@@ -14,6 +14,7 @@ import {
   isCached,
   jobDepths,
   jobDuration,
+  jobLogHref,
   jobInputEdge,
   lastInput,
   neighbours,
@@ -618,5 +619,13 @@ describe("maxTicksFor", () => {
     expect(maxTicksFor(150)).toBe(2)
     expect(axisTicks({ start: 0, end: 720_000, span: 720_000 }, maxTicksFor(150)).length).toBe(3)
     expect(maxTicksFor(5000)).toBe(8)
+  })
+})
+
+describe("jobLogHref", () => {
+  it("reads the log as text from the version the run produced", () => {
+    expect(jobLogHref("p1", "r1", "logs/a b.log")).toBe(
+      "/api/v1/projects/p1/files/logs/a%20b.log?at=run%3Ar1&as=text",
+    )
   })
 })

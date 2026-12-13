@@ -15,7 +15,7 @@ from tests.support.settings import settings_override
 
 @pytest.mark.parametrize("settings_overrides", [{"mode": "local"}])
 def test_local_mode_reports_version_mode_and_closed_capabilities(db: Session) -> None:
-    response = version_response(db)
+    response = version_response(db, file_host_origin=ORIGIN)
 
     assert response.version == __version__
     assert response.pypsa_version == pypsa.__version__
@@ -30,6 +30,9 @@ def test_local_mode_reports_version_mode_and_closed_capabilities(db: Session) ->
     assert response.agent_models == []
 
 
+ORIGIN = "http://localhost:8001"
+
+
 def test_server_mode_reports_auth_and_sharing_settings(db: Session) -> None:
     settings_override(
         mode="server",
@@ -38,7 +41,7 @@ def test_server_mode_reports_auth_and_sharing_settings(db: Session) -> None:
     )
     seed_agent_models(db, "m1")
 
-    response = version_response(db)
+    response = version_response(db, file_host_origin=ORIGIN)
 
     assert response.mode == "server"
     assert response.auth_enabled is True
@@ -52,15 +55,15 @@ def test_server_mode_reports_auth_and_sharing_settings(db: Session) -> None:
 @pytest.mark.parametrize("settings_overrides", [{"mode": "local"}])
 def test_pixi_available_follows_pixi_path(db: Session, tmp_path: Path) -> None:
     settings_override(mode="local", pixi_path=str(write_fake_pixi(tmp_path)))
-    assert version_response(db).pixi_available is True
+    assert version_response(db, file_host_origin=ORIGIN).pixi_available is True
 
     settings_override(mode="local", pixi_path=str(tmp_path / "no-pixi"))
-    assert version_response(db).pixi_available is False
+    assert version_response(db, file_host_origin=ORIGIN).pixi_available is False
 
 
 def test_billing_follows_the_setting(db: Session) -> None:
     settings_override(mode="server", billing_enabled=False)
-    assert version_response(db).billing is False
+    assert version_response(db, file_host_origin=ORIGIN).billing is False
 
     settings_override(mode="server", billing_enabled=True)
-    assert version_response(db).billing is True
+    assert version_response(db, file_host_origin=ORIGIN).billing is True

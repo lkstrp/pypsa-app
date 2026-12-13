@@ -41,16 +41,21 @@ describe("path parts", () => {
 })
 
 const PID = "p1"
-const dirListing = (path: string, entries: object[]) => ({
+const dirListing = (path: string, entries: object[], source = "version") => ({
   path,
+  at: "",
   entries,
   stale: false,
+  source,
+  run_id: null,
 })
 const entry = (path: string, over: object = {}) => ({
   name: baseName(path),
   path,
   kind: "file",
   size: 10,
+  media_type: null,
+  digest: null,
   ...over,
 })
 const job = (status: string, id: number, outputs: string[]) =>
@@ -60,7 +65,7 @@ describe("useDataFiles", () => {
   it("maps entry and producer to a state, one query per directory", async () => {
     const http = stubFetch()
     http.route(`/api/v1/projects/${PID}/networks`, { data: [] })
-    http.route(`/api/v1/projects/${PID}/workdir`, (req) => {
+    http.route(`/api/v1/projects/${PID}/files`, (req) => {
       const dir = new URL(req.url, "http://x").searchParams.get("path")
       return dir === "a"
         ? dirListing("a", [entry("a/present.csv"), entry("a/lazy.csv", { size: 100 })])
@@ -81,12 +86,15 @@ describe("useDataFiles", () => {
       "b/running.csv",
       "b/done.csv",
     ]
-    const { result } = renderAppHook(() => useDataFiles(PID, paths, { jobs, live: false }), {
-      stub: http,
-    })
+    const { result } = renderAppHook(
+      () => useDataFiles(PID, paths, { jobs, live: false, runId: "r1" }),
+      {
+        stub: http,
+      },
+    )
     await waitFor(() => expect(result.current[0].state).toBe("ready"))
     await waitFor(() =>
-      expect(http.requests.filter((r) => r.path.endsWith("/workdir"))).toHaveLength(2),
+      expect(http.requests.filter((r) => r.path.endsWith("/files"))).toHaveLength(2),
     )
     expect(result.current.map((f) => f.state)).toEqual([
       "ready",
@@ -98,20 +106,73 @@ describe("useDataFiles", () => {
       "missing",
     ])
     expect(result.current[3].producer).toBe(2)
+    const listed = http.requests.filter((r) => r.path.endsWith("/files"))
+    expect(listed.map((r) => new URL(r.url, "http://x").searchParams.get("at"))).toEqual([
+      "run:r1",
+      "run:r1",
+    ])
   })
 
   it("keeps a never-finished producer pending only while the run is live", async () => {
     const http = stubFetch()
     http.route(`/api/v1/projects/${PID}/networks`, { data: [] })
-    http.route(`/api/v1/projects/${PID}/workdir`, () => dirListing("b", []))
+    http.route(`/api/v1/projects/${PID}/files`, () => dirListing("b", []))
     const jobs = [job("QUEUED", 3, ["b/queued.csv"]), job("RUNNING", 4, ["b/running.csv"])]
     const paths = ["b/queued.csv", "b/running.csv"]
-    const { result } = renderAppHook(() => useDataFiles(PID, paths, { jobs, live: true }), {
-      stub: http,
-    })
+    const { result } = renderAppHook(
+      () => useDataFiles(PID, paths, { jobs, live: true, runId: "r1" }),
+      {
+        stub: http,
+      },
+    )
     await waitFor(() =>
-      expect(http.requests.filter((r) => r.path.endsWith("/workdir"))).toHaveLength(1),
+      expect(http.requests.filter((r) => r.path.endsWith("/files"))).toHaveLength(1),
     )
     await waitFor(() => expect(result.current.map((f) => f.state)).toEqual(["pending", "pending"]))
+  })
+})
+
+describe("useDataFiles with no version of the run kept", () => {
+  it("marks a settled run's files read from the current files, not while it is live", async () => {
+    const http = stubFetch()
+    http.route(`/api/v1/projects/${PID}/networks`, { data: [] })
+    http.route(`/api/v1/projects/${PID}/files`, (req) => {
+      const dir = new URL(req.url, "http://x").searchParams.get("path")
+      return dir === "a"
+        ? dirListing("a", [entry("a/x.csv")], "current")
+        : dirListing("b", [entry("b/y.csv")], "version")
+    })
+    const paths = ["a/x.csv", "b/y.csv"]
+    const settled = renderAppHook(
+      () => useDataFiles(PID, paths, { jobs: [], live: false, runId: "r1" }),
+      { stub: http },
+    )
+    await waitFor(() => expect(settled.result.current.map((f) => f.current)).toEqual([true, false]))
+    const live = renderAppHook(
+      () => useDataFiles(PID, paths, { jobs: [], live: true, runId: "r1" }),
+      { stub: http },
+    )
+    await waitFor(() => expect(live.result.current[0].state).toBe("ready"))
+    expect(live.result.current.map((f) => f.current)).toEqual([false, false])
+  })
+})
+
+describe("useDataFiles with a dropped run version", () => {
+  it("reports every output of a run whose snapshot is gone as gone, not missing", async () => {
+    const http = stubFetch()
+    http.route("/api/v1/projects/p1/networks", { data: [] })
+    http.route(
+      "/api/v1/projects/p1/files",
+      { detail: "The files of this run are no longer kept", code: "run_version_gone" },
+      404,
+    )
+    const jobs = [
+      { snakemake_job_id: 5, rule: "r", status: "COMPLETED", outputs: ["a/x.csv"] },
+    ] as RunJob[]
+    const { result } = renderAppHook(
+      () => useDataFiles("p1", ["a/x.csv"], { jobs, live: false, runId: "r1" }),
+      { stub: http },
+    )
+    await waitFor(() => expect(result.current[0].state).toBe("gone"))
   })
 })

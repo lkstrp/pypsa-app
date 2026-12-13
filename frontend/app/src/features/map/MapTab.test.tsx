@@ -1,8 +1,10 @@
 /** The Map tab composed over a recording stand-in for the engine. */
+import type { QueryClient } from "@tanstack/react-query"
 import { act, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { MapCanvasProps, ScenePick } from "@/components/map"
+import { projectQuery } from "@/lib/api/queries/projects"
 import type { ChartRenderResponse, MapLayerSpec, MapResponse, MapSpec } from "@/lib/api/types"
 import {
   PROJECT,
@@ -112,8 +114,14 @@ function setup(
     if (opts.missing?.includes(name)) return { state: "missing", path: source.path }
     return { state: "ready", hash: "h", chart: fixture(name) }
   })
-  renderApp(<Harness />, { stub: http, client: testQueryClient() })
+  const client = testQueryClient()
+  renderApp(<Harness />, { stub: http, client })
+  return client
 }
+
+/** Resolves once the project role is cached, which decides editability. */
+const roleLoaded = (client: QueryClient) =>
+  waitFor(() => expect(client.getQueryState(projectQuery("p1").queryKey)?.status).toBe("success"))
 
 beforeEach(() => {
   canvas.props = null
@@ -134,7 +142,7 @@ describe("MapTab", () => {
     await userEvent.click(await screen.findByRole("button", { name: "Add a layer" }))
     expect(await screen.findByPlaceholderText("Search sources…")).toBeInTheDocument()
     expect(await screen.findByText("base")).toBeInTheDocument()
-    expect(useMapUiStore.getState().byMap.m1?.picker).toEqual({ mode: "add" })
+    expect(useMapUiStore.getState().byMap.m1?.picker).toEqual({ mode: "add", host: "g1" })
   })
 
   it("keeps the basemap control on an empty map, without Fit", async () => {
@@ -265,11 +273,11 @@ describe("MapTab", () => {
   })
 
   it("saves an editor's camera move to the spec and the URL", async () => {
-    setup({ layers: [layer("grid.cells")] })
+    const client = setup({ layers: [layer("grid.cells")] })
     await waitFor(() => expect(canvas.props?.groups).toHaveLength(1))
     // Wait until the project role has arrived, so the move counts as an editor's.
     await waitFor(() => expect(useMapDocStore.getState().drafts.m1).toBeTruthy())
-    await new Promise((r) => setTimeout(r, 50))
+    await roleLoaded(client)
     // The first report is the engine's own fit, not a user move.
     act(() => canvas.props!.onViewport({ center: [0.5, 0.5], zoom: 2 }, BOUNDS))
     act(() => canvas.props!.onViewport({ center: [1, 2], zoom: 3 }, BOUNDS))
@@ -282,9 +290,9 @@ describe("MapTab", () => {
   })
 
   it("sends no PUT for the first fit, then saves a later user move", async () => {
-    setup({ layers: [layer("grid.cells")] })
+    const client = setup({ layers: [layer("grid.cells")] })
     await waitFor(() => expect(canvas.props?.groups).toHaveLength(1))
-    await new Promise((r) => setTimeout(r, 50))
+    await roleLoaded(client)
     act(() => canvas.props!.onViewport({ center: [0.5, 0.5], zoom: 2 }, BOUNDS))
     await new Promise((r) => setTimeout(r, 900))
     expect(puts()).toHaveLength(0)
@@ -293,12 +301,12 @@ describe("MapTab", () => {
   })
 
   it("does not save a URL cam that differs from the saved camera", async () => {
-    setup(
+    const client = setup(
       { layers: [layer("grid.cells")], camera: { center: [5, 6], zoom: 4 } },
       { fields: { cam: "1.000,2.000,3.0" } },
     )
     await waitFor(() => expect(canvas.props?.viewport).toEqual({ center: [1, 2], zoom: 3 }))
-    await new Promise((r) => setTimeout(r, 50))
+    await roleLoaded(client)
     // The engine jumps to the given viewport and reports where it landed.
     act(() => canvas.props!.onViewport({ center: [1, 2], zoom: 3 }, BOUNDS))
     act(() => canvas.props!.onViewport({ center: [1, 2], zoom: 3 }, BOUNDS))
@@ -309,9 +317,9 @@ describe("MapTab", () => {
   })
 
   it("keeps a viewer's camera move out of the document", async () => {
-    setup({ layers: [layer("grid.cells")] }, { role: "viewer" })
+    const client = setup({ layers: [layer("grid.cells")] }, { role: "viewer" })
     await waitFor(() => expect(canvas.props?.groups).toHaveLength(1))
-    await new Promise((r) => setTimeout(r, 50))
+    await roleLoaded(client)
     act(() => canvas.props!.onViewport({ center: [1, 2], zoom: 3 }, BOUNDS))
     expect(stored().state.fields.cam).toBe("1.000,2.000,3.0")
     await new Promise((r) => setTimeout(r, 900))
@@ -323,5 +331,55 @@ describe("MapTab", () => {
     expect(await screen.findByText("The map could not be loaded")).toBeInTheDocument()
     expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument()
     expect(screen.queryByRole("button", { name: "Add a layer" })).not.toBeInTheDocument()
+  })
+
+  it("hides Add a layer from a viewer of an empty map", async () => {
+    const client = setup({ layers: [] }, { role: "viewer" })
+    await screen.findByRole("button", { name: "Basemap" })
+    await roleLoaded(client)
+    expect(screen.queryByRole("button", { name: "Add a layer" })).not.toBeInTheDocument()
+  })
+
+  it("describes an empty map in one sentence", async () => {
+    setup({ layers: [] })
+    expect(await screen.findByText("This map has nothing to draw yet")).toBeInTheDocument()
+  })
+
+  it("opens one add-layer picker when the map is in both groups", async () => {
+    const entry: TabEntry = {
+      key: KEY,
+      desc: { kind: "map", projectId: "p1", mapId: "m1" },
+      state: { fields: {}, scratch: {} },
+    }
+    useTabStore.setState({
+      activeProjectId: "p1",
+      projects: {
+        p1: {
+          groups: [
+            { id: "g1", entries: [entry], activeKey: KEY },
+            { id: "g2", entries: [entry], activeKey: KEY },
+          ],
+          focusedGroupId: "g1",
+        },
+      },
+    })
+    http.route("/api/v1/projects/p1", { ...PROJECT, id: "p1", effective_role: "editor" })
+    http.route("/api/v1/maps/m1", mapOf({ layers: [] }))
+    http.route("/api/v1/maps/sources", { networks: [], run_files: [], project_files: [] })
+    renderApp(
+      <>
+        <TabProvider groupId="g1" entry={entry} isFocused>
+          <MapTab />
+        </TabProvider>
+        <TabProvider groupId="g2" entry={entry} isFocused={false}>
+          <MapTab />
+        </TabProvider>
+      </>,
+      { stub: http, client: testQueryClient() },
+    )
+    const [first] = await screen.findAllByRole("button", { name: "Add a layer" })
+    await userEvent.click(first!)
+    await screen.findAllByPlaceholderText("Search sources…")
+    expect(screen.getAllByPlaceholderText("Search sources…")).toHaveLength(1)
   })
 })

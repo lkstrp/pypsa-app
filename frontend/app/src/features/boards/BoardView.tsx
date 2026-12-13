@@ -44,6 +44,7 @@ const SKIP_TEXT: Record<NonNullable<Board["skipped"][number]["skipped"]>, string
   FEW_MEMBERS: "The run has fewer than two solved scenarios or horizons.",
   TOO_MANY_MEMBERS: "The run has more than twelve solved networks.",
   STOCHASTIC: "A member is a stochastic network.",
+  NO_FILE: "Its input files are not in the project.",
 }
 
 /** The skip reasons in words, the unsolved one first, each once. */
@@ -162,7 +163,9 @@ export function BoardView({
                       ? reasons[0]
                       : kind === "compare"
                         ? "Nothing could be drawn for this comparison:"
-                        : "Nothing could be drawn for this network:"}
+                        : kind === "inputs"
+                          ? "Nothing could be drawn for this run:"
+                          : "Nothing could be drawn for this network:"}
               </EmptyDescription>
             </EmptyHeader>
             {(reasons.length > 1 || mapHref || showChatButton) && (
@@ -218,6 +221,12 @@ export function BoardView({
             onRemove={editable ? () => remove.mutate(figure.entry_id) : undefined}
           />
         ))}
+        {kind === "inputs" && board.skipped.length > 0 && (
+          <p className="px-2 text-xs text-muted-foreground">
+            Not drawn, as their files are not in the project:{" "}
+            {board.skipped.map((s) => s.title).join(", ")}.
+          </p>
+        )}
         {hidden}
       </div>
     </div>

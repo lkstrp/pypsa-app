@@ -197,6 +197,25 @@ def test_reducing_a_drawn_dimension_is_unprocessable(tmp_path: Path) -> None:
         )
 
 
+def _series_nc(path: Path) -> Path:
+    xr.Dataset({"v": (("time",), [1.0, 2.0])}, coords={"time": [0, 1]}).to_netcdf(path)
+    return path
+
+
+@pytest.mark.parametrize("name", ["3f" * 32, "t.nc"])
+def test_an_unknown_netcdf_x_names_the_dimensions(tmp_path: Path, name: str) -> None:
+    local = _series_nc(tmp_path / name)
+    with pytest.raises(UnprocessableError, match=r"'missing'.*Dimensions: time"):
+        render_file_chart(
+            "table", {"variable": "v", "x": "missing"}, {"data/t.nc": local}
+        )
+
+
+def test_a_netcdf_x_on_its_only_dimension_draws(tmp_path: Path) -> None:
+    local = _series_nc(tmp_path / ("3f" * 32))
+    render_file_chart("table", {"variable": "v", "x": "time"}, {"data/t.nc": local})
+
+
 def _panels(tmp_path: Path, large: float) -> Path:
     path = tmp_path / "panels.csv"
     pd.DataFrame(

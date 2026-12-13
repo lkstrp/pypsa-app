@@ -120,6 +120,9 @@
   "points": 8,
   "series": null,
   "series_count": 1,
+  "series_names": [
+   "total"
+  ],
   "unit": "MW",
   "x": "carrier"
  },

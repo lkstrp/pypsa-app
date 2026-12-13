@@ -1,6 +1,6 @@
 """The door to a project's files: the hub tree, whose lazy links fetch on open.
 
-`index` lists the hub tree, `peek` states paths without fetching, `materialize`
+`peek` states paths without fetching, `materialize`
 fetches each lazy link a path names into the hub tier.
 """
 
@@ -8,8 +8,8 @@ from __future__ import annotations
 
 import asyncio
 import posixpath
-from dataclasses import dataclass, replace
-from typing import TYPE_CHECKING, Any, Literal
+from dataclasses import replace
+from typing import TYPE_CHECKING, Any
 
 from pypsa_app.backend.errors import (
     ConflictError,
@@ -17,10 +17,9 @@ from pypsa_app.backend.errors import (
     NotFoundError,
 )
 from pypsa_app.backend.services.projects.file_state import FileState
-from pypsa_app.backend.services.runs.live import current_run_id, live_run
+from pypsa_app.backend.services.runs.live import current_run_id
 from pypsa_app.backend.workdir.tree import (
     is_lazy_link,
-    list_workdir,
     resolve_visible,
     resolve_workdir_file,
     visible_stat,
@@ -28,11 +27,15 @@ from pypsa_app.backend.workdir.tree import (
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from pathlib import Path
 
     from sqlalchemy.orm import Session
 
     from pypsa_app.backend.models import Project
+
+    # Supplies the walk state's entries, so many lookups parse it once.
+    WalkEntries = Callable[[], dict[str, list[Any]]]
 
 
 def _state_body(s: FileState) -> dict[str, Any]:
@@ -78,22 +81,6 @@ def raise_unless_servable(state: FileState) -> None:
     raise err
 
 
-@dataclass(frozen=True)
-class DoorEntry:
-    name: str
-    path: str
-    kind: Literal["dir", "file"]
-    size: int | None
-
-
-@dataclass(frozen=True)
-class DoorListing:
-    path: str
-    entries: list[DoorEntry]
-    stale: bool
-    run_id: str | None
-
-
 def normalize(path: str) -> str:
     normalized = posixpath.normpath(path)
     return "" if normalized == "." else normalized
@@ -101,19 +88,6 @@ def normalize(path: str) -> str:
 
 def is_beneath(path: str, parent: str) -> bool:
     return parent == "" or path.startswith(parent + "/")
-
-
-def index(db: Session, project: Project, dir: str) -> DoorListing:  # noqa: A002
-    """The children of `dir` in the hub tree, a lazy link a file with its row size."""
-    here = normalize(dir)
-    hub = list_workdir(project, here)
-    live = live_run(db, project)
-    return DoorListing(
-        path=here,
-        entries=[DoorEntry(e.name, e.path, e.kind, e.size) for e in hub],
-        stale=live is not None,
-        run_id=str(live.id) if live else None,
-    )
 
 
 def _lookup(project: Project, path: str) -> Path | None:
@@ -125,7 +99,12 @@ def _lookup(project: Project, path: str) -> Path | None:
 
 
 def _states(
-    project: Project, path: str, *, file_only: bool, fetch: bool
+    project: Project,
+    path: str,
+    *,
+    file_only: bool,
+    fetch: bool,
+    walk_entries: WalkEntries | None = None,
 ) -> list[FileState]:
     """The `present` states of a path, the file or each file under a directory.
 
@@ -139,7 +118,8 @@ def _states(
     if hub.is_file() or is_lazy_link(hub):
         if fetch:
             hub = resolve_workdir_file(project, path)
-        return [FileState(path, "present", size=visible_stat(project, path, hub)[0])]
+        size = visible_stat(project, path, hub, walk_entries)[0]
+        return [FileState(path, "present", size=size)]
     if file_only or not hub.is_dir():
         return [FileState(path, "missing")]
     listed = walk_visible(project, path, fetch=fetch)
@@ -149,7 +129,11 @@ def _states(
     for rel, target in listed:
         child = posixpath.join(path, rel)
         out.append(
-            FileState(child, "present", size=visible_stat(project, child, target)[0])
+            FileState(
+                child,
+                "present",
+                size=visible_stat(project, child, target, walk_entries)[0],
+            )
         )
     return out
 
@@ -167,18 +151,48 @@ def _all_live(states: list[FileState], run_id: str) -> list[FileState]:
     return out
 
 
-def _stamped(project: Project, state: FileState) -> FileState:
+def _stamped(
+    project: Project, state: FileState, walk_entries: WalkEntries | None = None
+) -> FileState:
     """A `present` state with the hub file's mtime."""
     if state.state != "present":
         return state
     hub = _lookup(project, state.path)
     try:
         mtime_ns = (
-            visible_stat(project, state.path, hub)[1] if hub is not None else None
+            visible_stat(project, state.path, hub, walk_entries)[1]
+            if hub is not None
+            else None
         )
     except FileNotFoundError:
         return FileState(state.path, "missing")
     return replace(state, mtime_ns=mtime_ns)
+
+
+def peek_on_disk(
+    project: Project,
+    paths: list[str],
+    current_run: str | None,
+    walk_entries: WalkEntries | None = None,
+) -> list[FileState]:
+    """`peek` for a caller that already read the live run, so no session is needed.
+
+    `walk_entries` lets a caller peeking many paths parse the walk state once.
+    """
+    planned = [
+        s
+        for p in paths
+        for s in _states(
+            project,
+            normalize(p),
+            file_only=True,
+            fetch=False,
+            walk_entries=walk_entries,
+        )
+    ]
+    if current_run is not None:
+        planned = _all_live(planned, current_run)
+    return [_stamped(project, s, walk_entries) for s in planned]
 
 
 def peek(db: Session, project: Project, paths: list[str]) -> list[FileState]:
@@ -188,15 +202,7 @@ def peek(db: Session, project: Project, paths: list[str]) -> list[FileState]:
     size and `mtime_ns`); under a live run every other path is `live`; anything else
     is `missing`.
     """
-    planned = [
-        s
-        for p in paths
-        for s in _states(project, normalize(p), file_only=True, fetch=False)
-    ]
-    live = current_run_id(db, project)
-    if live is not None:
-        planned = _all_live(planned, live)
-    return [_stamped(project, s) for s in planned]
+    return peek_on_disk(project, paths, current_run_id(db, project))
 
 
 def _materialize(

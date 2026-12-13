@@ -1326,6 +1326,66 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{project_id}/files": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Project Files
+         * @description List the immediate children of one directory with size, type and digest.
+         */
+        get: operations["list_project_files_api_v1_projects__project_id__files_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{project_id}/files/links": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create File Links
+         * @description A short-lived file-host URL per item, or its error, in order.
+         */
+        post: operations["create_file_links_api_v1_projects__project_id__files_links_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{project_id}/files/{path}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Redirect To File
+         * @description Redirect to the file's URL on the file host.
+         */
+        get: operations["redirect_to_file_api_v1_projects__project_id__files__path__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{project_id}/members": {
         parameters: {
             query?: never;
@@ -1635,26 +1695,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/projects/{project_id}/workdir": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * List Project Workdir
-         * @description List the immediate children of one workdir directory.
-         */
-        get: operations["list_project_workdir_api_v1_projects__project_id__workdir_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/projects/{project_id}/workdir/files": {
         parameters: {
             query?: never;
@@ -1669,33 +1709,6 @@ export interface paths {
          * @description Upload a file to a workdir-relative path. Needs a workflow checkout.
          */
         post: operations["upload_project_workdir_file_api_v1_projects__project_id__workdir_files_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/projects/{project_id}/workdir/{path}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Download Project Workdir File
-         * @description Download a workdir file, or display inline with ?format=text.
-         *
-         *     A PNG, JPEG, GIF or WebP image is served inline with its image type, so a
-         *     report can embed it by relative path. A directory downloads as a zip once
-         *     every file in it is on the hub. A lazy link is fetched into the hub tier
-         *     first: 404 when the blob is gone, 503 when the cluster is unreachable. Otherwise
-         *     the answer is an error body with `state` and `size`: 409 live, 404 missing. For a
-         *     directory `size` is the sum.
-         */
-        get: operations["download_project_workdir_file_api_v1_projects__project_id__workdir__path__get"];
-        put?: never;
-        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1978,30 +1991,6 @@ export interface paths {
          *     or lines land.
          */
         get: operations["stream_run_logs_api_v1_runs__run_id__logs_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/runs/{run_id}/outputs/{path}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Download Run Output
-         * @description Download an output file, or display inline with ?format=text.
-         *
-         *     Reads the project's current files, not a snapshot of this run. A lazy link is
-         *     fetched into the hub tier first. Otherwise the answer is an error body with
-         *     `state` and `size`: 409 live, 404 missing.
-         */
-        get: operations["download_run_output_api_v1_runs__run_id__outputs__path__get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -3153,7 +3142,7 @@ export interface components {
             /** Role */
             role: string;
             /** Skipped */
-            skipped?: ("UNSOLVED" | "NO_ELECTRICITY" | "NO_LOAD" | "NO_WEEK" | "NO_EMISSIONS" | "NO_STORAGE" | "NO_GENERATOR" | "ONE_TOTAL" | "TOO_MANY_PERIODS" | "NO_TIME_AXIS" | "NOT_FLAT" | "TOO_MANY_SNAPSHOTS" | "FEW_MEMBERS" | "TOO_MANY_MEMBERS" | "STOCHASTIC") | null;
+            skipped?: ("UNSOLVED" | "NO_ELECTRICITY" | "NO_LOAD" | "NO_WEEK" | "NO_EMISSIONS" | "NO_STORAGE" | "NO_GENERATOR" | "ONE_TOTAL" | "TOO_MANY_PERIODS" | "NO_TIME_AXIS" | "NOT_FLAT" | "TOO_MANY_SNAPSHOTS" | "FEW_MEMBERS" | "TOO_MANY_MEMBERS" | "STOCHASTIC" | "NO_FILE") | null;
             /** Slug */
             slug: string;
             /** Title */
@@ -3209,6 +3198,11 @@ export interface components {
             series: string | null;
             /** Series Count */
             series_count: number;
+            /**
+             * Series Names
+             * @description The names an `echarts` patch can match a series by; unset where the chart does not say.
+             */
+            series_names?: string[] | null;
             /** Unit */
             unit: string | null;
             /** X */
@@ -4526,6 +4520,69 @@ export interface components {
         } | null;
         /** @enum {string} */
         LineRole: "river" | "trunk" | "motorway" | "rail" | "coast" | "stateBorder" | "countryBorder";
+        /** LinkError */
+        LinkError: {
+            /** Code */
+            code?: string | null;
+            /** Detail */
+            detail: string;
+            /** Path */
+            path: string;
+            /** Run Id */
+            run_id?: string | null;
+            /** Status */
+            status: number;
+        };
+        /** LinkRequest */
+        LinkRequest: {
+            /**
+             * As
+             * @default download
+             * @enum {string}
+             */
+            as: "download" | "inline" | "text" | "zip";
+            /**
+             * At
+             * @description "" for the current state, "v<N>" for a version, "run:<id>" for the version a run produced where one is kept, else the current files (see `source` on the answer)
+             * @default
+             */
+            at: string;
+            /**
+             * Path
+             * @description Project-relative path
+             */
+            path: string;
+        };
+        /** LinkResult */
+        LinkResult: {
+            /** Digest */
+            digest: string | null;
+            /**
+             * Expires At
+             * Format: date-time
+             */
+            expires_at: string;
+            /** Size */
+            size: number;
+            /**
+             * Source
+             * @description "version" when a kept version answered `at`, "current" when the current files did, as for a run with no snapshot (live, pending, or local mode)
+             * @enum {string}
+             */
+            source: "current" | "version";
+            /** Url */
+            url: string;
+        };
+        /** LinksRequest */
+        LinksRequest: {
+            /** Items */
+            items: components["schemas"]["LinkRequest"][];
+        };
+        /** LinksResponse */
+        LinksResponse: {
+            /** Items */
+            items: (components["schemas"]["LinkResult"] | components["schemas"]["LinkError"])[];
+        };
         /**
          * ListMeta
          * @description List endpoint metadata: pagination offsets and counts.
@@ -5203,6 +5260,8 @@ export interface components {
             origin: "converted" | "upload" | "workflow";
             /** Path */
             path: string;
+            /** Run Folder */
+            run_folder?: string | null;
             /** Run Id */
             run_id?: string | null;
             /** Source Path */
@@ -5238,6 +5297,8 @@ export interface components {
             origin: "converted" | "upload" | "workflow";
             /** Path */
             path: string;
+            /** Run Folder */
+            run_folder?: string | null;
             /** Run Id */
             run_id?: string | null;
             /** Source Path */
@@ -5404,6 +5465,61 @@ export interface components {
             model?: string | null;
             /** Name */
             name?: string | null;
+        };
+        /**
+         * ProjectFileEntry
+         * @description One child of a listed directory.
+         */
+        ProjectFileEntry: {
+            /**
+             * Digest
+             * @description sha256 when a store link, a fresh walk state or a snapshot row knows it, null otherwise; a listing never hashes
+             */
+            digest: string | null;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "dir" | "file";
+            /**
+             * Media Type
+             * @description Advisory: a guess from the file extension, never what the file host serves
+             */
+            media_type: string | null;
+            /** Name */
+            name: string;
+            /** Path */
+            path: string;
+            /** Size */
+            size: number | null;
+        };
+        /**
+         * ProjectFilesListing
+         * @description The immediate children of one directory at a point in time.
+         */
+        ProjectFilesListing: {
+            /** At */
+            at: string;
+            /** Entries */
+            entries: components["schemas"]["ProjectFileEntry"][];
+            /** Path */
+            path: string;
+            /**
+             * Run Id
+             * @description The live run behind `stale`
+             */
+            run_id: string | null;
+            /**
+             * Source
+             * @description "version" when a kept version answered `at`, "current" when the current files did, as for a run with no snapshot (live, pending, or local mode)
+             * @enum {string}
+             */
+            source: "current" | "version";
+            /**
+             * Stale
+             * @description A live run may still change the current files
+             */
+            stale: boolean;
         };
         /**
          * ProjectFrame
@@ -6461,7 +6577,7 @@ export interface components {
             window?: components["schemas"]["SnapshotWindow"] | null;
         };
         /** @enum {string} */
-        ScopeKind: "network" | "run" | "compare";
+        ScopeKind: "network" | "run" | "compare" | "inputs";
         /**
          * SeriesSpec
          * @description One series' axis, unit and colouring carrier.
@@ -6976,7 +7092,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "network" | "report" | "run";
+            kind: "network" | "report" | "run" | "inputs";
         };
         /**
          * TableChart
@@ -7457,6 +7573,8 @@ export interface components {
             currency: string;
             /** Feedback Enabled */
             feedback_enabled: boolean;
+            /** File Host Origin */
+            file_host_origin: string;
             /** Instance Settings */
             instance_settings: ("admin_page" | "settings_dialog") | null;
             /** Local Files */
@@ -7531,23 +7649,6 @@ export interface components {
             path: string;
             /** Size */
             size?: number | null;
-        };
-        /**
-         * WorkdirListingResponse
-         * @description The immediate children of one workdir directory.
-         */
-        WorkdirListingResponse: {
-            /** Entries */
-            entries: components["schemas"]["WorkdirEntryResponse"][];
-            /** Path */
-            path: string;
-            /** Run Id */
-            run_id?: string | null;
-            /**
-             * Stale
-             * @default false
-             */
-            stale: boolean;
         };
         /**
          * WorkflowCloneRequest
@@ -9756,7 +9857,7 @@ export interface operations {
             };
             header?: never;
             path: {
-                scope_kind: "network" | "run" | "compare";
+                scope_kind: "network" | "run" | "compare" | "inputs";
                 /** @description Project UUID */
                 project_id: string;
             };
@@ -9791,7 +9892,7 @@ export interface operations {
             };
             header?: never;
             path: {
-                scope_kind: "network" | "run" | "compare";
+                scope_kind: "network" | "run" | "compare" | "inputs";
                 /** @description Project UUID */
                 project_id: string;
             };
@@ -9830,7 +9931,7 @@ export interface operations {
             };
             header?: never;
             path: {
-                scope_kind: "network" | "run" | "compare";
+                scope_kind: "network" | "run" | "compare" | "inputs";
                 entry_id: string;
                 /** @description Project UUID */
                 project_id: string;
@@ -9866,7 +9967,7 @@ export interface operations {
             };
             header?: never;
             path: {
-                scope_kind: "network" | "run" | "compare";
+                scope_kind: "network" | "run" | "compare" | "inputs";
                 /** @description Project UUID */
                 project_id: string;
             };
@@ -9906,7 +10007,7 @@ export interface operations {
             };
             header?: never;
             path: {
-                scope_kind: "network" | "run" | "compare";
+                scope_kind: "network" | "run" | "compare" | "inputs";
                 /** @description Project UUID */
                 project_id: string;
             };
@@ -9953,6 +10054,116 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ProjectContentsResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_project_files_api_v1_projects__project_id__files_get: {
+        parameters: {
+            query?: {
+                /** @description Project-relative directory, default the root */
+                path?: string;
+                /** @description '', 'v<N>' or 'run:<id>' */
+                at?: string;
+            };
+            header?: never;
+            path: {
+                /** @description Project UUID */
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectFilesListing"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_file_links_api_v1_projects__project_id__files_links_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project UUID */
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LinksRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LinksResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    redirect_to_file_api_v1_projects__project_id__files__path__get: {
+        parameters: {
+            query?: {
+                /** @description '', 'v<N>' or 'run:<id>' */
+                at?: string;
+                as?: "download" | "inline" | "text" | "zip";
+            };
+            header?: never;
+            path: {
+                path: string;
+                /** @description Project UUID */
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            307: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
                 };
             };
             /** @description Validation Error */
@@ -10570,41 +10781,6 @@ export interface operations {
             };
         };
     };
-    list_project_workdir_api_v1_projects__project_id__workdir_get: {
-        parameters: {
-            query?: {
-                /** @description Workdir-relative directory, default the root */
-                path?: string;
-            };
-            header?: never;
-            path: {
-                /** @description Project UUID */
-                project_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["WorkdirListingResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
     upload_project_workdir_file_api_v1_projects__project_id__workdir_files_post: {
         parameters: {
             query?: never;
@@ -10628,43 +10804,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["WorkdirEntryResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    download_project_workdir_file_api_v1_projects__project_id__workdir__path__get: {
-        parameters: {
-            query?: {
-                /** @description 'text' for inline plain text */
-                format?: "text" | null;
-            };
-            header?: never;
-            path: {
-                /** @description File path relative to the workdir */
-                path: string;
-                /** @description Project UUID */
-                project_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": unknown;
                 };
             };
             /** @description Validation Error */
@@ -11255,43 +11394,6 @@ export interface operations {
                         n: number;
                         text: string;
                     }[];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    download_run_output_api_v1_runs__run_id__outputs__path__get: {
-        parameters: {
-            query?: {
-                /** @description 'text' for inline plain text */
-                format?: "text" | null;
-            };
-            header?: never;
-            path: {
-                /** @description File path relative to work directory */
-                path: string;
-                /** @description Run UUID */
-                run_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": unknown;
                 };
             };
             /** @description Validation Error */

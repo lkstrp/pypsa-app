@@ -554,6 +554,12 @@ def test_wake_of_a_claimed_open_job_is_kept_when_the_claim_steps_aside(
     assert _row(engine_db, job.id).run_after is None
 
 
+@pytest.mark.parametrize("failed_claims", [43, 10_000])
+def test_backoff_stays_capped_after_many_failed_claims(failed_claims: int) -> None:
+    wait = jobs.backoff("stop", failed_claims)
+    assert wait <= jobs.BACKOFF_CAP * (1 + jobs.BACKOFF_JITTER)
+
+
 def test_a_run_waits_behind_an_open_proposal_of_its_group(engine_db) -> None:
     _enqueue(engine_db, "run", group="g", age=10)
     proposal = _enqueue(engine_db, "proposal", group="g", age=1)

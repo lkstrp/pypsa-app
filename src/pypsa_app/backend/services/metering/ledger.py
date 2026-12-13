@@ -8,7 +8,7 @@ from datetime import datetime
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -16,6 +16,9 @@ from pypsa_app.backend.models import AgentMessage, LedgerEntry, LedgerKind, Mete
 from pypsa_app.backend.settings import current
 
 logger = logging.getLogger(__name__)
+
+# The first key of the two-int advisory lock on a sample source, "pylg".
+_SOURCE_LOCK_NAMESPACE = 0x70796C67
 
 
 @dataclass(frozen=True)
@@ -83,6 +86,20 @@ def record_usage(  # noqa: PLR0913
     return entry
 
 
+def _lock_source(db: Session, source_kind: str, source_id: str) -> None:
+    """Hold the source's sample writes until this transaction ends. A no-op on SQLite.
+
+    The key leaves out `source_part`, so a writer of several parts takes one lock
+    and two writers cannot deadlock on taking them in a different order.
+    """
+    if db.get_bind().dialect.name != "postgresql":
+        return
+    db.execute(
+        text("SELECT pg_advisory_xact_lock(:ns, hashtext(:source))"),
+        {"ns": _SOURCE_LOCK_NAMESPACE, "source": f"{source_kind}:{source_id}"},
+    )
+
+
 def record_sample(  # noqa: PLR0913
     db: Session,
     *,
@@ -102,7 +119,8 @@ def record_sample(  # noqa: PLR0913
 
     A sample at or below that watermark writes nothing, and so does one whose
     cumulative quantity is below the recorded sum, or a concurrent writer that won
-    the unique index.
+    the unique index. A second writer of the source, such as a run's stop job and
+    the worker adopting it, waits for the first to commit and writes only the rest.
     """
     same_source = (
         LedgerEntry.source_kind == source_kind,
@@ -113,6 +131,7 @@ def record_sample(  # noqa: PLR0913
         LedgerEntry.watermark.is_not(None),
     )
     db.flush()
+    _lock_source(db, source_kind, source_id)
     top_mark = db.scalar(select(func.max(LedgerEntry.watermark)).where(*same_source))
     if top_mark is not None and watermark <= top_mark:
         return None

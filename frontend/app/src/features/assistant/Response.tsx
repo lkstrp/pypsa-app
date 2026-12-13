@@ -3,7 +3,7 @@ import type { Root } from "mdast"
 import { useContext, useEffect, useMemo, useRef, type ReactNode } from "react"
 import { defaultRemarkPlugins, Streamdown, type ExtraProps } from "streamdown"
 import { visit } from "unist-util-visit"
-import { workdirImageSrc } from "@/lib/api/workdir-download"
+import { fileImageSrc } from "@/lib/api/project-files"
 import { cn } from "@/lib/utils"
 import { ReferenceChip } from "@/components/references/ReferenceChip"
 import { isRefKind } from "@/components/references/kinds"
@@ -33,7 +33,7 @@ const remarkPlugins = [...Object.values(defaultRemarkPlugins), remarkEntityRefs]
 function remarkWorkdirImages(projectId: string) {
   return () => (tree: Root) => {
     visit(tree, "image", (node) => {
-      node.url = workdirImageSrc(node.url, projectId)
+      node.url = fileImageSrc(node.url, projectId)
     })
   }
 }

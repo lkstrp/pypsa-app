@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
+import errno
 import hashlib
+import os
+import threading
+from dataclasses import replace
 from typing import TYPE_CHECKING
 
 import boto3
@@ -11,6 +15,7 @@ from moto import mock_aws
 
 from pypsa_app.backend.bucket.client import Bucket
 from pypsa_app.backend.bucket.tiered import TieredStore
+from pypsa_app.backend.errors import BlobCorruptError
 from runner.contentstore import BUSY, DirectoryStore, Fill
 from tests.support.bucket import put_chunked
 
@@ -102,13 +107,24 @@ def test_begin_nonblocking_is_busy_while_claimed(
     held.close()
 
 
-def test_begin_discards_a_blob_that_does_not_hash_to_its_key(
+def test_begin_refuses_a_blob_that_does_not_hash_to_its_key(
     tiered: TieredStore, local: DirectoryStore, bucket: Bucket
 ) -> None:
     bucket._client.put_object(Bucket=NAME, Key=f"objects/{DIGEST}", Body=b"tampered")
-    got = tiered.begin(DIGEST)
-    assert isinstance(got, Fill)
-    got.close()
+    with pytest.raises(BlobCorruptError) as caught:
+        tiered.begin(DIGEST)
+    assert caught.value.body()["digest"] == DIGEST
+    assert caught.value.status_code == 502
+    assert not local.has(DIGEST)
+    assert not list(local.tmp_dir().glob("*"))
+
+
+def test_open_refuses_a_blob_that_does_not_hash_to_its_key(
+    tiered: TieredStore, local: DirectoryStore, bucket: Bucket
+) -> None:
+    bucket._client.put_object(Bucket=NAME, Key=f"objects/{DIGEST}", Body=b"tampered")
+    with pytest.raises(BlobCorruptError):
+        tiered.open(DIGEST)
     assert not local.has(DIGEST)
     assert not list(local.tmp_dir().glob("*"))
 
@@ -155,7 +171,8 @@ def test_reassembly_rejects_a_part_with_corrupted_bytes(
     parts = [b"aaaa", b"bbbb", b"cc"]
     digest = put_chunked(bucket, parts)
     bucket.put_bytes(f"objects/{hashlib.sha256(parts[1]).hexdigest()}", b"bbXb")
-    assert isinstance(tiered.begin(digest), Fill)
+    with pytest.raises(BlobCorruptError):
+        tiered.begin(digest)
     assert not tiered.holds(digest)
 
 
@@ -169,5 +186,168 @@ def test_a_missing_part_falls_back_like_a_corrupted_one(
     got = tiered.begin(digest)
     assert isinstance(got, Fill)
     got.close()
+    assert not tiered.holds(digest)
+    assert not list(tiered.tmp_dir().glob("*"))
+
+
+def test_a_paused_cold_stream_does_not_hold_the_claim(
+    tiered: TieredStore, bucket: Bucket
+) -> None:
+    data = os.urandom(4 * 1024 * 1024)
+    digest = publish(bucket, data)
+    stream = tiered.stream_fill(digest)
+    result: list[object] = []
+    try:
+        assert next(stream)
+        reader = threading.Thread(target=lambda: result.append(tiered.begin(digest)))
+        reader.start()
+        reader.join(timeout=10)
+        stalled = reader.is_alive()
+    finally:
+        stream.close()
+    reader.join(timeout=10)
+    wait_for_fill_threads()
+    assert not stalled
+    assert result == [None]
+    assert tiered.local.open(digest).read() == data
+    assert not list(tiered.tmp_dir().glob("*"))
+
+
+def test_closing_a_cold_stream_early_frees_the_claim_and_temp_file(
+    tiered: TieredStore, bucket: Bucket
+) -> None:
+    digest = publish(bucket, os.urandom(1024 * 1024))
+    stream = tiered.stream_fill(digest)
+    next(stream)
+    stream.close()
+    wait_for_fill_threads()
+    assert not list(tiered.tmp_dir().glob("*"))
+    got = tiered.local.begin(digest, wait=False)
+    assert got is None or isinstance(got, Fill)
+    if got is not None:
+        got.close()
+
+
+def wait_for_fill_threads() -> None:
+    for t in threading.enumerate():
+        if t.name == "blob-fill":
+            t.join(timeout=10)
+    assert not any(t.name == "blob-fill" for t in threading.enumerate())
+
+
+def test_closing_a_cold_stream_does_not_wait_on_a_blocked_bucket_read(
+    tiered: TieredStore, bucket: Bucket, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    digest = publish(bucket)
+    release = threading.Event()
+
+    def pieces(_digest: str) -> Iterator[bytes]:
+        yield b"aaaa"
+        yield b"bbbb"
+        release.wait(10)
+        yield b"cccc"
+
+    monkeypatch.setattr(tiered, "_bucket_pieces", pieces)
+    stream = tiered.stream_fill(digest)
+    assert next(stream) == b"aaaa"
+    closer = threading.Thread(target=stream.close)
+    closer.start()
+    closer.join(timeout=2)
+    returned = not closer.is_alive()
+    release.set()
+    closer.join(timeout=10)
+    wait_for_fill_threads()
+    assert returned
+    assert not tiered.holds(digest)
+    assert not list(tiered.tmp_dir().glob("*"))
+
+
+def test_a_stop_after_the_last_piece_commits_nothing(
+    tiered: TieredStore, bucket: Bucket, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    digest = publish(bucket)
+    release = threading.Event()
+
+    def pieces(_digest: str) -> Iterator[bytes]:
+        yield DATA[:4]
+        yield DATA[4:]
+        release.wait(10)
+
+    monkeypatch.setattr(tiered, "_bucket_pieces", pieces)
+    stream = tiered.stream_fill(digest)
+    assert next(stream) == DATA[:4]
+    stream.close()
+    release.set()
+    wait_for_fill_threads()
+    assert not tiered.holds(digest)
+    assert not list(tiered.tmp_dir().glob("*"))
+
+
+def test_a_failing_fill_thread_start_leaves_no_temp_file(
+    tiered: TieredStore, bucket: Bucket, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    digest = publish(bucket)
+
+    def refuse(_self: threading.Thread) -> None:
+        raise RuntimeError("can't start new thread")
+
+    monkeypatch.setattr(threading.Thread, "start", refuse)
+    with pytest.raises(RuntimeError):
+        next(tiered.stream_fill(digest))
+    assert not list(tiered.tmp_dir().glob("*"))
+    got = tiered.local.begin(digest, wait=False)
+    assert isinstance(got, Fill)
+    got.close()
+
+
+class _FullDisk:
+    """A writer that fails like a full disk: write, flush and close all raise."""
+
+    def __init__(self, fd: int) -> None:
+        os.close(fd)
+
+    def write(self, _data: bytes) -> int:
+        raise OSError(errno.EFBIG, "File too large")
+
+    def flush(self) -> None:
+        raise OSError(errno.EFBIG, "File too large")
+
+    def close(self) -> None:
+        raise OSError(errno.EFBIG, "File too large")
+
+
+def test_a_failing_writer_close_still_releases_the_fill_claim(
+    tiered: TieredStore, bucket: Bucket, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    digest = publish(bucket)
+    monkeypatch.setattr(os, "fdopen", lambda fd, _mode: _FullDisk(fd))
+    with pytest.raises(OSError, match="File too large"):
+        list(tiered.stream_fill(digest))
+    wait_for_fill_threads()
+    assert not list(tiered.tmp_dir().glob("*"))
+    got = tiered.local.begin(digest, wait=False)
+    assert isinstance(got, Fill), got
+    got.close()
+
+
+@pytest.mark.parametrize("recorded", [8, 12])
+def test_a_chunked_stream_that_disagrees_with_its_recorded_size_is_corrupt(
+    tiered: TieredStore, bucket: Bucket, recorded: int
+) -> None:
+    parts = [b"aaaa", b"bbbb", b"cc"]
+    digest = put_chunked(bucket, parts)
+    chunks = bucket.chunk_list(digest)
+    assert chunks is not None
+    bucket.write_chunk_list(digest, replace(chunks, size=recorded))
+    got = bytearray()
+
+    def drain() -> None:
+        for piece in tiered.stream_fill(digest):
+            got.extend(piece)
+
+    with pytest.raises(BlobCorruptError):
+        drain()
+    assert len(got) < recorded
+    wait_for_fill_threads()
     assert not tiered.holds(digest)
     assert not list(tiered.tmp_dir().glob("*"))
