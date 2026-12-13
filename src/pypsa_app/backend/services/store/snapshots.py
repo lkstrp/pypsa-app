@@ -48,6 +48,8 @@ from runner.plugin.pypsa_app_snapshot.rules import (
 )
 
 MAX_SNAPSHOT_FILES = 100_000
+# Links followed to resolve one destination, as the walk bounds them.
+_MAX_HOPS = 40
 
 _Row = SnapshotFile | SnapshotEntry
 _RowKey = tuple[str, str, str | int | None, str | int | None, int | None, int | None]
@@ -525,9 +527,10 @@ def _has_below(sorted_paths: list[str], path: str) -> bool:
 def _drop_dangling(merged: dict[str, _Row], conflicts: set[str]) -> None:
     """Drop links whose destination the merge left out, and list them.
 
-    A drop can leave another link dangling, so each drop rechecks only the links
-    it can affect: those aiming at the dropped path or under it, and those aiming
-    at a folder the drop left empty.
+    A destination beneath a link resolves through that link's own destination. A
+    drop can leave another link dangling, so each drop rechecks only the links it
+    can affect: those whose resolution passed through the dropped path, and those
+    aiming at a folder the drop left empty.
     """
     dests = {
         path: link_destination(path, row.target or "")
@@ -538,35 +541,44 @@ def _drop_dangling(merged: dict[str, _Row], conflicts: set[str]) -> None:
     for path in merged:
         for a in _parents(path):
             below[a] += 1
-    at: dict[str, list[str]] = defaultdict(list)
-    under: dict[str, list[str]] = defaultdict(list)
-    for path, dest in dests.items():
-        if dest is not None:
-            at[dest].append(path)
-            for a in _parents(dest):
-                under[a].append(path)
 
-    def dangles(path: str) -> bool:
+    def resolve(path: str) -> tuple[bool, list[str]]:
+        """Whether link `path` has a destination, and the paths that decide it."""
         dest = dests[path]
-        return dest is None or not (
-            dest in merged
-            or below[dest] > 0
-            or any(a in merged and a in dests for a in _parents(dest))
-        )
+        seen: list[str] = []
+        for _ in range(_MAX_HOPS):
+            if dest is None:
+                return False, seen
+            seen.append(dest)
+            parents = _parents(dest)
+            seen += parents
+            link = next((a for a in parents if a in dests), None)
+            if link is None:
+                return dest in merged or below[dest] > 0, seen
+            if link not in merged:
+                return False, seen
+            rest, nxt = dest[len(link) + 1 :], dests[link]
+            dest = None if nxt is None else f"{nxt}/{rest}"
+        # A loop of links is left to the reader, as a link to a link is.
+        return True, seen
+
+    watch: dict[str, list[str]] = defaultdict(list)
+    for path in dests:
+        for key in resolve(path)[1]:
+            watch[key].append(path)
 
     queue = deque(dests)
     while queue:
         path = queue.popleft()
-        if path not in merged or not dangles(path):
+        if path not in merged or resolve(path)[0]:
             continue
         del merged[path]
         conflicts.add(path)
-        queue.extend(at[path])
-        queue.extend(under[path])
+        queue.extend(watch[path])
         for a in _parents(path):
             below[a] -= 1
             if below[a] == 0:
-                queue.extend(at[a])
+                queue.extend(watch[a])
 
 
 def _resolve_subtrees(

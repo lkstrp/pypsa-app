@@ -1581,3 +1581,20 @@ def test_a_held_row_the_merge_drops_exempts_no_blob(
     )
 
     assert res.status_code == 422, res.json()
+
+
+def test_repro_a_link_beneath_an_ancestor_link_to_a_missing_path_is_dropped() -> None:
+    f = SnapshotFile(path="d/f", hash="0" * 64, size=1, mtime_ns=1, mode=420)
+    merged: dict[str, snapshots._Row] = {
+        "d/f": f,
+        "x": SnapshotEntry(path="x", kind="link", target="d", mtime_ns=5),
+        "y": SnapshotEntry(path="y", kind="link", target="x/missing", mtime_ns=5),
+        "z": SnapshotEntry(path="z", kind="link", target="x/f", mtime_ns=5),
+    }
+    conflicts: set[str] = set()
+
+    snapshots._drop_dangling(merged, conflicts)
+
+    assert "z" in merged
+    assert "y" not in merged, sorted(merged)
+    assert conflicts == {"y"}

@@ -11,11 +11,11 @@ class _CountingRows(dict):
 
     scans = 0
 
-    def __iter__(self):  # noqa: ANN204
+    def __iter__(self):
         self.scans += 1
         return super().__iter__()
 
-    def items(self):  # noqa: ANN201
+    def items(self):
         self.scans += 1
         return super().items()
 
@@ -64,3 +64,29 @@ def test_links_with_a_destination_stay() -> None:
 
     assert set(merged) == {"d/f", "x", "y"}
     assert conflicts == set()
+
+
+def test_a_link_through_a_link_to_a_dropped_row_is_dropped() -> None:
+    file = SnapshotFile(path="d/g", hash="a" * 64, size=1)
+    merged = {
+        "d/g": file,
+        "d/f": _link("d/f", "../gone"),
+        "x": _link("x", "d"),
+        "z": _link("z", "x/f"),
+        "w": _link("w", "x/g"),
+    }
+    conflicts: set[str] = set()
+
+    snapshots._drop_dangling(merged, conflicts)
+
+    assert set(merged) == {"d/g", "x", "w"}
+    assert conflicts == {"d/f", "z"}
+
+
+def test_a_link_loop_beneath_a_destination_keeps_the_link() -> None:
+    merged = {"a": _link("a", "b"), "b": _link("b", "a"), "y": _link("y", "a/f")}
+    conflicts: set[str] = set()
+
+    snapshots._drop_dangling(merged, conflicts)
+
+    assert set(merged) == {"a", "b", "y"}
