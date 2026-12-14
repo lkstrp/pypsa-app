@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING, Any
 from . import gitbundle
 from .client import EntryRow, FileRow, Header, Snapshot
 from .materialise import materialise
-from .publish import upload_blob
+from .publish import meets_held, upload_blob
 from .rules import matches_any
 from .walk import STATE_DIR, hash_file, tier_object, walk
 
@@ -69,7 +69,7 @@ def materialise_site(
     def progress(done: int, total: int) -> None:
         print(f"materialise: fetched {done}/{total}", flush=True)  # noqa: T201
 
-    materialise(
+    done = materialise(
         snapshot,
         workdir,
         tier,
@@ -80,20 +80,26 @@ def materialise_site(
         optional=lambda r: matches_any(r.path, retrieved),
         prune="known",
     )
+    # The proposal names the refused entries as held, so the hub keeps its rows there
+    # instead of reading the workdir's stand-in as the run's change.
+    refused = sorted(done.refused)
     _write_json(
         workdir / _BASE,
         {
             "header": asdict(snapshot.header),
             "files": [asdict(f) for f in snapshot.files],
             "entries": [asdict(e) for e in snapshot.entries],
+            "held": refused,
         },
     )
+    if refused:
+        _write_json(workdir / _MARKER, {"version": snapshot.header.version})
     return snapshot.header.version or 0
 
 
-def _base(workdir: Path) -> Snapshot | None:
-    """The snapshot materialise started from, None when the marker says 0 or no
-    snapshot was saved."""
+def _base(workdir: Path) -> tuple[Snapshot, list[str]] | None:
+    """The snapshot materialise started from and the paths it could not restore,
+    None when the marker says 0 or no snapshot was saved."""
     marker = _read_json(workdir / _MARKER)
     saved = _read_json(workdir / _BASE)
     if not marker or not marker["version"] or saved is None:
@@ -101,11 +107,12 @@ def _base(workdir: Path) -> Snapshot | None:
     header = Header(**saved["header"])
     if header.version != marker["version"]:
         return None
-    return Snapshot(
+    snapshot = Snapshot(
         header,
         [FileRow(**f) for f in saved["files"]],
         [EntryRow(**e) for e in saved.get("entries", [])],
     )
+    return snapshot, list(saved.get("held", []))
 
 
 def _into_tier(source: Path, dest: Path) -> None:
@@ -137,10 +144,22 @@ def propose(
     project_id: str,
     exclude: Sequence[str] = (),
 ) -> Path:
-    """Write the proposal for the workdir's tree and put its new blobs into the tier."""
-    base = _base(workdir)
+    """Write the proposal for the workdir's tree and put its new blobs into the tier.
+
+    What lies at or under a path materialise could not restore is no run output,
+    so the proposal leaves it out and names the path as held. A file or link above
+    such a path would sit over the hub's rows there, so it is left out too.
+    """
+    saved = _base(workdir)
+    base, held = saved if saved else (None, [])
     result = walk(workdir, tier, exclude=exclude)
-    walked = result.files
+
+    def is_held(path: str) -> bool:
+        return meets_held(path, held)
+
+    walked = [w for w in result.files if not is_held(w.path)]
+    entries = [e for e in result.entries if not is_held(e.path)]
+    skipped = [k for k in result.skipped if not is_held(k.path)]
     known = {f.hash for f in base.files} if base else set()
     for w in walked:
         # A lazy link whose blob left the tier has no bytes to put back.
@@ -185,8 +204,9 @@ def propose(
             }
             for w in walked
         ],
-        "entries": [asdict(e) for e in result.entries],
-        "skipped": [asdict(k) for k in result.skipped],
+        "entries": [asdict(e) for e in entries],
+        "skipped": [asdict(k) for k in skipped],
+        "held": held,
         "blobs": [{"hash": h, "size": blobs[h]} for h in sorted(blobs)],
     }
     path = control / PROPOSAL
@@ -215,7 +235,7 @@ def deliver(control: Path, tier: Path, store: SnapshotStore) -> dict[str, Any]:
     )
     files = [FileRow(**f) for f in document["files"]]
     entries = [EntryRow(**e) for e in document["entries"]]
-    done = store.publish(header, files, entries)
+    done = store.publish(header, files, entries, held=document.get("held", []))
     document |= {
         "version": done.version,
         "written": done.written,

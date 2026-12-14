@@ -151,7 +151,7 @@ class TestTransportUsage:
         await self._mirror(transport, workdir)
         (shim_dir / "sacct.fail").write_text("")
 
-        with pytest.raises(TransportError):
+        with pytest.raises(TransportError, match="sacct failed"):
             await transport.usage("job", str(workdir), final=final)
         assert "job" not in transport._usage_memo
 

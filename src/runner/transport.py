@@ -137,6 +137,14 @@ class Transport(ABC):
         """
         ...
 
+    async def confirm_stopped(self, job_id: str, workdir: str) -> None:  # noqa: B027 deliberately concrete, see `start`
+        """Check, once the run's process is gone, that nothing it started lives on.
+
+        Raises `TransportError` when that cannot be confirmed. A no-op by
+        default: only a scheduler-backed transport has work outliving the
+        process, a submission in flight when it was signalled.
+        """
+
     @abstractmethod
     async def release(self, job_id: str, workdir: str) -> None:
         """Free whatever execution resource this run held once it has exited.
@@ -168,7 +176,7 @@ class Transport(ABC):
         """This run's cumulative consumption, `[]` for a transport that meters none.
 
         `final` marks the poll after the run ended, for transports whose figures
-        settle late.
+        settle late. Figures that cannot be read raise `TransportError`, never `[]`.
         """
         return []
 
