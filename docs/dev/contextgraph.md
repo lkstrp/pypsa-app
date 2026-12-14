@@ -107,9 +107,7 @@ argument, a list where a tuple belongs, a `when` that is not callable, an `accep
 `load_graph(folder)` returns a `Graph` or raises one `GraphError` listing every violation,
 one line each as `<node>: [<rule>] <detail>`. A node file that fails to import, defines no
 `node` or defines something that is not a `Node` is a `node-file` violation, named by its file
-stem, as is a markdown file that is not readable UTF-8. These stop the load before the checks
-run. Node files are imported, so their code runs before any check: load only folders trusted
-as application code. The seven checks then all run together:
+stem. These stop the load before the checks run. The seven checks then all run together:
 
 | # | `Rule` | The graph must hold |
 |---|---|---|

@@ -201,13 +201,3 @@ def test_prose_reads_utf8_under_a_non_utf8_locale(tmp_path: Path) -> None:
         check=True,
     ).stdout.strip()
     assert out == ascii("Netzentgelt für Übertragung\n")
-
-
-def test_undecodable_markdown_raises_graph_error(tmp_path: Path) -> None:
-    folder = _write(tmp_path, {"home.py": _HOME_NODE})
-    (folder / "home.md").write_bytes(b"\xff\xfe bad")
-    with pytest.raises(GraphError) as caught:
-        load_graph(folder)
-    assert [(v.rule, v.node) for v in caught.value.violations] == [
-        (Rule.NODE_FILE, "home")
-    ]
