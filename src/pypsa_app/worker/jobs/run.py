@@ -687,7 +687,10 @@ async def _meter_tick(
 
 
 async def _enforce_wallet(db: Session, run: Run, warning: SoftWarning) -> None:
-    """Settle the user's runs once a committed sample overdraws a hard wallet."""
+    """Settle the user's runs once a committed sample overdraws a hard wallet.
+
+    Each settled run's cancel is tried here once, its `stop` job retries a failure.
+    """
     if settings.billing_enabled and run.user_id is not None:
         for settled in enforce_wallet(db, run.user_id, warning):
             await stop_job(settled.run_id)

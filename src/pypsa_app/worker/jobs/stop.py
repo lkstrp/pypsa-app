@@ -1,10 +1,12 @@
 """The `stop` job entry: own a run's backend job whose cancel was never confirmed.
 
-The run settles terminal all the same, so no monitor watches the job any more. Each
-attempt asks the backend to cancel again and meters the usage so far, then enforces
-the user's wallet as a monitor's metering tick does. An unconfirmed cancel exits
-failed and the worker retries after its backoff, until the backend confirms the stop
-or knows no such job, when a recorded final sample closes the job.
+Opened for a run that settles with its cancel unconfirmed, and for each run a hard
+wallet overdraft settles. The run settles terminal all the same, so no monitor
+watches the job any more. Each attempt asks the backend to cancel again and meters
+the usage so far, then enforces the user's wallet as a monitor's metering tick does.
+An unconfirmed cancel exits failed and the worker retries after its backoff, until
+the backend confirms the stop or knows no such job, when a recorded final sample
+closes the job.
 """
 
 from __future__ import annotations

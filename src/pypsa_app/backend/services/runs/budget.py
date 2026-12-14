@@ -35,7 +35,10 @@ class SoftWarning:
 
 
 class Settled(NamedTuple):
-    """A run settled CANCELLED here, its backend job still to stop."""
+    """A run settled CANCELLED here, its backend job still to stop.
+
+    A `stop` job opened with the settle retries the cancel until it is confirmed.
+    """
 
     run_id: uuid.UUID
     callback: PendingCallback | None
@@ -44,7 +47,9 @@ class Settled(NamedTuple):
 def cancel_for_budget(db: Session, user_id: uuid.UUID) -> list[Settled]:
     """Cancel every non-terminal run of the user with the budget reason, committed.
 
-    Runs a worker holds only get the cancel flag, the rest are returned settled.
+    Runs a worker holds only get the cancel flag. The rest are settled, each with a
+    `stop` job in the same transaction, so a failed backend cancel is retried and
+    metered rather than lost.
     """
     run_ids = db.scalars(
         select(Run.id).where(
@@ -58,6 +63,7 @@ def cancel_for_budget(db: Session, user_id: uuid.UUID) -> list[Settled]:
             continue
         won = transition(db, run_id, RunStatus.CANCELLED, reason=REASON_BUDGET)
         if won is not None:
+            jobs.enqueue(db, "stop", run_id, group_key=f"run:{run_id}", wake=True)
             settled.append(Settled(run_id, won.callback))
     db.commit()
     return settled

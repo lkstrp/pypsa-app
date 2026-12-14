@@ -152,3 +152,33 @@ def test_a_stop_retry_that_overdraws_a_hard_wallet_cancels_the_users_runs(
     row = db.get(Run, sibling.id)
     assert row.status is RunStatus.CANCELLED
     assert row.status_reason == REASON_BUDGET
+
+
+def test_a_wallet_settled_sibling_whose_cancel_fails_keeps_a_stop_job(
+    db: Session,
+) -> None:
+    from pypsa_app.backend.services.metering import update_wallet
+    from tests.support.settings import settings_override
+
+    settings_override(
+        mode="server",
+        billing_enabled=True,
+        billing_default_monthly_credit=None,
+        billing_backend_core_hour_rates={},
+    )
+    run = _handed_over(db)
+    settings_override(billing_backend_core_hour_rates={run.backend.name: 3.6})
+    update_wallet(db, run.user_id, {"hard_limit": True})
+    sibling = _queued_run(db, run.project, run.backend, user_id=run.user_id)
+    sibling.status = RunStatus.RUNNING
+    db.commit()
+    fake = FakeComputeBackend(usage_samples=[[_sample(10)]])
+    _failing(fake, UnavailableError("exec host unreachable"))
+    install_fake_backend(fake)
+
+    assert job.entry(run.id) == Outcome.FAILED
+
+    db.expire_all()
+    assert db.get(Run, sibling.id).status is RunStatus.CANCELLED
+    assert str(sibling.id) in fake.cancelled
+    assert _open(sibling), "the sibling's failed cancel is never retried"
