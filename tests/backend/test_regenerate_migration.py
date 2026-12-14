@@ -6,13 +6,17 @@ already applies the generated revision to a fresh sqlite and runs verify_schema;
 these assert the file it leaves behind.
 """
 
+import ast
+import importlib.util
 import re
 import shutil
 import subprocess
 import sys
 from pathlib import Path
+from types import ModuleType
 
 import pytest
+from sqlalchemy import Column, Index, MetaData, String, Table, func, literal
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 SCRIPT = REPO_ROOT / "tools" / "regenerate_migration.py"
@@ -28,6 +32,16 @@ def _copy_versions_dir(dst: Path) -> Path:
     for path in REAL_VERSIONS_DIR.glob("*.py"):
         shutil.copy(path, dst / path.name)
     return dst
+
+
+def _load_script() -> ModuleType:
+    """The script imported in-process, to call its helpers directly."""
+    spec = importlib.util.spec_from_file_location("regenerate_migration", SCRIPT)
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 def _run(versions_dir: Path) -> subprocess.CompletedProcess[str]:
@@ -211,3 +225,14 @@ def test_regeneration_is_an_id_bump_of_the_committed_revision(
     assert _without_id_and_date(generated.read_text()) == _without_id_and_date(
         committed.read_text()
     )
+
+
+def test_a_string_literal_in_an_index_expression_renders_as_valid_python() -> None:
+    module = _load_script()
+    table = Table("people", MetaData(), Column("email", String))
+    expr = func.coalesce(table.c.email, literal("unknown"))
+    Index("ix_people_email", expr)
+
+    rendered = module._render_index_expression(expr, table)
+
+    ast.parse(rendered)

@@ -131,7 +131,7 @@ def _render_index_expression(expr: ColumnElement[Any], table: Table) -> str:
     if isinstance(expr, Column):
         return repr(expr.name)
     sql = str(expr.compile(compile_kwargs={"literal_binds": True}))
-    return f"sa.text({sql.replace(f'{table.name}.', '')!r})".replace("'", '"')
+    return f"sa.text({sql.replace(f'{table.name}.', '')!r})"
 
 
 def _append_to_upgrade(path: Path, lines: list[str]) -> None:
