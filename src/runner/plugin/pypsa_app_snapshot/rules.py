@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from fnmatch import fnmatchcase
 from posixpath import basename, dirname, join, normpath
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -87,3 +87,18 @@ def link_destination(path: str, target: str) -> str | None:
     if resolved in (".", "..") or resolved.startswith(("../", "/")):
         return None
     return None if is_excluded(resolved) else resolved
+
+
+def path_problem(path: str) -> Literal["invalid", "excluded"] | None:
+    """Why the store refuses the snapshot path `path`, None when it accepts it."""
+    if (
+        not path
+        or path.startswith("/")
+        or "\\" in path
+        or normpath(path) != path
+        or {".", ".."} & set(path.split("/"))
+    ):
+        return "invalid"
+    if is_excluded(path) or holds_excluded(path):
+        return "excluded"
+    return None

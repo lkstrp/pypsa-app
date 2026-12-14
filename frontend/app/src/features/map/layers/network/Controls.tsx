@@ -54,8 +54,9 @@ const formatScale = (scale: number) => (scale < 1 ? scale.toFixed(2) : scale.toF
  */
 export function ChannelPickerTrigger({
   channel,
+  disabled,
   ...editing
-}: { channel: PickerChannel } & Pick<
+}: { channel: PickerChannel; disabled?: boolean } & Pick<
   ReturnType<typeof useEditing>,
   "sources" | "encoding" | "onChannel"
 >) {
@@ -74,6 +75,7 @@ export function ChannelPickerTrigger({
             size="xs"
             shape="pill"
             className="h-7 min-w-0 shrink gap-1.5 px-2.5"
+            disabled={disabled}
           />
         }
       >
@@ -100,14 +102,21 @@ function ColormapSelect({
   label,
   value,
   onChange,
+  disabled,
 }: {
+  disabled?: boolean
   label: string
   value: Colormap
   onChange: (c: Colormap) => void
 }) {
   const items = COLORMAPS.map((c) => ({ value: c, label: cap(c) }))
   return (
-    <Select value={value} onValueChange={(v) => v && onChange(v as Colormap)} items={items}>
+    <Select
+      value={value}
+      onValueChange={(v) => v && onChange(v as Colormap)}
+      items={items}
+      disabled={disabled}
+    >
       <SelectTrigger aria-label={`${label} colormap`} className="ml-auto h-6 w-28" size="sm">
         <SelectValue />
       </SelectTrigger>
@@ -171,7 +180,7 @@ function EditorSection({
 }
 
 /** The carrier the layer is drawn for; a single-carrier network shows it as plain text. */
-export function CarrierField({ params, onParams, data }: ControlsProps) {
+export function CarrierField({ params, onParams, data, disabled }: ControlsProps) {
   const carrierId = useId()
   const carriers = data?.geo.carriers ?? []
   if (carriers.length === 0) return null
@@ -193,6 +202,7 @@ export function CarrierField({ params, onParams, data }: ControlsProps) {
             value={carrier}
             onValueChange={(v) => v && onParams({ ...params, carrier: v })}
             items={items}
+            disabled={disabled}
           >
             <SelectTrigger id={carrierId} className="w-40" size="sm">
               <SelectValue placeholder="Select carrier" />
@@ -212,10 +222,10 @@ export function CarrierField({ params, onParams, data }: ControlsProps) {
 }
 
 export function NetworkControls(props: ControlsProps & { carrier?: boolean }) {
-  const { params, onParams, carrier = true } = props
+  const { params, onParams, carrier = true, disabled } = props
   const { sources, encoding, patch, onChannel } = useEditing(props)
   const { resolutions } = encoding
-  const picker = { sources, encoding, onChannel }
+  const picker = { sources, encoding, onChannel, disabled }
 
   // The slider drags in exponent space so it reads as logarithmic. Only the
   // commit writes back, so a drag never spams history.
@@ -231,15 +241,23 @@ export function NetworkControls(props: ControlsProps & { carrier?: boolean }) {
           label="Per-carrier pies"
           checked={params.pie}
           onCheckedChange={(pie) => patch({ pie })}
-          disabled={!pieApplicable(resolutions.size)}
-          disabledReason="Pies need a size source that is a statistic, split by carrier."
+          disabled={disabled || !pieApplicable(resolutions.size)}
+          disabledReason={
+            pieApplicable(resolutions.size)
+              ? undefined
+              : "Pies need a size source that is a statistic, split by carrier."
+          }
         />
         <SwitchRow
           label="Split +/-"
           checked={params.split}
           onCheckedChange={(split) => patch({ split })}
-          disabled={!splitApplicable(resolutions.size)}
-          disabledReason="Split needs a size source with positive and negative values."
+          disabled={disabled || !splitApplicable(resolutions.size)}
+          disabledReason={
+            splitApplicable(resolutions.size)
+              ? undefined
+              : "Split needs a size source with positive and negative values."
+          }
         />
         <div className="flex items-center gap-2">
           <ChannelPickerTrigger channel="buscolor" {...picker} />
@@ -247,6 +265,7 @@ export function NetworkControls(props: ControlsProps & { carrier?: boolean }) {
             <ColormapSelect
               label="Bus color"
               value={encoding.busColormap}
+              disabled={disabled}
               onChange={(busCmap) => patch({ busCmap })}
             />
           )}
@@ -261,6 +280,7 @@ export function NetworkControls(props: ControlsProps & { carrier?: boolean }) {
             <ColormapSelect
               label="Branch color"
               value={encoding.branchColormap}
+              disabled={disabled}
               onChange={(branchCmap) => patch({ branchCmap })}
             />
           )}
@@ -270,6 +290,7 @@ export function NetworkControls(props: ControlsProps & { carrier?: boolean }) {
             label="Flow arrows"
             checked={encoding.flowOn}
             onCheckedChange={(flow) => patch({ flow })}
+            disabled={disabled}
           />
         )}
       </EditorSection>
@@ -281,7 +302,7 @@ export function NetworkControls(props: ControlsProps & { carrier?: boolean }) {
           <Button
             variant="muted"
             size="xs"
-            disabled={exponent === 0}
+            disabled={disabled || exponent === 0}
             onClick={() => {
               setExponent(0)
               onParams({ ...params, scale: 1 })
@@ -292,6 +313,7 @@ export function NetworkControls(props: ControlsProps & { carrier?: boolean }) {
         </div>
         <Slider
           aria-label="Glyph scale"
+          disabled={disabled}
           min={SCALE_MIN}
           max={SCALE_MAX}
           step={0.05}

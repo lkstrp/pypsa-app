@@ -15,6 +15,8 @@ services:
       STORE_DIR: /data/store
       BACKENDS_FILE: /etc/pypsa-app/backends.yaml
       SLURM_FIXTURE_USER: hpc
+      # Bound to 0.0.0.0, so local mode needs the file host's public URL.
+      FILE_HOST_URL: http://localhost:${FILE_HOST_PORT:-8001}
       # A placeholder upstream the courier does not rely on: the hub serves no
       # store routes in local mode, so the cluster's lookups miss and it falls
       # back to its own tier.

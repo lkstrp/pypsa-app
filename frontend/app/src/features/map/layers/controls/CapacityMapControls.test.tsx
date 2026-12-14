@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react"
+import { fireEvent, render, screen } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { describe, expect, it, vi } from "vitest"
 import type { GeoPayload } from "@/features/charts/geo-style"
@@ -86,5 +86,70 @@ describe("CapacityMapControls", () => {
     await userEvent.click(screen.getByLabelText("Bus carrier"))
     await userEvent.tab()
     expect(onParams).not.toHaveBeenCalled()
+  })
+
+  it("resyncs the bus carrier when the params change from elsewhere", () => {
+    const view = render(
+      <CapacityMapControls
+        params={capacityMapParams.parse({ query: { bus_carrier: "AC" } })}
+        data={data}
+        onParams={vi.fn()}
+      />,
+    )
+    expect(screen.getByLabelText("Bus carrier")).toHaveValue("AC")
+    view.rerender(
+      <CapacityMapControls
+        params={capacityMapParams.parse({ query: { bus_carrier: "DC" } })}
+        data={data}
+        onParams={vi.fn()}
+      />,
+    )
+    expect(screen.getByLabelText("Bus carrier")).toHaveValue("DC")
+  })
+
+  it("keeps unfinished typing while the committed carrier is unchanged", async () => {
+    const params = capacityMapParams.parse({ query: { bus_carrier: "AC" } })
+    const view = render(<CapacityMapControls params={params} data={data} onParams={vi.fn()} />)
+    await userEvent.type(screen.getByLabelText("Bus carrier"), "x")
+    view.rerender(
+      <CapacityMapControls
+        params={capacityMapParams.parse({ query: { bus_carrier: "AC" } })}
+        data={data}
+        onParams={vi.fn()}
+      />,
+    )
+    expect(screen.getByLabelText("Bus carrier")).toHaveValue("ACx")
+  })
+
+  it("does not commit on the Enter that confirms an IME composition", () => {
+    const onParams = setup()
+    const input = screen.getByLabelText("Bus carrier")
+    fireEvent.change(input, { target: { value: "ＡＣ" } })
+    fireEvent.keyDown(input, { key: "Enter", isComposing: true })
+    expect(onParams).not.toHaveBeenCalled()
+    fireEvent.keyDown(input, { key: "Enter" })
+    expect(onParams).toHaveBeenLastCalledWith(
+      capacityMapParams.parse({ query: { bus_carrier: "ＡＣ" } }),
+    )
+  })
+
+  it("disables every control when told to", () => {
+    render(
+      <CapacityMapControls
+        params={capacityMapParams.parse({})}
+        data={data}
+        onParams={vi.fn()}
+        disabled
+      />,
+    )
+    expect(screen.getByRole("combobox", { name: "Metric" })).toBeDisabled()
+    expect(screen.getByLabelText("Bus carrier")).toBeDisabled()
+    expect(screen.getByRole("checkbox", { name: "Gas" })).toHaveAttribute("aria-disabled", "true")
+  })
+
+  it("focuses the bus carrier input when its label is clicked", async () => {
+    setup()
+    await userEvent.click(screen.getByText("Bus carrier"))
+    expect(screen.getByLabelText("Bus carrier")).toHaveFocus()
   })
 })

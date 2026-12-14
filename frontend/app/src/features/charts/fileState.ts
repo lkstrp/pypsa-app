@@ -1,4 +1,4 @@
-import type { DoorErrorBody } from "@/lib/api/workdir-download"
+import type { DoorErrorBody } from "@/lib/api/project-files"
 
 /** What a file's door state says, shared with the surfaces that show it outside a chart frame. */
 export function fileStateText(state: DoorErrorBody): string {

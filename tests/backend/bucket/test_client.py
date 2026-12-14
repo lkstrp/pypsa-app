@@ -17,6 +17,7 @@ from pypsa_app.backend.bucket.client import (
 from pypsa_app.backend.settings import Settings
 from tests.support import s3
 from tests.support.bucket import put_chunked
+from tests.support.settings import BUCKET_SETTINGS
 
 DIGEST = "a" * 64
 NAME = "store"
@@ -49,6 +50,9 @@ def test_from_settings_builds_bucket() -> None:
         store_bucket_name=NAME,
         store_bucket_access_key_id="k",
         store_bucket_secret_access_key="s",
+        base_url=BUCKET_SETTINGS["base_url"],
+        file_host_url=BUCKET_SETTINGS["file_host_url"],
+        file_host_keys=BUCKET_SETTINGS["file_host_keys"],
     )
     assert isinstance(Bucket.from_settings(s), Bucket)
 
@@ -67,6 +71,9 @@ def test_from_settings_raises_on_a_none_setting() -> None:
         store_bucket_name=NAME,
         store_bucket_access_key_id="k",
         store_bucket_secret_access_key="s",
+        base_url=BUCKET_SETTINGS["base_url"],
+        file_host_url=BUCKET_SETTINGS["file_host_url"],
+        file_host_keys=BUCKET_SETTINGS["file_host_keys"],
     )
     broken = s.model_copy(update={"store_bucket_name": None})
     with pytest.raises(RuntimeError, match="store_bucket_enabled"):

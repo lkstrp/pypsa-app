@@ -143,3 +143,40 @@ def test_uuid_pk_model_sorts_without_coercion(db: Session) -> None:
     """A regression guard for the UUID-vs-string hazard elsewhere in the app."""
     user = db.scalar(select(User).where(User.username == "alice"))
     assert isinstance(user.id, uuid.UUID)
+
+
+def test_paging_over_tied_sort_values_visits_every_row(engine_db: Session) -> None:
+    """Postgres orders tied rows freely per query unless a unique key breaks ties."""
+    for i in range(60):
+        engine_db.add(
+            User(username=f"tie{i}", role=UserRole.MEMBER, status=UserStatus.ACTIVE)
+        )
+    engine_db.commit()
+    tied = select(User).where(User.username.startswith("tie"))
+
+    seen = []
+    for offset in range(60):
+        query, _ = apply_pagination(
+            tied,
+            User,
+            PaginationParams(sort_by="role", offset=offset, limit=1),
+            session=engine_db,
+            allowed_sort_fields={"role"},
+        )
+        seen += [u.id for u in engine_db.scalars(query)]
+
+    assert len(seen) == 60
+    assert len(set(seen)) == 60
+
+
+@pytest.mark.parametrize("direction", ["asc", "desc"])
+def test_id_breaks_ties_in_the_sort_direction(db: Session, direction: str) -> None:
+    query, _ = apply_pagination(
+        select(User),
+        User,
+        PaginationParams(sort_by="role", sort_dir=direction),
+        session=db,
+        allowed_sort_fields={"role"},
+    )
+    d = direction.upper()
+    assert f"ORDER BY users.role {d}, users.id {d}" in str(query)

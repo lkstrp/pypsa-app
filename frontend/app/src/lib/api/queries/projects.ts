@@ -41,8 +41,8 @@ export const projectKeys = {
   root: () => ["project"] as const,
   detail: (id: string | undefined) => ["project", id] as const,
   contents: (id: string | undefined) => ["project", id, "contents"] as const,
-  workdir: (projectId: string | undefined, path: string) =>
-    ["project", projectId, "workdir", path] as const,
+  workdir: (projectId: string | undefined, path: string, at = "") =>
+    ["project", projectId, "workdir", path, ...(at ? [at] : [])] as const,
   /** The whole workdir tree of one project, every directory at once. */
   workdirRoot: (projectId: string) => ["project", projectId, "workdir"] as const,
   members: (id: string | undefined) => ["project", id, "members"] as const,
@@ -58,7 +58,11 @@ export const invalidateProjectLists = (qc: QueryClient) => {
 
 /** Filter value that scopes a network or run list to one project. */
 export const projectFilterQ = (projectId: string) =>
-  JSON.stringify({ type: "in", field: "project", values: [projectId] } satisfies FilterAst)
+  JSON.stringify({
+    type: "in",
+    field: "project",
+    values: [projectId],
+  } satisfies FilterAst)
 
 /**
  * Params for the consumers that only need names, such as recent projects and the
@@ -74,12 +78,21 @@ export const projectsQuery = (params: ProjectListParams = PROJECT_NAME_LOOKUP) =
   queryOptions({
     queryKey: projectKeys.list(params),
     queryFn: async ({ signal }) =>
-      unwrap(await api.GET("/api/v1/projects/", { signal, params: { query: params } })),
+      unwrap(
+        await api.GET("/api/v1/projects/", {
+          signal,
+          params: { query: params },
+        }),
+      ),
     staleTime: 60_000,
   })
 
 export function useProjects(params: ProjectListParams = PROJECT_NAME_LOOKUP, opts?: ReadOptions) {
-  return useQuery({ ...projectsQuery(params), placeholderData: keepPreviousData, ...opts })
+  return useQuery({
+    ...projectsQuery(params),
+    placeholderData: keepPreviousData,
+    ...opts,
+  })
 }
 
 export const projectQuery = (id: string | undefined) =>
@@ -121,14 +134,15 @@ export function useProjectContents(id: string | undefined, opts?: ReadOptions) {
   return useQuery({ ...query, ...gated(query, opts) })
 }
 
-export const workdirDirQuery = (projectId: string | undefined, path: string) =>
+/** `at` is "" for the current state, "v<N>" or "run:<id>". */
+export const projectFilesQuery = (projectId: string | undefined, path: string, at = "") =>
   queryOptions({
-    queryKey: projectKeys.workdir(projectId, path),
+    queryKey: projectKeys.workdir(projectId, path, at),
     queryFn: async ({ signal }) =>
       unwrap(
-        await api.GET("/api/v1/projects/{project_id}/workdir", {
+        await api.GET("/api/v1/projects/{project_id}/files", {
           signal,
-          params: { path: { project_id: projectId! }, query: { path } },
+          params: { path: { project_id: projectId! }, query: { path, at } },
         }),
       ),
     enabled: !!projectId,
@@ -149,7 +163,7 @@ export function useWorkdirDir(
   live = false,
   opts?: ReadOptions,
 ) {
-  const query = workdirDirQuery(projectId, path)
+  const query = projectFilesQuery(projectId, path)
   return useQuery({
     ...query,
     refetchInterval: workdirPollInterval(live),
@@ -183,7 +197,12 @@ export const browseDirectoryQuery = (path: string | undefined) =>
   queryOptions({
     queryKey: projectKeys.fsBrowse(path),
     queryFn: async ({ signal }) =>
-      unwrap(await api.GET("/api/v1/projects/browse", { signal, params: { query: { path } } })),
+      unwrap(
+        await api.GET("/api/v1/projects/browse", {
+          signal,
+          params: { query: { path } },
+        }),
+      ),
     staleTime: 0,
   })
 
@@ -193,7 +212,11 @@ export const browseDirectoryQuery = (path: string | undefined) =>
  */
 export function useBrowseDirectory(path: string | undefined, opts?: ReadOptions) {
   // Keeps the previous listing on screen while the next loads, so navigating doesn't blank the picker.
-  return useQuery({ ...browseDirectoryQuery(path), placeholderData: keepPreviousData, ...opts })
+  return useQuery({
+    ...browseDirectoryQuery(path),
+    placeholderData: keepPreviousData,
+    ...opts,
+  })
 }
 
 /**
@@ -210,7 +233,10 @@ export function useRegisterProject() {
     onSuccess: (project) => {
       invalidateProjectLists(qc)
       toast.success("Project registered", {
-        action: { label: "Open project", onClick: () => navigate(`/projects/${project.id}`) },
+        action: {
+          label: "Open project",
+          onClick: () => navigate(`/projects/${project.id}`),
+        },
       })
     },
     onError: showApiError,
@@ -231,7 +257,10 @@ export function useOpenNetworkFile() {
     onSuccess: (project) => {
       invalidateProjectLists(qc)
       toast.success("Network opened as a project", {
-        action: { label: "Open project", onClick: () => navigate(`/projects/${project.id}`) },
+        action: {
+          label: "Open project",
+          onClick: () => navigate(`/projects/${project.id}`),
+        },
       })
     },
     onError: showApiError,
@@ -270,7 +299,9 @@ export function useDeleteProject() {
   return useMutation({
     mutationFn: async (id: string) =>
       unwrap(
-        await api.DELETE("/api/v1/projects/{project_id}", { params: { path: { project_id: id } } }),
+        await api.DELETE("/api/v1/projects/{project_id}", {
+          params: { path: { project_id: id } },
+        }),
       ),
     onSuccess: (data, id) => {
       // The server knows whether this was a delete or an unregister, so the message comes from it.

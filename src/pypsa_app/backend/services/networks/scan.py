@@ -18,6 +18,11 @@ from pypsa_app.backend.services.runs.live import live_run
 from pypsa_app.backend.workdir import networks as workdir_networks
 from pypsa_app.backend.workdir import uploads as workdir_uploads
 from pypsa_app.backend.workdir.record import RECORD_FORMAT, network_name
+from pypsa_app.backend.workflows.profile import (
+    profile_for_project,
+    result_pattern,
+    run_folder,
+)
 
 if TYPE_CHECKING:
     from datetime import datetime
@@ -259,7 +264,17 @@ def scan(db: Session, project: Project, *, live: bool) -> NetworkListing:
         for r in found.records
         if r.path not in superseded and r.path not in orphans
     ]
-    entries = sorted([*ready, *pending, *uploads], key=lambda entry: entry.path)
+    profile = profile_for_project(project)
+    pattern = result_pattern(profile) if profile is not None else None
+    entries = sorted(
+        (
+            entry.model_copy(
+                update={"run_folder": run_folder(pattern, entry.source_path)}
+            )
+            for entry in (*ready, *pending, *uploads)
+        ),
+        key=lambda entry: entry.path,
+    )
     if live:
         return NetworkListing(entries=entries, sources=sources)
     return NetworkListing(

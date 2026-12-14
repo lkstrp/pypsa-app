@@ -1010,6 +1010,12 @@ class ChartLint(BaseModel):
     notes: list[str]
     facet: str | None
     panels: int
+    series_names: list[str] | None = Field(
+        default=None,
+        exclude_if=lambda v: v is None,
+        description="The names an `echarts` patch can match a series by; unset "
+        "where the chart does not say.",
+    )
 
 
 class ChartRenderResponse(BaseModel):

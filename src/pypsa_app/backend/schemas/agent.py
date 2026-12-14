@@ -253,7 +253,7 @@ class AgentSessionUpdate(BaseModel):
     here. A null ``name`` is a no-op; only a real value renames.
     """
 
-    name: str | None = Field(default=None, max_length=255)
+    name: str | None = Field(default=None, min_length=1, max_length=255, pattern=r"\S")
     model: str | None = Field(default=None, max_length=255)
 
 
@@ -341,12 +341,13 @@ class SessionStudyResponse(BaseModel):
     study: StudyView | None
 
 
-TabKind = Literal["network", "report", "run"]
+TabKind = Literal["network", "report", "run", "inputs"]
 
 
 class TabRef(BaseModel):
     kind: TabKind
-    # The tab's own id, a report uuid, a network record path or a run uuid.
+    # The tab's own id: a report uuid, a network record path, a run uuid or a
+    # run folder.
     id: str = Field(max_length=1024)
 
     @model_validator(mode="after")

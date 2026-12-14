@@ -120,7 +120,7 @@ repos:
     pass_filenames: false
   - id: oxfmt
     name: oxfmt
-    entry: frontend/app/node_modules/.bin/oxfmt --config frontend/app/.oxfmtrc.json frontend/app e2e
+    entry: frontend/app/node_modules/.bin/oxfmt --config frontend/app/.oxfmtrc.json frontend/app e2e '!e2e/fixtures/rich/*.html'
     language: system
     files: ^(frontend/app|e2e)/
     pass_filenames: false

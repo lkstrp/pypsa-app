@@ -332,12 +332,26 @@ async def test_a_title_error_is_logged_and_the_turn_stays_complete(
 
 
 async def test_a_turn_past_its_timeout_ends_in_error_with_the_timeout_failure(
-    ready: Session, log: MemorySessionLog
+    ready: Session, log: MemorySessionLog, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    settings_override(mode="server", agent_turn_timeout=1)
+    # A wall-clock timeout races the setup before the first chunk on slow runners,
+    # so the turn timeout is long and fired by hand once text has streamed.
+    settings_override(mode="server", agent_turn_timeout=600)
+    turn_timeouts: list[asyncio.Timeout] = []
+    real_timeout = asyncio.timeout
+
+    def recording_timeout(delay: float | None) -> asyncio.Timeout:
+        cm = real_timeout(delay)
+        if delay == 600:
+            turn_timeouts.append(cm)
+        return cm
+
+    monkeypatch.setattr(turn_job.asyncio, "timeout", recording_timeout)
     reply = _enqueue(ready, "!hold 30")
 
     async with _worker(log):
+        await _streaming_text(log, reply)
+        turn_timeouts[0].reschedule(asyncio.get_running_loop().time())
         row = await _settled(reply.id)
 
     assert row.status == MessageStatus.ERROR

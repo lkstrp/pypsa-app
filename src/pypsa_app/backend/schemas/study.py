@@ -161,10 +161,15 @@ class ConfigChange(_Strict):
 
 
 class Bundle(_Strict):
-    """The full contract a run executes: config changes onto the model's base config."""
+    """The full contract a run executes: config changes onto the model's base config.
+
+    `reference` names a registered run. Its config is folded between the base
+    config and the changes, so the run differs from it only by what is stated here.
+    """
 
     model: str = Field(min_length=1)
     version_anchor: VersionAnchor
+    reference: str | None = Field(default=None, min_length=1)
     invocation: Invocation | None = None
     trigger: Trigger | None = None
     changes: list[ConfigChange] = Field(min_length=1)

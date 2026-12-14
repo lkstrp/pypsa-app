@@ -1,9 +1,10 @@
 """Snapshots: versioned file sets of a project's workdir, held as pointer rows."""
 
 import uuid
+from bisect import bisect_left
+from collections import defaultdict, deque
 from collections.abc import Mapping, Sequence
 from datetime import datetime
-from posixpath import normpath
 
 from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
@@ -42,12 +43,13 @@ from pypsa_app.backend.services.store.pending import claim_digests, clear_pendin
 from pypsa_app.backend.services.store.tier import BlobTier
 from runner.plugin.pypsa_app_snapshot.rules import (
     climbs_after_name,
-    holds_excluded,
-    is_excluded,
     link_destination,
+    path_problem,
 )
 
 MAX_SNAPSHOT_FILES = 100_000
+# Links followed to resolve one destination, as the walk bounds them.
+_MAX_HOPS = 40
 
 _Row = SnapshotFile | SnapshotEntry
 _RowKey = tuple[str, str, str | int | None, str | int | None, int | None, int | None]
@@ -61,17 +63,9 @@ class SnapshotConflictError(ConflictError):
 
 
 def _check_path(path: str) -> None:
-    if (
-        not path
-        or path.startswith("/")
-        or "\\" in path
-        or normpath(path) != path
-        or {".", ".."} & set(path.split("/"))
-    ):
-        msg = f"invalid snapshot path {path!r}"
-        raise UnprocessableError(msg)
-    if is_excluded(path) or holds_excluded(path):
-        msg = f"excluded snapshot path {path!r}"
+    problem = path_problem(path)
+    if problem is not None:
+        msg = f"{problem} snapshot path {path!r}"
         raise UnprocessableError(msg)
 
 
@@ -155,6 +149,13 @@ def _key(r: _Row) -> _RowKey:
     return (r.path, r.kind, r.target, None, r.mtime_ns, r.mode)
 
 
+def _cmp_key(r: _Row) -> tuple[object, ...]:
+    """`_key` for a file, a folder or link leaves out its mtime."""
+    if isinstance(r, SnapshotFile):
+        return _key(r)
+    return (r.path, r.kind, r.mode, r.target)
+
+
 def _content(r: _Row | None) -> _ContentKey | None:
     """What a row holds, without its mtime."""
     if r is None:
@@ -235,8 +236,8 @@ def _same(db: Session, snapshot: StoreSnapshot, body: SnapshotPublish) -> bool:
     )
     if (files or 0) + (entries or 0) != len(_proposed(body)):
         return False
-    return {_key(r) for r in _all_rows(db, snapshot).values()} == {
-        _key(r) for r in _proposed(body)
+    return {_cmp_key(r) for r in _all_rows(db, snapshot).values()} == {
+        _cmp_key(r) for r in _proposed(body)
     }
 
 
@@ -403,7 +404,7 @@ def _write_snapshot(  # noqa: PLR0913 one writer for both commit paths
         for e in entries
     )
     project.snapshot_version = version
-    _mark_published(db, project.id, body.run_id)
+    _mark_published(db, project.id, body.run_id, conflicts or [])
     clear_pending(db, [*(f.hash for f in files), git.bundle_hash], body.run_id)
     try:
         db.flush()
@@ -415,15 +416,19 @@ def _write_snapshot(  # noqa: PLR0913 one writer for both commit paths
 
 
 def _mark_published(
-    db: Session, project_id: uuid.UUID, run_id: uuid.UUID | None
+    db: Session,
+    project_id: uuid.UUID,
+    run_id: uuid.UUID | None,
+    conflicts: list[str],
 ) -> None:
-    """Flag ``run_id`` published, only when it belongs to ``project_id``."""
+    """Flag ``run_id`` published and keep its ``conflicts``, only when it belongs
+    to ``project_id``."""
     if run_id is None:
         return
     db.execute(
         update(Run)
         .where(Run.id == run_id, Run.project_id == project_id)
-        .values(published=True)
+        .values(published=True, publish_conflicts=conflicts)
     )
 
 
@@ -467,13 +472,129 @@ def _merge(
             merged[path] = row
     _resolve_subtrees(merged, from_run, conflicts)
     # A folder holding a merged path is no longer empty.
-    parents = {parent for path in merged for parent in _parents(path)}
+    paths = sorted(merged)
     merged = {
         path: row
         for path, row in merged.items()
-        if not (_is_dir(row) and path in parents)
+        if not (_is_dir(row) and _has_below(paths, path))
     }
+    _drop_dangling(merged, conflicts)
     return merged, sorted(conflicts)
+
+
+def _check_held(held: list[str]) -> None:
+    _check_count(len(held))
+    for path in held:
+        _check_path(path)
+
+
+def _hold(
+    proposal: dict[str, _Row],
+    base: dict[str, _Row],
+    held: list[str],
+) -> tuple[dict[str, _Row], dict[str, _Row]]:
+    """`proposal` with the base's rows at and under each held path in place of its
+    own, so the merge reads those paths as unchanged by the run, and those rows.
+
+    A proposed file or link above a held row yields to it, as the held subtree is
+    the hub's, and the composed tree is checked again.
+    """
+    if not held:
+        return proposal, {}
+    held_set = set(held)
+
+    def is_held(path: str) -> bool:
+        return path in held_set or any(a in held_set for a in _parents(path))
+
+    from_base = {path: row for path, row in base.items() if is_held(path)}
+    above = {a for path in from_base for a in _parents(path)}
+    kept = {
+        path: row
+        for path, row in proposal.items()
+        if not is_held(path) and (path not in above or _is_dir(row))
+    }
+    rows = kept | from_base
+    _check_files(
+        [r for r in rows.values() if isinstance(r, SnapshotFile)],
+        [r for r in rows.values() if isinstance(r, SnapshotEntry)],
+    )
+    return rows, from_base
+
+
+def _kept_blobs(rows: dict[str, _Row], earlier: dict[str, _Row]) -> dict[str, int]:
+    """The blobs of the `earlier` rows that `rows` keeps at their path: an earlier
+    snapshot committed them, so their blobs were checked then."""
+    return {
+        f.hash: f.size
+        for path, f in rows.items()
+        if isinstance(f, SnapshotFile) and earlier.get(path) is f
+    }
+
+
+def _has_below(sorted_paths: list[str], path: str) -> bool:
+    """Whether a path lies under `path`."""
+    prefix = path + "/"
+    i = bisect_left(sorted_paths, prefix)
+    return i < len(sorted_paths) and sorted_paths[i].startswith(prefix)
+
+
+def _drop_dangling(merged: dict[str, _Row], conflicts: set[str]) -> None:
+    """Drop links whose destination the merge left out, and list them.
+
+    A destination beneath a link resolves through that link's own destination. A
+    drop can leave another link dangling, so each drop rechecks only the links it
+    can affect: those whose resolution passed through the dropped path, and those
+    aiming at a folder the drop left empty.
+    """
+    dests = {
+        path: link_destination(path, row.target or "")
+        for path, row in merged.items()
+        if isinstance(row, SnapshotEntry) and row.kind == "link"
+    }
+    below: dict[str, int] = defaultdict(int)
+    for path in merged:
+        for a in _parents(path):
+            below[a] += 1
+
+    def resolve(path: str) -> tuple[bool, list[str]]:
+        """Whether link `path` has a destination, and the paths that decide it."""
+        dest = dests[path]
+        seen: list[str] = []
+        for _ in range(_MAX_HOPS):
+            if dest is None:
+                return False, seen
+            seen.append(dest)
+            # Only a link above `dest` can drop and take `dest` with it, so only the
+            # followed one is watched: indexing every ancestor costs memory
+            # quadratic in the target's depth.
+            link = next((a for a in _parents(dest) if a in dests), None)
+            if link is None:
+                return dest in merged or below[dest] > 0, seen
+            seen.append(link)
+            if link not in merged:
+                return False, seen
+            rest, nxt = dest[len(link) + 1 :], dests[link]
+            dest = None if nxt is None else f"{nxt}/{rest}"
+        # A loop of links is left to the reader, as a link to a link is.
+        return True, seen
+
+    watch: dict[str, list[str]] = defaultdict(list)
+    for path in dests:
+        for key in resolve(path)[1]:
+            watch[key].append(path)
+
+    queue = deque(dests)
+    while queue:
+        path = queue.popleft()
+        if path not in merged or resolve(path)[0]:
+            continue
+        del merged[path]
+        conflicts.add(path)
+        queue.extend(watch[path])
+        for a in _parents(path):
+            below[a] -= 1
+            if below[a] == 0:
+                queue.extend(watch[a])
 
 
 def _resolve_subtrees(
@@ -553,6 +674,51 @@ def _check_run_may_propose(
         raise ForbiddenError(msg)
 
 
+def _replay(
+    db: Session,
+    project_id: uuid.UUID,
+    run_id: uuid.UUID,
+    *,
+    base_version: int,
+    current_version: int,
+) -> SnapshotPublished | None:
+    """Answer a proposal the run already settled: by its version, or, when it
+    wrote none, by the conflicts kept on the run row.
+
+    A replay that wrote none answers ``merged`` when the hub moved past its base:
+    the original answer while the hub stands still, and a merge once it has moved,
+    so a publisher never takes the current version for its own tree.
+    """
+    snapshot = db.scalar(
+        select(StoreSnapshot).where(
+            StoreSnapshot.project_id == project_id, StoreSnapshot.run_id == run_id
+        )
+    )
+    if snapshot is not None:
+        _mark_published(db, project_id, run_id, list(snapshot.conflicts))
+        db.commit()
+        return SnapshotPublished(
+            version=snapshot.version,
+            written=False,
+            merged=snapshot.base_version != snapshot.version - 1,
+            conflicts=list(snapshot.conflicts),
+        )
+    run = db.scalar(select(Run).where(Run.id == run_id, Run.project_id == project_id))
+    if (
+        run is None
+        or run.status in (RunStatus.QUEUED, RunStatus.RUNNING)
+        or run.published is not True
+        or run.publish_conflicts is None
+    ):
+        return None
+    return SnapshotPublished(
+        version=current_version,
+        written=False,
+        merged=base_version != current_version,
+        conflicts=list(run.publish_conflicts),
+    )
+
+
 def commit_proposal(
     db: Session,
     tier: BlobTier,
@@ -574,6 +740,7 @@ def commit_proposal(
         msg = "commit_proposal needs a base_version"
         raise UnprocessableError(msg)
     _check_files(body.files, body.entries)
+    _check_held(body.held)
     project = lock_project(db, project_id)
     current_version = project.snapshot_version or 0
     base_version = body.base_version
@@ -593,21 +760,15 @@ def commit_proposal(
             raise ForbiddenError(msg)
 
     if body.run_id is not None:
-        replay = db.scalar(
-            select(StoreSnapshot).where(
-                StoreSnapshot.project_id == project_id,
-                StoreSnapshot.run_id == body.run_id,
-            )
+        answer = _replay(
+            db,
+            project_id,
+            body.run_id,
+            base_version=base_version,
+            current_version=current_version,
         )
-        if replay is not None:
-            _mark_published(db, project_id, body.run_id)
-            db.commit()
-            return SnapshotPublished(
-                version=replay.version,
-                written=False,
-                merged=replay.base_version != replay.version - 1,
-                conflicts=list(replay.conflicts),
-            )
+        if answer is not None:
+            return answer
 
     _check_count(len(_proposed(body)))
     if caller_run_id is not None:
@@ -620,36 +781,34 @@ def commit_proposal(
     merged = base_version != current_version
     git: SnapshotPublish | StoreSnapshot
     if not merged:
-        rows = proposal
+        rows, held_rows = _hold(proposal, current_rows, body.held)
         git = body
     else:
         base_rows = {} if base_header is None else _all_rows(db, base_header)
+        proposal, held_rows = _hold(proposal, base_rows, body.held)
         rows, conflicts = _merge(base_rows, current_rows, proposal)
-        # Rows kept from the current snapshot were checked when it committed.
-        site_held = {
-            **site_held,
-            **{
-                f.hash: f.size
-                for path, f in rows.items()
-                if isinstance(f, SnapshotFile) and current_rows.get(path) is f
-            },
-        }
         keep_current = (
             latest is not None
             and (None if base_header is None else base_header.refs_digest)
             == body.refs_digest
         )
         git = latest if keep_current and latest is not None else body
+    site_held = {
+        **site_held,
+        **_kept_blobs(rows, held_rows),
+        **_kept_blobs(rows, current_rows),
+    }
     _check_count(len(rows))
 
     if latest is not None and (
-        {_key(f) for f in rows.values()} == {_key(f) for f in current_rows.values()}
+        {_cmp_key(f) for f in rows.values()}
+        == {_cmp_key(f) for f in current_rows.values()}
         and git.refs_digest == latest.refs_digest
         and git.bundle_hash == latest.bundle_hash
         and git.origin_url == latest.origin_url
         and git.pinned_ref == latest.pinned_ref
     ):
-        _mark_published(db, project_id, body.run_id)
+        _mark_published(db, project_id, body.run_id, conflicts)
         db.commit()
         return SnapshotPublished(
             version=current_version, written=False, merged=merged, conflicts=conflicts
@@ -700,6 +859,48 @@ def read_snapshot(
     )
 
 
+def snapshot_by_version(
+    db: Session, project_id: uuid.UUID, version: int
+) -> StoreSnapshot | None:
+    return _header(db, project_id, version)
+
+
+def run_snapshot(db: Session, run: Run) -> StoreSnapshot | None:
+    """The newest snapshot the run produced, None when it has none."""
+    return db.scalar(
+        select(StoreSnapshot)
+        .where(StoreSnapshot.run_id == run.id)
+        .order_by(StoreSnapshot.version.desc())
+        .limit(1)
+    )
+
+
+def snapshot_file(
+    db: Session, snapshot_id: uuid.UUID, path: str
+) -> StorePointer | None:
+    """One file row of a snapshot, via `uq_store_pointers_snapshot_path`."""
+    return db.scalar(
+        select(StorePointer).where(
+            StorePointer.namespace == StoreNamespace.SNAPSHOT,
+            StorePointer.snapshot_id == snapshot_id,
+            StorePointer.key == path,
+        )
+    )
+
+
+def snapshot_files_under(
+    db: Session, snapshot_id: uuid.UUID, prefix: str
+) -> list[StorePointer]:
+    """The file rows of a snapshot beneath a directory, `""` for all, by path."""
+    query = select(StorePointer).where(
+        StorePointer.namespace == StoreNamespace.SNAPSHOT,
+        StorePointer.snapshot_id == snapshot_id,
+    )
+    if prefix:
+        query = query.where(StorePointer.key.startswith(prefix + "/", autoescape=True))
+    return list(db.scalars(query.order_by(StorePointer.key)))
+
+
 def current_files(db: Session, project_id: uuid.UUID) -> dict[str, SnapshotFile]:
     """The files of the current snapshot by path, empty before the first."""
     try:
@@ -709,4 +910,13 @@ def current_files(db: Session, project_id: uuid.UUID) -> dict[str, SnapshotFile]
     return {f.path: f for f in files}
 
 
-__all__ = ["commit_proposal", "current_files", "publish_snapshot", "read_snapshot"]
+__all__ = [
+    "commit_proposal",
+    "current_files",
+    "publish_snapshot",
+    "read_snapshot",
+    "run_snapshot",
+    "snapshot_by_version",
+    "snapshot_file",
+    "snapshot_files_under",
+]

@@ -13,7 +13,8 @@ every monitor tick and during the busy poll, and a row settled by anyone else al
 the job. ``WorkerStopping`` leaves the job live and the row untouched for the adopting
 worker, which resumes at ``monitor`` from the app-side console offset. A stop the
 backend never confirms is handed to a ``stop`` job, which keeps cancelling and metering
-the job after the row settles.
+the job after the row settles, and a final usage sample a confirmed stop fails to take
+is handed to a ``meter`` job, which retries it.
 """
 
 from __future__ import annotations
@@ -29,7 +30,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from enum import Enum, auto
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 from sqlalchemy import func, select, update
 
@@ -105,10 +106,6 @@ LAUNCH_ATTEMPTS = 3
 
 # Bytes requested per tail call, a chunk this long may be only part of the backlog.
 TAIL_LIMIT = 65536
-
-# Consecutive `UnavailableError`s `monitor` tolerates before giving up on the job
-# as unreachable, about 4 minutes at the default interval.
-_MAX_CONSECUTIVE_MONITOR_ERRORS = 120
 
 
 class RunNotFoundError(RuntimeError):
@@ -383,16 +380,25 @@ async def launch(
 
     A `BackendBusyError` keeps the run QUEUED and polling until it is admitted, settled
     or cancelled. An `UnavailableError` is retried `LAUNCH_ATTEMPTS` times before it
-    propagates.
+    propagates. The stamp is that of the first attempt that may have created the VM:
+    a lost reply may hide a spawned VM, so an `UnavailableError` keeps it, while a
+    `BackendBusyError` created nothing and resets it. The billed span therefore
+    includes, for up to `LAUNCH_ATTEMPTS` failed creates, the full elapsed time of
+    each failed request, its `launch_retry_seconds` sleep and the `ensure_env`
+    re-check that follows it. That time has no fixed bound: the exec host's read
+    timeout applies per read, not per request, and `ensure_env` has none.
     """
     retries = 0
+    launched_at: datetime | None = None
     while True:
         try:
             # Ahead of `create` so an install of minutes stays out of the billed span.
             await backend.ensure_env(str(spec.workdir))
-            launched_at = timing.now()
+            if launched_at is None:
+                launched_at = timing.now()
             status, created = await backend.create(str(spec.run_id), _job_create(spec))
         except BackendBusyError as exc:
+            launched_at = None
             if (stop := _stop_requested(spec.run_id)) is not None:
                 raise stop from exc
             await timing.sleep(timing.busy_poll_seconds)
@@ -505,7 +511,7 @@ async def monitor(
     once and gives it `timing.settled_exit_timeout` to exit.
 
     An `UnavailableError` is retried in place, even once the job has exited, so the
-    final drain is not dropped. Past `_MAX_CONSECUTIVE_MONITOR_ERRORS` in a row it
+    final drain is not dropped. Past `timing.max_monitor_errors` in a row it
     raises `_BackendUnreachableError`. The console drain is persisted before the events
     drain, so a transient events error never re-fetches it. An events header with
     another schema version stops the events drain for the rest of the run.
@@ -519,6 +525,9 @@ async def monitor(
     while True:
         try:
             status = await backend.status(str(spec.run_id), str(spec.workdir))
+            if status.state == "exited":
+                # Stamped before the drains, so a drain retry never moves it later.
+                _commit_stop(spec, timing)
             console_text, console_offset = await _drain(
                 backend, spec, "console", console_offset
             )
@@ -533,7 +542,7 @@ async def monitor(
             # Any other `DomainError` (`NotFoundError` included) propagates, only an
             # `UnavailableError` is retried in place.
             consecutive_errors += 1
-            if consecutive_errors >= _MAX_CONSECUTIVE_MONITOR_ERRORS:
+            if consecutive_errors >= timing.max_monitor_errors:
                 raise _BackendUnreachableError from exc
             if stop_deadline is not None and timing.monotonic() >= stop_deadline:
                 return MonitorResult(
@@ -575,7 +584,7 @@ async def monitor(
             and status.state != "exited"
             and stop_deadline is None
         ):
-            stop_confirmed = await _best_effort_cancel(spec, backend)
+            stop_confirmed = await _cancel_and_stamp(spec, backend, timing)
             stop_deadline = timing.monotonic() + timing.settled_exit_timeout
         if status.state == "exited":
             return MonitorResult(
@@ -633,6 +642,27 @@ def _stamp_stop(db: Session, run: Run, timing: Timing) -> None:
     db.refresh(run, ["stopped_at"])
 
 
+def _commit_stop(spec: RunSpec, timing: Timing) -> None:
+    """Stamp and commit the stop of a run in its own session."""
+    with new_session() as db:
+        run = db.get(Run, spec.run_id)
+        if run is None:
+            msg = f"run {spec.run_id} vanished mid-monitor"
+            raise RunNotFoundError(msg)
+        _stamp_stop(db, run, timing)
+        db.commit()
+
+
+async def _cancel_and_stamp(
+    spec: RunSpec, backend: ComputeBackend, timing: Timing
+) -> bool:
+    """Ask the job to stop, fixing the billing cutoff once the stop is confirmed."""
+    confirmed = await _best_effort_cancel(spec, backend)
+    if confirmed:
+        _commit_stop(spec, timing)
+    return confirmed
+
+
 async def _meter_tick(
     db: Session,
     run: Run,
@@ -654,8 +684,13 @@ async def _meter_tick(
     meter.last_usage = now
     await _record_usage(db, run, backend, spec, timing=timing)
     db.commit()
+    await _enforce_wallet(db, run, meter.soft_warning)
+
+
+async def _enforce_wallet(db: Session, run: Run, warning: SoftWarning) -> None:
+    """Settle the user's runs once a committed sample overdraws a hard wallet."""
     if settings.billing_enabled and run.user_id is not None:
-        for settled in enforce_wallet(db, run.user_id, meter.soft_warning):
+        for settled in enforce_wallet(db, run.user_id, warning):
             await stop_job(settled.run_id)
             if settled.callback is not None:
                 send_pending(settled.callback)
@@ -670,8 +705,9 @@ async def _record_usage(
     timing: Timing,
     final: bool = False,
 ) -> bool:
-    """Meter the job's cumulative usage into `db`, False on a backend error, which is
-    only logged."""
+    """Meter the job's cumulative usage into `db`, False when the backend could not
+    report it, the error logged.
+    """
     if run_meter(run.backend) is Meter.COMPUTE:
         try:
             samples = await backend.usage(
@@ -686,6 +722,14 @@ async def _record_usage(
         samples = vm_usage(run, timing.now())
     record_run_samples(db, run, samples)
     return True
+
+
+def _hand_over_meter(db: Session, run_id: uuid.UUID) -> None:
+    """Open a `meter` job that retries the final sample until the backend reports it,
+    since the run settles terminal and nothing else meters it then. The caller commits.
+    """
+    jobs.enqueue(db, "meter", run_id, group_key=f"run:{run_id}", wake=True)
+    logger.warning("Run %s settles with its final usage sample missing", run_id)
 
 
 def _stop_requested(run_id: uuid.UUID) -> RuntimeError | None:
@@ -853,7 +897,10 @@ def _ending_for(  # noqa: PLR0911 one flat mapping table, one return per ending
     if isinstance(exc, NotFoundError):
         return _Outcome(RunStatus.CRASHED, reason=REASON_JOB_UNKNOWN)
     if isinstance(exc, _BackendUnreachableError):
-        return _Outcome(RunStatus.CRASHED, reason=REASON_BACKEND_UNREACHABLE)
+        # The epilogue cancels before it stamps, so a host still down leaves no cutoff.
+        return _Outcome(
+            RunStatus.CRASHED, reason=REASON_BACKEND_UNREACHABLE, stop_job=True
+        )
     stop_job = may_be_live
     if not isinstance(exc, Exception):
         return _Outcome(RunStatus.CANCELLED, stop_job=stop_job)
@@ -891,10 +938,13 @@ def _convert_outputs(spec: RunSpec) -> None:
         )
 
 
-async def _deliver_proposal(spec: RunSpec, backend: ComputeBackend) -> ProposalState:
+async def _deliver_proposal(
+    spec: RunSpec, backend: ComputeBackend
+) -> ProposalState | Literal["held"]:
     """Deliver the site's proposal and settle the hub's view of a delivered one.
 
-    Any error reads as pending, so the `proposal` job retries it.
+    Any error reads as pending, so the `proposal` job retries it. A delivered proposal
+    whose sync is held reads as held, so the `proposal` job settles it later.
     """
     try:
         state = await backend.deliver_proposal(str(spec.run_id), str(spec.workdir))
@@ -905,7 +955,8 @@ async def _deliver_proposal(spec: RunSpec, backend: ComputeBackend) -> ProposalS
         return "pending"
     if state == "delivered":
         try:
-            await asyncio.to_thread(settle_run_version, spec.run_id)
+            if not await asyncio.to_thread(settle_run_version, spec.run_id):
+                return "held"
         except Exception:
             logger.warning(
                 "Settling run %s's version failed", spec.run_id, exc_info=True
@@ -925,7 +976,7 @@ async def finalize(
     settle: a store-mode run delivers its site's proposal, any other converts the
     networks in the hub workdir.
     """
-    proposal: ProposalState | None = None
+    proposal: ProposalState | Literal["held"] | None = None
     if outcome.settle_outputs and spec.store_mode:
         proposal = await _deliver_proposal(spec, backend)
     elif outcome.settle_outputs:
@@ -943,6 +994,9 @@ async def finalize(
                 reason=outcome.reason,
                 exit_code=outcome.exit_code,
                 backfill_started=outcome.from_job,
+                # A pending proposal or a held sync leaves the run's networks off the
+                # hub, so the `proposal` job settles the study once they land.
+                settle=proposal not in ("pending", "held"),
             )
             if (
                 outcome.telemetry_missing is not None
@@ -953,8 +1007,9 @@ async def finalize(
             # changed all the same.
             if not spec.store_mode:
                 request_publish(db, run.project_id, cause="run", run_id=spec.run_id)
-            elif proposal == "pending":
-                run.published = False
+            elif proposal in ("pending", "held"):
+                if proposal == "pending":
+                    run.published = False
                 jobs.enqueue(
                     db,
                     "proposal",
@@ -997,6 +1052,7 @@ async def _epilogue(
     if outcome.ending is not _Ending.SETTLE:
         return None
     stopped = not outcome.stop_job or await _best_effort_cancel(spec, backend)
+    sampled = True
     # Before `finalize`, whose output settling and teardown outlive what the final
     # sample reads.
     with new_session() as db:
@@ -1007,7 +1063,7 @@ async def _epilogue(
             if stopped:
                 _stamp_stop(db, run, timing)
             try:
-                await _record_usage(
+                sampled = await _record_usage(
                     db,
                     run,
                     backend,
@@ -1015,9 +1071,9 @@ async def _epilogue(
                     timing=timing,
                     final=True,
                 )
-            except WorkerStopping:
-                # A row settled elsewhere is skipped on adoption, so the stop job
-                # must commit before the stop propagates.
+            except (WorkerStopping, asyncio.CancelledError):
+                # SIGTERM surfaces as CancelledError, and a row settled elsewhere is
+                # skipped on adoption, so the stop job must commit first.
                 if not stopped:
                     db.rollback()
                     with stop_deferred():
@@ -1026,6 +1082,8 @@ async def _epilogue(
                 raise
         if not stopped:
             _hand_over_stop(db, spec.run_id)
+        elif not sampled:
+            _hand_over_meter(db, spec.run_id)
         db.commit()
         if outcome.status is RunStatus.CANCELLED and outcome.reason is None:
             job = jobs.open_job(db, "run", spec.run_id)

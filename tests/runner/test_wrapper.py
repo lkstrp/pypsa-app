@@ -844,6 +844,13 @@ class TestSiteStepScript:
     def test_the_ssh_courier_matches_its_golden(self):
         assert self._ssh() == (GOLDEN / "wrapper_site_store_ssh.sh").read_text()
 
+    def test_the_tmpdir_outlives_every_pixi_call(self):
+        # pixi activation writes a temp file under $TMPDIR, so the propose
+        # after snakemake fails once the run's TMPDIR is gone.
+        for script in (self._ssh(), self._site()):
+            removed = script.index('rm -rf "$TMPDIR"')
+            assert script.rindex("/opt/pixi") < removed
+
     def test_the_ssh_courier_has_no_host_token_or_proposal_script(self):
         script = self._ssh()
         assert "--host" not in script

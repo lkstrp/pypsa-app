@@ -76,8 +76,8 @@ what you asked and sends the whole chart again. It can set:
 - **Reference lines**: horizontal or vertical lines at a value, with an optional label, on the
   cartesian forms that allow them.
 - **Small tweaks**: anything else the chart library exposes within a fixed allow list is merged
-  over the drawn chart. A tweak outside the list is refused by the assistant and ignored in a
-  report.
+  over the drawn chart. A tweak outside the list, or one that names a series the chart does not
+  draw, is refused by the assistant and ignored in a report.
 
 ## Maps
 

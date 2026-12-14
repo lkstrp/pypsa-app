@@ -23,7 +23,7 @@ __all__ = [
     "ScopeKind",
 ]
 
-type ScopeKind = Literal["network", "run", "compare"]
+type ScopeKind = Literal["network", "run", "compare", "inputs"]
 type FigureOrigin = Literal["catalogue", "asked", "adjusted", "added"]
 
 

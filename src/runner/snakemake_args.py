@@ -10,8 +10,9 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
 
-# Each of these is argparse nargs="+" with a per-key dict update, so the last
-# value for a key wins across repeated occurrences.
+# Each of these is argparse nargs="+" parsed into a dict. Snakemake 9.27
+# replaces the whole family on a later occurrence, so `render` emits one merged
+# flag per family.
 STICKY_FLAGS: tuple[str, ...] = (
     "--set-resources",
     "--set-threads",
@@ -55,7 +56,6 @@ _SPELLINGS = {
     **{f: f for f in (*STICKY_FLAGS, *DENIED_FLAGS, *RESERVED_FLAGS)},
     **_ALIASES,
 }
-_STICKY_SPELLINGS = tuple(s for s, f in _SPELLINGS.items() if f in STICKY_FLAGS)
 _LONG_SPELLINGS = tuple(s for s in _SPELLINGS if s.startswith("--"))
 # Snakemake's zero-argument short options, which argparse lets a cluster chain.
 _SHORT_SWITCHES = frozenset("hntkfFlSDvpa")
@@ -98,16 +98,6 @@ class SnakemakeArgs:
     positionals: tuple[str, ...] = ()
 
 
-def _match(token: str, names: Sequence[str]) -> tuple[str, str | None] | None:
-    """Return `(name, inline_value)` when `token` is exactly a name or `name=value`."""
-    for name in names:
-        if token == name:
-            return name, None
-        if token.startswith(name + "="):
-            return name, token[len(name) + 1 :]
-    return None
-
-
 def _resolve(token: str) -> tuple[str, ...]:
     """Return the canonical flags `token` may name.
 
@@ -140,6 +130,26 @@ def _listed(token: str, tier: Sequence[str]) -> str | None:
     return next((flag for flag in tier if flag in named), None)
 
 
+def _sticky(arg: str) -> tuple[str, str | None] | None:
+    """Return `(canonical_flag, inline_value)` when `arg` opens a sticky family.
+
+    A long arg counts when it names exactly one flag, abbreviations included,
+    as snakemake's argparse reads them. An ambiguous prefix stays opaque.
+    """
+    if arg.startswith("--"):
+        named = _resolve(arg)
+        if len(named) != 1 or named[0] not in STICKY_FLAGS:
+            return None
+        _, sep, inline = arg.partition("=")
+        return named[0], inline if sep else None
+    if arg == "-C":
+        return "--config", None
+    if arg.startswith("-C"):
+        # `-C=v` and argparse's attached short form `-Ck=v` are `--config`.
+        return "--config", arg[3:] if arg.startswith("-C=") else arg[2:]
+    return None
+
+
 def _split(flag: str, value: str) -> tuple[str, str]:
     key, sep, val = value.partition("=")
     if not sep:
@@ -163,16 +173,11 @@ def parse(args: Sequence[str] | None) -> SnakemakeArgs:
         denied = _listed(arg, DENIED_FLAGS)
         if denied:
             raise DeniedFlagError(denied, arg)
-        if arg.startswith("-C") and arg != "-C" and not arg.startswith("-C="):
-            # argparse's attached short form, `-Ck=v` is `--config k=v`.
-            hit: tuple[str, str | None] | None = ("-C", arg[2:])
-        else:
-            hit = _match(arg, _STICKY_SPELLINGS)
+        hit = _sticky(arg)
         if hit is None:
             tail.append(arg)
             continue
-        name, inline = hit
-        flag = _ALIASES.get(name, name)
+        flag, inline = hit
         if inline is not None:
             values = [inline]
         else:

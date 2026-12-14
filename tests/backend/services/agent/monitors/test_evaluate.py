@@ -805,3 +805,39 @@ def test_a_pass_without_verify_networks_fires_at_once(db: Session) -> None:
     db.refresh(monitor)
     assert monitor.state == MonitorState.FIRED
     assert "records" not in monitor.outcome
+
+
+def test_a_pass_rewritten_before_delivery_still_gets_its_records(
+    db: Session,
+) -> None:
+    from pypsa_app.backend.models import StudyRun
+
+    monitor, converting = _delivery_monitor(
+        db, {"a.nc": "converting"}, verdict="infra-error"
+    )
+    evaluate_armed(listing=converting)
+    db.refresh(monitor)
+    assert monitor.state == MonitorState.FIRED
+    assert "records" not in monitor.outcome
+    # Settlement rewrites the provisional verdict to a pass before delivery.
+    row = db.get(StudyRun, monitor.subject_id)
+    row.verdict = "pass"
+    row.settled_at = datetime.now(UTC).replace(tzinfo=None)
+    db.commit()
+
+    wakes = monitors_module.pending_wakes(db, monitor.session_id)
+    resume_module._stamp_and_note(db, wakes.settled, wakes.early, uuid.uuid4())
+    db.commit()
+
+    entries = converting(db, None)
+    for e in entries:
+        e.state = "ready"
+        e.run_id = monitor.subject_id
+    evaluate_armed(listing=lambda *_: entries)
+    evaluate_armed(listing=lambda *_: entries)
+    db.refresh(monitor)
+    assert (monitor.outcome or {}).get("records"), (
+        "the pass went out without its verify records and is never re-evaluated: "
+        f"state={monitor.state}, outcome={monitor.outcome}, "
+        f"watermark={monitor.settled_at}, verdict_at={row.settled_at}"
+    )

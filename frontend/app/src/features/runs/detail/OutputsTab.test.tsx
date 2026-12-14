@@ -51,7 +51,14 @@ function routeAll() {
       },
     ],
   })
-  http.route(`/api/v1/projects/${PROJECT_ID}/workdir`, { path: "", entries: [], stale: false })
+  http.route(`/api/v1/projects/${PROJECT_ID}/files`, {
+    path: "",
+    at: "",
+    entries: [],
+    stale: false,
+    source: "current",
+    run_id: null,
+  })
 }
 
 async function openOutputs() {
@@ -119,7 +126,7 @@ describe("RunPage outputs tab", () => {
       rulegraph: null,
     }))
     http.route(`/api/v1/projects/${PROJECT_ID}/networks`, { data: [] })
-    http.route(`/api/v1/projects/${PROJECT_ID}/workdir`, { detail: "File not found: results" }, 404)
+    http.route(`/api/v1/projects/${PROJECT_ID}/files`, { detail: "File not found: results" }, 404)
     await loaded()
     await userEvent.click(screen.getByRole("tab", { name: /outputs/i }))
     expect(await screen.findByText("not produced")).toBeInTheDocument()

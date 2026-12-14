@@ -118,6 +118,7 @@ def bundle_doc(
     trigger: dict[str, Any] | None = None,
     invocation: dict[str, Any] | None = None,
     extra_changes: list[dict[str, Any]] | None = None,
+    reference: str | None = None,
 ) -> dict[str, Any]:
     """A `Bundle` as the wire carries it: one config change citing the fixture
     wind card at L1 unless told otherwise."""
@@ -138,6 +139,8 @@ def bundle_doc(
         doc["trigger"] = trigger
     if invocation is not None:
         doc["invocation"] = invocation
+    if reference is not None:
+        doc["reference"] = reference
     return doc
 
 
@@ -315,6 +318,7 @@ def make_bundle(
     *changes: ConfigChange,
     trigger: Trigger | None = None,
     invocation: Invocation | None = None,
+    reference: str | None = None,
 ) -> Bundle:
     """A pypsa-eur bundle over ``changes``."""
     return Bundle(
@@ -322,6 +326,7 @@ def make_bundle(
         version_anchor=VersionAnchor(ref="abc123", date="2026-01-01"),
         trigger=trigger,
         invocation=invocation,
+        reference=reference,
         changes=list(changes),
     )
 

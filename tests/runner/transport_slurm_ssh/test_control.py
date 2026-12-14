@@ -2,17 +2,20 @@
 
 from __future__ import annotations
 
+import contextlib
 import getpass
 import os
 import shutil
 import subprocess
+import time
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
 
 from runner import control
-from runner.models import JobCreate
+from runner.errors import TransportError
+from runner.models import JobCreate, JobStatusResponse
 from runner.transports.slurm_ssh import (
     REASON_PROFILE_INVALID,
     REASON_PROFILE_MISSING,
@@ -63,6 +66,9 @@ async def test_terminate_scancels_the_runs_own_allocations_and_signals_the_group
     await _record_runs(transport, workdir, JOB_ID, RUN_UUID, RUN_UUID)
     # A later run in the same mirror records its own allocations.
     await _record_runs(transport, workdir, "later-run", OTHER_UUID)
+    (shim_dir / "squeue.txt").write_text(
+        f"12345 RUNNING {RUN_UUID}\n67890 RUNNING {OTHER_UUID}\n"
+    )
 
     assert await transport.terminate(JOB_ID, str(workdir)) is True
 
@@ -71,7 +77,8 @@ async def test_terminate_scancels_the_runs_own_allocations_and_signals_the_group
         for line in (shim_dir / "calls.log").read_text().splitlines()
         if line.startswith("scancel ")
     ]
-    assert scancels == [f"scancel --user=u --name={RUN_UUID}"]
+    assert scancels == ["scancel 12345"]
+    assert "squeue --user=u " in (shim_dir / "calls.log").read_text()
     assert live_group.wait(timeout=5) != 0
     # A termination writes no marker, ShellBackend owns that.
     assert not (_rctl(mirror) / "cancelled").exists()
@@ -126,6 +133,26 @@ async def test_terminate_force_kills_a_term_ignoring_group(
     assert proc.wait(timeout=5) == -9
 
 
+async def test_soft_terminate_leaves_a_lingering_group_to_the_caller(
+    make_transport: Callable[..., SlurmSshTransport],
+    workdir: Path,
+    shim_dir: Path,
+    term_proof_group: subprocess.Popen[bytes],
+) -> None:
+    transport = make_transport()
+    await transport.write_file(
+        str(control.control_file(str(workdir), JOB_ID, "pid")),
+        str(term_proof_group.pid),
+    )
+
+    assert await transport.terminate(JOB_ID, str(workdir)) is True
+
+    # One read: the backend's cancel budget covers waiting for the group.
+    calls = (shim_dir / "calls.log").read_text().splitlines()
+    assert len([c for c in calls if c.startswith("squeue")]) == 1
+    assert term_proof_group.poll() is None
+
+
 async def test_terminate_under_a_remote_root_with_a_space_scancels_the_runs_allocations(
     make_transport: Callable[..., SlurmSshTransport],
     workdir: Path,
@@ -140,6 +167,7 @@ async def test_terminate_under_a_remote_root_with_a_space_scancels_the_runs_allo
         str(control.control_file(str(workdir), JOB_ID, "pid")), str(live_group.pid)
     )
     await _record_runs(transport, workdir, JOB_ID, RUN_UUID)
+    (shim_dir / "squeue.txt").write_text(f"12345 RUNNING {RUN_UUID}\n")
 
     assert await transport.terminate(JOB_ID, str(workdir)) is True
 
@@ -148,7 +176,7 @@ async def test_terminate_under_a_remote_root_with_a_space_scancels_the_runs_allo
         for line in (shim_dir / "calls.log").read_text().splitlines()
         if line.startswith("scancel ")
     ]
-    assert scancels == [f"scancel --user=u --name={RUN_UUID}"]
+    assert scancels == ["scancel 12345"]
     assert live_group.wait(timeout=5) != 0
 
 
@@ -167,6 +195,7 @@ async def test_terminate_force_under_a_remote_root_with_a_space_kills_the_group(
         str(term_proof_group.pid),
     )
     await _record_runs(transport, workdir, JOB_ID, RUN_UUID)
+    (shim_dir / "squeue.txt").write_text(f"12345 RUNNING {RUN_UUID}\n")
 
     assert await transport.terminate(JOB_ID, str(workdir), force=True) is True
 
@@ -175,7 +204,7 @@ async def test_terminate_force_under_a_remote_root_with_a_space_kills_the_group(
         for line in (shim_dir / "calls.log").read_text().splitlines()
         if line.startswith("scancel ")
     ]
-    assert scancels == [f"scancel --user=u --name={RUN_UUID}"]
+    assert scancels == ["scancel 12345"]
     assert term_proof_group.wait(timeout=5) == -9
 
 
@@ -188,8 +217,70 @@ async def test_terminate_without_a_user_asks_for_the_login_nodes_user(
     assert await transport.terminate(JOB_ID, str(workdir)) is False
 
     user = os.environ.get("USER") or getpass.getuser()
-    expected = f"scancel --user={user} --name={RUN_UUID}"
-    assert expected in (shim_dir / "calls.log").read_text()
+    assert f"squeue --user={user} " in (shim_dir / "calls.log").read_text()
+
+
+async def test_terminate_cancels_an_allocation_submitted_after_the_first_read(
+    make_transport: Callable[..., SlurmSshTransport],
+    workdir: Path,
+    shim_dir: Path,
+) -> None:
+    transport = make_transport()
+    await _record_runs(transport, workdir, JOB_ID, RUN_UUID)
+    (shim_dir / "squeue.txt").write_text(f"12345 RUNNING {RUN_UUID}\n")
+    (shim_dir / "squeue.late").write_text(f"12346 PENDING {RUN_UUID}\n")
+
+    assert await transport.terminate(JOB_ID, str(workdir)) is True
+
+    calls = (shim_dir / "calls.log").read_text()
+    assert "scancel 12345" in calls
+    assert "scancel 12346" in calls
+    assert (shim_dir / "squeue.txt").read_text() == ""
+
+
+async def test_terminate_counts_a_completing_allocation_as_cancelled(
+    make_transport: Callable[..., SlurmSshTransport],
+    workdir: Path,
+    shim_dir: Path,
+) -> None:
+    transport = make_transport()
+    await _record_runs(transport, workdir, JOB_ID, RUN_UUID)
+    (shim_dir / "squeue.txt").write_text(f"12345 COMPLETING {RUN_UUID}\n")
+
+    assert await transport.terminate(JOB_ID, str(workdir)) is False
+
+    calls = (shim_dir / "calls.log").read_text().splitlines()
+    assert not [c for c in calls if c.startswith("scancel")]
+
+
+async def test_terminate_raises_when_an_allocation_survives_the_readback(
+    make_transport: Callable[..., SlurmSshTransport],
+    workdir: Path,
+    shim_dir: Path,
+) -> None:
+    # The readback sleeps 1 s between rounds; a no-op for that keeps all rounds
+    # instant and leaves `timeout`'s own watchdog sleep real.
+    sleep = shim_dir / "sleep"
+    sleep.write_text('#!/bin/sh\n[ "$1" = 1 ] || exec /bin/sleep "$@"\n')
+    sleep.chmod(0o755)
+    transport = make_transport()
+    await _record_runs(transport, workdir, JOB_ID, RUN_UUID)
+    (shim_dir / "squeue.txt").write_text(f"12345 RUNNING {RUN_UUID}\n")
+    (shim_dir / "scancel.sticky").touch()
+
+    with pytest.raises(TransportError, match="12345"):
+        await transport.terminate(JOB_ID, str(workdir))
+
+
+async def test_terminate_raises_when_squeue_fails(
+    make_transport: Callable[..., SlurmSshTransport],
+    workdir: Path,
+    shim_dir: Path,
+) -> None:
+    (shim_dir / "squeue.fail").touch()
+
+    with pytest.raises(TransportError, match="squeue failed"):
+        await make_transport().terminate(JOB_ID, str(workdir))
 
 
 async def test_terminate_without_a_pid_file_signals_nothing(
@@ -336,3 +427,212 @@ def test_parse_profile_resources(text: str, expected: ProfileResources) -> None:
 def test_parse_profile_resources_rejects_a_non_mapping() -> None:
     with pytest.raises(ProfileError):
         parse_profile_resources("- a\n")
+
+
+async def test_soft_terminate_stays_within_the_cancel_budget(
+    make_transport: Callable[..., SlurmSshTransport],
+    workdir: Path,
+    shim_dir: Path,
+    term_proof_group: subprocess.Popen[bytes],
+) -> None:
+    sleep = shim_dir / "sleep"
+    sleep.write_text(
+        '#!/bin/sh\n[ "$1" = 1 ] || exec /bin/sleep "$@"\n'
+        f'echo "sleep $*" >> {shim_dir / "calls.log"}\n'
+    )
+    sleep.chmod(0o755)
+    transport = make_transport()
+    await transport.write_file(
+        str(control.control_file(str(workdir), JOB_ID, "pid")),
+        str(term_proof_group.pid),
+    )
+    await _record_runs(transport, workdir, JOB_ID, RUN_UUID)
+    (shim_dir / "squeue.txt").write_text(f"12345 RUNNING {RUN_UUID}\n")
+    (shim_dir / "scancel.sticky").touch()
+
+    await transport.terminate(JOB_ID, str(workdir))
+
+    calls = (shim_dir / "calls.log").read_text().splitlines()
+    # ShellBackend's soft budget is 5 s; the soft call alone must not exceed it.
+    assert len([c for c in calls if c.startswith("sleep")]) < 5
+
+
+def _running_shell(transport: SlurmSshTransport) -> object:
+    from runner.backend import ShellBackend
+    from runner.config import RunnerConfig
+    from runner.models import JobStatusResponse
+
+    shell = ShellBackend(transport, RunnerConfig(local_runtime="slurm"))
+
+    async def _running(*_: object) -> JobStatusResponse:
+        return JobStatusResponse(job_id=JOB_ID, state="running")
+
+    shell.status = _running  # the run's control files are out of scope here
+    return shell
+
+
+async def test_cancel_escalates_to_kill_when_squeue_fails(
+    make_transport: Callable[..., SlurmSshTransport],
+    workdir: Path,
+    shim_dir: Path,
+    term_proof_group: subprocess.Popen[bytes],
+) -> None:
+    transport = make_transport()
+    await transport.write_file(
+        str(control.control_file(str(workdir), JOB_ID, "pid")),
+        str(term_proof_group.pid),
+    )
+    (shim_dir / "squeue.fail").touch()
+    shell = _running_shell(transport)
+
+    with contextlib.suppress(TransportError):
+        await shell.cancel(JOB_ID, str(workdir))
+
+    # A TERM-ignoring group must still be force-killed.
+    assert term_proof_group.wait(timeout=5) == -9
+
+
+async def test_forced_terminate_reports_a_group_that_outlives_kill(
+    make_transport: Callable[..., SlurmSshTransport],
+    workdir: Path,
+    shim_dir: Path,
+    live_group: subprocess.Popen[bytes],
+) -> None:
+    for name, body in (("sleep", "exit 0"), ("ps", f'echo "{live_group.pid} D"')):
+        (shim_dir / name).write_text(f"#!/bin/sh\n{body}\n")
+        (shim_dir / name).chmod(0o755)
+    transport = make_transport()
+    await transport.write_file(
+        str(control.control_file(str(workdir), JOB_ID, "pid")), str(live_group.pid)
+    )
+
+    # A member stuck in D state survives the KILL: the stop is unconfirmed.
+    with pytest.raises(TransportError):
+        await transport.terminate(JOB_ID, str(workdir), force=True)
+
+
+async def test_cancel_reads_the_queue_after_the_group_is_gone(
+    make_transport: Callable[..., SlurmSshTransport],
+    workdir: Path,
+    shim_dir: Path,
+    live_group: subprocess.Popen[bytes],
+) -> None:
+    transport = make_transport()
+    await transport.write_file(
+        str(control.control_file(str(workdir), JOB_ID, "pid")), str(live_group.pid)
+    )
+    await _record_runs(transport, workdir, JOB_ID, RUN_UUID)
+    # Empty first read; a submission in flight lands right after it.
+    (shim_dir / "squeue.late").write_text(f"12346 PENDING {RUN_UUID}\n")
+
+    await _running_shell(transport).cancel(JOB_ID, str(workdir))
+
+    assert (shim_dir / "squeue.txt").read_text() == ""
+
+
+async def test_retry_after_failed_squeue_reconciles_the_scheduler(
+    make_transport: Callable[..., SlurmSshTransport],
+    workdir: Path,
+    shim_dir: Path,
+    live_group: subprocess.Popen[bytes],
+) -> None:
+    transport = make_transport()
+    await transport.write_file(
+        str(control.control_file(str(workdir), JOB_ID, "pid")), str(live_group.pid)
+    )
+    await _record_runs(transport, workdir, JOB_ID, RUN_UUID)
+    (shim_dir / "squeue.txt").write_text(f"12345 RUNNING {RUN_UUID}\n")
+    (shim_dir / "squeue.fail").touch()
+    shell = _running_shell(transport)
+
+    with pytest.raises(TransportError):
+        await shell.cancel(JOB_ID, str(workdir))
+    assert live_group.wait(timeout=5) is not None
+
+    # squeue is back; the retry sees the group gone, so the run reads exited.
+    (shim_dir / "squeue.fail").unlink()
+
+    async def _exited(*_: object) -> JobStatusResponse:
+        return JobStatusResponse(job_id=JOB_ID, state="exited")
+
+    shell.status = _exited
+    await shell.cancel(JOB_ID, str(workdir))
+
+    assert (shim_dir / "squeue.txt").read_text() == ""
+
+
+async def test_failed_squeue_falls_back_to_a_name_scoped_scancel(
+    make_transport: Callable[..., SlurmSshTransport],
+    workdir: Path,
+    shim_dir: Path,
+) -> None:
+    transport = make_transport()
+    await _record_runs(transport, workdir, JOB_ID, RUN_UUID)
+    (shim_dir / "squeue.fail").touch()
+
+    with pytest.raises(TransportError):
+        await transport.confirm_stopped(JOB_ID, str(workdir))
+
+    calls = (shim_dir / "calls.log").read_text().splitlines()
+    assert f"scancel --user=u --name={RUN_UUID}" in calls
+
+
+async def test_delete_keeps_the_recorded_names_while_the_stop_is_unconfirmed(
+    make_transport: Callable[..., SlurmSshTransport],
+    workdir: Path,
+    shim_dir: Path,
+) -> None:
+    transport = make_transport()
+    mirror = await transport.mirror(str(workdir))
+    await _record_runs(transport, workdir, JOB_ID, RUN_UUID)
+    (shim_dir / "squeue.fail").touch()
+    shell = _running_shell(transport)
+
+    async def _exited(*_: object) -> JobStatusResponse:
+        return JobStatusResponse(job_id=JOB_ID, state="exited")
+
+    shell.status = _exited
+    with pytest.raises(TransportError):
+        await shell.delete(JOB_ID, str(workdir))
+
+    assert (_rctl(mirror) / control.SLURM_RUNS_FILE).exists()
+
+
+async def test_queue_matcher_skips_a_multiword_name_sharing_the_first_word(
+    make_transport: Callable[..., SlurmSshTransport],
+    workdir: Path,
+    shim_dir: Path,
+    live_group: subprocess.Popen[bytes],
+) -> None:
+    transport = make_transport()
+    await transport.write_file(
+        str(control.control_file(str(workdir), JOB_ID, "pid")), str(live_group.pid)
+    )
+    await _record_runs(transport, workdir, JOB_ID, RUN_UUID)
+    (shim_dir / "squeue.txt").write_text(f"999 RUNNING {RUN_UUID} other job\n")
+
+    assert await transport.terminate(JOB_ID, str(workdir), force=True) is True
+
+    assert "999" in (shim_dir / "squeue.txt").read_text()
+
+
+async def test_soft_terminate_bounds_a_slow_squeue(
+    make_transport: Callable[..., SlurmSshTransport],
+    workdir: Path,
+    shim_dir: Path,
+    term_proof_group: subprocess.Popen[bytes],
+) -> None:
+    (shim_dir / "squeue").write_text("#!/bin/sh\nexec sleep 30\n")
+    transport = make_transport()
+    await transport.write_file(
+        str(control.control_file(str(workdir), JOB_ID, "pid")),
+        str(term_proof_group.pid),
+    )
+    await _record_runs(transport, workdir, JOB_ID, RUN_UUID)
+
+    started = time.monotonic()
+    await transport.terminate(JOB_ID, str(workdir))
+
+    # ShellBackend's soft budget is 5 s; a hung read must leave room for the KILL.
+    assert time.monotonic() - started < 5
+    assert term_proof_group.poll() is None

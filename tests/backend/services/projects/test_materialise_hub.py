@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import os
 import shutil
@@ -12,9 +13,13 @@ from typing import TYPE_CHECKING
 import pytest
 
 from pypsa_app.backend.database import new_session
+from pypsa_app.backend.errors import BlobCorruptError
 from pypsa_app.backend.models import Project, Run, RunStatus
+from pypsa_app.backend.services.projects import files
 from pypsa_app.backend.services.projects import publish as hub
+from pypsa_app.backend.services.store.tier import durable_tier
 from pypsa_app.backend.workdir.paths import local_store, project_dir, store_dir
+from runner.plugin.pypsa_app_snapshot.materialise import BlobMissing
 from runner.plugin.pypsa_app_snapshot.walk import WALK_STATE, tier_object
 from runner.sitetier import tier_root
 from tests.support.git import git
@@ -152,7 +157,10 @@ def test_a_marker_newer_than_the_snapshot_is_not_rebuilt_over(world) -> None:
     put_file(project, "a.txt", b"newer")
     hub._write_marker(root, v1 + 1)
 
-    assert hub._materialise_locked(project.id, hub.bucket(), root, None, None) is None
+    assert hub._materialise_locked(project.id, hub.bucket(), root, None, None) == (
+        None,
+        False,
+    )
 
     assert (root / "a.txt").read_bytes() == b"newer"
 
@@ -229,6 +237,22 @@ def test_fetch_into_tier_fetches_once_and_returns_the_object(
 
     assert path.read_bytes() == b"b" * 500
     assert (root / "big.nc").read_bytes() == b"b" * 500
+
+
+def test_a_lazy_link_with_corrupt_bucket_bytes_is_corrupt_not_gone(
+    world, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db, _project = world
+    project, root, _v = _lazy_world(world, monkeypatch)
+    hub.ensure_current(project.id)
+    digest = (root / "big.nc").readlink().name
+    hub.bucket().put_bytes(f"objects/{digest}", b"x" * 500)
+    tier_object(Path(tier_root(str(store_dir()))), digest).unlink(missing_ok=True)
+
+    with pytest.raises(BlobCorruptError) as caught:
+        asyncio.run(files.materialize_file(db, project, "big.nc"))
+
+    assert caught.value.digest == digest
 
 
 def test_eager_fills_dangling_links_at_the_current_version(
@@ -373,6 +397,27 @@ def test_a_live_run_still_fills_the_tier_for_eager_and_leaves_the_tree_alone(
     assert hub.ensure_current(project.id, eager=True) is None
 
 
+def test_eager_on_a_current_tree_fills_the_tier_and_leaves_the_tree_alone(
+    world, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project, root, _v = _lazy_world(world, monkeypatch)
+    hub.ensure_current(project.id)
+    # An unpublished edit, with no publish request yet to hold the restore.
+    (root / "notes.md").write_bytes(b"unpublished")
+    before = _tree_state(root)
+    state = (root / WALK_STATE).read_bytes()
+    marker = hub.snapshot_marker(root).read_bytes()
+
+    done = hub.ensure_current(project.id, eager=True)
+
+    assert done is not None
+    assert done.fetched == 1
+    assert (root / "big.nc").read_bytes() == b"b" * 500
+    assert _tree_state(root) == before
+    assert (root / WALK_STATE).read_bytes() == state
+    assert hub.snapshot_marker(root).read_bytes() == marker
+
+
 def test_a_live_run_fetches_nothing_without_eager(
     world, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -400,3 +445,75 @@ def test_a_deleted_workdir_gets_its_folder_and_link_back(world) -> None:
     assert (root / "results/plots").is_dir()
     assert str((root / "latest").readlink()) == "results/a.csv"
     assert (root / "latest").read_bytes() == b"a"
+
+
+def test_eager_on_a_current_tree_raises_for_a_required_blob_the_store_lacks(
+    world, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project, _root, _v = _lazy_world(world, monkeypatch)
+    hub.ensure_current(project.id)
+    digest = hashlib.sha256(b"b" * 500).hexdigest()
+    local_store().local_path(digest).unlink(missing_ok=True)
+    tier_object(Path(tier_root(str(store_dir()))), digest).unlink(missing_ok=True)
+    hub.bucket().delete_keys([f"objects/{digest}"])
+
+    # The merge base raised here, so the worker recorded `workdir_unavailable`.
+    with pytest.raises((BlobMissing, FileNotFoundError)):
+        hub.ensure_current(project.id, eager=True)
+
+
+def test_eager_on_a_current_tree_adopts_a_regular_file_holding_the_missing_blob(
+    world, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project, root, _v = _lazy_world(world, monkeypatch)
+    hub.ensure_current(project.id)
+    data = b"b" * 500
+    digest = hashlib.sha256(data).hexdigest()
+    local_store().local_path(digest).unlink(missing_ok=True)
+    tier_object(Path(tier_root(str(store_dir()))), digest).unlink(missing_ok=True)
+    hub.bucket().delete_keys([f"objects/{digest}"])
+    links = [
+        p for p in root.rglob("*") if p.is_symlink() and digest in str(p.readlink())
+    ]
+    assert links
+    links[0].unlink()
+    links[0].write_bytes(data)
+
+    hub.ensure_current(project.id, eager=True)
+    assert tier_object(Path(tier_root(str(store_dir()))), digest).exists()
+
+
+def _rows(project: Project) -> set[str]:
+    snap = hub.HubStore(new_session, durable_tier(), project.id).snapshot(None)
+    assert snap is not None
+    return {f.path for f in snap.files} | {e.path for e in snap.entries}
+
+
+def test_a_refused_entry_advances_the_marker_and_survives_the_next_publish(
+    world,
+) -> None:
+    db, project = world
+    root = project_dir(project)
+    put_file(project, "a.txt", b"a1")
+    v1 = _publish(db, project)
+    put_file(project, "a.txt", b"a2")
+    (root / "slot").mkdir()
+    v2 = _publish(db, project)
+    put_file(project, "a.txt", b"a1")
+    (root / "slot").rmdir()
+    os.mkfifo(root / "slot")
+    hub._write_marker(root, v1)
+
+    done = hub.ensure_current(project.id)
+
+    assert done is not None
+    assert done.refused == ("slot",)
+    assert (root / "a.txt").read_bytes() == b"a2"
+    assert hub._marker_version(root) == v2
+
+    put_file(project, "b.txt", b"b")
+    v3 = _publish(db, project)
+
+    assert v3 > v2
+    assert _rows(project) == {"a.txt", "b.txt", "slot"}
+    assert hub._marker_version(root) == v3

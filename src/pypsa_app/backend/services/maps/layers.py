@@ -34,7 +34,7 @@ class NetworkLayerParams(BaseModel):
     """The mirror of the frontend ``networkParams`` in
     ``features/map/layers/network/params.ts``, by its camelCase keys."""
 
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", strict=True)
 
     carrier: str = ""
     size: str = ""

@@ -139,6 +139,12 @@
   "points": 5,
   "series": "carrier",
   "series_count": 4,
+  "series_names": [
+   "gas",
+   "wind",
+   "AC",
+   "DC"
+  ],
   "unit": "MW",
   "x": "bus_carrier"
  },

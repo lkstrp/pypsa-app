@@ -68,7 +68,7 @@ from pypsa_app.backend.services.boards import service as boards_service
 from pypsa_app.backend.services.maps import document as map_service
 from pypsa_app.backend.services.metering import run_cost
 from pypsa_app.backend.services.networks import ingest, records
-from pypsa_app.backend.services.projects import delete, members, workdir
+from pypsa_app.backend.services.projects import attach, delete, members, workdir
 from pypsa_app.backend.services.projects import project as project_service
 from pypsa_app.backend.services.projects.workflow import clone_project_workflow
 from pypsa_app.backend.services.reports import document as report_service
@@ -215,6 +215,10 @@ GATED: dict[str, tuple[Call, ProjectRole]] = {
     ),
     "records.delete_network": (
         lambda _s, a: records.delete_network(a, "n.record"),
+        EDITOR,
+    ),
+    "attach.attach_registered_run": (
+        lambda s, a: attach.attach_registered_run(s.db, a, "alpha", []),
         EDITOR,
     ),
     "workdir.upload_workdir_file": (

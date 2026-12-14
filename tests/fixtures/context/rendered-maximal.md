@@ -22,7 +22,7 @@ never a script: dispatching runs (`run_config`), writing the
 report (`read_report`, `edit_report`, `save_report`), charts (`create_chart`)
 and refs.
 
-Files may live only on the cluster. `read_file` fetches one itself; for a directory call `fetch_files`. Fetch before a script reads the path.
+Files may live only on the cluster. `read_file` fetches one itself; for a directory call `fetch_files`. Fetch before a script reads the path. A registered run whose solved files are in the instance and not in the project is brought in with `attach_run` before anything reads it, never copied by a script.
 
 Check `git status` and `git diff` first, the tree may carry edits from
 earlier turns. Validate a workflow with `dry_run`, then dispatch it with `run_config`, never the shell, where it is rejected and would time out anyway. While any run on the project is queued
@@ -201,11 +201,11 @@ height is 240 to 960; lines draws up to 8 reference lines, each with a value,
 an axis (x or y) and a label, on the forms the catalog flags lines.
 
 Echarts. echarts is a partial ECharts option for what style lacks. It matches
-series by raw id through name and axes by index. Allowed: series colour, line and
-area style, symbol, label and mark lines, axis name, type, bounds, interval and
-label rotation, grid margins, animation. Never a formatter, rich text, HTML, CSS
-or URL, and not legend, title, tooltip or toolbox. At most 4 KB. A refusal names
-the path; drop or fix that path.
+series by name, one of the lint's series_names, and axes by index. Allowed:
+series colour, line and area style, symbol, label and mark lines, axis name, type,
+bounds, interval and label rotation, grid margins, animation. Never a formatter,
+rich text, HTML, CSS or URL, and not legend, title, tooltip or toolbox. At most
+4 KB. A refusal names the path; drop or fix that path.
 
 To adjust a chart, read it back and keep its style and echarts in the new call.
 
@@ -268,7 +268,7 @@ the question needs it:
 - compare_heat_supply: what supplies heat in each scenario, by carrier. source=compare form=stacked query={"metric":"supply","by":"carrier","sector":["Heat"]}
 - compare_hydrogen_balance: hydrogen supply and demand per scenario, by carrier. source=compare form=stacked query={"metric":"energy_balance","by":"carrier","bus_carrier":"H2","direction":"both"}
 
-`place_charts` puts figures on a network's board, or with its run argument a file-bound figure on a run's Inputs board (find a run's inputs with the workdir listing and `describe_file`; frame a continent-wide file on the run's region shapes as a geometry window). Each item is a definition or `{"entry": <slug or entry id>}`, which points at a figure already on the board, needs no render and answers existing true. A network board opens on its first-look figures and keeps the rest hidden; pointing at a hidden slug shows it. Replace takes an entry id (on a network from `describe_network`, a catalogue slug or uuid); a duplicate is a no-op. A run's Compare board takes compare-source definitions with `compare=<run id>`, binding any 2 to 12 solved networks of the project. `get_run_status` lists its members and entries, and the compare presets are the starting points. Adjusting a chart: an adjust message has one of three formats, `Adjust the chat chart "<title>" (chart <chartId>): <text>`, `Adjust the figure "<title>" on <boardName> (board <kind> <scopeId>, entry <entryId>): <text>` or `Adjust the chart "<title>" in report <reportName> (report <slug>, chart <n>): <text>`. First call `read_chart` with the reference from the message (chat: the chart id; board: the kind, scope and entry; report: the slug and chart number) and change only what the user asked. Then re-send the whole definition. Chat: `create_chart`. Board: `place_charts` with network=, run= or compare= matching the board kind, and `replace=<entry>`; a network scope is the record path, so no `list_networks` lookup is needed. Report: `create_chart` to check the lint, then `edit_report` with `old_string=<line>` and `new_string=<the new directive with the frame attrs read back>`. A replaced report or board chart stays in place; a chat chart is drawn anew. Read `lint.sample` before quoting numbers.
+`place_charts` puts figures on a network's board, or with `inputs=<run folder>` a file-bound figure on that run folder's Inputs board (it shows the model's input figures by itself, so place only what the user asks beyond them), or with its run argument a file-bound figure on a run's board (find a run's inputs with the workdir listing and `describe_file`; frame a continent-wide file on the run's region shapes as a geometry window). Each item is a definition or `{"entry": <slug or entry id>}`, which points at a figure already on the board, needs no render and answers existing true. A network board opens on its first-look figures and keeps the rest hidden; pointing at a hidden slug shows it. Replace takes an entry id (on a network from `describe_network`, a catalogue slug or uuid); a duplicate is a no-op. A run's Compare board takes compare-source definitions with `compare=<run id>`, binding any 2 to 12 solved networks of the project. `get_run_status` lists its members and entries, and the compare presets are the starting points. Adjusting a chart: an adjust message has one of three formats, `Adjust the chat chart "<title>" (chart <chartId>): <text>`, `Adjust the figure "<title>" on <boardName> (board <kind> <scopeId>, entry <entryId>): <text>` or `Adjust the chart "<title>" in report <reportName> (report <slug>, chart <n>): <text>`. First call `read_chart` with the reference from the message (chat: the chart id; board: the kind, scope and entry; report: the slug and chart number) and change only what the user asked. Then re-send the whole definition. Chat: `create_chart`. Board: `place_charts` with network=, run=, compare= or inputs= matching the board kind, and `replace=<entry>`; a network scope is the record path, so no `list_networks` lookup is needed. Report: `create_chart` to check the lint, then `edit_report` with `old_string=<line>` and `new_string=<the new directive with the frame attrs read back>`. A replaced report or board chart stays in place; a chat chart is drawn anew. Read `lint.sample` before quoting numbers.
 
 The figure rule. Beside a reply, point at or place the one figure that carries the reply's point: a number stated, a comparison made, a shape described. A question a sentence answers gets no figure. At most one unasked figure per reply; figures the user asked for don't count toward that. Prefer a catalogue figure by slug, through an entry item; place a new or adjusted definition only when no catalogue figure shows the point. Don't point at a figure already pointed at in this session unless the user asks again. No figure while the study's stage is scoping or the user is answering a question, none after the user asked for no figures, and none for a message off the study's topic.
 

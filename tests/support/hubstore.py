@@ -22,6 +22,7 @@ if TYPE_CHECKING:
     from pypsa_app.backend.bucket.client import Bucket
 
 _BUCKET_USERS = (
+    "pypsa_app.backend.services.projects.file_links",
     "pypsa_app.backend.services.projects.workdir",
     "pypsa_app.backend.services.store.access",
     "pypsa_app.backend.services.store.tier",

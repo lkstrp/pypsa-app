@@ -69,6 +69,14 @@ def _under(path: str, roots: Sequence[str]) -> bool:
     return any(path == k or path.startswith(f"{k}/") for k in roots)
 
 
+def meets_held(path: str, held: Sequence[str]) -> bool:
+    """Whether `path` lies at, under or above a held path: a row there is the hub's,
+    or would sit over the hub's rows."""
+    return any(
+        path == h or path.startswith(f"{h}/") or h.startswith(f"{path}/") for h in held
+    )
+
+
 def upload_blob(store: SnapshotStore, digest: str, size: int, source: Path) -> bool:
     """Make the store hold the blob, True when bytes were sent."""
     upload = store.request_upload(digest, size, source=source)
@@ -102,16 +110,20 @@ def publish(  # noqa: PLR0913 the options are keyword-only
     exclude: Sequence[str] = (),
     keep_absent: Sequence[str] = (),
     held: Sequence[str] = (),
+    refused: Sequence[str] = (),
 ) -> PublishResult:
     """Propose the tree from `base` and let the store merge it, or send nothing when
     the tree equals `base`.
 
     A base row under a `keep_absent` prefix that is not on disk carries into the
     proposal unchanged, for files another site owns. A link under a `held` prefix
-    whose blob is not in the tier is proposed without an upload."""
+    whose blob is not in the tier is proposed without an upload. What lies at or
+    under a `refused` path, one materialise could not restore, or above it, is left
+    out and the path named as held, so the store keeps its own rows there."""
     result = walk(workdir, tier, exclude=exclude)
-    walked, entries = result.files, result.entries
-    skipped = tuple(result.skipped)
+    walked = [w for w in result.files if not meets_held(w.path, refused)]
+    entries = [e for e in result.entries if not meets_held(e.path, refused)]
+    skipped = tuple(k for k in result.skipped if not meets_held(k.path, refused))
     digest = gitbundle.refs_digest(workdir)
     bundle = _bundle(workdir, digest) if digest else None
     files = [FileRow(w.path, w.hash, w.size, w.mtime_ns, w.mode) for w in walked]
@@ -120,14 +132,18 @@ def publish(  # noqa: PLR0913 the options are keyword-only
         files += [
             f
             for f in base.files
-            if f.path not in present and _under(f.path, keep_absent)
+            if f.path not in present
+            and _under(f.path, keep_absent)
+            and not meets_held(f.path, refused)
         ]
         files.sort(key=lambda f: f.path)
     if (
         base is not None
         and base.header.refs_digest == digest
-        and {_key(f) for f in base.files} == {_key(f) for f in files}
-        and {_entry_key(e) for e in base.entries} == {_entry_key(e) for e in entries}
+        and {_key(f) for f in base.files if not meets_held(f.path, refused)}
+        == {_key(f) for f in files}
+        and {_entry_key(e) for e in base.entries if not meets_held(e.path, refused)}
+        == {_entry_key(e) for e in entries}
     ):
         return PublishResult(
             base.header.version, written=False, uploaded=0, skipped=skipped
@@ -155,7 +171,7 @@ def publish(  # noqa: PLR0913 the options are keyword-only
         message_id=producer.message_id,
         cause=producer.cause,
     )
-    done = store.publish(header, files, entries)
+    done = store.publish(header, files, entries, held=list(refused))
     return PublishResult(
         done.version,
         done.written,

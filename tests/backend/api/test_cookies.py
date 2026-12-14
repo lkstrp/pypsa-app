@@ -17,9 +17,12 @@ from tests.support.fakes.session_store import FakeSessionStore
         ("http://127.0.0.1", False),
         ("http://[::1]:8000", False),
         ("https://app.example.com", True),
+        (None, False),
     ],
 )
-def test_cookies_are_secure_off_localhost(base_url: str, *, secure: bool) -> None:
+def test_cookies_are_secure_off_localhost(
+    base_url: str | None, *, secure: bool
+) -> None:
     assert cookies.cookie_secure(base_url) is secure
 
 

@@ -170,6 +170,16 @@ describe("layerRows", () => {
     expect(row?.legend).not.toBeNull()
   })
 
+  it("flags a ready layer's failure notice as an error but not a progress one", () => {
+    const s = specOf([layerOf("grid.cells")])
+    const withNotice = (notice: { text: string; code?: string }) =>
+      resolve(s, { "e-grid.cells": { ...ready("grid.cells"), notice } as LayerState<unknown> })
+        .rows[0]
+    expect(withNotice({ text: "too large", code: "too_large" })?.stateError).toBe(true)
+    expect(withNotice({ text: "frame failed" })?.stateError).toBe(true)
+    expect(withNotice({ text: "filling", code: "filling" })?.stateError).toBe(false)
+  })
+
   it("carries a layer's clock note", () => {
     const s = specOf([layerOf("grid.cells")])
     const resolved = resolveLayers(LAYER_TYPES, specInstances(s), states, ctx)

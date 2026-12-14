@@ -102,7 +102,7 @@ def _read_app_file(workdir: str, rel: str, limit: int) -> bytes:
         except OSError:
             raise not_found from None
     try:
-        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     except OSError:
         raise not_found from None
     stat = os.fstat(fd)
@@ -361,7 +361,12 @@ class ShellBackend:
         data = await asyncio.to_thread(
             _read_app_file, workdir, configfile, _MAX_TAIL_LIMIT
         )
-        text = data.decode("utf-8", errors="replace")
+        try:
+            text = data.decode("utf-8")
+        except UnicodeDecodeError as exc:
+            # A replaced byte would run a value the user never wrote.
+            msg = f"configfile is not valid UTF-8: {configfile}"
+            raise LaunchError(msg) from exc
         staged = control.control_file(workdir, job_id, control.CONFIG_FILE)
         await self._transport.write_file(str(staged), text)
         return str(staged.relative_to(workdir))
@@ -508,13 +513,19 @@ class ShellBackend:
     async def cancel(self, job_id: str, workdir: str) -> JobStatusResponse:
         """Terminate the run, escalating to a forced kill if needed.
 
-        A no-op, returning the current status, when the job already exited.
+        Returns the current status when the job already exited, after
+        confirming the transport's stop unless a cancel already did: an earlier
+        cancel that raised may have left scheduler work behind.
+
         Wall-clock time, not a poll count, bounds the soft phase, so a slow
         transport reaches the forced kill within `_CANCEL_TIMEOUT` plus at
         most one poll interval and one liveness probe.
         """
         current = await self.status(job_id, workdir)
         if current.state == "exited":
+            marker = control.control_file(workdir, job_id, control.CANCELLED_FILE)
+            if await self._transport.file_size(str(marker)) is None:
+                await self._transport.confirm_stopped(job_id, workdir)
             return current
 
         deadline = time.monotonic() + _CANCEL_TIMEOUT
@@ -530,6 +541,9 @@ class ShellBackend:
                 break
         if alive:
             await self._transport.terminate(job_id, workdir, force=True)
+        else:
+            # The soft stop's readback may predate work the run started late.
+            await self._transport.confirm_stopped(job_id, workdir)
 
         # The marker, not liveness, reads `exited`, so a heartbeat cannot revive it.
         await self._transport.write_file(
@@ -539,12 +553,13 @@ class ShellBackend:
         return await self.status(job_id, workdir)
 
     async def delete(self, job_id: str, workdir: str) -> None:
-        """Cancel if still live, then remove the control directory. Nothing
-        else in `workdir` is ever touched.
+        """Cancel, then remove the control directory. Nothing else in
+        `workdir` is ever touched.
+
+        `cancel` also confirms an exited run's stop, so a raise keeps the
+        control directory and the scheduler names it records for a retry.
         """
-        current = await self.status(job_id, workdir)
-        if current.state != "exited":
-            await self.cancel(job_id, workdir)
+        await self.cancel(job_id, workdir)
         await self._transport.release(job_id, workdir)
         await self._remove_storage_prefix(job_id)
         await self._transport.remove_tree(str(control.control_dir(workdir, job_id)))
