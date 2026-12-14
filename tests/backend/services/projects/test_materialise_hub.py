@@ -459,3 +459,24 @@ def test_eager_on_a_current_tree_raises_for_a_required_blob_the_store_lacks(
     # The merge base raised here, so the worker recorded `workdir_unavailable`.
     with pytest.raises((BlobMissing, FileNotFoundError)):
         hub.ensure_current(project.id, eager=True)
+
+
+def test_eager_on_a_current_tree_adopts_a_regular_file_holding_the_missing_blob(
+    world, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project, root, _v = _lazy_world(world, monkeypatch)
+    hub.ensure_current(project.id)
+    data = b"b" * 500
+    digest = hashlib.sha256(data).hexdigest()
+    local_store().local_path(digest).unlink(missing_ok=True)
+    tier_object(Path(tier_root(str(store_dir()))), digest).unlink(missing_ok=True)
+    hub.bucket().delete_keys([f"objects/{digest}"])
+    links = [
+        p for p in root.rglob("*") if p.is_symlink() and digest in str(p.readlink())
+    ]
+    assert links
+    links[0].unlink()
+    links[0].write_bytes(data)
+
+    hub.ensure_current(project.id, eager=True)
+    assert tier_object(Path(tier_root(str(store_dir()))), digest).exists()

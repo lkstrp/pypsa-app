@@ -118,21 +118,31 @@ def fetch_lazy(
     jobs: int = 8,
 ) -> int:
     """Fetch the missing blobs of the walk state's links into the tier, never
-    touching `workdir`, and return how many landed. A blob the store lacks raises
-    `BlobMissing`, unless every link to it is a path `optional` accepts: a retrieved
-    row the cluster never delivered may stay a dangling link."""
+    touching `workdir`, and return how many landed. A regular file at a link's path
+    holding its bytes joins the tier instead of being fetched. A blob the store lacks
+    raises `BlobMissing`, unless every link to it is a path `optional` accepts: a
+    retrieved row the cluster never delivered may stay a dangling link."""
     _written, entries = load_state(workdir)
     links = {
         path: entry
         for path, entry in entries.items()
         if len(entry) == _LINK_ENTRY and not tier_object(tier, entry[3]).exists()
     }
+    adopted = 0
+    for path, entry in list(links.items()):
+        if tier_object(tier, entry[3]).exists():
+            del links[path]
+        elif _inside(workdir, path) and _adopt_file(
+            workdir, path, entry[1], entry[3], tier
+        ):
+            adopted += 1
+            del links[path]
     blobs: dict[str, int | None] = {entry[3]: entry[1] for entry in links.values()}
     paths: dict[str, str] = {}
     for path, entry in links.items():
         if optional is None or not optional(path):
             paths.setdefault(entry[3], path)
-    return _fetch_missing(
+    return adopted + _fetch_missing(
         store, tier, blobs, None, jobs, set(blobs) - set(paths), paths
     )
 
@@ -280,19 +290,26 @@ def _write_marker(workdir: Path, version: int | None) -> None:
 
 def _adopt(row: FileRow, workdir: Path, tier: Path) -> bool:
     """Copy the on-disk file of `row` into the tier when it holds the row's bytes."""
-    src = workdir / row.path
+    return _adopt_file(workdir, row.path, row.size, row.hash, tier)
+
+
+def _adopt_file(
+    workdir: Path, path: str, size: int | None, digest: str, tier: Path
+) -> bool:
+    """Copy the regular file at `path` into the tier when it holds `digest`."""
+    src = workdir / path
     try:
         st = src.lstat()
     except OSError:
         return False
-    if not stat.S_ISREG(st.st_mode) or st.st_size != row.size:
+    if not stat.S_ISREG(st.st_mode) or (size is not None and st.st_size != size):
         return False
-    if hash_file(src) != row.hash:
+    if hash_file(src) != digest:
         return False
-    dest = tier_object(tier, row.hash)
+    dest = tier_object(tier, digest)
     dest.parent.mkdir(parents=True, exist_ok=True)
     if dest.exists():
-        touch_use(tier, row.hash)
+        touch_use(tier, digest)
         return True
     fd, name = tempfile.mkstemp(dir=dest.parent, prefix=".adopt-")
     os.close(fd)
@@ -304,7 +321,7 @@ def _adopt(row: FileRow, workdir: Path, tier: Path) -> bool:
         tmp.replace(dest)
     finally:
         tmp.unlink(missing_ok=True)
-    touch_use(tier, row.hash)
+    touch_use(tier, digest)
     return True
 
 
