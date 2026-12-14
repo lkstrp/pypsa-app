@@ -19,7 +19,7 @@ import uuid
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, cast
 
-from sqlalchemy import delete, select, update
+from sqlalchemy import and_, delete, or_, select, update
 
 if TYPE_CHECKING:
     from sqlalchemy.orm import Session
@@ -90,6 +90,22 @@ def _ref_part(monitor: AgentMonitor) -> dict[str, Any]:
     }
 
 
+def _pointer(monitor: AgentMonitor, *, early: bool) -> str:
+    """The pointer line a note degrades to when its rendering raises."""
+    # The stamp drops a correction from the pending set, so the pointer
+    # carries its notice.
+    corrected = (
+        "; its verdict changed since its last wake, it replaces the earlier one"
+        if not early and (monitor.outcome or {}).get("corrected")
+        else ""
+    )
+    return (
+        f"Monitor {monitor.id} on {monitor.kind} {monitor.name} "
+        f"({monitor.subject_id}) settled{corrected}; "
+        "call get_run_status or monitor for details."
+    )
+
+
 def _note(db: Session, monitor: AgentMonitor, *, early: bool) -> str:
     """One monitor's note, degraded to a pointer line when its rendering raises."""
     try:
@@ -100,41 +116,64 @@ def _note(db: Session, monitor: AgentMonitor, *, early: bool) -> str:
             extra={"monitor_id": str(monitor.id)},
             exc_info=True,
         )
-        return (
-            f"Monitor {monitor.id} on {monitor.kind} {monitor.name} "
-            f"({monitor.subject_id}) settled; "
-            "call get_run_status or monitor for details."
-        )
+        return _pointer(monitor, early=early)
+
+
+# Rows per guarded settled-stamp UPDATE: one OR term each, kept well under
+# SQLite's expression depth limit of 1000.
+_STAMP_CHUNK = 200
 
 
 def _stamp(
     db: Session,
-    monitor_ids: list[uuid.UUID],
+    monitors: list[AgentMonitor],
     message_id: uuid.UUID,
     *,
     early: bool,
 ) -> list[uuid.UUID]:
-    """Stamp ``message_id`` on each of ``monitor_ids`` still unstamped, returning the
-    ids this call stamped. The caller commits."""
-    column = (
-        AgentMonitor.early_delivered_message_id
-        if early
-        else AgentMonitor.delivered_message_id
-    )
-    values = (
-        {"early_delivered_message_id": message_id}
-        if early
-        else {"delivered_message_id": message_id}
-    )
-    return list(
-        db.scalars(
+    """Stamp ``message_id`` on each of ``monitors`` still unstamped, returning the
+    ids this call stamped. The caller commits.
+
+    A settled row is stamped only while its ``settled_at`` is the one read, so a row
+    re-armed or fired again since then is left for the delivery of its new wake.
+    Settled rows go in chunks of ``_STAMP_CHUNK`` within the caller's transaction.
+    """
+    if not monitors:
+        return []
+    if early:
+        return list(
+            db.scalars(
+                update(AgentMonitor)
+                .where(
+                    AgentMonitor.id.in_([m.id for m in monitors]),
+                    AgentMonitor.early_delivered_message_id.is_(None),
+                )
+                .values(early_delivered_message_id=message_id)
+                .returning(AgentMonitor.id)
+                .execution_options(synchronize_session=False)
+            )
+        )
+    won: list[uuid.UUID] = []
+    for start in range(0, len(monitors), _STAMP_CHUNK):
+        match = or_(
+            *(
+                and_(
+                    AgentMonitor.id == m.id,
+                    AgentMonitor.settled_at.is_(None)
+                    if m.settled_at is None
+                    else AgentMonitor.settled_at == m.settled_at,
+                )
+                for m in monitors[start : start + _STAMP_CHUNK]
+            )
+        )
+        won += db.scalars(
             update(AgentMonitor)
-            .where(AgentMonitor.id.in_(monitor_ids), column.is_(None))
-            .values(**values)
+            .where(match, AgentMonitor.delivered_message_id.is_(None))
+            .values(delivered_message_id=message_id)
             .returning(AgentMonitor.id)
             .execution_options(synchronize_session=False)
         )
-    )
+    return won
 
 
 def _stamp_and_note(
@@ -147,11 +186,15 @@ def _stamp_and_note(
     and note only the rows this call won, so a row another writer stamped first is
     never noted twice.
 
+    A won row keeps the ``settled_at`` it was evaluated at, even when its note
+    renders a verdict rewritten since: the next sweep re-arms it, so evaluation
+    applies the verify-record wait and the replacement notice to that verdict.
+
     Returns the won settled monitors in input order and their notes, settled notes
     first, then early ones.
     """
-    won = set(_stamp(db, [m.id for m in settled], message_id, early=False))
-    won_early = set(_stamp(db, [m.id for m in early], message_id, early=True))
+    won = set(_stamp(db, settled, message_id, early=False))
+    won_early = set(_stamp(db, early, message_id, early=True))
     won_settled = [m for m in settled if m.id in won]
     notes = [_note(db, m, early=False) for m in won_settled]
     notes += [_note(db, m, early=True) for m in early if m.id in won_early]
