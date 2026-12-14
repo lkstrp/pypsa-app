@@ -100,9 +100,16 @@ def _note(db: Session, monitor: AgentMonitor, *, early: bool) -> str:
             extra={"monitor_id": str(monitor.id)},
             exc_info=True,
         )
+        # The stamp drops a correction from the pending set, so the pointer
+        # carries its notice.
+        corrected = (
+            "; its verdict changed since its last wake, it replaces the earlier one"
+            if not early and (monitor.outcome or {}).get("corrected")
+            else ""
+        )
         return (
             f"Monitor {monitor.id} on {monitor.kind} {monitor.name} "
-            f"({monitor.subject_id}) settled; "
+            f"({monitor.subject_id}) settled{corrected}; "
             "call get_run_status or monitor for details."
         )
 

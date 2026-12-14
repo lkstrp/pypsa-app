@@ -1109,3 +1109,29 @@ async def test_a_pointer_fallback_keeps_the_rewrite_pending(
         f"watermark={monitor.settled_at}, verdict_at={row.settled_at}"
     )
     assert monitor.state == MonitorState.FIRED
+
+
+async def test_a_pointer_on_an_evaluated_correction_keeps_the_notice(
+    db: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monitor, row, session = _fired_on_provisional(db)
+    await evaluate_monitors(MemorySessionLog())
+    db.refresh(monitor)
+    _deliver(db, monitor)
+    row.verdict = "pass"
+    row.settled_at = utcnow() + timedelta(seconds=1)
+    db.commit()
+    await evaluate_monitors(MemorySessionLog())
+    db.refresh(monitor)
+    assert monitor.outcome["corrected"] is True
+
+    def boom(*_: Any) -> str:
+        raise RuntimeError("render failed")
+
+    monkeypatch.setattr(resume_module, "outcome_text", boom)
+    wakes = monitors_module.pending_wakes(db, session.id)
+    _, notes = resume_module._stamp_and_note(
+        db, wakes.settled, wakes.early, uuid.uuid4()
+    )
+    assert "call get_run_status" in notes[0]
+    assert "replaces the earlier one" in notes[0], notes[0]
