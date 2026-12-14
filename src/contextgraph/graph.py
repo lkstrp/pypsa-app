@@ -15,7 +15,6 @@ from contextgraph.errors import GraphError, Rule, Violation
 from contextgraph.nodes import Node
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
     from pathlib import Path
 
     from contextgraph.nodes import Next, NodeKind, Spawn
@@ -102,7 +101,8 @@ def _import_node(folder_key: str, path: Path) -> Node | Violation:
 def collect(folder: Path) -> Collected:
     """Import every node file in `folder` and read its markdown, without recursing.
 
-    Raises `GraphError` when a node file fails to import or defines no `node`.
+    Raises `GraphError` when a node file fails to import or defines no `node`,
+    or a markdown file is unreadable.
     """
     folder_key = hashlib.sha256(str(folder.resolve()).encode()).hexdigest()[:12]
     nodes: list[tuple[str, Node]] = []
@@ -115,17 +115,29 @@ def collect(folder: Path) -> Collected:
             broken.append(found)
         else:
             nodes.append((path.stem, found))
+    markdown: dict[str, str] = {}
+    for path in sorted(folder.glob("*.md")):
+        try:
+            markdown[path.stem] = path.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError) as exc:
+            broken.append(
+                Violation(
+                    rule=Rule.NODE_FILE,
+                    node=path.stem,
+                    detail=f"unreadable markdown: {_one_line(exc)}",
+                )
+            )
     if broken:
         raise GraphError(tuple(broken))
-    markdown: Mapping[str, str] = {
-        path.stem: path.read_text(encoding="utf-8")
-        for path in sorted(folder.glob("*.md"))
-    }
-    return Collected(nodes=tuple(nodes), markdown=MappingProxyType(dict(markdown)))
+    return Collected(nodes=tuple(nodes), markdown=MappingProxyType(markdown))
 
 
 def load_graph(folder: Path) -> Graph:
-    """The graph in `folder`, or a `GraphError` naming every broken rule."""
+    """The graph in `folder`, or a `GraphError` naming every broken rule.
+
+    Node files are imported, so their code runs before any check: load only
+    folders trusted as application code.
+    """
     collected = collect(folder)
     violations = run_checks(collected)
     if violations:
