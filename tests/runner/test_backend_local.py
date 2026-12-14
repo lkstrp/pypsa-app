@@ -130,6 +130,22 @@ class TestCreate:
         assert "--cores all --keep-going" in script
         assert "--set-resources a:mem_mb=1 b:mem_mb=9" in script
 
+    async def test_run_sh_merges_abbreviated_sticky_args_per_key(
+        self, workdir: Path, pixi_dir: Path
+    ) -> None:
+        pixi = write_fake_pixi(pixi_dir)
+        backend = _backend(pixi, default_snakemake_args=["--set-threads", "a=2", "b=3"])
+
+        await backend.create(
+            JOB_ID,
+            JobCreate(workdir_path=str(workdir), snakemake_args=["--set-thr", "a=4"]),
+        )
+
+        script = (_control_dir(workdir) / control.RUN_SCRIPT).read_text()
+        assert script.count("--set-threads") == 1
+        assert "--set-threads a=4 b=3" in script
+        assert "--set-thr " not in script
+
     async def test_git_dirty_becomes_true_after_an_untracked_file(
         self, workdir: Path, pixi_dir: Path
     ) -> None:
