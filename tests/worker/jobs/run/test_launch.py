@@ -52,6 +52,7 @@ from tests.support.fakes.compute import (
 )
 from tests.support.git import mark_checkout
 from tests.support.settings import settings_override
+from tests.support.timing import fast_timing
 
 if TYPE_CHECKING:
     from sqlalchemy.orm import Session
@@ -580,9 +581,8 @@ async def test_transient_errors_under_threshold_keep_polling(
 
 
 async def test_consecutive_transient_errors_past_threshold_marks_row_crashed(
-    db: Session, monkeypatch: pytest.MonkeyPatch
+    db: Session,
 ) -> None:
-    monkeypatch.setattr(run_job, "_MAX_CONSECUTIVE_MONITOR_ERRORS", 3)
     project = _project(db)
     _make_clone_dir(project)
     backend_row = _backend(db)
@@ -596,7 +596,7 @@ async def test_consecutive_transient_errors_past_threshold_marks_row_crashed(
     install_fake_backend(fake)
 
     with pytest.raises(run_job.WorkflowFailedError):
-        await _execute(run)
+        await _execute(run, fast_timing(max_monitor_errors=3))
 
     db.expire_all()
     row = db.get(Run, run.id)
