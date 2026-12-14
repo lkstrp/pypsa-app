@@ -160,11 +160,11 @@ def _regenerate(versions_dir: Path) -> Path:
     next_id = _next_revision_id(existing)
     # Kept so a failed generation or self-check restores them.
     saved = [(path, path.read_bytes()) for path in existing]
+    for path in existing:
+        path.unlink()
     try:
-        for path in existing:
-            path.unlink()
         return _generate_and_check(versions_dir, next_id)
-    except BaseException:  # Ctrl-C too, or the deleted revisions are lost
+    except Exception:
         for path in _revision_files(versions_dir):
             path.unlink()
         for path, content in saved:
