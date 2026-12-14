@@ -21,6 +21,7 @@ from typing import TYPE_CHECKING, Any, BinaryIO, Literal, NoReturn, Protocol
 from .rules import link_destination
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
     from pathlib import Path
 
 LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1", "[::1]"})
@@ -174,7 +175,12 @@ class SnapshotStore(Protocol):
         parts: list[str] | None,
     ) -> None: ...
     def publish(
-        self, header: Header, files: list[FileRow], entries: list[EntryRow]
+        self,
+        header: Header,
+        files: list[FileRow],
+        entries: list[EntryRow],
+        *,
+        held: Sequence[str] = (),
     ) -> Published: ...
     def snapshot(self, version: int | None) -> Snapshot | None: ...
     def fetch(self, digest: str, dest: Path) -> None: ...
@@ -254,6 +260,8 @@ class RowsFileStore:
         header: Header,  # noqa: ARG002
         files: list[FileRow],  # noqa: ARG002
         entries: list[EntryRow],  # noqa: ARG002
+        *,
+        held: Sequence[str] = (),  # noqa: ARG002
     ) -> Published:
         return self._refuse()
 
@@ -467,15 +475,22 @@ class HttpStore:
         self._request("POST", f"{self.base}/uploads/complete", body)
 
     def publish(
-        self, header: Header, files: list[FileRow], entries: list[EntryRow]
+        self,
+        header: Header,
+        files: list[FileRow],
+        entries: list[EntryRow],
+        *,
+        held: Sequence[str] = (),
     ) -> Published:
         """Propose ``files`` and ``entries`` from ``header.base_version`` and return
-        the hub's merge."""
-        body = {
+        the hub's merge. The hub keeps its rows at and under the ``held`` paths."""
+        body: dict[str, Any] = {
             **{k: v for k, v in asdict(header).items() if k != "version"},
             "files": [asdict(f) for f in files],
             "entries": [asdict(e) for e in entries],
         }
+        if held:
+            body["held"] = list(held)
         _status, payload = self._request(
             "POST",
             f"{self.base}/projects/{self.project_id}/snapshots",
