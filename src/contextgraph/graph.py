@@ -118,7 +118,8 @@ def collect(folder: Path) -> Collected:
     if broken:
         raise GraphError(tuple(broken))
     markdown: Mapping[str, str] = {
-        path.stem: path.read_text() for path in sorted(folder.glob("*.md"))
+        path.stem: path.read_text(encoding="utf-8")
+        for path in sorted(folder.glob("*.md"))
     }
     return Collected(nodes=tuple(nodes), markdown=MappingProxyType(dict(markdown)))
 
