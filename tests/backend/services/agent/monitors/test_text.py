@@ -1163,3 +1163,28 @@ def test_a_fired_sibling_waits_with_the_armed_twin(db: Session) -> None:
     db.commit()
     passes = [n for n in notes if "Bundle verdict: pass" in n]
     assert not passes, f"pass delivered while the twin still waits: {passes}"
+
+
+async def test_a_delivery_committing_after_the_successor_fired_keeps_the_notice(
+    db: Session,
+) -> None:
+    first, row, session = _fired_on_provisional(db)
+    await evaluate_monitors(MemorySessionLog())
+    db.refresh(first)
+    # first's delivery rendered the provisional verdict; its stamp is not committed
+    # yet, so the evaluator still sees first undelivered.
+    second = arm_run(db, session, db.get(Run, first.subject_id))
+    row.verdict = "pass"
+    row.settled_at = utcnow() + timedelta(seconds=1)
+    db.commit()
+    await evaluate_monitors(MemorySessionLog())
+    db.refresh(second)
+    assert second.state == MonitorState.FIRED
+    _deliver(db, first)  # the older delivery commits now
+    await evaluate_monitors(MemorySessionLog())
+
+    db.refresh(second)
+    assert second.delivered_message_id is None
+    assert "replaces the earlier one" in outcomes_module.outcome_text(db, second), (
+        second.outcome
+    )

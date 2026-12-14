@@ -550,7 +550,7 @@ def _rearm_corrected(db: Session) -> set[uuid.UUID]:
     on the corrected verdict in the same pass. Of several such monitors of a session
     on one run, only the latest armed is re-armed, so one correction wakes the session
     once. None is re-armed while another monitor of the session on the run is armed
-    or settled on the newer verdict, since that one delivers it; an armed one is
+    or settled on the newer verdict, since that one delivers it; an undelivered one is
     marked corrected when the session saw the earlier verdict.
 
     Once the session saw the earlier verdict, the group's other undelivered fired
@@ -602,8 +602,15 @@ def _rearm_corrected(db: Session) -> set[uuid.UUID]:
                     sibling.state = MonitorState.CLEARED
                     sibling.outcome = {**(sibling.outcome or {}), "superseded": True}
         if chosen is None:
-            # Once a twin settled on the newer verdict, the session has it already.
-            if seen and all(m.state == MonitorState.ARMED for m in current):
+            # Once a twin delivered the newer verdict, the session has it already.
+            # An undelivered one is marked: its sibling's delivery may have committed
+            # only after it fired, and the open delivery job holds it until the
+            # notice is there.
+            if seen and all(
+                m.state == MonitorState.ARMED
+                or (m.state == MonitorState.FIRED and m.delivered_message_id is None)
+                for m in current
+            ):
                 for twin in current:
                     twin.outcome = {**(twin.outcome or {}), "corrected": True}
             continue
