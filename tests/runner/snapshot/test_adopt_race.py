@@ -69,3 +69,28 @@ def test_adopt_refuses_a_source_edited_during_the_copy(
     monkeypatch.setattr(Path, "open", open_edited)
     assert mat._adopt_file(work, "net.nc", 13, digest, tier) is False
     assert not tier_object(tier, digest).exists()
+
+
+def test_adopt_of_a_candidate_failing_mid_read_falls_back(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    work, tier = tmp_path / "w", tmp_path / "t"
+    work.mkdir()
+    src = work / "net.nc"
+    src.write_bytes(b"network bytes")
+    digest = sha(b"network bytes")
+
+    class FailingRead(io.BytesIO):
+        def read(self, *_args: object) -> bytes:
+            raise OSError(5, "Input/output error")
+
+    real_open = Path.open
+
+    def open_failing(self: Path, *args: object, **kwargs: object) -> io.IOBase:
+        if self == src:
+            return FailingRead(b"")
+        return real_open(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", open_failing)
+    assert mat._adopt_file(work, "net.nc", 13, digest, tier) is False
+    assert not tier_object(tier, digest).exists()

@@ -12,7 +12,7 @@ import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Any, BinaryIO, Literal
 
 from . import gitbundle
 from .client import BlobMissing, StoreError
@@ -314,20 +314,10 @@ def _adopt_file(
     dest.parent.mkdir(parents=True, exist_ok=True)
     fd, name = tempfile.mkstemp(dir=dest.parent, prefix=".adopt-")
     tmp = Path(name)
-    hasher = hashlib.sha256()
     try:
-        # A source that turns unreadable falls back to the store; a tier write
-        # error still raises.
         with os.fdopen(fd, "wb") as out:
-            try:
-                inp = src.open("rb")
-            except OSError:
-                return False
-            with inp:
-                while chunk := inp.read(_CHUNK):
-                    hasher.update(chunk)
-                    out.write(chunk)
-        if hasher.hexdigest() != digest:
+            copied = _copy_source(src, out)
+        if copied != digest:
             return False
         if dest.exists():
             touch_use(tier, digest)
@@ -339,6 +329,29 @@ def _adopt_file(
         tmp.unlink(missing_ok=True)
     touch_use(tier, digest)
     return True
+
+
+def _copy_source(src: Path, out: BinaryIO) -> str | None:
+    """Copy `src` into `out` and return the digest of the bytes copied.
+
+    A source that fails to open or read gives None, so the store fetch
+    decides; a write error on `out` still raises.
+    """
+    hasher = hashlib.sha256()
+    try:
+        inp = src.open("rb")
+    except OSError:
+        return None
+    with inp:
+        while True:
+            try:
+                chunk = inp.read(_CHUNK)
+            except OSError:
+                return None
+            if not chunk:
+                return hasher.hexdigest()
+            hasher.update(chunk)
+            out.write(chunk)
 
 
 def _inside(workdir: Path, tier: Path, resolved: str) -> bool:
