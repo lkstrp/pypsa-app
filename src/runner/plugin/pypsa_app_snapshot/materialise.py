@@ -316,7 +316,7 @@ def _adopt_file(
     tmp = Path(name)
     try:
         with os.fdopen(fd, "wb") as out:
-            copied = _copy_source(src, out)
+            copied = _copy_source(src, out, size)
         if copied != digest:
             return False
         if dest.exists():
@@ -331,18 +331,27 @@ def _adopt_file(
     return True
 
 
-def _copy_source(src: Path, out: BinaryIO) -> str | None:
+def _copy_source(src: Path, out: BinaryIO, size: int | None = None) -> str | None:
     """Copy `src` into `out` and return the digest of the bytes copied.
 
-    A source that fails to open or read gives None, so the store fetch
-    decides; a write error on `out` still raises.
+    The open neither blocks nor follows a link, so a FIFO or link swapped in
+    after the caller's lstat is refused. Anything but a regular file of
+    `size` bytes, or a source that fails to open or read, gives None and the
+    store fetch decides; a write error on `out` still raises.
     """
-    hasher = hashlib.sha256()
+    flags = os.O_RDONLY | os.O_NONBLOCK | getattr(os, "O_NOFOLLOW", 0)
     try:
-        inp = src.open("rb")
+        fd = os.open(src, flags)
     except OSError:
         return None
-    with inp:
+    with os.fdopen(fd, "rb") as inp:
+        try:
+            st = os.fstat(fd)
+        except OSError:
+            return None
+        if not stat.S_ISREG(st.st_mode) or (size is not None and st.st_size != size):
+            return None
+        hasher = hashlib.sha256()
         while True:
             try:
                 chunk = inp.read(_CHUNK)
