@@ -14,12 +14,12 @@ from typing import TYPE_CHECKING
 
 from pypsa_app.backend import jobs
 from pypsa_app.backend.database import new_session
-from pypsa_app.backend.models import Run
+from pypsa_app.backend.models import ComputeBackendRow, Run
+from pypsa_app.backend.services.runs.compute import resolve_backend_to_stop
 from pypsa_app.worker.jobs.run import (
     RunNotFoundError,
     _best_effort_cancel,
     _record_usage,
-    _resolve_backend,
     _spec_from,
     _stamp_stop,
 )
@@ -28,9 +28,20 @@ from pypsa_app.worker.timing import REAL
 if TYPE_CHECKING:
     import uuid
 
+    from pypsa_app.backend.services.runs.compute import ComputeBackend
     from pypsa_app.worker.jobs.run import RunSpec
 
 logger = logging.getLogger(__name__)
+
+
+def _resolve_backend(backend_id: uuid.UUID) -> ComputeBackend:
+    """The compute backend for the run's row, the retired local row included."""
+    with new_session() as db:
+        row = db.get(ComputeBackendRow, backend_id)
+    if row is None:
+        msg = f"backend {backend_id} no longer exists"
+        raise RunNotFoundError(msg)
+    return resolve_backend_to_stop(row)
 
 
 async def _attempt(spec: RunSpec) -> bool:

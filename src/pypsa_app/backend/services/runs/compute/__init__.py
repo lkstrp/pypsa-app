@@ -66,6 +66,7 @@ __all__ = [
     "require_valid_job_id",
     "require_valid_workdir",
     "resolve_backend",
+    "resolve_backend_to_stop",
     "resolve_profile",
     "resolver",
     "retrieved_roots",
@@ -326,3 +327,13 @@ resolver: Holder[BackendResolver] = Holder(lambda: compute_backend_for)
 def resolve_backend(row: ComputeBackendRow) -> ComputeBackend:
     """The `ComputeBackend` for a row through the installed resolver."""
     return resolver.current()(row)
+
+
+def resolve_backend_to_stop(row: ComputeBackendRow) -> ComputeBackend:
+    """`resolve_backend`, but an inactive local row still reaches the exec host while
+    one runs: RUNS_LOCAL_ENABLED=false retires the row with jobs maybe still on it.
+    """
+    if row.type == BackendType.LOCAL and not row.is_active and settings.exec_active:
+        # A transient active view of the row, never added to a session.
+        row = ComputeBackendRow(name=row.name, type=BackendType.LOCAL, is_active=True)
+    return resolve_backend(row)
