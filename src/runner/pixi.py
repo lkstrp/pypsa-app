@@ -34,7 +34,18 @@ REASON_NO_LOCKFILE = (
 )
 
 
-_DEP_TABLES = ("dependencies", "pypi-dependencies")
+_WORKSPACE_KEYS = ("dependencies", "pypi-dependencies")
+_PACKAGE_KEYS = ("host-dependencies", "build-dependencies", "run-dependencies")
+# The manifest tables scanned for path dependencies, as key paths from the
+# manifest root ("*" matches every sub-table), each with the keys read there.
+_PATH_DEP_TABLES: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
+    ((), _WORKSPACE_KEYS),
+    (("feature", "*"), _WORKSPACE_KEYS),
+    (("target", "*"), _WORKSPACE_KEYS),
+    (("feature", "*", "target", "*"), _WORKSPACE_KEYS),
+    (("package",), _PACKAGE_KEYS),
+    (("package", "target", "*"), _PACKAGE_KEYS),
+)
 _SKIPPED_DIRS = frozenset({"__pycache__"})
 
 
@@ -123,28 +134,37 @@ def _read_file(workdir: Path, name: str) -> EnvFile:
 
 
 def _path_deps(name: str, data: bytes) -> list[str]:
-    """The `path` of every local dependency the pixi manifest declares."""
+    """The `path` of every local dependency the pixi manifest declares.
+
+    Reads `dependencies` and `pypi-dependencies` of the root, `feature.*` and
+    their `target.*` tables, and the host, build and run dependencies of
+    `package` and `package.target.*`, as `_PATH_DEP_TABLES` lists them.
+    """
     manifest = _pixi_manifest(name, data)
-    tables = [manifest]
-    features = manifest.get("feature")
-    if isinstance(features, dict):
-        tables.extend(f for f in features.values() if isinstance(f, dict))
-    for table in list(tables):
-        targets = table.get("target")
-        if isinstance(targets, dict):
-            tables.extend(t for t in targets.values() if isinstance(t, dict))
     paths: list[str] = []
-    for table in tables:
-        for key in _DEP_TABLES:
-            deps = table.get(key)
-            if not isinstance(deps, dict):
-                continue
-            paths.extend(
-                spec["path"]
-                for spec in deps.values()
-                if isinstance(spec, dict) and isinstance(spec.get("path"), str)
-            )
+    for where, keys in _PATH_DEP_TABLES:
+        for table in _tables_at(manifest, where):
+            for key in keys:
+                deps = table.get(key)
+                if not isinstance(deps, dict):
+                    continue
+                paths.extend(
+                    spec["path"]
+                    for spec in deps.values()
+                    if isinstance(spec, dict) and isinstance(spec.get("path"), str)
+                )
     return paths
+
+
+def _tables_at(table: dict[str, Any], where: tuple[str, ...]) -> list[dict[str, Any]]:
+    """The tables at key path `where`, `*` matching every sub-table."""
+    tables = [table]
+    for step in where:
+        found: list[Any] = []
+        for t in tables:
+            found.extend(t.values() if step == "*" else [t.get(step)])
+        tables = [t for t in found if isinstance(t, dict)]
+    return tables
 
 
 def _pixi_manifest(name: str, raw: bytes) -> dict[str, Any]:
