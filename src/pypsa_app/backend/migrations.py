@@ -19,7 +19,7 @@ from alembic.migration import MigrationContext
 from alembic.script import ScriptDirectory
 from alembic.script.revision import ResolutionError
 from alembic.util.exc import CommandError
-from sqlalchemy import Engine
+from sqlalchemy import Engine, MetaData
 
 from pypsa_app.backend.database import get_engine
 from pypsa_app.backend.models import Base
@@ -85,8 +85,9 @@ def _reset_schema(engine: Engine, stamped: str) -> None:
     """Drop everything so the upgrade rebuilds from scratch, behind
     ``db_reset_on_drift`` for disposable stacks.
 
-    Postgres drops and recreates ``public``, SQLite drops every ORM table plus the
-    alembic stamp.
+    Postgres drops and recreates ``public``, SQLite drops every table the live
+    database holds (the alembic stamp and tables an older chain retired
+    included), as recreating the file would.
     """
     logger.warning(
         "db_reset_on_drift: dropping the schema stamped with unknown revision %s",
@@ -94,8 +95,15 @@ def _reset_schema(engine: Engine, stamped: str) -> None:
     )
     with engine.begin() as conn:
         if engine.dialect.name == "sqlite":
+            # Tables outside the ORM go first, as they may reference ORM tables.
+            # Base.metadata then drops its own in an order that breaks FK cycles.
+            live = MetaData()
+            live.reflect(conn)
+            stray = [
+                t for t in live.tables.values() if t.name not in Base.metadata.tables
+            ]
+            live.drop_all(conn, tables=stray)
             Base.metadata.drop_all(conn)
-            conn.exec_driver_sql("DROP TABLE IF EXISTS alembic_version")
         else:
             conn.exec_driver_sql("DROP SCHEMA public CASCADE")
             conn.exec_driver_sql("CREATE SCHEMA public")

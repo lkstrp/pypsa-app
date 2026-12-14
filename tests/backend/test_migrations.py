@@ -238,3 +238,17 @@ def test_a_database_stamped_with_the_retired_chain_is_refused(
 
     with pytest.raises(SchemaDriftError, match="0092"):
         run_migrations()
+
+
+def test_reset_on_drift_rebuilds_a_database_holding_a_retired_table(
+    db_engine: Engine,
+) -> None:
+    run_migrations()
+    with db_engine.begin() as conn:
+        conn.execute(text("CREATE TABLE feedback (id INTEGER PRIMARY KEY)"))
+        conn.execute(text("UPDATE alembic_version SET version_num = '0086'"))
+    settings_override(mode="server", db_reset_on_drift=True)
+
+    run_migrations()
+
+    verify_schema(db_engine)  # the reset leaves no retired table behind
