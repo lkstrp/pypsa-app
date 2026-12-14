@@ -236,3 +236,20 @@ def test_a_string_literal_in_an_index_expression_renders_as_valid_python() -> No
     rendered = module._render_index_expression(expr, table)
 
     ast.parse(rendered)
+
+
+def test_an_interrupted_generation_restores_the_original_revision(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    module = _load_script()
+    versions = _copy_versions_dir(tmp_path / "versions")
+    before = sorted(p.name for p in versions.glob("*.py"))
+
+    def interrupted(versions_dir: Path, next_id: str) -> Path:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(module, "_generate_and_check", interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        module._regenerate(versions)
+
+    assert sorted(p.name for p in versions.glob("*.py")) == before
