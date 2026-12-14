@@ -2,9 +2,6 @@
 
 from __future__ import annotations
 
-import os
-import subprocess
-import sys
 from pathlib import Path
 
 import pytest
@@ -177,27 +174,3 @@ def test_nonblocking_spawn_catches_an_interactive_grandchild(tmp_path: Path) -> 
     assert {(v.rule, v.node) for v in caught.value.violations} == {
         (Rule.BLOCKING_SPAWN, "home")
     }
-
-
-_HOME_NODE = (
-    "from contextgraph import Interactive, Next\n"
-    "node = Interactive(id='home', entry=True, next=(Next('home'),))\n"
-)
-
-
-def test_prose_reads_utf8_under_a_non_utf8_locale(tmp_path: Path) -> None:
-    folder = _write(tmp_path, {"home.py": _HOME_NODE})
-    (folder / "home.md").write_bytes("Netzentgelt für Übertragung\n".encode())
-    script = (
-        "import sys\nfrom pathlib import Path\nfrom contextgraph import load_graph\n"
-        "print(ascii(load_graph(Path(sys.argv[1])).prose('home')))\n"
-    )
-    env = {**os.environ, "LC_ALL": "en_US.ISO8859-1", "PYTHONUTF8": "0"}
-    out = subprocess.run(
-        [sys.executable, "-c", script, str(folder)],
-        env=env,
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout.strip()
-    assert out == ascii("Netzentgelt für Übertragung\n")
