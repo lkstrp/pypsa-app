@@ -510,7 +510,8 @@ class ShellBackend:
 
         Returns the current status when the job already exited, after
         confirming the transport's stop unless a cancel already did: an earlier
-        cancel that raised may have left scheduler work behind.
+        cancel that raised may have left scheduler work behind, and its marker
+        and storage cleanup are finished once the stop is confirmed.
 
         Wall-clock time, not a poll count, bounds the soft phase, so a slow
         transport reaches the forced kill within `_CANCEL_TIMEOUT` plus at
@@ -521,6 +522,9 @@ class ShellBackend:
             marker = control.control_file(workdir, job_id, control.CANCELLED_FILE)
             if await self._transport.file_size(str(marker)) is None:
                 await self._transport.confirm_stopped(job_id, workdir)
+                # A cancel that raised before its cleanup is finished here.
+                await self._transport.write_file(str(marker), "")
+                await self._remove_storage_prefix(job_id)
             return current
 
         deadline = time.monotonic() + _CANCEL_TIMEOUT

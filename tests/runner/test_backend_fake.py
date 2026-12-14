@@ -1335,6 +1335,43 @@ class TestCancel:
 
         assert not any(key.startswith(prefix) for key in transport.files)
 
+    async def test_a_confirmed_exited_cancel_removes_the_storage_prefix(self) -> None:
+        """A first cancel that raised before its cleanup leaves the prefix and
+        no marker; the retry that confirms the stop finishes both."""
+        transport = FakeTransport()
+        transport.files[_marker()] = b"#!/bin/bash\n"
+        site_tier = "/cache"
+        prefix = storage_prefix_path(site_tier, JOB_ID)
+        transport.files[f"{prefix}/incomplete.marker"] = b"x"
+        backend = ShellBackend(transport, _config(site_tier=site_tier))
+
+        result = await backend.cancel(JOB_ID, WORKDIR)
+
+        assert result.state == "exited"
+        assert not any(key.startswith(prefix) for key in transport.files)
+        assert _cancelled_path() in transport.files
+
+    async def test_an_unconfirmed_exited_cancel_keeps_the_storage_prefix(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        transport = FakeTransport()
+        transport.files[_marker()] = b"#!/bin/bash\n"
+        site_tier = "/cache"
+        prefix = storage_prefix_path(site_tier, JOB_ID)
+        transport.files[f"{prefix}/incomplete.marker"] = b"x"
+
+        async def confirm_stopped(job_id: str, workdir: str) -> None:
+            raise TransportError("squeue failed")
+
+        monkeypatch.setattr(transport, "confirm_stopped", confirm_stopped)
+        backend = ShellBackend(transport, _config(site_tier=site_tier))
+
+        with pytest.raises(TransportError):
+            await backend.cancel(JOB_ID, WORKDIR)
+
+        assert f"{prefix}/incomplete.marker" in transport.files
+        assert _cancelled_path() not in transport.files
+
     async def test_no_storage_prefix_removal_without_site_tier(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
