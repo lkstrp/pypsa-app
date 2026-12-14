@@ -49,9 +49,9 @@ runs in an ephemeral guest with no access to the exec host's environment or netw
 
 The run-files store is the named compose volume `store`, mounted at `/data/store` in the api, worker
 and exec host (`STORE_DIR` on the first two, `VM_STORE_DIR` on the exec host). Under `microvm` the
-exec host builds hardlink views from it, which needs the store and the Snakemake cache each on one
-filesystem the exec host can hardlink within, and it refuses to start when `VM_STORE_DIR` is unset
-or a root fails that check.
+exec host builds hardlink views from it, which needs the store on one filesystem the exec host can
+hardlink within, and it refuses to start when `VM_STORE_DIR` is unset or the root fails that check.
+`VM_STORE_DIR` is required for every exec host runtime.
 
 ## The `slurm-ssh` entry
 

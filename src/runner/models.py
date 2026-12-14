@@ -126,7 +126,7 @@ class TailResponse(BaseModel):
 class ViewRootStatus(BaseModel):
     """One view root's startup check: `ok`, or `detail` naming what failed."""
 
-    name: Literal["store", "snakemake_cache"]
+    name: Literal["store"]
     path: str
     ok: bool
     detail: str | None = None

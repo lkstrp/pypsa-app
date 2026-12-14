@@ -55,15 +55,14 @@ def test_runtime_refuses_unknown_values() -> None:
         )
 
 
-def test_runner_config_falls_back_to_the_legacy_cache_without_a_store() -> None:
+def test_runner_config_roots_the_site_tier_in_the_store() -> None:
     settings = ExecHostSettings(
         secret=SECRET, projects_root="/work", EXEC_RUNTIME="unsafe-process"
     )
 
-    config = settings.runner_config(VmSettings(store_dir=None))
+    config = settings.runner_config(VmSettings(store_dir="/store"))
 
-    assert config.site_tier == "/work/.snakemake-cache"
-    assert settings.legacy_cache_dir == "/work/.snakemake-cache"
+    assert config.site_tier == "/store/tier"
     assert config.local_runtime == "unsafe-process"
     assert not hasattr(config, "vm")
     assert not hasattr(config, "max_vms")

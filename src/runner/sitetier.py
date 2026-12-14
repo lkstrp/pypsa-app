@@ -1,6 +1,6 @@
 """Snakemake's between-workflow cache layout, built into the wrapper script.
 
-The app imports only `SNAKEMAKE_CACHE_DIRNAME` and `tier_root`.
+The app imports only `tier_root`.
 
 `tier_args` binds `--cache` to the `pypsa-app` storage plugin rooted at the tier root.
 `objects` is shared across runs and `storage` is scoped per `job_id`, so a cancelled
@@ -18,8 +18,6 @@ TMP_SUBDIR = "tmp"
 # The tier's own directory inside a store, beside the store's `.views`.
 TIER_DIRNAME = "tier"
 OUTPUT_CACHE_ENV = "SNAKEMAKE_OUTPUT_CACHE"
-# Dot-prefixed so it cannot collide with a UUID-named project dir.
-SNAKEMAKE_CACHE_DIRNAME = ".snakemake-cache"
 
 
 def output_cache_url(host: str) -> str:

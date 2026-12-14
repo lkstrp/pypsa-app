@@ -1,8 +1,8 @@
 """Per-project view directories over the roots the workdir links into.
 
-A project's workdir holds absolute symlinks into the run-files store and the Snakemake
-cache. A view is `<root>/.views/<key>`, hardlinks to only the objects this workdir
-links to, mounted read-only at the root's own guest path so those links resolve.
+A project's workdir holds absolute symlinks into the run-files store. A view is
+`<root>/.views/<key>`, hardlinks to only the objects this workdir links to, mounted
+read-only at the root's own guest path so those links resolve.
 """
 
 from __future__ import annotations
@@ -31,7 +31,7 @@ _SKIPPED = frozenset({".snakemake", ".git", APP_DIR})
 class ViewRoot:
     """A host directory whose objects a workdir links to, `name` telling which."""
 
-    name: Literal["store", "snakemake_cache"]
+    name: Literal["store"]
     root: Path
 
 

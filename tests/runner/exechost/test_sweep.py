@@ -77,7 +77,7 @@ def test_an_idle_workdir_is_dropped_and_a_live_one_kept(tmp_path: Path) -> None:
 
 def test_dot_directories_are_never_workdirs(tmp_path: Path) -> None:
     settings, config = _setup(tmp_path)
-    cache = tmp_path / "projects" / ".snakemake-cache"
+    cache = tmp_path / "projects" / ".scratch"
     cache.mkdir()
     (cache / "f").write_text("x")
     _age(cache)

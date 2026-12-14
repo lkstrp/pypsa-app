@@ -242,38 +242,6 @@ class TestRunVolumes:
         )
         assert len(volumes) == 5
 
-    def test_an_existing_legacy_output_cache_is_bound_read_only(
-        self, tmp_path: Path, vm_settings: Callable[..., VmSettings]
-    ) -> None:
-        settings = vm_settings()
-        legacy = tmp_path / "legacy"
-        (legacy / "output-cache").mkdir(parents=True)
-        volumes = mounts.run_volumes(
-            WORKDIR,
-            JOB_ID,
-            pixi=settings.pixi_layout,
-            settings=settings,
-            site_tier=None,
-            shadow_root=tmp_path / "shadow",
-            legacy_cache_dir=str(legacy),
-        )
-        assert volumes[str(legacy / "output-cache")].readonly is True
-
-    def test_a_missing_legacy_output_cache_is_not_bound(
-        self, tmp_path: Path, vm_settings: Callable[..., VmSettings]
-    ) -> None:
-        settings = vm_settings()
-        volumes = mounts.run_volumes(
-            WORKDIR,
-            JOB_ID,
-            pixi=settings.pixi_layout,
-            settings=settings,
-            site_tier=None,
-            shadow_root=tmp_path / "shadow",
-            legacy_cache_dir=str(tmp_path / "legacy"),
-        )
-        assert len(volumes) == 5
-
     def test_env_store_is_read_only_with_exec_and_the_package_cache_is_absent(
         self, tmp_path: Path, vm_settings: Callable[..., VmSettings]
     ) -> None:
@@ -702,7 +670,7 @@ def test_dryrun_volumes_bind_the_env_store_read_only_with_exec(
     cwd.mkdir()
     shadow_root = tmp_path / "shadow"
     shadow_root.mkdir()
-    vm = vm_settings(pixi_dir=str(tmp_path / "pixi"), store_dir=None)
+    vm = vm_settings(pixi_dir=str(tmp_path / "pixi"))
 
     volumes = mounts.dryrun_volumes(cwd, shadow_root, pixi=vm.pixi_layout, settings=vm)
 
@@ -712,8 +680,8 @@ def test_dryrun_volumes_bind_the_env_store_read_only_with_exec(
     assert envs.noexec is not True
     assert envs.quota_mib == vm.cache_quota_mib
     assert str(tmp_path / "pixi" / "cache") not in volumes
-    # tool_volumes' own three entries plus the env store.
-    assert len(volumes) == 4
+    # tool_volumes' own three entries plus the env store and the store objects.
+    assert len(volumes) == 5
 
 
 def test_tool_volumes_bind_the_env_store_read_only_with_exec(
@@ -817,7 +785,6 @@ def test_dryrun_volumes_adds_the_download_cache_bind_when_set(
     vm = vm_settings(
         pixi_dir=str(tmp_path / "pixi"),
         download_cache_dir=str(tmp_path / "downloads"),
-        store_dir=None,
     )
 
     volumes = mounts.dryrun_volumes(cwd, shadow_root, pixi=vm.pixi_layout, settings=vm)
@@ -826,7 +793,7 @@ def test_dryrun_volumes_adds_the_download_cache_bind_when_set(
     assert download_mount.bind == str(tmp_path / "downloads")
     assert download_mount.quota_mib == vm.cache_quota_mib
     assert download_mount.host_permissions == HostPermissions.MIRROR
-    assert len(volumes) == 5
+    assert len(volumes) == 6
 
 
 def test_dryrun_volumes_bind_the_store_objects_read_only(
@@ -917,7 +884,7 @@ def test_dryrun_and_install_volumes_carry_no_views(
     mark_checkout(cwd)
     shadow_root = tmp_path / "shadow"
     shadow_root.mkdir()
-    settings = vm_settings(store_dir=None)
+    settings = vm_settings()
 
     plain = mounts.tool_volumes(
         cwd, shadow_root, pixi=settings.pixi_layout, settings=settings
@@ -926,52 +893,9 @@ def test_dryrun_and_install_volumes_carry_no_views(
         cwd, shadow_root, pixi=settings.pixi_layout, settings=settings
     )
 
-    assert dryrun.keys() == plain.keys()
+    objects = objects_path(tier_root(settings.store_dir))
+    assert dryrun.keys() - plain.keys() == {objects}
+    assert plain.keys() <= dryrun.keys()
     assert list(
         mounts.install_volumes(pixi=settings.pixi_layout, settings=settings)
     ) == [settings.pixi_layout.root]
-
-
-def test_dryrun_volumes_bind_an_existing_legacy_output_cache_read_only(
-    tmp_path: Path, vm_settings: Callable[..., VmSettings]
-) -> None:
-    cwd = tmp_path / "project"
-    cwd.mkdir()
-    shadow_root = tmp_path / "shadow"
-    shadow_root.mkdir()
-    legacy = tmp_path / "legacy"
-    (legacy / "output-cache").mkdir(parents=True)
-    vm = vm_settings(pixi_dir=str(tmp_path / "pixi"))
-
-    volumes = mounts.dryrun_volumes(
-        cwd,
-        shadow_root,
-        pixi=vm.pixi_layout,
-        settings=vm,
-        legacy_cache_dir=str(legacy),
-    )
-
-    mount = volumes[str(legacy / "output-cache")]
-    assert mount.readonly is True
-    assert mount.host_permissions == HostPermissions.MIRROR
-
-
-def test_dryrun_volumes_skip_a_missing_legacy_output_cache(
-    tmp_path: Path, vm_settings: Callable[..., VmSettings]
-) -> None:
-    cwd = tmp_path / "project"
-    cwd.mkdir()
-    shadow_root = tmp_path / "shadow"
-    shadow_root.mkdir()
-    vm = vm_settings(pixi_dir=str(tmp_path / "pixi"))
-
-    volumes = mounts.dryrun_volumes(
-        cwd,
-        shadow_root,
-        pixi=vm.pixi_layout,
-        settings=vm,
-        legacy_cache_dir=str(tmp_path / "legacy"),
-    )
-
-    assert str(tmp_path / "legacy" / "output-cache") not in volumes
-    assert not (tmp_path / "legacy").exists()

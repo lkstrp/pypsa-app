@@ -220,10 +220,10 @@ def test_reading_a_page_never_builds_the_network(
     tables.page("Bus")
 
 
-def test_a_manifest_without_schema_meta_attributes_is_stale(
+def test_a_manifest_without_schema_meta_attributes_is_corrupt(
     tables: Tables,
 ) -> None:
-    """A manifest without `schema.meta.attributes` is a stale record, a 409."""
+    """A manifest without `schema.meta.attributes` is a corrupt record, a 422."""
     manifest = tables.record.record_dir / "manifest.json"
     body = json.loads(manifest.read_text())
     body["schema"]["meta"].pop("attributes")
@@ -231,11 +231,7 @@ def test_a_manifest_without_schema_meta_attributes_is_stale(
 
     res = tables.get("Bus")
 
-    assert res.status_code == 409, res.text
-    assert (
-        res.json()["detail"]
-        == "the record was written by an older record format and cannot be read"
-    )
+    assert res.status_code == 422, res.text
 
 
 def test_an_unknown_component_is_a_404(tables: Tables) -> None:

@@ -38,18 +38,14 @@ function optionLabel(q: Extract<Question, { kind: "choice" }>, value: string): s
   return q.options.find((o) => o.value === value)?.label ?? value
 }
 
-/** One card of a user row's answers, a row per question in batch order.
- * `hasText` says the row also carries the user's own words. */
-export function AnswerCards({ answers, hasText }: { answers: AnswerPart[]; hasText: boolean }) {
+/** One card of a user row's answers, a row per question in batch order. */
+export function AnswerCards({ answers }: { answers: AnswerPart[] }) {
   const { questions } = useContext(AskContext)
   return (
     <EmbedCard data-testid="answer-cards" className="flex w-full flex-col divide-y overflow-hidden">
       {answers.map((a) => {
         const q = questions.get(a.question_id)
-        const empty = a.values.length === 0
-        // A part stored before `other` existed: its text answered an empty question.
-        const ownWords = empty && !("other" in a) && hasText
-        const skipped = empty && !ownWords
+        const skipped = a.values.length === 0
         return (
           <div key={a.question_id} className="flex items-start gap-2 px-3 py-2 text-sm">
             <Check
@@ -60,9 +56,7 @@ export function AnswerCards({ answers, hasText }: { answers: AnswerPart[]; hasTe
             />
             <div className="min-w-0">
               {q && <div className="text-xs text-muted-foreground">{q.question}</div>}
-              {ownWords ? (
-                <div className="italic text-muted-foreground">answered in your own words below</div>
-              ) : skipped ? (
+              {skipped ? (
                 <div className="italic text-muted-foreground">skipped</div>
               ) : (
                 <div className="font-medium text-foreground">

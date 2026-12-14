@@ -29,14 +29,12 @@ from pypsa_app.backend.workdir.paths import (
     project_dir,
     read_project_identity,
     session_dir,
-    snakemake_cache_dir,
     snapshot_marker,
     study_run_config_file,
     study_run_configfile,
     write_project_identity,
 )
 from runner.plugin.pypsa_app_snapshot.rules import is_excluded
-from runner.sitetier import SNAKEMAKE_CACHE_DIRNAME
 from tests.support.git import mark_checkout
 from tests.support.settings import settings_override
 from tests.support.users import editor_access
@@ -77,22 +75,6 @@ def test_explicit_projects_root_wins(engine_db, tmp_path: Path) -> None:
     settings_override(projects_root=str(tmp_path / "proot"), mode="server")
 
     assert settings.projects_path == tmp_path / "proot"
-
-
-def test_snakemake_cache_dir_is_under_projects_path(engine_db) -> None:
-
-    path = snakemake_cache_dir()
-
-    assert path == settings.projects_path / SNAKEMAKE_CACHE_DIRNAME
-    assert not path.exists()
-
-
-def test_snakemake_cache_dir_follows_an_explicit_projects_root(
-    engine_db, tmp_path: Path
-) -> None:
-    settings_override(projects_root=str(tmp_path / "proot"), mode="server")
-
-    assert snakemake_cache_dir() == tmp_path / "proot" / SNAKEMAKE_CACHE_DIRNAME
 
 
 def test_app_dir_is_dot_hidden_inside_the_workdir(store_env) -> None:

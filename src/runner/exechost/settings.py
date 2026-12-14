@@ -15,7 +15,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 from runner.config import DEFAULT_SNAKEMAKE_ARGS, RunnerConfig
 from runner.models import vm_headroom_mib
 from runner.pixi import PixiLayout
-from runner.sitetier import SNAKEMAKE_CACHE_DIRNAME, tier_root
+from runner.sitetier import tier_root
 from runner.vm.host import host_cpu_count, host_memory_mib
 
 _CATEGORY = "Exec host"
@@ -93,13 +93,12 @@ class VmSettings(BaseSettings):
         ),
         json_schema_extra={"category": _VM_CATEGORY},
     )
-    store_dir: str | None = Field(
-        default=None,
+    store_dir: str = Field(
         description=(
             "Absolute path to the run-files store volume: the content store and the "
             "shared output cache's tier root under `tier/`, the root the tool VM "
-            "sees a per-project view of beside the legacy Snakemake cache. Required "
-            "under `EXEC_RUNTIME=microvm`, the exec host refuses to start without it."
+            "sees a per-project view of. Required, the exec host refuses to start "
+            "without it."
         ),
         json_schema_extra={"category": _VM_CATEGORY},
     )
@@ -308,11 +307,6 @@ class ExecHostSettings(BaseSettings):
             raise ValueError(msg)
         return value
 
-    @property
-    def legacy_cache_dir(self) -> str:
-        """The pre-store Snakemake cache root, whose old links must still resolve."""
-        return f"{self.projects_root}/{SNAKEMAKE_CACHE_DIRNAME}"
-
     def runner_config(self, vm: VmSettings) -> RunnerConfig:
         """The `RunnerConfig` for this host."""
         return RunnerConfig(
@@ -320,9 +314,7 @@ class ExecHostSettings(BaseSettings):
             default_snakemake_args=list(DEFAULT_SNAKEMAKE_ARGS),
             pixi_path=self.pixi_path,
             launch_timeout=self.launch_timeout,
-            site_tier=tier_root(vm.store_dir)
-            if vm.store_dir
-            else self.legacy_cache_dir,
+            site_tier=tier_root(vm.store_dir),
             pixi=vm.pixi_layout or PixiLayout.from_root(f"{self.projects_root}/.pixi"),
             install_timeout=vm.install_timeout,
         )

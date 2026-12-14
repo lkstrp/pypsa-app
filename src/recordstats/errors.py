@@ -22,15 +22,6 @@ class CorruptRecordError(RecordReadError):
     """A stored record is malformed, so part of it cannot be read."""
 
 
-class StaleRecordError(RecordReadError):
-    """The record was written by an older record format."""
-
-    def __init__(self) -> None:
-        super().__init__(
-            "the record was written by an older record format and cannot be read"
-        )
-
-
 class ComponentNotFoundError(RecordStatsError):
     """The record holds no such component type."""
 

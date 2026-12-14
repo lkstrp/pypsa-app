@@ -20,6 +20,7 @@ class TestEnvPrefix:
         vm = VmSettings()
 
         assert vm.image is None
+        assert vm.store_dir == "/data/store"
         assert vm.pixi_dir is None
         assert vm.pixi_layout is None
         assert vm.install_cpus == 2
@@ -73,6 +74,16 @@ def test_vm_cache_dir_is_gone(monkeypatch: pytest.MonkeyPatch) -> None:
 
     assert "site_tier" not in VmSettings.model_fields
     assert not hasattr(VmSettings(), "site_tier")
+
+
+class TestRequiredStoreDir:
+    def test_a_missing_store_dir_fails_naming_the_env_var(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.delenv("VM_STORE_DIR")
+
+        with pytest.raises(ValidationError, match="store_dir"):
+            VmSettings()
 
 
 class TestAbsolutePathValidation:

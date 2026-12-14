@@ -2,7 +2,7 @@
 import { screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { describe, expect, it } from "vitest"
-import type { AnswerPart, Question } from "@/lib/api/types"
+import type { Question } from "@/lib/api/types"
 import {
   answerMessage,
   askMessage,
@@ -163,20 +163,6 @@ describe("ChatPane ask cards", () => {
     })
     const compact = await screen.findByTestId("answer-cards")
     expect(within(compact).getByText("fr")).toBeInTheDocument()
-  })
-
-  it("reads a legacy empty answer as answered by the message text", async () => {
-    // Stored before `other` existed: an empty answer meant the text answered it.
-    const legacy = { question_id: "q3", key: "extras", values: [] } as unknown as Omit<
-      AnswerPart,
-      "type"
-    >
-    setup({
-      messages: [prompt, askMessage(threeCardBatch), answerMessage([legacy], "Keep it small")],
-    })
-    const compact = await screen.findByTestId("answer-cards")
-    expect(within(compact).getByText("answered in your own words below")).toBeInTheDocument()
-    expect(within(compact).queryByText("skipped")).toBeNull()
   })
 
   it("shows no bubble for an answer-only user message", async () => {

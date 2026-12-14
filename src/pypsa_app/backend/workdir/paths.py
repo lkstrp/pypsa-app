@@ -20,7 +20,7 @@ from pypsa_app.backend.workdir.record import (
 )
 from runner.contentstore import DirectoryStore, Store
 from runner.control import APP_DIR
-from runner.sitetier import SNAKEMAKE_CACHE_DIRNAME, tier_root
+from runner.sitetier import tier_root
 
 if TYPE_CHECKING:
     from pypsa_app.backend.models import Project
@@ -56,8 +56,8 @@ def projects_dir() -> Path:
 
 
 def pixi_store_dir() -> Path:
-    """The local-mode pixi directory (not created here), dot-prefixed like
-    `snakemake_cache_dir`."""
+    """The local-mode pixi directory (not created here), dot-prefixed so it never
+    collides with a project dir."""
     return settings.projects_path / ".pixi"
 
 
@@ -76,12 +76,6 @@ def content_store() -> Store:
     local = local_store()
     shared = bucket()
     return local if shared is None else TieredStore(local, shared)
-
-
-def snakemake_cache_dir() -> Path:
-    """The app-wide snakemake cache root (not created here), dot-prefixed so it never
-    collides with a project dir."""
-    return settings.projects_path / SNAKEMAKE_CACHE_DIRNAME
 
 
 def workdir_locks_dir() -> Path:

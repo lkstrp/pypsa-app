@@ -19,7 +19,6 @@ from pypsa_app.backend.workdir.paths import (
     app_dir,
     ensure_app_dir,
     project_dir,
-    snakemake_cache_dir,
     store_dir,
 )
 from pypsa_app.backend.workdir.tree import (
@@ -42,8 +41,8 @@ from tests.support.xattr import plant_guest_stat
 
 
 def put_cache_file(rel_path: str, data: bytes = b"cached bytes") -> Path:
-    """A file under the shared snakemake cache, as if snakemake had moved it there."""
-    path = snakemake_cache_dir() / rel_path
+    """A file under the content store, as if the storage plugin had moved it there."""
+    path = store_dir() / rel_path
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(data)
     return path
@@ -143,7 +142,7 @@ def test_resolve_follows_a_cached_output_symlink(store_env) -> None:
     """A cache hit resolves and reads the cached bytes, and lists as a file with the
     cached size."""
     _db, _user, project = store_env
-    cache_file = put_cache_file("output-cache/abc123")
+    cache_file = put_cache_file("objects/ab/abc123")
     link_cached_output(project, "results/shared.txt", cache_file)
 
     resolved = resolve_workdir_file(project, "results/shared.txt")
@@ -158,7 +157,7 @@ def test_resolve_follows_a_cached_output_symlink_in_a_registered_directory(
     registered_env,
 ) -> None:
     _db, _user, project = registered_env
-    cache_file = put_cache_file("output-cache/abc123")
+    cache_file = put_cache_file("objects/ab/abc123")
     link_cached_output(project, "results/shared.txt", cache_file)
 
     resolved = resolve_workdir_file(project, "results/shared.txt")
@@ -168,7 +167,7 @@ def test_resolve_follows_a_cached_output_symlink_in_a_registered_directory(
 
 def test_resolve_rejects_a_dot_prefixed_key_even_into_the_cache(store_env) -> None:
     _db, _user, project = store_env
-    cache_file = put_cache_file("output-cache/abc123")
+    cache_file = put_cache_file("objects/ab/abc123")
     link_cached_output(project, ".pypsa-app/x", cache_file)
 
     with pytest.raises(NotFoundError):
@@ -179,7 +178,7 @@ def test_list_of_a_cache_directory_symlink_lists_its_children(store_env) -> None
     """A `directory()` cache hit lists its children keyed on the request path and never
     raises ValueError."""
     _db, _user, project = store_env
-    cache_dir = snakemake_cache_dir() / "output-cache" / "bundle-hash"
+    cache_dir = store_dir() / "objects" / "bundle-hash"
     cache_dir.mkdir(parents=True)
     (cache_dir / "part1.csv").write_bytes(b"ab")
     link_cached_output(project, "results/bundle", cache_dir)
@@ -189,28 +188,11 @@ def test_list_of_a_cache_directory_symlink_lists_its_children(store_env) -> None
     assert entries == [WorkdirEntry("part1.csv", "results/bundle/part1.csv", "file", 2)]
 
 
-def test_resolve_follows_a_legacy_cache_link_beside_a_store_objects_link(
-    store_env,
-) -> None:
-    """Workdirs cached before the store hold links into the legacy cache, new ones
-    into `store_dir()/objects`; both resolve."""
-    _db, _user, project = store_env
-    legacy = put_cache_file("output-cache/abc123", b"old")
-    blob = store_dir() / "objects" / "ab" / "abc123"
-    blob.parent.mkdir(parents=True)
-    blob.write_bytes(b"new")
-    link_cached_output(project, "results/old.txt", legacy)
-    link_cached_output(project, "results/new.txt", blob)
-
-    assert resolve_workdir_file(project, "results/old.txt") == legacy.resolve()
-    assert resolve_workdir_file(project, "results/new.txt") == blob.resolve()
-
-
 def test_resolve_returns_the_resolved_cache_target_not_the_link(store_env) -> None:
     """TOCTOU guard: the returned path is the cache target, not the live symlink, so a
     flip cannot retarget it."""
     _db, _user, project = store_env
-    cache_file = put_cache_file("output-cache/abc123")
+    cache_file = put_cache_file("objects/ab/abc123")
     link = link_cached_output(project, "results/shared.txt", cache_file)
 
     resolved = resolve_workdir_file(project, "results/shared.txt")
@@ -300,7 +282,7 @@ def test_resolve_follows_a_pseudo_symlink_into_the_cache(store_env) -> None:
     """A guest-recorded pseudo-symlink resolves exactly like the real cache-hit
     symlink."""
     _db, _user, project = store_env
-    cache_file = put_cache_file("output-cache/abc123")
+    cache_file = put_cache_file("objects/ab/abc123")
     pseudo_link(project, "results/shared.txt", str(cache_file))
 
     resolved = resolve_workdir_file(project, "results/shared.txt")
@@ -355,7 +337,7 @@ def test_resolve_rejects_a_pseudo_symlink_aliasing_the_hidden_tree(
 
 def test_list_shows_a_pseudo_symlinks_target_size(store_env) -> None:
     _db, _user, project = store_env
-    cache_file = put_cache_file("output-cache/abc123")
+    cache_file = put_cache_file("objects/ab/abc123")
     pseudo_link(project, "results/shared.txt", str(cache_file))
 
     assert list_workdir(project, "results") == [
@@ -457,7 +439,7 @@ def test_write_to_a_pseudo_symlink_replaces_it_without_touching_the_cache(
     store_env,
 ) -> None:
     _db, _user, project = store_env
-    cache_file = put_cache_file("output-cache/abc123")
+    cache_file = put_cache_file("objects/ab/abc123")
     pseudo_link(project, "results/shared.txt", str(cache_file))
 
     entry = write_workdir_file(
@@ -638,7 +620,7 @@ def test_write_to_a_cache_symlink_replaces_it_without_touching_the_cache(
     store_env,
 ) -> None:
     _db, _user, project = store_env
-    cache_file = put_cache_file("output-cache/abc123")
+    cache_file = put_cache_file("objects/ab/abc123")
     link = link_cached_output(project, "results/shared.txt", cache_file)
     assert link.is_symlink()
 
