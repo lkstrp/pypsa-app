@@ -1037,3 +1037,44 @@ async def test_an_expired_delivered_sibling_does_not_mark_a_first_verdict(
     db.refresh(monitor)
     assert monitor.state == MonitorState.FIRED
     assert not monitor.outcome.get("corrected"), monitor.outcome
+
+
+async def test_a_rewrite_before_a_fired_sibling_delivers_keeps_the_notice(
+    db: Session,
+) -> None:
+    first, row, session = _fired_on_provisional(db)
+    await evaluate_monitors(MemorySessionLog())
+    db.refresh(first)
+    _deliver(db, first)
+    second = arm_run(db, session, db.get(Run, first.subject_id))
+    await evaluate_monitors(MemorySessionLog())
+    db.refresh(second)
+    assert second.state == MonitorState.FIRED
+    assert not (second.outcome or {}).get("corrected")
+    # The verdict is rewritten before the second wake is delivered.
+    row.verdict = "pass"
+    row.settled_at = utcnow() + timedelta(seconds=1)
+    db.commit()
+
+    wakes = monitors_module.pending_wakes(db, session.id)
+    _, notes = resume_module._stamp_and_note(
+        db, wakes.settled, wakes.early, uuid.uuid4()
+    )
+    db.commit()
+    await evaluate_monitors(MemorySessionLog())
+    db.refresh(first)
+    db.refresh(second)
+    later = [n for n in notes if "Bundle verdict: pass" in n]
+    # The sweep re-wakes one sibling on the pass, marked as a replacement.
+    renotified = [
+        m
+        for m in (first, second)
+        if m.state == MonitorState.FIRED
+        and m.delivered_message_id is None
+        and (m.outcome or {}).get("corrected")
+    ]
+    assert renotified or any("replaces the earlier one" in n for n in later), (
+        f"pass replaced a delivered infra-error without the notice: notes={notes}, "
+        f"first={first.state}/{first.delivered_message_id}, "
+        f"second={second.state}/{second.delivered_message_id}/{second.outcome}"
+    )
