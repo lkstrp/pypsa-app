@@ -8,6 +8,7 @@ import subprocess
 from typing import TYPE_CHECKING
 
 from runner.plugin.pypsa_app_snapshot.publish import Producer, publish
+from tests.support.snapshot_tree import link_tree
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -159,22 +160,10 @@ def test_git_history_is_bundled_and_the_bundle_reused(
     )
 
 
-def _fixture_tree(workdir: Path, tmp_path: Path) -> None:
-    put(workdir, "results/2026-12-01/a.csv", b"a")
-    (workdir / "results/plots").mkdir()
-    (workdir / "latest").symlink_to("results/2026-12-01")
-    (workdir / "abs").symlink_to(workdir.resolve() / "results/2026-12-01/a.csv")
-    outside = tmp_path / "outside.txt"
-    outside.write_text("x")
-    (workdir / "out").symlink_to(outside)
-    (workdir / "dangling").symlink_to("nowhere")
-    os.mkfifo(workdir / "pipe")
-
-
 def test_the_body_carries_folders_and_in_project_links(
     workdir: Path, tier: Path, store: HttpStore, api: FakeStoreApi, tmp_path: Path
 ) -> None:
-    _fixture_tree(workdir, tmp_path)
+    link_tree(workdir, tmp_path, file_mtime_ns=1_600_000_000 * 10**9)
 
     result = publish(workdir, tier, store, base=None, producer=PRODUCER)
 
@@ -192,7 +181,7 @@ def test_the_body_carries_folders_and_in_project_links(
 def test_skipped_paths_are_listed_with_their_reason_and_the_publish_succeeds(
     workdir: Path, tier: Path, store: HttpStore, api: FakeStoreApi, tmp_path: Path
 ) -> None:
-    _fixture_tree(workdir, tmp_path)
+    link_tree(workdir, tmp_path, file_mtime_ns=1_600_000_000 * 10**9)
 
     result = publish(workdir, tier, store, base=None, producer=PRODUCER)
 

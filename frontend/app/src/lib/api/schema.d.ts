@@ -6754,6 +6754,11 @@ export interface components {
             entries: components["schemas"]["SnapshotEntry"][];
             /** Files */
             files: components["schemas"]["SnapshotFile"][];
+            /**
+             * Held
+             * @default []
+             */
+            held: string[];
             /** Message Id */
             message_id?: string | null;
             /** Origin Url */

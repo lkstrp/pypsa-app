@@ -182,10 +182,14 @@ def run_response(
         failed_job=(
             RunJobFailure.model_validate(failed_job) if failed_job is not None else None
         ),
-        publish_conflicts=db.scalar(
-            select(StoreSnapshot.conflicts).where(
-                StoreSnapshot.project_id == run.project_id,
-                StoreSnapshot.run_id == run.id,
+        publish_conflicts=(
+            run.publish_conflicts
+            if run.publish_conflicts is not None
+            else db.scalar(
+                select(StoreSnapshot.conflicts).where(
+                    StoreSnapshot.project_id == run.project_id,
+                    StoreSnapshot.run_id == run.id,
+                )
             )
         ),
         work=_run_work(db, run),
