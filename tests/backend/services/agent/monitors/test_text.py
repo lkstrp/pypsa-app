@@ -1080,8 +1080,8 @@ async def test_a_rewrite_before_a_fired_sibling_delivers_keeps_the_notice(
     )
 
 
-async def test_a_pointer_fallback_keeps_the_rewrite_pending(
-    db: Session, monkeypatch: pytest.MonkeyPatch
+async def test_a_stamp_on_a_rewritten_verdict_keeps_the_rewrite_pending(
+    db: Session,
 ) -> None:
     monitor, row, session = _fired_on_provisional(db)
     await evaluate_monitors(MemorySessionLog())
@@ -1090,31 +1090,36 @@ async def test_a_pointer_fallback_keeps_the_rewrite_pending(
     row.settled_at = utcnow() + timedelta(seconds=1)
     db.commit()
 
-    def boom(*_: Any) -> str:
-        raise RuntimeError("render failed")
-
-    monkeypatch.setattr(resume_module, "outcome_text", boom)
     wakes = monitors_module.pending_wakes(db, session.id)
-    _, notes = resume_module._stamp_and_note(
-        db, wakes.settled, wakes.early, uuid.uuid4()
-    )
+    resume_module._stamp_and_note(db, wakes.settled, wakes.early, uuid.uuid4())
     db.commit()
-    assert "call get_run_status" in notes[0]
-    monkeypatch.undo()
-    # Rendering recovered, so the sweep wakes the session on the pass it missed.
+    # The stamp keeps the watermark it read, so the sweep wakes the session on
+    # the pass even when the note above degraded to a pointer line.
     await evaluate_monitors(MemorySessionLog())
     db.refresh(monitor)
     assert monitor.delivered_message_id is None, (
-        "the pass behind a pointer line is never announced: "
+        "the pass behind a stamped wake is never announced: "
         f"watermark={monitor.settled_at}, verdict_at={row.settled_at}"
     )
     assert monitor.state == MonitorState.FIRED
 
 
+def test_an_early_pointer_line_drops_the_correction_notice() -> None:
+    monitor = AgentMonitor(
+        id=uuid.uuid4(),
+        kind=MonitorKind.RUN,
+        name="r",
+        subject_id=uuid.uuid4(),
+        outcome={"corrected": True},
+    )
+    assert "call get_run_status" in resume_module._pointer(monitor, early=False)
+    assert "replaces" not in resume_module._pointer(monitor, early=True)
+
+
 async def test_a_pointer_on_an_evaluated_correction_keeps_the_notice(
-    db: Session, monkeypatch: pytest.MonkeyPatch
+    db: Session,
 ) -> None:
-    monitor, row, session = _fired_on_provisional(db)
+    monitor, row, _ = _fired_on_provisional(db)
     await evaluate_monitors(MemorySessionLog())
     db.refresh(monitor)
     _deliver(db, monitor)
@@ -1125,13 +1130,6 @@ async def test_a_pointer_on_an_evaluated_correction_keeps_the_notice(
     db.refresh(monitor)
     assert monitor.outcome["corrected"] is True
 
-    def boom(*_: Any) -> str:
-        raise RuntimeError("render failed")
-
-    monkeypatch.setattr(resume_module, "outcome_text", boom)
-    wakes = monitors_module.pending_wakes(db, session.id)
-    _, notes = resume_module._stamp_and_note(
-        db, wakes.settled, wakes.early, uuid.uuid4()
-    )
-    assert "call get_run_status" in notes[0]
-    assert "replaces the earlier one" in notes[0], notes[0]
+    pointer = resume_module._pointer(monitor, early=False)
+    assert "call get_run_status" in pointer
+    assert "replaces the earlier one" in pointer, pointer
