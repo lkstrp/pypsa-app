@@ -17,7 +17,7 @@ from pytest_alembic.tests import (  # noqa: F401
     test_single_head_revision,
     test_upgrade,
 )
-from sqlalchemy import Engine, inspect, select, text
+from sqlalchemy import Engine, event, inspect, select, text
 
 from pypsa_app.backend.database import get_engine, new_session
 from pypsa_app.backend.main import create_app
@@ -28,7 +28,6 @@ from pypsa_app.backend.migrations import (
     verify_schema,
 )
 from pypsa_app.backend.models import (
-    Base,
     Project,
     ProjectMember,
     ProjectRole,
@@ -255,21 +254,29 @@ def test_reset_on_drift_rebuilds_a_database_holding_a_retired_table(
     verify_schema(db_engine)  # the reset leaves no retired table behind
 
 
-def test_an_interrupted_reset_keeps_the_stamp(
-    db_engine: Engine, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_an_interrupted_reset_keeps_the_stamp(db_engine: Engine) -> None:
     # SQLite autocommits each DROP, so the stamp must go last: a reset cut off
     # midway still shows the unknown revision and the next boot resets again.
+    if db_engine.dialect.name != "sqlite":
+        pytest.skip("Postgres drops the schema in one transaction")
     run_migrations()
     with db_engine.begin() as conn:
         conn.execute(text("UPDATE alembic_version SET version_num = '0086'"))
     settings_override(mode="server", db_reset_on_drift=True)
 
-    def interrupted(*_args: object, **_kwargs: object) -> None:
-        raise KeyboardInterrupt
+    def interrupt_orm_drop(
+        _conn: object, _cursor: object, statement: str, *_: object
+    ) -> None:
+        # Cut the reset off at its first ORM table, past any stamp dropped early.
+        drop = statement.lstrip().upper()
+        if drop.startswith("DROP TABLE") and "ALEMBIC_VERSION" not in drop:
+            raise KeyboardInterrupt
 
-    monkeypatch.setattr(Base.metadata, "drop_all", interrupted)
-    with pytest.raises(KeyboardInterrupt):
-        run_migrations()
+    event.listen(Engine, "before_cursor_execute", interrupt_orm_drop)
+    try:
+        with pytest.raises(KeyboardInterrupt):
+            run_migrations()
+    finally:
+        event.remove(Engine, "before_cursor_execute", interrupt_orm_drop)
 
     assert "alembic_version" in inspect(db_engine).get_table_names()
