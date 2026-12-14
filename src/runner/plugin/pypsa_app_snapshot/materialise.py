@@ -300,11 +300,13 @@ def _adopt_file(
     src = workdir / path
     try:
         st = src.lstat()
+        if (
+            not stat.S_ISREG(st.st_mode)
+            or (size is not None and st.st_size != size)
+            or hash_file(src) != digest
+        ):
+            return False
     except OSError:
-        return False
-    if not stat.S_ISREG(st.st_mode) or (size is not None and st.st_size != size):
-        return False
-    if hash_file(src) != digest:
         return False
     dest = tier_object(tier, digest)
     dest.parent.mkdir(parents=True, exist_ok=True)
@@ -315,7 +317,14 @@ def _adopt_file(
     os.close(fd)
     tmp = Path(name)
     try:
-        shutil.copyfile(src, tmp)
+        # A source that turns unreadable falls back to the store; a tier write
+        # error still raises.
+        try:
+            fsrc = src.open("rb")
+        except OSError:
+            return False
+        with fsrc, tmp.open("wb") as fdst:
+            shutil.copyfileobj(fsrc, fdst)
         os.utime(tmp, ns=(st.st_atime_ns, st.st_mtime_ns))
         tmp.chmod(0o444)
         tmp.replace(dest)
