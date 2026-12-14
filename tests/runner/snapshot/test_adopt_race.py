@@ -10,9 +10,11 @@ from typing import TYPE_CHECKING
 import pytest
 
 if TYPE_CHECKING:
+    import io
     from pathlib import Path
 
 mat = importlib.import_module("runner.plugin.pypsa_app_snapshot.materialise")
+from runner.plugin.pypsa_app_snapshot.walk import hash_file, tier_object  # noqa: E402
 
 
 def sha(data: bytes) -> str:
@@ -27,3 +29,42 @@ def test_adopt_of_an_unreadable_candidate_falls_back(tmp_path: Path) -> None:
     src.write_bytes(b"network bytes")
     src.chmod(0)
     assert mat._adopt_file(work, "net.nc", 13, sha(b"network bytes"), tier) is False
+
+
+def test_adopt_commits_only_bytes_that_match_the_digest(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    work, tier = tmp_path / "w", tmp_path / "t"
+    work.mkdir()
+    src = work / "net.nc"
+    src.write_bytes(b"network bytes")
+    digest = sha(b"network bytes")
+    real = mat.hash_file
+
+    def hash_then_edit(path: Path) -> str:
+        out = real(path)
+        if path == src:
+            src.write_bytes(b"edited bytes!")  # same size, a concurrent writer
+        return out
+
+    monkeypatch.setattr(mat, "hash_file", hash_then_edit)
+    mat._adopt_file(work, "net.nc", 13, digest, tier)
+    blob = tier_object(tier, digest)
+    assert not blob.exists() or hash_file(blob) == digest
+
+
+def test_adopt_refuses_a_source_edited_during_the_copy(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    work, tier = tmp_path / "w", tmp_path / "t"
+    work.mkdir()
+    src = work / "net.nc"
+    src.write_bytes(b"network bytes")
+    digest = sha(b"network bytes")
+
+    def copy_edited(fsrc: object, fdst: io.BufferedWriter) -> None:
+        fdst.write(b"edited bytes!")  # a writer changed the file mid-copy
+
+    monkeypatch.setattr(mat.shutil, "copyfileobj", copy_edited)
+    assert mat._adopt_file(work, "net.nc", 13, digest, tier) is False
+    assert not tier_object(tier, digest).exists()

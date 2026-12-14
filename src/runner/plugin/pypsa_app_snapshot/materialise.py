@@ -296,23 +296,20 @@ def _adopt(row: FileRow, workdir: Path, tier: Path) -> bool:
 def _adopt_file(
     workdir: Path, path: str, size: int | None, digest: str, tier: Path
 ) -> bool:
-    """Copy the regular file at `path` into the tier when it holds `digest`."""
+    """Copy the regular file at `path` into the tier when it holds `digest`.
+
+    The copy is checked, not the source: a writer editing the file meanwhile
+    leaves nothing in the tier, and the store fetch decides instead.
+    """
     src = workdir / path
     try:
         st = src.lstat()
-        if (
-            not stat.S_ISREG(st.st_mode)
-            or (size is not None and st.st_size != size)
-            or hash_file(src) != digest
-        ):
-            return False
     except OSError:
+        return False
+    if not stat.S_ISREG(st.st_mode) or (size is not None and st.st_size != size):
         return False
     dest = tier_object(tier, digest)
     dest.parent.mkdir(parents=True, exist_ok=True)
-    if dest.exists():
-        touch_use(tier, digest)
-        return True
     fd, name = tempfile.mkstemp(dir=dest.parent, prefix=".adopt-")
     os.close(fd)
     tmp = Path(name)
@@ -325,6 +322,8 @@ def _adopt_file(
             return False
         with fsrc, tmp.open("wb") as fdst:
             shutil.copyfileobj(fsrc, fdst)
+        if tmp.stat().st_size != st.st_size or hash_file(tmp) != digest:
+            return False
         os.utime(tmp, ns=(st.st_atime_ns, st.st_mtime_ns))
         tmp.chmod(0o444)
         tmp.replace(dest)
