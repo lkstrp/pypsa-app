@@ -266,6 +266,28 @@ async def test_a_malformed_hash_in_the_proposal_is_rejected_before_any_transfer(
     assert not (rig.hub / "objects").exists()
 
 
+@pytest.mark.parametrize(
+    "body",
+    [
+        '{"files": []}',
+        "[]",
+        '{"files":[{"hash":"x"}],"blobs":[]}',
+        '{"files":[{"path":"a"}],"blobs":[]}',
+    ],
+)
+async def test_a_malformed_proposal_is_rejected_before_any_transfer(
+    rig: Rig, workdir: Path, body: str
+) -> None:
+    ctl = await _ctl(rig, workdir)
+    ctl.mkdir(parents=True, exist_ok=True)
+    (ctl / control.PROPOSAL_FILE).write_text(body)
+
+    with pytest.raises(TransportError, match="malformed"):
+        await rig.transport.deliver_proposal(JOB_ID, str(workdir))
+
+    assert not (rig.hub / "objects").exists()
+
+
 async def test_a_malformed_hash_in_a_proposal_blob_is_rejected(
     rig: Rig, workdir: Path
 ) -> None:
