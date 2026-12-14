@@ -1,12 +1,15 @@
 """The usage ledger, append-only rows, idempotent samples, balance and usage queries."""
 
+import threading
 import uuid
 from datetime import timedelta
 from decimal import Decimal
 
+import pytest
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from pypsa_app.backend.database import new_session
 from pypsa_app.backend.models import (
     AgentMessage,
     AgentSession,
@@ -69,7 +72,7 @@ def test_zero_quantity_writes_nothing(db: Session) -> None:
     assert db.scalars(select(LedgerEntry)).all() == []
 
 
-def _sample(db: Session, user, quantity, watermark):
+def _sample(db: Session, user, quantity, watermark, *, commit=True):
     row = record_sample(
         db,
         user_id=user.id,
@@ -84,7 +87,8 @@ def _sample(db: Session, user, quantity, watermark):
         quantity=Decimal(quantity),
         watermark=Decimal(watermark),
     )
-    db.commit()
+    if commit:
+        db.commit()
     return row
 
 
@@ -113,6 +117,31 @@ def test_a_decreasing_sample_writes_nothing_and_a_later_one_recovers(
     assert len(db.scalars(select(LedgerEntry)).all()) == 1
     later = _sample(db, user, 130, 30)
     assert later.quantity == 30
+
+
+def test_a_concurrent_sample_waits_for_the_open_one_and_writes_only_its_delta(
+    db: Session,
+) -> None:
+    """A stop job and an adopter metering one run must not both bill one stretch."""
+    if db.get_bind().dialect.name != "postgresql":
+        pytest.skip("SQLite has a single writer")
+    user = add_user(db)
+    with new_session() as first, new_session() as second:
+        _sample(first, user, 100, 10, commit=False)
+        written = threading.Event()
+
+        def other_owner() -> None:
+            _sample(second, user, 250, 25)
+            written.set()
+
+        thread = threading.Thread(target=other_owner)
+        thread.start()
+        assert not written.wait(0.5)
+        first.commit()
+        thread.join(10)
+        assert written.is_set()
+    rows = db.scalars(select(LedgerEntry).order_by(LedgerEntry.watermark)).all()
+    assert [r.quantity for r in rows] == [100, 150]
 
 
 def test_balance_sums_grants_and_usage(db: Session) -> None:

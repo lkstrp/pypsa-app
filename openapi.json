@@ -11346,6 +11346,7 @@
      "target": {
       "anyOf": [
        {
+        "maxLength": 1024,
         "type": "string"
        },
        {
@@ -11462,6 +11463,14 @@
        "$ref": "#/components/schemas/SnapshotFile"
       },
       "title": "Files",
+      "type": "array"
+     },
+     "held": {
+      "default": [],
+      "items": {
+       "type": "string"
+      },
+      "title": "Held",
       "type": "array"
      },
      "message_id": {

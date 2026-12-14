@@ -4,14 +4,11 @@ from __future__ import annotations
 
 import hashlib
 import importlib
+import io
 import os
-from typing import TYPE_CHECKING
+from pathlib import Path
 
 import pytest
-
-if TYPE_CHECKING:
-    import io
-    from pathlib import Path
 
 mat = importlib.import_module("runner.plugin.pypsa_app_snapshot.materialise")
 from runner.plugin.pypsa_app_snapshot.walk import hash_file, tier_object  # noqa: E402
@@ -62,9 +59,13 @@ def test_adopt_refuses_a_source_edited_during_the_copy(
     src.write_bytes(b"network bytes")
     digest = sha(b"network bytes")
 
-    def copy_edited(fsrc: object, fdst: io.BufferedWriter) -> None:
-        fdst.write(b"edited bytes!")  # a writer changed the file mid-copy
+    real_open = Path.open
 
-    monkeypatch.setattr(mat.shutil, "copyfileobj", copy_edited)
+    def open_edited(self: Path, *args: object, **kwargs: object) -> io.IOBase:
+        if self == src:
+            return io.BytesIO(b"edited bytes!")  # a writer changed the file mid-copy
+        return real_open(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", open_edited)
     assert mat._adopt_file(work, "net.nc", 13, digest, tier) is False
     assert not tier_object(tier, digest).exists()

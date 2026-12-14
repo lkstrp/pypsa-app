@@ -15,7 +15,7 @@ import shutil
 import uuid
 from dataclasses import replace
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import and_, or_, select, text, true, update
 
@@ -167,7 +167,12 @@ class HubStore:
             )
 
     def publish(
-        self, header: Header, files: list[FileRow], entries: list[EntryRow]
+        self,
+        header: Header,
+        files: list[FileRow],
+        entries: list[EntryRow],
+        *,
+        held: Sequence[str] = (),
     ) -> Published:
         body = SnapshotPublish(
             base_version=header.base_version,
@@ -200,6 +205,7 @@ class HubStore:
                 )
                 for e in entries
             ],
+            held=list(held),
         )
         with self._db() as db:
             done = snapshots.commit_proposal(
@@ -394,7 +400,7 @@ def publish_project(
                 registered=registered,
             )
             if result.version is not None and not result.merged:
-                _write_marker(workdir, result.version)
+                _write_marker(workdir, result.version, _marker_held(workdir))
     else:
         result = PublishResult(None, written=False, uploaded=0)
 
@@ -442,6 +448,7 @@ def _publish(
         exclude=settings.store_exclude,
         keep_absent=keep_absent,
         held=held,
+        refused=_marker_held(workdir),
     )
 
 
@@ -487,12 +494,25 @@ def _marker_version(workdir: Path) -> int | None:
     return version if isinstance(version, int) else None
 
 
-def _write_marker(workdir: Path, version: int) -> None:
-    """Record that the workdir holds snapshot `version`, as materialise does."""
+def _marker_held(workdir: Path) -> list[str]:
+    """The paths of the marker's version that materialise could not restore."""
+    try:
+        held = json.loads(snapshot_marker(workdir).read_text()).get("held", [])
+    except (OSError, ValueError, AttributeError):
+        return []
+    return [p for p in held if isinstance(p, str)] if isinstance(held, list) else []
+
+
+def _write_marker(workdir: Path, version: int, held: Sequence[str] = ()) -> None:
+    """Record that the workdir holds snapshot `version`, as materialise does, but for
+    the `held` paths it could not restore."""
     path = snapshot_marker(workdir)
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps({"version": version}))
+    data: dict[str, Any] = {"version": version}
+    if held:
+        data["held"] = sorted(held)
+    tmp.write_text(json.dumps(data))
     tmp.replace(path)
 
 
@@ -668,6 +688,10 @@ def _materialise_locked(
         prune="none" if registered else "all",
         keep_local=registered,
     )
+    # The rest of the snapshot is in place, so the marker moves on, naming the refused
+    # paths for the publish to hold instead of reading them as deleted.
+    if done.refused:
+        _write_marker(workdir, version, done.refused)
     return done, False
 
 

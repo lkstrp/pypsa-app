@@ -17,6 +17,7 @@ from pypsa_app.backend.errors import BlobCorruptError
 from pypsa_app.backend.models import Project, Run, RunStatus
 from pypsa_app.backend.services.projects import files
 from pypsa_app.backend.services.projects import publish as hub
+from pypsa_app.backend.services.store.tier import durable_tier
 from pypsa_app.backend.workdir.paths import local_store, project_dir, store_dir
 from runner.plugin.pypsa_app_snapshot.materialise import BlobMissing
 from runner.plugin.pypsa_app_snapshot.walk import WALK_STATE, tier_object
@@ -480,3 +481,39 @@ def test_eager_on_a_current_tree_adopts_a_regular_file_holding_the_missing_blob(
 
     hub.ensure_current(project.id, eager=True)
     assert tier_object(Path(tier_root(str(store_dir()))), digest).exists()
+
+
+def _rows(project: Project) -> set[str]:
+    snap = hub.HubStore(new_session, durable_tier(), project.id).snapshot(None)
+    assert snap is not None
+    return {f.path for f in snap.files} | {e.path for e in snap.entries}
+
+
+def test_a_refused_entry_advances_the_marker_and_survives_the_next_publish(
+    world,
+) -> None:
+    db, project = world
+    root = project_dir(project)
+    put_file(project, "a.txt", b"a1")
+    v1 = _publish(db, project)
+    put_file(project, "a.txt", b"a2")
+    (root / "slot").mkdir()
+    v2 = _publish(db, project)
+    put_file(project, "a.txt", b"a1")
+    (root / "slot").rmdir()
+    os.mkfifo(root / "slot")
+    hub._write_marker(root, v1)
+
+    done = hub.ensure_current(project.id)
+
+    assert done is not None
+    assert done.refused == ("slot",)
+    assert (root / "a.txt").read_bytes() == b"a2"
+    assert hub._marker_version(root) == v2
+
+    put_file(project, "b.txt", b"b")
+    v3 = _publish(db, project)
+
+    assert v3 > v2
+    assert _rows(project) == {"a.txt", "b.txt", "slot"}
+    assert hub._marker_version(root) == v3
