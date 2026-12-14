@@ -39,7 +39,8 @@ the sentinel out while `EXEC_RUNTIME` stays set: agent tool calls and dry runs k
 the exec host, but every run goes to a backends-file backend. It applies at the next restart,
 where the `local` row goes inactive (old runs keep its name, and turning the setting back on
 reactivates it) and any run still queued or running on it is failed with a reason naming both
-settings. There is no drain, so let local runs finish before flipping it. With the setting off and
+settings. While `EXEC_RUNTIME` stays set, a worker's `stop` job then cancels each failed run's job on
+the exec host and records its final usage. There is no drain, so let local runs finish before flipping it. With the setting off and
 no backends file, runs are disabled. Local mode ignores the setting.
 
 `unsafe-process` runs workflow code directly inside the `exec-host` container, with that

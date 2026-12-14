@@ -3,7 +3,7 @@
 import asyncio
 import contextlib
 import logging
-from collections.abc import AsyncIterator, Callable, Coroutine, Sequence
+from collections.abc import AsyncIterator, Callable, Sequence
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from typing import TYPE_CHECKING
 
@@ -34,12 +34,10 @@ from pypsa_app.backend.services.execution.local import (
 )
 from pypsa_app.backend.services.llm import allowed_models, sync_on_boot
 from pypsa_app.backend.services.runs.backend_sync import (
-    OrphanedRuns,
     fail_orphaned_local_runs,
     load_configured_backends,
 )
-from pypsa_app.backend.services.runs.callback import send_async
-from pypsa_app.backend.services.runs.control import stop_job
+from pypsa_app.backend.services.runs.callback import PendingCallback, send_async
 from pypsa_app.backend.services.runs.exec_host import (
     ExecHostHealthProbe,
     verify_exec_host_runtime,
@@ -93,11 +91,11 @@ async def _sync_backends() -> None:
         logger.info("Server-mode runs enabled, executing on the exec host")
 
     db = new_session()
-    orphaned = OrphanedRuns(callbacks=[], stop_ids=[])
+    callbacks: list[PendingCallback] = []
     try:
         any_active = any(row.is_active for row in load_configured_backends(db))
         try:
-            orphaned = fail_orphaned_local_runs(db)
+            callbacks = fail_orphaned_local_runs(db)
         except Exception:
             db.rollback()
             logger.warning(
@@ -105,19 +103,9 @@ async def _sync_backends() -> None:
             )
     finally:
         db.close()
-    # Both never raise. Sent together, so slow endpoints delay readiness by about
-    # one request timeout, not one per run.
-    sends: list[Coroutine[object, object, None]] = [
-        send_async(pending) for pending in orphaned.callbacks
-    ]
-    if orphaned.stop_ids and not settings.exec_active:
-        logger.warning(
-            "No exec host to stop %d failed local run(s) on, EXEC_RUNTIME=disabled",
-            len(orphaned.stop_ids),
-        )
-    elif orphaned.stop_ids:
-        sends += [stop_job(run_id, retired_local=True) for run_id in orphaned.stop_ids]
-    await asyncio.gather(*sends)
+    # Never raises. Sent together, so slow endpoints delay readiness by about one
+    # request timeout, not one per run.
+    await asyncio.gather(*(send_async(pending) for pending in callbacks))
     if not any_active:
         logger.info("No compute backends configured")
 

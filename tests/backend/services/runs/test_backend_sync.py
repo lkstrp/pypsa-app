@@ -15,6 +15,7 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from pypsa_app.backend import jobs
 from pypsa_app.backend.errors import ForbiddenError, UnavailableError
 from pypsa_app.backend.models import BackendType, ComputeBackendRow, Run, RunStatus
 from pypsa_app.backend.services.runs.access import (
@@ -360,13 +361,29 @@ def test_a_run_on_local_is_refused_and_the_default_is_the_file_backend_with_loca
     assert select_backend(available).name == "cluster"
 
 
-def test_fail_orphaned_local_runs_stops_a_queued_run_whose_job_may_exist(
+@pytest.mark.parametrize("status", [RunStatus.QUEUED, RunStatus.RUNNING])
+def test_fail_orphaned_local_runs_hands_each_failed_run_to_a_stop_job(
+    db: Session, status: RunStatus
+) -> None:
+    """The stop job retries the cancel and meters the tail. A QUEUED run may have a
+    job too: its worker can die after `create` and before it records RUNNING."""
+    settings_override(mode="server", exec_runtime="unsafe-process")
+    retired = add_backend(db, LOCAL_BACKEND_NAME, is_active=False)
+    run = _local_run(db, retired, status)
+
+    fail_orphaned_local_runs(db)
+
+    assert jobs.open_job(db, "stop", run.id) is not None
+
+
+def test_fail_orphaned_local_runs_opens_no_stop_job_without_an_exec_host(
     db: Session,
 ) -> None:
-    """A worker can die after `create` and before it records RUNNING."""
+    """With EXEC_RUNTIME=disabled no stop could reach a job, it would retry forever."""
+    settings_override(mode="server", exec_runtime="disabled")
     retired = add_backend(db, LOCAL_BACKEND_NAME, is_active=False)
-    queued = _local_run(db, retired, RunStatus.QUEUED)
+    run = _local_run(db, retired, RunStatus.RUNNING)
 
-    outcome = fail_orphaned_local_runs(db)
+    fail_orphaned_local_runs(db)
 
-    assert queued.id in outcome.stop_ids
+    assert jobs.open_job(db, "stop", run.id) is None

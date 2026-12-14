@@ -588,13 +588,14 @@ class TestLocalBoot:
             pass
 
 
-def test_lifespan_server_boot_with_local_off_stops_a_running_local_run(
+def test_lifespan_server_boot_with_local_off_hands_a_running_local_run_to_a_stop_job(
     engine_db: Session,
     monkeypatch: pytest.MonkeyPatch,
     fake_session_store,
     tmp_path: Path,
 ) -> None:
-    """A RUNNING run failed on the retired sentinel gets a cancel sent to its job."""
+    """A RUNNING run failed on the retired sentinel gets a stop job, which owns the
+    cancel and the final usage sample; boot sends no cancel itself."""
     monkeypatch.setattr(boot, "check_server_infrastructure", lambda _settings: None)
     backends_path = tmp_path / "backends.yaml"
     backends_path.write_text(
@@ -622,7 +623,8 @@ def test_lifespan_server_boot_with_local_off_stops_a_running_local_run(
 
     engine_db.expire_all()
     assert engine_db.get(Run, run_id).status is RunStatus.FAILED
-    assert fake.cancelled == [str(run_id)]
+    assert jobs.open_job(engine_db, "stop", run_id) is not None
+    assert fake.cancelled == []
 
 
 def test_lifespan_server_boot_with_local_off_sends_boot_callbacks_concurrently(

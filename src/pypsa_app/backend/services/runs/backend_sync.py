@@ -3,13 +3,12 @@ into `ComputeBackendRow`s.
 """
 
 import logging
-import uuid
 from collections.abc import Sequence
-from typing import NamedTuple
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from pypsa_app.backend import jobs
 from pypsa_app.backend.errors import UnavailableError
 from pypsa_app.backend.models import BackendType, ComputeBackendRow, Run, RunStatus
 from pypsa_app.backend.services.runs.backends_file import (
@@ -76,20 +75,14 @@ def load_configured_backends(db: Session) -> list[ComputeBackendRow]:
     return sync_backends(db, specs)
 
 
-class OrphanedRuns(NamedTuple):
-    """What `fail_orphaned_local_runs` leaves for the caller to send after commit."""
-
-    callbacks: list[PendingCallback]
-    # Every failed run: a QUEUED one may have a job too, its worker died between
-    # creating the job and recording RUNNING.
-    stop_ids: list[uuid.UUID]
-
-
-def fail_orphaned_local_runs(db: Session) -> OrphanedRuns:
-    """Fail QUEUED and RUNNING runs on an inactive local backend row. Commits.
+def fail_orphaned_local_runs(db: Session) -> list[PendingCallback]:
+    """Fail QUEUED and RUNNING runs on an inactive local backend row and return their
+    callbacks to send after commit. Commits.
 
     Such a run was left behind when RUNS_LOCAL_ENABLED went off, and no worker
-    will settle it.
+    will settle it. Each gets a `stop` job in the same transaction, which retries the
+    cancel and records the final usage sample. A QUEUED run may have a job too: its
+    worker died between creating the job and recording RUNNING.
     """
     orphans = db.execute(
         select(Run.id)
@@ -100,20 +93,29 @@ def fail_orphaned_local_runs(db: Session) -> OrphanedRuns:
             Run.status.in_((RunStatus.QUEUED, RunStatus.RUNNING)),
         )
     ).all()
-    outcome = OrphanedRuns(callbacks=[], stop_ids=[])
+    callbacks: list[PendingCallback] = []
+    failed = 0
     for (run_id,) in orphans:
         won = transition(db, run_id, RunStatus.FAILED, reason=REASON_LOCAL_BACKEND_OFF)
         if won is None:
             continue
+        failed += 1
         if won.callback is not None:
-            outcome.callbacks.append(won.callback)
-        outcome.stop_ids.append(run_id)
+            callbacks.append(won.callback)
+        # Without an exec host no stop could land, the job would retry forever.
+        if settings.exec_active:
+            jobs.enqueue(db, "stop", run_id, group_key=f"run:{run_id}")
     db.commit()
+    if failed and not settings.exec_active:
+        logger.warning(
+            "No exec host to stop %d failed local run(s) on, EXEC_RUNTIME=disabled",
+            failed,
+        )
     if orphans:
         logger.info(
             "Failed %d run(s) left on the turned-off local backend", len(orphans)
         )
-    return outcome
+    return callbacks
 
 
 def is_local_backend(backend: ComputeBackendRow | None) -> bool:
@@ -125,7 +127,6 @@ def is_local_backend(backend: ComputeBackendRow | None) -> bool:
 
 __all__ = [
     "LOCAL_BACKEND_NAME",
-    "OrphanedRuns",
     "fail_orphaned_local_runs",
     "is_local_backend",
     "load_configured_backends",
