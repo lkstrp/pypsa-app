@@ -18,13 +18,13 @@ from pypsa_app.backend.models import (
     TitleSource,
 )
 from pypsa_app.backend.schemas.session_events import TextDeltaFrame
-from pypsa_app.backend.services.agent import session_view as session_view_module
-from pypsa_app.backend.services.agent.announce import announce_session
-from pypsa_app.backend.services.agent.session_log import (
+from pypsa_app.backend.services.assistant import session_view as session_view_module
+from pypsa_app.backend.services.assistant.announce import announce_session
+from pypsa_app.backend.services.assistant.session_log import (
     MemorySessionLog,
     publish,
 )
-from pypsa_app.backend.services.agent.session_view import (
+from pypsa_app.backend.services.assistant.session_view import (
     session_summaries,
     session_view,
 )

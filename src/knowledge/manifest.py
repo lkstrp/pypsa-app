@@ -5,6 +5,7 @@ from typing import Annotated, Any, Literal, Self
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 VerifyStage = Literal["prepared", "solved", "collected"]
+ModelStatus = Literal["curated", "experimental", "deprecated"]
 
 
 class _Frozen(BaseModel):
@@ -93,6 +94,6 @@ class Manifest(_Frozen):
     schema_version: Literal[1] = Field(alias="schema")
     id: str
     display_name: str
-    status: Literal["curated", "experimental", "deprecated"]
+    status: ModelStatus
     card: Card
     workflow: Workflow

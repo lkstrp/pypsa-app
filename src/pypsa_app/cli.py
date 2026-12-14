@@ -434,9 +434,10 @@ def publish_all() -> None:
 @manage.command("reindex")
 def reindex_cmd() -> None:
     """Rebuild cache pointers and snapshot versions from the bucket (server mode)."""
+    from pypsa_app.backend.bucket import require_bucket  # noqa: PLC0415
     from pypsa_app.backend.database import new_session  # noqa: PLC0415
     from pypsa_app.backend.errors import ConflictError  # noqa: PLC0415
-    from pypsa_app.backend.services.store import access, reindex  # noqa: PLC0415
+    from pypsa_app.backend.services.store import reindex  # noqa: PLC0415
     from pypsa_app.backend.settings import settings  # noqa: PLC0415
 
     if not settings.store_bucket_enabled:
@@ -445,7 +446,7 @@ def reindex_cmd() -> None:
     _prepare_db()
     try:
         with new_session() as db:
-            report = reindex.reindex(db, access.require_bucket())
+            report = reindex.reindex(db, require_bucket())
     except ConflictError as exc:
         raise click.ClickException(str(exc)) from exc
     click.echo(

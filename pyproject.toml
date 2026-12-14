@@ -25,7 +25,7 @@ dependencies = [
     "pydantic[email]>=2.13.4,<3",
     "pydantic-settings>=2.14.2,<3",
     "sqlalchemy>=2.0.51,<3",
-    # The turn log's Redis stream (services/agent/turn_log.py imports it in every mode).
+    # The turn log's Redis stream (services/assistant/session_log.py imports it in every mode).
     "redis>=6.4,<9",
     # Importing the plugin package for its event schema loads its handler.
     "snakemake-interface-logger-plugins>=2.1,<3",
@@ -451,13 +451,11 @@ ignore_imports = [
 name = "service-domains"
 type = "layers"
 containers = ["pypsa_app.backend.services"]
-layers = ["agent", "study", "projects", "reports", "charts", "map | networks", "runs", "monitor_subjects | llm", "store"]
+layers = ["assistant", "study", "projects", "reports", "charts", "map | networks", "runs", "monitor_subjects | llm", "store"]
 # File-bound charts read their input files through the files door. Network uploads
 # and deletes ask the project's publish site for a snapshot, and a run create
-# rebuilds a cold workdir from its snapshot. The run adapter
-# builds its own `LocalExec` from the same settings, since the run job runs in a child process.
+# rebuilds a cold workdir from its snapshot.
 ignore_imports = [
-    "pypsa_app.backend.services.runs.compute.adapter -> pypsa_app.backend.services.execution.local",
     "pypsa_app.backend.services.charts.bind -> pypsa_app.backend.services.projects.files",
     "pypsa_app.backend.services.charts.bind -> pypsa_app.backend.services.projects.workdir",
     "pypsa_app.backend.services.charts.inputs.describe -> pypsa_app.backend.services.projects.workdir",
@@ -563,6 +561,10 @@ ignore = [
 
 [tool.ruff.lint.pylint]
 max-args = 7
+
+[tool.ruff.lint.flake8-type-checking]
+# Chart modules import the annotation-only bound leaf at runtime, so TC rules must not move it.
+exempt-modules = ["typing", "typing_extensions", "pypsa_app.backend.services.charts.bound"]
 
 [tool.ruff.lint.flake8-tidy-imports]
 ban-relative-imports = "all"

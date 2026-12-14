@@ -37,35 +37,35 @@ from pypsa_app.backend.schemas.agent_fork import (
     AgentSessionForkResponse,
 )
 from pypsa_app.backend.schemas.session_events import WireFrame
-from pypsa_app.backend.services.agent.announce import (
+from pypsa_app.backend.services.assistant.announce import (
     announce_messages,
     announce_session,
     announce_turn_opened,
 )
-from pypsa_app.backend.services.agent.fork import fork_response, fork_session
-from pypsa_app.backend.services.agent.session import (
+from pypsa_app.backend.services.assistant.fork import fork_response, fork_session
+from pypsa_app.backend.services.assistant.session import (
     create_session as create_session_row,
 )
-from pypsa_app.backend.services.agent.session import (
+from pypsa_app.backend.services.assistant.session import (
     delete_agent_session,
     get_own_session,
     list_own_sessions,
     request_cancel,
 )
-from pypsa_app.backend.services.agent.session import (
+from pypsa_app.backend.services.assistant.session import (
     update_session as update_session_row,
 )
-from pypsa_app.backend.services.agent.session_log import SessionLog
-from pypsa_app.backend.services.agent.session_stream import open_session_stream
-from pypsa_app.backend.services.agent.session_view import (
+from pypsa_app.backend.services.assistant.session_log import SessionLog
+from pypsa_app.backend.services.assistant.session_stream import open_session_stream
+from pypsa_app.backend.services.assistant.session_view import (
     session_summaries,
     session_view,
 )
-from pypsa_app.backend.services.agent.turn_open import (
+from pypsa_app.backend.services.assistant.turn_open import (
     start_interactive_turn,
     start_regenerate_turn,
 )
-from pypsa_app.backend.services.agent.versions import (
+from pypsa_app.backend.services.assistant.versions import (
     set_active_version,
 )
 from pypsa_app.backend.services.study.topics import topic_tiles

@@ -21,11 +21,11 @@ from pydantic import BaseModel, ValidationError
 
 from pypsa_app.backend.agent.deps import TurnDeps, halt_turn
 from pypsa_app.backend.errors import DomainError, ErrorCode, recordstats_status
-from pypsa_app.backend.services.agent.access import (
+from pypsa_app.backend.services.assistant.monitors import WORKFLOW_CLONE_NAME
+from pypsa_app.backend.services.assistant.turn_scope import (
     load_turn_session,
     turn_scope,
 )
-from pypsa_app.backend.services.agent.monitors import WORKFLOW_CLONE_NAME
 from pypsa_app.backend.services.projects.workflow import workflow_status
 from recordstats import RecordStatsError
 
@@ -35,7 +35,7 @@ if TYPE_CHECKING:
     from sqlalchemy.orm import Session
 
     from pypsa_app.backend.services.access.policy import Access
-    from pypsa_app.backend.services.agent.access import TurnSession
+    from pypsa_app.backend.services.assistant.turn_scope import TurnSession
 
 logger = logging.getLogger(__name__)
 

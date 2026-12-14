@@ -12,7 +12,7 @@ HTTP between it and the api.
 
 The worker executes tool calls through `runner.calls`, whose one primitive is `Executor.stream(call)`:
 over the exec host's call surface (`POST /calls/stream`) in server mode, with `EXEC_HOST_URL` and
-`EXEC_HOST_SECRET`, and in process under `unsafe-process` in local mode, where one `LocalExec` (`services/execution/local.py`) gives
+`EXEC_HOST_SECRET`, and in process under `unsafe-process` in local mode, where one `LocalExec` (`services/runs/compute/local.py`) gives
 runs and calls the same filtered environment and each turn a fresh call budget
 (`CallSurface.for_turn()`). A script travels as the
 call's `stdin`: written into the VM-private shadow under `microvm`, piped to the process under
@@ -92,10 +92,10 @@ stay typed. Each current family stands on at least one leg:
 
 | Family | Gate | Criterion leg |
 | --- | --- | --- |
-| `exec` | exec active | Skill-plus-exec: the assistant composes analysis from the project's records. `read_file`, `write_file` and `edit_file` stay for the host-side verified read and the write refusals while a run is live. `read_file` fetches a cluster-only file through the door, and `fetch_files` fetches directories (`touches` workdir), both via `calls.acall` in `services/agent/files.py`. `dry_run` is the local validation; dispatch is `run_config` in `runs`. |
+| `exec` | exec active | Skill-plus-exec: the assistant composes analysis from the project's records. `read_file`, `write_file` and `edit_file` stay for the host-side verified read and the write refusals while a run is live. `read_file` fetches a cluster-only file through the door, and `fetch_files` fetches directories (`touches` workdir), both via `calls.acall` in `services/assistant/files.py`. `dry_run` is the local validation; dispatch is `run_config` in `runs`. |
 | `runs` | always | Auth boundary and reliability: dispatch goes through the services, never a script. `monitor` arms a watch over a run or the project's workflow clone the session did not start and ends the turn; the session resumes when it fires. |
 | `reports` | always | Reliability-critical structured ops, with an `updated_at` token guarding concurrent edits, and a ref the UI renders. A report image is a workdir file referenced by relative path, which the editor resolves to the workdir route; `file_download_response` serves PNG, JPEG, GIF and WebP inline, but SVG stays an attachment, because inline SVG on the app origin could run script. |
-| `charts` | always | UI parts: the result adds chart and chart-ref parts the UI renders (`create_chart` a chart, `place_charts` one chart-ref card per placed entry). The prose lists the presets from `services/charts/presets.py`. A `place_charts` item may be an entry item, `{"entry": <catalogue slug or board row id>}`: it points at a figure already on the board, answers `existing=True` and renders nothing; a hidden catalogue slot is shown again (a network board opens on its first-look entries, the rest wait hidden); an undrawn slug or unknown id refuses the whole batch. `read_chart` reads a chart back by reference (a chat chart by the `chart_id` of its `create_chart` result, a board entry, or the n-th `::chart` line of a report) and returns the definition, frame attrs and directive, plus the stored `line` for a report chart; it touches nothing and adds no part (`services/agent/chart_readback.py`). |
+| `charts` | always | UI parts: the result adds chart and chart-ref parts the UI renders (`create_chart` a chart, `place_charts` one chart-ref card per placed entry). The prose lists the presets from `services/charts/presets.py`. A `place_charts` item may be an entry item, `{"entry": <catalogue slug or board row id>}`: it points at a figure already on the board, answers `existing=True` and renders nothing; a hidden catalogue slot is shown again (a network board opens on its first-look entries, the rest wait hidden); an undrawn slug or unknown id refuses the whole batch. `read_chart` reads a chart back by reference (a chat chart by the `chart_id` of its `create_chart` result, a board entry, or the n-th `::chart` line of a report) and returns the definition, frame attrs and directive, plus the stored `line` for a report chart; it touches nothing and adds no part (`services/assistant/chart_readback.py`). |
 | `networks` | always | Auth boundary and ref strings the UI renders. |
 | `knowledge` | the turn carries a knowledge handle (always, general-only when the project is bound to no model) | `list_models` lists the registry (the same `ModelSummary` rows as `GET /api/v1/models`). Without a model the card index and `list_topics` read the general tree, uncovered cards return their concept with a note, and `get_data_quality` and `get_input_figures` error. Reliability-critical structured ops: the per-model projection of a curated corpus the exec sandbox cannot see, since the knowledge tree does not mount into the guest. `get_input_figures` reads the `inputs/*.yaml` cards (`Knowledge.input_files()`): per-file entries with a draw query, which no other card kind holds, fetched on demand so turns that never draw inputs pay no prompt. |
 | `policy` | the knowledge tree is present | Same as knowledge, over the country policy registry. |
@@ -261,7 +261,7 @@ reaper interrupts a turn when its 30 s `turn` job lease lapsed, or when its open
 `asyncio.timeout`.
 
 Forks. `POST /agent/sessions/{id}/fork` branches a session at a user message or a completed assistant
-message into a new session on a copy of its project (`services/agent/fork.py`, with
+message into a new session on a copy of its project (`services/assistant/fork.py`, with
 `services/projects/fork.py` for the project). The branch keeps each earlier prompt with its active
 reply plus the target, and ids embedded in the copied JSON are remapped to the new rows. A fork at an
 assistant message leaves the answering user row out, so an ask card stays open. A fork at a user
@@ -276,9 +276,9 @@ per-turn sequence and no `done` frame, a settled `message` frame ends a turn. A 
 its `failure` (kind, user-facing message, status) in the row's `failure` column and so in its
 `message` frame; the message is built where the exception is caught (`loop.failure_message`), so the
 frontend shows it as sent. The agent yields signals only the sink reads (`History`, `DelegationEnd`,
-`TitleProposed`, `Compacted`, `NewPart`, defined in `services/agent/turn_sink.py`); `TurnSink` is
+`TitleProposed`, `Compacted`, `NewPart`, defined in `services/assistant/turn_sink.py`); `TurnSink` is
 the one fold over the message's parts and the only publisher of the turn's frames. Writers outside
-the sink (the session routes, claim, refusal) publish through `services/agent/announce.py` after
+the sink (the session routes, claim, refusal) publish through `services/assistant/announce.py` after
 their commit.
 
 A client reads a session in two steps. `GET /agent/sessions/{id}` returns the view: the session's

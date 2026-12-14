@@ -14,7 +14,7 @@ import yaml
 from pydantic import ValidationError
 
 from knowledge import KnowledgeError, Manifest, Registry, default_root
-from pypsa_app.backend.services.study.checks.config_static import schema_admits
+from pypsa_app.backend.services.study.checks.config_static import schema_nodes
 from pypsa_app.backend.settings import install_overrides
 from pypsa_app.backend.workflows import profile as profile_module
 from pypsa_app.backend.workflows.config import MISSING, deep_get, first_present
@@ -300,7 +300,7 @@ def _check_specs_paths(profile: profile_module.WorkflowProfile) -> None:
         assert deep_get(default_cfg, path) is not MISSING, (
             f"{profile.id}: {path} is not in the default config"
         )
-        assert schema_admits(schema, path, default_cfg), (
+        assert bool(schema_nodes(schema, path, default_cfg)), (
             f"{profile.id}: {path} is not admitted by the config schema"
         )
 

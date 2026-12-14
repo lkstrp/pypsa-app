@@ -10,13 +10,13 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
-from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 from typing import TYPE_CHECKING
 
 from pypsa_app.backend.cache import get_cache_service
 from pypsa_app.backend.errors import NotFoundError, UnprocessableError
 from pypsa_app.backend.schemas.chart_inputs import FileWindow, normalized_path
+from pypsa_app.backend.services.charts.bound import Bound, Stamp
 from pypsa_app.backend.services.charts.registry import binding_of
 from pypsa_app.backend.services.networks.records import optional_network
 from pypsa_app.backend.services.projects import files
@@ -34,27 +34,10 @@ if TYPE_CHECKING:
 
     from pypsa_app.backend.models import Project
     from pypsa_app.backend.schemas.charts import ChartDefinition
-    from pypsa_app.backend.services.charts.source import Binds
 
 __all__ = ["Bound", "bind", "bind_all", "materialize", "materialize_now"]
 
 _MEMO_TTL = 7 * 24 * 3600
-
-_Stamp = tuple[str, int, int, int, int]
-
-
-@dataclass(frozen=True)
-class Bound:
-    """A definition's inputs: ordered paths, their version and local copies.
-
-    `read` maps each file `bind` hashed by reading to its stamp and hash.
-    """
-
-    binds: Binds
-    paths: tuple[str, ...]
-    version: str
-    locals: Mapping[str, Path] = field(default_factory=dict)
-    read: Mapping[str, tuple[_Stamp, str]] = field(default_factory=dict)
 
 
 def _combine(paths: Sequence[str], versions: Sequence[str]) -> str:
@@ -62,7 +45,7 @@ def _combine(paths: Sequence[str], versions: Sequence[str]) -> str:
     return hashlib.sha256(json.dumps(pairs).encode()).hexdigest()
 
 
-def _content_hash(local: Path) -> tuple[_Stamp | None, str]:
+def _content_hash(local: Path) -> tuple[Stamp | None, str]:
     """The stamp and sha256 of hub file `local`: store name, memo, else read.
 
     A store name needs no stat, so a lazy tier link binds without a fetch. The
@@ -83,17 +66,17 @@ def _content_hash(local: Path) -> tuple[_Stamp | None, str]:
     return stamp, digest
 
 
-def _of(local: Path, stat: stat_result) -> _Stamp:
+def _of(local: Path, stat: stat_result) -> Stamp:
     """Inode and ctime catch a replacement that keeps size and mtime: utime
     cannot set ctime, and unlink plus create changes it."""
     return (str(local), stat.st_size, stat.st_mtime_ns, stat.st_ino, stat.st_ctime_ns)
 
 
-def _stamp(local: Path) -> _Stamp:
+def _stamp(local: Path) -> Stamp:
     return _of(local, local.stat())
 
 
-def _hashes(locals_: Mapping[str, Path]) -> dict[str, tuple[_Stamp | None, str]]:
+def _hashes(locals_: Mapping[str, Path]) -> dict[str, tuple[Stamp | None, str]]:
     return {path: _content_hash(local) for path, local in locals_.items()}
 
 

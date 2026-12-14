@@ -21,7 +21,10 @@ from pypsa_app.backend.models import (
     utcnow,
 )
 from pypsa_app.backend.schemas.study import Bundle
-from pypsa_app.backend.services.agent.skills import close_study_for_run, record_loads
+from pypsa_app.backend.services.assistant.skills import (
+    close_study_for_run,
+    record_loads,
+)
 from pypsa_app.backend.services.runs.status import transition
 from pypsa_app.backend.services.study.edit import (
     check_study,

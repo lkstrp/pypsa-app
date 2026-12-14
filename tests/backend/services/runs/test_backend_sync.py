@@ -17,11 +17,6 @@ from sqlalchemy.orm import Session
 
 from pypsa_app.backend.errors import ForbiddenError, UnavailableError
 from pypsa_app.backend.models import BackendType, ComputeBackendRow, Run, RunStatus
-from pypsa_app.backend.services.runs.access import (
-    default_backend,
-    get_user_backends,
-    select_backend,
-)
 from pypsa_app.backend.services.runs.backend_sync import (
     LOCAL_BACKEND_NAME,
     fail_orphaned_local_runs,
@@ -29,12 +24,17 @@ from pypsa_app.backend.services.runs.backend_sync import (
     load_configured_backends,
     sync_backends,
 )
+from pypsa_app.backend.services.runs.backends import (
+    default_backend,
+    get_user_backends,
+    select_backend,
+)
 from pypsa_app.backend.services.runs.backends_file import (
     LocalBackendSpec,
     SlurmSshBackendSpec,
 )
-from pypsa_app.backend.services.runs.compute import compute_backend_for
 from pypsa_app.backend.services.runs.compute.adapter import ComputeAdapter
+from pypsa_app.backend.services.runs.compute.resolve import compute_backend_for
 from pypsa_app.backend.services.runs.status import REASON_LOCAL_BACKEND_OFF
 from pypsa_app.backend.settings import settings
 from tests.support.settings import settings_override

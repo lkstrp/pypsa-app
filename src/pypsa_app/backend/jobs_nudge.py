@@ -15,9 +15,7 @@ import threading
 from collections.abc import Collection
 from typing import Any, Protocol
 
-import redis
-import redis.asyncio as aioredis
-
+from pypsa_app.backend.infrastructure import async_redis_client, redis_client
 from pypsa_app.backend.process_state import Holder
 from pypsa_app.backend.settings import JOB_KINDS, JobKind, Settings
 from pypsa_app.backend.settings import current as current_settings
@@ -163,9 +161,9 @@ class RedisJobNudge:
     """
 
     def __init__(self, url: str) -> None:
-        self._publisher = redis.Redis.from_url(url, decode_responses=True)
+        self._publisher = redis_client(url)
         # Any: redis-py's pub/sub stubs are sync/async-ambiguous.
-        self._client: Any = aioredis.Redis.from_url(url, decode_responses=True)
+        self._client: Any = async_redis_client(url)
         self._inner = MemoryJobNudge()
         self._listener: asyncio.Task[None] | None = None
         self._publish_failing: set[str] = set()

@@ -28,10 +28,6 @@ from pypsa_app.backend.observability.health import (
     unhealthy,
 )
 from pypsa_app.backend.services import runtime_settings
-from pypsa_app.backend.services.execution.local import (
-    LocalExecutorProbe,
-    build_local_exec,
-)
 from pypsa_app.backend.services.llm import allowed_models, sync_on_boot
 from pypsa_app.backend.services.runs.backend_sync import (
     OrphanedRuns,
@@ -39,6 +35,10 @@ from pypsa_app.backend.services.runs.backend_sync import (
     load_configured_backends,
 )
 from pypsa_app.backend.services.runs.callback import send_async
+from pypsa_app.backend.services.runs.compute.local import (
+    LocalExecutorProbe,
+    build_local_exec,
+)
 from pypsa_app.backend.services.runs.control import stop_job
 from pypsa_app.backend.services.runs.exec_host import (
     ExecHostHealthProbe,

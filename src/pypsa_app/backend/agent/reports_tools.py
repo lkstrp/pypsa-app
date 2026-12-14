@@ -12,7 +12,7 @@ from pypsa_app.backend.agent.calls import CallError, CallRefusal
 from pypsa_app.backend.agent.deps import TurnDeps
 from pypsa_app.backend.errors import ErrorCode
 from pypsa_app.backend.schemas.agent import ReportRefPart
-from pypsa_app.backend.services.agent import turn_actions
+from pypsa_app.backend.services.assistant import turn_actions
 
 toolset: FunctionToolset[TurnDeps] = FunctionToolset(id="reports")
 

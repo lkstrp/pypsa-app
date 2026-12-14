@@ -24,8 +24,8 @@ from typing import TYPE_CHECKING, Any
 from pypsa_app.backend.database import new_session
 from pypsa_app.backend.models import utcnow
 from pypsa_app.backend.observability.health import Check, healthy, unhealthy
-from pypsa_app.backend.services.agent.announce import announce_monitors
-from pypsa_app.backend.services.agent.monitors import evaluate_armed
+from pypsa_app.backend.services.assistant.announce import announce_monitors
+from pypsa_app.backend.services.assistant.monitors import evaluate_armed
 from pypsa_app.backend.services.metering import top_up_due
 from pypsa_app.backend.services.runs.callback import send_async
 from pypsa_app.backend.services.runs.reconcile import sweep_stuck_runs
@@ -39,7 +39,7 @@ if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable, Iterable
     from datetime import datetime
 
-    from pypsa_app.backend.services.agent.session_log import SessionLog
+    from pypsa_app.backend.services.assistant.session_log import SessionLog
     from pypsa_app.backend.services.runs.callback import PendingCallback
 
     # How the phases hand a fire-and-forget task to the worker, which keeps it alive.

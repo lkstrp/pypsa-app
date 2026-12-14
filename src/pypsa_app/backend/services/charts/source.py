@@ -2,13 +2,12 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Literal, Protocol
+from typing import TYPE_CHECKING, Protocol
+
+from pypsa_app.backend.services.charts.bound import Binds, Bound
 
 if TYPE_CHECKING:
     from pypsa_app.backend.schemas.charts import ChartLint, ChartPayload
-    from pypsa_app.backend.services.charts.bind import Bound
-
-Binds = Literal["records", "files"]
 
 
 class ChartSource[DefinitionT](Protocol):

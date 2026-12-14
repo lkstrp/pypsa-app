@@ -14,8 +14,8 @@ from sqlalchemy.orm import Session
 from pypsa_app.backend.api.routes.agent import router as agent_router
 from pypsa_app.backend.errors import ConflictError
 from pypsa_app.backend.models import AgentMessage, AgentSession
-from pypsa_app.backend.services.agent.history import build_history
-from pypsa_app.backend.services.agent.turn_open import open_regenerate_turn
+from pypsa_app.backend.services.assistant.history import build_history
+from pypsa_app.backend.services.assistant.turn_open import open_regenerate_turn
 from pypsa_app.backend.settings import API_V1_PREFIX
 from tests.backend.api.routes.agent.helpers import (
     _add_project,

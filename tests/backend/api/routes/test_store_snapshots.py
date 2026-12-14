@@ -15,6 +15,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from pypsa_app.backend.api.routes.store import router as store_router
+from pypsa_app.backend.bucket import client as bucket_client
 from pypsa_app.backend.bucket.client import Bucket, BucketUnavailableError
 from pypsa_app.backend.models import (
     Project,
@@ -31,7 +32,7 @@ from pypsa_app.backend.schemas.store import (
     SnapshotPublish,
 )
 from pypsa_app.backend.services.runs.tokens import mint_run_token
-from pypsa_app.backend.services.store import access, snapshots
+from pypsa_app.backend.services.store import snapshots
 from pypsa_app.backend.services.store.snapshots import commit_proposal
 from tests.support.hubstore import pending
 from tests.support.users import add_member, add_user, authenticate_as
@@ -50,7 +51,7 @@ def db(engine_db: Session) -> Session:
 
 
 @pytest.fixture
-def bkt(monkeypatch: pytest.MonkeyPatch) -> Iterator[Bucket]:
+def bkt() -> Iterator[Bucket]:
     with mock_aws():
         boto3.client("s3", region_name="us-east-1").create_bucket(Bucket=NAME)
         b = Bucket(
@@ -61,7 +62,7 @@ def bkt(monkeypatch: pytest.MonkeyPatch) -> Iterator[Bucket]:
             region="us-east-1",
             presign_seconds=600,
         )
-        monkeypatch.setattr(access, "bucket", lambda: b)
+        bucket_client.install(b)
         yield b
 
 

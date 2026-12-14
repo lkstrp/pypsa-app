@@ -27,6 +27,7 @@ from pypsa_app.backend.schemas.charts import (
     TreeNode,
 )
 from pypsa_app.backend.services.charts.aggregate import pair_frame
+from pypsa_app.backend.services.charts.bound import Bound
 from pypsa_app.backend.services.charts.carriers import carrier_styles
 from pypsa_app.backend.services.charts.lint import tree_lint
 from pypsa_app.backend.services.charts.quantity import format_quantity
@@ -36,7 +37,6 @@ from pypsa_app.backend.services.charts.titles import default_title
 if TYPE_CHECKING:
     import pandas as pd
 
-    from pypsa_app.backend.services.charts.bind import Bound
 
 ROOT = "system_cost"
 # A value under this share of the larger side (costs or revenues) is float noise.

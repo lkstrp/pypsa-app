@@ -18,8 +18,8 @@ from pypsa_app.backend.models import (
     MonitorState,
     Project,
 )
-from pypsa_app.backend.services.agent import monitors as monitors_module
-from pypsa_app.backend.services.agent.session_log import MemorySessionLog
+from pypsa_app.backend.services.assistant import monitors as monitors_module
+from pypsa_app.backend.services.assistant.session_log import MemorySessionLog
 from pypsa_app.backend.services.projects import workflow as workflow_module
 from pypsa_app.backend.services.projects.workflow import (
     clone_project_workflow,

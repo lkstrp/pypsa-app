@@ -17,7 +17,7 @@ from pypsa_app.backend.models import (
     StudyRun,
     utcnow,
 )
-from pypsa_app.backend.services.agent.monitors import arm_monitor
+from pypsa_app.backend.services.assistant.monitors import arm_monitor
 
 if TYPE_CHECKING:
     from datetime import datetime

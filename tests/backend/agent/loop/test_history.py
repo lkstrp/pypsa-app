@@ -11,8 +11,8 @@ from pypsa_app.backend.schemas.turn import (
     RecordedEntry,
     TextEntry,
 )
-from pypsa_app.backend.services.agent.history import build_history
-from pypsa_app.backend.services.agent.turn_sink import (
+from pypsa_app.backend.services.assistant.history import build_history
+from pypsa_app.backend.services.assistant.turn_sink import (
     Failed,
     History,
     NewPart,
@@ -244,7 +244,7 @@ def test_history_without_composer_text_has_no_own_words_line() -> None:
 
 
 def test_history_renders_an_other_answer() -> None:
-    from pypsa_app.backend.services.agent.versions import render_answers
+    from pypsa_app.backend.services.assistant.versions import render_answers
 
     parts = [
         {"key": "a", "values": ["x", "mine"], "other": True},
@@ -261,7 +261,7 @@ def test_history_renders_an_other_answer() -> None:
 
 def test_render_answers_reads_a_legacy_empty_part_as_own_words() -> None:
     """A part stored before `other` existed meant the text answered it."""
-    from pypsa_app.backend.services.agent.versions import render_answers
+    from pypsa_app.backend.services.assistant.versions import render_answers
 
     parts = [
         {"key": "a", "values": ["x"]},

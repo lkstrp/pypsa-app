@@ -30,11 +30,11 @@ from pypsa_app.backend.schemas.turn import (
     MonitorContext,
     ProjectDirInfo,
 )
-from pypsa_app.backend.services.agent import files as agent_files
-from pypsa_app.backend.services.agent import turn_actions
-from pypsa_app.backend.services.execution.local import build_local_exec
+from pypsa_app.backend.services.assistant import files as agent_files
+from pypsa_app.backend.services.assistant import turn_actions
 from pypsa_app.backend.services.metering.llm import UsageContext, usage_context
 from pypsa_app.backend.services.projects import publish as hub
+from pypsa_app.backend.services.runs.compute.local import build_local_exec
 from pypsa_app.backend.workdir import tree
 from pypsa_app.backend.workdir.paths import project_dir
 from runner.calls.call import ExecResult

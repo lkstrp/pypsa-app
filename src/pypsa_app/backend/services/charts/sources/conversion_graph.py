@@ -25,6 +25,7 @@ from pypsa_app.backend.schemas.charts import (
     GraphNode,
     GraphSector,
 )
+from pypsa_app.backend.services.charts.bound import Bound
 from pypsa_app.backend.services.charts.carriers import carrier_styles
 from pypsa_app.backend.services.charts.lint import graph_lint
 from pypsa_app.backend.services.charts.notes import carrier_ref
@@ -44,7 +45,6 @@ from recordstats import open_record
 if TYPE_CHECKING:
     from pathlib import Path
 
-    from pypsa_app.backend.services.charts.bind import Bound
 
 _EFFICIENCIES = ("efficiency", "efficiency2", "efficiency3", "efficiency4")
 _MIN_BUS_CARRIERS = 2

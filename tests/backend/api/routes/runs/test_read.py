@@ -27,8 +27,8 @@ from pypsa_app.backend.models import (
     StoreSnapshot,
     User,
 )
-from pypsa_app.backend.services.agent import monitors as monitors_module
-from pypsa_app.backend.services.runs import compute
+from pypsa_app.backend.services.assistant import monitors as monitors_module
+from pypsa_app.backend.services.runs.compute import resolve
 from pypsa_app.backend.services.runs.status import REASON_BUDGET
 from tests.backend.api.routes.runs.helpers import (
     _add_hpc_backend,
@@ -492,7 +492,7 @@ def test_get_run_for_an_inflight_hpc_run_returns_the_row_without_touching_the_cl
         msg = "get_run must not touch the backend for an HPC run"
         raise AssertionError(msg)
 
-    compute.resolver.install(_boom)
+    resolve.resolver.install(_boom)
 
     res = TestClient(app).get(f"/runs/{run.id}")
 

@@ -18,7 +18,7 @@ from pypsa_app.backend.jobs_nudge import build_job_nudge
 from pypsa_app.backend.migrations import verify_schema
 from pypsa_app.backend.observability.bootstrap import bootstrap
 from pypsa_app.backend.services import runtime_settings
-from pypsa_app.backend.services.agent.session_log import build_session_log
+from pypsa_app.backend.services.assistant.session_log import build_session_log
 from pypsa_app.backend.services.projects.publish import materialise_all
 from pypsa_app.backend.services.runs.backend_sync import load_configured_backends
 from pypsa_app.backend.settings import settings

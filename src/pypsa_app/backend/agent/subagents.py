@@ -32,7 +32,7 @@ from pypsa_app.backend.agent.events import Tag, TreeBudgetExceeded, stream_nodes
 from pypsa_app.backend.agent.tree import TREE, Tree, TreeError
 from pypsa_app.backend.schemas.study import BundleReview
 from pypsa_app.backend.schemas.turn import ModelConfig
-from pypsa_app.backend.services.agent.turn_sink import (
+from pypsa_app.backend.services.assistant.turn_sink import (
     DelegationEnd,
     StudyReviewWrite,
 )

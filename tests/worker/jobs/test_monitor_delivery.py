@@ -1,6 +1,6 @@
 """The ``delivery`` job body, the inline fold and the bundle settle-to-delivery path.
 
-``evaluate_monitors`` enqueues the jobs, ``deliver`` (``services/agent/resume.py``)
+``evaluate_monitors`` enqueues the jobs, ``deliver`` (``services/assistant/resume.py``)
 carries a session's pending wakes into one event message and queues the reply, and
 ``monitor_context`` folds the same notes into a turn the user opened first. The jobs run
 through ``drain_jobs`` in place of the worker.
@@ -39,14 +39,14 @@ from pypsa_app.backend.models import (
     utcnow,
 )
 from pypsa_app.backend.services import runtime_settings
-from pypsa_app.backend.services.agent import monitors as monitors_module
-from pypsa_app.backend.services.agent import outcomes as outcomes_module
-from pypsa_app.backend.services.agent import resume as resume_module
-from pypsa_app.backend.services.agent.monitors import arm_monitor
-from pypsa_app.backend.services.agent.session_log import (
+from pypsa_app.backend.services.assistant import monitors as monitors_module
+from pypsa_app.backend.services.assistant import outcomes as outcomes_module
+from pypsa_app.backend.services.assistant import resume as resume_module
+from pypsa_app.backend.services.assistant.monitors import arm_monitor
+from pypsa_app.backend.services.assistant.session_log import (
     MemorySessionLog,
 )
-from pypsa_app.backend.services.agent.turn_open import open_interactive_turn
+from pypsa_app.backend.services.assistant.turn_open import open_interactive_turn
 from pypsa_app.backend.services.runs import reconcile, storage
 from pypsa_app.backend.services.runs.status import transition
 from pypsa_app.worker.jobs.delivery import run_delivery

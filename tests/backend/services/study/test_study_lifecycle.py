@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING, Any
 from sqlalchemy import func, select
 
 from pypsa_app.backend.models import AgentSession, Study, StudyRun, utcnow
-from pypsa_app.backend.services.agent.skills import record_loads
+from pypsa_app.backend.services.assistant.skills import record_loads
 from pypsa_app.backend.services.study.lifecycle import (
     latest_study_of,
     mark_closed,

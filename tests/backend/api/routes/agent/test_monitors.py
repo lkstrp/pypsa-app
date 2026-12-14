@@ -28,7 +28,7 @@ from pypsa_app.backend.schemas.agent import (
     MonitorResponse,
 )
 from pypsa_app.backend.schemas.cost import CostBlock
-from pypsa_app.backend.services.agent import monitors as monitors_module
+from pypsa_app.backend.services.assistant import monitors as monitors_module
 from tests.backend.api.routes.agent.helpers import (
     AGENT_PREFIX,
     _add_project,

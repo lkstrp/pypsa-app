@@ -9,8 +9,10 @@ from sqlalchemy.orm import Session
 from pypsa_app.backend.agent import calls, effects, family
 from pypsa_app.backend.agent.deps import TurnDeps
 from pypsa_app.backend.services.access.policy import Access
-from pypsa_app.backend.services.agent.backends import add_backend as register_backend
-from pypsa_app.backend.services.agent.results import AgentBackendCreatedResponse
+from pypsa_app.backend.services.assistant.backends import (
+    add_backend as register_backend,
+)
+from pypsa_app.backend.services.assistant.results import AgentBackendCreatedResponse
 
 toolset: FunctionToolset[TurnDeps] = FunctionToolset(id="backends")
 

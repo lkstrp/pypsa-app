@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends
 from pypsa_app.backend.api.deps import get_active_user
 from pypsa_app.backend.models import User
 from pypsa_app.backend.schemas.models import ModelListResponse, ModelSummary
-from pypsa_app.backend.services.models import model_listing, model_summary
+from pypsa_app.backend.services.projects.project import model_listing, model_summary
 
 router = APIRouter()
 

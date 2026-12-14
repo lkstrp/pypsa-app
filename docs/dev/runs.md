@@ -134,7 +134,7 @@ surface is an `ExecHostClient`, so the run executes on the `exec-host` process (
 /jobs/{id}`); in local mode it is an in-process `ShellBackend` over `ProcessTransport`, and a
 slurm-ssh backend is a `ShellBackend` over `SlurmSshTransport`. The runner has three transports
 (process, microVM, slurm-ssh) under that one `ShellBackend`. The worker child's adapter does the run's calls. The
-api builds a fresh adapter per call through `compute_backend_for(row)` to cancel, delete a run, and
+api builds a fresh adapter per call through `compute.resolve.compute_backend_for(row)` to cancel, delete a run, and
 for the stuck sweep.
 
 With a bucket, a slurm-ssh run's wrapper materialises the project's version before Snakemake and

@@ -13,8 +13,8 @@ from typing import TYPE_CHECKING, Any
 
 from pypsa_app.backend.agent import calls
 from pypsa_app.backend.schemas.project import WorkflowStatusResponse
-from pypsa_app.backend.services.agent import turn_actions
-from pypsa_app.backend.services.agent.results import AgentLiveRunResponse
+from pypsa_app.backend.services.assistant import turn_actions
+from pypsa_app.backend.services.assistant.results import AgentLiveRunResponse
 
 if TYPE_CHECKING:
     import pytest

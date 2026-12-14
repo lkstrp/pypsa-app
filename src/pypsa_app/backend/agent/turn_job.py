@@ -24,14 +24,14 @@ from pypsa_app.backend.agent.title import title_turn
 from pypsa_app.backend.inloop import JobSignals
 from pypsa_app.backend.schemas.agent import MessageFailure
 from pypsa_app.backend.schemas.turn import Outcome, SummaryEntry
-from pypsa_app.backend.services.agent.announce import (
+from pypsa_app.backend.services.assistant.announce import (
     announce_messages,
     announce_monitors,
 )
-from pypsa_app.backend.services.agent.session_log import SessionLog
-from pypsa_app.backend.services.agent.turn_begin import TurnRefused, begin_turn
-from pypsa_app.backend.services.agent.turn_input import TurnInput
-from pypsa_app.backend.services.agent.turn_sink import (
+from pypsa_app.backend.services.assistant.session_log import SessionLog
+from pypsa_app.backend.services.assistant.turn_begin import TurnRefused, begin_turn
+from pypsa_app.backend.services.assistant.turn_input import TurnInput
+from pypsa_app.backend.services.assistant.turn_sink import (
     Compacted,
     Failed,
     History,

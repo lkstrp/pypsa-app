@@ -127,7 +127,7 @@ class MessageStatus(enum.StrEnum):
     """An ``AgentMessage``'s status, stored as a string.
 
     QUEUED and STREAMING are the open statuses (``OPEN_STATUSES``). Every
-    move off an open status goes through ``services/agent/status.py``.
+    move off an open status goes through ``services/assistant/status.py``.
     """
 
     COMPLETE = "complete"

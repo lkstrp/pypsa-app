@@ -10,7 +10,6 @@ import posixpath
 import time
 from typing import TYPE_CHECKING, Any
 
-from pypsa_app.backend.services.runs import compute
 from pypsa_app.backend.services.runs.compute import (
     ProposalState,
     PulledProposal,
@@ -18,6 +17,7 @@ from pypsa_app.backend.services.runs.compute import (
 )
 from pypsa_app.backend.services.runs.compute.adapter import ComputeAdapter
 from pypsa_app.backend.services.runs.compute.mirror import HubMirror
+from pypsa_app.backend.services.runs.compute.resolve import resolver
 from runner.backend import ShellBackend
 from runner.config import RunnerConfig
 from runner.errors import TransportError
@@ -282,5 +282,5 @@ def install_fake_backend(fake: FakeComputeBackend) -> FakeComputeBackend:
 
     The fake bypasses a row's inactivity check, which lives in ``compute_backend_for``.
     """
-    compute.resolver.install(lambda _row: fake)
+    resolver.install(lambda _row: fake)
     return fake

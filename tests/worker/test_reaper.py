@@ -28,7 +28,7 @@ from pypsa_app.backend.models import (
     MessageStatus,
     Project,
 )
-from pypsa_app.backend.services.agent.status import TURN_BACKSTOP_SLACK
+from pypsa_app.backend.services.assistant.status import TURN_BACKSTOP_SLACK
 from pypsa_app.worker import reaper
 from tests.support.agent_monitors import add_session
 from tests.support.users import add_project, add_user

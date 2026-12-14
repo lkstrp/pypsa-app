@@ -54,7 +54,7 @@ if TYPE_CHECKING:
     from datetime import timedelta
 
     from pypsa_app.backend.jobs_nudge import JobNudge
-    from pypsa_app.backend.services.agent.session_log import SessionLog
+    from pypsa_app.backend.services.assistant.session_log import SessionLog
     from pypsa_app.backend.settings import Capacity, JobKind
 
 logger = logging.getLogger(__name__)

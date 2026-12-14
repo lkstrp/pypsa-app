@@ -36,11 +36,11 @@ from pypsa_app.backend.models import (
     User,
 )
 from pypsa_app.backend.schemas.session_events import TextDeltaFrame
-from pypsa_app.backend.services.agent import monitors as monitors_module
-from pypsa_app.backend.services.agent.session_log import publish
-from pypsa_app.backend.services.agent.session_view import message_frame
-from pypsa_app.backend.services.agent.turn_input import build_turn_input
-from pypsa_app.backend.services.agent.versions import BLANK_TOPIC_PROMPT, last_reply
+from pypsa_app.backend.services.assistant import monitors as monitors_module
+from pypsa_app.backend.services.assistant.session_log import publish
+from pypsa_app.backend.services.assistant.session_view import message_frame
+from pypsa_app.backend.services.assistant.turn_input import build_turn_input
+from pypsa_app.backend.services.assistant.versions import BLANK_TOPIC_PROMPT, last_reply
 from pypsa_app.backend.services.metering import record_usage
 from pypsa_app.backend.services.reports.document import create_report, edit_report
 from pypsa_app.backend.services.study.asks import open_batch

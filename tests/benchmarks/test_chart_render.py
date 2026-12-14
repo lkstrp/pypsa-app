@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Any
 import pytest
 
 from pypsa_app.backend.services.charts import cache as chart_cache
-from pypsa_app.backend.services.charts.bind import Bound
+from pypsa_app.backend.services.charts.bound import Bound
 from pypsa_app.backend.services.charts.definition import parse_definition
 from pypsa_app.backend.services.charts.render import render_cached
 from pypsa_app.backend.services.charts.sources import statistics as statistics_source

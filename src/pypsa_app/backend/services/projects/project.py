@@ -8,8 +8,8 @@ from typing import TYPE_CHECKING, Any, NamedTuple, cast
 
 from sqlalchemy import func, select, update
 
-from knowledge import Registry
-from pypsa_app.backend.errors import UnprocessableError
+from knowledge import KnowledgeError, Registry
+from pypsa_app.backend.errors import NotFoundError, UnprocessableError
 from pypsa_app.backend.models import (
     AgentSession,
     Project,
@@ -20,6 +20,7 @@ from pypsa_app.backend.models import (
     User,
 )
 from pypsa_app.backend.schemas.agent import AgentSessionSummary
+from pypsa_app.backend.schemas.models import ModelListResponse, ModelSummary
 from pypsa_app.backend.schemas.project import (
     ProjectContentsResponse,
     ProjectReportRef,
@@ -131,6 +132,27 @@ class WorkflowPin(NamedTuple):
 
     url: str | None
     sha: str | None
+
+
+def model_listing(registry: Registry | None = None) -> ModelListResponse:
+    """Every model in `registry` (default: the configured one) and the id a project
+    created without one falls back to."""
+    entries = (registry or Registry.open(settings.knowledge_path)).models()
+    return ModelListResponse(
+        default_model=settings.default_model,
+        models=[ModelSummary.from_entry(entry) for entry in entries],
+    )
+
+
+def model_summary(model_id: str) -> ModelSummary:
+    """One model; a `NotFoundError` listing the known ids for an unknown one."""
+    registry = Registry.open(settings.knowledge_path)
+    try:
+        registry.manifest(model_id)
+    except KnowledgeError as exc:
+        raise NotFoundError(str(exc)) from exc
+    entry = next(e for e in registry.models() if e.manifest.id == model_id)
+    return ModelSummary.from_entry(entry)
 
 
 def creation_model(model: str | None, *, given: bool) -> str | None:
@@ -306,11 +328,6 @@ def apply_generated_project_name(
     if result.rowcount == 0:
         return None
     return new_name
-
-
-def detached_project(project: Project) -> Project:
-    """A session-less copy of the identity a worker thread needs to resolve paths."""
-    return Project(id=project.id, path=project.path)
 
 
 def project_response(project: Project, access: Access) -> ProjectResponse:
