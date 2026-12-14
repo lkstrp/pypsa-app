@@ -168,7 +168,7 @@ class Transport(ABC):
         """This run's cumulative consumption, `[]` for a transport that meters none.
 
         `final` marks the poll after the run ended, for transports whose figures
-        settle late.
+        settle late. Figures that cannot be read raise `TransportError`, never `[]`.
         """
         return []
 

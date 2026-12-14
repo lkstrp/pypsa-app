@@ -415,7 +415,10 @@ class SlurmSshTransport(Transport):
     async def usage(
         self, job_id: str, workdir: str, *, final: bool = False
     ) -> list[UsageSample]:
-        """The run's allocations from `sacct`, by the job names it recorded."""
+        """The run's allocations from `sacct`, by the job names it recorded.
+
+        A failed `sacct` raises `TransportError`, so it never reads as no usage.
+        """
         memo = self._usage_memo.get(job_id)
         now = time.monotonic()
         if not final and memo is not None and now - memo[0] < SACCT_INTERVAL:
