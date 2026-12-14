@@ -431,7 +431,7 @@ and stored on every run; the local backend stores the list but acts on none of i
 The login node needs: a GNU userland (the status/tail probes use GNU-specific `stat -c`,
 `find -printf` and similar, not available on BSD/macOS), `setsid`, `rsync`, `curl`, `tar`,
 GNU `find`, `sha256sum`, `timeout`, hardlinks (`ln`) within `<remote_root>/.cache`, the Slurm client commands (`srun`, `scancel`,
-`sacct`, `sinfo`), a `remote_root` writable by `user`, and the Snakemake profile
+`squeue`, `sacct`, `sinfo`), a `remote_root` writable by `user`, and the Snakemake profile
 described above. No root access on the cluster is
 needed, and pixi need not be installed: the app bootstraps it.
 
