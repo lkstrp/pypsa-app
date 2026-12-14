@@ -1,4 +1,4 @@
-"""0093 stamps run monitors that delivered their study run's verdict."""
+"""0094 stamps run monitors that delivered their study run's verdict."""
 
 from datetime import datetime, timedelta
 
@@ -53,10 +53,10 @@ def _fired(
     return monitor
 
 
-def test_0093_stamps_only_monitors_that_delivered_the_current_verdict(
+def test_0094_stamps_only_monitors_that_delivered_the_current_verdict(
     db_engine: Engine,
 ) -> None:
-    command.upgrade(migrations._config(), "0092")
+    command.upgrade(migrations._config(), "0093")
     fired_at = utcnow().replace(microsecond=0)
     verdict_at = fired_at + timedelta(seconds=5)
     with new_session() as db:
