@@ -36,6 +36,10 @@ EXEMPT: dict[str, str] = {
     "runner/test_wrapper.py": (
         "the quiet window of two heartbeat intervals is the assertion"
     ),
+    "worker/loop/helpers.py": (
+        "`_count_claims(delay=...)` stands in for slow claim queries, the wake "
+        "under that latency is the behavior under test"
+    ),
 }
 
 
