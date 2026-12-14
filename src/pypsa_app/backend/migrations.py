@@ -97,13 +97,18 @@ def _reset_schema(engine: Engine, stamped: str) -> None:
         if engine.dialect.name == "sqlite":
             # Tables outside the ORM go first, as they may reference ORM tables.
             # Base.metadata then drops its own in an order that breaks FK cycles.
+            # SQLite autocommits each DROP, so the stamp goes last: a reset cut
+            # off midway keeps the unknown revision and the next boot resets again.
             live = MetaData()
             live.reflect(conn)
             stray = [
-                t for t in live.tables.values() if t.name not in Base.metadata.tables
+                t
+                for t in live.tables.values()
+                if t.name not in Base.metadata.tables and t.name != "alembic_version"
             ]
             live.drop_all(conn, tables=stray)
             Base.metadata.drop_all(conn)
+            conn.exec_driver_sql("DROP TABLE IF EXISTS alembic_version")
         else:
             conn.exec_driver_sql("DROP SCHEMA public CASCADE")
             conn.exec_driver_sql("CREATE SCHEMA public")

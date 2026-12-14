@@ -28,6 +28,7 @@ from pypsa_app.backend.migrations import (
     verify_schema,
 )
 from pypsa_app.backend.models import (
+    Base,
     Project,
     ProjectMember,
     ProjectRole,
@@ -252,3 +253,23 @@ def test_reset_on_drift_rebuilds_a_database_holding_a_retired_table(
     run_migrations()
 
     verify_schema(db_engine)  # the reset leaves no retired table behind
+
+
+def test_an_interrupted_reset_keeps_the_stamp(
+    db_engine: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # SQLite autocommits each DROP, so the stamp must go last: a reset cut off
+    # midway still shows the unknown revision and the next boot resets again.
+    run_migrations()
+    with db_engine.begin() as conn:
+        conn.execute(text("UPDATE alembic_version SET version_num = '0086'"))
+    settings_override(mode="server", db_reset_on_drift=True)
+
+    def interrupted(*_args: object, **_kwargs: object) -> None:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(Base.metadata, "drop_all", interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        run_migrations()
+
+    assert "alembic_version" in inspect(db_engine).get_table_names()
