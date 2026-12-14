@@ -12,7 +12,7 @@ import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Any, BinaryIO, Literal
 
 from . import gitbundle
 from .client import BlobMissing, StoreError
@@ -108,24 +108,45 @@ def _fetch_missing(
             done += 1
             if progress:
                 progress(done, len(missing))
-    return len(missing)
+    return done
 
 
 def fetch_lazy(
-    workdir: Path, tier: Path, store: SnapshotStore, *, jobs: int = 8
+    workdir: Path,
+    tier: Path,
+    store: SnapshotStore,
+    *,
+    optional: Callable[[str], bool] | None = None,
+    jobs: int = 8,
 ) -> int:
     """Fetch the missing blobs of the walk state's links into the tier, never
-    touching `workdir`. A blob the store lacks stays missing, as a retrieved row the
-    cluster never delivered may still be a dangling link."""
+    touching `workdir`, and return how many landed. A regular file at a link's path
+    holding its bytes joins the tier instead of being fetched. A blob the store lacks
+    raises `BlobMissing`, unless every link to it is a path `optional` accepts: a
+    retrieved row the cluster never delivered may stay a dangling link."""
     _written, entries = load_state(workdir)
     links = {
         path: entry
         for path, entry in entries.items()
         if len(entry) == _LINK_ENTRY and not tier_object(tier, entry[3]).exists()
     }
+    adopted = 0
+    for path, entry in list(links.items()):
+        if tier_object(tier, entry[3]).exists():
+            del links[path]
+        elif _inside(workdir, tier, path) and _adopt_file(
+            workdir, path, entry[1], entry[3], tier
+        ):
+            adopted += 1
+            del links[path]
     blobs: dict[str, int | None] = {entry[3]: entry[1] for entry in links.values()}
-    paths = {entry[3]: path for path, entry in links.items()}
-    return _fetch_missing(store, tier, blobs, None, jobs, set(blobs), paths)
+    paths: dict[str, str] = {}
+    for path, entry in links.items():
+        if optional is None or not optional(path):
+            paths.setdefault(entry[3], path)
+    return adopted + _fetch_missing(
+        store, tier, blobs, None, jobs, set(blobs) - set(paths), paths
+    )
 
 
 def _remove_stale(workdir: Path, keep: set[str], only: set[str] | None) -> None:
@@ -271,35 +292,75 @@ def _write_marker(workdir: Path, version: int | None) -> None:
 
 def _adopt(row: FileRow, workdir: Path, tier: Path) -> bool:
     """Copy the on-disk file of `row` into the tier when it holds the row's bytes."""
-    src = workdir / row.path
+    return _adopt_file(workdir, row.path, row.size, row.hash, tier)
+
+
+def _adopt_file(
+    workdir: Path, path: str, size: int | None, digest: str, tier: Path
+) -> bool:
+    """Copy the regular file at `path` into the tier when it holds `digest`.
+
+    The copy is checked, not the source: a writer editing the file meanwhile
+    leaves nothing in the tier, and the store fetch decides instead.
+    """
+    src = workdir / path
     try:
         st = src.lstat()
     except OSError:
         return False
-    if not stat.S_ISREG(st.st_mode) or st.st_size != row.size:
+    if not stat.S_ISREG(st.st_mode) or (size is not None and st.st_size != size):
         return False
-    dest = tier_object(tier, row.hash)
+    dest = tier_object(tier, digest)
     dest.parent.mkdir(parents=True, exist_ok=True)
     fd, name = tempfile.mkstemp(dir=dest.parent, prefix=".adopt-")
     tmp = Path(name)
-    digest = hashlib.sha256()
     try:
-        with os.fdopen(fd, "wb") as out, src.open("rb") as inp:
-            while chunk := inp.read(_CHUNK):
-                digest.update(chunk)
-                out.write(chunk)
-        if digest.hexdigest() != row.hash:
+        with os.fdopen(fd, "wb") as out:
+            copied = _copy_source(src, out, size)
+        if copied != digest:
             return False
         if dest.exists():
-            touch_use(tier, row.hash)
+            touch_use(tier, digest)
             return True
         os.utime(tmp, ns=(st.st_atime_ns, st.st_mtime_ns))
         tmp.chmod(0o444)
         tmp.replace(dest)
     finally:
         tmp.unlink(missing_ok=True)
-    touch_use(tier, row.hash)
+    touch_use(tier, digest)
     return True
+
+
+def _copy_source(src: Path, out: BinaryIO, size: int | None = None) -> str | None:
+    """Copy `src` into `out` and return the digest of the bytes copied.
+
+    The open neither blocks nor follows a link, so a FIFO or link swapped in
+    after the caller's lstat is refused. Anything but a regular file of
+    `size` bytes, or a source that fails to open or read, gives None and the
+    store fetch decides; a write error on `out` still raises.
+    """
+    flags = os.O_RDONLY | os.O_NONBLOCK | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        fd = os.open(src, flags)
+    except OSError:
+        return None
+    with os.fdopen(fd, "rb") as inp:
+        try:
+            st = os.fstat(fd)
+        except OSError:
+            return None
+        if not stat.S_ISREG(st.st_mode) or (size is not None and st.st_size != size):
+            return None
+        hasher = hashlib.sha256()
+        while True:
+            try:
+                chunk = inp.read(_CHUNK)
+            except OSError:
+                return None
+            if not chunk:
+                return hasher.hexdigest()
+            hasher.update(chunk)
+            out.write(chunk)
 
 
 def _inside(workdir: Path, tier: Path, resolved: str) -> bool:

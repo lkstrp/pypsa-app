@@ -213,3 +213,37 @@ def test_triage_capture_refuses_a_run_store_token(tmp_path: Path) -> None:
     (tmp_path / token).write_text("secret-bearer")
 
     assert capture_config_snapshot(project, WORKFLOW, token, None) is None
+
+
+def test_a_non_utf8_study_config_snapshots_to_none(tmp_path: Path) -> None:
+    project = Project(name="p", path=str(tmp_path))
+    (tmp_path / APP_CONFIGFILE).parent.mkdir(parents=True)
+    (tmp_path / APP_CONFIGFILE).write_bytes(b"a: 1  # \xe9\n")
+
+    assert capture_config_snapshot(project, WORKFLOW, APP_CONFIGFILE, None) is None
+
+
+@respx.mock
+def test_a_non_utf8_workdir_config_records_no_remote_copy(tmp_path: Path) -> None:
+    project = Project(name="p", path=str(tmp_path))
+    (tmp_path / CONFIGFILE).parent.mkdir(parents=True)
+    (tmp_path / CONFIGFILE).write_bytes(b"a: 1  # \xe9\n")
+    respx.get(RAW_URL).mock(return_value=httpx.Response(200, text=CONFIG_BODY))
+
+    # The local file is what runs, so a remote copy would misreport its config.
+    assert capture_config_snapshot(project, WORKFLOW, CONFIGFILE, None) is None
+
+
+@respx.mock
+def test_an_unreadable_workdir_config_records_no_remote_copy(tmp_path: Path) -> None:
+    project = Project(name="p", path=str(tmp_path))
+    (tmp_path / CONFIGFILE).parent.mkdir(parents=True)
+    (tmp_path / CONFIGFILE).write_text("a: 1\n")
+    (tmp_path / CONFIGFILE).chmod(0)
+    respx.get(RAW_URL).mock(return_value=httpx.Response(200, text=CONFIG_BODY))
+
+    # Only a missing file falls back to the remote copy.
+    try:
+        assert capture_config_snapshot(project, WORKFLOW, CONFIGFILE, None) is None
+    finally:
+        (tmp_path / CONFIGFILE).chmod(0o644)

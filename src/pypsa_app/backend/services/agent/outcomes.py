@@ -234,7 +234,13 @@ def _run_outcome_text(db: Session, monitor: AgentMonitor) -> str:
     run = db.get(Run, monitor.subject_id)
     if run is None:
         return f"Run {monitor.name} ({monitor.subject_id}) is no longer available."
-    return _run_fired_text(db, run, outcome.get("records"))
+    text = _run_fired_text(db, run, outcome.get("records"))
+    if outcome.get("corrected"):
+        text = (
+            f"The bundle verdict of run {run.id} changed since its last wake, "
+            f"it replaces the earlier one.\n\n{text}"
+        )
+    return text
 
 
 def _clone_outcome_text(monitor: AgentMonitor) -> str:

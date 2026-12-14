@@ -52,6 +52,7 @@ from tests.support.agent_monitors import add_run
 from tests.support.fakes.compute import FakeComputeBackend, install_fake_backend
 from tests.support.hubstore import hub_bucket
 from tests.support.knowledge import FIXTURE_TREE
+from tests.support.settings import settings_override
 from tests.support.study import (
     CORE_SPECS,
     FIXTURE_URL,
@@ -64,6 +65,7 @@ from tests.support.study import (
     study_for,
 )
 from tests.support.users import editor_access
+from tests.support.workdir import put_file
 
 if TYPE_CHECKING:
     from sqlalchemy.orm import Session
@@ -412,6 +414,76 @@ async def test_a_cold_provisioned_workdir_is_restored_before_it_submits(
 
         assert submitted.run.workflow == project.workflow_url
         assert (project_dir(project) / submitted.run.configfile).is_file()
+
+
+async def test_a_local_study_on_a_lazily_restored_workdir_keeps_its_config(
+    db: Session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, pixi: None
+) -> None:
+    settings_override(mode="server", store_lazy_min_bytes=100)
+    user, project, session, _ = _study(db, tmp_path)
+    checkout = Path(project.path)
+    project.path = None
+    project.workflow_sha = "a" * 40
+    db.commit()
+    shutil.copytree(checkout, project_dir(project))
+    put_file(project, "big.nc", b"b" * 500)
+    for _ in hub_bucket(monkeypatch):
+        hub.request_publish(db, project.id, cause="write")
+        db.commit()
+        assert hub.publish_project(project.id).version is not None
+        db.refresh(project)
+        shutil.rmtree(project_dir(project))
+        hub.ensure_current(project.id)
+        big = project_dir(project) / "big.nc"
+        assert big.is_symlink()
+        assert not big.exists()
+
+        submitted = await submit_bundle(
+            db,
+            editor_access(project, user),
+            session,
+            backend=add_backend(db).name,
+            require_review=False,
+        )
+        # The worker's eager restore of a shared workdir.
+        hub.ensure_current(project.id, eager=True)
+
+        assert big.exists()
+        assert (project_dir(project) / submitted.run.configfile).is_file()
+
+
+async def test_submission_restore_keeps_an_unpublished_edit(
+    db: Session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, pixi: None
+) -> None:
+    settings_override(mode="server", store_lazy_min_bytes=100)
+    user, project, session, _ = _study(db, tmp_path)
+    checkout = Path(project.path)
+    project.path = None
+    project.workflow_sha = "a" * 40
+    db.commit()
+    shutil.copytree(checkout, project_dir(project))
+    put_file(project, "big.nc", b"b" * 500)
+    for _ in hub_bucket(monkeypatch):
+        hub.request_publish(db, project.id, cause="write")
+        db.commit()
+        assert hub.publish_project(project.id).version is not None
+        db.refresh(project)
+        shutil.rmtree(project_dir(project))
+        hub.ensure_current(project.id)
+        # An editor's write that lands after the restore's hold check, before its
+        # publish request.
+        note = put_file(project, "notes.md", b"unpublished")
+
+        await submit_bundle(
+            db,
+            editor_access(project, user),
+            session,
+            backend=add_backend(db).name,
+            require_review=False,
+        )
+        hub.ensure_current(project.id, eager=True)
+
+        assert note.read_bytes() == b"unpublished"
 
 
 async def test_a_viewer_is_refused(db: Session, tmp_path: Path) -> None:
