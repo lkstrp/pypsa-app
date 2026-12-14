@@ -540,7 +540,8 @@ def ensure_current(
     else return None.
 
     Linked rows of `store_lazy_min_bytes` or more stay dangling links unless `eager`,
-    which also fills them when the workdir is already current."""
+    which also fills them when the workdir is already current. That fill only
+    writes the hub's tier and never touches the tree."""
     done, _held = _sync(project_id, progress=progress, own_run=own_run, eager=eager)
     return done
 
@@ -629,9 +630,18 @@ def _materialise_locked(
     if hold and not eager:
         return None, held
     store = HubStore(new_session, tier, project_id)
-    if hold:
-        # The tree must not be relinked, so only the tier is filled.
-        fetched = fetch_lazy(workdir, Path(tier_root(str(store_dir()))), store)
+    if hold or marker == version:
+        # The tree must not be relinked, so only the tier is filled: a current tree
+        # may hold an unpublished edit, and its links resolve once their blobs land.
+        # Without a bucket a retrieved row may stay dangling, any other miss raises.
+        fetched = fetch_lazy(
+            workdir,
+            Path(tier_root(str(store_dir()))),
+            store,
+            optional=None
+            if settings.store_bucket_enabled
+            else lambda path: _under(path, retrieved),
+        )
         return (Materialised(0, 0, fetched) if fetched else None), held
     snap = store.snapshot(version)
     if snap is None:
