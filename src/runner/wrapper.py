@@ -378,10 +378,11 @@ def build_wrapper_script(  # noqa: PLR0913 keyword-only knobs of one builder
         )
 
     cleanup_lines = "SNAKEMAKE_EXIT=$?\n"
-    cleanup_lines += 'rm -rf "$TMPDIR"\n'
     if storage_prefix is not None:
         cleanup_lines += f"rm -rf {storage_prefix}\n"
     cleanup_lines += site_exit
+    # After the site exit: its `pixi run` needs the TMPDIR to activate.
+    cleanup_lines += 'rm -rf "$TMPDIR"\n'
     cleanup_lines += heartbeat_kill
     exit_block = f'{cleanup_lines}echo "$SNAKEMAKE_EXIT" > "$CTL/{EXIT_FILE}"\n'
 
