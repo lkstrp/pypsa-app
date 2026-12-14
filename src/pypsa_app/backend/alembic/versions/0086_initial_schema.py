@@ -336,32 +336,6 @@ def upgrade() -> None:
         unique=False,
     )
     op.create_table(
-        "fills",
-        sa.Column("id", sa.Uuid(), nullable=False),
-        sa.Column("project_id", sa.Uuid(), nullable=False),
-        sa.Column("source", sa.String(), nullable=False),
-        sa.Column("paths", sa.JSON(), nullable=False),
-        sa.Column("status", sa.String(length=16), nullable=False),
-        sa.Column("bytes_done", sa.BigInteger(), nullable=False),
-        sa.Column("bytes_total", sa.BigInteger(), nullable=False),
-        sa.Column("error", sa.Text(), nullable=True),
-        sa.Column(
-            "created_at",
-            sa.TIMESTAMP(),
-            server_default=sa.text("(CURRENT_TIMESTAMP)"),
-            nullable=False,
-        ),
-        sa.Column(
-            "updated_at",
-            sa.TIMESTAMP(),
-            server_default=sa.text("(CURRENT_TIMESTAMP)"),
-            nullable=False,
-        ),
-        sa.ForeignKeyConstraint(["project_id"], ["projects.id"], ondelete="CASCADE"),
-        sa.PrimaryKeyConstraint("id"),
-    )
-    op.create_index(op.f("ix_fills_project_id"), "fills", ["project_id"], unique=False)
-    op.create_table(
         "ledger",
         sa.Column("id", sa.Uuid(), nullable=False),
         sa.Column(
@@ -832,7 +806,6 @@ def upgrade() -> None:
         sa.Column("workflow", sa.Text(), nullable=False),
         sa.Column("configfile", sa.String(length=512), nullable=True),
         sa.Column("snakemake_args", sa.JSON(), nullable=True),
-        sa.Column("pull", sa.JSON(), nullable=True),
         sa.Column("keep", sa.JSON(), nullable=True),
         sa.Column("config_snapshot", sa.Text(), nullable=True),
         sa.Column("callback_url", sa.String(length=512), nullable=True),
@@ -863,7 +836,6 @@ def upgrade() -> None:
         sa.Column("jobs_finished", sa.Integer(), nullable=True),
         sa.Column("rulegraph", sa.JSON(), nullable=True),
         sa.Column("error", sa.Text(), nullable=True),
-        sa.Column("skipped_paths", sa.JSON(), nullable=True),
         sa.Column("telemetry_missing", sa.Boolean(), nullable=True),
         sa.ForeignKeyConstraint(
             ["agent_session_id"], ["agent_sessions.id"], ondelete="SET NULL"
@@ -1014,6 +986,7 @@ def upgrade() -> None:
             ),
             nullable=False,
         ),
+        sa.Column("conflicts", sa.JSON(), nullable=False),
         sa.Column(
             "created_at",
             sa.TIMESTAMP(),
@@ -1025,6 +998,33 @@ def upgrade() -> None:
         sa.PrimaryKeyConstraint("id"),
         sa.UniqueConstraint(
             "project_id", "version", name="uq_store_snapshots_project_version"
+        ),
+    )
+    op.create_table(
+        "store_snapshot_entries",
+        sa.Column("id", sa.Uuid(), nullable=False),
+        sa.Column("snapshot_id", sa.Uuid(), nullable=False),
+        sa.Column("path", sa.String(length=512), nullable=False),
+        sa.Column(
+            "kind",
+            sa.Enum(
+                "dir",
+                "link",
+                name="snapshotentrykind",
+                native_enum=False,
+                length=32,
+            ),
+            nullable=False,
+        ),
+        sa.Column("target", sa.Text(), nullable=True),
+        sa.Column("mtime_ns", sa.BigInteger(), nullable=True),
+        sa.Column("mode", sa.Integer(), nullable=True),
+        sa.ForeignKeyConstraint(
+            ["snapshot_id"], ["store_snapshots.id"], ondelete="CASCADE"
+        ),
+        sa.PrimaryKeyConstraint("id"),
+        sa.UniqueConstraint(
+            "snapshot_id", "path", name="uq_store_snapshot_entries_path"
         ),
     )
     op.create_table(

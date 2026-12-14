@@ -34,9 +34,12 @@ CANCELLED_FILE = "cancelled"
 CONFIG_FILE = "config.yaml"
 STORE_TOKEN_FILE = "store-token"  # noqa: S105 a file name
 SNAPSHOT_DIR = "snapshot"
+SNAPSHOT_ROWS_FILE = "snapshot.json"
 PROPOSAL_SCRIPT = "proposal.sh"
 PROPOSAL_FILE = "proposal.json"
 DELIVERED_FILE = "delivered.json"
+# The Slurm executor run ids, the job names of the allocations this run submitted.
+SLURM_RUNS_FILE = "slurm-runs"
 
 Stream = Literal["console", "events"]
 
@@ -83,6 +86,21 @@ def split_app_path(path: str) -> tuple[str, str] | None:
             workdir = str(PurePosixPath(*parts[:i])) if i else ""
             return workdir, "/".join(parts[i:])
     return None
+
+
+def is_study_run_configfile(rel: str) -> bool:
+    """Whether a workdir-relative key has the shape of a study run's folded config,
+    `.pypsa-app/sessions/<s>/runs/<r>/config.yaml`."""
+    match PurePosixPath(rel).parts:
+        case (app, "sessions", session, runs, run, name):
+            return (
+                app == APP_DIR
+                and runs == RUNS_DIR
+                and name == CONFIG_FILE
+                and not {session, run} & {".", ".."}
+            )
+        case _:
+            return False
 
 
 def contained_path(root: str, path: str) -> str | None:

@@ -93,7 +93,7 @@ function patchParts(
 
 /**
  * A `message` frame removes, replaces or appends a row, and an assistant row replaces the shown reply to the same prompt.
- * The row's `parts_seq` becomes the frame id and the previous copy's rating survives.
+ * The row's `parts_seq` becomes the frame id.
  */
 function upsert(view: AgentSessionView, message: Message, id: string): AgentSessionView {
   const messages = view.messages ?? []
@@ -102,12 +102,11 @@ function upsert(view: AgentSessionView, message: Message, id: string): AgentSess
     return kept.length === messages.length ? view : { ...view, messages: kept }
   }
   const same = messages.findIndex((m) => m.id === message.id)
-  const previous = messages[same]
   const index =
     same >= 0 || message.role !== "assistant" || message.prompt_id == null
       ? same
       : messages.findIndex((m) => m.role === "assistant" && m.prompt_id === message.prompt_id)
-  const row: Message = { ...message, rating: previous?.rating ?? message.rating, parts_seq: id }
+  const row: Message = { ...message, parts_seq: id }
   const next = [...messages]
   if (index < 0) next.push(row)
   else next[index] = row
@@ -116,7 +115,7 @@ function upsert(view: AgentSessionView, message: Message, id: string): AgentSess
 
 /**
  * Newest wins: the later `seq` supplies the session fields and row order, each row comes from the
- * greater `parts_seq`, and `rating` is `fresh`'s. Ties go to `fresh`, unchanged rows keep `old`'s identity.
+ * greater `parts_seq`. Ties go to `fresh`, unchanged rows keep `old`'s identity.
  */
 export function merge(
   old: AgentSessionView | undefined,
@@ -130,7 +129,7 @@ export function merge(
     const o = oldRows.get(member.id)
     const f = freshRows.get(member.id)
     const winner = o && f ? (isAfter(o.parts_seq, f.parts_seq) ? o : f) : (o ?? f)!
-    return f && f.rating !== winner.rating ? { ...winner, rating: f.rating } : winner
+    return winner
   })
   return replaceEqualDeep(old, { ...newer, messages })
 }

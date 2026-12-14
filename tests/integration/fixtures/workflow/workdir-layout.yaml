@@ -1,7 +1,4 @@
-# `benchmarks/` is never pulled, so only `keep` stops the next push deleting it.
-pull:
-- /results/**
-- /logs/**
+# `keep` stops the next push deleting what the cluster made under these paths.
 keep:
 - /benchmarks/
 - /.snakemake/

@@ -17,7 +17,6 @@ from pypsa_app.backend.models import (
     AgentMonitor,
     AgentRun,
     AgentSession,
-    Feedback,
     Job,
     MessageStatus,
     MonitorKind,
@@ -122,8 +121,7 @@ async def test_delete_leaves_no_orphan_and_flags_the_live_turn(
     held_job.claimed_by = uuid.uuid4()
     held_job.lease_until = utcnow() + dt.timedelta(hours=1)
     unheld_job = jobs.enqueue(db, "turn", queued.id, group_key=None)
-    feedback = Feedback(user_id=owner.id, kind="rating", message_id=streaming.id)
-    db.add_all([study_run, verdict, feedback])
+    db.add_all([study_run, verdict])
     db.commit()
     held_id, unheld_id = held_job.id, unheld_job.id
     clone_job_id = clone_job.id
@@ -135,7 +133,7 @@ async def test_delete_leaves_no_orphan_and_flags_the_live_turn(
         AgentRun: agent_run.id,
         Study: study.id,
     }
-    run_id, feedback_id = run.id, feedback.id
+    run_id = run.id
     message_ids = [streaming.id, queued.id]
     session_ids = [session.id, second_session.id]
 
@@ -165,10 +163,6 @@ async def test_delete_leaves_no_orphan_and_flags_the_live_turn(
         assert _count(db, AgentMessage, AgentMessage.session_id, session_id) == 0
         assert _count(db, AgentMonitor, AgentMonitor.session_id, session_id) == 0
         assert _count(db, AgentRun, AgentRun.session_id, session_id) == 0
-
-    kept = db.get(Feedback, feedback_id)
-    assert kept is not None
-    assert kept.message_id is None
 
     held = db.get(Job, held_id)
     assert held is not None

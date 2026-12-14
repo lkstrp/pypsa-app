@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import uuid
 from datetime import timedelta
 from typing import TYPE_CHECKING
@@ -31,6 +32,7 @@ from pypsa_app.backend.services.runs.dispatch import (
     resolve_run_target,
 )
 from pypsa_app.backend.services.store.snapshots import current_files, read_snapshot
+from pypsa_app.backend.workdir.paths import project_dir
 from pypsa_app.worker.jobs import publish as job
 from runner.models import JobStatusResponse
 from tests.support.fakes.compute import FakeComputeBackend, install_fake_backend
@@ -87,6 +89,32 @@ async def test_a_runs_end_leaves_a_snapshot_with_its_outputs(world) -> None:
     assert read_snapshot(db, project.id, None).run_id == run.id
     assert "results/out.csv" in current_files(db, project.id)
     assert _job(db, project).done_at is not None
+
+
+def test_the_job_logs_the_conflicts_and_skipped_paths_of_a_publish(
+    world, caplog: pytest.LogCaptureFixture
+) -> None:
+    db, project, _bkt = world
+    put_file(project, "a.csv", b"1\n")
+    assert hub.publish_project(project.id).version == 1
+    put_file(project, "a.csv", b"2\n")
+    assert hub.publish_project(project.id).version == 2
+    # The workdir still sits on v1 while the hub moved a.csv on to v2.
+    workdir = project_dir(project)
+    hub._write_marker(workdir, 1)
+    put_file(project, "a.csv", b"3\n")
+    os.mkfifo(workdir / "fifo")
+    hub.request_publish(db, project.id, cause="write")
+    db.commit()
+
+    with caplog.at_level("WARNING", logger=job.logger.name):
+        assert job.entry(project.id) == Outcome.SETTLED
+
+    text = "\n".join(r.getMessage() for r in caplog.records)
+    assert str(project.id) in text
+    assert "a.csv" in text
+    assert "fifo" in text
+    assert "special" in text
 
 
 def _outage(monkeypatch: pytest.MonkeyPatch, bkt: Bucket) -> dict[str, bool]:

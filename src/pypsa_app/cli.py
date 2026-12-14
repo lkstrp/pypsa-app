@@ -162,6 +162,8 @@ def serve(
     if host is None:
         host = "0.0.0.0" if public else "127.0.0.1"  # noqa: S104
 
+    # The file host's local port and the allowed app origins derive from it.
+    os.environ["APP_PORT"] = str(port)
     url = f"http://{host}:{port}/"
     if not public:
         # LocalHostMiddleware also accepts requests addressed to this bind.
@@ -427,6 +429,35 @@ def publish_all() -> None:
     if failed:
         msg = f"{failed} of {len(projects)} projects failed"
         raise click.ClickException(msg)
+
+
+@manage.command("reindex")
+def reindex_cmd() -> None:
+    """Rebuild cache pointers and snapshot versions from the bucket (server mode)."""
+    from pypsa_app.backend.database import new_session  # noqa: PLC0415
+    from pypsa_app.backend.errors import ConflictError  # noqa: PLC0415
+    from pypsa_app.backend.services.store import access, reindex  # noqa: PLC0415
+    from pypsa_app.backend.settings import settings  # noqa: PLC0415
+
+    if not settings.store_bucket_enabled:
+        msg = "reindex needs MODE=server"
+        raise click.UsageError(msg)
+    _prepare_db()
+    try:
+        with new_session() as db:
+            report = reindex.reindex(db, access.require_bucket())
+    except ConflictError as exc:
+        raise click.ClickException(str(exc)) from exc
+    click.echo(
+        f"restored {report.pointers} pointers and {report.snapshots} snapshots, "
+        f"updated {report.projects_updated} projects"
+    )
+    for key in report.orphans:
+        click.echo(f"orphan (unknown project): {key}")
+    for key in report.unparseable:
+        click.echo(f"unparseable: {key}")
+    for key in report.incomplete:
+        click.echo(f"incomplete (blobs missing): {key}")
 
 
 if __name__ == "__main__":

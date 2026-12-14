@@ -17,14 +17,18 @@ export function LayersHover({
 }) {
   if (blocks.length === 0) return null
   return (
-    <HoverShell x={x} y={y} frame={frame} className="flex max-w-64 flex-col gap-2">
+    <HoverShell x={x} y={y} frame={frame} className="flex max-w-64 flex-col gap-2" maxWidth={256}>
       {blocks.map((b) => (
         <div key={b.entryId} className="flex flex-col gap-0.5">
           <div className="flex items-baseline gap-1.5 text-2xs text-muted-foreground">
             <span className="truncate">{b.title}</span>
             {b.file && <span className="truncate font-mono">{b.file}</span>}
           </div>
-          <HoverBody hover={b.hover} />
+          {b.custom ? (
+            <b.custom.Body {...b.custom.view} hover={b.hover} />
+          ) : (
+            <HoverBody hover={b.hover} />
+          )}
         </div>
       ))}
     </HoverShell>

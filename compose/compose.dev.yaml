@@ -14,6 +14,7 @@ x-dev-bucket: &dev-bucket
   STORE_BUCKET_ACCESS_KEY_ID: ${STORE_BUCKET_ACCESS_KEY_ID:?}
   STORE_BUCKET_SECRET_ACCESS_KEY: ${STORE_BUCKET_SECRET_ACCESS_KEY:?}
   STORE_BUCKET_REGION: ${STORE_BUCKET_REGION:-garage}
+  FILE_HOST_KEYS: ${FILE_HOST_KEYS:?run with --env-file compose/.env --env-file compose/dev.env}
 
 services:
   api:

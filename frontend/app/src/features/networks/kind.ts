@@ -172,6 +172,7 @@ export const NETWORK_KIND = {
       return { items, groupSource }
     },
     groupsOf: networkGroups,
+    statusWords: { running: "converting", noun: "network" },
     rowOf: (n, projectId) => ({
       desc: { kind: "network", path: n.path, projectId },
       label: n.name,
@@ -183,7 +184,7 @@ export const NETWORK_KIND = {
           : n.state === "failed"
             ? createElement(CircleAlert, { className: "size-3.5 shrink-0 text-destructive" })
             : createElement(PypsaIcon, { className: "size-3.5 shrink-0 text-muted-foreground" }),
-      status: n.state === "converting" ? "active" : n.state === "failed" ? "failed" : undefined,
+      status: n.state === "converting" ? "running" : n.state === "failed" ? "failed" : undefined,
       title:
         n.state === "failed" ? (n.error ?? n.path) : n.state === "converting" ? n.path : undefined,
       note:

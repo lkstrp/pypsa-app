@@ -7,7 +7,7 @@ from fastapi import APIRouter, FastAPI
 from pypsa_app.backend.api.error_handlers import install_exception_handlers
 from pypsa_app.backend.api.routes.agent import router as agent_router
 from pypsa_app.backend.database import new_session
-from pypsa_app.backend.models import OPEN_STATUSES, MessageStatus
+from pypsa_app.backend.models import OPEN_STATUSES, AgentMessage, MessageStatus
 from pypsa_app.backend.services.agent.session_log import (
     ZERO_ID,
     log_order,
@@ -102,6 +102,7 @@ async def test_a_late_joiners_view_carries_the_streaming_parts_and_a_seq(
     ):
         message_id = await post_message(client_a, session_id, "!hold 30")
         await _streaming(a, session_id)
+        await _parts_saved(message_id)
         view = (await client_b.get(f"{AGENT_PREFIX}/sessions/{session_id}")).json()
         await client_b.post(f"{AGENT_PREFIX}/sessions/{session_id}/cancel")
         later = await a.state.session_log.wait_after(session_id, view["seq"], WAIT)
@@ -121,4 +122,22 @@ async def _streaming(app: FastAPI, session_id) -> None:
 
     await async_wait_for(
         _text_started, timeout=WAIT, interval=0.05, message="no text streamed"
+    )
+
+
+async def _parts_saved(message_id) -> None:
+    """Wait until the open row's saved parts carry text.
+
+    The sink publishes a flush's frames before it saves the row, so a text-delta in
+    the log does not yet mean the view has the text.
+    """
+
+    def _saved() -> bool | None:
+        with new_session() as db:
+            row = db.get(AgentMessage, message_id)
+            parts = (row.parts or {}).get("parts") if row is not None else None
+            return True if parts and parts[0].get("text") else None
+
+    await async_wait_for(
+        _saved, timeout=WAIT, interval=0.05, message="no streamed text saved"
     )

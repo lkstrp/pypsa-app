@@ -35,6 +35,12 @@ const STATUS_GLYPH: Record<RunStatus, { icon: LucideIcon; className: string }> =
   CRASHED: { icon: TriangleAlert, className: "text-destructive" },
 }
 
+/** A status's glyph in its tint, without a label, for markers that word it elsewhere. */
+export function RunStatusGlyph({ status, className }: { status: RunStatus; className?: string }) {
+  const { icon: Icon, className: tint } = STATUS_GLYPH[status]
+  return <Icon aria-hidden focusable="false" className={cn("shrink-0", tint, className)} />
+}
+
 export function RunStatusBadge({
   status,
   cancelling,

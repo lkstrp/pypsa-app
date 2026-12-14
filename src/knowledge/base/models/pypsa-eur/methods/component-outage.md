@@ -9,7 +9,11 @@ execution:
           p_nom: 0
           p_nom_max: 0
     factor: false
-  note: 'the worked shape: the nuclear fleet unavailable. Replace the component, carrier
+  note: 'Tested on nwe-power-50 (2026-12-09): 77.0 GW of nuclear at 0 for the year;
+    the model builds 86 GW more onshore wind, 112 GW more single-axis solar, 26 GW more
+    CCGT and 93 GWh of batteries, system cost 40.8 to 70.6 bn EUR/a, FR price 44.7 to
+    79.1 EUR/MWh. In a greenfield-of-new-build run the outage is answered by new build,
+    not by the remaining fleet alone: say so. The worked shape: the nuclear fleet unavailable. Replace the component, carrier
     and attributes with the outage under study (Link "H2 pipeline" p_nom_max 0 for
     no backbone; Line AC s_max_pu factor 0.5 for a derated grid; Generator carriers
     containing "import" p_nom_max 0 for an import cut). Shipped value is false (no

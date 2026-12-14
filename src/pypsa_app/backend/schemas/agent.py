@@ -253,7 +253,7 @@ class AgentSessionUpdate(BaseModel):
     here. A null ``name`` is a no-op; only a real value renames.
     """
 
-    name: str | None = Field(default=None, max_length=255)
+    name: str | None = Field(default=None, min_length=1, max_length=255, pattern=r"\S")
     model: str | None = Field(default=None, max_length=255)
 
 
@@ -292,9 +292,6 @@ class AgentMessageResponse(BaseModel):
     # Null until the turn reports usage, or if the provider reported none.
     cache_read_tokens: int | None = None
     cache_write_tokens: int | None = None
-    # The caller's own rating on this message, hydrated by the route from
-    # `Feedback`, never the ORM message row itself. None means unrated.
-    rating: Literal[1, -1] | None = None
     # Set only on the session's last reply when its prompt has two or more
     # completed versions: this row's 1-based place among them, and their count.
     version_index: int | None = None
@@ -344,12 +341,13 @@ class SessionStudyResponse(BaseModel):
     study: StudyView | None
 
 
-TabKind = Literal["network", "report", "run"]
+TabKind = Literal["network", "report", "run", "inputs"]
 
 
 class TabRef(BaseModel):
     kind: TabKind
-    # The tab's own id, a report uuid, a network record path or a run uuid.
+    # The tab's own id: a report uuid, a network record path, a run uuid or a
+    # run folder.
     id: str = Field(max_length=1024)
 
     @model_validator(mode="after")
@@ -401,11 +399,11 @@ class ChatChartRef(BaseModel):
 
 
 class BoardChartRef(BaseModel):
-    """A figure on a board, by slug or entry id. `scope` is None for the map only."""
+    """A figure on a board, by slug or entry id."""
 
     surface: Literal["board"]
     board: ScopeKind
-    scope: str | None = None
+    scope: str
     entry: str
 
 

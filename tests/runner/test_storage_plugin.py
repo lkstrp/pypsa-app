@@ -30,6 +30,7 @@ if importlib.util.find_spec("snakemake") is None:
     sys.modules.setdefault("snakemake", _smk)
     sys.modules.setdefault("snakemake.logging", _smk_logging)
 
+from runner.plugin.pypsa_app_snapshot.uses import use_record
 from runner.plugin.snakemake_storage_plugin_pypsa_app import (
     StorageProvider,
     StorageProviderSettings,
@@ -201,6 +202,7 @@ def test_578_file_pointer_is_a_hit(provider, root, tmp_path, run) -> None:
     run(obj.managed_retrieve())
     assert dest.read_bytes() == b"old"
     assert dest.is_symlink()
+    assert use_record(root, _digest(b"old")).exists()
 
 
 def test_578_tree_is_a_hit(provider, root, tmp_path, run) -> None:
@@ -217,6 +219,8 @@ def test_578_tree_is_a_hit(provider, root, tmp_path, run) -> None:
     assert run(obj.managed_exists())
     run(obj.managed_retrieve())
     assert (dest / "sub" / "b.txt").read_bytes() == b"bb"
+    assert use_record(root, _digest(b"aa")).exists()
+    assert use_record(root, _digest(b"bb")).exists()
 
 
 def test_half_written_578_tree_is_a_miss(provider, root, tmp_path, run) -> None:
@@ -709,3 +713,59 @@ def test_malformed_upload_response_is_unreachable(api, tmp_path, body) -> None:
     source.write_bytes(b"data")
     with pytest.raises(Unreachable):
         StoreClient(api.host, TOKEN).upload(_digest(b"data"), 4, source)
+
+
+def _rate_limited(monkeypatch, answers):
+    import email.message
+    import io
+    import urllib.error
+
+    calls: list[urllib.request.Request] = []
+
+    class _Ok:
+        status = 200
+        headers = email.message.Message()
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_a):
+            return None
+
+        def read(self):
+            return b"{}"
+
+    def urlopen(request, **_k):
+        calls.append(request)
+        if len(calls) <= answers:
+            headers = email.message.Message()
+            headers["Retry-After"] = "0"
+            raise urllib.error.HTTPError(
+                request.full_url, 429, "Too Many Requests", headers, io.BytesIO(b"")
+            )
+        return _Ok()
+
+    monkeypatch.setattr(urllib.request, "urlopen", urlopen)
+    return calls
+
+
+def test_repro_a_rate_limited_store_call_is_retried(monkeypatch) -> None:
+    calls = _rate_limited(monkeypatch, 1)
+    client = StoreClient("http://localhost", TOKEN)
+
+    client._request("POST", "http://localhost/x", body={"a": 1}, auth=True)
+
+    assert len(calls) == 2
+
+
+def test_a_persistent_429_raises_after_four_calls(monkeypatch) -> None:
+    calls = _rate_limited(monkeypatch, 99)
+    sleeps: list[float] = []
+    monkeypatch.setattr(time, "sleep", sleeps.append)
+    client = StoreClient("http://localhost", TOKEN)
+
+    with pytest.raises(Unreachable, match="429"):
+        client._request("POST", "http://localhost/x", body={"a": 1}, auth=True)
+
+    assert len(calls) == 4
+    assert sleeps == [0, 0, 0]

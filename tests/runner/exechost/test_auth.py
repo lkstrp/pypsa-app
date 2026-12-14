@@ -78,6 +78,21 @@ async def test_a_request_expecting_another_runtime_is_refused(tmp_path: Path) ->
     assert not (tmp_path / "w").exists()
 
 
+async def test_a_runtime_mismatch_leaves_read_and_cleanup_routes_open(
+    tmp_path: Path,
+) -> None:
+    headers = {**DEFAULT_AUTH, "X-Exec-Runtime": "microvm"}
+    params = {"workdir": str(tmp_path / "w")}
+    async with exec_host_http(headers=headers, projects_root=tmp_path) as http:
+        status = await http.get("/jobs/j", params=params)
+        delete = await http.delete("/jobs/j", params=params)
+        create = await http.put("/jobs/j", json={"workdir_path": str(tmp_path / "w")})
+
+    assert status.status_code == 404
+    assert delete.status_code in {204, 404}
+    assert create.status_code == 503
+
+
 async def test_a_request_expecting_the_hosts_runtime_passes(tmp_path: Path) -> None:
     headers = {**DEFAULT_AUTH, "X-Exec-Runtime": "unsafe-process"}
     async with exec_host_http(headers=headers, projects_root=tmp_path) as http:

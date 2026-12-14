@@ -403,6 +403,32 @@ def test_a_key_outside_the_levers_warns() -> None:
     assert _codes(verdict, "warn") == ["not-in-levers"]
 
 
+@pytest.mark.parametrize(
+    "entry_key",
+    ["sector.transport", "sector.transport_shares.<year>", "sector.<part>"],
+)
+def test_a_key_named_in_a_ladder_entry_config_passes(entry_key: str) -> None:
+    section = _section(levers=("other.key",))
+    section.boundary.append(
+        BoundaryRung(
+            variant="route",
+            rung="L3",
+            edit=[{"file": "data/x.csv"}],  # type: ignore[list-item]
+            config={entry_key: True},
+        )
+    )
+    key = (
+        "sector.transport_shares.2030" if "<year>" in entry_key else "sector.transport"
+    )
+    verdict = check_citations(
+        [make_change(key=key)], settled={}, cards=FakeCards(section), workflow_sha=None
+    )
+
+    assert verdict.failed is False
+    assert _codes(verdict, "pass")[-1] == "entry-match"
+    assert "not-in-levers" not in _codes(verdict, "warn")
+
+
 def test_an_unresolvable_card_fails() -> None:
     verdict = check_citations(
         [make_change()], settled={}, cards=FakeCards(None), workflow_sha=None

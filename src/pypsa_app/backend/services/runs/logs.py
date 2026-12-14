@@ -9,6 +9,7 @@ job finished and that read catches a line written before the row settled.
 from __future__ import annotations
 
 import asyncio
+import logging
 import re
 from typing import TYPE_CHECKING
 
@@ -19,10 +20,13 @@ from pypsa_app.backend.models import Run
 from pypsa_app.backend.schemas.run import ConsoleLine
 from pypsa_app.backend.services.runs import storage
 from pypsa_app.backend.services.runs.status import TERMINAL_STATUSES
+from pypsa_app.backend.workdir.paths import content_store
 
 if TYPE_CHECKING:
     import uuid
     from collections.abc import AsyncIterator
+
+logger = logging.getLogger(__name__)
 
 # How long a poll waits before re-reading a run whose log has nothing new yet.
 LOG_POLL_INTERVAL = 0.5
@@ -121,6 +125,25 @@ def _row_terminal(run_id: uuid.UUID) -> bool:
         return run is None or run.status in TERMINAL_STATUSES
 
 
+def _restore_log(run_id: uuid.UUID) -> None:
+    """Bring a settled run's console back from the bucket if the file is gone."""
+    if storage.console_log_path(run_id).is_file():
+        return
+    with new_session() as db:
+        run = db.get(Run, run_id)
+        digest = None if run is None else run.log_hash
+    if digest is None:
+        return
+    try:
+        storage.restore_console(run_id, content_store().local_path(digest))
+    except Exception:
+        logger.warning(
+            "Run %s: reading its console log from the bucket failed",
+            run_id,
+            exc_info=True,
+        )
+
+
 async def _tail_chunks(run_id: uuid.UUID) -> AsyncIterator[bytes]:
     """Yield the console log's bytes as they land, by offset.
 
@@ -130,6 +153,7 @@ async def _tail_chunks(run_id: uuid.UUID) -> AsyncIterator[bytes]:
     empty read and the status check) before stopping for good; not yet
     terminal sleeps for ``LOG_POLL_INTERVAL`` and tries again.
     """
+    await asyncio.to_thread(_restore_log, run_id)
     offset = 0
     while True:
         chunk = await asyncio.to_thread(
@@ -189,6 +213,7 @@ def console_lines(
     run_id: uuid.UUID, *, job: int | None = None, tail: int | None = None
 ) -> list[ConsoleLine]:
     """The run's console tagged, narrowed to ``job``, then cut to the last ``tail``."""
+    _restore_log(run_id)
     tagger = LineTagger()
     lines: list[ConsoleLine] = []
     buffer = b""

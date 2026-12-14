@@ -182,7 +182,9 @@ interface ShapeFeature {
   properties: { id: string }
 }
 const features = new WeakMap<object, ShapeFeature>()
-const collections = new Map<string, { features: unknown[]; collection: unknown }>()
+/** Last feature collection per deck layer id, reused while every feature is the same object, owned by the caller. */
+export type ShapeCache = Map<string, { features: unknown[]; collection: unknown }>
+export const newShapeCache = (): ShapeCache => new Map()
 
 function imageOf(r: SceneRaster): ImageBitmap {
   let image = images.get(r.pixels)
@@ -209,7 +211,12 @@ function rasterLayer(r: SceneRaster, id: string, pickable: boolean): BitmapLayer
   })
 }
 
-function shapesLayer(shapes: SceneShape[], id: string, pickable: boolean): GeoJsonLayer {
+function shapesLayer(
+  shapes: SceneShape[],
+  id: string,
+  pickable: boolean,
+  cache: ShapeCache,
+): GeoJsonLayer {
   const byId = new Map(shapes.map((s) => [s.id, s]))
   const colorOf = (id: string | undefined, key: "fill" | "stroke"): Rgba => {
     const c = id === undefined ? undefined : byId.get(id)?.[key]
@@ -227,7 +234,7 @@ function shapesLayer(shapes: SceneShape[], id: string, pickable: boolean): GeoJs
     }
     return feature
   })
-  let cached = collections.get(id)
+  let cached = cache.get(id)
   if (
     !cached ||
     cached.features.length !== list.length ||
@@ -237,7 +244,7 @@ function shapesLayer(shapes: SceneShape[], id: string, pickable: boolean): GeoJs
       features: list,
       collection: { type: "FeatureCollection", features: list },
     }
-    collections.set(id, cached)
+    cache.set(id, cached)
   }
   const sized = (id: string | undefined, key: "widthPx" | "radiusPx") =>
     (id === undefined ? undefined : byId.get(id))?.[key] ?? 0
@@ -267,7 +274,12 @@ function shapesLayer(shapes: SceneShape[], id: string, pickable: boolean): GeoJs
 }
 
 /** The zoom-independent layers of one group. */
-export function buildBaseLayers(scene: Scene, prefix: string, pickable = true): BuiltLayers {
+export function buildBaseLayers(
+  scene: Scene,
+  prefix: string,
+  pickable = true,
+  shapeCache: ShapeCache = newShapeCache(),
+): BuiltLayers {
   const index = new Map<string, LayerTarget>()
   const edgeRows: EdgeRow[] = visibleLines(scene).map((l) => ({
     id: l.id,
@@ -322,7 +334,7 @@ export function buildBaseLayers(scene: Scene, prefix: string, pickable = true): 
     ),
   )
   const shapes = register(index, prefix, { kind: "shapes" }, (id) =>
-    shapesLayer(scene.shapes, id, pickable),
+    shapesLayer(scene.shapes, id, pickable, shapeCache),
   )
   return { layers: [...rasters, shapes, edges, dots], index }
 }

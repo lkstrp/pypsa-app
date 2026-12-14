@@ -49,7 +49,7 @@ export function partition(frame: Frame, column: string): { name: string; frame: 
 }
 
 /** `names` with those in `order` first, in the order given; the rest keep their place. */
-export function ordered(names: string[], order?: string[]): string[] {
+export function ordered(names: string[], order?: string[] | null): string[] {
   if (!order) return names
   const rank = new Map(order.map((name, i) => [name, i]))
   const at = (name: string) => rank.get(name) ?? order.length

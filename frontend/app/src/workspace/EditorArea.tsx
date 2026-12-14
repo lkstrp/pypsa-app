@@ -1,11 +1,10 @@
-import { useLocation, useParams } from "react-router"
 import { useIsMobile } from "@/hooks/use-mobile"
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable"
-import { resolveLocation } from "./codec"
 import { focusedGroupIdOf, groupsOf, useTabStore } from "./store"
 import { ChatToggle } from "./ChatToggle"
 import { EditorGroup, EmptyEditor } from "./EditorGroup"
 import { useTabDropMonitor } from "./use-tab-drop"
+import { useUnknownLocation } from "./use-chat-fill"
 
 /**
  * The editor groups: one full-size, or two side by side. A location the store
@@ -18,14 +17,12 @@ export function EditorArea() {
   const groups = useTabStore(groupsOf)
   const isMobile = useIsMobile()
   const focusedGroupId = useTabStore(focusedGroupIdOf)
-  const { pathname, search } = useLocation()
-  const { projectId } = useParams()
-  // The project root is the empty workspace's own projection, not a bad URL.
-  const notFound = !!projectId && resolveLocation(pathname, search, projectId).status === "unknown"
+  const notFound = useUnknownLocation()
 
   // No groups at all means no project is active yet, so the column has nothing
   // to lay out and says what it would hold instead. An empty editor on a
-  // project route is unreachable in practice, the chat fills the frame there.
+  // project route is only visible on an unresolvable URL, which shows not
+  // found; otherwise the chat fills the frame there.
   // On desktop the rightmost strip is the header, so the chat toggle trails it.
   const toggle = isMobile ? undefined : <ChatToggle />
   if (groups.length === 0) return <EmptyEditor />

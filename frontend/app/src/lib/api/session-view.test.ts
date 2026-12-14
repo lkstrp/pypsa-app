@@ -166,20 +166,12 @@ describe("apply", () => {
     expect(next.messages?.[0]?.parts.parts).toEqual([call("c1"), text("t"), call("c2", "two rows")])
   })
 
-  it("replaces a row by id, keeps the old rating and bumps parts_seq to the frame id", () => {
-    const old = view([row("m1", { rating: 1, status: "streaming" }), row("m2")])
+  it("replaces a row by id, bumps parts_seq to the frame id", () => {
+    const old = view([row("m1", { status: "streaming" }), row("m2")])
     const next = apply(old, message(row("m1", { status: "complete", parts_seq: "0" })), "4-0")
-    expect(next.messages).toEqual([
-      row("m1", { rating: 1, status: "complete", parts_seq: "4-0" }),
-      row("m2"),
-    ])
+    expect(next.messages).toEqual([row("m1", { status: "complete", parts_seq: "4-0" }), row("m2")])
     expect(next.messages?.[1]).toBe(old.messages?.[1])
     expect(next.seq).toBe("4-0")
-  })
-
-  it("takes the frame's rating when no row carries that id yet", () => {
-    const next = apply(view([]), message(row("m1", { rating: -1 })), "4-0")
-    expect(next.messages?.[0]?.rating).toBe(-1)
   })
 
   it("removes the row of an inactive message frame and tolerates an absent one", () => {
@@ -292,19 +284,6 @@ describe("merge", () => {
     expect(merged.messages?.[1]).toEqual(tied)
   })
 
-  it("takes the rating from fresh even when old wins the row", () => {
-    const liveOld = row("m1", {
-      parts_seq: "5-0",
-      rating: null,
-      parts: { version: 1, parts: [text("live")] },
-    })
-    const rated = row("m1", { parts_seq: "4-0", rating: 1 })
-    const merged = merge(view([liveOld], { seq: "5-0" }), view([rated], { seq: "6-0" }))
-    expect(merged.messages?.[0]).toEqual({ ...liveOld, rating: 1 })
-    const keptOld = merge(view([liveOld], { seq: "7-0" }), view([rated], { seq: "6-0" }))
-    expect(keptOld.messages?.[0]).toEqual({ ...liveOld, rating: 1 })
-  })
-
   it("keeps identity for rows and views that did not change", () => {
     const old = view([row("m1"), row("m2")], { seq: "3-0" })
     const same = merge(old, view([row("m1"), row("m2")], { seq: "3-0" }))
@@ -341,7 +320,6 @@ describe("merge", () => {
         row("u1", { role: "user", parts_seq: "1-0" }),
         row("m1", {
           prompt_id: "u1",
-          rating: 1,
           status: "streaming",
           parts_seq: "2-0",
           parts: { version: 1, parts: [call("c1")] },

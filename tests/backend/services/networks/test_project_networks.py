@@ -37,7 +37,6 @@ from pypsa_app.backend.services.networks.verdicts import (
     read_verdicts,
     set_verdict,
 )
-from pypsa_app.backend.services.projects.workdir import workdir_listing
 from pypsa_app.backend.workdir.networks import discard_orphan_record, scan_networks
 from pypsa_app.backend.workdir.paths import project_dir
 from pypsa_app.backend.workdir.record import (
@@ -532,6 +531,13 @@ def test_a_custom_column_with_spaces_in_its_name_settles_as_ready(env) -> None:
     client = TestClient(app)
 
     settled(client, project.id, "col.record", "ready")
+
+    page = client.get(url(project, "components/Link"), params={"path": "col.record"})
+    assert page.status_code == 200, page.text
+    body = page.json()
+    assert "a_b" in body["columns"]
+    assert "a b" not in body["columns"]
+    assert body["data"][body["index"].index("l")][body["columns"].index("a_b")] == 1.0
 
 
 def test_a_custom_column_whose_joined_name_is_taken_settles_as_failed(env) -> None:
@@ -1067,16 +1073,6 @@ def test_export_response_leaves_no_temp_file_when_the_response_fails(
         )
 
     assert not list(scratch.iterdir())
-
-
-def test_workdir_listing_of_the_root_reports_the_empty_path(env, db) -> None:
-    _app, project, root = env
-    (root / "results").mkdir()
-
-    listed = workdir_listing(db, project, "")
-
-    assert listed.path == ""
-    assert [entry.path for entry in listed.entries] == ["results"]
 
 
 def _verdict_count(db: Session, project: Project) -> int:

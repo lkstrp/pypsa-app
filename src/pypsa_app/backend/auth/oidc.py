@@ -49,6 +49,7 @@ class OIDCIdentity:
     issuer: str
     subject: str
     email: str | None
+    email_verified: bool | None
     preferred_username: str | None
     name: str | None
 
@@ -236,6 +237,7 @@ class OIDCClient:
             issuer=self._issuer,
             subject=subject,
             email=claims.get("email"),
+            email_verified=claims.get("email_verified"),
             preferred_username=claims.get("preferred_username"),
             name=claims.get("name"),
         )

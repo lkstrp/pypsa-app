@@ -6,7 +6,15 @@ import {
   type SceneGroup,
   type ScenePick,
 } from "@/components/map"
-import type { BuildContext, BuiltLayer, LayerInstance, LayerRegistry, LayerState } from "./contract"
+import type { Axis } from "@/features/map/clock/axis"
+import type {
+  BuildContext,
+  BuiltLayer,
+  LayerInstance,
+  LayerRegistry,
+  LayerState,
+  LayerTime,
+} from "./contract"
 import { withOpacity } from "./opacity"
 import type { LayerHover } from "./presentation"
 
@@ -15,20 +23,29 @@ export interface ResolvedLayer {
   built: BuiltLayer | null
   state: LayerState<unknown>
   opacity: number
-  timeAxis: readonly string[] | null
+  timeAxis: Axis | null
+  frames: readonly unknown[]
+  time: LayerTime | null
 }
 
+const NO_FRAMES: readonly unknown[] = []
 const PENDING: LayerState<unknown> = { kind: "pending" }
 
 interface Cached {
   type: unknown
   params: unknown
   isDark: boolean
-  time: string | null
-  selection: ReadonlySet<string>
+  time: LayerTime | null
+  frames: readonly unknown[]
+  selection: readonly string[]
+  viewBounds: Bounds | null
   built: BuiltLayer
   alpha: number
   scene: Scene
+}
+
+export function sameItems(a: readonly unknown[], b: readonly unknown[]): boolean {
+  return a === b || (a.length === b.length && a.every((x, i) => x === b[i]))
 }
 
 /** Cached per payload and instance id, so an opacity change only re-applies alpha. */
@@ -49,7 +66,9 @@ function buildCached(
     hit.params === instance.params &&
     hit.isDark === buildCtx.isDark &&
     hit.time === buildCtx.time &&
-    hit.selection === buildCtx.selection
+    hit.selection === buildCtx.selection &&
+    sameItems(hit.frames, buildCtx.frames) &&
+    (!type.viewDependent || hit.viewBounds === buildCtx.viewBounds)
   ) {
     const opacity = opacityOf(hit.built)
     if (opacity !== hit.alpha) {
@@ -68,7 +87,9 @@ function buildCached(
       params: instance.params,
       isDark: buildCtx.isDark,
       time: buildCtx.time,
+      frames: buildCtx.frames,
       selection: buildCtx.selection,
+      viewBounds: buildCtx.viewBounds,
       built,
       alpha: opacity,
       scene,
@@ -83,9 +104,15 @@ export function resolveLayers(
   registry: LayerRegistry,
   instances: LayerInstance[],
   states: Record<string, LayerState<unknown>>,
-  ctx: BuildContext & { interaction: "pan" | "lasso" },
+  ctx: Omit<BuildContext, "time" | "frames"> & {
+    /** Each layer's time by instance id. */
+    times?: Record<string, LayerTime | null>
+    /** Selection keys by instance id; a layer not listed gets `selection`. */
+    selections?: Record<string, readonly string[]>
+    interaction: "pan" | "lasso"
+  },
 ): { layers: ResolvedLayer[]; groups: SceneGroup[]; bounds: Bounds | null } {
-  const { interaction, ...buildCtx } = ctx
+  const { interaction, times = {}, selections = {}, ...shared } = ctx
   const groups: SceneGroup[] = []
   const visibleBounds: Bounds[] = []
 
@@ -93,7 +120,23 @@ export function resolveLayers(
     const type = registry.get(instance.type)
     const state = states[instance.id] ?? PENDING
     if (state.kind !== "ready") {
-      return { instance, built: null, state, opacity: instance.opacity ?? 1, timeAxis: null }
+      return {
+        instance,
+        built: null,
+        state,
+        opacity: instance.opacity ?? 1,
+        timeAxis: null,
+        frames: NO_FRAMES,
+        time: times[instance.id] ?? null,
+      }
+    }
+    const time = times[instance.id] ?? null
+    const frames = state.frames ?? NO_FRAMES
+    const buildCtx: BuildContext = {
+      ...shared,
+      selection: selections[instance.id] ?? shared.selection,
+      time,
+      frames,
     }
     const timeAxis = type.timeAxis?.(state.data, instance.params) ?? null
     const { built, opacity, scene } = buildCached(
@@ -111,7 +154,7 @@ export function resolveLayers(
       })
       if (built.bounds) visibleBounds.push(built.bounds)
     }
-    return { instance, built, state, opacity, timeAxis }
+    return { instance, built, state, opacity, timeAxis, frames, time }
   })
 
   return { layers, groups, bounds: unionBounds(visibleBounds) }

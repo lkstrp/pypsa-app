@@ -19,6 +19,7 @@ const OIDC_ERROR_MESSAGES: Record<string, string> = {
   oidc_failed: "Sign-in failed. Please try again.",
   provisioning_disabled: "Sign-ups via SSO are disabled.",
   email_conflict: "An account with this email already exists. Contact the admin.",
+  email_unverified: "Your identity provider has not verified your email address.",
   account_pending: "Your account is awaiting approval by an administrator.",
   account_disabled: "Your account is disabled.",
 }

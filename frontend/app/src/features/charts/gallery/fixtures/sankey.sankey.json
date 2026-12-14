@@ -24,9 +24,9 @@
     "value": 119416.7404
    },
    {
-    "carrier": "unassigned",
+    "carrier": "AC",
     "source": "AC",
-    "target": "unassigned",
+    "target": "AC load",
     "value": 114505.0749
    },
    {
@@ -38,24 +38,28 @@
   ],
   "nodes": [
    {
+    "dimension": "carrier",
+    "id": "wind",
+    "members": [],
+    "name": "wind"
+   },
+   {
     "dimension": "bus_carrier",
     "id": "AC",
+    "members": [],
     "name": "AC"
    },
    {
     "dimension": "carrier",
+    "id": "AC",
+    "members": [],
+    "name": "AC load"
+   },
+   {
+    "dimension": "carrier",
     "id": "battery",
+    "members": [],
     "name": "battery net charge"
-   },
-   {
-    "dimension": "carrier",
-    "id": "wind",
-    "name": "wind"
-   },
-   {
-    "dimension": "carrier",
-    "id": "unassigned",
-    "name": "unassigned"
    }
   ],
   "returns": []
@@ -67,7 +71,8 @@
   ],
   "query": {
    "bus_carrier": null,
-   "threshold": 0.01,
+   "merge_chains": true,
+   "threshold": 0.02,
    "window": null
   },
   "source": "sankey"
@@ -76,7 +81,8 @@
  "lint": {
   "facet": null,
   "notes": [
-   "3 flows under 1.0% of the total flow left out (1.47 GWh)"
+   "1 flow with no carrier of their own drawn as the supply or load of the carrier they sit on",
+   "1 small flow left out, too small to show even pooled (1.47 GWh in all)"
   ],
   "panels": 1,
   "points": 3,
@@ -92,7 +98,8 @@
   }
  ],
  "notes": [
-  "3 flows under 1.0% of the total flow left out (1.47 GWh)"
+  "1 flow with no carrier of their own drawn as the supply or load of the carrier they sit on",
+  "1 small flow left out, too small to show even pooled (1.47 GWh in all)"
  ],
  "ordinal": false,
  "reference": null,

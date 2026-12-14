@@ -1,5 +1,6 @@
 import createClient, { type Middleware } from "openapi-fetch"
 import type { Readable } from "openapi-typescript-helpers"
+import { recordApiFailure } from "../evidence"
 import { ApiError } from "./errors"
 import type { paths } from "./schema"
 
@@ -22,6 +23,21 @@ const authRedirect: Middleware = {
   },
 }
 
+/** Remember non-2xx responses for the feedback report: no bodies, no query string. */
+const failureEvidence: Middleware = {
+  async onResponse({ response, request }) {
+    if (!response.ok) {
+      recordApiFailure({
+        method: request.method,
+        path: new URL(request.url).pathname,
+        status: response.status,
+        request_id: response.headers.get("X-Request-ID"),
+      })
+    }
+    return response
+  },
+}
+
 export const api = createClient<paths>({
   baseUrl: "/",
   credentials: "include",
@@ -30,6 +46,7 @@ export const api = createClient<paths>({
   fetch: (request) => globalThis.fetch(request),
 })
 api.use(authRedirect)
+api.use(failureEvidence)
 
 /** An ApiError from a failed result: an object body is kept whole, its string `detail` becomes the message. */
 function toApiError(result: { error?: unknown; response: Response }): ApiError {

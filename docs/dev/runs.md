@@ -139,8 +139,10 @@ for the stuck sweep.
 
 With a bucket, a slurm-ssh run's wrapper materialises the project's version before Snakemake and
 runs the proposal script (propose, then deliver) after it. Finalize and the `proposal` job re-run
-that script over SSH, and the run's finalize skips collect and index. Without a bucket the stage
-and collect path stays. Terms: [glossary](../glossary.md).
+that script over SSH. Without a bucket the hub is the courier: `stage` writes the version's rows
+as `snapshot.json` and pushes the objects the cluster's tier lacks, and `deliver_proposal` reads
+`proposal.json` over SSH, pulls its objects into the hub's tier and returns the document, which
+the compute adapter commits in-process and marks with `delivered.json`. Terms: [glossary](../glossary.md).
 
 `ShellBackend` derives a job's status one way: an exit code, then the `cancelled` marker, then a
 heartbeat younger than 60 s (running), then `is_alive` (queued), else exited. A job that never wrote
@@ -150,10 +152,10 @@ promotes the row to RUNNING once it returns. The wrapper always writes the heart
 `launch` and `monitor` only observe (the RUNNING move, events, console): `monitor`
 tails the backend's console and event streams by byte offset, appending console text to the
 app-side log (`services/runs/storage.py`) and projecting events onto `run_jobs` rows
-(`services/runs/record.py`). The job computes its ending once, and `finalize` pulls the results
-back while the worker keeps renewing the lease, then writes the job's one terminal status and fires
-the callback. A terminal row therefore means the hub workdir holds the outputs, and a failed pull
-settles FAILED. `finalize` stamps `telemetry_missing` on a job-reported terminal that produced no
+(`services/runs/record.py`). The job computes its ending once, and `finalize` settles the run while
+the worker keeps renewing the lease, then writes the job's one terminal status and fires the
+callback. A run whose proposal is not yet delivered or pulled is terminal with `published` false,
+and the `proposal` job retries it. `finalize` stamps `telemetry_missing` on a job-reported terminal that produced no
 events, the app-side backstop for a stream the wrapper contract could not guard.
 
 The event stream is mandatory. The run wrapper probes that the Snakemake logger plugin loads in the

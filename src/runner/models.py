@@ -42,6 +42,11 @@ class SiteStore(BaseModel):
     project_id: str
     exclude: list[str] = []
     lazy: list[str] = []
+    # "bucket": the cluster talks to the hub's bucket. "ssh": the hub pushes
+    # objects and a rows file, and pulls the proposal back over SSH.
+    courier: Literal["bucket", "ssh"] = "bucket"
+    # The project's retrieved roots as relative path prefixes, for an ssh courier.
+    retrieved: list[str] = []
 
 
 class JobCreate(BaseModel):
@@ -102,6 +107,10 @@ class JobStatusResponse(BaseModel):
     reason: str | None = None
     git_sha: str | None = None
     git_dirty: bool | None = None
+    # SHA-256 of the store token the job holds, set only by `create`.
+    store_token_digest: str | None = None
+    # Only `create` fills it: the CPU count a microVM run's VM was given.
+    vm_cpus: int | None = None
 
 
 class TailResponse(BaseModel):
@@ -132,8 +141,8 @@ class UsageSample(BaseModel):
 
     job_id: str
     unit: Literal["core_second"]
-    quantity: float
-    watermark: float
+    quantity: float = Field(ge=0)
+    watermark: float = Field(ge=0)
 
 
 class HealthResponse(BaseModel):

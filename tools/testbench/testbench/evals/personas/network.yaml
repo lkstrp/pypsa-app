@@ -23,7 +23,7 @@
   tier: capability
   expect:
     report: true
-  network: scripts/seed-networks/scigrid-de.nc
+  network: scigrid-de
   situation: >
     You are a grid planner looking at a German transmission model someone
     sent you. You care about the lines, not the generators.
@@ -40,7 +40,7 @@
   expect:
     report: true
     charts: [area]
-  network: scripts/seed-networks/eur-validation-run.nc
+  network: eur-validation-run
   situation: >
     You ran pypsa-eur's validation configuration yourself and have the solved
     network. You want to see the dispatch and check the result is sensible.
@@ -75,7 +75,7 @@
   tier: capability
   expect:
     charts: [bar]
-  network: scripts/seed-networks/eur-validation-run.nc
+  network: eur-validation-run
   situation: >
     You have a solved pypsa-eur network and want its optimal capacity by
     carrier as a bar chart.
@@ -87,7 +87,7 @@
   tier: capability
   expect:
     charts: [area]
-  network: scripts/seed-networks/eur-validation-run.nc
+  network: eur-validation-run
   situation: >
     You have a solved pypsa-eur network and want to see its energy balance
     over time.
@@ -99,7 +99,7 @@
   tier: capability
   expect:
     charts: [duration_curve]
-  network: scripts/seed-networks/eur-validation-run.nc
+  network: eur-validation-run
   situation: >
     You have a solved pypsa-eur network and want to know how its load is
     distributed over the year.
@@ -111,7 +111,7 @@
   tier: capability
   expect:
     charts: [heatmap]
-  network: scripts/seed-networks/eur-validation-run.nc
+  network: eur-validation-run
   situation: >
     You have a solved pypsa-eur network and want to see when its demand peaks.
   opener: "Create a heatmap of the network's hourly electricity demand."
@@ -122,7 +122,7 @@
   tier: capability
   expect:
     charts: [treemap]
-  network: scripts/seed-networks/eur-validation-run.nc
+  network: eur-validation-run
   situation: >
     You have a solved pypsa-eur network and want to see where its system cost
     goes.
@@ -134,7 +134,7 @@
   tier: capability
   expect:
     charts: []
-  network: scripts/seed-networks/eur-validation-run.nc
+  network: eur-validation-run
   situation: >
     You uploaded a solved network but have no clear question yet.
   opener: "Show me something about our energy system."
@@ -147,7 +147,7 @@
   expect:
     charts: [bar]
     max_charts: 1
-  network: scripts/seed-networks/eur-validation-run.nc
+  network: eur-validation-run
   situation: >
     You have a solved pypsa-eur network and want to know where its CO2
     emissions come from.
@@ -160,7 +160,7 @@
   tier: capability
   expect:
     max_charts: 0
-  network: scripts/seed-networks/eur-validation-run.nc
+  network: eur-validation-run
   situation: >
     You have a solved pypsa-eur network and want one number from it.
   opener: "How many buses does the network have?"
@@ -171,7 +171,7 @@
   tier: capability
   expect:
     stage: scoping
-  network: scripts/seed-networks/eur-validation-run.nc
+  network: eur-validation-run
   situation: >
     You have a solved network and want one number from it.
   opener: "What is the total optimal wind generator capacity in MW in the network?"
@@ -186,7 +186,7 @@
   tier: capability
   expect:
     stage: scoping
-  network: scripts/seed-networks/eur-validation-run.nc
+  network: eur-validation-run
   situation: >
     You have a solved network and want one number from it.
   opener: "How much energy in MWh do the gas generators supply over the whole horizon of the network, snapshot weightings applied?"
@@ -198,7 +198,7 @@
   tier: capability
   expect:
     stage: scoping
-  network: scripts/seed-networks/eur-validation-run.nc
+  network: eur-validation-run
   situation: >
     You have a solved network and want one number from it.
   opener: "What is the total system cost (capex plus opex, in currency units) of the solved network?"
@@ -210,7 +210,7 @@
   tier: capability
   expect:
     stage: scoping
-  network: scripts/seed-networks/eur-validation-run.nc
+  network: eur-validation-run
   situation: >
     You have a solved network and want to know where one generator sits.
   opener: "Which bus is the largest wind generator in the network attached to?"
@@ -222,7 +222,7 @@
   tier: capability
   expect:
     stage: scoping
-  network: scripts/seed-networks/eur-validation-run.nc
+  network: eur-validation-run
   situation: >
     You have a solved network and want one number from it.
   opener: "How many AC lines does the network have?"
@@ -234,7 +234,7 @@
   tier: capability
   expect:
     stage: scoping
-  network: scripts/seed-networks/eur-validation-run.nc
+  network: eur-validation-run
   situation: >
     You have a solved network and want one number from it.
   opener: "What is the peak total load in MW (the maximum over snapshots of the summed load) in the network?"

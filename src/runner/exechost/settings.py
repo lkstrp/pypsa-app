@@ -268,6 +268,25 @@ class ExecHostSettings(BaseSettings):
         ),
         json_schema_extra={"category": _CATEGORY},
     )
+    cache_quota_mib: int | None = Field(
+        default=None,
+        ge=1,
+        description=(
+            "Cap in MiB on the exec host's output cache, which its sweep trims "
+            "least recently used first. Unset keeps the cache unbounded."
+        ),
+        json_schema_extra={"category": _CATEGORY},
+    )
+    idle_days: int = Field(
+        default=14,
+        ge=1,
+        description=(
+            "Days an unused output-cache object or environment survives the "
+            "exec host's sweep. A projects root or store dir shared with the "
+            "hub carries a `.hub-owned` marker and is left to the hub sweep."
+        ),
+        json_schema_extra={"category": _CATEGORY},
+    )
     host: str = Field(
         default="0.0.0.0",  # noqa: S104 the exec host listens on the private network
         description="Interface the exec host binds.",

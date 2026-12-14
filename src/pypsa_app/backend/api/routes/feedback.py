@@ -1,58 +1,31 @@
-"""User-facing feedback routes: rate/clear a message's thumb, submit a report.
+"""The feedback relay: the Send feedback dialog posts here, the app forwards it.
 
-Server mode only, mounted alongside ``auth.router`` in ``main.py``. Every call
-takes the user from the session. The request bodies never carry one.
+Mounted in `main.py` only when a feedback sink is configured.
 """
 
 from typing import Annotated
-from uuid import UUID
 
-from fastapi import APIRouter, Depends
-from sqlalchemy.orm import Session
+from fastapi import APIRouter, Depends, Response
+from fastapi.responses import JSONResponse
+from pydantic import BeforeValidator
 
-from pypsa_app.backend.api.deps import get_active_user, get_db
+from pypsa_app.backend.api.deps import get_active_user
 from pypsa_app.backend.models import User
-from pypsa_app.backend.schemas.feedback import (
-    FeedbackCreate,
-    FeedbackResponse,
-    RatingRequest,
-)
-from pypsa_app.backend.services.agent.feedback import (
-    clear_rating,
-    rate_message,
-    submit_feedback,
-)
+from pypsa_app.backend.schemas.feedback import FeedbackReport
+from pypsa_app.backend.services.feedback_relay import drop_server_snapshot, relay
 
 router = APIRouter()
 
 
-@router.put("/agent/sessions/{session_id}/messages/{message_id}/feedback")
-def rate(
-    session_id: UUID,
-    message_id: UUID,
-    body: RatingRequest,
-    db: Annotated[Session, Depends(get_db)],
-    user: Annotated[User, Depends(get_active_user)],
-) -> FeedbackResponse:
-    return rate_message(db, user, session_id, message_id, body)
-
-
-@router.delete(
-    "/agent/sessions/{session_id}/messages/{message_id}/feedback", status_code=204
-)
-def clear(
-    session_id: UUID,
-    message_id: UUID,
-    db: Annotated[Session, Depends(get_db)],
-    user: Annotated[User, Depends(get_active_user)],
-) -> None:
-    clear_rating(db, user, session_id, message_id)
-
-
-@router.post("/feedback", status_code=201)
+@router.post("/feedback")
 def submit(
-    body: FeedbackCreate,
-    db: Annotated[Session, Depends(get_db)],
+    body: Annotated[FeedbackReport, BeforeValidator(drop_server_snapshot)],
     user: Annotated[User, Depends(get_active_user)],
-) -> FeedbackResponse:
-    return submit_feedback(db, user, body)
+) -> Response:
+    """Forward the report to the console; its status and JSON body come back as-is."""
+    result = relay(body, user)
+    if result.body is None:
+        return Response(status_code=204, headers=result.headers)
+    return JSONResponse(
+        result.body, status_code=result.status_code, headers=result.headers
+    )

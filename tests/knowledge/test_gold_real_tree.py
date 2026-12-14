@@ -14,7 +14,7 @@ MIN_CASES_PER_KIND = 6
 MIN_MUST_NOT_CASES = 6
 MIN_TRADE_OFF_CASES = 8
 MIN_REGISTRY_CASES_PER_KIND = 5
-TOTAL_CASES = range(55, 66)
+TOTAL_CASES = range(55, 68)
 
 
 @pytest.mark.parametrize("model", MODELS)

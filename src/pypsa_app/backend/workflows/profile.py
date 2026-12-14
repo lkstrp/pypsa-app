@@ -107,3 +107,21 @@ def result_pattern(profile: WorkflowProfile) -> re.Pattern[str] | None:
         last = match.end()
     parts.append(re.escape(template[last:]))
     return re.compile("".join(parts))
+
+
+def run_folder(pattern: re.Pattern[str] | None, path: str | None) -> str | None:
+    """The run folder of the solved result at `path`, as `result_pattern` reads it.
+
+    `None` for a path that is no solved result, and for one outside any run folder.
+    """
+    found = pattern.fullmatch(path) if pattern is not None and path else None
+    if found is None:
+        return None
+    return found.groupdict().get("run_dir", "").strip("/") or None
+
+def retrieved_rows(project: "Project") -> tuple[str, ...]:
+    """The project's retrieved roots as relative path prefixes, from its profile."""
+    profile = profile_for_project(project)
+    if profile is None:
+        return ()
+    return tuple(root.strip("/") for root in profile.retrieved_inputs)

@@ -55,7 +55,7 @@ if TYPE_CHECKING:
     )
     from recordstats.reader import RecordReader, sliced
     from recordstats.record import load_network
-    from recordstats.time import Window
+    from recordstats.time import Window, to_naive_utc
     from recordstats.views import (
         PeriodWeighting,
         RecordMeta,
@@ -118,6 +118,7 @@ _EXPORTS: dict[str, str] = {
     "record_cache_misses": "recordstats.cache",
     "set_cache_capacity": "recordstats.cache",
     "sliced": "recordstats.reader",
+    "to_naive_utc": "recordstats.time",
 }
 
 __all__ = [
@@ -167,6 +168,7 @@ __all__ = [
     "require_within_cell_budget",
     "set_cache_capacity",
     "sliced",
+    "to_naive_utc",
 ]
 
 

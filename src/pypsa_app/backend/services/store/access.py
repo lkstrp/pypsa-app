@@ -2,6 +2,8 @@
 
 from pypsa_app.backend.bucket import Bucket, bucket
 
+__all__ = ["Bucket", "bucket", "require_bucket"]
+
 
 def require_bucket() -> Bucket:
     """The configured bucket, which the router needs to be mounted."""

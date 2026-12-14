@@ -3,6 +3,7 @@ import { act, screen, waitFor } from "@testing-library/react"
 import { describe, expect, it } from "vitest"
 import { RUN } from "@/test/query-harness"
 import {
+  http,
   assistantMessage,
   runMonitor,
   setFill,
@@ -32,6 +33,44 @@ describe("ChatPane", () => {
     act(() => source().emit({ event: "monitors", monitors: [] }))
 
     await waitFor(() => expect(screen.queryByText("cfg.yaml")).toBeNull())
+  })
+
+  it("shows the study review and monitor cards at the end of the conversation's scroller", async () => {
+    http.route("/api/v1/agent/sessions/s1/study", {
+      study: {
+        id: "st1",
+        stage: "pre-bundle",
+        specs: {},
+        bundle: {},
+        review_current: true,
+        review: {
+          outcome: "reviewed",
+          plain_summary: "One change cannot take effect.",
+          dry_run_ok: true,
+          dry_run_tail: "",
+          findings: [],
+        },
+      },
+    })
+    setup({
+      view: { skills: ["study"], monitors: [runMonitor()] },
+      runs: [{ ...RUN, id: "run-1", status: "RUNNING", configfile: "cfg.yaml" }],
+    })
+
+    const review = await screen.findByText("One change cannot take effect.")
+    const monitor = await screen.findByText("cfg.yaml")
+    const composer = screen.getByPlaceholderText(/ask/i)
+    const before = (a: Node, b: Node) =>
+      Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING)
+    expect(before(review, monitor)).toBe(true)
+    expect(before(monitor, composer)).toBe(true)
+    // One scroller for the pane: the cards scroll with the conversation, outside
+    // the live log so they are not announced as messages.
+    const scroller = document.querySelector('[data-slot="ai-conversation"]')
+    expect(scroller?.contains(review)).toBe(true)
+    expect(scroller?.contains(monitor)).toBe(true)
+    expect(screen.getByRole("log").contains(review)).toBe(false)
+    expect(scroller?.contains(composer)).toBe(false)
   })
 })
 

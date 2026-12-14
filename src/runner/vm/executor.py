@@ -23,7 +23,7 @@ from microsandbox import MicrosandboxError
 
 from runner.calls.call import Call, ExecResult, JobClass
 from runner.calls.executor import decode_capped
-from runner.calls.locks import WorkdirLocks
+from runner.calls.locks import LEASES, WorkdirLocks
 from runner.calls.policy import MountPolicy
 from runner.calls.runtime import CallSurface, Runtime, RuntimeHealth
 from runner.control import APP_DIR
@@ -267,6 +267,7 @@ class MicroVMExecutor:
 
         # Lock first, so a queued call holds no VM slot while idle.
         async with (
+            LEASES.call(call.cwd),
             self._locks.lock(call.cwd),
             self._call_vm(
                 call.job,

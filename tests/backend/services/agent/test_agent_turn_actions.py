@@ -368,7 +368,6 @@ async def test_start_run_dispatches_in_the_project_and_arms_its_monitor(
         configfile="config/a.yaml",
         targets=["results/n.nc"],
         snakemake_args=["--cores", "4"],
-        pull=["results/"],
         backend="zecm",
     )
 
@@ -378,7 +377,6 @@ async def test_start_run_dispatches_in_the_project_and_arms_its_monitor(
     assert run_params.workflow == "workflow-url"
     assert run_params.configfile == "config/a.yaml"
     assert run_params.snakemake_args == ["--cores", "4", "--", "results/n.nc"]
-    assert run_params.pull == ["results/"]
     assert run_params.agent_session_id == turn.session.id
     (monitor,) = _monitors(engine_db, turn)
     assert (response.run_id, response.status, response.name) == (
@@ -409,7 +407,6 @@ async def test_start_run_without_targets_or_args_passes_none(
         configfile="a.yaml",
         targets=None,
         snakemake_args=None,
-        pull=None,
         backend=None,
     )
 
@@ -425,7 +422,6 @@ async def test_start_run_refuses_a_viewer(engine_db: Session, turn: _Turn) -> No
             configfile="a.yaml",
             targets=None,
             snakemake_args=None,
-            pull=None,
             backend=None,
         )
 
@@ -441,7 +437,7 @@ async def test_submit_bundle_dispatches_and_arms_its_monitor(
     run_id = uuid.uuid4()
     picked: list[Any] = []
 
-    async def fake_submit(db, access, session, backend, *, require_review):
+    async def fake_submit(db, access, session, *, backend, require_review):
         picked.append((access, session.id, backend))
         run = SimpleNamespace(
             id=run_id, status=RunStatus.QUEUED, configfile="config/b.yaml"
@@ -449,10 +445,6 @@ async def test_submit_bundle_dispatches_and_arms_its_monitor(
         spec = SimpleNamespace(targets=["results/n.nc"])
         return Submitted(run=run, spec=spec, ordinal=3)
 
-    monkeypatch.setattr(turn_actions, "get_user_backends", lambda user, db: ["b1"])
-    monkeypatch.setattr(
-        turn_actions, "select_backend", lambda available, *, name: f"{available}/{name}"
-    )
     monkeypatch.setattr(turn_actions, "submit_bundle", fake_submit)
 
     response = await turn_actions.submit_session_bundle(
@@ -463,7 +455,7 @@ async def test_submit_bundle_dispatches_and_arms_its_monitor(
         require_review=False,
     )
 
-    assert picked == [(turn.access, turn.session.id, "['b1']/local")]
+    assert picked == [(turn.access, turn.session.id, "local")]
     assert response.run_id == run_id
     assert response.name == "bundle-o3"
     assert response.configfile == "config/b.yaml"
@@ -639,7 +631,6 @@ async def test_start_run_refuses_a_configfile_out_of_range(
             configfile=configfile,
             targets=None,
             snakemake_args=None,
-            pull=None,
             backend=None,
         )
 

@@ -8,7 +8,6 @@ import { useDocumentTitle } from "@/lib/document-title"
 import { useAuth } from "@/stores/auth"
 import { useEffect, useRef } from "react"
 import { useNavigate, useParams } from "react-router"
-import { FeedbackTab } from "@/features/feedback"
 import { UsersTab } from "./tabs/UsersTab"
 import { ProjectsTab } from "./tabs/ProjectsTab"
 import { RunsTab } from "./tabs/RunsTab"
@@ -26,7 +25,6 @@ const RESOURCES = [
   "sessions",
   "models",
   "settings",
-  "feedback",
   "usage",
 ] as const
 type Resource = (typeof RESOURCES)[number]
@@ -74,8 +72,7 @@ export default function AdminPage() {
         <div>
           <h1 className="text-2xl font-semibold tracking-tight">Administration</h1>
           <p className="text-sm text-muted-foreground">
-            Every account, project, run, backend, assistant session, model and piece of feedback on
-            this server.
+            Every account, project, run, backend, assistant session and model on this server.
           </p>
         </div>
 
@@ -120,11 +117,6 @@ export default function AdminPage() {
               </div>
             )}
             {active === "settings" && <InstanceSettings />}
-            {active === "feedback" && (
-              <div className="px-3 py-2">
-                <FeedbackTab />
-              </div>
-            )}
             {active === "usage" && <UsageTab />}
           </QueryBoundary>
         </div>

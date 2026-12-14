@@ -174,3 +174,25 @@ cases:
     section: Notes
     claim: The powerplants filter is the live lever for the existing fleet; other
       settings tune rather than clear it and need pair-run metrics.
+- id: ev-demand-in-a-power-only-run
+  kind: lookup
+  tier: capability
+  question: How do I add EV demand to a power-only run?
+  cards:
+  - carriers/land-transport-demand
+  facts:
+  - card: carriers/land-transport-demand
+    key: sector.enabled
+    claim: The run goes to sector mode with land transport only, every other sector
+      switch off and fossil_fuels on; the oil-car demand and its CO2 come with it.
+- id: trucks-apart-from-cars
+  kind: capability
+  tier: capability
+  question: Can I electrify trucks separately from cars?
+  cards:
+  - carriers/land-transport-demand
+  facts:
+  - card: carriers/land-transport-demand
+    section: Not covered
+    claim: One homogeneous fleet carries trucks, buses and rail energy, so the share
+      keys are the only handle and a truck segment needs a code change.

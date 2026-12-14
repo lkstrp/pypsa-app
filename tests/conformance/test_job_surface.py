@@ -7,6 +7,7 @@ slurm-ssh transport (needs rsync).
 
 from __future__ import annotations
 
+import hashlib
 import shutil
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
@@ -109,6 +110,16 @@ def workdir(tmp_path: Path) -> Path:
     return wd
 
 
+def _seed_mirror(workdir: Path, remote_root: Path) -> None:
+    """Put the checkout on the slurm mirror, as a site-store materialise leaves it.
+
+    The transport pushes nothing without a site store, and these cases test the
+    job surface, not staging. The path matches `SlurmSshTransport.mirror`.
+    """
+    digest = hashlib.sha256(str(workdir).encode()).hexdigest()[:8]
+    shutil.copytree(workdir, remote_root / f"{workdir.name}-{digest}", symlinks=True)
+
+
 @pytest.fixture
 def make_rig(
     kind: str,
@@ -127,6 +138,7 @@ def make_rig(
             pixi_dir.mkdir(parents=True)
             write_fake_pixi(pixi_dir, lines=LINES, **pixi_kwargs)  # type: ignore[arg-type]
             slurm, spec = build_slurm_transport(tmp_path, monkeypatch)
+            _seed_mirror(workdir, tmp_path / "remote")
             from pypsa_app.backend.services.runs.compute.adapter import (
                 slurm_runner_config,
             )

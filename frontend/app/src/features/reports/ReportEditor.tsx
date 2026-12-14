@@ -21,6 +21,7 @@ import { useProject } from "@/lib/api/queries"
 import { formatRelative } from "@/lib/format"
 import { canEdit } from "@/lib/roles"
 import { showDialog } from "@/stores/dialogs"
+import { ReportImagesProvider } from "./ReportImages"
 import { Toc } from "./Toc"
 import { useReportDoc, type ReportDoc, type SaveState } from "./use-report-doc"
 
@@ -133,7 +134,11 @@ function ReportEditorBody({
                   variant="destructive"
                   disabled={!editable}
                   onClick={() =>
-                    showDialog({ kind: "delete-report", id: report.id, label: report.name })
+                    showDialog({
+                      kind: "delete-report",
+                      id: report.id,
+                      label: report.name,
+                    })
                   }
                 >
                   <Trash2 className="size-4" />
@@ -186,7 +191,9 @@ function ReportEditorBody({
           <div className="mt-1 mb-8 text-xs text-muted-foreground">
             {project ? project.name : "…"} · Updated {formatRelative(report.updated_at)}
           </div>
-          <EditorContent editor={editor} />
+          <ReportImagesProvider editor={editor} projectId={report.project_id}>
+            <EditorContent editor={editor} />
+          </ReportImagesProvider>
           {editable && <ReportDragHandle editor={editor} />}
         </div>
       </div>

@@ -11,7 +11,14 @@ describe("stackMagnitude", () => {
         ["solar", -50],
       ],
     }
-    const enc = { x: null, series: "carrier", time: false, facet: null, layout: "overlay" as const }
+    const enc = {
+      x: null,
+      series: "carrier",
+      time: false,
+      facet: null,
+      facet_axes: "shared" as const,
+      layout: "overlay" as const,
+    }
     expect(stackMagnitude(frame, enc)).toBe(700)
   })
 })

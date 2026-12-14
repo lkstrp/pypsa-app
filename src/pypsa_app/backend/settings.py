@@ -6,7 +6,12 @@ and `.env`) on top. No setting is env-only by mode. Each field carries a `scope`
 (the modes that may set it) and an `editable` class (`boot`, `restart` or `live`).
 """
 
+import functools
+import ipaddress
+import json
 import logging
+import os
+import secrets
 import types
 import typing
 import urllib.parse
@@ -15,6 +20,7 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import Any, Literal, Self, cast
 
+import tldextract
 from platformdirs import user_data_dir
 from pydantic import (
     BaseModel,
@@ -24,9 +30,16 @@ from pydantic import (
     ValidationError,
     model_validator,
 )
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic.fields import FieldInfo
+from pydantic_settings import (
+    BaseSettings,
+    DotEnvSettingsSource,
+    EnvSettingsSource,
+    PydanticBaseSettingsSource,
+    SettingsConfigDict,
+)
 
-from knowledge import Registry, default_root
+from knowledge import KnowledgeError, Registry, default_root
 
 logger = logging.getLogger(__name__)
 
@@ -65,6 +78,40 @@ AGENT_LIMIT_DEFAULTS: dict[str, dict[str, int]] = {
 }
 
 
+FEEDBACK_SINK_LOCAL_DEFAULT = "https://testbench.pypsa.org/api/feedback"
+
+
+def _feedback_sink_default(data: dict[str, Any]) -> str | None:
+    """Local mode reports to the public console, server mode to nobody."""
+    return FEEDBACK_SINK_LOCAL_DEFAULT if data["mode"] == "local" else None
+
+
+class _EmptyFeedbackSink(PydanticBaseSettingsSource):
+    """Keeps an empty FEEDBACK_SINK that `env_ignore_empty` would drop.
+
+    `source` reads the same env or dotenv files with empties kept; only an
+    empty feedback_sink is passed on, so it beats the mode default.
+    """
+
+    def __init__(
+        self,
+        settings_cls: type[BaseSettings],
+        source: EnvSettingsSource,
+    ) -> None:
+        super().__init__(settings_cls)
+        self._empty = source.env_vars.get("feedback_sink") == ""
+
+    def get_field_value(
+        self,
+        field: FieldInfo,  # noqa: ARG002
+        field_name: str,
+    ) -> tuple[Any, str, bool]:
+        return None, field_name, False
+
+    def __call__(self) -> dict[str, Any]:
+        return {"feedback_sink": ""} if self._empty else {}
+
+
 def _limit_default(name: str) -> Any:
     """Default factory returning the limit for the validated mode."""
     return lambda data: AGENT_LIMIT_DEFAULTS[data["mode"]][name]
@@ -78,9 +125,10 @@ JobKind = Literal[
     "settle",
     "delivery",
     "reconcile",
-    "fill",
     "publish",
     "proposal",
+    "stop",
+    "meter",
 ]
 JOB_KINDS: tuple[JobKind, ...] = (
     "run",
@@ -89,9 +137,10 @@ JOB_KINDS: tuple[JobKind, ...] = (
     "settle",
     "delivery",
     "reconcile",
-    "fill",
     "publish",
     "proposal",
+    "stop",
+    "meter",
 )
 # The lanes an operator names in WORKER_KINDS and caps, each job kind counts under one.
 Capacity = Literal["run", "task", "turn"]
@@ -102,6 +151,79 @@ DB_POOL_SIZE = 20
 DB_MAX_OVERFLOW = 30
 DB_POOL_TIMEOUT = 30
 DB_POOL_RECYCLE = 3600
+
+
+class FileHostKey(BaseModel):
+    """One HMAC key of the file-host link signer, named by `kid` inside tokens."""
+
+    # Dot-free: a token is kid.payload.signature.
+    kid: str = Field(pattern=r"^[A-Za-z0-9_-]+$")
+    secret: SecretStr
+
+
+FILE_HOST_DEFAULT_PORT = 8001
+FILE_HOST_MIN_SECRET_LENGTH = 32
+# Secrets that ship in examples and dev defaults, publicly known.
+FILE_HOST_PLACEHOLDER_SECRETS = frozenset(
+    {"changeme", "dev-file-host-secret-not-for-production"}
+)
+FILE_HOST_DATA_HOSTS = (
+    "cdn.plot.ly",
+    # folium: Leaflet's marker icons, resolved at runtime beside leaflet.css.
+    "cdn.jsdelivr.net",
+    "tile.openstreetmap.org",
+    "*.tile.openstreetmap.org",
+    "*.basemaps.cartocdn.com",
+    "basemaps.cartocdn.com",
+)
+FILE_HOST_CODE_HOSTS = (
+    "cdnjs.cloudflare.com",
+    "cdn.jsdelivr.net",
+    "unpkg.com",
+    "cdn.plot.ly",
+    "cdn.bokeh.org",
+    "code.jquery.com",
+    "netdna.bootstrapcdn.com",
+    # pydeck: Bootstrap from maxcdn, plus a mapbox-gl.js it loads but never needs.
+    "maxcdn.bootstrapcdn.com",
+    "api.tiles.mapbox.com",
+)
+FILE_HOST_LOOPBACK_NAMES = frozenset({"localhost", "127.0.0.1", "::1"})
+
+# The bundled snapshot only, so the boot rule never touches the network.
+_registrable_domain = tldextract.TLDExtract(suffix_list_urls=())
+
+
+def _origin(url: str) -> str:
+    parts = urllib.parse.urlparse(url)
+    return f"{parts.scheme}://{parts.netloc}"
+
+
+def _is_loopback_host(host: str) -> bool:
+    if host in FILE_HOST_LOOPBACK_NAMES or host.endswith(".localhost"):
+        return True
+    try:
+        return ipaddress.ip_address(host.strip("[]")).is_loopback
+    except ValueError:
+        return False
+
+
+def _site_of(host: str) -> str:
+    """The registrable domain of `host`, the last label when no suffix is known."""
+    try:
+        ipaddress.ip_address(host)
+    except ValueError:
+        pass
+    else:
+        return host
+    parts = _registrable_domain(host)
+    return parts.top_domain_under_public_suffix or host.rsplit(".", 1)[-1]
+
+
+@functools.cache
+def _ephemeral_file_host_key() -> FileHostKey:
+    """Local mode's per-process key, so links die with the process."""
+    return FileHostKey(kid="local", secret=SecretStr(secrets.token_urlsafe(32)))
 
 
 class LlmPrice(BaseModel):
@@ -133,6 +255,33 @@ class Settings(BaseSettings):
         frozen=True,
     )
 
+    @classmethod
+    def settings_customise_sources(
+        cls,
+        settings_cls: type[BaseSettings],
+        init_settings: PydanticBaseSettingsSource,
+        env_settings: PydanticBaseSettingsSource,
+        dotenv_settings: PydanticBaseSettingsSource,
+        file_secret_settings: PydanticBaseSettingsSource,
+    ) -> tuple[PydanticBaseSettingsSource, ...]:
+        """Keep an empty FEEDBACK_SINK: it turns feedback off."""
+        env_file = cast("DotEnvSettingsSource", dotenv_settings).env_file
+        return (
+            init_settings,
+            env_settings,
+            _EmptyFeedbackSink(
+                settings_cls, EnvSettingsSource(settings_cls, env_ignore_empty=False)
+            ),
+            dotenv_settings,
+            _EmptyFeedbackSink(
+                settings_cls,
+                DotEnvSettingsSource(
+                    settings_cls, env_file=env_file, env_ignore_empty=False
+                ),
+            ),
+            file_secret_settings,
+        )
+
     # Application
     mode: Literal["local", "server"] = Field(
         default="local",
@@ -158,12 +307,42 @@ class Settings(BaseSettings):
             "category": "Application",
         },
     )
-    base_url: str = Field(
-        default="http://localhost:5173",
-        description="Publicly accessible URL of the application",
+    base_url: str | None = Field(
+        default=None,
+        description=(
+            "Publicly accessible URL of the application. Required in server "
+            "mode, optional in local mode."
+        ),
+        json_schema_extra={
+            "scope": "both",
+            "editable": "boot",
+            "category": "Application",
+        },
+    )
+    store_url: str | None = Field(
+        default=None,
+        description=(
+            "URL a run's store plugin reaches the app at, when it differs from "
+            "BASE_URL, such as a loopback port forwarded to the api inside the "
+            "deployment's network. Defaults to BASE_URL; the shipped compose "
+            "file defaults it to the api's loopback port, which the slurm "
+            "fixture forwards, so set it to an https URL a remote cluster reaches."
+        ),
         json_schema_extra={
             "scope": "server",
-            "editable": "live",
+            "editable": "boot",
+            "category": "Application",
+        },
+    )
+    app_port: int | None = Field(
+        default=None,
+        description=(
+            "Port the CLI serves the app on, set by `--port`. Local mode "
+            "derives the allowed app origins and the file host port from it."
+        ),
+        json_schema_extra={
+            "scope": "both",
+            "editable": "boot",
             "category": "Application",
         },
     )
@@ -211,60 +390,21 @@ class Settings(BaseSettings):
             "compute backends. Defaults to a directory inside data_dir."
         ),
         json_schema_extra={
-            "scope": "server",
-            "editable": "live",
-            "category": "Application",
-        },
-    )
-
-    files_index_hash_budget: float = Field(
-        default=30.0,
-        ge=0,
-        description=(
-            "Seconds a collect may spend hashing files on a compute backend while "
-            "indexing its mirror. Files left unhashed are hashed on first fetch."
-        ),
-        json_schema_extra={
             "scope": "both",
             "editable": "live",
             "category": "Application",
         },
     )
 
-    files_claim_wait: float = Field(
-        default=30.0,
-        ge=0,
+    osm_tiles_url: str = Field(
+        default="https://tiles.openfreemap.org/planet/20261004_113936_pt",
         description=(
-            "Seconds a request waits for another request's fetch of the same file "
-            "before it answers that the file is remote."
-        ),
-        json_schema_extra={
-            "scope": "both",
-            "editable": "live",
-            "category": "Application",
-        },
-    )
-
-    files_inline_fetch_mib: int = Field(
-        default=256,
-        ge=0,
-        description=(
-            "Largest total size in MiB of backend-only files a request fetches "
-            "inline. A larger request answers that the files are remote."
-        ),
-        json_schema_extra={
-            "scope": "both",
-            "editable": "live",
-            "category": "Application",
-        },
-    )
-
-    files_fetch_cap_mib: int = Field(
-        default=20480,
-        ge=0,
-        description=(
-            "Hard cap in MiB on the total size of backend-only files one request may "
-            "bring to the hub. A larger request answers too large."
+            "Vector tile build (OpenMapTiles schema, `{z}/{x}/{y}.pbf` under it) "
+            "the chart maps draw their water, roads, borders and towns from, "
+            "fetched by the server and kept under the data dir. Pinned so a "
+            "chart renders the same twice. Empty or `none` draws the maps "
+            "without that context and makes no request, for a deployment "
+            "without egress."
         ),
         json_schema_extra={
             "scope": "both",
@@ -361,10 +501,121 @@ class Settings(BaseSettings):
         return self.data_dir_path / "runs"
 
     @property
+    def registered_runs_path(self) -> Path | None:
+        """Folder of the solved files of registered runs, one folder per model id
+        laid out as the model checkout, from which a project takes its clones.
+        None in server mode, where the store holds a run's files."""
+        return self.data_dir_path / "registered-runs" if self.is_local else None
+
+    @property
     def scratch_path(self) -> Path:
         """Directory for short-lived per-request temp files such as exports."""
         return self.data_dir_path / "scratch"
 
+    # File host
+    file_host_url: str | None = Field(
+        default=None,
+        description=(
+            "Public URL of the file host, which serves project files from "
+            "its own site. Subdomains of its host carry one piece of content "
+            "each. Required in server mode, where it must be https (http "
+            "only for a loopback host) and sit on another registrable "
+            "domain than BASE_URL."
+        ),
+        json_schema_extra={
+            "scope": "both",
+            "editable": "boot",
+            "category": "File host",
+        },
+    )
+    file_host_port: int | None = Field(
+        default=None,
+        description=(
+            "Port the file host listens on inside the api process. Defaults "
+            f"to {FILE_HOST_DEFAULT_PORT} in server mode and to the app port "
+            "plus one in local mode."
+        ),
+        json_schema_extra={
+            "scope": "both",
+            "editable": "boot",
+            "category": "File host",
+        },
+    )
+    file_host_keys: list[FileHostKey] = Field(
+        default_factory=list,
+        description=(
+            "Link signing keys as a JSON list of {kid, secret} objects. The "
+            "first key signs, all of them verify, so a rotation lists the new "
+            "key first. Required in server mode, where each secret needs at "
+            "least 32 characters and may not be a placeholder: generate one "
+            "with python -c 'import secrets; print(secrets.token_urlsafe(32))'. "
+            "Local mode without keys signs with a random key per process."
+        ),
+        json_schema_extra={
+            "example": '[{"kid": "k1", "secret": "<generated secret>"}]',
+            "secret": True,
+            "scope": "both",
+            "editable": "boot",
+            "category": "File host",
+        },
+    )
+    file_link_inline_ttl: int = Field(
+        default=300,
+        ge=1,
+        description="Lifetime in seconds of inline and text file links",
+        json_schema_extra={
+            "scope": "both",
+            "editable": "restart",
+            "category": "File host",
+        },
+    )
+    file_link_download_ttl: int = Field(
+        default=3600,
+        ge=1,
+        description="Lifetime in seconds of download and zip file links",
+        json_schema_extra={
+            "scope": "both",
+            "editable": "restart",
+            "category": "File host",
+        },
+    )
+    file_link_zip_max_entries: int = Field(
+        default=50_000,
+        ge=1,
+        description=(
+            "Most files a folder zip link may hold, since one cached manifest "
+            "lists them all"
+        ),
+        json_schema_extra={
+            "scope": "both",
+            "editable": "restart",
+            "category": "File host",
+        },
+    )
+    file_host_code_hosts: list[str] = Field(
+        default_factory=lambda: list(FILE_HOST_CODE_HOSTS),
+        description=(
+            "Hosts a served HTML page may load scripts and styles from, as a JSON list"
+        ),
+        json_schema_extra={
+            "example": json.dumps(FILE_HOST_CODE_HOSTS),
+            "scope": "both",
+            "editable": "restart",
+            "category": "File host",
+        },
+    )
+    file_host_data_hosts: list[str] = Field(
+        default_factory=lambda: list(FILE_HOST_DATA_HOSTS),
+        description=(
+            "Hosts a served HTML page may fetch data and images from, as a JSON list"
+        ),
+        json_schema_extra={
+            "example": json.dumps(FILE_HOST_DATA_HOSTS),
+            "scope": "both",
+            "editable": "restart",
+            "category": "File host",
+        },
+    )
     # Observability
     log_format: Literal["text", "json"] | None = Field(
         default=None,
@@ -417,6 +668,34 @@ class Settings(BaseSettings):
         description=(
             "Per-instance secret that keys the user and project id hashes in "
             "exported traces. Required when TELEMETRY_LEVEL is not off."
+        ),
+        json_schema_extra={
+            "secret": True,
+            "scope": "both",
+            "editable": "boot",
+            "category": "Observability",
+        },
+    )
+
+    feedback_sink: str | None = Field(
+        default_factory=_feedback_sink_default,
+        description=(
+            "URL of the console feedback route the Send feedback dialog relays "
+            "to. Local mode defaults to the public console; server mode has no "
+            "default. Empty turns feedback off."
+        ),
+        json_schema_extra={
+            "scope": "both",
+            "editable": "boot",
+            "category": "Observability",
+        },
+    )
+    feedback_sink_token: SecretStr | None = Field(
+        default=None,
+        description=(
+            "Bearer token sent to the feedback sink. Falls back to the "
+            "Authorization entry of OTEL_EXPORTER_OTLP_HEADERS when "
+            "FEEDBACK_SINK is set explicitly."
         ),
         json_schema_extra={
             "secret": True,
@@ -496,6 +775,19 @@ class Settings(BaseSettings):
         description=(
             "Require admin approval before a self-registered account can sign "
             "in. Off activates new accounts immediately."
+        ),
+        json_schema_extra={
+            "scope": "server",
+            "editable": "live",
+            "category": "Authentication",
+            "depends_on": "auth_registration_enabled",
+        },
+    )
+    auth_registration_verify_email: bool = Field(
+        default=True,
+        description=(
+            "Require a self-registering user to confirm their email address "
+            "before the account is created. Needs SMTP (SMTP_HOST)."
         ),
         json_schema_extra={
             "scope": "server",
@@ -612,6 +904,11 @@ class Settings(BaseSettings):
         return self.mode == "server"
 
     @property
+    def snapshots_enabled(self) -> bool:
+        """Projects keep versions and run snapshots, local mode reads the disk."""
+        return self.mode == "server"
+
+    @property
     def auth_enabled(self) -> bool:
         """Auth is on in server mode, off in local mode."""
         return self.mode == "server"
@@ -638,9 +935,35 @@ class Settings(BaseSettings):
         return self.mode == "local"
 
     @property
-    def feedback_inbox_enabled(self) -> bool:
-        """The app stores feedback and turn ratings."""
+    def feedback_enabled(self) -> bool:
+        """Feedback is relayed to a sink; an empty sink turns it off."""
+        return bool(self.feedback_sink)
+
+    @property
+    def feedback_pseudonymized(self) -> bool:
+        """The relay hashes the user and drops the transcript snapshot."""
         return self.mode == "server"
+
+    @property
+    def feedback_sink_bearer(self) -> str | None:
+        """Bearer for the sink: the token, else the OTLP Authorization header.
+
+        The OTLP fallback needs an explicitly set sink, so the default public
+        console never receives a bearer meant for the user's own collector.
+        """
+        if self.feedback_sink_token is not None:
+            token = self.feedback_sink_token.get_secret_value()
+            if token:
+                return token
+        if "feedback_sink" not in self.model_fields_set:
+            return None
+        for entry in os.environ.get("OTEL_EXPORTER_OTLP_HEADERS", "").split(","):
+            name, _, value = entry.partition("=")
+            if name.strip().lower() == "authorization":
+                scheme, _, token = urllib.parse.unquote(value.strip()).partition(" ")
+                if scheme.lower() == "bearer" and token.strip():
+                    return token.strip()
+        return None
 
     @property
     def oidc_enabled(self) -> bool:
@@ -894,6 +1217,71 @@ class Settings(BaseSettings):
             "shared content store when someone opens it. Smaller files and "
             "git-tracked files are fetched up front."
         ),
+        json_schema_extra={"scope": "both", "editable": "live", "category": "Runs"},
+    )
+    store_retention_runs: int = Field(
+        default=10,
+        ge=0,
+        description=(
+            "Run snapshots kept per project by the collector, newest first. "
+            "Only run versions count."
+        ),
+        json_schema_extra={"scope": "server", "editable": "live", "category": "Runs"},
+    )
+    store_retention_days: int = Field(
+        default=30,
+        ge=0,
+        description=(
+            "Days the collector keeps a turn, upload, write or backfill snapshot."
+        ),
+        json_schema_extra={"scope": "server", "editable": "live", "category": "Runs"},
+    )
+    store_cache_cap_bytes: int | None = Field(
+        default=None,
+        ge=0,
+        description=(
+            "Cap in bytes on the shared output cache, counted over pointer file "
+            "sizes. The collector drops least recently used entries above it. "
+            "Unset keeps the cache unbounded."
+        ),
+        json_schema_extra={"scope": "server", "editable": "live", "category": "Runs"},
+    )
+    store_gc_grace_seconds: int = Field(
+        default=86400,
+        ge=0,
+        description=(
+            "Seconds a blob stays unreachable, and its bucket object older, "
+            "before the collector deletes it."
+        ),
+        json_schema_extra={"scope": "server", "editable": "live", "category": "Runs"},
+    )
+    store_gc_interval_seconds: int = Field(
+        default=3600,
+        ge=0,
+        description=("Minimum seconds between collector passes."),
+        json_schema_extra={"scope": "server", "editable": "live", "category": "Runs"},
+    )
+    store_site_cap_bytes: int | None = Field(
+        default=None,
+        ge=0,
+        description=(
+            "Cap in bytes on a site tier, enforced by the hub sweep. Unset "
+            "keeps it unbounded."
+        ),
+        json_schema_extra={"scope": "server", "editable": "live", "category": "Runs"},
+    )
+    store_site_idle_days: int = Field(
+        default=14,
+        ge=1,
+        description=(
+            "Days an unused site tier object or environment survives the hub sweep."
+        ),
+        json_schema_extra={"scope": "server", "editable": "live", "category": "Runs"},
+    )
+    store_sweep_interval_seconds: int = Field(
+        default=3600,
+        ge=0,
+        description=("Minimum seconds between hub site sweeps."),
         json_schema_extra={"scope": "server", "editable": "live", "category": "Runs"},
     )
     run_token_grace: int = Field(
@@ -911,7 +1299,7 @@ class Settings(BaseSettings):
             "the one way to keep paths out of the store."
         ),
         json_schema_extra={
-            "scope": "server",
+            "scope": "both",
             "editable": "restart",
             "category": "Runs",
         },
@@ -937,10 +1325,45 @@ class Settings(BaseSettings):
         return self.store_bucket_enabled
 
     @property
+    def public_base_url(self) -> str:
+        """`base_url` for the server-mode paths that build links, which need it."""
+        if not self.base_url:
+            msg = "BASE_URL is not set"
+            raise RuntimeError(msg)
+        return self.base_url
+
+    @property
+    def app_origins(self) -> list[str]:
+        """Origins the file host lets read its responses (CORS) and embed it."""
+        if not self.is_local:
+            return [_origin(self.public_base_url)]
+        origins = [_origin(self.base_url)] if self.base_url else []
+        if self.app_port is not None:
+            origins += [
+                f"http://localhost:{self.app_port}",
+                f"http://127.0.0.1:{self.app_port}",
+            ]
+            # The CLI opens the app on its bind host, so that origin embeds too.
+            bind = (self.bind_host or "").strip().lower()
+            if bind and not bind.startswith("[") and ":" in bind:
+                bind = f"[{bind}]"
+            bind_origin = f"http://{bind}:{self.app_port}"
+            if bind and bind not in WILDCARD_HOSTS and bind_origin not in origins:
+                origins.append(bind_origin)
+        return origins
+
+    @property
+    def file_host_keyring(self) -> list[FileHostKey]:
+        """The signing keys, the first signs. Local mode falls back to a random one."""
+        if self.file_host_keys:
+            return self.file_host_keys
+        return [_ephemeral_file_host_key()]
+
+    @property
     def store_host(self) -> str:
         """host[:port] the store plugin talks to, empty when there is no store."""
         if self.store_bucket_enabled:
-            return urllib.parse.urlparse(self.base_url).netloc
+            return urllib.parse.urlparse(self.store_url or self.public_base_url).netloc
         if self.is_local:
             return urllib.parse.urlparse(self.upstream_url).netloc
         return ""
@@ -996,6 +1419,18 @@ class Settings(BaseSettings):
             "category": "Execution",
         },
     )
+    runs_local_enabled: bool = Field(
+        default=True,
+        description=(
+            "Offer the exec-host as a run backend. Off keeps tool calls and "
+            "dry runs on it but sends every run to a backends-file backend."
+        ),
+        json_schema_extra={
+            "scope": "server",
+            "editable": "restart",
+            "category": "Execution",
+        },
+    )
     exec_host_url: str | None = Field(
         default=None,
         description=(
@@ -1033,6 +1468,11 @@ class Settings(BaseSettings):
     def exec_active(self) -> bool:
         """Whether job and tool-call execution is available at all."""
         return self.resolved_exec_runtime != "disabled"
+
+    @property
+    def local_backend_enabled(self) -> bool:
+        """Whether the exec host is offered as the `local` run backend."""
+        return self.exec_active and (self.is_local or self.runs_local_enabled)
 
     # Agent
     agent_llm_api_key: str | None = Field(
@@ -1283,7 +1723,8 @@ class Settings(BaseSettings):
         ge=0,
         description=(
             "Price of one exec-host cpu-hour in the billing currency, for run VMs, "
-            "tool calls and dry runs alike."
+            "tool calls and dry runs alike. Run VMs are billed on their CPU count "
+            "times the wall-clock span from launch to the exit the worker sees."
         ),
         json_schema_extra={"scope": "both", "category": "Billing", "editable": "live"},
     )
@@ -1363,21 +1804,53 @@ class Settings(BaseSettings):
             raise ValueError(msg)
         return self
 
-    def _check_upstream_url(self) -> None:
-        """Accept an https URL, or http for a loopback host, as the plugin does."""
-        if not self.upstream_url:
-            return
-        parsed = urllib.parse.urlparse(self.upstream_url)
-        host = parsed.hostname
-        loopback = host in {"localhost", "127.0.0.1", "::1"}
-        if not host or not (
-            parsed.scheme == "https" or (parsed.scheme == "http" and loopback)
-        ):
+    @model_validator(mode="after")
+    def validate_osm_tiles_url(self) -> Self:
+        """Accept empty, `none` or an http(s) URL with a host and a valid port."""
+        url = self.osm_tiles_url.strip()
+        if url.lower() in ("", "none"):
+            return self
+        parsed = urllib.parse.urlparse(url)
+        try:
+            parsed.port  # noqa: B018 - raises on a malformed port
+        except ValueError:
+            parsed = parsed._replace(scheme="")
+        if parsed.scheme not in ("http", "https") or not parsed.hostname:
             msg = (
-                f"UPSTREAM_URL {self.upstream_url!r} must be an https:// URL "
-                "with a host, or http:// for a loopback host"
+                f"OSM_TILES_URL {self.osm_tiles_url!r} must be an http(s):// URL "
+                "with a host, or empty or none"
             )
             raise ValueError(msg)
+        return self
+
+    def _check_https_urls(self) -> None:
+        """Accept an https URL, or http for a loopback host, as the plugin does.
+
+        The feedback sink gets the same rule since the relay sends it a bearer,
+        and so does a server's file host, whose URLs carry signed grants. A
+        local file host on a LAN bind may stay plain http.
+        """
+        urls = [
+            ("UPSTREAM_URL", self.upstream_url),
+            ("FEEDBACK_SINK", self.feedback_sink),
+        ]
+        if not self.is_local:
+            urls.append(("FILE_HOST_URL", self.file_host_url))
+            urls.append(("STORE_URL", self.store_url))
+        for name, url in urls:
+            if not url:
+                continue
+            parsed = urllib.parse.urlparse(url)
+            host = parsed.hostname
+            loopback = host in {"localhost", "127.0.0.1", "::1"}
+            if not host or not (
+                parsed.scheme == "https" or (parsed.scheme == "http" and loopback)
+            ):
+                msg = (
+                    f"{name} {url!r} must be an https:// URL "
+                    "with a host, or http:// for a loopback host"
+                )
+                raise ValueError(msg)
 
     @model_validator(mode="after")
     def refuse_retired_names(self) -> Self:
@@ -1398,8 +1871,75 @@ class Settings(BaseSettings):
             if scope not in ("both", self.mode):
                 msg = f"{field.upper()} is a {scope}-mode setting and MODE={self.mode}"
                 raise ValueError(msg)
-        self._check_upstream_url()
+        self._check_https_urls()
         return self
+
+    @model_validator(mode="after")
+    def validate_file_host(self) -> Self:
+        """Keep project files off the app's site, and resolve the file host port."""
+        if self.is_local:
+            self._check_local_file_host()
+            if self.file_host_port is None and self.app_port is not None:
+                self._derive("file_host_port", self.app_port + 1)
+            return self
+        self._check_server_file_host()
+        if self.file_host_port is None:
+            self._derive("file_host_port", FILE_HOST_DEFAULT_PORT)
+        return self
+
+    def _derive(self, name: str, value: object) -> None:
+        # A derived value is never an explicit field, as with database_url.
+        self.__dict__[name] = value
+        self.__pydantic_fields_set__.discard(name)
+
+    def _check_local_file_host(self) -> None:
+        # The default links name localhost, which a browser resolves to
+        # 127.0.0.1 or ::1 only: any other bind needs its own URL.
+        bind = (self.bind_host or "").strip().lower().strip("[]")
+        if bind and bind not in FILE_HOST_LOOPBACK_NAMES and not self.file_host_url:
+            msg = (
+                f"FILE_HOST_URL is required when BIND_HOST={bind}, the default "
+                "file links name localhost; set it to a URL that reaches the bind"
+            )
+            raise ValueError(msg)
+
+    def _check_server_file_host(self) -> None:
+        if not self.base_url:
+            msg = "BASE_URL is required in MODE=server"
+            raise ValueError(msg)
+        if not self.file_host_url:
+            msg = "FILE_HOST_URL is required in MODE=server"
+            raise ValueError(msg)
+        if not self.file_host_keys:
+            msg = "FILE_HOST_KEYS is required in MODE=server"
+            raise ValueError(msg)
+        for key in self.file_host_keys:
+            secret = key.secret.get_secret_value()
+            if (
+                secret.lower() in FILE_HOST_PLACEHOLDER_SECRETS
+                or len(secret) < FILE_HOST_MIN_SECRET_LENGTH
+            ):
+                msg = (
+                    f"FILE_HOST_KEYS key {key.kid!r} is a placeholder or shorter "
+                    f"than {FILE_HOST_MIN_SECRET_LENGTH} characters; generate one "
+                    "with python -c 'import secrets; "
+                    "print(secrets.token_urlsafe(32))'"
+                )
+                raise ValueError(msg)
+        app_host = (urllib.parse.urlparse(self.base_url).hostname or "").lower()
+        file_host = (urllib.parse.urlparse(self.file_host_url).hostname or "").lower()
+        if not file_host:
+            msg = f"FILE_HOST_URL {self.file_host_url!r} has no host"
+            raise ValueError(msg)
+        if _is_loopback_host(app_host) and _is_loopback_host(file_host):
+            return
+        if file_host == app_host or _site_of(file_host) == _site_of(app_host):
+            msg = (
+                f"FILE_HOST_URL host {file_host!r} must be on another "
+                f"registrable domain than BASE_URL host {app_host!r}, or a "
+                "script in a served file could reach the app's cookies"
+            )
+            raise ValueError(msg)
 
     @model_validator(mode="after")
     def validate_oidc_matrix(self) -> Self:
@@ -1435,15 +1975,19 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def decide_runs_enabled(self) -> Self:
-        """Local mode always runs, server needs an exec runtime or a backends file."""
+        """Local mode always runs, server needs the local backend or a backends file."""
         self._runs_enabled = self.is_local or (
-            self.exec_runtime != "disabled" or self.backends_file_path.exists()
+            (self.exec_runtime != "disabled" and self.runs_local_enabled)
+            or self.backends_file_path.exists()
         )
         return self
 
     @model_validator(mode="after")
     def validate_default_model(self) -> Self:
-        known = Registry.open(self.knowledge_path).ids()
+        try:
+            known = Registry.open(self.knowledge_path).ids()
+        except KnowledgeError as exc:
+            raise ValueError(str(exc)) from exc
         if self.default_model in known:
             return self
         msg = (
@@ -1629,6 +2173,32 @@ def boot_base() -> Settings:
     return instance
 
 
+# The fields `registration_verification_problem` reads.
+REGISTRATION_VERIFICATION_FIELDS = frozenset(
+    {"auth_registration_enabled", "auth_registration_verify_email", "smtp_host"}
+)
+
+
+def registration_verification_problem(instance: Settings) -> str | None:
+    """Why verified self-registration cannot send its links, None when it can.
+
+    Not a model validator: SMTP may come from a stored override, so only the
+    layered settings can tell.
+    """
+    if (
+        instance.mode == "server"
+        and instance.auth_registration_enabled
+        and instance.auth_registration_verify_email
+        and not instance.smtp_enabled
+    ):
+        return (
+            "AUTH_REGISTRATION_ENABLED with AUTH_REGISTRATION_VERIFY_EMAIL "
+            "requires SMTP_HOST to be set; configure SMTP or turn "
+            "AUTH_REGISTRATION_VERIFY_EMAIL off"
+        )
+    return None
+
+
 def _base_mode(base: Mapping[str, Any]) -> Literal["local", "server"]:
     default = Settings.model_fields["mode"].get_default()
     return cast("Literal['local', 'server']", base.get("mode", default))
@@ -1709,6 +2279,9 @@ def install_layered(overrides: Mapping[str, Any], *, at_boot: bool) -> Settings:
         _boot_restart = {
             k: v for k, v in applied.items() if FIELD_EDITABLE[k] == "restart"
         }
+        problem = registration_verification_problem(instance)
+        if problem is not None:
+            logger.error("Self-registration is refused until fixed: %s", problem)
     return instance
 
 

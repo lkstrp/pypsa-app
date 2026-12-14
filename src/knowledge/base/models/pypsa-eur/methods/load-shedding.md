@@ -3,8 +3,12 @@ execution:
 - kind: config
   key: solving.options.load_shedding.enable
   value: true
-  note: shipped false. True adds the shedding Generators in solve_network; read per
-    scenario.
+  note: 'Tested on nwe-power-50 (2026-12-09) with default_cost 3000 and all_carriers
+    left true: 150 shedding generators (every AC, battery and H2 bus); 1.1 GWh shed
+    in 3 snapshots, the AC price capped at 3000 there, system cost unchanged (40.8 bn
+    EUR/a). With all_carriers false and carriers {AC: <VoLL>} only the 50 AC buses
+    get one. Shipped false. True adds the shedding Generators in solve_network; read per
+    scenario.'
 - kind: config
   key: solving.options.load_shedding.default_cost
   value: 100000

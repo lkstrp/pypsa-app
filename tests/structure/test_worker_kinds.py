@@ -99,9 +99,10 @@ def test_build_worker_serves_the_task_capacity_kinds() -> None:
         "clone",
         "settle",
         "reconcile",
-        "fill",
         "publish",
         "proposal",
+        "stop",
+        "meter",
     }
     assert worker.capped == {"task"}
 

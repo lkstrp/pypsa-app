@@ -11,6 +11,7 @@ from fastapi.testclient import TestClient
 
 from pypsa_app.backend.api.routes.projects import router as projects_router
 from pypsa_app.backend.database import new_session
+from pypsa_app.backend.errors import NotFoundError
 from pypsa_app.backend.models import Project, ProjectRole
 from pypsa_app.backend.services.networks.reconcile import reconcile
 from pypsa_app.backend.services.projects.delete import delete_project
@@ -20,6 +21,7 @@ from pypsa_app.backend.workdir.paths import (
     SESSION_RUNS_DIR,
     WorkflowNotReadyError,
     app_dir,
+    app_dir_file,
     create_session_dir,
     delete_project_files,
     ensure_app_dir,
@@ -370,3 +372,48 @@ def test_read_project_identity_is_none_without_a_well_formed_file(
 
 def test_upload_listing_rel_is_a_name_in_the_uploads_folder() -> None:
     assert upload_listing_rel("grid.nc") == "networks/grid.nc"
+
+
+def test_app_dir_file_returns_none_for_a_key_outside_the_app_dir(
+    tmp_path: Path,
+) -> None:
+    project = Project(name="p", path=str(tmp_path))
+    (tmp_path / "config.yaml").write_text("x: 1\n")
+
+    assert app_dir_file(project, "config.yaml") is None
+    assert app_dir_file(project, ".pypsa-app") is None
+
+
+def test_app_dir_file_returns_the_path_of_an_app_dir_file(tmp_path: Path) -> None:
+    project = Project(name="p", path=str(tmp_path))
+    target = tmp_path / ".pypsa-app" / "sessions" / "s" / "config.yaml"
+    target.parent.mkdir(parents=True)
+    target.write_text("x: 1\n")
+
+    assert app_dir_file(project, ".pypsa-app/sessions/s/config.yaml") == target
+
+
+@pytest.mark.parametrize(
+    "key", [".pypsa-app/missing.yaml", ".pypsa-app/../../secret.yaml"]
+)
+def test_app_dir_file_refuses_a_missing_or_escaping_key(
+    tmp_path: Path, key: str
+) -> None:
+    workdir = tmp_path / "wd"
+    (workdir / ".pypsa-app").mkdir(parents=True)
+    (tmp_path / "secret.yaml").write_text("x: 1\n")
+    project = Project(name="p", path=str(workdir))
+
+    with pytest.raises(NotFoundError):
+        app_dir_file(project, key)
+
+
+def test_app_dir_file_refuses_a_symlink_out_of_the_app_dir(tmp_path: Path) -> None:
+    workdir = tmp_path / "wd"
+    (workdir / ".pypsa-app").mkdir(parents=True)
+    (tmp_path / "secret.yaml").write_text("x: 1\n")
+    (workdir / ".pypsa-app" / "link.yaml").symlink_to(tmp_path / "secret.yaml")
+    project = Project(name="p", path=str(workdir))
+
+    with pytest.raises(NotFoundError):
+        app_dir_file(project, ".pypsa-app/link.yaml")

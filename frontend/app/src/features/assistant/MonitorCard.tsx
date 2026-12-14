@@ -66,7 +66,7 @@ export function MonitorCard({
   }
 
   return (
-    <EmbedCard className="mx-auto mb-1.5 w-full max-w-3xl divide-y overflow-hidden">
+    <EmbedCard className="mx-auto w-full max-w-3xl divide-y overflow-hidden">
       {showHeader && (
         <button
           type="button"

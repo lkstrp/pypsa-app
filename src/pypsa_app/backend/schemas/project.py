@@ -4,12 +4,20 @@ from datetime import datetime
 from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from pypsa_app.backend.models import ProjectRole, RunStatus
 from pypsa_app.backend.schemas.agent import AgentSessionSummary
 from pypsa_app.backend.schemas.auth import UserPublicResponse
 from pypsa_app.backend.schemas.common import ListMeta
+
+
+def _name_not_blank(value: str | None) -> str | None:
+    # Rejects a name of only whitespace, but keeps a real name as given.
+    if value is not None and not value.strip():
+        msg = "name must not be blank"
+        raise ValueError(msg)
+    return value
 
 
 class ProjectResponse(BaseModel):
@@ -56,6 +64,8 @@ class ProjectCreate(BaseModel):
     description: str | None = None
     model: str | None = None
 
+    _name_not_blank = field_validator("name")(_name_not_blank)
+
 
 class ProjectUpdate(BaseModel):
     """Fields a project owner can update. Absent means untouched.
@@ -67,6 +77,8 @@ class ProjectUpdate(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=255)
     description: str | None = None
     instance_visible: bool | None = None
+
+    _name_not_blank = field_validator("name")(_name_not_blank)
 
 
 class ProjectRunRef(BaseModel):
@@ -105,40 +117,6 @@ class WorkdirEntryResponse(BaseModel):
     path: str
     kind: Literal["dir", "file"]
     size: int | None = None
-    state: Literal["present", "remote", "filling"] = "present"
-    source: str | None = None
-    bytes_done: int | None = None
-    bytes_total: int | None = None
-
-
-class WorkdirListingResponse(BaseModel):
-    """The immediate children of one workdir directory."""
-
-    path: str
-    entries: list[WorkdirEntryResponse]
-    stale: bool = False
-    run_id: str | None = None
-
-
-class WorkdirRefreshRequest(BaseModel):
-    """Re-index one source's mirror, or every source when `source` is null."""
-
-    source: str | None = None
-
-
-class WorkdirSourceResponse(BaseModel):
-    """One source's manifest header: the last collect and the last refresh."""
-
-    name: str
-    run_id: str | None
-    indexed_at: datetime
-    refreshed_at: datetime | None = None
-
-
-class WorkdirRefreshResponse(BaseModel):
-    """The headers of the sources a refresh re-indexed."""
-
-    sources: list[WorkdirSourceResponse]
 
 
 class WorkflowCloneRequest(BaseModel):

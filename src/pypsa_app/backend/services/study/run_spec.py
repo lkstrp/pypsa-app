@@ -8,6 +8,7 @@ lists are empty, so only an invocation's own entries count.
 
 from __future__ import annotations
 
+import posixpath
 import re
 from copy import deepcopy
 from dataclasses import dataclass
@@ -45,13 +46,18 @@ def effective_config(
     present installed config, then the overlay.
     """
     cfg: dict[str, Any] = {}
-    default = first_present(workdir, layout.defaults)
-    if default is not None:
-        cfg = yaml.safe_load((workdir / default).read_text()) or {}
-    installed = first_present(workdir, layout.installed)
-    if installed is not None:
-        cfg = deep_merge(cfg, yaml.safe_load((workdir / installed).read_text()) or {})
+    for rel in (
+        first_present(workdir, layout.defaults),
+        first_present(workdir, layout.installed),
+    ):
+        if rel is not None:
+            cfg = deep_merge(cfg, _mapping(yaml.safe_load((workdir / rel).read_text())))
     return deep_merge(cfg, yaml.safe_load(overlay_text) or {})
+
+
+def _mapping(doc: Any) -> dict[str, Any]:
+    """`doc` when a mapping, else empty (the gate warns `config-default-shape`)."""
+    return doc if isinstance(doc, dict) else {}
 
 
 def _run_dir(cfg: Mapping[str, Any], keys: Sequence[str]) -> str:
@@ -152,25 +158,60 @@ class RunSpec:
     verify: list[VerifyNetwork]
 
 
+def fold_config(
+    profile: WorkflowProfile | None,
+    bundle: Bundle,
+    reference_config: Mapping[str, Any] | None = None,
+    defaults: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
+    """The run's config file content: the profile's base config, the reference
+    run's config over it, then the bundle's changes. `defaults` (the workflow's
+    own config) types the keys a change creates: a year segment becomes the int
+    key the defaults hold."""
+    overlay: dict[str, Any] = {}
+    if profile is not None:
+        overlay = deepcopy(profile.run.base_config)
+    if reference_config is not None:
+        overlay = deep_merge(overlay, reference_config)
+    for change in bundle.changes:
+        deep_set(overlay, change.key, change.value, like=defaults)
+    return overlay
+
+
+def run_folder(
+    workdir: Path, profile: WorkflowProfile | None, overlay: Mapping[str, Any]
+) -> str:
+    """The folder a run of `overlay` writes under `results/`, with a trailing
+    `/`, empty when the workflow keeps no run folder."""
+    if profile is None:
+        return ""
+    cfg = effective_config(workdir, yaml.safe_dump(dict(overlay)), profile.config)
+    folder = _run_dir(cfg, profile.run.run_dir)
+    # `./a` and `b/../a` name the same folder as `a`.
+    return f"{posixpath.normpath(folder)}/" if folder else ""
+
+
 def build_run_spec(
-    workdir: Path, profile: WorkflowProfile | None, bundle: Bundle
+    workdir: Path,
+    profile: WorkflowProfile | None,
+    bundle: Bundle,
+    reference_config: Mapping[str, Any] | None = None,
 ) -> RunSpec:
-    """The bundle's run spec: changes folded onto the profile's base config,
-    targets and verify networks rendered against the effective config.
+    """The bundle's run spec: the reference config and the changes folded onto
+    the profile's base config, targets and verify networks rendered against
+    the effective config.
 
     Assumes the gate passed. An `UnprocessableError` here means a target or
     verify template names a key absent from the effective config.
     """
-    overlay: dict[str, Any] = {}
-    layout = GENERIC_CONFIG
-    run_dir_keys: tuple[str, ...] = ()
-    if profile is not None:
-        overlay = deepcopy(profile.run.base_config)
-        layout = profile.config
-        run_dir_keys = profile.run.run_dir
-    for change in bundle.changes:
-        deep_set(overlay, change.key, change.value)
-    config_text = yaml.safe_dump(overlay)
+    layout = profile.config if profile is not None else GENERIC_CONFIG
+    run_dir_keys = profile.run.run_dir if profile is not None else ()
+    # The workflow's own config types the keys a change creates: a year becomes
+    # the int key the defaults hold, not the string a JSON bundle carries.
+    defaults = effective_config(workdir, "", layout) if workdir.is_dir() else {}
+    config_text = yaml.safe_dump(
+        fold_config(profile, bundle, reference_config, defaults)
+    )
 
     cfg = effective_config(workdir, config_text, layout)
     targets = render_templates(
@@ -188,7 +229,9 @@ __all__ = [
     "RunSpec",
     "build_run_spec",
     "effective_config",
+    "fold_config",
     "render_templates",
+    "run_folder",
     "run_targets",
     "verify_pairs",
 ]

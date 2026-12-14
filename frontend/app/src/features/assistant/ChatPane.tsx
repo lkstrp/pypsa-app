@@ -217,7 +217,17 @@ export function ChatPane({
       <AskContext.Provider value={ask}>
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
           <Conversation>
-            <ConversationContent className="mx-auto w-full max-w-3xl gap-4 px-6 py-6">
+            {/* The cards scroll with the conversation, so the pane keeps one
+                scroller and the composer below stays docked. */}
+            <ConversationContent
+              className="mx-auto w-full max-w-3xl gap-4 px-6 py-6"
+              footer={
+                <div data-slot="chat-notices" className="space-y-1.5 px-6 pb-1.5 empty:hidden">
+                  <StudyReviewCard study={study.data?.study} />
+                  <MonitorCard monitors={view?.monitors ?? []} sessionId={sessionId} />
+                </div>
+              }
+            >
               {messages.map((m, i) => {
                 const actions = messageActions(m, i, last, { busy, live: live != null })
                 return (
@@ -236,9 +246,7 @@ export function ChatPane({
               })}
             </ConversationContent>
           </Conversation>
-          <div className="px-6 pb-4">
-            <StudyReviewCard study={study.data?.study} />
-            <MonitorCard monitors={view?.monitors ?? []} sessionId={sessionId} />
+          <div className="shrink-0 px-6 pb-4">
             {composer}
             {noWorkingModel && (
               <p className="mx-auto mt-2 w-full max-w-3xl text-xs text-muted-foreground">

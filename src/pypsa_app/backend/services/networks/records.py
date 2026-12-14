@@ -63,8 +63,11 @@ def network_detail(db: Session, access: Access, path: str) -> NetworkDetail:
         (item for item in scan(db, project, live=False).entries if item.path == path),
         None,
     )
-    if listed is not None and listed.state != "ready":
-        entry = entry.model_copy(update={"state": listed.state, "error": listed.error})
+    if listed is not None:
+        update: dict[str, object] = {"run_folder": listed.run_folder}
+        if listed.state != "ready":
+            update |= {"state": listed.state, "error": listed.error}
+        entry = entry.model_copy(update=update)
     info = record_info(record_dir)
     meta = info["meta"]
     tags = meta.get("tags") if meta else None

@@ -230,6 +230,15 @@ describe("HoverShell", () => {
     expect(el.classList.contains("mt-3")).toBe(!top)
   })
 
+  it.each([
+    [100, "280px"],
+    [300, "280px"],
+    [390, "370px"],
+    [10, "370px"],
+  ])("caps the width to the room beside the cursor at x=%i: %s", (x, max) => {
+    expect(shell(x, 50).style.maxWidth).toBe(max)
+  })
+
   it("does not flip in a zero-size frame", () => {
     const el = shell(300, 150, { width: 0, height: 0 })
     expect(el).toHaveClass("ml-3", "mt-3")

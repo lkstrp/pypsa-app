@@ -27,7 +27,13 @@ from tests.support.agent import (
     run_context,
     tool_names,
 )
-from tests.support.knowledge import FIXTURE_TREE, fixture_knowledge, fixture_policy
+from tests.support.knowledge import (
+    FIXTURE_TREE,
+    METHOD_SCRIPT,
+    add_method_script,
+    fixture_knowledge,
+    fixture_policy,
+)
 from tests.support.settings import settings_override
 
 KNOWLEDGE_TOOLS = {
@@ -420,11 +426,12 @@ async def test_find_runs_lists_each_config_with_its_runs(deps: TurnDeps) -> None
     assert base["runs"] == [
         {
             "name": "alpha-base",
+            "ref": "ee7c6d86",
             "weather_year": 2013,
             "status": "solved",
             "horizons": [2030],
             "files": ["results/alpha-base/networks/solved_2030.nc"],
-            "files_in_project": False,
+            "files_in": None,
             "known_issues": ["One horizon only."],
             "stale_ref": False,
         }
@@ -485,13 +492,72 @@ async def test_find_runs_sees_the_files_a_project_holds_and_a_stale_ref(
 
     rows = await knowledge_tools.find_runs(run_context(deps))
 
-    assert rows[0]["runs"][0]["files_in_project"] is True
+    assert rows[0]["runs"][0]["files_in"] == "project"
     assert rows[0]["runs"][0]["stale_ref"] is True
 
     solved.write_bytes(b"ab")
     rows = await knowledge_tools.find_runs(run_context(deps))
 
-    assert rows[0]["runs"][0]["files_in_project"] is False
+    assert rows[0]["runs"][0]["files_in"] is None
+
+
+def _registered(data_dir: Path, content: bytes) -> Path:
+    """The fixture run's one solved file in the instance's folder of registered runs."""
+    settings_override(mode="local", data_dir=str(data_dir))
+    root = data_dir / "registered-runs" / "alpha"
+    solved = root / "results" / "alpha-base" / "networks" / "solved_2030.nc"
+    solved.parent.mkdir(parents=True)
+    solved.write_bytes(content)
+    return root
+
+
+async def test_find_runs_points_at_the_shared_folder_when_the_project_has_no_files(
+    deps: TurnDeps, tmp_path: Path
+) -> None:
+    _registered(tmp_path / "data", b"abc")
+
+    rows = await knowledge_tools.find_runs(run_context(deps))
+
+    assert rows[0]["runs"][0]["files_in"] == "instance"
+
+
+async def test_find_runs_prefers_the_files_the_project_holds(
+    deps: TurnDeps, tmp_path: Path
+) -> None:
+    _registered(tmp_path / "data", b"abc")
+    workdir = tmp_path / "project"
+    solved = workdir / "results" / "alpha-base" / "networks" / "solved_2030.nc"
+    solved.parent.mkdir(parents=True)
+    solved.write_bytes(b"abc")
+    deps.project = ProjectDirInfo(
+        project_id=deps.project.project_id, workdir=str(workdir)
+    )
+
+    rows = await knowledge_tools.find_runs(run_context(deps))
+
+    assert rows[0]["runs"][0]["files_in"] == "project"
+
+
+async def test_find_runs_passes_over_a_shared_file_of_another_size(
+    deps: TurnDeps, tmp_path: Path
+) -> None:
+    _registered(tmp_path / "data", b"ab")
+
+    rows = await knowledge_tools.find_runs(run_context(deps))
+
+    assert rows[0]["runs"][0]["files_in"] is None
+
+
+async def test_find_runs_leaves_the_shared_folder_to_local_mode(
+    deps: TurnDeps, tmp_path: Path
+) -> None:
+    # A server-mode sandbox does not see the instance's data dir.
+    _registered(tmp_path / "data", b"abc")
+    settings_override(mode="server", data_dir=str(tmp_path / "data"))
+
+    rows = await knowledge_tools.find_runs(run_context(deps))
+
+    assert rows[0]["runs"][0]["files_in"] is None
 
 
 # --- carriers ---------------------------------------------------------------
@@ -572,6 +638,34 @@ async def test_method_returns_the_file_text(deps: TurnDeps) -> None:
     method = await knowledge_tools.get_method(run_context(deps), "flat")
 
     assert method == {"card": composed("methods/flat.md")}
+
+
+async def test_method_with_a_program_says_what_it_reads_and_writes(
+    deps: TurnDeps, tmp_path: Path
+) -> None:
+    root = tmp_path / "registry"
+    shutil.copytree(FIXTURE_TREE, root)
+    add_method_script(root)
+    deps.knowledge = Registry.open(root).knowledge("alpha")
+
+    method = await knowledge_tools.get_method(run_context(deps), "flat")
+
+    assert method["card"] == composed("methods/flat.md", root=root)
+    assert method["script"] == {
+        "path": "analysis/flat_program.py",
+        "inputs": {
+            "site_heat": "site.heat_mw: the heat the site needs, MW.",
+            "hp_cop": "tech.hp_cop: heat out per electricity in.",
+            "loan": "fin.loan_share: the share of the cost a loan pays.",
+            "support": "support.kind: the support scheme that applies.",
+        },
+        "quantities": ["system-cost"],
+        "outputs": {
+            "verdict.csv": ["metric", "value"],
+            "cash_flow.csv": ["case", "year", "total"],
+        },
+    }
+    assert METHOD_SCRIPT not in str(method)
 
 
 async def test_method_reads_a_flattened_spec(deps: TurnDeps) -> None:
@@ -819,6 +913,20 @@ def test_card_index_marks_the_cards_the_model_does_not_cover(
         "flat",
     ]
     assert text.startswith("Card index for beta (pinned at ")
+
+
+def test_card_index_points_a_pointer_card_at_its_target(tmp_path: Path) -> None:
+    root = tmp_path / "knowledge"
+    shutil.copytree(FIXTURE_TREE, root)
+    hydro = root / "models/alpha/carriers/generation_conversion/hydro.md"
+    hydro.write_text("---\npart_of: wind\n---\n")
+
+    text = knowledge_tools.card_index(Registry.open(root).knowledge("alpha"))
+
+    lines = [line for line in text.splitlines() if line.startswith("- hydro ")]
+    assert lines == [
+        "- hydro [generation_conversion]: Hydro reservoirs and pumped storage → wind"
+    ]
 
 
 def test_card_index_without_a_model_is_the_general_tree() -> None:

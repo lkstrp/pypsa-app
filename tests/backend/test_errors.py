@@ -145,7 +145,7 @@ def test_a_missing_attribute_maps_to_404() -> None:
     assert recordstats_status(AttributeNotFoundError("no such attribute")) == 404
 
 
-_STATUS = [401, 403, 404, 409, 410, 402, 413, 422, 429, 503]
+_STATUS = [401, 403, 404, 409, 410, 402, 413, 422, 429, 503, 502]
 
 
 @pytest.mark.parametrize("index", range(len(KINDS)))
@@ -227,13 +227,20 @@ def test_the_error_code_has_exactly_the_nine_members() -> None:
         "WORKFLOW_READY",
         "WORKFLOW_NOT_READY",
         "REPORT_CONFLICT",
+        "MAP_CONFLICT",
         "OIDC_FAILED",
         "PROVISIONING_DISABLED",
         "EMAIL_CONFLICT",
-        "FILE_FILLING",
         "SNAPSHOT_CONFLICT",
         "PUBLISH_PENDING",
         "BUDGET_EXHAUSTED",
+        "BLOB_GONE",
+        "BLOB_CORRUPT",
+        "RUN_VERSION_GONE",
+        "EMAIL_UNVERIFIED",
+        "VERIFICATION_TOKEN_INVALID",
+        "SIGNUP_CONFLICT",
+        "SIGNUP_PASSWORD_MISMATCH",
     }
 
 
@@ -288,21 +295,26 @@ def test_the_error_class_tree_is_the_ten_kinds_plus_the_survivors() -> None:
         "WorkflowNotReadyError",
         "RunInProgressError",
         "ReportConflictError",
+        "MapConflictError",
         "AccountPendingError",
         "AccountDisabledError",
         "OIDCError",
         "ProvisioningDisabledError",
         "EmailConflictError",
-        "RemoteFileError",
         "LiveRunError",
-        "FillingFileError",
         "SnapshotConflictError",
         "PublishPendingError",
         "BudgetExhaustedError",
-        "TooLargeFileError",
         "MissingFileError",
         "NoReportTargetError",
         "ReportNotFoundError",
+        "BlobGoneError",
+        "BlobCorruptError",
+        "RunVersionGoneError",
+        "EmailUnverifiedError",
+        "VerificationTokenInvalidError",
+        "SignupConflictError",
+        "SignupPasswordMismatchError",
     }
 
 

@@ -4,7 +4,6 @@ import logging
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Query, Request
-from fastapi import Path as PathParam
 from fastapi.responses import PlainTextResponse, Response, StreamingResponse
 from sqlalchemy.orm import Session
 
@@ -15,7 +14,7 @@ from pypsa_app.backend.api.deps import (
     require_run,
     resolve_body_project,
 )
-from pypsa_app.backend.api.streaming import file_download_response
+from pypsa_app.backend.api.streaming import NOSNIFF
 from pypsa_app.backend.models import Run, User
 from pypsa_app.backend.schemas.backend import BackendPublicResponse
 from pypsa_app.backend.schemas.common import FilteredListParams, MessageResponse
@@ -27,7 +26,6 @@ from pypsa_app.backend.schemas.run import (
     RunResponse,
 )
 from pypsa_app.backend.services.monitor_subjects import armed_subject_ids
-from pypsa_app.backend.services.projects.workdir import workdir_file
 from pypsa_app.backend.services.runs import control
 from pypsa_app.backend.services.runs.access import user_backends
 from pypsa_app.backend.services.runs.config_deviations import run_config_deviations
@@ -81,7 +79,6 @@ async def create_run(
         workflow=workflow,
         configfile=body.configfile,
         snakemake_args=body.snakemake_args,
-        pull=body.pull,
         callback_url=str(body.callback_url) if body.callback_url else None,
     )
     run = await dispatch_run(db, access=access, backend=backend, params=params)
@@ -197,32 +194,18 @@ async def stream_run_logs(
     """
     run_id = auth.model.id
     if output_format == "json":
-        return Response(await console_json_bytes(run_id), media_type="application/json")
+        return Response(
+            await console_json_bytes(run_id),
+            media_type="application/json",
+            headers=NOSNIFF,
+        )
     if output_format == "text":
-        return StreamingResponse(console_text(run_id), media_type="text/plain")
-    return StreamingResponse(console_sse(run_id), media_type="text/event-stream")
-
-
-@router.get("/{run_id}/outputs/{path:path}")
-async def download_run_output(
-    path: Annotated[str, PathParam(description="File path relative to work directory")],
-    auth: Annotated[Authorized[Run], Depends(require_run)],
-    db: Annotated[Session, Depends(get_db)],
-    output_format: Annotated[
-        Literal["text"] | None,
-        Query(alias="format", description="'text' for inline plain text"),
-    ] = None,
-) -> StreamingResponse:
-    """Download an output file, or display inline with ?format=text.
-
-    Reads the project's current files, not a snapshot of this run. A file that lives
-    only on a compute backend is fetched first when small. Otherwise the answer is an
-    error body with `state`, `size` and `source`: 409 remote or live, 413 too_large,
-    404 missing.
-    """
-    run = auth.model
-    file_path = await workdir_file(db, run.project, path)
-    return file_download_response(file_path, path, output_format)
+        return StreamingResponse(
+            console_text(run_id), media_type="text/plain", headers=NOSNIFF
+        )
+    return StreamingResponse(
+        console_sse(run_id), media_type="text/event-stream", headers=NOSNIFF
+    )
 
 
 @router.post("/{run_id}/cancel")

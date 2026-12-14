@@ -42,7 +42,11 @@ export interface BarLayout {
   horizontal: boolean
 }
 
-/** The category order and orientation the bars draw with, shared across facet panels. */
+/**
+ * The category order and orientation the bars draw with, shared across facet panels. Horizontal
+ * bars sort by size unless the order is kept: asked for by `keepOrder`, or given by the source
+ * (`x_order`, such as emissions: sources, then removals).
+ */
 export function barLayout(
   frame: Frame,
   enc: Encoding,
@@ -55,7 +59,7 @@ export function barLayout(
     categories.map((category) => nameFor(category, dimension)),
     enc.time,
   )
-  if (!horizontal || keepOrder) return { categories, horizontal }
+  if (!horizontal || keepOrder || enc.x_order) return { categories, horizontal }
   const parts = enc.facet ? partition(frame, enc.facet).map((part) => part.frame) : [frame]
   const totals = categories.map(() => 0)
   for (const part of parts) {

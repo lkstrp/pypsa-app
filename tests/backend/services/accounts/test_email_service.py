@@ -152,6 +152,48 @@ def test_pending_email_no_admins_is_noop(
     smtp_cls.assert_not_called()
 
 
+def test_verification_email_carries_recipient_link_and_expiry(
+    smtp_config: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    smtp_cls = MagicMock()
+    monkeypatch.setattr(email_module.smtplib, "SMTP", smtp_cls)
+    link = "http://app.test/verify?token=abc123"
+
+    delivered = email_module.send_verification_email(
+        "alice@example.com", "<b>alice</b>", link
+    )
+
+    assert delivered is True
+    msg = _sent_message(smtp_cls)
+    assert msg["To"] == "alice@example.com"
+    html = msg.get_body(preferencelist=("html",)).get_content()
+    text = msg.get_body(preferencelist=("plain",)).get_content()
+    assert link in html
+    assert link in text
+    assert "Verify email" in html
+    assert "24 hours" in text
+    assert "<b>alice</b>" not in html
+
+
+def test_signup_attempt_email_says_account_exists_and_links_to_login(
+    smtp_config: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    smtp_cls = MagicMock()
+    monkeypatch.setattr(email_module.smtplib, "SMTP", smtp_cls)
+
+    delivered = email_module.send_signup_attempt_email("alice@example.com")
+
+    assert delivered is True
+    msg = _sent_message(smtp_cls)
+    assert msg["To"] == "alice@example.com"
+    html = msg.get_body(preferencelist=("html",)).get_content()
+    text = msg.get_body(preferencelist=("plain",)).get_content()
+    assert "alice@example.com" in html
+    assert "already exists" in text
+    assert "ignore" in text
+    assert "http://app.test/login" in html
+
+
 # --- error contract -------------------------------------------------------
 
 

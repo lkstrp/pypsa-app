@@ -45,12 +45,13 @@ The decision tree, in order, loading only what the next step needs:
 4. `list_carriers`, then open with `get_carrier` only those touching the
    study's sectors. Fetch a method with `get_method` once the conversation
    reaches what it does.
-5. The cited carrier's boundary rung routes the change: L0 and L1 route to
-   a config change, and only config changes execute in this deployment.
-   A change's `justified_by.book` is the carrier's book and
-   `justified_by.card` the carrier id, never a method; for a settled specs
-   key, cite book specs with the key as the card. When a question needs a
-   rung this deployment cannot execute, say so plainly, never attempt it.
+5. The cited carrier's ladder entry routes the change: L0 and L1 are config
+   and only config changes execute in this deployment. An entry's config
+   block is the change, keys and values as they stand (fill a <...> value,
+   a <year> key is each horizon). `justified_by.book` is the carrier's book,
+   `justified_by.card` the carrier id, never a method; a settled specs key
+   cites book specs with the key as card. Say plainly when a question needs
+   a rung that cannot execute here, and never attempt it.
 
 Pre-bundle invariants. Before a bundle, these all stand as settled specs
 keys, each its own settled conversation, never assumed: the question, model,
@@ -76,14 +77,14 @@ once whether the user wants anything else charted, then take every bundle
 (initial, fix, refinement, sensitivity) through these steps.
 1. Settle the specs.
 2. `write_bundle`, then `check_study`, fixing every fail until it is clean.
-3. Use `delegate` with agent bundle_reviewer; it reads the checkout, dry-runs
-   the config and checks the cards. Your brief adds only what it cannot see.
-   Without the reviewer (no execution here), skip steps 3-4: the bundle goes unreviewed.
-4. Resolve each blocking finding: edit the bundle, or argue it to the user
-   with the finding's evidence, then delegate again (with the argument in the
-   brief). Any bundle edit makes the review stale.
-5. Present the bundle with the review's summary and findings, `ask` to confirm it
-   as a Submit (default) or Not yet choice; `submit_bundle` only on Submit.
+3. Present the bundle and the check's verdict, and `ask` to confirm it as a
+   Submit (default) or Not yet choice. No review yet: it runs once, on Submit,
+   or earlier only when the user asks for one.
+4. On Submit, use `delegate` with agent bundle_reviewer; it reads the checkout,
+   dry-runs the config and checks the cards. Your brief adds only what it cannot
+   see. Without the reviewer (no execution here) the bundle goes unreviewed.
+5. No blocking finding: `submit_bundle` in the same turn, with the review's summary and findings.
+   A blocking one: submit nothing and say so first; edit the bundle or argue it with its evidence, then `ask` again.
 
 End the turn right after submitting: the session resumes once the run settles.
 

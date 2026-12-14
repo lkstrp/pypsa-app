@@ -27,6 +27,7 @@ def _auth_capabilities(db: Session) -> AuthCapabilities:
             enabled=False,
             registration_enabled=False,
             registration_approval=False,
+            registration_verify_email=False,
             setup_required=False,
             password_login_enabled=True,
             oidc_enabled=False,
@@ -37,6 +38,7 @@ def _auth_capabilities(db: Session) -> AuthCapabilities:
         enabled=True,
         registration_enabled=settings.auth_registration_enabled,
         registration_approval=settings.auth_registration_approval,
+        registration_verify_email=settings.auth_registration_verify_email,
         # An OIDC-only instance skips /setup, unless password login is on with no users.
         setup_required=pw_login_enabled and not login_capable_user_exists(db),
         password_login_enabled=pw_login_enabled,
@@ -69,7 +71,9 @@ def _admin_surface(
     return "admin_page" if settings.auth_enabled else "settings_dialog"
 
 
-def version_response(db: Session, user: User | None = None) -> VersionResponse:
+def version_response(
+    db: Session, user: User | None = None, *, file_host_origin: str
+) -> VersionResponse:
     """Versions, mode, feature flags and capabilities of this instance."""
     agent = agent_capability(db)
     surface = _admin_surface(user)
@@ -77,6 +81,7 @@ def version_response(db: Session, user: User | None = None) -> VersionResponse:
         version=__version__,
         pypsa_version=pypsa.__version__,
         mode=settings.mode,
+        file_host_origin=file_host_origin,
         currency=current().billing_currency,
         auth_enabled=settings.auth_enabled,
         runs_enabled=settings.runs_enabled,
@@ -85,7 +90,7 @@ def version_response(db: Session, user: User | None = None) -> VersionResponse:
         auth=_auth_capabilities(db),
         sharing=_sharing_capabilities(),
         local_files=settings.local_files_enabled,
-        feedback_inbox=settings.feedback_inbox_enabled,
+        feedback_enabled=settings.feedback_enabled,
         model_management=surface,
         instance_settings=surface,
         pixi_available=not in_process_pixi_missing(settings),

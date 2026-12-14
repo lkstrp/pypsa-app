@@ -8,6 +8,7 @@ from __future__ import annotations
 import hashlib
 import json
 import uuid
+from pathlib import PurePosixPath
 from typing import TYPE_CHECKING, Any, NamedTuple
 
 from sqlalchemy import func, select
@@ -22,16 +23,22 @@ from pypsa_app.backend.schemas.boards import (
     PlacedEntry,
     PlaceEntry,
 )
-from pypsa_app.backend.schemas.charts import CapacityMapChart, CompareChart
+from pypsa_app.backend.schemas.charts import CompareChart
 from pypsa_app.backend.services.access.policy import require
 from pypsa_app.backend.services.boards.compare import run_members
-from pypsa_app.backend.services.boards.merge import fingerprint, merge
+from pypsa_app.backend.services.boards.merge import (
+    fingerprint,
+    hidden_by_default,
+    merge,
+)
 from pypsa_app.backend.services.charts.bind import bind, bind_all
 from pypsa_app.backend.services.charts.compare_catalogue import (
     ComparedMember,
     compare_catalogue,
 )
 from pypsa_app.backend.services.charts.definition import parse_definition
+from pypsa_app.backend.services.charts.inputs_catalogue import inputs_catalogue
+from pypsa_app.backend.services.charts.lint import refuse_unmatched_patch
 from pypsa_app.backend.services.charts.profile import (
     network_catalogue,
     record_profile,
@@ -43,9 +50,12 @@ from pypsa_app.backend.services.networks.records import (
     optional_network,
     require_network,
 )
+from pypsa_app.backend.services.networks.scan import scan
 from pypsa_app.backend.services.projects import files
 from pypsa_app.backend.services.runs.live import run_label
 from pypsa_app.backend.workdir.record import record_version
+from pypsa_app.backend.workdir.tree import list_workdir
+from pypsa_app.backend.workflows.profile import knowledge_for
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -103,17 +113,8 @@ def _resolve(
             network_name(record, scope_id),
             lambda: record_version(record),
         )
-    if kind == "map":
-        project_id = str(access.project.id)
-        if scope_id != project_id:
-            msg = f"Map {scope_id!r} not found."
-            raise NotFoundError(msg)
-        return _Resolved(
-            project_id,
-            [],
-            "Map",
-            lambda: "",
-        )
+    if kind == "inputs":
+        return _resolve_inputs(db, access.project, scope_id)
     run = _project_run(db, access.project, scope_id)
     run_id = str(run.id)
     if kind == "compare":
@@ -130,6 +131,44 @@ def _resolve(
         run_label(run),
         lambda: "",
     )
+
+
+def _resolve_inputs(db: Session, project: Project, run: str) -> _Resolved:
+    """The Inputs board of the run folder `run`: the model's input rows over its files.
+
+    The folder is known when the project holds one of those files, or a solved
+    result of it.
+    """
+    posix = PurePosixPath(run)
+    safe = posix.parts and not posix.is_absolute() and ".." not in posix.parts
+
+    def list_files(folder: str) -> list[str]:
+        try:
+            entries = list_workdir(project, files.normalize(folder))
+        except NotFoundError:
+            return []
+        return [e.name for e in entries if e.kind == "file"]
+
+    entries, present = (
+        inputs_catalogue(knowledge_for(project.model_id), posix.as_posix(), list_files)
+        if safe
+        else ([], False)
+    )
+    drawn = [e.definition for e in entries if e.definition is not None]
+    if not present and (not safe or posix.as_posix() not in _run_folders(db, project)):
+        msg = f"Run {run!r} not found."
+        raise NotFoundError(msg)
+
+    def version() -> str:
+        bounds = bind_all(db, project, drawn)
+        return json.dumps([None if b is None else b.version for b in bounds])
+
+    return _Resolved(posix.as_posix(), entries, posix.as_posix(), version)
+
+
+def _run_folders(db: Session, project: Project) -> set[str]:
+    listing = scan(db, project, live=True)
+    return {e.run_folder for e in listing.entries if e.run_folder is not None}
 
 
 def _members_version(project: Project, member_ids: list[str]) -> str:
@@ -281,6 +320,14 @@ def _placed(figure: BoardFigure, *, existing: bool) -> PlacedEntry:
     )
 
 
+def _draw_checked(scope: _Scope, access: Access, definition: ChartDefinition) -> None:
+    """Draw `definition` once, so a figure that cannot be drawn, or whose patch
+    names a series it lacks, is refused before it is placed.
+    """
+    response = render_chart_response(scope.db, access.project, definition)
+    refuse_unmatched_patch(response)
+
+
 def _check_network_item(
     scope: _Scope, access: Access, index: int, item: PlaceDefinition
 ) -> None:
@@ -290,7 +337,7 @@ def _check_network_item(
             "Place input figures with run= on the run's board."
         )
         raise UnprocessableError(msg)
-    render_chart_response(scope.db, access.project, item.definition)
+    _draw_checked(scope, access, item.definition)
     if scope.scope_id not in bind(scope.db, access.project, item.definition).paths:
         msg = f"Item {index} does not draw the network {scope.scope_id!r}."
         raise UnprocessableError(msg)
@@ -310,31 +357,6 @@ def _check_run_item(
             raise NotFoundError(msg)
 
 
-def _check_map_item(
-    scope: _Scope, access: Access, index: int, item: PlaceDefinition
-) -> None:
-    """A map board takes grid and geometry charts of project files.
-
-    It also takes capacity maps of project networks.
-    """
-    definition = item.definition
-    if isinstance(definition, CapacityMapChart):
-        require_network(access.project, definition.networks[0])
-        render_chart_response(scope.db, access.project, definition)
-        return
-    if binding_of(definition) != "files" or definition.source not in {
-        "grid",
-        "geometry",
-    }:
-        msg = (
-            f"Item {index} is not a map layer; a map board takes only grid and "
-            "geometry charts of input files and capacity maps, not tables or other "
-            "network charts."
-        )
-        raise UnprocessableError(msg)
-    _check_run_item(scope, access, index, item)
-
-
 def _check_compare_item(
     scope: _Scope, access: Access, index: int, item: PlaceDefinition
 ) -> None:
@@ -348,7 +370,7 @@ def _check_compare_item(
         if not record_profile(record).solved:
             msg = f"Item {index}: the network {network!r} is not solved."
             raise UnprocessableError(msg)
-    render_chart_response(scope.db, access.project, definition)
+    _draw_checked(scope, access, definition)
 
 
 def _check_entry(scope: _Scope, index: int, item: PlaceEntry) -> None:
@@ -378,11 +400,9 @@ def _validate(scope: _Scope, access: Access, items: list[PlaceItem]) -> None:
         if isinstance(item, PlaceEntry):
             _check_entry(scope, index, item)
             continue
-        if scope.kind == "map":
-            _check_map_item(scope, access, index, item)
-        elif scope.kind == "compare":
+        if scope.kind == "compare":
             _check_compare_item(scope, access, index, item)
-        elif scope.kind == "run":
+        elif scope.kind in {"run", "inputs"}:
             _check_run_item(scope, access, index, item)
         else:
             _check_network_item(scope, access, index, item)
@@ -392,15 +412,34 @@ def _validate(scope: _Scope, access: Access, items: list[PlaceItem]) -> None:
             raise NotFoundError(msg)
 
 
+def _hidden_slugs(scope: _Scope) -> set[str]:
+    _, hidden = merge(scope.entries, scope.rows())
+    return {h.slug for h in hidden}
+
+
+def _set_shown(scope: _Scope, slug: str, *, shown: bool) -> None:
+    """Show or hide the catalogue slot `slug`, dropping any adjustment.
+
+    No row leaves the slot at its default, a row without a definition flips it.
+    """
+    row = next((r for r in scope.rows() if r.slug == slug), None)
+    if shown == (slug not in hidden_by_default(scope.entries)):
+        if row is not None:
+            scope.db.delete(row)
+    elif row is None:
+        scope.new_row(slug=slug, origin=EntryOrigin.ADJUSTED)
+    else:
+        row.definition = None
+        row.fingerprint = None
+        row.caption = None
+        row.message_id = None
+    scope.db.flush()
+
+
 def _point_at(scope: _Scope, item: PlaceEntry) -> PlacedEntry:
     """Answer with the figure `item` points at, restoring it if it was hidden."""
-    hide = next(
-        (r for r in scope.rows() if r.slug == item.entry and r.definition is None),
-        None,
-    )
-    if hide is not None:
-        scope.db.delete(hide)
-        scope.db.flush()
+    if item.entry in _hidden_slugs(scope):
+        _set_shown(scope, item.entry, shown=True)
     return _placed(_figure(scope, item.entry), existing=True)
 
 
@@ -417,24 +456,23 @@ def _place_one(
         return _point_at(scope, item)
     rows = scope.rows()
     key = fingerprint(item.definition)
-    figures, _ = merge(scope.entries, rows)
+    figures, hidden = merge(scope.entries, rows)
 
     for figure in figures:
         if figure.entry_id != item.replace and fingerprint(figure.definition) == key:
             return _placed(figure, existing=True)
 
-    by_slug = {r.slug: r for r in rows if r.slug is not None}
-    for slug, hide in by_slug.items():
-        entry = scope.catalogue.get(slug)
+    for slot in hidden:
+        entry = scope.catalogue.get(slot.slug)
         if (
-            hide.definition is None
-            and entry is not None
-            and slug != item.replace
+            entry is not None
+            and slot.slug != item.replace
             and fingerprint(_drawn(entry)) == key
         ):
-            scope.db.delete(hide)
-            scope.db.flush()
-            return _placed(_figure(scope, slug), existing=True)
+            _set_shown(scope, slot.slug, shown=True)
+            return _placed(_figure(scope, slot.slug), existing=True)
+
+    by_slug = {r.slug: r for r in rows if r.slug is not None}
 
     target = next((r for r in rows if str(r.id) == item.replace), None)
     kept = target or by_slug.get(item.replace or "")
@@ -488,8 +526,7 @@ def _write_slot(
 ) -> None:
     """Point the catalogue slot `slug` at the placed definition, or back at its own."""
     if fields["fingerprint"] == fingerprint(_drawn(scope.catalogue[slug])):
-        if row is not None:
-            scope.db.delete(row)
+        _set_shown(scope, slug, shown=True)
     elif row is not None:
         _update(row, fields)
     else:
@@ -574,14 +611,7 @@ def remove_entry(
     if figure.slug is None:
         db.delete(next(r for r in rows if str(r.id) == entry_id))
     else:
-        row = next((r for r in rows if r.slug == figure.slug), None)
-        if row is None:
-            scope.new_row(slug=figure.slug, origin=EntryOrigin.ADJUSTED)
-        else:
-            row.definition = None
-            row.fingerprint = None
-            row.caption = None
-            row.message_id = None
+        _set_shown(scope, figure.slug, shown=False)
     db.commit()
     return scope.board()
 
@@ -592,12 +622,9 @@ def restore_entry(
     """Un-hide the catalogue slot `slug`, then the new board."""
     require(access, ProjectRole.EDITOR)
     scope = _Scope(db, access, kind, scope_id)
-    hide = next(
-        (r for r in scope.rows() if r.slug == slug and r.definition is None), None
-    )
-    if hide is None:
+    if slug not in _hidden_slugs(scope):
         msg = f"No hidden entry {slug!r} on this board."
         raise NotFoundError(msg)
-    db.delete(hide)
+    _set_shown(scope, slug, shown=True)
     db.commit()
     return scope.board()

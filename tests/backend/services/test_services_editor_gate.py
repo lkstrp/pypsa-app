@@ -65,9 +65,10 @@ from pypsa_app.backend.services.agent.backends import add_backend
 from pypsa_app.backend.services.agent.session import create_session
 from pypsa_app.backend.services.agent.skills import close_study_for_run
 from pypsa_app.backend.services.boards import service as boards_service
+from pypsa_app.backend.services.maps import document as map_service
 from pypsa_app.backend.services.metering import run_cost
 from pypsa_app.backend.services.networks import ingest, records
-from pypsa_app.backend.services.projects import delete, members, workdir
+from pypsa_app.backend.services.projects import attach, delete, members, workdir
 from pypsa_app.backend.services.projects import project as project_service
 from pypsa_app.backend.services.projects.workflow import clone_project_workflow
 from pypsa_app.backend.services.reports import document as report_service
@@ -116,7 +117,7 @@ def _access(db: Session, project: Project, user: User) -> Access:
 
 
 class Setup:
-    """A project with an owner, a viewer, an editor, a session and a report."""
+    """A project with an owner, a viewer, an editor, a session, a report and a map."""
 
     def __init__(self, db: Session) -> None:
         self.db = db
@@ -137,6 +138,11 @@ class Setup:
         )
         assert report is not None
         self.report = report
+        map_document = map_service.load_map(
+            db, map_service.create_map(db, self.owner, "M", None).id
+        )
+        assert map_document is not None
+        self.map = map_document
         backend = ComputeBackendRow(name="stored", type=BackendType.SLURM_SSH)
         db.add(backend)
         db.flush()
@@ -211,6 +217,10 @@ GATED: dict[str, tuple[Call, ProjectRole]] = {
         lambda _s, a: records.delete_network(a, "n.record"),
         EDITOR,
     ),
+    "attach.attach_registered_run": (
+        lambda s, a: attach.attach_registered_run(s.db, a, "alpha", []),
+        EDITOR,
+    ),
     "workdir.upload_workdir_file": (
         lambda s, a: workdir.upload_workdir_file(s.db, a, "a.txt", iter([b"x"])),
         EDITOR,
@@ -243,6 +253,25 @@ GATED: dict[str, tuple[Call, ProjectRole]] = {
     ),
     "document.append_report": (
         lambda s, a: report_service.append_report(s.db, a, s.report, "x"),
+        EDITOR,
+    ),
+    "document.list_maps": (lambda s, a: map_service.list_maps(s.db, a), VIEWER),
+    "document.create_map": (
+        lambda s, a: map_service.create_map(s.db, a, "M2", None),
+        EDITOR,
+    ),
+    "document.save_map": (
+        lambda s, a: map_service.save_map(
+            s.db, a, s.map, expected=None, name="x", spec=None
+        ),
+        EDITOR,
+    ),
+    "document.duplicate_map": (
+        lambda s, a: map_service.duplicate_map(s.db, a, s.map),
+        EDITOR,
+    ),
+    "document.delete_map": (
+        lambda s, a: map_service.delete_map(s.db, a, s.map),
         EDITOR,
     ),
     "document.delete_report": (
@@ -335,7 +364,7 @@ GATED: dict[str, tuple[Call, ProjectRole]] = {
     ),
     "submit.submit_bundle": (
         lambda s, a: submit_bundle(
-            s.db, a, s.session, _remote_backend(), require_review=False
+            s.db, a, s.session, backend=None, require_review=False
         ),
         EDITOR,
     ),
@@ -363,7 +392,6 @@ GATED: dict[str, tuple[Call, ProjectRole]] = {
             configfile="c.yaml",
             targets=None,
             snakemake_args=None,
-            pull=None,
             backend=None,
         ),
         EDITOR,
@@ -399,7 +427,7 @@ GATED: dict[str, tuple[Call, ProjectRole]] = {
         EDITOR,
     ),
     "files.fetch_project_files": (
-        lambda s, a: agent_files.fetch_project_files(s.db, a, ["a.txt"], refresh=False),
+        lambda s, a: agent_files.fetch_project_files(s.db, a, ["a.txt"]),
         EDITOR,
     ),
     "service.place_charts": (

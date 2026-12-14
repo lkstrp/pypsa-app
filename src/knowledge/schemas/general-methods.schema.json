@@ -21,6 +21,19 @@
       },
       "title": "When To Use",
       "type": "array"
+    },
+    "script": {
+      "anyOf": [
+        {
+          "pattern": "^[a-z][a-z0-9_]*\\.py$",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Script"
     }
   },
   "required": [

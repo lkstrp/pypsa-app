@@ -4,7 +4,7 @@ import { clampHeight } from "./axes"
 import { formatShare } from "../format"
 import { pieBbox, pieExtent, pieRadius } from "../geo-style"
 import { houseLegend } from "./legend"
-import { frameMap, geoComponent } from "./maps"
+import { frameMap, geoComponent, Z_MARK } from "./maps"
 import { applyTheme, INK } from "./theme"
 import { escapeHtml, formatValue, itemTooltip, numberAt } from "./tooltip"
 import type { Compiled, CompileOptions, PayloadOf } from "./types"
@@ -35,6 +35,7 @@ export function compileCapacityMap(payload: PayloadOf<"geo">, options: CompileOp
     label: { show: false },
     labelLine: { show: false },
     emphasis: { scale: false },
+    z: Z_MARK,
     data: pie.slices.map((slice) => ({
       name: slice.carrier,
       value: slice.value,
@@ -45,8 +46,12 @@ export function compileCapacityMap(payload: PayloadOf<"geo">, options: CompileOp
       },
     })),
   }))
-  const bbox = pieBbox(data.pies)
-  const { map, maps, basemap } = frameMap({ bbox, extent: pieExtent(data.pies) })
+  const bbox = payload.ground?.bbox ?? pieBbox(data.pies)
+  const frame = frameMap(
+    { bbox, extent: pieExtent(data.pies), ground: payload.ground },
+    palette.theme,
+    legend.height,
+  )
   const option = applyTheme(
     {
       // Backed by the surface so legend text never sits on land, whatever the geo box does.
@@ -61,10 +66,12 @@ export function compileCapacityMap(payload: PayloadOf<"geo">, options: CompileOp
         const share = p.percent == null ? "" : ` ${formatShare(p.percent)}`
         return `${who} ${formatValue(numberAt(p, 0), unit)}${share}`
       }, palette.theme),
-      geo: geoComponent(bbox, map, palette.theme, legend.height),
-      series,
+      geo: geoComponent(bbox, frame.map, palette.theme, legend.height, 0, frame.regions),
+      ...(frame.graphic && { graphic: frame.graphic }),
+      series: [...frame.series, ...series],
     },
     palette.theme,
   )
+  const { maps, basemap } = frame
   return { option, height: options.height ?? clampHeight(HEIGHT) + legend.height, maps, basemap }
 }

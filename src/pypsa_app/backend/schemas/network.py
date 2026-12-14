@@ -87,6 +87,8 @@ class MapGeoResponse(BaseModel):
     See `services.map.geo.network_map`.
     """
 
+    # The record version the payload was read from, comparable with the listing's.
+    version: str
     carrier: str | None
     carriers: list[str]
     dropped: int
@@ -180,6 +182,8 @@ class NetworkEntry(BaseModel):
     error: str | None = None
     run_id: UUID | None = None
     source_path: str | None = None
+    # The run folder a solved result of the project's model sits in.
+    run_folder: str | None = None
     version: str | None = None
     origin: Literal["converted", "upload", "workflow"]
 

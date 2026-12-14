@@ -11,6 +11,7 @@ import hashlib
 import http.client
 import io
 import json
+import time
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
@@ -24,6 +25,29 @@ if TYPE_CHECKING:
 LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1", "[::1]"})
 TIMEOUT = 30
 _CHUNK = 1 << 20
+
+
+RETRIES = 3
+MAX_RETRY_AFTER = 30.0
+
+
+def _retry_after(headers: Any) -> float:
+    """Seconds to wait after a 429: `Retry-After` as an integer, else 1, in [0, 30]."""
+    try:
+        seconds = float(int(str(headers.get("Retry-After", "")).strip()))
+    except (AttributeError, ValueError):
+        seconds = 1.0
+    return min(max(seconds, 0.0), MAX_RETRY_AFTER)
+
+
+def _body_start(data: Any) -> int | None:
+    """Where a binary-file body starts, None when it cannot be rewound."""
+    if not isinstance(data, io.BufferedIOBase):
+        return None
+    try:
+        return data.tell() if data.seekable() else None
+    except (OSError, ValueError):
+        return None
 
 
 class _PartReader(io.BufferedIOBase):
@@ -120,14 +144,26 @@ class StoreClient:
         if auth and self.token:
             headers["Authorization"] = f"Bearer {self.token}"
         request = urllib.request.Request(url, data=data, method=method, headers=headers)  # noqa: S310
-        try:
-            with urllib.request.urlopen(request, timeout=TIMEOUT) as resp:  # noqa: S310
-                status, payload, hdrs = resp.status, resp.read(), resp.headers
-        except urllib.error.HTTPError as e:
-            status, payload, hdrs = e.code, e.read(), e.headers
-        except (urllib.error.URLError, OSError, http.client.HTTPException) as e:
-            msg = f"{method} {url}: {e}"
-            raise Unreachable(msg) from e
+        start = _body_start(data)
+        for attempt in range(RETRIES + 1):
+            try:
+                with urllib.request.urlopen(request, timeout=TIMEOUT) as resp:  # noqa: S310
+                    status, payload, hdrs = resp.status, resp.read(), resp.headers
+            except urllib.error.HTTPError as e:
+                status, payload, hdrs = e.code, e.read(), e.headers
+            except (urllib.error.URLError, OSError, http.client.HTTPException) as e:
+                msg = f"{method} {url}: {e}"
+                raise Unreachable(msg) from e
+            if (
+                status != HTTPStatus.TOO_MANY_REQUESTS
+                or status in expected
+                or attempt == RETRIES
+                or (isinstance(data, io.BufferedIOBase) and start is None)
+            ):
+                break
+            if start is not None:
+                data.seek(start)  # type: ignore[union-attr]
+            time.sleep(_retry_after(hdrs))
         if status == HTTPStatus.UNPROCESSABLE_ENTITY and status not in expected:
             msg = f"{method} {url}: refused with status {status}"
             raise Refused(msg)

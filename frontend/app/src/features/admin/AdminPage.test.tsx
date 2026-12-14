@@ -54,14 +54,15 @@ describe("AdminPage", () => {
   })
 
   it("renders a failing tab's server detail through the boundary, and retry refetches", async () => {
-    const http = renderAt("/admin/feedback", (h) =>
-      h.route("/api/v1/admin/feedback", { detail: "Feedback store is down" }, 500),
+    const http = renderAt("/admin/users", (h) =>
+      h.route("/api/v1/admin/users", { detail: "User store is down" }, 500),
     )
-    expect(await screen.findByText("Feedback store is down")).toBeInTheDocument()
+    expect(await screen.findByText("User store is down")).toBeInTheDocument()
 
-    http.route("/api/v1/admin/feedback", { data: [], meta: LIST_META })
+    routeUsers(http)
     await userEvent.click(screen.getByRole("button", { name: /^retry$/i }))
-    expect(await screen.findByText(/no feedback/i)).toBeInTheDocument()
+    expect(await screen.findByText("No users.")).toBeInTheDocument()
+    expect(screen.queryByText("User store is down")).not.toBeInTheDocument()
   })
 
   it("renders the Models tab at /admin/models", async () => {
@@ -85,28 +86,11 @@ describe("AdminPage", () => {
     expect(screen.getByRole("tab", { name: "Users" })).toHaveAttribute("aria-selected", "true")
   })
 
-  it("renders the Feedback tab at /admin/feedback", async () => {
-    renderAt("/admin/feedback", (http) =>
-      http.route("/api/v1/admin/feedback", { data: [], meta: LIST_META }),
-    )
-    expect(await screen.findByText(/no feedback/i)).toBeInTheDocument()
-    expect(screen.getByRole("tab", { name: "Feedback" })).toHaveAttribute("aria-selected", "true")
-  })
-
   it("lists the resource bar from Users through Usage and marks the routed one selected", async () => {
     renderAt("/admin/models", routeModels)
     await screen.findByLabelText("Base URL")
     const tabs = screen.getAllByRole("tab").map((tab) => tab.textContent)
-    expect(tabs).toEqual([
-      "Users",
-      "Projects",
-      "Runs",
-      "Backends",
-      "Sessions",
-      "Models",
-      "Feedback",
-      "Usage",
-    ])
+    expect(tabs).toEqual(["Users", "Projects", "Runs", "Backends", "Sessions", "Models", "Usage"])
     expect(screen.getByRole("tab", { name: "Models" })).toHaveAttribute("aria-selected", "true")
   })
 

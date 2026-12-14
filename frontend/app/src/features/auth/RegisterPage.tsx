@@ -8,6 +8,7 @@ import { PasswordField } from "@/components/password-input"
 import { isValidPassword } from "@/components/password-rule"
 import { useSubmit } from "@/components/use-submit"
 import { AuthLayout } from "./AuthLayout"
+import { ResendForm } from "./ResendForm"
 import { useRegister } from "@/lib/api/queries"
 import { useDocumentTitle } from "@/lib/document-title"
 import { useAuth } from "@/stores/auth"
@@ -16,13 +17,17 @@ export default function RegisterPage() {
   const { mode, setupRequired, registrationEnabled, version } = useAuth()
   // Approval off means the account is usable immediately, so the success screen must not promise a wait.
   const approvalRequired = version?.auth?.registration_approval ?? true
+  const verifyEmail = version?.auth?.registration_verify_email ?? false
 
   const [username, setUsername] = useState("")
   const [email, setEmail] = useState("")
   const [password, setPassword] = useState("")
-  const [done, setDone] = useState(false)
+  const [resent, setResent] = useState<string | null>(null)
+  const [done, setDone] = useState<"verify_email" | "pending" | "active" | null>(null)
   const register = useRegister()
-  const { submit, pending, error } = useSubmit(register, { onSuccess: () => setDone(true) })
+  const { submit, pending, error } = useSubmit(register, {
+    onSuccess: (data) => setDone(data.outcome),
+  })
 
   useDocumentTitle("Register")
 
@@ -43,18 +48,32 @@ export default function RegisterPage() {
     void submit({ username, email, password })
   }
 
+  if (done === "verify_email") {
+    return (
+      <AuthLayout
+        title="Check your inbox"
+        description={resent ?? `We sent a link to ${email}. It expires in 24 hours`}
+      >
+        {!resent && <ResendForm initialEmail={email} onSent={setResent} />}
+        <Button variant="outline" render={<Link to="/login" />}>
+          Sign in
+        </Button>
+      </AuthLayout>
+    )
+  }
+
   if (done) {
     return (
       <AuthLayout
         title="Account created"
         description={
-          approvalRequired
-            ? "Your account was created and is awaiting approval by an administrator. You will be able to sign in once it is approved."
-            : "Your account was created. You can log in now."
+          done === "pending"
+            ? "Your account was created and is awaiting approval by an administrator. You will be able to sign in once it is approved"
+            : "Your account was created. You can log in now"
         }
       >
         <Button variant="outline" render={<Link to="/login" />}>
-          Back to sign in
+          Sign in
         </Button>
       </AuthLayout>
     )
@@ -64,7 +83,11 @@ export default function RegisterPage() {
     <AuthLayout
       title="Create an account"
       description={
-        approvalRequired ? "New accounts need admin approval" : "You can sign in right away"
+        verifyEmail
+          ? "You will need to confirm your email address before you can sign in"
+          : approvalRequired
+            ? "New accounts need admin approval"
+            : "You can sign in right away"
       }
     >
       <form onSubmit={onSubmit} className="flex flex-col gap-6">

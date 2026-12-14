@@ -1,6 +1,7 @@
 """The layered settings build: defaults, stored overrides, then the environment."""
 
 import logging
+from pathlib import Path
 
 import pytest
 
@@ -16,7 +17,12 @@ from pypsa_app.backend.settings import (
     install_layered,
     pinned_fields,
 )
-from tests.support.settings import BUCKET_ENV, settings_override
+from tests.support.knowledge import broken_manifest_tree
+from tests.support.settings import (
+    BUCKET_ENV,
+    drop_knowledge_from_base,
+    settings_override,
+)
 
 
 def test_env_pins_over_an_override(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -83,11 +89,11 @@ def test_restart_override_applies_at_boot_not_on_rebuild(
     boot_base()
     install_layered({"worker_runs": 5}, at_boot=True)
 
-    install_layered({"worker_runs": 8, "files_inline_fetch_mib": 4}, at_boot=False)
+    install_layered({"worker_runs": 8, "store_lazy_min_bytes": 4}, at_boot=False)
 
     assert current().worker_runs == 5
     assert configured_value("worker_runs") == 8
-    assert current().files_inline_fetch_mib == 4
+    assert current().store_lazy_min_bytes == 4
 
 
 def test_failing_override_falls_back_at_boot(
@@ -113,6 +119,37 @@ def test_failing_override_keeps_the_installed_model_on_rebuild(
     before = install_layered({"worker_runs": 9}, at_boot=True)
 
     after = install_layered({"oidc_only": True}, at_boot=False)
+
+    assert after is before
+    assert current() is before
+
+
+def test_broken_manifest_override_falls_back_at_boot(
+    caplog: pytest.LogCaptureFixture,
+    tmp_path: Path,
+) -> None:
+    drop_knowledge_from_base()
+    tree = broken_manifest_tree(tmp_path, "unparseable")
+
+    with caplog.at_level(logging.ERROR):
+        installed = install_layered(
+            {"knowledge_dir": str(tree), "default_model": "alpha"}, at_boot=True
+        )
+
+    assert installed.knowledge_dir != str(tree)
+    assert "models/broken/model.yaml" in caplog.text
+
+
+def test_broken_manifest_override_keeps_the_installed_model_on_rebuild(
+    tmp_path: Path,
+) -> None:
+    drop_knowledge_from_base()
+    tree = broken_manifest_tree(tmp_path, "unparseable")
+    before = install_layered({"worker_runs": 9}, at_boot=True)
+
+    after = install_layered(
+        {"knowledge_dir": str(tree), "default_model": "alpha"}, at_boot=False
+    )
 
     assert after is before
     assert current() is before
@@ -153,3 +190,40 @@ def test_settings_module_state_is_cleared_by_install() -> None:
 
 def test_server_env_fixture_is_importable() -> None:
     assert "STORE_BUCKET_NAME" in BUCKET_ENV
+
+
+# Settings needs no SMTP on its own, the effective layering is what counts.
+_SERVER = {
+    "mode": "server",
+    "database_url": "postgresql+psycopg2://u:p@localhost:5432/db",
+    "redis_url": "redis://localhost:6379/0",
+}
+
+
+def test_env_registration_boots_with_a_stored_smtp_host(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("SMTP_HOST", raising=False)
+    settings_override(**_SERVER, auth_registration_enabled=True)
+
+    install_layered({"smtp_host": "mail"}, at_boot=True)
+
+    assert current().smtp_enabled
+    assert settings_module.registration_verification_problem(current()) is None
+
+
+def test_stored_registration_without_smtp_keeps_the_other_overrides(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    for key in ("SMTP_HOST", "AUTH_REGISTRATION_ENABLED", "WORKER_RUNS"):
+        monkeypatch.delenv(key, raising=False)
+    settings_override(**_SERVER)
+
+    with caplog.at_level(logging.ERROR):
+        install_layered(
+            {"auth_registration_enabled": True, "worker_runs": 9}, at_boot=True
+        )
+
+    assert current().worker_runs == 9
+    assert current().auth_registration_enabled is True
+    assert "SMTP_HOST" in caplog.text

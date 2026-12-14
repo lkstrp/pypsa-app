@@ -17,7 +17,6 @@ FORK_ROOT = REPO_ROOT / "workflows" / "pypsa-eur"
 # Resolver details, not regressions: a comma list, a `def get(...)` signature and
 # a symbol the fork spells differently.
 KNOWN_UNRESOLVED = {
-    ("carriers/demand/land-transport-demand", "where[1].provenance"),
     ("carriers/demand/demand-scenarios-and-growth", "out_of_box.provenance"),
     ("carriers/generation_conversion/beccs", "levers[9].provenance"),
 }
@@ -112,4 +111,94 @@ def test_provenance_resolves_in_the_fork() -> None:
     healed = sorted(KNOWN_UNRESOLVED - found)
     assert not healed, (
         f"pinned entries now resolve, drop from KNOWN_UNRESOLVED: {healed}"
+    )
+
+
+def _entry_data_problems(handle, fork_root: Path) -> list[str]:
+    """Ladder entries whose config key the fork does not know or whose edit
+    file or place it does not have."""
+    import json
+
+    import yaml
+
+    from pypsa_app.backend.services.study.checks.config_static import schema_admits
+    from pypsa_app.backend.workflows.config import MISSING, deep_get
+
+    defaults = yaml.safe_load((fork_root / "config/config.default.yaml").read_text())
+    schema = json.loads((fork_root / "config/schema.default.json").read_text())
+    problems = []
+    for carrier in handle.carriers():
+        if carrier.section is None or carrier.part_of is not None:
+            continue
+        card = f"carriers/{carrier.book}/{carrier.id}"
+        for i, rung in enumerate(carrier.section.boundary):
+            for key in rung.config or {}:
+                parts = [p for p in key.split(".") if not p.startswith("<")]
+                dotted = ".".join(parts)
+                known = deep_get(defaults, dotted) is not MISSING or schema_admits(
+                    schema, dotted, defaults
+                )
+                if not known:
+                    problems.append(f"{card} boundary[{i}].config: {key}")
+            for place in rung.edits:
+                path = fork_root / place.file
+                if not path.is_file():
+                    problems.append(f"{card} boundary[{i}].edit: no {place.file}")
+                elif place.place and place.file.endswith(".py"):
+                    entry = Entry(card, f"boundary[{i}].edit", place.file, place.place)
+                    if unresolved([entry], fork_root):
+                        problems.append(f"{card} boundary[{i}].edit: {place.place}")
+    return problems
+
+
+def test_entry_data_problems_names_an_unknown_key_and_a_missing_place(
+    tmp_path: Path,
+) -> None:
+    fork = _fork(tmp_path)
+    (fork / "config" / "schema.default.json").write_text("{}")
+    root = tmp_path / "knowledge"
+    import shutil
+
+    from tests.support.knowledge import FIXTURE_TREE
+
+    shutil.copytree(FIXTURE_TREE, root)
+    card = root / "models/alpha/carriers/generation_conversion/hydro.md"
+    card.write_text(
+        card.read_text().replace(
+            "boundary: []",
+            "boundary:\n"
+            "- {variant: a, rung: L1, config: {sector.allam_cycle_gas: false}}\n"
+            "- {variant: b, rung: L1, config: {sector.nope.<year>: 1}}\n"
+            "- {variant: c, rung: L2, edit: {file: scripts/mod.py, place: add_thing}}\n"
+            "- {variant: d, rung: L2, edit: {file: scripts/mod.py, place: gone}}\n"
+            "- {variant: e, rung: L2, edit: {file: scripts/none.py}}\n"
+            "- {variant: f, rung: L3, config: {sector.allam_cycle_gas: false},"
+            " edit: [{file: scripts/mod.py, place: add_thing}, {file: data/none.csv}]}",
+        )
+    )
+
+    problems = _entry_data_problems(Registry.open(root).knowledge("alpha"), fork)
+
+    hydro = "carriers/generation_conversion/hydro"
+    assert problems == [
+        f"{hydro} boundary[1].config: sector.nope.<year>",
+        f"{hydro} boundary[3].edit: gone",
+        f"{hydro} boundary[4].edit: no scripts/none.py",
+        f"{hydro} boundary[5].edit: no data/none.csv",
+    ]
+
+
+@pytest.mark.fork
+def test_ladder_entry_data_resolves_in_the_fork() -> None:
+    registry = Registry.open(default_root())
+    pin = registry.manifest("pypsa-eur").workflow.pinned_ref
+    reason = _fork_skip_reason(pin)
+    if reason is not None:
+        if os.environ.get("REQUIRE_FORK_TESTS") == "1":
+            pytest.fail(reason)
+        pytest.skip(reason)
+    problems = _entry_data_problems(registry.knowledge("pypsa-eur"), FORK_ROOT)
+
+    assert not problems, "ladder entry data the fork does not have:\n" + "\n".join(
+        problems
     )

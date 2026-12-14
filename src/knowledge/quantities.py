@@ -21,6 +21,10 @@ from knowledge.cards import _Card
 PREFIX = ("run", "weather_year", "horizon")
 _VALUE = "value"
 
+# Where a project keeps the code copied from the cards and what it computes.
+ANALYSIS_DIR = "analysis"
+EXTRACTION_FILE = "extract_quantities.py"
+
 
 class Quantity(_Card):
     """One quantity an answer can need, and the columns of its table."""

@@ -2,28 +2,45 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
+import posixpath
 import shutil
 import stat
 import tempfile
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
 from . import gitbundle
-from .client import StoreError
-from .rules import OLD_MTIME_NS, is_copied, is_excluded
-from .walk import fs_now_ns, hash_file, load_state, save_state, tier_object
+from .client import BlobMissing, StoreError
+from .rules import (
+    OLD_MTIME_NS,
+    holds_excluded,
+    is_copied,
+    is_excluded,
+    link_destination,
+)
+from .uses import touch_use
+from .walk import (
+    fs_now_ns,
+    hash_file,
+    load_other,
+    load_state,
+    save_state,
+    tier_object,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from .client import FileRow, Snapshot, SnapshotStore
+    from .client import EntryRow, FileRow, Header, Snapshot, SnapshotStore
 
 _DEFAULT_MODE = 0o644
 _LINK_ENTRY = 5
+_CHUNK = 1 << 20
 
 
 @dataclass(frozen=True)
@@ -33,6 +50,8 @@ class Materialised:
     fetched: int
     kept: int = 0
     adopted: int = 0
+    skipped: int = 0
+    refused: tuple[str, ...] = ()
 
 
 def fetch_blob(store: SnapshotStore, tier: Path, digest: str, size: int | None) -> None:
@@ -52,6 +71,7 @@ def fetch_blob(store: SnapshotStore, tier: Path, digest: str, size: int | None) 
         tmp.chmod(0o444)
         os.utime(tmp, ns=(OLD_MTIME_NS, OLD_MTIME_NS))
         tmp.replace(dest)
+        touch_use(tier, digest)
     finally:
         tmp.unlink(missing_ok=True)
 
@@ -62,7 +82,11 @@ def _fetch_missing(
     blobs: dict[str, int | None],
     progress: Callable[[int, int], None] | None,
     jobs: int,
+    optional: set[str],
+    paths: dict[str, str],
 ) -> int:
+    """Fetch the blobs the tier lacks. A blob in `optional` may be missing from the
+    store, any other miss raises `BlobMissing` naming its path."""
     missing = {d: n for d, n in blobs.items() if not tier_object(tier, d).exists()}
     done = 0
     if progress:
@@ -71,12 +95,37 @@ def _fetch_missing(
         futures = [
             pool.submit(fetch_blob, store, tier, d, n) for d, n in missing.items()
         ]
-        for future in as_completed(futures):
-            future.result()
+        for digest, future in zip(missing, futures, strict=True):
+            try:
+                future.result()
+            except (BlobMissing, FileNotFoundError) as exc:
+                if digest in optional:
+                    continue
+                if not isinstance(exc, BlobMissing):
+                    raise
+                msg = f"blob {digest} for {paths[digest]} is not in the site tier"
+                raise BlobMissing(msg) from exc
             done += 1
             if progress:
                 progress(done, len(missing))
     return len(missing)
+
+
+def fetch_lazy(
+    workdir: Path, tier: Path, store: SnapshotStore, *, jobs: int = 8
+) -> int:
+    """Fetch the missing blobs of the walk state's links into the tier, never
+    touching `workdir`. A blob the store lacks stays missing, as a retrieved row the
+    cluster never delivered may still be a dangling link."""
+    _written, entries = load_state(workdir)
+    links = {
+        path: entry
+        for path, entry in entries.items()
+        if len(entry) == _LINK_ENTRY and not tier_object(tier, entry[3]).exists()
+    }
+    blobs: dict[str, int | None] = {entry[3]: entry[1] for entry in links.values()}
+    paths = {entry[3]: path for path, entry in links.items()}
+    return _fetch_missing(store, tier, blobs, None, jobs, set(blobs), paths)
 
 
 def _remove_stale(workdir: Path, keep: set[str], only: set[str] | None) -> None:
@@ -87,7 +136,9 @@ def _remove_stale(workdir: Path, keep: set[str], only: set[str] | None) -> None:
         with os.scandir(directory) as it:
             children = sorted(it, key=lambda e: e.name)
         # An empty directory nothing here emptied is not ours to remove.
-        holds = only is not None and not children
+        holds = (
+            only is not None and not children and prefix.removesuffix("/") not in only
+        )
         for entry in children:
             rel = f"{prefix}{entry.name}"
             if is_excluded(rel):
@@ -114,6 +165,8 @@ def _place(row: FileRow, workdir: Path, tier: Path, *, copy: bool) -> None:
         shutil.rmtree(dest)
     dest.parent.mkdir(parents=True, exist_ok=True)
     blob = tier_object(tier, row.hash)
+    if blob.exists():
+        touch_use(tier, row.hash)
     if copy:
         shutil.copyfile(blob, dest)
         dest.chmod(row.mode if row.mode is not None else _DEFAULT_MODE)
@@ -123,45 +176,6 @@ def _place(row: FileRow, workdir: Path, tier: Path, *, copy: bool) -> None:
     dest.symlink_to(blob.absolute())
     if row.mtime_ns is not None:
         os.utime(dest, ns=(row.mtime_ns, row.mtime_ns), follow_symlinks=False)
-
-
-def _place_shared(
-    row: FileRow,
-    workdir: Path,
-    tier: Path,
-    first_copy: dict[tuple[str, int | None, int | None], Path],
-    tracked: set[str],
-    *,
-    copy: bool,
-) -> None:
-    """Link an executable copy to the first copy of its blob, mode and mtime.
-
-    Tracked and `.snakemake` copies stay independent, as they are rewritten in place.
-    """
-    if not copy or is_copied(row.path, tracked):
-        _place(row, workdir, tier, copy=copy)
-        return
-    key = (row.hash, row.mode, row.mtime_ns)
-    first = first_copy.get(key)
-    if first is not None and _link_copy(row, first, workdir):
-        return
-    _place(row, workdir, tier, copy=True)
-    first_copy.setdefault(key, workdir / row.path)
-
-
-def _link_copy(row: FileRow, first: Path, workdir: Path) -> bool:
-    """Hardlink `row`'s path to the first copy of its blob, false when linking fails."""
-    dest = workdir / row.path
-    if dest.is_symlink() or dest.is_file():
-        dest.unlink()
-    elif dest.is_dir():
-        shutil.rmtree(dest)
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    try:
-        os.link(first, dest)
-    except OSError:
-        return False
-    return True
 
 
 def _is_kept(
@@ -188,6 +202,7 @@ def _is_kept(
     if copy:
         return (
             stat.S_ISREG(st.st_mode)
+            and st.st_nlink == 1
             and entry[0] != 0
             and entry[:3] == [st.st_ino, st.st_size, st.st_mtime_ns]
             and st.st_mtime_ns < written_ns
@@ -204,9 +219,58 @@ def _is_kept(
     )
 
 
+def _edited_since_walk(
+    row: FileRow, workdir: Path, tier: Path, entry: list[Any] | None
+) -> bool:
+    """Whether the path of `row` holds something the user changed since the walk.
+
+    A path the walk never saw counts as changed when it holds anything but the row's
+    bytes, and a walked path counts as changed when its type is no longer the walked
+    one, so neither is overwritten nor removed.
+    """
+    path = workdir / row.path
+    try:
+        st = path.lstat()
+    except OSError:
+        return False
+    if entry is None:
+        return not _holds_row(path, st, row, tier)
+    if stat.S_ISREG(st.st_mode):
+        return entry[:3] != [st.st_ino, st.st_size, st.st_mtime_ns]
+    return not (len(entry) == _LINK_ENTRY and stat.S_ISLNK(st.st_mode))
+
+
+def _holds_row(path: Path, st: os.stat_result, row: FileRow, tier: Path) -> bool:
+    """Whether `path` is a file with the row's bytes or a link to its tier blob."""
+    if stat.S_ISLNK(st.st_mode):
+        blob = tier_object(tier, row.hash).absolute()
+        return Path(os.path.normpath(path.absolute().parent / path.readlink())) == blob
+    return (
+        stat.S_ISREG(st.st_mode)
+        and st.st_size == row.size
+        and hash_file(path) == row.hash
+    )
+
+
+def _edited_paths(
+    snapshot: Snapshot, workdir: Path, tier: Path, known: dict[str, list[Any]]
+) -> set[str]:
+    return {
+        row.path
+        for row in snapshot.files
+        if _edited_since_walk(row, workdir, tier, known.get(row.path))
+    }
+
+
+def _write_marker(workdir: Path, version: int | None) -> None:
+    marker = workdir / ".pypsa-app" / "state" / "snapshot.json"
+    tmp = marker.with_suffix(".tmp")
+    tmp.write_text(json.dumps({"version": version}))
+    tmp.replace(marker)
+
+
 def _adopt(row: FileRow, workdir: Path, tier: Path) -> bool:
-    """Hardlink the on-disk file of `row` into the tier when it holds the row's bytes,
-    copying across filesystems."""
+    """Copy the on-disk file of `row` into the tier when it holds the row's bytes."""
     src = workdir / row.path
     try:
         st = src.lstat()
@@ -214,26 +278,225 @@ def _adopt(row: FileRow, workdir: Path, tier: Path) -> bool:
         return False
     if not stat.S_ISREG(st.st_mode) or st.st_size != row.size:
         return False
-    if hash_file(src) != row.hash:
-        return False
     dest = tier_object(tier, row.hash)
     dest.parent.mkdir(parents=True, exist_ok=True)
+    fd, name = tempfile.mkstemp(dir=dest.parent, prefix=".adopt-")
+    tmp = Path(name)
+    digest = hashlib.sha256()
     try:
-        os.link(src, dest)
-    except FileExistsError:
-        return True
-    except OSError:
-        fd, name = tempfile.mkstemp(dir=dest.parent, prefix=".adopt-")
-        os.close(fd)
-        tmp = Path(name)
-        try:
-            shutil.copyfile(src, tmp)
-            os.utime(tmp, ns=(st.st_atime_ns, st.st_mtime_ns))
-            tmp.replace(dest)
-        finally:
-            tmp.unlink(missing_ok=True)
-    dest.chmod(0o444)
+        with os.fdopen(fd, "wb") as out, src.open("rb") as inp:
+            while chunk := inp.read(_CHUNK):
+                digest.update(chunk)
+                out.write(chunk)
+        if digest.hexdigest() != row.hash:
+            return False
+        if dest.exists():
+            touch_use(tier, row.hash)
+            return True
+        os.utime(tmp, ns=(st.st_atime_ns, st.st_mtime_ns))
+        tmp.chmod(0o444)
+        tmp.replace(dest)
+    finally:
+        tmp.unlink(missing_ok=True)
+    touch_use(tier, row.hash)
     return True
+
+
+def _inside(workdir: Path, tier: Path, resolved: str) -> bool:
+    """Whether `resolved` stays under the workdir once its folders and links resolve.
+
+    A final target outside the workdir is accepted only as a non-folder under the
+    tier's objects.
+    """
+    root = Path(os.path.realpath(workdir))
+    real = Path(os.path.realpath(workdir / resolved))
+    parent = Path(os.path.realpath((workdir / resolved).parent))
+    if not parent.is_relative_to(root):
+        return False
+    if real.is_relative_to(root):
+        return True
+    return real.is_relative_to(Path(os.path.realpath(tier / "objects"))) and (
+        not real.is_dir()
+    )
+
+
+def _parent_is_plain(workdir: Path, path: str) -> bool:
+    """Whether no link sits among the folders above `path`."""
+    parent = (workdir / path).parent
+    expected = Path(os.path.realpath(workdir)) / parent.relative_to(workdir)
+    return Path(os.path.realpath(parent)) == expected
+
+
+def _is_special(path: Path) -> bool:
+    """Whether `path` holds something other than a link, a file or a folder, such as
+    a FIFO, which is not ours to delete."""
+    try:
+        mode = path.lstat().st_mode
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    return not (stat.S_ISLNK(mode) or stat.S_ISREG(mode) or stat.S_ISDIR(mode))
+
+
+def _place_entry(entry: EntryRow, workdir: Path, tier: Path) -> bool:
+    """Create the folder or relative link `entry` names, False when it is refused."""
+    dest = workdir / entry.path
+    # The parent goes first: a file or link above `dest` makes its lstat fail.
+    if (
+        holds_excluded(entry.path)
+        or not _parent_is_plain(workdir, entry.path)
+        or _is_special(dest)
+    ):
+        return False
+    if entry.kind == "dir":
+        if dest.is_symlink() or (dest.exists() and not dest.is_dir()):
+            dest.unlink()
+        dest.mkdir(parents=True, exist_ok=True)
+        if entry.mode is not None:
+            dest.chmod(entry.mode & 0o777)
+        return True
+    target = entry.target
+    resolved = None if target is None else link_destination(entry.path, target)
+    if target is None or resolved is None or not _inside(workdir, tier, resolved):
+        return False
+    if dest.is_symlink() and str(dest.readlink()) == target:
+        return True
+    if dest.is_symlink() or dest.is_file():
+        dest.unlink()
+    elif dest.exists():
+        # What is left in the folder is what the prune kept, never ours to delete.
+        if any(dest.iterdir()):
+            return False
+        dest.rmdir()
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    dest.symlink_to(target)
+    return True
+
+
+def _place_entries(
+    rows: list[EntryRow], workdir: Path, tier: Path
+) -> tuple[dict[str, list[Any]], list[str]]:
+    """Place every folder, then every link, and return the walk-state rows and the
+    refused paths, sorted.
+
+    A refused entry is retried until a full pass places nothing new, as a later
+    entry can make its path placeable.
+    """
+    other: dict[str, list[Any]] = {}
+    pending = sorted(rows, key=lambda e: (e.kind != "dir", e.path))
+    while pending:
+        refused: list[EntryRow] = []
+        for entry in pending:
+            if _place_entry(entry, workdir, tier):
+                other[entry.path] = (
+                    ["dir"] if entry.kind == "dir" else ["link", entry.target]
+                )
+            else:
+                refused.append(entry)
+        if len(refused) == len(pending):
+            break
+        pending = refused
+    return other, sorted(e.path for e in pending)
+
+
+def _ensure_bundle(store: SnapshotStore, tier: Path, digest: str) -> int:
+    """Make the bundle `digest` present in the tier, recording its use; 1 if fetched."""
+    if tier_object(tier, digest).exists():
+        touch_use(tier, digest)
+        return 0
+    fetch_blob(store, tier, digest, None)
+    return 1
+
+
+def _restore_git(
+    header: Header, workdir: Path, tier: Path, store: SnapshotStore
+) -> tuple[set[str], dict[str, str], int]:
+    """Restore the git state from the header's bundle, fetching it when the tier lacks
+    it. Returns the tracked paths, the tracked symlinks that stay inside the workdir,
+    and the blobs fetched."""
+    if not header.bundle_hash:
+        return set(), {}, 0
+    bundle = tier_object(tier, header.bundle_hash)
+    fetched = _ensure_bundle(store, tier, header.bundle_hash)
+    tracked = gitbundle.restore(workdir, bundle, header.origin_url, header.pinned_ref)
+    links = {
+        path: target
+        for path, target in gitbundle.tracked_links(workdir).items()
+        if _link_inside(path, target)
+    }
+    return tracked, links, fetched
+
+
+def _link_inside(path: str, target: str) -> bool:
+    """Whether the link at `path` names a relative target inside the workdir."""
+    if not target or posixpath.isabs(target):
+        return False
+    resolved = posixpath.normpath(posixpath.join(posixpath.dirname(path), target))
+    return resolved != ".." and not resolved.startswith("../")
+
+
+def _place_links(workdir: Path, links: dict[str, str], rows: set[str]) -> None:
+    """Create the tracked symlinks the walk leaves out of the snapshot. A row, or a
+    file or directory already at the path, wins over the link."""
+    root = workdir.resolve()
+    for path, target in links.items():
+        dest = workdir / path
+        if path in rows:
+            continue
+        if dest.is_symlink():
+            if str(dest.readlink()) == target:
+                continue
+            dest.unlink()
+        elif dest.exists():
+            continue
+        if not dest.parent.resolve().is_relative_to(root):
+            continue
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.symlink_to(target)
+
+
+def _absent(
+    plan: list[tuple[FileRow, bool, bool]],
+    blobs: dict[str, int | None],
+    tier: Path,
+    lazy: Callable[[FileRow], bool] | None,
+) -> set[str]:
+    """The paths whose blob was optional, not fetched and not placed dangling."""
+    return {
+        row.path
+        for row, copy, kept in plan
+        if not (kept and copy)
+        and row.hash in blobs
+        and not tier_object(tier, row.hash).exists()
+        and not (not copy and lazy is not None and lazy(row))
+    }
+
+
+def _place_plan(
+    plan: list[tuple[FileRow, bool, bool]],
+    known: dict[str, list[Any]],
+    edited: set[str],
+    workdir: Path,
+    tier: Path,
+) -> tuple[int, int, int, dict[str, list[Any]]]:
+    """Place the rows that are not kept. Returns the linked, copied and kept counts and
+    the walk state entries."""
+    linked = copied = nkept = 0
+    entries: dict[str, list[Any]] = {p: known[p] for p in edited if p in known}
+    for row, copy, kept in plan:
+        if kept:
+            nkept += 1
+            entries[row.path] = known[row.path]
+            continue
+        _place(row, workdir, tier, copy=copy)
+        if copy:
+            copied += 1
+            st = (workdir / row.path).stat()
+            entries[row.path] = [st.st_ino, st.st_size, st.st_mtime_ns, row.hash]
+        else:
+            linked += 1
+            mtime = (workdir / row.path).lstat().st_mtime_ns
+            entries[row.path] = [0, row.size, mtime, row.hash, row.mode]
+    return linked, copied, nkept, entries
 
 
 def materialise(  # noqa: PLR0913
@@ -245,35 +508,43 @@ def materialise(  # noqa: PLR0913
     progress: Callable[[int, int], None] | None = None,
     jobs: int = 8,
     lazy: Callable[[FileRow], bool] | None = None,
-    prune: Literal["all", "known"] = "all",
+    copy_if: Callable[[FileRow], bool] | None = None,
+    optional: Callable[[FileRow], bool] | None = None,
+    prune: Literal["all", "known", "none"] = "all",
+    keep_local: bool = False,
 ) -> Materialised:
     """Make `workdir` hold the snapshot's files and git state, touching only the rows
     that differ.
 
     A placed row stays, a file on disk with the row's bytes joins the tier instead of
-    being fetched, and a linked row `lazy` selects is placed dangling. `prune` is `all`
-    for every path outside the snapshot, `known` for those the walk state knows.
+    being fetched, a linked row `lazy` selects is placed dangling, and a row `copy_if`
+    selects is a copy instead of a link. A row `optional` selects whose blob the store
+    lacks is left absent. A symlink the git state tracks is recreated when its
+    relative target stays inside `workdir`. `prune` is `all`
+    for every path outside the snapshot, `known` for those the walk state knows, `none`
+    for no path. `keep_local` leaves a path edited since the last walk, or one the walk
+    never saw that holds other bytes, in place and counts it as skipped.
     """
     workdir.mkdir(parents=True, exist_ok=True)
     started = fs_now_ns(workdir)
     written_ns, known = load_state(workdir)
     header = snapshot.header
-    fetched = 0
-    tracked: set[str] = set()
-    if header.bundle_hash:
-        bundle = tier_object(tier, header.bundle_hash)
-        if not bundle.exists():
-            fetch_blob(store, tier, header.bundle_hash, None)
-            fetched += 1
-        tracked = gitbundle.restore(
-            workdir, bundle, header.origin_url, header.pinned_ref
-        )
+    tracked, links, fetched = _restore_git(header, workdir, tier, store)
 
     plan: list[tuple[FileRow, bool, bool]] = []  # row, copy, kept
     blobs: dict[str, int | None] = {}
+    paths: dict[str, str] = {}
+    required: set[str] = set()
     adopted = 0
+    edited = _edited_paths(snapshot, workdir, tier, known) if keep_local else set()
     for row in snapshot.files:
-        copy = is_copied(row.path, tracked) or bool((row.mode or 0) & 0o111)
+        if row.path in edited:
+            continue
+        copy = (
+            is_copied(row.path, tracked)
+            or bool((row.mode or 0) & 0o111)
+            or (copy_if is not None and copy_if(row))
+        )
         kept = _is_kept(row, known.get(row.path), workdir, tier, written_ns, copy=copy)
         plan.append((row, copy, kept))
         if kept and copy:
@@ -284,33 +555,34 @@ def materialise(  # noqa: PLR0913
             adopted += 1
         elif not (not copy and lazy is not None and lazy(row)):
             blobs[row.hash] = row.size
-    fetched += _fetch_missing(store, tier, blobs, progress, jobs)
-
-    _remove_stale(
-        workdir,
-        {f.path for f in snapshot.files},
-        None if prune == "all" else set(known),
+            if optional is None or not optional(row):
+                required.add(row.hash)
+                paths.setdefault(row.hash, row.path)
+    fetched += _fetch_missing(
+        store, tier, blobs, progress, jobs, set(blobs) - required, paths
     )
-    linked = copied = nkept = 0
-    entries: dict[str, list[Any]] = {}
-    first_copy: dict[tuple[str, int | None, int | None], Path] = {}
-    for row, copy, kept in plan:
-        if kept:
-            nkept += 1
-            entries[row.path] = known[row.path]
-            continue
-        _place_shared(row, workdir, tier, first_copy, tracked, copy=copy)
-        if copy:
-            copied += 1
-            st = (workdir / row.path).stat()
-            entries[row.path] = [st.st_ino, st.st_size, st.st_mtime_ns, row.hash]
-        else:
-            linked += 1
-            mtime = (workdir / row.path).lstat().st_mtime_ns
-            entries[row.path] = [0, row.size, mtime, row.hash, row.mode]
-    save_state(workdir, started, entries)
-    marker = workdir / ".pypsa-app" / "state" / "snapshot.json"
-    tmp = marker.with_suffix(".tmp")
-    tmp.write_text(json.dumps({"version": header.version}))
-    tmp.replace(marker)
-    return Materialised(linked, copied, fetched, nkept, adopted)
+
+    absent = _absent(plan, blobs, tier, lazy)
+    plan = [p for p in plan if p[0].path not in absent]
+    entry_paths = {e.path for e in snapshot.entries}
+    if prune != "none":
+        _remove_stale(
+            workdir,
+            ({f.path for f in snapshot.files} - absent) | entry_paths | set(links),
+            None if prune == "all" else set(known) | set(load_other(workdir)),
+        )
+    linked, copied, nkept, entries = _place_plan(plan, known, edited, workdir, tier)
+    other, refused = _place_entries(snapshot.entries, workdir, tier)
+    _place_links(workdir, links, {f.path for f in snapshot.files} | entry_paths)
+    save_state(workdir, started, entries, other)
+    if not refused:
+        _write_marker(workdir, header.version)
+    return Materialised(
+        linked,
+        copied,
+        fetched,
+        nkept,
+        adopted,
+        skipped=len(edited),
+        refused=tuple(refused),
+    )

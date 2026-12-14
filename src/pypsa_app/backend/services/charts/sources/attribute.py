@@ -251,9 +251,9 @@ class AttributeSource:
         """The generic subject and form title."""
         return default_title(definition)
 
-    def lint(self, definition: AttributeChart, payload: ChartPayload) -> ChartLint:  # noqa: ARG002
+    def lint(self, definition: AttributeChart, payload: ChartPayload) -> ChartLint:
         """What the payload draws, counted as its kind."""
-        return table_lint(payload)
+        return table_lint(payload, named=definition.form != "heatmap")
 
     def check(self, definition: AttributeChart) -> None:
         """No rule beyond the variant's own."""

@@ -73,6 +73,50 @@ export function nameAmountLabel(
   })
 }
 
+/** The width of `text` at `size` px, estimated from its length: the house font averages about half an em a glyph. */
+export const textWidth = (text: string, size: number): number => text.length * size * 0.55
+
+/**
+ * `name` on at most `lines` lines of `room` px: as many words as fit on each, the last line cut
+ * with an ellipsis when the rest overflows it. A word wider than the room is left whole for
+ * ECharts' own truncation.
+ */
+export function wrapLabel(name: string, room: number, lines: number, size: number): string {
+  if (!Number.isFinite(room) || textWidth(name, size) <= room) return name
+  const words = name.split(" ")
+  const out: string[] = []
+  let next = 0
+  while (next < words.length && out.length < lines - 1) {
+    let line = words[next++]
+    while (next < words.length && textWidth(`${line} ${words[next]}`, size) <= room)
+      line = `${line} ${words[next++]}`
+    out.push(line)
+  }
+  if (next < words.length) {
+    let rest = words.slice(next).join(" ")
+    if (textWidth(rest, size) > room) {
+      while (rest.length > 1 && textWidth(`${rest}…`, size) > room)
+        rest = rest.replace(/.$/su, "").trimEnd() // a code point, never half a surrogate pair
+      rest = `${rest}…`
+    }
+    out.push(rest)
+  }
+  return out.join("\n")
+}
+
+/** A node's name, shaped by `shape` (wrapped to its room), with its `{amount|}` on a row of its own. */
+export function stackedAmountLabel(
+  nameOf: (name: string) => string,
+  unit: string | null | undefined,
+  shape: (name: string) => string = (name) => name,
+): (p: { name: string; value?: unknown }) => string {
+  return house((p) => {
+    const value = amountOf(p)
+    const amount = Number.isFinite(value) ? `\n{amount|${formatQuantity(value, unit)}}` : ""
+    return `${shape(nameOf(p.name))}${amount}`
+  })
+}
+
 /** A share of a whole as a cell letters it: `23%`, `4.5%`. */
 const cellShare = (value: unknown, total: number): string => {
   if (typeof value !== "number" || !(total > 0)) return ""

@@ -4,6 +4,7 @@ import asyncio
 import contextlib
 import fcntl
 import logging
+import os
 import shutil
 import time
 from pathlib import Path
@@ -30,6 +31,7 @@ POLL_INTERVAL = 2.0
 # Extra polling time past the install timeout.
 DEADLINE_GRACE = 60
 _FAILURE_TAIL = 2000
+READY_TOUCH_INTERVAL = 3600
 
 
 class EnvRef(BaseModel):
@@ -69,6 +71,14 @@ def discard_project_env(workdir: Path) -> None:
         pixi_dir.rmdir()
 
 
+def _touch_ready(ready: Path) -> None:
+    """Mark the env used, at most hourly, so the site sweep sees it as live."""
+    now = time.time()
+    with contextlib.suppress(OSError):
+        if now - ready.stat().st_mtime >= READY_TOUCH_INTERVAL:
+            os.utime(ready, (now, now))
+
+
 def _rmtree(path: Path) -> None:
     with contextlib.suppress(FileNotFoundError):
         shutil.rmtree(path)
@@ -102,14 +112,21 @@ class EnvStore:
             await asyncio.to_thread(discard_project_env, snap.workdir)
             return EnvRef(hash=digest, manifest_path=str(env_dir / snap.manifest))
 
-        if await asyncio.to_thread(ready.exists):
+        async def reuse() -> bool:
+            """Touch `ready`, then confirm it is there, a sweep may remove the env."""
+            if not await asyncio.to_thread(ready.exists):
+                return False
+            await asyncio.to_thread(_touch_ready, ready)
+            return await asyncio.to_thread(ready.exists)
+
+        if await reuse():
             return await finish()
 
         deadline = time.monotonic() + self._install_timeout + DEADLINE_GRACE
         while time.monotonic() < deadline:
             fd = await asyncio.to_thread(self._try_lock, lock)
             if fd is None:
-                if await asyncio.to_thread(ready.exists):
+                if await reuse():
                     return await finish()
                 await asyncio.sleep(POLL_INTERVAL)
                 continue
@@ -119,6 +136,7 @@ class EnvStore:
                     await self._install(snap, env_dir, ready)
             finally:
                 await asyncio.to_thread(self._unlock, fd)
+            await asyncio.to_thread(_touch_ready, ready)
             return await finish()
         msg = "another install of this environment did not finish in time"
         raise EnvBusyError(msg)

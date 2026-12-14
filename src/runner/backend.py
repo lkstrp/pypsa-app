@@ -9,11 +9,14 @@ record, no background loop, no cache. `build_backend` is the one place a
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import logging
+import os
 import time
 from dataclasses import replace
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
+from stat import S_ISLNK, S_ISREG
 from typing import TYPE_CHECKING
 
 from runner import control
@@ -76,9 +79,45 @@ def _parse_git(text: str) -> tuple[str | None, bool | None, bool]:
     return sha, dirty, corrupt
 
 
+def _token_digest(token: str | None) -> str | None:
+    """The store's digest of a run token, the form its row keeps."""
+    return hashlib.sha256(token.encode()).hexdigest() if token else None
+
+
 def _dump_git(sha: str, *, dirty: bool) -> str:
     """The git.json body `_parse_git` reads back."""
     return json.dumps({"sha": sha, "dirty": dirty})
+
+
+def _read_app_file(workdir: str, rel: str, limit: int) -> bytes:
+    """`rel` under `workdir`, read without following a symlink anywhere below
+    `workdir`, refused when missing, not a regular file or over `limit` bytes."""
+    not_found = LaunchError(f"configfile not found: {rel}")
+    path = Path(workdir)
+    for part in PurePosixPath(rel).parts:
+        path /= part
+        try:
+            if S_ISLNK(path.lstat().st_mode):
+                raise not_found
+        except OSError:
+            raise not_found from None
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    except OSError:
+        raise not_found from None
+    stat = os.fstat(fd)
+    if not S_ISREG(stat.st_mode):
+        os.close(fd)
+        raise not_found
+    with os.fdopen(fd, "rb") as fh:
+        too_large = LaunchError(f"configfile too large to stage: {rel}")
+        if stat.st_size > limit:
+            raise too_large
+        # One byte past the cap, so a file grown since the fstat is caught here too.
+        data = fh.read(limit + 1)
+    if len(data) > limit:
+        raise too_large
+    return data
 
 
 class ShellBackend:
@@ -126,7 +165,8 @@ class ShellBackend:
         """Launch a new run, or hand back the existing one for the same id.
 
         Idempotent on `job_id`. A control directory that already exists is
-        never touched again, so a retried request is safe.
+        never touched again, so a retried request is safe. The answer carries the
+        digest of the store token the job holds, not necessarily `spec`'s.
 
         All or nothing: once this returns or raises, the job's control dir
         either holds `run.sh` with a spawned run behind it, or does not
@@ -140,7 +180,16 @@ class ShellBackend:
         workdir = spec.workdir_path
         marker = self._marker(workdir, job_id)
         if await self._transport.file_size(marker) is not None:
-            return await self.status(job_id, workdir), False
+            status = await self.status(job_id, workdir)
+            token = await self._read_text(
+                str(control.control_file(workdir, job_id, control.STORE_TOKEN_FILE))
+            )
+            return status.model_copy(
+                update={
+                    "store_token_digest": _token_digest(token),
+                    "vm_cpus": self._vm_cpus(),
+                }
+            ), False
 
         await self._check_no_live_siblings(job_id, workdir)
 
@@ -189,7 +238,9 @@ class ShellBackend:
                     )
                     await self._transport.write_file(plugin_path, text)
 
-            if spec.store_token is not None:
+            if spec.store_token is not None and not (
+                spec.site_store is not None and spec.site_store.courier == "ssh"
+            ):
                 await self._transport.write_file(
                     str(
                         control.control_file(workdir, job_id, control.STORE_TOKEN_FILE)
@@ -230,10 +281,19 @@ class ShellBackend:
 
         return (
             JobStatusResponse(
-                job_id=job_id, state="queued", git_sha=git_sha, git_dirty=git_dirty
+                job_id=job_id,
+                state="queued",
+                git_sha=git_sha,
+                git_dirty=git_dirty,
+                store_token_digest=_token_digest(spec.store_token),
+                vm_cpus=self._vm_cpus(),
             ),
             True,
         )
+
+    def _vm_cpus(self) -> int | None:
+        report = self._transport.vm_health()
+        return report.vm_cpus if report else None
 
     async def _probe_git(self, workdir: str) -> tuple[str, bool]:
         """`(sha, dirty)` of `workdir`'s checkout, or `LaunchError`."""
@@ -278,25 +338,29 @@ class ShellBackend:
         self, workdir: str, job_id: str, configfile: str | None
     ) -> str | None:
         """The configfile the run reads, copied into its control dir when it
-        lives elsewhere under `.pypsa-app`.
+        lives under `.pypsa-app`.
 
         A microvm run shadows `.pypsa-app` and binds back only its own control
         dir, so a configfile anywhere else under it (a bundle run's session
-        config) would not exist inside the guest.
+        config) would not exist inside the guest. slurm-ssh never pushes
+        `.pypsa-app/` to the cluster, so the source is read from the hub's own
+        workdir, not through the transport.
+
+        Only a study run's folded config is staged: the app dir also holds other
+        runs' credentials, which a caller-supplied configfile must never copy out.
+        A symlink anywhere on the path is refused, so the read stays in the workdir.
         """
         if configfile is None:
             return None
         path = PurePosixPath(workdir) / configfile
         if not path.is_relative_to(PurePosixPath(workdir) / control.APP_DIR):
             return configfile
-        size = await self._transport.file_size(str(path))
-        if size is None:
-            msg = f"configfile not found: {configfile}"
+        if not control.is_study_run_configfile(configfile):
+            msg = f"configfile not stageable: {configfile}"
             raise LaunchError(msg)
-        if size > _MAX_TAIL_LIMIT:
-            msg = f"configfile too large to stage: {configfile}"
-            raise LaunchError(msg)
-        data = await self._transport.read_range(str(path), 0, _MAX_TAIL_LIMIT)
+        data = await asyncio.to_thread(
+            _read_app_file, workdir, configfile, _MAX_TAIL_LIMIT
+        )
         text = data.decode("utf-8", errors="replace")
         staged = control.control_file(workdir, job_id, control.CONFIG_FILE)
         await self._transport.write_file(str(staged), text)
@@ -444,13 +508,19 @@ class ShellBackend:
     async def cancel(self, job_id: str, workdir: str) -> JobStatusResponse:
         """Terminate the run, escalating to a forced kill if needed.
 
-        A no-op, returning the current status, when the job already exited.
+        Returns the current status when the job already exited, after
+        confirming the transport's stop unless a cancel already did: an earlier
+        cancel that raised may have left scheduler work behind.
+
         Wall-clock time, not a poll count, bounds the soft phase, so a slow
         transport reaches the forced kill within `_CANCEL_TIMEOUT` plus at
         most one poll interval and one liveness probe.
         """
         current = await self.status(job_id, workdir)
         if current.state == "exited":
+            marker = control.control_file(workdir, job_id, control.CANCELLED_FILE)
+            if await self._transport.file_size(str(marker)) is None:
+                await self._transport.confirm_stopped(job_id, workdir)
             return current
 
         deadline = time.monotonic() + _CANCEL_TIMEOUT
@@ -466,6 +536,9 @@ class ShellBackend:
                 break
         if alive:
             await self._transport.terminate(job_id, workdir, force=True)
+        else:
+            # The soft stop's readback may predate work the run started late.
+            await self._transport.confirm_stopped(job_id, workdir)
 
         # The marker, not liveness, reads `exited`, so a heartbeat cannot revive it.
         await self._transport.write_file(
@@ -475,12 +548,13 @@ class ShellBackend:
         return await self.status(job_id, workdir)
 
     async def delete(self, job_id: str, workdir: str) -> None:
-        """Cancel if still live, then remove the control directory. Nothing
-        else in `workdir` is ever touched.
+        """Cancel, then remove the control directory. Nothing else in
+        `workdir` is ever touched.
+
+        `cancel` also confirms an exited run's stop, so a raise keeps the
+        control directory and the scheduler names it records for a retry.
         """
-        current = await self.status(job_id, workdir)
-        if current.state != "exited":
-            await self.cancel(job_id, workdir)
+        await self.cancel(job_id, workdir)
         await self._transport.release(job_id, workdir)
         await self._remove_storage_prefix(job_id)
         await self._transport.remove_tree(str(control.control_dir(workdir, job_id)))

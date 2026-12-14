@@ -1,6 +1,7 @@
 import type { QueryClient } from "@tanstack/react-query"
 import type { ComponentType, ReactNode } from "react"
 import type { FieldCodec } from "./field-codecs"
+import type { Renaming } from "./rename"
 import type { FieldName, ScratchSection, TabDescriptor, TabKindId } from "./kinds"
 
 /** One URL-carried per-tab value. */
@@ -56,6 +57,8 @@ export interface ExplorerCtx {
   projectId: string
   canEdit: boolean
   open(desc: TabDescriptor): void
+  /** Put a tab title or explorer row into inline rename. */
+  startRename(renaming: Renaming): void
   /** The app's client, for actions that write the cache. */
   queryClient: QueryClient
 }
@@ -86,8 +89,8 @@ export interface ExplorerRowSpec {
   desc: TabDescriptor
   label: string
   icon: ReactNode
-  /** `active` badges the category, `failed` turns it red. */
-  status?: "active" | "failed"
+  /** `running` and `queued` count in the category's status marker, `failed` on the newest row turns it red. */
+  status?: "running" | "queued" | "failed"
   /** Subtitle of a row that cannot open. */
   note?: string
   /** Tooltip of the row; defaults to the label. */
@@ -106,6 +109,8 @@ export interface ExplorerKind<T, S = undefined> {
   label: string
   order: number
   empty?: string
+  /** Shown beside `empty` as a link-style button; editors only. */
+  emptyAction?: { label: string; run(ctx: ExplorerCtx): void }
   useList(projectId: string | undefined): ExplorerList<T, S>
   /** Ordered group specs for the rows; null while they cannot be built yet. */
   groupsOf?(
@@ -114,8 +119,12 @@ export interface ExplorerKind<T, S = undefined> {
     ctx: ExplorerCtx,
   ): ExplorerGroupSpec[] | null
   rowOf(item: T, projectId: string): ExplorerRowSpec
+  /** Words of the category's status marker: the verb for `running` rows and the noun in "Latest <noun> failed". */
+  statusWords?: { running: string; noun: string }
   actions(item: T, ctx: ExplorerCtx): RowMenuItem[]
   categoryActions(ctx: ExplorerCtx): RowMenuItem[]
+  /** Commit an inline rename of a row. Present means the row can be renamed. */
+  rename?(item: T, name: string, ctx: ExplorerCtx): void
 }
 
 /** Everything the workspace engine needs to know about one kind of tab. */
@@ -138,10 +147,17 @@ export interface TabKind<
   sections: readonly SectionDef<E>[]
   defaultSection(entity: E): string
   content: ComponentType
+  /** Shown by the sidebar below the explorer while a tab of this kind is focused. */
+  View?: ComponentType<{ desc: D }>
   Icon: ComponentType<{ className?: string }>
   useName(desc: D): string | undefined
   /** The artifact's owning project. Unknown while loading. */
   useOwner(desc: D): Owner
+  /**
+   * The inline-rename committer for the tab's artifact, or null when it cannot be
+   * renamed (not loaded, or the user may not edit). A hook: called for every tab.
+   */
+  useRename?(desc: D): ((name: string) => void) | null
   Glyph?: ComponentType<{ desc: D }>
   /** Mounted once per open tab, even inactive, to feed the attention store. */
   Watch?: ComponentType<{ desc: D }>

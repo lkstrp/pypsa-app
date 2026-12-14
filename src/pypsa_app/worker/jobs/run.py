@@ -3,15 +3,18 @@
 ``execute_run`` loads the run row, resolves its ``ComputeBackend`` and drives the run
 through ``prepare``, ``launch``, ``monitor`` and ``finalize``
 (``services/runs/compute/``). ``launch`` and ``monitor`` only observe, the ending is
-computed once as an ``_Outcome`` and ``finalize`` pulls the results back before it
+computed once as an ``_Outcome`` and ``finalize`` settles the outputs before it
 writes the terminal status through the guarded ``transition``, so the run reads RUNNING
-while it is pulled. The reconcile sweep, the cancel service and ``delete_run`` are the
+while they settle. The reconcile sweep, the cancel service and ``delete_run`` are the
 only other terminal writers.
 
 A cancel request is the ``cancel_requested`` flag on the run's open job row, read on
 every monitor tick and during the busy poll, and a row settled by anyone else also stops
 the job. ``WorkerStopping`` leaves the job live and the row untouched for the adopting
-worker, which resumes at ``monitor`` from the app-side console offset.
+worker, which resumes at ``monitor`` from the app-side console offset. A stop the
+backend never confirms is handed to a ``stop`` job, which keeps cancelling and metering
+the job after the row settles, and a final usage sample a confirmed stop fails to take
+is handed to a ``meter`` job, which retries it.
 """
 
 from __future__ import annotations
@@ -27,9 +30,9 @@ from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from enum import Enum, auto
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
-from sqlalchemy import select
+from sqlalchemy import func, select, update
 
 from pypsa_app.backend import jobs
 from pypsa_app.backend.database import new_session
@@ -49,6 +52,7 @@ from pypsa_app.backend.services.projects.publish import (
     publish_project,
     request_publish,
     settle_run_version,
+    store_run_log,
 )
 from pypsa_app.backend.services.runs import storage
 from pypsa_app.backend.services.runs.budget import SoftWarning, enforce_wallet
@@ -76,14 +80,14 @@ from pypsa_app.backend.services.runs.status import (
 )
 from pypsa_app.backend.services.runs.tokens import mint_run_token
 from pypsa_app.backend.settings import settings
-from pypsa_app.backend.workdir.manifest import index_source
 from pypsa_app.backend.workdir.paths import exclude_app_dir, is_checkout, project_dir
 from pypsa_app.backend.workdir.record import RECORD_SUFFIX
+from pypsa_app.backend.workflows.profile import retrieved_rows
 from pypsa_app.worker.jobs.attempts import open_attempts
 from pypsa_app.worker.scope import job_scope
 from pypsa_app.worker.timing import REAL, Timing
 from runner.events import SCHEMA_VERSION, Progress, parse_events
-from runner.models import JobCreate, SiteStore
+from runner.models import JobCreate, SiteStore, UsageSample
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -102,10 +106,6 @@ LAUNCH_ATTEMPTS = 3
 
 # Bytes requested per tail call, a chunk this long may be only part of the backlog.
 TAIL_LIMIT = 65536
-
-# Consecutive `UnavailableError`s `monitor` tolerates before giving up on the job
-# as unreachable, about 4 minutes at the default interval.
-_MAX_CONSECUTIVE_MONITOR_ERRORS = 120
 
 
 class RunNotFoundError(RuntimeError):
@@ -197,20 +197,19 @@ class RunSpec:
     workflow_url: str
     configfile: str | None
     snakemake_args: list[str] | None
-    # rsync filter patterns handed to `collect`, workdir-relative, None pulling
-    # everything the backend allows.
-    pull: list[str] | None
     # Workflow-declared cache patterns the backend's push must not delete.
     keep: list[str]
     # The run's plaintext bearer token, None for a run without store writes.
     store_token: str | None = None
-    # The site step proposes the snapshot, so the hub neither collects nor indexes it.
+    # The site step proposes the snapshot, which the hub commits.
     store_mode: bool = False
+    # The project's retrieved roots, handed to an ssh-courier run.
+    retrieved: list[str] = dataclasses.field(default_factory=list)
 
 
 def _store_mode(*, shares_storage: bool) -> bool:
     """Whether the run's outputs reach the hub as a proposal from its site."""
-    return settings.store_bucket_enabled and not shares_storage
+    return not shares_storage
 
 
 def _convert_stop(exc: BaseException) -> BaseException:
@@ -247,8 +246,8 @@ def _spec_from(run: Run) -> RunSpec:
         workflow_url=run.workflow,
         configfile=run.configfile,
         snakemake_args=run.snakemake_args,
-        pull=run.pull,
         keep=run.keep or [],
+        retrieved=list(retrieved_rows(project)),
     )
 
 
@@ -288,6 +287,8 @@ def _job_create(spec: RunSpec) -> JobCreate:
                 project_id=str(spec.project_id),
                 exclude=settings.store_exclude,
                 lazy=[f"*{RECORD_SUFFIX}"],
+                courier="bucket" if settings.store_bucket_enabled else "ssh",
+                retrieved=spec.retrieved,
             )
             if spec.store_mode
             else None
@@ -295,17 +296,53 @@ def _job_create(spec: RunSpec) -> JobCreate:
     )
 
 
-def _mint_store_token(spec: RunSpec) -> str | None:
-    """Mint and commit the run's store token before its first launch."""
+async def _mint_store_token(spec: RunSpec, backend: ComputeBackend) -> str | None:
+    """Mint and commit the run's store token for a fresh launch.
+
+    A row that already holds a hash comes from an earlier attempt whose plaintext
+    died with its worker. `create` is idempotent on the run id, so a job that attempt
+    created is handed back and keeps the token it was launched with: the hash stays.
+    With no such job the hash is replaced, so the new job is not launched tokenless.
+    A probe that fails otherwise leaves the hash alone, never revoking a live job.
+    """
     if not settings.run_tokens_enabled:
         return None
     with new_session() as db:
-        run = db.get_one(Run, spec.run_id)
-        if run.store_token_hash is not None:
-            return None
+        minted = db.get_one(Run, spec.run_id).store_token_hash is not None
+    if minted and not await _no_backend_job(spec, backend):
+        return None
+    with new_session() as db:
         token = mint_run_token(db, spec.run_id)
         db.commit()
     return token
+
+
+async def _no_backend_job(spec: RunSpec, backend: ComputeBackend) -> bool:
+    """Whether the backend positively reports no job for the run."""
+    try:
+        await backend.status(str(spec.run_id), str(spec.workdir))
+    except NotFoundError:
+        return True
+    except DomainError:
+        logger.warning(
+            "Probing run %s for an earlier job failed, its token kept",
+            spec.run_id,
+            exc_info=True,
+        )
+    return False
+
+
+def _adopt_store_token(run: Run, status: JobStatusResponse) -> None:
+    """Point the row's hash at the token of the job `create` handed back.
+
+    The probe in `_mint_store_token` cannot see a launch still staging, so a
+    replaced hash would strand the token that launch finishes with.
+    """
+    digest = status.store_token_digest
+    if digest is None or digest == run.store_token_hash:
+        return
+    logger.warning("Run %s adopted an earlier job, its store token restored", run.id)
+    run.store_token_hash = digest
 
 
 def prepare(spec: RunSpec) -> None:
@@ -335,17 +372,33 @@ async def launch(
 
     The row reads RUNNING from the launch, the backend's `queued` is only its own
     pre-start window. Raises `_SettledElsewhereError` for a row already terminal when
-    `create()` returns.
+    `create()` returns. The project env is installed before `launched_at` is taken,
+    so install time is not billed.
+
+    A job handed back from an earlier attempt keeps the token it was launched with,
+    so the row takes that token's digest over one `_mint_store_token` replaced.
 
     A `BackendBusyError` keeps the run QUEUED and polling until it is admitted, settled
     or cancelled. An `UnavailableError` is retried `LAUNCH_ATTEMPTS` times before it
-    propagates.
+    propagates. The stamp is that of the first attempt that may have created the VM:
+    a lost reply may hide a spawned VM, so an `UnavailableError` keeps it, while a
+    `BackendBusyError` created nothing and resets it. The billed span therefore
+    includes, for up to `LAUNCH_ATTEMPTS` failed creates, the full elapsed time of
+    each failed request, its `launch_retry_seconds` sleep and the `ensure_env`
+    re-check that follows it. That time has no fixed bound: the exec host's read
+    timeout applies per read, not per request, and `ensure_env` has none.
     """
     retries = 0
+    launched_at: datetime | None = None
     while True:
         try:
-            status, _created = await backend.create(str(spec.run_id), _job_create(spec))
+            # Ahead of `create` so an install of minutes stays out of the billed span.
+            await backend.ensure_env(str(spec.workdir))
+            if launched_at is None:
+                launched_at = timing.now()
+            status, created = await backend.create(str(spec.run_id), _job_create(spec))
         except BackendBusyError as exc:
+            launched_at = None
             if (stop := _stop_requested(spec.run_id)) is not None:
                 raise stop from exc
             await timing.sleep(timing.busy_poll_seconds)
@@ -370,6 +423,13 @@ async def launch(
             raise RunNotFoundError(msg)
         if run.status in TERMINAL_STATUSES:
             raise _SettledElsewhereError
+        if not created:
+            _adopt_store_token(run, status)
+        # The host's authenticated reply and the worker's clock are the billing span,
+        # nothing the guest writes is.
+        if status.vm_cpus is not None:
+            run.vm_cpus = status.vm_cpus
+            run.launched_at = run.launched_at or launched_at
         apply_backend_status(db, run, status)
         if run.status is RunStatus.QUEUED:
             transition(db, run.id, RunStatus.RUNNING)
@@ -425,6 +485,12 @@ class MonitorResult:
     events_seen: int  # parsed events across every tick of this monitor
     schema_mismatch: bool = False  # the header carried another schema version
     cancel_requested: bool = False  # the job row carried the cancel flag
+    stop_confirmed: bool = False  # a cancel came back, so the job is terminal
+
+    @property
+    def needs_stop(self) -> bool:
+        """Neither the exit nor a cancel confirmed the job down."""
+        return self.status.state != "exited" and not self.stop_confirmed
 
 
 async def monitor(
@@ -432,7 +498,9 @@ async def monitor(
     backend: ComputeBackend,
     console_offset: int = 0,
     events_offset: int = 0,
-    timing: Timing = REAL,
+    *,
+    timing: Timing,
+    meter: _MeterState,
 ) -> MonitorResult:
     """Poll the job to completion, tailing console and events, never writing a terminal.
 
@@ -443,7 +511,7 @@ async def monitor(
     once and gives it `timing.settled_exit_timeout` to exit.
 
     An `UnavailableError` is retried in place, even once the job has exited, so the
-    final drain is not dropped. Past `_MAX_CONSECUTIVE_MONITOR_ERRORS` in a row it
+    final drain is not dropped. Past `timing.max_monitor_errors` in a row it
     raises `_BackendUnreachableError`. The console drain is persisted before the events
     drain, so a transient events error never re-fetches it. An events header with
     another schema version stops the events drain for the rest of the run.
@@ -452,12 +520,14 @@ async def monitor(
     events_seen = 0
     events_stopped = False
     cancel_requested = False
+    stop_confirmed = False
     stop_deadline: float | None = None
-    last_usage: float | None = None
-    soft_warning = SoftWarning()
     while True:
         try:
             status = await backend.status(str(spec.run_id), str(spec.workdir))
+            if status.state == "exited":
+                # Stamped before the drains, so a drain retry never moves it later.
+                _commit_stop(spec, timing)
             console_text, console_offset = await _drain(
                 backend, spec, "console", console_offset
             )
@@ -472,11 +542,15 @@ async def monitor(
             # Any other `DomainError` (`NotFoundError` included) propagates, only an
             # `UnavailableError` is retried in place.
             consecutive_errors += 1
-            if consecutive_errors >= _MAX_CONSECUTIVE_MONITOR_ERRORS:
+            if consecutive_errors >= timing.max_monitor_errors:
                 raise _BackendUnreachableError from exc
             if stop_deadline is not None and timing.monotonic() >= stop_deadline:
                 return MonitorResult(
-                    status, events_seen, events_stopped, cancel_requested
+                    status,
+                    events_seen,
+                    events_stopped,
+                    cancel_requested,
+                    stop_confirmed,
                 )
             await timing.sleep(timing.monitor_interval)
             continue
@@ -500,10 +574,9 @@ async def monitor(
                 events_seen += parsed
                 events_stopped = events_stopped or mismatch
             apply_backend_status(db, run, status)
-            now = timing.monotonic()
-            if last_usage is None or now - last_usage >= _usage_interval(run, timing):
-                last_usage = now
-                await _meter_and_enforce(db, run, backend, spec, soft_warning)
+            await _meter_tick(
+                db, run, backend, spec, timing, meter, exited=status.state == "exited"
+            )
             db.commit()
 
         if (
@@ -511,12 +584,16 @@ async def monitor(
             and status.state != "exited"
             and stop_deadline is None
         ):
-            await _best_effort_cancel(spec, backend)
+            stop_confirmed = await _cancel_and_stamp(spec, backend, timing)
             stop_deadline = timing.monotonic() + timing.settled_exit_timeout
         if status.state == "exited":
-            return MonitorResult(status, events_seen, events_stopped, cancel_requested)
+            return MonitorResult(
+                status, events_seen, events_stopped, cancel_requested, stop_confirmed
+            )
         if stop_deadline is not None and timing.monotonic() >= stop_deadline:
-            return MonitorResult(status, events_seen, events_stopped, cancel_requested)
+            return MonitorResult(
+                status, events_seen, events_stopped, cancel_requested, stop_confirmed
+            )
         await timing.sleep(timing.monitor_interval)
 
 
@@ -527,18 +604,93 @@ def _usage_interval(run: Run, timing: Timing) -> float:
     return timing.usage_interval
 
 
-async def _meter_and_enforce(
+@dataclass
+class _MeterState:
+    """What one supervision remembers between meters."""
+
+    last_usage: float | None = None
+    soft_warning: SoftWarning = dataclasses.field(default_factory=SoftWarning)
+
+
+def vm_usage(run: Run, now: datetime) -> list[UsageSample]:
+    """The run VM's cumulative core-seconds over the row's span, empty without one.
+
+    A run already active at the upgrade that added the span has none, since adoption
+    never launches, so it stays unbilled until it ends. There is no fallback.
+    """
+    if run.vm_cpus is None or run.launched_at is None:
+        return []
+    end = min(run.stopped_at or now, now)
+    seconds = max(0.0, (end - run.launched_at).total_seconds())
+    return [
+        UsageSample(
+            job_id="vm",
+            unit="core_second",
+            quantity=run.vm_cpus * seconds,
+            watermark=seconds,
+        )
+    ]
+
+
+def _stamp_stop(db: Session, run: Run, timing: Timing) -> None:
+    """Record when the worker first saw a microVM run exited, first write wins."""
+    db.execute(
+        update(Run)
+        .where(Run.id == run.id, Run.vm_cpus.is_not(None))
+        .values(stopped_at=func.coalesce(Run.stopped_at, timing.now()))
+    )
+    db.refresh(run, ["stopped_at"])
+
+
+def _commit_stop(spec: RunSpec, timing: Timing) -> None:
+    """Stamp and commit the stop of a run in its own session."""
+    with new_session() as db:
+        run = db.get(Run, spec.run_id)
+        if run is None:
+            msg = f"run {spec.run_id} vanished mid-monitor"
+            raise RunNotFoundError(msg)
+        _stamp_stop(db, run, timing)
+        db.commit()
+
+
+async def _cancel_and_stamp(
+    spec: RunSpec, backend: ComputeBackend, timing: Timing
+) -> bool:
+    """Ask the job to stop, fixing the billing cutoff once the stop is confirmed."""
+    confirmed = await _best_effort_cancel(spec, backend)
+    if confirmed:
+        _commit_stop(spec, timing)
+    return confirmed
+
+
+async def _meter_tick(
     db: Session,
     run: Run,
     backend: ComputeBackend,
     spec: RunSpec,
-    soft_warning: SoftWarning,
+    timing: Timing,
+    meter: _MeterState,
+    *,
+    exited: bool,
 ) -> None:
-    """Meter and commit the usage, then cancel the owner's runs if overdrawn."""
-    await _record_usage(db, run, backend, spec)
+    """Stamp the stop of a run seen exited, then meter once per usage interval."""
+    if exited:
+        _stamp_stop(db, run, timing)
+    now = timing.monotonic()
+    if meter.last_usage is not None and (
+        now - meter.last_usage < _usage_interval(run, timing)
+    ):
+        return
+    meter.last_usage = now
+    await _record_usage(db, run, backend, spec, timing=timing)
     db.commit()
+    await _enforce_wallet(db, run, meter.soft_warning)
+
+
+async def _enforce_wallet(db: Session, run: Run, warning: SoftWarning) -> None:
+    """Settle the user's runs once a committed sample overdraws a hard wallet."""
     if settings.billing_enabled and run.user_id is not None:
-        for settled in enforce_wallet(db, run.user_id, soft_warning):
+        for settled in enforce_wallet(db, run.user_id, warning):
             await stop_job(settled.run_id)
             if settled.callback is not None:
                 send_pending(settled.callback)
@@ -550,15 +702,34 @@ async def _record_usage(
     backend: ComputeBackend,
     spec: RunSpec,
     *,
+    timing: Timing,
     final: bool = False,
-) -> None:
-    """Meter the job's cumulative usage into `db`, a backend error only logged."""
-    try:
-        samples = await backend.usage(str(spec.run_id), str(spec.workdir), final=final)
-    except Exception:
-        logger.warning("usage metering failed for run %s", spec.run_id, exc_info=True)
-        return
+) -> bool:
+    """Meter the job's cumulative usage into `db`, False when the backend could not
+    report it, the error logged.
+    """
+    if run_meter(run.backend) is Meter.COMPUTE:
+        try:
+            samples = await backend.usage(
+                str(spec.run_id), str(spec.workdir), final=final
+            )
+        except Exception:
+            logger.warning(
+                "usage metering failed for run %s", spec.run_id, exc_info=True
+            )
+            return False
+    else:
+        samples = vm_usage(run, timing.now())
     record_run_samples(db, run, samples)
+    return True
+
+
+def _hand_over_meter(db: Session, run_id: uuid.UUID) -> None:
+    """Open a `meter` job that retries the final sample until the backend reports it,
+    since the run settles terminal and nothing else meters it then. The caller commits.
+    """
+    jobs.enqueue(db, "meter", run_id, group_key=f"run:{run_id}", wake=True)
+    logger.warning("Run %s settles with its final usage sample missing", run_id)
 
 
 def _stop_requested(run_id: uuid.UUID) -> RuntimeError | None:
@@ -579,24 +750,43 @@ def _stop_requested(run_id: uuid.UUID) -> RuntimeError | None:
     return None
 
 
-async def _best_effort_cancel(spec: RunSpec, backend: ComputeBackend) -> None:
-    """Ask the backend to stop the job, swallowing (and logging) failure."""
+async def _best_effort_cancel(spec: RunSpec, backend: ComputeBackend) -> bool:
+    """Ask the backend to stop the job, False when the stop is unconfirmed, the failure
+    logged.
+
+    True when the cancel came back, which `ComputeBackend.cancel` does only once the
+    job is terminal, and a job the backend does not know is not running either.
+    """
     try:
         await backend.cancel(str(spec.run_id), str(spec.workdir))
+    except NotFoundError:
+        return True
     except DomainError:
         logger.warning(
             "Best-effort cancel failed for run %s", spec.run_id, exc_info=True
         )
+        return False
+    return True
+
+
+def _hand_over_stop(db: Session, run_id: uuid.UUID) -> None:
+    """Open a `stop` job that retries the cancel and meters the job until it ends,
+    since the run settles terminal and nothing else watches it then. The caller
+    commits, in the transaction of the final sample, so no stop attempt samples
+    against a total that sample has yet to raise.
+    """
+    jobs.enqueue(db, "stop", run_id, group_key=f"run:{run_id}", wake=True)
+    logger.warning("Run %s settles with its job unconfirmed stopped", run_id)
 
 
 class _Ending(Enum):
     """How an ending is carried out."""
 
     SETTLE = auto()
-    # The worker is stopping, so no cancel, pull or terminal write and the job stays
-    # live for the adopter.
+    # The worker is stopping, so no cancel, output settling or terminal write and the
+    # job stays live for the adopter.
     SKIP_RELEASED = auto()
-    # A fresh run settled before launch created anything to stop or pull.
+    # A fresh run settled before launch created anything to stop or settle.
     SKIP_NOTHING_CREATED = auto()
 
 
@@ -615,21 +805,24 @@ class _Outcome:
     status: RunStatus  # target of the run's one terminal transition
     exit_code: int | None = None
     reason: str | None = None
-    stop_job: bool = False  # the job may still be live, so cancel it before the pull
+    stop_job: bool = (
+        False  # the job may still be live, so cancel it before its outputs settle
+    )
     from_job: bool = False  # backend-reported, so `started_at` is backfilled
     ending: _Ending = _Ending.SETTLE
     reraise: bool = False  # the caught exception propagates once the row is settled
     # A push could have happened (a fresh run reached `launch`, or the job was
-    # adopted), so the outputs are pulled back.
-    pull: bool = True
+    # adopted), so its outputs are settled.
+    settle_outputs: bool = True
     # Set only for a job-reported ending.
     telemetry_missing: bool | None = None
 
     @classmethod
     def for_job(cls, result: MonitorResult) -> _Outcome:
-        """The outcome for a job that has exited."""
+        """The outcome for a job that has exited, or that a stop request gave up on
+        without the job confirmed down, which then still needs a stop."""
         if result.cancel_requested:
-            return cls(RunStatus.CANCELLED)
+            return cls(RunStatus.CANCELLED, stop_job=result.needs_stop)
         status = result.status
         missing = result.events_seen == 0 or result.schema_mismatch
         if status.exit_code == 0:
@@ -638,6 +831,7 @@ class _Outcome:
                 exit_code=0,
                 from_job=True,
                 telemetry_missing=missing,
+                stop_job=result.needs_stop,
             )
         if status.exit_code is not None:
             reason = status.reason or REASON_NONZERO_EXIT.format(code=status.exit_code)
@@ -647,12 +841,14 @@ class _Outcome:
                 reason=reason,
                 from_job=True,
                 telemetry_missing=missing,
+                stop_job=result.needs_stop,
             )
         return cls(
             RunStatus.FAILED,
             reason=REASON_PROCESS_DIED,
             from_job=True,
             telemetry_missing=missing,
+            stop_job=result.needs_stop,
         )
 
 
@@ -677,7 +873,7 @@ def _outcome_for(exc: BaseException, *, phase: _Phase, adoption: bool) -> _Outco
     return replace(
         _ending_for(exc, phase=phase, adoption=adoption),
         reraise=not swallowed,
-        pull=pushable,
+        settle_outputs=pushable,
     )
 
 
@@ -701,7 +897,10 @@ def _ending_for(  # noqa: PLR0911 one flat mapping table, one return per ending
     if isinstance(exc, NotFoundError):
         return _Outcome(RunStatus.CRASHED, reason=REASON_JOB_UNKNOWN)
     if isinstance(exc, _BackendUnreachableError):
-        return _Outcome(RunStatus.CRASHED, reason=REASON_BACKEND_UNREACHABLE)
+        # The epilogue cancels before it stamps, so a host still down leaves no cutoff.
+        return _Outcome(
+            RunStatus.CRASHED, reason=REASON_BACKEND_UNREACHABLE, stop_job=True
+        )
     stop_job = may_be_live
     if not isinstance(exc, Exception):
         return _Outcome(RunStatus.CANCELLED, stop_job=stop_job)
@@ -739,27 +938,13 @@ def _convert_outputs(spec: RunSpec) -> None:
         )
 
 
-async def _write_manifest(spec: RunSpec, backend: ComputeBackend) -> None:
-    """Index the backend's mirror and record it in the project's manifest.
-
-    Best effort: a failure is logged and the run settles the same.
-    """
-    try:
-        await index_source(
-            backend,
-            spec.workdir,
-            spec.backend_name,
-            str(spec.run_id),
-            settings.files_index_hash_budget,
-        )
-    except Exception:
-        logger.warning("Indexing run %s's files failed", spec.run_id, exc_info=True)
-
-
-async def _deliver_proposal(spec: RunSpec, backend: ComputeBackend) -> ProposalState:
+async def _deliver_proposal(
+    spec: RunSpec, backend: ComputeBackend
+) -> ProposalState | Literal["held"]:
     """Deliver the site's proposal and settle the hub's view of a delivered one.
 
-    Any error reads as pending, so the `proposal` job retries it.
+    Any error reads as pending, so the `proposal` job retries it. A delivered proposal
+    whose sync is held reads as held, so the `proposal` job settles it later.
     """
     try:
         state = await backend.deliver_proposal(str(spec.run_id), str(spec.workdir))
@@ -770,7 +955,8 @@ async def _deliver_proposal(spec: RunSpec, backend: ComputeBackend) -> ProposalS
         return "pending"
     if state == "delivered":
         try:
-            await asyncio.to_thread(settle_run_version, spec.run_id)
+            if not await asyncio.to_thread(settle_run_version, spec.run_id):
+                return "held"
         except Exception:
             logger.warning(
                 "Settling run %s's version failed", spec.run_id, exc_info=True
@@ -778,54 +964,23 @@ async def _deliver_proposal(spec: RunSpec, backend: ComputeBackend) -> ProposalS
     return state
 
 
-async def _pull(
-    spec: RunSpec, backend: ComputeBackend, outcome: _Outcome
-) -> tuple[_Outcome, list[str] | None, str | None]:
-    """Collect, index and convert a run's outputs, returning the outcome a pull failure
-    amends, the skipped paths and the failure."""
-    pull_failure: str | None = None
-    skipped_paths: list[str] | None = None
-    try:
-        collect_result = await backend.collect(
-            str(spec.run_id), str(spec.workdir), spec.pull
-        )
-        skipped_paths = collect_result.skipped_paths
-    except DomainError as exc:
-        logger.warning("Pull failed for run %s", spec.run_id, exc_info=True)
-        pull_failure = f"pull failed: {exc.detail}"
-        if outcome.status is RunStatus.COMPLETED:
-            outcome = replace(outcome, status=RunStatus.FAILED, reason=pull_failure)
-        else:
-            reason = (
-                f"{outcome.reason}; {pull_failure}" if outcome.reason else pull_failure
-            )
-            outcome = replace(outcome, reason=reason)
-    if not backend.shares_storage:
-        await _write_manifest(spec, backend)
-    await asyncio.to_thread(_convert_outputs, spec)
-    return outcome, skipped_paths, pull_failure
-
-
 async def finalize(
     spec: RunSpec, backend: ComputeBackend, outcome: _Outcome
 ) -> RunStatus | None:
-    """Pull the run's outputs back, then write the terminal and fire the callback.
+    """Settle the run's outputs, then write the terminal and fire the callback.
 
     The one terminal writer of the run body, through a guarded `transition` so only the
     winner's callback fires. Returns the row's settled status, None if it vanished.
 
-    `backend.collect` runs first whenever `outcome.pull` is set, the run staying RUNNING
-    until it returns. A `DomainError` from it turns a COMPLETED run FAILED and is
-    appended to any other status's reason. Anything else propagates with no terminal
-    write, leaving the row RUNNING for the adopting worker.
+    Whenever `outcome.settle_outputs` is set the run stays RUNNING while its outputs
+    settle: a store-mode run delivers its site's proposal, any other converts the
+    networks in the hub workdir.
     """
-    pull_failure: str | None = None
-    skipped_paths: list[str] | None = None
-    proposal: ProposalState | None = None
-    if outcome.pull and spec.store_mode:
+    proposal: ProposalState | Literal["held"] | None = None
+    if outcome.settle_outputs and spec.store_mode:
         proposal = await _deliver_proposal(spec, backend)
-    elif outcome.pull:
-        outcome, skipped_paths, pull_failure = await _pull(spec, backend, outcome)
+    elif outcome.settle_outputs:
+        await asyncio.to_thread(_convert_outputs, spec)
 
     with stop_deferred():
         with new_session() as db:
@@ -839,9 +994,10 @@ async def finalize(
                 reason=outcome.reason,
                 exit_code=outcome.exit_code,
                 backfill_started=outcome.from_job,
+                # A pending proposal or a held sync leaves the run's networks off the
+                # hub, so the `proposal` job settles the study once they land.
+                settle=proposal not in ("pending", "held"),
             )
-            if skipped_paths is not None:
-                run.skipped_paths = skipped_paths
             if (
                 outcome.telemetry_missing is not None
                 and run.status is not RunStatus.CANCELLED
@@ -851,8 +1007,9 @@ async def finalize(
             # changed all the same.
             if not spec.store_mode:
                 request_publish(db, run.project_id, cause="run", run_id=spec.run_id)
-            elif proposal == "pending":
-                run.published = False
+            elif proposal in ("pending", "held"):
+                if proposal == "pending":
+                    run.published = False
                 jobs.enqueue(
                     db,
                     "proposal",
@@ -863,34 +1020,71 @@ async def finalize(
             db.commit()
             settled = run.status
             pending = won.callback if won else None
-        if pull_failure is not None and won is None:
-            logger.warning(
-                "Run %s was settled elsewhere; its %s", spec.run_id, pull_failure
-            )
         send_pending(pending)
         _gate.settled = True
+    if settings.store_bucket_enabled:
+        await _store_log(spec)
     return settled
 
 
-async def _epilogue(
-    spec: RunSpec, backend: ComputeBackend, outcome: _Outcome
-) -> RunStatus | None:
-    """Carry out an ending by stopping the job if needed, pulling and writing the
-    terminal.
+async def _store_log(spec: RunSpec) -> None:
+    """Keep the console log in the bucket; a failure leaves the run as it is."""
+    try:
+        await asyncio.to_thread(store_run_log, spec.run_id)
+    except Exception:
+        logger.warning(
+            "Run %s: storing its console log failed", spec.run_id, exc_info=True
+        )
 
-    The stop runs before the pull since `ComputeBackend.cancel` blocks until the job is
-    terminal.
+
+async def _epilogue(
+    spec: RunSpec,
+    backend: ComputeBackend,
+    outcome: _Outcome,
+    timing: Timing,
+) -> RunStatus | None:
+    """Carry out an ending by stopping the job if needed, settling outputs and writing
+    the terminal.
+
+    The stop runs before outputs settle since `ComputeBackend.cancel` blocks until the
+    job is terminal.
     """
     if outcome.ending is not _Ending.SETTLE:
         return None
-    if outcome.stop_job:
-        await _best_effort_cancel(spec, backend)
-    # Before `finalize`, whose pull and teardown outlive what the final sample reads.
+    stopped = not outcome.stop_job or await _best_effort_cancel(spec, backend)
+    sampled = True
+    # Before `finalize`, whose output settling and teardown outlive what the final
+    # sample reads.
     with new_session() as db:
         run = db.get(Run, spec.run_id)
         if run is not None:
-            await _record_usage(db, run, backend, spec, final=True)
-            db.commit()
+            # A failed cancel leaves the VM unconfirmed down, so the final sample
+            # meters up to now without a cutoff an adopter could not move.
+            if stopped:
+                _stamp_stop(db, run, timing)
+            try:
+                sampled = await _record_usage(
+                    db,
+                    run,
+                    backend,
+                    spec,
+                    timing=timing,
+                    final=True,
+                )
+            except (WorkerStopping, asyncio.CancelledError):
+                # SIGTERM surfaces as CancelledError, and a row settled elsewhere is
+                # skipped on adoption, so the stop job must commit first.
+                if not stopped:
+                    db.rollback()
+                    with stop_deferred():
+                        _hand_over_stop(db, spec.run_id)
+                        db.commit()
+                raise
+        if not stopped:
+            _hand_over_stop(db, spec.run_id)
+        elif not sampled:
+            _hand_over_meter(db, spec.run_id)
+        db.commit()
         if outcome.status is RunStatus.CANCELLED and outcome.reason is None:
             job = jobs.open_job(db, "run", spec.run_id)
             if job is not None and job.cancel_reason is not None:
@@ -911,6 +1105,7 @@ async def _supervise(
     """
     phase = _Phase.MONITOR if adoption else _Phase.PREPARE
     exc: BaseException | None = None
+    meter = _MeterState()
     spec = dataclasses.replace(
         spec, store_mode=_store_mode(shares_storage=backend.shares_storage)
     )
@@ -922,21 +1117,24 @@ async def _supervise(
                 console_offset=storage.console_size(spec.run_id),
                 events_offset=0,
                 timing=timing,
+                meter=meter,
             )
         else:
             prepare(spec)
             if (stop := _stop_requested(spec.run_id)) is not None:
                 raise stop  # noqa: TRY301 caught just below, mapped by `_outcome_for`
             phase = _Phase.LAUNCH
-            spec = dataclasses.replace(spec, store_token=_mint_store_token(spec))
+            spec = dataclasses.replace(
+                spec, store_token=await _mint_store_token(spec, backend)
+            )
             await launch(spec, backend, timing)
             phase = _Phase.MONITOR
-            result = await monitor(spec, backend, timing=timing)
+            result = await monitor(spec, backend, timing=timing, meter=meter)
         outcome = _Outcome.for_job(result)
     except BaseException as caught:  # noqa: BLE001 the ending is computed and re-raised below, after the epilogue
         exc = _convert_stop(caught)
         outcome = _outcome_for(exc, phase=phase, adoption=adoption)
-    settled = await _epilogue(spec, backend, outcome)
+    settled = await _epilogue(spec, backend, outcome, timing)
 
     if exc is not None:
         if outcome.reraise:
@@ -1040,7 +1238,7 @@ def _restore_workdir(run_id: uuid.UUID, *, eager: bool, store_mode: bool) -> boo
                 db.commit()
 
     try:
-        if store_mode and unpublished:
+        if store_mode and (unpublished or not settings.store_bucket_enabled):
             # So agent edits and uploads reach the version the cluster materialises.
             publish_project(project_id)
         ensure_current(project_id, progress=progress, own_run=run_id, eager=eager)

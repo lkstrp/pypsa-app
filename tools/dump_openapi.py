@@ -31,6 +31,11 @@ _backends_file.write_text("backends: []\n")
 # Placeholder values, nothing connects while reading the schema.
 _SERVER = Settings(
     mode="server",
+    base_url="https://app.example.invalid",
+    file_host_url="https://usercontent.example.net",
+    file_host_keys=[
+        {"kid": "dummy", "secret": "dummy-spec-dump-secret-0123456789abcdef"}
+    ],
     database_url="postgresql://dummy:dummy@localhost:5432/dummy",
     redis_url="redis://localhost:6379/0",
     backends_file=str(_backends_file),

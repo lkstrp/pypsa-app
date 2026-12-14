@@ -265,7 +265,6 @@ async def test_run_config_passes_the_route_kwargs(
         "configfile": "config.yaml",
         "targets": None,
         "snakemake_args": None,
-        "pull": None,
         "backend": None,
     }
 
@@ -508,7 +507,7 @@ async def test_create_chart_emits_chart_event(
     route = stub_service(
         monkeypatch,
         charts_tools,
-        "render_chart_request",
+        "render_chart_written",
         returns=ChartRenderResponse.model_construct(
             definition=StatisticsChart.model_validate(definition),
             spec=None,

@@ -42,3 +42,15 @@ export type LayerHover =
       total: HoverValue
       slices: { item: LegendItem; value: HoverValue }[]
     }
+  | {
+      /** A network layer's bus, by its row in the payload's locations. */
+      kind: "bus"
+      name: string
+      index: number
+    }
+  | {
+      /** A network layer's branch, by its row in the payload's edges. */
+      kind: "edge"
+      name: string
+      index: number
+    }

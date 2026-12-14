@@ -1,23 +1,21 @@
 """A full-year hourly record for the statistics scale gate.
 
-`scripts/seed-networks/eur-validation-run.nc` is a solved PyPSA-Eur network on
-24 snapshots, each weighing 365 h. The scale record tiles it to 8760 hourly
-snapshots with unit weightings and no noise, so every series is its 24-step
-pattern repeated 365 times: about 280M series cells, the size of a real
-full-resolution record. Nothing is solved, the tiled outputs are the seed's
-own.
+The `eur-validation-run` network, pinned in `tests/fixtures/networks/remote.toml`, is a
+solved PyPSA-Eur network on 24 snapshots, each weighing 365 h. The scale record
+tiles it to 8760 hourly snapshots with unit weightings and no noise, so every
+series is its 24-step pattern repeated 365 times: about 280M series cells, the
+size of a real full-resolution record. Nothing is solved, the tiled
+outputs are the seed's own.
 
 Writing the record takes minutes, so `scale_record` builds it once into a cache
-directory keyed on the seed file's hash, `pypsa.__version__` and the datarecord
+directory keyed on the seed's pinned hash, `pypsa.__version__` and the datarecord
 build: a repeat run reuses it, and a new seed or version builds a fresh one.
 """
 
 from __future__ import annotations
 
-import hashlib
 import json
 from importlib.metadata import distribution, version
-from pathlib import Path
 from typing import TYPE_CHECKING
 
 import numpy as np
@@ -25,25 +23,23 @@ import pandas as pd
 import pypsa
 
 from tests.recordstats.networks import exportable, write_record_dir
+from tests.support.remote_networks import pinned_sha256, remote_network
 
 if TYPE_CHECKING:
+    from pathlib import Path
+
     import pytest
 
 __all__ = [
-    "SCALE_SEED",
     "SCALE_SNAPSHOTS",
+    "SEED_KEY",
     "build_scale_network",
     "scale_key",
     "scale_record",
     "scale_record_fixture",
 ]
 
-SCALE_SEED = (
-    Path(__file__).resolve().parents[2]
-    / "scripts"
-    / "seed-networks"
-    / "eur-validation-run.nc"
-)
+SEED_KEY = "eur-validation-run"
 SCALE_SNAPSHOTS = 8760
 # Bump when the tiling below changes what it writes, so old caches are not reused.
 _LAYOUT = "tile-hourly-unit-weights-v1"
@@ -66,14 +62,14 @@ def _datarecord_build() -> str:
 
 def scale_key() -> str:
     """The cache key: the seed's hash, pypsa and datarecord builds, the layout."""
-    digest = hashlib.sha256(SCALE_SEED.read_bytes()).hexdigest()[:16]
+    digest = pinned_sha256(SEED_KEY)[:16]
     pypsa_version = pypsa.__version__.replace("+", "-")
     return f"{digest}-{pypsa_version}-datarecord{_datarecord_build()}-{_LAYOUT}"
 
 
 def build_scale_network() -> pypsa.Network:
     """The seed network tiled to `SCALE_SNAPSHOTS` hourly snapshots, weights 1."""
-    network = pypsa.Network(str(SCALE_SEED))
+    network = pypsa.Network(str(remote_network(SEED_KEY)))
     steps = len(network.snapshots)
     index = pd.date_range(
         "2013-01-01", periods=SCALE_SNAPSHOTS, freq="h", name="snapshot"

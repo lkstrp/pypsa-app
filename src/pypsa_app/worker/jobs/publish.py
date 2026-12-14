@@ -16,8 +16,10 @@ from sqlalchemy import func, select
 from pypsa_app.backend import jobs
 from pypsa_app.backend.database import new_session
 from pypsa_app.backend.models import Project, StorePublishRequest
-from pypsa_app.backend.services.projects.publish import publish_project
-from pypsa_app.backend.services.runs.live import live_run
+from pypsa_app.backend.services.projects.publish import (
+    publish_project,
+    publish_waits_for_run,
+)
 
 if TYPE_CHECKING:
     import uuid
@@ -44,12 +46,13 @@ def _settled(project_id: uuid.UUID) -> bool:
 
 def _waiting_for_live_run(project_id: uuid.UUID) -> bool:
     """Snooze, open and unclaimed, while a run is live or queued, so the job neither
-    starves the run nor strands requests."""
+    starves the run nor strands requests. A queued run an open proposal job holds back
+    does not count: the proposal waits for this publish."""
     with new_session() as db:
         project = db.scalar(
             select(Project).where(Project.id == project_id).with_for_update()
         )
-        waiting = project is not None and live_run(db, project) is not None
+        waiting = project is not None and publish_waits_for_run(db, project)
         db.rollback()
         return waiting
 
@@ -59,7 +62,21 @@ def _loop(project_id: uuid.UUID) -> bool:
     while True:
         if _waiting_for_live_run(project_id):
             return False
-        publish_project(project_id)
+        result = publish_project(project_id)
+        if result.conflicts:
+            logger.warning(
+                "Publish of project %s merged %d path(s) changed by both sides: %s",
+                project_id,
+                len(result.conflicts),
+                ", ".join(result.conflicts),
+            )
+        if result.skipped:
+            logger.warning(
+                "Publish of project %s skipped %d path(s): %s",
+                project_id,
+                len(result.skipped),
+                ", ".join(f"{s.path} ({s.reason})" for s in result.skipped),
+            )
         if _settled(project_id):
             return True
 

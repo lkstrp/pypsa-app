@@ -23,10 +23,17 @@ from runner.exechost.settings import ExecHostSettings, VmSettings
 ROOT = Path(__file__).parent.parent
 logger = logging.getLogger(__name__)
 
+# Fields rendered commented even though their example is a value: it is a
+# placeholder the operator must replace (a weak one is refused at boot).
+ALWAYS_COMMENTED = frozenset({"file_host_keys"})
+
 # Fields rendered uncommented with this fixed value instead of the code
 # default, so the generated env example actually boots server mode.
 SERVER_TEMPLATE: dict[str, str] = {
     "mode": "server",
+    "app_port": "8000",
+    "base_url": "https://pypsa.example.com",
+    "file_host_url": "https://pypsa-usercontent.example.net",
     "data_dir": "/var/lib/pypsa-app",
     "database_url": "postgresql://pypsa_app:changeme@localhost:5432/pypsa_app",
     "redis_url": "redis://localhost:6379/0",
@@ -40,9 +47,6 @@ DOCKER_VARS = """
 # Docker Compose
 # --------------
 # These variables are only used by Docker Compose, not by the Python application.
-
-# Application port
-APP_PORT=8000
 
 # PostgreSQL settings (used by postgres container and to build DATABASE_URL)
 POSTGRES_DB=pypsa_app
@@ -89,7 +93,7 @@ def default_for_docs(field: FieldInfo) -> str | None:
 def is_commented(field: FieldInfo) -> bool:
     dep = get_extra(field, "depends_on")
     if not dep:
-        return field.default is None
+        return default_for_env(field) is None
     dep_field = Settings.model_fields.get(dep)
     return dep_field and dep_field.default in (None, False)
 
@@ -133,7 +137,8 @@ def render_env_field(
         val = format_val(default_for_env(field))
         if val is None:
             val = get_extra(field, "example")
-        prefix = "# " if (force_commented or is_commented(field)) else ""
+        commented = force_commented or is_commented(field)
+        prefix = "# " if commented or field_name in ALWAYS_COMMENTED else ""
     lines += [f"{prefix}{env_name}={val or ''}", ""]
 
 

@@ -13,7 +13,7 @@ from uuid import uuid4
 import httpx
 import pytest
 
-from tests.integration.helpers import BOOTSTRAP_USER
+from tests.integration.helpers import BOOTSTRAP_USER, find_user_id
 
 # For the throwaway accounts this file creates. Clears the server's 8-character
 # floor, and is deliberately not the bootstrap admin's.
@@ -73,10 +73,7 @@ def test_register_creates_a_pending_user_that_cannot_log_in(
 
     registered = anon.post("/api/v1/auth/register", json=credentials)
     assert registered.status_code == 201, registered.text
-    assert registered.json()["username"] == credentials["username"]
-    # Role and status are independent, self-registration only affects status.
-    assert registered.json()["role"] == "member"
-    assert registered.json()["status"] == "pending"
+    assert registered.json() == {"outcome": "pending"}
 
     # Correct credentials, but the account still awaits an admin. 403, not 401,
     # because the account is real and the caller proved it owns it.
@@ -99,7 +96,7 @@ def test_approve_then_disable_then_enable_gate_login(
     }
     registered = anon.post("/api/v1/auth/register", json=credentials)
     assert registered.status_code == 201, registered.text
-    user_id = registered.json()["id"]
+    user_id = find_user_id(api, credentials["email"])
 
     def _login() -> httpx.Response:
         return anon.post(

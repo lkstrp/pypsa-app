@@ -24,6 +24,7 @@ from pypsa_app.backend.models import BackendType, ComputeBackendRow
 from pypsa_app.backend.services.runs.compute import (
     BackendBusyError,
     ProposalState,
+    adapter,
     compute_backend_for,
 )
 from pypsa_app.backend.services.runs.compute.adapter import (
@@ -293,6 +294,33 @@ async def test_a_host_reporting_a_weaker_runtime_gets_no_work() -> None:
     assert set(seen) == {"GET /health"}
 
 
+async def test_health_reports_a_runtime_mismatch_as_degraded_with_transport_up() -> (
+    None
+):
+    def _host(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200, json={"status": "ok", "transport": True, "runtime": "unsafe-process"}
+        )
+
+    client = ExecHostClient(
+        "http://exec-host:8000",
+        "s" * 16,
+        transport=httpx.MockTransport(_host),
+        expected_runtime="microvm",
+    )
+    backend = ComputeAdapter(client)
+
+    try:
+        health = await backend.health()
+    finally:
+        await backend.stop()
+
+    assert health.status == "degraded"
+    assert health.transport is True
+    assert health.detail
+    assert "microvm" in health.detail
+
+
 async def test_client_raised_runner_busy_error_surfaces_as_a_503_compute_error() -> (
     None
 ):
@@ -496,3 +524,55 @@ async def test_deliver_proposal_asks_the_mirror_and_a_hub_run_has_none() -> None
     hub = ComputeAdapter(shell)
     hub._started = True
     assert await hub.deliver_proposal(JOB_ID, WORKDIR) == "none"
+
+
+async def test_a_runtime_mismatch_still_lets_a_fresh_adapter_cancel() -> None:
+    seen: list[str] = []
+    health = {"status": "ok", "transport": True, "runtime": "unsafe-process"}
+
+    def _host(request: httpx.Request) -> httpx.Response:
+        seen.append(f"{request.method} {request.url.path}")
+        if request.url.path == "/health":
+            return httpx.Response(200, json=health)
+        return httpx.Response(
+            200,
+            json={
+                "job_id": JOB_ID,
+                "state": "exited",
+                "reason": "cancelled",
+                "workdir": WORKDIR,
+            },
+        )
+
+    client = ExecHostClient(
+        "http://exec-host:8000",
+        "s" * 16,
+        transport=httpx.MockTransport(_host),
+        expected_runtime="microvm",
+    )
+    backend = ComputeAdapter(client)
+
+    try:
+        status = await backend.cancel(JOB_ID, WORKDIR)
+    finally:
+        await backend.stop()
+    assert f"POST /jobs/{JOB_ID}/cancel" in seen
+    assert status.job_id == JOB_ID
+    assert status.state == "exited"
+    assert status.reason == "cancelled"
+
+
+def test_a_pulled_proposal_carries_its_held_paths() -> None:
+    document = {
+        "base_version": 1,
+        "bundle_hash": None,
+        "refs_digest": None,
+        "origin_url": None,
+        "pinned_ref": None,
+        "run_id": "00000000-0000-0000-0000-000000000001",
+        "project_id": "00000000-0000-0000-0000-000000000002",
+        "files": [],
+        "held": ["d/empty"],
+    }
+
+    assert adapter._pulled_body(document).held == ["d/empty"]

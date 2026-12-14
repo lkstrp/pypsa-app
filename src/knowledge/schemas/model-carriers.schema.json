@@ -2,7 +2,7 @@
   "$defs": {
     "BoundaryRung": {
       "additionalProperties": false,
-      "description": "A variant of a carrier and the rung of the ladder it sits on.",
+      "description": "A variant of a carrier and the rung of the ladder it sits on.\n\nThe entry's content is data where it can be: `config` is the change of a\nconfig rung (dotted key to value; `<name>` marks a value the user sets, a\n`<year>` key segment the run's horizon), `edit` the file and place of an\nedit rung (one place or several), and `nearest` the route that does run for\na variant out of reach. An edit entry may carry the config that goes with\nits edits; a bundle cites those keys at a config rung of the same card.",
       "properties": {
         "variant": {
           "title": "Variant",
@@ -23,6 +23,42 @@
         "note": {
           "default": "",
           "title": "Note",
+          "type": "string"
+        },
+        "config": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Config"
+        },
+        "edit": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/EditPlace"
+            },
+            {
+              "items": {
+                "$ref": "#/$defs/EditPlace"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Edit"
+        },
+        "nearest": {
+          "default": "",
+          "title": "Nearest",
           "type": "string"
         }
       },
@@ -66,6 +102,26 @@
         "check"
       ],
       "title": "CarrierAssert",
+      "type": "object"
+    },
+    "EditPlace": {
+      "additionalProperties": false,
+      "description": "The workflow file an edit entry changes, and the place in it.",
+      "properties": {
+        "file": {
+          "title": "File",
+          "type": "string"
+        },
+        "place": {
+          "default": "",
+          "title": "Place",
+          "type": "string"
+        }
+      },
+      "required": [
+        "file"
+      ],
+      "title": "EditPlace",
       "type": "object"
     },
     "Lever": {
@@ -120,8 +176,20 @@
     }
   },
   "additionalProperties": false,
-  "description": "A carrier as it applies to one model: the frontmatter of a model card.",
+  "description": "A carrier as it applies to one model: the frontmatter of a model card.\n\n`part_of` makes the model card a pointer: the model covers this carrier in\nanother carrier's card, whose section and text the composed card carries.\nA pointer has no other field and no body.",
   "properties": {
+    "part_of": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Part Of"
+    },
     "out_of_box": {
       "$ref": "#/$defs/OutOfBox",
       "default": {

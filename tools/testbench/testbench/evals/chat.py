@@ -10,12 +10,14 @@ a workflow; these interviews never run anything.
 
 from __future__ import annotations
 
+import asyncio
 import time
 from typing import TYPE_CHECKING
 
 from testbench.client import TokenTotals
 from testbench.evals.base import BaseInterview, elapsed, over_budget
 from testbench.evals.sim import build_persona, is_done
+from testbench.networks import fetch_network, load_pins
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -62,6 +64,11 @@ class ChatInterview(BaseInterview):
         if self.persona.network is None:
             msg = "network persona without a file"
             raise ValueError(msg)
+        pin = load_pins(self.network_root).get(self.persona.network)
+        if pin is not None:
+            return fetch_network(
+                self.persona.network, pin, self.config.data_dir / "networks"
+            )
         path = self.network_root / self.persona.network
         if not path.is_file():
             msg = f"network file not found: {path}"
@@ -80,7 +87,7 @@ class ChatInterview(BaseInterview):
         try:
             project_id = await self._ensure_project(workflow=False)
             if self.persona.kind == "network":
-                path = self._network_path()
+                path = await asyncio.to_thread(self._network_path)
                 self.log(f"uploading {path.name}")
                 entry = await self.client.upload_network(project_id, path)
                 await self.client.wait_network(project_id, entry["name"])

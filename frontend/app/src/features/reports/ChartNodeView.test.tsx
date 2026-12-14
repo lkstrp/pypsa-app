@@ -30,7 +30,6 @@ const init = vi.fn(() => ({
   getDom: vi.fn(),
 }))
 vi.mock("echarts", () => ({ init, registerMap: vi.fn() }))
-vi.mock("@/features/map/MapDialog", () => ({ default: () => null }))
 
 let http: FetchStub
 
@@ -67,26 +66,12 @@ function mount(
   return editor
 }
 
-describe("ChartNodeView map actions", () => {
+describe("ChartNodeView geo chart", () => {
   const GRID: ChartRenderResponse = { ...fixture("grid.cells"), directive: DIRECTIVE }
 
-  it("shows Open on map and Add to map for an input payload in a named report", async () => {
+  it("renders an input payload inline with no map actions", async () => {
     http.route("/api/v1/charts/render", GRID)
     routeProject(http, { ...PROJECT_RECORD, id: PROJECT })
-    mount(DIRECTIVE, () => "Q3")
-    expect(await screen.findByRole("button", { name: "Open on map" })).toBeInTheDocument()
-    expect(screen.getByRole("button", { name: "Add to map" })).toBeInTheDocument()
-  })
-
-  it("shows only Open on map when the report has no name to caption with", async () => {
-    http.route("/api/v1/charts/render", GRID)
-    mount(DIRECTIVE)
-    expect(await screen.findByRole("button", { name: "Open on map" })).toBeInTheDocument()
-    expect(screen.queryByRole("button", { name: "Add to map" })).not.toBeInTheDocument()
-  })
-
-  it("shows neither for a statistics payload", async () => {
-    http.route("/api/v1/charts/render", RENDERED)
     mount(DIRECTIVE, () => "Q3")
     await screen.findByRole("button", { name: "Edit directive" })
     expect(screen.queryByRole("button", { name: "Open on map" })).not.toBeInTheDocument()

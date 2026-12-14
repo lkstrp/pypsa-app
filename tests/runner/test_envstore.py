@@ -284,6 +284,33 @@ async def test_edited_manifest_installs_again(
     assert len(ex.calls) == 2
 
 
+async def test_ready_removed_after_the_fast_path_check_installs_again(
+    tmp_path: Path, layout: PixiLayout, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    a = _project(tmp_path, "a")
+    ex = RecordingExecutor()
+    store = EnvStore(layout, ex)
+    first = await store.ensure_env(str(a))
+    ready = tmp_path / "pixi" / "envs" / first.hash / ENV_READY_FILE
+    real_touch = envstore._touch_ready
+    removed: list[bool] = []
+
+    def touch_then_prune(path: Path) -> None:
+        real_touch(path)
+        if not removed:
+            removed.append(True)
+            path.unlink()  # a sweep removes the env right after the fast-path check
+
+    monkeypatch.setattr(envstore, "_touch_ready", touch_then_prune)
+
+    second = await store.ensure_env(str(a))
+
+    assert removed
+    assert ready.exists()
+    assert len(ex.calls) == 2
+    assert second.hash == first.hash
+
+
 async def test_real_project_pixi_dir_is_removed(
     tmp_path: Path, layout: PixiLayout
 ) -> None:

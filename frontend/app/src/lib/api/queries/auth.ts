@@ -4,7 +4,14 @@
  */
 import { queryOptions, useMutation, useQuery } from "@tanstack/react-query"
 import { api, unwrap, unwrapVoid } from "../client"
-import type { LoginRequest, RegisterRequest, SetupRequest, UserResponse } from "../types"
+import type {
+  LoginRequest,
+  RegisterRequest,
+  ResendVerificationRequest,
+  SetupRequest,
+  UserResponse,
+  VerifyRequest,
+} from "../types"
 import { showApiError, type ReadOptions } from "./shared"
 
 export const authKeys = {
@@ -77,6 +84,22 @@ export function useRegister() {
   return useMutation({
     mutationFn: async (body: RegisterRequest) =>
       unwrap(await api.POST("/api/v1/auth/register", { body })),
+  })
+}
+
+/** Confirm the email address with the token from the link; no session opens. */
+export function useVerifySignup() {
+  return useMutation({
+    mutationFn: async (body: VerifyRequest) =>
+      unwrap(await api.POST("/api/v1/auth/verify", { body })),
+  })
+}
+
+/** Ask for a fresh verification link; the answer is the same whether or not a sign-up waits. */
+export function useResendVerification() {
+  return useMutation({
+    mutationFn: async (body: ResendVerificationRequest) =>
+      unwrap(await api.POST("/api/v1/auth/verify/resend", { body })),
   })
 }
 

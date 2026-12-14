@@ -19,6 +19,7 @@ from pypsa_app.backend.schemas.chart_inputs import (
     GeometryQuery,
     GridData,
     GridQuery,
+    MapContext,
     ProjectPath,
     TableQuery,
     normalized_path,
@@ -113,7 +114,9 @@ class DispatchQuery(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     carrier: str | None = Field(
-        default=None, description="The carrier to draw; the source picks one if unset."
+        default=None,
+        description="The carrier to draw. Unset, storage picks the one that cycles "
+        "most and generator draws every technology that feeds the power buses.",
     )
     window: SnapshotWindow | None = Field(
         default=None,
@@ -171,10 +174,19 @@ class SankeyQuery(BaseModel):
         description="Focus: keep only the flows into or out of this bus carrier.",
     )
     threshold: float = Field(
-        default=0.01,
+        default=0.02,
         ge=0,
         lt=1,
-        description="Flows under this share of the total flow are left out.",
+        description="Flows under this share of their bus carrier's throughput are "
+        "pooled into one `other supply` / `other use` node per bus carrier, and a "
+        "pool still under it is left out with a note; bus carriers under this share "
+        "of the largest fold into their neighbours. 0 draws every flow.",
+    )
+    merge_chains: bool = Field(
+        default=True,
+        description="Draw a one-to-one chain (a supply and its bus, a bus and its "
+        "only load) as one node; false draws every step. A focused chart never "
+        "merges.",
     )
     window: SnapshotWindow | None = Field(
         default=None, description="Restrict the balance to a snapshot range."
@@ -267,15 +279,16 @@ class StatisticsChart(Presentation):
     facet: str | None = Field(
         default=None,
         description="Split into small multiples, one panel per value of `network` "
-        "or a groupby column.",
+        "or a groupby column; `sector` reads bus_carrier as its sector, one "
+        "panel and value axis per sector.",
     )
     fold: int | None = Field(
         default=None,
         ge=1,
         le=MAX_SERIES - 1,
         description="Keep the top n series (or x values, without a series) by "
-        "absolute total and sum the rest into one `Other`. For additive "
-        "metrics only.",
+        "size (the sum of their magnitudes; on a facet, their largest share of "
+        "a panel) and sum the rest into one `Other`. For additive metrics only.",
     )
     marks: DurationMarks | None = Field(
         default=None,
@@ -451,9 +464,9 @@ class DispatchChart(Presentation):
     model_config = ConfigDict(extra="forbid")
 
     DESCRIPTION: ClassVar[str] = (
-        "Dispatch time series of one carrier in one network: storage charge, "
-        "discharge and state of charge, or generator output. Needs a time axis "
-        "and exactly one network."
+        "Dispatch time series in one network: one storage carrier's charge, "
+        "discharge and state of charge, or generation by technology. Needs a "
+        "time axis and exactly one network."
     )
     FORMS: ClassVar[dict[str, FormRule]] = {
         "storage": FormRule(
@@ -464,7 +477,11 @@ class DispatchChart(Presentation):
             layout=True,
         ),
         "generator": FormRule(
-            lines=True, description="Generator output per snapshot.", needs_time=True
+            lines=True,
+            description="What feeds the power buses by technology, as stacked "
+            "bands over time; with `carrier`, that carrier's summed output against "
+            "its capacity.",
+            needs_time=True,
         ),
     }
 
@@ -672,11 +689,21 @@ class TableChart(Presentation):
         default=None,
         description="Split into small multiples, one panel per value of a column.",
     )
+    facet_axes: Literal["shared", "own"] | None = Field(
+        default=None,
+        description='With `facet`: "own" gives each panel its own value axis '
+        '(panels of different measures or units), "shared" one axis for all so '
+        "the panels compare. Unset shares the axis unless the panels differ "
+        "several times over in size.",
+    )
 
     @model_validator(mode="after")
     def _check_facet(self) -> Self:
         if self.facet is not None:
             refuse_off_form(self, "facets", "")
+        elif self.facet_axes is not None:
+            msg = "facet_axes needs a facet"
+            raise ValueError(msg)
         return self
 
 
@@ -761,13 +788,19 @@ class Encoding(BaseModel):
 
     `series_specs` is keyed by series value, `reference_lines` draws on the
     plot, and `layout` "stacked" puts primary-axis series in an upper grid and
-    secondary-axis series in a lower one sharing x.
+    secondary-axis series in a lower one sharing x. `facet_axes` "own" gives
+    each panel its own value axis (panels of different sizes, such as sectors),
+    "shared" one axis for all so the panels compare. `x_order` is the order
+    the source puts the x categories in (emissions: sources, then removals);
+    None leaves them in first-seen order.
     """
 
     x: str | None = None
     series: str | None = None
     time: bool = False
     facet: str | None = None
+    facet_axes: Literal["shared", "own"] = "shared"
+    x_order: list[str] | None = None
     series_specs: dict[str, SeriesSpec] = Field(default_factory=dict)
     reference_lines: list[ReferenceLine] = Field(default_factory=list)
     layout: Literal["overlay", "stacked"] = "overlay"
@@ -788,11 +821,13 @@ class TableData(BaseModel):
 
 
 class SankeyNode(BaseModel):
-    """A sankey node: its unique name and the dimension and id it is coloured by."""
+    """A sankey node: its unique name and the dimension and id it is coloured
+    by; `members` are the nodes a one-to-one chain merged into it."""
 
     name: str
     dimension: Literal["carrier", "bus_carrier"]
     id: str
+    members: list[str] = Field(default_factory=list)
 
 
 class SankeyLink(BaseModel):
@@ -898,6 +933,11 @@ class GeoData(BaseModel):
 
     kind: Literal["geo"] = "geo"
     pies: list[GeoPie]
+    choices: list[str] = Field(
+        default_factory=list,
+        description="Every carrier with capacity under this bus carrier and metric, "
+        "before the `carrier` selection: what an editor can pick from.",
+    )
 
 
 type ChartData = Annotated[
@@ -923,6 +963,11 @@ class ChartPayload(BaseModel):
         default=False,
         description="A compare chart's members have distinct horizons rising in "
         "member order.",
+    )
+    ground: MapContext | None = Field(
+        default=None,
+        exclude_if=lambda v: v is None,
+        description="A map's OpenStreetMap context; absent without a tile server.",
     )
 
     def with_reference_lines(self, lines: list[ReferenceLine]) -> "ChartPayload":
@@ -965,6 +1010,12 @@ class ChartLint(BaseModel):
     notes: list[str]
     facet: str | None
     panels: int
+    series_names: list[str] | None = Field(
+        default=None,
+        exclude_if=lambda v: v is None,
+        description="The names an `echarts` patch can match a series by; unset "
+        "where the chart does not say.",
+    )
 
 
 class ChartRenderResponse(BaseModel):
@@ -979,6 +1030,7 @@ class ChartRenderResponse(BaseModel):
     carriers: dict[str, CarrierStyle] = Field(default_factory=dict)
     reference: str | None = None
     ordinal: bool = False
+    ground: MapContext | None = Field(default=None, exclude_if=lambda v: v is None)
     networks: list[ChartNetwork]
     title: str
     credit: str | None = None

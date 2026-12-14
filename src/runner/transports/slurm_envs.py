@@ -17,6 +17,7 @@ from runner.envstore import (
     DEADLINE_GRACE,
     DEFAULT_INSTALL_TIMEOUT,
     POLL_INTERVAL,
+    READY_TOUCH_INTERVAL,
     EnvRef,
 )
 from runner.errors import EnvBusyError, EnvInstallError, NoLockfileError
@@ -28,7 +29,6 @@ from runner.pixi import (
     EnvSnapshot,
     read_env,
 )
-from runner.transports.slurm_ssh import _FAILURE_TAIL, _SSH_MARGIN, _TIMEOUT_EXIT
 
 if TYPE_CHECKING:
     from runner.transports.slurm_ssh import ProfileResources, SlurmSshTransport
@@ -43,6 +43,10 @@ REASON_PIXI_BOOTSTRAP_FAILED = (
 
 _BOOTSTRAP_TIMEOUT = 600.0
 _KILL_AFTER = 30
+_FAILURE_TAIL = 2000
+# `timeout` exits 124 on expiry. 137 is any SIGKILL, an OOM kill included.
+_TIMEOUT_EXIT = 124
+_SSH_MARGIN = 60.0
 
 
 def install_srun_args(resources: ProfileResources) -> list[str]:
@@ -165,7 +169,7 @@ class RemoteEnvStore:
         lock = f"{envs}/{digest}.lock"
         ref = EnvRef(hash=digest, manifest_path=f"{env_dir}/{snap.manifest}")
 
-        if await self._transport.session.file_size(ready) is not None:
+        if await self._ready_size_touched(ready) is not None:
             return ref
         await self._transport.session.run(f"mkdir -p {shlex.quote(envs)}")
         limit = self._install_timeout + DEADLINE_GRACE
@@ -196,6 +200,19 @@ class RemoteEnvStore:
             await asyncio.sleep(POLL_INTERVAL)
         msg = "another install of this environment did not finish in time"
         raise EnvBusyError(msg)
+
+    async def _ready_size_touched(self, ready: str) -> int | None:
+        """`ready`'s size, none when absent, touching it at most hourly in the same
+        command so the site sweep sees a reused env as in use."""
+        q_ready = shlex.quote(ready)
+        result = await self._transport.session.run(
+            f"[ -f {q_ready} ] && {{ find {q_ready} -mmin +"
+            f"{READY_TOUCH_INTERVAL // 60} -exec touch {{}} + 2>/dev/null; "
+            f"stat -c %s {q_ready}; }}",
+            check=False,
+        )
+        text = result.stdout.strip()
+        return int(text) if result.exit_status == 0 and text.isdigit() else None
 
     async def _take_lock(self, lock: str, token: str) -> bool:
         """`mkdir` the lock directory and stamp it with `token`, false when held."""

@@ -35,14 +35,14 @@ describe("MAP_FIELDS", () => {
 })
 
 describe("MAP_SCRATCH", () => {
-  it("drops a stale basemap key and keeps the live ones", () => {
-    expect(MAP_SCRATCH.parse({ selection: ["a"], branch: "Line:L1", basemap: "dark" })).toEqual({
-      selection: ["a"],
-      branch: "Line:L1",
+  it("drops a stale key and keeps the live ones", () => {
+    expect(MAP_SCRATCH.parse({ active: "network", keys: ["bus:a"], basemap: "dark" })).toEqual({
+      active: "network",
+      keys: ["bus:a"],
     })
   })
 
-  it("rejects a non-list selection", () => {
-    expect(MAP_SCRATCH.parse({ selection: "a" })).toBeNull()
+  it("rejects a non-list keys value", () => {
+    expect(MAP_SCRATCH.parse({ keys: "a" })).toBeNull()
   })
 })

@@ -172,6 +172,7 @@ describe("LoginPage", () => {
     ["oidc_failed", /sign-in failed/i],
     ["provisioning_disabled", /sign-ups via sso are disabled/i],
     ["email_conflict", /already exists/i],
+    ["email_unverified", /not verified your email/i],
     ["account_pending", /awaiting approval/i],
     ["account_disabled", /your account is disabled/i],
     ["something_new", /sign-in failed/i],

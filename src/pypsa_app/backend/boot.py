@@ -3,7 +3,7 @@
 import asyncio
 import contextlib
 import logging
-from collections.abc import AsyncIterator, Callable, Sequence
+from collections.abc import AsyncIterator, Callable, Coroutine, Sequence
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from typing import TYPE_CHECKING
 
@@ -16,6 +16,7 @@ from pypsa_app.backend.auth import session
 from pypsa_app.backend.auth.authenticate import ensure_system_user
 from pypsa_app.backend.cache import CacheProbe, get_cache_service
 from pypsa_app.backend.database import DatabaseProbe, get_engine, new_session
+from pypsa_app.backend.filehost.listener import start_file_host
 from pypsa_app.backend.infrastructure import check_server_infrastructure
 from pypsa_app.backend.jobs_nudge import build_job_nudge
 from pypsa_app.backend.migrations import prepare_database
@@ -32,12 +33,19 @@ from pypsa_app.backend.services.execution.local import (
     build_local_exec,
 )
 from pypsa_app.backend.services.llm import allowed_models, sync_on_boot
-from pypsa_app.backend.services.runs.backend_sync import load_configured_backends
+from pypsa_app.backend.services.runs.backend_sync import (
+    OrphanedRuns,
+    fail_orphaned_local_runs,
+    load_configured_backends,
+)
+from pypsa_app.backend.services.runs.callback import send_async
+from pypsa_app.backend.services.runs.control import stop_job
 from pypsa_app.backend.services.runs.exec_host import (
     ExecHostHealthProbe,
     verify_exec_host_runtime,
 )
 from pypsa_app.backend.settings import Capacity, settings
+from pypsa_app.worker.site_sweep import mark_hub_dirs
 from pypsa_app.worker.tick import ReconcileProbe
 
 if TYPE_CHECKING:
@@ -78,18 +86,39 @@ def _start_auth() -> None:
 
 
 async def _sync_backends() -> None:
-    """Sync configured backends into the DB."""
+    """Sync configured backends into the DB and fail runs left on a retired `local`."""
     if settings.is_local:
         logger.info("Local runs enabled, executing from the jobs table")
-    elif settings.exec_runtime != "disabled":
+    elif settings.local_backend_enabled:
         logger.info("Server-mode runs enabled, executing on the exec host")
 
     db = new_session()
+    orphaned = OrphanedRuns(callbacks=[], stop_ids=[])
     try:
-        rows = load_configured_backends(db)
+        any_active = any(row.is_active for row in load_configured_backends(db))
+        try:
+            orphaned = fail_orphaned_local_runs(db)
+        except Exception:
+            db.rollback()
+            logger.warning(
+                "Failing runs left on the local backend failed", exc_info=True
+            )
     finally:
         db.close()
-    if not any(row.is_active for row in rows):
+    # Both never raise. Sent together, so slow endpoints delay readiness by about
+    # one request timeout, not one per run.
+    sends: list[Coroutine[object, object, None]] = [
+        send_async(pending) for pending in orphaned.callbacks
+    ]
+    if orphaned.stop_ids and not settings.exec_active:
+        logger.warning(
+            "No exec host to stop %d failed local run(s) on, EXEC_RUNTIME=disabled",
+            len(orphaned.stop_ids),
+        )
+    elif orphaned.stop_ids:
+        sends += [stop_job(run_id, retired_local=True) for run_id in orphaned.stop_ids]
+    await asyncio.gather(*sends)
+    if not any_active:
         logger.info("No compute backends configured")
 
 
@@ -160,9 +189,16 @@ async def _stop_settings_watch(task: asyncio.Task[None]) -> None:
     await asyncio.gather(task, return_exceptions=True)
 
 
+async def _stop_file_host(app: FastAPI) -> None:
+    handle, app.state.file_host = app.state.file_host, None
+    if handle is not None:
+        await handle.stop()
+
+
 async def _abort_boot(app: FastAPI, heartbeat_task: asyncio.Task[None]) -> None:
     """Undo what a failed boot started: worker, heartbeat, its row."""
     await _stop_settings_watch(app.state.settings_watch)
+    await _stop_file_host(app)
     await _stop_worker(app)
     await _stop_liveness(heartbeat_task)
     await app.state.session_log.aclose()
@@ -306,6 +342,7 @@ def make_lifespan() -> Callable[[FastAPI], AbstractAsyncContextManager[None]]:
 
         _verify_workflow_profiles()
         _prepare_database()
+        mark_hub_dirs()
         _start_auth()
         # Local mode hands this same nudge to its in-process worker.
         nudge = build_job_nudge(settings)
@@ -342,6 +379,10 @@ def make_lifespan() -> Callable[[FastAPI], AbstractAsyncContextManager[None]]:
                     "enabled" if settings.runs_enabled else "disabled",
                 )
 
+            if app.state.serve_file_host:
+                app.state.file_host = await start_file_host(settings)
+                app.state.file_host_origin = app.state.file_host.origin
+
             yield
         except BaseException:
             await _abort_boot(app, heartbeat_task)
@@ -349,6 +390,7 @@ def make_lifespan() -> Callable[[FastAPI], AbstractAsyncContextManager[None]]:
 
         logger.info("Shutting down PyPSA Web App API")
         await _stop_settings_watch(app.state.settings_watch)
+        await _stop_file_host(app)
         await _stop_worker(app)
         await _stop_liveness(heartbeat_task)
         await app.state.session_log.aclose()

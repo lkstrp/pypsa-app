@@ -1,25 +1,34 @@
 /** The data card's model: what kind a workdir path is and what state its file is in. */
 import { useMemo } from "react"
 import { useQueries } from "@tanstack/react-query"
-import { gated, useProjectNetworks, workdirDirQuery, workdirPollInterval } from "@/lib/api/queries"
-import { isNotFound } from "@/lib/api/errors"
+import {
+  gated,
+  useProjectNetworks,
+  projectFilesQuery,
+  workdirPollInterval,
+} from "@/lib/api/queries"
+import { ApiError, isNotFound } from "@/lib/api/errors"
 import type { RunJob, WorkdirEntry } from "@/lib/api/types"
 
 export type FileKind = "network" | "grid" | "geometry" | "table" | "figure" | "log" | "other"
-export type CardState = "ready" | "fetching" | "remote" | "not_produced" | "pending" | "missing"
+/** `gone`: the server no longer keeps the run's version of the files, only the current ones. */
+export type CardState = "ready" | "not_produced" | "pending" | "missing" | "gone"
 
 export interface DataFile {
   path: string
   kind: FileKind
   state: CardState
   size: number | null
-  /** Bytes on the hub and the total of a fetch, null unless fetching. */
-  bytesDone: number | null
-  bytesTotal: number | null
   /** The snakemake job id that writes this file, when the run knows one. */
   producer: number | null
   gist: string
+  /** No version of the settled run is kept, so the listing read the current files,
+   * which a later run may have rewritten. */
+  current: boolean
 }
+
+const isVersionGone = (error: unknown) =>
+  error instanceof ApiError && error.status === 404 && error.code === "run_version_gone"
 
 export const dirName = (path: string) => path.split("/").slice(0, -1).join("/")
 export const baseName = (path: string) => path.split("/").at(-1) ?? path
@@ -58,9 +67,7 @@ function stateOf(
   live: boolean,
 ): CardState {
   if (entry) {
-    if (entry.state === "present") return "ready"
-    if (entry.state === "filling") return "fetching"
-    return "remote"
+    return "ready"
   }
   if (producer?.status === "FAILED") return "not_produced"
   if (producer?.status === "QUEUED" || producer?.status === "RUNNING") {
@@ -75,9 +82,10 @@ function stateOf(
 export function useDataFiles(
   projectId: string | undefined,
   paths: string[],
-  opts: { jobs: RunJob[]; live: boolean },
+  opts: { jobs: RunJob[]; live: boolean; runId: string },
 ): DataFile[] {
-  const { jobs, live } = opts
+  const { jobs, live, runId } = opts
+  const at = `run:${runId}`
   const producerOf = useMemo(() => {
     const map = new Map<string, RunJob>()
     for (const j of jobs) for (const path of j.outputs ?? []) map.set(path, j)
@@ -91,36 +99,37 @@ export function useDataFiles(
   const dirs = useMemo(() => [...new Set(paths.map(dirName))], [paths])
   const listings = useQueries({
     queries: dirs.map((dir) => ({
-      ...workdirDirQuery(projectId, dir),
-      refetchInterval: (q: Parameters<typeof workdirPollInterval>[1]) =>
-        workdirPollInterval(live, q),
-      ...gated(workdirDirQuery(projectId, dir)),
-      // A directory no job has written yet answers 404, which reads as empty here.
+      ...projectFilesQuery(projectId, dir, at),
+      refetchInterval: workdirPollInterval(live),
+      ...gated(projectFilesQuery(projectId, dir, at)),
+      // A directory no job has written yet answers 404, which reads as empty here. A dropped
+      // run version also answers 404 but is read off the query's error as the `gone` state.
       throwOnError: (error: Error, query: { state: { data: unknown } }) =>
         !isNotFound(error) && query.state.data === undefined,
     })),
   })
   const entries = new Map<string, WorkdirEntry>()
+  const goneDirs = new Set(dirs.filter((_, i) => isVersionGone(listings[i]?.error)))
   for (const q of listings) for (const e of q.data?.entries ?? []) entries.set(e.path, e)
+  // A live run's current files are its own output, so only a settled run is marked.
+  const currentDirs = new Set(
+    live ? [] : dirs.filter((_, i) => listings[i]?.data?.source === "current"),
+  )
 
   return paths.map((path) => {
     const kind = fileKind(path, networkPaths)
     const entry = entries.get(path)
     const producerJob = producerOf.get(path)
-    const state = stateOf(entry, producerJob, live)
+    const state = !entry && goneDirs.has(dirName(path)) ? "gone" : stateOf(entry, producerJob, live)
     const size = entry?.size ?? null
-    const fetching = state === "fetching"
-    const bytesTotal = fetching ? (entry?.bytes_total ?? size) : null
-    const bytesDone = fetching ? (entry?.bytes_done ?? 0) : null
     return {
       path,
       kind,
       state,
       size,
-      bytesDone,
-      bytesTotal,
       producer: producerJob?.snakemake_job_id ?? null,
       gist: KIND_LABEL[kind],
+      current: currentDirs.has(dirName(path)),
     }
   })
 }

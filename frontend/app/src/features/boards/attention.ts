@@ -7,7 +7,8 @@ import { scopeTab } from "./scope"
  * watcher would only baseline a tab opened just now.
  */
 export function revealChartRef(part: ChartRefPart): void {
-  const { desc, section } = scopeTab(part.scope_kind, part.project_id, part.scope_id)
+  const tab = scopeTab(part.scope_kind, part.project_id, part.scope_id)
+  const { desc, section } = tab
   useTabStore.getState().openInBackground(desc, { section })
   markUnseen(tabKey(desc), section)
 }

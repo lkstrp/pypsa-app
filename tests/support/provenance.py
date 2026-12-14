@@ -39,7 +39,8 @@ def provenance_entries(handle: Knowledge) -> list[Entry]:
     entries: list[Entry] = []
     for carrier in handle.carriers():
         section = carrier.section
-        if section is None:
+        if section is None or carrier.part_of is not None:
+            # A pointer carries its target's section, counted once at the target.
             continue
         card = f"carriers/{carrier.book}/{carrier.id}"
         fields = [

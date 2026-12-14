@@ -1,3 +1,4 @@
+import { INPUTS_KIND, type InputsDescriptor } from "@/features/inputs/kind"
 import { MAP_KIND, type MapDescriptor } from "@/features/map/kind"
 import { NETWORK_KIND, type NetworkDescriptor } from "@/features/networks/kind"
 import { REPORT_KIND, type ReportDescriptor } from "@/features/reports/kind"
@@ -6,6 +7,7 @@ import type { FieldCodec } from "./field-codecs"
 import type { FieldDef, TabKind } from "./types"
 
 export const KINDS = {
+  inputs: INPUTS_KIND,
   map: MAP_KIND,
   network: NETWORK_KIND,
   report: REPORT_KIND,
@@ -13,7 +15,12 @@ export const KINDS = {
 } as const
 
 /** Named from the descriptor types, not derived from `KINDS`, which would be circular. */
-export type TabDescriptor = MapDescriptor | NetworkDescriptor | ReportDescriptor | RunDescriptor
+export type TabDescriptor =
+  | InputsDescriptor
+  | MapDescriptor
+  | NetworkDescriptor
+  | ReportDescriptor
+  | RunDescriptor
 
 export type TabKindId = TabDescriptor["kind"]
 

@@ -8,7 +8,7 @@ import { TooltipProvider } from "@/components/ui/tooltip"
 import { RootLayout } from "@/shell"
 import { NotFound } from "@/components/NotFound"
 import { AuthProvider } from "@/stores/auth-provider"
-import { LoginPage, RegisterPage, SetupPage } from "@/features/auth"
+import { LoginPage, RegisterPage, SetupPage, VerifyPage } from "@/features/auth"
 import { queryClient } from "@/lib/api/query-client"
 
 const ProjectsListPage = lazy(() => import("@/features/projects/ProjectsListPage"))
@@ -30,6 +30,7 @@ export function AppRoutes() {
       <Routes>
         <Route path="/login" element={<LoginPage />} />
         <Route path="/register" element={<RegisterPage />} />
+        <Route path="/verify" element={<VerifyPage />} />
         <Route path="/setup" element={<SetupPage />} />
         <Route element={<RootLayout />}>
           <Route index element={<Landing />} />

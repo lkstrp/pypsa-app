@@ -23,8 +23,6 @@ id denormalized onto it, with the user and project hashes alongside.
 """
 
 import contextlib
-import hashlib
-import hmac
 import os
 import uuid
 from collections.abc import Iterator
@@ -40,6 +38,7 @@ from opentelemetry.trace import Span, StatusCode
 from pydantic_ai import Agent
 from pydantic_ai.agent import InstrumentationSettings
 
+from pypsa_app.backend.observability.pseudonym import DEFAULT_SERVICE_NAME, hash_id
 from pypsa_app.backend.settings import settings
 
 TURN_SPAN_NAME = "turn"
@@ -49,8 +48,6 @@ ATTR_ROLE = "pypsa_app.role"
 ATTR_USER_HASH = "pypsa_app.user_hash"
 ATTR_PROJECT_HASH = "pypsa_app.project_hash"
 TRACER_NAME = "pypsa_app.agent"
-
-_DEFAULT_SERVICE_NAME = "pypsa-app"
 
 Level = Literal["off", "metadata", "content"]
 
@@ -78,16 +75,6 @@ def _endpoint_set() -> bool:
         os.environ.get("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT")
         or os.environ.get("OTEL_EXPORTER_OTLP_ENDPOINT")
     )
-
-
-def hash_id(value: uuid.UUID) -> str:
-    """Keyed hash of an id: HMAC-SHA256 under the instance salt, 32 hex chars."""
-    salt = settings.telemetry_salt
-    if salt is None or not salt.get_secret_value():
-        msg = "hash_id needs TELEMETRY_SALT"
-        raise RuntimeError(msg)
-    key = salt.get_secret_value().encode()
-    return hmac.new(key, str(value).encode(), hashlib.sha256).hexdigest()[:32]
 
 
 def configure(
@@ -119,7 +106,7 @@ def configure(
             return None
         # With no args the exporter reads the endpoint env var itself.
         exporter = OTLPSpanExporter()
-    service_name = os.environ.get("OTEL_SERVICE_NAME") or _DEFAULT_SERVICE_NAME
+    service_name = os.environ.get("OTEL_SERVICE_NAME") or DEFAULT_SERVICE_NAME
     provider = TracerProvider(resource=Resource.create({"service.name": service_name}))
     provider.add_span_processor(BatchSpanProcessor(exporter))
     content = level == "content"

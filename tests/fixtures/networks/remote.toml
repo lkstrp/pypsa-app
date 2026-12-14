@@ -1,0 +1,9 @@
+# Networks fetched on demand instead of committed.
+
+[eur-validation-run]
+url = "https://data.pypsa.org/networks/pypsa-app/v1/eur-validation-run.nc"
+sha256 = "9c7b25b3bcd3eb1228a9f1d3640b9ea79218a71f2b2e9e8d9c2b8718c9db5a7d"
+
+[scigrid-de]
+url = "https://data.pypsa.org/networks/examples/v1.4.0/scigrid_de.nc"
+sha256 = "284850c8e922414f9da69ffda0623431148e0c28a3380ba370e4135ac5236500"

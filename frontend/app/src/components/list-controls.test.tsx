@@ -68,7 +68,9 @@ describe("FacetFilter", () => {
         onChange={onChange}
       />,
     )
-    expect(screen.getByText("2")).toBeInTheDocument()
+    const count = screen.getByText("2")
+    expect(count).toHaveClass("text-muted-foreground", "tabular-nums")
+    expect(count).not.toHaveAttribute("data-slot", "badge")
     await userEvent.click(screen.getByRole("button", { name: /visibility/i }))
     await userEvent.click(await screen.findByText("Clear filter"))
     expect(onChange).toHaveBeenCalledWith([])

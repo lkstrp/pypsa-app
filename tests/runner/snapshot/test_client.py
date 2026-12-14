@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import time
 import urllib.request
 from typing import TYPE_CHECKING
 
@@ -68,3 +69,117 @@ def test_a_timeout_while_fetching_is_a_store_error(
     monkeypatch.setattr(urllib.request, "urlopen", boom)
     with pytest.raises(StoreError):
         store.fetch(GOOD, tmp_path / "out")
+
+
+def test_repro_a_rate_limited_chunked_completion_is_retried(
+    store: HttpStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import email.message
+    import io
+    import urllib.error
+
+    calls: list[str] = []
+
+    class _Ok:
+        status = 200
+
+        def __enter__(self) -> _Ok:  # noqa: PYI034
+            return self
+
+        def __exit__(self, *_a: object) -> None:
+            return None
+
+        def read(self) -> bytes:
+            return b"{}"
+
+    def limited(request: urllib.request.Request, **_k: object) -> _Ok:
+        calls.append(request.full_url)
+        if len(calls) == 1:
+            headers = email.message.Message()
+            headers["Retry-After"] = "0"
+            raise urllib.error.HTTPError(
+                request.full_url, 429, "Too Many Requests", headers, io.BytesIO(b"")
+            )
+        return _Ok()
+
+    monkeypatch.setattr(urllib.request, "urlopen", limited)
+
+    store.complete_upload(GOOD, 2, [GOOD, GOOD])
+
+    assert len(calls) == 2
+
+
+def test_a_persistent_429_raises_after_four_calls(
+    store: HttpStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import email.message
+    import io
+    import urllib.error
+
+    calls: list[str] = []
+    sleeps: list[float] = []
+
+    def limited(request: urllib.request.Request, **_k: object) -> None:
+        calls.append(request.full_url)
+        headers = email.message.Message()
+        headers["Retry-After"] = "99"
+        raise urllib.error.HTTPError(
+            request.full_url, 429, "Too Many Requests", headers, io.BytesIO(b"")
+        )
+
+    monkeypatch.setattr(urllib.request, "urlopen", limited)
+    monkeypatch.setattr(time, "sleep", sleeps.append)
+
+    with pytest.raises(StoreError, match="429"):
+        store.complete_upload(GOOD, 2, [GOOD, GOOD])
+
+    assert len(calls) == 4
+    assert sleeps == [30, 30, 30]
+
+
+def test_entries_are_read_and_a_snapshot_without_them_reads_empty(
+    workdir: Path, tier: Path, store: HttpStore, api: FakeStoreApi
+) -> None:
+    _publish_one(workdir, tier, store)
+    stored = api.snapshots[store.project_id][-1]
+    stored.pop("entries", None)
+    snap = store.snapshot(None)
+    assert snap is not None
+    assert snap.entries == []
+
+    stored["entries"] = [
+        {"path": "d", "kind": "dir", "mtime_ns": 5, "mode": 0o40755},
+        {"path": "x/l", "kind": "link", "target": "../a.txt", "mtime_ns": 6},
+    ]
+    snap = store.snapshot(None)
+    assert snap is not None
+    assert [(e.path, e.kind, e.target, e.mode) for e in snap.entries] == [
+        ("d", "dir", None, 0o755),
+        ("x/l", "link", "../a.txt", None),
+    ]
+
+
+@pytest.mark.parametrize(
+    "entry",
+    [
+        {"path": "l", "kind": "link", "target": "/etc/hosts"},
+        {"path": "l", "kind": "link", "target": "../x"},
+        {"path": "l", "kind": "link", "target": ".git/config"},
+        {"path": "l", "kind": "link", "target": "."},
+        {"path": "l", "kind": "link"},
+        {"path": "../l", "kind": "dir"},
+        {"path": "d", "kind": "dir", "target": "a.txt"},
+        {"path": "d", "kind": "socket"},
+    ],
+)
+def test_unsafe_entries_are_refused(
+    workdir: Path,
+    tier: Path,
+    store: HttpStore,
+    api: FakeStoreApi,
+    entry: dict[str, object],
+) -> None:
+    _publish_one(workdir, tier, store)
+    api.snapshots[store.project_id][-1]["entries"] = [entry]
+    with pytest.raises(StoreError):
+        store.snapshot(None)

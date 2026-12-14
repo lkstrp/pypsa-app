@@ -3,19 +3,27 @@
 from __future__ import annotations
 
 import hashlib
+import importlib
 import json
 import os
 import stat
 import time
+from pathlib import Path
 from typing import TYPE_CHECKING
 
-from runner.plugin.pypsa_app_snapshot.walk import hash_file, walk
+from pypsa_app.backend.services.store.snapshots import _check_path
+from runner.plugin.pypsa_app_snapshot.walk import (
+    hash_file,
+    load_other,
+    load_state,
+    walk,
+)
 from tests.support.xattr import plant_guest_stat
 
 if TYPE_CHECKING:
-    from pathlib import Path
-
     import pytest
+
+walk_mod = importlib.import_module("runner.plugin.pypsa_app_snapshot.walk")
 
 
 def sha(data: bytes) -> str:
@@ -39,7 +47,7 @@ def test_walk_sees_a_changed_an_added_and_a_deleted_file(tmp_path: Path) -> None
     put(work, "keep.txt", b"keep")
     put(work, "edit.txt", b"one")
     put(work, "gone.txt", b"bye")
-    assert by_path(walk(work, tier)) == {
+    assert by_path(walk(work, tier).files) == {
         "keep.txt": sha(b"keep"),
         "edit.txt": sha(b"one"),
         "gone.txt": sha(b"bye"),
@@ -48,7 +56,7 @@ def test_walk_sees_a_changed_an_added_and_a_deleted_file(tmp_path: Path) -> None
     put(work, "edit.txt", b"two!", mtime_s=1_600_000_100)
     put(work, "sub/new.txt", b"new")
     (work / "gone.txt").unlink()
-    rows = walk(work, tier)
+    rows = walk(work, tier).files
     assert by_path(rows) == {
         "keep.txt": sha(b"keep"),
         "edit.txt": sha(b"two!"),
@@ -56,6 +64,24 @@ def test_walk_sees_a_changed_an_added_and_a_deleted_file(tmp_path: Path) -> None
     }
     edit = next(r for r in rows if r.path == "edit.txt")
     assert (edit.size, edit.mtime_ns) == (4, 1_600_000_100 * 10**9)
+
+
+def test_walk_takes_entry_types_from_the_scan_not_extra_lstats(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    work, tier = tmp_path / "work", tmp_path / "tier"
+    put(work, "small.txt", b"small")
+    put(work, "sub/also.txt", b"also")
+
+    def _no_lstat(self: Path) -> os.stat_result:
+        raise AssertionError(f"lstat of {self}")
+
+    monkeypatch.setattr(type(work), "lstat", _no_lstat)
+
+    assert by_path(walk(work, tier).files) == {
+        "small.txt": sha(b"small"),
+        "sub/also.txt": sha(b"also"),
+    }
 
 
 def test_unchanged_entries_are_not_rehashed(tmp_path: Path) -> None:
@@ -78,7 +104,7 @@ def test_unchanged_entries_are_not_rehashed(tmp_path: Path) -> None:
     path.write_bytes(b"bbbb")
     os.utime(path, ns=(1_600_000_000 * 10**9,) * 2)
     assert path.stat().st_ino == ino
-    assert by_path(walk(work, tier, hasher=counting)) == {"a.txt": sha(b"aaaa")}
+    assert by_path(walk(work, tier, hasher=counting).files) == {"a.txt": sha(b"aaaa")}
     assert hashed == []
 
 
@@ -95,7 +121,7 @@ def test_walk_rehashes_a_file_touched_within_the_racy_window(tmp_path: Path) -> 
 
     path.write_bytes(b"bbbb")
     os.utime(path, ns=(st.st_mtime_ns, st.st_mtime_ns))
-    assert by_path(walk(work, tier)) == {"fresh.txt": sha(b"bbbb")}
+    assert by_path(walk(work, tier).files) == {"fresh.txt": sha(b"bbbb")}
 
 
 def test_walk_never_lists_excludes(tmp_path: Path) -> None:
@@ -112,7 +138,7 @@ def test_walk_never_lists_excludes(tmp_path: Path) -> None:
     put(work, ".snakemake/metadata/m", b"m")
     put(work, ".pypsa-app/notes.md", b"n")
     put(work, "results/a.csv", b"a")
-    assert sorted(by_path(walk(work, tier))) == [
+    assert sorted(by_path(walk(work, tier).files)) == [
         ".pypsa-app/notes.md",
         ".snakemake/metadata/m",
         "results/a.csv",
@@ -135,7 +161,7 @@ def test_walk_takes_tier_links_from_the_target_and_skips_other_links(
     put(work, "real.txt", b"r")
     (work / "other").symlink_to(work / "real.txt")
 
-    rows = {r.path: r for r in walk(work, tier)}
+    rows = {r.path: r for r in walk(work, tier).files}
     assert sorted(rows) == ["real.txt", "results/out.nc"]
     out = rows["results/out.nc"]
     assert (out.hash, out.size, out.mtime_ns) == (
@@ -168,7 +194,7 @@ def test_a_link_whose_blob_was_evicted_keeps_its_row(tmp_path: Path) -> None:
     )
 
     blob.unlink()
-    rows = walk(work, tier)
+    rows = walk(work, tier).files
     assert [(r.path, r.hash, r.size, r.mode) for r in rows] == [
         ("out.nc", digest, 7, 0o664)
     ]
@@ -189,7 +215,7 @@ def test_walk_takes_a_guest_pseudo_symlink_like_a_real_link(tmp_path: Path) -> N
         )
     put(work, "real.txt", b"r")
 
-    rows = {r.path: r for r in walk(work, tier)}
+    rows = {r.path: r for r in walk(work, tier).files}
     assert sorted(rows) == ["real.txt", "results/out.nc"]
     out = rows["results/out.nc"]
     assert (out.hash, out.size, out.mtime_ns, out.source) == (
@@ -215,7 +241,7 @@ def test_walk_skips_the_run_control_directories(tmp_path: Path) -> None:
     put(tmp_path, "a.txt", b"a")
     put(tmp_path, ".pypsa-app/runs/x/store-token", b"secret")
 
-    rows = walk(tmp_path, tmp_path / "tier")
+    rows = walk(tmp_path, tmp_path / "tier").files
 
     assert [r.path for r in rows] == ["a.txt"]
 
@@ -225,6 +251,254 @@ def test_walk_exclude_patterns_drop_the_paths_under_them(tmp_path: Path) -> None
     put(tmp_path, "r/one.record/data.bin", b"1")
     put(tmp_path, "r/two.txt", b"2")
 
-    rows = walk(tmp_path, tmp_path / "tier", exclude=("*.record",))
+    rows = walk(tmp_path, tmp_path / "tier", exclude=("*.record",)).files
 
     assert [r.path for r in rows] == ["a.txt", "r/two.txt"]
+
+
+def test_an_absolute_in_tree_link_is_stored_relative(tmp_path: Path) -> None:
+    work, tier = tmp_path / "work", tmp_path / "tier"
+    put(work, "results/a.csv", b"a")
+    (work / "sub").mkdir()
+    (work / "sub/abs").symlink_to(work.resolve() / "results/a.csv")
+    (work / "sub/rel").symlink_to("../results/a.csv")
+
+    result = walk(work, tier)
+
+    assert {(e.path, e.kind, e.target) for e in result.entries} == {
+        ("sub/abs", "link", "../results/a.csv"),
+        ("sub/rel", "link", "../results/a.csv"),
+    }
+    assert result.skipped == []
+
+
+def test_a_link_leaving_the_root_through_a_chain_is_skipped(tmp_path: Path) -> None:
+    work, tier = tmp_path / "work", tmp_path / "tier"
+    work.mkdir()
+    (tmp_path / "elsewhere").mkdir()
+    (work / "hop").symlink_to("../elsewhere")
+    (work / "via").symlink_to("hop")
+
+    result = walk(work, tier)
+
+    assert result.entries == []
+    assert {(s.path, s.reason) for s in result.skipped} == {
+        ("hop", "outside_root"),
+        ("via", "outside_root"),
+    }
+
+
+def test_links_to_the_root_or_an_excluded_path_are_skipped(tmp_path: Path) -> None:
+    work, tier = tmp_path / "work", tmp_path / "tier"
+    (work / ".git").mkdir(parents=True)
+    (work / "root").symlink_to(".")
+    (work / "git").symlink_to(".git")
+
+    result = walk(work, tier)
+
+    assert result.entries == []
+    assert {s.reason for s in result.skipped} == {"outside_root"}
+
+
+def test_a_link_named_like_a_folder_holding_an_excluded_path_is_skipped(
+    tmp_path: Path,
+) -> None:
+    work, tier = tmp_path / "work", tmp_path / "tier"
+    put(work, "meta/log.txt", b"x")
+    (work / ".snakemake").symlink_to("meta")
+    (work / "latest").symlink_to("meta")
+
+    result = walk(work, tier)
+
+    assert [e.path for e in result.entries] == ["latest"]
+    assert {(s.path, s.reason) for s in result.skipped} == {
+        (".snakemake", "outside_root")
+    }
+
+
+def test_a_link_chain_to_an_unfetched_lazy_blob_is_kept(tmp_path: Path) -> None:
+    work, tier = tmp_path / "work", tmp_path / "tier"
+    blob = put(tier, f"objects/{sha(b'p')[:2]}/{sha(b'p')}", b"p")
+    (work / "data").mkdir(parents=True)
+    (work / "data/f.bin").symlink_to(blob)
+    walk(work, tier)
+    blob.unlink()
+    (work / "alias").symlink_to("data/f.bin")
+    (work / "latest").symlink_to("alias")
+    (work / "gone").symlink_to("missing")
+    (work / "via").symlink_to("gone")
+    (work / "loop").symlink_to("loop2")
+    (work / "loop2").symlink_to("loop")
+
+    result = walk(work, tier)
+
+    assert by_path(result.files) == {"data/f.bin": sha(b"p")}
+    assert [e.path for e in result.entries] == ["alias", "latest"]
+    assert {(s.path, s.reason) for s in result.skipped} == {
+        ("gone", "dangling"),
+        ("via", "dangling"),
+        ("loop", "dangling"),
+        ("loop2", "dangling"),
+    }
+
+
+def test_an_absolute_link_to_a_tier_linked_file_names_that_file(
+    tmp_path: Path,
+) -> None:
+    work, tier = tmp_path / "work", tmp_path / "tier"
+    blob = put(tier, f"objects/{sha(b'y')[:2]}/{sha(b'y')}", b"y")
+    (work / "data").mkdir(parents=True)
+    (work / "data/y.nc").symlink_to(blob)
+    (work / "abs").symlink_to(work.resolve() / "data/y.nc")
+    (work / "rel").symlink_to("data/y.nc")
+    put(tmp_path, "outside/z.nc", b"")
+    (tmp_path / "outside/z.nc").unlink()
+    (tmp_path / "outside/z.nc").symlink_to(blob)
+    (work / "ext").symlink_to(tmp_path.resolve() / "outside")
+    (work / "via-ext").symlink_to(work.resolve() / "ext/z.nc")
+
+    result = walk(work, tier)
+
+    assert {(e.path, e.target) for e in result.entries} == {
+        ("abs", "data/y.nc"),
+        ("rel", "data/y.nc"),
+    }
+    assert {(s.path, s.reason) for s in result.skipped} == {
+        ("ext", "outside_root"),
+        ("via-ext", "outside_root"),
+    }
+
+
+def test_the_state_keeps_folders_and_links_under_other(tmp_path: Path) -> None:
+    work, tier = tmp_path / "work", tmp_path / "tier"
+    put(work, "a.txt", b"a")
+    (work / "empty").mkdir()
+    (work / "l").symlink_to("a.txt")
+
+    walk(work, tier)
+
+    assert load_other(work) == {"empty": ["dir"], "l": ["link", "a.txt"]}
+    assert set(load_state(work)[1]) == {"a.txt"}
+    assert load_other(tmp_path / "none") == {}
+
+
+def test_the_root_and_non_empty_folders_get_no_entry(tmp_path: Path) -> None:
+    work, tier = tmp_path / "work", tmp_path / "tier"
+    work.mkdir()
+    assert walk(work, tier).entries == []
+    put(work, "d/a.txt", b"a")
+    assert walk(work, tier).entries == []
+
+
+def test_a_dotdot_after_a_link_keeps_the_os_destination(tmp_path: Path) -> None:
+    work, tier = tmp_path / "work", tmp_path / "tier"
+    put(work, "sub/deep/keep", b"k")
+    put(work, "sub/file", b"right")
+    put(work, "file", b"wrong")
+    (work / "alias").symlink_to("sub/deep")
+    (work / "l").symlink_to("alias/../file")
+    assert (work / "l").read_bytes() == b"right"
+
+    links = {e.path: e.target for e in walk(work, tier).entries if e.kind == "link"}
+
+    stored = os.path.normpath(work / links["l"])
+    assert Path(stored).read_bytes() == b"right", links["l"]
+
+
+def test_a_guest_link_through_a_guest_link_is_kept(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    work, tier = tmp_path / "work", tmp_path / "tier"
+    put(work, "data/a.txt", b"a")
+    pseudo = {
+        put(work, "alias", b"data"): "data",
+        put(work, "out", b"alias/a.txt"): "alias/a.txt",
+    }
+    monkeypatch.setattr(walk_mod, "guest_symlink_target", lambda p: pseudo.get(p))
+    monkeypatch.setattr(walk_mod, "raw_link_target", lambda p, _st=None: pseudo.get(p))
+
+    result = walk(work, tier)
+
+    links = {e.path: e.target for e in result.entries if e.kind == "link"}
+    assert links.get("alias") == "data"
+    assert links.get("out") == "alias/a.txt", result.skipped
+
+
+def test_an_absolute_link_under_the_real_root_survives_a_linked_workdir(
+    tmp_path: Path,
+) -> None:
+    real = tmp_path / "real"
+    real.mkdir()
+    (real / "a").write_text("a")
+    view = tmp_path / "view"
+    view.symlink_to(real)
+    (real / "l").symlink_to(real / "a")
+
+    result = walk(view, tmp_path / "tier")
+
+    assert [(e.path, e.target) for e in result.entries] == [("l", "a")]
+
+
+def test_a_backslash_path_is_skipped_as_invalid(tmp_path: Path) -> None:
+    work = tmp_path / "work"
+    put(work, "ok/f", b"f")
+    (work / "bad\\name").mkdir()
+    put(work, "bad\\file", b"x")
+    (work / "ok" / "l").symlink_to("f")
+    put(work, "ok\\f", b"g")
+    (work / "back").symlink_to("ok\\f")
+
+    result = walk(work, tmp_path / "tier")
+
+    for row in [*result.files, *result.entries]:
+        _check_path(row.path)
+    assert {s.path for s in result.skipped if s.reason == "invalid"} == {
+        "bad\\name",
+        "bad\\file",
+        "ok\\f",
+        "back",
+    }
+
+
+def test_a_link_to_a_tier_link_counts_through_a_linked_root(tmp_path: Path) -> None:
+    real = tmp_path / "real"
+    digest = "aa" + "0" * 62
+    blob = real / "tier" / "objects" / "aa" / digest
+    blob.parent.mkdir(parents=True)
+    blob.write_bytes(b"x")
+    (real / "work").mkdir()
+    (real / "work" / "data").symlink_to(f"../tier/objects/aa/{digest}")
+    (real / "work" / "out").symlink_to("data")
+    view = tmp_path / "view"
+    view.symlink_to(real)
+
+    result = walk(view / "work", view / "tier", hasher=lambda p: digest)
+
+    assert result.skipped == []
+    assert {e.path for e in result.entries} | {f.path for f in result.files} >= {
+        "data",
+        "out",
+    }
+
+
+def test_repro_lazy_link_through_a_guest_pseudo_link(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    work, tier = tmp_path / "work", tmp_path / "tier"
+    blob = put(tier, f"objects/{sha(b'p')[:2]}/{sha(b'p')}", b"p")
+    target = f"../tier/objects/{sha(b'p')[:2]}/{sha(b'p')}"
+    pseudo = {put(work, "data", target.encode()): target}
+    monkeypatch.setattr(walk_mod, "guest_symlink_target", lambda p: pseudo.get(p))
+    real = walk_mod.raw_link_target
+    monkeypatch.setattr(
+        walk_mod, "raw_link_target", lambda p, st=None: pseudo.get(p) or real(p, st)
+    )
+    (work / "out").symlink_to("data")
+    first = walk(work, tier)
+    assert [e.path for e in first.entries] == ["out"], first.skipped
+    blob.unlink()
+
+    result = walk(work, tier)
+
+    assert by_path(result.files) == {"data": sha(b"p")}
+    assert [e.path for e in result.entries] == ["out"], result.skipped

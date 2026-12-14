@@ -22,8 +22,8 @@ export const MAP_FIELDS = [
   { name: "geometry", default: false, history: "push", codec: flag },
 ] as const satisfies readonly FieldDef[]
 
-/** The map section's store-only state: the picked locations and the picked branch. */
+/** The map section's store-only state: the layer that owns the picked keys, and the keys themselves. */
 export const MAP_SCRATCH = shape(
-  { selection: [] as string[], branch: "" },
-  { selection: isStringList, branch: isString },
+  { active: "", keys: [] as string[] },
+  { active: isString, keys: isStringList },
 )

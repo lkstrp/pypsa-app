@@ -4,13 +4,10 @@ from __future__ import annotations
 
 import os
 import subprocess
-from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
 
-from runner import control
-from runner.models import JobCreate
 from runner.transports.slurm_envs import RemoteEnvStore
 from runner.transports.slurm_ssh import (
     SlurmSshTransport,
@@ -21,9 +18,10 @@ from tests.support.slurm_shim import write_slurm_profile, write_slurm_shims
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+    from pathlib import Path
 
 
-from tests.runner.transport_slurm_ssh.helpers import JOB_ID, EnvRig, _rctl
+from tests.runner.transport_slurm_ssh.helpers import EnvRig
 
 
 @pytest.fixture
@@ -104,16 +102,3 @@ def rig(tmp_path: Path, remote_root: Path, workdir: Path, xdg_profile: None) -> 
 @pytest.fixture
 def xdg_profile(tmp_path: Path, shim_dir: Path) -> None:
     write_slurm_profile(tmp_path / "xdg", partition="std", account="acct")
-
-
-@pytest.fixture
-async def pulled(
-    make_transport: Callable[..., SlurmSshTransport], workdir: Path
-) -> tuple[SlurmSshTransport, Path]:
-    """A transport whose run has staged (so `run.sh` is on the mirror)."""
-    transport = make_transport()
-    await transport.stage(JOB_ID, str(workdir), JobCreate(workdir_path=str(workdir)))
-    mirror = Path(await transport.mirror(str(workdir)))
-    (_rctl(str(mirror))).mkdir(parents=True, exist_ok=True)
-    (_rctl(str(mirror)) / control.RUN_SCRIPT).write_text("#!/bin/bash\n")
-    return transport, mirror

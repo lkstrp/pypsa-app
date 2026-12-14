@@ -286,6 +286,7 @@ def app(engine_db: Session, routers: tuple[tuple[APIRouter, str], ...]) -> FastA
     app = FastAPI(dependencies=[Depends(refuse_nul_text)])
     install_exception_handlers(app)
     app.state.session_log = MemorySessionLog()
+    app.state.file_host_origin = "http://localhost:8001"
     for router, prefix in routers:
         app.include_router(router, prefix=prefix)
 
@@ -397,9 +398,7 @@ def door(
     """A project on a hub with a store, and a cluster backend named `slurm`."""
     db, _user, project = store_env
     add_backend(db, "slurm", local=False)
-    fake = install_fake_backend(
-        FakeComputeBackend(shares_storage=False, remote_files={})
-    )
+    fake = install_fake_backend(FakeComputeBackend(shares_storage=False))
     return db, project, fake
 
 

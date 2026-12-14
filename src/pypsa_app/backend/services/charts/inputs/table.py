@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Final
+from pathlib import PurePosixPath
+from typing import TYPE_CHECKING, Final, Literal
 
 import pandas as pd
 
@@ -40,15 +41,18 @@ if TYPE_CHECKING:
     from pypsa_app.backend.schemas.chart_inputs import TableQuery
     from pypsa_app.backend.services.charts.bind import Bound
 
+# Panels whose largest values are further apart than this get their own axes.
+OWN_AXES_ABOVE: Final = 4.0
+
 
 def _columns(frame: pd.DataFrame) -> str:
     return ", ".join(map(str, frame.columns))
 
 
 def _netcdf_frame(
-    path: Path, query: TableQuery, keep: set[str]
+    path: Path, shown: str, query: TableQuery, keep: set[str]
 ) -> tuple[pd.DataFrame, list[str]]:
-    with open_dataset(path) as ds:
+    with open_dataset(path, shown) as ds:
         names = [str(v) for v in ds.data_vars]
         variable = query.variable
         if variable is None:
@@ -61,6 +65,14 @@ def _netcdf_frame(
             raise UnprocessableError(msg)
         da: xr.DataArray = ds[variable]
         dims = [str(d) for d in da.dims]
+        # Checked before reducing, as a key outside the dims reduces da to a scalar.
+        unknown = sorted(keep - {*dims, variable})
+        if unknown:
+            msg = (
+                f"unknown dimension {unknown[0]!r} of {variable}. "
+                f"Dimensions: {', '.join(dims)}"
+            )
+            raise UnprocessableError(msg)
         for dim in query.reduce:
             if dim not in dims or dim in keep:
                 msg = (
@@ -114,6 +126,18 @@ def _is_time(values: pd.Series) -> bool:
     return True
 
 
+def _facet_axes(frame: pd.DataFrame, facet: str) -> Literal["shared", "own"]:
+    """One value axis for all panels unless their sizes are too far apart to
+    read on it: panels of different measures, or of one large and one small
+    member.
+    """
+    sizes = frame[VALUE].abs().groupby(frame[facet], dropna=False, sort=False).max()
+    sizes = sizes[sizes > 0]
+    if sizes.empty or sizes.max() <= OWN_AXES_ABOVE * sizes.min():
+        return "shared"
+    return "own"
+
+
 class TableSource:
     """A file's table columns as bars, lines, areas or a heatmap."""
 
@@ -126,20 +150,23 @@ class TableSource:
         if definition.form == "heatmap" and query.series is None:
             msg = "a heatmap needs a series: name the column on its rows"
             raise UnprocessableError(msg)
-        path = local_path(bound.locals, definition.files[0])
-        if query.variable is not None and path.suffix.lower() not in NETCDF:
+        shown = definition.files[0]
+        path = local_path(bound.locals, shown)
+        # The suffix of the workdir path, as a store copy is named by its hash.
+        netcdf = PurePosixPath(shown).suffix.lower() in NETCDF
+        if query.variable is not None and not netcdf:
             msg = "`variable` names a NetCDF variable; a CSV plots its `value` column"
             raise UnprocessableError(msg)
         notes: list[str] = []
         keys = [k for k in (query.x, query.series, facet) if k is not None]
-        if path.suffix.lower() in NETCDF:
-            frame, notes = _netcdf_frame(path, query, set(keys))
+        if netcdf:
+            frame, notes = _netcdf_frame(path, shown, query, set(keys))
         else:
-            frame = read_frame(path)
+            frame = read_frame(path, shown)
         need(frame, *keys)
         frame = apply_filters(frame, query.filters)
         if frame.empty:
-            msg = f"no rows of {path.name} remain after filtering"
+            msg = f"no rows of {shown} remain after filtering"
             raise UnprocessableError(msg)
         value = _value_column(frame, query, set(keys))
         if not pd.api.types.is_numeric_dtype(
@@ -154,6 +181,8 @@ class TableSource:
             .reset_index()
             .rename(columns={value: VALUE})
         )
+        if query.scale is not None:
+            grouped[VALUE] *= query.scale
         require_within_row_limit(len(grouped))
         if query.series is not None:
             count = grouped[query.series].nunique()
@@ -169,6 +198,8 @@ class TableSource:
             time=_is_time(grouped[query.x]),
             facet=facet,
         )
+        if facet is not None:
+            enc.facet_axes = definition.facet_axes or _facet_axes(grouped, facet)
         return ChartPayload(
             data=table_data(grouped, enc),
             unit=query.unit,
@@ -182,7 +213,7 @@ class TableSource:
 
     def lint(self, definition: TableChart, payload: ChartPayload) -> ChartLint:
         """What the payload draws, counted as its kind."""
-        return table_lint(payload, definition.facet)
+        return table_lint(payload, definition.facet, named=definition.form != "heatmap")
 
     def check(self, definition: TableChart) -> None:
         """Refuse a facet that is no dimension to split by."""

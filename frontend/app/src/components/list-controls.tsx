@@ -1,6 +1,5 @@
 import { Fragment, type ComponentType, type ReactNode } from "react"
 import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, Columns3, Search } from "lucide-react"
-import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
 import {
@@ -132,7 +131,9 @@ export function FacetFilter({
       <DropdownMenuTrigger render={<Button variant="outline" size={size} className={className} />}>
         {Icon && <Icon />}
         <span className={labelClassName}>{title}</span>
-        {selected.length > 0 && <Badge size="sm">{selected.length}</Badge>}
+        {selected.length > 0 && (
+          <span className="text-muted-foreground tabular-nums">{selected.length}</span>
+        )}
       </DropdownMenuTrigger>
       <DropdownMenuContent align="start">
         {options.map((o) => (

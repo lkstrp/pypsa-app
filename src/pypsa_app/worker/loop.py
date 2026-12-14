@@ -40,7 +40,13 @@ from pypsa_app.backend.liveness import current_instance_id
 from pypsa_app.backend.models import Job
 from pypsa_app.backend.process.command import spawn_service
 from pypsa_app.worker.jobs import CARRIER, INLOOP_KINDS
-from pypsa_app.worker.tick import REAL_PHASES, TickHealth, TickPhases, tick_once
+from pypsa_app.worker.tick import (
+    REAL_PHASES,
+    TickHealth,
+    TickPhases,
+    run_paced,
+    tick_once,
+)
 from pypsa_app.worker.timing import REAL, Timing
 
 if TYPE_CHECKING:
@@ -152,6 +158,7 @@ class Worker:
         # Tasks that outlived their cancel; referenced so they are not collected.
         self._abandoned: list[asyncio.Task[None]] = []
         self._tick_task: asyncio.Task[None] | None = None
+        self._paced_task: asyncio.Task[None] | None = None
         self.tick_health = TickHealth()
 
     @property
@@ -181,6 +188,7 @@ class Worker:
                 ):
                     self._tick_task = asyncio.create_task(self._tick())
                     next_tick = now + self._tick_interval
+                    self._start_paced()
                 if now >= next_heartbeat:
                     await self._renew_children()
                     next_heartbeat = (
@@ -219,6 +227,17 @@ class Worker:
             await self._tick_once()
         except Exception:
             logger.warning("Tick failed", exc_info=True)
+
+    def _start_paced(self) -> None:
+        """Start the paced phases unless the previous run is still going."""
+        if self._paced_task is None or self._paced_task.done():
+            self._paced_task = asyncio.create_task(self._paced())
+
+    async def _paced(self) -> None:
+        try:
+            await run_paced(self._phases)
+        except Exception:
+            logger.warning("Paced phases failed", exc_info=True)
 
     async def _tick_once(self) -> None:
         def track(task: asyncio.Task[object]) -> None:
@@ -533,9 +552,10 @@ class Worker:
                 )
         await asyncio.gather(self._wait_children(held), self._wait_tasks(tasks))
         self._held.clear()
-        if self._tick_task is not None:
-            self._tick_task.cancel()
-            await asyncio.gather(self._tick_task, return_exceptions=True)
+        pending = [t for t in (self._tick_task, self._paced_task) if t is not None]
+        for task in pending:
+            task.cancel()
+        await asyncio.gather(*pending, return_exceptions=True)
         if self._background:
             with contextlib.suppress(TimeoutError):
                 await asyncio.wait_for(

@@ -15,7 +15,13 @@ from sqlalchemy.orm import Session
 
 from pypsa_app.backend.auth.oidc import OIDCIdentity
 from pypsa_app.backend.errors import ErrorCode, UnprocessableError
-from pypsa_app.backend.models import FederatedIdentity, User, UserRole, UserStatus
+from pypsa_app.backend.models import (
+    FederatedIdentity,
+    User,
+    UserRole,
+    UserStatus,
+    email_matches,
+)
 from pypsa_app.backend.settings import settings
 
 logger = logging.getLogger(__name__)
@@ -44,6 +50,15 @@ class EmailConflictError(UnprocessableError):
 
     def __init__(self) -> None:
         super().__init__("An account with this email already exists.")
+
+
+class EmailUnverifiedError(UnprocessableError):
+    """The identity provider has not verified the identity's email address."""
+
+    code = ErrorCode.EMAIL_UNVERIFIED
+
+    def __init__(self) -> None:
+        super().__init__("Your identity provider has not verified your email address.")
 
 
 def _email_localpart(email: str | None) -> str | None:
@@ -120,8 +135,12 @@ def resolve_oidc_user(db: Session, identity: OIDCIdentity) -> User:
     if not settings.oidc_jit_enabled:
         raise ProvisioningDisabledError
 
-    if identity.email is not None:
-        conflict = db.scalar(select(User).where(User.email == identity.email))
+    if identity.email_verified is False:
+        raise EmailUnverifiedError
+
+    email = identity.email.lower() if identity.email is not None else None
+    if email is not None:
+        conflict = db.scalar(select(User).where(email_matches(email)))
         if conflict is not None:
             raise EmailConflictError
 
@@ -130,7 +149,7 @@ def resolve_oidc_user(db: Session, identity: OIDCIdentity) -> User:
     status = UserStatus.ACTIVE if initial_admin else UserStatus.PENDING
     user = User(
         username=_unique_username(db, _derive_username(identity)),
-        email=identity.email,
+        email=email,
         password_hash=None,
         role=role,
         status=status,

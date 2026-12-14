@@ -21,6 +21,7 @@ from pypsa_app.backend.errors import (
 from pypsa_app.backend.models import (
     AgentSession,
     ComputeBackendRow,
+    MapDocument,
     Project,
     ProjectRole,
     Report,
@@ -36,6 +37,7 @@ from pypsa_app.backend.services.access.resolve import (
 from pypsa_app.backend.services.accounts.auth import require_active
 from pypsa_app.backend.services.agent.session import get_own_session
 from pypsa_app.backend.services.agent.session_log import SessionLog
+from pypsa_app.backend.services.maps.document import load_map
 from pypsa_app.backend.services.networks.records import require_network
 from pypsa_app.backend.services.reports.document import load_report
 from pypsa_app.backend.services.runs.queries import load_run
@@ -176,6 +178,21 @@ def resolve_body_project(
     """The access to the project a required body field names."""
     project = load_project_for_access(db, project_id)
     return _http_access(request, user, project, not_found="Project not found")
+
+
+def require_map(
+    request: Request,
+    map_id: UUID = Path(..., description="Map UUID"),
+    db: Session = Depends(get_db),
+    user: User = Depends(get_active_user),
+) -> Authorized[MapDocument]:
+    """Authenticate, fetch the map, resolve access on its project."""
+    document = load_map(db, map_id)
+    if document is None:
+        msg = "Map not found"
+        raise NotFoundError(msg)
+    access = _http_access(request, user, document.project, not_found="Map not found")
+    return Authorized(model=document, user=user, access=access)
 
 
 def require_report(
@@ -338,6 +355,7 @@ __all__ = [
     "get_db",
     "require_admin",
     "require_editable_session",
+    "require_map",
     "require_project",
     "require_record",
     "require_report",

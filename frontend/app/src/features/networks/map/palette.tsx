@@ -3,10 +3,9 @@
  * and basemap, fit-to-network. One bottom-centre pill so the chrome never
  * competes with the drawing for space.
  */
-import { Hand, Lasso, Layers, Maximize, Search } from "lucide-react"
+import { Layers, Maximize } from "lucide-react"
 import { IconButton } from "@/components/icon-button"
 import { BasemapItems, PaletteShell, useBasemap } from "@/components/map"
-import { Input } from "@/components/ui/input"
 import {
   DropdownMenu,
   DropdownMenuCheckboxItem,
@@ -14,11 +13,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
-import type { BranchLayer } from "./layers/scene"
-import type { MapMode } from "./selection/selection"
-
-const HIT_CAP = 8
+import { MapTools, type BranchLayer, type MapMode } from "@/features/map"
 
 export function MapPalette(props: {
   mode: MapMode
@@ -40,71 +35,20 @@ export function MapPalette(props: {
   }
 }) {
   const { mode, onMode, onFit, search, layers } = props
-  const hits = search.hits.slice(0, HIT_CAP)
   const basemap = useBasemap()
 
   return (
     <PaletteShell>
-      <IconButton
-        label="Pan"
-        aria-pressed={mode === "pan"}
-        variant={mode === "pan" ? "secondary" : "ghost"}
-        size="icon-sm"
-        shape="pill"
-        className="max-md:size-11"
-        onClick={() => onMode("pan")}
-      >
-        <Hand />
-      </IconButton>
-      <IconButton
-        label="Lasso select"
-        aria-pressed={mode === "lasso"}
-        variant={mode === "lasso" ? "secondary" : "ghost"}
-        size="icon-sm"
-        shape="pill"
-        className="max-md:size-11"
-        onClick={() => onMode("lasso")}
-      >
-        <Lasso />
-      </IconButton>
-
-      <Popover>
-        <PopoverTrigger
-          render={
-            <IconButton
-              label="Search buses"
-              variant="ghost"
-              size="icon-sm"
-              shape="pill"
-              className="max-md:size-11"
-            />
-          }
-        >
-          <Search />
-        </PopoverTrigger>
-        <PopoverContent align="center" side="top">
-          <Input
-            placeholder="Search buses…"
-            value={search.query}
-            onChange={(e) => search.onQuery(e.target.value)}
-            autoFocus
-          />
-          {hits.length > 0 && (
-            <div className="flex flex-col">
-              {hits.map((loc) => (
-                <button
-                  key={loc}
-                  type="button"
-                  className="rounded-md px-1.5 py-1 text-left text-sm hover:bg-muted"
-                  onClick={() => search.onPick(loc)}
-                >
-                  {loc}
-                </button>
-              ))}
-            </div>
-          )}
-        </PopoverContent>
-      </Popover>
+      <MapTools
+        mode={mode}
+        onMode={onMode}
+        search={{
+          query: search.query,
+          onQuery: search.onQuery,
+          hits: search.hits.map((loc) => ({ id: loc, label: loc })),
+          onPick: search.onPick,
+        }}
+      />
 
       <DropdownMenu>
         <DropdownMenuTrigger

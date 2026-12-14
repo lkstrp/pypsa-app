@@ -504,6 +504,7 @@ html:not(.dark) [data-slot="input-group"] [data-slot="input-group-control"] {
   [data-slot="dialog-content"],
   [data-slot="alert-dialog-content"],
   [data-slot="sheet-content"][data-side="right"],
+  [data-slot="layer-sheet"],
   [data-slot="popover-content"],
   [data-slot="dropdown-menu-content"],
   [data-slot="context-menu-content"],

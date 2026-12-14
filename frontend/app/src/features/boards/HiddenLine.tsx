@@ -1,4 +1,4 @@
-/** "N hidden figures" with one Restore menu listing them; editors only get the menu. */
+/** "N more figures" with one Show menu listing them; editors only get the menu. */
 import { Button } from "@/components/ui/button"
 import {
   DropdownMenu,
@@ -20,7 +20,7 @@ export function HiddenLine({
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 p-2 text-sm text-muted-foreground">
       <span>
-        {hidden.length} hidden {hidden.length === 1 ? "figure" : "figures"}
+        {hidden.length} more {hidden.length === 1 ? "figure" : "figures"}
       </span>
       {onRestore && (
         <DropdownMenu>
@@ -29,7 +29,7 @@ export function HiddenLine({
               <Button type="button" variant="outline" size="sm" className="max-md:min-h-11" />
             }
           >
-            Restore
+            Show
           </DropdownMenuTrigger>
           <DropdownMenuContent align="start">
             {hidden.map((h) => (

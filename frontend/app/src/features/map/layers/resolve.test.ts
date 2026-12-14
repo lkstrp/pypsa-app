@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
 import { z } from "zod"
 import type { Scene } from "@/components/map"
-import type { BuildContext, LayerInstance, LayerState, LayerType } from "./contract"
+import type { BuildContext, LayerInstance, LayerState, LayerTime, LayerType } from "./contract"
 import { createRegistry } from "./registry-core"
 import { resolveLayers, routeHover } from "./resolve"
 
@@ -18,6 +18,7 @@ function fake(id: string, extra: Partial<LayerType<object, Data>> = {}): LayerTy
     label: id,
     source: z.object({ kind: z.literal("file"), path: z.string() }) as never,
     params: z.strictObject({}),
+    accepts: () => true,
     load: () => ({}) as never,
     build: (data) => ({
       scene: {
@@ -35,7 +36,19 @@ function fake(id: string, extra: Partial<LayerType<object, Data>> = {}): LayerTy
 }
 
 const registry = createRegistry([fake("a"), fake("b")])
-const ctx = { isDark: false, time: null, selection: new Set<string>(), interaction: "pan" as const }
+const ctx = {
+  isDark: false,
+  times: {},
+  selection: [] as readonly string[],
+  viewBounds: null,
+  interaction: "pan" as const,
+}
+const time = (label: string): LayerTime => ({
+  request: { step: "all", window: null },
+  shown: 0,
+  exact: true,
+  label,
+})
 const inst = (id: string, type = "a", extra: Partial<LayerInstance> = {}): LayerInstance => ({
   id,
   type,
@@ -44,7 +57,7 @@ const inst = (id: string, type = "a", extra: Partial<LayerInstance> = {}): Layer
   visible: true,
   ...extra,
 })
-const ready = (west: number): LayerState<unknown> => ({ kind: "ready", data: { west } })
+const ready = (west: number): LayerState<unknown> => ({ kind: "ready", hash: "h", data: { west } })
 
 describe("resolveLayers", () => {
   it("emits groups in instance order, so reversing the list reverses them", () => {
@@ -121,28 +134,29 @@ describe("resolveLayers", () => {
     expect(groups[1]!.scene.rasters[0]!.alpha).toBe(0.2)
   })
 
-  it("passes ctx.time to build and exposes the time axis", () => {
-    const seen: (string | null)[] = []
+  it("passes the layer's time and frames to build and exposes the time axis", () => {
+    const seen: { time: LayerTime | null; frames: readonly unknown[] }[] = []
+    const axis = { datetime: true } as never
     const timed = createRegistry([
       fake("t", {
         build: (data, _p, c: BuildContext) => {
-          seen.push(c.time)
+          seen.push({ time: c.time, frames: c.frames })
           return fake("t").build(data, {}, c)
         },
-        timeAxis: () => ["2020-01-01T00:00:00Z"],
+        timeAxis: () => axis,
       }),
     ])
+    const t = time("Jan")
     const { layers } = resolveLayers(
       timed,
       [inst("one", "t")],
-      { one: ready(0) },
-      {
-        ...ctx,
-        time: "2020-01-01T00:00:00Z",
-      },
+      { one: { kind: "ready", hash: "h", data: { west: 0 }, frames: ["f"] } },
+      { ...ctx, times: { one: t } },
     )
-    expect(seen).toEqual(["2020-01-01T00:00:00Z"])
-    expect(layers[0]!.timeAxis).toEqual(["2020-01-01T00:00:00Z"])
+    expect(seen).toEqual([{ time: t, frames: ["f"] }])
+    expect(layers[0]!.timeAxis).toBe(axis)
+    expect(layers[0]!.time).toBe(t)
+    expect(layers[0]!.frames).toEqual(["f"])
   })
 
   it("makes layers unpickable in lasso unless the type says otherwise", () => {
@@ -169,6 +183,36 @@ describe("resolveLayers caching", () => {
     expect(second.groups[1]?.scene).toBe(first.groups[1]?.scene)
     expect(second.groups[0]?.scene).not.toBe(first.groups[0]?.scene)
     expect(second.groups[0]?.scene.shapes[0]?.alpha).toBe(0.8)
+  })
+})
+
+describe("resolveLayers view dependence", () => {
+  const states = { one: ready(0), two: ready(5) }
+  const instances = [inst("one", "a", { params: {} }), inst("two", "v", { params: {} })]
+  const reg = createRegistry([fake("a"), fake("v", { viewDependent: true })])
+
+  it("rebuilds only view-dependent layers on a camera move", () => {
+    const first = resolveLayers(reg, instances, states, ctx)
+    const second = resolveLayers(reg, instances, states, { ...ctx, viewBounds: bounds(3) })
+    expect(second.layers[0]!.built).toBe(first.layers[0]!.built)
+    expect(second.layers[1]!.built).not.toBe(first.layers[1]!.built)
+  })
+
+  it("rebuilds a layer when its time changes, and keeps it when frames are equal by element", () => {
+    const data = { west: 0 }
+    const withTime = (t: LayerTime | null, f: unknown[]) =>
+      resolveLayers(
+        reg,
+        instances,
+        { one: { kind: "ready", hash: "h", data, frames: f }, two: states.two },
+        { ...ctx, times: { one: t } },
+      )
+    const f = ["x"]
+    const t = time("a")
+    const first = withTime(t, f)
+    expect(withTime(t, [...f]).layers[0]!.built).toBe(first.layers[0]!.built)
+    expect(withTime(time("b"), f).layers[0]!.built).not.toBe(first.layers[0]!.built)
+    expect(withTime(t, ["y"]).layers[0]!.built).not.toBe(first.layers[0]!.built)
   })
 })
 

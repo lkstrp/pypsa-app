@@ -86,4 +86,25 @@ describe("RunPage overview tab", () => {
     await screen.findByText("pypsa-eur")
     expect(screen.queryByText("outputs not yet published")).not.toBeInTheDocument()
   })
+
+  it("lists the paths the run and the project both changed", async () => {
+    setup({
+      runOverrides: { status: "COMPLETED", publish_conflicts: ["results/a.csv", "config/b.yaml"] },
+    })
+    await loaded()
+    expect(
+      await screen.findByText(/link whose target the merge removed was dropped/i),
+    ).toBeInTheDocument()
+    expect(screen.getByText("results/a.csv")).toBeInTheDocument()
+    expect(screen.getByText("config/b.yaml")).toBeInTheDocument()
+  })
+
+  it.each([[[]], [null]])("shows no conflict notice for %j", async (publish_conflicts) => {
+    setup({ runOverrides: { status: "COMPLETED", publish_conflicts } })
+    await loaded()
+    expect(await screen.findByText("pypsa-eur")).toBeInTheDocument()
+    expect(
+      screen.queryByText(/link whose target the merge removed was dropped/i),
+    ).not.toBeInTheDocument()
+  })
 })

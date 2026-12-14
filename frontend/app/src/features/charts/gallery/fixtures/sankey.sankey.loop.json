@@ -30,9 +30,9 @@
   "kind": "sankey",
   "links": [
    {
-    "carrier": "unassigned",
+    "carrier": "electricity",
     "source": "electricity",
-    "target": "unassigned",
+    "target": "electricity load",
     "value": 66266089.12
    },
    {
@@ -50,63 +50,49 @@
    {
     "carrier": "electrolysis",
     "source": "electricity",
-    "target": "electrolysis",
-    "value": 15295140.12
-   },
-   {
-    "carrier": "electrolysis",
-    "source": "electrolysis",
     "target": "hydrogen",
-    "value": 9508988.61
-   },
-   {
-    "carrier": "turbine",
-    "source": "hydrogen",
-    "target": "turbine",
-    "value": 9508988.61
+    "value": 15295140.12
    }
   ],
   "nodes": [
    {
     "dimension": "bus_carrier",
     "id": "electricity",
+    "members": [],
     "name": "electricity"
    },
    {
     "dimension": "carrier",
-    "id": "electrolysis",
-    "name": "electrolysis"
-   },
-   {
-    "dimension": "bus_carrier",
-    "id": "hydrogen",
-    "name": "hydrogen"
-   },
-   {
-    "dimension": "carrier",
-    "id": "turbine",
-    "name": "turbine"
-   },
-   {
-    "dimension": "carrier",
-    "id": "solar",
-    "name": "solar"
+    "id": "electricity",
+    "members": [],
+    "name": "electricity load"
    },
    {
     "dimension": "carrier",
     "id": "wind",
+    "members": [],
     "name": "wind"
    },
    {
     "dimension": "carrier",
-    "id": "unassigned",
-    "name": "unassigned"
+    "id": "solar",
+    "members": [],
+    "name": "solar"
+   },
+   {
+    "dimension": "bus_carrier",
+    "id": "hydrogen",
+    "members": [
+     "electrolysis",
+     "turbine"
+    ],
+    "name": "hydrogen"
    }
   ],
   "returns": [
    {
     "carrier": "turbine",
-    "source": "turbine",
+    "source": "hydrogen",
     "target": "electricity",
     "value": 3898685.33
    }
@@ -119,7 +105,8 @@
   ],
   "query": {
    "bus_carrier": null,
-   "threshold": 0.01,
+   "merge_chains": true,
+   "threshold": 0.02,
    "window": null
   },
   "source": "sankey"
@@ -128,13 +115,14 @@
  "lint": {
   "facet": null,
   "notes": [
-   "3 flows under 1.0% of the total flow left out (845 GWh)",
-   "loop broken at turbine -> electricity (3.9 TWh), drawn as a return pipe below the diagram"
+   "1 flow with no carrier of their own drawn as the supply or load of the carrier they sit on",
+   "2 small flows left out, too small to show even pooled (845 GWh in all)",
+   "loop broken at hydrogen -> electricity (3.9 TWh), drawn as a return pipe below the diagram"
   ],
   "panels": 1,
-  "points": 6,
+  "points": 4,
   "series": null,
-  "series_count": 7,
+  "series_count": 5,
   "unit": "MWh",
   "x": null
  },
@@ -145,8 +133,9 @@
   }
  ],
  "notes": [
-  "3 flows under 1.0% of the total flow left out (845 GWh)",
-  "loop broken at {carrier:turbine} -> {bus_carrier:electricity} (3.9 TWh), drawn as a return pipe below the diagram"
+  "1 flow with no carrier of their own drawn as the supply or load of the carrier they sit on",
+  "2 small flows left out, too small to show even pooled (845 GWh in all)",
+  "loop broken at {bus_carrier:hydrogen} -> {bus_carrier:electricity} (3.9 TWh), drawn as a return pipe below the diagram"
  ],
  "ordinal": false,
  "reference": null,

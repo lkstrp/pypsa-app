@@ -23,8 +23,6 @@ export interface TurnView {
   budgetRefusal?: boolean
   /** The turn's cost in micro-units, null when unpriced. */
   cost?: number | null
-  /** The turn's own thumbs rating, server mode only. */
-  rating?: 1 | -1 | null
   /** Position among the last reply's completed versions, set only while it has two or more. */
   versionIndex?: number | null
   versionCount?: number | null
@@ -96,7 +94,6 @@ export function toTurnView(message: AgentMessageResponse, sessionId: string): Tu
     configError: isSettingsRefusal(message.failure),
     budgetRefusal: message.failure?.kind === "budget",
     cost: message.cost ?? null,
-    rating: message.rating,
     versionIndex: message.version_index,
     versionCount: message.version_count,
     usage:

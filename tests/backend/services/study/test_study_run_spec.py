@@ -14,6 +14,7 @@ from pypsa_app.backend.services.study.run_spec import (
     build_run_spec,
     effective_config,
     render_templates,
+    run_folder,
     run_targets,
     verify_pairs,
 )
@@ -249,6 +250,79 @@ def test_build_run_spec_folds_a_change_onto_the_base_config(tmp_path: Path) -> N
     assert config["solving"] == profile.run.base_config["solving"]
 
 
+def test_build_run_spec_folds_the_reference_between_the_base_and_the_changes(
+    tmp_path: Path,
+) -> None:
+    profile = _eur()
+    bundle = make_bundle(
+        make_change("run.name", "mine", rung="L0", book="specs", card="scenarios"),
+        reference="some-run",
+    )
+    reference = {
+        "run": {"name": "some-run"},
+        "foresight": "myopic",
+        "solving": {"solver": {"name": "gurobi"}},
+    }
+
+    spec = build_run_spec(_workdir(tmp_path), profile, bundle, reference)
+
+    config = yaml.safe_load(spec.config_text)
+    # The reference wins over the base config, a change over the reference.
+    assert config["solving"]["solver"] == {"name": "gurobi", "options": "highs-default"}
+    assert config["foresight"] == "myopic"
+    assert config["run"]["name"] == "mine"
+    assert spec.targets[0] == "resources/mine/networks/composed_2030.nc"
+    assert reference["run"]["name"] == "some-run"
+
+
+def test_build_run_spec_writes_a_year_key_as_the_defaults_int(tmp_path: Path) -> None:
+    workdir = _workdir(tmp_path)
+    (workdir / "config" / "config.default.yaml").write_text(
+        yaml.safe_dump(
+            {
+                "run": {"name": "r"},
+                "planning_horizons": [2030],
+                "sector": {"share": {2020: 0.0, 2030: 0.1}},
+            }
+        )
+    )
+    bundle = make_bundle(
+        make_change("sector.share.2030", 0.2, rung="L0", book="specs", card="scenarios")
+    )
+
+    spec = build_run_spec(workdir, _eur(), bundle)
+
+    # A string '2030' beside the defaults' int keys breaks snakemake's param hashing.
+    assert yaml.safe_load(spec.config_text)["sector"]["share"] == {2030: 0.2}
+
+
+def test_build_run_spec_types_the_year_keys_of_a_mapping_value(tmp_path: Path) -> None:
+    workdir = _workdir(tmp_path)
+    defaults = {
+        "run": {"name": "r"},
+        "planning_horizons": [2030],
+        "sector": {"land_transport_electric_share": {2020: 0.0, 2030: 0.1}},
+    }
+    (workdir / "config" / "config.default.yaml").write_text(yaml.safe_dump(defaults))
+    bundle = make_bundle(
+        make_change(
+            "sector.land_transport_electric_share",
+            {"2030": 0.2},
+            rung="L0",
+            book="specs",
+            card="scenarios",
+        )
+    )
+
+    spec = build_run_spec(workdir, _eur(), bundle)
+
+    folded = yaml.safe_load(spec.config_text)
+    assert folded["sector"]["land_transport_electric_share"] == {2030: 0.2}
+    merged = {**defaults["sector"]["land_transport_electric_share"]}
+    merged.update(folded["sector"]["land_transport_electric_share"])
+    assert {type(k) for k in merged} == {int}
+
+
 def test_build_run_spec_leaves_the_profiles_base_config_untouched(
     tmp_path: Path,
 ) -> None:
@@ -316,3 +390,15 @@ def test_build_run_spec_without_a_profile_uses_the_invocation_only(
     assert yaml.safe_load(spec.config_text) == {"run": {"name": "z"}}
     assert spec.targets == ["out/z.nc"]
     assert spec.verify == [VerifyNetwork(stage="solved", path="out/z.nc")]
+
+
+@pytest.mark.parametrize("name", ["alpha", "./alpha", "other/../alpha"])
+def test_the_run_folder_is_canonical(tmp_path: Path, name: str) -> None:
+    assert run_folder(tmp_path, _eur(), {"run": {"name": name}}) == "alpha/"
+
+
+def test_a_non_mapping_default_config_is_skipped(tmp_path: Path) -> None:
+    (tmp_path / "config").mkdir()
+    (tmp_path / "config" / "config.default.yaml").write_text("[one, two]\n")
+
+    assert run_folder(tmp_path, _eur(), {"run": {"name": "a"}}) == "a/"

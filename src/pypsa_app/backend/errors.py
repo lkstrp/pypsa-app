@@ -18,6 +18,8 @@ from recordstats import (
 __all__ = [
     "KINDS",
     "RECORDSTATS_STATUS",
+    "BadGatewayError",
+    "BlobCorruptError",
     "BudgetExhaustedError",
     "ConflictError",
     "DomainError",
@@ -28,6 +30,7 @@ __all__ = [
     "PayloadTooLargeError",
     "PaymentRequiredError",
     "PublishPendingError",
+    "RunVersionGoneError",
     "TooManyRequestsError",
     "UnauthenticatedError",
     "UnavailableError",
@@ -44,13 +47,20 @@ class ErrorCode(StrEnum):
     WORKFLOW_READY = "workflow_ready"
     WORKFLOW_NOT_READY = "workflow_not_ready"
     REPORT_CONFLICT = "report_conflict"
+    MAP_CONFLICT = "map_conflict"
     OIDC_FAILED = "oidc_failed"
     PROVISIONING_DISABLED = "provisioning_disabled"
     EMAIL_CONFLICT = "email_conflict"
-    FILE_FILLING = "file_filling"
+    EMAIL_UNVERIFIED = "email_unverified"
+    VERIFICATION_TOKEN_INVALID = "verification_token_invalid"  # noqa: S105
+    SIGNUP_CONFLICT = "signup_conflict"
+    SIGNUP_PASSWORD_MISMATCH = "signup_password_mismatch"  # noqa: S105
     SNAPSHOT_CONFLICT = "snapshot_conflict"
     PUBLISH_PENDING = "publish_pending"
     BUDGET_EXHAUSTED = "budget_exhausted"
+    BLOB_GONE = "blob_gone"
+    BLOB_CORRUPT = "blob_corrupt"
+    RUN_VERSION_GONE = "run_version_gone"
 
 
 class DomainError(Exception):
@@ -102,6 +112,12 @@ class NotFoundError(DomainError):
     status_code = 404
 
 
+class BlobGoneError(NotFoundError):
+    """A file's bytes are no longer anywhere the hub can fetch them from."""
+
+    code = ErrorCode.BLOB_GONE
+
+
 class ConflictError(DomainError):
     """The request clashes with the current state of the resource."""
 
@@ -149,6 +165,12 @@ class UnavailableError(DomainError):
     status_code = 503
 
 
+class BadGatewayError(DomainError):
+    """A store the request reads from answered with broken data."""
+
+    status_code = 502
+
+
 KINDS: tuple[type[DomainError], ...] = (
     UnauthenticatedError,
     ForbiddenError,
@@ -160,6 +182,7 @@ KINDS: tuple[type[DomainError], ...] = (
     UnprocessableError,
     TooManyRequestsError,
     UnavailableError,
+    BadGatewayError,
 )
 
 
@@ -167,6 +190,32 @@ class BudgetExhaustedError(PaymentRequiredError):
     """A hard-limit wallet has no credit left."""
 
     code = ErrorCode.BUDGET_EXHAUSTED
+
+
+class RunVersionGoneError(NotFoundError):
+    """A run's files are gone: its snapshot version no longer exists."""
+
+    code = ErrorCode.RUN_VERSION_GONE
+
+    def __init__(self, detail: str, run_id: uuid.UUID) -> None:
+        super().__init__(detail)
+        self.run_id = run_id
+
+    def extras(self) -> dict[str, Any]:
+        return {"run_id": str(self.run_id)}
+
+
+class BlobCorruptError(BadGatewayError):
+    """Stored bytes do not hash to their digest."""
+
+    code = ErrorCode.BLOB_CORRUPT
+
+    def __init__(self, detail: str, digest: str) -> None:
+        super().__init__(detail)
+        self.digest = digest
+
+    def extras(self) -> dict[str, Any]:
+        return {"digest": self.digest}
 
 
 class PublishPendingError(ConflictError):

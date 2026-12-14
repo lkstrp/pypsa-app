@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta  # noqa: TC003
 from typing import Literal
 
-from pydantic import BaseModel, computed_field
+from pydantic import BaseModel, Field, computed_field
 
 from pypsa_app.backend.schemas.charts import ChartDefinition  # noqa: TC001
 
@@ -33,6 +33,7 @@ SkipReason = Literal[
     "FEW_MEMBERS",
     "TOO_MANY_MEMBERS",
     "STOCHASTIC",
+    "NO_FILE",
 ]
 
 
@@ -92,6 +93,13 @@ class CatalogueEntry(BaseModel):
     role: str
     definition: ChartDefinition | None = None
     skipped: SkipReason | None = None
+    first_look: bool = Field(
+        default=False,
+        description=(
+            "On a board that has a drawable first-look entry, only those are "
+            "shown at first; the others wait under the hidden line."
+        ),
+    )
 
 
 class NetworkCatalogue(BaseModel):

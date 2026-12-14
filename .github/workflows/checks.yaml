@@ -264,14 +264,14 @@ jobs:
 
   integration:
     name: Integration (${{ matrix.stack }})
-    # Legs per event: main runs kvm and slurm, `ci:full` all three, else fakellm.
+    # Legs per event: main runs kvm, slurm and slurm-local, `ci:full` all four, else fakellm.
     runs-on: ubuntu-latest
     # Covers a cold image build, the kvm guest image, both suites and one Playwright retry.
     timeout-minutes: 75
     strategy:
       fail-fast: false
       matrix:
-        stack: ${{ github.event_name == 'push' && fromJSON('["kvm","slurm"]') || contains(github.event.pull_request.labels.*.name, 'ci:full') && fromJSON('["fakellm","kvm","slurm"]') || fromJSON('["fakellm"]') }}
+        stack: ${{ github.event_name == 'push' && fromJSON('["kvm","slurm","slurm-local"]') || contains(github.event.pull_request.labels.*.name, 'ci:full') && fromJSON('["fakellm","kvm","slurm","slurm-local"]') || fromJSON('["fakellm"]') }}
     steps:
     - name: Checkout repository
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -312,7 +312,7 @@ jobs:
     # across runs, so the fixture workflow's conda env installs from a warm
     # cache instead of downloading packages every time.
     - name: Cache pixi packages
-      if: matrix.stack != 'slurm'
+      if: matrix.stack != 'slurm' && matrix.stack != 'slurm-local'
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
       with:
         path: data-exec/runner/pixi/cache
@@ -321,7 +321,7 @@ jobs:
 
     # Own key prefix so it never collides with the microvm pixi cache.
     - name: Cache slurm fixture pixi packages
-      if: matrix.stack == 'slurm'
+      if: matrix.stack == 'slurm' || matrix.stack == 'slurm-local'
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
       with:
         path: data/slurm-fixture/pixi-cache
@@ -369,8 +369,8 @@ jobs:
       run: echo "KVM_GID=" >> "$GITHUB_ENV"
 
     - name: Select the slurm stack
-      if: matrix.stack == 'slurm'
-      run: echo "STACK=slurm" >> "$GITHUB_ENV"
+      if: matrix.stack == 'slurm' || matrix.stack == 'slurm-local'
+      run: echo "STACK=${{ matrix.stack }}" >> "$GITHUB_ENV"
 
     # The image runs as appuser (uid 1000) from its first process and the
     # hosted runner is uid 1001, so hand the bind sources the containers write
@@ -382,7 +382,7 @@ jobs:
       run: |
         mkdir -p data/projects data-exec/runner
         sudo chown -R 1000:1000 data/projects data-exec/runner
-        if [ "$STACK" = slurm ]; then
+        if [ "$STACK" = slurm ] || [ "$STACK" = slurm-local ]; then
           make slurm-fixture
           sudo chown 1000:1000 data/slurm-fixture/id_ed25519
         fi
@@ -405,7 +405,7 @@ jobs:
       if: ${{ !cancelled() && steps.stack.outcome == 'success' }}
       env:
         PYPSA_APP_TEST_REQUIRE_SANDBOX: ${{ matrix.stack == 'kvm' && '1' || '0' }}
-        PYPSA_APP_TEST_REQUIRE_SLURM: ${{ matrix.stack == 'slurm' && '1' || '0' }}
+        PYPSA_APP_TEST_REQUIRE_SLURM: ${{ (matrix.stack == 'slurm' || matrix.stack == 'slurm-local') && '1' || '0' }}
         # These tests talk to the compose stack, not to session containers.
         PYPSA_APP_TEST_BACKENDS: sqlite
       run: make test-integration
