@@ -552,6 +552,11 @@ def _rearm_corrected(db: Session) -> set[uuid.UUID]:
     once. None is re-armed while another monitor of the session on the run is armed
     or settled on the newer verdict, since that one delivers it; an armed one is
     marked corrected when the session saw the earlier verdict.
+
+    Once the session saw the earlier verdict, the group's other undelivered fired
+    monitors are cleared, so only the chosen one delivers the correction, with its
+    wait and notice. Before that, an undelivered one may be the delivery in flight
+    that becomes the verdict seen, so it is left alone.
     """
     stale = db.execute(
         select(AgentMonitor, StudyRun.settled_at)
@@ -588,13 +593,21 @@ def _rearm_corrected(db: Session) -> set[uuid.UUID]:
                 ),
             )
         ).all()
-        if current:
+        chosen = None if current else max(siblings, key=lambda m: m.created_at)
+        if seen:
+            for sibling in siblings:
+                if sibling is not chosen and sibling.delivered_message_id is None:
+                    # Keeps its old timestamp, so it never counts as settled on the
+                    # newer verdict.
+                    sibling.state = MonitorState.CLEARED
+                    sibling.outcome = {**(sibling.outcome or {}), "superseded": True}
+        if chosen is None:
             # Once a twin settled on the newer verdict, the session has it already.
             if seen and all(m.state == MonitorState.ARMED for m in current):
                 for twin in current:
                     twin.outcome = {**(twin.outcome or {}), "corrected": True}
             continue
-        monitor = max(siblings, key=lambda m: m.created_at)
+        monitor = chosen
         monitor.state = MonitorState.ARMED
         monitor.outcome = {"corrected": seen}
         monitor.settled_at = None

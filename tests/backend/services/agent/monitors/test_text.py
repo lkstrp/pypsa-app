@@ -1133,3 +1133,33 @@ async def test_a_pointer_on_an_evaluated_correction_keeps_the_notice(
     pointer = resume_module._pointer(monitor, early=False)
     assert "call get_run_status" in pointer
     assert "replaces the earlier one" in pointer, pointer
+
+
+def test_a_fired_sibling_waits_with_the_armed_twin(db: Session) -> None:
+    first, row, session = _fired_on_provisional(db)
+    monitors_module.evaluate_armed(listing=lambda _db, _p: [])
+    db.refresh(first)
+    _deliver(db, first)
+    run = db.get(Run, first.subject_id)
+    second = arm_run(db, session, run)
+    monitors_module.evaluate_armed(listing=lambda _db, _p: [])
+    db.refresh(second)
+    assert second.state == MonitorState.FIRED
+    assert second.delivered_message_id is None
+    third = arm_run(db, session, run)
+    row.verdict = "pass"
+    row.verify = [{"path": "results/n.nc", "stage": "solve"}]
+    row.settled_at = utcnow() + timedelta(seconds=1)
+    db.commit()
+
+    monitors_module.evaluate_armed(listing=lambda _db, _p: [])
+    db.refresh(third)
+    assert third.state == MonitorState.ARMED  # holds for the converting record
+
+    wakes = monitors_module.pending_wakes(db, session.id)
+    _, notes = resume_module._stamp_and_note(
+        db, wakes.settled, wakes.early, uuid.uuid4()
+    )
+    db.commit()
+    passes = [n for n in notes if "Bundle verdict: pass" in n]
+    assert not passes, f"pass delivered while the twin still waits: {passes}"
