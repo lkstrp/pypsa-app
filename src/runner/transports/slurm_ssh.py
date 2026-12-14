@@ -57,6 +57,15 @@ __all__ = [
 
 logger = logging.getLogger(__name__)
 
+# `terminate`'s readback: rounds of `squeue` + `scancel`, seconds apart.
+_CANCEL_READBACKS = 10
+_CANCEL_READBACK_INTERVAL = 1
+_SQUEUE_FAILED_EXIT = 3
+# A soft terminate's one queue read, well inside ShellBackend's 5 s soft budget;
+# a timed-out read fails like any other and leaves the stop to the KILL.
+_SOFT_SQUEUE_TIMEOUT = 2
+_CANCEL_UNCONFIRMED_EXIT = 4
+
 REASON_PROFILE_MISSING = (
     "Snakemake profile {name!r} not found on {host}: create"
     " ~/.config/snakemake/{name}/config.yaml under the cluster account,"
@@ -396,20 +405,110 @@ class SlurmSshTransport(Transport):
     async def terminate(
         self, job_id: str, workdir: str, *, force: bool = False
     ) -> bool:
+        """Signal the run's group, then cancel its allocations until none is left.
+
+        The group is signalled first so it stops submitting. Then a readback
+        loop keeps cancelling the allocations named in the run's recorded job
+        names until a `squeue` read finds none, so a submission still in flight
+        at the first read is cancelled too. A later run in the same mirror
+        records its own names and outlives this cancel. A forced call also
+        waits for the group to be gone; a soft one reads once while the group
+        lives, leaving that wait to the caller's liveness polling.
+
+        Raises `TransportError` when `squeue` fails, after a name-scoped
+        `scancel` of the recorded names (a soft call whose group still lives
+        leaves both to the forced one, as it does a read slower than
+        `_SOFT_SQUEUE_TIMEOUT`), or when allocations, or for a forced call the
+        group, outlive the readback rounds: the cancel cannot be confirmed
+        then.
+        """
+        return await self._readback(
+            job_id, workdir, signal_name="KILL" if force else "TERM"
+        )
+
+    async def confirm_stopped(self, job_id: str, workdir: str) -> None:
+        """Cancel the allocations a gone group left behind, until none is left.
+
+        A soft `terminate`'s one read may predate a submission still in
+        flight, so once the group is gone the queue is read back again.
+        """
+        await self._readback(job_id, workdir, signal_name=None)
+
+    async def _readback(
+        self, job_id: str, workdir: str, *, signal_name: str | None
+    ) -> bool:
+        """`terminate`'s script, signalling the group with `signal_name` first."""
         pid_path = await self._remote(
             str(control.control_file(workdir, job_id, control.PID_FILE))
         )
         runs = await self._slurm_runs(workdir, job_id)
         user = self._user()
-        signal_name = "KILL" if force else "TERM"
-        # Only the allocations this run named: a later run in the same mirror
-        # shares its WorkDir and must outlive a retried stop of this one.
-        result = await self._session.run(
-            f"sort -u {runs} 2>/dev/null | while read -r n; do "
-            f'scancel --user={user} --name="$n"; done; '
-            f"kill -{signal_name} -- -$(cat {shlex.quote(pid_path)}) 2>/dev/null",
-            check=False,
+        force = signal_name == "KILL"
+        signal = (
+            f'[ -n "$pid" ] && kill -{signal_name} -- -"$pid" 2>/dev/null && hit=0; '
+            if signal_name
+            else ""
         )
+        # Only the forced call waits out the group. A soft one runs inside the
+        # backend's cancel budget, so it reads once while the group lives and
+        # leaves the wait to its `is_alive` polls and the forced readback; a
+        # failed read must not keep that caller from escalating to the KILL.
+        group_gone = '[ -z "$live" ] && ' if force else ""
+        soft_stop = '[ -n "$live" ] && break; ' if signal_name == "TERM" else ""
+        bound = f"timeout {_SOFT_SQUEUE_TIMEOUT} " if signal_name == "TERM" else ""
+        # A sent KILL does not prove the group gone: a member in D state outlives it.
+        group_outlived = (
+            '[ -n "$live" ] && { echo process group "$pid" outlived the KILL; '
+            f"exit {_CANCEL_UNCONFIRMED_EXIT}; }}; "
+            if force
+            else ""
+        )
+        result = await self._session.run(
+            f"pid=$(cat {shlex.quote(pid_path)} 2>/dev/null); hit=1; "
+            f"{signal}"
+            # Only the allocations this run named: a later run in the same mirror
+            # shares its WorkDir and must outlive a retried stop of this one.
+            f"n=\" $(sort -u {runs} 2>/dev/null | tr '\\n' ' ')\"; i=0; "
+            "while :; do "
+            # A zombie leader still holds its group id, so only live members count.
+            'live=$([ -n "$pid" ] && ps -A -o pgid= -o stat= | '
+            "awk -v g=\"$pid\" '$1==g && $2 !~ /^Z/'); "
+            f"out=$({bound}squeue --user={user} --noheader --format='%i %T %j') "
+            # Unread, the queue still gets the base's name-scoped cancel request.
+            f"|| {{ {soft_stop}c=$(sort -u {runs} 2>/dev/null | paste -sd, -); "
+            f'[ -n "$c" ] && scancel --user={user} --name="$c"; '
+            f"exit {_SQUEUE_FAILED_EXIT}; }}; "
+            # The whole name, which may hold spaces, must equal a recorded one;
+            # neither the id nor the state ever does. A COMPLETING allocation
+            # is already cancelled and only winding down.
+            "ids=$(printf '%s\\n' \"$out\" | "
+            'awk -v n="$n" \'BEGIN { k = split(n, w, " "); '
+            "for (j = 1; j <= k; j++) want[w[j]] } "
+            '{ name = $0; sub(/^[^ ]+ [^ ]+ /, "", name) } '
+            '(name in want) && $2 != "COMPLETING" {print $1}\'); '
+            f'[ -z "$ids" ] && {group_gone}break; '
+            '[ -n "$ids" ] && { hit=0; scancel $ids; }; '
+            f"{soft_stop}"
+            "i=$((i+1)); "
+            f'if [ "$i" -ge {_CANCEL_READBACKS} ]; then '
+            # A soft call gets here only once its group is gone.
+            '[ -n "$ids" ] && '
+            f"{{ echo Slurm allocations survived the cancel: $ids; "
+            f"exit {_CANCEL_UNCONFIRMED_EXIT}; }}; "
+            f"{group_outlived}"
+            "break; fi; "
+            f"sleep {_CANCEL_READBACK_INTERVAL}; "
+            "done; "
+            'exit "$hit"',
+            check=False,
+            timeout=DEFAULT_RUN_TIMEOUT + _CANCEL_READBACKS * _CANCEL_READBACK_INTERVAL,
+        )
+        if result.exit_status == _SQUEUE_FAILED_EXIT:
+            msg = f"squeue failed, cannot confirm the cancel: {result.stderr.strip()}"
+            raise TransportError(msg)
+        if result.exit_status == _CANCEL_UNCONFIRMED_EXIT:
+            msg = f"cannot confirm the cancel: {' '.join(result.stdout.split())}"
+            raise TransportError(msg)
         return result.exit_status == 0
 
     async def usage(
