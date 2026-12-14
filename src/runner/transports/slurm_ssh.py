@@ -62,8 +62,10 @@ _CANCEL_READBACKS = 10
 _CANCEL_READBACK_INTERVAL = 1
 _SQUEUE_FAILED_EXIT = 3
 # A soft terminate's one queue read, well inside ShellBackend's 5 s soft budget;
-# a timed-out read fails like any other and leaves the stop to the KILL.
+# a timed-out read fails like any other and leaves the stop to the KILL. The
+# KILL grace bounds a TERM-ignoring `squeue`, which plain `timeout` waits on.
 _SOFT_SQUEUE_TIMEOUT = 2
+_SOFT_SQUEUE_KILL_AFTER = 1
 _CANCEL_UNCONFIRMED_EXIT = 4
 
 REASON_PROFILE_MISSING = (
@@ -455,7 +457,11 @@ class SlurmSshTransport(Transport):
         # failed read must not keep that caller from escalating to the KILL.
         group_gone = '[ -z "$live" ] && ' if force else ""
         soft_stop = '[ -n "$live" ] && break; ' if signal_name == "TERM" else ""
-        bound = f"timeout {_SOFT_SQUEUE_TIMEOUT} " if signal_name == "TERM" else ""
+        bound = (
+            f"timeout --kill-after={_SOFT_SQUEUE_KILL_AFTER} {_SOFT_SQUEUE_TIMEOUT} "
+            if signal_name == "TERM"
+            else ""
+        )
         # A sent KILL does not prove the group gone: a member in D state outlives it.
         group_outlived = (
             '[ -n "$live" ] && { echo process group "$pid" outlived the KILL; '

@@ -581,3 +581,29 @@ async def test_soft_terminate_bounds_a_slow_squeue(
     # ShellBackend's soft budget is 5 s; a hung read must leave room for the KILL.
     assert time.monotonic() - started < 5
     assert term_proof_group.poll() is None
+
+
+@pytest.mark.skipif(
+    not Path("/usr/bin/timeout").exists(), reason="no coreutils timeout"
+)
+async def test_soft_terminate_bounds_a_term_ignoring_squeue(
+    make_transport: Callable[..., SlurmSshTransport],
+    workdir: Path,
+    shim_dir: Path,
+    term_proof_group: subprocess.Popen[bytes],
+) -> None:
+    # Real coreutils `timeout`: without --kill-after it waits on a TERM-proof child.
+    (shim_dir / "timeout").unlink()
+    (shim_dir / "timeout").symlink_to("/usr/bin/timeout")
+    (shim_dir / "squeue").write_text("#!/bin/bash\ntrap '' TERM\n/bin/sleep 8\n")
+    transport = make_transport()
+    await transport.write_file(
+        str(control.control_file(str(workdir), JOB_ID, "pid")),
+        str(term_proof_group.pid),
+    )
+    await _record_runs(transport, workdir, JOB_ID, RUN_UUID)
+
+    started = time.monotonic()
+    await transport.terminate(JOB_ID, str(workdir))
+
+    assert time.monotonic() - started < 5

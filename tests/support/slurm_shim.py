@@ -163,7 +163,7 @@ exec "$@"
 
 # Stands in for coreutils `timeout [--kill-after=N] DURATION cmd...`, absent on Darwin.
 _TIMEOUT_SCRIPT = """#!/bin/bash
-kill_after=0
+kill_after=
 while [ "${1#--}" != "$1" ]; do
     case "$1" in
         --kill-after=*) kill_after="${1#*=}" ;;
@@ -179,8 +179,11 @@ pid=$!
     sleep "$duration"
     echo fired > "$marker"
     kill -TERM "$pid" 2>/dev/null
-    sleep "$kill_after"
-    kill -KILL "$pid" 2>/dev/null
+    # GNU semantics: no KILL unless --kill-after was given.
+    if [ -n "$kill_after" ]; then
+        sleep "$kill_after"
+        kill -KILL "$pid" 2>/dev/null
+    fi
 ) >/dev/null 2>&1 &
 watchdog=$!
 wait "$pid"
