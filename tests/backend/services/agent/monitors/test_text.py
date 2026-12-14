@@ -942,7 +942,7 @@ def test_clear_monitor_settles_to_cleared_with_json_safe_outcome() -> None:
     assert monitor.settled_at == now
 
 
-async def test_a_rewrite_rendered_before_the_sweep_is_not_delivered_twice(
+async def test_a_rewrite_rendered_before_the_sweep_is_evaluated_again(
     db: Session,
 ) -> None:
     monitor, row, session = _fired_on_provisional(db)
@@ -962,12 +962,15 @@ async def test_a_rewrite_rendered_before_the_sweep_is_not_delivered_twice(
     assert [m.id for m in won] == [monitor.id]
     assert "Bundle verdict: pass" in notes[0]
 
+    # Delivery keeps the evaluated watermark, so the sweep re-evaluates the pass.
     await evaluate_monitors(MemorySessionLog())
     db.refresh(monitor)
-    assert monitor.delivered_message_id is not None, (
-        "the pass verdict the session already got is re-armed: "
-        f"state={monitor.state}, outcome={monitor.outcome}"
+    assert monitor.state == MonitorState.FIRED
+    assert monitor.delivered_message_id is None, (
+        "the pass the delivery rendered is never evaluated: "
+        f"watermark={monitor.settled_at}, verdict_at={row.settled_at}"
     )
+    assert monitor.settled_at == row.settled_at
 
 
 async def test_a_rewrite_landing_after_the_rearm_scan_marks_the_armed_twin(

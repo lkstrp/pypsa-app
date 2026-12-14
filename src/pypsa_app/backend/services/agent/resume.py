@@ -36,7 +36,6 @@ from pypsa_app.backend.models import (
     MonitorKind,
     MonitorState,
     ProjectRole,
-    StudyRun,
     User,
 )
 from pypsa_app.backend.services.access.policy import require
@@ -175,9 +174,9 @@ def _stamp_and_note(
     and note only the rows this call won, so a row another writer stamped first is
     never noted twice.
 
-    A won run monitor's ``settled_at`` moves up to the study run verdict its note
-    rendered, so a verdict rewritten before delivery is not woken on again as a
-    correction, while one rewritten after the render still is.
+    A won row keeps the ``settled_at`` it was evaluated at, even when its note
+    renders a verdict rewritten since: the next sweep re-arms it, so evaluation
+    applies the verify-record wait and the replacement notice to that verdict.
 
     Returns the won settled monitors in input order and their notes, settled notes
     first, then early ones.
@@ -185,20 +184,7 @@ def _stamp_and_note(
     won = set(_stamp(db, settled, message_id, early=False))
     won_early = set(_stamp(db, early, message_id, early=True))
     won_settled = [m for m in settled if m.id in won]
-    # Loaded before the render, so the note reads this same verdict.
-    verdicts = {
-        m.id: db.get(StudyRun, m.subject_id)
-        for m in won_settled
-        if m.kind == MonitorKind.RUN and m.state == MonitorState.FIRED
-    }
     notes = [_note(db, m, early=False) for m in won_settled]
-    for m in won_settled:
-        row = verdicts.get(m.id)
-        if row is None or row.settled_at is None:
-            continue
-        if m.settled_at is None or row.settled_at > m.settled_at:
-            # Our stamp holds the row lock, so no other writer moved it since.
-            m.settled_at = row.settled_at
     notes += [_note(db, m, early=True) for m in early if m.id in won_early]
     return won_settled, notes
 
