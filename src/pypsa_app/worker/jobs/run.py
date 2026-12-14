@@ -60,7 +60,6 @@ from pypsa_app.backend.services.runs.compute import (
     BackendBusyError,
     resolve_backend,
 )
-from pypsa_app.backend.services.runs.control import stop_job
 from pypsa_app.backend.services.runs.job_logs import enrich_failed_jobs
 from pypsa_app.backend.services.runs.record import apply_events
 from pypsa_app.backend.services.runs.status import (
@@ -683,19 +682,42 @@ async def _meter_tick(
     meter.last_usage = now
     await _record_usage(db, run, backend, spec, timing=timing)
     db.commit()
-    await _enforce_wallet(db, run, meter.soft_warning)
+    await _enforce_wallet(db, run, meter.soft_warning, timing)
 
 
-async def _enforce_wallet(db: Session, run: Run, warning: SoftWarning) -> None:
+async def _enforce_wallet(
+    db: Session, run: Run, warning: SoftWarning, timing: Timing = REAL
+) -> None:
     """Settle the user's runs once a committed sample overdraws a hard wallet.
 
     Each settled run's cancel is tried here once, its `stop` job retries a failure.
     """
     if settings.billing_enabled and run.user_id is not None:
         for settled in enforce_wallet(db, run.user_id, warning):
-            await stop_job(settled.run_id)
+            await _cancel_settled(settled.run_id, timing)
             if settled.callback is not None:
                 send_pending(settled.callback)
+
+
+async def _cancel_settled(run_id: uuid.UUID, timing: Timing) -> None:
+    """Cancel a wallet-settled run once, never raising, stamping its billing cutoff
+    when the backend confirms the stop.
+    """
+    try:
+        with new_session() as db:
+            run = db.get(Run, run_id)
+            if run is None:
+                return
+            spec = _spec_from(run)
+        backend = _resolve_backend(spec.backend_id)
+        try:
+            await _cancel_and_stamp(spec, backend, timing)
+        finally:
+            await backend.stop()
+    except RunNotFoundError:
+        logger.debug("No job to stop for run %s", run_id)
+    except Exception:
+        logger.warning("Backend cancel failed for run %s", run_id, exc_info=True)
 
 
 async def _record_usage(

@@ -182,3 +182,46 @@ def test_a_wallet_settled_sibling_whose_cancel_fails_keeps_a_stop_job(
     assert db.get(Run, sibling.id).status is RunStatus.CANCELLED
     assert str(sibling.id) in fake.cancelled
     assert _open(sibling), "the sibling's failed cancel is never retried"
+
+
+def test_a_wallet_settled_microvm_stamps_its_stop_at_the_confirmed_cancel(
+    db: Session,
+) -> None:
+    from datetime import UTC, datetime
+
+    from pypsa_app.backend.services.metering import update_wallet
+    from tests.support.settings import settings_override
+
+    settings_override(
+        mode="server",
+        billing_enabled=True,
+        billing_default_monthly_credit=None,
+        billing_backend_core_hour_rates={},
+    )
+    run = _handed_over(db)
+    settings_override(billing_backend_core_hour_rates={run.backend.name: 3.6})
+    update_wallet(db, run.user_id, {"hard_limit": True})
+    sibling = _queued_run(db, run.project, run.backend, user_id=run.user_id)
+    sibling.status = RunStatus.RUNNING
+    sibling.vm_cpus = 2
+    sibling.launched_at = datetime.now(UTC)
+    db.commit()
+    fake = FakeComputeBackend(usage_samples=[[_sample(10)]])
+    real_cancel = fake.cancel
+
+    async def cancel(job_id: str, workdir: str) -> JobStatusResponse:
+        if job_id == str(run.id):
+            fake.cancelled.append(job_id)
+            raise UnavailableError("exec host unreachable")
+        return await real_cancel(job_id, workdir)
+
+    fake.cancel = cancel  # type: ignore[method-assign]
+    install_fake_backend(fake)
+
+    assert job.entry(run.id) == Outcome.FAILED
+
+    db.expire_all()
+    assert str(sibling.id) in fake.cancelled
+    assert db.get(Run, sibling.id).stopped_at is not None, (
+        "the confirmed immediate cancel leaves the billing cutoff to the stop job"
+    )
