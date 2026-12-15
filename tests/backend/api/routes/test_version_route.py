@@ -46,8 +46,8 @@ def test_version_carries_the_billing_currency(app: FastAPI) -> None:
 
 def test_map_style_url_is_not_server_only() -> None:
     """Both fields must be settable in local mode, not just server mode."""
-    s = Settings(mode="local", map_style_url="https://x")
-    assert s.map_style_url == "https://x"
+    s = Settings(mode="local", app={"map_style_url": "https://x"})
+    assert s.app.map_style_url == "https://x"
 
 
 @pytest.mark.parametrize("settings_overrides", [{"mode": "local"}])
@@ -63,8 +63,10 @@ def test_sharing_is_both_false_in_local_mode(app: FastAPI) -> None:
 def test_sharing_mirrors_the_settings_in_server_mode(app: FastAPI) -> None:
     settings_override(
         mode="server",
-        sharing_instance_visible_enabled=False,
-        sharing_member_lookup_enabled=True,
+        auth={
+            "sharing_instance_visible_enabled": False,
+            "sharing_member_lookup_enabled": True,
+        },
     )
     client = TestClient(app)
 

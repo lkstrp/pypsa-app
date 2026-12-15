@@ -115,7 +115,7 @@ def _fake_app(tmp_path: Path) -> Path:
             port = int(args[args.index("--port") + 1])
             with open({str(tmp_path / "launch.out")!r}, "w") as fh:
                 env = os.environ.get
-                record = {{"argv": args, "data_dir": env("DATA_DIR"),
+                record = {{"argv": args, "data_dir": env("PYPSA_APP_APP_DATA_DIR"),
                           "run_concurrency": env("RUN_CONCURRENCY"),
                           "cwd": os.getcwd()}}
                 fh.write(json.dumps(record))
@@ -283,8 +283,8 @@ def test_app_launch_sets_telemetry_level_salt_and_token_header(tmp_path: Path) -
     env = _launch_env(
         tmp_path, BenchConfig(instance_salt="my-salt", receiver_token="s3cret")
     )
-    assert env["TELEMETRY_LEVEL"] == "content"
-    assert env["TELEMETRY_SALT"] == "my-salt"
+    assert env["PYPSA_APP_INFRA_TELEMETRY_LEVEL"] == "content"
+    assert env["PYPSA_APP_INFRA_TELEMETRY_SALT"] == "my-salt"
     assert env["OTEL_EXPORTER_OTLP_HEADERS"] == "Authorization=Bearer%20s3cret"
 
 
@@ -292,5 +292,5 @@ def test_app_launch_defaults_salt_and_omits_headers_without_token(
     tmp_path: Path,
 ) -> None:
     env = _launch_env(tmp_path, BenchConfig())
-    assert env["TELEMETRY_SALT"] == "testbench-local"
+    assert env["PYPSA_APP_INFRA_TELEMETRY_SALT"] == "testbench-local"
     assert "OTEL_EXPORTER_OTLP_HEADERS" not in env

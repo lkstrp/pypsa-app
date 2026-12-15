@@ -92,8 +92,8 @@ def hubenv(
 ) -> Iterator[tuple[Session, Project, FastAPI]]:
     db, _user, project = store_env
     for _ in hub_bucket(monkeypatch):
-        settings_override(mode="server", store_lazy_min_bytes=100)
-        app.state.file_host_origin = current().file_host_url
+        settings_override(mode="server", store={"lazy_min_bytes": 100})
+        app.state.file_host_origin = current().store.file_host_url
         put_file(project, "results/big.nc", BIG)
         put_file(project, "results/small.csv", b"abc")
         hub.request_publish(db, project.id, cause="write")

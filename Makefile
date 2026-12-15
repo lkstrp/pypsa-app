@@ -86,13 +86,13 @@ dev: $(GUEST_IMAGE_DEP)
 
 # The no-Docker loop for assistant and context work: the app with reload on
 # SQLite in LOCAL_DATA_DIR, plus the vite dev server proxying /api to it.
-# Ctrl-C stops both. MODE=local wins over a server-mode .env.
+# Ctrl-C stops both. PYPSA_APP_MODE=local wins over a server-mode .env.
 LOCAL_DATA_DIR ?= .local-data
 
 local: sync
 	cd frontend/app && [ -d node_modules ] || npm ci
 	trap 'kill 0' EXIT INT TERM; \
-	MODE=local uv run --no-sync pypsa-app --reload --no-browser --data-dir $(LOCAL_DATA_DIR) & \
+	PYPSA_APP_MODE=local uv run --no-sync pypsa-app --reload --no-browser --data-dir $(LOCAL_DATA_DIR) & \
 	cd frontend/app && npx vite --open
 
 PYTEST_ARGS ?=
@@ -145,8 +145,8 @@ chart-gallery:
 # The production file requires the operator's bucket, so the render supplies placeholders.
 # Dev and test load the dev Garage from compose/dev.env, so only prod needs placeholders.
 compose-config:
-	@$(if $(filter prod,$(SHAPE)),STORE_BUCKET_ENDPOINT=http://bucket.invalid STORE_BUCKET_NAME=bucket \
-	STORE_BUCKET_ACCESS_KEY_ID=key STORE_BUCKET_SECRET_ACCESS_KEY=secret )\
+	@$(if $(filter prod,$(SHAPE)),PYPSA_APP_STORE_BUCKET_ENDPOINT=http://bucket.invalid PYPSA_APP_STORE_BUCKET_NAME=bucket \
+	PYPSA_APP_STORE_BUCKET_ACCESS_KEY_ID=key PYPSA_APP_STORE_BUCKET_SECRET_ACCESS_KEY=secret )\
 	$(COMPOSE_SHAPE) config --format json
 
 # Runs every shape, with and without the microvm overlay, through the checker.

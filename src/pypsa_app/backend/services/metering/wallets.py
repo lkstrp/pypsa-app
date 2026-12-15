@@ -35,7 +35,7 @@ _MICRO = 1_000_000
 def format_amount(micros: int) -> str:
     """`micros` in the billing currency to two decimals."""
     value = (Decimal(micros) / _MICRO).quantize(Decimal("0.01"), ROUND_HALF_UP)
-    return f"{value} {current().billing_currency}"
+    return f"{value} {current().billing.currency}"
 
 
 def _month_start(now: datetime) -> date:
@@ -47,7 +47,7 @@ def wallet_for(db: Session, user_id: uuid.UUID) -> Wallet:
     wallet = db.scalar(select(Wallet).where(Wallet.user_id == user_id))
     if wallet is not None:
         return wallet
-    default = current().billing_default_monthly_credit
+    default = current().billing.default_monthly_credit
     try:
         with db.begin_nested():
             wallet = Wallet(
@@ -142,13 +142,13 @@ def wallet_response(db: Session, user_id: uuid.UUID) -> WalletResponse:
         balance=balance(db, user_id),
         monthly_credit=wallet.monthly_credit,
         hard_limit=wallet.hard_limit,
-        currency=current().billing_currency,
+        currency=current().billing.currency,
     )
 
 
 def admit(db: Session, user: User, meter: Meter) -> None:
     """Refuse a hard-limit wallet with no credit left. A no-op while billing is off."""
-    if not current().billing_enabled:
+    if not current().billing.enabled:
         return
     wallet = wallet_for(db, user.id)
     funds = balance(db, user.id)
@@ -167,7 +167,7 @@ def admit(db: Session, user: User, meter: Meter) -> None:
 
 def overdraft(db: Session, user_id: uuid.UUID) -> Literal["none", "soft", "hard"]:
     """Whether the wallet is below zero, and under which limit."""
-    if not current().billing_enabled:
+    if not current().billing.enabled:
         return "none"
     wallet = wallet_for(db, user_id)  # may top up, so read the balance after
     if balance(db, user_id) >= 0:

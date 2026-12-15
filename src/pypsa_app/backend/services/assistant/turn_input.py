@@ -226,7 +226,7 @@ def build_turn_input(
             BackendInfo.model_validate(b) for b in backends_payload(db, session.user_id)
         ],
         local_mode=settings.backends_editable,
-        timeout=float(settings.agent_turn_timeout),
+        timeout=float(settings.agent.turn_timeout),
         title=title_plan(db, session),
         parts=tuple(AgentMessageParts.model_validate(message.parts or {}).parts),
         view=_view(db, session.project_id, prompt_row),

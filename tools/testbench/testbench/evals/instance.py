@@ -117,9 +117,14 @@ class AssistantSettings(BaseModel):
 
 
 # The app's own runtime-setting keys and model table.
-_BASE_URL_FIELD = "agent_llm_base_url"
-_API_KEY_FIELD = "agent_llm_api_key"
+_BASE_URL_FIELD = "agent.llm_base_url"
+_API_KEY_FIELD = "agent.llm_api_key"
 _KEY_LEGACY_MODELS = "agent_llm_models"
+# The system user's `user_settings` rows predate the dotted keys.
+_LEGACY_USER_KEYS = {
+    "agent_llm_base_url": _BASE_URL_FIELD,
+    "agent_llm_api_key": _API_KEY_FIELD,
+}
 # A data dir with no base URL override runs on the app's env default.
 _DEFAULT_BASE_URL = "https://openrouter.ai/api/v1"
 
@@ -167,7 +172,8 @@ def read_assistant_settings(data_dir: Path) -> AssistantSettings | None:
             for key, raw in rows:
                 value = _decode(raw) if encoded else raw
                 if value:
-                    values[str(key)] = str(value)
+                    name = str(key) if encoded else _LEGACY_USER_KEYS.get(key, key)
+                    values[name] = str(value)
         try:
             model_rows = con.execute(
                 "SELECT id, is_default FROM agent_models ORDER BY is_default DESC, id"
@@ -259,7 +265,7 @@ class AppInstance:
             "--no-browser",
         ]
         env = os.environ.copy()
-        env["DATA_DIR"] = str(data_dir)
+        env["PYPSA_APP_APP_DATA_DIR"] = str(data_dir)
         env["RUN_CONCURRENCY"] = str(run_concurrency)
         if otel_endpoint is not None:
             env.update(config.instance_telemetry_env())

@@ -44,7 +44,7 @@ from pypsa_app.backend.services.runs.exec_host import (
     ExecHostHealthProbe,
     verify_exec_host_runtime,
 )
-from pypsa_app.backend.settings import Capacity, settings
+from pypsa_app.backend.settings import Capacity, env_var, settings
 from pypsa_app.worker.site_sweep import mark_hub_dirs
 from pypsa_app.worker.tick import ReconcileProbe
 
@@ -77,7 +77,7 @@ def _start_auth() -> None:
     if not get_cache_service().ping():
         msg = (
             "Session based auth requires Redis. "
-            "Set REDIS_URL and ensure Redis is running."
+            f"Set {env_var('infra.redis_url')} and ensure Redis is running."
         )
         raise RuntimeError(msg)
 
@@ -112,7 +112,8 @@ async def _sync_backends() -> None:
     ]
     if orphaned.stop_ids and not settings.exec_active:
         logger.warning(
-            "No exec host to stop %d failed local run(s) on, EXEC_RUNTIME=disabled",
+            "No exec host to stop %d failed local run(s) on, "
+            "PYPSA_APP_RUNS_EXEC_RUNTIME=disabled",
             len(orphaned.stop_ids),
         )
     elif orphaned.stop_ids:
@@ -133,7 +134,7 @@ async def _sync_agent_models() -> None:
 
 
 async def _verify_subagent_models() -> None:
-    """Refuse boot when AGENT_SUBAGENT_MODELS names an unknown subagent or model."""
+    """Refuse boot when PYPSA_APP_AGENT_SUBAGENT_MODELS names an unknown entry."""
     # The registry fills when the primary module loads.
     from pypsa_app.backend.agent import primary  # noqa: F401, PLC0415
     from pypsa_app.backend.agent.subagents import (  # noqa: PLC0415
@@ -146,7 +147,7 @@ async def _verify_subagent_models() -> None:
             return allowed_models(db)
 
     verify_subagent_models(
-        settings.agent_subagent_models, REGISTRY, await asyncio.to_thread(read)
+        settings.agent.subagent_models, REGISTRY, await asyncio.to_thread(read)
     )
 
 
@@ -330,7 +331,7 @@ def make_lifespan() -> Callable[[FastAPI], AbstractAsyncContextManager[None]]:
         logger.info(
             "Starting PyPSA Web App API %s against %s",
             __version__,
-            settings.database_url,
+            settings.infra.database_url,
         )
 
         if not spa.SPA_INDEX.exists():
@@ -345,7 +346,7 @@ def make_lifespan() -> Callable[[FastAPI], AbstractAsyncContextManager[None]]:
         mark_hub_dirs()
         _start_auth()
         # Local mode hands this same nudge to its in-process worker.
-        nudge = build_job_nudge(settings)
+        nudge = build_job_nudge(settings.infra)
         jobs_nudge.install(nudge)
         app.state.job_nudge = nudge
 
@@ -353,7 +354,7 @@ def make_lifespan() -> Callable[[FastAPI], AbstractAsyncContextManager[None]]:
         if app.state.rate_limiter is not None and not (
             await app.state.rate_limiter.storage.check()
         ):
-            msg = f"Rate limit storage unreachable at {settings.redis_url}"
+            msg = f"Rate limit storage unreachable at {settings.infra.redis_url}"
             raise RuntimeError(msg)
 
         # Built per entry, so a second lifespan never inherits a stopped worker.
@@ -375,7 +376,7 @@ def make_lifespan() -> Callable[[FastAPI], AbstractAsyncContextManager[None]]:
                 app.state.worker_task = worker_task
                 logger.info(
                     "Worker started, tick every %ss (runs %s)",
-                    settings.run_sync_interval,
+                    settings.runs.sync_interval,
                     "enabled" if settings.runs_enabled else "disabled",
                 )
 

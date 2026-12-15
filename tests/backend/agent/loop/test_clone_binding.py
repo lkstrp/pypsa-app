@@ -21,7 +21,7 @@ BETA_GIT = "https://example.org/org/beta.git"
 @pytest.fixture(autouse=True)
 def _two_models(tmp_path: Path) -> None:
     settings_override(
-        knowledge_dir=str(two_model_tree(tmp_path)), default_model="alpha"
+        app={"knowledge_dir": str(two_model_tree(tmp_path)), "default_model": "alpha"}
     )
 
 

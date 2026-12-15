@@ -102,7 +102,7 @@ def list_visible_reports(
     db: Session, user: User, filter_q: str | None
 ) -> list[ReportListItem]:
     """Reports the user can see, newest first, optionally filtered."""
-    visible_enabled = settings.sharing_instance_visible_enabled
+    visible_enabled = settings.auth.sharing_instance_visible_enabled
     query = (
         select(Report)
         .join(Project, Report.project_id == Project.id)

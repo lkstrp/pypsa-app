@@ -86,8 +86,8 @@ function ConnectionForm() {
   const test = useTestAgentConnection()
   const [result, setResult] = useState<AgentConnectionTestResult | null>(null)
 
-  const baseField = data?.fields.find((f) => f.name === "agent_llm_base_url")
-  const keyField = data?.fields.find((f) => f.name === "agent_llm_api_key")
+  const baseField = data?.fields.find((f) => f.name === "agent.llm_base_url")
+  const keyField = data?.fields.find((f) => f.name === "agent.llm_api_key")
   const baseLocked = isLocked(baseField)
   const keyLocked = isLocked(keyField)
 
@@ -121,13 +121,13 @@ function ConnectionForm() {
     try {
       // The base URL goes first so a key is probed against its own endpoint.
       const base = baseChanged
-        ? await writeField("base", "agent_llm_base_url", orNull(shownBaseUrl), keyChanged)
+        ? await writeField("base", "agent.llm_base_url", orNull(shownBaseUrl), keyChanged)
         : true
       if (!base) return
       const syncAfterBase = baseChanged && keyChanged
       // A blank key never clears the saved one, since the API cannot echo it back
       // to distinguish an untouched field from an intentional clear.
-      if (keyChanged && !(await writeField("key", "agent_llm_api_key", apiKey.trim()))) {
+      if (keyChanged && !(await writeField("key", "agent.llm_api_key", apiKey.trim()))) {
         if (syncAfterBase) void syncAgentLLM()
         return
       }

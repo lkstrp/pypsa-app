@@ -1,4 +1,4 @@
-"""Parses `BACKENDS_FILE` (backends.yaml) into typed backend specs.
+"""Parses `runs.backends_file` (backends.yaml) into typed backend specs.
 
 Pure parsing only, nothing here talks to the database.
 """

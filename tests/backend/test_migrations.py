@@ -131,7 +131,7 @@ def test_run_migrations_resets_on_unknown_revision_when_enabled(
     with db_engine.begin() as conn:
         conn.execute(text("ALTER TABLE users ADD COLUMN stray INTEGER"))
         conn.execute(text("UPDATE alembic_version SET version_num = 'deadbeef'"))
-    settings_override(mode="server", db_reset_on_drift=True)
+    settings_override(mode="server", infra={"db_reset_on_drift": True})
 
     run_migrations()  # no raise: drops and rebuilds from scratch
 
@@ -142,7 +142,7 @@ def test_prepare_database_creates_a_missing_dir_and_migrates_to_head(
     tmp_path,
 ) -> None:
     data_dir = tmp_path / "x" / "data"
-    settings_override(mode="local", data_dir=str(data_dir))
+    settings_override(mode="local", app={"data_dir": str(data_dir)})
 
     prepare_database()
 
@@ -153,7 +153,7 @@ def test_prepare_database_creates_a_missing_dir_and_migrates_to_head(
 
 def _point_settings_at(tmp_path) -> None:
     """Local mode on a fresh sqlite under tmp_path, as the lifespan tests do."""
-    settings_override(mode="local", data_dir=str(tmp_path))
+    settings_override(mode="local", app={"data_dir": str(tmp_path)})
 
 
 def test_startup_refuses_a_drifted_database(
@@ -214,7 +214,7 @@ def test_startup_boots_over_a_clean_database(
 
 def test_local_boot_makes_data_dir_and_database_private(tmp_path: Path) -> None:
     data_dir = tmp_path / "d"
-    settings_override(mode="local", data_dir=str(data_dir))
+    settings_override(mode="local", app={"data_dir": str(data_dir)})
     prepare_database()
     assert (data_dir.stat().st_mode & 0o777) == 0o700
     assert ((data_dir / "pypsa-app.db").stat().st_mode & 0o777) == 0o600
@@ -224,7 +224,7 @@ def test_local_boot_tightens_an_existing_data_dir(tmp_path: Path) -> None:
     data_dir = tmp_path / "d"
     data_dir.mkdir()
     data_dir.chmod(0o755)
-    settings_override(mode="local", data_dir=str(data_dir))
+    settings_override(mode="local", app={"data_dir": str(data_dir)})
     prepare_database()
     assert (data_dir.stat().st_mode & 0o777) == 0o700
 
@@ -247,7 +247,7 @@ def test_reset_on_drift_rebuilds_a_database_holding_a_retired_table(
     with db_engine.begin() as conn:
         conn.execute(text("CREATE TABLE feedback (id INTEGER PRIMARY KEY)"))
         conn.execute(text("UPDATE alembic_version SET version_num = '0086'"))
-    settings_override(mode="server", db_reset_on_drift=True)
+    settings_override(mode="server", infra={"db_reset_on_drift": True})
 
     run_migrations()
 
@@ -262,7 +262,7 @@ def test_an_interrupted_reset_keeps_the_stamp(db_engine: Engine) -> None:
     run_migrations()
     with db_engine.begin() as conn:
         conn.execute(text("UPDATE alembic_version SET version_num = '0086'"))
-    settings_override(mode="server", db_reset_on_drift=True)
+    settings_override(mode="server", infra={"db_reset_on_drift": True})
 
     def interrupt_orm_drop(
         _conn: object, _cursor: object, statement: str, *_: object

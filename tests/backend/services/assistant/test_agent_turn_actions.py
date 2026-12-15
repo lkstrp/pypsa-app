@@ -63,7 +63,7 @@ def turn(engine_db: Session) -> _Turn:
 
 @pytest.fixture
 def data_dir(tmp_path: Path) -> None:
-    settings_override(mode="server", data_dir=str(tmp_path))
+    settings_override(mode="server", app={"data_dir": str(tmp_path)})
 
 
 def _monitors(db: Session, turn: _Turn) -> list[AgentMonitor]:

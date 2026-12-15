@@ -66,7 +66,7 @@ def run_migrations(script_location: Path = _ALEMBIC_DIR) -> None:
         # get_revision wraps an unknown id's ResolutionError in a CommandError,
         # so catch both rather than let the raw alembic error leak.
         except (ResolutionError, CommandError):
-            if settings.db_reset_on_drift:
+            if settings.infra.db_reset_on_drift:
                 _reset_schema(get_engine(), stamped)
             else:
                 head = script.get_current_head()

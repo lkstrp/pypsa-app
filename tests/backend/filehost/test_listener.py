@@ -45,7 +45,9 @@ def taken() -> socket.socket:
 @pytest.mark.usefixtures("loopback")
 async def test_listener_answers_with_security_headers() -> None:
     port = free_port()
-    handle = await start_file_host(settings_override(mode="local", file_host_port=port))
+    handle = await start_file_host(
+        settings_override(mode="local", store={"file_host_port": port})
+    )
     try:
         assert handle.origin == f"http://localhost:{port}"
         async with httpx.AsyncClient() as client:
@@ -63,7 +65,7 @@ async def test_taken_port_in_local_mode_falls_back_to_a_free_one(
 ) -> None:
     wanted = taken.getsockname()[1]
     handle = await start_file_host(
-        settings_override(mode="local", file_host_port=wanted)
+        settings_override(mode="local", store={"file_host_port": wanted})
     )
     try:
         picked = int(handle.origin.rsplit(":", 1)[1])
@@ -79,8 +81,10 @@ async def test_configured_url_does_not_fall_back_to_another_port(
         await start_file_host(
             settings_override(
                 mode="local",
-                file_host_port=taken.getsockname()[1],
-                file_host_url="http://files.localhost:9",
+                store={
+                    "file_host_port": taken.getsockname()[1],
+                    "file_host_url": "http://files.localhost:9",
+                },
             )
         )
 
@@ -91,9 +95,8 @@ async def test_taken_port_in_server_mode_raises() -> None:
         blocker.listen()
         settings = settings_override(
             mode="server",
-            database_url=POSTGRES_URL,
-            redis_url=REDIS_URL,
-            file_host_port=blocker.getsockname()[1],
+            infra={"database_url": POSTGRES_URL, "redis_url": REDIS_URL},
+            store={"file_host_port": blocker.getsockname()[1]},
         )
         with pytest.raises(OSError):  # noqa: PT011
             await start_file_host(settings)

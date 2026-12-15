@@ -182,7 +182,7 @@ async def test_tool_call_budget_exhausted_yields_budget_error(
     """A model that keeps calling a tool forever hits the per-turn budget
     instead of looping past it, and the stream reports why."""
     _stub_networks(monkeypatch)
-    settings_override(agent_tool_call_budget=5)
+    settings_override(agent={"tool_call_budget": 5})
 
     async def stream_model(messages, info: AgentInfo):
         yield {0: DeltaToolCall(name="list_networks", json_args="{}")}

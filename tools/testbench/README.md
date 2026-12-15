@@ -58,7 +58,7 @@ All settings are environment variables with the `TESTBENCH_` prefix, loaded by `
 | `TESTBENCH_HOST` | `127.0.0.1` | Host the receiver/console binds to |
 | `TESTBENCH_PORT` | `4318` | Port the receiver/console binds to |
 | `TESTBENCH_RECEIVER_TOKEN` | unset | Set, `POST /v1/traces` requires `Authorization: Bearer <token>`; unset, the receiver is open (the localhost default) |
-| `TESTBENCH_INSTANCE_SALT` | `testbench-local` | `TELEMETRY_SALT` for instances the console launches (`testbench up`, `--launch`); they run at `TELEMETRY_LEVEL=content` |
+| `TESTBENCH_INSTANCE_SALT` | `testbench-local` | `PYPSA_APP_INFRA_TELEMETRY_SALT` for instances the console launches (`testbench up`, `--launch`); they run at `PYPSA_APP_INFRA_TELEMETRY_LEVEL=content` |
 | `TESTBENCH_FORWARDED_ALLOW_IPS` | `127.0.0.1` | Comma-separated proxy addresses uvicorn trusts `X-Forwarded-*` headers from |
 | `TESTBENCH_RETENTION_DAYS` | unset | The sweep deletes spans older than this many days; unset keeps everything |
 | `TESTBENCH_SWEEP_INTERVAL_S` | `3600` | Seconds between sweeps (the first runs at startup) |
@@ -159,10 +159,10 @@ app disappears from the console on the next sweep. It never touches sessions fro
 names, and deletes nothing when the admin list is unavailable (no admin rights, or the app is
 down). Unset, no session is deleted for being gone from the app.
 
-**App-side settings.** On the app instance set `TELEMETRY_LEVEL` (`off` by default; `metadata` or
-`content`), `TELEMETRY_SALT` (required for either, a distinct secret per instance),
+**App-side settings.** On the app instance set `PYPSA_APP_INFRA_TELEMETRY_LEVEL` (`off` by default; `metadata` or
+`content`), `PYPSA_APP_INFRA_TELEMETRY_SALT` (required for either, a distinct secret per instance),
 `OTEL_EXPORTER_OTLP_ENDPOINT` to the public hostname,
-`OTEL_EXPORTER_OTLP_HEADERS=Authorization=Bearer%20<token>` and `FEEDBACK_SINK` to the public
+`OTEL_EXPORTER_OTLP_HEADERS=Authorization=Bearer%20<token>` and `PYPSA_APP_INFRA_FEEDBACK_SINK` to the public
 hostname's `/api/feedback` URL. Set `OTEL_SERVICE_NAME` to the value
 of `TESTBENCH_APP_SERVICE_NAME`. `content` is for an instance whose users have been told; what each
 level sends is in `docs/assistant.md`.

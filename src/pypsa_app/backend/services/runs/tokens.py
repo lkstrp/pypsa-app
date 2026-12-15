@@ -41,7 +41,7 @@ def mint_run_token(db: Session, run_id: uuid.UUID) -> str:
 def resolve_run_token(db: Session, token: str, *, now: datetime) -> RunGrant | None:
     """The grant for a token, or None when it is unknown or expired.
 
-    A token lives while its run is not terminal and for ``run_token_grace``
+    A token lives while its run is not terminal and for ``runs.token_grace``
     seconds after the run completes. A run whose snapshot is still unpublished
     keeps its token, so a late retry of the proposal still lands.
     """
@@ -51,6 +51,6 @@ def resolve_run_token(db: Session, token: str, *, now: datetime) -> RunGrant | N
     if run.status in TERMINAL_STATUSES and run.published is not False:
         if run.completed_at is None:
             return None
-        if run.completed_at + timedelta(seconds=settings.run_token_grace) < now:
+        if run.completed_at + timedelta(seconds=settings.runs.token_grace) < now:
             return None
     return RunGrant(run_id=run.id, project_id=run.project_id)

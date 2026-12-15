@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from knowledge import Registry
 from pypsa_app.backend import jobs
 from pypsa_app.backend.database import new_session
 from pypsa_app.backend.errors import ConflictError, UnprocessableError
@@ -27,7 +28,6 @@ from pypsa_app.backend.workflows.selection import (
     normalize_repo_url,
     resolve_clone,
 )
-from knowledge import Registry
 from tests.support.git import git, mark_checkout
 from tests.support.jobs import run_clone
 from tests.support.knowledge import FIXTURE_TREE
@@ -37,6 +37,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from sqlalchemy.orm import Session
+
 
 def _make_local_repo(tmp_path: Path, *, branch: str = "master") -> Path:
     """A tiny local git repo on ``branch``, usable as a clone source."""
@@ -49,11 +50,11 @@ def _make_local_repo(tmp_path: Path, *, branch: str = "master") -> Path:
     return repo
 
 
-
-
 @pytest.fixture
 def fixture_registry() -> None:
-    settings_override(knowledge_dir=str(FIXTURE_TREE), default_model="alpha")
+    settings_override(
+        app={"knowledge_dir": str(FIXTURE_TREE), "default_model": "alpha"}
+    )
 
 
 @pytest.mark.usefixtures("fixture_registry")
@@ -107,7 +108,9 @@ def test_an_empty_request_resolves_the_default_model_of_an_unbound_project() -> 
 
 @pytest.mark.usefixtures("fixture_registry")
 def test_an_empty_request_resolves_the_projects_own_model() -> None:
-    settings_override(knowledge_dir=str(FIXTURE_TREE), default_model="alpha")
+    settings_override(
+        app={"knowledge_dir": str(FIXTURE_TREE), "default_model": "alpha"}
+    )
     project = Project(model_id="alpha")
 
     assert resolve_clone(project, None, None).model_id == "alpha"
@@ -126,7 +129,9 @@ def test_an_empty_retry_reuses_the_stored_ref_of_a_model_bound_project() -> None
 
 @pytest.mark.usefixtures("fixture_registry")
 def test_another_model_after_the_first_clone_is_a_conflict_naming_the_bound() -> None:
-    project = Project(model_id="alpha", workflow_url="https://example.org/org/alpha.git")
+    project = Project(
+        model_id="alpha", workflow_url="https://example.org/org/alpha.git"
+    )
 
     with pytest.raises(ConflictError, match="alpha"):
         resolve_clone(project, "https://example.com/other.git", None)
@@ -134,7 +139,9 @@ def test_another_model_after_the_first_clone_is_a_conflict_naming_the_bound() ->
 
 @pytest.mark.usefixtures("fixture_registry")
 def test_the_bound_model_again_after_the_first_clone_resolves() -> None:
-    project = Project(model_id="alpha", workflow_url="https://example.org/org/alpha.git")
+    project = Project(
+        model_id="alpha", workflow_url="https://example.org/org/alpha.git"
+    )
 
     assert resolve_clone(project, "alpha", None).model_id == "alpha"
 
@@ -158,7 +165,9 @@ def test_normalize_repo_url_maps_ssh_remotes_to_https() -> None:
 
 
 def test_default_workflow_url_is_the_default_models_repository() -> None:
-    settings_override(knowledge_dir=str(FIXTURE_TREE), default_model="alpha")
+    settings_override(
+        app={"knowledge_dir": str(FIXTURE_TREE), "default_model": "alpha"}
+    )
 
     assert default_workflow_url() == (
         Registry.open(FIXTURE_TREE).manifest("alpha").workflow.repository

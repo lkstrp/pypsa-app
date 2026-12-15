@@ -36,7 +36,7 @@ from tests.support.app import LOCAL_BASE_URL, build
 from tests.support.app import build_authenticated as _build_authenticated
 from tests.support.fakes.probe import FakeProbe
 from tests.support.pixi import write_fake_pixi
-from tests.support.settings import settings_override
+from tests.support.settings import merged, settings_override
 from tests.support.worker import IdleWorker
 
 EXEC_HOST_URL = "http://exec-host:8000"
@@ -53,13 +53,15 @@ PROBE_NAMES = [
 @pytest.fixture(autouse=True)
 def _isolated_database(tmp_path: Path) -> None:
     """Point the database probe at a private sqlite file."""
-    settings_override(data_dir=str(tmp_path))
+    settings_override(app={"data_dir": str(tmp_path)})
 
 
 def build_authenticated(**overrides: object) -> Any:
     """The server-mode build keeps the private sqlite file, not the postgres URL."""
-    sqlite_url = settings_module.current().database_url
-    return _build_authenticated(**({"database_url": sqlite_url} | overrides))
+    sqlite_url = settings_module.current().infra.database_url
+    return _build_authenticated(
+        **merged({"infra": {"database_url": sqlite_url}}, overrides)
+    )
 
 
 def _with_backend(tmp_path: Path, **overrides: object) -> Any:
@@ -74,10 +76,7 @@ def _with_backend(tmp_path: Path, **overrides: object) -> Any:
         "    known_hosts: /keys/known_hosts\n"
         "    remote_root: /scratch/pypsa-app\n"
     )
-    return build_authenticated(
-        backends_file=str(backends_path),
-        **overrides,
-    )
+    return build_authenticated(runs={"backends_file": str(backends_path)}, **overrides)
 
 
 async def _report(*probes: FakeProbe) -> health_module.HealthReport:
@@ -235,9 +234,11 @@ def test_server_build_with_backends_probes_worker(tmp_path: Path) -> None:
 
 def test_server_build_with_an_exec_host_probes_it() -> None:
     app = build_authenticated(
-        exec_runtime="unsafe-process",
-        exec_host_url=EXEC_HOST_URL,
-        exec_host_secret="s" * 16,
+        runs={
+            "exec_runtime": "unsafe-process",
+            "exec_host_url": EXEC_HOST_URL,
+            "exec_host_secret": "s" * 16,
+        }
     )
 
     probes = {probe.name: probe for probe in app.state.health_probes}
@@ -246,13 +247,13 @@ def test_server_build_with_an_exec_host_probes_it() -> None:
 
 
 def test_a_disabled_kind_is_not_demanded_of_the_workers() -> None:
-    app = build_authenticated(worker_turns=0, worker_kinds="run,task,turn")
+    app = build_authenticated(runs={"worker_turns": 0, "worker_kinds": "run,task,turn"})
 
     assert {p.name: p for p in app.state.health_probes}["worker"]._kinds == ("task",)
 
 
 def test_a_kind_outside_worker_kinds_is_not_demanded() -> None:
-    app = build_authenticated(worker_kinds="task")
+    app = build_authenticated(runs={"worker_kinds": "task"})
 
     assert {p.name: p for p in app.state.health_probes}["worker"]._kinds == ("task",)
 
@@ -265,7 +266,7 @@ class TestLocalSmoke:
 
     @pytest.fixture
     def settings_overrides(self, tmp_path: Path) -> dict[str, object]:
-        return {"mode": "local", "pixi_path": str(write_fake_pixi(tmp_path))}
+        return {"mode": "local", "runs": {"pixi_path": str(write_fake_pixi(tmp_path))}}
 
     def test_local_health_over_real_probes(self, engine_db) -> None:
         app = create_app(worker_factory=IdleWorker)

@@ -100,8 +100,7 @@ def settings_overrides() -> dict[str, object]:
     """Applied on both database legs, so `db`-only tests run in this mode too."""
     return {
         "mode": "server",
-        "knowledge_dir": str(FIXTURE_TREE),
-        "default_model": "alpha",
+        "app": {"knowledge_dir": str(FIXTURE_TREE), "default_model": "alpha"},
     }
 
 
@@ -419,7 +418,7 @@ async def test_a_cold_provisioned_workdir_is_restored_before_it_submits(
 async def test_a_local_study_on_a_lazily_restored_workdir_keeps_its_config(
     db: Session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, pixi: None
 ) -> None:
-    settings_override(mode="server", store_lazy_min_bytes=100)
+    settings_override(mode="server", store={"lazy_min_bytes": 100})
     user, project, session, _ = _study(db, tmp_path)
     checkout = Path(project.path)
     project.path = None
@@ -455,7 +454,7 @@ async def test_a_local_study_on_a_lazily_restored_workdir_keeps_its_config(
 async def test_submission_restore_keeps_an_unpublished_edit(
     db: Session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, pixi: None
 ) -> None:
-    settings_override(mode="server", store_lazy_min_bytes=100)
+    settings_override(mode="server", store={"lazy_min_bytes": 100})
     user, project, session, _ = _study(db, tmp_path)
     checkout = Path(project.path)
     project.path = None

@@ -52,9 +52,9 @@ marking done is never lost. The hub drives the snapshot library in-process; the 
 exist for phase 2 and #790.
 
 **Local mode.** With no bucket the hub runs the same code over the plain directory store under
-`store_dir`. A publish copies each blob into that tier (never a hardlink, so the workdir file stays
+`store.local_dir`. A publish copies each blob into that tier (never a hardlink, so the workdir file stays
 writable), and `ensure_current` brings a workdir to the current version: rows of at least
-`store_lazy_min_bytes` are links into the tier, smaller rows are copies. A registered folder
+`store.lazy_min_bytes` are links into the tier, smaller rows are copies. A registered folder
 gets copies only, and no file for a retrieved-root row whose blob the tier lacks; its publish
 carries such an absent row into the next version unchanged. `request_publish` stays a no-op in
 local mode, so edits between cluster runs stay unversioned.
@@ -69,7 +69,7 @@ wakes a waiting job at once.
 
 **Cluster runs.** A `slurm-ssh` run proposes its own tree. The hub merges the proposal by path
 ownership: the run's paths win, every other path keeps the hub's current content. Rows for blobs of
-at least `STORE_LAZY_MIN_BYTES` (16 MiB) stay lazy on the hub, and the files API fetches the blob
+at least `PYPSA_APP_STORE_LAZY_MIN_BYTES` (16 MiB) stay lazy on the hub, and the files API fetches the blob
 from the bucket when one is opened. A run whose proposal is not yet delivered has
 `Run.published` `false`, blocks a new run on the project like any pending publish, and a
 `proposal` worker job retries the delivery with the same backoff.
@@ -101,8 +101,8 @@ The tier and the bucket stay bounded by two paced worker phases, which run in a 
 beside the tick: the hub site sweep, and retention, the cache cap and the collector, which run in
 that order as one phase under the `STORE_GC` lock.
 
-**Hub site sweep** (`STORE_SWEEP_INTERVAL_SECONDS`). Deletes tier objects idle for
-`STORE_SITE_IDLE_DAYS`, then the least recently used until the tier fits `STORE_SITE_CAP_BYTES`.
+**Hub site sweep** (`PYPSA_APP_STORE_SWEEP_INTERVAL_SECONDS`). Deletes tier objects idle for
+`PYPSA_APP_STORE_SITE_IDLE_DAYS`, then the least recently used until the tier fits `PYPSA_APP_STORE_SITE_CAP_BYTES`.
 Last use is the later of the object's ctime and its record under `<tier>/uses/`, since object
 mtimes are stamped for Snakemake. Objects linked from a workdir with a live run or agent turn,
 and blobs named by an undelivered `proposal.json`, are kept. The sweep demotes and never drops a
@@ -115,16 +115,16 @@ Slurm login nodes run the same rules on their own disks; see
 workdir with no live run or undelivered proposal after `EXEC_HOST_IDLE_DAYS`, unless its root
 carries the hub marker.
 
-**Retention** (`STORE_RETENTION_RUNS`, `STORE_RETENTION_DAYS`). Keeps the last K run versions,
+**Retention** (`PYPSA_APP_STORE_RETENTION_RUNS`, `PYPSA_APP_STORE_RETENTION_DAYS`). Keeps the last K run versions,
 every turn, upload, write or backfill version for N days, the current version always and a
 pinned version forever. A dropped version loses its row and its bucket index object.
 
-**Collector** (`STORE_GC_INTERVAL_SECONDS`, `STORE_GC_GRACE_SECONDS`). Marks every hash named by
+**Collector** (`PYPSA_APP_STORE_GC_INTERVAL_SECONDS`, `PYPSA_APP_STORE_GC_GRACE_SECONDS`). Marks every hash named by
 a retained snapshot, a cache pointer, a run's console-log blob and a pending upload, and deletes
 the rest from the bucket once a blob has been unreachable for the grace and its object is older
 than the grace. A pending upload row (digest and run) protects its blob while the run is
 unpublished or its token is valid, and goes when a commit names the blob. The cache cap
-(`STORE_CACHE_CAP_BYTES`) drops the least recently used pointers first, and a pointer goes with
+(`PYPSA_APP_STORE_CACHE_CAP_BYTES`) drops the least recently used pointers first, and a pointer goes with
 the blob the collector deletes.
 
 **Run log.** At settle the worker stores the console log as a blob and records its hash on the

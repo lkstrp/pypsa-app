@@ -47,12 +47,12 @@ def _label(month: date) -> str:
 def me_wallet(db: Session, user: User) -> MeWalletResponse:
     """The user's wallet, created on first read, when gating is on."""
     settings = current()
-    if not settings.billing_enabled:
-        return MeWalletResponse(currency=settings.billing_currency, gating=False)
+    if not settings.billing.enabled:
+        return MeWalletResponse(currency=settings.billing.currency, gating=False)
     wallet = wallet_for(db, user.id)
     db.commit()
     return MeWalletResponse(
-        currency=settings.billing_currency,
+        currency=settings.billing.currency,
         gating=True,
         balance=balance(db, user.id),
         monthly_credit=wallet.monthly_credit,
@@ -135,7 +135,7 @@ def me_usage(db: Session, user: User, month: date) -> MeUsageResponse:
     first = first_usage_month(db, user_id=user.id)
     return MeUsageResponse(
         month=_label(month),
-        currency=current().billing_currency,
+        currency=current().billing.currency,
         priced=prices.any_priced(),
         total=sum(m.amount for m in meters),
         meters=meters,
@@ -170,7 +170,7 @@ def admin_usage(db: Session, month: date) -> AdminUsageResponse:
     return AdminUsageResponse(
         month=_label(month),
         first_month=None if first is None else _label(first),
-        currency=current().billing_currency,
+        currency=current().billing.currency,
         priced=prices.any_priced(),
         total=sum(r.total for r in rows),
         outstanding_credit=sum(b for b in held.values() if b > 0),

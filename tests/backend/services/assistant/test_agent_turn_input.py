@@ -79,7 +79,7 @@ def _ready_model(db: Session, *ids: str) -> None:
     A no-op past the first call per db.
     """
     resolved = ids or ("default-model",)
-    runtime_settings.write(db, {"agent_llm_api_key": "sk-test"}, actor="test")
+    runtime_settings.write(db, {"agent.llm_api_key": "sk-test"}, actor="test")
     if db.query(AgentModel).first() is None:
         seed_agent_models(db, *resolved)
 
@@ -133,11 +133,13 @@ def test_build_turn_input_exec_present_when_enabled(db: Session) -> None:
     # Server mode with an explicit exec runtime turns exec on.
     settings_override(
         mode="server",
-        exec_runtime="unsafe-process",
-        agent_exec_python="/usr/bin/python3",
-        agent_exec_timeout=120,
-        agent_exec_output_cap=32768,
-        agent_dryrun_timeout=300,
+        runs={"exec_runtime": "unsafe-process"},
+        agent={
+            "exec_python": "/usr/bin/python3",
+            "exec_timeout": 120,
+            "exec_output_cap": 32768,
+            "dryrun_timeout": 300,
+        },
     )
     _ready_model(db)
     request = _build(db, seed_turn(db))
@@ -335,7 +337,7 @@ def test_build_turn_input_model_resolves_an_enabled_but_unlisted_model(
     """A session model with a curated, enabled row the endpoint's `/models`
     does not list still resolves, since the curated table is the allowlist
     (a proxy may serve models it does not list)."""
-    runtime_settings.write(db, {"agent_llm_api_key": "sk-test"}, actor="test")
+    runtime_settings.write(db, {"agent.llm_api_key": "sk-test"}, actor="test")
     seed_agent_models(db, "default-model", "other-model")
 
     request = _build(db, seed_turn(db, model="other-model"))
@@ -345,7 +347,9 @@ def test_build_turn_input_model_resolves_an_enabled_but_unlisted_model(
 
 def test_build_turn_input_knowledge_root(db: Session) -> None:
     _ready_model(db)
-    settings_override(knowledge_dir=str(FIXTURE_TREE), default_model="alpha")
+    settings_override(
+        app={"knowledge_dir": str(FIXTURE_TREE), "default_model": "alpha"}
+    )
     request = _build(db, seed_turn(db, model_id="alpha"))
     assert request.knowledge == fixture_knowledge()
 
@@ -354,7 +358,9 @@ def test_build_turn_input_knowledge_is_general_only_without_a_model(
     db: Session,
 ) -> None:
     _ready_model(db)
-    settings_override(knowledge_dir=str(FIXTURE_TREE), default_model="alpha")
+    settings_override(
+        app={"knowledge_dir": str(FIXTURE_TREE), "default_model": "alpha"}
+    )
     request = _build(db, seed_turn(db))
     assert request.knowledge is not None
     assert request.knowledge.model is None
@@ -441,7 +447,7 @@ def test_build_turn_input_passes_the_session_project(db: Session) -> None:
 
 
 def test_build_turn_input_carries_the_timeout(db: Session) -> None:
-    settings_override(mode="server", agent_turn_timeout=123)
+    settings_override(mode="server", agent={"turn_timeout": 123})
     _ready_model(db)
     assert _build(db, seed_turn(db)).timeout == 123.0
 

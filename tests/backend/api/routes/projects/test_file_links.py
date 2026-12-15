@@ -77,8 +77,8 @@ def hubenv(
     """A server-mode hub with a bucket: `big.nc` is a dangling lazy link."""
     db, _user, project = store_env
     for _ in hub_bucket(monkeypatch):
-        settings_override(mode="server", store_lazy_min_bytes=100)
-        app.state.file_host_origin = current().file_host_url
+        settings_override(mode="server", store={"lazy_min_bytes": 100})
+        app.state.file_host_origin = current().store.file_host_url
         put_file(project, "results/big.nc", BIG)
         put_file(project, "results/small.csv", b"abc")
         hub.request_publish(db, project.id, cause="write")
@@ -432,7 +432,7 @@ async def test_two_mints_in_a_window_are_equal_and_the_next_window_differs(
 ) -> None:
     db, project, _app = local
     put_file(project, "a.txt")
-    ttl = current().file_link_inline_ttl
+    ttl = current().store.file_link_inline_ttl
     half = ttl // 2
     start = (int(NOW) // half + 1) * half
     item = [LinkRequest(path="a.txt", **{"as": "inline"})]
@@ -466,9 +466,9 @@ async def test_an_old_plus_new_keyring_verifies_both(local) -> None:
     put_file(project, "a.txt")
     old = FileHostKey(kid="old", secret=SecretStr("o" * 32))
     new = FileHostKey(kid="new", secret=SecretStr("n" * 32))
-    settings_override(file_host_keys=[old])
+    settings_override(store={"file_host_keys": [old]})
     (before,) = await _mint(db, project, [LinkRequest(path="a.txt")], NOW)
-    settings_override(file_host_keys=[new, old])
+    settings_override(store={"file_host_keys": [new, old]})
     (after,) = await _mint(db, project, [LinkRequest(path="a.txt")], NOW)
 
     ring = current().file_host_keyring
@@ -736,7 +736,7 @@ def test_a_folder_over_the_entry_limit_is_refused_per_item(local) -> None:
     _db, project, app = local
     for i in range(3):
         put_file(project, f"d/{i}.txt")
-    settings_override(file_link_zip_max_entries=2)
+    settings_override(store={"file_link_zip_max_entries": 2})
 
     res = one(app, project, path="d", **{"as": "zip"})
 

@@ -28,7 +28,7 @@ from tests.support.settings import settings_override
 
 @pytest.fixture
 def _isolated_database(tmp_path: Path) -> None:
-    settings_override(data_dir=str(tmp_path))
+    settings_override(app={"data_dir": str(tmp_path)})
 
 
 @pytest.mark.usefixtures("_isolated_database")

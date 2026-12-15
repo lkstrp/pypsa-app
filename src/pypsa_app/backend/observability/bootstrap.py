@@ -17,4 +17,4 @@ def bootstrap(settings: "Settings") -> None:
     """
     configure_logging(settings.resolved_log_format)
     init_error_tracking(settings)
-    set_cache_capacity(settings.record_cache_size)
+    set_cache_capacity(settings.networks.record_cache_size)

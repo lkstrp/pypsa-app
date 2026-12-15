@@ -132,12 +132,14 @@ def test_a_stop_retry_that_overdraws_a_hard_wallet_cancels_the_users_runs(
 
     settings_override(
         mode="server",
-        billing_enabled=True,
-        billing_default_monthly_credit=None,
-        billing_backend_core_hour_rates={},
+        billing={
+            "enabled": True,
+            "default_monthly_credit": None,
+            "backend_core_hour_rates": {},
+        },
     )
     run = _handed_over(db)
-    settings_override(billing_backend_core_hour_rates={run.backend.name: 3.6})
+    settings_override(billing={"backend_core_hour_rates": {run.backend.name: 3.6}})
     update_wallet(db, run.user_id, {"hard_limit": True})
     sibling = _queued_run(db, run.project, run.backend, user_id=run.user_id)
     db.commit()

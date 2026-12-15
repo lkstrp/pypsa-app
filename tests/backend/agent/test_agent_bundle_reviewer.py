@@ -43,8 +43,7 @@ if TYPE_CHECKING:
 def settings_overrides() -> dict[str, object]:
     return {
         "mode": "server",
-        "knowledge_dir": str(FIXTURE_TREE),
-        "default_model": "alpha",
+        "app": {"knowledge_dir": str(FIXTURE_TREE), "default_model": "alpha"},
     }
 
 

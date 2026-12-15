@@ -60,7 +60,7 @@ class VersionResponse(BaseModel):
     model_management: Literal["admin_page", "settings_dialog"] | None
     # Where the current user edits instance settings, None when they may not.
     instance_settings: Literal["admin_page", "settings_dialog"] | None
-    # False when jobs run in-process and `PIXI_PATH` resolves to nothing.
+    # False when jobs run in-process and `PYPSA_APP_RUNS_PIXI_PATH` resolves to nothing.
     pixi_available: bool
     # Usage is gated on wallets, so wallet controls apply.
     billing: bool

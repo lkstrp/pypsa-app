@@ -254,7 +254,7 @@ def test_load_configured_backends_retires_an_entry_removed_from_the_file(
 def test_load_configured_backends_has_no_sentinel_without_an_exec_runtime(
     db: Session,
 ) -> None:
-    settings_override(mode="server", exec_runtime="disabled")
+    settings_override(mode="server", runs={"exec_runtime": "disabled"})
 
     rows = load_configured_backends(db)
 
@@ -264,13 +264,13 @@ def test_load_configured_backends_has_no_sentinel_without_an_exec_runtime(
 def test_load_configured_backends_fails_on_an_explicit_missing_file(
     db: Session,
 ) -> None:
-    settings_override(mode="server", backends_file="/nowhere/backends.yaml")
+    settings_override(mode="server", runs={"backends_file": "/nowhere/backends.yaml"})
 
     with pytest.raises(UnavailableError, match="does not exist"):
         load_configured_backends(db)
 
 
-# --- runs_local_enabled ---------------------------------------------------------
+# --- runs.local_enabled ---------------------------------------------------------
 
 _EXEC_HOST = {"exec_host_url": "http://exec-host:8000", "exec_host_secret": "s" * 16}
 
@@ -278,9 +278,11 @@ _EXEC_HOST = {"exec_host_url": "http://exec-host:8000", "exec_host_secret": "s" 
 def _server_with_local(*, enabled: bool) -> None:
     settings_override(
         mode="server",
-        exec_runtime="unsafe-process",
-        runs_local_enabled=enabled,
-        **_EXEC_HOST,
+        runs={
+            "exec_runtime": "unsafe-process",
+            "local_enabled": enabled,
+            **_EXEC_HOST,
+        },
     )
 
 

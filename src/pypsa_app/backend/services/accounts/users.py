@@ -87,7 +87,7 @@ def list_users_page(db: Session, filters: FilteredListParams) -> UserListRespons
         allowed_sort_fields={"created_at", "username", "email", "last_login", "role"},
     )
     users = db.scalars(users_query).all()
-    held = balances(db, [u.id for u in users]) if current().billing_enabled else None
+    held = balances(db, [u.id for u in users]) if current().billing.enabled else None
     data = [user_response(u) for u in users]
     if held is not None:
         for item in data:

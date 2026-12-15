@@ -26,7 +26,7 @@ def test_every_route_is_served_by_the_app():
     # Auth, admin and run routes mount only in server mode with an exec runtime.
     served = {
         (method.upper(), path)
-        for path, item in build_authenticated(exec_runtime="unsafe-process")
+        for path, item in build_authenticated(runs={"exec_runtime": "unsafe-process"})
         .openapi()["paths"]
         .items()
         for method in item

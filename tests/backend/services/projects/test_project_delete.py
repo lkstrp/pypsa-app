@@ -58,7 +58,7 @@ async def test_delete_leaves_no_orphan_and_flags_the_live_turn(
     engine_db: Session, tmp_path: Path
 ) -> None:
     db = engine_db
-    settings_override(mode="server", projects_root=str(tmp_path / "p"))
+    settings_override(mode="server", app={"projects_root": str(tmp_path / "p")})
     owner = add_user(db)
     project = create_project(db, owner, "doomed")
     pid = project.id
@@ -178,7 +178,7 @@ async def test_delete_leaves_no_orphan_and_flags_the_live_turn(
 async def test_delete_queues_one_callback_per_active_run(
     db: Session, tmp_path: Path
 ) -> None:
-    settings_override(mode="server", projects_root=str(tmp_path / "p"))
+    settings_override(mode="server", app={"projects_root": str(tmp_path / "p")})
     recorder = record_callbacks()
     owner = add_user(db)
     project = create_project(db, owner, "doomed")

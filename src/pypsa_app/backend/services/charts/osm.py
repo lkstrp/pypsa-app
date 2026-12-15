@@ -334,7 +334,7 @@ def _disk_store(root: Path, url: str) -> DiskTileStore:
 
 def default_store() -> TileStore | None:
     """The app's tile store, None when the setting leaves the maps bare."""
-    url = settings.osm_tiles_url.strip()
+    url = settings.app.osm_tiles_url.strip()
     if url.lower() in ("", "none"):
         return None
     return _disk_store(tile_cache_dir(url), url)

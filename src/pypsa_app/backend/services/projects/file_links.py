@@ -314,10 +314,10 @@ def _zip_current_entries(
     for inner, _target in walk_visible(project, path, fetch=False):
         if not all(_plain_name(part) for part in inner.split("/")):
             continue
-        if len(entries) >= settings.file_link_zip_max_entries:
+        if len(entries) >= settings.store.file_link_zip_max_entries:
             msg = (
                 "This folder has more than "
-                f"{settings.file_link_zip_max_entries} files to zip"
+                f"{settings.store.file_link_zip_max_entries} files to zip"
             )
             raise PayloadTooLargeError(msg)
         rel = posixpath.join(path, inner) if path else inner
@@ -372,10 +372,10 @@ def _snapshot_entries(
         inner = row.key.removeprefix(path + "/") if path else row.key
         if not all(_plain_name(part) for part in inner.split("/")):
             continue
-        if len(entries) >= settings.file_link_zip_max_entries:
+        if len(entries) >= settings.store.file_link_zip_max_entries:
             msg = (
                 "This folder has more than "
-                f"{settings.file_link_zip_max_entries} files to zip"
+                f"{settings.store.file_link_zip_max_entries} files to zip"
             )
             raise PayloadTooLargeError(msg)
         entries.append(
@@ -419,7 +419,7 @@ async def _mint_zip(
         found = _snapshot_entries(db, project, settled, path)
         await asyncio.to_thread(_require_blobs, found)
     found.sort(key=lambda e: e.path)
-    ttl = settings.file_link_download_ttl
+    ttl = settings.store.file_link_download_ttl
     # Outlives the longest URL, which is the lifetime plus half a window.
     digest, total = await asyncio.to_thread(put_manifest, found, ttl + ttl // 2)
     name = (posixpath.basename(path) or project.name or "project").replace("/", "_")
@@ -465,7 +465,11 @@ async def _mint_item(
     path = files.normalize(item.path)
     source = await _resolve(db, project, path, at, current_run, walk)
     inline = item.as_ in ("inline", "text")
-    ttl = settings.file_link_inline_ttl if inline else settings.file_link_download_ttl
+    ttl = (
+        settings.store.file_link_inline_ttl
+        if inline
+        else settings.store.file_link_download_ttl
+    )
     claims = Claims(
         source=source,
         as_=item.as_,

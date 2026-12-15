@@ -128,7 +128,7 @@ benchmark and not slow'"`, so a plain `uv run pytest` skips those four and an un
 | `benchmark` | timed read-path cases with budgets | nightly workflow (`make bench`), serial; excluded by default |
 | `slow` | a correctness test too heavy for the PR gate | nightly workflow (`make test-slow`); excluded by default |
 
-`tests/support/knowledge.py` is the one pointer at the fixture registry (`tests/fixtures/knowledge`, with the model `alpha`): `FIXTURE_TREE`, `fixture_knowledge()` and `fixture_policy()`. App tests return `knowledge_dir=str(FIXTURE_TREE)` from their `settings_overrides` fixture.
+`tests/support/knowledge.py` is the one pointer at the fixture registry (`tests/fixtures/knowledge`, with the model `alpha`): `FIXTURE_TREE`, `fixture_knowledge()` and `fixture_policy()`. App tests return `app={"knowledge_dir": str(FIXTURE_TREE)}` from their `settings_overrides` fixture.
 
 The integration marker is carried by the directory: `tests/integration/conftest.py` auto-marks
 everything under it. The suite is strictly black-box: HTTP only, real auth endpoints, no app
@@ -234,12 +234,12 @@ because the dex config pins it.
 fixture's skip into a failure when the stack was booted without `STACK=slurm`; the Slurm CI job
 sets it. The fixture account ships no pixi and a `slurm` Snakemake profile, so the suite covers
 the bootstrap from nothing. The stack carries Garage. The site step speaks plain http only to a loopback hub host, and the
-stack's `BASE_URL` is `localhost:<APP_PORT>`, so the fixture's entrypoint forwards that loopback port to
+stack's `PYPSA_APP_APP_BASE_URL` is `localhost:<APP_PORT>`, so the fixture's entrypoint forwards that loopback port to
 the api, while Garage resolves by its service name. The suite therefore runs the bucket path:
 materialise, propose and deliver, with the run's snapshot read back through the store API.
 
 **Slurm behind a local-mode hub.** `STACK=slurm-local make test-stack-up` boots the same cluster
-behind an api running `MODE=local` (its worker in-process) on SQLite in the data volume
+behind an api running `PYPSA_APP_MODE=local` (its worker in-process) on SQLite in the data volume
 (`compose/compose.slurm-local.yaml`, stacked on the slurm overlay): no Garage, Postgres, Redis, OIDC,
 server worker or exec host, and no sign-in, since local mode has no auth. `STACK=slurm-local make test-integration`
 runs the `pytest.mark.slurm_local` test (`-m "integration and slurm_local"`), the SSH courier's

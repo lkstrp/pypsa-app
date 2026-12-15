@@ -54,12 +54,13 @@ def rsa_key() -> Any:
 def db(tmp_path) -> Iterator[Session]:
     settings_override(
         mode="server",
-        database_url=f"sqlite:///{tmp_path}/test.db",
-        data_dir=str(tmp_path),
-        base_url="http://localhost/",
-        oidc_issuer_url=ISSUER,
-        oidc_client_id=CLIENT_ID,
-        oidc_client_secret=CLIENT_SECRET,
+        infra={"database_url": f"sqlite:///{tmp_path}/test.db"},
+        app={"data_dir": str(tmp_path), "base_url": "http://localhost/"},
+        auth={
+            "oidc_issuer_url": ISSUER,
+            "oidc_client_id": CLIENT_ID,
+            "oidc_client_secret": CLIENT_SECRET,
+        },
     )
     run_migrations()
     with new_session() as session:
@@ -96,7 +97,7 @@ def _arm_idp(store: FakeSessionStore, state: str, rsa_key: Any, **claims: Any) -
 
 
 def test_callback_redirect_uri_is_absolute_without_double_slash() -> None:
-    settings_override(mode="server", base_url="https://app.example/")
+    settings_override(mode="server", app={"base_url": "https://app.example/"})
     assert (
         oidc_login.callback_redirect_uri()
         == "https://app.example/api/v1/auth/oidc/callback"
@@ -166,7 +167,7 @@ def test_complete_login_refuses_with_a_coded_error_and_opens_no_session(
     _mock_discovery()
     claims: dict[str, Any] = {}
     if setup == "jit_off":
-        settings_override(oidc_jit_enabled=False)
+        settings_override(auth={"oidc_jit_enabled": False})
     elif setup == "conflict":
         _seed_user(db)
         claims["sub"] = "someone-else"

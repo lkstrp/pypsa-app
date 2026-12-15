@@ -23,15 +23,17 @@ PARENT = {
     "X_SECRET": "s",
     "GH_TOKEN": "t",
     "DB_PASSWORD": "p",
-    "DATA_DIR": "/data",
+    "APP_DATA_DIR": "/data",
     "lower_key": "k",
-    "data_dir": "/data",
+    "app_data_dir": "/data",
 }
 BUDGET = TurnBudget(calls_per_turn=2, call_seconds=1, turn_seconds=60, output_cap=64)
 
 
 def _seam(budget: TurnBudget = BUDGET) -> LocalExec:
-    return LocalExec(env=subprocess_env(PARENT, ["DATA_DIR"]), budget=budget)
+    return LocalExec(
+        env=subprocess_env(PARENT, denied_prefixes=["APP_"]), budget=budget
+    )
 
 
 def _call(argv: list[str], cwd: Path, **kw: object) -> Call:
@@ -44,9 +46,9 @@ def _assert_filtered(lines: dict[str, str]) -> None:
         "X_SECRET",
         "GH_TOKEN",
         "DB_PASSWORD",
-        "DATA_DIR",
+        "APP_DATA_DIR",
         "lower_key",
-        "data_dir",
+        "app_data_dir",
     ):
         assert gone not in lines
     assert lines["PATH"] == PARENT["PATH"]
@@ -59,12 +61,12 @@ def _parse_env(text: str) -> dict[str, str]:
     return dict(line.split("=", 1) for line in text.splitlines() if "=" in line)
 
 
-def test_denied_names_and_suffixes_ignore_case() -> None:
+def test_denied_prefixes_and_suffixes_ignore_case() -> None:
     assert DENIED_SUFFIXES == ("_KEY", "_SECRET", "_TOKEN", "_PASSWORD")
-    env = subprocess_env(PARENT, ["DATA_DIR"])
+    env = subprocess_env(PARENT, denied_prefixes=["APP_"])
     assert "lower_key" not in env
-    assert "data_dir" not in env
-    assert "DATA_DIR" not in env
+    assert "app_data_dir" not in env
+    assert "APP_DATA_DIR" not in env
     assert "FOO_KEY" not in env
 
 
@@ -85,7 +87,7 @@ class TestToolCall:
     async def test_env_is_filtered(self, tmp_path: Path) -> None:
         # Absolute env so the PATH under test is the seam's own.
         seam = LocalExec(
-            env={**subprocess_env(PARENT, ["DATA_DIR"])},
+            env={**subprocess_env(PARENT, denied_prefixes=["APP_"])},
             budget=TurnBudget(10, 10, 60, 100_000),
         )
         result = await collect(

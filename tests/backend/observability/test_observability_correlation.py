@@ -27,7 +27,7 @@ _ACCESS_LOGGER = "pypsa_app.backend.observability.correlation"
 def _isolated_database(tmp_path: Path) -> None:
     """The version route reads the DB. A private, migrated sqlite file, so
     the test doesn't depend on whatever the real data directory holds."""
-    settings_override(data_dir=str(tmp_path))
+    settings_override(app={"data_dir": str(tmp_path)})
     run_migrations()
 
 

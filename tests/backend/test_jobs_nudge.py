@@ -223,13 +223,15 @@ async def test_a_restored_subscription_logs_once_and_rearms_the_warning(
 
 
 async def test_build_picks_redis_in_server_mode_and_memory_in_local() -> None:
-    assert isinstance(build_job_nudge(current_settings()), MemoryJobNudge)
+    assert isinstance(build_job_nudge(current_settings().infra), MemoryJobNudge)
     server = build_job_nudge(
         settings_override(
             mode="server",
-            database_url="postgresql+psycopg2://u:p@localhost:5432/db",
-            redis_url="redis://localhost:6379/0",
-        )
+            infra={
+                "database_url": "postgresql+psycopg2://u:p@localhost:5432/db",
+                "redis_url": "redis://localhost:6379/0",
+            },
+        ).infra
     )
     try:
         assert isinstance(server, RedisJobNudge)

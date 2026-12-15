@@ -18,7 +18,7 @@ by the `user.msb.override_stat` xattr. Host readers decode these pseudo-symlinks
 `workdir.tree`, and the snapshot walk, which keeps only links into the tier.
 
 The VMs live in the `exec-host` service, a credential-free process:
-it holds no `DATABASE_URL`, `REDIS_URL` or backends file, and it alone
+it holds no `PYPSA_APP_INFRA_DATABASE_URL`, `PYPSA_APP_INFRA_REDIS_URL` or backends file, and it alone
 carries `/dev/kvm`. The api and worker reach it over HTTP with a bearer
 `EXEC_HOST_SECRET`, and it confines every cwd to its projects root and enforces the mount policy. `make check-compose` enforces that split on the compose stacks.
 
@@ -56,7 +56,7 @@ When a bucket is configured, each run gets a bearer token minted at submit. It
 authorises only store pointer writes and uploads on behalf of that run. The app
 keeps the sha256 of the token, never the token, so a database read does not leak
 usable credentials. The token stays valid while the run is live and for
-`RUN_TOKEN_GRACE` seconds after it finishes, then resolves to nothing. Inside
+`PYPSA_APP_RUNS_TOKEN_GRACE` seconds after it finishes, then resolves to nothing. Inside
 the grace, a token of a published or nothing-to-publish run can no longer commit
 a snapshot version: proposals are taken only from live or pending runs. A run
 token publishes snapshots only as proposals: the direct numbered publish is
@@ -104,7 +104,7 @@ single-user and accepted as is.
 A project's files are user content, and some of it is HTML or SVG that runs script. The app
 origin never serves it. The api authorizes a request, resolves the path to a blob or a workdir
 file, and answers with a signed link to the file host: a second ASGI app on its own port in the
-api process, on another registrable domain than the app (`FILE_HOST_URL`). Every piece of content
+api process, on another registrable domain than the app (`PYPSA_APP_STORE_FILE_HOST_URL`). Every piece of content
 gets its own subdomain, named from its digest, so one file cannot read another's storage, and none
 of it shares a cookie or an origin with the app.
 
@@ -114,7 +114,7 @@ expiry. The file host checks the expiry once, when a request starts, and holds n
 is the whole grant, and a link a user shares works until it expires. The expiry is rounded up to
 a half-lifetime window, which keeps a link stable for caching, so it lives between 1x and 1.5x its
 TTL: up to about 450 s for `inline` and `text` and 5400 s for `download` and `zip` at the defaults
-(`FILE_LINK_INLINE_TTL`, `FILE_LINK_DOWNLOAD_TTL`). Rotate `FILE_HOST_KEYS` to revoke every link at
+(`PYPSA_APP_STORE_FILE_LINK_INLINE_TTL`, `PYPSA_APP_STORE_FILE_LINK_DOWNLOAD_TTL`). Rotate `PYPSA_APP_STORE_FILE_HOST_KEYS` to revoke every link at
 once.
 
 The file host decides what a response claims to be from the detected bytes, never from the

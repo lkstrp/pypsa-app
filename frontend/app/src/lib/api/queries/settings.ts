@@ -116,7 +116,7 @@ function useFieldMutation<TVars extends WriteOptions | string>(
             fields: list.fields.map((f) => (f.name === field.name ? field : f)),
           },
       )
-      if (field.name.startsWith("agent_llm_")) {
+      if (field.name.startsWith("agent.llm_")) {
         if (typeof vars === "string" || !vars.deferSync) void syncAgentLLM()
       } else {
         qc.invalidateQueries({ queryKey: authKeys.version() })

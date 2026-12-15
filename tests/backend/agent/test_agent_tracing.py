@@ -29,7 +29,7 @@ from tests.support.agent_llm import patch_build_model
 def _reset_telemetry() -> Iterator[None]:
     """Instrumentation and the singleton are process-global: reset both."""
     telemetry.reset()
-    install_overrides(telemetry_salt="test-salt")
+    install_overrides(infra={"telemetry_salt": "test-salt"})
     yield
     telemetry.reset()
 
@@ -268,7 +268,7 @@ def _leaked(spans: list[ReadableSpan]) -> str:
 async def _marked_turn(
     monkeypatch: pytest.MonkeyPatch, level: str, salt: str = "salt-a"
 ) -> tuple[list[ReadableSpan], TurnInput]:
-    install_overrides(telemetry_level=level, telemetry_salt=salt)
+    install_overrides(infra={"telemetry_level": level, "telemetry_salt": salt})
     exporter = InMemorySpanExporter()
     telemetry.configure(exporter=exporter, level=level)  # type: ignore[arg-type]
     patch_build_model(
@@ -338,9 +338,9 @@ async def test_off_level_configures_nothing_whatever_the_endpoint_or_exporter(
 
 def test_a_changed_salt_changes_the_hash() -> None:
     value = uuid.uuid4()
-    install_overrides(telemetry_level="metadata", telemetry_salt="one")
+    install_overrides(infra={"telemetry_level": "metadata", "telemetry_salt": "one"})
     first = telemetry.hash_id(value)
-    install_overrides(telemetry_salt="two")
+    install_overrides(infra={"telemetry_salt": "two"})
     assert telemetry.hash_id(value) != first
     assert len(first) == 32
     assert first != str(value)
@@ -349,7 +349,7 @@ def test_a_changed_salt_changes_the_hash() -> None:
 async def test_metadata_error_records_only_the_exception_type(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    install_overrides(telemetry_level="metadata", telemetry_salt="s")
+    install_overrides(infra={"telemetry_level": "metadata", "telemetry_salt": "s"})
     exporter = InMemorySpanExporter()
     telemetry.configure(exporter=exporter, level="metadata")
 
@@ -369,7 +369,7 @@ async def test_metadata_error_records_only_the_exception_type(
 
 
 def test_metadata_failing_role_span_exports_no_message() -> None:
-    install_overrides(telemetry_level="metadata", telemetry_salt="s")
+    install_overrides(infra={"telemetry_level": "metadata", "telemetry_salt": "s"})
     exporter = InMemorySpanExporter()
     telemetry.configure(exporter=exporter, level="metadata")
 
@@ -386,7 +386,7 @@ def test_metadata_failing_role_span_exports_no_message() -> None:
 
 
 def test_content_failing_role_span_records_the_exception() -> None:
-    install_overrides(telemetry_level="content", telemetry_salt="s")
+    install_overrides(infra={"telemetry_level": "content", "telemetry_salt": "s"})
     exporter = InMemorySpanExporter()
     telemetry.configure(exporter=exporter, level="content")
 

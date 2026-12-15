@@ -1,7 +1,7 @@
 """The stuck-run sweep, the net for runs no worker will settle.
 
 ``sweep_stuck_runs`` fails a run left QUEUED with an unclaimed or lapsed ``jobs`` row
-while no worker serves runs, and a RUNNING run past ``run_max_duration``, through
+while no worker serves runs, and a RUNNING run past ``runs.max_duration``, through
 ``transition`` so the first writer wins. One replica at a time runs it under
 ``SweepLock.RECONCILE``, from the tick (``worker/tick.py``).
 """
@@ -54,7 +54,7 @@ def _sweep_stuck(db: Session) -> _Swept:
 
     candidates: list[tuple[Run, RunStatus, str, bool]] = []
     if not live_worker_exists(db, "run"):
-        queue_cutoff = db_now(-timedelta(seconds=settings.run_max_queue_age))
+        queue_cutoff = db_now(-timedelta(seconds=settings.runs.max_queue_age))
         unserved = exists().where(
             Job.kind == "run",
             Job.ref_id == Run.id,
@@ -71,7 +71,7 @@ def _sweep_stuck(db: Session) -> _Swept:
                 )
             )
         ]
-    duration_cutoff = db_now(-timedelta(seconds=settings.run_max_duration))
+    duration_cutoff = db_now(-timedelta(seconds=settings.runs.max_duration))
     candidates += [
         (row, RunStatus.RUNNING, REASON_TIMED_OUT, True)
         for row in db.scalars(
