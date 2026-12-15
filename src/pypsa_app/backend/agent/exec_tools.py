@@ -4,7 +4,6 @@ The `_impl` functions are the bodies the diagnostician subagent narrows.
 """
 
 import re
-import shlex
 import uuid
 from dataclasses import replace
 from pathlib import Path, PurePosixPath
@@ -165,11 +164,13 @@ async def dry_run_impl(
     )
 
 
-_SHELL_OPERATORS = "();<>|&\n"
-_SUBSTITUTION = re.compile(r"\$\(([^()]*)\)|`([^`]*)`")
-# Input the tokenizer cannot classify like the shell: a comment, or a quoted word
-# of operators only (`'>'` reads as a redirect once shlex drops its quotes).
-_UNPARSED = re.compile(r"#|(['\"])[();<>|&]+\1")
+# The guard parses no shell. A line naming snakemake passes only in one plain shape
+# (`_plain_dry_run`) or as a pipeline of text readers without other shell syntax;
+# anything else is refused and the agent uses the dry_run tool.
+_MENTION = re.compile(r"(?<![\w.-])snakemake(?![\w.-])")
+_SHELL_SYNTAX = re.compile(r"[;&|<>()$`'\"#\\\n\r]")
+_PLAIN_WORD = re.compile(r"[\w./=,:+@%-]+")
+_PIPE_READERS = frozenset(["grep", "head", "tail"])
 _SHORT_CLUSTER = re.compile(r"-[A-Za-z]{2,}")
 # Snakemake 9's value-less short flags (`p k f F` as in runner/snakemake_args.py
 # `_SHORT_SWITCHES`); `-q` takes only optional choices, so a glued letter fails parsing.
@@ -218,67 +219,67 @@ def _is_dry_run_flag(token: str) -> bool:
     )
 
 
-def _shell_commands(line: str) -> list[tuple[list[str], list[str]]]:
-    """Each command of `line` as (its words, its words minus redirect operands).
-
-    Quoted separators stay inside their word, a redirect like `2>&1` inside its command.
-    """
-    lex = shlex.shlex(line, posix=True, punctuation_chars=_SHELL_OPERATORS)
-    lex.whitespace = " \t\r"
-    lex.whitespace_split = True
-    lex.commenters = ""
-    commands: list[tuple[list[str], list[str]]] = [([], [])]
-    operand = False
-    for token in lex:
-        if token and set(token) <= set(_SHELL_OPERATORS):
-            operand = "<" in token or ">" in token
-            if not operand:
-                commands.append(([], []))
-            continue
-        commands[-1][0].append(token)
-        if not operand:
-            commands[-1][1].append(token)
-        operand = False
-    return [c for c in commands if c[0]]
-
-
-def _is_reader(args: list[str]) -> bool:
+def _is_reader(words: list[str]) -> bool:
     """True when the command only reads or prints, `rg` only without `--pre`."""
-    if not args or PurePosixPath(args[0]).name not in _TEXT_READERS:
+    name = PurePosixPath(words[0]).name
+    if name not in _TEXT_READERS:
         return False
-    return PurePosixPath(args[0]).name != "rg" or not any(
-        a == "--pre" or a.startswith("--pre=") for a in args
+    return name != "rg" or not any(
+        w == "--pre" or w.startswith("--pre=") for w in words
     )
 
 
-def _is_foreground_snakemake(command: str) -> bool:
-    """True when any snakemake command on the line lacks its own dry-run-class flag."""
-    for m in _SUBSTITUTION.finditer(command):
-        if _is_foreground_snakemake(m.group(1) or m.group(2) or ""):
-            return True
-    # Fail closed: unparsed or unbalanced input naming snakemake is refused.
-    if _UNPARSED.search(command):
-        return "snakemake" in command
-    try:
-        commands = _shell_commands(command)
-    except ValueError:
-        return "snakemake" in command
-    for words, args in commands:
-        if _is_reader(args):
-            continue
-        # Any word's filename, split at spaces and `=`, so `sh -c "snakemake ..."`
-        # and `rg --pre=snakemake` are caught too.
-        if not any(
-            PurePosixPath(w).name == "snakemake"
-            for t in words
-            for w in re.split(r"[\s=]", t)
+def _plain_dry_run(line: str) -> bool:
+    """True for `[pixi run | timeout N] snakemake <plain words>` with a dry-run-class
+    option, `2>&1` or `> file` redirects, and at most one `| grep/head/tail` pipe."""
+    command, _, pipe = line.partition(" | ")
+    if pipe:
+        words = pipe.split(" ")
+        if words[0] not in _PIPE_READERS or not all(
+            _PLAIN_WORD.fullmatch(w) for w in words
         ):
+            return False
+    words = command.split(" ")
+    wrapper = words[:2] == ["pixi", "run"] or (
+        words[:1] == ["timeout"] and words[1:2] != [] and words[1].isdigit()
+    )
+    if wrapper:
+        words = words[2:]
+    if not words or PurePosixPath(words[0]).name != "snakemake":
+        return False
+    options: list[str] = []
+    targets = False
+    rest = iter(words[1:])
+    for word in rest:
+        if word == "2>&1":
             continue
-        # A flag counts only as an option, never as an operand or after `--`.
-        options = args[: args.index("--")] if "--" in args else args
-        if not any(_is_dry_run_flag(t) for t in options):
-            return True
-    return False
+        if word in (">", ">>", "2>", "2>>"):
+            target = next(rest, "")
+            if not _PLAIN_WORD.fullmatch(target) or target.startswith("-"):
+                return False
+            continue
+        if not _PLAIN_WORD.fullmatch(word):
+            return False
+        # Words after `--` are targets, still checked as plain but never options.
+        targets = targets or word == "--"
+        if not targets:
+            options.append(word)
+    return any(_is_dry_run_flag(w) for w in options)
+
+
+def _is_foreground_snakemake(command: str) -> bool:
+    """True when the line names snakemake and is no plain dry run or reader."""
+    if not _MENTION.search(command):
+        return False
+    if "\n" in command.strip() or "\r" in command:
+        return True
+    line = re.sub(r"[ \t]+", " ", command.strip())
+    readers = [s.split(" ") for s in line.split(" | ")]
+    if not _SHELL_SYNTAX.search(line.replace(" | ", " ")) and all(
+        s[0] and _is_reader(s) for s in readers
+    ):
+        return False
+    return not _plain_dry_run(line)
 
 
 async def run_shell_impl(deps: TurnDeps, command: str) -> dict[str, Any]:

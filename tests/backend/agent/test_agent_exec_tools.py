@@ -317,7 +317,8 @@ _SHELL_GUARD_REFUSAL = {
         pytest.param("rg snakemake log.txt", False, id="rg-search"),
         pytest.param("snakemake --cores 4 -- -np", True, id="cluster-after-dashdash"),
         pytest.param("snakemake 2>&1 -n", False, id="fd-redirect-before-flag"),
-        pytest.param("snakemake --config 'label=a;b' -n", False, id="quoted-separator"),
+        # Quoting is outside the plain shape, so even a real dry run goes to dry_run.
+        pytest.param("snakemake --config 'label=a;b' -n", True, id="quoted-separator"),
         pytest.param(
             "snakemake --config 'label=a -n b'", True, id="quoted-flag-is-a-value"
         ),
@@ -342,6 +343,24 @@ _SHELL_GUARD_REFUSAL = {
         pytest.param(
             "snakemake 2> '<' -- -n", True, id="quoted-fd-redirect-before-dashdash"
         ),
+        pytest.param(
+            'echo "$(snakemake --cores $(printf 4))"', True, id="nested-substitution"
+        ),
+        pytest.param(
+            "sh -c 'exec snakemake --cores 4' -np", True, id="flag-outside-sh-c"
+        ),
+        pytest.param("snakemake --cores 4 \\\n-n", True, id="line-continuation"),
+        pytest.param(
+            "cat log; >x snakemake --cores 4", True, id="separator-then-redirect"
+        ),
+        pytest.param("snakemake  -n\t--cores 4", False, id="extra-whitespace"),
+        pytest.param("snakemake -n > dry.txt 2>&1", False, id="dry-run-to-file"),
+        pytest.param("pytest tests/test_snakemake.py", False, id="name-inside-word"),
+        pytest.param("timeout 600 snakemake -n", False, id="dry-run-behind-timeout"),
+        pytest.param(
+            "snakemake -n -- ;snakemake --cores 4", True, id="separator-after-dashdash"
+        ),
+        pytest.param("snakemake -n -- all", False, id="dry-run-with-target"),
     ],
 )
 def test_shell_guard_judges_snakemake_commands(command: str, *, refused: bool) -> None:
