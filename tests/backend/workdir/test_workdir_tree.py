@@ -27,9 +27,11 @@ from pypsa_app.backend.workdir.tree import (
     resolve_visible,
     resolve_workdir_file,
     top_level_symlinks,
+    visible_stat,
     write_workdir_file,
 )
 from runner.plugin.pypsa_app_snapshot.guest_stat import guest_symlink_target
+from runner.plugin.pypsa_app_snapshot.walk import load_state, save_state
 from runner.sitetier import tier_root
 from tests.support.settings import settings_override
 from tests.support.workdir import (
@@ -910,3 +912,26 @@ def test_a_blob_gone_from_the_cluster_drops_its_link(ssh_site) -> None:
 
     assert not link.is_symlink()
     assert "big.nc" not in {e.name for e in list_workdir(project, "resources")}
+
+
+def test_a_cached_walk_entry_of_an_old_blob_is_not_used_after_a_rematerialisation(
+    store_env,
+) -> None:
+    _db, _user, project = store_env
+    objects = Path(tier_root(str(store_dir()))) / "objects"
+    old, new = "a" * 64, "b" * 64
+    link = project_dir(project) / "results/big.nc"
+    link.parent.mkdir(parents=True, exist_ok=True)
+    link.symlink_to(objects / old[:2] / old)
+    save_state(project_dir(project), 1, {"results/big.nc": [1, 500, 7, old]})
+    cached = load_state(project_dir(project))[1]
+
+    link.unlink()
+    link.symlink_to(objects / new[:2] / new)
+    save_state(project_dir(project), 2, {"results/big.nc": [1, 900, 8, new]})
+
+    size, mtime = visible_stat(
+        project, "results/big.nc", link.resolve(), lambda: cached
+    )
+
+    assert (size, mtime) == (900, 8)

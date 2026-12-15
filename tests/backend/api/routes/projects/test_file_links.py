@@ -22,6 +22,7 @@ from pydantic import SecretStr
 from pypsa_app.backend.api.deps import Authorized
 from pypsa_app.backend.api.routes.project_files import router
 from pypsa_app.backend.errors import BlobCorruptError, ErrorCode
+from pypsa_app.backend.filehost import manifests
 from pypsa_app.backend.filehost.tokens import verify, window_exp
 from pypsa_app.backend.models import RunStatus, SnapshotEntryKind, StoreSnapshotEntry
 from pypsa_app.backend.schemas.project_files import LinkError, LinkRequest, LinkResult
@@ -397,6 +398,26 @@ def test_the_redirect_is_a_307_with_no_store(local) -> None:
     assert res.status_code == 307
     assert res.headers["cache-control"] == "no-store"
     assert urlsplit(res.headers["location"]).path.endswith("/a%20b.txt")
+
+
+def test_the_redirect_names_the_source_of_a_current_and_a_run_file(local) -> None:
+    db, project, app = local
+    put_file(project, "log.txt", b"now")
+    run = add_run(db, project)
+    client = TestClient(app)
+
+    current = client.get(
+        f"/projects/{project.id}/files/log.txt", follow_redirects=False
+    )
+    at_run = client.get(
+        f"/projects/{project.id}/files/log.txt",
+        params={"at": f"run:{run.id}"},
+        follow_redirects=False,
+    )
+
+    assert current.headers["x-file-source"] == "current"
+    assert at_run.status_code == 307
+    assert at_run.headers["x-file-source"] == "current"
 
 
 def test_the_redirect_raises_an_error_item_as_its_error(local) -> None:
@@ -827,3 +848,35 @@ def test_a_folder_zip_reads_the_walk_state_once_per_mint(hubenv) -> None:
 
     sizes = {e.path: e.size for e in entries}
     assert sizes == {"results/big.nc": len(BIG), "results/small.csv": 3}
+
+
+def test_a_current_zip_with_a_lazy_blob_gone_everywhere_is_blob_gone(hubenv) -> None:
+    _db, project, app = hubenv
+    digest = hashlib.sha256(BIG).hexdigest()
+    store = content_store()
+    local_obj = store.local.root.joinpath("objects", digest[:2], digest)
+    if local_obj.exists():
+        local_obj.unlink()
+    store.bucket.delete_keys([f"objects/{digest}"])
+    assert not store.has(digest)
+
+    out = one(app, project, path="results", **{"as": "zip"})
+
+    assert (out.get("status"), out.get("code")) == (404, ErrorCode.BLOB_GONE), out
+
+
+def test_the_zip_manifest_outlives_its_url_at_ttl_1(local) -> None:
+    _db, project, app = local
+    settings_override(file_link_download_ttl=1)
+    put_file(project, "d/a.txt")
+    before = int(time.time())
+    mono_before = time.monotonic()
+
+    out = one(app, project, path="d", **{"as": "zip"})
+
+    token = urlsplit(out["url"]).path.split("/")[1]
+    claims = verify(token, current().file_host_keyring, time.time())
+    expires_at, _value = manifests._memory._items[
+        manifests.MANIFEST_PREFIX + claims.source.manifest_digest
+    ]
+    assert expires_at - mono_before >= claims.exp - before

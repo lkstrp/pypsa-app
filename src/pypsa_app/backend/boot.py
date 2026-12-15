@@ -3,6 +3,7 @@
 import asyncio
 import contextlib
 import logging
+import signal
 from collections.abc import AsyncIterator, Callable, Coroutine, Sequence
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from typing import TYPE_CHECKING
@@ -187,6 +188,12 @@ async def _stop_liveness(task: asyncio.Task[None]) -> None:
 async def _stop_settings_watch(task: asyncio.Task[None]) -> None:
     task.cancel()
     await asyncio.gather(task, return_exceptions=True)
+
+
+def _stop_api_after_file_host_exit() -> None:
+    """Shut the api down as a failed startup does, so the supervisor restarts both."""
+    logger.error("File host is gone, shutting down so the supervisor restarts the api")
+    signal.raise_signal(signal.SIGTERM)
 
 
 async def _stop_file_host(app: FastAPI) -> None:
@@ -380,7 +387,9 @@ def make_lifespan() -> Callable[[FastAPI], AbstractAsyncContextManager[None]]:
                 )
 
             if app.state.serve_file_host:
-                app.state.file_host = await start_file_host(settings)
+                app.state.file_host = await start_file_host(
+                    settings, on_unexpected_exit=_stop_api_after_file_host_exit
+                )
                 app.state.file_host_origin = app.state.file_host.origin
 
             yield

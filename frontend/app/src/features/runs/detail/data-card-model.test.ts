@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest"
-import { waitFor } from "@testing-library/react"
+import { act, waitFor } from "@testing-library/react"
+import { useQueryClient } from "@tanstack/react-query"
 import { renderAppHook, stubFetch } from "@/test/query-harness"
 import type { RunJob } from "@/lib/api/types"
 import { baseName, dirName, fileKind, useDataFiles } from "./data-card-model"
@@ -174,5 +175,52 @@ describe("useDataFiles with a dropped run version", () => {
       { stub: http },
     )
     await waitFor(() => expect(result.current[0].state).toBe("gone"))
+  })
+})
+
+describe("useDataFiles across the live-to-terminal transition", () => {
+  it("rereads the listing when a live run turns terminal", async () => {
+    const http = stubFetch()
+    let source = "current"
+    http.route(`/api/v1/projects/${PID}/networks`, { data: [] })
+    http.route(`/api/v1/projects/${PID}/files`, () => dirListing("a", [entry("a/x.csv")], source))
+    const hook = renderAppHook(
+      ({ live }: { live: boolean }) =>
+        useDataFiles(PID, ["a/x.csv"], { jobs: [], live, runId: "r1" }),
+      { stub: http, initialProps: { live: true } },
+    )
+    await waitFor(() => expect(hook.result.current[0].state).toBe("ready"))
+    // The run settles and its snapshot is kept: the server now answers from the version.
+    source = "version"
+    act(() => hook.rerender({ live: false }))
+    await new Promise((r) => setTimeout(r, 300))
+    expect(hook.result.current[0].current).toBe(false)
+  })
+})
+
+describe("useDataFiles when a cached directory turns gone", () => {
+  it("a gone refetch overrides cached entries of the run's directory", async () => {
+    const http = stubFetch()
+    http.route("/api/v1/projects/p1/networks", { data: [] })
+    http.route("/api/v1/projects/p1/files", () => dirListing("a", [entry("a/x.csv")]))
+    const { result } = renderAppHook(
+      () => ({
+        files: useDataFiles("p1", ["a/x.csv"], {
+          jobs: [job("COMPLETED", 5, ["a/x.csv"])],
+          live: false,
+          runId: "r1",
+        }),
+        qc: useQueryClient(),
+      }),
+      { stub: http },
+    )
+    await waitFor(() => expect(result.current.files[0].state).toBe("ready"))
+    http.route(
+      "/api/v1/projects/p1/files",
+      { detail: "The files of this run are no longer kept", code: "run_version_gone" },
+      404,
+    )
+    await result.current.qc.refetchQueries()
+    await waitFor(() => expect(result.current.files[0].state).toBe("gone"))
   })
 })

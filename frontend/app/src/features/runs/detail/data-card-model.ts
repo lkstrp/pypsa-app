@@ -1,10 +1,11 @@
 /** The data card's model: what kind a workdir path is and what state its file is in. */
-import { useMemo } from "react"
-import { useQueries } from "@tanstack/react-query"
+import { useEffect, useMemo, useRef } from "react"
+import { useQueries, useQueryClient } from "@tanstack/react-query"
 import {
   gated,
   useProjectNetworks,
   projectFilesQuery,
+  projectKeys,
   workdirPollInterval,
 } from "@/lib/api/queries"
 import { ApiError, isNotFound } from "@/lib/api/errors"
@@ -91,6 +92,15 @@ export function useDataFiles(
     for (const j of jobs) for (const path of j.outputs ?? []) map.set(path, j)
     return map
   }, [jobs])
+  // Polling stops at terminal, but the settled listing may differ (source, files): reread it once.
+  const queryClient = useQueryClient()
+  const wasLive = useRef(live)
+  useEffect(() => {
+    if (wasLive.current && !live && projectId) {
+      void queryClient.invalidateQueries({ queryKey: projectKeys.workdirRoot(projectId) })
+    }
+    wasLive.current = live
+  }, [live, projectId, queryClient])
   const { data: listing } = useProjectNetworks(projectId)
   const networkPaths = useMemo(
     () => new Set((listing?.data ?? []).filter((n) => n.state === "ready").map((n) => n.path)),
@@ -110,7 +120,11 @@ export function useDataFiles(
   })
   const entries = new Map<string, WorkdirEntry>()
   const goneDirs = new Set(dirs.filter((_, i) => isVersionGone(listings[i]?.error)))
-  for (const q of listings) for (const e of q.data?.entries ?? []) entries.set(e.path, e)
+  // A dropped version overrides whatever the cache still holds for its directory.
+  listings.forEach((q, i) => {
+    if (goneDirs.has(dirs[i])) return
+    for (const e of q.data?.entries ?? []) entries.set(e.path, e)
+  })
   // A live run's current files are its own output, so only a settled run is marked.
   const currentDirs = new Set(
     live ? [] : dirs.filter((_, i) => listings[i]?.data?.source === "current"),

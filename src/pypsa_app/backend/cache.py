@@ -15,6 +15,9 @@ from pypsa_app.backend.settings import settings
 
 logger = logging.getLogger(__name__)
 
+# Mirrors filehost.manifests.MANIFEST_PREFIX, which imports this module.
+_MANIFEST_PREFIX = "filehost:zip:"
+
 
 class RedisKeyStats(TypedDict):
     """Key counts by namespace plus memory use, for the admin cache view."""
@@ -86,8 +89,16 @@ class CacheService:
         return deleted
 
     def clear_all_cache(self) -> int:
-        """Clear all cached data"""
-        return self._clear_by_pattern("*")
+        """Clear cached data, except zip manifests that live links still redeem."""
+        deleted = 0
+        for key in self.redis_client.scan_iter(match="*"):
+            if key.startswith(_MANIFEST_PREFIX):
+                continue
+            self.redis_client.delete(key)
+            deleted += 1
+        if deleted > 0:
+            logger.info("Cleared %d cache entries", deleted)
+        return deleted
 
     def stats(self) -> RedisKeyStats:
         """Key counts by namespace plus memory use, for the admin cache view."""

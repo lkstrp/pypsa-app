@@ -325,6 +325,8 @@ def _zip_current_entries(
         entries.append(
             ZipEntry(posixpath.join(prefix, inner), mode, source.size, mtime_ns, source)
         )
+    lazy = [e for e in entries if isinstance(e.source, BlobSource)]
+    _require_blobs(lazy)
     return entries
 
 
@@ -421,7 +423,7 @@ async def _mint_zip(
     found.sort(key=lambda e: e.path)
     ttl = settings.file_link_download_ttl
     # Outlives the longest URL, which is the lifetime plus half a window.
-    digest, total = await asyncio.to_thread(put_manifest, found, ttl + ttl // 2)
+    digest, total = await asyncio.to_thread(put_manifest, found, ttl + max(ttl // 2, 1))
     name = (posixpath.basename(path) or project.name or "project").replace("/", "_")
     claims = Claims(
         source=ZipSource(digest, total),
@@ -541,15 +543,15 @@ async def mint_url(
     as_: LinkAs,
     origin: str,
     now: float,
-) -> str:
-    """The file-host URL of one file, its domain error raised."""
+) -> LinkResult:
+    """The link of one file, its domain error raised."""
     (result,) = await mint(
         db, auth, [LinkRequest(path=path, at=at, as_=as_)], origin=origin, now=now
     )
     if isinstance(result, LinkError):
         assert result.cause is not None  # noqa: S101 mint sets it on every error
         raise result.cause
-    return result.url
+    return result
 
 
 def _media_type(name: str) -> str | None:
