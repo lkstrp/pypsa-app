@@ -8,6 +8,7 @@ database and the startup refusal `create_app` wires into its lifespan.
 from pathlib import Path
 
 import pytest
+from alembic import command
 from alembic.config import Config
 from alembic.migration import MigrationContext
 from alembic.script import ScriptDirectory
@@ -188,6 +189,45 @@ def test_prepare_database_resets_an_unreadable_stamp_when_enabled(
     prepare_database()
 
     verify_schema(get_engine())
+    assert _stamp(get_engine()) == _current_head()
+
+
+def _head_db_with_a_user(tmp_path: Path) -> None:
+    """A migrated database holding one user, booted with the reset on."""
+    settings_override(mode="local", data_dir=str(tmp_path))
+    run_migrations()
+    with new_session() as db:
+        db.add(User(username="keep-me"))
+        db.commit()
+    settings_override(mode="server", data_dir=str(tmp_path), db_reset_on_drift=True)
+
+
+def _user_kept() -> bool:
+    with new_session() as db:
+        return db.scalar(select(User).where(User.username == "keep-me")) is not None
+
+
+def test_a_lost_upgrade_race_keeps_the_winners_schema(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _head_db_with_a_user(tmp_path)
+    real = command.upgrade
+    calls: list[int] = []
+
+    def loser(cfg: Config, rev: str) -> None:
+        # The loser read no stamp before the winner committed, so it replays the
+        # baseline DDL over the winner's tables.
+        calls.append(1)
+        if len(calls) == 1:
+            with get_engine().begin() as conn:
+                conn.execute(text("CREATE TABLE users (id INTEGER)"))
+        real(cfg, rev)
+
+    monkeypatch.setattr(command, "upgrade", loser)
+
+    prepare_database()
+
+    assert _user_kept()
     assert _stamp(get_engine()) == _current_head()
 
 

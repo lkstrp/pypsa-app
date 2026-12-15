@@ -179,7 +179,9 @@ def prepare_database() -> None:
     the upgrade fails, or the schema still differs after it (a known stamp over
     a different schema, say a shipped migration edited in place), and
     ``db_reset_on_drift`` is on, drop it, migrate again from scratch and verify
-    once more, so a drift that survives the rebuild still refuses to boot.
+    once more, so a drift that survives the rebuild still refuses to boot. A
+    failed upgrade over a database another process has meanwhile brought to a
+    matching head keeps it.
     """
     # The default SQLite file lives here, so the directory must exist first.
     data_dir = settings.data_dir_path
@@ -193,11 +195,22 @@ def prepare_database() -> None:
     try:
         run_migrations()
     # A revision replayed over a drifted schema fails with whatever the DBAPI
-    # or the data migration raises, so any failure counts as drift here.
+    # or the data migration raises, so a failure is drift unless the database
+    # turns out at head and matching: another process booting at the same time
+    # won the upgrade, and its schema must not be dropped.
     except Exception:
         if not settings.db_reset_on_drift:
             raise
-        _reset_and_migrate(get_engine(), "upgrade failed")
+        engine = get_engine()
+        stamped = _read_stamp(engine)
+        if stamped == _head() and _schema_matches(engine):
+            logger.warning(
+                "db_reset_on_drift: the upgrade failed, but the database is at "
+                "head and matches this build, so it is kept",
+                exc_info=True,
+            )
+        else:
+            _reset_and_migrate(engine, stamped, "upgrade failed")
     if private:
         engine = get_engine()
         if engine.dialect.name == "sqlite" and engine.url.database:
@@ -210,20 +223,38 @@ def prepare_database() -> None:
         if not settings.db_reset_on_drift:
             raise
         engine = get_engine()
-        _reset_and_migrate(engine, "schema differs from this build")
+        _reset_and_migrate(
+            engine, _read_stamp(engine), "schema differs from this build"
+        )
         verify_schema(engine)
 
 
-def _reset_and_migrate(engine: Engine, reason: str) -> None:
-    """Drop the schema at its current stamp, then upgrade from scratch.
+def _head() -> str | None:
+    return ScriptDirectory.from_config(_config()).get_current_head()
 
-    The stamp is only logged, so an unreadable one (a malformed
-    ``alembic_version``) is logged as None and the reset drops it too.
+
+def _schema_matches(engine: Engine) -> bool:
+    try:
+        verify_schema(engine)
+    except SchemaDriftError:
+        return False
+    return True
+
+
+def _read_stamp(engine: Engine) -> str | None:
+    """The stamped revision, None when there is none or it is unreadable.
+
+    An unreadable stamp (a malformed ``alembic_version``) reads as None so the
+    reset drops it too.
     """
     try:
         with engine.connect() as conn:
-            stamped = MigrationContext.configure(conn).get_current_revision()
+            return MigrationContext.configure(conn).get_current_revision()
     except DBAPIError:
-        stamped = None
+        return None
+
+
+def _reset_and_migrate(engine: Engine, stamped: str | None, reason: str) -> None:
+    """Drop the schema stamped with ``stamped``, then upgrade from scratch."""
     _reset_schema(engine, stamped, reason)
     run_migrations()
