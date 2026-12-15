@@ -745,7 +745,8 @@ def commit_proposal(
     A replay of a run id that already has a version, and a merge that changes
     nothing, answer ``written=False``. A run's ``published`` flag is set either way.
     A run token proposes only for a live run or a terminal run whose ``published``
-    is False, and its proposal, replays included, records the run's verify evidence.
+    is False. Its proposal records the run's verify evidence; a replay only fills
+    evidence the run lacks.
     """
     if body.base_version is None:
         msg = "commit_proposal needs a base_version"
@@ -764,11 +765,12 @@ def commit_proposal(
         raise UnprocessableError(msg)
     if caller_run_id is not None:
         _check_run_token(body, caller_run_id)
-        # Only the run's own proposal: the hub's publish of a workdir run carries
-        # the shared tree, which is no evidence of that run.
-        record_proposal_evidence(db, caller_run_id, body.files)
 
     if body.run_id is not None:
+        if caller_run_id is not None:
+            # _replay commits, so a replay's evidence goes in first; it only fills
+            # evidence the run lacks, never replacing the acknowledged snapshot's.
+            record_proposal_evidence(db, caller_run_id, body.files, replay=True)
         answer = _replay(
             db,
             project_id,
@@ -782,6 +784,9 @@ def commit_proposal(
     _check_count(len(_proposed(body)))
     if caller_run_id is not None:
         _check_run_may_propose(db, caller_run_id, project_id)
+        # Only the run's own proposal: the hub's publish of a workdir run carries
+        # the shared tree, which is no evidence of that run.
+        record_proposal_evidence(db, caller_run_id, body.files)
 
     latest = _header(db, project_id, current_version) if current_version else None
     current_rows = {} if latest is None else _all_rows(db, latest)
