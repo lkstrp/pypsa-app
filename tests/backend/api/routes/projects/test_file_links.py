@@ -920,3 +920,25 @@ def test_zips_sharing_a_cold_blob_head_it_once_per_batch(
 
     assert all("url" in o for o in outs), outs
     assert heads == [digest]
+
+
+def test_the_presence_heads_of_distinct_blobs_run_concurrently(
+    hubenv, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from pypsa_app.backend.filehost.manifests import ZipEntry
+    from pypsa_app.backend.filehost.tokens import BlobSource
+
+    store = content_store()
+    # Each head waits for the other, so a serial loop times out.
+    both = threading.Barrier(2, timeout=5)
+
+    def head(_digest: str) -> int | None:
+        both.wait()
+        return 1
+
+    monkeypatch.setattr(store.bucket, "head_blob", head)
+    entries = [
+        ZipEntry(f"d/{c}", 0o644, 1, 0, BlobSource(c * 64, 1)) for c in ("a", "c")
+    ]
+
+    file_links._Presence().require(entries)

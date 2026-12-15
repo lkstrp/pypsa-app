@@ -10,6 +10,7 @@ import mimetypes
 import posixpath
 import re
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, Protocol
@@ -392,6 +393,10 @@ def _snapshot_entries(
     return entries
 
 
+# Bucket heads in flight at once while checking the blobs of one zip.
+_HEAD_WORKERS = 8
+
+
 class _Presence:
     """Whether the store holds a blob, asked at most once per digest per `mint` call."""
 
@@ -401,14 +406,19 @@ class _Presence:
     def require(self, entries: list[ZipEntry]) -> None:
         """Raise unless the store holds every blob the entries name."""
         digests = {e.source.digest for e in entries if isinstance(e.source, BlobSource)}
-        store = content_store()
-        for digest in sorted(digests - self._known.keys()):
-            try:
-                self._known[digest] = store.has(digest)
-            except BucketUnavailableError as exc:
-                # Unknown, not absent: a retryable error for this item only.
-                msg = "The file store is unavailable, try again"
-                raise UnavailableError(msg) from exc
+        unknown = sorted(digests - self._known.keys())
+        if unknown:
+            store = content_store()
+            workers = min(_HEAD_WORKERS, len(unknown))
+            with ThreadPoolExecutor(max_workers=workers) as pool:
+                asked = [(d, pool.submit(store.has, d)) for d in unknown]
+            for digest, future in asked:
+                try:
+                    self._known[digest] = future.result()
+                except BucketUnavailableError as exc:
+                    # Unknown, not absent: a retryable error for this item only.
+                    msg = "The file store is unavailable, try again"
+                    raise UnavailableError(msg) from exc
         if not all(self._known[d] for d in digests):
             msg = "This file is no longer in the store"
             raise BlobGoneError(msg)
