@@ -952,3 +952,22 @@ def test_peek_on_a_link_ahead_of_its_walk_row_does_not_raise(store_env) -> None:
     (state,) = files.peek_on_disk(project, ["results/big.nc"], None)
 
     assert state.state in {"missing", "present"}
+
+
+def test_scan_networks_keeps_a_source_whose_link_is_ahead_of_its_walk_row(
+    store_env,
+) -> None:
+    from pypsa_app.backend.workdir.networks import scan_networks
+
+    _db, _user, project = store_env
+    objects = Path(tier_root(str(store_dir()))) / "objects"
+    old, new = "a" * 64, "b" * 64
+    link = project_dir(project) / "results/net.nc"
+    link.parent.mkdir(parents=True, exist_ok=True)
+    link.symlink_to(objects / new[:2] / new)
+    # The materializer placed the new link, the walk row still names the old blob.
+    save_state(project_dir(project), 1, {"results/net.nc": [1, 500, 7, old]})
+
+    found = scan_networks(project)
+
+    assert "results/net.nc" in {s.path for s in found.sources}
