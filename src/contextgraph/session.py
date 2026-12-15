@@ -199,7 +199,7 @@ def _require_finite(value: object, what: str) -> None:
             raise Refused(Refusal.NON_FINITE, f"{what} holds {item}")
         if isinstance(item, dict):
             stack.extend(item.values())
-        elif isinstance(item, (list, tuple)):
+        elif isinstance(item, (list, tuple, set, frozenset)):
             stack.extend(item)
 
 

@@ -469,3 +469,15 @@ def test_a_condition_cannot_change_stored_scope_on_an_aliasing_store(
     scope = session._scope(session.state, "s1")
     scope["study_type"].append(2)  # what a condition could do before returning False
     assert session.state.model_dump() == before
+
+
+@pytest.mark.parametrize("container", [set, frozenset])
+def test_checked_set_fields_with_a_non_finite_number_are_refused(
+    container: type,
+) -> None:
+    class Bag(Fields):
+        value: set[float] | frozenset[float]
+
+    assert refusal_of(
+        _check_fields, Bag, {"value": container([float("inf")])}, "m"
+    ) == (Refusal.NON_FINITE)
