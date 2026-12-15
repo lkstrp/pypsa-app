@@ -361,6 +361,15 @@ _SHELL_GUARD_REFUSAL = {
             "snakemake -n -- ;snakemake --cores 4", True, id="separator-after-dashdash"
         ),
         pytest.param("snakemake -n -- all", False, id="dry-run-with-target"),
+        pytest.param("snakemake;./snakemake -np", True, id="separator-in-executable"),
+        pytest.param(
+            "x;/usr/bin/snakemake -n", True, id="separator-before-executable-path"
+        ),
+        pytest.param(
+            "pixi run snakemake&&./snakemake -n",
+            True,
+            id="and-in-executable-behind-pixi",
+        ),
     ],
 )
 def test_shell_guard_judges_snakemake_commands(command: str, *, refused: bool) -> None:

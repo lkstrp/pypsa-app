@@ -245,7 +245,11 @@ def _plain_dry_run(line: str) -> bool:
     )
     if wrapper:
         words = words[2:]
-    if not words or PurePosixPath(words[0]).name != "snakemake":
+    if (
+        not words
+        or not _PLAIN_WORD.fullmatch(words[0])
+        or PurePosixPath(words[0]).name != "snakemake"
+    ):
         return False
     options: list[str] = []
     targets = False
