@@ -19,7 +19,7 @@ from pypsa_app.backend.workdir.record import (
     is_record_dir,
 )
 from runner.contentstore import DirectoryStore, Store
-from runner.control import APP_DIR
+from runner.control import APP_DIR, CONFIG_FILE, RUN_CONFIGS_DIR
 from runner.sitetier import tier_root
 
 if TYPE_CHECKING:
@@ -234,38 +234,20 @@ def create_session_dir(project: Project, session_id: uuid.UUID) -> Path:
     return path
 
 
-SESSION_RUNS_DIR = "runs"
+def run_configfile(run_id: uuid.UUID) -> str:
+    """The workdir-relative path of a run's generated config."""
+    return f"{APP_DIR}/{RUN_CONFIGS_DIR}/{run_id}/{CONFIG_FILE}"
 
 
-def study_run_configfile(session_id: uuid.UUID, run_id: uuid.UUID) -> str:
-    """The workdir-relative path of a study run's folded config."""
-    return f"{APP_DIR}/sessions/{session_id}/{SESSION_RUNS_DIR}/{run_id}/config.yaml"
-
-
-def is_study_run_configfile(rel_path: str) -> bool:
-    """Whether a workdir-relative key has the shape `study_run_configfile` builds."""
-    match PurePosixPath(rel_path).parts:
-        case (app, "sessions", session, runs, run, "config.yaml"):
-            return (
-                app == APP_DIR
-                and runs == SESSION_RUNS_DIR
-                and ".." not in (session, run)
-            )
-        case _:
-            return False
-
-
-def study_run_config_file(
-    project: Project, session_id: uuid.UUID, run_id: uuid.UUID
-) -> Path:
-    """The path a study run's folded config writes to, its dir created, gated on
-    the checkout."""
+def run_config_file(project: Project, run_id: uuid.UUID) -> Path:
+    """The path a run's generated config writes to, its dir created, gated on the
+    checkout."""
     if not has_workflow(project):
         raise WorkflowNotReadyError
-    sdir = create_session_dir(project, session_id)
-    path = sdir / SESSION_RUNS_DIR / str(run_id)
-    path.mkdir(parents=True, exist_ok=True)
-    return path / "config.yaml"
+    ensure_app_dir(project)
+    path = project_dir(project) / run_configfile(run_id)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    return path
 
 
 SESSION_REVIEW_DIR = "review"

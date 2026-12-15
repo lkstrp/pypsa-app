@@ -92,6 +92,32 @@ class AgentRunCancelResponse(BaseModel):
     cancelling: bool
 
 
+type _Scalar = str | int | float | bool
+# One level of nesting, since a tool schema has to type every value: set a
+# deeper path to change something below it.
+type ConfigValue = _Scalar | list[_Scalar] | dict[str, _Scalar | list[_Scalar]] | None
+
+
+class ConfigChange(BaseModel):
+    """One draft change: set `path` (dotted) to `value`, or unset it."""
+
+    path: str
+    op: Literal["set", "unset"]
+    value: ConfigValue = None
+
+
+class AgentConfigView(BaseModel):
+    """A project config as the agent reads it: its base and unsaved draft changes."""
+
+    name: str
+    based_on: str | None = None
+    draft: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class AgentConfigList(BaseModel):
+    configs: list[AgentConfigView]
+
+
 class AgentRunJob(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -108,7 +134,9 @@ class AgentRunStatusResponse(BaseModel):
     status: str
     # A cancel is requested and the worker has not settled the run yet.
     cancelling: bool
-    # The config the run was dispatched with, so a caller can re-validate it.
+    # The project config the run was dispatched from, by name.
+    config: str | None = None
+    # The run's own written config file, which a dry run accepts as configfile.
     configfile: str | None = None
     exit_code: int | None = None
     jobs_finished: int | None = None

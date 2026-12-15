@@ -36,7 +36,6 @@ from pypsa_app.backend.schemas.study import (
     Verdict,
     VersionAnchor,
 )
-from pypsa_app.backend.workdir.paths import study_run_configfile
 from tests.support.users import add_user
 
 if TYPE_CHECKING:
@@ -204,9 +203,13 @@ def local_git_repo(tmp_path: Path) -> Path:
 def registered_project(
     db: Session, user: User, repo: Path, workflow_url: str = ALPHA_URL
 ) -> Project:
+    head = subprocess.run(
+        ["git", "rev-parse", "HEAD"], cwd=repo, capture_output=True, text=True
+    )
     project = Project(
         name="p",
         path=str(repo),
+        workflow_sha=head.stdout.strip() or "a" * 40,
         workflow_url=workflow_url,
         model_id="alpha" if workflow_url == ALPHA_URL else None,
     )
@@ -250,7 +253,7 @@ def study_run(
         project_id=study.project_id,
         agent_session_id=study.session_id,
         workflow="dummy",
-        configfile=study_run_configfile(study.session_id, run_id),
+        configfile=f"study-{str(study.session_id)[:8]}",
         study_id=study.id,
         status=status,
     )

@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from pypsa_app.backend.errors import UnprocessableError
+from pypsa_app.backend.errors import UnavailableError, UnprocessableError
 from pypsa_app.backend.models import Project
 from pypsa_app.backend.process.command import run_git
 from pypsa_app.backend.workdir.git import (
@@ -199,6 +199,18 @@ def test_show_file_at_pinned_sha_and_missing_path(
     content = show_file(proj, "HEAD", "config.yaml")
     assert content == "scenario: base\nyears:\n  - 2030\n"
     assert show_file(proj, "HEAD", "does/not/exist.txt") is None
+
+
+def test_show_file_raises_when_git_cannot_read_the_commit(
+    project: tuple[Project, Path], tmp_path: Path
+) -> None:
+    proj, _wd = project
+
+    with pytest.raises(UnavailableError):
+        show_file(proj, "b" * 40, "config.yaml")
+    cold = Project(id=uuid.uuid4(), name="cold", path=str(tmp_path / "gone"))
+    with pytest.raises(UnavailableError):
+        show_file(cold, "a" * 40, "config.yaml")
 
 
 def test_anchor_ref_keeps_snapshot_tree_alive_across_gc(

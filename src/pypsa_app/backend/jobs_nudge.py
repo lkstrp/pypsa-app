@@ -5,13 +5,15 @@ wait early, so a lost one costs at most one claim interval. Server mode publishe
 the Redis pub/sub channel ``jobs``, local mode sets an in-process event.
 
 A second signal, ``settings``, tells every process that a setting was written. It is
-separate from the job kinds, so a worker's ``wait`` never consumes it.
+separate from the job kinds, so a worker's ``wait`` never consumes it. A third,
+``config-drafts``, carries the id of each config whose draft was written.
 """
 
 import asyncio
 import contextlib
 import logging
 import threading
+import uuid
 from collections.abc import Collection
 from typing import Any, Protocol
 
@@ -24,6 +26,7 @@ logger = logging.getLogger(__name__)
 
 CHANNEL = "jobs"
 SETTINGS_CHANNEL = "settings"
+CONFIG_CHANNEL = "config-drafts"
 # The session.info key under which an open transaction records its enqueued kinds.
 PENDING_KEY = "jobs_nudge.pending"
 
@@ -60,6 +63,20 @@ class JobNudge(Protocol):
         """
         ...
 
+    def publish_config_draft(self, config_id: uuid.UUID) -> None:
+        """Tell every process a config's draft changed. Thread-safe, never raises."""
+        ...
+
+    async def wait_config_draft(
+        self,
+        timeout: float,  # noqa: ASYNC109 - the caller's wait
+    ) -> set[uuid.UUID]:
+        """Return the ids of configs whose draft changed, empty at the timeout.
+
+        Every pending id is consumed on return.
+        """
+        ...
+
     async def aclose(self) -> None:
         """Release any connections."""
         ...
@@ -76,6 +93,10 @@ class MemoryJobNudge:
         self._settings_waiter: (
             tuple[asyncio.AbstractEventLoop, asyncio.Event] | None
         ) = None
+        self._config_pending: set[uuid.UUID] = set()
+        self._config_waiter: tuple[asyncio.AbstractEventLoop, asyncio.Event] | None = (
+            None
+        )
 
     @staticmethod
     def _wake(waiter: tuple[asyncio.AbstractEventLoop, asyncio.Event] | None) -> None:
@@ -97,6 +118,34 @@ class MemoryJobNudge:
             self._settings_pending = True
             waiter = self._settings_waiter
         self._wake(waiter)
+
+    def publish_config_draft(self, config_id: uuid.UUID) -> None:
+        with self._lock:
+            self._config_pending.add(config_id)
+            waiter = self._config_waiter
+        self._wake(waiter)
+
+    async def wait_config_draft(
+        self,
+        timeout: float,  # noqa: ASYNC109 - the caller's wait
+    ) -> set[uuid.UUID]:
+        loop = asyncio.get_running_loop()
+        event = asyncio.Event()
+        # Register before taking the set so a publish in between wakes us.
+        with self._lock:
+            self._config_waiter = (loop, event)
+            arrived, self._config_pending = self._config_pending, set()
+        try:
+            if not arrived:
+                with contextlib.suppress(TimeoutError):
+                    await asyncio.wait_for(event.wait(), timeout)
+                with self._lock:
+                    arrived, self._config_pending = self._config_pending, set()
+            return arrived
+        finally:
+            with self._lock:
+                if self._config_waiter == (loop, event):
+                    self._config_waiter = None
 
     async def wait_settings(
         self,
@@ -194,10 +243,18 @@ class RedisJobNudge:
             "processes fall back to the periodic reload",
         )
 
+    def publish_config_draft(self, config_id: uuid.UUID) -> None:
+        self._publish(
+            CONFIG_CHANNEL,
+            str(config_id),
+            "a config draft nudge",
+            "listeners fall back to their own schedule",
+        )
+
     async def _listen(self) -> None:
         pubsub = self._client.pubsub()
         try:
-            await pubsub.subscribe(CHANNEL, SETTINGS_CHANNEL)
+            await pubsub.subscribe(CHANNEL, SETTINGS_CHANNEL, CONFIG_CHANNEL)
             if self._listen_failing:
                 self._listen_failing = False
                 logger.info("Job nudge subscription restored")
@@ -209,6 +266,9 @@ class RedisJobNudge:
                     continue
                 if message.get("channel") == SETTINGS_CHANNEL:
                     self._inner.publish_settings()
+                elif message.get("channel") == CONFIG_CHANNEL:
+                    with contextlib.suppress(ValueError, TypeError):
+                        self._inner.publish_config_draft(uuid.UUID(message["data"]))
                 elif message.get("data") in JOB_KINDS:
                     self._inner.publish(message["data"])
         except asyncio.CancelledError:
@@ -238,6 +298,13 @@ class RedisJobNudge:
     ) -> bool:
         self._ensure_listener()
         return await self._inner.wait_settings(timeout)
+
+    async def wait_config_draft(
+        self,
+        timeout: float,  # noqa: ASYNC109 - the caller's wait
+    ) -> set[uuid.UUID]:
+        self._ensure_listener()
+        return await self._inner.wait_config_draft(timeout)
 
     def _ensure_listener(self) -> None:
         if self._listener is None or self._listener.done():

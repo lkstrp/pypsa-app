@@ -24,6 +24,7 @@ from pypsa_app.backend.models.agent import (
 )
 from pypsa_app.backend.models.base import Base, stamp_matches, str_enum, utcnow
 from pypsa_app.backend.models.boards import BoardEntry, EntryOrigin
+from pypsa_app.backend.models.configs import Config, ConfigRevision
 from pypsa_app.backend.models.infra import (
     Instance,
     Job,
@@ -85,6 +86,8 @@ __all__ = [
     "Base",
     "BoardEntry",
     "ComputeBackendRow",
+    "Config",
+    "ConfigRevision",
     "EntryOrigin",
     "FederatedIdentity",
     "HolderKind",

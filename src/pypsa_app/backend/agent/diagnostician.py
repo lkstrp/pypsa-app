@@ -15,6 +15,7 @@ from pypsa_app.backend.agent.subagents import (
 )
 from pypsa_app.backend.agent.tree import TREE
 from pypsa_app.backend.schemas.study import Fix, RunJobCauseClass
+from pypsa_app.backend.services.assistant.results import ConfigChange
 
 
 class Diagnosis(BaseModel):
@@ -70,15 +71,13 @@ async def run_shell(ctx: RunContext[SubagentDeps], command: str) -> dict[str, An
     return await exec_tools.run_shell_impl(ctx.deps.turn, command)
 
 
-@effects.tool(diagnostician_toolset, touches=frozenset({"workdir"}))
-async def edit_file(
-    ctx: RunContext[SubagentDeps],
-    path: str,
-    old_string: str,
-    new_string: str,
+@effects.tool(diagnostician_toolset, touches=frozenset({"project-contents"}))
+async def write_config(
+    ctx: RunContext[SubagentDeps], config: str, changes: list[ConfigChange]
 ) -> dict[str, Any]:
-    """Replace the single occurrence of old_string in a project-dir file."""
-    return await exec_tools.edit_file_impl(ctx.deps.turn, path, old_string, new_string)
+    """Write changes to a project config's draft: path (dotted), op (set or unset),
+    value. The run's `config` from get_run_status is the name to pass."""
+    return await runs_tools.write_config_impl(ctx.deps.turn, config, changes)
 
 
 @effects.tool(diagnostician_toolset, touches=frozenset())
@@ -87,9 +86,13 @@ async def dry_run(
     targets: list[str] | None = None,
     configfile: str | None = None,
     extra_args: list[str] | None = None,
+    config: str | None = None,
 ) -> dict[str, Any]:
-    """Dry-run snakemake in the project dir to validate a config change."""
-    return await exec_tools.dry_run_impl(ctx.deps.turn, targets, configfile, extra_args)
+    """Dry-run snakemake to validate a config change: pass `config`, the project
+    config's name, to check its draft."""
+    return await exec_tools.dry_run_impl(
+        ctx.deps.turn, targets, configfile, extra_args, config
+    )
 
 
 DIAGNOSTICIAN: RegisteredSubagent[Diagnosis | NotDiagnosable] = define(

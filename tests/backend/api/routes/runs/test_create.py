@@ -15,6 +15,7 @@ from pypsa_app.backend.database import new_session
 from pypsa_app.backend.models import (
     BackendType,
     ComputeBackendRow,
+    Config,
     Job,
     Project,
     ProjectRole,
@@ -65,7 +66,9 @@ def test_member_sees_and_uses_an_unrestricted_backend(
     assert listing.status_code == 200
     assert [b["id"] for b in listing.json()] == [str(backend.id)]
 
-    res = client.post("/runs/", headers=JSON, json={"project_id": str(project.id)})
+    res = client.post(
+        "/runs/", headers=JSON, json={"project_id": str(project.id), "config": "main"}
+    )
     assert res.status_code == 201, res.text
 
 
@@ -93,7 +96,11 @@ def test_allowlisting_another_user_restricts_the_backend(
     res = client.post(
         "/runs/",
         headers=JSON,
-        json={"project_id": str(project.id), "backend_id": str(backend.id)},
+        json={
+            "project_id": str(project.id),
+            "config": "main",
+            "backend_id": str(backend.id),
+        },
     )
     assert res.status_code == 403
     assert res.json()["detail"] == "You don't have access to the requested backend"
@@ -117,7 +124,11 @@ def test_member_on_the_allowlist_sees_and_uses_the_backend(
     res = client.post(
         "/runs/",
         headers=JSON,
-        json={"project_id": str(project.id), "backend_id": str(backend.id)},
+        json={
+            "project_id": str(project.id),
+            "config": "main",
+            "backend_id": str(backend.id),
+        },
     )
     assert res.status_code == 201, res.text
 
@@ -139,7 +150,11 @@ def test_admin_uses_a_restricted_backend_without_being_allowlisted(
     res = client.post(
         "/runs/",
         headers=JSON,
-        json={"project_id": str(project.id), "backend_id": str(backend.id)},
+        json={
+            "project_id": str(project.id),
+            "config": "main",
+            "backend_id": str(backend.id),
+        },
     )
     assert res.status_code == 201, res.text
 
@@ -154,7 +169,7 @@ def test_create_with_two_non_local_backends_and_no_pick_is_422(
     authenticate_as(app, admin)
 
     res = TestClient(app).post(
-        "/runs/", headers=JSON, json={"project_id": str(project.id)}
+        "/runs/", headers=JSON, json={"project_id": str(project.id), "config": "main"}
     )
 
     assert res.status_code == 422
@@ -191,7 +206,7 @@ def test_create_by_viewer_is_403(app: FastAPI, db: Session) -> None:
     authenticate_as(app, viewer)
 
     res = TestClient(app).post(
-        "/runs/", headers=JSON, json={"project_id": str(project.id)}
+        "/runs/", headers=JSON, json={"project_id": str(project.id), "config": "main"}
     )
 
     assert res.status_code == 403
@@ -206,7 +221,7 @@ def test_create_by_editor_succeeds(app: FastAPI, db: Session, tmp_path: Path) ->
     authenticate_as(app, editor)
 
     res = TestClient(app).post(
-        "/runs/", headers=JSON, json={"project_id": str(project.id)}
+        "/runs/", headers=JSON, json={"project_id": str(project.id), "config": "main"}
     )
 
     assert res.status_code == 201, res.text
@@ -245,7 +260,9 @@ def test_create_accepts_a_cold_workdir_that_has_a_snapshot(
     project, client = _cold_editor_post(app, db, tmp_path)
     holder.append(project)
 
-    res = client.post("/runs/", headers=JSON, json={"project_id": str(project.id)})
+    res = client.post(
+        "/runs/", headers=JSON, json={"project_id": str(project.id), "config": "main"}
+    )
 
     assert res.status_code == 201, res.text
     assert ensured == [project.id]
@@ -260,7 +277,9 @@ def test_create_refuses_when_ensure_current_leaves_the_workdir_cold(
     )
     project, client = _cold_editor_post(app, db, tmp_path)
 
-    res = client.post("/runs/", headers=JSON, json={"project_id": str(project.id)})
+    res = client.post(
+        "/runs/", headers=JSON, json={"project_id": str(project.id), "config": "main"}
+    )
 
     assert res.status_code == 409, res.text
     assert res.json()["code"] == "workflow_not_ready"
@@ -275,7 +294,9 @@ def test_create_answers_503_when_the_workdir_cannot_be_restored(
     monkeypatch.setattr("pypsa_app.backend.services.runs.dispatch.ensure_current", fail)
     project, client = _cold_editor_post(app, db, tmp_path)
 
-    res = client.post("/runs/", headers=JSON, json={"project_id": str(project.id)})
+    res = client.post(
+        "/runs/", headers=JSON, json={"project_id": str(project.id), "config": "main"}
+    )
 
     assert res.status_code == 503, res.text
 
@@ -292,7 +313,7 @@ def test_create_refuses_a_cold_workdir_without_a_snapshot(
     authenticate_as(app, editor)
 
     res = TestClient(app).post(
-        "/runs/", headers=JSON, json={"project_id": str(project.id)}
+        "/runs/", headers=JSON, json={"project_id": str(project.id), "config": "main"}
     )
 
     assert res.status_code == 409, res.text
@@ -312,7 +333,7 @@ def test_create_is_refused_while_an_earlier_run_is_unpublished(
     authenticate_as(app, editor)
 
     res = TestClient(app).post(
-        "/runs/", headers=JSON, json={"project_id": str(project.id)}
+        "/runs/", headers=JSON, json={"project_id": str(project.id), "config": "main"}
     )
 
     assert res.status_code == 409
@@ -332,7 +353,11 @@ def test_create_with_a_callback_host_outside_the_allowed_domains_is_422(
     res = TestClient(app).post(
         "/runs/",
         headers=JSON,
-        json={"project_id": str(project.id), "callback_url": "https://evil.test/x"},
+        json={
+            "project_id": str(project.id),
+            "config": "main",
+            "callback_url": "https://evil.test/x",
+        },
     )
 
     assert res.status_code == 422
@@ -353,7 +378,11 @@ def test_create_with_a_callback_while_callbacks_are_disabled_is_422(
     res = TestClient(app).post(
         "/runs/",
         headers=JSON,
-        json={"project_id": str(project.id), "callback_url": "https://example.com/x"},
+        json={
+            "project_id": str(project.id),
+            "config": "main",
+            "callback_url": "https://example.com/x",
+        },
     )
 
     assert res.status_code == 422
@@ -399,7 +428,9 @@ def test_create_stores_the_workflows_declared_layout(
 ) -> None:
     project, client = _layout_project(app, db, tmp_path, "keep: [/resources/]\n")
 
-    res = client.post("/runs/", headers=JSON, json={"project_id": str(project.id)})
+    res = client.post(
+        "/runs/", headers=JSON, json={"project_id": str(project.id), "config": "main"}
+    )
 
     assert res.status_code == 201, res.text
     body = res.json()
@@ -413,7 +444,9 @@ def test_create_without_a_layout_file_keeps_nothing(
 ) -> None:
     project, client = _layout_project(app, db, tmp_path, None)
 
-    res = client.post("/runs/", headers=JSON, json={"project_id": str(project.id)})
+    res = client.post(
+        "/runs/", headers=JSON, json={"project_id": str(project.id), "config": "main"}
+    )
 
     assert res.status_code == 201, res.text
     assert res.json()["keep"] == []
@@ -432,7 +465,9 @@ def test_malformed_layout_is_422_and_leaves_no_run_behind(
 ) -> None:
     project, client = _layout_project(app, db, tmp_path, layout)
 
-    res = client.post("/runs/", headers=JSON, json={"project_id": str(project.id)})
+    res = client.post(
+        "/runs/", headers=JSON, json={"project_id": str(project.id), "config": "main"}
+    )
 
     assert res.status_code == 422, res.text
     assert res.json()["detail"].startswith("workdir-layout.yaml")
@@ -450,6 +485,8 @@ def test_malformed_layout_is_422_and_leaves_no_run_behind(
         (["-pn"], ["--dry-run"]),
         (["--profile", "x"], ["--profile", "compute backend"]),
         (["--configfile", "x.yaml"], ["--configfile", "set by the run request"]),
+        (["--config", "a=1"], ["--config", "set by the run's config"]),
+        (["-C", "a=1"], ["--config", "set by the run's config"]),
     ],
 )
 def test_refused_snakemake_arg_is_422_and_leaves_no_run_behind(
@@ -463,7 +500,7 @@ def test_refused_snakemake_arg_is_422_and_leaves_no_run_behind(
     res = client.post(
         "/runs/",
         headers=JSON,
-        json={"project_id": str(project.id), "snakemake_args": args},
+        json={"project_id": str(project.id), "config": "main", "snakemake_args": args},
     )
 
     assert res.status_code == 422, res.text
@@ -479,7 +516,7 @@ def test_refused_snakemake_arg_is_422_and_leaves_no_run_behind(
     [
         ["--set-resources", "a:mem=1", "--set-resources", "b:mem=2"],
         ["--cores", "2", "--forceall"],
-        ["--config", "a=1", "--cores", "4"],
+        ["--set-threads", "a=1", "--cores", "4"],
     ],
 )
 def test_allowed_snakemake_args_are_accepted_and_stored_raw(
@@ -490,18 +527,63 @@ def test_allowed_snakemake_args_are_accepted_and_stored_raw(
     res = client.post(
         "/runs/",
         headers=JSON,
-        json={"project_id": str(project.id), "snakemake_args": args},
+        json={"project_id": str(project.id), "config": "main", "snakemake_args": args},
     )
 
     assert res.status_code == 201, res.text
     assert _stored_run(res.json()["id"]).snakemake_args == args
 
 
+def test_create_pins_the_config_by_name_or_id(
+    app: FastAPI, db: Session, tmp_path: Path
+) -> None:
+    project, client = _layout_project(app, db, tmp_path, None)
+    config = db.scalar(select(Config).where(Config.project_id == project.id))
+
+    by_name = client.post(
+        "/runs/", headers=JSON, json={"project_id": str(project.id), "config": "main"}
+    )
+    by_id = client.post(
+        "/runs/",
+        headers=JSON,
+        json={"project_id": str(project.id), "config": str(config.id)},
+    )
+
+    assert by_name.status_code == by_id.status_code == 201
+    first, second = (_stored_run(r.json()["id"]) for r in (by_name, by_id))
+    assert first.configfile == "main"
+    assert first.config_revision_id is not None
+    assert second.config_revision_id == first.config_revision_id
+
+
+def test_create_with_an_unknown_config_is_404_and_leaves_no_run(
+    app: FastAPI, db: Session, tmp_path: Path
+) -> None:
+    project, client = _layout_project(app, db, tmp_path, None)
+
+    res = client.post(
+        "/runs/", headers=JSON, json={"project_id": str(project.id), "config": "nope"}
+    )
+
+    assert res.status_code == 404
+    assert db.scalars(select(Run).where(Run.project_id == project.id)).all() == []
+
+
+def test_create_without_a_config_is_422(
+    app: FastAPI, db: Session, tmp_path: Path
+) -> None:
+    project, client = _layout_project(app, db, tmp_path, None)
+
+    res = client.post("/runs/", headers=JSON, json={"project_id": str(project.id)})
+
+    assert res.status_code == 422
+
+
 def test_create_in_unknown_project_is_404(app: FastAPI, db: Session) -> None:
     authenticate_as(app, add_user(db))
 
     res = TestClient(app).post(
-        "/runs/", headers=JSON, json={"project_id": str(uuid.uuid4())}
+        "/runs/", headers=JSON, json={"project_id": str(uuid.uuid4()), "config": "main"}
     )
 
     assert res.status_code == 404
@@ -530,7 +612,11 @@ def test_create_on_a_backend_it_cannot_build_is_503(
     res = TestClient(app).post(
         "/runs/",
         headers=JSON,
-        json={"project_id": str(project.id), "backend_id": str(backend.id)},
+        json={
+            "project_id": str(project.id),
+            "config": "main",
+            "backend_id": str(backend.id),
+        },
     )
 
     assert res.status_code == 503
@@ -553,7 +639,7 @@ def _gated_run(app: FastAPI, db: Session, tmp_path: Path, **settings: object):
     add_member(db, project, user, ProjectRole.EDITOR)
     authenticate_as(app, user)
     res = TestClient(app).post(
-        "/runs/", headers=JSON, json={"project_id": str(project.id)}
+        "/runs/", headers=JSON, json={"project_id": str(project.id), "config": "main"}
     )
     return user, res
 
@@ -580,7 +666,7 @@ def test_a_soft_wallet_at_zero_dispatches(
     add_member(db, project, user, ProjectRole.EDITOR)
     authenticate_as(app, user)
     res = TestClient(app).post(
-        "/runs/", headers=JSON, json={"project_id": str(project.id)}
+        "/runs/", headers=JSON, json={"project_id": str(project.id), "config": "main"}
     )
     assert res.status_code == 201, res.text
 

@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
+import yaml
 
 from pypsa_app.backend.errors import (
     ConflictError,
@@ -18,6 +19,8 @@ from pypsa_app.backend.errors import (
     UnprocessableError,
 )
 from pypsa_app.backend.models import (
+    Config,
+    ConfigRevision,
     Project,
     Run,
     RunJobStatus,
@@ -33,13 +36,14 @@ from pypsa_app.backend.services.runs.status import (
     REASON_PROCESS_DIED,
     REASON_SUBMIT_FAILED,
 )
-from pypsa_app.backend.workdir.paths import project_dir
+from pypsa_app.backend.workdir.paths import project_dir, run_configfile
 from pypsa_app.worker.jobs import run as run_job
 from runner import control
 from runner.backend import ShellBackend
 from runner.config import RunnerConfig
 from runner.events import SCHEMA_VERSION, JobError, parse_events
 from runner.models import JobStatusResponse, TailResponse
+from tests.support.configs import stub_workflow_files
 from tests.support.events import (
     TS,
     job_finished,
@@ -72,6 +76,49 @@ from tests.worker.jobs.run.helpers import (
 )
 
 # --- happy path -------------------------------------------------------------
+
+
+async def test_a_run_with_a_revision_launches_with_its_folded_config_file(
+    db: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Snakemake loads the default itself, so the run's file carries only the config.
+    stub_workflow_files(
+        monkeypatch,
+        {
+            (
+                "a" * 40,
+                "config/config.default.yaml",
+            ): "solving:\n  solver: gurobi\nx: 1\n"
+        },
+    )
+    project = _project(db, workflow_sha="a" * 40)
+    _make_clone_dir(project)
+    config = Config(project_id=project.id, name="mine", draft=[], draft_version=0)
+    db.add(config)
+    db.flush()
+    revision = ConfigRevision(
+        config_id=config.id,
+        number=1,
+        change_set=[{"path": "solving.solver", "op": "set", "value": "highs"}],
+        workflow_sha="a" * 40,
+        created_by_kind="user",
+    )
+    db.add(revision)
+    db.commit()
+    run = _queued_run(
+        db, project, _backend(db), configfile="mine", config_revision_id=revision.id
+    )
+    fake = FakeComputeBackend(
+        statuses=[JobStatusResponse(job_id="x", state="exited", exit_code=0)]
+    )
+    install_fake_backend(fake)
+
+    await _execute(run)
+
+    relative = f".pypsa-app/run-configs/{run.id}/config.yaml"
+    assert fake.created[0][1].configfile == relative
+    written = yaml.safe_load((project_dir(project) / relative).read_text())
+    assert written == {"solving": {"solver": "highs"}}
 
 
 async def test_walks_queued_running_completed_with_console_and_job_rows(
@@ -111,7 +158,7 @@ async def test_walks_queued_running_completed_with_console_and_job_rows(
     await _execute(run)
 
     assert fake.created[0][1].workdir_path == str(project_dir(project))
-    assert fake.created[0][1].configfile == "config/test.yaml"
+    assert fake.created[0][1].configfile == run_configfile(run.id)
     assert fake.created[0][1].snakemake_args == ["--keep-going"]
 
     db.expire_all()

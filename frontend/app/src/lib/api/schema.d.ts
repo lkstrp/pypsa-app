@@ -1306,6 +1306,122 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{project_id}/configs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Project Configs
+         * @description List the project's configs by name.
+         */
+        get: operations["list_project_configs_api_v1_projects__project_id__configs_get"];
+        put?: never;
+        /**
+         * Create Project Config
+         * @description Create a config with an empty draft over the workflow default or a config.
+         */
+        post: operations["create_project_config_api_v1_projects__project_id__configs_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{project_id}/configs/{config_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Project Config
+         * @description A config's draft change set, its authors and the resolved values.
+         */
+        get: operations["get_project_config_api_v1_projects__project_id__configs__config_id__get"];
+        put?: never;
+        post?: never;
+        /**
+         * Delete Project Config
+         * @description Delete a config unless a run pins it or another config is based on it.
+         */
+        delete: operations["delete_project_config_api_v1_projects__project_id__configs__config_id__delete"];
+        options?: never;
+        head?: never;
+        /**
+         * Rename Project Config
+         * @description Rename a config.
+         */
+        patch: operations["rename_project_config_api_v1_projects__project_id__configs__config_id__patch"];
+        trace?: never;
+    };
+    "/api/v1/projects/{project_id}/configs/{config_id}/draft": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Write Project Config Draft
+         * @description Set and unset paths of the draft as one atomic batch.
+         */
+        patch: operations["write_project_config_draft_api_v1_projects__project_id__configs__config_id__draft_patch"];
+        trace?: never;
+    };
+    "/api/v1/projects/{project_id}/configs/{config_id}/revisions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Project Config Revisions
+         * @description A config's saved versions, oldest first.
+         */
+        get: operations["list_project_config_revisions_api_v1_projects__project_id__configs__config_id__revisions_get"];
+        put?: never;
+        /**
+         * Save Project Config Revision
+         * @description Save the draft as the next immutable version.
+         */
+        post: operations["save_project_config_revision_api_v1_projects__project_id__configs__config_id__revisions_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{project_id}/configs/{config_id}/revisions/{number}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Project Config Revision
+         * @description One saved version with its change set and resolved values.
+         */
+        get: operations["get_project_config_revision_api_v1_projects__project_id__configs__config_id__revisions__number__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{project_id}/contents": {
         parameters: {
             query?: never;
@@ -1918,7 +2034,7 @@ export interface paths {
         };
         /**
          * Get Run Config
-         * @description Return the config file snapshot captured when the run was created.
+         * @description Return the run's config, folded from the revision it pinned.
          */
         get: operations["get_run_config_api_v1_runs__run_id__config_get"];
         put?: never;
@@ -1938,10 +2054,7 @@ export interface paths {
         };
         /**
          * Get Run Config Deviations
-         * @description How the run's frozen config deviates from the workflow's stock default.
-         *
-         *     The user side is the run's frozen snapshot, the default side is read from
-         *     the project's pinned commit, so the baseline never moves under later edits.
+         * @description How the run's pinned config revision deviates from the base it resolves to.
          */
         get: operations["get_run_config_deviations_api_v1_runs__run_id__config_deviations_get"];
         put?: never;
@@ -3166,6 +3279,32 @@ export interface components {
             type: "change-card";
         };
         /**
+         * ChangeEntry
+         * @description One change of a change set and who wrote it.
+         */
+        ChangeEntry: {
+            /** Author Id */
+            author_id?: string | null;
+            /**
+             * Author Kind
+             * @enum {string}
+             */
+            author_kind: "user" | "assistant" | "import";
+            /** Author Name */
+            author_name?: string | null;
+            /**
+             * Op
+             * @enum {string}
+             */
+            op: "set" | "unset";
+            /** Path */
+            path: string;
+            /** Value */
+            value?: unknown;
+            /** Written At */
+            written_at?: string | null;
+        };
+        /**
          * ChangedFileEntry
          * @description One touched file in a change card. Counts are null for binary files.
          */
@@ -3621,6 +3760,63 @@ export interface components {
             /** Total */
             total: number;
         };
+        /** ConfigBase */
+        ConfigBase: {
+            /** Config Id */
+            config_id?: string | null;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "workflow" | "config";
+            /** Name */
+            name?: string | null;
+        };
+        /**
+         * ConfigCreate
+         * @description A new config, based on the workflow default or on another config.
+         */
+        ConfigCreate: {
+            /**
+             * Based On
+             * @description Id or name of the config to base this on
+             */
+            based_on?: string | null;
+            /** Name */
+            name: string;
+        };
+        /** ConfigDetail */
+        ConfigDetail: {
+            base: components["schemas"]["ConfigBase"];
+            /** Change Set */
+            change_set: components["schemas"]["ChangeEntry"][];
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Draft Version */
+            draft_version: number;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Name */
+            name: string;
+            /** Newest Revision */
+            newest_revision: number | null;
+            /**
+             * Resolved
+             * @description The draft folded over its base; null without a workflow
+             */
+            resolved: unknown | null;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
         /**
          * ConfigDeviation
          * @description One config leaf whose effective value differs from the workflow default.
@@ -3646,6 +3842,41 @@ export interface components {
             default_config_path: string;
             /** Deviations */
             deviations: components["schemas"]["ConfigDeviation"][];
+        };
+        /** ConfigListResponse */
+        ConfigListResponse: {
+            /** Data */
+            data: components["schemas"]["ConfigSummary"][];
+        };
+        /** ConfigRename */
+        ConfigRename: {
+            /** Name */
+            name: string;
+        };
+        /** ConfigSummary */
+        ConfigSummary: {
+            base: components["schemas"]["ConfigBase"];
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Draft Version */
+            draft_version: number;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Name */
+            name: string;
+            /** Newest Revision */
+            newest_revision: number | null;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
         };
         /**
          * ConversionGraphChart
@@ -3837,6 +4068,29 @@ export interface components {
             layout?: ("stacked" | "single") | null;
             /** @description The snapshot range to ship; the whole horizon when unset. */
             window?: components["schemas"]["SnapshotWindow"] | null;
+        };
+        /**
+         * DraftChange
+         * @description One draft write: set a dotted path to a value, or unset it.
+         */
+        DraftChange: {
+            /**
+             * Op
+             * @enum {string}
+             */
+            op: "set" | "unset";
+            /** Path */
+            path: string;
+            /** Value */
+            value?: unknown;
+        };
+        /**
+         * DraftWrite
+         * @description An atomic batch of draft writes.
+         */
+        DraftWrite: {
+            /** Changes */
+            changes: components["schemas"]["DraftChange"][];
         };
         /**
          * DurationMarks
@@ -6061,6 +6315,71 @@ export interface components {
             /** Target */
             target: string;
         };
+        /** RevisionCreate */
+        RevisionCreate: {
+            /** Note */
+            note?: string | null;
+        };
+        /** RevisionDetail */
+        RevisionDetail: {
+            /** Author Id */
+            author_id: string | null;
+            /**
+             * Author Kind
+             * @enum {string}
+             */
+            author_kind: "user" | "assistant" | "import";
+            /** Author Name */
+            author_name: string | null;
+            /**
+             * Base Revision
+             * @description Number of the base config's revision this resolved against
+             */
+            base_revision: number | null;
+            /** Change Set */
+            change_set: components["schemas"]["ChangeEntry"][];
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Note */
+            note: string | null;
+            /** Number */
+            number: number;
+            /** Resolved */
+            resolved: unknown;
+            /** Workflow Sha */
+            workflow_sha: string;
+        };
+        /** RevisionListResponse */
+        RevisionListResponse: {
+            /** Data */
+            data: components["schemas"]["RevisionSummary"][];
+        };
+        /** RevisionSummary */
+        RevisionSummary: {
+            /** Author Id */
+            author_id: string | null;
+            /**
+             * Author Kind
+             * @enum {string}
+             */
+            author_kind: "user" | "assistant" | "import";
+            /** Author Name */
+            author_name: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Note */
+            note: string | null;
+            /** Number */
+            number: number;
+            /** Workflow Sha */
+            workflow_sha: string;
+        };
         /**
          * RuleAggregate
          * @description Per-rule roll-up of a run's job rows.
@@ -6103,10 +6422,10 @@ export interface components {
              */
             callback_url?: string | null;
             /**
-             * Configfile
-             * @description Path to a Snakemake config file in the workflow repo.
+             * Config
+             * @description Id or name of the project config the run starts from.
              */
-            configfile?: string | null;
+            config: string;
             /**
              * Project Id
              * Format: uuid
@@ -6325,11 +6644,6 @@ export interface components {
             /** Git Sha */
             git_sha?: string | null;
             /**
-             * Has Config Snapshot
-             * @default false
-             */
-            has_config_snapshot: boolean;
-            /**
              * Id
              * Format: uuid
              */
@@ -6414,11 +6728,6 @@ export interface components {
             git_dirty?: boolean | null;
             /** Git Sha */
             git_sha?: string | null;
-            /**
-             * Has Config Snapshot
-             * @default false
-             */
-            has_config_snapshot: boolean;
             /**
              * Id
              * Format: uuid
@@ -10022,6 +10331,316 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Board"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_project_configs_api_v1_projects__project_id__configs_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project UUID */
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConfigListResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_project_config_api_v1_projects__project_id__configs_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project UUID */
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConfigCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConfigDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_project_config_api_v1_projects__project_id__configs__config_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                config_id: string;
+                /** @description Project UUID */
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConfigDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_project_config_api_v1_projects__project_id__configs__config_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                config_id: string;
+                /** @description Project UUID */
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    rename_project_config_api_v1_projects__project_id__configs__config_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                config_id: string;
+                /** @description Project UUID */
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConfigRename"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConfigDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    write_project_config_draft_api_v1_projects__project_id__configs__config_id__draft_patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                config_id: string;
+                /** @description Project UUID */
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DraftWrite"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConfigDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_project_config_revisions_api_v1_projects__project_id__configs__config_id__revisions_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                config_id: string;
+                /** @description Project UUID */
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RevisionListResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    save_project_config_revision_api_v1_projects__project_id__configs__config_id__revisions_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                config_id: string;
+                /** @description Project UUID */
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RevisionCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RevisionSummary"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_project_config_revision_api_v1_projects__project_id__configs__config_id__revisions__number__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                number: number;
+                config_id: string;
+                /** @description Project UUID */
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RevisionDetail"];
                 };
             };
             /** @description Validation Error */

@@ -27,11 +27,14 @@ from pypsa_app.backend.schemas.run import (
     RunListResponse,
     RunResponse,
 )
+from pypsa_app.backend.services.configs.read import (
+    run_config_deviations,
+    run_config_text,
+)
+from pypsa_app.backend.services.configs.service import find_config
 from pypsa_app.backend.services.monitor_subjects import armed_subject_ids
 from pypsa_app.backend.services.runs import control
 from pypsa_app.backend.services.runs.backends import user_backends
-from pypsa_app.backend.services.runs.config_deviations import run_config_deviations
-from pypsa_app.backend.services.runs.config_snapshot import read_config_snapshot
 from pypsa_app.backend.services.runs.dispatch import (
     RunCreateParams,
     dispatch_run,
@@ -79,7 +82,7 @@ async def create_run(
 
     params = RunCreateParams(
         workflow=workflow,
-        configfile=body.configfile,
+        config=find_config(db, access.project, body.config),
         snakemake_args=body.snakemake_args,
         callback_url=str(body.callback_url) if body.callback_url else None,
     )
@@ -135,21 +138,19 @@ def get_run_jobs(
 @router.get("/{run_id}/config", response_class=PlainTextResponse)
 def get_run_config(
     auth: Annotated[Authorized[Run], Depends(require_run)],
+    db: Annotated[Session, Depends(get_db)],
 ) -> PlainTextResponse:
-    """Return the config file snapshot captured when the run was created."""
-    return PlainTextResponse(read_config_snapshot(auth.model))
+    """Return the run's config, folded from the revision it pinned."""
+    return PlainTextResponse(run_config_text(db, auth.model))
 
 
 @router.get("/{run_id}/config/deviations")
 def get_run_config_deviations(
     auth: Annotated[Authorized[Run], Depends(require_run)],
+    db: Annotated[Session, Depends(get_db)],
 ) -> ConfigDeviationsResponse:
-    """How the run's frozen config deviates from the workflow's stock default.
-
-    The user side is the run's frozen snapshot, the default side is read from
-    the project's pinned commit, so the baseline never moves under later edits.
-    """
-    return run_config_deviations(auth.model)
+    """How the run's pinned config revision deviates from the base it resolves to."""
+    return run_config_deviations(db, auth.model)
 
 
 @router.get(

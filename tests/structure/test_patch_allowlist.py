@@ -43,6 +43,8 @@ BOUNDARY: frozenset[tuple[str, str]] = frozenset(
         ("pypsa_app.backend.services.projects.publish", "bucket"),
         ("pypsa_app.backend.services.projects.file_links", "bucket"),
         ("pypsa_app.backend.workdir.paths", "bucket"),
+        # The `git show` read of the workflow default, served from a dict.
+        ("pypsa_app.backend.services.configs.resolve", "show_file"),
         # The content hash, stubbed to fail where a listing or mint must never hash.
         ("runner.contentstore", "stream_digest"),
     }

@@ -18,9 +18,9 @@ import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal, NamedTuple
 
-from pypsa_app.backend.errors import UnprocessableError
+from pypsa_app.backend.errors import UnavailableError, UnprocessableError
 from pypsa_app.backend.process.command import CLONE_TIMEOUT, run_git
-from pypsa_app.backend.workdir.paths import has_workflow, project_dir
+from pypsa_app.backend.workdir.paths import has_workflow, is_checkout, project_dir
 from pypsa_app.backend.workdir.tree import top_level_symlinks
 
 if TYPE_CHECKING:
@@ -116,11 +116,21 @@ def diff_summary(project: Project, from_tree: str, to_tree: str) -> list[Changed
 
 
 def show_file(project: Project, committish: str, path: str) -> str | None:
-    """File content at a commit or tree, or None when the path is absent."""
+    """File content at a commit or tree, or None when the path is absent.
+
+    Raises `UnavailableError` when the clone is missing or lacks `committish`, so
+    an unreadable commit is never mistaken for an absent file.
+    """
+    if not is_checkout(project_dir(project)):
+        msg = "The project's checkout is not available"
+        raise UnavailableError(msg)
     result = _git(project, "show", f"{committish}:{path}", check=False)
-    if result.returncode != 0:
-        return None
-    return result.stdout
+    if result.returncode == 0:
+        return result.stdout
+    if _git(project, "cat-file", "-e", committish, check=False).returncode != 0:
+        msg = f"The checkout does not have the workflow commit {committish[:12]}"
+        raise UnavailableError(msg)
+    return None
 
 
 def anchor_ref(project: Project, name: str, obj_sha: str) -> None:

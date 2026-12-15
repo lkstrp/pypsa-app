@@ -16,6 +16,8 @@ from pypsa_app.backend.errors import NotFoundError, PublishPendingError
 from pypsa_app.backend.jobs import Outcome, claim_job, fail, snooze
 from pypsa_app.backend.liveness import current_instance_id
 from pypsa_app.backend.models import (
+    Config,
+    ConfigRevision,
     Job,
     ProjectRole,
     Run,
@@ -182,8 +184,8 @@ def test_the_insert_refuses_an_unpublished_run_under_the_project_lock(world) -> 
             user=_user(db),
             project=project,
             backend=backend,
-            params=RunCreateParams(workflow="w"),
-            config_snapshot=None,
+            params=RunCreateParams(workflow="w", config=Config(name="main")),
+            revision=ConfigRevision(),
             keep=[],
         )
 

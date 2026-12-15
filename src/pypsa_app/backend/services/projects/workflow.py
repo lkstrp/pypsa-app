@@ -20,6 +20,7 @@ from pypsa_app.backend.errors import ConflictError, ErrorCode, UnprocessableErro
 from pypsa_app.backend.models import Project, ProjectRole
 from pypsa_app.backend.schemas.project import WorkflowStatusResponse
 from pypsa_app.backend.services.access.policy import require
+from pypsa_app.backend.services.configs.importer import import_checkout_config
 from pypsa_app.backend.services.networks.reconcile import reconcile
 from pypsa_app.backend.workdir import git as workdir_git
 from pypsa_app.backend.workdir import paths as workdir_paths
@@ -104,6 +105,7 @@ def clone_workflow(project_id: uuid.UUID) -> str:
         db.refresh(project)
         db.expunge(project)
     _convert_checkout(project)
+    _import_config(project_id)
     return sha
 
 
@@ -115,6 +117,18 @@ def _convert_checkout(project: Project) -> None:
         logger.warning(
             "Converting networks after clone failed",
             extra={"project_id": str(project.id)},
+            exc_info=True,
+        )
+
+
+def _import_config(project_id: uuid.UUID) -> None:
+    """Import the checkout's config file once, never failing the clone."""
+    try:
+        import_checkout_config(project_id)
+    except Exception:
+        logger.warning(
+            "Importing the checkout config after clone failed",
+            extra={"project_id": str(project_id)},
             exc_info=True,
         )
 

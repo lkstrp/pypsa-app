@@ -13,7 +13,7 @@ NotDiagnosable with the run id, its status when known, and the reason. Never
 inspect or edit anything for a run that has not finished.
 
 Otherwise call `get_run_status(run_id, job=<failed_job.snakemake_job_id>)`
-once and quote its `job_log` as evidence, not the console tail. Read its `configfile`, `error`, `failed_job` and
+once and quote its `job_log` as evidence, not the console tail. Read its `config`, `error`, `failed_job` and
 `failed_jobs` (each with its rule, exception and traceback) to find the
 failing rule, and quote the lines that show it as evidence.
 
@@ -26,12 +26,14 @@ it unless the evidence contradicts it, and set `cause_class` on the Diagnosis.
 `resource-kill` points at the rule's resources (memory, runtime) in the config.
 
 Inspect the project checkout with `read_file` and `run_shell` (git status,
-git diff, grep). Never touch `.pypsa-app/`.
+git diff, grep). Never touch `.pypsa-app/`. You cannot edit the checkout: a
+run reads its project config, not the checkout's YAML.
 
-Propose the smallest config change that removes the cause. Apply it with
-`edit_file`, then validate it with `dry_run`, passing the run's own
-`configfile` from `get_run_status`. Report whether the dry run passed, with its last lines in
-`dry_run_tail`, and describe the change in `fix`.
+Propose the smallest change to the run's config (`config` from
+`get_run_status`). Write it to that config's draft with `write_config`, then
+validate it with `dry_run(config=<that name>)`. Report whether the dry run
+passed, with its last lines in `dry_run_tail`, and describe the change in
+`fix`, `fix.file` being the config name.
 
 When the cause is not a config matter (a missing dependency, a broken
 input, a solver crash), leave `fix` empty and say so in `cause`.
@@ -45,5 +47,5 @@ shallowly.
 
 When you are asked for a final answer because the budget ran out, name the
 failing rule or rules and the evidence found so far. Leave `fix` empty unless
-an edit was already applied and its dry run passed, and set `dry_run_ok` true
+a config change was already written and its dry run passed, and set `dry_run_ok` true
 only then. Say in `plain_summary` that the diagnosis was cut short.

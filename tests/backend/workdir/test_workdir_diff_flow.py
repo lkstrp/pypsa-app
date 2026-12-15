@@ -32,9 +32,14 @@ from pypsa_app.backend.workdir import git as workdir_git
 from pypsa_app.backend.workdir.paths import project_dir
 from runner.models import JobStatusResponse
 from tests.support.app import LOCAL_BASE_URL
+from tests.support.configs import (
+    add_config_for,
+    add_revision,
+    stub_workflow_files,
+)
 from tests.support.fakes.compute import FakeComputeBackend, install_fake_backend
 from tests.support.flows import create_project, create_project_full, local_git_origin
-from tests.support.git import mark_checkout
+from tests.support.git import git, mark_checkout
 from tests.support.jobs import drain_jobs, run_clone
 from tests.support.settings import settings_override
 from tests.support.workdir import poll_run_status, wait_ready
@@ -108,7 +113,8 @@ def test_a_ground_truth_pin_without_a_workflow_url_still_needs_a_workflow(
     project_id = create_project(client)
     _pin_project(project_id, "abc123")
 
-    res = client.post("/runs/", json={"project_id": project_id})
+    add_config_for(project_id)
+    res = client.post("/runs/", json={"project_id": project_id, "config": "main"})
 
     assert res.status_code == 409, res.text
     assert res.json()["code"] == ErrorCode.WORKFLOW_NOT_READY
@@ -122,6 +128,8 @@ def test_run_ignores_a_git_ref_in_the_body_and_dispatches_the_pin(
     pin under the old guard) is ignored outright."""
     add_backend(app, db)
     fake = _terminal_backend(monkeypatch)
+    # A marked checkout has no commit, so the default reads as absent.
+    stub_workflow_files(monkeypatch)
     client = TestClient(app)
     project_id = create_project(client)
     _pin_project(project_id, "abc123")
@@ -131,9 +139,10 @@ def test_run_ignores_a_git_ref_in_the_body_and_dispatches_the_pin(
         db_session.commit()
     mark_checkout(provisioned_dir(project_id))
 
+    add_config_for(project_id)
     res = client.post(
         "/runs/",
-        json={"project_id": project_id, "git_ref": "feature"},
+        json={"project_id": project_id, "config": "main", "git_ref": "feature"},
     )
 
     assert res.status_code == 201, res.text
@@ -402,7 +411,8 @@ def test_run_creation_succeeds_after_workflow_cloned(
     wait_ready(client, project_id)
 
     # No workflow in the body. The earlier clone is the only source.
-    res = client.post("/runs/", json={"project_id": project_id})
+    add_config_for(project_id)
+    res = client.post("/runs/", json={"project_id": project_id, "config": "main"})
     assert res.status_code == 201, res.text
     assert drain_jobs(kinds=("run",)) == 1
     assert fake.created[0][1].workdir_path == str(provisioned_dir(project_id))
@@ -459,8 +469,8 @@ _STOCK_DEFAULT = (
     "  name: base\n"
 )
 
-# A user config that overrides only the solver name.
-_GLPK_SNAPSHOT = "solving:\n  solver:\n    name: glpk\n"
+# A config that overrides only the solver name.
+_GLPK_CHANGES = [{"path": "solving.solver.name", "op": "set", "value": "glpk"}]
 _GLPK_DEVIATION = {
     "path": "solving.solver.name",
     "default": "gurobi",
@@ -517,39 +527,46 @@ def _cloned_config_project(
 
 
 def _add_run(
-    project_id: uuid.UUID,
-    *,
-    config_snapshot: str | None,
-    configfile: str | None = "config/mine.yaml",
+    project_id: uuid.UUID, *, pinned: bool = True, name: str = "mine"
 ) -> uuid.UUID:
-    """Insert a completed run row with a frozen config snapshot."""
-    from pypsa_app.backend.models import Run, RunStatus
+    """Insert a completed run row pinning a revision of `name` with the glpk change."""
+    from pypsa_app.backend.models import Config, Run, RunStatus
 
     run_id = uuid.uuid4()
     with new_session() as db:
-        run = Run(
-            id=run_id,
-            project_id=project_id,
-            workflow=WORKFLOW,
-            configfile=configfile,
-            config_snapshot=config_snapshot,
-            status=RunStatus.COMPLETED,
+        project = db.get(Project, project_id)
+        revision_id = None
+        if pinned:
+            config = Config(project_id=project_id, name=name)
+            db.add(config)
+            db.flush()
+            revision_id = add_revision(
+                db, config, _GLPK_CHANGES, sha=project.workflow_sha
+            ).id
+        db.add(
+            Run(
+                id=run_id,
+                project_id=project_id,
+                workflow=WORKFLOW,
+                configfile=name,
+                config_revision_id=revision_id,
+                status=RunStatus.COMPLETED,
+            )
         )
-        db.add(run)
         db.commit()
     return run_id
 
 
 def test_run_deviations_returns_only_changed_keys(app: FastAPI, db, tmp_path) -> None:
     project_id = _cloned_config_project(db, tmp_path)
-    run_id = _add_run(project_id, config_snapshot=_GLPK_SNAPSHOT)
+    run_id = _add_run(project_id)
     client = TestClient(app)
 
     res = client.get(f"/runs/{run_id}/config/deviations")
     assert res.status_code == 200, res.text
     body = res.json()
     assert re.fullmatch(r"[0-9a-f]{40}", body["base_sha"])
-    assert body["configfile"] == "config/mine.yaml"
+    assert body["configfile"] == "mine"
     assert body["default_config_path"] == "config/config.default.yaml"
     assert body["deviations"] == [_GLPK_DEVIATION]
 
@@ -558,7 +575,7 @@ def test_run_deviations_find_a_root_level_default(app: FastAPI, db, tmp_path) ->
     project_id = _cloned_config_project(
         db, tmp_path, default_path="config.default.yaml"
     )
-    run_id = _add_run(project_id, config_snapshot=_GLPK_SNAPSHOT)
+    run_id = _add_run(project_id)
     client = TestClient(app)
 
     body = client.get(f"/runs/{run_id}/config/deviations").json()
@@ -566,60 +583,46 @@ def test_run_deviations_find_a_root_level_default(app: FastAPI, db, tmp_path) ->
     assert body["deviations"] == [_GLPK_DEVIATION]
 
 
-def test_run_deviations_use_frozen_snapshot(app: FastAPI, db, tmp_path) -> None:
+def test_run_deviations_read_the_default_at_the_pinned_sha(
+    app: FastAPI, db, tmp_path
+) -> None:
     project_id = _cloned_config_project(db, tmp_path)
-    run_id = _add_run(project_id, config_snapshot=_GLPK_SNAPSHOT)
-    # Mutate the working-tree default. The run reads the pin + frozen snapshot.
+    run_id = _add_run(project_id)
+    # A working-tree edit or removal of the default does not move the pinned base.
     default = provisioned_dir(project_id) / "config" / "config.default.yaml"
-    default.write_text(_GLPK_SNAPSHOT)
+    default.write_text("solving:\n  solver:\n    name: glpk\n")
     client = TestClient(app)
 
     body = client.get(f"/runs/{run_id}/config/deviations").json()
     assert body["deviations"] == [_GLPK_DEVIATION]
 
+    default.unlink()
+    body = client.get(f"/runs/{run_id}/config/deviations").json()
+    assert body["deviations"] == [_GLPK_DEVIATION]
 
-def test_run_deviations_404_without_snapshot(app: FastAPI, db, tmp_path) -> None:
+
+def test_run_deviations_404_without_a_revision(app: FastAPI, db, tmp_path) -> None:
     project_id = _cloned_config_project(db, tmp_path)
-    run_id = _add_run(project_id, config_snapshot=None)
+    run_id = _add_run(project_id, pinned=False)
     client = TestClient(app)
 
     res = client.get(f"/runs/{run_id}/config/deviations")
     assert res.status_code == 404, res.text
 
 
-def test_run_deviations_404_without_pin(app: FastAPI, db) -> None:
-    project = Project(name="p")
-    db.add(project)
-    db.commit()
-    run_id = _add_run(project.id, config_snapshot="a: 1\n")
-    client = TestClient(app)
-
-    res = client.get(f"/runs/{run_id}/config/deviations")
-    assert res.status_code == 404, res.text
-
-
-def test_run_deviations_404_when_default_absent_at_pin(
+def test_run_deviations_without_a_default_at_the_pin_list_every_leaf(
     app: FastAPI, db, tmp_path
 ) -> None:
     project_id = _cloned_config_project(db, tmp_path, with_default=False)
-    run_id = _add_run(project_id, config_snapshot="a: 1\n")
+    run_id = _add_run(project_id)
     client = TestClient(app)
 
     res = client.get(f"/runs/{run_id}/config/deviations")
-    assert res.status_code == 404, res.text
-
-
-def test_run_deviations_404_when_default_deleted_from_checkout(
-    app: FastAPI, db, tmp_path
-) -> None:
-    project_id = _cloned_config_project(db, tmp_path)
-    run_id = _add_run(project_id, config_snapshot=_GLPK_SNAPSHOT)
-    # Present at the pin, absent from the checkout the layout file resolves against.
-    (provisioned_dir(project_id) / "config" / "config.default.yaml").unlink()
-    client = TestClient(app)
-
-    res = client.get(f"/runs/{run_id}/config/deviations")
-    assert res.status_code == 404, res.text
+    assert res.status_code == 200, res.text
+    assert res.json()["default_config_path"] == ""
+    assert res.json()["deviations"] == [
+        {"path": "solving.solver.name", "default": None, "current": "glpk"}
+    ]
 
 
 # --- full lifecycle: the pin never moves ----------------------------------
@@ -662,7 +665,10 @@ def _submit(client: TestClient, project_id: str) -> str:
             project.workflow_url = origin
             project.workflow_sha = workdir_git.head_sha_at(clone)
             db.commit()
-    res = client.post(f"{API}/runs/", headers=JSON, json={"project_id": project_id})
+    add_config_for(project_id)
+    res = client.post(
+        f"{API}/runs/", headers=JSON, json={"project_id": project_id, "config": "main"}
+    )
     assert res.status_code == 201, res.text
     return res.json()["id"]
 
@@ -672,14 +678,21 @@ def test_second_run_never_moves_the_pin(local_app: TestClient) -> None:
     first = _submit(local_app, project_id)
     poll_run_status(local_app, first, "COMPLETED")
 
-    # Force a divergent pin so a second write would be visible.
-    _pin_project(project_id, "pinned-first")
+    pin = local_app.get(f"{API}/projects/{project_id}", headers=JSON).json()[
+        "workflow_sha"
+    ]
+    # Move HEAD off the pin so a second write would be visible.
+    clone = provisioned_dir(project_id)
+    (clone / "notes.md").write_text("moved\n")
+    git("add", "-A", cwd=clone)
+    git("commit", "-m", "moved", cwd=clone)
 
     second = _submit(local_app, project_id)
     poll_run_status(local_app, second, "COMPLETED")
 
     project = local_app.get(f"{API}/projects/{project_id}", headers=JSON)
-    assert project.json()["workflow_sha"] == "pinned-first"
+    assert project.json()["workflow_sha"] == pin
+    assert pin != git("rev-parse", "HEAD", cwd=clone)
 
 
 def test_run_deviations_without_a_model_use_the_generic_config_layout(
@@ -691,7 +704,7 @@ def test_run_deviations_without_a_model_use_the_generic_config_layout(
         assert project.model_id is None
         project.workflow_url = None
         session.commit()
-    run_id = _add_run(project_id, config_snapshot=_GLPK_SNAPSHOT)
+    run_id = _add_run(project_id)
 
     res = TestClient(app).get(f"/runs/{run_id}/config/deviations")
 

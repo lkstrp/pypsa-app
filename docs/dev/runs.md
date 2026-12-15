@@ -199,6 +199,42 @@ Every status change of an existing run row goes through `transition()` in
 completion callback; a row settled by anyone else is a command the run job obeys by stopping its job.
 Only the QUEUED insert in `dispatch.py` writes a status elsewhere.
 
+## Configs
+
+Models `Config` and `ConfigRevision`, code in `services/configs/` (`fold` applies a change set,
+`resolve` walks the chain, `service` is the gated lifecycle, `views` shapes the wire types, `read`
+serves the run endpoints, `importer` the clone import), routes in `api/routes/project_configs.py`.
+
+- **Draft.** A JSON entry list on the config row (`path`, `op`, `value`, author kind and id, time),
+  written under a row lock. A write moves its path to the end and drops subsumed descendant paths,
+  so applying the list in order is last-write-wins. Author kinds are `user`, `assistant` and
+  `import` (no user).
+- **Revision.** Immutable: change set, note, the base revision it resolved against, the workflow
+  sha, author. `based_on` is fixed at creation and the base must have a revision, so the newest
+  revision of a base is always defined and cycles can't form (the resolver still guards).
+- **Resolution.** Walk `based_on` down to the workflow default read from git at the pinned sha, then
+  fold each layer's change set in order. A draft resolves against its base's newest revision and
+  the project's current sha; a revision resolves against what it pinned.
+- **Runs.** Dispatch resolves once to refuse early and pins a revision (reusing the newest when the
+  draft, base revision and sha are unchanged). `Run.configfile` holds the config name at run time.
+  The run job writes the revision's layers folded without the workflow default (Snakemake loads
+  the default and the installed config from the tree it runs) to
+  `.pypsa-app/run-configs/<run_id>/config.yaml` (path from `workdir/paths.py`) before launch on
+  every attempt, so it assumes neither a shared
+  disk nor a workdir that survives until launch. It sits outside the runner's control dir, which
+  a failed launch removes. Deviations are the leaf diff against the base it resolves to.
+- **Snakemake args.** `--config`, `-C` and `--configfile` are refused in `snakemake_args` for every
+  caller.
+- **Change signal.** Each draft write publishes `publish_config_draft(config_id)` on `jobs_nudge`
+  (Redis channel `CONFIG_CHANNEL` in server mode, in-process in local mode), for phase 2's dry-run
+  trigger. Nothing streams it to clients.
+- **Import.** After a clone the importer reads the manifest's installed config file and stores its
+  leaves that differ from the default as a config. `Project.config_imported_at` guards it to once.
+
+Known limit: Snakemake auto-loads an untracked `config/config.yaml` underneath `--configfile`. The
+app does not touch the checkout, so only keys absent from the resolved mapping can come from that
+file. Validation and the start gate are phase 2 and not built.
+
 ## Execution tab
 
 The run view's one Execution tab (the former Jobs tab is gone; `section=jobs` falls back to it) is a

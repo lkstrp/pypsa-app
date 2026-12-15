@@ -519,7 +519,9 @@ async def test_launch_stamps_running_when_the_backend_creates_queued(
         configfile=None,
         snakemake_args=None,
         keep=[],
+        config_revision_id=run.config_revision_id,
     )
+    _make_clone_dir(project)
 
     await run_job.launch(spec, fake, fast_timing())
 

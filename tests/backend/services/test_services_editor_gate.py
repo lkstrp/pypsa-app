@@ -40,6 +40,7 @@ from pypsa_app.backend.errors import DomainError, ForbiddenError
 from pypsa_app.backend.models import (
     BackendType,
     ComputeBackendRow,
+    Config,
     Project,
     ProjectRole,
     Report,
@@ -62,9 +63,12 @@ from pypsa_app.backend.services.assistant import (
 from pypsa_app.backend.services.assistant import files as agent_files
 from pypsa_app.backend.services.assistant import fork as agent_fork
 from pypsa_app.backend.services.assistant.backends import add_backend
+from pypsa_app.backend.services.assistant.results import ConfigChange
 from pypsa_app.backend.services.assistant.session import create_session
 from pypsa_app.backend.services.assistant.skills import close_study_for_run
 from pypsa_app.backend.services.boards import service as boards_service
+from pypsa_app.backend.services.configs import service as config_service
+from pypsa_app.backend.services.configs import views as config_views
 from pypsa_app.backend.services.maps import document as map_service
 from pypsa_app.backend.services.metering import run_cost
 from pypsa_app.backend.services.networks import ingest, records
@@ -150,6 +154,16 @@ class Setup:
         stored.backend_id = backend.id
         db.commit()
         self.stored_run_id = stored.id
+        config = Config(project_id=self.project.id, name="c")
+        db.add(config)
+        db.commit()
+        self.config_id = config.id
+
+    def config(self) -> Config:
+        """A stored config, so the reads build their full response."""
+        config = self.db.get(Config, self.config_id)
+        assert config is not None
+        return config
 
     def run(self) -> Run:
         """A run that exists only in memory, for the writes that refuse first."""
@@ -178,6 +192,50 @@ def _bundle() -> Bundle:
 
 # name -> (call, least role). Keys are "module.function".
 GATED: dict[str, tuple[Call, ProjectRole]] = {
+    "views.create": (
+        lambda s, a: config_views.create(s.db, a, "c", None),
+        EDITOR,
+    ),
+    "views.rename": (
+        lambda s, a: config_views.rename(s.db, a, s.config(), "d"),
+        EDITOR,
+    ),
+    "views.write_draft": (
+        lambda s, a: config_views.write_draft(s.db, a, s.config(), []),
+        EDITOR,
+    ),
+    "views.save_version": (
+        lambda s, a: config_views.save_version(s.db, a, s.config(), None),
+        EDITOR,
+    ),
+    "service.create_config": (
+        lambda s, a: config_service.create_config(s.db, a, "c", None),
+        EDITOR,
+    ),
+    "service.rename_config": (
+        lambda s, a: config_service.rename_config(s.db, a, s.config(), "d"),
+        EDITOR,
+    ),
+    "service.delete_config": (
+        lambda s, a: config_service.delete_config(s.db, a, s.config()),
+        EDITOR,
+    ),
+    "service.write_draft": (
+        lambda s, a: config_service.write_draft(s.db, a, s.config(), [], "user"),
+        EDITOR,
+    ),
+    "service.replace_draft": (
+        lambda s, a: config_service.replace_draft(s.db, a, s.config(), [], "user"),
+        EDITOR,
+    ),
+    "service.cut_revision": (
+        lambda s, a: config_service.cut_revision(s.db, a, s.config(), None, "user"),
+        EDITOR,
+    ),
+    "service.revision_for_run": (
+        lambda s, a: config_service.revision_for_run(s.db, a, s.config(), "user"),
+        EDITOR,
+    ),
     "members.add_member": (
         lambda s, a: members.add_member(
             s.db, a, user_id=_id(), role=ProjectRole.VIEWER
@@ -300,7 +358,9 @@ GATED: dict[str, tuple[Call, ProjectRole]] = {
             s.db,
             access=a,
             backend=_remote_backend(),
-            params=RunCreateParams(workflow="wf", snakemake_args=["--touch"]),
+            params=RunCreateParams(
+                workflow="wf", config=Config(name="main"), snakemake_args=["--touch"]
+            ),
         ),
         EDITOR,
     ),
@@ -389,7 +449,7 @@ GATED: dict[str, tuple[Call, ProjectRole]] = {
             s.db,
             a,
             s.session,
-            configfile="c.yaml",
+            config="c",
             targets=None,
             snakemake_args=None,
             backend=None,
@@ -414,6 +474,16 @@ GATED: dict[str, tuple[Call, ProjectRole]] = {
             backend=None,
             require_review=False,
         ),
+        EDITOR,
+    ),
+    "turn_actions.write_session_config": (
+        lambda s, a: turn_actions.write_session_config(
+            s.db, a, config="c", changes=[ConfigChange(path="a", op="unset")]
+        ),
+        EDITOR,
+    ),
+    "turn_actions.write_dry_run_config": (
+        lambda s, a: turn_actions.write_dry_run_config(s.db, a, config="c"),
         EDITOR,
     ),
     "turn_actions.arm_session_monitor": (
@@ -478,6 +548,22 @@ def _place_item() -> PlaceDefinition:
 
 
 READS: dict[str, Call] = {
+    "service.list_configs": lambda s, a: config_service.list_configs(s.db, a),
+    "service.get_config": lambda s, a: config_service.get_config(s.db, a, s.config()),
+    "service.list_revisions": lambda s, a: config_service.list_revisions(
+        s.db, a, s.config()
+    ),
+    "service.get_revision": lambda s, a: config_service.get_revision(
+        s.db, a, s.config(), 1
+    ),
+    "views.list_summaries": lambda s, a: config_views.list_summaries(s.db, a),
+    "views.detail": lambda s, a: config_views.detail(s.db, a, s.config()),
+    "views.revision_summaries": lambda s, a: config_views.revision_summaries(
+        s.db, a, s.config()
+    ),
+    "views.revision_detail": lambda s, a: config_views.revision_detail(
+        s.db, a, s.config(), 1
+    ),
     "project.project_response": lambda s, a: project_service.project_response(
         s.project, a
     ),
@@ -507,6 +593,9 @@ READS: dict[str, Call] = {
     ),
     "turn_actions.target_report": lambda s, a: turn_actions.target_report(
         s.db, a, s.report.slug, None
+    ),
+    "turn_actions.session_configs_view": lambda s, a: turn_actions.session_configs_view(
+        s.db, a
     ),
     "turn_actions.session_run_view": lambda s, a: turn_actions.session_run_view(
         s.db, a, s.session, _id(), log_lines=1

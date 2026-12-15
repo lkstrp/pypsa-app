@@ -8,11 +8,12 @@ from __future__ import annotations
 
 import logging
 import re
+import uuid
 from datetime import timedelta
 from typing import TYPE_CHECKING, Any
 
-from pypsa_app.backend.errors import UnprocessableError
-from pypsa_app.backend.models import MonitorKind, ProjectRole, Report
+from pypsa_app.backend.errors import NotFoundError, UnprocessableError
+from pypsa_app.backend.models import Config, MonitorKind, ProjectRole, Report
 from pypsa_app.backend.services.access.policy import require
 from pypsa_app.backend.services.assistant.monitors import (
     WORKFLOW_CLONE_NAME,
@@ -23,6 +24,8 @@ from pypsa_app.backend.services.assistant.monitors import (
 )
 from pypsa_app.backend.services.assistant.results import (
     AgentBundleSubmitResponse,
+    AgentConfigList,
+    AgentConfigView,
     AgentLiveRunResponse,
     AgentReportList,
     AgentReportListItem,
@@ -32,10 +35,19 @@ from pypsa_app.backend.services.assistant.results import (
     AgentRunCreatedResponse,
     AgentRunStatusResponse,
     AgentWorkflowClonedResponse,
+    ConfigChange,
 )
 from pypsa_app.backend.services.assistant.run_view import (
     build_run_view,
     get_project_run,
+)
+from pypsa_app.backend.services.configs.fold import render_yaml, validate_change
+from pypsa_app.backend.services.configs.resolve import draft_overlay
+from pypsa_app.backend.services.configs.service import (
+    create_config,
+    find_config,
+    list_configs,
+    write_draft,
 )
 from pypsa_app.backend.services.projects.workflow import clone_project_workflow
 from pypsa_app.backend.services.reports import document
@@ -48,9 +60,9 @@ from pypsa_app.backend.services.runs.dispatch import (
 )
 from pypsa_app.backend.services.runs.live import live_run, run_label
 from pypsa_app.backend.services.study.submit import submit_bundle
+from pypsa_app.backend.workdir.paths import run_config_file, run_configfile
 
 if TYPE_CHECKING:
-    import uuid
     from datetime import datetime
 
     from sqlalchemy.orm import Session
@@ -61,7 +73,7 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-CONFIGFILE_MAX = 512
+CONFIG_REF_MAX = 512
 MONITOR_TIMEOUT_MAX = 7200
 
 
@@ -195,7 +207,7 @@ async def start_session_run(
     access: Access,
     session: AgentSession,
     *,
-    configfile: str,
+    config: str,
     targets: list[str] | None,
     snakemake_args: list[str] | None,
     backend: str | None,
@@ -204,7 +216,8 @@ async def start_session_run(
     project, and arm the session's monitor over it.
     """
     require(access, ProjectRole.EDITOR)
-    _check_text("configfile", configfile, shortest=1, longest=CONFIGFILE_MAX)
+    _check_text("config", config, shortest=1, longest=CONFIG_REF_MAX)
+    config_row = find_config(db, access.project, config)
     # JobCreate has no targets field, so targets ride snakemake_args behind a "--".
     args = ((snakemake_args or []) + (["--", *targets] if targets else [])) or None
     run_backend, workflow = resolve_run_target(
@@ -214,7 +227,8 @@ async def start_session_run(
     )
     params = RunCreateParams(
         workflow=workflow,
-        configfile=configfile,
+        config=config_row,
+        author_kind="assistant",
         snakemake_args=args,
         agent_session_id=session.id,
     )
@@ -224,16 +238,67 @@ async def start_session_run(
         session=session,
         kind=MonitorKind.RUN,
         subject_id=run.id,
-        name=configfile,
-        message=f"Started run {run.id} ({configfile}).",
+        name=config_row.name,
+        message=f"Started run {run.id} ({config_row.name}).",
     )
     logger.info(
         "Agent run created",
         extra={"run_id": str(run.id), "created_by": access.user.username},
     )
     return AgentRunCreatedResponse(
-        run_id=run.id, status=run.status, name=configfile, monitor_id=monitor.id
+        run_id=run.id, status=run.status, name=config_row.name, monitor_id=monitor.id
     )
+
+
+def _config_view(db: Session, config: Config) -> AgentConfigView:
+    base = (
+        db.get(Config, config.based_on_config_id) if config.based_on_config_id else None
+    )
+    draft = [
+        {k: v for k, v in e.items() if k in ("path", "op", "value")}
+        for e in config.draft or []
+    ]
+    return AgentConfigView(
+        name=config.name, based_on=base.name if base else None, draft=draft
+    )
+
+
+def session_configs_view(db: Session, access: Access) -> AgentConfigList:
+    """The project's configs with their base and draft changes."""
+    return AgentConfigList(
+        configs=[_config_view(db, c) for c in list_configs(db, access)]
+    )
+
+
+def write_session_config(
+    db: Session, access: Access, *, config: str, changes: list[ConfigChange]
+) -> AgentConfigView:
+    """Write `changes` to the draft of the config `config`, creating it from the
+    workflow default when the project has none of that name or id."""
+    require(access, ProjectRole.EDITOR)
+    _check_text("config", config, shortest=1, longest=CONFIG_REF_MAX)
+    dumped = [c.model_dump() for c in changes]
+    for change in dumped:
+        validate_change(change["path"], change["op"], change["value"])
+    try:
+        row = find_config(db, access.project, config)
+    except NotFoundError:
+        row = create_config(db, access, config, None)
+    row = write_draft(db, access, row, dumped, "assistant")
+    return _config_view(db, row)
+
+
+def write_dry_run_config(db: Session, access: Access, *, config: str) -> str:
+    """Write the config's draft, folded as a run's config is, to a scratch file
+    and return its workdir-relative path."""
+    require(access, ProjectRole.EDITOR)
+    _check_text("config", config, shortest=1, longest=CONFIG_REF_MAX)
+    row = find_config(db, access.project, config)
+    scratch = uuid.uuid4()
+    run_config_file(access.project, scratch).write_text(
+        render_yaml(draft_overlay(db, row))
+    )
+    return run_configfile(scratch)
 
 
 def session_run_view(

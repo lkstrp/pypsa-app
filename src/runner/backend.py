@@ -384,7 +384,7 @@ class ShellBackend:
         `.pypsa-app/` to the cluster, so the source is read from the hub's own
         workdir, not through the transport.
 
-        Only a study run's folded config is staged: the app dir also holds other
+        Only a run's generated config is staged: the app dir also holds other
         runs' credentials, which a caller-supplied configfile must never copy out.
         A symlink anywhere on the path is refused, so the read stays in the workdir.
         """
@@ -393,7 +393,7 @@ class ShellBackend:
         path = PurePosixPath(workdir) / configfile
         if not path.is_relative_to(PurePosixPath(workdir) / control.APP_DIR):
             return configfile
-        if not control.is_study_run_configfile(configfile):
+        if not control.is_run_configfile(configfile):
             msg = f"configfile not stageable: {configfile}"
             raise LaunchError(msg)
         data = await asyncio.to_thread(

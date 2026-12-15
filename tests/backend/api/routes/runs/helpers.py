@@ -19,6 +19,7 @@ from pypsa_app.backend.models import (
     User,
 )
 from pypsa_app.backend.workdir.paths import project_dir
+from tests.support.configs import add_config
 from tests.support.git import mark_checkout
 
 
@@ -101,6 +102,7 @@ def add_pinned_project(db: Session, owner: User, workflow_url: str) -> Project:
     db.add(project)
     db.commit()
     mark_checkout(project_dir(project))
+    add_config(db, project, owner)
     return project
 
 

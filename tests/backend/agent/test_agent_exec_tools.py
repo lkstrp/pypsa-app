@@ -8,6 +8,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
+import yaml
 from pydantic_ai import ModelRetry
 from sqlalchemy import select
 
@@ -52,6 +53,7 @@ from tests.support.agent_services import (
     stub_service,
     stub_workflow,
 )
+from tests.support.configs import add_config, add_revision, set_change, unset_change
 from tests.support.fakes.envs import MANIFEST, FakeEnvs
 from tests.support.fakes.executor import (
     BusyExecutor,
@@ -700,6 +702,58 @@ async def test_dry_run_builds_argv_with_n_first(deps: TurnDeps) -> None:
         "all",
     ]
     assert result["exit_code"] == 0
+
+
+async def test_dry_run_with_a_config_passes_its_folded_draft_as_the_configfile(
+    engine_db, deps: TurnDeps, project_row: Project
+) -> None:
+    base = add_config(engine_db, project_row, name="base")
+    add_revision(engine_db, base, [set_change("solving.a", 1), set_change("b", 2)])
+    config = add_config(engine_db, project_row, name="mine")
+    config.based_on_config_id = base.id
+    config.draft = [set_change("solving.a", 5), unset_change("b")]
+    engine_db.commit()
+    rec = RecordingExecutor()
+    deps.exec = replace(deps.exec, executor=rec)
+
+    result = await exec_tools.dry_run(run_context(deps), config="mine")
+
+    argv = rec.calls[0].argv
+    assert argv[-3:-1] == ["-n", "--configfile"]
+    scratch = argv[-1]
+    assert scratch.startswith(".pypsa-app/run-configs/")
+    # An unset returns the path to the base config's value.
+    assert yaml.safe_load((_project_path(deps) / scratch).read_text()) == {
+        "solving": {"a": 5},
+        "b": 2,
+    }
+    assert result["exit_code"] == 0
+
+
+async def test_dry_run_refuses_a_config_together_with_a_configfile(
+    deps: TurnDeps,
+) -> None:
+    rec = RecordingExecutor()
+    deps.exec = replace(deps.exec, executor=rec)
+
+    result = await exec_tools.dry_run(
+        run_context(deps), config="main", configfile="config.yaml"
+    )
+
+    assert "not both" in result["error"]
+    assert rec.calls == []
+
+
+async def test_dry_run_of_an_unknown_config_is_an_error(
+    deps: TurnDeps,
+) -> None:
+    rec = RecordingExecutor()
+    deps.exec = replace(deps.exec, executor=rec)
+
+    result = await exec_tools.dry_run(run_context(deps), config="nope")
+
+    assert "does not exist" in result["error"]
+    assert rec.calls == []
 
 
 async def test_dry_run_keeps_n_even_with_conflicting_args(

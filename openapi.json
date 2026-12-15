@@ -2231,6 +2231,77 @@
     "title": "ChangeCardPart",
     "type": "object"
    },
+   "ChangeEntry": {
+    "description": "One change of a change set and who wrote it.",
+    "properties": {
+     "author_id": {
+      "anyOf": [
+       {
+        "format": "uuid",
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Author Id"
+     },
+     "author_kind": {
+      "enum": [
+       "user",
+       "assistant",
+       "import"
+      ],
+      "title": "Author Kind",
+      "type": "string"
+     },
+     "author_name": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Author Name"
+     },
+     "op": {
+      "enum": [
+       "set",
+       "unset"
+      ],
+      "title": "Op",
+      "type": "string"
+     },
+     "path": {
+      "title": "Path",
+      "type": "string"
+     },
+     "value": {
+      "title": "Value"
+     },
+     "written_at": {
+      "anyOf": [
+       {
+        "format": "date-time",
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Written At"
+     }
+    },
+    "required": [
+     "path",
+     "op",
+     "author_kind"
+    ],
+    "title": "ChangeEntry",
+    "type": "object"
+   },
    "ChangedFileEntry": {
     "description": "One touched file in a change card. Counts are null for binary files.",
     "properties": {
@@ -3487,6 +3558,143 @@
     "title": "ComponentDataResponse",
     "type": "object"
    },
+   "ConfigBase": {
+    "properties": {
+     "config_id": {
+      "anyOf": [
+       {
+        "format": "uuid",
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Config Id"
+     },
+     "kind": {
+      "enum": [
+       "workflow",
+       "config"
+      ],
+      "title": "Kind",
+      "type": "string"
+     },
+     "name": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Name"
+     }
+    },
+    "required": [
+     "kind"
+    ],
+    "title": "ConfigBase",
+    "type": "object"
+   },
+   "ConfigCreate": {
+    "description": "A new config, based on the workflow default or on another config.",
+    "properties": {
+     "based_on": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "Id or name of the config to base this on",
+      "title": "Based On"
+     },
+     "name": {
+      "title": "Name",
+      "type": "string"
+     }
+    },
+    "required": [
+     "name"
+    ],
+    "title": "ConfigCreate",
+    "type": "object"
+   },
+   "ConfigDetail": {
+    "properties": {
+     "base": {
+      "$ref": "#/components/schemas/ConfigBase"
+     },
+     "change_set": {
+      "items": {
+       "$ref": "#/components/schemas/ChangeEntry"
+      },
+      "title": "Change Set",
+      "type": "array"
+     },
+     "created_at": {
+      "format": "date-time",
+      "title": "Created At",
+      "type": "string"
+     },
+     "draft_version": {
+      "title": "Draft Version",
+      "type": "integer"
+     },
+     "id": {
+      "format": "uuid",
+      "title": "Id",
+      "type": "string"
+     },
+     "name": {
+      "title": "Name",
+      "type": "string"
+     },
+     "newest_revision": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Newest Revision"
+     },
+     "resolved": {
+      "anyOf": [
+       {},
+       {
+        "type": "null"
+       }
+      ],
+      "description": "The draft folded over its base; null without a workflow",
+      "title": "Resolved"
+     },
+     "updated_at": {
+      "format": "date-time",
+      "title": "Updated At",
+      "type": "string"
+     }
+    },
+    "required": [
+     "id",
+     "name",
+     "base",
+     "draft_version",
+     "newest_revision",
+     "created_at",
+     "updated_at",
+     "change_set",
+     "resolved"
+    ],
+    "title": "ConfigDetail",
+    "type": "object"
+   },
    "ConfigDeviation": {
     "description": "One config leaf whose effective value differs from the workflow default.",
     "properties": {
@@ -3549,6 +3757,87 @@
      "deviations"
     ],
     "title": "ConfigDeviationsResponse",
+    "type": "object"
+   },
+   "ConfigListResponse": {
+    "properties": {
+     "data": {
+      "items": {
+       "$ref": "#/components/schemas/ConfigSummary"
+      },
+      "title": "Data",
+      "type": "array"
+     }
+    },
+    "required": [
+     "data"
+    ],
+    "title": "ConfigListResponse",
+    "type": "object"
+   },
+   "ConfigRename": {
+    "properties": {
+     "name": {
+      "title": "Name",
+      "type": "string"
+     }
+    },
+    "required": [
+     "name"
+    ],
+    "title": "ConfigRename",
+    "type": "object"
+   },
+   "ConfigSummary": {
+    "properties": {
+     "base": {
+      "$ref": "#/components/schemas/ConfigBase"
+     },
+     "created_at": {
+      "format": "date-time",
+      "title": "Created At",
+      "type": "string"
+     },
+     "draft_version": {
+      "title": "Draft Version",
+      "type": "integer"
+     },
+     "id": {
+      "format": "uuid",
+      "title": "Id",
+      "type": "string"
+     },
+     "name": {
+      "title": "Name",
+      "type": "string"
+     },
+     "newest_revision": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Newest Revision"
+     },
+     "updated_at": {
+      "format": "date-time",
+      "title": "Updated At",
+      "type": "string"
+     }
+    },
+    "required": [
+     "id",
+     "name",
+     "base",
+     "draft_version",
+     "newest_revision",
+     "created_at",
+     "updated_at"
+    ],
+    "title": "ConfigSummary",
     "type": "object"
    },
    "ConversionGraphChart": {
@@ -3988,6 +4277,49 @@
      }
     },
     "title": "DispatchQuery",
+    "type": "object"
+   },
+   "DraftChange": {
+    "description": "One draft write: set a dotted path to a value, or unset it.",
+    "properties": {
+     "op": {
+      "enum": [
+       "set",
+       "unset"
+      ],
+      "title": "Op",
+      "type": "string"
+     },
+     "path": {
+      "title": "Path",
+      "type": "string"
+     },
+     "value": {
+      "title": "Value"
+     }
+    },
+    "required": [
+     "path",
+     "op"
+    ],
+    "title": "DraftChange",
+    "type": "object"
+   },
+   "DraftWrite": {
+    "description": "An atomic batch of draft writes.",
+    "properties": {
+     "changes": {
+      "items": {
+       "$ref": "#/components/schemas/DraftChange"
+      },
+      "title": "Changes",
+      "type": "array"
+     }
+    },
+    "required": [
+     "changes"
+    ],
+    "title": "DraftWrite",
     "type": "object"
    },
    "DurationMarks": {
@@ -9513,6 +9845,206 @@
     "title": "ReviewFinding",
     "type": "object"
    },
+   "RevisionCreate": {
+    "properties": {
+     "note": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Note"
+     }
+    },
+    "title": "RevisionCreate",
+    "type": "object"
+   },
+   "RevisionDetail": {
+    "properties": {
+     "author_id": {
+      "anyOf": [
+       {
+        "format": "uuid",
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Author Id"
+     },
+     "author_kind": {
+      "enum": [
+       "user",
+       "assistant",
+       "import"
+      ],
+      "title": "Author Kind",
+      "type": "string"
+     },
+     "author_name": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Author Name"
+     },
+     "base_revision": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "Number of the base config's revision this resolved against",
+      "title": "Base Revision"
+     },
+     "change_set": {
+      "items": {
+       "$ref": "#/components/schemas/ChangeEntry"
+      },
+      "title": "Change Set",
+      "type": "array"
+     },
+     "created_at": {
+      "format": "date-time",
+      "title": "Created At",
+      "type": "string"
+     },
+     "note": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Note"
+     },
+     "number": {
+      "title": "Number",
+      "type": "integer"
+     },
+     "resolved": {
+      "title": "Resolved"
+     },
+     "workflow_sha": {
+      "title": "Workflow Sha",
+      "type": "string"
+     }
+    },
+    "required": [
+     "number",
+     "note",
+     "workflow_sha",
+     "author_kind",
+     "author_id",
+     "author_name",
+     "created_at",
+     "change_set",
+     "base_revision",
+     "resolved"
+    ],
+    "title": "RevisionDetail",
+    "type": "object"
+   },
+   "RevisionListResponse": {
+    "properties": {
+     "data": {
+      "items": {
+       "$ref": "#/components/schemas/RevisionSummary"
+      },
+      "title": "Data",
+      "type": "array"
+     }
+    },
+    "required": [
+     "data"
+    ],
+    "title": "RevisionListResponse",
+    "type": "object"
+   },
+   "RevisionSummary": {
+    "properties": {
+     "author_id": {
+      "anyOf": [
+       {
+        "format": "uuid",
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Author Id"
+     },
+     "author_kind": {
+      "enum": [
+       "user",
+       "assistant",
+       "import"
+      ],
+      "title": "Author Kind",
+      "type": "string"
+     },
+     "author_name": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Author Name"
+     },
+     "created_at": {
+      "format": "date-time",
+      "title": "Created At",
+      "type": "string"
+     },
+     "note": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Note"
+     },
+     "number": {
+      "title": "Number",
+      "type": "integer"
+     },
+     "workflow_sha": {
+      "title": "Workflow Sha",
+      "type": "string"
+     }
+    },
+    "required": [
+     "number",
+     "note",
+     "workflow_sha",
+     "author_kind",
+     "author_id",
+     "author_name",
+     "created_at"
+    ],
+    "title": "RevisionSummary",
+    "type": "object"
+   },
    "RuleAggregate": {
     "description": "Per-rule roll-up of a run's job rows.",
     "properties": {
@@ -9633,17 +10165,10 @@
       "description": "Webhook invoked when the run finishes. Host must match the allowed callback domains setting.",
       "title": "Callback Url"
      },
-     "configfile": {
-      "anyOf": [
-       {
-        "type": "string"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "description": "Path to a Snakemake config file in the workflow repo.",
-      "title": "Configfile"
+     "config": {
+      "description": "Id or name of the project config the run starts from.",
+      "title": "Config",
+      "type": "string"
      },
      "project_id": {
       "description": "Project the run belongs to and executes inside.",
@@ -9668,7 +10193,8 @@
      }
     },
     "required": [
-     "project_id"
+     "project_id",
+     "config"
     ],
     "title": "RunCreate",
     "type": "object"
@@ -10378,11 +10904,6 @@
       ],
       "title": "Git Sha"
      },
-     "has_config_snapshot": {
-      "default": false,
-      "title": "Has Config Snapshot",
-      "type": "boolean"
-     },
      "id": {
       "format": "uuid",
       "title": "Id",
@@ -10645,11 +11166,6 @@
        }
       ],
       "title": "Git Sha"
-     },
-     "has_config_snapshot": {
-      "default": false,
-      "title": "Has Config Snapshot",
-      "type": "boolean"
      },
      "id": {
       "format": "uuid",
@@ -17712,6 +18228,517 @@
     ]
    }
   },
+  "/api/v1/projects/{project_id}/configs": {
+   "get": {
+    "description": "List the project's configs by name.",
+    "operationId": "list_project_configs_api_v1_projects__project_id__configs_get",
+    "parameters": [
+     {
+      "description": "Project UUID",
+      "in": "path",
+      "name": "project_id",
+      "required": true,
+      "schema": {
+       "description": "Project UUID",
+       "format": "uuid",
+       "title": "Project Id",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ConfigListResponse"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "List Project Configs",
+    "tags": [
+     "configs"
+    ]
+   },
+   "post": {
+    "description": "Create a config with an empty draft over the workflow default or a config.",
+    "operationId": "create_project_config_api_v1_projects__project_id__configs_post",
+    "parameters": [
+     {
+      "description": "Project UUID",
+      "in": "path",
+      "name": "project_id",
+      "required": true,
+      "schema": {
+       "description": "Project UUID",
+       "format": "uuid",
+       "title": "Project Id",
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ConfigCreate"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "201": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ConfigDetail"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Create Project Config",
+    "tags": [
+     "configs"
+    ]
+   }
+  },
+  "/api/v1/projects/{project_id}/configs/{config_id}": {
+   "delete": {
+    "description": "Delete a config unless a run pins it or another config is based on it.",
+    "operationId": "delete_project_config_api_v1_projects__project_id__configs__config_id__delete",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "config_id",
+      "required": true,
+      "schema": {
+       "title": "Config Id",
+       "type": "string"
+      }
+     },
+     {
+      "description": "Project UUID",
+      "in": "path",
+      "name": "project_id",
+      "required": true,
+      "schema": {
+       "description": "Project UUID",
+       "format": "uuid",
+       "title": "Project Id",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "204": {
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Delete Project Config",
+    "tags": [
+     "configs"
+    ]
+   },
+   "get": {
+    "description": "A config's draft change set, its authors and the resolved values.",
+    "operationId": "get_project_config_api_v1_projects__project_id__configs__config_id__get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "config_id",
+      "required": true,
+      "schema": {
+       "title": "Config Id",
+       "type": "string"
+      }
+     },
+     {
+      "description": "Project UUID",
+      "in": "path",
+      "name": "project_id",
+      "required": true,
+      "schema": {
+       "description": "Project UUID",
+       "format": "uuid",
+       "title": "Project Id",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ConfigDetail"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Get Project Config",
+    "tags": [
+     "configs"
+    ]
+   },
+   "patch": {
+    "description": "Rename a config.",
+    "operationId": "rename_project_config_api_v1_projects__project_id__configs__config_id__patch",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "config_id",
+      "required": true,
+      "schema": {
+       "title": "Config Id",
+       "type": "string"
+      }
+     },
+     {
+      "description": "Project UUID",
+      "in": "path",
+      "name": "project_id",
+      "required": true,
+      "schema": {
+       "description": "Project UUID",
+       "format": "uuid",
+       "title": "Project Id",
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ConfigRename"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ConfigDetail"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Rename Project Config",
+    "tags": [
+     "configs"
+    ]
+   }
+  },
+  "/api/v1/projects/{project_id}/configs/{config_id}/draft": {
+   "patch": {
+    "description": "Set and unset paths of the draft as one atomic batch.",
+    "operationId": "write_project_config_draft_api_v1_projects__project_id__configs__config_id__draft_patch",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "config_id",
+      "required": true,
+      "schema": {
+       "title": "Config Id",
+       "type": "string"
+      }
+     },
+     {
+      "description": "Project UUID",
+      "in": "path",
+      "name": "project_id",
+      "required": true,
+      "schema": {
+       "description": "Project UUID",
+       "format": "uuid",
+       "title": "Project Id",
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/DraftWrite"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ConfigDetail"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Write Project Config Draft",
+    "tags": [
+     "configs"
+    ]
+   }
+  },
+  "/api/v1/projects/{project_id}/configs/{config_id}/revisions": {
+   "get": {
+    "description": "A config's saved versions, oldest first.",
+    "operationId": "list_project_config_revisions_api_v1_projects__project_id__configs__config_id__revisions_get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "config_id",
+      "required": true,
+      "schema": {
+       "title": "Config Id",
+       "type": "string"
+      }
+     },
+     {
+      "description": "Project UUID",
+      "in": "path",
+      "name": "project_id",
+      "required": true,
+      "schema": {
+       "description": "Project UUID",
+       "format": "uuid",
+       "title": "Project Id",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/RevisionListResponse"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "List Project Config Revisions",
+    "tags": [
+     "configs"
+    ]
+   },
+   "post": {
+    "description": "Save the draft as the next immutable version.",
+    "operationId": "save_project_config_revision_api_v1_projects__project_id__configs__config_id__revisions_post",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "config_id",
+      "required": true,
+      "schema": {
+       "title": "Config Id",
+       "type": "string"
+      }
+     },
+     {
+      "description": "Project UUID",
+      "in": "path",
+      "name": "project_id",
+      "required": true,
+      "schema": {
+       "description": "Project UUID",
+       "format": "uuid",
+       "title": "Project Id",
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/RevisionCreate"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "201": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/RevisionSummary"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Save Project Config Revision",
+    "tags": [
+     "configs"
+    ]
+   }
+  },
+  "/api/v1/projects/{project_id}/configs/{config_id}/revisions/{number}": {
+   "get": {
+    "description": "One saved version with its change set and resolved values.",
+    "operationId": "get_project_config_revision_api_v1_projects__project_id__configs__config_id__revisions__number__get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "number",
+      "required": true,
+      "schema": {
+       "title": "Number",
+       "type": "integer"
+      }
+     },
+     {
+      "in": "path",
+      "name": "config_id",
+      "required": true,
+      "schema": {
+       "title": "Config Id",
+       "type": "string"
+      }
+     },
+     {
+      "description": "Project UUID",
+      "in": "path",
+      "name": "project_id",
+      "required": true,
+      "schema": {
+       "description": "Project UUID",
+       "format": "uuid",
+       "title": "Project Id",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/RevisionDetail"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Get Project Config Revision",
+    "tags": [
+     "configs"
+    ]
+   }
+  },
   "/api/v1/projects/{project_id}/contents": {
    "get": {
     "description": "Everything the project holds, with only the caller's own chats.",
@@ -19884,7 +20911,7 @@
   },
   "/api/v1/runs/{run_id}/config": {
    "get": {
-    "description": "Return the config file snapshot captured when the run was created.",
+    "description": "Return the run's config, folded from the revision it pinned.",
     "operationId": "get_run_config_api_v1_runs__run_id__config_get",
     "parameters": [
      {
@@ -19930,7 +20957,7 @@
   },
   "/api/v1/runs/{run_id}/config/deviations": {
    "get": {
-    "description": "How the run's frozen config deviates from the workflow's stock default.\n\nThe user side is the run's frozen snapshot, the default side is read from\nthe project's pinned commit, so the baseline never moves under later edits.",
+    "description": "How the run's pinned config revision deviates from the base it resolves to.",
     "operationId": "get_run_config_deviations_api_v1_runs__run_id__config_deviations_get",
     "parameters": [
      {

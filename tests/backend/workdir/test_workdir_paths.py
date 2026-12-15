@@ -18,7 +18,6 @@ from pypsa_app.backend.services.projects.delete import delete_project
 from pypsa_app.backend.settings import settings
 from pypsa_app.backend.workdir.networks import upload_listing_rel
 from pypsa_app.backend.workdir.paths import (
-    SESSION_RUNS_DIR,
     WorkflowNotReadyError,
     app_dir,
     app_dir_file,
@@ -28,10 +27,10 @@ from pypsa_app.backend.workdir.paths import (
     exclude_app_dir,
     project_dir,
     read_project_identity,
+    run_config_file,
+    run_configfile,
     session_dir,
     snapshot_marker,
-    study_run_config_file,
-    study_run_configfile,
     write_project_identity,
 )
 from runner.plugin.pypsa_app_snapshot.rules import is_excluded
@@ -198,43 +197,27 @@ def test_create_session_dir_works_on_a_registered_directory(registered_env) -> N
     assert path.is_dir()
 
 
-# --- study runs --------------------------------------------------------------
+# --- run configs --------------------------------------------------------------
 
 
-def test_study_run_configfile_renders_the_posix_relpath() -> None:
-    sid, rid = uuid.uuid4(), uuid.uuid4()
+def test_run_configfile_renders_the_posix_relpath() -> None:
+    rid = uuid.uuid4()
 
-    assert (
-        study_run_configfile(sid, rid)
-        == f".pypsa-app/sessions/{sid}/runs/{rid}/config.yaml"
-    )
+    assert run_configfile(rid) == f".pypsa-app/run-configs/{rid}/config.yaml"
 
 
-def test_study_run_config_file_creates_the_run_dir_under_the_session(
-    store_env,
-) -> None:
+def test_run_config_file_creates_the_run_dir(store_env) -> None:
     _db, _user, project = store_env
-    sid, rid = uuid.uuid4(), uuid.uuid4()
+    rid = uuid.uuid4()
 
-    path = study_run_config_file(project, sid, rid)
+    path = run_config_file(project, rid)
 
-    assert (
-        path == session_dir(project, sid) / SESSION_RUNS_DIR / str(rid) / "config.yaml"
-    )
+    assert path == project_dir(project) / run_configfile(rid)
     assert path.parent.is_dir()
     assert not path.exists()
 
 
-def test_study_run_config_file_matches_the_configfile_relpath(store_env) -> None:
-    _db, _user, project = store_env
-    sid, rid = uuid.uuid4(), uuid.uuid4()
-
-    path = study_run_config_file(project, sid, rid)
-
-    assert path == project_dir(project) / study_run_configfile(sid, rid)
-
-
-def test_study_run_config_file_refuses_a_checkout_less_provisioned_project(
+def test_run_config_file_refuses_a_checkout_less_provisioned_project(
     engine_db,
 ) -> None:
     with new_session() as db:
@@ -244,7 +227,7 @@ def test_study_run_config_file_refuses_a_checkout_less_provisioned_project(
         db.refresh(project)
 
         with pytest.raises(WorkflowNotReadyError):
-            study_run_config_file(project, uuid.uuid4(), uuid.uuid4())
+            run_config_file(project, uuid.uuid4())
 
 
 # --- wiring ---------------------------------------------------------------

@@ -40,6 +40,7 @@ from pypsa_app.backend.workdir.paths import project_dir
 from pypsa_app.worker.jobs import run as run_job
 from runner.models import JobStatusResponse
 from tests.support.app import LOCAL_BASE_URL
+from tests.support.configs import add_config_for, stub_workflow_files
 from tests.support.fakes.compute import (
     FakeComputeBackend,
     install_fake_backend,
@@ -117,7 +118,7 @@ def _pin_and_clone(project_id: str, workflow_url: str) -> None:
 
 def test_missing_project_id_is_422(app: FastAPI, db: Session) -> None:
     add_backend(app, db)
-    res = TestClient(app).post("/runs/", json={})
+    res = TestClient(app).post("/runs/", json={"config": "main"})
 
     assert res.status_code == 422
 
@@ -130,7 +131,8 @@ def test_unpinned_project_without_a_workspace_is_409(
     client = TestClient(app)
     project_id = create_project(client)
 
-    res = client.post("/runs/", json={"project_id": project_id})
+    add_config_for(project_id)
+    res = client.post("/runs/", json={"project_id": project_id, "config": "main"})
 
     assert res.status_code == 409
     assert res.json()["code"] == ErrorCode.WORKFLOW_NOT_READY
@@ -148,7 +150,8 @@ def test_pinned_project_without_a_clone_on_disk_is_409(
         project.workflow_url = WORKFLOW
         session.commit()
 
-    res = client.post("/runs/", json={"project_id": project_id})
+    add_config_for(project_id)
+    res = client.post("/runs/", json={"project_id": project_id, "config": "main"})
 
     assert res.status_code == 409
     assert res.json()["code"] == ErrorCode.WORKFLOW_NOT_READY
@@ -159,11 +162,13 @@ def test_pinned_project_with_a_clone_dispatches_the_pinned_workflow(
 ) -> None:
     add_backend(app, db)
     fake = _terminal_backend(monkeypatch)
+    stub_workflow_files(monkeypatch)
     client = TestClient(app)
     project_id = create_project(client)
     _pin_and_clone(project_id, WORKFLOW)
 
-    res = client.post("/runs/", json={"project_id": project_id})
+    add_config_for(project_id)
+    res = client.post("/runs/", json={"project_id": project_id, "config": "main"})
 
     assert res.status_code == 201, res.text
     # Submission happens when a worker executes the run job.
@@ -184,14 +189,17 @@ def test_a_body_still_carrying_workflow_or_git_ref_changes_nothing(
     dispatches its own pinned workflow regardless of what the body claims."""
     add_backend(app, db)
     fake = _terminal_backend(monkeypatch)
+    stub_workflow_files(monkeypatch)
     client = TestClient(app)
     project_id = create_project(client)
     _pin_and_clone(project_id, WORKFLOW)
 
+    add_config_for(project_id)
     res = client.post(
         "/runs/",
         json={
             "project_id": project_id,
+            "config": "main",
             "workflow": OTHER_WORKFLOW,
             "git_ref": "some-branch",
         },
@@ -254,7 +262,10 @@ def _submit(client: TestClient, project_id: str) -> str:
             project.workflow_url = origin
             project.workflow_sha = head_sha
             db.commit()
-    res = client.post(f"{API}/runs/", headers=JSON, json={"project_id": project_id})
+    add_config_for(project_id)
+    res = client.post(
+        f"{API}/runs/", headers=JSON, json={"project_id": project_id, "config": "main"}
+    )
     assert res.status_code == 201, res.text
     return res.json()["id"]
 

@@ -126,6 +126,62 @@ async def test_a_settings_nudge_does_not_wake_a_job_wait(nudge: JobNudge) -> Non
     assert await _timed_wait(nudge, 0.3) >= 0.29
 
 
+async def _config_waiting(nudge: JobNudge) -> None:
+    inner = _memory(nudge)
+    await async_wait_for(
+        lambda: True if inner._config_waiter is not None else None,
+        timeout=5,
+        interval=0.01,
+        message="the config waiter never started waiting",
+    )
+
+
+async def test_publish_config_draft_wakes_a_waiter_with_the_id(
+    nudge: JobNudge,
+) -> None:
+    config_id = uuid.uuid4()
+    waiter = asyncio.create_task(nudge.wait_config_draft(10.0))
+    await _config_waiting(nudge)
+
+    nudge.publish_config_draft(config_id)
+
+    assert await asyncio.wait_for(waiter, 5.0) == {config_id}
+
+
+async def test_config_drafts_published_between_waits_are_collected(
+    nudge: JobNudge,
+) -> None:
+    first, second = uuid.uuid4(), uuid.uuid4()
+    nudge.publish_config_draft(first)
+    nudge.publish_config_draft(second)
+    inner = _memory(nudge)
+    await async_wait_for(  # Redis delivers asynchronously
+        lambda: True if len(inner._config_pending) == 2 else None,
+        timeout=5,
+        interval=0.01,
+        message="the config nudges were never delivered",
+    )
+
+    assert await nudge.wait_config_draft(1.0) == {first, second}
+    assert await nudge.wait_config_draft(0.2) == set()
+
+
+async def test_a_job_wait_does_not_consume_a_config_nudge(nudge: JobNudge) -> None:
+    config_id = uuid.uuid4()
+    nudge.publish_config_draft(config_id)
+    inner = _memory(nudge)
+    await async_wait_for(
+        lambda: True if inner._config_pending else None,
+        timeout=5,
+        interval=0.01,
+        message="the config nudge was never delivered",
+    )
+
+    await nudge.wait(0.1, JOB_KINDS)
+
+    assert await nudge.wait_config_draft(1.0) == {config_id}
+
+
 async def test_a_nudge_between_two_waits_is_not_lost(nudge: JobNudge) -> None:
     await nudge.wait(0.05, JOB_KINDS)
     nudge.publish("run")

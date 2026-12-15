@@ -206,7 +206,7 @@ async def test_run_config_yields_a_tool_result(
 
     async def stream_model(messages, info: AgentInfo):
         if len(messages) == 1:
-            args = json.dumps({"configfile": "config.yaml"})
+            args = json.dumps({"config": "main"})
             yield {0: DeltaToolCall(name="run_config", json_args=args)}
         else:
             yield "Dispatched."
@@ -252,7 +252,7 @@ async def test_run_config_passes_the_route_kwargs(
 
     async def stream_model(messages, info: AgentInfo):
         if len(messages) == 1:
-            args = json.dumps({"configfile": "config.yaml"})
+            args = json.dumps({"config": "main"})
             yield {0: DeltaToolCall(name="run_config", json_args=args)}
         else:
             yield "Dispatched."
@@ -262,7 +262,7 @@ async def test_run_config_passes_the_route_kwargs(
 
     assert route.called
     assert route.kwargs == {
-        "configfile": "config.yaml",
+        "config": "main",
         "targets": None,
         "snakemake_args": None,
         "backend": None,
@@ -278,7 +278,7 @@ async def test_run_config_posts_the_named_backend(
 
     async def stream_model(messages, info: AgentInfo):
         if len(messages) == 1:
-            args = json.dumps({"configfile": "config.yaml", "backend": "zecm"})
+            args = json.dumps({"config": "main", "backend": "zecm"})
             yield {0: DeltaToolCall(name="run_config", json_args=args)}
         else:
             yield "Dispatched."
@@ -298,9 +298,7 @@ async def test_run_config_posts_the_named_backend_with_targets(
 
     async def stream_model(messages, info: AgentInfo):
         if len(messages) == 1:
-            args = json.dumps(
-                {"configfile": "config.yaml", "backend": "zecm", "targets": ["all"]}
-            )
+            args = json.dumps({"config": "main", "backend": "zecm", "targets": ["all"]})
             yield {0: DeltaToolCall(name="run_config", json_args=args)}
         else:
             yield "Dispatched."
@@ -326,7 +324,7 @@ async def test_run_config_backend_refusal_is_an_error_result_without_a_halt(
 
     async def stream_model(messages, info: AgentInfo):
         if len(messages) == 1:
-            args = json.dumps({"configfile": "config.yaml", "backend": "nope"})
+            args = json.dumps({"config": "main", "backend": "nope"})
             yield {0: DeltaToolCall(name="run_config", json_args=args)}
         else:
             tools_on_retry.append([t.name for t in info.function_tools])
@@ -364,7 +362,7 @@ async def test_run_config_available_without_exec_config(
 
     async def stream_model(messages, info: AgentInfo):
         if len(messages) == 1:
-            args = json.dumps({"configfile": "config.yaml"})
+            args = json.dumps({"config": "main"})
             yield {0: DeltaToolCall(name="run_config", json_args=args)}
         else:
             yield "Dispatched."
@@ -376,19 +374,19 @@ async def test_run_config_available_without_exec_config(
     assert str(RUN_ID) in result.summary
 
 
-async def test_run_config_unknown_configfile_surfaces_error(
+async def test_run_config_unknown_config_surfaces_error(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     stub_service(
         monkeypatch,
         turn_actions,
         "start_session_run",
-        raises=NotFoundError("workflow has no config/does-not-exist.yaml"),
+        raises=NotFoundError("no config does-not-exist"),
     )
 
     async def stream_model(messages, info: AgentInfo):
         if len(messages) == 1:
-            args = json.dumps({"configfile": "config/does-not-exist.yaml"})
+            args = json.dumps({"config": "does-not-exist"})
             yield {0: DeltaToolCall(name="run_config", json_args=args)}
         else:
             yield "That config does not exist."
@@ -448,7 +446,7 @@ async def test_dry_run_yields_a_tool_result(
 
     async def stream_model(messages, info: AgentInfo):
         if len(messages) == 1:
-            args = json.dumps({"configfile": "config.yaml"})
+            args = json.dumps({"config": "main"})
             yield {0: DeltaToolCall(name="dry_run", json_args=args)}
         else:
             yield "Dry run done."

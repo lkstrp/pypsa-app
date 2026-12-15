@@ -132,8 +132,26 @@ async def dry_run_impl(
     targets: list[str] | None = None,
     configfile: str | None = None,
     extra_args: list[str] | None = None,
+    config: str | None = None,
 ) -> dict[str, Any]:
-    """Dry-run snakemake locally in the project directory."""
+    """Dry-run snakemake locally in the project directory.
+
+    `config` names a project config whose draft is written to a scratch file and
+    passed as the configfile.
+    """
+    if config is not None and configfile is not None:
+        return {"error": "pass config or configfile, not both"}
+    if config is not None:
+        try:
+            configfile = await calls.call(
+                deps,
+                lambda db, access: turn_actions.write_dry_run_config(
+                    db, access, config=config
+                ),
+                action="dry_run",
+            )
+        except CallError as e:
+            return await calls.error_result(deps, e)
     try:
         parsed = parse_client_args(extra_args)
     except SnakemakeArgsError as e:
@@ -416,19 +434,22 @@ async def dry_run(
     targets: list[str] | None = None,
     configfile: str | None = None,
     extra_args: list[str] | None = None,
+    config: str | None = None,
 ) -> dict[str, Any]:
     """Run a local snakemake dry run of the project checkout.
 
     Returns stdout, stderr and exit code. extra_args are extra snakemake CLI
     flags. Repeated --set-resources, --set-threads, --set-scatter,
-    --set-resource-scopes and --config merge per key, the last value per key
+    --set-resource-scopes merge per key, the last value per key
     wins. Destructive or state-faking flags (--unlock, --delete-*-output,
     --cleanup-*, --touch, --dry-run/-n, --directory) are refused.
-    --profile, --workflow-profile, --executor, --configfile and --logger are
-    set by the app and refused too; pass a config file through configfile.
+    --profile, --workflow-profile, --executor, --config, --configfile and
+    --logger are set by the app and refused too; pass a config file through
+    configfile, or a project config (name or id) through config to check its
+    draft as run_config would run it. Not both.
     Dispatch the run with run_config.
     """
-    return await dry_run_impl(ctx.deps, targets, configfile, extra_args)
+    return await dry_run_impl(ctx.deps, targets, configfile, extra_args, config)
 
 
 @effects.tool(toolset, touches=frozenset({"workdir"}))

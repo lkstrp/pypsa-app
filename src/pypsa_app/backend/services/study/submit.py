@@ -1,7 +1,7 @@
 """Turning a gated bundle into a normal app run.
 
 `submit_bundle` gates the study's draft, folds its changes onto the profile's
-base config into `runs/<run_id>/config.yaml`, and dispatches a run linked to the
+base config into the session's config draft, and dispatches a run linked to the
 study through the pipeline every other run executes through. The `StudyRun` row
 rides in the run's own commit.
 """
@@ -10,12 +10,18 @@ from __future__ import annotations
 
 import uuid
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
+import yaml
 from sqlalchemy import func, select
 
-from pypsa_app.backend.errors import UnprocessableError
+from pypsa_app.backend.errors import NotFoundError, UnprocessableError
 from pypsa_app.backend.models import Run, StudyRun, utcnow
+from pypsa_app.backend.services.configs.service import (
+    create_config,
+    find_config,
+    replace_draft,
+)
 from pypsa_app.backend.services.runs.dispatch import (
     RunCreateParams,
     dispatch_run,
@@ -26,16 +32,12 @@ from pypsa_app.backend.services.study.gate import gate
 from pypsa_app.backend.services.study.lifecycle import open_study
 from pypsa_app.backend.services.study.review import review_refusal
 from pypsa_app.backend.services.study.run_spec import RunSpec, build_run_spec
-from pypsa_app.backend.workdir.paths import (
-    project_dir,
-    study_run_config_file,
-    study_run_configfile,
-)
+from pypsa_app.backend.workdir.paths import project_dir
 
 if TYPE_CHECKING:
     from sqlalchemy.orm import Session
 
-    from pypsa_app.backend.models import AgentSession
+    from pypsa_app.backend.models import AgentSession, Config, Project
     from pypsa_app.backend.services.access.policy import Access
 
 
@@ -48,6 +50,31 @@ class Submitted:
     ordinal: int
 
 
+def _leaf_sets(
+    mapping: dict[Any, Any], prefix: tuple[str, ...] = ()
+) -> list[dict[str, Any]]:
+    """The mapping's leaves as `set` changes; lists and empty maps are leaves."""
+    out: list[dict[str, Any]] = []
+    for key, value in mapping.items():
+        path = (*prefix, str(key))
+        if isinstance(value, dict) and value:
+            out.extend(_leaf_sets(value, path))
+        else:
+            out.append({"path": ".".join(path), "op": "set", "value": value})
+    return out
+
+
+def _study_config(
+    db: Session, access: Access, project: Project, session: AgentSession
+) -> Config:
+    """The session's config, created on its first submit."""
+    name = f"study-{str(session.id)[:8]}"
+    try:
+        return find_config(db, project, name)
+    except NotFoundError:
+        return create_config(db, access, name, None)
+
+
 async def submit_bundle(
     db: Session,
     access: Access,
@@ -56,7 +83,7 @@ async def submit_bundle(
     backend: str | None,
     require_review: bool,
 ) -> Submitted:
-    """Gate the study's draft, write its config and dispatch the run.
+    """Gate the study's draft, write its config draft and dispatch the run.
 
     A registered project runs in place, a provisioned one runs its pinned
     workflow. ``backend`` names the compute backend, or ``None`` for the
@@ -79,8 +106,11 @@ async def submit_bundle(
         project_dir(project), gated.profile, bundle, gated.reference_config
     )
 
+    config = _study_config(db, access, project, session)
+    overlay = yaml.safe_load(spec.config_text) or {}
+    replace_draft(db, access, config, _leaf_sets(overlay), "assistant")
+
     run_id = uuid.uuid4()
-    study_run_config_file(project, session.id, run_id).write_text(spec.config_text)
 
     study_run = StudyRun(
         run_id=run_id,
@@ -93,7 +123,8 @@ async def submit_bundle(
     )
     params = RunCreateParams(
         workflow=workflow,
-        configfile=study_run_configfile(session.id, run_id),
+        config=config,
+        author_kind="assistant",
         snakemake_args=spec.targets,
         agent_session_id=session.id,
         run_id=run_id,

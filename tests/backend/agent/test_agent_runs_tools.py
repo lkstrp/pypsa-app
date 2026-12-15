@@ -3,6 +3,7 @@
 import uuid
 
 import pytest
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from pypsa_app.backend.agent import runs_tools
@@ -14,7 +15,7 @@ from pypsa_app.backend.errors import (
     NotFoundError,
     UnprocessableError,
 )
-from pypsa_app.backend.models import Project, Run
+from pypsa_app.backend.models import Config, Project, ProjectRole, Run
 from pypsa_app.backend.schemas.agent import MonitorResponse
 from pypsa_app.backend.schemas.turn import ArmedMonitor, MonitorContext
 from pypsa_app.backend.services.assistant import turn_actions
@@ -23,6 +24,7 @@ from pypsa_app.backend.services.assistant.results import (
     AgentRunCreatedResponse,
     AgentRunStatusResponse,
     AgentWorkflowClonedResponse,
+    ConfigChange,
 )
 from pypsa_app.backend.services.projects.workflow import WorkflowReadyError
 from pypsa_app.backend.workdir.paths import WorkflowNotReadyError
@@ -38,7 +40,9 @@ from tests.support.agent_services import (
     stub_service,
     stub_workflow,
 )
+from tests.support.configs import add_config, add_revision, set_change, unset_change
 from tests.support.networks import stamp_run_record
+from tests.support.users import add_member, add_user
 
 RUN_ID = "11111111-2222-3333-4444-555555555555"
 MONITOR_ID = uuid.UUID("00000000-0000-0000-0000-0000000000a1")
@@ -121,14 +125,14 @@ async def test_run_config_dispatches_and_returns_reference(
 
     result = await runs_tools.run_config(
         run_context(deps),
-        configfile="config.yaml",
+        config="main",
         targets=["all"],
         extra_args=["-p"],
     )
 
     assert dispatch.called
     assert dispatch.kwargs == {
-        "configfile": "config.yaml",
+        "config": "main",
         "targets": ["all"],
         "snakemake_args": ["-p"],
         "backend": None,
@@ -147,7 +151,7 @@ async def test_run_config_surfaces_an_unexpected_exception(
 ) -> None:
     stub_service(monkeypatch, turn_actions, "start_session_run", raises=OSError("boom"))
 
-    result = await runs_tools.run_config(run_context(deps), configfile="config.yaml")
+    result = await runs_tools.run_config(run_context(deps), config="main")
 
     assert result == {"error": "run failed: boom"}
     assert deps.halt is None
@@ -166,7 +170,7 @@ async def test_run_config_refuses_listed_flag_before_dispatch(
     dispatch = stub_service(monkeypatch, turn_actions, "start_session_run")
 
     result = await runs_tools.run_config(
-        run_context(deps), configfile="config.yaml", extra_args=extra_args
+        run_context(deps), config="main", extra_args=extra_args
     )
 
     assert flag in result["error"]
@@ -188,7 +192,7 @@ async def test_run_config_dispatches_targets_and_args_without_exec(
 
     result = await runs_tools.run_config(
         run_context(deps),
-        configfile="config.yaml",
+        config="main",
         targets=["all"],
         extra_args=["--cores", "2"],
     )
@@ -196,6 +200,102 @@ async def test_run_config_dispatches_targets_and_args_without_exec(
     assert dispatch.kwargs["targets"] == ["all"]
     assert dispatch.kwargs["snakemake_args"] == ["--cores", "2"]
     assert result["name"] == "run-x"
+
+
+async def test_list_configs_lists_names_bases_and_drafts(
+    engine_db: Session, deps: TurnDeps, project_row: Project
+) -> None:
+    base = add_config(engine_db, project_row, name="base")
+    add_revision(engine_db, base)
+    mine = add_config(engine_db, project_row, name="mine")
+    mine.based_on_config_id = base.id
+    mine.draft = [{**set_change("a.b", 1), "author_kind": "user"}, unset_change("c")]
+    engine_db.commit()
+
+    result = await runs_tools.list_configs(run_context(deps))
+
+    assert result["configs"] == [
+        {"name": "base", "based_on": None, "draft": []},
+        {
+            "name": "mine",
+            "based_on": "base",
+            "draft": [set_change("a.b", 1), unset_change("c")],
+        },
+    ]
+
+
+async def test_list_configs_of_a_project_without_any_is_empty(
+    deps: TurnDeps,
+) -> None:
+    assert await runs_tools.list_configs(run_context(deps)) == {"configs": []}
+
+
+async def test_write_config_writes_the_draft_as_the_assistant(
+    engine_db: Session, deps: TurnDeps, project_row: Project
+) -> None:
+    config = add_config(engine_db, project_row, name="main")
+
+    result = await runs_tools.write_config(
+        run_context(deps),
+        config="main",
+        changes=[ConfigChange(path="solving.limit", op="set", value=100)],
+    )
+
+    assert result == {
+        "name": "main",
+        "based_on": None,
+        "draft": [set_change("solving.limit", 100)],
+    }
+    engine_db.refresh(config)
+    assert config.draft[0]["author_kind"] == "assistant"
+
+
+async def test_write_config_creates_a_config_that_does_not_exist(
+    engine_db: Session, deps: TurnDeps, project_row: Project
+) -> None:
+    result = await runs_tools.write_config(
+        run_context(deps),
+        config="fresh",
+        changes=[ConfigChange(path="a", op="set", value=1)],
+    )
+
+    assert result["name"] == "fresh"
+    assert result["based_on"] is None
+    row = engine_db.scalar(select(Config).where(Config.name == "fresh"))
+    assert row is not None
+    assert row.draft[0]["path"] == "a"
+
+
+async def test_write_config_with_a_bad_change_creates_nothing(
+    engine_db: Session, deps: TurnDeps
+) -> None:
+    result = await runs_tools.write_config(
+        run_context(deps),
+        config="fresh",
+        changes=[ConfigChange(path="a..b", op="set", value=1)],
+    )
+
+    assert "error" in result
+    assert engine_db.scalar(select(Config).where(Config.name == "fresh")) is None
+
+
+async def test_write_config_is_refused_for_a_viewer(
+    engine_db: Session, deps: TurnDeps, project_row: Project
+) -> None:
+    viewer = add_user(engine_db)
+    add_member(engine_db, project_row, viewer, ProjectRole.VIEWER)
+    deps.user_id = viewer.id
+
+    result = await runs_tools.write_config(
+        run_context(deps),
+        config="fresh",
+        changes=[ConfigChange(path="a", op="set", value=1)],
+    )
+
+    assert "error" in result
+    assert engine_db.scalar(select(Config).where(Config.name == "fresh")) is None
+    # a viewer still reads the list
+    assert await runs_tools.list_configs(run_context(deps)) == {"configs": []}
 
 
 async def test_get_run_status_passes_through_fields(

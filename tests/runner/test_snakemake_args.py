@@ -43,6 +43,7 @@ def test_constants() -> None:
         "--workflow-profile",
         "--executor",
         "--configfile",
+        "--config",
         "--logger",
     )
 
@@ -226,9 +227,14 @@ def test_workflow_controls_pass_both_checks(argv: list[str]) -> None:
     assert list(parse_client_args(argv).tail) == argv
 
 
-@pytest.mark.parametrize("argv", [["--config", "k=v"], ["-Ck=v"]])
-def test_config_stays_sticky_at_the_client_boundary(argv: list[str]) -> None:
-    assert parse_client_args(argv).sticky["--config"] == {"k": "v"}
+@pytest.mark.parametrize(
+    "argv", [["--config", "k=v"], ["--config=k=v"], ["-C", "k=v"], ["-Ck=v"]]
+)
+def test_config_is_refused_at_the_client_boundary(argv: list[str]) -> None:
+    assert parse(argv).sticky["--config"] == {"k": "v"}
+    with pytest.raises(ReservedFlagError) as exc:
+        parse_client_args(argv)
+    assert exc.value.owner == "set by the run's config"
 
 
 def test_client_boundary_refuses_denied_flags() -> None:

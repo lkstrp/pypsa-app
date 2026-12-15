@@ -25,9 +25,9 @@ class RunCreate(BaseModel):
         ...,
         description="Project the run belongs to and executes inside.",
     )
-    configfile: str | None = Field(
-        default=None,
-        description="Path to a Snakemake config file in the workflow repo.",
+    config: str = Field(
+        ...,
+        description="Id or name of the project config the run starts from.",
     )
     snakemake_args: list[str] | None = Field(
         default=None,
@@ -84,8 +84,6 @@ class RunSummary(BaseModel):
     status_reason: str | None = None
     # True when a job-reported terminal run emitted no events, null until decided.
     telemetry_missing: bool | None = None
-    # Whether a config snapshot was captured. The content is served separately.
-    has_config_snapshot: bool = False
     # A cancel was requested and the worker has not settled the run yet.
     cancelling: bool = False
     # Whether the run's changes are in the project snapshot, null for a run that never

@@ -41,11 +41,15 @@ from pypsa_app.backend.errors import DomainError, NotFoundError, UnavailableErro
 from pypsa_app.backend.jobs import RUN_ATTEMPTS_CAP
 from pypsa_app.backend.models import (
     ComputeBackendRow,
+    ConfigRevision,
     Meter,
+    Project,
     Run,
     RunStatus,
     StorePublishRequest,
 )
+from pypsa_app.backend.services.configs.fold import render_yaml
+from pypsa_app.backend.services.configs.resolve import revision_overlay
 from pypsa_app.backend.services.metering.compute import record_run_samples, run_meter
 from pypsa_app.backend.services.networks.reconcile import reconcile, settle_run_version
 from pypsa_app.backend.services.projects.publish import (
@@ -78,7 +82,13 @@ from pypsa_app.backend.services.runs.status import (
 )
 from pypsa_app.backend.services.runs.tokens import mint_run_token
 from pypsa_app.backend.settings import settings
-from pypsa_app.backend.workdir.paths import exclude_app_dir, is_checkout, project_dir
+from pypsa_app.backend.workdir.paths import (
+    exclude_app_dir,
+    is_checkout,
+    project_dir,
+    run_config_file,
+    run_configfile,
+)
 from pypsa_app.backend.workdir.record import RECORD_SUFFIX
 from pypsa_app.backend.workflows.profile import retrieved_rows
 from pypsa_app.worker.jobs.attempts import open_attempts
@@ -199,6 +209,8 @@ class RunSpec:
     snakemake_args: list[str] | None
     # Workflow-declared cache patterns the backend's push must not delete.
     keep: list[str]
+    # The immutable revision whose folded YAML is the run's configfile.
+    config_revision_id: uuid.UUID | None = None
     # The run's plaintext bearer token, None for a run without store writes.
     store_token: str | None = None
     # The site step proposes the snapshot, which the hub commits.
@@ -244,9 +256,10 @@ def _spec_from(run: Run) -> RunSpec:
         workdir=project_dir(project),
         in_place=in_place,
         workflow_url=run.workflow,
-        configfile=run.configfile,
+        configfile=run_configfile(run.id),
         snakemake_args=run.snakemake_args,
         keep=run.keep or [],
+        config_revision_id=run.config_revision_id,
         retrieved=list(retrieved_rows(project)),
     )
 
@@ -365,6 +378,29 @@ def prepare(spec: RunSpec) -> None:
     storage.console_log_path(spec.run_id).unlink(missing_ok=True)
 
 
+def write_run_config(spec: RunSpec) -> None:
+    """Write the run's config layers, without the default, where its configfile
+    points.
+
+    Every attempt writes the same bytes, since the revision is immutable.
+    """
+    with new_session() as db:
+        revision = (
+            db.get(ConfigRevision, spec.config_revision_id)
+            if spec.config_revision_id is not None
+            else None
+        )
+        if revision is None:
+            msg = f"run {spec.run_id} has no config revision"
+            raise PreparationError(msg)
+        text = render_yaml(revision_overlay(db, revision))
+        project = db.get(Project, spec.project_id)
+        if project is None:
+            msg = f"project {spec.project_id} no longer exists"
+            raise PreparationError(msg)
+        run_config_file(project, spec.run_id).write_text(text)
+
+
 async def launch(
     spec: RunSpec, backend: ComputeBackend, timing: Timing = REAL
 ) -> JobStatusResponse:
@@ -390,6 +426,7 @@ async def launch(
     """
     retries = 0
     launched_at: datetime | None = None
+    await asyncio.to_thread(write_run_config, spec)
     while True:
         try:
             # Ahead of `create` so an install of minutes stays out of the billed span.

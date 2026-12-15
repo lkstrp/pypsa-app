@@ -418,8 +418,10 @@ async def test_registered_tool_names_are_pinned(
         "cancel_run",
         "clone_workflow",
         "get_run_status",
+        "list_configs",
         "monitor",
         "run_config",
+        "write_config",
         # reports
         "create_report",
         "edit_report",
@@ -833,6 +835,8 @@ async def test_each_study_section_names_only_tools_callable_at_its_stage(
 
 EXEC_FREE_TOOLS = {
     "run_config",
+    "list_configs",
+    "write_config",
     "get_run_status",
     "cancel_run",
     "monitor",

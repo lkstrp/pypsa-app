@@ -29,6 +29,7 @@ from pypsa_app.backend.models import (
 from pypsa_app.backend.services.runs.status import TERMINAL_STATUSES
 from pypsa_app.backend.workdir.paths import project_dir
 from runner.models import JobStatusResponse
+from tests.support.configs import add_config
 from tests.support.fakes.compute import FakeComputeBackend, install_fake_backend
 from tests.support.git import git, mark_checkout
 from tests.support.jobs import drain_jobs
@@ -58,6 +59,7 @@ def add_pinned_project(db: Session, owner: User, workflow_url: str) -> Project:
     db.add(project)
     db.commit()
     mark_checkout(project_dir(project))
+    add_config(db, project, owner)
     return project
 
 
@@ -87,7 +89,7 @@ def test_local_run_creation_returns_queued_and_a_worker_settles_it(
     add_local_backend(app, db)
 
     res = TestClient(app).post(
-        "/runs/", headers=JSON, json={"project_id": str(project.id)}
+        "/runs/", headers=JSON, json={"project_id": str(project.id), "config": "main"}
     )
 
     assert res.status_code == 201, res.text
@@ -138,6 +140,7 @@ def test_hpc_run_creation_returns_queued_and_a_worker_launches_it(
         headers=JSON,
         json={
             "project_id": str(project.id),
+            "config": "main",
             "workflow": workflow,
             "backend_id": str(backend.id),
         },
@@ -181,6 +184,7 @@ def registered_project(db: Session, owner: User, path: Path) -> Project:
     project = Project(name=path.name, path=str(path), workflow_sha="pinned")
     db.add(project)
     db.commit()
+    add_config(db, project, owner)
     return project
 
 
@@ -226,7 +230,7 @@ def test_registered_project_runs_its_directory_in_place(
     (repo / "Snakefile").write_text("rule all:\n    shell: 'echo edited'\n")
 
     res = TestClient(app).post(
-        "/runs/", headers=JSON, json={"project_id": str(project.id)}
+        "/runs/", headers=JSON, json={"project_id": str(project.id), "config": "main"}
     )
 
     assert res.status_code == 201, res.text
@@ -254,6 +258,7 @@ def test_registered_project_ignores_a_workflow_and_git_ref_in_the_body(
         headers=JSON,
         json={
             "project_id": str(project.id),
+            "config": "main",
             "workflow": "https://github.com/PyPSA/pypsa-eur",
             "git_ref": "main",
         },
@@ -277,7 +282,11 @@ def test_registered_project_runs_on_a_remote_backend(
     res = TestClient(app).post(
         "/runs/",
         headers=JSON,
-        json={"project_id": str(project.id), "backend_id": str(backend.id)},
+        json={
+            "project_id": str(project.id),
+            "config": "main",
+            "backend_id": str(backend.id),
+        },
     )
 
     assert res.status_code == 201, res.text
@@ -302,7 +311,11 @@ def test_registered_project_still_honours_the_backend_allowlist(
     res = TestClient(app).post(
         "/runs/",
         headers=JSON,
-        json={"project_id": str(project.id), "backend_id": str(backend.id)},
+        json={
+            "project_id": str(project.id),
+            "config": "main",
+            "backend_id": str(backend.id),
+        },
     )
 
     assert res.status_code == 403
@@ -319,7 +332,7 @@ def test_registered_project_with_a_vanished_directory_is_409(
     shutil.rmtree(repo)
 
     res = TestClient(app).post(
-        "/runs/", headers=JSON, json={"project_id": str(project.id)}
+        "/runs/", headers=JSON, json={"project_id": str(project.id), "config": "main"}
     )
 
     assert res.status_code == 409

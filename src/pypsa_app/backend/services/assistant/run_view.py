@@ -15,6 +15,7 @@ from pypsa_app.backend.services.assistant.results import (
 )
 from pypsa_app.backend.services.runs import logs, storage
 from pypsa_app.backend.services.runs.failures import status_failed_jobs
+from pypsa_app.backend.workdir.paths import run_configfile
 
 RECENT_JOBS = 10
 LOG_TAIL_WINDOW_BYTES = 64 * 1024
@@ -96,7 +97,8 @@ def build_run_view(
         run_id=run.id,
         status=run.status,
         cancelling=run.cancelling,
-        configfile=run.configfile,
+        config=run.configfile,
+        configfile=run_configfile(run.id),
         exit_code=run.exit_code,
         jobs_finished=run.jobs_finished,
         total_job_count=run.total_job_count,

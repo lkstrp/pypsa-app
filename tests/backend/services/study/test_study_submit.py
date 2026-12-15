@@ -23,6 +23,7 @@ from pypsa_app.backend.errors import (
 from pypsa_app.backend.models import (
     AgentMonitor,
     AgentSession,
+    ConfigRevision,
     MonitorKind,
     MonitorState,
     Project,
@@ -36,6 +37,10 @@ from pypsa_app.backend.models import (
 )
 from pypsa_app.backend.schemas.study import BundleReview, ReviewFinding
 from pypsa_app.backend.services.assistant.turn_actions import submit_session_bundle
+from pypsa_app.backend.services.configs.resolve import (
+    resolve_revision,
+    revision_overlay,
+)
 from pypsa_app.backend.services.projects import publish as hub
 from pypsa_app.backend.services.runs.dispatch import RunCreateParams, dispatch_run
 from pypsa_app.backend.services.study.lifecycle import open_study_of
@@ -45,11 +50,13 @@ from pypsa_app.backend.workdir.paths import (
     WorkflowNotReadyError,
     has_workflow,
     project_dir,
-    study_run_config_file,
-    study_run_configfile,
+    run_configfile,
 )
+from pypsa_app.worker.jobs.run import RunSpec, write_run_config
 from tests.support.agent_monitors import add_run
+from tests.support.configs import add_config
 from tests.support.fakes.compute import FakeComputeBackend, install_fake_backend
+from tests.support.git import git
 from tests.support.hubstore import hub_bucket
 from tests.support.knowledge import FIXTURE_TREE
 from tests.support.settings import settings_override
@@ -172,10 +179,7 @@ async def test_submit_dispatches_a_run_with_the_folded_config(
     assert submitted.ordinal == 1
     assert run.study_id == study.id
     assert run.agent_session_id == session.id
-    assert run.configfile == study_run_configfile(session.id, run.id)
-    assert run.configfile == (
-        f".pypsa-app/sessions/{session.id}/runs/{run.id}/config.yaml"
-    )
+    assert run.configfile == f"study-{str(session.id)[:8]}"
     assert run.snakemake_args == [
         COMPOSED_TARGET,
         RENDERED_TARGET,
@@ -189,12 +193,16 @@ async def test_submit_dispatches_a_run_with_the_folded_config(
         "availability_rasters",
     ]
 
-    on_disk = study_run_config_file(project, session.id, run.id)
-    assert on_disk == project_dir(project) / run.configfile
-    cfg = yaml.safe_load(on_disk.read_text())
+    revision = db.get(ConfigRevision, run.config_revision_id)
+    assert revision is not None
+    assert {e["path"] for e in revision.change_set} >= {
+        "renewable.onwind.capacity_per_sqkm",
+        "solving.solver.name",
+    }
+    assert {e["author_kind"] for e in revision.change_set} == {"assistant"}
+    cfg = resolve_revision(db, revision).resolved
     assert cfg["renewable"]["onwind"]["capacity_per_sqkm"] == 4.0
     assert cfg["solving"]["solver"]["name"] == "highs"
-    assert run.config_snapshot == submitted.spec.config_text
 
 
 async def test_a_config_change_wins_over_the_profiles_base_config(
@@ -219,6 +227,27 @@ async def test_a_config_change_wins_over_the_profiles_base_config(
     assert cfg["solving"]["solver"]["name"] == "cbc"
     assert cfg["solving"]["solver"]["options"] == "highs-default"
     assert cfg["renewable"]["onwind"]["capacity_per_sqkm"] == 4.0
+
+
+async def test_the_run_config_leaves_the_installed_config_in_effect(
+    db: Session, tmp_path: Path, pixi: None
+) -> None:
+    user, project, session, _ = _study(db, tmp_path)
+    (Path(project.path) / "config" / "config.yaml").write_text("run:\n  name: foo\n")
+
+    submitted = await submit_bundle(
+        db,
+        editor_access(project, user),
+        session,
+        backend=add_backend(db).name,
+        require_review=False,
+    )
+
+    # Targets render against the installed file, and the run's configfile keeps
+    # out of its way, so Snakemake produces what the targets name.
+    assert "results/foo/networks/solved_2050.nc" in submitted.run.snakemake_args
+    revision = db.get(ConfigRevision, submitted.run.config_revision_id)
+    assert "run" not in revision_overlay(db, revision)
 
 
 async def test_the_study_run_row_carries_the_snapshot_verify_and_trigger(
@@ -378,6 +407,26 @@ async def test_a_publish_pending_project_leaves_nothing_behind(
     _assert_nothing_submitted(db, project, session)
 
 
+def _worker_config(project: Project, run: Run) -> dict[str, Any]:
+    """What the run job writes as the run's configfile into the workdir it runs in."""
+    write_run_config(
+        RunSpec(
+            run_id=run.id,
+            project_id=project.id,
+            backend_id=run.backend_id,
+            backend_name="b",
+            workdir=project_dir(project),
+            in_place=False,
+            workflow_url=run.workflow,
+            configfile=run_configfile(run.id),
+            snakemake_args=None,
+            keep=[],
+            config_revision_id=run.config_revision_id,
+        )
+    )
+    return yaml.safe_load((project_dir(project) / run_configfile(run.id)).read_text())
+
+
 def _assert_nothing_submitted(
     db: Session, project: Project, session: AgentSession
 ) -> None:
@@ -393,7 +442,7 @@ async def test_a_cold_provisioned_workdir_is_restored_before_it_submits(
     user, project, session, _ = _study(db, tmp_path)
     checkout = Path(project.path)
     project.path = None
-    project.workflow_sha = "a" * 40
+    project.workflow_sha = git("rev-parse", "HEAD", cwd=checkout)
     db.commit()
     shutil.copytree(checkout, project_dir(project))
     for _ in hub_bucket(monkeypatch):
@@ -413,17 +462,20 @@ async def test_a_cold_provisioned_workdir_is_restored_before_it_submits(
         )
 
         assert submitted.run.workflow == project.workflow_url
-        assert (project_dir(project) / submitted.run.configfile).is_file()
+        assert has_workflow(project)
+        assert _worker_config(project, submitted.run)["renewable"] == {
+            "onwind": {"capacity_per_sqkm": 4.0}
+        }
 
 
-async def test_a_local_study_on_a_lazily_restored_workdir_keeps_its_config(
+async def test_a_local_study_on_a_lazily_restored_workdir_writes_its_config(
     db: Session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, pixi: None
 ) -> None:
     settings_override(mode="server", store_lazy_min_bytes=100)
     user, project, session, _ = _study(db, tmp_path)
     checkout = Path(project.path)
     project.path = None
-    project.workflow_sha = "a" * 40
+    project.workflow_sha = git("rev-parse", "HEAD", cwd=checkout)
     db.commit()
     shutil.copytree(checkout, project_dir(project))
     put_file(project, "big.nc", b"b" * 500)
@@ -449,7 +501,9 @@ async def test_a_local_study_on_a_lazily_restored_workdir_keeps_its_config(
         hub.ensure_current(project.id, eager=True)
 
         assert big.exists()
-        assert (project_dir(project) / submitted.run.configfile).is_file()
+        assert _worker_config(project, submitted.run)["renewable"] == {
+            "onwind": {"capacity_per_sqkm": 4.0}
+        }
 
 
 async def test_submission_restore_keeps_an_unpublished_edit(
@@ -459,7 +513,7 @@ async def test_submission_restore_keeps_an_unpublished_edit(
     user, project, session, _ = _study(db, tmp_path)
     checkout = Path(project.path)
     project.path = None
-    project.workflow_sha = "a" * 40
+    project.workflow_sha = git("rev-parse", "HEAD", cwd=checkout)
     db.commit()
     shutil.copytree(checkout, project_dir(project))
     put_file(project, "big.nc", b"b" * 500)
@@ -640,7 +694,12 @@ async def test_the_study_run_row_rides_the_runs_own_commit(
         verify=[],
         submitted_at=utcnow(),
     )
-    params = RunCreateParams(workflow=project.path, run_id=run_id, study_run=study_run)
+    params = RunCreateParams(
+        workflow=project.path,
+        config=add_config(db, project, user),
+        run_id=run_id,
+        study_run=study_run,
+    )
 
     run = await dispatch_run(db, access=access, backend=backend, params=params)
 
@@ -675,7 +734,10 @@ async def test_a_failed_dispatch_leaves_neither_the_run_nor_its_row(
             access=editor_access(project, user),
             backend=add_backend(db),
             params=RunCreateParams(
-                workflow=project.path, run_id=run_id, study_run=study_run
+                workflow=project.path,
+                config=add_config(db, project, user),
+                run_id=run_id,
+                study_run=study_run,
             ),
         )
     db.rollback()
@@ -703,9 +765,7 @@ async def test_session_submit_returns_the_run_and_arms_a_monitor(
     )
 
     assert body.name == "bundle-o1"
-    assert body.configfile == (
-        f".pypsa-app/sessions/{session.id}/runs/{body.run_id}/config.yaml"
-    )
+    assert body.configfile == f"study-{str(session.id)[:8]}"
     assert RENDERED_TARGET in body.targets
     assert body.ref == f':run{{id="{body.run_id}"}}'
     with new_session() as fresh:

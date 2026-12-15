@@ -161,7 +161,7 @@ async def test_after_a_halt_ask_is_not_offered(
     async def stream_model(messages, info: AgentInfo):
         infos.append(info)
         if len(messages) == 1:
-            args = json.dumps({"configfile": "config.yaml"})
+            args = json.dumps({"config": "main"})
             yield {0: DeltaToolCall(name="run_config", json_args=args)}
         else:
             yield "Dispatched."
@@ -214,7 +214,7 @@ async def test_ask_in_the_response_of_a_halt_places_no_batch(
 
     async def stream_model(messages, info: AgentInfo):
         if len(messages) == 1:
-            args = json.dumps({"configfile": "config.yaml"})
+            args = json.dumps({"config": "main"})
             yield {
                 0: DeltaToolCall(name="run_config", json_args=args),
                 1: DeltaToolCall(name="ask", json_args=_args("x")),

@@ -11,6 +11,7 @@ from tests.integration.helpers import (
     TERMINAL,
     compose_start,
     compose_stop,
+    ensure_config,
     ensure_workflow,
     get_run,
     list_project_files,
@@ -85,7 +86,7 @@ def test_bucket_outage_leaves_the_run_unpublished_and_blocks_new_runs(
             "/api/v1/runs/",
             json={
                 "project_id": project["id"],
-                "configfile": "config/config.yaml",
+                "config": ensure_config(api, project, "config/config.yaml"),
                 "backend_id": local_backend_id,
             },
         )

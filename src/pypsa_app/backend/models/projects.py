@@ -70,6 +70,9 @@ class Project(Base):
     # Immutable commit the diff story measures against, read from origin/HEAD.
     workflow_sha: Mapped[str | None] = mapped_column(String(40))
 
+    # When the workflow's config file was imported as a config, null before.
+    config_imported_at: Mapped[datetime | None] = mapped_column(TIMESTAMP)
+
     # Latest published snapshot version, null until the first publish.
     snapshot_version: Mapped[int | None] = mapped_column(Integer)
 

@@ -90,7 +90,7 @@ def parse_directive(text: str) -> ToolCall | None:
     `!shell <command>` -> `run_shell`. `!python` (script on the following
     lines) -> `run_python`. `!dryrun <configfile> [<extra arg> ...]` ->
     `dry_run`. `!workflow <url>` -> `clone_workflow`.
-    `!run <configfile> [<backend>]` -> `run_config`, `backend` left out when
+    `!run <config name> [<backend>]` -> `run_config`, `backend` left out when
     not given. `!skill <name>` -> `load_skill`. `!settle <key>` (a mapping of
     `value` and `why` on the following lines) -> `settle_spec`. `!drop <key>`
     -> `drop_spec`. `!bundle` (the bundle on the following lines) ->
@@ -123,8 +123,8 @@ def parse_directive(text: str) -> ToolCall | None:
         )
 
     if first_line.startswith("!run "):
-        configfile, *backend = first_line.removeprefix("!run ").split(maxsplit=1)
-        arguments: dict[str, object] = {"configfile": configfile}
+        config, *backend = first_line.removeprefix("!run ").split(maxsplit=1)
+        arguments: dict[str, object] = {"config": config}
         if backend:
             arguments["backend"] = backend[0]
         return ToolCall(name="run_config", arguments=arguments)

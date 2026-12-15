@@ -120,7 +120,6 @@ def _run_summary_fields(run: Run, role: ProjectRole) -> dict[str, Any]:
             run.status == RunStatus.CANCELLED and run.status_reason == REASON_BUDGET
         ),
         "telemetry_missing": run.telemetry_missing,
-        "has_config_snapshot": run.has_config_snapshot,
         "cancelling": run.cancelling,
         "published": run.published,
     }

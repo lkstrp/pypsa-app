@@ -168,7 +168,7 @@ def _assert_staged_and_run(workdir: Path, remote: Path, argv_log: Path) -> None:
     ]
     flag = argv.index("--configfile")
     assert argv[flag + 1].endswith(f"runs/{staged.parent.name}/config.yaml")
-    folded = next(workdir.glob(".pypsa-app/sessions/*/runs/*/config.yaml"))
+    folded = workdir / f".pypsa-app/run-configs/{staged.parent.name}/config.yaml"
     assert staged.read_text() == folded.read_text()
 
 

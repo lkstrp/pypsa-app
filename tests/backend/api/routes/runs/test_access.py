@@ -14,8 +14,10 @@ from pypsa_app.backend.models import (
     RunStatus,
     UserStatus,
 )
+from pypsa_app.backend.services.configs import resolve
 from pypsa_app.backend.services.runs import storage
 from tests.backend.api.routes.runs.helpers import add_run
+from tests.support.configs import add_run_revision
 from tests.support.users import (
     add_member,
     add_project,
@@ -45,12 +47,13 @@ def test_viewer_reads_the_run(app: FastAPI, db: Session) -> None:
 
 
 def test_viewer_reads_run_jobs_config_logs_and_outputs(
-    app: FastAPI, db: Session
+    app: FastAPI, db: Session, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.setattr(resolve, "show_file", lambda _p, _sha, _path: "a: 1\n")
     owner = add_user(db)
     project = add_project(db, owner)
     run = add_run(db, project)
-    run.config_snapshot = "run:\n  name: test\n"
+    run.config_revision_id = add_run_revision(db, project).id
     db.commit()
     storage.append_console(run.id, "line one\n")
     viewer = add_user(db)

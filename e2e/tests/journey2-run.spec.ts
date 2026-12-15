@@ -13,13 +13,16 @@
  */
 import { expect, type Locator, type Page, test } from "@playwright/test"
 
-import { cloneFixtureWorkflow } from "../helpers/api"
+import { cloneFixtureWorkflow, ensureConfig } from "../helpers/api"
 
-/** The fixture workflow's happy-path config. `config/fail.yaml` is the other one. */
-const CONFIGFILE = "config/config.yaml"
+/** A project config: its name and the keys it sets. */
+type RunConfig = { name: string; values: Record<string, unknown> }
+
+/** The fixture workflow's happy-path config, as `tests/integration/helpers.py` makes it. */
+const CONFIG: RunConfig = { name: "config", values: { fail: false } }
 
 /** Makes the fixture workflow's `write_output` rule exit 1 on purpose. */
-const FAIL_CONFIGFILE = "config/fail.yaml"
+const FAIL_CONFIG: RunConfig = { name: "fail", values: { fail: true } }
 
 /**
  * How long the run gets to reach a terminal status.
@@ -48,13 +51,13 @@ test.setTimeout(WORKFLOW_TIMEOUT_MS + RUN_TIMEOUT_MS + 2 * 60_000)
 
 /**
  * Make a project (the one-click launcher), clone its workflow and submit
- * a run against `configfile`, all through the API - the storageState cookie
+ * a run from `config`, all through the API - the storageState cookie
  * authorizes both. Returns the project and run id so the caller can hand back
  * to the browser and watch the run itself, in its project's run tab.
  */
 async function launchRun(
   page: Page,
-  configfile: string,
+  config: RunConfig,
 ): Promise<{ projectId: string; runId: string }> {
   await page.goto("/projects")
   // Two Create project buttons exist while the list is empty, so take the first.
@@ -83,9 +86,10 @@ async function launchRun(
   ).toBeTruthy()
 
   // The project already has its workflow, so the run needs only its config and backend.
+  const configName = await ensureConfig(page.request, projectId!, config.name, config.values)
   const runRes = await page.request.post("/api/v1/runs/", {
     headers: json,
-    data: { project_id: projectId, configfile, backend_id: localBackend!.id },
+    data: { project_id: projectId, config: configName, backend_id: localBackend!.id },
   })
   expect(runRes.ok(), await runRes.text()).toBeTruthy()
   const runId = (await runRes.json()).id as string
@@ -118,7 +122,7 @@ async function readStatus(status: Locator): Promise<string> {
 }
 
 test("a run launched from a new project reaches completed", async ({ page }) => {
-  const { projectId, runId } = await launchRun(page, CONFIGFILE)
+  const { projectId, runId } = await launchRun(page, CONFIG)
 
   // The bare project route is the full-width chat now (the overview page is
   // gone), so the run page is reached by its own URL.
@@ -152,7 +156,7 @@ test("a run launched from a new project reaches completed", async ({ page }) => 
 })
 
 test("a failing run names the failing rule on the Overview", async ({ page }) => {
-  const { projectId, runId } = await launchRun(page, FAIL_CONFIGFILE)
+  const { projectId, runId } = await launchRun(page, FAIL_CONFIG)
 
   await page.goto(`/projects/${projectId}/runs/${runId}`)
   await page.getByRole("tab", { name: "Overview" }).click()

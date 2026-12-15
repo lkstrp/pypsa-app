@@ -32,6 +32,7 @@ from pypsa_app.worker.jobs import run as run_job
 from pypsa_app.worker.jobs import settle as settle_job
 from runner.models import JobStatusResponse
 from tests.support.callbacks import RecordingSender
+from tests.support.configs import add_run_revision
 from tests.support.fakes.compute import FakeComputeBackend, install_fake_backend
 from tests.support.git import mark_checkout
 from tests.support.study import study_of
@@ -58,6 +59,7 @@ def _run(db: Session, status: RunStatus, **fields: object) -> Run:
         backend_id=backend.id,
         workflow=WORKFLOW_URL,
         status=status,
+        config_revision_id=add_run_revision(db, project).id,
         **fields,
     )
     db.add(run)

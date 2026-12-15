@@ -203,7 +203,7 @@ def test_run_without_a_workflow_is_rejected(
         "/api/v1/runs/",
         json={
             "project_id": project["id"],
-            "configfile": "config/config.yaml",
+            "config": "main",
             "backend_id": local_backend_id,
         },
     )

@@ -48,7 +48,6 @@ const RUN: RunSummary = {
   created_at: "2026-01-01T00:00:00Z",
   project_id: "A",
   effective_role: "owner",
-  has_config_snapshot: false,
   cancelling: false,
   monitored: false,
   cost: { amount: 0, currency: "EUR", unpriced: [] },

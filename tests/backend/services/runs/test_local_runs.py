@@ -43,6 +43,7 @@ from runner.sitetier import (
     storage_prefix_path,
     tier_root,
 )
+from tests.support.configs import add_config
 from tests.support.events import TS, job_finished, job_info, job_started
 from tests.support.git import git
 from tests.support.jobs import drain_jobs
@@ -82,9 +83,14 @@ def _head_sha(repo: Path) -> str:
 
 
 def _project(db: Session, **kwargs: object) -> Project:
+    """A project, a registered one pinned to its directory's HEAD as registration
+    pins it."""
+    if "path" in kwargs:
+        kwargs.setdefault("workflow_sha", _head_sha(Path(str(kwargs["path"]))))
     project = Project(name=f"p-{uuid.uuid4().hex[:8]}", **kwargs)
     db.add(project)
     db.commit()
+    add_config(db, project)
     return project
 
 
@@ -160,7 +166,9 @@ def test_local_run_completes_end_to_end_through_the_api(
     add_local_backend(app, db)
     client = TestClient(app)
 
-    res = client.post(f"{API}/", headers=JSON, json={"project_id": str(project.id)})
+    res = client.post(
+        f"{API}/", headers=JSON, json={"project_id": str(project.id), "config": "main"}
+    )
     assert res.status_code == 201, res.text
     run_id = uuid.UUID(res.json()["id"])
 
@@ -201,7 +209,9 @@ def test_local_run_env_drops_settings_secrets_and_keeps_proxies(
     add_local_backend(app, db)
     client = TestClient(app)
 
-    res = client.post(f"{API}/", headers=JSON, json={"project_id": str(project.id)})
+    res = client.post(
+        f"{API}/", headers=JSON, json={"project_id": str(project.id), "config": "main"}
+    )
     assert res.status_code == 201, res.text
 
     row = _settled_row(uuid.UUID(res.json()["id"]))
@@ -226,16 +236,13 @@ def test_local_run_gets_cache_flags_and_env_before_configfile(
     write_fake_pixi(pixi_bin, argv_log=argv_log)
     project = _project(db, workflow_url=str(origin_repo))
     _materialize_clone(project, origin_repo)
-    configfile = project_dir(project) / "config" / "test.yaml"
-    configfile.parent.mkdir()
-    configfile.write_text("x: 1\n")
     add_local_backend(app, db)
     client = TestClient(app)
 
     res = client.post(
         f"{API}/",
         headers=JSON,
-        json={"project_id": str(project.id), "configfile": "config/test.yaml"},
+        json={"project_id": str(project.id), "config": "main"},
     )
     assert res.status_code == 201, res.text
 
@@ -279,7 +286,9 @@ def test_registered_project_run_shares_the_app_wide_cache(
     add_local_backend(app, db)
     client = TestClient(app)
 
-    res = client.post(f"{API}/", headers=JSON, json={"project_id": str(project.id)})
+    res = client.post(
+        f"{API}/", headers=JSON, json={"project_id": str(project.id), "config": "main"}
+    )
     assert res.status_code == 201, res.text
 
     row = _settled_row(uuid.UUID(res.json()["id"]))
@@ -305,7 +314,9 @@ def test_local_run_with_an_upstream_gets_its_host_and_no_token(
     add_local_backend(app, db)
     client = TestClient(app)
 
-    res = client.post(f"{API}/", headers=JSON, json={"project_id": str(project.id)})
+    res = client.post(
+        f"{API}/", headers=JSON, json={"project_id": str(project.id), "config": "main"}
+    )
     assert res.status_code == 201, res.text
 
     row = _settled_row(uuid.UUID(res.json()["id"]))
@@ -331,7 +342,9 @@ def test_cancel_kills_the_process_group_and_settles_the_run(
     _materialize_clone(project, origin_repo)
     add_local_backend(app, db)
     client = TestClient(app)
-    res = client.post(f"{API}/", headers=JSON, json={"project_id": str(project.id)})
+    res = client.post(
+        f"{API}/", headers=JSON, json={"project_id": str(project.id), "config": "main"}
+    )
     assert res.status_code == 201, res.text
     run_id = uuid.UUID(res.json()["id"])
 
@@ -359,11 +372,17 @@ def test_registered_project_runs_in_place_and_leaves_workflow_sha_untouched(
     """HEAD moves with the user's own commits, but the registration pin
     (``workflow_sha``) never does."""
     write_fake_pixi(pixi_bin)
-    project = _project(db, path=str(origin_repo), workflow_sha="pinned")
+    project = _project(db, path=str(origin_repo))
+    pin = project.workflow_sha
+    (origin_repo / "notes.md").write_text("a user's own commit\n")
+    git("add", "-A", cwd=origin_repo)
+    git("commit", "-m", "user", cwd=origin_repo)
     add_local_backend(app, db)
     client = TestClient(app)
 
-    res = client.post(f"{API}/", headers=JSON, json={"project_id": str(project.id)})
+    res = client.post(
+        f"{API}/", headers=JSON, json={"project_id": str(project.id), "config": "main"}
+    )
     assert res.status_code == 201, res.text
     run_id = uuid.UUID(res.json()["id"])
 
@@ -371,4 +390,5 @@ def test_registered_project_runs_in_place_and_leaves_workflow_sha_untouched(
     assert row.status is RunStatus.COMPLETED
     assert row.git_sha == _head_sha(origin_repo)
     with new_session() as db2:
-        assert db2.get(Project, project.id).workflow_sha == "pinned"
+        assert db2.get(Project, project.id).workflow_sha == pin
+    assert pin != _head_sha(origin_repo)

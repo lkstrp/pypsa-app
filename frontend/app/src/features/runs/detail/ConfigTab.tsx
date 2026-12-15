@@ -20,11 +20,11 @@ import { ConfigDeviations } from "./ConfigDeviations"
 const runLabel = (r: { workflow: string; id: string }) => `${r.workflow} · ${r.id.slice(0, 8)}`
 
 /**
- * The config file captured when the run was created. Two lenses. The knobs that
- * deviate from stock defaults (the default) and the raw snapshot. Also diffs
- * against another snapshotted run of the same project. A compare run overrides the
+ * The config version the run pinned when it was created. Two lenses. The knobs that
+ * deviate from stock defaults (the default) and the raw config. Also diffs
+ * against another run of the same project. A compare run overrides the
  * lens. Clearing it restores the lens.
- * Runs from before snapshots existed answer 404 and get an empty state instead.
+ * A run without a pinned version answers 404 and gets an empty state instead.
  */
 export function ConfigTab({ runId, projectId }: { runId: string; projectId: string }) {
   return (
@@ -36,10 +36,8 @@ export function ConfigTab({ runId, projectId }: { runId: string; projectId: stri
             <EmptyMedia variant="icon">
               <FileText />
             </EmptyMedia>
-            <EmptyTitle>No config snapshot</EmptyTitle>
-            <EmptyDescription>
-              Runs created before snapshots were introduced don&apos;t have one.
-            </EmptyDescription>
+            <EmptyTitle>No config</EmptyTitle>
+            <EmptyDescription>This run has no pinned config version.</EmptyDescription>
           </EmptyHeader>
         </Empty>
       }
@@ -58,7 +56,7 @@ function ConfigBody({ runId, projectId }: { runId: string; projectId: string }) 
   const deviations = useRunConfigDeviations(runId)
   const { data: runs } = useProjectRuns(projectId, { enabled: runsEnabled })
 
-  const candidates = (runs?.data ?? []).filter((r) => r.has_config_snapshot && r.id !== runId)
+  const candidates = (runs?.data ?? []).filter((r) => r.id !== runId)
   const currentSummary = runs?.data.find((r) => r.id === runId)
   const currentLabel = currentSummary ? runLabel(currentSummary) : `config · ${runId.slice(0, 8)}`
   const comparedSummary = candidates.find((r) => r.id === compareId)

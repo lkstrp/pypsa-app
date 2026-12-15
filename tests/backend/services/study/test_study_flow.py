@@ -8,12 +8,12 @@ from datetime import timedelta
 from typing import TYPE_CHECKING, Any
 
 import pytest
-import yaml
 from sqlalchemy import select
 
 from pypsa_app.backend.errors import ConflictError
 from pypsa_app.backend.models import (
     AgentSession,
+    ConfigRevision,
     RunStatus,
     Study,
     StudyRun,
@@ -25,6 +25,7 @@ from pypsa_app.backend.services.assistant.skills import (
     close_study_for_run,
     record_loads,
 )
+from pypsa_app.backend.services.configs.resolve import resolve_revision
 from pypsa_app.backend.services.runs.status import transition
 from pypsa_app.backend.services.study.edit import (
     check_study,
@@ -35,7 +36,6 @@ from pypsa_app.backend.services.study.gate import gate
 from pypsa_app.backend.services.study.lifecycle import open_study_of
 from pypsa_app.backend.services.study.stage import session_stage
 from pypsa_app.backend.services.study.submit import submit_bundle
-from pypsa_app.backend.workdir.paths import project_dir
 from tests.support.jobs import drain_jobs
 from tests.support.knowledge import FIXTURE_TREE
 from tests.support.networks import stamp_record
@@ -149,11 +149,12 @@ async def test_an_unprofiled_study_walks_from_load_to_close_and_reload(
         db, access, session, backend=add_backend(db).name, require_review=False
     )
     run = submitted.run
-    config = project_dir(project) / run.configfile
-    assert config.name == "config.yaml"
-    assert config.parent.name == str(run.id)
+    revision = db.get(ConfigRevision, run.config_revision_id)
+    assert revision is not None
     assert (
-        yaml.safe_load(config.read_text())["renewable"]["onwind"]["capacity_per_sqkm"]
+        resolve_revision(db, revision).resolved["renewable"]["onwind"][
+            "capacity_per_sqkm"
+        ]
         == bundle_doc()["changes"][0]["value"]
     )
     rows = db.scalars(select(StudyRun)).all()

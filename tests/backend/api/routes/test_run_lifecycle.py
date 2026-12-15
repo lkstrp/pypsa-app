@@ -26,6 +26,7 @@ from pypsa_app.backend.models import (
 )
 from pypsa_app.backend.workdir.paths import project_dir
 from runner.models import JobStatusResponse
+from tests.support.configs import add_config, stub_workflow_files
 from tests.support.fakes.compute import FakeComputeBackend, install_fake_backend
 from tests.support.git import mark_checkout
 from tests.support.jobs import drain_jobs
@@ -56,6 +57,7 @@ def add_pinned_project(db: Session, workflow_url: str) -> Project:
     db.add(project)
     db.commit()
     mark_checkout(project_dir(project))
+    add_config(db, project)
     return project
 
 
@@ -83,7 +85,9 @@ def add_run(
 
 def test_create_without_any_backend_is_503(app: FastAPI, db: Session) -> None:
     project = add_project(db, admin_user(db))
-    res = TestClient(app).post("/runs/", json={"project_id": str(project.id)})
+    res = TestClient(app).post(
+        "/runs/", json={"project_id": str(project.id), "config": "main"}
+    )
 
     assert res.status_code == 503
 
@@ -96,6 +100,7 @@ def test_create_with_unknown_backend_id_is_403(app: FastAPI, db: Session) -> Non
         "/runs/",
         json={
             "project_id": str(project.id),
+            "config": "main",
             "backend_id": str(uuid.uuid4()),
         },
     )
@@ -110,7 +115,9 @@ def test_create_with_multiple_backends_and_no_id_is_422(
     add_backend(db, "two")
     project = add_project(db, admin_user(db))
 
-    res = TestClient(app).post("/runs/", json={"project_id": str(project.id)})
+    res = TestClient(app).post(
+        "/runs/", json={"project_id": str(project.id), "config": "main"}
+    )
 
     assert res.status_code == 422
 
@@ -121,6 +128,7 @@ def test_create_submits_through_the_mocked_client(
     """The route only inserts the QUEUED row and its job, and the backend is reached
     once a worker executes the job.
     """
+    stub_workflow_files(monkeypatch)
     backend = add_backend(db, type_=BackendType.LOCAL)
     project = add_pinned_project(db, "https://github.com/PyPSA/pypsa-eur")
     client = FakeComputeBackend(
@@ -132,6 +140,7 @@ def test_create_submits_through_the_mocked_client(
         "/runs/",
         json={
             "project_id": str(project.id),
+            "config": "main",
             "backend_id": str(backend.id),
         },
     )

@@ -23,6 +23,7 @@ from tests.integration.helpers import (
     assert_stored_in_tier,
     cache_outcome,
     create_session,
+    ensure_config,
     ensure_workflow,
     list_project_files,
     poll_run,
@@ -329,11 +330,10 @@ def test_a_chat_dispatched_run_naming_slurm_completes_on_it(
 ) -> None:
     """The assistant's `run_config` names the backend, the app resolves it."""
     ensure_workflow(api, project)
+    config = ensure_config(api, project, "config/config.yaml")
     session = create_session(api, project["id"])
 
-    turn = run_turn(
-        api, session["id"], "!run config/config.yaml slurm", timeout=TOOL_TIMEOUT
-    )
+    turn = run_turn(api, session["id"], f"!run {config} slurm", timeout=TOOL_TIMEOUT)
     assert turn.status == "complete", turn
     assert [c["name"] for c in turn.tool_calls] == ["run_config"], turn.tool_calls
     result = tool_result(turn)

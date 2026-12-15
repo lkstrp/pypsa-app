@@ -149,14 +149,48 @@ TERMINAL = {"COMPLETED", "FAILED", "CANCELLED", "CRASHED"}
 RUN_TIMEOUT = 600.0
 
 
+# The fixture workflow's `config/*.yaml` files as the top-level keys they set. The
+# fixture has no default config, so each is a config object made of exactly these.
+FIXTURE_CONFIGS: dict[str, dict[str, Any]] = {
+    "config/config.yaml": {"fail": False},
+    "config/fail.yaml": {"fail": True},
+    "config/network.yaml": {"target": "results/network.nc"},
+    "config/network-probe.yaml": {"target": "results/network-probe.txt"},
+    "config/slow.yaml": {"fail": False, "target": "results/slow.txt"},
+}
+
+
+def ensure_config(api: httpx.Client, project: dict[str, Any], configfile: str) -> str:
+    """The name of the project's config for a fixture config file, made over HTTP
+    on first use."""
+    name = Path(configfile).stem
+    base = f"/api/v1/projects/{project['id']}/configs"
+    listed = api.get(base)
+    assert listed.status_code == 200, listed.text
+    if any(c["name"] == name for c in listed.json()["data"]):
+        return name
+    created = api.post(base, json={"name": name})
+    assert created.status_code == 201, created.text
+    changes = [
+        {"path": key, "op": "set", "value": value}
+        for key, value in FIXTURE_CONFIGS[configfile].items()
+    ]
+    written = api.patch(
+        f"{base}/{created.json()['id']}/draft", json={"changes": changes}
+    )
+    assert written.status_code == 200, written.text
+    return name
+
+
 def submit_run(
     api: httpx.Client,
     project: dict[str, Any],
     backend_id: str,
     configfile: str,
 ) -> dict[str, Any]:
-    """Submit a run of the fixture workflow and return the created run.
+    """Submit a run of the fixture workflow from its config and return the run.
 
+    `configfile` names a fixture `config/*.yaml`, made a config object first.
     No `workflow` here, the project's checkout already carries it, so
     `ensure_workflow` must have run first.
     """
@@ -164,7 +198,7 @@ def submit_run(
         "/api/v1/runs/",
         json={
             "project_id": project["id"],
-            "configfile": configfile,
+            "config": ensure_config(api, project, configfile),
             "backend_id": backend_id,
         },
     )
@@ -203,7 +237,7 @@ def submit_run_once_published(
     """`submit_run`, retried while an earlier run's publish is pending (409)."""
     body = {
         "project_id": project["id"],
-        "configfile": configfile,
+        "config": ensure_config(api, project, configfile),
         "backend_id": backend_id,
     }
 

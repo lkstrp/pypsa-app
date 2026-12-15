@@ -159,8 +159,17 @@ A run's console log (`GET /runs/{id}/logs`) and `networks/export` stay on the ap
 ## App-owned state
 
 App-owned state lives in a git-excluded `.pypsa-app/` inside the workdir, holding `project.json`,
-per-run config files and the runner's per-run control files. Dot-prefixed paths never surface through the API. The database holds
+per-run config files (`run-configs/<run_id>/config.yaml`) and the runner's per-run control files. Dot-prefixed paths never surface through the API. The database holds
 every other fact the app coordinates on.
+
+## Config import
+
+When a project's workflow is cloned, the config file the workflow manifest names (for PyPSA-Eur
+`config/config.yaml`), if present, is imported once as a config named after the file. It is based on
+the workflow default and holds only the leaves that differ from it. `Project.config_imported_at`
+makes it one-time, and registering a local directory never imports. After that the app never reads
+or writes that file; runs take their config from config objects (see [runs.md](runs.md#configs)).
+Snakemake itself still loads an untracked `config/config.yaml` underneath a run's config.
 
 ## Charts
 

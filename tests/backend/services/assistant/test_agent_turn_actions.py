@@ -31,8 +31,10 @@ from pypsa_app.backend.services.assistant import turn_actions
 from pypsa_app.backend.services.reports import document
 from pypsa_app.backend.services.runs import callback
 from pypsa_app.backend.services.study.submit import Submitted
+from pypsa_app.backend.workdir.paths import run_configfile
 from tests.support.agent_monitors import add_run, add_session
 from tests.support.callbacks import RecordingSender
+from tests.support.configs import add_config
 from tests.support.settings import settings_override
 from tests.support.users import add_project, add_user, editor_access
 
@@ -123,7 +125,7 @@ def test_run_view_reads_the_row_and_allows_a_viewer(
         project=turn.project,
         status=RunStatus.RUNNING,
         exit_code=None,
-        configfile="config/a.yaml",
+        configfile="main",
     )
 
     view = turn_actions.session_run_view(
@@ -132,7 +134,8 @@ def test_run_view_reads_the_row_and_allows_a_viewer(
 
     assert view.run_id == run.id
     assert view.status == "RUNNING"
-    assert view.configfile == "config/a.yaml"
+    assert view.config == "main"
+    assert view.configfile == run_configfile(run.id)
     assert view.cancelling is False
 
 
@@ -352,6 +355,7 @@ async def test_start_run_dispatches_in_the_project_and_arms_its_monitor(
         targets.append((access.user, access.project, backend_name))
         return "backend-row", "workflow-url"
 
+    config = add_config(engine_db, turn.project, turn.user, name="a")
     captured: list[Any] = []
 
     async def dispatch(db, *, access, backend, params):
@@ -365,7 +369,7 @@ async def test_start_run_dispatches_in_the_project_and_arms_its_monitor(
         engine_db,
         turn.access,
         turn.session,
-        configfile="config/a.yaml",
+        config="a",
         targets=["results/n.nc"],
         snakemake_args=["--cores", "4"],
         backend="zecm",
@@ -375,14 +379,15 @@ async def test_start_run_dispatches_in_the_project_and_arms_its_monitor(
     ((access, backend, run_params),) = captured
     assert (access, backend) == (turn.access, "backend-row")
     assert run_params.workflow == "workflow-url"
-    assert run_params.configfile == "config/a.yaml"
+    assert run_params.config == config
+    assert run_params.author_kind == "assistant"
     assert run_params.snakemake_args == ["--cores", "4", "--", "results/n.nc"]
     assert run_params.agent_session_id == turn.session.id
     (monitor,) = _monitors(engine_db, turn)
     assert (response.run_id, response.status, response.name) == (
         run_id,
         RunStatus.QUEUED,
-        "config/a.yaml",
+        "a",
     )
     assert response.monitor_id == monitor.id
     assert (monitor.kind, monitor.subject_id) == (MonitorKind.RUN, run_id)
@@ -391,6 +396,7 @@ async def test_start_run_dispatches_in_the_project_and_arms_its_monitor(
 async def test_start_run_without_targets_or_args_passes_none(
     engine_db: Session, turn: _Turn, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    add_config(engine_db, turn.project, turn.user, name="a")
     captured: list[Any] = []
 
     async def dispatch(db, *, access, backend, params):
@@ -404,7 +410,7 @@ async def test_start_run_without_targets_or_args_passes_none(
         engine_db,
         turn.access,
         turn.session,
-        configfile="a.yaml",
+        config="a",
         targets=None,
         snakemake_args=None,
         backend=None,
@@ -419,7 +425,7 @@ async def test_start_run_refuses_a_viewer(engine_db: Session, turn: _Turn) -> No
             engine_db,
             turn.viewer,
             turn.session,
-            configfile="a.yaml",
+            config="a",
             targets=None,
             snakemake_args=None,
             backend=None,
@@ -619,16 +625,16 @@ def test_arm_monitor_refuses_a_timeout_out_of_range(
     assert _monitors(engine_db, turn) == []
 
 
-@pytest.mark.parametrize("configfile", ["", "x" * 513])
-async def test_start_run_refuses_a_configfile_out_of_range(
-    engine_db: Session, turn: _Turn, configfile: str
+@pytest.mark.parametrize("config", ["", "x" * 513])
+async def test_start_run_refuses_a_config_ref_out_of_range(
+    engine_db: Session, turn: _Turn, config: str
 ) -> None:
-    with pytest.raises(UnprocessableError, match="configfile"):
+    with pytest.raises(UnprocessableError, match="config"):
         await turn_actions.start_session_run(
             engine_db,
             turn.access,
             turn.session,
-            configfile=configfile,
+            config=config,
             targets=None,
             snakemake_args=None,
             backend=None,

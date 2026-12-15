@@ -18,6 +18,7 @@ from pypsa_app.backend.models import (
 from pypsa_app.backend.services.runs import control
 from pypsa_app.backend.workdir.paths import project_dir
 from pypsa_app.worker.jobs.run import execute_run
+from tests.support.configs import add_run_revision
 from tests.support.fakes.compute import (
     FakeComputeBackend,
 )
@@ -66,6 +67,9 @@ def _queued_run(
         backend_id=backend.id,
         workflow=kwargs.pop("workflow", WORKFLOW_URL),
         status=RunStatus.QUEUED,
+        config_revision_id=kwargs.pop(
+            "config_revision_id", add_run_revision(db, project).id
+        ),
         **kwargs,
     )
     db.add(run)
@@ -152,6 +156,9 @@ def _running_run(
         backend_id=backend.id,
         workflow=kwargs.pop("workflow", WORKFLOW_URL),
         status=RunStatus.RUNNING,
+        config_revision_id=kwargs.pop(
+            "config_revision_id", add_run_revision(db, project).id
+        ),
         **kwargs,
     )
     db.add(run)

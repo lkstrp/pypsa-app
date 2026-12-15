@@ -1,8 +1,8 @@
 """initial schema
 
-Revision ID: 0095
+Revision ID: 0096
 Revises:
-Create Date: 2026-12-14 19:20:12.715841
+Create Date: 2026-12-15 13:49:39.977939
 
 """
 
@@ -13,7 +13,7 @@ import sqlalchemy as sa
 
 
 # revision identifiers, used by Alembic.
-revision: str = "0095"
+revision: str = "0096"
 down_revision: str | Sequence[str] | None = None
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
@@ -163,6 +163,7 @@ def upgrade() -> None:
         sa.Column("workflow_ref", sa.Text(), nullable=True),
         sa.Column("workflow_error", sa.Text(), nullable=True),
         sa.Column("workflow_sha", sa.String(length=40), nullable=True),
+        sa.Column("config_imported_at", sa.TIMESTAMP(), nullable=True),
         sa.Column("snapshot_version", sa.Integer(), nullable=True),
         sa.Column(
             "instance_visible", sa.Boolean(), server_default=sa.false(), nullable=False
@@ -352,6 +353,46 @@ def upgrade() -> None:
         sa.ForeignKeyConstraint(["user_id"], ["users.id"], ondelete="CASCADE"),
         sa.PrimaryKeyConstraint("user_id", "backend_id"),
     )
+    op.create_table(
+        "configs",
+        sa.Column("id", sa.Uuid(), nullable=False),
+        sa.Column("project_id", sa.Uuid(), nullable=False),
+        sa.Column("name", sa.String(length=255), nullable=False),
+        sa.Column("based_on_config_id", sa.Uuid(), nullable=True),
+        sa.Column("draft", sa.JSON(), nullable=False),
+        sa.Column("draft_version", sa.Integer(), nullable=False),
+        sa.Column("created_by", sa.Uuid(), nullable=True),
+        sa.Column(
+            "created_at",
+            sa.TIMESTAMP(),
+            server_default=sa.text("(CURRENT_TIMESTAMP)"),
+            nullable=False,
+        ),
+        sa.Column(
+            "updated_at",
+            sa.TIMESTAMP(),
+            server_default=sa.text("(CURRENT_TIMESTAMP)"),
+            nullable=False,
+        ),
+        sa.ForeignKeyConstraint(
+            ["based_on_config_id"],
+            ["configs.id"],
+        ),
+        sa.ForeignKeyConstraint(["created_by"], ["users.id"], ondelete="SET NULL"),
+        sa.ForeignKeyConstraint(["project_id"], ["projects.id"], ondelete="CASCADE"),
+        sa.PrimaryKeyConstraint("id"),
+        sa.UniqueConstraint("project_id", "name"),
+    )
+    with op.batch_alter_table("configs", schema=None) as batch_op:
+        batch_op.create_index(
+            batch_op.f("ix_configs_based_on_config_id"),
+            ["based_on_config_id"],
+            unique=False,
+        )
+        batch_op.create_index(
+            batch_op.f("ix_configs_project_id"), ["project_id"], unique=False
+        )
+
     op.create_table(
         "federated_identities",
         sa.Column("id", sa.Uuid(), nullable=False),
@@ -696,6 +737,42 @@ def upgrade() -> None:
         )
 
     op.create_table(
+        "config_revisions",
+        sa.Column("id", sa.Uuid(), nullable=False),
+        sa.Column("config_id", sa.Uuid(), nullable=False),
+        sa.Column("number", sa.Integer(), nullable=False),
+        sa.Column("change_set", sa.JSON(), nullable=False),
+        sa.Column("note", sa.Text(), nullable=True),
+        sa.Column("base_revision_id", sa.Uuid(), nullable=True),
+        sa.Column("workflow_sha", sa.String(length=40), nullable=False),
+        sa.Column("created_by", sa.Uuid(), nullable=True),
+        sa.Column("created_by_kind", sa.String(length=16), nullable=False),
+        sa.Column(
+            "created_at",
+            sa.TIMESTAMP(),
+            server_default=sa.text("(CURRENT_TIMESTAMP)"),
+            nullable=False,
+        ),
+        sa.ForeignKeyConstraint(
+            ["base_revision_id"],
+            ["config_revisions.id"],
+        ),
+        sa.ForeignKeyConstraint(["config_id"], ["configs.id"], ondelete="CASCADE"),
+        sa.ForeignKeyConstraint(["created_by"], ["users.id"], ondelete="SET NULL"),
+        sa.PrimaryKeyConstraint("id"),
+        sa.UniqueConstraint("config_id", "number"),
+    )
+    with op.batch_alter_table("config_revisions", schema=None) as batch_op:
+        batch_op.create_index(
+            batch_op.f("ix_config_revisions_base_revision_id"),
+            ["base_revision_id"],
+            unique=False,
+        )
+        batch_op.create_index(
+            batch_op.f("ix_config_revisions_config_id"), ["config_id"], unique=False
+        )
+
+    op.create_table(
         "studies",
         sa.Column("id", sa.Uuid(), nullable=False),
         sa.Column("project_id", sa.Uuid(), nullable=False),
@@ -836,7 +913,7 @@ def upgrade() -> None:
         sa.Column("configfile", sa.String(length=512), nullable=True),
         sa.Column("snakemake_args", sa.JSON(), nullable=True),
         sa.Column("keep", sa.JSON(), nullable=True),
-        sa.Column("config_snapshot", sa.Text(), nullable=True),
+        sa.Column("config_revision_id", sa.Uuid(), nullable=True),
         sa.Column("callback_url", sa.String(length=512), nullable=True),
         sa.Column("store_token_hash", sa.String(length=64), nullable=True),
         sa.Column("log_hash", sa.String(length=64), nullable=True),
@@ -877,6 +954,10 @@ def upgrade() -> None:
         sa.ForeignKeyConstraint(
             ["backend_id"], ["compute_backends.id"], ondelete="SET NULL"
         ),
+        sa.ForeignKeyConstraint(
+            ["config_revision_id"],
+            ["config_revisions.id"],
+        ),
         sa.ForeignKeyConstraint(["project_id"], ["projects.id"], ondelete="CASCADE"),
         sa.ForeignKeyConstraint(["study_id"], ["studies.id"], ondelete="SET NULL"),
         sa.ForeignKeyConstraint(["user_id"], ["users.id"], ondelete="SET NULL"),
@@ -889,6 +970,11 @@ def upgrade() -> None:
         )
         batch_op.create_index(
             batch_op.f("ix_runs_backend_id"), ["backend_id"], unique=False
+        )
+        batch_op.create_index(
+            batch_op.f("ix_runs_config_revision_id"),
+            ["config_revision_id"],
+            unique=False,
         )
         batch_op.create_index(
             batch_op.f("ix_runs_project_id"), ["project_id"], unique=False

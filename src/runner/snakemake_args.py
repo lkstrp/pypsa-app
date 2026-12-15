@@ -37,6 +37,7 @@ _OWNERS = {
     "--workflow-profile": "set by the compute backend",
     "--executor": "set by the compute backend",
     "--configfile": "set by the run request",
+    "--config": "set by the run's config",
     "--logger": "owned by the runner",
 }
 RESERVED_FLAGS: tuple[str, ...] = tuple(_OWNERS)

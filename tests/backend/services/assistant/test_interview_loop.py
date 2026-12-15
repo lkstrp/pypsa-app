@@ -141,7 +141,10 @@ def _add_backend(db: Session) -> ComputeBackendRow:
 def _registered_project(
     db: Session, user: User, repo: Path
 ) -> tuple[Project, AgentSession]:
-    project = Project(name="p", path=str(repo))
+    head = subprocess.run(
+        ["git", "rev-parse", "HEAD"], cwd=repo, capture_output=True, text=True
+    )
+    project = Project(name="p", path=str(repo), workflow_sha=head.stdout.strip())
     project.members.append(ProjectMember(user_id=user.id, role=ProjectRole.OWNER))
     db.add(project)
     db.flush()

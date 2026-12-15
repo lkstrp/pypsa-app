@@ -145,7 +145,7 @@ async def test_halt_strips_the_load_tool_too(monkeypatch: pytest.MonkeyPatch) ->
     async def stream_model(messages, info: AgentInfo):
         infos.append(info)
         if len(messages) == 1:
-            args = json.dumps({"configfile": "config.yaml"})
+            args = json.dumps({"config": "main"})
             yield {0: DeltaToolCall(name="run_config", json_args=args)}
         else:
             yield "Dispatched."

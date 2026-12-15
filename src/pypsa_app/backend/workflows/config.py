@@ -113,3 +113,18 @@ def deep_set(
 def first_present(root: Path, candidates: Sequence[str]) -> str | None:
     """The first candidate (relative string) that is a file under `root`."""
     return next((c for c in candidates if (root / c).is_file()), None)
+
+
+def deep_delete(mapping: dict[Any, Any], dotted: str) -> None:
+    """Remove the leaf at a dotted path, a no-op when any step is absent."""
+    *parents, last = dotted.split(".")
+    node: Any = mapping
+    for part in parents:
+        if not isinstance(node, dict):
+            return
+        key = _dict_key(node, part)
+        if key not in node:
+            return
+        node = node[key]
+    if isinstance(node, dict):
+        node.pop(_dict_key(node, last), None)

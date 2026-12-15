@@ -73,7 +73,7 @@ def _marker(job_id: str = JOB_ID, *, workdir: str = WORKDIR) -> str:
 
 def _write_hub_config(workdir: Path, data: bytes) -> str:
     """Write a session configfile under the hub workdir and return its relative path."""
-    source = ".pypsa-app/sessions/s1/runs/1/config.yaml"
+    source = ".pypsa-app/run-configs/1/config.yaml"
     path = workdir / source
     path.parent.mkdir(parents=True)
     path.write_bytes(data)
@@ -478,7 +478,7 @@ class TestCreate:
                 JOB_ID,
                 JobCreate(
                     workdir_path=str(tmp_path),
-                    configfile=".pypsa-app/sessions/s1/runs/1/config.yaml",
+                    configfile=".pypsa-app/run-configs/1/config.yaml",
                 ),
             )
 
@@ -487,7 +487,7 @@ class TestCreate:
     async def test_undecodable_app_dir_configfile_raises_launch_error(
         self, tmp_path: Path
     ) -> None:
-        """A non-UTF-8 study config is refused, never staged with its bytes
+        """A non-UTF-8 run config is refused, never staged with its bytes
         replaced."""
         transport = FakeTransport(live_on_spawn=True)
         transport.responses["rev-parse HEAD"] = CommandResult(0, "deadbeef\n", "")
@@ -509,7 +509,7 @@ class TestCreate:
         transport = FakeTransport(live_on_spawn=True)
         transport.responses["rev-parse HEAD"] = CommandResult(0, "deadbeef\n", "")
         transport.responses["status --porcelain"] = CommandResult(0, "", "")
-        source = ".pypsa-app/sessions/s1/runs/1/config.yaml"
+        source = ".pypsa-app/run-configs/1/config.yaml"
         (tmp_path / source).mkdir(parents=True)
         backend = ShellBackend(transport, _config())
 
@@ -572,7 +572,7 @@ class TestCreate:
         secret = tmp_path / "outside-secret"
         secret.write_bytes(b"hub-secret\n")
         workdir = tmp_path / "wd"
-        link = workdir / ".pypsa-app" / "sessions" / "s1" / "runs" / "1" / "config.yaml"
+        link = workdir / ".pypsa-app" / "run-configs" / "1" / "config.yaml"
         link.parent.mkdir(parents=True)
         link.symlink_to(secret)
         transport = _git_ok(FakeTransport(live_on_spawn=True))
@@ -583,19 +583,19 @@ class TestCreate:
                 JOB_ID,
                 JobCreate(
                     workdir_path=str(workdir),
-                    configfile=".pypsa-app/sessions/s1/runs/1/config.yaml",
+                    configfile=".pypsa-app/run-configs/1/config.yaml",
                 ),
             )
         assert b"hub-secret\n" not in transport.files.values()
 
     async def test_symlinked_app_dir_parent_is_refused(self, tmp_path: Path) -> None:
-        outside = tmp_path / "outside" / "runs" / "1"
+        outside = tmp_path / "outside" / "1"
         outside.mkdir(parents=True)
         (outside / "config.yaml").write_bytes(b"hub-secret\n")
         workdir = tmp_path / "wd"
-        sessions = workdir / ".pypsa-app" / "sessions"
-        sessions.mkdir(parents=True)
-        (sessions / "s1").symlink_to(tmp_path / "outside")
+        run_configs = workdir / ".pypsa-app"
+        run_configs.mkdir(parents=True)
+        (run_configs / "run-configs").symlink_to(tmp_path / "outside")
         transport = _git_ok(FakeTransport(live_on_spawn=True))
         backend = ShellBackend(transport, _config())
 
@@ -604,7 +604,7 @@ class TestCreate:
                 JOB_ID,
                 JobCreate(
                     workdir_path=str(workdir),
-                    configfile=".pypsa-app/sessions/s1/runs/1/config.yaml",
+                    configfile=".pypsa-app/run-configs/1/config.yaml",
                 ),
             )
         assert b"hub-secret\n" not in transport.files.values()
@@ -612,7 +612,7 @@ class TestCreate:
     def test_a_fifo_configfile_is_refused_without_blocking(
         self, tmp_path: Path
     ) -> None:
-        rel = ".pypsa-app/sessions/s1/runs/r1/config.yaml"
+        rel = ".pypsa-app/run-configs/r1/config.yaml"
         (tmp_path / rel).parent.mkdir(parents=True)
         os.mkfifo(tmp_path / rel)
         result: list[BaseException | bytes] = []

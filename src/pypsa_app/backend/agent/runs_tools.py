@@ -15,6 +15,7 @@ from pypsa_app.backend.schemas.turn import ArmedMonitor, MonitorContext
 from pypsa_app.backend.services import boards
 from pypsa_app.backend.services.assistant import turn_actions
 from pypsa_app.backend.services.assistant.monitors import WORKFLOW_CLONE_NAME
+from pypsa_app.backend.services.assistant.results import ConfigChange
 from pypsa_app.backend.services.assistant.turn_sink import MonitorsChanged
 from runner.snakemake_args import SnakemakeArgsError, parse_client_args
 
@@ -173,31 +174,82 @@ async def clone_workflow(
     return body
 
 
+@effects.tool(toolset, touches=frozenset())
+async def list_configs(ctx: RunContext[TurnDeps]) -> dict[str, Any]:
+    """List the project's configs: name, the config each is based on, and its
+    draft changes (path, op, value). A run_config run and dry_run(config=...) use
+    these, not the YAML in the checkout. A project may have none."""
+    try:
+        listed = await calls.call(
+            ctx.deps,
+            turn_actions.session_configs_view,
+            action="list_configs",
+            write=False,
+        )
+    except CallError as e:
+        return await calls.error_result(ctx.deps, e)
+    return listed.model_dump(mode="json")
+
+
+async def write_config_impl(
+    deps: TurnDeps, config: str, changes: list[ConfigChange]
+) -> dict[str, Any]:
+    """Write `changes` to a config's draft, creating the config when missing."""
+    try:
+        written = await calls.call(
+            deps,
+            lambda db, access: turn_actions.write_session_config(
+                db, access, config=config, changes=changes
+            ),
+            action="write_config",
+        )
+    except CallError as e:
+        return await calls.error_result(deps, e)
+    return written.model_dump(mode="json")
+
+
+@effects.tool(toolset, touches=frozenset({"project-contents"}))
+async def write_config(
+    ctx: RunContext[TurnDeps], config: str, changes: list[ConfigChange]
+) -> dict[str, Any]:
+    """Write changes to a project config's draft; the next run of it picks them up.
+
+    config is a config's name or id. A name no config has creates one, based on
+    the workflow default. Each change is a path (dotted, e.g. `solving.options`),
+    an op ("set" or "unset") and, for set, a value: a scalar, a list or a
+    one-level mapping, so set a deeper path for a deeper value. The last write to
+    a path wins.
+    Returns the config's name, base and draft. Check it with dry_run(config=...).
+    """
+    return await write_config_impl(ctx.deps, config, changes)
+
+
 @effects.tool(
     toolset,
     touches=frozenset({"runs", "session", "project-contents"}),
 )
 async def run_config(
     ctx: RunContext[TurnDeps],
-    configfile: str,
+    config: str,
     backend: str | None = None,
     targets: list[str] | None = None,
     extra_args: list[str] | None = None,
 ) -> dict[str, Any]:
-    """Dispatch a one-off run of a chosen workflow config through the app.
+    """Dispatch a one-off run of a project config through the app.
 
-    Pick configfile from the clone's config files: glob config/ and the root
-    config YAMLs when exec is available, else use a path the user names.
+    config is the name or id of a config in this project. The run pins a
+    version cut from its draft.
     backend is a name from the backends listed in the context. Left out, the
     run uses the default. targets are snakemake targets.
     extra_args are extra snakemake CLI args. Repeated --set-resources,
-    --set-threads, --set-scatter, --set-resource-scopes and --config merge per
+    --set-threads, --set-scatter, --set-resource-scopes merge per
     key, the last value per key wins, and the backend's defaults apply
     underneath. --cores and --jobs tune the run within the backend's
     allocation. Destructive or state-faking flags (--unlock, --delete-*-output,
     --cleanup-*, --touch, --dry-run/-n, --directory) are refused.
-    --profile, --workflow-profile, --executor, --configfile and --logger are
-    set by the app and refused too; pass a config file through configfile.
+    --profile, --workflow-profile, --executor, --config, --configfile and
+    --logger are set by the app and refused too; pass a project config
+    through config.
     Returns a run reference immediately while the run executes in the
     background. Never poll it, the session resumes on its own once the run
     settles.
@@ -213,7 +265,7 @@ async def run_config(
                 db,
                 access,
                 calls.session_of(db, ctx.deps),
-                configfile=configfile,
+                config=config,
                 targets=targets,
                 snakemake_args=extra_args,
                 backend=backend,

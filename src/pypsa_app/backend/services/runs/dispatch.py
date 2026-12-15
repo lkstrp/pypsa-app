@@ -30,6 +30,8 @@ from pypsa_app.backend.models import (
     RunStatus,
 )
 from pypsa_app.backend.services.access.policy import require
+from pypsa_app.backend.services.configs.resolve import resolve_revision
+from pypsa_app.backend.services.configs.service import revision_for_run
 from pypsa_app.backend.services.metering import admit, run_meter
 from pypsa_app.backend.services.projects.publish import ensure_current
 from pypsa_app.backend.services.runs.backends import (
@@ -38,7 +40,6 @@ from pypsa_app.backend.services.runs.backends import (
 )
 from pypsa_app.backend.services.runs.callback import check_callback_domain
 from pypsa_app.backend.services.runs.compute.resolve import resolve_backend
-from pypsa_app.backend.services.runs.config_snapshot import capture_config_snapshot
 from pypsa_app.backend.workdir.paths import WorkflowNotReadyError, has_workflow
 from pypsa_app.backend.workdir.tree import read_workflow_layout
 from runner.snakemake_args import SnakemakeArgsError, parse_client_args
@@ -46,8 +47,9 @@ from runner.snakemake_args import SnakemakeArgsError, parse_client_args
 if TYPE_CHECKING:
     from sqlalchemy.orm import Session
 
-    from pypsa_app.backend.models import StudyRun, User
+    from pypsa_app.backend.models import Config, ConfigRevision, StudyRun, User
     from pypsa_app.backend.services.access.policy import Access
+    from pypsa_app.backend.services.configs.service import AuthorKind
 
 logger = logging.getLogger(__name__)
 
@@ -57,7 +59,8 @@ class RunCreateParams:
     """The run-creation inputs shared by the human and agent creation routes."""
 
     workflow: str
-    configfile: str | None = None
+    config: Config
+    author_kind: AuthorKind = "user"
     snakemake_args: list[str] | None = None
     callback_url: str | None = None
     agent_session_id: uuid.UUID | None = None
@@ -129,7 +132,7 @@ def _insert_run(
     project: Project,
     backend: ComputeBackendRow,
     params: RunCreateParams,
-    config_snapshot: str | None,
+    revision: ConfigRevision,
     keep: list[str],
 ) -> Run:
     """Blocking insert of the QUEUED row and its job, refusing while unpublished under
@@ -147,11 +150,11 @@ def _insert_run(
         user_id=user.id,
         agent_session_id=params.agent_session_id,
         workflow=params.workflow,
-        configfile=params.configfile,
+        configfile=params.config.name,
+        config_revision_id=revision.id,
         snakemake_args=params.snakemake_args,
         keep=keep,
         callback_url=params.callback_url,
-        config_snapshot=config_snapshot,
         status=RunStatus.QUEUED,
         study_id=params.study_run.study_id if params.study_run else None,
     )
@@ -162,6 +165,15 @@ def _insert_run(
     db.commit()
     db.refresh(run, ["backend", "agent_session"])
     return run
+
+
+def _pin_revision(
+    db: Session, access: Access, params: RunCreateParams
+) -> ConfigRevision:
+    """The revision the run pins, cut from the config's draft when it changed."""
+    revision = revision_for_run(db, access, params.config, params.author_kind)
+    resolve_revision(db, revision)
+    return revision
 
 
 async def ensure_workdir(project: Project) -> None:
@@ -198,20 +210,14 @@ async def dispatch_run(
     except SnakemakeArgsError as e:
         raise UnprocessableError(str(e)) from e
     check_callback_domain(params.callback_url)
-    # The layout and config snapshot below read the workdir, which may be cold.
+    # The layout and config resolution below read the workdir, which may be cold.
     await ensure_workdir(project)
     # Read before the row exists, so a malformed file refuses the create.
     layout = await run_in_threadpool(read_workflow_layout, project)
     keep = layout.keep if layout is not None else []
 
-    # Captured at dispatch so the job executes against what the user submitted.
-    config_snapshot = await run_in_threadpool(
-        capture_config_snapshot,
-        project,
-        params.workflow,
-        params.configfile,
-        project.workflow_sha,
-    )
+    # Resolved once so a broken chain or a missing sha refuses before the row exists.
+    revision = await run_in_threadpool(_pin_revision, db, access, params)
 
     run = await run_in_threadpool(
         _insert_run,
@@ -220,7 +226,7 @@ async def dispatch_run(
         project=project,
         backend=backend,
         params=params,
-        config_snapshot=config_snapshot,
+        revision=revision,
         keep=keep,
     )
 

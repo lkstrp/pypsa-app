@@ -103,6 +103,38 @@ export async function cloneFixtureWorkflow(
     .toBe("ready")
 }
 
+/**
+ * The project's config `name`, created with `values` set on first use. A run starts
+ * from a config object, not a file; the clone already imports the checkout's
+ * `config/config.yaml` as `config`.
+ */
+export async function ensureConfig(
+  request: APIRequestContext,
+  projectId: string,
+  name: string,
+  values: Record<string, unknown>,
+): Promise<string> {
+  const json = { Accept: "application/json", "Content-Type": "application/json" }
+  const base = `/api/v1/projects/${projectId}/configs`
+  const listed = await request.get(base, { headers: json })
+  expect(listed.ok(), await listed.text()).toBeTruthy()
+  const configs = (await listed.json()).data as { name: string }[]
+  if (configs.some((c) => c.name === name)) return name
+  const created = await request.post(base, { headers: json, data: { name } })
+  expect(created.status(), await created.text()).toBe(201)
+  const changes = Object.entries(values).map(([key, value]) => ({
+    path: key,
+    op: "set",
+    value,
+  }))
+  const written = await request.patch(`${base}/${(await created.json()).id}/draft`, {
+    headers: json,
+    data: { changes },
+  })
+  expect(written.ok(), await written.text()).toBeTruthy()
+  return name
+}
+
 /** Upload a file into the project workdir through the (unchanged) upload route. Needs a workflow checkout. */
 export async function uploadWorkdirFile(
   request: APIRequestContext,

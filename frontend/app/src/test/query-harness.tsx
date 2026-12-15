@@ -188,7 +188,6 @@ export const RUN: components["schemas"]["RunResponse"] = {
   created_at: "2026-01-01T00:00:00Z",
   project_id: "p1",
   effective_role: "editor",
-  has_config_snapshot: false,
   cancelling: false,
   monitored: false,
   keep: [],

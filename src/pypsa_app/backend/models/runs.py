@@ -241,9 +241,10 @@ class Run(Base):
     snakemake_args: Mapped[Any | None] = mapped_column(JSON)
     # The `keep` patterns of the workflow's workdir-layout.yaml, workdir-relative.
     keep: Mapped[Any | None] = mapped_column(JSON)
-    # Deferred so list queries skip the text, paired with a SQL-computed presence flag.
-    config_snapshot: Mapped[str | None] = mapped_column(Text, deferred=True)
-    has_config_snapshot: Mapped[bool] = column_property(config_snapshot.isnot(None))
+    # The config revision the run was cut from.
+    config_revision_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("config_revisions.id"), index=True
+    )
     # A cancel was requested on the run's open job and the worker has not settled it.
     cancelling: Mapped[bool] = column_property(
         exists().where(

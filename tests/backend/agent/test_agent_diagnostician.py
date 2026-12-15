@@ -12,6 +12,7 @@ from pydantic import ValidationError
 from pydantic_ai.messages import ModelMessage, ToolReturnPart, UserPromptPart
 from pydantic_ai.models.function import AgentInfo, DeltaToolCall, FunctionModel
 from pydantic_ai.models.test import TestModel
+from sqlalchemy import select
 
 from pypsa_app.backend.agent import model as model_module
 from pypsa_app.backend.agent.diagnostician import Diagnosis
@@ -25,6 +26,7 @@ from pypsa_app.backend.agent.subagents import (
 from pypsa_app.backend.agent.tree import TREE
 from pypsa_app.backend.models import (
     AgentSession,
+    Config,
     Project,
     ProjectMember,
     ProjectRole,
@@ -50,6 +52,7 @@ from pypsa_app.backend.services.assistant.turn_sink import (
     ToolResult,
     TurnSignal,
 )
+from pypsa_app.backend.workdir.paths import run_configfile
 from runner.calls.runtime import CallSurface
 from tests.support.agent import (
     EXEC_CONFIG,
@@ -63,6 +66,7 @@ from tests.support.agent import (
 )
 from tests.support.agent_llm import patch_build_model
 from tests.support.agent_services import stub_service
+from tests.support.configs import add_config, add_revision, set_change
 from tests.support.fakes.envs import FakeEnvs
 from tests.support.fakes.executor import RecordingExecutor
 from tests.support.settings import settings_override
@@ -77,7 +81,8 @@ FAILED_RUN = AgentRunStatusResponse(
     run_id=uuid.UUID(RUN_ID),
     status="FAILED",
     cancelling=False,
-    configfile="config/run.yaml",
+    config="main",
+    configfile=run_configfile(uuid.UUID(RUN_ID)),
     error="rule solve failed",
     failed_jobs=[
         RunJobFailure(
@@ -107,12 +112,12 @@ def final_tool(info: AgentInfo, kind: str) -> str:
     return name
 
 
-def seen_configfile(messages: list[ModelMessage]) -> str:
-    """The `configfile` the child read from its get_run_status result."""
+def seen_config(messages: list[ModelMessage]) -> str:
+    """The `config` the child read from its get_run_status result."""
     for m in messages:
         for p in m.parts:
             if isinstance(p, ToolReturnPart) and p.tool_name == "get_run_status":
-                return str(p.content["configfile"])
+                return str(p.content["config"])
     msg = "the child never read get_run_status"
     raise AssertionError(msg)
 
@@ -185,13 +190,12 @@ async def _model(
             }
         elif returns == 1:
             args = {
-                "path": "config/config.yaml",
-                "old_string": "time_limit: 10",
-                "new_string": "time_limit: 100",
+                "config": seen_config(messages),
+                "changes": [{"path": "time_limit", "op": "set", "value": 100}],
             }
-            yield {0: DeltaToolCall(name="edit_file", json_args=json.dumps(args))}
+            yield {0: DeltaToolCall(name="write_config", json_args=json.dumps(args))}
         elif returns == 2:
-            args = {"configfile": seen_configfile(messages)}
+            args = {"config": seen_config(messages)}
             yield {0: DeltaToolCall(name="dry_run", json_args=json.dumps(args))}
         else:
             diagnosis = {
@@ -255,6 +259,9 @@ def _rows(engine_db) -> None:
     project.members.append(ProjectMember(user_id=USER_ID, role=ProjectRole.OWNER))
     engine_db.add(project)
     engine_db.add(AgentSession(id=SESSION_ID, user_id=USER_ID, project_id=PROJECT_ID))
+    engine_db.commit()
+    config = add_config(engine_db, project, name="main")
+    add_revision(engine_db, config, [set_change("time_limit", 10)])
     engine_db.commit()
 
 
@@ -360,13 +367,18 @@ async def test_child_reads_the_failed_jobs_lines_with_job(
     assert SCRIPT.returned is not None
 
 
-async def test_edit_file_writes_through_the_workdir_service(
-    workdir: Path, monkeypatch: pytest.MonkeyPatch
+async def test_write_config_writes_the_runs_config_draft(
+    workdir: Path, engine_db, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    executor = RecordingExecutor()
-    await _run(workdir, executor, monkeypatch)
+    await _run(workdir, RecordingExecutor(), monkeypatch)
 
-    assert (workdir / "config" / "config.yaml").read_text() == "time_limit: 100\n"
+    config = engine_db.scalar(select(Config).where(Config.name == "main"))
+    engine_db.refresh(config)
+    assert [(e["path"], e["op"], e["value"]) for e in config.draft] == [
+        ("time_limit", "set", 100)
+    ]
+    assert {e["author_kind"] for e in config.draft} == {"assistant"}
+    assert (workdir / "config" / "config.yaml").read_text() == "time_limit: 10\n"
 
 
 async def test_dry_run_is_a_dryrun_job_of_snakemake_n(
@@ -385,7 +397,9 @@ async def test_dry_run_is_a_dryrun_job_of_snakemake_n(
         "--no-install",
     ]
     assert argv[5:8] == ["snakemake", "-n", "--configfile"]
-    assert argv[8:] == ["config/run.yaml"]
+    (scratch,) = argv[8:]
+    assert scratch.startswith(".pypsa-app/run-configs/")
+    assert (workdir / scratch).read_text() == "time_limit: 100\n"
     assert job == "dryrun"
 
 
@@ -396,7 +410,7 @@ async def test_child_events_are_tagged_under_the_delegate_call(
 
     call = next(c for c in tool_calls(events) if c.name == "delegate")
     child = [c for c in tool_calls(events) if c.agent == "diagnostician"]
-    assert {c.name for c in child} == {"get_run_status", "edit_file", "dry_run"}
+    assert {c.name for c in child} == {"get_run_status", "write_config", "dry_run"}
     assert all(c.parent_id == call.id for c in child)
 
 
@@ -542,7 +556,7 @@ async def test_the_diagnosticians_own_tools_need_exec(
     )
     offered = {t.name for t in model.last_model_request_parameters.function_tools}
     assert offered == (
-        {"get_run_status", "read_file", "run_shell", "edit_file", "dry_run"}
+        {"get_run_status", "read_file", "run_shell", "write_config", "dry_run"}
         if exec_on
         else set()
     )

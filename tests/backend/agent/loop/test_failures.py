@@ -156,7 +156,7 @@ async def test_run_config_monitor_halts_and_hides_every_tool(
         received_messages.append(list(messages))
         received_info.append(info)
         if len(messages) == 1:
-            args = json.dumps({"configfile": "config.yaml"})
+            args = json.dumps({"config": "main"})
             yield {0: DeltaToolCall(name="run_config", json_args=args)}
         else:
             yield "Dispatched, I'll let you know."

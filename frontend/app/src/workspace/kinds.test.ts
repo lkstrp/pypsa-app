@@ -19,7 +19,6 @@ const run = (status: RunResponse["status"]): RunResponse => ({
   status,
   study_id: null,
   created_at: "2026-01-01T00:00:00Z",
-  has_config_snapshot: false,
   cancelling: false,
   monitored: false,
   keep: [],

@@ -34,7 +34,6 @@ const OTHER_ID = "22222222-2222-2222-2222-222222222222"
 const summary = (over: Partial<typeof RUN> = {}) => ({
   id: OTHER_ID,
   workflow: "pypsa-eur",
-  has_config_snapshot: true,
   ...over,
 })
 
@@ -129,15 +128,15 @@ describe("RunPage config tab", () => {
     expect(await screen.findByTestId("config-file")).toHaveTextContent("co2limit")
   })
 
-  it("shows the empty state for a run without a snapshot", async () => {
+  it("shows the empty state for a run without a pinned config", async () => {
     setup({ runOverrides: { status: "COMPLETED" } })
     await openConfigTab()
 
-    expect(await screen.findByText(/no config snapshot/i)).toBeInTheDocument()
+    expect(await screen.findByText(/no pinned config version/i)).toBeInTheDocument()
     expect(screen.queryByTestId("config-file")).not.toBeInTheDocument()
   })
 
-  it("diffs against another snapshotted run", async () => {
+  it("diffs against another run", async () => {
     setup({
       config: "run:\n  co2limit: 0",
       otherConfigs: { [OTHER_ID]: "run:\n  co2limit: 100" },
@@ -145,14 +144,12 @@ describe("RunPage config tab", () => {
       runsList: [
         summary({ id: RUN_ID }), // the current run, never offered against itself
         summary({ id: OTHER_ID }), // a candidate
-        summary({ id: "33333333-3333-3333-3333-333333333333", has_config_snapshot: false }),
         summary({ id: "44444444-4444-4444-4444-444444444444" }), // another candidate
       ],
     })
     const userEvent = await openConfigTab()
 
-    // Every other snapshotted run of the project is offered, the current run
-    // and the one without a snapshot are not.
+    // Every other run of the project is offered, the current run is not.
     await userEvent.click(await screen.findByRole("combobox", { name: "Compare with another run" }))
     const options = await screen.findAllByRole("option")
     expect(options).toHaveLength(2)

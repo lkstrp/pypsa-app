@@ -150,12 +150,13 @@ that project's workdir. A project needs a workflow before its first run:
 poll `GET /api/v1/projects/{id}/workflow` until its status is `ready`. Key fields:
 
 - `project_id` (required): UUID of the project the run belongs to
-- `configfile`: path to a config file in the workflow repo
+- `config` (required): id or name of one of the project's configs, see [Configs](#configs)
+- `snakemake_args`: extra Snakemake arguments. `--config`, `-C` and `--configfile` are refused (422) for
+  every caller, since the run's config comes only from its config object
 - `backend_id`: UUID of the compute backend (`GET /api/v1/runs/backends` lists them)
 
-A **validation run** is a normal run using `config/test/config.validator.yaml` as the configfile,
-a lightweight pypsa-eur config for quick validation. It is not a special app mode, just a config
-choice.
+A **validation run** is a normal run of a config that picks the workflow's lightweight test settings.
+It is not a special app mode, just a config choice.
 
 In local mode auth is off and no auth header is needed; in server mode log in through
 `POST /api/v1/auth/login` and send the session cookie.
@@ -174,5 +175,61 @@ curl -X POST http://localhost:8000/api/v1/runs/ \
   -H "Accept: application/json" \
   -b cookies.txt \
   -H "Content-Type: application/json" \
-  -d '{"project_id": "<project-uuid>", "configfile": "config/test/config.validator.yaml", "backend_id": "<backend-uuid>"}'
+  -d '{"project_id": "<project-uuid>", "config": "my-config", "backend_id": "<backend-uuid>"}'
 ```
+
+## Configs
+
+A config is a named, per-project set of changes over a base. The base is the workflow's default
+config at the project's pinned workflow sha, or another config of the same project (`based_on`,
+fixed at creation, and the base must already have a saved version). A config holds one mutable
+**draft** and immutable **versions** (revisions). A change either sets a dotted path to a YAML value
+(a list is replaced whole) or unsets it, which returns the path to the base value.
+
+Starting a run saves a version from the draft and pins it on the run, reusing the newest version when
+the draft, base and workflow sha are unchanged. The run's exact config is therefore known and never
+edited afterwards. `GET /runs/{id}/config` returns the full YAML of the pinned version and
+`GET /runs/{id}/config/deviations` lists the leaves that differ from the base it resolves to.
+
+When a project's workflow is cloned, the checkout's config file (for PyPSA-Eur `config/config.yaml`),
+if present, is imported once as a config named after the file. See
+[workdirs.md](workdirs.md#config-import).
+
+All routes sit under `/api/v1/projects/{project_id}/configs`; `{config}` is an id or a name. Reads need
+viewer access, writes editor access. Draft writes are per path, the last write wins, and each records
+whether a user or the assistant wrote it.
+
+```bash
+BASE=http://localhost:8000/api/v1/projects/<project-uuid>/configs
+H='Accept: application/json'
+# create a config on the workflow default, or on another config with "based_on"
+curl -X POST $BASE -H "$H" -b cookies.txt -H "Content-Type: application/json" \
+  -d '{"name": "my-config"}'
+# set and unset paths of the draft as one atomic batch
+curl -X PATCH $BASE/my-config/draft -H "$H" -b cookies.txt -H "Content-Type: application/json" \
+  -d '{"changes": [{"path": "scenario.clusters", "op": "set", "value": [37, 50]},
+                   {"path": "run.name", "op": "unset"}]}'
+# draft, change set with authors, and resolved values
+curl $BASE/my-config -H "$H" -b cookies.txt
+# save the draft as the next version
+curl -X POST $BASE/my-config/revisions -H "$H" -b cookies.txt -H "Content-Type: application/json" \
+  -d '{"note": "more clusters"}'
+curl $BASE/my-config/revisions -H "$H" -b cookies.txt
+curl $BASE/my-config/revisions/1 -H "$H" -b cookies.txt
+# a config based on another needs the base to have a saved version
+curl -X POST $BASE -H "$H" -b cookies.txt -H "Content-Type: application/json" \
+  -d '{"name": "my-variant", "based_on": "my-config"}'
+# rename, list, delete
+curl -X PATCH $BASE/my-config -H "$H" -b cookies.txt -H "Content-Type: application/json" \
+  -d '{"name": "renamed"}'
+curl $BASE -H "$H" -b cookies.txt
+curl -X DELETE $BASE/my-variant -H "$H" -b cookies.txt
+curl -X DELETE $BASE/renamed -H "$H" -b cookies.txt
+```
+
+A `set` change needs a `value` (`null` is a valid value). A config that a run pins, or that another
+config is based on, can't be deleted (409). Paths that are empty or contain empty segments are
+refused (422).
+
+Validation is not part of configs yet: a version is not checked against the workflow's schema, and a
+run starts regardless.
