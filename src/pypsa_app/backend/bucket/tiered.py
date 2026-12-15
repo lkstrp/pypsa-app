@@ -197,6 +197,7 @@ class _FillThread:
             raise
 
     def _run(self) -> None:
+        error: BaseException | None = None
         try:
             written = 0
             for piece in self._store._bucket_pieces(self._digest):  # noqa: SLF001
@@ -217,9 +218,7 @@ class _FillThread:
                 self._done = True
                 self._cond.notify_all()
         except BaseException as e:  # noqa: BLE001
-            with self._cond:
-                self._error = e
-                self._cond.notify_all()
+            error = e
         finally:
             # Each step is guarded so a failed close cannot keep the claim.
             try:
@@ -230,7 +229,15 @@ class _FillThread:
                     with contextlib.suppress(OSError):
                         self._tmp.unlink()
                 finally:
-                    self._fill.close()
+                    try:
+                        self._fill.close()
+                    finally:
+                        # Raised to the follower only once the temp file and
+                        # the claim are gone.
+                        if error is not None:
+                            with self._cond:
+                                self._error = error
+                                self._cond.notify_all()
 
     def _ready(self, pos: int) -> bool:
         return self._error is not None or self._done or self._safe > pos
