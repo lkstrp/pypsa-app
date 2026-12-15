@@ -35,7 +35,10 @@ from pypsa_app.backend.services.runs.status import (
 )
 from pypsa_app.backend.workdir.paths import project_dir
 from pypsa_app.worker.jobs import run as run_job
-from runner.events import SCHEMA_VERSION, JobError
+from runner import control
+from runner.backend import ShellBackend
+from runner.config import RunnerConfig
+from runner.events import SCHEMA_VERSION, JobError, parse_events
 from runner.models import JobStatusResponse, TailResponse
 from tests.support.events import (
     TS,
@@ -50,6 +53,7 @@ from tests.support.fakes.compute import (
     FakeComputeBackend,
     install_fake_backend,
 )
+from tests.support.fakes.transport import FakeTransport
 from tests.support.git import mark_checkout
 from tests.support.settings import settings_override
 from tests.support.timing import fast_timing
@@ -851,3 +855,87 @@ async def test_drain_measures_consumed_bytes_not_characters() -> None:
     assert text == first + second
     assert backend.calls == 2
     assert offset == len(first.encode("utf-8")) + len(second.encode("utf-8"))
+
+
+async def test_drain_applies_an_event_line_over_the_tail_limit() -> None:
+    """A running job's event line longer than one chunk arrives whole, and the
+    events after it are not held back until the run exits."""
+    run_id = uuid.uuid4()
+    workdir, job_id = "/work/project", str(run_id)
+    transport = FakeTransport()
+    transport.mark_running(workdir, job_id)
+    big = job_info(1, shellcmd="x" * (run_job.TAIL_LIMIT + 1000))
+    content = jsonl(big, job_started(1))
+    events_path = control.control_file(workdir, job_id, control.STREAM_FILES["events"])
+    transport.files[str(events_path)] = content.encode()
+    backend = ShellBackend(transport, RunnerConfig())
+    spec = run_job.RunSpec(
+        run_id=run_id,
+        project_id=uuid.uuid4(),
+        backend_id=uuid.uuid4(),
+        backend_name="b",
+        workdir=Path(workdir),
+        in_place=False,
+        workflow_url="https://example.invalid/wf.git",
+        configfile=None,
+        snakemake_args=None,
+        keep=[],
+    )
+
+    text, offset = await run_job._drain(backend, spec, "events", 0)
+
+    assert parse_events(text) == [big, job_started(1)]
+    assert offset == len(content.encode())
+
+
+async def _drain_console(console: bytes, *, running: bool) -> tuple[str, int]:
+    """`_drain` of a job's console through a real `ShellBackend` on a fake transport."""
+    run_id = uuid.uuid4()
+    workdir, job_id = "/work/project", str(run_id)
+    transport = FakeTransport()
+    if running:
+        transport.mark_running(workdir, job_id)
+    else:
+        transport.files[
+            str(control.control_file(workdir, job_id, control.RUN_SCRIPT))
+        ] = b"#!/bin/bash\n"
+        transport.files[
+            str(control.control_file(workdir, job_id, control.EXIT_FILE))
+        ] = b"0"
+    transport.files[str(control.control_file(workdir, job_id, control.CONSOLE_LOG))] = (
+        console
+    )
+    spec = run_job.RunSpec(
+        run_id=run_id,
+        project_id=uuid.uuid4(),
+        backend_id=uuid.uuid4(),
+        backend_name="b",
+        workdir=Path(workdir),
+        in_place=False,
+        workflow_url="https://example.invalid/wf.git",
+        configfile=None,
+        snakemake_args=None,
+        keep=[],
+    )
+    return await run_job._drain(
+        ShellBackend(transport, RunnerConfig()), spec, "console", 0
+    )
+
+
+async def test_drain_reads_an_exited_console_past_a_utf8_boundary_cut() -> None:
+    """A character across the chunk boundary shortens that chunk, not the log."""
+    console = b"a" * (run_job.TAIL_LIMIT - 1) + "€".encode() + b"b" * 200_000
+
+    text, offset = await _drain_console(console, running=False)
+
+    assert text == console.decode()
+    assert offset == len(console)
+
+
+async def test_drain_of_a_running_console_stops_after_its_chunk_budget() -> None:
+    """Steady newline-free output yields the monitor after one bounded drain."""
+    console = b"a" * (run_job.TAIL_LIMIT * (run_job._LIVE_DRAIN_CHUNKS + 4))
+
+    _, offset = await _drain_console(console, running=True)
+
+    assert offset == run_job.TAIL_LIMIT * run_job._LIVE_DRAIN_CHUNKS
