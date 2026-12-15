@@ -246,9 +246,7 @@ def _mark(db: Session, bucket: Bucket, now: datetime, chunked: set[str]) -> set[
     marked.update(h for h in db.scalars(select(Run.log_hash).distinct()) if h)
     marked |= pending_upload_live(db, now)
     for digest in marked & chunked:
-        chunks = bucket.chunk_list(digest)
-        if chunks is not None:
-            marked.update(part.hash for part in chunks.parts)
+        marked.update(part.hash for part in bucket.chunk_parts(digest))
     return marked
 
 
@@ -324,10 +322,7 @@ class _ChunkedParts:
         for o in bucket.list_objects(_CHUNKS):
             if not (d := _digest_of(o.key, _CHUNKS)):
                 continue
-            chunks = bucket.chunk_list(d)
-            parts = frozenset(
-                p.hash for p in (chunks.parts if chunks is not None else ())
-            )
+            parts = frozenset(p.hash for p in bucket.chunk_parts(d))
             self._parts[d] = parts
             self._refs.update(parts)
 
@@ -373,11 +368,11 @@ def _delete_due(
     parts_named = _ChunkedParts(bucket)
     deleted = 0
     for digest in sorted(due):
-        chunks = bucket.chunk_list(digest) if digest in chunk_lists else None
+        parts = bucket.chunk_parts(digest) if digest in chunk_lists else ()
         # A part goes with its chunk list only once it is due itself.
         part_digests = [
             p.hash
-            for p in (chunks.parts if chunks is not None else ())
+            for p in parts
             if p.hash in due
             and not parts_named.named_by_others(digest, p.hash)
             and objects.get(p.hash, horizon) < horizon
@@ -409,15 +404,15 @@ def _delete_due(
             continue
         deleted += 1
         db.execute(delete(StoreGcCandidate).where(StoreGcCandidate.digest == digest))
-        parts = [
+        part_keys = [
             f"{_OBJECTS}{p}"
             for p in part_digests
             if p in locked and not _named(db, p, now)
         ]
-        if parts:
+        if part_keys:
             # Parts go after the chunk list, so a refused delete never strands it.
             try:
-                bucket.delete_keys(parts)
+                bucket.delete_keys(part_keys)
             except BucketUnavailableError:
                 logger.warning("Could not delete the parts of %s", digest)
         db.commit()

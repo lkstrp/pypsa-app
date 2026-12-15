@@ -80,6 +80,10 @@ class Refused(Exception):  # noqa: N818
     """A healthy store refused this request (a 422), so only this output is skipped."""
 
 
+class Corrupt(Refused):
+    """Completion proved a part bad (a 409 `blob_corrupt`) and the hub deleted it."""
+
+
 class BlobMissing(Exception):  # noqa: N818
     """The store holds no blob for the hash (a 404), which is a miss, not an outage."""
 
@@ -100,6 +104,16 @@ def _hostname(host: str) -> str:
 def base_url(host: str) -> str:
     scheme = "http" if _hostname(host) in LOOPBACK_HOSTS else "https"
     return f"{scheme}://{host}/api/v1/store"
+
+
+def _raise_if_corrupt(what: str, payload: bytes) -> None:
+    try:
+        err = json.loads(payload)
+    except ValueError:
+        return
+    if isinstance(err, dict) and err.get("code") == "blob_corrupt":
+        msg = f"{what}: a part is corrupt"
+        raise Corrupt(msg)
 
 
 class _Response:
@@ -167,6 +181,8 @@ class StoreClient:
         if status == HTTPStatus.UNPROCESSABLE_ENTITY and status not in expected:
             msg = f"{method} {url}: refused with status {status}"
             raise Refused(msg)
+        if status == HTTPStatus.CONFLICT and status not in expected:
+            _raise_if_corrupt(f"{method} {url}", payload)
         if status not in expected:
             msg = f"{method} {url}: unexpected status {status}"
             raise Unreachable(msg)
@@ -217,6 +233,13 @@ class StoreClient:
             raise Unreachable(msg) from e
 
     def upload(self, digest: str, size: int, source: Path) -> None:
+        """Make the store hold the blob; a part the hub proved bad is re-sent once."""
+        try:
+            self._upload(digest, size, source)
+        except Corrupt:
+            self._upload(digest, size, source)
+
+    def _upload(self, digest: str, size: int, source: Path) -> None:
         resp = self._request(
             "POST",
             f"{self.base}/uploads",

@@ -7,7 +7,14 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from . import gitbundle
-from .client import EntryRow, FileRow, Header, part_hashes, put_part
+from .client import (
+    BlobCorrupt,
+    EntryRow,
+    FileRow,
+    Header,
+    part_hashes,
+    put_part,
+)
 from .walk import STATE_DIR, Skipped, hash_file, walk
 
 if TYPE_CHECKING:
@@ -78,7 +85,16 @@ def meets_held(path: str, held: Sequence[str]) -> bool:
 
 
 def upload_blob(store: SnapshotStore, digest: str, size: int, source: Path) -> bool:
-    """Make the store hold the blob, True when bytes were sent."""
+    """Make the store hold the blob, True when bytes were sent.
+
+    A part the store proved bad is deleted there, so one retry re-sends just it."""
+    try:
+        return _upload_blob(store, digest, size, source)
+    except BlobCorrupt:
+        return _upload_blob(store, digest, size, source)
+
+
+def _upload_blob(store: SnapshotStore, digest: str, size: int, source: Path) -> bool:
     upload = store.request_upload(digest, size, source=source)
     if upload.state == "present":
         return False

@@ -7,6 +7,9 @@ import os
 import subprocess
 from typing import TYPE_CHECKING
 
+import pytest
+
+from runner.plugin.pypsa_app_snapshot.client import StoreError
 from runner.plugin.pypsa_app_snapshot.publish import Producer, publish
 from tests.support.snapshot_tree import link_tree
 
@@ -80,6 +83,32 @@ def test_a_chunked_blob_is_uploaded_in_parts(
     publish(workdir, tier, store, base=None, producer=PRODUCER)
     assert sha(data) in api.chunks
     assert api.blob_bytes(sha(data)) == data
+
+
+def test_a_corrupt_completion_is_retried_once_with_the_missing_part_only(
+    workdir: Path, tier: Path, store: HttpStore, api: FakeStoreApi
+) -> None:
+    data = b"0123456789abcdefghij"  # 20 bytes over 8-byte parts: 3 parts
+    put(workdir, "big.bin", data)
+    api.corrupt_completions = 1
+
+    publish(workdir, tier, store, base=None, producer=PRODUCER)
+
+    assert len(api.calls("POST", "/api/v1/store/uploads/complete")) == 2
+    assert len(api.calls("PUT", "/s3/")) == 4
+    assert api.blob_bytes(sha(data)) == data
+
+
+def test_two_corrupt_completions_raise_a_store_error(
+    workdir: Path, tier: Path, store: HttpStore, api: FakeStoreApi
+) -> None:
+    put(workdir, "big.bin", b"0123456789abcdefghij")
+    api.corrupt_completions = 2
+
+    with pytest.raises(StoreError):
+        publish(workdir, tier, store, base=None, producer=PRODUCER)
+
+    assert len(api.calls("POST", "/api/v1/store/uploads/complete")) == 2
 
 
 def test_publish_proposes_from_base_without_a_version(

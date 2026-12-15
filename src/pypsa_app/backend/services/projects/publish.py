@@ -22,7 +22,12 @@ from sqlalchemy import and_, or_, select, text, true, update
 from pypsa_app.backend import jobs
 from pypsa_app.backend.bucket import bucket
 from pypsa_app.backend.database import get_engine, new_session
-from pypsa_app.backend.errors import BlobCorruptError, NotFoundError, UnavailableError
+from pypsa_app.backend.errors import (
+    BlobCorruptError,
+    NotFoundError,
+    UnavailableError,
+    UploadPartCorruptError,
+)
 from pypsa_app.backend.models import (
     Job,
     Project,
@@ -74,6 +79,7 @@ from runner.plugin.pypsa_app_snapshot import (
     materialise,
     publish,
 )
+from runner.plugin.pypsa_app_snapshot.client import BlobCorrupt
 from runner.plugin.pypsa_app_snapshot.publish import upload_blob
 from runner.plugin.pypsa_app_snapshot.walk import hash_file, load_state, tier_object
 from runner.sitetier import tier_root
@@ -164,9 +170,12 @@ class HubStore:
         parts: list[str] | None,
     ) -> None:
         with self._db() as db:
-            uploads.complete_upload(
-                db, UploadComplete(hash=hash, size=size, parts=parts)
-            )
+            try:
+                uploads.complete_upload(
+                    db, UploadComplete(hash=hash, size=size, parts=parts)
+                )
+            except UploadPartCorruptError as e:
+                raise BlobCorrupt(str(e)) from e
 
     def publish(
         self,

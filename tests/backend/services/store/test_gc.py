@@ -314,7 +314,8 @@ def test_list_calls_do_not_grow_with_the_number_of_due_digests(
         for i in range(count):
             _blob(bkt, f"due-{count}-{i}".encode())
         bkt.write_chunk_list(
-            hashlib.sha256(b"keep-list").hexdigest(), ChunkList(8, 8, ())
+            hashlib.sha256(b"keep-list").hexdigest(),
+            ChunkList(8, 8, (Part(hashlib.sha256(b"keep-part").hexdigest(), 8),)),
         )
         collect(db, bkt, utcnow())
         real = bkt.list_objects
@@ -331,6 +332,22 @@ def test_list_calls_do_not_grow_with_the_number_of_due_digests(
         return len(calls)
 
     assert _list_calls(2) == _list_calls(8)
+
+
+def test_a_malformed_chunk_list_does_not_stall_the_pass_and_is_collected(
+    db: Session, bkt: Bucket
+) -> None:
+    bad = hashlib.sha256(b"bad-list").hexdigest()
+    bkt.put_bytes(
+        f"chunks/{bad}", json.dumps({"size": 8, "part_size": 8, "parts": []}).encode()
+    )
+    orphan = _blob(bkt, b"orphan-next-to-bad")
+    collect(db, bkt, utcnow())
+
+    collect(db, bkt, utcnow() + LATER)
+
+    assert not _exists(bkt, orphan)
+    assert not bkt.get_bytes(f"chunks/{bad}")
 
 
 def test_a_chunk_list_gone_before_it_is_read_does_not_crash_the_pass(

@@ -34,6 +34,7 @@ __all__ = [
     "UnauthenticatedError",
     "UnavailableError",
     "UnprocessableError",
+    "UploadPartCorruptError",
     "recordstats_status",
 ]
 
@@ -209,12 +210,29 @@ class BlobCorruptError(BadGatewayError):
 
     code = ErrorCode.BLOB_CORRUPT
 
-    def __init__(self, detail: str, digest: str) -> None:
+    def __init__(self, detail: str, digest: str, key: str | None = None) -> None:
         super().__init__(detail)
         self.digest = digest
+        self.key = key
 
     def extras(self) -> dict[str, Any]:
-        return {"digest": self.digest}
+        if self.key is None:
+            return {"digest": self.digest}
+        return {"digest": self.digest, "key": self.key}
+
+
+class UploadPartCorruptError(ConflictError):
+    """A part of a chunked upload does not hash to its name; it was deleted."""
+
+    code = ErrorCode.BLOB_CORRUPT
+
+    def __init__(self, detail: str, digest: str, part: int) -> None:
+        super().__init__(detail)
+        self.digest = digest
+        self.part = part
+
+    def extras(self) -> dict[str, Any]:
+        return {"digest": self.digest, "part": self.part}
 
 
 class PublishPendingError(ConflictError):

@@ -530,6 +530,52 @@ def test_a_cached_output_above_the_part_size_is_published_in_parts(
     assert len(api.calls("PUT", "/s3/")) == puts
 
 
+def test_one_corrupt_completion_is_retried_with_only_the_missing_part(
+    api, tmp_path
+) -> None:
+    api.part_size = 4
+    api.corrupt_completions = 1
+    data = b"0123456789"
+    source = tmp_path / "s"
+    source.write_bytes(data)
+
+    StoreClient(api.host, TOKEN).upload(_digest(data), len(data), source)
+
+    assert len(api.calls("POST", "/api/v1/store/uploads/complete")) == 2
+    assert len(api.calls("PUT", "/s3/")) == 4
+    assert api.blob_bytes(_digest(data)) == data
+
+
+def test_one_corrupt_single_completion_is_retried(api, tmp_path) -> None:
+    api.corrupt_completions = 1
+    source = tmp_path / "s"
+    source.write_bytes(b"payload")
+
+    StoreClient(api.host, TOKEN).upload(_digest(b"payload"), 7, source)
+
+    assert len(api.calls("POST", "/api/v1/store/uploads/complete")) == 2
+    assert api.blob_bytes(_digest(b"payload")) == b"payload"
+
+
+def test_two_corrupt_completions_keep_the_store_local(
+    remote, api, root, tmp_path, run, caplog
+) -> None:
+    api.part_size = 4
+    api.corrupt_completions = 2
+    caplog.set_level(logging.WARNING, logger="test")
+    out = tmp_path / "out.nc"
+    out.write_bytes(b"0123456789")
+
+    _store_remote(remote, api, f"{KEY}.nc", out, run)
+
+    assert len(api.calls("POST", "/api/v1/store/uploads/complete")) == 2
+    assert not api.pointers
+    warnings = [r.getMessage() for r in caplog.records if r.levelno >= logging.WARNING]
+    assert len(warnings) == 1
+    assert out.read_bytes() == b"0123456789"
+    assert _blob(root, b"0123456789").exists()
+
+
 def test_store_of_present_blob_skips_the_put(remote, api, tmp_path, run) -> None:
     api.add_file("other.nc", b"payload")
     out = tmp_path / "out.nc"

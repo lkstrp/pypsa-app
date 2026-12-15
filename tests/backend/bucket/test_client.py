@@ -1,6 +1,7 @@
 """Bucket client against moto, and against Garage where the real backends run."""
 
 import hashlib
+from collections.abc import Iterator
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
@@ -15,6 +16,7 @@ from pypsa_app.backend.bucket.client import (
     ChunkList,
     Part,
 )
+from pypsa_app.backend.errors import BlobCorruptError
 from pypsa_app.backend.settings import Settings
 from tests.support import s3
 from tests.support.bucket import put_chunked
@@ -96,9 +98,11 @@ def test_put_then_head_gives_size(bucket: Bucket) -> None:
 
 
 def test_download(bucket: Bucket, tmp_path: Path) -> None:
-    bucket._client.put_object(Bucket=NAME, Key=f"objects/{DIGEST}", Body=b"hello")
+    bucket._client.put_object(
+        Bucket=NAME, Key=f"objects/{sha(b'hello')}", Body=b"hello"
+    )
     dest = tmp_path / "out"
-    bucket.download(DIGEST, dest)
+    bucket.download(sha(b"hello"), dest)
     assert dest.read_bytes() == b"hello"
 
 
@@ -170,8 +174,8 @@ def test_chunk_list_round_trips(bucket: Bucket) -> None:
 
 
 def test_iter_blob_streams_a_single_object_and_each_part(bucket: Bucket) -> None:
-    bucket.put_bytes(f"objects/{DIGEST}", b"single")
-    assert b"".join(bucket.iter_blob(DIGEST)) == b"single"
+    bucket.put_bytes(f"objects/{sha(b'single')}", b"single")
+    assert b"".join(bucket.iter_blob(sha(b"single"))) == b"single"
     digest = put_chunked(bucket, [b"aaaa", b"bbbb", b"cc"])
     assert b"".join(bucket.iter_blob(digest)) == b"aaaabbbbcc"
 
@@ -181,3 +185,131 @@ def test_download_reassembles_a_chunked_blob(bucket: Bucket, tmp_path: Path) -> 
     dest = tmp_path / "out"
     bucket.download(digest, dest)
     assert dest.read_bytes() == b"aaaabbbbcc"
+
+
+def _keys(bucket: Bucket) -> set[str]:
+    return set(bucket.list_keys(""))
+
+
+def test_a_wrong_single_body_raises_and_is_deleted(
+    bucket: Bucket, tmp_path: Path
+) -> None:
+    digest = sha(b"right")
+    bucket.put_bytes(f"objects/{digest}", b"wrong")
+    with pytest.raises(BlobCorruptError) as caught:
+        list(bucket.iter_blob(digest))
+    assert caught.value.key == f"objects/{digest}"
+    assert caught.value.extras() == {"digest": digest, "key": f"objects/{digest}"}
+    assert bucket.head(digest) is None
+
+    bucket.put_bytes(f"objects/{digest}", b"wrong")
+    with pytest.raises(BlobCorruptError):
+        bucket.download(digest, tmp_path / "out")
+    assert bucket.head(digest) is None
+
+
+def test_a_wrong_part_raises_and_only_it_is_deleted(bucket: Bucket) -> None:
+    digest = put_chunked(bucket, [b"aaaa", b"bbbb", b"cc"])
+    bad = sha(b"bbbb")
+    bucket.put_bytes(f"objects/{bad}", b"bbbX")
+    with pytest.raises(BlobCorruptError) as caught:
+        list(bucket.iter_blob(digest))
+    assert caught.value.key == f"objects/{bad}"
+    assert _keys(bucket) == {
+        f"objects/{sha(b'aaaa')}",
+        f"objects/{sha(b'cc')}",
+        f"chunks/{digest}",
+    }
+
+
+def test_a_part_of_the_wrong_size_raises(bucket: Bucket) -> None:
+    part = Part(sha(b"aaaa"), 3)
+    bucket.put_bytes(f"objects/{part.hash}", b"aaaa")
+    with pytest.raises(BlobCorruptError):
+        list(bucket.iter_part(part))
+    assert bucket.head(part.hash) is None
+
+
+def test_correct_parts_under_a_wrong_chunk_list_fail_the_whole_check(
+    bucket: Bucket,
+) -> None:
+    digest = put_chunked(bucket, [b"aaaa", b"bbbb"])
+    swapped = ChunkList(8, 4, (Part(sha(b"bbbb"), 4), Part(sha(b"aaaa"), 4)))
+    bucket.write_chunk_list(digest, swapped)
+    with pytest.raises(BlobCorruptError) as caught:
+        list(bucket.iter_blob(digest))
+    assert caught.value.key == f"chunks/{digest}"
+    assert bucket.chunk_list(digest) is None
+    assert bucket.head(sha(b"aaaa")) == 4
+
+
+def _drain(pieces: Iterator[bytes], got: list[bytes]) -> None:
+    for piece in pieces:
+        got.append(piece)  # noqa: PERF402
+
+
+def test_the_last_piece_of_a_wrong_single_body_is_never_yielded(
+    bucket: Bucket,
+) -> None:
+    digest = sha(b"right")
+    bucket.put_bytes(f"objects/{digest}", b"wrong")
+    got: list[bytes] = []
+    with pytest.raises(BlobCorruptError):
+        _drain(bucket.iter_blob(digest), got)
+    assert b"wrong" not in got
+
+
+def test_the_last_piece_of_a_wrong_last_part_is_never_yielded(bucket: Bucket) -> None:
+    digest = put_chunked(bucket, [b"aaaa", b"bbbb"])
+    bucket.put_bytes(f"objects/{sha(b'bbbb')}", b"bbbX")
+    got: list[bytes] = []
+    with pytest.raises(BlobCorruptError):
+        _drain(bucket.iter_blob(digest), got)
+    assert b"bbbX" not in got
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        b"not json",
+        b"[]",
+        b'{"size": 1, "part_size": 1}',
+        b'{"size": "1", "part_size": 1, "parts": [{"hash": "a", "size": 1}]}',
+        b'{"size": 1, "part_size": 1, "parts": []}',
+        b'{"size": 5, "part_size": 4, "parts": [{"hash": "a", "size": 4}]}',
+    ],
+)
+def test_a_malformed_chunk_list_raises_without_a_delete(
+    bucket: Bucket, raw: bytes
+) -> None:
+    bucket.put_bytes(f"chunks/{DIGEST}", raw)
+    with pytest.raises(BlobCorruptError):
+        bucket.chunk_list(DIGEST)
+    with pytest.raises(BlobCorruptError):
+        list(bucket.iter_blob(DIGEST))
+    assert bucket.head_blob(DIGEST) is None
+    assert _keys(bucket) == {f"chunks/{DIGEST}"}
+
+
+def test_head_blob_is_none_once_a_part_is_deleted(bucket: Bucket) -> None:
+    digest = put_chunked(bucket, [b"aaaa", b"bbbb", b"aaaa"])
+    assert bucket.head_blob(digest) == 12
+    bucket.delete_keys([f"objects/{sha(b'bbbb')}"])
+    assert bucket.head_blob(digest) is None
+
+
+def test_a_good_blob_round_trips(bucket: Bucket, tmp_path: Path) -> None:
+    bucket.put_bytes(f"objects/{sha(b'single')}", b"single")
+    assert b"".join(bucket.iter_blob(sha(b"single"))) == b"single"
+    bucket.download(sha(b"single"), tmp_path / "s")
+    assert (tmp_path / "s").read_bytes() == b"single"
+    digest = put_chunked(bucket, [b"aaaa", b"bbbb", b"cc"])
+    assert b"".join(bucket.iter_blob(digest)) == b"aaaabbbbcc"
+    part = Part(sha(b"aaaa"), 4)
+    assert b"".join(bucket.iter_part(part)) == b"aaaa"
+
+
+def test_head_blob_is_none_once_a_part_shrinks(bucket: Bucket) -> None:
+    digest = put_chunked(bucket, [b"aaaa", b"bbbb"])
+    bucket.put_bytes(f"objects/{sha(b'bbbb')}", b"bb")
+    assert bucket.head_blob(digest) is None

@@ -5,14 +5,19 @@ of exactly the part size (the last may be shorter), then named by a chunk list
 once the joined parts hash to the blob's sha256.
 """
 
-import hashlib
 import uuid
+from collections.abc import Iterator
 
 from sqlalchemy.orm import Session
 
 from pypsa_app.backend.bucket import require_bucket
 from pypsa_app.backend.bucket.client import Bucket, ChunkList, Part
-from pypsa_app.backend.errors import UnprocessableError
+from pypsa_app.backend.bucket.verify import sha256_of
+from pypsa_app.backend.errors import (
+    BlobCorruptError,
+    UnprocessableError,
+    UploadPartCorruptError,
+)
 from pypsa_app.backend.schemas.store import (
     UploadChunked,
     UploadComplete,
@@ -33,16 +38,21 @@ def _part_count(size: int, part_size: int) -> int:
     return -(-size // part_size)
 
 
-def _joined_digest(bucket: Bucket, parts: list[Part]) -> str:
-    sha = hashlib.sha256()
-    for part in parts:
-        try:
-            for chunk in bucket.iter_blob(part.hash):
-                sha.update(chunk)
-        except FileNotFoundError as exc:
-            msg = "a part left the bucket during completion"
-            raise UnprocessableError(msg) from exc
-    return sha.hexdigest()
+def _joined_digest(bucket: Bucket, digest: str, parts: list[Part]) -> str:
+    """The sha256 of the joined parts, each checked against its own hash."""
+
+    def pieces() -> Iterator[bytes]:
+        for i, part in enumerate(parts):
+            try:
+                yield from bucket.iter_part(part)
+            except FileNotFoundError as exc:
+                msg = f"part {i} left the bucket during completion"
+                raise UnprocessableError(msg) from exc
+            except BlobCorruptError as exc:
+                msg = f"part {i} does not hash to its name and was deleted"
+                raise UploadPartCorruptError(msg, digest, i) from exc
+
+    return sha256_of(pieces())
 
 
 def _check_part_layout(size: int, hashes: list[str]) -> None:
@@ -138,7 +148,7 @@ def _complete_chunked(
         return UploadPresent()
     if existing is not None and is_published(db, digest):
         raise UnprocessableError(_PUBLISHED)
-    if _joined_digest(bucket, parts) != digest:
+    if _joined_digest(bucket, digest, parts) != digest:
         msg = "the parts do not hash to the declared sha256"
         raise UnprocessableError(msg)
     bucket.write_chunk_list(digest, ChunkList(size, part_size, tuple(parts)))

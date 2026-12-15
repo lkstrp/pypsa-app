@@ -1,6 +1,7 @@
 """The store API over moto: pointers, the object redirect, uploads."""
 
 import base64
+import contextlib
 import hashlib
 import json
 import uuid
@@ -10,6 +11,7 @@ from datetime import timedelta
 from urllib.parse import parse_qs, urlsplit
 
 import boto3
+import httpx
 import pytest
 import requests
 from botocore.exceptions import ClientError
@@ -38,6 +40,7 @@ from pypsa_app.backend.services.runs.tokens import mint_run_token
 from pypsa_app.backend.services.store import pending_upload_live
 from tests.support.hubstore import pending
 from tests.support.settings import settings_override
+from tests.support.streaming_asgi import StreamingASGITransport
 from tests.support.users import anonymous
 
 NAME = "store"
@@ -1011,3 +1014,90 @@ def test_a_refused_parts_call_spends_no_budget(
 
     assert refused.status_code == 403, refused.status_code
     assert allowed.status_code == 200, allowed.status_code
+
+
+def _corrupt(bkt: Bucket, part_hash: str) -> None:
+    """Overwrite a stored part with other bytes of the same size."""
+    bkt._client.put_object(Bucket=NAME, Key=f"objects/{part_hash}", Body=b"\xff" * PART)
+
+
+@pytest.mark.usefixtures("small_parts")
+async def test_a_chunked_blob_with_a_corrupt_part_streams_short(
+    client: TestClient, auth: dict[str, str], bkt: Bucket
+) -> None:
+    data = bytes(range(25))
+    digest, hashes = _put_parts(client, auth, data)
+    assert _complete(client, auth, digest, len(data), hashes).status_code == 200
+    _publish(client, auth, digest, len(data))
+    _corrupt(bkt, hashes[1])
+
+    got = bytearray()
+    async with (
+        httpx.AsyncClient(
+            transport=StreamingASGITransport(client.app), base_url="http://t"
+        ) as http,
+        http.stream("GET", f"/store/objects/{digest}", headers=auth) as r,
+    ):
+        assert r.status_code == 200, r.status_code
+        assert r.headers["content-length"] == str(len(data))
+        with contextlib.suppress(RuntimeError):  # the app aborts the cut stream
+            async for chunk in r.aiter_bytes():
+                got.extend(chunk)
+
+    assert 0 < len(got) < len(data)
+
+
+@pytest.mark.usefixtures("small_parts")
+def test_a_deleted_part_makes_the_upload_ask_for_the_blob_again(
+    client: TestClient, auth: dict[str, str], bkt: Bucket
+) -> None:
+    data = bytes(range(25))
+    digest, hashes = _put_parts(client, auth, data)
+    assert _complete(client, auth, digest, len(data), hashes).status_code == 200
+    bkt._client.delete_object(Bucket=NAME, Key=f"objects/{hashes[1]}")
+
+    again = client.post(
+        "/store/uploads", json={"hash": digest, "size": len(data)}, headers=auth
+    )
+    parts = client.post(
+        "/store/uploads/parts",
+        json={"hash": digest, "size": len(data), "parts": hashes},
+        headers=auth,
+    )
+
+    assert again.json() == {"state": "chunked", "part_size": PART}
+    urls = parts.json()["urls"]
+    assert [u is not None for u in urls] == [False, True, False]
+
+
+@pytest.mark.usefixtures("small_parts")
+def test_completion_with_a_corrupt_part_is_409_and_deletes_it(
+    client: TestClient, auth: dict[str, str], bkt: Bucket
+) -> None:
+    data = bytes(range(25))
+    digest, hashes = _put_parts(client, auth, data)
+    _corrupt(bkt, hashes[1])
+
+    done = _complete(client, auth, digest, len(data), hashes)
+
+    assert done.status_code == 409
+    body = done.json()
+    assert body["code"] == "blob_corrupt"
+    assert body["part"] == 1
+    assert body["digest"] == digest
+    assert bkt.head(hashes[1]) is None
+    assert bkt.chunk_list(digest) is None
+
+
+@pytest.mark.usefixtures("small_parts")
+def test_completion_with_a_part_missing_from_an_existing_chunk_list_is_not_present(
+    client: TestClient, auth: dict[str, str], bkt: Bucket
+) -> None:
+    data = bytes(range(25))
+    digest, hashes = _put_parts(client, auth, data)
+    assert _complete(client, auth, digest, len(data), hashes).status_code == 200
+    bkt._client.delete_object(Bucket=NAME, Key=f"objects/{hashes[1]}")
+
+    done = _complete(client, auth, digest, len(data), hashes)
+
+    assert done.status_code == 422

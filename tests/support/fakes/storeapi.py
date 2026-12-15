@@ -68,6 +68,8 @@ class FakeStoreApi(urllib.request.BaseHandler):
         self.snapshot_posts: list[dict[str, Any]] = []
         # Snapshots by project id: version-ordered headers with their files.
         self.snapshots: dict[str, list[dict[str, Any]]] = {}
+        # How many completions still answer 409 blob_corrupt, deleting the bad part.
+        self.corrupt_completions = 0
         # The conflicts a proposal's response lists.
         self.conflicts: list[str] = []
 
@@ -243,6 +245,14 @@ class FakeStoreApi(urllib.request.BaseHandler):
 
     def _complete(self, req: urllib.request.Request, body: dict) -> addinfourl:
         digest, size, parts = body["hash"], body["size"], body.get("parts")
+        if self.corrupt_completions:
+            self.corrupt_completions -= 1
+            self.blobs.pop(digest if parts is None else parts[0], None)
+            return self._reply(
+                req,
+                409,
+                {"detail": "corrupt", "code": "blob_corrupt", "part": 0},
+            )
         if parts is not None:
             sizes = [len(self.blobs.get(h, b"")) for h in parts]
             full = all(n == self.part_size for n in sizes[:-1])

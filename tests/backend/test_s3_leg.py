@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 
+from pypsa_app.backend.errors import BlobCorruptError
 from runner.plugin.pypsa_app_snapshot.client import StoreError, put_part
 from tests.support import s3
 from tests.support.hubstore import put_part_into
@@ -31,13 +32,13 @@ def test_a_presigned_put_lands_in_the_bucket(part: Path) -> None:
         assert bucket.head(DIGEST) == len(PAYLOAD)
 
 
-@pytest.mark.skipif(not s3.is_real(), reason="moto does not check the checksum header")
-def test_a_body_with_the_wrong_digest_is_refused(part: Path) -> None:
+def test_a_wrong_body_under_a_digest_is_caught_on_read(part: Path) -> None:
+    """Providers like Hetzner store any body, so the reader verifies and deletes it."""
     other = hashlib.sha256(b"something else").hexdigest()
     with s3.store_bucket() as bucket:
-        url = bucket.presign_put(other)
-        with pytest.raises(StoreError):
-            put_part(url, part, 0, len(PAYLOAD), other)
+        put_part_into(bucket)("", part, 0, len(PAYLOAD), other)
+        with pytest.raises(BlobCorruptError):
+            b"".join(bucket.iter_blob(other))
         assert bucket.head(other) is None
 
 

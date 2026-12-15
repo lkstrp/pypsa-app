@@ -7,12 +7,16 @@ from __future__ import annotations
 
 import base64
 import json
+import logging
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 import boto3
 from botocore.client import Config
 from botocore.exceptions import BotoCoreError, ClientError
+
+from pypsa_app.backend.bucket.verify import verify_stream
+from pypsa_app.backend.errors import BlobCorruptError
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -21,6 +25,8 @@ if TYPE_CHECKING:
 
     from pypsa_app.backend.settings import Settings
 
+logger = logging.getLogger(__name__)
+
 _READ_CHUNK = 1024 * 1024
 _DELETE_BATCH = 1000
 _NOT_FOUND = {"404", "NoSuchKey", "NotFound"}
@@ -28,6 +34,18 @@ _NOT_FOUND = {"404", "NoSuchKey", "NotFound"}
 
 def _is_missing(exc: ClientError) -> bool:
     return str(exc.response.get("Error", {}).get("Code")) in _NOT_FOUND
+
+
+def _int(value: object) -> int:
+    if not isinstance(value, int) or isinstance(value, bool):
+        raise TypeError(value)
+    return value
+
+
+def _str(value: object) -> str:
+    if not isinstance(value, str):
+        raise TypeError(value)
+    return value
 
 
 def _key(digest: str) -> str:
@@ -121,12 +139,23 @@ class Bucket:
         return self._head_key(_key(digest))
 
     def head_blob(self, digest: str) -> int | None:
-        """Blob size: the single object's, else the size its chunk list records."""
+        """Blob size: the single object's, else the size its chunk list records.
+
+        A chunked blob with a part missing or at another size is None.
+        """
         size = self.head(digest)
         if size is not None:
             return size
-        chunks = self.chunk_list(digest)
-        return None if chunks is None else chunks.size
+        try:
+            chunks = self.chunk_list(digest)
+        except BlobCorruptError:
+            return None
+        if chunks is None:
+            return None
+        for part in dict.fromkeys(chunks.parts):
+            if self.head(part.hash) != part.size:
+                return None
+        return chunks.size
 
     def put_bytes(self, key: str, data: bytes) -> None:
         try:
@@ -194,12 +223,34 @@ class Bucket:
         raw = self.get_bytes(_chunks_key(digest))
         if raw is None:
             return None
-        doc = json.loads(raw)
-        return ChunkList(
-            size=int(doc["size"]),
-            part_size=int(doc["part_size"]),
-            parts=tuple(Part(str(p["hash"]), int(p["size"])) for p in doc["parts"]),
-        )
+        try:
+            doc = json.loads(raw)
+            chunks = ChunkList(
+                size=_int(doc["size"]),
+                part_size=_int(doc["part_size"]),
+                parts=tuple(
+                    Part(_str(p["hash"]), _int(p["size"])) for p in doc["parts"]
+                ),
+            )
+        except (ValueError, KeyError, TypeError) as exc:
+            msg = f"The chunk list of blob {digest} is malformed"
+            raise BlobCorruptError(msg, digest) from exc
+        if not chunks.parts or sum(p.size for p in chunks.parts) != chunks.size:
+            msg = f"The chunk list of blob {digest} does not add up to its size"
+            raise BlobCorruptError(msg, digest)
+        return chunks
+
+    def chunk_parts(self, digest: str) -> tuple[Part, ...]:
+        """The parts of ``digest``'s chunk list; none when it is absent or malformed."""
+        try:
+            chunks = self.chunk_list(digest)
+        except BlobCorruptError:
+            logger.warning(
+                "Chunk list of blob %s is malformed, treating its parts as absent",
+                digest,
+            )
+            return ()
+        return chunks.parts if chunks is not None else ()
 
     def write_chunk_list(self, digest: str, chunks: ChunkList) -> None:
         doc = {
@@ -210,20 +261,62 @@ class Bucket:
         self.put_bytes(_chunks_key(digest), json.dumps(doc).encode())
 
     def iter_blob(self, digest: str) -> Iterator[bytes]:
-        """The blob's bytes: the single object, else each part in order."""
+        """The blob's verified bytes: the single object, else each part in order.
+
+        The last piece is held back until the hash matches, else `BlobCorruptError`
+        is raised after deleting the key proven bad.
+        """
+        yield from self._purging(self._blob_pieces(digest))
+
+    def iter_part(self, part: Part) -> Iterator[bytes]:
+        """The bytes of one stored part, checked against its hash and size."""
+        yield from self._purging(self._part_pieces(part, part.hash))
+
+    def _blob_pieces(self, digest: str) -> Iterator[bytes]:
         if self.head(digest) is not None:
-            yield from self._iter_object(_key(digest))
+            yield from verify_stream(
+                self._iter_object(_key(digest)),
+                expect_hash=digest,
+                digest=digest,
+                key=_key(digest),
+                hold_last=True,
+            )
             return
         chunks = self.chunk_list(digest)
         if chunks is None:
             msg = f"blob {digest} is not in the bucket"
             raise FileNotFoundError(msg)
-        for part in chunks.parts:
-            yield from self._iter_object(_key(part.hash))
+        parts = (
+            piece for part in chunks.parts for piece in self._part_pieces(part, digest)
+        )
+        yield from verify_stream(
+            parts,
+            expect_hash=digest,
+            digest=digest,
+            expect_size=chunks.size,
+            key=_chunks_key(digest),
+            hold_last=True,
+        )
 
-    def iter_part(self, part: Part) -> Iterator[bytes]:
-        """The bytes of one stored part of a chunked blob."""
-        yield from self._iter_object(_key(part.hash))
+    def _part_pieces(self, part: Part, digest: str) -> Iterator[bytes]:
+        return verify_stream(
+            self._iter_object(_key(part.hash)),
+            expect_hash=part.hash,
+            digest=digest,
+            expect_size=part.size,
+            key=_key(part.hash),
+        )
+
+    def _purging(self, pieces: Iterator[bytes]) -> Iterator[bytes]:
+        try:
+            yield from pieces
+        except BlobCorruptError as exc:
+            if exc.key is not None:
+                logger.warning(
+                    "Deleting %s: it does not match blob %s", exc.key, exc.digest
+                )
+                self.delete_keys([exc.key])
+            raise
 
     def _iter_object(self, key: str) -> Iterator[bytes]:
         try:
@@ -253,23 +346,15 @@ class Bucket:
     def presign_put(self, digest: str) -> str:
         """A PUT URL that signs ``x-amz-checksum-sha256`` over ``digest``.
 
-        The checksum is signed, but not every provider enforces it (#1257), so a
-        stored body may not hash to ``digest``.
+        The checksum is signed as defence only: not every provider enforces it
+        (#1257), so a stored body may not hash to ``digest``. Readers must verify,
+        and the hub does so through this client's ``iter_blob`` and ``iter_part``.
         """
         checksum = base64.b64encode(bytes.fromhex(digest)).decode()
         return self._presign("put_object", digest, ChecksumSHA256=checksum)
 
     def download(self, digest: str, dest: Path) -> None:
-        """Write the blob to `dest`, reassembling a chunked one."""
-        if self.head(digest) is not None:
-            try:
-                self._client.download_file(self.name, _key(digest), str(dest))
-            except ClientError as exc:
-                if _is_missing(exc):
-                    msg = f"blob {digest} is not in the bucket"
-                    raise FileNotFoundError(msg) from exc
-                raise
-            return
+        """Write the verified blob to `dest`, reassembling a chunked one."""
         with dest.open("wb") as out:
             for piece in self.iter_blob(digest):
                 out.write(piece)

@@ -94,9 +94,7 @@ def claim_digests(
     )
     claimed = set(wanted)
     for digest in sorted(candidates):
-        chunks = bucket.chunk_list(digest)
-        if chunks is not None:
-            claimed.update(part.hash for part in chunks.parts)
+        claimed.update(part.hash for part in bucket.chunk_parts(digest))
     # One ordered statement, the order the collector locks in too.
     locked = db.scalars(
         select(StoreGcCandidate.digest)

@@ -352,8 +352,13 @@ for each part. A presigned PUT needs the part's checksum up front, which is why 
 two steps. Each part is an ordinary `objects/<part sha256>` blob, and `complete` verifies the parts,
 streams them once to check that they join to the blob's sha256, and writes the chunk list. Until #643, `GET /store/objects/{hash}` streams a chunked blob through
 the api instead of redirecting. Each URL signs `x-amz-checksum-sha256`, so the PUT must send that
-header with the base64 of the raw sha256 digest, and the bucket refuses bytes that do not hash to
-the name they are stored under. The bucket must enforce the header: Garage ≥ 1.0 and AWS S3 do.
+header with the base64 of the raw sha256 digest. The header is defence only: Garage ≥ 1.0 and AWS
+S3 refuse a body that does not hash to its name, but some providers (Hetzner) store any body. So
+every hub read verifies, and the hub deletes an object or part that its own reads prove bad, so the
+next upload replaces it. `complete` hashes each part as it re-reads it and, on a bad part, deletes it
+and answers `409` with code `blob_corrupt` and the part index; the clients retry the upload once,
+re-sending only the missing parts. Clients of `/objects` verify what they read: the target of a `307` is
+unverified, and a chunked stream ends short of its `Content-Length` on a mismatch.
 Pointer writes record the writing run and the tier `public`.
 
 The storage plugin (standard library only) talks to these routes when the query

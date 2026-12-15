@@ -74,8 +74,8 @@ Only the api and worker hold `STORE_BUCKET_*`, and the exec host never does (`ma
 guards the split). A run VM and the model's code reach the bucket only through presigned URLs and
 the run token routes. A snapshot is trusted data: a user with write access to a project publishes
 files and a git bundle that the next workdir rebuild materialises on the hub, so project write
-access already implies that content. Object names are content hashes the hub verifies on upload
-(`x-amz-checksum-sha256`) and the materialiser re-checks, so a bucket cannot serve other bytes
+access already implies that content. Object names are content hashes the hub verifies on every read, deleting bad keys
+(`x-amz-checksum-sha256` is only defence, as some providers store any body), and the materialiser re-checks, so a bucket cannot serve other bytes
 under a name unnoticed. Anyone with bucket access can still read every project's content and delete
 objects, which makes the bucket as sensitive as the database.
 

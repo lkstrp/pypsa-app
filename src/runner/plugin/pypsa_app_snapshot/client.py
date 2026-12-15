@@ -92,6 +92,10 @@ class StoreError(Exception):
     """The store did not answer as the contract says."""
 
 
+class BlobCorrupt(StoreError):  # noqa: N818
+    """Completion proved a part bad (a 409 `blob_corrupt`) and the hub deleted it."""
+
+
 class BlobMissing(StoreError):  # noqa: N818
     """The store holds no blob for the hash."""
 
@@ -394,6 +398,14 @@ class HttpStore:
             ):
                 break
             time.sleep(_retry_after(hdrs))
+        if status == HTTPStatus.CONFLICT and status not in expected:
+            try:
+                err = json.loads(payload)
+            except ValueError:
+                err = None
+            if isinstance(err, dict) and err.get("code") == "blob_corrupt":
+                msg = f"{method} {url}: a part is corrupt"
+                raise BlobCorrupt(msg)
         if status not in expected:
             msg = f"{method} {url}: unexpected status {status}"
             raise StoreError(msg)

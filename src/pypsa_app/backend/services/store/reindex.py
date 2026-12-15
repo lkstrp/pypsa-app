@@ -58,23 +58,6 @@ def _known_runs(db: Session, run_ids: set[uuid.UUID]) -> set[uuid.UUID]:
     return set(db.scalars(select(Run.id).where(Run.id.in_(run_ids))))
 
 
-def _parts_present(bucket: Bucket, digests: set[str | None]) -> bool:
-    """Whether every chunked blob among these has each part at its recorded size.
-
-    A blob stored as a single object, or not at all, passes: the size check
-    covers it. A chunk list outlives a lost part, and a reader then fails.
-    """
-    for digest in sorted(d for d in digests if d is not None):
-        if bucket.head(digest) is not None:
-            continue
-        chunks = bucket.chunk_list(digest)
-        if chunks is not None and any(
-            bucket.head(p.hash) != p.size for p in set(chunks.parts)
-        ):
-            return False
-    return True
-
-
 def _restore_pointers(db: Session, bucket: Bucket, report: ReindexReport) -> None:
     for obj in bucket.list_objects(_POINTERS):
         tier, _, rest = obj.key.removeprefix(_POINTERS).partition("/")
@@ -92,9 +75,7 @@ def _restore_pointers(db: Session, bucket: Bucket, report: ReindexReport) -> Non
         name = StoreName.name == doc.key
         if db.scalar(select(StoreName).where(StoreName.tier == doc.tier, name)):
             continue
-        if any(
-            bucket.head_blob(f.hash) != f.size for f in doc.files
-        ) or not _parts_present(bucket, {f.hash for f in doc.files}):
+        if any(bucket.head_blob(f.hash) != f.size for f in doc.files):
             report.incomplete.append(obj.key)
             continue
         runs = _known_runs(db, {doc.run_id} if doc.run_id else set())
@@ -193,11 +174,7 @@ def _restore_one(
         return
     try:
         snapshots._check_blobs(db, bucket, doc.files, doc.bundle_hash)  # noqa: SLF001
-        digests = {doc.bundle_hash, *(f.hash for f in doc.files)}
-        complete = _parts_present(bucket, digests)
     except UnprocessableError:
-        complete = False
-    if not complete:
         db.rollback()
         report.incomplete.append(key)
         return

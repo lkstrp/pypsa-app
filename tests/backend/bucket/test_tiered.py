@@ -20,7 +20,7 @@ from runner.contentstore import BUSY, DirectoryStore, Fill
 from tests.support.bucket import put_chunked
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Callable, Iterator
     from pathlib import Path
 
 NAME = "store"
@@ -331,7 +331,7 @@ def test_a_failing_writer_close_still_releases_the_fill_claim(
 
 
 @pytest.mark.parametrize("recorded", [8, 12])
-def test_a_chunked_stream_that_disagrees_with_its_recorded_size_is_corrupt(
+def test_a_chunk_list_that_disagrees_with_its_part_sizes_reads_as_absent(
     tiered: TieredStore, bucket: Bucket, recorded: int
 ) -> None:
     parts = [b"aaaa", b"bbbb", b"cc"]
@@ -345,9 +345,31 @@ def test_a_chunked_stream_that_disagrees_with_its_recorded_size_is_corrupt(
         for piece in tiered.stream_fill(digest):
             got.extend(piece)
 
-    with pytest.raises(BlobCorruptError):
+    # `head_blob` reports a malformed chunk list as absent (#1257).
+    with pytest.raises(FileNotFoundError):
         drain()
-    assert len(got) < recorded
+    assert not got
     wait_for_fill_threads()
     assert not tiered.holds(digest)
+    assert not list(tiered.tmp_dir().glob("*"))
+
+
+def _begin(tiered: TieredStore, digest: str) -> None:
+    tiered.begin(digest)
+
+
+def _stream(tiered: TieredStore, digest: str) -> None:
+    b"".join(tiered.stream_fill(digest))
+
+
+@pytest.mark.parametrize("read", [_begin, _stream])
+def test_a_corrupt_bucket_object_is_deleted_and_leaves_nothing_in_the_tier(
+    tiered: TieredStore, bucket: Bucket, read: Callable[[TieredStore, str], None]
+) -> None:
+    bucket._client.put_object(Bucket=NAME, Key=f"objects/{DIGEST}", Body=b"tampered")
+    with pytest.raises(BlobCorruptError):
+        read(tiered, DIGEST)
+    wait_for_fill_threads()
+    assert bucket.head(DIGEST) is None
+    assert not tiered.holds(DIGEST)
     assert not list(tiered.tmp_dir().glob("*"))

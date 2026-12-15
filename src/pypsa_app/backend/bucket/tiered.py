@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import contextlib
-import hashlib
 import logging
 import os
 import tempfile
@@ -109,11 +108,10 @@ class TieredStore:
         return self.local.open(digest)
 
     def stream_fill(self, digest: str) -> Generator[bytes]:
-        """Yield a bucket-only blob while hashing it and writing it to the tier.
+        """Yield a bucket-only blob while writing it to the tier.
 
-        The newest piece is held back until the whole blob verified, so a mismatch
-        raises `BlobCorruptError` before the final byte. Raises `FileNotFoundError`
-        when the bucket does not hold it.
+        Raises `BlobCorruptError` (from `Bucket.iter_blob`) on a mismatch and
+        `FileNotFoundError` when the bucket does not hold it.
         """
         got = self.local.begin(digest, wait=False)
         if got is None:
@@ -134,23 +132,13 @@ class TieredStore:
             pull.cancel()
 
     def _stream_unclaimed(self, digest: str) -> Iterator[bytes]:
-        whole = hashlib.sha256()
         pending: bytes | None = None
         for piece in self._bucket_pieces(digest):
-            whole.update(piece)
             if pending is not None:
                 yield pending
             pending = piece
-        self._check_whole(digest, whole.hexdigest())
         if pending is not None:
             yield pending
-
-    @staticmethod
-    def _check_whole(digest: str, got: str) -> None:
-        if got != digest:
-            logger.error("Bucket object %s hashes to %s", digest, got)
-            msg = f"Stored blob {digest} does not match its hash"
-            raise BlobCorruptError(msg, digest)
 
     def _bucket_pieces(self, digest: str) -> Iterator[bytes]:
         """Bucket bytes of `digest`, ending on exactly its declared size."""
@@ -159,7 +147,7 @@ class TieredStore:
             msg = f"blob {digest} is not in the bucket"
             raise FileNotFoundError(msg)
         total = 0
-        for piece in self._raw_pieces(digest):
+        for piece in self.bucket.iter_blob(digest):
             total += len(piece)
             if total > expected:
                 break
@@ -168,28 +156,6 @@ class TieredStore:
             logger.error("Blob %s has %s bytes, declared %s", digest, total, expected)
             msg = f"Blob {digest} does not have its declared size"
             raise BlobCorruptError(msg, digest)
-
-    def _raw_pieces(self, digest: str) -> Iterator[bytes]:
-        if self.bucket.head(digest) is not None:
-            yield from self.bucket.iter_blob(digest)
-            return
-        chunks = self.bucket.chunk_list(digest)
-        if chunks is None:
-            msg = f"blob {digest} is not in the bucket"
-            raise FileNotFoundError(msg)
-        for part in chunks.parts:
-            seen = hashlib.sha256()
-            size = 0
-            for piece in self.bucket.iter_part(part):
-                seen.update(piece)
-                size += len(piece)
-                yield piece
-            # Runs before the next part's first chunk, so the held-back chunk
-            # of a bad part is never released.
-            if seen.hexdigest() != part.hash or size != part.size:
-                logger.error("Part %s of blob %s is corrupt", part.hash, digest)
-                msg = f"Part {part.hash} of blob {digest} does not match its hash"
-                raise BlobCorruptError(msg, digest)
 
 
 class _FillThread:
@@ -232,12 +198,10 @@ class _FillThread:
 
     def _run(self) -> None:
         try:
-            whole = hashlib.sha256()
             written = 0
             for piece in self._store._bucket_pieces(self._digest):  # noqa: SLF001
                 if self._stop:
                     return
-                whole.update(piece)
                 self._out.write(piece)
                 self._out.flush()
                 written += len(piece)
@@ -246,7 +210,6 @@ class _FillThread:
                     self._cond.notify_all()
             if self._stop:
                 return
-            self._store._check_whole(self._digest, whole.hexdigest())  # noqa: SLF001
             self._out.close()
             self._store.local.put(self._tmp, move=True, expect=self._digest)
             with self._cond:
