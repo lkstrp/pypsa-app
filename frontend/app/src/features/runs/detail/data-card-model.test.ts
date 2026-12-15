@@ -224,3 +224,27 @@ describe("useDataFiles when a cached directory turns gone", () => {
     await waitFor(() => expect(result.current.files[0].state).toBe("gone"))
   })
 })
+
+describe("useDataFiles when a cached current directory turns gone", () => {
+  it("a gone file is not marked as read from the current files", async () => {
+    const http = stubFetch()
+    http.route("/api/v1/projects/p1/networks", { data: [] })
+    http.route("/api/v1/projects/p1/files", () => dirListing("a", [entry("a/x.csv")], "current"))
+    const { result } = renderAppHook(
+      () => ({
+        files: useDataFiles("p1", ["a/x.csv"], { jobs: [], live: false, runId: "r1" }),
+        qc: useQueryClient(),
+      }),
+      { stub: http },
+    )
+    await waitFor(() => expect(result.current.files[0].current).toBe(true))
+    http.route(
+      "/api/v1/projects/p1/files",
+      { detail: "The files of this run are no longer kept", code: "run_version_gone" },
+      404,
+    )
+    await result.current.qc.refetchQueries()
+    await waitFor(() => expect(result.current.files[0].state).toBe("gone"))
+    expect(result.current.files[0].current).toBe(false)
+  })
+})

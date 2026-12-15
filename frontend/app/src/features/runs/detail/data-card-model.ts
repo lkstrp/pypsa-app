@@ -125,9 +125,10 @@ export function useDataFiles(
     if (goneDirs.has(dirs[i])) return
     for (const e of q.data?.entries ?? []) entries.set(e.path, e)
   })
-  // A live run's current files are its own output, so only a settled run is marked.
+  // A live run's current files are its own output, so only a settled run is marked. A gone
+  // directory's cached listing still names its old source, which no longer holds.
   const currentDirs = new Set(
-    live ? [] : dirs.filter((_, i) => listings[i]?.data?.source === "current"),
+    live ? [] : dirs.filter((d, i) => !goneDirs.has(d) && listings[i]?.data?.source === "current"),
   )
 
   return paths.map((path) => {
