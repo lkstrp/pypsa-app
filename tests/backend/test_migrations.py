@@ -138,6 +138,70 @@ def test_run_migrations_resets_on_unknown_revision_when_enabled(
     verify_schema(db_engine)  # clean schema, stray column gone
 
 
+def test_prepare_database_resets_a_drifted_known_revision_when_enabled(
+    tmp_path: Path,
+) -> None:
+    settings_override(mode="local", data_dir=str(tmp_path))
+    run_migrations()
+    with get_engine().begin() as conn:
+        conn.execute(text("ALTER TABLE users ADD COLUMN stray INTEGER"))
+    settings_override(mode="server", data_dir=str(tmp_path), db_reset_on_drift=True)
+
+    prepare_database()  # stamp is head, schema differs: reset and rebuild
+
+    verify_schema(get_engine())
+    columns = {c["name"] for c in inspect(get_engine()).get_columns("users")}
+    assert "stray" not in columns
+    assert _stamp(get_engine()) == _current_head()
+
+
+def _unstamp_head_db(tmp_path: Path) -> None:
+    """A head schema with no stamp: the upgrade replays the baseline and fails."""
+    settings_override(mode="local", data_dir=str(tmp_path))
+    run_migrations()
+    with get_engine().begin() as conn:
+        conn.execute(text("DROP TABLE alembic_version"))
+
+
+def test_prepare_database_resets_when_the_upgrade_fails_when_enabled(
+    tmp_path: Path,
+) -> None:
+    _unstamp_head_db(tmp_path)
+    settings_override(mode="server", data_dir=str(tmp_path), db_reset_on_drift=True)
+
+    prepare_database()  # upgrade fails on the drifted schema: reset and rebuild
+
+    verify_schema(get_engine())
+    assert _stamp(get_engine()) == _current_head()
+
+
+def test_prepare_database_raises_when_the_upgrade_fails_by_default(
+    tmp_path: Path,
+) -> None:
+    _unstamp_head_db(tmp_path)
+    settings_override(mode="server", data_dir=str(tmp_path))
+
+    with pytest.raises(Exception):  # noqa: PT011
+        prepare_database()
+
+    assert _stamp(get_engine()) is None
+
+
+def test_prepare_database_refuses_a_drifted_known_revision_by_default(
+    tmp_path: Path,
+) -> None:
+    settings_override(mode="local", data_dir=str(tmp_path))
+    run_migrations()
+    with get_engine().begin() as conn:
+        conn.execute(text("ALTER TABLE users ADD COLUMN stray INTEGER"))
+    settings_override(mode="server", data_dir=str(tmp_path))
+
+    with pytest.raises(SchemaDriftError) as excinfo:
+        prepare_database()
+
+    assert "users.stray" in str(excinfo.value)
+
+
 def test_prepare_database_creates_a_missing_dir_and_migrates_to_head(
     tmp_path,
 ) -> None:
