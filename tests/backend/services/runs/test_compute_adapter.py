@@ -25,13 +25,13 @@ from pypsa_app.backend.services.runs.compute import (
     BackendBusyError,
     ProposalState,
     adapter,
-    compute_backend_for,
 )
 from pypsa_app.backend.services.runs.compute.adapter import (
     ComputeAdapter,
     runner_config_from_settings,
 )
 from pypsa_app.backend.services.runs.compute.mirror import HubMirror
+from pypsa_app.backend.services.runs.compute.resolve import compute_backend_for
 from pypsa_app.backend.settings import Settings
 from pypsa_app.backend.workdir.paths import store_dir
 from runner.backend import ShellBackend

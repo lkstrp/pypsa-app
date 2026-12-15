@@ -27,6 +27,7 @@ from pypsa_app.backend.schemas.charts import (
     SankeyNode,
 )
 from pypsa_app.backend.services.charts.aggregate import UNASSIGNED, pair_frame
+from pypsa_app.backend.services.charts.bound import Bound
 from pypsa_app.backend.services.charts.carriers import carrier_styles
 from pypsa_app.backend.services.charts.display_names import display_name
 from pypsa_app.backend.services.charts.limits import (
@@ -45,7 +46,6 @@ if TYPE_CHECKING:
     from collections.abc import Iterable
     from pathlib import Path
 
-    from pypsa_app.backend.services.charts.bind import Bound
 
 _STORAGE = ("Store", "StorageUnit")
 _LINK = ("Link", "Process")

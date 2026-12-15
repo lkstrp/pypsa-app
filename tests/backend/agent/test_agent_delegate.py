@@ -29,8 +29,8 @@ from pypsa_app.backend.agent.tree import load_tree
 from pypsa_app.backend.schemas.agent import ToolCallPart
 from pypsa_app.backend.schemas.study import BundleReview, NotReviewable
 from pypsa_app.backend.schemas.turn import ModelConfig
-from pypsa_app.backend.services.agent.turn_input import TurnInput
-from pypsa_app.backend.services.agent.turn_sink import (
+from pypsa_app.backend.services.assistant.turn_input import TurnInput
+from pypsa_app.backend.services.assistant.turn_sink import (
     DelegationEnd,
     Failed,
     History,

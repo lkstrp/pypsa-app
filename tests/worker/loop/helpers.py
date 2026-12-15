@@ -21,7 +21,7 @@ from pypsa_app.backend.liveness import as_instance
 from pypsa_app.backend.models import (
     Job,
 )
-from pypsa_app.backend.services.agent.session_log import MemorySessionLog
+from pypsa_app.backend.services.assistant.session_log import MemorySessionLog
 from pypsa_app.worker.loop import JobSignals, Worker
 from pypsa_app.worker.tick import REAL_PHASES, TickPhases
 from pypsa_app.worker.timing import REAL, Timing

@@ -17,8 +17,8 @@ from pypsa_app.backend.errors import (
 from pypsa_app.backend.models import Project, Run
 from pypsa_app.backend.schemas.agent import MonitorResponse
 from pypsa_app.backend.schemas.turn import ArmedMonitor, MonitorContext
-from pypsa_app.backend.services.agent import turn_actions
-from pypsa_app.backend.services.agent.results import (
+from pypsa_app.backend.services.assistant import turn_actions
+from pypsa_app.backend.services.assistant.results import (
     AgentRunCancelResponse,
     AgentRunCreatedResponse,
     AgentRunStatusResponse,

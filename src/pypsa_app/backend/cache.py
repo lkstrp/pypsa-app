@@ -5,13 +5,16 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from typing import Any, TypedDict, cast
+from typing import TYPE_CHECKING, Any, TypedDict, cast
 
-import redis
-
+from pypsa_app.backend.infrastructure import redis_client
 from pypsa_app.backend.observability.health import Check, healthy, unhealthy
 from pypsa_app.backend.process_state import Holder
+from pypsa_app.backend.schemas.cache import ClearCacheResponse, RedisStatsResponse
 from pypsa_app.backend.settings import settings
+
+if TYPE_CHECKING:
+    from pypsa_app.backend.models import User
 
 logger = logging.getLogger(__name__)
 
@@ -31,9 +34,7 @@ class CacheService:
         """Initialize Redis connection"""
         # redis-py types sync client methods as Awaitable | Any. Annotate as Any
         # so call sites here don't each have to unwrap it.
-        self.redis_client: Any = redis.Redis.from_url(
-            cast("str", settings.redis_url), decode_responses=True
-        )
+        self.redis_client: Any = redis_client(cast("str", settings.redis_url))
         logger.info("Connected to Redis at %s", settings.redis_url)
 
     def get(self, key: str) -> Any:
@@ -160,3 +161,20 @@ class CacheProbe:
             return healthy("memory")
         alive = await asyncio.to_thread(get_cache_service().ping)
         return healthy("redis") if alive else unhealthy("redis")
+
+
+def redis_stats() -> RedisStatsResponse:
+    """Cache statistics, or an unavailable report when Redis does not answer."""
+    service = get_cache_service()
+    if not service.ping():
+        return RedisStatsResponse(available=False, total_keys=0, keys_by_type={})
+    return RedisStatsResponse.model_validate({"available": True, **service.stats()})
+
+
+def clear_redis_cache(actor: User) -> ClearCacheResponse:
+    """Empty the whole Redis cache namespace."""
+    deleted_count = get_cache_service().clear_all_cache()
+    logger.info("Redis cache cleared by %s", actor.username)
+    return ClearCacheResponse(
+        message="Cleared all Redis cache", deleted_keys=deleted_count
+    )

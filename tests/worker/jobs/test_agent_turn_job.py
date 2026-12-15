@@ -22,8 +22,8 @@ from pypsa_app.backend.models import (
     User,
     UserStatus,
 )
-from pypsa_app.backend.services.agent.session_log import MemorySessionLog
-from pypsa_app.backend.services.agent.status import settle_message
+from pypsa_app.backend.services.assistant.session_log import MemorySessionLog
+from pypsa_app.backend.services.assistant.status import settle_message
 from pypsa_app.worker.jobs.turn import run_turn
 from tests.support.agent import enqueue_turn, session_frames
 from tests.support.agent_monitors import add_session

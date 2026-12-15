@@ -16,6 +16,7 @@ from pypsa_app.backend.schemas.charts import (
 )
 from pypsa_app.backend.schemas.directive import chart_directive
 from pypsa_app.backend.services.charts.bind import bind, materialize, materialize_now
+from pypsa_app.backend.services.charts.bound import Bound
 from pypsa_app.backend.services.charts.cache import cached_payload
 from pypsa_app.backend.services.charts.definition import parse_definition
 from pypsa_app.backend.services.charts.lint import refuse_unmatched_patch
@@ -32,7 +33,6 @@ if TYPE_CHECKING:
 
     from pypsa_app.backend.models import Project
     from pypsa_app.backend.schemas.charts import ChartDefinition, ChartPayload
-    from pypsa_app.backend.services.charts.bind import Bound
 
 __all__ = [
     "cache_dump",

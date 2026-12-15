@@ -817,7 +817,7 @@ async def test_read_chart_returns_the_service_result(
     deps: TurnDeps, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from pypsa_app.backend.schemas.agent import ChatChartRef
-    from pypsa_app.backend.services.agent import chart_readback
+    from pypsa_app.backend.services.assistant import chart_readback
 
     answer = {"surface": "chat", "chart": "c1", "definition": {}}
     stub = stub_service(
@@ -836,7 +836,7 @@ async def test_read_chart_refusal_is_a_tool_error(
 ) -> None:
     from pypsa_app.backend.errors import NotFoundError
     from pypsa_app.backend.schemas.agent import ChatChartRef
-    from pypsa_app.backend.services.agent import chart_readback
+    from pypsa_app.backend.services.assistant import chart_readback
 
     stub_service(
         monkeypatch,

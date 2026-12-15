@@ -12,7 +12,7 @@ from pypsa_app.backend.schemas.turn import (
     ArmedMonitor,
     MonitorContext,
 )
-from pypsa_app.backend.services.agent.turn_sink import History
+from pypsa_app.backend.services.assistant.turn_sink import History
 from tests.backend.agent.loop.helpers import SESSION_ID, _exec_request, _request
 from tests.support.agent import collect_events
 from tests.support.agent_llm import patch_build_model

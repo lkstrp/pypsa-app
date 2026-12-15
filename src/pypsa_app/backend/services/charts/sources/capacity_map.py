@@ -8,7 +8,7 @@ gives. Buses without valid coordinates are not drawn, and `(0, 0)` is a place.
 from __future__ import annotations
 
 import math
-from typing import TYPE_CHECKING, Final
+from typing import Final
 
 from pypsa_app.backend.errors import UnprocessableError
 from pypsa_app.backend.schemas.charts import (
@@ -19,15 +19,13 @@ from pypsa_app.backend.schemas.charts import (
     GeoPie,
     PieSlice,
 )
+from pypsa_app.backend.services.charts.bound import Bound
 from pypsa_app.backend.services.charts.carriers import carrier_styles
 from pypsa_app.backend.services.charts.lint import geo_lint
 from pypsa_app.backend.services.charts.titles import default_title
 from pypsa_app.backend.services.map.carriers import resolve_bus_carrier
 from pypsa_app.backend.services.map.catalog import BRANCH_COMPONENTS, statistic_query
 from recordstats import open_record
-
-if TYPE_CHECKING:
-    from pypsa_app.backend.services.charts.bind import Bound
 
 
 def _pie(bus: str, lon: float, lat: float, capacity: dict[str, float]) -> GeoPie | None:

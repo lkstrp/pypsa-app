@@ -1,10 +1,10 @@
-"""`compute.resolver` is the one place a backend row becomes a `ComputeBackend`."""
+"""`resolve.resolver` is the one place a backend row becomes a `ComputeBackend`."""
 
 from __future__ import annotations
 
 from pypsa_app.backend import process_state
 from pypsa_app.backend.models import BackendType, ComputeBackendRow
-from pypsa_app.backend.services.runs import compute
+from pypsa_app.backend.services.runs.compute import resolve
 from tests.support.fakes.compute import FakeComputeBackend, install_fake_backend
 
 
@@ -15,7 +15,7 @@ def _row() -> ComputeBackendRow:
 def test_resolve_backend_returns_the_installed_fake_for_any_row() -> None:
     fake = install_fake_backend(FakeComputeBackend())
 
-    assert compute.resolve_backend(_row()) is fake
+    assert resolve.resolve_backend(_row()) is fake
 
 
 def test_reset_restores_compute_backend_for() -> None:
@@ -23,4 +23,4 @@ def test_reset_restores_compute_backend_for() -> None:
 
     process_state.reset()
 
-    assert compute.resolver.current() is compute.compute_backend_for
+    assert resolve.resolver.current() is resolve.compute_backend_for

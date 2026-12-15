@@ -12,9 +12,9 @@ from pypsa_app.backend.agent.deps import TurnDeps, halt_turn
 from pypsa_app.backend.schemas.agent import STUDY_SKILL
 from pypsa_app.backend.schemas.questions import AskPart, QuestionDraft
 from pypsa_app.backend.schemas.study import Bundle, JsonValue
-from pypsa_app.backend.services.agent import turn_actions
-from pypsa_app.backend.services.agent.skills import close_study_for_run
-from pypsa_app.backend.services.agent.turn_sink import MonitorsChanged
+from pypsa_app.backend.services.assistant import turn_actions
+from pypsa_app.backend.services.assistant.skills import close_study_for_run
+from pypsa_app.backend.services.assistant.turn_sink import MonitorsChanged
 from pypsa_app.backend.services.study import asks, edit
 from pypsa_app.backend.workflows.profile import profile_for_project
 

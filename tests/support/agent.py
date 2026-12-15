@@ -35,24 +35,24 @@ from pypsa_app.backend.models import (
 from pypsa_app.backend.schemas.agent import ToolCallPart
 from pypsa_app.backend.schemas.exec import ExecConfig
 from pypsa_app.backend.schemas.turn import ModelConfig, MonitorContext, ProjectDirInfo
-from pypsa_app.backend.services.agent.history import build_history
-from pypsa_app.backend.services.agent.resume import monitor_context
-from pypsa_app.backend.services.agent.session_log import (
+from pypsa_app.backend.services.assistant.history import build_history
+from pypsa_app.backend.services.assistant.resume import monitor_context
+from pypsa_app.backend.services.assistant.session_log import (
     ZERO_ID,
     LogFrame,
     SessionLog,
 )
-from pypsa_app.backend.services.agent.turn_input import (
+from pypsa_app.backend.services.assistant.turn_input import (
     TurnInput,
     TurnView,
     build_turn_input,
 )
-from pypsa_app.backend.services.agent.turn_open import (
+from pypsa_app.backend.services.assistant.turn_open import (
     open_interactive_turn,
     open_regenerate_turn,
 )
-from pypsa_app.backend.services.agent.turn_sink import NewPart, TurnSignal
-from pypsa_app.backend.services.agent.versions import prompt_text
+from pypsa_app.backend.services.assistant.turn_sink import NewPart, TurnSignal
+from pypsa_app.backend.services.assistant.versions import prompt_text
 from pypsa_app.backend.services.networks.scan import ready_networks
 from pypsa_app.backend.workdir.paths import create_session_dir
 from pypsa_app.worker.tick import REAL_PHASES, _evaluate_phase

@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING
 
 from sqlalchemy import select
 
+from pypsa_app.backend.bucket import client as bucket_client
 from pypsa_app.backend.models import StorePendingUpload
 from tests.support import s3
 from tests.support.settings import settings_override
@@ -21,24 +22,13 @@ if TYPE_CHECKING:
 
     from pypsa_app.backend.bucket.client import Bucket
 
-_BUCKET_USERS = (
-    "pypsa_app.backend.services.projects.file_links",
-    "pypsa_app.backend.services.projects.workdir",
-    "pypsa_app.backend.services.store.access",
-    "pypsa_app.backend.services.store.tier",
-    "pypsa_app.backend.services.projects.publish",
-    "pypsa_app.backend.workdir.paths",
-    "pypsa_app.worker.store_gc",
-)
-
 
 def hub_bucket(monkeypatch: pytest.MonkeyPatch) -> Iterator[Bucket]:
     """A store bucket every module that asks for the process bucket gets, in server
     mode, which is where a hub with a bucket runs."""
     settings_override(mode="server")
     with s3.store_bucket() as client:
-        for module in _BUCKET_USERS:
-            monkeypatch.setattr(f"{module}.bucket", lambda: client)
+        bucket_client.install(client)
         if not s3.is_real():
             # Presigned URLs are PUT over urllib, which moto does not intercept.
             monkeypatch.setattr(

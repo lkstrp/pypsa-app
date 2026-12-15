@@ -39,7 +39,7 @@ from pypsa_app.backend.models import (
     RunJobStatus,
     RunStatus,
 )
-from pypsa_app.backend.services.agent.session_log import MemorySessionLog
+from pypsa_app.backend.services.assistant.session_log import MemorySessionLog
 from pypsa_app.backend.services.metering import update_wallet
 from pypsa_app.backend.services.runs import reconcile
 from pypsa_app.backend.services.runs.status import REASON_TIMED_OUT

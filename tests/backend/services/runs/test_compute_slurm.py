@@ -14,15 +14,13 @@ from pypsa_app.backend.errors import UnavailableError, UnprocessableError
 from pypsa_app.backend.models import BackendType, ComputeBackendRow
 from pypsa_app.backend.services.runs import compute
 from pypsa_app.backend.services.runs.backends_file import SlurmSshBackendSpec
-from pypsa_app.backend.services.runs.compute import (
-    compute_backend_for,
-    slurm_transport,
-)
+from pypsa_app.backend.services.runs.compute import slurm_transport
 from pypsa_app.backend.services.runs.compute.adapter import (
     ComputeAdapter,
     slurm_backend,
     slurm_runner_config,
 )
+from pypsa_app.backend.services.runs.compute.resolve import compute_backend_for
 from pypsa_app.backend.settings import settings
 from runner import control
 from runner.backend import ShellBackend

@@ -11,8 +11,8 @@ from pypsa_app.backend.schemas.agent import MessageFailure
 from pypsa_app.backend.schemas.turn import (
     ModelConfig,
 )
-from pypsa_app.backend.services.agent import turn_actions
-from pypsa_app.backend.services.agent.turn_sink import (
+from pypsa_app.backend.services.assistant import turn_actions
+from pypsa_app.backend.services.assistant.turn_sink import (
     Failed,
     History,
 )

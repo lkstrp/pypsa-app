@@ -25,8 +25,8 @@ from pypsa_app.backend.agent import calls, effects, family
 from pypsa_app.backend.agent.calls import CallError, CallRefusal
 from pypsa_app.backend.agent.deps import Exec, TurnDeps
 from pypsa_app.backend.errors import ErrorCode
-from pypsa_app.backend.services.agent import files as agent_files
-from pypsa_app.backend.services.agent import turn_actions
+from pypsa_app.backend.services.assistant import files as agent_files
+from pypsa_app.backend.services.assistant import turn_actions
 from pypsa_app.backend.services.metering.exec_calls import record_exec_call
 from pypsa_app.backend.services.projects.attach import (
     SolvedFile,

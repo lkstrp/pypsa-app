@@ -10,7 +10,7 @@ from pypsa_app.backend.models import (
     RunStatus,
     utcnow,
 )
-from pypsa_app.backend.services.agent.monitors import arm_monitor
+from pypsa_app.backend.services.assistant.monitors import arm_monitor
 from pypsa_app.backend.services.monitor_subjects import armed_subject_ids
 from tests.support.agent_monitors import add_run, add_session
 from tests.support.users import add_project, add_user

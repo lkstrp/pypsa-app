@@ -18,7 +18,7 @@ from pypsa_app.backend import jobs
 from pypsa_app.backend.database import new_session
 from pypsa_app.backend.jobs import TASK_ATTEMPTS_CAP
 from pypsa_app.backend.models import Run
-from pypsa_app.backend.services.projects.publish import settle_run_version
+from pypsa_app.backend.services.networks.reconcile import settle_run_version
 from pypsa_app.backend.services.study.settle import settle_undelivered
 from pypsa_app.backend.workdir.paths import project_dir
 from pypsa_app.worker.jobs.attempts import open_attempts

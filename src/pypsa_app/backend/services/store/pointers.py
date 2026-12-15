@@ -8,6 +8,7 @@ from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from pypsa_app.backend.bucket import require_bucket
 from pypsa_app.backend.bucket.client import Bucket, BucketUnavailableError, ChunkList
 from pypsa_app.backend.errors import (
     ConflictError,
@@ -24,7 +25,7 @@ from pypsa_app.backend.models import (
 )
 from pypsa_app.backend.models.base import utcnow
 from pypsa_app.backend.schemas.store import PointerResponse, PointerWritten, StoreFile
-from pypsa_app.backend.services.store import access, index
+from pypsa_app.backend.services.store import index
 from pypsa_app.backend.services.store.pending import claim_digests, clear_pending
 
 MAX_NAME = 255
@@ -126,7 +127,7 @@ def write_pointer(
     """
     _check_name(name)
     _check_files(name, files)
-    bucket = access.require_bucket()
+    bucket = require_bucket()
     # Claims the blobs from the collector in this transaction before the heads.
     stored = claim_digests(db, bucket, [f.hash for f in files])
     for f in files:
@@ -217,7 +218,7 @@ def object_location(db: Session, digest: str) -> str | ChunkList:
     A presigned GET for a single object, the chunk list for a chunked one.
     """
     named = is_published(db, digest)
-    bucket = access.require_bucket()
+    bucket = require_bucket()
     if not named:
         msg = "no such object"
         raise NotFoundError(msg)

@@ -193,8 +193,8 @@ def test_workdir_root_names_are_confined_to_settings_and_projects_workdir() -> N
 
 _MONITOR_WRITER_ALLOWED_FILES = frozenset(
     {
-        "pypsa_app/backend/services/agent/monitors.py",
-        "pypsa_app/backend/services/agent/resume.py",
+        "pypsa_app/backend/services/assistant/monitors.py",
+        "pypsa_app/backend/services/assistant/resume.py",
     }
 )
 _MONITOR_STATE_ATTRS = frozenset(
@@ -268,8 +268,8 @@ def test_monitor_attr_write_guard_flags_a_write_and_ignores_other_modules() -> N
 
 
 def test_monitor_rows_are_written_only_by_monitors_and_resume() -> None:
-    """`services/agent/monitors.py` and `resume.py` (the delivery stamps) are the only
-    modules allowed to construct or write an `AgentMonitor` row, by call or by
+    """`services/assistant/monitors.py` and `resume.py` (the delivery stamps) are the
+    only modules allowed to construct or write an `AgentMonitor` row, by call or by
     attribute write. A `select(AgentMonitor)` read stays allowed everywhere.
     """
     offenders = {
@@ -284,8 +284,8 @@ def test_monitor_rows_are_written_only_by_monitors_and_resume() -> None:
 
 _TURN_OPENER_ALLOWED_FILES = frozenset(
     {
-        "pypsa_app/backend/services/agent/turn_open.py",
-        "pypsa_app/backend/services/agent/resume.py",
+        "pypsa_app/backend/services/assistant/turn_open.py",
+        "pypsa_app/backend/services/assistant/resume.py",
     }
 )
 

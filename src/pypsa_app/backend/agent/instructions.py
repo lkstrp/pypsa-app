@@ -8,7 +8,7 @@ from pypsa_app.backend.agent import study_tools
 from pypsa_app.backend.agent.deps import TurnDeps
 from pypsa_app.backend.agent.tree import TREE
 from pypsa_app.backend.schemas.turn import BackendInfo
-from pypsa_app.backend.services.models import model_listing
+from pypsa_app.backend.services.projects.project import model_listing
 from pypsa_app.backend.settings import settings
 
 

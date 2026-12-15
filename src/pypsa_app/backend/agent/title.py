@@ -16,7 +16,7 @@ from pydantic_ai import Agent
 from pypsa_app.backend.agent import model, telemetry
 from pypsa_app.backend.agent.tree import TREE
 from pypsa_app.backend.schemas.turn import ModelConfig, TitlePlan
-from pypsa_app.backend.services.agent.turn_sink import TitleProposed
+from pypsa_app.backend.services.assistant.turn_sink import TitleProposed
 
 logger = logging.getLogger(__name__)
 

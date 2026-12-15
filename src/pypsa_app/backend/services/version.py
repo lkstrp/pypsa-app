@@ -13,8 +13,10 @@ from pypsa_app.backend.schemas.version import (
     VersionResponse,
 )
 from pypsa_app.backend.services.access.policy import is_admin
-from pypsa_app.backend.services.accounts.auth import login_capable_user_exists
-from pypsa_app.backend.services.accounts.password_login import password_login_enabled
+from pypsa_app.backend.services.accounts.auth import (
+    login_capable_user_exists,
+    password_login_enabled,
+)
 from pypsa_app.backend.services.llm import agent_capability
 from pypsa_app.backend.services.runs.exec_host import in_process_pixi_missing
 from pypsa_app.backend.settings import current, settings

@@ -14,6 +14,7 @@ from pypsa_app.backend.schemas.charts import (
     ChartPayload,
     Encoding,
 )
+from pypsa_app.backend.services.charts.bound import Bound
 from pypsa_app.backend.services.charts.encoding import table_data, zero_noise
 from pypsa_app.backend.services.charts.lint import table_lint
 from pypsa_app.backend.services.charts.titles import default_title
@@ -23,7 +24,6 @@ from recordstats import Step, open_record, require_within_cell_budget
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
 
-    from pypsa_app.backend.services.charts.bind import Bound
     from recordstats import RecordReader
 
 MEMBER = "member"

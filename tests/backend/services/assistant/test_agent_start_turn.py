@@ -1,0 +1,146 @@
+"""`start_turn`, the one way a chat turn starts, and the delivery job's turn: the
+queued row and its `turn` job commit together and the worker takes it from there.
+"""
+
+import uuid
+
+import pytest
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from pypsa_app.backend.database import new_session
+from pypsa_app.backend.errors import ConflictError
+from pypsa_app.backend.models import (
+    AgentMessage,
+    AgentSession,
+    Job,
+    MessageStatus,
+    MonitorKind,
+    Run,
+    RunStatus,
+)
+from pypsa_app.backend.services import runtime_settings
+from pypsa_app.backend.services.assistant.monitors import arm_monitor
+from pypsa_app.backend.services.assistant.session_log import MemorySessionLog
+from pypsa_app.backend.services.assistant.turn_open import (
+    open_interactive_turn,
+    start_turn,
+)
+from tests.support.agent import evaluate_monitors
+from tests.support.agent_llm import seed_agent_models
+from tests.support.jobs import drain_jobs
+from tests.support.users import add_project, admin_user
+
+
+@pytest.fixture
+def settings_overrides() -> dict[str, object]:
+    """Applied on both database legs, so `db`-only tests run in this mode too."""
+    return {"mode": "server"}
+
+
+def _ready() -> None:
+    with new_session() as db:
+        runtime_settings.write(db, {"agent_llm_api_key": "sk-test"}, actor="test")
+        seed_agent_models(db, "m1")
+
+
+def _new_session() -> uuid.UUID:
+    with new_session() as db:
+        user = admin_user(db)
+        project = add_project(db, user)
+        session = AgentSession(user_id=user.id, project_id=project.id, name="chat")
+        db.add(session)
+        db.commit()
+        return session.id
+
+
+def _status(message_id: uuid.UUID) -> MessageStatus | None:
+    with new_session() as db:
+        row = db.get(AgentMessage, message_id)
+        return None if row is None else row.status
+
+
+def _opener(session_id: uuid.UUID, opened: list[uuid.UUID] | None = None):
+    def open_fn(message_id: uuid.UUID) -> bool:
+        if opened is not None:
+            opened.append(message_id)
+        with new_session() as db:
+            session = db.get(AgentSession, session_id)
+            return open_interactive_turn(db, session, "hi", message_id)
+
+    return open_fn
+
+
+def _job(message_id: uuid.UUID) -> Job | None:
+    with new_session() as db:
+        return db.scalar(
+            select(Job).where(Job.kind == "turn", Job.ref_id == message_id)
+        )
+
+
+def test_a_started_turn_commits_its_queued_row_and_its_job(engine_db: Session) -> None:
+    _ready()
+    session_id = _new_session()
+
+    message_id = start_turn(_opener(session_id))
+
+    assert message_id is not None
+    assert _status(message_id) == MessageStatus.QUEUED
+    job = _job(message_id)
+    assert job is not None
+    assert job.done_at is None
+    assert job.group_key == f"session:{session_id}"
+
+
+def test_a_turn_that_fails_to_open_adds_nothing(engine_db: Session) -> None:
+    """No assistant is configured yet, so the open step refuses."""
+    session_id = _new_session()
+    opened: list[uuid.UUID] = []
+
+    with pytest.raises(ConflictError):
+        start_turn(_opener(session_id, opened))
+
+    assert _status(opened[0]) is None
+    assert _job(opened[0]) is None
+
+
+def test_a_nothing_to_open_returns_none(engine_db: Session) -> None:
+    assert start_turn(lambda _id: False) is None
+
+
+async def test_a_delivery_turn_queues_its_row_and_job_the_same_way(
+    engine_db: Session,
+) -> None:
+    _ready()
+    session_id = _new_session()
+    with new_session() as db:
+        session = db.get(AgentSession, session_id)
+        run = Run(
+            id=uuid.uuid4(),
+            project_id=session.project_id,
+            workflow="pypsa-eur",
+            status=RunStatus.COMPLETED,
+            exit_code=0,
+        )
+        db.add(run)
+        db.commit()
+        arm_monitor(
+            db,
+            session=session,
+            kind=MonitorKind.RUN,
+            subject_id=run.id,
+            name="a.yaml",
+            message="watching",
+        )
+    await evaluate_monitors(MemorySessionLog())
+    assert drain_jobs(kinds=("delivery",)) == 1
+
+    with new_session() as db:
+        message_id = db.scalar(
+            select(AgentMessage.id).where(
+                AgentMessage.session_id == session_id,
+                AgentMessage.role == "assistant",
+            )
+        )
+    assert _status(message_id) == MessageStatus.QUEUED
+    assert _job(message_id) is not None

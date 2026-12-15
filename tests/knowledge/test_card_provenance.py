@@ -121,7 +121,7 @@ def _entry_data_problems(handle, fork_root: Path) -> list[str]:
 
     import yaml
 
-    from pypsa_app.backend.services.study.checks.config_static import schema_admits
+    from pypsa_app.backend.services.study.checks.config_static import schema_nodes
     from pypsa_app.backend.workflows.config import MISSING, deep_get
 
     defaults = yaml.safe_load((fork_root / "config/config.default.yaml").read_text())
@@ -135,8 +135,8 @@ def _entry_data_problems(handle, fork_root: Path) -> list[str]:
             for key in rung.config or {}:
                 parts = [p for p in key.split(".") if not p.startswith("<")]
                 dotted = ".".join(parts)
-                known = deep_get(defaults, dotted) is not MISSING or schema_admits(
-                    schema, dotted, defaults
+                known = deep_get(defaults, dotted) is not MISSING or bool(
+                    schema_nodes(schema, dotted, defaults)
                 )
                 if not known:
                     problems.append(f"{card} boundary[{i}].config: {key}")

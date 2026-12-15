@@ -24,7 +24,8 @@ from pypsa_app.backend.models import (
     Run,
     RunStatus,
 )
-from pypsa_app.backend.services.runs import compute, control
+from pypsa_app.backend.services.runs import control
+from pypsa_app.backend.services.runs.compute import resolve
 from tests.support.callbacks import TaskQueue, record_callbacks
 from tests.support.fakes.compute import FakeComputeBackend, install_fake_backend
 from tests.support.settings import settings_override
@@ -485,7 +486,7 @@ async def test_stop_job_on_an_inactive_backend_row_is_a_logged_no_op(
     db.commit()
 
     fake = install_fake_backend(FakeComputeBackend())
-    compute.resolver.reset()
+    resolve.resolver.reset()
 
     with caplog.at_level(logging.DEBUG, logger=control.logger.name):
         await control.stop_job(run.id)

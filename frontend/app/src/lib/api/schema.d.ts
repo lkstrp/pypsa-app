@@ -5100,7 +5100,7 @@ export interface components {
          * @description An ``AgentMessage``'s status, stored as a string.
          *
          *     QUEUED and STREAMING are the open statuses (``OPEN_STATUSES``). Every
-         *     move off an open status goes through ``services/agent/status.py``.
+         *     move off an open status goes through ``services/assistant/status.py``.
          * @enum {string}
          */
         MessageStatus: "complete" | "queued" | "streaming" | "error" | "cancelled" | "interrupted";

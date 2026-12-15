@@ -16,6 +16,7 @@ from pypsa_app.backend.schemas.charts import (
     Encoding,
 )
 from pypsa_app.backend.schemas.compare_rules import compare_refusals
+from pypsa_app.backend.services.charts.bound import Bound
 from pypsa_app.backend.services.charts.carriers import carrier_styles
 from pypsa_app.backend.services.charts.encoding import (
     OTHER,
@@ -44,7 +45,6 @@ from recordstats import METRICS
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
-    from pypsa_app.backend.services.charts.bind import Bound
     from pypsa_app.backend.services.charts.sources.compare_measure import (
         Measured,
         Time,

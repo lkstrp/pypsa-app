@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 
 from pypsa_app.backend import boot
 from pypsa_app.backend.agent.tree import TreeError
-from pypsa_app.backend.services.execution.local import build_local_exec
+from pypsa_app.backend.services.runs.compute.local import build_local_exec
 from pypsa_app.backend.workdir.paths import pixi_store_dir
 from tests.support.agent_llm import seed_agent_models
 from tests.support.pixi import write_fake_pixi

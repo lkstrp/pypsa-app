@@ -14,7 +14,7 @@ from pypsa_app.backend.schemas.charts import (
     TableData,
 )
 from pypsa_app.backend.services.charts import cache
-from pypsa_app.backend.services.charts.bind import Bound
+from pypsa_app.backend.services.charts.bound import Bound
 from pypsa_app.backend.services.charts.cache import cached_payload
 from pypsa_app.backend.services.charts.render import (
     cache_dump,

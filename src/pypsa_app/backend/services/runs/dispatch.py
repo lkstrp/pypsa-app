@@ -32,12 +32,12 @@ from pypsa_app.backend.models import (
 from pypsa_app.backend.services.access.policy import require
 from pypsa_app.backend.services.metering import admit, run_meter
 from pypsa_app.backend.services.projects.publish import ensure_current
-from pypsa_app.backend.services.runs.access import (
+from pypsa_app.backend.services.runs.backends import (
     get_user_backends,
     select_backend,
 )
 from pypsa_app.backend.services.runs.callback import check_callback_domain
-from pypsa_app.backend.services.runs.compute import resolve_backend
+from pypsa_app.backend.services.runs.compute.resolve import resolve_backend
 from pypsa_app.backend.services.runs.config_snapshot import capture_config_snapshot
 from pypsa_app.backend.workdir.paths import WorkflowNotReadyError, has_workflow
 from pypsa_app.backend.workdir.tree import read_workflow_layout

@@ -46,21 +46,18 @@ from pypsa_app.backend.models import (
     StorePublishRequest,
 )
 from pypsa_app.backend.services.metering.compute import record_run_samples, run_meter
-from pypsa_app.backend.services.networks.reconcile import reconcile
+from pypsa_app.backend.services.networks.reconcile import reconcile, settle_run_version
 from pypsa_app.backend.services.projects.publish import (
     ensure_current,
     publish_project,
     request_publish,
-    settle_run_version,
     store_run_log,
 )
 from pypsa_app.backend.services.runs import storage
 from pypsa_app.backend.services.runs.budget import SoftWarning, enforce_wallet
 from pypsa_app.backend.services.runs.callback import send_pending
-from pypsa_app.backend.services.runs.compute import (
-    BackendBusyError,
-    resolve_backend,
-)
+from pypsa_app.backend.services.runs.compute import BackendBusyError
+from pypsa_app.backend.services.runs.compute.resolve import resolve_backend
 from pypsa_app.backend.services.runs.control import stop_job
 from pypsa_app.backend.services.runs.job_logs import enrich_failed_jobs
 from pypsa_app.backend.services.runs.record import apply_events

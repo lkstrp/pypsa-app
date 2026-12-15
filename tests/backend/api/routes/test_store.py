@@ -23,6 +23,7 @@ from sqlalchemy.orm import ORMExecuteState, Session
 from pypsa_app.backend import settings as settings_module
 from pypsa_app.backend.api.ratelimit import build_rate_limiter
 from pypsa_app.backend.api.routes.store import router as store_router
+from pypsa_app.backend.bucket import client as bucket_client
 from pypsa_app.backend.bucket.client import Bucket
 from pypsa_app.backend.models import (
     Project,
@@ -34,7 +35,7 @@ from pypsa_app.backend.models import (
 from pypsa_app.backend.models.base import utcnow
 from pypsa_app.backend.schemas.store import MAX_UPLOAD_PARTS
 from pypsa_app.backend.services.runs.tokens import mint_run_token
-from pypsa_app.backend.services.store import access, pending_upload_live
+from pypsa_app.backend.services.store import pending_upload_live
 from tests.support.hubstore import pending
 from tests.support.settings import settings_override
 from tests.support.users import anonymous
@@ -53,7 +54,7 @@ def db(engine_db: Session) -> Session:
 
 
 @pytest.fixture
-def bkt(monkeypatch: pytest.MonkeyPatch) -> Iterator[Bucket]:
+def bkt() -> Iterator[Bucket]:
     with mock_aws():
         boto3.client("s3", region_name="us-east-1").create_bucket(Bucket=NAME)
         b = Bucket(
@@ -64,7 +65,7 @@ def bkt(monkeypatch: pytest.MonkeyPatch) -> Iterator[Bucket]:
             region="us-east-1",
             presign_seconds=600,
         )
-        monkeypatch.setattr(access, "bucket", lambda: b)
+        bucket_client.install(b)
         yield b
 
 

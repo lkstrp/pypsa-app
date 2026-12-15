@@ -35,7 +35,7 @@ from pypsa_app.backend.models import (
     utcnow,
 )
 from pypsa_app.backend.schemas.study import BundleReview, ReviewFinding
-from pypsa_app.backend.services.agent.turn_actions import submit_session_bundle
+from pypsa_app.backend.services.assistant.turn_actions import submit_session_bundle
 from pypsa_app.backend.services.projects import publish as hub
 from pypsa_app.backend.services.runs.dispatch import RunCreateParams, dispatch_run
 from pypsa_app.backend.services.study.lifecycle import open_study_of

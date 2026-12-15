@@ -10,6 +10,7 @@ import uuid
 
 from sqlalchemy.orm import Session
 
+from pypsa_app.backend.bucket import require_bucket
 from pypsa_app.backend.bucket.client import Bucket, ChunkList, Part
 from pypsa_app.backend.errors import UnprocessableError
 from pypsa_app.backend.schemas.store import (
@@ -21,7 +22,6 @@ from pypsa_app.backend.schemas.store import (
     UploadRequest,
     UploadSingle,
 )
-from pypsa_app.backend.services.store import access
 from pypsa_app.backend.services.store.pending import record_pending
 from pypsa_app.backend.services.store.pointers import is_published
 from pypsa_app.backend.settings import settings
@@ -59,7 +59,7 @@ def request_upload(
     db: Session, req: UploadRequest, run_id: uuid.UUID | None = None
 ) -> UploadPresent | UploadSingle | UploadChunked:
     """How the caller should get this blob into the bucket."""
-    bucket = access.require_bucket()
+    bucket = require_bucket()
     stored = bucket.head_blob(req.hash)
     if stored == req.size:
         if run_id is None:
@@ -86,7 +86,7 @@ def request_part_urls(
 
     A run caller gets a pending row for the blob and each part, signed or present.
     """
-    bucket = access.require_bucket()
+    bucket = require_bucket()
     _check_part_layout(req.size, req.parts)
     if run_id is not None:
         gone = record_pending(
@@ -102,7 +102,7 @@ def complete_upload(db: Session, req: UploadComplete) -> UploadPresent:
     """Verify the uploaded object's size, or the parts of a chunked blob."""
     if req.parts is not None:
         return _complete_chunked(db, req.hash, req.size, req.parts)
-    bucket = access.require_bucket()
+    bucket = require_bucket()
     if bucket.head_blob(req.hash) != req.size:
         msg = "the uploaded object does not have the declared size"
         raise UnprocessableError(msg)
@@ -112,7 +112,7 @@ def complete_upload(db: Session, req: UploadComplete) -> UploadPresent:
 def _complete_chunked(
     db: Session, digest: str, size: int, hashes: list[str]
 ) -> UploadPresent:
-    bucket = access.require_bucket()
+    bucket = require_bucket()
     part_size = settings.store_part_size
     _check_part_layout(size, hashes)
     # Identical chunks repeat a hash: head each distinct part once.

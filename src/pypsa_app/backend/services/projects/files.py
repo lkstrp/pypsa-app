@@ -86,10 +86,6 @@ def normalize(path: str) -> str:
     return "" if normalized == "." else normalized
 
 
-def is_beneath(path: str, parent: str) -> bool:
-    return parent == "" or path.startswith(parent + "/")
-
-
 def _lookup(project: Project, path: str) -> Path | None:
     """The hub target of `path` without fetching, None when there is none."""
     try:
