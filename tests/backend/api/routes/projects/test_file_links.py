@@ -849,8 +849,10 @@ def test_the_zip_manifest_outlives_its_url_at_ttl_1(local) -> None:
     _db, project, app = local
     settings_override(file_link_download_ttl=1)
     put_file(project, "d/a.txt")
-    before = int(time.time())
+    # Wall time read after monotonic and unfloored, so a second boundary crossed
+    # during the mint cannot make the URL look a whole second longer-lived.
     mono_before = time.monotonic()
+    before = time.time()
 
     out = one(app, project, path="d", **{"as": "zip"})
 
