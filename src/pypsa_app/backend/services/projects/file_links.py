@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING, Any, Protocol, cast
 from sqlalchemy import or_, select
 
 from pypsa_app.backend.bucket import bucket
+from pypsa_app.backend.bucket.client import BucketUnavailableError
 from pypsa_app.backend.errors import (
     BlobGoneError,
     DomainError,
@@ -24,6 +25,7 @@ from pypsa_app.backend.errors import (
     NotFoundError,
     PayloadTooLargeError,
     RunVersionGoneError,
+    UnavailableError,
     UnprocessableError,
 )
 from pypsa_app.backend.filehost.manifests import ZipEntry, put_manifest
@@ -395,7 +397,13 @@ def _snapshot_entries(
 def _require_blobs(entries: list[ZipEntry]) -> None:
     store = content_store()
     for entry in entries:
-        if not store.has(cast("BlobSource", entry.source).digest):
+        try:
+            present = store.has(cast("BlobSource", entry.source).digest)
+        except BucketUnavailableError as exc:
+            # Unknown, not absent: a retryable error for this item only.
+            msg = "The file store is unavailable, try again"
+            raise UnavailableError(msg) from exc
+        if not present:
             msg = "This file is no longer in the store"
             raise BlobGoneError(msg)
 

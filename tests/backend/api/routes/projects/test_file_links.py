@@ -862,3 +862,32 @@ def test_the_zip_manifest_outlives_its_url_at_ttl_1(local) -> None:
         manifests.MANIFEST_PREFIX + claims.source.manifest_digest
     ]
     assert expires_at - mono_before >= claims.exp - before
+
+
+def test_a_bucket_error_on_a_current_zip_is_an_item_error(
+    hubenv, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from botocore.exceptions import ClientError
+
+    _db, project, app = hubenv
+    digest = hashlib.sha256(BIG).hexdigest()
+    store = content_store()
+    local_obj = store.local.root.joinpath("objects", digest[:2], digest)
+    if local_obj.exists():
+        local_obj.unlink()
+
+    def unavailable(_digest: str) -> int | None:
+        err = {"Error": {"Code": "503", "Message": "Slow Down"}}
+        raise ClientError(err, "HeadObject")
+
+    monkeypatch.setattr(store.bucket, "head_blob", unavailable)
+
+    zip_out, small_out = post_links(
+        app,
+        project,
+        {"path": "results", "as": "zip"},
+        {"path": "results/small.csv"},
+    )
+
+    assert zip_out.get("status") == 503, zip_out
+    assert "url" in small_out, small_out
