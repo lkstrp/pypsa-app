@@ -331,6 +331,9 @@ _SHELL_GUARD_REFUSAL = {
         pytest.param(
             "echo '>'; snakemake echo --cores 4", True, id="quoted-redirect-operator"
         ),
+        pytest.param(
+            "> '>>' snakemake cat", True, id="quoted-redirect-filename-before-command"
+        ),
     ],
 )
 def test_shell_guard_judges_snakemake_commands(command: str, *, refused: bool) -> None:
