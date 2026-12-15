@@ -15,6 +15,7 @@ from runner.snakemake_args import (
     SnakemakeArgsError,
     merge,
     parse,
+    parse_backend_args,
     parse_client_args,
     render,
 )
@@ -235,6 +236,22 @@ def test_config_is_refused_at_the_client_boundary(argv: list[str]) -> None:
     with pytest.raises(ReservedFlagError) as exc:
         parse_client_args(argv)
     assert exc.value.owner == "set by the run's config"
+
+
+@pytest.mark.parametrize(
+    "argv", [["--config", "k=v"], ["--config=k=v"], ["-C", "k=v"], ["-Ck=v"]]
+)
+def test_config_is_refused_in_backend_defaults(argv: list[str]) -> None:
+    with pytest.raises(ReservedFlagError) as exc:
+        parse_backend_args(argv)
+    assert exc.value.owner == "set by the run's config"
+
+
+def test_backend_defaults_keep_the_backend_owned_flags() -> None:
+    argv = ["--profile", "p", "--executor", "slurm", "--set-resources", "a:mem_mb=1"]
+    parsed = parse_backend_args(argv)
+    assert parsed.sticky["--set-resources"] == {"a:mem_mb": "1"}
+    assert parse_backend_args(["--", "--config"]).positionals == ("--config",)
 
 
 def test_client_boundary_refuses_denied_flags() -> None:

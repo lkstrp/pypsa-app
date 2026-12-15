@@ -39,7 +39,13 @@ from runner.plugin import (
 )
 from runner.runstate import Facts, Verdict, decide_state, resolve_reason
 from runner.sitetier import storage_prefix_path
-from runner.snakemake_args import SnakemakeArgsError, merge, parse, render
+from runner.snakemake_args import (
+    SnakemakeArgsError,
+    merge,
+    parse,
+    parse_backend_args,
+    render,
+)
 from runner.transports.process import ProcessTransport
 from runner.wrapper import build_wrapper_script
 
@@ -248,7 +254,7 @@ class ShellBackend:
             try:
                 snakemake_args = render(
                     merge(
-                        parse(self._config.default_snakemake_args),
+                        parse_backend_args(self._config.default_snakemake_args),
                         parse(spec.snakemake_args),
                     )
                 )

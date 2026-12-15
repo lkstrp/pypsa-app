@@ -1,6 +1,7 @@
 """The one owner of snakemake CLI semantics: parse, merge and render the
-sticky last-flag-wins flag family, refuse the denied flags everywhere and the
-app-owned reserved flags at the client boundary."""
+sticky last-flag-wins flag family, refuse the denied flags everywhere, the
+app-owned reserved flags at the client boundary and `--config` in backend
+defaults."""
 
 from __future__ import annotations
 
@@ -195,16 +196,29 @@ def parse(args: Sequence[str] | None) -> SnakemakeArgs:
     return SnakemakeArgs(sticky=sticky, tail=tuple(tail), positionals=positionals)
 
 
+def _refuse(args: Sequence[str] | None, tier: Sequence[str]) -> None:
+    """Raise `ReservedFlagError` for the first flag of `tier` before `--`."""
+    for arg in args or ():
+        if arg == "--":
+            break
+        reserved = _listed(arg, tier)
+        if reserved:
+            raise ReservedFlagError(reserved, arg)
+
+
 def parse_client_args(args: Sequence[str] | None) -> SnakemakeArgs:
     """Parse args a client (a run request or the assistant) passed, also
     refusing the reserved flags the app or backend composes itself."""
     parsed = parse(args)
-    for arg in args or ():
-        if arg == "--":
-            break
-        reserved = _listed(arg, RESERVED_FLAGS)
-        if reserved:
-            raise ReservedFlagError(reserved, arg)
+    _refuse(args, RESERVED_FLAGS)
+    return parsed
+
+
+def parse_backend_args(args: Sequence[str] | None) -> SnakemakeArgs:
+    """Parse a backend's default args, also refusing `--config`: a CLI value
+    beats the run's pinned config, so a default would override it unseen."""
+    parsed = parse(args)
+    _refuse(args, ("--config",))
     return parsed
 
 

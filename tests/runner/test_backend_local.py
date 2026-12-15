@@ -146,6 +146,15 @@ class TestCreate:
         assert "--set-threads a=4 b=3" in script
         assert "--set-thr " not in script
 
+    async def test_a_config_override_in_the_default_args_refuses_the_launch(
+        self, workdir: Path, pixi_dir: Path
+    ) -> None:
+        pixi = write_fake_pixi(pixi_dir)
+        backend = _backend(pixi, default_snakemake_args=["-C", "a=1"])
+
+        with pytest.raises(LaunchError, match="set by the run's config"):
+            await backend.create(JOB_ID, JobCreate(workdir_path=str(workdir)))
+
     async def test_git_dirty_becomes_true_after_an_untracked_file(
         self, workdir: Path, pixi_dir: Path
     ) -> None:

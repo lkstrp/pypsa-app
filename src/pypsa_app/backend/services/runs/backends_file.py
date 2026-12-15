@@ -19,7 +19,7 @@ from pydantic import (
 )
 
 from pypsa_app.backend.errors import UnavailableError
-from runner.snakemake_args import parse as parse_snakemake_args
+from runner.snakemake_args import parse_backend_args
 
 logger = logging.getLogger(__name__)
 
@@ -113,7 +113,7 @@ class SlurmSshBackendSpec(BaseModel):
             )
         self.profile = _expand_env_refs(self.profile)
         self.snakemake_args = [_expand_env_refs(arg) for arg in self.snakemake_args]
-        parse_snakemake_args(self.snakemake_args)
+        parse_backend_args(self.snakemake_args)
         return self
 
 

@@ -224,7 +224,8 @@ serves the run endpoints, `importer` the clone import), routes in `api/routes/pr
   disk nor a workdir that survives until launch. It sits outside the runner's control dir, which
   a failed launch removes. Deviations are the leaf diff against the base it resolves to.
 - **Snakemake args.** `--config`, `-C` and `--configfile` are refused in `snakemake_args` for every
-  caller.
+  caller. `--config` and `-C` are refused in a backend's default args too (`backends.yaml` and the
+  runner's own defaults), since a CLI value beats the pinned configfile.
 - **Change signal.** Each draft write publishes `publish_config_draft(config_id)` on `jobs_nudge`
   (Redis channel `CONFIG_CHANNEL` in server mode, in-process in local mode), for phase 2's dry-run
   trigger. Nothing streams it to clients.

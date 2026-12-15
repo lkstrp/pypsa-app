@@ -521,3 +521,24 @@ def test_slurm_ssh_sweep_knobs_default_and_parse(tmp_path: Path) -> None:
 
     assert (a.cache_cap_mib, a.idle_days) == (None, 14)
     assert (b.cache_cap_mib, b.idle_days) == (2048, 3)
+
+
+@pytest.mark.parametrize("args", [["--config", "a=1"], ["-C", "a=1"], ["-Ca=1"]])
+def test_a_backend_config_override_is_refused(tmp_path: Path, args: list[str]) -> None:
+    path = write(
+        tmp_path,
+        f"""
+        backends:
+          - name: hpc-a
+            type: slurm-ssh
+            host: hpc.example
+            user: runner
+            key_path: /keys/hpc
+            known_hosts: /keys/known_hosts
+            remote_root: /scratch/runner
+            snakemake_args: {json.dumps(args)}
+        """,
+    )
+
+    with pytest.raises(UnavailableError, match="set by the run's config"):
+        load_backends_file(path)
