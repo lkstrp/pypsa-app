@@ -243,7 +243,8 @@ def _migrate_and_verify(*, private: bool) -> None:
         if not settings.db_reset_on_drift:
             raise
         engine = get_engine()
-        if _reset_unless_current(engine, "schema differs from this build"):
+        reason = "schema differs from this build"
+        if _reset_unless_current(engine, _read_stamp(engine), reason):
             verify_schema(engine)
 
 
@@ -254,10 +255,10 @@ def _recover_failed_upgrade(engine: Engine, error: Exception) -> None:
     error is raised.
     """
     try:
-        kept = not _reset_unless_current(engine, "upgrade failed")
+        stamped = _read_stamp(engine)
     except DBAPIError as reread:
         raise error from reread
-    if kept:
+    if not _reset_unless_current(engine, stamped, "upgrade failed"):
         logger.warning(
             "db_reset_on_drift: the upgrade failed, but the database is at head "
             "and matches this build, so it is kept",
@@ -265,13 +266,12 @@ def _recover_failed_upgrade(engine: Engine, error: Exception) -> None:
         )
 
 
-def _reset_unless_current(engine: Engine, reason: str) -> bool:
+def _reset_unless_current(engine: Engine, stamped: str | None, reason: str) -> bool:
     """Reset and migrate unless the database is at head and matches this build.
 
     Checked right before the drop, so a database another preparer has rebuilt
     since the drift was found is kept. Returns whether it reset.
     """
-    stamped = _read_stamp(engine)
     if stamped == _head() and _schema_matches(engine):
         return False
     _reset_and_migrate(engine, stamped, reason)
