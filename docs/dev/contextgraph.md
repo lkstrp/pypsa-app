@@ -176,6 +176,7 @@ the step may report. `step(id)`, `branch(id)`, `state` and `holder()` read.
 | `nothing-to-wait-for` | `wait` on a branch with no open branch spawned by the step. |
 | `not-waiting` | `resume` of a step that is not waiting. |
 | `not-waiting-for-event` | `deliver` to a step that is not waiting for an event. |
+| `non-finite` | A written, appended or delivered value, or checked fields, hold NaN or an infinity, which JSON cannot carry. |
 
 A refusal is checked before anything changes, so a refused call leaves the stored state as
 it was. An unknown step or branch id raises `KeyError`, not `Refused`.

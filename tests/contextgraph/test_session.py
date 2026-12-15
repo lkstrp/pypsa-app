@@ -6,6 +6,7 @@ import pytest
 
 from contextgraph import (
     Engine,
+    Fields,
     Outcome,
     Refusal,
     Session,
@@ -13,6 +14,7 @@ from contextgraph import (
     Via,
     WaitFor,
 )
+from contextgraph.session import _check_fields
 from tests.support.contextgraph import at_plan, lookup, refusal_of, run_branch
 
 # start and open
@@ -225,6 +227,32 @@ def test_append_adds_to_the_thread_and_needs_an_unclosed_step(
     session.take_next("s1", "home")
     assert refusal_of(session.append, "s1", "late") == Refusal.STEP_CLOSED
     assert session.step("s2").thread == ()
+
+
+@pytest.mark.parametrize(
+    "value", [float("inf"), float("-inf"), float("nan"), [1.0, {"x": float("nan")}]]
+)
+def test_a_non_finite_number_is_refused_and_saves_nothing(
+    session: Session, value: object
+) -> None:
+    before = session.state
+    assert refusal_of(session.append, "s1", value) == Refusal.NON_FINITE
+    assert refusal_of(session.write, "s1", "study_type", value) == Refusal.NON_FINITE
+    assert session.state == before
+    session.wait("s1", WaitFor.EVENT)
+    waiting = session.state
+    assert refusal_of(session.deliver, "s1", value) == Refusal.NON_FINITE
+    assert session.state == waiting
+
+
+def test_checked_fields_with_a_non_finite_number_are_refused() -> None:
+    class Measured(Fields):
+        value: float
+
+    assert _check_fields(Measured, {"value": 1.5}, "m") == {"value": 1.5}
+    assert refusal_of(_check_fields, Measured, {"value": float("inf")}, "m") == (
+        Refusal.NON_FINITE
+    )
 
 
 def test_the_retry_edge_makes_a_new_step_on_the_same_node(session: Session) -> None:

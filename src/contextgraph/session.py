@@ -6,6 +6,7 @@ kept in memory between calls.
 
 from __future__ import annotations
 
+import math
 import uuid
 from types import MappingProxyType
 from typing import TYPE_CHECKING
@@ -158,6 +159,19 @@ def close_branch(
     return _with_step(state, target.model_copy(update=update)), target_id
 
 
+def _require_finite(value: object, what: str) -> None:
+    """Refuse NaN and infinities anywhere in the value, as JSON cannot hold them."""
+    stack = [value]
+    while stack:
+        item = stack.pop()
+        if isinstance(item, float) and not math.isfinite(item):
+            raise Refused(Refusal.NON_FINITE, f"{what} holds {item}")
+        if isinstance(item, dict):
+            stack.extend(item.values())
+        elif isinstance(item, (list, tuple)):
+            stack.extend(item)
+
+
 def _check_fields(
     model: type[Fields] | None, fields: Mapping[str, object] | None, what: str
 ) -> dict[str, JsonValue]:
@@ -167,9 +181,11 @@ def _check_fields(
             raise Refused(Refusal.FIELDS_MISMATCH, f"{what} takes no fields")
         return {}
     try:
-        return model.model_validate(given).model_dump(mode="json")
+        checked = model.model_validate(given).model_dump(mode="json")
     except ValidationError as exc:
         raise Refused(Refusal.FIELDS_MISMATCH, f"{what}: {exc}") from exc
+    _require_finite(checked, what)
+    return checked
 
 
 class Session:
@@ -320,6 +336,7 @@ class Session:
             if key not in self._node(state, step_id).writes:
                 msg = f"{step.node_id} does not declare {key!r} in `writes`"
                 raise Refused(Refusal.SCOPE_KEY_UNDECLARED, msg)
+            _require_finite(value, f"scope key {key!r}")
             branch = state.branches[step.branch_id]
             scope = {**branch.scope, key: value}
             return _with_branch(state, branch.model_copy(update={"scope": scope})), None
@@ -333,6 +350,7 @@ class Session:
             step = state.steps[step_id]
             if step.status is StepStatus.CLOSED:
                 raise Refused(Refusal.STEP_CLOSED, f"step {step_id} is closed")
+            _require_finite(entry, "the thread entry")
             thread = (*step.thread, entry)
             return _with_step(state, step.model_copy(update={"thread": thread})), None
 
@@ -430,6 +448,7 @@ class Session:
             if step.status is not StepStatus.WAITING or step.wait is not WaitFor.EVENT:
                 msg = f"step {step_id} is not waiting for an event"
                 raise Refused(Refusal.NOT_WAITING_FOR_EVENT, msg)
+            _require_finite(event, "the event")
             update = {
                 "status": StepStatus.ACTIVE,
                 "wait": None,

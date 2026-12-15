@@ -59,6 +59,7 @@ class Refusal(StrEnum):
     NOTHING_TO_WAIT_FOR = "nothing-to-wait-for"
     NOT_WAITING = "not-waiting"
     NOT_WAITING_FOR_EVENT = "not-waiting-for-event"
+    NON_FINITE = "non-finite"
 
 
 class Refused(Exception):  # noqa: N818 - the name is part of the interface
