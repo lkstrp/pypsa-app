@@ -25,7 +25,7 @@ describe("collectEnvironment", () => {
           focusedGroupId: "g1",
         },
       },
-    } as never)
+    })
     useMapDocStore.setState({
       drafts: {
         m1: {
@@ -36,7 +36,7 @@ describe("collectEnvironment", () => {
           saving: false,
         },
       },
-    } as never)
+    })
     expect(collectEnvironment([]).map).not.toBeNull()
   })
 })
