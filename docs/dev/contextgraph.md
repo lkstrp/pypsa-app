@@ -207,7 +207,10 @@ State is plain JSON-able data: `SessionState.model_dump_json()` and `model_valid
 round trip it unchanged. A `SessionStore` has `create(state)`, `load(session_id)` and
 `save(state)`; `InMemoryStore` is the one in the package.
 `create` raises `ValueError` for a duplicate id and `load` raises `KeyError` for an unknown
-one. The engine loads before and saves after each call, so a session can be carried to a new store and engine and continue from there.
+one. The engine loads before and saves after each call, so a session can be carried to a new
+store and engine and continue from there. A move is stop, copy, resume: the source takes no
+further writes once copied. The engine does not enforce this, as a store has no notion of
+ownership.
 
 The suite is `tests/contextgraph/`: one valid fixture folder and one broken folder per rule
 under `tests/fixtures/contextgraph/`, each paired with its exact `(rule, node)` set, and a
