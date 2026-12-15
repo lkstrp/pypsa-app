@@ -16,18 +16,20 @@ export function OutputsTab({
   projectId,
   runId,
   live,
+  published,
   onOpenJob,
 }: {
   projectId: string
   runId: string
   live: boolean
+  published?: boolean | null
   onOpenJob: (snakemakeJobId: number) => void
 }) {
   const { data, isPending } = useRunJobs(runId, live)
   const jobs: RunJob[] = useMemo(() => data?.jobs ?? [], [data])
   const stages = useMemo(() => producedFiles(jobs), [jobs])
   const paths = useMemo(() => stages.flatMap((s) => s.paths.map((p) => p.path)), [stages])
-  const files = useDataFiles(projectId, paths, { jobs, live, runId })
+  const files = useDataFiles(projectId, paths, { jobs, live, published, runId })
   const fileByPath = useMemo(() => new Map(files.map((f) => [f.path, f])), [files])
   const labels = useMemo(() => new Map(buildRows(jobs).map((r) => [r.depth, r.label])), [jobs])
 

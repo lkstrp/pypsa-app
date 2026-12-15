@@ -198,6 +198,25 @@ describe("useDataFiles across the live-to-terminal transition", () => {
   })
 })
 
+describe("useDataFiles when a terminal run's publication settles", () => {
+  it("rereads the listing when the run's published flag turns true", async () => {
+    const http = stubFetch()
+    let source = "current"
+    http.route(`/api/v1/projects/${PID}/networks`, { data: [] })
+    http.route(`/api/v1/projects/${PID}/files`, () => dirListing("a", [entry("a/x.csv")], source))
+    const hook = renderAppHook(
+      ({ published }: { published: boolean }) =>
+        useDataFiles(PID, ["a/x.csv"], { jobs: [], live: false, published, runId: "r1" }),
+      { stub: http, initialProps: { published: false } },
+    )
+    await waitFor(() => expect(hook.result.current[0].current).toBe(true))
+    // The run's snapshot is published: the server now answers from the version.
+    source = "version"
+    act(() => hook.rerender({ published: true }))
+    await waitFor(() => expect(hook.result.current[0].current).toBe(false))
+  })
+})
+
 describe("useDataFiles when a cached directory turns gone", () => {
   it("a gone refetch overrides cached entries of the run's directory", async () => {
     const http = stubFetch()

@@ -46,6 +46,7 @@ export function JobPeek({
   runId,
   projectId,
   live,
+  published,
   now,
   onDetails,
   onClose,
@@ -55,6 +56,7 @@ export function JobPeek({
   runId: string
   projectId: string
   live: boolean
+  published?: boolean | null
   now: number
   onDetails(): void
   onClose(): void
@@ -62,7 +64,7 @@ export function JobPeek({
   const inputs = useMemo(() => job.inputs ?? [], [job])
   const outputs = useMemo(() => job.outputs ?? [], [job])
   const paths = useMemo(() => [...inputs, ...outputs], [inputs, outputs])
-  const files = useDataFiles(projectId, paths, { jobs, live, runId })
+  const files = useDataFiles(projectId, paths, { jobs, live, published, runId })
 
   const wildcards = formatWildcards(job.wildcards)
   const wall = jobDuration(job, now)
