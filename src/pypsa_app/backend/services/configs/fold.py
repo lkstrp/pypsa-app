@@ -49,20 +49,28 @@ def validate_change(path: str, op: str, value: Any = None) -> None:
 
 
 def apply_layer(
-    base: dict[Any, Any], change_set: list[dict[str, Any]]
+    base: dict[Any, Any],
+    change_set: list[dict[str, Any]],
+    like: dict[Any, Any] | None = None,
 ) -> dict[Any, Any]:
-    """`base` with each entry applied in order, leaving `base` untouched."""
+    """`base` with each entry applied in order, leaving `base` untouched.
+
+    `like` types the keys a change writes (see `deep_set`) and defaults to
+    `base`: an overlay folded over `{}` passes the workflow default, so `a.2030`
+    lands as the int key the default holds.
+    """
+    template = base if like is None else like
     out = copy.deepcopy(base)
     for entry in change_set:
         path = entry["path"]
         if entry["op"] == "set":
-            deep_set(out, path, copy.deepcopy(entry.get("value")), like=base)
+            deep_set(out, path, copy.deepcopy(entry.get("value")), like=template)
             continue
         original = deep_get(base, path)
         if original is MISSING:
             deep_delete(out, path)
         else:
-            deep_set(out, path, copy.deepcopy(original), like=base)
+            deep_set(out, path, copy.deepcopy(original), like=template)
     return out
 
 

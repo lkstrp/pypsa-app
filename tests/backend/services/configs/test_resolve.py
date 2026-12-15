@@ -149,3 +149,19 @@ def test_the_draft_overlay_folds_over_the_base_newest_revision_without_the_defau
 
     child.based_on_config_id = None
     assert resolve.draft_overlay(db, child) == {"e": "on"}
+
+
+def test_the_overlays_keep_the_int_keys_of_the_default(
+    db: Session, files: dict
+) -> None:
+    files[(SHA, "config/config.default.yaml")] = "a: {2030: 1, 2040: 1}\n"
+    project = _project(db)
+    base_config = _config(db, project, "base")
+    child = _config(db, project, "child", base=base_config.id)
+    base = add_revision(db, base_config, [set_change("a.2030", 2)])
+    child.draft = [set_change("a.2040", 3)]
+
+    assert resolve.revision_overlay(db, base) == {"a": {2030: 2}}
+    assert resolve.draft_overlay(db, child) == {"a": {2030: 2, 2040: 3}}
+    child.based_on_config_id = None
+    assert resolve.draft_overlay(db, child) == {"a": {2040: 3}}

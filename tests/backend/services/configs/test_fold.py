@@ -94,3 +94,8 @@ def test_validate_change_refuses(path: str, op: str, value: object) -> None:
 def test_validate_change_accepts_good_entries() -> None:
     validate_change("a.b.2030", "set", {"k": [1, 2]})
     validate_change("a.b", "unset", None)
+
+
+def test_a_change_types_its_keys_against_the_template_over_an_empty_base() -> None:
+    out = apply_layer({}, [set_change("a.2030", 2)], like={"a": {2030: 1}})
+    assert out == {"a": {2030: 2}}

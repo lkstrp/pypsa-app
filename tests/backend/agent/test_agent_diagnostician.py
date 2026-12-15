@@ -66,7 +66,12 @@ from tests.support.agent import (
 )
 from tests.support.agent_llm import patch_build_model
 from tests.support.agent_services import stub_service
-from tests.support.configs import add_config, add_revision, set_change
+from tests.support.configs import (
+    add_config,
+    add_revision,
+    set_change,
+    stub_workflow_files,
+)
 from tests.support.fakes.envs import FakeEnvs
 from tests.support.fakes.executor import RecordingExecutor
 from tests.support.settings import settings_override
@@ -232,8 +237,12 @@ async def _model(
 
 
 @pytest.fixture
-def workdir(engine_db, _rows: None, tmp_path: Path) -> Path:
+def workdir(
+    engine_db, _rows: None, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> Path:
     settings_override(data_dir=str(tmp_path))
+    # The fake checkout has no commit for the dry run's default read.
+    stub_workflow_files(monkeypatch)
     project = engine_db.get(Project, PROJECT_ID)
     project.workflow_sha = "a" * 40
     engine_db.commit()

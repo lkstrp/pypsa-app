@@ -53,7 +53,13 @@ from tests.support.agent_services import (
     stub_service,
     stub_workflow,
 )
-from tests.support.configs import add_config, add_revision, set_change, unset_change
+from tests.support.configs import (
+    add_config,
+    add_revision,
+    set_change,
+    stub_workflow_files,
+    unset_change,
+)
 from tests.support.fakes.envs import MANIFEST, FakeEnvs
 from tests.support.fakes.executor import (
     BusyExecutor,
@@ -705,8 +711,9 @@ async def test_dry_run_builds_argv_with_n_first(deps: TurnDeps) -> None:
 
 
 async def test_dry_run_with_a_config_passes_its_folded_draft_as_the_configfile(
-    engine_db, deps: TurnDeps, project_row: Project
+    engine_db, deps: TurnDeps, project_row: Project, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    stub_workflow_files(monkeypatch)
     base = add_config(engine_db, project_row, name="base")
     add_revision(engine_db, base, [set_change("solving.a", 1), set_change("b", 2)])
     config = add_config(engine_db, project_row, name="mine")
