@@ -19,7 +19,9 @@ from pytest_alembic.tests import (  # noqa: F401
     test_upgrade,
 )
 from sqlalchemy import Engine, event, inspect, select, text
+from sqlalchemy.exc import OperationalError
 
+from pypsa_app.backend import migrations
 from pypsa_app.backend.database import get_engine, new_session
 from pypsa_app.backend.main import create_app
 from pypsa_app.backend.migrations import (
@@ -229,6 +231,52 @@ def test_a_lost_upgrade_race_keeps_the_winners_schema(
 
     assert _user_kept()
     assert _stamp(get_engine()) == _current_head()
+
+
+def _fail_first_upgrade(monkeypatch: pytest.MonkeyPatch) -> None:
+    real = migrations.run_migrations
+    calls: list[int] = []
+
+    def flaky() -> None:
+        calls.append(1)
+        if len(calls) == 1:
+            raise OperationalError("SELECT 1", {}, Exception("connection reset"))
+        real()
+
+    monkeypatch.setattr(migrations, "run_migrations", flaky)
+
+
+def test_a_transient_failure_keeps_a_healthy_database(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _head_db_with_a_user(tmp_path)
+    _fail_first_upgrade(monkeypatch)
+
+    prepare_database()
+
+    assert _user_kept()
+
+
+def test_a_failed_stamp_reread_raises_without_a_reset(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _head_db_with_a_user(tmp_path)
+    _fail_first_upgrade(monkeypatch)
+    real = MigrationContext.get_current_revision
+    calls: list[int] = []
+
+    def unreachable(self: MigrationContext) -> str | None:
+        calls.append(1)
+        if len(calls) == 1:
+            raise OperationalError("SELECT 1", {}, Exception("connection reset"))
+        return real(self)
+
+    monkeypatch.setattr(MigrationContext, "get_current_revision", unreachable)
+
+    with pytest.raises(OperationalError):
+        prepare_database()
+
+    assert _user_kept()
 
 
 def test_prepare_database_raises_when_the_upgrade_fails_by_default(

@@ -21,7 +21,7 @@ from alembic.migration import MigrationContext
 from alembic.script import ScriptDirectory
 from alembic.script.revision import ResolutionError
 from alembic.util.exc import CommandError
-from sqlalchemy import Engine, MetaData
+from sqlalchemy import Engine, MetaData, inspect
 from sqlalchemy.exc import DBAPIError
 
 from pypsa_app.backend.database import get_engine
@@ -195,22 +195,11 @@ def prepare_database() -> None:
     try:
         run_migrations()
     # A revision replayed over a drifted schema fails with whatever the DBAPI
-    # or the data migration raises, so a failure is drift unless the database
-    # turns out at head and matching: another process booting at the same time
-    # won the upgrade, and its schema must not be dropped.
-    except Exception:
+    # or the data migration raises, so a failure is drift unless shown otherwise.
+    except Exception as error:
         if not settings.db_reset_on_drift:
             raise
-        engine = get_engine()
-        stamped = _read_stamp(engine)
-        if stamped == _head() and _schema_matches(engine):
-            logger.warning(
-                "db_reset_on_drift: the upgrade failed, but the database is at "
-                "head and matches this build, so it is kept",
-                exc_info=True,
-            )
-        else:
-            _reset_and_migrate(engine, stamped, "upgrade failed")
+        _recover_failed_upgrade(get_engine(), error)
     if private:
         engine = get_engine()
         if engine.dialect.name == "sqlite" and engine.url.database:
@@ -229,6 +218,27 @@ def prepare_database() -> None:
         verify_schema(engine)
 
 
+def _recover_failed_upgrade(engine: Engine, error: Exception) -> None:
+    """Reset after a failed upgrade, only on evidence of drift.
+
+    A database at head that matches this build was migrated by another process
+    booting at the same time, so it is kept. A stamp that cannot be reread is
+    no evidence either way: the upgrade's own error is raised.
+    """
+    try:
+        stamped = _read_stamp(engine)
+    except DBAPIError as reread:
+        raise error from reread
+    if stamped == _head() and _schema_matches(engine):
+        logger.warning(
+            "db_reset_on_drift: the upgrade failed, but the database is at head "
+            "and matches this build, so it is kept",
+            exc_info=error,
+        )
+        return
+    _reset_and_migrate(engine, stamped, "upgrade failed")
+
+
 def _head() -> str | None:
     return ScriptDirectory.from_config(_config()).get_current_head()
 
@@ -242,16 +252,28 @@ def _schema_matches(engine: Engine) -> bool:
 
 
 def _read_stamp(engine: Engine) -> str | None:
-    """The stamped revision, None when there is none or it is unreadable.
+    """The stamped revision, None when there is none or it is malformed.
 
-    An unreadable stamp (a malformed ``alembic_version``) reads as None so the
-    reset drops it too.
+    A malformed stamp (an ``alembic_version`` without ``version_num``) reads as
+    None so the reset drops it too. Any other read failure, a lost connection
+    say, raises: it is no evidence of drift.
     """
     try:
         with engine.connect() as conn:
             return MigrationContext.configure(conn).get_current_revision()
     except DBAPIError:
+        if not _stamp_table_is_malformed(engine):
+            raise
         return None
+
+
+def _stamp_table_is_malformed(engine: Engine) -> bool:
+    with engine.connect() as conn:
+        inspector = inspect(conn)
+        if not inspector.has_table("alembic_version"):
+            return False
+        columns = {c["name"] for c in inspector.get_columns("alembic_version")}
+    return "version_num" not in columns
 
 
 def _reset_and_migrate(engine: Engine, stamped: str | None, reason: str) -> None:
