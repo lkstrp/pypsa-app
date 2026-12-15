@@ -6,6 +6,7 @@ one.
 
 import logging
 import uuid
+from datetime import UTC, datetime
 
 import pytest
 from sqlalchemy import select
@@ -24,7 +25,7 @@ from pypsa_app.backend.models import (
     Run,
     RunStatus,
 )
-from pypsa_app.backend.services.runs import control
+from pypsa_app.backend.services.runs import control, tokens
 from pypsa_app.backend.services.runs.compute import resolve
 from tests.support.callbacks import TaskQueue, record_callbacks
 from tests.support.fakes.compute import FakeComputeBackend, install_fake_backend
@@ -601,3 +602,22 @@ async def test_delete_run_deletes_its_board_rows_and_only_its_own(
     assert sorted(
         (r.scope_kind, r.scope_id) for r in db.scalars(select(BoardEntry))
     ) == [("compare", kept), ("run", kept)]
+
+
+async def test_delete_run_revokes_the_store_token_of_a_retained_run(
+    db: Session,
+) -> None:
+    install_fake_backend(_FailingDelete(RuntimeError("cluster down")))
+    run = _local_run(db)
+    token = tokens.mint_run_token(db, run.id)
+    run.published = False
+    db.commit()
+
+    with pytest.raises(UnavailableError):
+        await control.delete_run(
+            db, editor_access(run.project), run, add_task=lambda *_a, **_k: None
+        )
+
+    with new_session() as fresh:
+        assert fresh.get(Run, run.id) is not None
+        assert tokens.resolve_run_token(fresh, token, now=datetime.now(UTC)) is None
