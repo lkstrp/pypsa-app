@@ -28,9 +28,11 @@ from pypsa_app.backend.workdir.record import (
 )
 from pypsa_app.backend.workdir.tree import (
     dangling_tier_link,
+    is_lazy_link,
     resolve_visible,
     visible_stat,
 )
+from runner.plugin.pypsa_app_snapshot.walk import load_state
 
 if TYPE_CHECKING:
     from pypsa_app.backend.models import Project
@@ -107,6 +109,23 @@ def _scan_dir(
             continue
 
 
+def _source_stat(project: Project, rel: str, target: Path) -> tuple[int, int]:
+    """`visible_stat`, falling back to the walk row of a lazy link ahead of it.
+
+    The materializer places a new link before saving its walk row. Dropping that
+    path from the scan would read it as removed and sweep its verdict and record.
+    """
+    try:
+        return visible_stat(project, rel, target)
+    except FileNotFoundError:
+        if not is_lazy_link(target):
+            raise
+        entry = load_state(project_dir(project))[1].get(rel)
+        if entry is None:
+            raise
+        return entry[1], entry[2]
+
+
 def scan_networks(project: Project) -> NetworkScan:
     """Walk the workdir for records and for files that could convert into one.
 
@@ -121,7 +140,7 @@ def scan_networks(project: Project) -> NetworkScan:
     for rel in candidates:
         try:
             target = resolve_visible(project, rel, must_exist=True, fetch=False)
-            stats[rel] = visible_stat(project, rel, target)
+            stats[rel] = _source_stat(project, rel, target)
         except (NotFoundError, ForbiddenError, OSError):
             continue
     ranked = sorted(
