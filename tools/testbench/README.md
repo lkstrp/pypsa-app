@@ -118,8 +118,8 @@ The proxy bypass is exactly this one route; inbox reads and writes live under `/
 
 ## Deployment
 
-`testbench serve` can run as a shared console (for example testbench.pypsa.org) next to a
-pypsa-app instance.
+`testbench serve` can run as a shared console (for example the console at `console.pypsalabs.org`)
+next to a pypsa-app instance.
 
 **Environment.** Set `TESTBENCH_HOST`/`TESTBENCH_PORT` to the address the proxy reaches,
 `TESTBENCH_APP_URL` to the app, `TESTBENCH_DATA_DIR` to persistent storage, and
@@ -132,10 +132,12 @@ git, node and uv so `pr` triggers can fetch a PR head, build its frontend and la
 source itself arrives at run time. It sets `TESTBENCH_DATA_DIR=/data`, `TESTBENCH_RESULTS_DIR=/data/results`
 and `TESTBENCH_HOST=0.0.0.0`, and serves on port 4318.
 
-**Reverse proxy.** The console has no login of its own. Put a reverse proxy with SSO in front of
-`/` and `/api/*`. Exempt `/v1/traces` from SSO: the app's exporter cannot sign in, so the receiver
-is gated by the bearer token instead. Point the proxy's health check at `/healthz`, which answers
-200 while the span store works and 503 otherwise. Add the proxy's address to
+**Reverse proxy.** The console has no login of its own, so serve it under two hostnames. A public
+hostname (for example `feedback.pypsa.org`) forwards only `POST /v1/traces` and `POST /api/feedback`
+and refuses everything else: apps cannot sign in, so the bearer token gates the receiver and the
+feedback route instead. The console hostname (for example `console.pypsalabs.org`) keeps `/`,
+`/api/*` and `/healthz` behind the SSO or access layer. Point the proxy's health check at
+`/healthz`, which answers 200 while the span store works and 503 otherwise. Add the proxy's address to
 `TESTBENCH_FORWARDED_ALLOW_IPS` so `X-Forwarded-*` headers are trusted.
 
 **Receiver token.** Set `TESTBENCH_RECEIVER_TOKEN` to a long random value and give the app the
@@ -158,8 +160,9 @@ down). Unset, no session is deleted for being gone from the app.
 
 **App-side settings.** On the app instance set `TELEMETRY_LEVEL` (`off` by default; `metadata` or
 `content`), `TELEMETRY_SALT` (required for either, a distinct secret per instance),
-`OTEL_EXPORTER_OTLP_ENDPOINT` to the console's address and
-`OTEL_EXPORTER_OTLP_HEADERS=Authorization=Bearer%20<token>`. Set `OTEL_SERVICE_NAME` to the value
+`OTEL_EXPORTER_OTLP_ENDPOINT` to the public hostname,
+`OTEL_EXPORTER_OTLP_HEADERS=Authorization=Bearer%20<token>` and `FEEDBACK_SINK` to the public
+hostname's `/api/feedback` URL. Set `OTEL_SERVICE_NAME` to the value
 of `TESTBENCH_APP_SERVICE_NAME`. `content` is for an instance whose users have been told; what each
 level sends is in `docs/assistant.md`.
 
