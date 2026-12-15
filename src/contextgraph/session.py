@@ -138,8 +138,38 @@ def close_branch(
 
     A blocking report lands on the spawning step, else on the parent's current step.
     """
-    for child in _open_children(state, branch_id):
-        state, _ = close_branch(state, child.id, Outcome.CANCELLED, {}, None)
+    *descendants, _ = _open_subtree_post_order(state, branch_id)
+    for child_id in descendants:
+        state, _ = _end_branch(state, child_id, Outcome.CANCELLED, {}, None)
+    return _end_branch(state, branch_id, outcome, fields, note)
+
+
+def _open_subtree_post_order(state: SessionState, branch_id: str) -> list[str]:
+    """The branch and its open descendants, each after its own descendants.
+
+    An explicit stack, as the tree may be deeper than the recursion limit.
+    """
+    order: list[str] = []
+    stack = [(branch_id, False)]
+    while stack:
+        current, expanded = stack.pop()
+        if expanded:
+            order.append(current)
+            continue
+        stack.append((current, True))
+        children = _open_children(state, current)
+        stack.extend((child.id, False) for child in reversed(children))
+    return order
+
+
+def _end_branch(
+    state: SessionState,
+    branch_id: str,
+    outcome: Outcome,
+    fields: dict[str, JsonValue],
+    note: str | None,
+) -> tuple[SessionState, str]:
+    """End one branch whose descendants are closed, and deliver its report."""
     branch = state.branches[branch_id]
     step = _current_step(state, branch)
     report = Report(

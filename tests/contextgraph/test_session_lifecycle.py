@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import sys
+
 import pytest
 
 from contextgraph import (
@@ -95,6 +97,20 @@ def test_cancel_cascades_into_a_blocking_branch_with_nested_work(
     assert session.branch(nested).report is not None
     assert session.step(at).reports[-1].outcome is Outcome.CANCELLED
     assert session.available(at).next == ("home",)
+
+
+def test_cancel_of_a_chain_deeper_than_the_recursion_limit(session: Session) -> None:
+    top, step = lookup(session, "s1")
+    for _ in range(300):
+        _, step = lookup(session, step)
+    limit = sys.getrecursionlimit()
+    sys.setrecursionlimit(250)
+    try:
+        session.cancel(top)
+    finally:
+        sys.setrecursionlimit(limit)
+    assert session.branch(top).report is not None
+    assert session.step(step).status is StepStatus.CLOSED
 
 
 def test_cancel_leaves_other_branches_open(session: Session) -> None:
