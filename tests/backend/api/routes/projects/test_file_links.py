@@ -980,3 +980,48 @@ def test_the_zip_manifest_outlives_its_url_at_ttl_1(local) -> None:
         manifests.MANIFEST_PREFIX + claims.source.manifest_digest
     ]
     assert expires_at - mono_before >= claims.exp - before
+
+
+def test_a_bucket_error_on_a_current_zip_is_a_503(
+    hubenv, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from botocore.exceptions import ClientError
+
+    _db, project, app = hubenv
+    digest = hashlib.sha256(BIG).hexdigest()
+    store = content_store()
+    local_obj = store.local.root.joinpath("objects", digest[:2], digest)
+    if local_obj.exists():
+        local_obj.unlink()
+
+    def unavailable(_digest: str) -> int | None:
+        err = {"Error": {"Code": "503", "Message": "Slow Down"}}
+        raise ClientError(err, "HeadObject")
+
+    monkeypatch.setattr(store.bucket, "head_blob", unavailable)
+
+    out = one(app, project, path="results", **{"as": "zip"})
+
+    assert out["status"] == 503, out
+
+
+def test_the_presence_heads_of_distinct_blobs_run_concurrently(
+    hubenv, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from pypsa_app.backend.filehost.manifests import ZipEntry
+    from pypsa_app.backend.filehost.tokens import BlobSource
+
+    store = content_store()
+    # Each head waits for the other, so a serial loop times out.
+    both = threading.Barrier(2, timeout=5)
+
+    def head(_digest: str) -> int | None:
+        both.wait()
+        return 1
+
+    monkeypatch.setattr(store.bucket, "head_blob", head)
+    entries = [
+        ZipEntry(f"d/{c}", 0o644, 1, 0, BlobSource(c * 64, 1)) for c in ("a", "c")
+    ]
+
+    file_links._Presence().require(entries)

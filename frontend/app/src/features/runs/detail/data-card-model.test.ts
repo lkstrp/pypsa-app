@@ -198,6 +198,25 @@ describe("useDataFiles across the live-to-terminal transition", () => {
   })
 })
 
+describe("useDataFiles when a terminal run's publication settles", () => {
+  it("rereads the listing when the run's published flag turns true", async () => {
+    const http = stubFetch()
+    let source = "current"
+    http.route(`/api/v1/projects/${PID}/networks`, { data: [] })
+    http.route(`/api/v1/projects/${PID}/files`, () => dirListing("a", [entry("a/x.csv")], source))
+    const hook = renderAppHook(
+      ({ published }: { published: boolean }) =>
+        useDataFiles(PID, ["a/x.csv"], { jobs: [], live: false, published, runId: "r1" }),
+      { stub: http, initialProps: { published: false } },
+    )
+    await waitFor(() => expect(hook.result.current[0].current).toBe(true))
+    // The run's snapshot is published: the server now answers from the version.
+    source = "version"
+    act(() => hook.rerender({ published: true }))
+    await waitFor(() => expect(hook.result.current[0].current).toBe(false))
+  })
+})
+
 describe("useDataFiles when a cached directory turns gone", () => {
   it("a gone refetch overrides cached entries of the run's directory", async () => {
     const http = stubFetch()
@@ -222,5 +241,29 @@ describe("useDataFiles when a cached directory turns gone", () => {
     )
     await result.current.qc.refetchQueries()
     await waitFor(() => expect(result.current.files[0].state).toBe("gone"))
+  })
+})
+
+describe("useDataFiles when a cached current directory turns gone", () => {
+  it("a gone file is not marked as read from the current files", async () => {
+    const http = stubFetch()
+    http.route("/api/v1/projects/p1/networks", { data: [] })
+    http.route("/api/v1/projects/p1/files", () => dirListing("a", [entry("a/x.csv")], "current"))
+    const { result } = renderAppHook(
+      () => ({
+        files: useDataFiles("p1", ["a/x.csv"], { jobs: [], live: false, runId: "r1" }),
+        qc: useQueryClient(),
+      }),
+      { stub: http },
+    )
+    await waitFor(() => expect(result.current.files[0].current).toBe(true))
+    http.route(
+      "/api/v1/projects/p1/files",
+      { detail: "The files of this run are no longer kept", code: "run_version_gone" },
+      404,
+    )
+    await result.current.qc.refetchQueries()
+    await waitFor(() => expect(result.current.files[0].state).toBe("gone"))
+    expect(result.current.files[0].current).toBe(false)
   })
 })

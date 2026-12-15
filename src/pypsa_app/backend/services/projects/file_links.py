@@ -10,12 +10,14 @@ import mimetypes
 import posixpath
 import re
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Protocol, cast
+from typing import TYPE_CHECKING, Any, Protocol
 
 from sqlalchemy import or_, select
 
 from pypsa_app.backend.bucket import bucket
+from pypsa_app.backend.bucket.client import BucketUnavailableError
 from pypsa_app.backend.errors import (
     BlobGoneError,
     DomainError,
@@ -23,6 +25,7 @@ from pypsa_app.backend.errors import (
     NotFoundError,
     PayloadTooLargeError,
     RunVersionGoneError,
+    UnavailableError,
     UnprocessableError,
 )
 from pypsa_app.backend.filehost.manifests import ZipEntry, put_manifest
@@ -321,8 +324,6 @@ def _zip_current_entries(
         entries.append(
             ZipEntry(posixpath.join(prefix, inner), mode, source.size, mtime_ns, source)
         )
-    lazy = [e for e in entries if isinstance(e.source, BlobSource)]
-    _require_blobs(lazy)
     return entries
 
 
@@ -388,10 +389,33 @@ def _snapshot_entries(
     return entries
 
 
-def _require_blobs(entries: list[ZipEntry]) -> None:
-    store = content_store()
-    for entry in entries:
-        if not store.has(cast("BlobSource", entry.source).digest):
+# Bucket heads in flight at once while checking the blobs of one zip.
+_HEAD_WORKERS = 8
+
+
+class _Presence:
+    """Whether the store holds a blob, asked at most once per digest."""
+
+    def __init__(self) -> None:
+        self._known: dict[str, bool] = {}
+
+    def require(self, entries: list[ZipEntry]) -> None:
+        """Raise unless the store holds every blob the entries name."""
+        digests = {e.source.digest for e in entries if isinstance(e.source, BlobSource)}
+        unknown = sorted(digests - self._known.keys())
+        if unknown:
+            store = content_store()
+            workers = min(_HEAD_WORKERS, len(unknown))
+            with ThreadPoolExecutor(max_workers=workers) as pool:
+                asked = [(d, pool.submit(store.has, d)) for d in unknown]
+            for digest, future in asked:
+                try:
+                    self._known[digest] = future.result()
+                except BucketUnavailableError as exc:
+                    # Unknown, not absent: a retryable error for this item only.
+                    msg = "The file store is unavailable, try again"
+                    raise UnavailableError(msg) from exc
+        if not all(self._known[d] for d in digests):
             msg = "This file is no longer in the store"
             raise BlobGoneError(msg)
 
@@ -420,7 +444,7 @@ async def _mint_zip(
     else:
         # Rows are read here with the session, the blob checks run in a thread.
         found = _snapshot_entries(db, project, settled, path)
-        await asyncio.to_thread(_require_blobs, found)
+    await asyncio.to_thread(_Presence().require, found)
     found.sort(key=lambda e: e.path)
     ttl = _ttl("zip")
     # Outlives the longest URL, which is the lifetime plus half a window.
