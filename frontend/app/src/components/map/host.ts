@@ -5,6 +5,7 @@ import { MapboxOverlay } from "@deck.gl/mapbox"
 import { Map as MaplibreMap, setWorkerUrl } from "maplibre-gl"
 import maplibreWorkerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url"
 import type { BasemapStyle } from "./basemap"
+import { registerMap } from "./registry"
 import type { Bounds, LngLat, Viewport } from "./scene"
 import { webgl2Available } from "./webgl"
 
@@ -130,7 +131,9 @@ export function useMapHost(args: {
     setReady(true)
     setGeneration((g) => g + 1)
     const built = map
+    const unregister = registerMap(built)
     return () => {
+      unregister()
       built.remove()
       mapRef.current = null
       overlayRef.current = null

@@ -62,10 +62,3 @@ export async function prepareImage(file: File): Promise<FeedbackImage> {
     bitmap.close()
   }
 }
-
-/** The shortcut that takes a screenshot on this platform. */
-export function screenshotShortcut(platform: string = navigator.platform): string {
-  if (/mac|iphone|ipad/i.test(platform)) return "⌘⇧4 or ⌘⇧5"
-  if (/win/i.test(platform)) return "Win+Shift+S"
-  return "PrtSc"
-}
