@@ -11,6 +11,8 @@ never resets, it only verifies.
 """
 
 import logging
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -21,10 +23,10 @@ from alembic.migration import MigrationContext
 from alembic.script import ScriptDirectory
 from alembic.script.revision import ResolutionError
 from alembic.util.exc import CommandError
-from sqlalchemy import Engine, MetaData, inspect
+from sqlalchemy import Engine, MetaData, inspect, text
 from sqlalchemy.exc import DBAPIError
 
-from pypsa_app.backend.database import get_engine
+from pypsa_app.backend.database import SweepLock, get_engine
 from pypsa_app.backend.models import Base
 from pypsa_app.backend.settings import settings
 
@@ -179,9 +181,12 @@ def prepare_database() -> None:
     the upgrade fails, or the schema still differs after it (a known stamp over
     a different schema, say a shipped migration edited in place), and
     ``db_reset_on_drift`` is on, drop it, migrate again from scratch and verify
-    once more, so a drift that survives the rebuild still refuses to boot. A
-    failed upgrade over a database another process has meanwhile brought to a
-    matching head keeps it.
+    once more, so a drift that survives the rebuild still refuses to boot.
+
+    On Postgres a session advisory lock serializes preparers, so a second one
+    waits and then finds the first one's database. Right before any drop the
+    stamp and schema are checked again, and a database at head that matches
+    this build is kept.
     """
     # The default SQLite file lives here, so the directory must exist first.
     data_dir = settings.data_dir_path
@@ -192,6 +197,32 @@ def prepare_database() -> None:
         data_dir.chmod(0o700)
     else:
         data_dir.mkdir(parents=True, exist_ok=True)
+    with _preparation_lock(get_engine()):
+        _migrate_and_verify(private=private)
+
+
+@contextmanager
+def _preparation_lock(engine: Engine) -> Iterator[None]:
+    """Hold the ``PREPARE`` advisory lock on Postgres, a no-op on SQLite.
+
+    A session lock on a connection of its own, as the migration and the reset
+    commit on others.
+    """
+    if engine.dialect.name != "postgresql":
+        yield
+        return
+    key = {"key": int(SweepLock.PREPARE)}
+    with engine.connect() as conn:
+        conn.execute(text("SELECT pg_advisory_lock(:key)"), key)
+        conn.commit()
+        try:
+            yield
+        finally:
+            conn.execute(text("SELECT pg_advisory_unlock(:key)"), key)
+            conn.commit()
+
+
+def _migrate_and_verify(*, private: bool) -> None:
     try:
         run_migrations()
     # A revision replayed over a drifted schema fails with whatever the DBAPI
@@ -212,31 +243,39 @@ def prepare_database() -> None:
         if not settings.db_reset_on_drift:
             raise
         engine = get_engine()
-        _reset_and_migrate(
-            engine, _read_stamp(engine), "schema differs from this build"
-        )
-        verify_schema(engine)
+        if _reset_unless_current(engine, "schema differs from this build"):
+            verify_schema(engine)
 
 
 def _recover_failed_upgrade(engine: Engine, error: Exception) -> None:
     """Reset after a failed upgrade, only on evidence of drift.
 
-    A database at head that matches this build was migrated by another process
-    booting at the same time, so it is kept. A stamp that cannot be reread is
-    no evidence either way: the upgrade's own error is raised.
+    A stamp that cannot be reread is no evidence either way: the upgrade's own
+    error is raised.
     """
     try:
-        stamped = _read_stamp(engine)
+        kept = not _reset_unless_current(engine, "upgrade failed")
     except DBAPIError as reread:
         raise error from reread
-    if stamped == _head() and _schema_matches(engine):
+    if kept:
         logger.warning(
             "db_reset_on_drift: the upgrade failed, but the database is at head "
             "and matches this build, so it is kept",
             exc_info=error,
         )
-        return
-    _reset_and_migrate(engine, stamped, "upgrade failed")
+
+
+def _reset_unless_current(engine: Engine, reason: str) -> bool:
+    """Reset and migrate unless the database is at head and matches this build.
+
+    Checked right before the drop, so a database another preparer has rebuilt
+    since the drift was found is kept. Returns whether it reset.
+    """
+    stamped = _read_stamp(engine)
+    if stamped == _head() and _schema_matches(engine):
+        return False
+    _reset_and_migrate(engine, stamped, reason)
+    return True
 
 
 def _head() -> str | None:

@@ -5,6 +5,7 @@ rest exercises `pypsa_app.backend.migrations`: `verify_schema` against a live
 database and the startup refusal `create_app` wires into its lifespan.
 """
 
+import threading
 from pathlib import Path
 
 import pytest
@@ -21,7 +22,8 @@ from pytest_alembic.tests import (  # noqa: F401
 from sqlalchemy import Engine, event, inspect, select, text
 from sqlalchemy.exc import OperationalError
 
-from pypsa_app.backend.database import get_engine, new_session
+from pypsa_app.backend import migrations
+from pypsa_app.backend.database import SweepLock, get_engine, new_session
 from pypsa_app.backend.main import create_app
 from pypsa_app.backend.migrations import (
     SchemaDriftError,
@@ -279,6 +281,54 @@ def test_a_failed_stamp_reread_raises_without_a_reset(
         prepare_database()
 
     assert _user_kept()
+
+
+def test_a_concurrent_preparer_keeps_the_rebuilt_schema(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    settings_override(mode="local", data_dir=str(tmp_path))
+    run_migrations()
+    with get_engine().begin() as conn:
+        conn.execute(text("ALTER TABLE users ADD COLUMN stray INTEGER"))
+    settings_override(mode="server", data_dir=str(tmp_path), db_reset_on_drift=True)
+    real = migrations._read_stamp
+    calls: list[int] = []
+
+    def other_preparer_wins(engine: Engine) -> str | None:
+        # Between this preparer's drift check and its drop, the other preparer
+        # rebuilds the schema and a record is committed to it.
+        calls.append(1)
+        if len(calls) == 1:
+            migrations._reset_and_migrate(engine, real(engine), "other preparer")
+            with new_session() as db:
+                db.add(User(username="keep-me"))
+                db.commit()
+        return real(engine)
+
+    monkeypatch.setattr(migrations, "_read_stamp", other_preparer_wins)
+
+    prepare_database()
+
+    assert _user_kept()
+
+
+def test_a_second_preparer_waits_for_the_first(db_engine: Engine) -> None:
+    if db_engine.dialect.name != "postgresql":
+        pytest.skip("SQLite serializes writers on its file lock")
+    run_migrations()
+    done = threading.Event()
+    with db_engine.connect() as holder:
+        holder.execute(
+            text("SELECT pg_advisory_lock(:key)"), {"key": int(SweepLock.PREPARE)}
+        )
+        thread = threading.Thread(target=lambda: (prepare_database(), done.set()))
+        thread.start()
+        assert not done.wait(1)  # blocked on the first preparer's lock
+        holder.execute(
+            text("SELECT pg_advisory_unlock(:key)"), {"key": int(SweepLock.PREPARE)}
+        )
+        thread.join(30)
+    assert done.is_set()
 
 
 def test_prepare_database_raises_when_the_upgrade_fails_by_default(
