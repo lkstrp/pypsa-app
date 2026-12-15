@@ -71,19 +71,15 @@ def record_proposal_evidence(
     db: Session,
     run_id: uuid.UUID | None,
     files: Iterable[SnapshotFile],
-    *,
-    replay: bool = False,
 ) -> None:
     """Write a proposal's evidence onto its run's `StudyRun`.
 
-    A replay only fills evidence the run lacks: Store answers it with the snapshot it
-    already acknowledged, so its file list must not replace that snapshot's evidence.
     A proposal with no run, or whose run is not a study run, records nothing.
     """
     if run_id is None:
         return
     study_run = db.get(StudyRun, run_id)
-    if study_run is None or (replay and study_run.verify_evidence is not None):
+    if study_run is None:
         return
     study_run.verify_evidence = proposal_evidence(study_run.verify or [], files)
 

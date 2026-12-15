@@ -745,8 +745,7 @@ def commit_proposal(
     A replay of a run id that already has a version, and a merge that changes
     nothing, answer ``written=False``. A run's ``published`` flag is set either way.
     A run token proposes only for a live run or a terminal run whose ``published``
-    is False. Its proposal records the run's verify evidence; a replay only fills
-    evidence the run lacks.
+    is False. Its proposal records the run's verify evidence; a replay records none.
     """
     if body.base_version is None:
         msg = "commit_proposal needs a base_version"
@@ -767,10 +766,7 @@ def commit_proposal(
         _check_run_token(body, caller_run_id)
 
     if body.run_id is not None:
-        if caller_run_id is not None:
-            # _replay commits, so a replay's evidence goes in first; it only fills
-            # evidence the run lacks, never replacing the acknowledged snapshot's.
-            record_proposal_evidence(db, caller_run_id, body.files, replay=True)
+        # A replay records no evidence: its file list is not the acknowledged one.
         answer = _replay(
             db,
             project_id,

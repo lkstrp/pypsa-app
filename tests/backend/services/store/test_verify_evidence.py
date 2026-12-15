@@ -162,21 +162,22 @@ def test_a_run_tokens_proposal_records_its_evidence(
     ]
 
 
-def test_a_replayed_proposal_fills_missing_evidence(
-    db: Session, tmp_path: Path
+@pytest.mark.parametrize("replayed", [{SOLVED: b"network"}, {SOLVED: b"other"}])
+def test_a_replay_leaves_missing_evidence_missing(
+    db: Session, tmp_path: Path, replayed: dict[str, bytes]
 ) -> None:
     _project, study = _study(db, tmp_path)
     run = study_run(
         db, study=study, status=RunStatus.RUNNING, verify=[("solved", SOLVED)]
     )
-    _propose(db, tmp_path, run, {SOLVED: b"network"})
+    _propose(db, tmp_path, run, {"other.nc": b"else"})
     row = db.get(StudyRun, run.id)
     row.verify_evidence = None
     db.commit()
 
-    _propose(db, tmp_path, run, {SOLVED: b"network"})
+    _propose(db, tmp_path, run, replayed)
 
-    assert [e["present"] for e in _evidence(db, run)] == [True]
+    assert _evidence(db, run) is None
 
 
 def test_a_replay_with_another_file_list_keeps_the_acknowledged_evidence(
