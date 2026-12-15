@@ -41,6 +41,7 @@ from pypsa_app.backend.schemas.store import (
 from pypsa_app.backend.services.store import index
 from pypsa_app.backend.services.store.pending import claim_digests, clear_pending
 from pypsa_app.backend.services.store.tier import BlobTier
+from pypsa_app.backend.services.store.verify_evidence import record_proposal_evidence
 from runner.plugin.pypsa_app_snapshot.rules import (
     climbs_after_name,
     link_destination,
@@ -658,6 +659,16 @@ def _write_merged(  # noqa: PLR0913 one writer for both commit paths
     return version
 
 
+def _check_run_token(body: SnapshotPublish, caller_run_id: uuid.UUID) -> None:
+    """Refuse a run token's proposal for another run or with another cause."""
+    if body.run_id != caller_run_id:
+        msg = "the run token belongs to another run"
+        raise ForbiddenError(msg)
+    if body.cause != "run":
+        msg = "a run token proposes with cause run"
+        raise ForbiddenError(msg)
+
+
 def _check_run_may_propose(
     db: Session, run_id: uuid.UUID, project_id: uuid.UUID
 ) -> None:
@@ -734,7 +745,7 @@ def commit_proposal(
     A replay of a run id that already has a version, and a merge that changes
     nothing, answer ``written=False``. A run's ``published`` flag is set either way.
     A run token proposes only for a live run or a terminal run whose ``published``
-    is False.
+    is False, and its proposal, replays included, records the run's verify evidence.
     """
     if body.base_version is None:
         msg = "commit_proposal needs a base_version"
@@ -752,12 +763,10 @@ def commit_proposal(
         msg = "base_version names no snapshot"
         raise UnprocessableError(msg)
     if caller_run_id is not None:
-        if body.run_id != caller_run_id:
-            msg = "the run token belongs to another run"
-            raise ForbiddenError(msg)
-        if body.cause != "run":
-            msg = "a run token proposes with cause run"
-            raise ForbiddenError(msg)
+        _check_run_token(body, caller_run_id)
+        # Only the run's own proposal: the hub's publish of a workdir run carries
+        # the shared tree, which is no evidence of that run.
+        record_proposal_evidence(db, caller_run_id, body.files)
 
     if body.run_id is not None:
         answer = _replay(

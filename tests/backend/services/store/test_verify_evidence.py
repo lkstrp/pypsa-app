@@ -1,0 +1,203 @@
+"""A study run's verify evidence: from its own proposal, or from its workdir."""
+
+from __future__ import annotations
+
+import hashlib
+from typing import TYPE_CHECKING
+
+import pytest
+
+from pypsa_app.backend.errors import ForbiddenError
+from pypsa_app.backend.models import AgentSession, RunStatus, StudyRun
+from pypsa_app.backend.schemas.store import SnapshotFile, SnapshotPublish
+from pypsa_app.backend.services.store.snapshots import commit_proposal
+from pypsa_app.backend.services.store.tier import DiskTier
+from pypsa_app.backend.services.store.verify_evidence import (
+    proposal_evidence,
+    workdir_evidence,
+)
+from pypsa_app.backend.workdir.paths import project_dir
+from runner.contentstore import DirectoryStore
+from tests.support.study import (
+    local_git_repo,
+    registered_project,
+    study_for,
+    study_run,
+)
+from tests.support.users import add_user
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+    from sqlalchemy.orm import Session
+
+    from pypsa_app.backend.models import Project, Run, Study
+
+
+SOLVED = "results/networks/solved.nc"
+COLLECTED = "results/summary.csv"
+VERIFY = [
+    {"stage": "solved", "path": SOLVED},
+    {"stage": "collected", "path": COLLECTED},
+]
+
+
+def _study(db: Session, tmp_path: Path) -> tuple[Project, Study]:
+    user = add_user(db)
+    project = registered_project(db, user, local_git_repo(tmp_path))
+    session = AgentSession(user_id=user.id, project_id=project.id)
+    db.add(session)
+    db.commit()
+    return project, study_for(db, session)
+
+
+def test_proposal_evidence_holds_only_the_proposals_own_files() -> None:
+    files = [
+        SnapshotFile(path=SOLVED, hash="a" * 64, size=1),
+        SnapshotFile(path="other.nc", hash="b" * 64, size=1),
+    ]
+
+    assert proposal_evidence(VERIFY, files) == [
+        {"stage": "solved", "path": SOLVED, "present": True, "hash": "a" * 64},
+        {"stage": "collected", "path": COLLECTED, "present": False, "hash": None},
+    ]
+
+
+def test_workdir_evidence_marks_a_file_present_without_reading_it(
+    db: Session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project, _study_row = _study(db, tmp_path)
+    network = project_dir(project) / SOLVED
+    network.parent.mkdir(parents=True)
+    network.write_bytes(b"network")
+
+    def no_read(*_args: object, **_kwargs: object) -> None:
+        raise AssertionError("evidence must not read the network")
+
+    monkeypatch.setattr("pathlib.Path.open", no_read)
+    monkeypatch.setattr("pathlib.Path.read_bytes", no_read)
+
+    assert workdir_evidence(project, VERIFY) == [
+        {"stage": "solved", "path": SOLVED, "present": True, "hash": None},
+        {"stage": "collected", "path": COLLECTED, "present": False, "hash": None},
+    ]
+
+
+@pytest.mark.parametrize("path", ["results/networks", "../outside.nc", "/etc/passwd"])
+def test_workdir_evidence_counts_a_directory_or_refused_path_as_missing(
+    db: Session, tmp_path: Path, path: str
+) -> None:
+    project, _study_row = _study(db, tmp_path)
+    (project_dir(project) / "results" / "networks").mkdir(parents=True)
+
+    [entry] = workdir_evidence(project, [{"stage": "solved", "path": path}])
+
+    assert (entry["present"], entry["hash"]) == (False, None)
+
+
+def _put(store: DirectoryStore, data: bytes) -> str:
+    digest = hashlib.sha256(data).hexdigest()
+    path = store.local_path(digest)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(data)
+    return digest
+
+
+def _propose(
+    db: Session,
+    tmp_path: Path,
+    run: Run,
+    files: dict[str, bytes],
+    *,
+    caller: bool = True,
+    cause: str = "run",
+) -> None:
+    store = DirectoryStore(tmp_path / "tier")
+    body = SnapshotPublish(
+        base_version=0,
+        refs_digest="a" * 64,
+        run_id=run.id,
+        cause=cause,
+        files=[
+            SnapshotFile(path=path, hash=_put(store, data), size=len(data))
+            for path, data in files.items()
+        ],
+    )
+    commit_proposal(
+        db,
+        DiskTier(store),
+        run.project_id,
+        body,
+        caller_run_id=run.id if caller else None,
+    )
+    db.commit()
+
+
+def _evidence(db: Session, run: Run) -> list[dict[str, object]] | None:
+    db.expire_all()
+    return db.get(StudyRun, run.id).verify_evidence
+
+
+def test_a_run_tokens_proposal_records_its_evidence(
+    db: Session, tmp_path: Path
+) -> None:
+    _project, study = _study(db, tmp_path)
+    run = study_run(
+        db,
+        study=study,
+        status=RunStatus.RUNNING,
+        verify=[("solved", SOLVED), ("collected", COLLECTED)],
+    )
+
+    _propose(db, tmp_path, run, {SOLVED: b"network"})
+
+    assert _evidence(db, run) == [
+        {
+            "stage": "solved",
+            "path": SOLVED,
+            "present": True,
+            "hash": hashlib.sha256(b"network").hexdigest(),
+        },
+        {"stage": "collected", "path": COLLECTED, "present": False, "hash": None},
+    ]
+
+
+def test_a_replayed_proposal_overwrites_the_evidence(
+    db: Session, tmp_path: Path
+) -> None:
+    _project, study = _study(db, tmp_path)
+    run = study_run(
+        db, study=study, status=RunStatus.RUNNING, verify=[("solved", SOLVED)]
+    )
+    _propose(db, tmp_path, run, {SOLVED: b"network"})
+    row = db.get(StudyRun, run.id)
+    row.verify_evidence = []
+    db.commit()
+
+    _propose(db, tmp_path, run, {SOLVED: b"network"})
+
+    assert [e["present"] for e in _evidence(db, run)] == [True]
+
+
+def test_a_hub_publish_of_the_workdir_records_no_evidence(
+    db: Session, tmp_path: Path
+) -> None:
+    _project, study = _study(db, tmp_path)
+    run = study_run(db, study=study, verify=[("solved", SOLVED)])
+
+    _propose(db, tmp_path, run, {SOLVED: b"shared tree"}, caller=False)
+
+    assert _evidence(db, run) is None
+
+
+def test_a_refused_proposal_records_no_evidence(db: Session, tmp_path: Path) -> None:
+    _project, study = _study(db, tmp_path)
+    run = study_run(
+        db, study=study, status=RunStatus.RUNNING, verify=[("solved", SOLVED)]
+    )
+
+    with pytest.raises(ForbiddenError):
+        _propose(db, tmp_path, run, {SOLVED: b"network"}, cause="upload")
+    db.rollback()
+
+    assert _evidence(db, run) is None
