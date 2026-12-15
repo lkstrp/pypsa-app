@@ -891,3 +891,32 @@ def test_a_bucket_error_on_a_current_zip_is_an_item_error(
 
     assert zip_out.get("status") == 503, zip_out
     assert "url" in small_out, small_out
+
+
+def test_zips_sharing_a_cold_blob_head_it_once_per_batch(
+    hubenv, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _db, project, app = hubenv
+    digest = hashlib.sha256(BIG).hexdigest()
+    store = content_store()
+    local_obj = store.local.root.joinpath("objects", digest[:2], digest)
+    if local_obj.exists():
+        local_obj.unlink()
+    heads: list[str] = []
+    real = store.bucket.head_blob
+
+    def counted(d: str) -> int | None:
+        heads.append(d)
+        return real(d)
+
+    monkeypatch.setattr(store.bucket, "head_blob", counted)
+
+    outs = post_links(
+        app,
+        project,
+        {"path": "results", "as": "zip"},
+        {"path": "results", "as": "zip", "at": "v1"},
+    )
+
+    assert all("url" in o for o in outs), outs
+    assert heads == [digest]
