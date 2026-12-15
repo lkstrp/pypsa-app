@@ -32,6 +32,7 @@ from tests.support.study import (
 from tests.support.users import add_user
 
 if TYPE_CHECKING:
+    import uuid
     from pathlib import Path
 
     from sqlalchemy.orm import Session
@@ -404,5 +405,39 @@ def test_a_declared_link_to_a_delivered_network_counts_as_present(
     )
     commit_proposal(db, DiskTier(store), run.project_id, body, caller_run_id=run.id)
     db.commit()
+
+    assert [e["present"] for e in _evidence(db, run)] == [True]
+
+
+def test_a_no_change_retry_keeps_the_first_evidence(
+    db: Session, tmp_path: Path
+) -> None:
+    _project, study = _study(db, tmp_path)
+    run = study_run(
+        db, study=study, status=RunStatus.RUNNING, verify=[("solved", SOLVED)]
+    )
+    store = DirectoryStore(tmp_path / "tier")
+    files = [SnapshotFile(path=SOLVED, hash=_put(store, b"network"), size=7)]
+
+    def propose(run_id: uuid.UUID | None, cause: str, held: list[str]) -> bool:
+        body = SnapshotPublish(
+            base_version=0,
+            refs_digest="a" * 64,
+            run_id=run_id,
+            cause=cause,
+            files=files,
+            held=held,
+        )
+        published = commit_proposal(
+            db, DiskTier(store), run.project_id, body, caller_run_id=run_id
+        )
+        db.commit()
+        return published.written
+
+    propose(None, "write", [])
+    assert propose(run.id, "run", []) is False
+    assert [e["present"] for e in _evidence(db, run)] == [True]
+
+    propose(run.id, "run", [SOLVED])
 
     assert [e["present"] for e in _evidence(db, run)] == [True]

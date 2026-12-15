@@ -130,12 +130,14 @@ def record_proposal_evidence(
 ) -> None:
     """Write a proposal's evidence onto its run's `StudyRun`.
 
-    A proposal with no run, or whose run is not a study run, records nothing.
+    A proposal with no run, or whose run is not a study run, records nothing. The
+    first accepted proposal of a run stays its evidence: a retry that writes no
+    snapshot cannot change which declared paths count as present.
     """
     if run_id is None:
         return
     study_run = db.get(StudyRun, run_id)
-    if study_run is None:
+    if study_run is None or study_run.verify_evidence is not None:
         return
     study_run.verify_evidence = proposal_evidence(
         study_run.verify or [], files, entries
