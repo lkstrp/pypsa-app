@@ -11,7 +11,9 @@ class SessionStore(Protocol):
     """Keeps session states by id. It has no concurrency control.
 
     `load` and `save` raise `KeyError` for an unknown session id. `create` raises
-    `ValueError` when the session id already exists.
+    `ValueError` when the session id already exists. `load` should return a state
+    detached from the stored one; the engine copies the scope it hands to
+    conditions, so an aliasing store does not let them change stored state.
     """
 
     def create(self, state: SessionState) -> None: ...

@@ -6,6 +6,7 @@ kept in memory between calls.
 
 from __future__ import annotations
 
+import copy
 import math
 import uuid
 from types import MappingProxyType
@@ -252,9 +253,9 @@ class Session:
         return self._graph.node(state.steps[step_id].node_id)
 
     def _scope(self, state: SessionState, step_id: str) -> Mapping[str, object]:
-        return MappingProxyType(
-            dict(state.branches[state.steps[step_id].branch_id].scope)
-        )
+        # A deep copy, so a condition cannot change a state the store aliases.
+        scope = state.branches[state.steps[step_id].branch_id].scope
+        return MappingProxyType(copy.deepcopy(dict(scope)))
 
     def _require_active(self, state: SessionState, step_id: str) -> Step:
         step = state.steps[step_id]

@@ -442,3 +442,30 @@ def test_holder_ignores_non_blocking_branches(session: Session) -> None:
 
 def test_holder_moves_with_the_main_step(session: Session) -> None:
     assert session.take_next("s1", "home") == session.holder()
+
+
+class _AliasingStore:
+    """Keeps state objects by reference, as a conforming store may."""
+
+    def __init__(self) -> None:
+        self.states: dict[str, Any] = {}
+
+    def create(self, state: Any) -> None:
+        self.states[state.session_id] = state
+
+    def load(self, session_id: str) -> Any:
+        return self.states[session_id]
+
+    def save(self, state: Any) -> None:
+        self.states[state.session_id] = state
+
+
+def test_a_condition_cannot_change_stored_scope_on_an_aliasing_store(
+    graph: Any,
+) -> None:
+    session = Engine(graph, _AliasingStore()).start("home")
+    session.write("s1", "study_type", [1])
+    before = session.state.model_dump()
+    scope = session._scope(session.state, "s1")
+    scope["study_type"].append(2)  # what a condition could do before returning False
+    assert session.state.model_dump() == before
