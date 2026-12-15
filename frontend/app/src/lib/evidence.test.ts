@@ -130,4 +130,9 @@ describe("evidence", () => {
     expect(recent_routes[0]).toBe("/r2")
     expect(recent_routes[9]).toBe("/r11")
   })
+
+  it("bounds each stored route to the relay's 2048-character limit", () => {
+    recordRoute("/" + "a".repeat(2048))
+    expect(snapshotEvidence().recent_routes[0].length).toBeLessThanOrEqual(2048)
+  })
 })

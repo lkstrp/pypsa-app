@@ -376,3 +376,13 @@ class TestLocalMode:
 
         assert client.post(PATH, json=report).status_code == 422
         assert stub_sink.requests == []
+
+
+def test_a_long_past_route_is_not_refused(client: TestClient) -> None:
+    """One overlong past route must not block a report from a valid route."""
+    import copy
+
+    report = copy.deepcopy(REPORT)
+    report["diagnostics"]["environment"]["recent_routes"] = ["/" + "a" * 2048, "/chat"]
+
+    assert client.post(PATH, json=report).status_code == 201

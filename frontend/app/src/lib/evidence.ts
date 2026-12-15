@@ -7,6 +7,8 @@ type ApiFailure = components["schemas"]["ApiFailure"]
 const RING_SIZE = 50
 const ROUTE_RING_SIZE = 10
 const MAX_MESSAGE = 2000
+// Mirrors the relay's per-route cap (_URL_MAX in schemas/feedback.py).
+const MAX_ROUTE = 2048
 
 let clientErrors: ClientError[] = []
 let clientWarnings: ClientError[] = []
@@ -45,10 +47,11 @@ function recordClientWarning(message: string) {
   })
 }
 
-/** Append a pathname to the route history, skipping a repeat of the last one. */
+/** Append a pathname, cut to the relay's limit, to the route history, skipping a repeat of the last one. */
 export function recordRoute(pathname: string) {
-  if (recentRoutes[recentRoutes.length - 1] === pathname) return
-  recentRoutes = [...recentRoutes, pathname].slice(-ROUTE_RING_SIZE)
+  const route = pathname.slice(0, MAX_ROUTE)
+  if (recentRoutes[recentRoutes.length - 1] === route) return
+  recentRoutes = [...recentRoutes, route].slice(-ROUTE_RING_SIZE)
 }
 
 export function recordApiFailure(failure: Omit<ApiFailure, "at">) {

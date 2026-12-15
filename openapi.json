@@ -4215,7 +4215,6 @@
      },
      "recent_routes": {
       "items": {
-       "maxLength": 2048,
        "type": "string"
       },
       "maxItems": 10,

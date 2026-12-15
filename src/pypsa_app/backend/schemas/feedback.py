@@ -1,7 +1,7 @@
 """Feedback relay schemas, mirroring the console's `POST /api/feedback` contract."""
 
 import json
-from typing import Annotated, Any, Literal
+from typing import Any, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -87,9 +87,13 @@ class FeedbackEnvironment(_Strict):
     project_id: str | None = Field(max_length=_URL_MAX)
     network_id: str | None = Field(max_length=_URL_MAX)
     map: FeedbackMap | None = None
-    recent_routes: list[Annotated[str, Field(max_length=_URL_MAX)]] = Field(
-        default_factory=list, max_length=10
-    )
+    recent_routes: list[str] = Field(default_factory=list, max_length=10)
+
+    @field_validator("recent_routes")
+    @classmethod
+    def _cut_recent_routes(cls, v: list[str]) -> list[str]:
+        """Cut, not refused: one overlong past route must not block the report."""
+        return [route[:_URL_MAX] for route in v]
 
 
 class FeedbackDiagnostics(_Strict):
