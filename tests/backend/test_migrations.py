@@ -291,21 +291,23 @@ def test_a_concurrent_preparer_keeps_the_rebuilt_schema(
     with get_engine().begin() as conn:
         conn.execute(text("ALTER TABLE users ADD COLUMN stray INTEGER"))
     settings_override(mode="server", data_dir=str(tmp_path), db_reset_on_drift=True)
-    real = migrations._read_stamp
-    calls: list[int] = []
+    real = MigrationContext.get_current_revision
+    reads: list[int] = []
 
-    def other_preparer_wins(engine: Engine) -> str | None:
-        # Between this preparer's drift check and its drop, the other preparer
-        # rebuilds the schema and a record is committed to it.
-        calls.append(1)
-        if len(calls) == 1:
-            migrations._reset_and_migrate(engine, real(engine), "other preparer")
+    def other_preparer_wins(self: MigrationContext) -> str | None:
+        # The first read is the upgrade's own, the second the stamp read after
+        # the drift check. Before it returns, the other preparer rebuilds the
+        # schema and a record is committed to it.
+        reads.append(1)
+        if len(reads) == 2:
+            engine = get_engine()
+            migrations._reset_and_migrate(engine, real(self), "other preparer")
             with new_session() as db:
                 db.add(User(username="keep-me"))
                 db.commit()
-        return real(engine)
+        return real(self)
 
-    monkeypatch.setattr(migrations, "_read_stamp", other_preparer_wins)
+    monkeypatch.setattr(MigrationContext, "get_current_revision", other_preparer_wins)
 
     prepare_database()
 
