@@ -22,6 +22,7 @@ from alembic.script import ScriptDirectory
 from alembic.script.revision import ResolutionError
 from alembic.util.exc import CommandError
 from sqlalchemy import Engine, MetaData
+from sqlalchemy.exc import DBAPIError
 
 from pypsa_app.backend.database import get_engine
 from pypsa_app.backend.models import Base
@@ -214,8 +215,15 @@ def prepare_database() -> None:
 
 
 def _reset_and_migrate(engine: Engine, reason: str) -> None:
-    """Drop the schema at its current stamp, then upgrade from scratch."""
-    with engine.connect() as conn:
-        stamped = MigrationContext.configure(conn).get_current_revision()
+    """Drop the schema at its current stamp, then upgrade from scratch.
+
+    The stamp is only logged, so an unreadable one (a malformed
+    ``alembic_version``) is logged as None and the reset drops it too.
+    """
+    try:
+        with engine.connect() as conn:
+            stamped = MigrationContext.configure(conn).get_current_revision()
+    except DBAPIError:
+        stamped = None
     _reset_schema(engine, stamped, reason)
     run_migrations()

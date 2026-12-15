@@ -175,6 +175,22 @@ def test_prepare_database_resets_when_the_upgrade_fails_when_enabled(
     assert _stamp(get_engine()) == _current_head()
 
 
+def test_prepare_database_resets_an_unreadable_stamp_when_enabled(
+    tmp_path: Path,
+) -> None:
+    settings_override(mode="local", data_dir=str(tmp_path))
+    run_migrations()
+    with get_engine().begin() as conn:
+        conn.execute(text("DROP TABLE alembic_version"))
+        conn.execute(text("CREATE TABLE alembic_version (other VARCHAR(32))"))
+    settings_override(mode="server", data_dir=str(tmp_path), db_reset_on_drift=True)
+
+    prepare_database()
+
+    verify_schema(get_engine())
+    assert _stamp(get_engine()) == _current_head()
+
+
 def test_prepare_database_raises_when_the_upgrade_fails_by_default(
     tmp_path: Path,
 ) -> None:
