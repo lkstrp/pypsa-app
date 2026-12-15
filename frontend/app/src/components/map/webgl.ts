@@ -17,3 +17,36 @@ export function webgl2Available(): boolean {
 export function resetWebgl2Probe(): void {
   cached = null
 }
+
+let cachedRenderer: string | null | undefined
+
+/** The GPU name from `WEBGL_debug_renderer_info`, probed once, or null. */
+export function webglRenderer(): string | null {
+  if (cachedRenderer !== undefined) return cachedRenderer
+  cachedRenderer = null
+  try {
+    const canvas = document.createElement("canvas")
+    const gl = (canvas.getContext("webgl2") ?? canvas.getContext("webgl")) as
+      | WebGLRenderingContext
+      | WebGL2RenderingContext
+      | null
+    if (!gl) return cachedRenderer
+    try {
+      const info = gl.getExtension("WEBGL_debug_renderer_info")
+      if (info) {
+        const value = gl.getParameter(info.UNMASKED_RENDERER_WEBGL)
+        cachedRenderer = typeof value === "string" ? value : null
+      }
+    } finally {
+      gl.getExtension("WEBGL_lose_context")?.loseContext()
+    }
+  } catch {
+    cachedRenderer = null
+  }
+  return cachedRenderer
+}
+
+/** Test seam: forget the memoised renderer. */
+export function resetWebglRendererProbe(): void {
+  cachedRenderer = undefined
+}

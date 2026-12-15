@@ -1,4 +1,4 @@
-import { lazy, Suspense } from "react"
+import { lazy, Suspense, useEffect } from "react"
 import { QueryClientProvider } from "@tanstack/react-query"
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from "react-router"
 import { QueryBoundary } from "@/components/QueryBoundary"
@@ -9,6 +9,7 @@ import { RootLayout } from "@/shell"
 import { NotFound } from "@/components/NotFound"
 import { AuthProvider } from "@/stores/auth-provider"
 import { LoginPage, RegisterPage, SetupPage, VerifyPage } from "@/features/auth"
+import { recordRoute } from "@/lib/evidence"
 import { queryClient } from "@/lib/api/query-client"
 
 const ProjectsListPage = lazy(() => import("@/features/projects/ProjectsListPage"))
@@ -25,6 +26,7 @@ const Landing = lazy(() => import("@/features/assistant/Landing"))
  */
 export function AppRoutes() {
   const { pathname } = useLocation()
+  useEffect(() => recordRoute(pathname), [pathname])
   return (
     <QueryBoundary resetKey={pathname}>
       <Routes>

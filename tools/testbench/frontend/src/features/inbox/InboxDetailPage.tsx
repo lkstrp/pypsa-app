@@ -123,7 +123,7 @@ function Environment({ env }: { env: NonNullable<Diagnostics["environment"]> }) 
           ["theme", env.theme],
           ["project_id", env.project_id],
           ["network_id", env.network_id],
-          ["map", map && `center ${map.center.join(", ")}, zoom ${map.zoom}`],
+          ["map", map && (map.center && map.zoom != null ? `center ${map.center.join(", ")}, zoom ${map.zoom}` : "camera not set")],
           ["layers", layers.length ? layers.map((l) => `${l.id} (${l.type})${l.visible ? "" : " hidden"}`).join(", ") : null],
           ["recent_routes", (env.recent_routes ?? []).join(" → ") || null],
         ]}

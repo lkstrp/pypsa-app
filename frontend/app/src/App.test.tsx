@@ -24,6 +24,7 @@ import {
   VERSION,
   type FetchStub,
 } from "@/test/query-harness"
+import { resetEvidenceForTests, snapshotEvidence } from "@/lib/evidence"
 import { AppRoutes } from "./App"
 // Warm the lazy page chunks. A redirect only commits once its target chunk has
 // loaded, and vitest's on-demand transform would blow the waitFor budget.
@@ -133,6 +134,13 @@ const setup = (path: string, extra?: (http: FetchStub) => void) => {
 const location = () => screen.getByTestId("location").textContent
 
 describe("AppRoutes", () => {
+  it("records the pathname in the route history", async () => {
+    resetEvidenceForTests()
+    setup("/nonsense")
+    expect(await screen.findByText(/page not found/i)).toBeInTheDocument()
+    expect(snapshotEvidence().recent_routes).toEqual(["/nonsense"])
+  })
+
   it("sends the root to the projects list", async () => {
     setup("/")
     await waitFor(() => expect(location()).toBe("/projects"))
