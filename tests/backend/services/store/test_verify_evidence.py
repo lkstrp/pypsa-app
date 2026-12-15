@@ -118,7 +118,7 @@ def test_proposal_evidence_follows_a_link_above_the_path() -> None:
     [
         (f"./{SOLVED}", True),
         ("results//networks/solved.nc", True),
-        ("results/x/../networks/solved.nc", True),
+        ("results/x/../networks/solved.nc", False),
         (f"/{SOLVED}", False),
         (f"../{SOLVED}", False),
         ("", False),
@@ -132,6 +132,23 @@ def test_proposal_evidence_normalises_the_declared_path(
     [entry] = proposal_evidence([{"stage": "solved", "path": declared}], files)
 
     assert (entry["path"], entry["present"]) == (declared, present)
+
+
+def test_store_and_workdir_evidence_agree_on_a_parent_segment(
+    db: Session, tmp_path: Path
+) -> None:
+    declared = [{"stage": "solved", "path": "results/x/../networks/solved.nc"}]
+    project, _study_row = _study(db, tmp_path)
+    network = project_dir(project) / SOLVED
+    network.parent.mkdir(parents=True)
+    network.write_bytes(b"n")
+    (project_dir(project) / "results" / "x").mkdir()
+    files = [SnapshotFile(path=SOLVED, hash="a" * 64, size=1)]
+
+    [store] = proposal_evidence(declared, files)
+    [workdir] = workdir_evidence(project, declared)
+
+    assert store["present"] == workdir["present"]
 
 
 def test_workdir_evidence_marks_a_file_present_without_reading_it(

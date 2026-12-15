@@ -68,9 +68,10 @@ def _resolve(
 
 
 def _lookup_key(declared: str) -> str | None:
-    """`declared` as a snapshot path, None when it is absolute, leaves the project
-    or is one the store refuses."""
-    if not declared:
+    """`declared` as a snapshot path, None when it is absolute, has a `..` segment
+    or is one the store refuses. Only `./` and repeated separators collapse, so a
+    declaration the workdir check refuses never passes against another row."""
+    if not declared or ".." in declared.split("/"):
         return None
     path = normpath(declared)
     return None if path_problem(path) is not None else path
