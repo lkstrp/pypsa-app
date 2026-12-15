@@ -168,8 +168,35 @@ async def dry_run_impl(
     )
 
 
-# split on whitespace and shell separators so snakemake matches as a whole token
-_SHELL_TOKENS = re.compile(r"[\s;&|()<>]+")
+# The guard parses no shell. A line naming snakemake passes only in one plain shape
+# (`_plain_dry_run`) or as a pipeline of text readers without other shell syntax;
+# anything else is refused and the agent uses the dry_run tool.
+_MENTION = re.compile(r"(?<![\w.-])snakemake(?![\w.-])")
+_SHELL_SYNTAX = re.compile(r"[;&|<>()$`'\"#\\\n\r]")
+_PLAIN_WORD = re.compile(r"[\w./=,:+@%-]+")
+_PIPE_READERS = frozenset(["grep", "head", "tail"])
+_SHORT_CLUSTER = re.compile(r"-[A-Za-z]{2,}")
+# Snakemake 9's value-less short flags (`p k f F` as in runner/snakemake_args.py
+# `_SHORT_SWITCHES`); `-q` takes only optional choices, so a glued letter fails parsing.
+_DRY_RUN_CLUSTER = frozenset("npqkfF")
+# Programs that only read or print their arguments: `grep snakemake log` runs nothing.
+_TEXT_READERS = frozenset(
+    [
+        "cat",
+        "echo",
+        "egrep",
+        "fgrep",
+        "grep",
+        "head",
+        "less",
+        "ls",
+        "printf",
+        "rg",
+        "tail",
+        "wc",
+        "which",
+    ]
+)
 _DRY_RUN_FLAGS = frozenset(
     {
         "-n",
@@ -184,15 +211,83 @@ _DRY_RUN_FLAGS = frozenset(
 )
 
 
-def _is_foreground_snakemake(command: str) -> bool:
-    """True when the command runs snakemake without a dry-run-class flag."""
-    tokens = _SHELL_TOKENS.split(command)
-    # Match on the token's filename so a path-qualified snakemake is caught too.
-    if not any(PurePosixPath(t).name == "snakemake" for t in tokens):
-        return False
-    return not any(
-        token in _DRY_RUN_FLAGS or token.startswith("--list") for token in tokens
+def _is_dry_run_flag(token: str) -> bool:
+    """True for a dry-run-class flag, with `=value` or as a value-less short cluster."""
+    flag = token.split("=", 1)[0]
+    if flag in _DRY_RUN_FLAGS or flag.startswith("--list"):
+        return True
+    return (
+        _SHORT_CLUSTER.fullmatch(token) is not None
+        and "n" in token
+        and set(token[1:]) <= _DRY_RUN_CLUSTER
     )
+
+
+def _is_reader(words: list[str]) -> bool:
+    """True when the command only reads or prints, `rg` only without `--pre`."""
+    name = PurePosixPath(words[0]).name
+    if name not in _TEXT_READERS:
+        return False
+    return name != "rg" or not any(
+        w == "--pre" or w.startswith("--pre=") for w in words
+    )
+
+
+def _plain_dry_run(line: str) -> bool:
+    """True for `[pixi run | timeout N] snakemake <plain words>` with a dry-run-class
+    option, `2>&1` or `> file` redirects, and at most one `| grep/head/tail` pipe."""
+    command, _, pipe = line.partition(" | ")
+    if pipe:
+        words = pipe.split(" ")
+        if words[0] not in _PIPE_READERS or not all(
+            _PLAIN_WORD.fullmatch(w) for w in words
+        ):
+            return False
+    words = command.split(" ")
+    wrapper = words[:2] == ["pixi", "run"] or (
+        words[:1] == ["timeout"] and words[1:2] != [] and words[1].isdigit()
+    )
+    if wrapper:
+        words = words[2:]
+    if (
+        not words
+        or not _PLAIN_WORD.fullmatch(words[0])
+        or PurePosixPath(words[0]).name != "snakemake"
+    ):
+        return False
+    options: list[str] = []
+    targets = False
+    rest = iter(words[1:])
+    for word in rest:
+        if word == "2>&1":
+            continue
+        if word in (">", ">>", "2>", "2>>"):
+            target = next(rest, "")
+            if not _PLAIN_WORD.fullmatch(target) or target.startswith("-"):
+                return False
+            continue
+        if not _PLAIN_WORD.fullmatch(word):
+            return False
+        # Words after `--` are targets, still checked as plain but never options.
+        targets = targets or word == "--"
+        if not targets:
+            options.append(word)
+    return any(_is_dry_run_flag(w) for w in options)
+
+
+def _is_foreground_snakemake(command: str) -> bool:
+    """True when the line names snakemake and is no plain dry run or reader."""
+    if not _MENTION.search(command):
+        return False
+    if "\n" in command.strip() or "\r" in command:
+        return True
+    line = re.sub(r"[ \t]+", " ", command.strip())
+    readers = [s.split(" ") for s in line.split(" | ")]
+    if not _SHELL_SYNTAX.search(line.replace(" | ", " ")) and all(
+        s[0] and _is_reader(s) for s in readers
+    ):
+        return False
+    return not _plain_dry_run(line)
 
 
 async def run_shell_impl(deps: TurnDeps, command: str) -> dict[str, Any]:
