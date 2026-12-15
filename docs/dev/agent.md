@@ -27,7 +27,8 @@ project's workdir links to, and mounts it read-only at the store's own guest pat
 absolute symlinks resolve and nothing else from the store is visible. There is no bind fallback. At
 startup the exec host checks that it sees the store and can hardlink into it (`check_view_roots`),
 lists the result in `/health` as `view_roots`, and refuses to boot when `VM_STORE_DIR` is unset or
-the store fails. The dry-run VM mounts the store's objects read-only.
+the store fails. The dry-run VM mounts the store's objects read-only, and `.pypsa-app/run-configs`
+read-only out of the `.pypsa-app` shadow, so `dry_run(config=...)` can pass its scratch configfile.
 
 ## Models
 

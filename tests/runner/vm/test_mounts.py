@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
@@ -18,7 +19,6 @@ from tests.support.git import mark_checkout
 
 if TYPE_CHECKING:
     from collections.abc import Callable
-    from pathlib import Path
 
     from runner.exechost.settings import VmSettings
 
@@ -819,6 +819,50 @@ def test_dryrun_volumes_bind_the_store_objects_read_only(
     assert output_cache.is_dir()
     # tool_volumes' own three entries plus the env store and output cache.
     assert len(volumes) == 5
+
+
+def _served_from(volumes: dict, guest_path: str) -> Path:
+    """The host path behind `guest_path`, through the deepest mount over it."""
+    owner = max(
+        (g for g in volumes if guest_path.startswith(g.rstrip("/") + "/")), key=len
+    )
+    return Path(volumes[owner].bind) / os.path.relpath(guest_path, owner)
+
+
+def test_dryrun_guest_reads_a_scratch_config_but_not_the_rest_of_the_app_dir(
+    tmp_path: Path, vm_settings: Callable[..., VmSettings]
+) -> None:
+    cwd = tmp_path / "project"
+    cfg = cwd / APP_DIR / control.RUN_CONFIGS_DIR / "abc" / "config.yaml"
+    cfg.parent.mkdir(parents=True)
+    cfg.write_text("a: 1\n")
+    (cwd / APP_DIR / "secret").write_text("x")
+    shadow_root = tmp_path / "shadow"
+    shadow_root.mkdir()
+    vm = vm_settings(pixi_dir=str(tmp_path / "pixi"))
+
+    volumes = mounts.dryrun_volumes(cwd, shadow_root, pixi=vm.pixi_layout, settings=vm)
+
+    configs = volumes[str(cwd / APP_DIR / control.RUN_CONFIGS_DIR)]
+    assert configs.readonly is True
+    assert configs.noexec is True
+    assert _served_from(volumes, str(cfg)).exists()
+    assert not _served_from(volumes, str(cwd / APP_DIR / "secret")).exists()
+
+
+def test_dryrun_volumes_skip_a_symlinked_run_configs_dir(
+    tmp_path: Path, vm_settings: Callable[..., VmSettings]
+) -> None:
+    cwd = tmp_path / "project"
+    (cwd / APP_DIR).mkdir(parents=True)
+    (cwd / APP_DIR / control.RUN_CONFIGS_DIR).symlink_to(tmp_path)
+    shadow_root = tmp_path / "shadow"
+    shadow_root.mkdir()
+    vm = vm_settings(pixi_dir=str(tmp_path / "pixi"))
+
+    volumes = mounts.dryrun_volumes(cwd, shadow_root, pixi=vm.pixi_layout, settings=vm)
+
+    assert str(cwd / APP_DIR / control.RUN_CONFIGS_DIR) not in volumes
 
 
 def test_dryrun_volumes_every_bind_is_mirror(

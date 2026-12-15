@@ -269,15 +269,21 @@ def dryrun_volumes(
     settings: VmSettings,
     policy: MountPolicy = MountPolicy(),
 ) -> dict[str, MountConfig]:
-    """The dry-run VM's mount table, `tool_volumes` plus the download cache and the
-    store's objects.
+    """The dry-run VM's mount table, `tool_volumes` plus the download cache, the
+    store's objects and the run configs.
 
     The objects are bound read-only, since a dry-run that could not see them
-    would dangle on the symlinks the run VM leaves in the workdir.
+    would dangle on the symlinks the run VM leaves in the workdir. The run
+    configs are bound read-only out of the `.pypsa-app` shadow, since a dry run
+    of a project config passes its scratch file there as the configfile.
     """
     volumes = tool_volumes(
         cwd, shadow_root, pixi=pixi, settings=settings, policy=policy
     )
+    run_configs = cwd / APP_DIR / control.RUN_CONFIGS_DIR
+    # A symlink would resolve host-side and bind wherever it points.
+    if run_configs.is_dir() and not run_configs.is_symlink():
+        volumes[str(run_configs)] = readonly_mount(str(run_configs))
     volumes.update(
         download_cache_mounts(settings.download_cache_dir, settings.cache_quota_mib)
     )
