@@ -239,7 +239,6 @@ _PROJECTS_ROOT = "/data/projects"
 _OLD_OUTPUT_CACHES = [
     f"{_STORE_DIR}/output-cache",
     f"{_TIER_ROOT}/output-cache",
-    f"{_PROJECTS_ROOT}/.snakemake-cache/output-cache",
 ]
 _CACHED_OUTPUTS = ["results/shared.txt", "results/shared-run/nested/shared.txt"]
 

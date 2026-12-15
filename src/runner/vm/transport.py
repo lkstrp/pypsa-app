@@ -61,7 +61,7 @@ def _shadow_root(job_id: str) -> Path:
 
 
 def _make_run_bind_dirs(shadow_root: Path, config: RunnerConfig) -> None:
-    """Create the `.pypsa-app` shadow scratch and the output-cache root, which a bind
+    """Create the `.pypsa-app` shadow scratch and the site tier root, which a bind
     needs before boot."""
     make_app_dir_shadow(shadow_root)
     if config.site_tier is not None:
@@ -146,7 +146,6 @@ class MicroVMTransport(LocalFiles):
                 settings=host.settings,
                 site_tier=self._config.site_tier,
                 shadow_root=shadow_root,
-                legacy_cache_dir=host.legacy_cache_dir,
             ),
             ephemeral=False,
             detached=True,

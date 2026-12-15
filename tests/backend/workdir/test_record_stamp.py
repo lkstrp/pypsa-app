@@ -121,27 +121,21 @@ def _old_layout_record(tmp_path: Path, stamp: dict) -> Path:
     return record
 
 
-def test_an_old_layout_record_is_a_record_dir_with_a_format_zero_stamp(
+def test_an_old_layout_manifest_is_no_record_dir(tmp_path: Path) -> None:
+    record = _old_layout_record(tmp_path, {"format": 1, "name": "old"})
+    assert not is_record_dir(record)
+
+
+def test_a_stamp_failing_validation_reads_as_a_bare_converted_stamp(
     tmp_path: Path,
 ) -> None:
-    record = _old_layout_record(
-        tmp_path,
-        {
-            "format": 1,
-            "name": "old",
-            "origin": "upload",
-            "source_path": "a/old.nc",
-        },
-    )
-    assert is_record_dir(record)
+    record = _convert(tmp_path, "EUR")
+    manifest = json.loads((record / "manifest.json").read_text())
+    manifest["meta"]["pypsa_app"] = {"format": "bad"}
+    (record / "manifest.json").write_text(json.dumps(manifest))
     stamp = read_stamp(record)
     assert stamp is not None
-    assert stamp.format == 0
-    assert (stamp.name, stamp.origin, stamp.source_path) == (
-        "old",
-        "upload",
-        "a/old.nc",
-    )
+    assert (stamp.format, stamp.name, stamp.origin) == (0, "", "converted")
 
 
 def test_a_dir_without_a_pypsa_manifest_is_no_record_dir(tmp_path: Path) -> None:

@@ -39,7 +39,6 @@ from pypsa_app.backend.workdir.paths import WorkflowNotReadyError
 from recordstats import (
     AttributeNotFoundError,
     FlatRecordRequired,
-    StaleRecordError,
     StatisticsQueryError,
 )
 
@@ -131,10 +130,6 @@ def test_sanitize_error_hides_a_value_error() -> None:
 
 def test_sanitize_error_returns_the_statistics_query_error_detail() -> None:
     assert sanitize_error(StatisticsQueryError("bad grouper")) == "bad grouper"
-
-
-def test_a_stale_record_maps_to_409() -> None:
-    assert recordstats_status(StaleRecordError()) == 409
 
 
 def test_a_flat_record_refusal_maps_to_422() -> None:

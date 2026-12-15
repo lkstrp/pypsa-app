@@ -6,7 +6,6 @@ next to them, and the listing is the only view of that.
 
 from __future__ import annotations
 
-import json
 import os
 import shutil
 from pathlib import Path, PurePosixPath
@@ -275,22 +274,6 @@ def test_a_cutout_does_not_reserve_the_record_path(env) -> None:
     assert "foo.nc" not in listing(client, project.id)
 
 
-def test_an_invalid_stamp_reconverts_instead_of_listing_as_workflow(env) -> None:
-    app, project, root = env
-    write_nc(tiny(), root / "study.nc")
-    client = TestClient(app)
-    before = settled(client, project.id, "study.record", "ready")
-
-    corrupt_stamp(root / "study.record", {"unexpected": True})
-
-    def reconverted() -> dict | None:
-        entry = listing(client, project.id).get("study.record")
-        ok = entry and entry["state"] == "ready" and entry["origin"] == "converted"
-        return entry if ok and entry["version"] != before["version"] else None
-
-    drained_until(reconverted, timeout=60, interval=0.3, message="stamp never replaced")
-
-
 def test_losing_a_publish_race_keeps_the_winners_record(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -439,26 +422,6 @@ def test_losing_the_aside_step_of_a_publish_race_keeps_the_winners_record(
     assert (dest / "winner").read_text() == "won"
 
 
-def test_an_invalid_stamp_keeps_its_parsed_fields_and_lists_with_a_name(
-    env,
-) -> None:
-    app, project, root = env
-    write_nc(tiny(), root / "study.nc")
-    client = TestClient(app)
-    settled(client, project.id, "study.record", "ready")
-    (root / "study.nc").unlink()
-    write_nc(tiny(), root / "kept.nc")
-
-    corrupt_stamp(
-        root / "study.record",
-        {"origin": "upload", "source_size": "bad", "source_path": "kept.nc"},
-    )
-
-    entry = listing(client, project.id)["study.record"]
-    assert entry["name"] == "study"
-    assert entry["origin"] == "upload"
-
-
 # --- the path-keyed read surface ---------------------------------------------
 
 
@@ -554,33 +517,6 @@ def test_a_custom_column_whose_joined_name_is_taken_settles_as_failed(env) -> No
     failed = settled(client, project.id, "col.nc", "failed")
 
     assert "a b" in failed["error"]
-
-
-def test_an_old_layout_record_lists_stale_and_reconverts_to_a3(env) -> None:
-    app, project, root = env
-    write_nc(tiny(), root / "study.nc")
-    client = TestClient(app)
-    settled(client, project.id, "study.record", "ready")
-    record = root / "study.record"
-    stamp = read_stamp(record)
-    assert stamp is not None
-    shutil.rmtree(record)
-    record.mkdir()
-    old_stamp = {**stamp.model_dump(), "format": 1}
-    old = {"meta": {"pypsa": {"attributes": {}}, "pypsa_app": old_stamp}}
-    (record / "manifest.json").write_text(json.dumps(old))
-    assert listing(client, project.id)["study.record"]["state"] == "converting"
-
-    def reconverted() -> dict | None:
-        entry = listing(client, project.id).get("study.record")
-        return entry if entry and entry["state"] == "ready" else None
-
-    drained_until(reconverted, timeout=60, interval=0.3, message="old layout kept")
-    stamp = read_stamp(record)
-    assert stamp is not None
-    assert stamp.format == RECORD_FORMAT
-    manifest = json.loads((record / "manifest.json").read_text())
-    assert manifest["schema"]["meta"]["format"] == "pypsa-parquet"
 
 
 @pytest.mark.parametrize(
@@ -721,21 +657,23 @@ def test_a_placed_upload_source_is_invisible_until_published(env) -> None:
     assert [s.path for s in scan_networks(project).sources] == ["networks/up.nc"]
 
 
-def test_a_non_dict_stamp_with_an_existing_source_is_not_swept(env) -> None:
+@pytest.mark.parametrize("bad_stamp", [{"unexpected": True}, ["not", "a", "stamp"]])
+def test_an_invalid_stamp_reconverts_instead_of_listing_as_workflow(
+    env, bad_stamp
+) -> None:
     app, project, root = env
     write_nc(tiny(), root / "study.nc")
     client = TestClient(app)
-    settled(client, project.id, "study.record", "ready")
-    corrupt_stamp(root / "study.record", ["not", "a", "stamp"])
+    before = settled(client, project.id, "study.record", "ready")
 
-    listing(client, project.id)
+    corrupt_stamp(root / "study.record", bad_stamp)
 
-    assert (root / "study.record").is_dir()
-    settled(client, project.id, "study.record", "ready")
-    stamp = read_stamp(root / "study.record")
-    assert stamp is not None
-    assert stamp.format == RECORD_FORMAT
-    assert stamp.source_path == "study.nc"
+    def reconverted() -> dict | None:
+        entry = listing(client, project.id).get("study.record")
+        ok = entry and entry["state"] == "ready" and entry["origin"] == "converted"
+        return entry if ok and entry["version"] != before["version"] else None
+
+    drained_until(reconverted, timeout=60, interval=0.3, message="stamp never replaced")
 
 
 def test_deleting_a_converted_source_drops_its_record_and_verdict(env, db) -> None:

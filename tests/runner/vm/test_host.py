@@ -499,9 +499,7 @@ async def test_health_before_and_after_start(
     vm_host = VmHost(
         vm_settings(run_cpus=2, run_memory_mib=2048),
         VmCap(3, 0.0),
-        str(tmp_path / "legacy"),
     )
-    (tmp_path / "legacy").mkdir()
 
     before = vm_host.health()
     await vm_host.start()
@@ -516,7 +514,6 @@ async def test_health_before_and_after_start(
     assert before.view_roots == []
     assert [(s.name, s.path, s.ok) for s in after.view_roots] == [
         ("store", str(tmp_path / "store"), True),
-        ("snakemake_cache", str(tmp_path / "legacy"), True),
     ]
 
 
@@ -744,37 +741,13 @@ async def test_get_wraps_a_known_handle(
     assert vm.labels == {LABEL_KIND: KIND_RUN}
 
 
-async def test_start_refuses_when_the_store_dir_is_unset(
-    fake_sdk: FakeSandboxSDK,
-    vm_settings: Callable[..., VmSettings],
-) -> None:
-    with pytest.raises(VmHostError, match="VM_STORE_DIR"):
-        await _host(vm_settings, store_dir=None).start()
-
-
 async def test_start_refuses_a_failing_view_root_naming_it(
     fake_sdk: FakeSandboxSDK, vm_settings: Callable[..., VmSettings], tmp_path: Path
 ) -> None:
     vm = VmHost(
         vm_settings(store_dir=str(tmp_path / "gone-store")),
         VmCap(2, 0.0),
-        str(tmp_path / "gone-projects" / ".snakemake-cache"),
     )
 
-    with pytest.raises(VmHostError, match=r"gone-store.*gone-projects"):
+    with pytest.raises(VmHostError, match="gone-store"):
         await vm.start()
-
-
-async def test_start_creates_a_missing_legacy_cache_root(
-    fake_sdk: FakeSandboxSDK,
-    vm_settings: Callable[..., VmSettings],
-    tmp_path: Path,
-) -> None:
-    del fake_sdk
-    (tmp_path / "projects").mkdir()
-    legacy = tmp_path / "projects" / ".snakemake-cache"
-    vm_host = VmHost(vm_settings(), VmCap(2, 0.0), str(legacy))
-
-    await vm_host.start()
-
-    assert legacy.is_dir()

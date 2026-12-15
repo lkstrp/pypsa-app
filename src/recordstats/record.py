@@ -1,8 +1,8 @@
 """Opening a stored network record for lazy reads.
 
 Networks are stored as datarecord parquet directories in the format PyPSA itself
-owns. This is the read side's only door to `datarecord`. It refuses a stale or
-malformed record as a `RecordReadError`, never as whatever datarecord, duckdb or
+owns. This is the read side's only door to `datarecord`. It refuses a malformed
+record as a `RecordReadError`, never as whatever datarecord, duckdb or
 narwhals raise underneath.
 
 Each call opens its own in-memory DuckDB workspace, and `recordstats.cache` decides
@@ -23,7 +23,7 @@ from datarecord import Record, Workspace
 from datarecord.tools.pypsa import PyPSA
 from pypsa.components.types import all_components
 
-from recordstats.errors import CorruptRecordError, StaleRecordError
+from recordstats.errors import CorruptRecordError
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -56,10 +56,9 @@ def _as_dict(value: object) -> dict[str, Any]:
 def open_datarecord(path: Path) -> Record:
     """The record at `path`. No file is scanned until a frame is looked up.
 
-    Raises `StaleRecordError` for a record without PyPSA's `schema.meta.attributes`,
-    which every old-layout manifest lacks. The raw manifest is read first, since an
-    older one may not validate under the current schema. The record keeps its
-    workspace alive, so the caller holds the record alone.
+    Raises `CorruptRecordError` for a record without PyPSA's `schema.meta.attributes`.
+    The raw manifest is read first, so that case is told apart from a schema error.
+    The record keeps its workspace alive, so the caller holds the record alone.
     """
     manifest = path / "manifest.json"
     if manifest.is_file():
@@ -70,7 +69,8 @@ def open_datarecord(path: Path) -> Record:
             raise CorruptRecordError(msg) from exc
         meta = _as_dict(_as_dict(_as_dict(doc).get("schema")).get("meta"))
         if "attributes" not in meta:
-            raise StaleRecordError
+            msg = "the stored record is malformed: its manifest has no attributes"
+            raise CorruptRecordError(msg)
     workspace = Workspace()
     try:
         return workspace.at(str(path))

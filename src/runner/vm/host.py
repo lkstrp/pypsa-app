@@ -9,7 +9,6 @@ in the unit suite.
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import os
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -220,16 +219,10 @@ class VmHost:
         self,
         settings: VmSettings,
         cap: VmCap,
-        legacy_cache_dir: str | None = None,
     ) -> None:
         self.settings = settings
         self.cap = cap
-        self.legacy_cache_dir = legacy_cache_dir
-        self.view_roots: list[ViewRoot] = []
-        if settings.store_dir:
-            self.view_roots.append(ViewRoot("store", Path(settings.store_dir)))
-        if legacy_cache_dir:
-            self.view_roots.append(ViewRoot("snakemake_cache", Path(legacy_cache_dir)))
+        self.view_roots: list[ViewRoot] = [ViewRoot("store", Path(settings.store_dir))]
         self._view_statuses: list[ViewRootStatus] = []
         self._image: PreparedImage | None = None
 
@@ -276,15 +269,7 @@ class VmHost:
         )
 
     def _check_views(self) -> None:
-        """Refuse to boot unless the store is configured and every view root works."""
-        if not self.settings.store_dir:
-            msg = "VM_STORE_DIR is required when EXEC_RUNTIME=microvm"
-            raise VmHostError(msg)
-        if self.legacy_cache_dir:
-            # A fresh projects volume starts empty. Without parents a missing
-            # volume still refuses to boot.
-            with contextlib.suppress(OSError):
-                Path(self.legacy_cache_dir).mkdir(exist_ok=True)
+        """Refuse to boot unless every view root works."""
         self._view_statuses = check_view_roots(self.view_roots)
         failed = [s for s in self._view_statuses if not s.ok]
         if failed:

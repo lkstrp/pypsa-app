@@ -40,7 +40,6 @@ if TYPE_CHECKING:
         FlatRecordRequired,
         RecordReadError,
         RecordStatsError,
-        StaleRecordError,
         StatisticsQueryError,
     )
     from recordstats.groupers import known_groupers
@@ -98,7 +97,6 @@ _EXPORTS: dict[str, str] = {
     "ScenarioWeight": "recordstats.views",
     "SnapshotWindow": "recordstats.vocabulary",
     "SourceSpec": "recordstats.views",
-    "StaleRecordError": "recordstats.errors",
     "StatisticsFilters": "recordstats.vocabulary",
     "StatisticsFrame": "recordstats.query",
     "StatisticsParams": "recordstats.vocabulary",
@@ -147,7 +145,6 @@ __all__ = [
     "SnapshotSummary",
     "SnapshotWindow",
     "SourceSpec",
-    "StaleRecordError",
     "StatisticsFilters",
     "StatisticsFrame",
     "StatisticsParams",
