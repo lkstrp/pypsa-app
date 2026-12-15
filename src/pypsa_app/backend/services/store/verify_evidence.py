@@ -9,6 +9,7 @@ earlier run left behind, so a stale network still counts as present.
 
 import uuid
 from collections.abc import Iterable
+from posixpath import normpath
 from typing import Any
 
 from sqlalchemy.orm import Session
@@ -21,7 +22,7 @@ from pypsa_app.backend.workdir.tree import (
     is_lazy_link,
     resolve_workdir_file,
 )
-from runner.plugin.pypsa_app_snapshot.rules import link_destination
+from runner.plugin.pypsa_app_snapshot.rules import link_destination, path_problem
 
 Evidence = list[dict[str, Any]]
 # Links followed to resolve one verify path, as the snapshot walk bounds them.
@@ -66,6 +67,15 @@ def _resolve(
     return None
 
 
+def _lookup_key(declared: str) -> str | None:
+    """`declared` as a snapshot path, None when it is absolute, leaves the project
+    or is one the store refuses."""
+    if not declared:
+        return None
+    path = normpath(declared)
+    return None if path_problem(path) is not None else path
+
+
 def proposal_evidence(
     verify: Iterable[dict[str, Any]],
     files: Iterable[SnapshotFile],
@@ -73,7 +83,7 @@ def proposal_evidence(
 ) -> Evidence:
     """The evidence of a proposal: a verify path is present when the proposal's own
     files list it, directly or through its own links, never the merged tree or the
-    hub workdir."""
+    hub workdir. The declared path is looked up normalised and kept as declared."""
     hashes = {f.path: f.hash for f in files}
     links = {
         e.path: link_destination(e.path, e.target or "")
@@ -82,7 +92,8 @@ def proposal_evidence(
     }
     evidence = []
     for v in verify:
-        hash_ = _resolve(str(v.get("path", "")), hashes, links)
+        key = _lookup_key(str(v.get("path", "")))
+        hash_ = None if key is None else _resolve(key, hashes, links)
         evidence.append(_entry(v, present=hash_ is not None, hash_=hash_))
     return evidence
 

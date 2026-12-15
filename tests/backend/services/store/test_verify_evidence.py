@@ -113,6 +113,27 @@ def test_proposal_evidence_follows_a_link_above_the_path() -> None:
     assert entry["present"] is True
 
 
+@pytest.mark.parametrize(
+    ("declared", "present"),
+    [
+        (f"./{SOLVED}", True),
+        ("results//networks/solved.nc", True),
+        ("results/x/../networks/solved.nc", True),
+        (f"/{SOLVED}", False),
+        (f"../{SOLVED}", False),
+        ("", False),
+    ],
+)
+def test_proposal_evidence_normalises_the_declared_path(
+    *, declared: str, present: bool
+) -> None:
+    files = [SnapshotFile(path=SOLVED, hash="a" * 64, size=1)]
+
+    [entry] = proposal_evidence([{"stage": "solved", "path": declared}], files)
+
+    assert (entry["path"], entry["present"]) == (declared, present)
+
+
 def test_workdir_evidence_marks_a_file_present_without_reading_it(
     db: Session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
