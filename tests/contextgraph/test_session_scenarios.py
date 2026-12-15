@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from typing import NamedTuple
 
 from contextgraph import (
@@ -161,3 +162,16 @@ def test_a_session_carried_through_json_finishes_as_an_uninterrupted_one(
     finish_run(resumed, walk, retry_run(resumed, walk))
 
     assert resumed.state == straight.state
+
+
+def test_holder_survives_a_round_trip_that_sorts_the_branch_keys(
+    graph: Graph, session: Session
+) -> None:
+    at = at_plan(session)
+    for _ in range(10):
+        session.spawn(at, "confirm")
+    before = session.holder()
+    text = json.dumps(json.loads(session.state.model_dump_json()), sort_keys=True)
+    store = InMemoryStore()
+    store.create(SessionState.model_validate_json(text))
+    assert Engine(graph, store).open(session.id).holder() == before

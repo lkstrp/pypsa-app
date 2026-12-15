@@ -194,7 +194,8 @@ already reported is left alone, and so are branches elsewhere in the tree.
 ### Holder
 
 `holder()` is derived from state and never stored. It starts at the main branch's current
-step and follows the latest open blocking branch of each step down. The deepest interactive
+step and follows the latest open blocking branch of each step down, latest by the
+number in its branch id, so a store that reorders JSON keys does not change it. The deepest interactive
 step on that chain holds the conversation. A main step that waits on a blocking branch
 keeps it until an interactive node on that branch takes it, and gets it back when the branch
 reports.

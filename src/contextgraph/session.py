@@ -61,21 +61,32 @@ def _with_branch(state: SessionState, branch: Branch) -> SessionState:
     return state.model_copy(update={"branches": {**state.branches, branch.id: branch}})
 
 
+def _created(branch: Branch) -> int:
+    """The branch's place in creation order, from its counter-issued id.
+
+    Order never comes from the mapping, as a store may reorder JSON object keys.
+    """
+    return 0 if branch.id == MAIN else int(branch.id.removeprefix("b"))
+
+
 def _open_blocking_children(state: SessionState, step_id: str) -> list[Branch]:
     """The open blocking branches spawned by the step, oldest first."""
-    return [
+    children = (
         b
         for b in state.branches.values()
         if b.spawning_step_id == step_id and b.blocking and b.report is None
-    ]
+    )
+    return sorted(children, key=_created)
 
 
 def _open_children(state: SessionState, branch_id: str) -> list[Branch]:
-    return [
+    """The open branches under the branch, oldest first."""
+    children = (
         b
         for b in state.branches.values()
         if b.parent_id == branch_id and b.report is None
-    ]
+    )
+    return sorted(children, key=_created)
 
 
 def _open_step(
