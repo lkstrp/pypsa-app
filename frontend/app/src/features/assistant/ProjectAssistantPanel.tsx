@@ -42,6 +42,7 @@ import { canEdit } from "@/lib/roles"
 import { openSettings, showDialog } from "@/stores/dialogs"
 import { useAuth } from "@/stores/auth"
 import { Skeleton } from "@/components/ui/skeleton"
+import { assistantGate } from "./gate"
 import { useActiveSessions, useProjectSessions } from "./sessions"
 
 /**
@@ -86,6 +87,16 @@ function SessionGone({ projectId }: { projectId: string }) {
   )
 }
 
+function PanelLoading() {
+  return (
+    <div className="flex flex-col gap-3 p-4" data-testid="panel-loading">
+      <Skeleton className="h-4 w-48" />
+      <Skeleton className="h-3 w-32 opacity-60" />
+      <Skeleton className="h-3 w-56 opacity-40" />
+    </div>
+  )
+}
+
 function PanelBody({ projectId, fill }: { projectId: string; fill?: boolean }) {
   const { agent, mode, modelManagement, pixiAvailable } = useAuth()
   const navigate = useNavigate()
@@ -110,38 +121,38 @@ function PanelBody({ projectId, fill }: { projectId: string; fill?: boolean }) {
 
   if (mode === "loading") return null
 
+  const gate = assistantGate({
+    agent,
+    pixiAvailable,
+    modelManagement,
+    list: sessions?.length ? "some" : sessions ? "empty" : "pending",
+  })
+  // Until the list says whether chats exist, the gate may not apply, so neither it nor the header shows.
+  if (gate.kind === "undecided")
+    return (
+      <div className="flex h-full min-h-0 flex-col">
+        <PanelLoading />
+      </div>
+    )
+
   // Say what is missing in the panel's slot, so the surface exists before any key does.
   // An instance with existing chats keeps them readable: ChatPane disables its
   // composer and points at the model settings itself.
-  const unconfigured = agent === "unconfigured"
-  if ((unconfigured || !pixiAvailable) && !sessions?.length) {
+  if (gate.kind === "gate") {
+    const { model } = gate
     return (
       <div className="flex h-full min-h-0 flex-col">
         <Empty className="border-0">
-          {unconfigured && (
+          {model && (
             <EmptyHeader>
               <EmptyMedia variant="icon">
                 <Settings />
               </EmptyMedia>
-              {modelManagement === "settings_dialog" ? (
-                <>
-                  <EmptyTitle>No model connected</EmptyTitle>
-                  <EmptyDescription>Connect a model to start chatting.</EmptyDescription>
-                </>
-              ) : modelManagement ? (
-                <>
-                  <EmptyTitle>Configure a model</EmptyTitle>
-                  <EmptyDescription>Enable a model to start chatting.</EmptyDescription>
-                </>
-              ) : (
-                <>
-                  <EmptyTitle>Assistant not configured</EmptyTitle>
-                  <EmptyDescription>Ask your admin to enable a model.</EmptyDescription>
-                </>
-              )}
+              <EmptyTitle>{model.title}</EmptyTitle>
+              <EmptyDescription>{model.description}</EmptyDescription>
             </EmptyHeader>
           )}
-          {unconfigured && modelManagement && (
+          {model?.action && modelManagement && (
             <EmptyContent>
               <Button
                 size="sm"
@@ -151,11 +162,11 @@ function PanelBody({ projectId, fill }: { projectId: string; fill?: boolean }) {
                   else navigate(target.to)
                 }}
               >
-                {modelManagement === "settings_dialog" ? "Connect a model" : "Manage models"}
+                {model.action}
               </Button>
             </EmptyContent>
           )}
-          {!pixiAvailable && (
+          {gate.pixi && (
             <EmptyContent>
               <Alert variant="destructive" className="text-left">
                 <AlertTitle>pixi not found</AlertTitle>
@@ -243,11 +254,7 @@ function PanelBody({ projectId, fill }: { projectId: string; fill?: boolean }) {
       </div>
       <QueryBoundary resetKey={activeId ?? projectId} className="min-h-0 flex-1">
         {activeId === undefined ? (
-          <div className="flex flex-col gap-3 p-4" data-testid="panel-loading">
-            <Skeleton className="h-4 w-48" />
-            <Skeleton className="h-3 w-32 opacity-60" />
-            <Skeleton className="h-3 w-56 opacity-40" />
-          </div>
+          <PanelLoading />
         ) : activeId ? (
           <ChatPane
             key={activeId}

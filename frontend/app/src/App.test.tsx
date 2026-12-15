@@ -322,10 +322,13 @@ describe("AppRoutes bare project route", () => {
     })
 
     expect(await screen.findByText(/enable a model/i)).toBeInTheDocument()
-    expect(screen.queryByRole("heading", { name: "Acme" })).not.toBeInTheDocument()
-    expect(screen.queryByText("https://github.com/PyPSA/pypsa-eur")).not.toBeInTheDocument()
-    expect(screen.queryByRole("button", { name: "Import network" })).not.toBeInTheDocument()
-    expect(screen.queryByRole("button", { name: "Start chat" })).not.toBeInTheDocument()
+    // The explorer lists the contents with its own "Import network"; wait for it, then check the frame.
+    await screen.findByRole("button", { name: "Import network" })
+    const frame = within(document.querySelector<HTMLElement>('[data-slot="sidebar-inset"]')!)
+    expect(frame.queryByRole("heading", { name: "Acme" })).not.toBeInTheDocument()
+    expect(frame.queryByText("https://github.com/PyPSA/pypsa-eur")).not.toBeInTheDocument()
+    expect(frame.queryByRole("button", { name: "Import network" })).not.toBeInTheDocument()
+    expect(frame.queryByRole("button", { name: "Start chat" })).not.toBeInTheDocument()
   })
 
   it("keeps a half-typed message in the workspace composer across opening and closing Settings", async () => {
@@ -380,15 +383,17 @@ describe("AppRoutes bare project route", () => {
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument()
   })
 
-  it("renders no overview content on the withdrawn overview route, the chat filling instead", async () => {
+  it("renders no overview content on the withdrawn overview route", async () => {
     setup("/projects/p1/overview", (h) => {
       h.route("/api/v1/projects/p1", POPULATED_PROJECT)
       h.route("/api/v1/projects/p1/contents", POPULATED_CONTENTS)
     })
 
-    expect(await screen.findByText(/enable a model/i)).toBeInTheDocument()
-    expect(screen.queryByRole("heading", { name: "Acme" })).not.toBeInTheDocument()
-    expect(screen.queryByText("https://github.com/PyPSA/pypsa-eur")).not.toBeInTheDocument()
+    // A hidden chat pane runs no effects, so its gate is no load signal; the explorer's contents are.
+    await screen.findByRole("button", { name: "Import network" })
+    const frame = within(document.querySelector<HTMLElement>('[data-slot="sidebar-inset"]')!)
+    expect(frame.queryByRole("heading", { name: "Acme" })).not.toBeInTheDocument()
+    expect(frame.queryByText("https://github.com/PyPSA/pypsa-eur")).not.toBeInTheDocument()
     expect(location()).toBe("/projects/p1/overview")
   })
 })
