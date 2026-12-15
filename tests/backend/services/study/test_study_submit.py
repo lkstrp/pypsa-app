@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import shutil
+import subprocess
 import uuid
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -405,6 +406,38 @@ async def test_a_publish_pending_project_leaves_nothing_behind(
 
     assert len(db.scalars(select(Run)).all()) == 1
     _assert_nothing_submitted(db, project, session)
+
+
+def _int_year_repo(tmp_path: Path) -> Path:
+    """The fixture repo with the changed key's default keyed by int years."""
+    repo = local_git_repo(tmp_path)
+    default_path = repo / "config" / "config.default.yaml"
+    default = yaml.safe_load(default_path.read_text())
+    default["renewable"]["onwind"]["capacity_per_sqkm"] = {2030: 3.0, 2050: 3.0}
+    default_path.write_text(yaml.safe_dump(default))
+    for args in (["git", "add", "-A"], ["git", "commit", "-q", "--amend", "--no-edit"]):
+        subprocess.run(args, cwd=repo, check=True, capture_output=True)
+    return repo
+
+
+async def test_the_worker_config_keeps_the_int_year_keys_of_a_mapping_change(
+    db: Session, tmp_path: Path, pixi: None
+) -> None:
+    user, project, session, _ = _study(
+        db, tmp_path, bundle_doc(value={"2050": 4.0}), repo=_int_year_repo(tmp_path)
+    )
+
+    submitted = await submit_bundle(
+        db,
+        editor_access(project, user),
+        session,
+        backend=add_backend(db).name,
+        require_review=False,
+    )
+
+    # A string '2050' beside the default's int keys breaks snakemake's param hashing.
+    cfg = _worker_config(project, submitted.run)
+    assert cfg["renewable"]["onwind"]["capacity_per_sqkm"] == {2050: 4.0}
 
 
 def _worker_config(project: Project, run: Run) -> dict[str, Any]:
