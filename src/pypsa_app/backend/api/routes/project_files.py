@@ -64,7 +64,7 @@ async def redirect_to_file(
     as_: Annotated[LinkAs, Query(alias="as")] = "download",
 ) -> RedirectResponse:
     """Redirect to the file's URL on the file host."""
-    link = await mint_url(
+    url = await mint_url(
         db,
         auth,
         path,
@@ -73,8 +73,4 @@ async def redirect_to_file(
         origin=request.app.state.file_host_origin,
         now=time.time(),
     )
-    return RedirectResponse(
-        link.url,
-        status_code=307,
-        headers={"Cache-Control": "no-store", "X-File-Source": link.source},
-    )
+    return RedirectResponse(url, status_code=307, headers={"Cache-Control": "no-store"})

@@ -543,15 +543,15 @@ async def mint_url(
     as_: LinkAs,
     origin: str,
     now: float,
-) -> LinkResult:
-    """The link of one file, its domain error raised."""
+) -> str:
+    """The file-host URL of one file, its domain error raised."""
     (result,) = await mint(
         db, auth, [LinkRequest(path=path, at=at, as_=as_)], origin=origin, now=now
     )
     if isinstance(result, LinkError):
         assert result.cause is not None  # noqa: S101 mint sets it on every error
         raise result.cause
-    return result
+    return result.url
 
 
 def _media_type(name: str) -> str | None:

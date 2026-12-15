@@ -104,7 +104,7 @@ export function DataCard({
             <Link
               to={tabHref({ kind: "network", path: file.path, projectId })}
               className="min-w-0 after:absolute after:inset-0"
-              title={`Opens the project's current network at ${file.path}`}
+              title={file.path}
             >
               {title}
             </Link>

@@ -400,26 +400,6 @@ def test_the_redirect_is_a_307_with_no_store(local) -> None:
     assert urlsplit(res.headers["location"]).path.endswith("/a%20b.txt")
 
 
-def test_the_redirect_names_the_source_of_a_current_and_a_run_file(local) -> None:
-    db, project, app = local
-    put_file(project, "log.txt", b"now")
-    run = add_run(db, project)
-    client = TestClient(app)
-
-    current = client.get(
-        f"/projects/{project.id}/files/log.txt", follow_redirects=False
-    )
-    at_run = client.get(
-        f"/projects/{project.id}/files/log.txt",
-        params={"at": f"run:{run.id}"},
-        follow_redirects=False,
-    )
-
-    assert current.headers["x-file-source"] == "current"
-    assert at_run.status_code == 307
-    assert at_run.headers["x-file-source"] == "current"
-
-
 def test_the_redirect_raises_an_error_item_as_its_error(local) -> None:
     _db, project, app = local
 

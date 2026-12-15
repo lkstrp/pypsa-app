@@ -93,13 +93,10 @@ async def _wait_started(server: uvicorn.Server, task: asyncio.Task[None]) -> Non
             await asyncio.sleep(0.01)
 
 
-async def start_file_host(
-    settings: Settings, *, on_unexpected_exit: Callable[[], None]
-) -> FileHostHandle:
+async def start_file_host(settings: Settings) -> FileHostHandle:
     """Bind the port and serve the file host until `stop` is awaited.
 
     Raises `OSError` when a server-mode port is taken or the server fails to start.
-    `on_unexpected_exit` runs when the server dies after startup, not on `stop`.
     """
     sock = _bind_with_fallback(settings)
     try:
@@ -119,8 +116,6 @@ async def start_file_host(
     )
     task = asyncio.create_task(server.serve(sockets=[sock]))
 
-    serving = False
-
     def log_exit(done: asyncio.Task[None]) -> None:
         if done.cancelled():
             return
@@ -128,10 +123,6 @@ async def start_file_host(
             logger.error("File host crashed", exc_info=exc)
         elif not server.should_exit:
             logger.error("File host exited unexpectedly")
-        else:
-            return
-        if serving:
-            on_unexpected_exit()
 
     task.add_done_callback(log_exit)
 
@@ -142,8 +133,6 @@ async def start_file_host(
         except TimeoutError:
             task.cancel()
             await asyncio.gather(task, return_exceptions=True)
-        except Exception:
-            logger.debug("File host had already crashed", exc_info=True)
         finally:
             sock.close()
 
@@ -152,7 +141,6 @@ async def start_file_host(
     except BaseException:
         await stop()
         raise
-    serving = True
     logger.info(
         "File host listening on %s, links point at %s", sock.getsockname(), origin
     )

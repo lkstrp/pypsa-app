@@ -40,7 +40,6 @@ from pydantic_settings import (
 )
 
 from knowledge import KnowledgeError, Registry, default_root
-from runner.models import is_store_host
 
 logger = logging.getLogger(__name__)
 
@@ -521,8 +520,7 @@ class Settings(BaseSettings):
             "its own site. Subdomains of its host carry one piece of content "
             "each. Required in server mode, where it must be https (http "
             "only for a loopback host) and sit on another registrable "
-            "domain than BASE_URL. A public BASE_URL needs its own "
-            "FILE_HOST_URL, since a loopback one is refused."
+            "domain than BASE_URL."
         ),
         json_schema_extra={
             "scope": "both",
@@ -1885,7 +1883,6 @@ class Settings(BaseSettings):
                 self._derive("file_host_port", self.app_port + 1)
             return self
         self._check_server_file_host()
-        self._check_store_host()
         if self.file_host_port is None:
             self._derive("file_host_port", FILE_HOST_DEFAULT_PORT)
         return self
@@ -1905,17 +1902,6 @@ class Settings(BaseSettings):
                 "file links name localhost; set it to a URL that reaches the bind"
             )
             raise ValueError(msg)
-
-    def _check_store_host(self) -> None:
-        """Refuse a store host the run launch would reject at the first run."""
-        if not self.store_bucket_enabled or is_store_host(self.store_host):
-            return
-        name = "STORE_URL" if self.store_url else "BASE_URL"
-        msg = (
-            f"{name} must be a host[:port] URL the store plugin can reach, got "
-            f"host {self.store_host!r}; use a hostname or an IPv4 address"
-        )
-        raise ValueError(msg)
 
     def _check_server_file_host(self) -> None:
         if not self.base_url:
@@ -1947,13 +1933,6 @@ class Settings(BaseSettings):
             raise ValueError(msg)
         if _is_loopback_host(app_host) and _is_loopback_host(file_host):
             return
-        if _is_loopback_host(file_host) and not _is_loopback_host(app_host):
-            msg = (
-                f"FILE_HOST_URL is required for a public deployment: its host "
-                f"{file_host!r} is loopback, which the browser can not reach "
-                f"beside BASE_URL host {app_host!r}"
-            )
-            raise ValueError(msg)
         if file_host == app_host or _site_of(file_host) == _site_of(app_host):
             msg = (
                 f"FILE_HOST_URL host {file_host!r} must be on another "

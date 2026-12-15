@@ -151,7 +151,7 @@ and link says which answered in `source`: `version` or `current`.
   per item: 404 missing or `run_version_gone`, 403, 409 for a path that is not on the hub during
   a live run, 503 when the cluster is unreachable. A folder is linked with `as: zip`.
 - `GET /api/v1/projects/{id}/files/{path}?at=&as=` answers 307 to the same link, with
-  `Cache-Control: no-store` and `X-File-Source: version|current`, the `source` of the link.
+  `Cache-Control: no-store`.
 
 A run's console log (`GET /runs/{id}/logs`) and `networks/export` stay on the api. Uploads under
 `workdir/files` are unchanged.
