@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 import pypsa_app.backend.settings as settings_module
 from pypsa_app.backend import jobs
 from pypsa_app.backend.database import new_session
-from pypsa_app.backend.errors import NotFoundError
+from pypsa_app.backend.errors import NotFoundError, UnavailableError
 from pypsa_app.backend.jobs import claim_job
 from pypsa_app.backend.models import (
     BackendType,
@@ -208,6 +208,76 @@ async def test_delete_run_in_local_mode_fires_the_backend_delete(
     )
 
     assert fake.deleted == [str(run_id)]
+
+
+class _FailingDelete(FakeComputeBackend):
+    """A backend whose `delete` raises `error` while it is set."""
+
+    def __init__(self, error: Exception | None) -> None:
+        super().__init__()
+        self.error = error
+
+    async def delete(self, job_id: str, workdir: str) -> None:
+        if self.error is not None:
+            raise self.error
+        await super().delete(job_id, workdir)
+
+
+async def test_delete_run_keeps_the_row_when_the_backend_delete_fails(
+    db: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake = install_fake_backend(_FailingDelete(RuntimeError("cluster down")))
+    recorder = record_callbacks()
+    run = _local_run(db)
+    run.callback_url = "https://example.invalid/hook"
+    db.commit()
+    run_id = run.id
+    queue = TaskQueue()
+
+    with pytest.raises(UnavailableError):
+        await control.delete_run(
+            db, editor_access(run.project), run, add_task=queue.add_task
+        )
+
+    assert _load(run_id).status == RunStatus.CANCELLED
+    assert [pending.payload for pending in recorder.awaited] == [
+        {"run_id": str(run_id), "status": "CANCELLED"}
+    ]
+
+    fake.error = None
+    await control.delete_run(
+        db, editor_access(run.project), run, add_task=queue.add_task
+    )
+    await queue.run()
+
+    assert fake.deleted == [str(run_id)]
+    assert db.get(Run, run_id) is None
+    assert recorder.sent == []
+
+
+async def test_delete_run_counts_a_job_already_gone_as_removed(
+    db: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    install_fake_backend(_FailingDelete(NotFoundError("no such job")))
+    run = _local_run(db)
+    run_id = run.id
+
+    await control.delete_run(
+        db, editor_access(run.project), run, add_task=lambda *_a, **_k: None
+    )
+
+    assert db.get(Run, run_id) is None
+
+
+async def test_release_run_goes_ahead_when_the_backend_delete_fails(
+    db: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    install_fake_backend(_FailingDelete(RuntimeError("cluster down")))
+    run = _local_run(db)
+
+    await control.release_run(db, run, add_task=lambda *_a, **_k: None)
+
+    assert _load(run.id).status == RunStatus.CANCELLED
 
 
 async def test_delete_run_settles_an_active_run_cancelled_and_closes_its_job(

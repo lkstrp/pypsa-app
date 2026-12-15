@@ -248,7 +248,9 @@ async def delete_run(
     """Delete a run: settle it CANCELLED if still active, then remove the row.
 
     A run settled here sends its completion callback (status ``CANCELLED``) after the
-    response, so the row may already be gone when the listener receives it.
+    response, so the row may already be gone when the listener receives it. A 503
+    leaves the row in place when the backend could not remove the job, so the
+    delete can be retried.
     """
     run = auth.model
     run_id = str(run.id)
