@@ -334,6 +334,14 @@ _SHELL_GUARD_REFUSAL = {
         pytest.param(
             "> '>>' snakemake cat", True, id="quoted-redirect-filename-before-command"
         ),
+        pytest.param(
+            "snakemake > '>' -- -np",
+            True,
+            id="quoted-redirect-before-dashdash",
+        ),
+        pytest.param(
+            "snakemake 2> '<' -- -n", True, id="quoted-fd-redirect-before-dashdash"
+        ),
     ],
 )
 def test_shell_guard_judges_snakemake_commands(command: str, *, refused: bool) -> None:
