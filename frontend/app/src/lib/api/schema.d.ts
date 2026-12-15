@@ -3954,17 +3954,20 @@ export interface components {
             /** Name */
             name: string;
         };
-        /** FeedbackMap */
+        /**
+         * FeedbackMap
+         * @description An open map; `center` and `zoom` are null while it has no camera yet.
+         */
         FeedbackMap: {
             /** Center */
-            center: [
+            center?: [
                 number,
                 number
-            ];
+            ] | null;
             /** Layers */
             layers: components["schemas"]["FeedbackMapLayer"][];
             /** Zoom */
-            zoom: number;
+            zoom?: number | null;
         };
         /** FeedbackMapLayer */
         FeedbackMapLayer: {

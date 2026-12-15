@@ -246,9 +246,11 @@ export function WhatsSent({
                   {environment.network_id ?? "–"}
                 </Row>
                 <Row label="Map">
-                  {environment.map
-                    ? `${environment.map.center[0]}, ${environment.map.center[1]} at zoom ${environment.map.zoom}`
-                    : "No map open"}
+                  {!environment.map
+                    ? "No map open"
+                    : environment.map.center && environment.map.zoom != null
+                      ? `${environment.map.center[0]}, ${environment.map.center[1]} at zoom ${environment.map.zoom}`
+                      : "Camera not set"}
                 </Row>
               </Rows>
               {environment.map && (

@@ -396,3 +396,18 @@ def test_a_long_layer_id_is_not_refused(client: TestClient) -> None:
     report["diagnostics"]["environment"]["map"]["layers"][0]["id"] = "l" * 257
 
     assert client.post(PATH, json=report).status_code == 201
+
+
+def test_a_map_without_a_camera_is_forwarded(
+    client: TestClient, stub_sink: StubSink
+) -> None:
+    """An open map that was never fitted has no camera yet."""
+    import copy
+
+    report = copy.deepcopy(REPORT)
+    report["diagnostics"]["environment"]["map"].update(center=None, zoom=None)
+
+    assert client.post(PATH, json=report).status_code == 201
+    forwarded = stub_sink.requests[0].body["diagnostics"]["environment"]["map"]
+    assert forwarded["center"] is None
+    assert forwarded["zoom"] is None

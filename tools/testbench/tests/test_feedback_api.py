@@ -155,6 +155,24 @@ async def test_warnings_and_environment_are_stored(testbench_app: Harness) -> No
     assert stored["environment"] == diagnostics["environment"]
 
 
+async def test_a_map_without_a_camera_is_stored(testbench_app: Harness) -> None:
+    app, http, _ = testbench_app
+    environment = {
+        "viewport": {"width": 1280, "height": 800, "device_pixel_ratio": 2.0},
+        "webgl": {"webgl2": True, "renderer": None},
+        "theme": "light",
+        "map": {"center": None, "zoom": None, "layers": []},
+    }
+    resp = await http.post(
+        "/api/feedback", json=_body(diagnostics={"environment": environment})
+    )
+    assert resp.status_code == 201
+    row = app.state.feedback.get(resp.json()["id"])
+    assert row is not None
+    stored = row.diagnostics.model_dump(mode="json")["environment"]["map"]
+    assert stored == {"center": None, "zoom": None, "layers": []}
+
+
 async def test_wrong_bearer_is_401(testbench_app: Harness) -> None:
     app, http, _ = testbench_app
     app.state.config.receiver_token = SecretStr("s3cret")

@@ -19,15 +19,14 @@ export function collectEnvironment(recentRoutes: string[]): FeedbackEnvironment 
   if (entry?.desc.kind === "network") networkId = entry.desc.path
   if (entry?.desc.kind === "map") {
     const draft = useMapDocStore.getState().drafts[entry.desc.mapId]
+    // An empty map that was never fitted publishes no camera, yet it is still an open map.
     const cam = camera.parse(entry.state.fields.cam ?? "") ?? draft?.spec.camera
-    if (cam) {
-      map = {
-        center: [cam.center[0], cam.center[1]],
-        zoom: cam.zoom,
-        layers: (draft?.spec.layers ?? [])
-          .slice(0, MAX_LAYERS)
-          .map(({ id, type, visible }) => ({ id, type, visible })),
-      }
+    map = {
+      center: cam ? [cam.center[0], cam.center[1]] : null,
+      zoom: cam?.zoom ?? null,
+      layers: (draft?.spec.layers ?? [])
+        .slice(0, MAX_LAYERS)
+        .map(({ id, type, visible }) => ({ id, type, visible })),
     }
   }
   return {

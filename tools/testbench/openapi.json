@@ -2367,16 +2367,30 @@
       "MapState": {
         "properties": {
           "center": {
-            "items": {
-              "type": "number"
-            },
-            "type": "array",
-            "maxItems": 2,
-            "minItems": 2,
+            "anyOf": [
+              {
+                "items": {
+                  "type": "number"
+                },
+                "type": "array",
+                "maxItems": 2,
+                "minItems": 2
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Center"
           },
           "zoom": {
-            "type": "number",
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Zoom"
           },
           "layers": {
@@ -2389,11 +2403,8 @@
           }
         },
         "type": "object",
-        "required": [
-          "center",
-          "zoom"
-        ],
-        "title": "MapState"
+        "title": "MapState",
+        "description": "An open map; `center` and `zoom` are null while it has no camera yet."
       },
       "ModelPrice": {
         "properties": {

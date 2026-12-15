@@ -842,12 +842,15 @@ export interface components {
             /** Visible */
             visible: boolean;
         };
-        /** MapState */
+        /**
+         * MapState
+         * @description An open map; `center` and `zoom` are null while it has no camera yet.
+         */
         MapState: {
             /** Center */
-            center: number[];
+            center?: number[] | null;
             /** Zoom */
-            zoom: number;
+            zoom?: number | null;
             /** Layers */
             layers?: components["schemas"]["MapLayer"][];
         };

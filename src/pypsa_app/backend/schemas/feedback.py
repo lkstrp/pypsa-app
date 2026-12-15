@@ -82,8 +82,10 @@ class FeedbackMapLayer(_Strict):
 
 
 class FeedbackMap(_Strict):
-    center: tuple[float, float]  # lng, lat
-    zoom: float
+    """An open map; `center` and `zoom` are null while it has no camera yet."""
+
+    center: tuple[float, float] | None = None  # lng, lat
+    zoom: float | None = None
     layers: list[FeedbackMapLayer] = Field(max_length=50)
 
 

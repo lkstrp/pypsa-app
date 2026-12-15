@@ -4279,20 +4279,28 @@
    },
    "FeedbackMap": {
     "additionalProperties": false,
+    "description": "An open map; `center` and `zoom` are null while it has no camera yet.",
     "properties": {
      "center": {
-      "maxItems": 2,
-      "minItems": 2,
-      "prefixItems": [
+      "anyOf": [
        {
-        "type": "number"
+        "maxItems": 2,
+        "minItems": 2,
+        "prefixItems": [
+         {
+          "type": "number"
+         },
+         {
+          "type": "number"
+         }
+        ],
+        "type": "array"
        },
        {
-        "type": "number"
+        "type": "null"
        }
       ],
-      "title": "Center",
-      "type": "array"
+      "title": "Center"
      },
      "layers": {
       "items": {
@@ -4303,13 +4311,18 @@
       "type": "array"
      },
      "zoom": {
-      "title": "Zoom",
-      "type": "number"
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Zoom"
      }
     },
     "required": [
-     "center",
-     "zoom",
      "layers"
     ],
     "title": "FeedbackMap",
