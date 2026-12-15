@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 import pytest
 
 from contextgraph import (
@@ -251,6 +253,15 @@ def test_checked_fields_with_a_non_finite_number_are_refused() -> None:
 
     assert _check_fields(Measured, {"value": 1.5}, "m") == {"value": 1.5}
     assert refusal_of(_check_fields, Measured, {"value": float("inf")}, "m") == (
+        Refusal.NON_FINITE
+    )
+
+
+def test_checked_any_fields_with_a_non_finite_number_are_refused() -> None:
+    class Loose(Fields):
+        value: Any
+
+    assert refusal_of(_check_fields, Loose, {"value": float("inf")}, "m") == (
         Refusal.NON_FINITE
     )
 

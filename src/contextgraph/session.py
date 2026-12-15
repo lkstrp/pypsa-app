@@ -211,11 +211,12 @@ def _check_fields(
             raise Refused(Refusal.FIELDS_MISMATCH, f"{what} takes no fields")
         return {}
     try:
-        checked = model.model_validate(given).model_dump(mode="json")
+        validated = model.model_validate(given)
     except ValidationError as exc:
         raise Refused(Refusal.FIELDS_MISMATCH, f"{what}: {exc}") from exc
-    _require_finite(checked, what)
-    return checked
+    # The JSON dump turns infinities into null, so check before it.
+    _require_finite(validated.model_dump(), what)
+    return validated.model_dump(mode="json")
 
 
 class Session:
