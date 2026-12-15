@@ -165,3 +165,22 @@ def test_the_overlays_keep_the_int_keys_of_the_default(
     assert resolve.draft_overlay(db, child) == {"a": {2030: 2, 2040: 3}}
     child.based_on_config_id = None
     assert resolve.draft_overlay(db, child) == {"a": {2040: 3}}
+
+
+def test_a_child_resolves_over_the_default_at_its_own_sha(
+    db: Session, files: dict
+) -> None:
+    files[(OLD_SHA, "config.default.yaml")] = "solver: gurobi\n"
+    files[(SHA, "config.default.yaml")] = "solver: cbc\n"
+    project = _project(db)
+    root = _config(db, project, "root")
+    root_rev = add_revision(db, root, [], sha=OLD_SHA)
+    root.draft = [set_change("countries", ["BE"])]
+    child = _config(db, project, "child", base=root.id)
+    child_rev = add_revision(db, child, [], base=root_rev, sha=SHA)
+
+    pinned = resolve_revision(db, child_rev)
+    assert pinned.sha == SHA
+    assert pinned.resolved["solver"] == "cbc"
+    # A draft on the child resolves over the default at the project's sha too.
+    assert resolve_draft(db, child).resolved["solver"] == "cbc"

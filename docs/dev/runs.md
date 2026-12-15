@@ -212,9 +212,9 @@ serves the run endpoints, `importer` the clone import), routes in `api/routes/pr
 - **Revision.** Immutable: change set, note, the base revision it resolved against, the workflow
   sha, author. `based_on` is fixed at creation and the base must have a revision, so the newest
   revision of a base is always defined and cycles can't form (the resolver still guards).
-- **Resolution.** Walk `based_on` down to the workflow default read from git at the pinned sha, then
-  fold each layer's change set in order. A draft resolves against its base's newest revision and
-  the project's current sha; a revision resolves against what it pinned.
+- **Resolution.** Walk `based_on` down to the workflow default read from git at one sha, then fold
+  each layer's change set in order. A revision uses its own sha, the default its run loads, never a
+  base revision's; a draft uses its base's newest revision and the project's current sha.
 - **Runs.** Dispatch resolves once to refuse early and pins a revision (reusing the newest when the
   draft, base revision and sha are unchanged). `Run.configfile` holds the config name at run time.
   The run job writes the revision's layers folded without the workflow default (Snakemake loads

@@ -85,15 +85,14 @@ def _guard_chain(db: Session, config: Config) -> None:
 
 
 def resolve_draft(db: Session, config: Config) -> Resolution:
-    """The draft over the base's newest revision or the default at the project sha."""
+    """The draft over the base's newest revision or the default, both at the
+    project sha, which a run of it pins."""
     _guard_chain(db, config)
     project = db.get_one(Project, config.project_id)
+    default_path, base = workflow_default(project, project.workflow_sha)
     if config.based_on_config_id is not None:
-        base_rev = _newest_revision(db, config.based_on_config_id)
-        base_res = resolve_revision(db, base_rev)
-        base, default_path = base_res.resolved, base_res.default_path
-    else:
-        default_path, base = workflow_default(project, project.workflow_sha)
+        chain = _chain(db, _newest_revision(db, config.based_on_config_id))
+        base = _fold(chain, base)[1]
     return Resolution(
         base, apply_layer(base, config.draft or []), default_path, project.workflow_sha
     )
@@ -136,20 +135,16 @@ def _fold(
     return base, resolved, overlay
 
 
-def _chain_default(
-    db: Session, chain: list[ConfigRevision]
-) -> tuple[str | None, dict[Any, Any]]:
-    root = chain[-1]
-    config = db.get_one(Config, root.config_id)
-    project = db.get_one(Project, config.project_id)
-    return workflow_default(project, root.workflow_sha)
+def _project_of(db: Session, revision: ConfigRevision) -> Project:
+    config = db.get_one(Config, revision.config_id)
+    return db.get_one(Project, config.project_id)
 
 
 def revision_overlay(db: Session, revision: ConfigRevision) -> dict[Any, Any]:
     """The revision's layers folded without the workflow default, which Snakemake
     loads itself from the tree being run, with the installed config over it."""
     chain = _chain(db, revision)
-    _, default = _chain_default(db, chain)
+    _, default = workflow_default(_project_of(db, revision), revision.workflow_sha)
     return _fold(chain, default)[2]
 
 
@@ -157,20 +152,21 @@ def draft_overlay(db: Session, config: Config) -> dict[Any, Any]:
     """The draft folded as the worker folds a run's config: over the base config's
     newest revision overlay, without the workflow default."""
     _guard_chain(db, config)
+    project = db.get_one(Project, config.project_id)
+    _, like = workflow_default(project, project.workflow_sha)
+    base: dict[Any, Any] = {}
     if config.based_on_config_id is not None:
         chain = _chain(db, _newest_revision(db, config.based_on_config_id))
-        _, default = _chain_default(db, chain)
-        _, like, base = _fold(chain, default)
-    else:
-        project = db.get_one(Project, config.project_id)
-        _, like = workflow_default(project, project.workflow_sha)
-        base = {}
+        _, like, base = _fold(chain, like)
     return apply_layer(base, config.draft or [], like=like)
 
 
 def resolve_revision(db: Session, revision: ConfigRevision) -> Resolution:
-    """The revision over what it pinned: its base revision or the default at its sha."""
+    """The revision over its base revisions and the default at its own sha, which
+    is the default its run loads; the base revisions' shas only date them."""
     chain = _chain(db, revision)
-    default_path, default = _chain_default(db, chain)
+    default_path, default = workflow_default(
+        _project_of(db, revision), revision.workflow_sha
+    )
     base, resolved, _ = _fold(chain, default)
     return Resolution(base, resolved, default_path, revision.workflow_sha)
