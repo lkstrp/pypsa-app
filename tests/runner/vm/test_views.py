@@ -15,12 +15,10 @@ if TYPE_CHECKING:
 
 
 @pytest.fixture
-def roots(tmp_path: Path) -> tuple[ViewRoot, ViewRoot]:
-    store = tmp_path / "store"
-    cache = tmp_path / "cache"
-    store.mkdir()
-    cache.mkdir()
-    return ViewRoot("store", store), ViewRoot("snakemake_cache", cache)
+def store(tmp_path: Path) -> ViewRoot:
+    root = tmp_path / "store"
+    root.mkdir()
+    return ViewRoot("store", root)
 
 
 @pytest.fixture
@@ -40,18 +38,16 @@ def test_view_key_is_the_sha256_prefix_of_the_resolved_workdir(
 
 
 def test_a_linked_file_is_hardlinked_at_its_root_relative_path(
-    cwd: Path, roots: tuple[ViewRoot, ViewRoot]
+    cwd: Path, store: ViewRoot
 ) -> None:
-    store, cache = roots
     obj = store.root / "ab" / "abcdef"
     obj.parent.mkdir()
     obj.write_text("data")
     (store.root / "ab" / "other").write_text("unlinked")
-    (cache.root / "unlinked").write_text("x")
     (cwd / "sub").mkdir()
     (cwd / "sub" / "era5.nc").symlink_to(obj)
 
-    views = build_views(cwd, [store, cache])
+    views = build_views(cwd, [store])
 
     store_view = views[store.root]
     assert store_view == store.root / ".views" / view_key(cwd)
@@ -59,33 +55,28 @@ def test_a_linked_file_is_hardlinked_at_its_root_relative_path(
     assert linked.read_text() == "data"
     assert linked.samefile(obj)
     assert not (store_view / "ab" / "other").exists()
-    assert list(views[cache.root].iterdir()) == []
 
 
 def test_a_linked_directory_is_recreated_with_hardlinked_files(
-    cwd: Path, roots: tuple[ViewRoot, ViewRoot]
+    cwd: Path, store: ViewRoot
 ) -> None:
-    _, cache = roots
-    out = cache.root / "output-cache" / "rule" / "h1"
+    out = store.root / "output-cache" / "rule" / "h1"
     (out / "deep").mkdir(parents=True)
     (out / "a.csv").write_text("a")
     (out / "deep" / "b.csv").write_text("b")
-    (cache.root / "output-cache" / "rule" / "h2").mkdir()
-    (cache.root / "output-cache" / "rule" / "h2" / "c").write_text("c")
+    (store.root / "output-cache" / "rule" / "h2").mkdir()
+    (store.root / "output-cache" / "rule" / "h2" / "c").write_text("c")
     (cwd / "results").symlink_to(out)
 
-    views = build_views(cwd, [cache])
+    views = build_views(cwd, [store])
 
-    view = views[cache.root] / "output-cache" / "rule" / "h1"
+    view = views[store.root] / "output-cache" / "rule" / "h1"
     assert (view / "a.csv").samefile(out / "a.csv")
     assert (view / "deep" / "b.csv").samefile(out / "deep" / "b.csv")
     assert not (view.parent / "h2").exists()
 
 
-def test_a_dangling_link_adds_nothing(
-    cwd: Path, roots: tuple[ViewRoot, ViewRoot]
-) -> None:
-    store, _ = roots
+def test_a_dangling_link_adds_nothing(cwd: Path, store: ViewRoot) -> None:
     (cwd / "gone").symlink_to(store.root / "ff" / "missing")
 
     views = build_views(cwd, [store])
@@ -94,9 +85,8 @@ def test_a_dangling_link_adds_nothing(
 
 
 def test_a_lazy_link_appears_once_its_blob_is_fetched(
-    cwd: Path, roots: tuple[ViewRoot, ViewRoot]
+    cwd: Path, store: ViewRoot
 ) -> None:
-    store, _ = roots
     blob = store.root / "ab" / "blob"
     (cwd / "big.nc").symlink_to(blob)
 
@@ -110,9 +100,8 @@ def test_a_lazy_link_appears_once_its_blob_is_fetched(
 
 
 def test_links_outside_the_roots_and_in_skipped_dirs_are_ignored(
-    cwd: Path, tmp_path: Path, roots: tuple[ViewRoot, ViewRoot]
+    cwd: Path, tmp_path: Path, store: ViewRoot
 ) -> None:
-    store, _ = roots
     obj = store.root / "o"
     obj.write_text("x")
     elsewhere = tmp_path / "elsewhere"
@@ -127,10 +116,7 @@ def test_links_outside_the_roots_and_in_skipped_dirs_are_ignored(
     assert list(views[store.root].iterdir()) == []
 
 
-def test_a_removed_link_is_pruned_on_the_next_build(
-    cwd: Path, roots: tuple[ViewRoot, ViewRoot]
-) -> None:
-    store, _ = roots
+def test_a_removed_link_is_pruned_on_the_next_build(cwd: Path, store: ViewRoot) -> None:
     (store.root / "ab").mkdir()
     keep = store.root / "ab" / "keep"
     drop = store.root / "ab" / "drop"
@@ -149,18 +135,12 @@ def test_a_removed_link_is_pruned_on_the_next_build(
     assert drop.read_text() == "d"
 
 
-def test_check_passes_for_roots_that_take_a_hardlink(
-    roots: tuple[ViewRoot, ViewRoot],
-) -> None:
-    statuses = check_view_roots(list(roots))
+def test_check_passes_for_a_root_that_takes_a_hardlink(store: ViewRoot) -> None:
+    statuses = check_view_roots([store])
 
-    assert [(s.name, s.ok, s.detail) for s in statuses] == [
-        ("store", True, None),
-        ("snakemake_cache", True, None),
-    ]
-    assert statuses[0].path == str(roots[0].root)
-    for entry in roots:
-        assert list((entry.root / ".views").iterdir()) == []
+    assert [(s.name, s.ok, s.detail) for s in statuses] == [("store", True, None)]
+    assert statuses[0].path == str(store.root)
+    assert list((store.root / ".views").iterdir()) == []
 
 
 def test_check_names_a_missing_root(tmp_path: Path) -> None:
@@ -172,25 +152,21 @@ def test_check_names_a_missing_root(tmp_path: Path) -> None:
 
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="root ignores directory modes")
-def test_check_names_a_root_that_refuses_a_hardlink(
-    roots: tuple[ViewRoot, ViewRoot],
-) -> None:
-    store, cache = roots
+def test_check_names_a_root_that_refuses_a_hardlink(store: ViewRoot) -> None:
     (store.root / ".views").mkdir()
     (store.root / ".views").chmod(0o555)
     try:
-        statuses = check_view_roots([store, cache])
+        statuses = check_view_roots([store])
     finally:
         (store.root / ".views").chmod(0o755)
 
-    assert [s.ok for s in statuses] == [False, True]
+    assert [s.ok for s in statuses] == [False]
     assert statuses[0].detail
 
 
 def test_symlinks_planted_in_the_view_are_not_followed_and_are_removed(
-    cwd: Path, roots: tuple[ViewRoot, ViewRoot], tmp_path: Path
+    cwd: Path, store: ViewRoot, tmp_path: Path
 ) -> None:
-    store, _ = roots
     (store.root / "ab").mkdir()
     (store.root / "cd").mkdir()
     (store.root / "ab" / "obj").write_text("one")

@@ -259,8 +259,7 @@ def test_history_renders_an_other_answer() -> None:
     )
 
 
-def test_render_answers_reads_a_legacy_empty_part_as_own_words() -> None:
-    """A part stored before `other` existed meant the text answered it."""
+def test_render_answers_reads_an_empty_part_as_unanswered_with_text() -> None:
     from pypsa_app.backend.services.assistant.versions import render_answers
 
     parts = [
@@ -269,9 +268,6 @@ def test_render_answers_reads_a_legacy_empty_part_as_own_words() -> None:
     ]
     assert render_answers(parts, "about ten years") == (
         "Answer to the a question: x\n"
-        "The b question: answered in the user's own words\n"
+        "The b question: unanswered\n"
         "In the user's own words: about ten years"
-    )
-    assert render_answers(parts, "") == (
-        "Answer to the a question: x\nThe b question: unanswered"
     )

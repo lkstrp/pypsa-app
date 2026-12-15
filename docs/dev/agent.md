@@ -21,13 +21,13 @@ is active; an exec host with `EXEC_RUNTIME=disabled` refuses every call. Runner 
 execution shapes: per-job transports and per-call `runner.calls`. The worker holds no VM and no KVM
 device.
 
-Under `microvm` a tool call sees only a per-project view of the run-files store and the Snakemake
-cache. Before each call the exec host builds `<root>/.views/<key>` under each root, holding hardlinks
-to every object the project's workdir links to under that root, and mounts it read-only at the root's
-own guest path, so the workdir's absolute symlinks resolve and nothing else from either root is
-visible. There is no bind fallback. At startup the exec host checks that it sees both roots and can
-hardlink into each (`check_view_roots`), lists the result in `/health` as `view_roots`, and refuses to
-boot when `VM_STORE_DIR` is unset or a root fails. The dry-run VM still mounts the whole cache.
+Under `microvm` a tool call sees only a per-project view of the run-files store. Before each call
+the exec host builds `<root>/.views/<key>` under the store, holding hardlinks to every object the
+project's workdir links to, and mounts it read-only at the store's own guest path, so the workdir's
+absolute symlinks resolve and nothing else from the store is visible. There is no bind fallback. At
+startup the exec host checks that it sees the store and can hardlink into it (`check_view_roots`),
+lists the result in `/health` as `view_roots`, and refuses to boot when `VM_STORE_DIR` is unset or
+the store fails. The dry-run VM mounts the store's objects read-only.
 
 ## Models
 

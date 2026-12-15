@@ -27,7 +27,6 @@ from pypsa_app.backend.workdir.paths import (
     has_workflow,
     local_store,
     project_dir,
-    snakemake_cache_dir,
     store_dir,
 )
 from runner.plugin.pypsa_app_snapshot.guest_stat import (
@@ -102,10 +101,8 @@ def read_workflow_layout(project: Project) -> WorkflowLayout | None:
 
 
 def _is_link_root(target: Path) -> bool:
-    """Whether `target` is under the snakemake cache or the content store."""
-    return target.is_relative_to(snakemake_cache_dir().resolve()) or (
-        target.is_relative_to(store_dir().resolve())
-    )
+    """Whether `target` is under the content store."""
+    return target.is_relative_to(store_dir().resolve())
 
 
 def _tier_blob_digest(target: Path) -> str | None:
@@ -215,7 +212,7 @@ def resolve_visible(
 ) -> Path:
     """Resolve a key inside root, refusing escapes and dot-prefixed segments.
 
-    The sanctioned symlinks, a leaf into `snakemake_cache_dir()` or `store_dir()`,
+    The sanctioned symlinks, a leaf into `store_dir()`,
     return their resolved target so a later symlink flip cannot retarget an open.
     Every other symlink is re-checked for dot segments.
 

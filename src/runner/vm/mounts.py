@@ -36,9 +36,6 @@ APP_DIR_SHADOW_QUOTA_MIB = 16
 # Host-side name of a workflow checkout's git directory.
 GIT_DIR = ".git"
 
-# The pre-store local cache layout, whose symlinks old workdirs still hold.
-LEGACY_OUTPUT_CACHE_SUBDIR = "output-cache"
-
 # How long stop, kill and destroy wait for a guest before the SDK forces it.
 STOP_TIMEOUT = 30.0
 
@@ -182,13 +179,8 @@ def run_volumes(
     settings: VmSettings,
     site_tier: str | None,
     shadow_root: Path,
-    legacy_cache_dir: str | None = None,
 ) -> dict[str, MountConfig]:
-    """The run VM's mount table, guest path to host bind.
-
-    The legacy cache's `output-cache`, when it exists, is bound read-only so
-    links in workdirs cached before the store still resolve.
-    """
+    """The run VM's mount table, guest path to host bind."""
     ctl_dir = str(control.control_dir(workdir, job_id))
     volumes = isolated_workdir_mounts(
         workdir,
@@ -206,12 +198,6 @@ def run_volumes(
     if site_tier is not None:
         # One bind, so the plugin's renames out of `tmp` stay on one filesystem.
         volumes[site_tier] = cache_mount(site_tier, settings.cache_quota_mib)
-    if legacy_cache_dir is not None:
-        legacy_output = str(Path(legacy_cache_dir) / LEGACY_OUTPUT_CACHE_SUBDIR)
-        if Path(legacy_output).is_dir():
-            volumes[legacy_output] = cache_mount(
-                legacy_output, settings.cache_quota_mib, readonly=True
-            )
     volumes.update(
         download_cache_mounts(settings.download_cache_dir, settings.cache_quota_mib)
     )
@@ -282,15 +268,12 @@ def dryrun_volumes(
     pixi: PixiLayout,
     settings: VmSettings,
     policy: MountPolicy = MountPolicy(),
-    legacy_cache_dir: str | None = None,
 ) -> dict[str, MountConfig]:
     """The dry-run VM's mount table, `tool_volumes` plus the download cache and the
-    store's objects when set.
+    store's objects.
 
     The objects are bound read-only, since a dry-run that could not see them
-    would dangle on the symlinks the run VM leaves in the workdir. The legacy
-    cache's `output-cache`, when it exists, is bound the same way for workdirs
-    cached before the store.
+    would dangle on the symlinks the run VM leaves in the workdir.
     """
     volumes = tool_volumes(
         cwd, shadow_root, pixi=pixi, settings=settings, policy=policy
@@ -298,17 +281,10 @@ def dryrun_volumes(
     volumes.update(
         download_cache_mounts(settings.download_cache_dir, settings.cache_quota_mib)
     )
-    if settings.store_dir is not None:
-        objects_dir = objects_path(tier_root(settings.store_dir))
-        volumes[objects_dir] = cache_mount(
-            objects_dir, settings.cache_quota_mib, readonly=True
-        )
-    if legacy_cache_dir is not None:
-        legacy_output = str(Path(legacy_cache_dir) / LEGACY_OUTPUT_CACHE_SUBDIR)
-        if Path(legacy_output).is_dir():
-            volumes[legacy_output] = cache_mount(
-                legacy_output, settings.cache_quota_mib, readonly=True
-            )
+    objects_dir = objects_path(tier_root(settings.store_dir))
+    volumes[objects_dir] = cache_mount(
+        objects_dir, settings.cache_quota_mib, readonly=True
+    )
     return volumes
 
 
@@ -319,7 +295,7 @@ def install_volumes(
     return {pixi.root: cache_mount(pixi.root, settings.cache_quota_mib)}
 
 
-def call_volumes(  # noqa: PLR0913
+def call_volumes(
     job: JobClass,
     cwd: Path,
     shadow_root: Path,
@@ -328,10 +304,8 @@ def call_volumes(  # noqa: PLR0913
     settings: VmSettings,
     policy: MountPolicy,
     views: dict[Path, Path] | None = None,
-    legacy_cache_dir: str | None = None,
 ) -> dict[str, MountConfig]:
-    """The mount table of the call seam's job class, `views` only for a tool call and
-    `legacy_cache_dir` only for a dry-run."""
+    """The mount table of the call seam's job class, `views` only for a tool call."""
     if job == "install":
         return install_volumes(pixi=pixi, settings=settings)
     if job == "dryrun":
@@ -341,7 +315,6 @@ def call_volumes(  # noqa: PLR0913
             pixi=pixi,
             settings=settings,
             policy=policy,
-            legacy_cache_dir=legacy_cache_dir,
         )
     return tool_volumes(
         cwd, shadow_root, pixi=pixi, settings=settings, policy=policy, views=views

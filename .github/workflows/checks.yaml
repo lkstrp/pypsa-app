@@ -443,7 +443,7 @@ jobs:
         fetch-depth: 0   # Needed for setuptools_scm
 
     # A push run waits for integration, so an older run can finish after a newer one.
-    # Only the current tip moves `main`; every run still pushes its short-SHA tag.
+    # Only the current tip moves `main`; every run still pushes its `sha-<short sha>` tag.
     - name: Check this commit is still the tip of main
       id: tip
       run: |
@@ -484,7 +484,7 @@ jobs:
         images: ghcr.io/${{ steps.owner.outputs.owner }}/pypsa-app
         tags: |
           type=raw,value=main,enable=${{ steps.tip.outputs.latest == 'true' }}
-          type=sha,prefix=
+          type=sha,prefix=sha-
 
     - name: Extract metadata for the guest image
       id: meta-guest
@@ -493,7 +493,7 @@ jobs:
         images: ghcr.io/${{ steps.owner.outputs.owner }}/pypsa-app-vm
         tags: |
           type=raw,value=main,enable=${{ steps.tip.outputs.latest == 'true' }}
-          type=sha,prefix=
+          type=sha,prefix=sha-
 
     - name: Extract metadata for the testbench image
       id: meta-testbench
@@ -502,7 +502,7 @@ jobs:
         images: ghcr.io/${{ steps.owner.outputs.owner }}/pypsa-app-testbench
         tags: |
           type=raw,value=main,enable=${{ steps.tip.outputs.latest == 'true' }}
-          type=sha,prefix=
+          type=sha,prefix=sha-
 
     - name: Build and push Docker image
       uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc  # v7.4.0

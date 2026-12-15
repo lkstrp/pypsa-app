@@ -72,8 +72,10 @@ CI runs in tiers:
 |---|---|---|
 | PR | every pull request and the merge queue; each job blocks the merge | `lint`, `compose`, `frontend`, `testbench`, `pytest-shard` (four shards, 30 min each), `pytest` (the fan-in that the ruleset requires), `kvm`, `integration` (fakellm) |
 | PR with `ci:full` | a human adds the label, which re-runs the workflow | the PR tier, where `integration` adds its kvm, slurm and slurm-local legs |
-| main | every push to main | `integration` (kvm, slurm and slurm-local) alone, then `push-images`, which moves the main and short-SHA image tags. A v* tag runs the Release workflow, which adds semver tags, latest, SBOM and provenance |
+| main | every push to main | `integration` (kvm, slurm and slurm-local) alone, then `push-images`, which moves the `main` image tag and adds an immutable `sha-<short sha>` tag. A v* tag runs the Release workflow, which adds semver tags, latest, SBOM and provenance |
 | nightly | schedule, or manual dispatch | three independent jobs on `ubuntu-latest`, each under its own cap and pinned to `PYPSA_APP_TEST_BACKENDS=sqlite` so no containers start (moto stands in for Garage): `slow` runs `make test-slow` (90 min), `scale` runs `make test-scale` on `tests/recordstats/test_scale.py` (120 min) and keeps the scale record cache, `bench` runs `make bench` (270 min) and uploads `benchmark-results` even when red. One nightly runs at a time; a second trigger queues. A manual dispatch takes `suite` (`all`, `slow`, `scale`, `bench`; default `all`). The scale network build peaks near 46 GB, above the runner's memory, as the workflow comment says |
+
+Every main push tags `ghcr.io/lukas-develops/pypsa-app{,-vm,-testbench}` with `sha-<short sha>`. The nightly Cleanup packages workflow deletes `sha-*` tags and untagged digests older than 30 days. It never prunes `main`, `latest` or release tags. A downstream pin should name both the `sha-` tag and the digest, and you should bump it within 30 days. A pin that has to last longer should use a release tag.
 
 ## Layout
 

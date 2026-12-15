@@ -78,11 +78,11 @@ AGENT_LIMIT_DEFAULTS: dict[str, dict[str, int]] = {
 }
 
 
-FEEDBACK_SINK_LOCAL_DEFAULT = "https://testbench.pypsa.org/api/feedback"
+FEEDBACK_SINK_LOCAL_DEFAULT = "https://feedback.pypsa.org/api/feedback"
 
 
 def _feedback_sink_default(data: dict[str, Any]) -> str | None:
-    """Local mode reports to the public console, server mode to nobody."""
+    """Local mode reports to the public feedback endpoint, server mode to nobody."""
     return FEEDBACK_SINK_LOCAL_DEFAULT if data["mode"] == "local" else None
 
 
@@ -681,8 +681,8 @@ class Settings(BaseSettings):
         default_factory=_feedback_sink_default,
         description=(
             "URL of the console feedback route the Send feedback dialog relays "
-            "to. Local mode defaults to the public console; server mode has no "
-            "default. Empty turns feedback off."
+            "to. Local mode defaults to the public feedback endpoint; server "
+            "mode has no default. Empty turns feedback off."
         ),
         json_schema_extra={
             "scope": "both",

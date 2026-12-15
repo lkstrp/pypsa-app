@@ -52,7 +52,6 @@ if TYPE_CHECKING:
 
 SCHEME = "pypsa-app"
 TIMESTAMP_FILE = ".snakemake_timestamp"
-OLD_CACHE_DIR = "output-cache"
 _HEX = frozenset("0123456789abcdef")
 _CHUNK = 1 << 20
 _DIGEST_LEN = 64
@@ -306,9 +305,6 @@ class StorageObject(StorageObjectRead, StorageObjectWrite):
     def _pointer(self) -> Path:
         return self.provider.root / "index" / self._name()
 
-    def _old_entry(self) -> Path:
-        return self.provider.root / OLD_CACHE_DIR / self._name()
-
     def _tree_pointers(self) -> dict[str, tuple[str, int] | None]:
         tree = self._pointer()
         return {
@@ -445,17 +441,6 @@ class StorageObject(StorageObjectRead, StorageObjectWrite):
         pointers = self._tree_pointers()
         if any(p is None or not self._blob_present(p[0]) for p in pointers.values()):
             return False
-        old = self._old_entry()
-        if old.is_dir():
-            # The dedup pass writes pointers one file at a time.
-            for path in old.rglob("*"):
-                rel = str(path.relative_to(old))
-                if (
-                    path.name != TIMESTAMP_FILE
-                    and path.is_file()
-                    and rel not in pointers
-                ):
-                    return False
         return tree.is_dir()
 
     def mtime(self) -> float:

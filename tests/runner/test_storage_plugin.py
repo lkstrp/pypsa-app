@@ -208,11 +208,6 @@ def test_578_file_pointer_is_a_hit(provider, root, tmp_path, run) -> None:
 def test_578_tree_is_a_hit(provider, root, tmp_path, run) -> None:
     _write_pointer(root, f"{KEY}/a.txt", b"aa")
     _write_pointer(root, f"{KEY}/sub/b.txt", b"bb")
-    old = root / "output-cache" / KEY
-    (old / "sub").mkdir(parents=True)
-    (old / "a.txt").write_bytes(b"aa")
-    (old / "sub" / "b.txt").write_bytes(b"bb")
-    (old / ".snakemake_timestamp").write_text("")
 
     dest = tmp_path / "wd" / "d"
     obj = _object(provider, KEY, dest)
@@ -221,16 +216,6 @@ def test_578_tree_is_a_hit(provider, root, tmp_path, run) -> None:
     assert (dest / "sub" / "b.txt").read_bytes() == b"bb"
     assert use_record(root, _digest(b"aa")).exists()
     assert use_record(root, _digest(b"bb")).exists()
-
-
-def test_half_written_578_tree_is_a_miss(provider, root, tmp_path, run) -> None:
-    _write_pointer(root, f"{KEY}/a.txt", b"aa")
-    old = root / "output-cache" / KEY
-    old.mkdir(parents=True)
-    (old / "a.txt").write_bytes(b"aa")
-    (old / "extra.txt").write_bytes(b"x")
-
-    assert not run(_object(provider, KEY, tmp_path / "d").managed_exists())
 
 
 def test_pointer_without_blob_is_a_miss(provider, root, tmp_path, run) -> None:

@@ -185,6 +185,7 @@ files = [
     "src/knowledge",
     "src/runner",
     "src/recordstats",
+    "src/contextgraph",
 ]
 strict = true
 ignore_missing_imports = true
@@ -216,7 +217,7 @@ addopts = "--strict-markers -m 'not integration and not scale and not benchmark 
 
 [tool.coverage.run]
 branch = true
-source = ["pypsa_app", "knowledge", "runner", "recordstats"]
+source = ["pypsa_app", "knowledge", "runner", "recordstats", "contextgraph"]
 omit = ["tests/*", "src/pypsa_app/backend/alembic/*"]
 
 [tool.coverage.report]
@@ -227,7 +228,7 @@ exclude_also = [
 [tool.importlinter]
 # The import-direction rules between the top-level packages.
 # Run via the local `lint-imports` pre-commit hook.
-root_packages = ["pypsa_app", "knowledge", "runner", "recordstats"]
+root_packages = ["pypsa_app", "knowledge", "runner", "recordstats", "contextgraph"]
 include_external_packages = true
 
 [[tool.importlinter.contracts]]
@@ -357,6 +358,20 @@ type = "forbidden"
 source_modules = ["knowledge"]
 forbidden_modules = [
     "pypsa_app",
+    "runner",
+    "recordstats",
+    "pydantic_ai",
+    "sqlalchemy",
+    "fastapi",
+]
+
+[[tool.importlinter.contracts]]
+name = "contextgraph-standalone"
+type = "forbidden"
+source_modules = ["contextgraph"]
+forbidden_modules = [
+    "pypsa_app",
+    "knowledge",
     "runner",
     "recordstats",
     "pydantic_ai",
@@ -528,6 +543,7 @@ ignore = [
 [tool.ruff.lint.per-file-ignores]
 "scripts/*.py" = ['INP001'] # standalone scripts, not a package
 "e2e/fixtures/*.py" = ['INP001'] # standalone fixture generator, not a package
+"tests/fixtures/contextgraph/**/*.py" = ['INP001'] # node files, loaded by path
 "src/pypsa_app/backend/alembic/**" = ["ALL"]
 "src/knowledge/base/**/*.py" = [
     'INP001', # reference scripts shipped beside their cards, not a package

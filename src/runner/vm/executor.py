@@ -159,7 +159,7 @@ class MicroVMExecutor:
         shadow_root = Path(tempfile.mkdtemp(prefix="pypsa-app-shadow-"))
         try:
             views = None
-            if job == "tool" and host.view_roots:
+            if job == "tool":
                 views = await asyncio.to_thread(build_views, cwd, host.view_roots)
             mounts = call_volumes(
                 job,
@@ -169,7 +169,6 @@ class MicroVMExecutor:
                 settings=host.settings,
                 policy=policy,
                 views=views,
-                legacy_cache_dir=host.legacy_cache_dir,
             )
             if stdin is not None:
                 await asyncio.to_thread(_put_stdin, shadow_root, stdin)

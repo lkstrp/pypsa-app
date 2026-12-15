@@ -154,6 +154,12 @@ def _no_otel_endpoint(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", raising=False)
 
 
+@pytest.fixture(autouse=True)
+def _vm_store_dir(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`VmSettings` requires a store dir, and every exec host app builds one."""
+    monkeypatch.setenv("VM_STORE_DIR", "/data/store")
+
+
 @pytest.fixture(autouse=True, scope="session")
 def _no_developer_dotenv() -> Iterator[None]:
     """Settings() built inside tests must not read a developer .env.

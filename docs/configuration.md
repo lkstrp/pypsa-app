@@ -46,7 +46,7 @@ The Mode column reads `both`, `server` or `local` for the app's own settings, th
 | `SENTRY_ENVIRONMENT` | Sentry environment tag. | `production` | server | boot |
 | `TELEMETRY_LEVEL` | What assistant tracing exports. off exports nothing, whatever the OTEL endpoint says. metadata exports span names, timings, token counts, tool names and salted user and project hashes, no prompt, tool argument, tool result or message content. content also exports that content, for an instance whose users have been told. Any level other than off needs TELEMETRY_SALT. | `off` | both | boot |
 | `TELEMETRY_SALT` | Per-instance secret that keys the user and project id hashes in exported traces. Required when TELEMETRY_LEVEL is not off. | - | both | boot |
-| `FEEDBACK_SINK` | URL of the console feedback route the Send feedback dialog relays to. Local mode defaults to the public console; server mode has no default. Empty turns feedback off. | `https://testbench.pypsa.org/api/feedback` (local), `None` (server) | both | boot |
+| `FEEDBACK_SINK` | URL of the console feedback route the Send feedback dialog relays to. Local mode defaults to the public feedback endpoint; server mode has no default. Empty turns feedback off. | `https://feedback.pypsa.org/api/feedback` (local), `None` (server) | both | boot |
 | `FEEDBACK_SINK_TOKEN` | Bearer token sent to the feedback sink. Falls back to the Authorization entry of OTEL_EXPORTER_OTLP_HEADERS when FEEDBACK_SINK is set explicitly. | - | both | boot |
 
 ## Database
@@ -198,7 +198,7 @@ The Mode column reads `both`, `server` or `local` for the app's own settings, th
 | `VM_INSTALL_ROOTFS_MIB` | Root filesystem size in MiB for each environment install VM. | `2048` | vm | - |
 | `VM_INSTALL_TIMEOUT` | Seconds an environment install may take. Callers waiting on another install give up 60 seconds after this. | `1800` | vm | - |
 | `VM_DOWNLOAD_CACHE_DIR` | Absolute path to Snakemake's shared download cache, mounted into every VM. | - | vm | - |
-| `VM_STORE_DIR` | Absolute path to the run-files store volume: the content store and the shared output cache's tier root under `tier/`, the root the tool VM sees a per-project view of beside the legacy Snakemake cache. Required under `EXEC_RUNTIME=microvm`, the exec host refuses to start without it. | - | vm | - |
+| `VM_STORE_DIR` | Absolute path to the run-files store volume: the content store and the shared output cache's tier root under `tier/`, the root the tool VM sees a per-project view of. Required, the exec host refuses to start without it. | - | vm | - |
 | `VM_CACHE_QUOTA_MIB` | Quota in MiB for a VM's shared cache bind mounts. | `512000` | vm | - |
 | `VM_WORKDIR_QUOTA_MIB` | Quota in MiB for a VM's workdir bind mount. | `204800` | vm | - |
 | `VM_TOOL_CPUS` | vCPUs allotted to each tool-call VM. | `2` | vm | - |

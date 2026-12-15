@@ -73,7 +73,7 @@ def build_surfaces(
         return build_backend(config, DisabledEnvs()), None, None
     if settings.runtime == "microvm":
         cap = VmCap(settings.max_vms, settings.busy_wait)
-        host = VmHost(vm, cap, settings.legacy_cache_dir)
+        host = VmHost(vm, cap)
         microvm = MicroVMRuntime(host)
         shell = ShellBackend(
             MicroVMTransport(config, host), config, microvm.surface().envs

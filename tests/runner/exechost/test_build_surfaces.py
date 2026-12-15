@@ -56,7 +56,6 @@ async def test_one_boot_probe_per_lifespan_and_one_host_shared_by_shell_and_runt
     monkeypatch.setenv("VM_PIXI_DIR", str(tmp_path / "pixi"))
     monkeypatch.setenv("VM_STORE_DIR", str(tmp_path / "store"))
     (tmp_path / "store").mkdir()
-    (tmp_path / ".snakemake-cache").mkdir()
     settings = _settings("microvm", tmp_path, monkeypatch)
     app = create_app(settings)
 

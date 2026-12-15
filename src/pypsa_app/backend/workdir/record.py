@@ -206,29 +206,19 @@ def _is_a3_manifest(manifest: dict[str, Any]) -> bool:
     return isinstance(meta, dict) and meta.get("format") == "pypsa-parquet"
 
 
-def _is_old_manifest(manifest: dict[str, Any]) -> bool:
-    meta = manifest.get("meta")
-    return isinstance(meta, dict) and isinstance(meta.get("pypsa"), dict)
-
-
-def is_current_layout(manifest: dict[str, Any]) -> bool:
-    """Whether `manifest` has the datarecord layout the app reads, not the fork's."""
-    return _is_a3_manifest(manifest)
-
-
 def is_record_dir(path: Path) -> bool:
-    """Whether `path` is a PyPSA datarecord directory, by its manifest alone.
-
-    A fork-era manifest still counts, so the listing finds it and reconverts it.
-    """
+    """Whether `path` is a PyPSA datarecord directory, by its manifest alone."""
     manifest = _read_manifest(path)
-    return manifest is not None and (
-        _is_a3_manifest(manifest) or _is_old_manifest(manifest)
-    )
+    return manifest is not None and _is_a3_manifest(manifest)
 
 
 def read_stamp(record_dir: Path) -> ConversionStamp | None:
-    """The record's `ConversionStamp`, `None` for a record the app did not convert."""
+    """The record's `ConversionStamp`, `None` when absent.
+
+    A present stamp failing validation reads as a bare `format=0` converted
+    stamp, so the scan reconverts or sweeps it instead of treating it as a
+    workflow record.
+    """
     manifest = _read_manifest(record_dir)
     if manifest is None:
         return None
@@ -236,28 +226,10 @@ def read_stamp(record_dir: Path) -> ConversionStamp | None:
     raw = meta.get(_STAMP_KEY) if isinstance(meta, dict) else None
     if raw is None:
         return None
-    if _is_old_manifest(manifest) and not _is_a3_manifest(manifest):
-        # Stale whatever its stamp says, but its identity still lists.
-        return _degraded(raw)
     try:
         return ConversionStamp.model_validate(raw)
     except ValidationError:
-        return _degraded(raw)
-
-
-def _degraded(raw: object) -> ConversionStamp:
-    """A `format=0` stamp keeping what `raw` still says of the record's identity."""
-    if not isinstance(raw, dict):
         return ConversionStamp(format=0, name="", origin="converted")
-    name = raw.get("name")
-    origin = raw.get("origin")
-    source_path = raw.get("source_path")
-    return ConversionStamp(
-        format=0,
-        source_path=source_path if isinstance(source_path, str) else None,
-        name=name if isinstance(name, str) else "",
-        origin="upload" if origin == "upload" else "converted",
-    )
 
 
 def record_version(record_dir: Path) -> str:
