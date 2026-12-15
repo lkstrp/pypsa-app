@@ -307,6 +307,21 @@ _SHELL_GUARD_REFUSAL = {
         ),
         pytest.param("echo `snakemake --cores 4`", True, id="backtick-behind-reader"),
         pytest.param("echo $(snakemake --cores 4)", True, id="subshell-behind-reader"),
+        pytest.param(
+            'echo "$(snakemake --cores 4)"', True, id="quoted-subshell-behind-reader"
+        ),
+        pytest.param("snakemake > -np", True, id="redirect-operand-is-no-flag"),
+        pytest.param("> cat snakemake --cores 4", True, id="redirect-before-command"),
+        pytest.param("rg --pre snakemake . input.txt", True, id="rg-preprocessor"),
+        pytest.param("rg --pre=snakemake . input.txt", True, id="rg-preprocessor-eq"),
+        pytest.param("rg snakemake log.txt", False, id="rg-search"),
+        pytest.param("snakemake --cores 4 -- -np", True, id="cluster-after-dashdash"),
+        pytest.param("snakemake 2>&1 -n", False, id="fd-redirect-before-flag"),
+        pytest.param("snakemake --config 'label=a;b' -n", False, id="quoted-separator"),
+        pytest.param(
+            "snakemake --config 'label=a -n b'", True, id="quoted-flag-is-a-value"
+        ),
+        pytest.param('sh -c "snakemake --cores 4"', True, id="behind-sh-c"),
     ],
 )
 def test_shell_guard_judges_snakemake_commands(command: str, *, refused: bool) -> None:

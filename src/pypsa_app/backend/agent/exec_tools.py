@@ -4,6 +4,7 @@ The `_impl` functions are the bodies the diagnostician subagent narrows.
 """
 
 import re
+import shlex
 import uuid
 from dataclasses import replace
 from pathlib import Path, PurePosixPath
@@ -164,10 +165,8 @@ async def dry_run_impl(
     )
 
 
-# Split a line into commands at shell separators and `$()`/backtick substitutions,
-# then a command into tokens; redirects stay inside their command.
-_SHELL_COMMANDS = re.compile(r"[;&|()`\n]+")
-_SHELL_TOKENS = re.compile(r"[\s<>]+")
+_SHELL_OPERATORS = "();<>|&\n"
+_SUBSTITUTION = re.compile(r"\$\(([^()]*)\)|`([^`]*)`")
 _SHORT_CLUSTER = re.compile(r"-[A-Za-z]{2,}")
 # Snakemake 9's value-less short flags (`p k f F` as in runner/snakemake_args.py
 # `_SHORT_SWITCHES`); `-q` takes only optional choices, so a glued letter fails parsing.
@@ -216,16 +215,62 @@ def _is_dry_run_flag(token: str) -> bool:
     )
 
 
+def _shell_commands(line: str) -> list[tuple[list[str], list[str]]]:
+    """Each command of `line` as (its words, its words minus redirect operands).
+
+    Quoted separators stay inside their word, a redirect like `2>&1` inside its command.
+    """
+    lex = shlex.shlex(line, posix=True, punctuation_chars=_SHELL_OPERATORS)
+    lex.whitespace = " \t\r"
+    lex.whitespace_split = True
+    commands: list[tuple[list[str], list[str]]] = [([], [])]
+    operand = False
+    for token in lex:
+        if token and set(token) <= set(_SHELL_OPERATORS):
+            if "<" in token or ">" in token:
+                operand = True
+            else:
+                commands.append(([], []))
+            continue
+        commands[-1][0].append(token)
+        if not operand:
+            commands[-1][1].append(token)
+        operand = False
+    return [c for c in commands if c[0]]
+
+
+def _is_reader(args: list[str]) -> bool:
+    """True when the command only reads or prints, `rg` only without `--pre`."""
+    if not args or PurePosixPath(args[0]).name not in _TEXT_READERS:
+        return False
+    return PurePosixPath(args[0]).name != "rg" or not any(
+        a == "--pre" or a.startswith("--pre=") for a in args
+    )
+
+
 def _is_foreground_snakemake(command: str) -> bool:
     """True when any snakemake command on the line lacks its own dry-run-class flag."""
-    for part in _SHELL_COMMANDS.split(command):
-        tokens = [t for t in _SHELL_TOKENS.split(part) if t]
-        if not tokens or PurePosixPath(tokens[0]).name in _TEXT_READERS:
+    for m in _SUBSTITUTION.finditer(command):
+        if _is_foreground_snakemake(m.group(1) or m.group(2) or ""):
+            return True
+    try:
+        commands = _shell_commands(command)
+    except ValueError:  # unbalanced quotes, refuse whatever names snakemake
+        return "snakemake" in command
+    for words, args in commands:
+        if _is_reader(args):
             continue
-        # Match on the token's filename so a path-qualified snakemake is caught too.
-        if any(PurePosixPath(t).name == "snakemake" for t in tokens) and not any(
-            _is_dry_run_flag(t) for t in tokens
+        # Any word's filename, split at spaces and `=`, so `sh -c "snakemake ..."`
+        # and `rg --pre=snakemake` are caught too.
+        if not any(
+            PurePosixPath(w).name == "snakemake"
+            for t in words
+            for w in re.split(r"[\s=]", t)
         ):
+            continue
+        # A flag counts only as an option, never as an operand or after `--`.
+        options = args[: args.index("--")] if "--" in args else args
+        if not any(_is_dry_run_flag(t) for t in options):
             return True
     return False
 
