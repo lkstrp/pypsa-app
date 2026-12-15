@@ -305,6 +305,7 @@ def test_the_error_class_tree_is_the_ten_kinds_plus_the_survivors() -> None:
         "ReportNotFoundError",
         "BlobGoneError",
         "BlobCorruptError",
+        "UploadPartCorruptError",
         "RunVersionGoneError",
         "EmailUnverifiedError",
         "VerificationTokenInvalidError",
