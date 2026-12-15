@@ -65,6 +65,10 @@ class StudyRun(Base):
     # run's own proposal or, without one, from the workdir as the run ends. Null
     # until recorded; settlement reads only this, never the shared workdir.
     verify_evidence: Mapped[Any | None] = mapped_column(JSON, default=None)
+    # The project version a store-mode run's evidence was acknowledged against, so
+    # a no-change retry at it keeps the evidence and one at a newer version replaces
+    # it. Null for workdir evidence.
+    verify_evidence_version: Mapped[int | None] = mapped_column(default=None)
     trigger: Mapped[str | None] = mapped_column(String(16), default=None)
     # The `BundleReview` dump the submit went out under, null when unreviewed.
     review: Mapped[Any | None] = mapped_column(JSON, default=None)

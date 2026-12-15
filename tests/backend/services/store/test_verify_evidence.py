@@ -14,6 +14,7 @@ from pypsa_app.backend.schemas.store import (
     SnapshotEntry,
     SnapshotFile,
     SnapshotPublish,
+    SnapshotPublished,
 )
 from pypsa_app.backend.services.store.snapshots import commit_proposal, current_files
 from pypsa_app.backend.services.store.tier import DiskTier
@@ -515,3 +516,43 @@ def test_store_and_workdir_agree_on_a_link_into_a_hidden_directory(
     [workdir] = workdir_evidence(project, declared)
 
     assert store["present"] is workdir["present"] is False
+
+
+def test_a_new_no_change_ack_against_a_newer_version_rebinds_the_evidence(
+    db: Session, tmp_path: Path
+) -> None:
+    project, study = _study(db, tmp_path)
+    run = study_run(
+        db, study=study, status=RunStatus.RUNNING, verify=[("solved", SOLVED)]
+    )
+    store = DirectoryStore(tmp_path / "tier")
+    network = SnapshotFile(path=SOLVED, hash=_put(store, b"network"), size=7)
+    other = SnapshotFile(path="other.nc", hash=_put(store, b"else"), size=4)
+
+    def propose(
+        run_id: uuid.UUID | None, cause: str, base: int, files: list[SnapshotFile]
+    ) -> SnapshotPublished:
+        body = SnapshotPublish(
+            base_version=base,
+            refs_digest="a" * 64,
+            run_id=run_id,
+            cause=cause,
+            files=files,
+        )
+        published = commit_proposal(
+            db, DiskTier(store), run.project_id, body, caller_run_id=run_id
+        )
+        db.commit()
+        return published
+
+    assert propose(None, "write", 0, [network]).written is True
+    assert propose(run.id, "run", 1, [network]).written is False
+    assert [e["present"] for e in _evidence(db, run)] == [True]
+
+    assert propose(None, "write", 1, [other]).written is True
+    ack = propose(run.id, "run", 2, [other])
+    assert ack.written is False
+    assert ack.version == 2
+
+    assert SOLVED not in current_files(db, project.id)
+    assert [e["present"] for e in _evidence(db, run)] == [False]

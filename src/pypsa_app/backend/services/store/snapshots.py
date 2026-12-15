@@ -736,6 +736,7 @@ def _record_evidence(
     own: Mapping[str, _Row],
     held_rows: Mapping[str, _Row],
     *,
+    version: int,
     replace: bool,
 ) -> None:
     """Record a run token's proposal as its run's verify evidence.
@@ -751,6 +752,7 @@ def _record_evidence(
         caller_run_id,
         [r for r in kept if isinstance(r, SnapshotFile)],
         [r for r in kept if isinstance(r, SnapshotEntry)],
+        version=version,
         replace=replace,
     )
 
@@ -771,7 +773,8 @@ def commit_proposal(
     nothing, answer ``written=False``. A run's ``published`` flag is set either way.
     A run token proposes only for a live run or a terminal run whose ``published``
     is False. Its proposal records the run's verify evidence; a replay records none,
-    a no-change acknowledgement only fills it and a written snapshot replaces it.
+    a no-change retry at the same version keeps it, a no-change acknowledgement at a
+    newer version or a written snapshot replaces it.
     """
     if body.base_version is None:
         msg = "commit_proposal needs a base_version"
@@ -843,8 +846,11 @@ def commit_proposal(
         and git.origin_url == latest.origin_url
         and git.pinned_ref == latest.pinned_ref
     ):
-        # A no-change acknowledgement keeps the evidence of an earlier one.
-        _record_evidence(db, caller_run_id, own, held_rows, replace=False)
+        # A no-change retry keeps the evidence of an earlier acknowledgement at
+        # this version; one against a newer version replaces it.
+        _record_evidence(
+            db, caller_run_id, own, held_rows, version=current_version, replace=False
+        )
         _mark_published(db, project_id, body.run_id, conflicts)
         db.commit()
         return SnapshotPublished(
@@ -852,7 +858,9 @@ def commit_proposal(
         )
 
     # The snapshot this writes is the run's accepted output, so its evidence wins.
-    _record_evidence(db, caller_run_id, own, held_rows, replace=True)
+    _record_evidence(
+        db, caller_run_id, own, held_rows, version=current_version + 1, replace=True
+    )
     version = _write_merged(
         db,
         tier,

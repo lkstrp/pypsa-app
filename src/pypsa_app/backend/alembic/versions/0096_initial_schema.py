@@ -1080,6 +1080,7 @@ def upgrade() -> None:
         sa.Column("bundle", sa.JSON(), nullable=False),
         sa.Column("verify", sa.JSON(), nullable=False),
         sa.Column("verify_evidence", sa.JSON(), nullable=True),
+        sa.Column("verify_evidence_version", sa.Integer(), nullable=True),
         sa.Column("trigger", sa.String(length=16), nullable=True),
         sa.Column("review", sa.JSON(), nullable=True),
         sa.Column("submitted_at", sa.TIMESTAMP(), nullable=False),

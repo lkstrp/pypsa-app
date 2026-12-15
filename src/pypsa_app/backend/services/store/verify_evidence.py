@@ -142,23 +142,33 @@ def record_proposal_evidence(
     files: Iterable[SnapshotFile],
     entries: Iterable[SnapshotEntry] = (),
     *,
+    version: int,
     replace: bool = False,
 ) -> None:
-    """Write a proposal's evidence onto its run's `StudyRun`.
+    """Write a proposal's evidence onto its run's `StudyRun`, bound to `version`.
 
     A proposal with no run, or whose run is not a study run, records nothing.
-    Without `replace` an existing evidence stays: a retry that writes no snapshot
-    cannot change which declared paths count as present. A proposal that writes the
-    run's snapshot passes `replace`, so the evidence follows the accepted output.
+    Without `replace` an existing evidence bound to `version` stays: a retry that
+    writes no snapshot cannot change which declared paths count as present. An
+    acknowledgement against another version is a new one and replaces it, as does
+    a proposal that writes the run's snapshot (`replace`), so the evidence follows
+    the accepted output.
     """
     if run_id is None:
         return
     study_run = db.get(StudyRun, run_id)
-    if study_run is None or (study_run.verify_evidence is not None and not replace):
+    if study_run is None:
+        return
+    if (
+        study_run.verify_evidence is not None
+        and study_run.verify_evidence_version == version
+        and not replace
+    ):
         return
     study_run.verify_evidence = proposal_evidence(
         study_run.verify or [], files, entries
     )
+    study_run.verify_evidence_version = version
 
 
 __all__ = [
