@@ -67,7 +67,6 @@ from tests.support.agent import (
 from tests.support.agent_llm import patch_build_model
 from tests.support.agent_services import stub_service
 from tests.support.configs import (
-    add_config,
     add_revision,
     set_change,
     stub_workflow_files,
@@ -81,12 +80,14 @@ USER_ID = uuid.UUID("0000beef-0000-0000-0000-000000000000")
 PROJECT_ID = uuid.UUID("dead0000-0000-0000-0000-000000000000")
 SESSION_ID = uuid.UUID("5e550000-0000-0000-0000-000000000000")
 RUN_ID = "8a3a2e6e-0000-0000-0000-000000000000"
+CONFIG_ID = uuid.UUID("c0f10000-0000-0000-0000-000000000000")
 CAUSE = "the solver time limit is too low"
 FAILED_RUN = AgentRunStatusResponse(
     run_id=uuid.UUID(RUN_ID),
     status="FAILED",
     cancelling=False,
     config="main",
+    config_id=CONFIG_ID,
     configfile=run_configfile(uuid.UUID(RUN_ID)),
     error="rule solve failed",
     failed_jobs=[
@@ -118,11 +119,11 @@ def final_tool(info: AgentInfo, kind: str) -> str:
 
 
 def seen_config(messages: list[ModelMessage]) -> str:
-    """The `config` the child read from its get_run_status result."""
+    """The `config_id` the child read from its get_run_status result."""
     for m in messages:
         for p in m.parts:
             if isinstance(p, ToolReturnPart) and p.tool_name == "get_run_status":
-                return str(p.content["config"])
+                return str(p.content["config_id"])
     msg = "the child never read get_run_status"
     raise AssertionError(msg)
 
@@ -195,12 +196,12 @@ async def _model(
             }
         elif returns == 1:
             args = {
-                "config": seen_config(messages),
+                "config_id": seen_config(messages),
                 "changes": [{"path": "time_limit", "op": "set", "value": 100}],
             }
             yield {0: DeltaToolCall(name="write_config", json_args=json.dumps(args))}
         elif returns == 2:
-            args = {"config": seen_config(messages)}
+            args = {"config_id": seen_config(messages)}
             yield {0: DeltaToolCall(name="dry_run", json_args=json.dumps(args))}
         else:
             diagnosis = {
@@ -269,7 +270,12 @@ def _rows(engine_db) -> None:
     engine_db.add(project)
     engine_db.add(AgentSession(id=SESSION_ID, user_id=USER_ID, project_id=PROJECT_ID))
     engine_db.commit()
-    config = add_config(engine_db, project, name="main")
+    project.workflow_sha = "a" * 40
+    config = Config(
+        id=CONFIG_ID, project_id=PROJECT_ID, name="main", draft=[], draft_version=0
+    )
+    engine_db.add(config)
+    engine_db.flush()
     add_revision(engine_db, config, [set_change("time_limit", 10)])
     engine_db.commit()
 

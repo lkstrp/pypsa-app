@@ -93,11 +93,14 @@ def build_run_view(
         tagged = logs.console_lines(run.id, job=job, tail=JOB_LOG_LINES)
         job_log = "\n".join(line.text for line in tagged)
     failed_jobs = status_failed_jobs(run)
+    # Through the pinned revision, so a rename since dispatch shows the new name.
+    pinned = run.config_revision.config if run.config_revision is not None else None
     return AgentRunStatusResponse(
         run_id=run.id,
         status=run.status,
         cancelling=run.cancelling,
-        config=run.configfile,
+        config=pinned.name if pinned is not None else run.configfile,
+        config_id=pinned.id if pinned is not None else None,
         configfile=run_configfile(run.id),
         exit_code=run.exit_code,
         jobs_finished=run.jobs_finished,

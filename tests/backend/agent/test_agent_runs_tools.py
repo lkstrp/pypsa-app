@@ -1,14 +1,17 @@
 """Run tools dispatch, watch, cancel and clone through the session's services."""
 
+import dataclasses
 import uuid
 
 import pytest
+from pydantic_ai import RunContext
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from pypsa_app.backend.agent import runs_tools
+from pypsa_app.backend.agent import diagnostician, runs_tools
 from pypsa_app.backend.agent.calls import workflow_not_ready
 from pypsa_app.backend.agent.deps import TurnDeps
+from pypsa_app.backend.agent.subagents import SubagentDeps
 from pypsa_app.backend.errors import (
     ConflictError,
     ForbiddenError,
@@ -923,3 +926,37 @@ async def test_clone_workflow_forwards_an_arbitrary_model_id(
     await runs_tools.clone_workflow(run_context(deps), model="pypsa-brand-new")
 
     assert clone.kwargs == {"workflow": "pypsa-brand-new", "ref": None}
+
+
+def _diagnostician_context(deps: TurnDeps) -> RunContext[SubagentDeps]:
+    return dataclasses.replace(run_context(deps), deps=SubagentDeps(turn=deps))
+
+
+async def test_the_diagnostician_writes_to_a_config_by_id_after_a_rename(
+    engine_db: Session, deps: TurnDeps, project_row: Project
+) -> None:
+    config = add_config(engine_db, project_row, name="new")
+
+    result = await diagnostician.write_config(
+        _diagnostician_context(deps),
+        config_id=str(config.id),
+        changes=[ConfigChange(path="a", op="set", value=1)],
+    )
+
+    assert result["name"] == "new"
+    engine_db.refresh(config)
+    assert config.draft[0]["path"] == "a"
+
+
+@pytest.mark.parametrize("ref", ["old", "00000000-0000-0000-0000-00000000c0f1"])
+async def test_the_diagnostician_never_creates_a_config(
+    engine_db: Session, deps: TurnDeps, project_row: Project, ref: str
+) -> None:
+    result = await diagnostician.write_config(
+        _diagnostician_context(deps),
+        config_id=ref,
+        changes=[ConfigChange(path="a", op="set", value=1)],
+    )
+
+    assert "error" in result
+    assert engine_db.scalars(select(Config)).all() == []

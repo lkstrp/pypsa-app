@@ -271,10 +271,16 @@ def session_configs_view(db: Session, access: Access) -> AgentConfigList:
 
 
 def write_session_config(
-    db: Session, access: Access, *, config: str, changes: list[ConfigChange]
+    db: Session,
+    access: Access,
+    *,
+    config: str,
+    changes: list[ConfigChange],
+    create: bool = True,
 ) -> AgentConfigView:
     """Write `changes` to the draft of the config `config`, creating it from the
-    workflow default when the project has none of that name or id."""
+    workflow default when the project has none of that name or id and `create`
+    allows it."""
     require(access, ProjectRole.EDITOR)
     _check_text("config", config, shortest=1, longest=CONFIG_REF_MAX)
     dumped = [c.model_dump() for c in changes]
@@ -283,6 +289,8 @@ def write_session_config(
     try:
         row = find_config(db, access.project, config)
     except NotFoundError:
+        if not create:
+            raise
         row = create_config(db, access, config, None)
     row = write_draft(db, access, row, dumped, "assistant")
     return _config_view(db, row)

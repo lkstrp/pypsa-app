@@ -23,6 +23,7 @@ from pypsa_app.backend.services.assistant.turn_actions import (
 from pypsa_app.backend.services.runs import storage
 from pypsa_app.backend.services.runs.failures import STATUS_TRACEBACK_MAX_CHARS
 from tests.support.agent_monitors import add_run, add_session
+from tests.support.configs import add_config, add_revision
 from tests.support.settings import settings_override
 from tests.support.users import add_project, add_user, editor_access
 
@@ -78,6 +79,7 @@ def test_the_view_reads_the_row(engine_db: Session) -> None:
         "status": "RUNNING",
         "cancelling": False,
         "config": "main",
+        "config_id": None,
         "configfile": f".pypsa-app/run-configs/{run.id}/config.yaml",
         "exit_code": None,
         "jobs_finished": 3,
@@ -334,3 +336,31 @@ def test_the_ancestor_walk_stops_on_a_cycle(engine_db: Session) -> None:
 
     with pytest.raises(NotFoundError):
         get_project_run(engine_db, project, run.id, ancestors=True)
+
+
+def test_the_view_names_the_pinned_config_by_its_current_name_and_id(
+    engine_db: Session,
+) -> None:
+    session, project = _setup(engine_db)
+    config = add_config(engine_db, project, name="old")
+    revision = add_revision(engine_db, config)
+    run = _run(
+        engine_db, session, project, configfile="old", config_revision_id=revision.id
+    )
+    config.name = "new"
+    engine_db.commit()
+
+    view = _view(run, session)
+    assert view["config"] == "new"
+    assert view["config_id"] == str(config.id)
+
+
+def test_a_run_without_a_pinned_revision_keeps_its_launch_name(
+    engine_db: Session,
+) -> None:
+    session, project = _setup(engine_db)
+    run = _run(engine_db, session, project, configfile="main")
+
+    view = _view(run, session)
+    assert view["config"] == "main"
+    assert view["config_id"] is None

@@ -192,14 +192,15 @@ async def list_configs(ctx: RunContext[TurnDeps]) -> dict[str, Any]:
 
 
 async def write_config_impl(
-    deps: TurnDeps, config: str, changes: list[ConfigChange]
+    deps: TurnDeps, config: str, changes: list[ConfigChange], *, create: bool = True
 ) -> dict[str, Any]:
-    """Write `changes` to a config's draft, creating the config when missing."""
+    """Write `changes` to a config's draft, creating the config when missing and
+    `create` allows it."""
     try:
         written = await calls.call(
             deps,
             lambda db, access: turn_actions.write_session_config(
-                db, access, config=config, changes=changes
+                db, access, config=config, changes=changes, create=create
             ),
             action="write_config",
         )

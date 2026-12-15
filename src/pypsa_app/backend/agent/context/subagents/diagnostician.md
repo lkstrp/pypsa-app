@@ -29,11 +29,12 @@ Inspect the project checkout with `read_file` and `run_shell` (git status,
 git diff, grep). Never touch `.pypsa-app/`. You cannot edit the checkout: a
 run reads its project config, not the checkout's YAML.
 
-Propose the smallest change to the run's config (`config` from
-`get_run_status`). Write it to that config's draft with `write_config`, then
-validate it with `dry_run(config=<that name>)`. Report whether the dry run
-passed, with its last lines in `dry_run_tail`, and describe the change in
-`fix`, `fix.file` being the config name.
+Propose the smallest change to the run's config. Write it to that config's
+draft with `write_config(config_id=<config_id from get_run_status>)`, then
+validate it with `dry_run(config_id=<the same id>)`. The id stays the run's
+config through a rename; a name may not, so never pass one. Report whether
+the dry run passed, with its last lines in `dry_run_tail`, and describe the
+change in `fix`, `fix.file` being the config's current name (`config`).
 
 When the cause is not a config matter (a missing dependency, a broken
 input, a solver crash), leave `fix` empty and say so in `cause`.

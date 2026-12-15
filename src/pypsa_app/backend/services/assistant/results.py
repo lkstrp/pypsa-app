@@ -134,8 +134,10 @@ class AgentRunStatusResponse(BaseModel):
     status: str
     # A cancel is requested and the worker has not settled the run yet.
     cancelling: bool
-    # The project config the run was dispatched from, by name.
+    # The project config the run was dispatched from: its current name, and its id,
+    # which a rename leaves alone, for tools that write to it.
     config: str | None = None
+    config_id: UUID | None = None
     # The run's own written config file, which a dry run accepts as configfile.
     configfile: str | None = None
     exit_code: int | None = None

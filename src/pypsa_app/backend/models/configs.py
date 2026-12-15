@@ -13,7 +13,7 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
 )
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 from sqlalchemy.sql import func
 
 from pypsa_app.backend.models.base import Base, utcnow
@@ -66,6 +66,7 @@ class ConfigRevision(Base):
     config_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("configs.id", ondelete="CASCADE"), index=True
     )
+    config: Mapped[Config] = relationship(foreign_keys=[config_id])
     number: Mapped[int] = mapped_column(Integer)
     change_set: Mapped[list[dict[str, Any]]] = mapped_column(JSON)
     note: Mapped[str | None] = mapped_column(Text)

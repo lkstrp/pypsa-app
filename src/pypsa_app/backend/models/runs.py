@@ -33,6 +33,7 @@ from pypsa_app.backend.models.infra import Job
 if TYPE_CHECKING:
     from pypsa_app.backend.models.accounts import User
     from pypsa_app.backend.models.agent import AgentSession
+    from pypsa_app.backend.models.configs import ConfigRevision
     from pypsa_app.backend.models.projects import Project
 
 
@@ -244,6 +245,9 @@ class Run(Base):
     # The config revision the run was cut from.
     config_revision_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("config_revisions.id"), index=True
+    )
+    config_revision: Mapped["ConfigRevision | None"] = relationship(
+        foreign_keys=[config_revision_id]
     )
     # A cancel was requested on the run's open job and the worker has not settled it.
     cancelling: Mapped[bool] = column_property(
