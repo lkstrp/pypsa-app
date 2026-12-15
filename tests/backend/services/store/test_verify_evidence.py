@@ -161,6 +161,30 @@ def test_store_and_workdir_evidence_agree_on_a_parent_segment(
     assert store["present"] == workdir["present"]
 
 
+def test_proposal_evidence_follows_a_chain_of_forty_links() -> None:
+    entries = [
+        SnapshotEntry(path=f"s{i}", kind="link", target=f"s{i + 1}") for i in range(39)
+    ]
+    entries.append(SnapshotEntry(path="s39", kind="link", target="actual.nc"))
+    files = [SnapshotFile(path="actual.nc", hash="a" * 64, size=1)]
+
+    [entry] = proposal_evidence([{"stage": "solved", "path": "s0"}], files, entries)
+
+    assert entry["present"] is True
+
+
+def test_proposal_evidence_refuses_a_chain_of_forty_one_links() -> None:
+    entries = [
+        SnapshotEntry(path=f"s{i}", kind="link", target=f"s{i + 1}") for i in range(40)
+    ]
+    entries.append(SnapshotEntry(path="s40", kind="link", target="actual.nc"))
+    files = [SnapshotFile(path="actual.nc", hash="a" * 64, size=1)]
+
+    [entry] = proposal_evidence([{"stage": "solved", "path": "s0"}], files, entries)
+
+    assert entry["present"] is False
+
+
 def test_workdir_evidence_marks_a_file_present_without_reading_it(
     db: Session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

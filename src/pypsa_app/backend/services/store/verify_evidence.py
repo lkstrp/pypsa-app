@@ -64,7 +64,8 @@ def _resolve(
         if dest is None:
             return None
         path = dest
-    return None
+    # The row the last allowed link lands on still counts, as in the snapshot walk.
+    return hashes.get(path)
 
 
 def _lookup_key(declared: str) -> str | None:
