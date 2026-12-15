@@ -142,7 +142,31 @@ operator sets it. An empty value turns feedback off in either mode and hides the
 The relay sends `PYPSA_APP_INFRA_FEEDBACK_SINK_TOKEN` as the bearer token, or the `Authorization` entry of
 `OTEL_EXPORTER_OTLP_HEADERS` when no token is set and `PYPSA_APP_INFRA_FEEDBACK_SINK` is set explicitly; the default
 public feedback endpoint never gets the OTLP bearer. Every report carries the service name, mode and
-app version. The dialog's **Include diagnostics** switch gates the rest: the route, the user agent,
-the open chat's id, the last client errors and failed API calls, and, in local mode only, a snapshot
-of the open chat's transcript. Server mode never sends a transcript; it sends the user id hashed with
-`PYPSA_APP_INFRA_TELEMETRY_SALT`, or no user id when no salt is set.
+app version. The dialog's **Include diagnostics** switch gates the rest. The **What's sent** view
+shows the whole report before it leaves.
+
+A report always contains:
+
+- the kind, comment and optional contact
+- up to three screenshots
+- the service name, mode and app version
+
+With **Include diagnostics** on, it also contains:
+
+- the route and the user agent
+- the open chat's id
+- the last client errors and warnings, and failed API calls
+- the environment: window size and pixel ratio, WebGL support and renderer, theme, the active
+  project and network ids, the open map's camera and its layers (id, type and visibility), and the
+  last visited routes
+- in local mode only, a snapshot of the open chat's transcript
+
+Project, map and layer names are never sent; the network id is its project path, which usually
+carries its file name. The renderer string is sent on purpose: the
+user agent is already sent, the report is pseudonymous, and **What's sent** shows it so the user can
+switch diagnostics off.
+
+With the switch off, the report holds only the always-sent items; the diagnostics fields are empty.
+
+Server mode never sends a transcript, and it sends the user id hashed with
+`PYPSA_APP_INFRA_TELEMETRY_SALT`, or no user id when no salt is set. It strips nothing else.

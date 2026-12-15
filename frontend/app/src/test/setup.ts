@@ -50,7 +50,10 @@ if (typeof globalThis.ClipboardEvent === "undefined") {
 }
 
 // jsdom has no WebGL2, so without this every mounted map shows the fallback notice.
-vi.mock("@/components/map/webgl", () => ({ webgl2Available: () => true }))
+vi.mock("@/components/map/webgl", () => ({
+  webgl2Available: () => true,
+  webglRenderer: () => "Test GPU",
+}))
 
 // jsdom has no WebGL2 canvas, which both maplibre-gl and deck.gl's mapbox
 // overlay require to construct. Every test that merely mounts a network tab,
