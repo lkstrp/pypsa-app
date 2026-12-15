@@ -2,7 +2,7 @@
 
 Settlement reads this record instead of the shared project workdir, where a later run
 of the same project could stand in for the run's own networks. A store-mode run takes
-it from its proposal's file list, any other run from the workdir as it ends, while its
+it from its proposal's own rows, any other run from the workdir as it ends, while its
 run job still holds the project. Neither source tells a file the run wrote from one an
 earlier run left behind, so a stale network still counts as present.
 """
@@ -15,14 +15,17 @@ from sqlalchemy.orm import Session
 
 from pypsa_app.backend.errors import ForbiddenError, NotFoundError
 from pypsa_app.backend.models import Project, StudyRun
-from pypsa_app.backend.schemas.store import SnapshotFile
+from pypsa_app.backend.schemas.store import SnapshotEntry, SnapshotFile
 from pypsa_app.backend.workdir.tree import (
     _tier_blob_digest,
     is_lazy_link,
     resolve_workdir_file,
 )
+from runner.plugin.pypsa_app_snapshot.rules import link_destination
 
 Evidence = list[dict[str, Any]]
+# Links followed to resolve one verify path, as the snapshot walk bounds them.
+_MAX_HOPS = 40
 
 
 def _entry(
@@ -36,17 +39,52 @@ def _entry(
     }
 
 
+def _ancestors(path: str) -> list[str]:
+    parts = path.split("/")
+    return ["/".join(parts[:i]) for i in range(1, len(parts))]
+
+
+def _resolve(
+    path: str, hashes: dict[str, str], links: dict[str, str | None]
+) -> str | None:
+    """The hash `path` names in the proposal, following its own links, None when
+    a link leaves the project, dangles or loops past `_MAX_HOPS`."""
+    for _ in range(_MAX_HOPS):
+        if path in hashes:
+            return hashes[path]
+        if path in links:
+            dest = links[path]
+        else:
+            link = next((a for a in _ancestors(path) if a in links), None)
+            if link is None:
+                return None
+            above = links[link]
+            dest = None if above is None else f"{above}/{path[len(link) + 1 :]}"
+        if dest is None:
+            return None
+        path = dest
+    return None
+
+
 def proposal_evidence(
-    verify: Iterable[dict[str, Any]], files: Iterable[SnapshotFile]
+    verify: Iterable[dict[str, Any]],
+    files: Iterable[SnapshotFile],
+    entries: Iterable[SnapshotEntry] = (),
 ) -> Evidence:
     """The evidence of a proposal: a verify path is present when the proposal's own
-    files list it, never the merged tree or the hub workdir."""
+    files list it, directly or through its own links, never the merged tree or the
+    hub workdir."""
     hashes = {f.path: f.hash for f in files}
-    entries = []
+    links = {
+        e.path: link_destination(e.path, e.target or "")
+        for e in entries
+        if e.kind == "link"
+    }
+    evidence = []
     for v in verify:
-        hash_ = hashes.get(str(v.get("path", "")))
-        entries.append(_entry(v, present=hash_ is not None, hash_=hash_))
-    return entries
+        hash_ = _resolve(str(v.get("path", "")), hashes, links)
+        evidence.append(_entry(v, present=hash_ is not None, hash_=hash_))
+    return evidence
 
 
 def _workdir_entry(project: Project, verify: dict[str, Any]) -> dict[str, Any]:
@@ -71,6 +109,7 @@ def record_proposal_evidence(
     db: Session,
     run_id: uuid.UUID | None,
     files: Iterable[SnapshotFile],
+    entries: Iterable[SnapshotEntry] = (),
 ) -> None:
     """Write a proposal's evidence onto its run's `StudyRun`.
 
@@ -81,7 +120,9 @@ def record_proposal_evidence(
     study_run = db.get(StudyRun, run_id)
     if study_run is None:
         return
-    study_run.verify_evidence = proposal_evidence(study_run.verify or [], files)
+    study_run.verify_evidence = proposal_evidence(
+        study_run.verify or [], files, entries
+    )
 
 
 __all__ = [

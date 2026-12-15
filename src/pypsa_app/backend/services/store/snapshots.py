@@ -805,14 +805,12 @@ def commit_proposal(
     if caller_run_id is not None:
         # Only the run's own rows that survive its held paths: the hub's publish of
         # a workdir run carries the shared tree, which is no evidence of that run.
+        kept = [r for path, r in own.items() if path not in held_rows]
         record_proposal_evidence(
             db,
             caller_run_id,
-            [
-                r
-                for path, r in own.items()
-                if path not in held_rows and isinstance(r, SnapshotFile)
-            ],
+            [r for r in kept if isinstance(r, SnapshotFile)],
+            [r for r in kept if isinstance(r, SnapshotEntry)],
         )
     site_held = {
         **site_held,
