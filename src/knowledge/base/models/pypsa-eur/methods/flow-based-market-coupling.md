@@ -72,6 +72,8 @@ success_metric:
 
 ## What
 
+**Does not run in the app at this pin (checked 2026-12-09).** The payload this card names (the scripts and the Snakemake rule file) is not shipped with the app, and a study bundle has no way to add a rule file, so say so and do not write a bundle for it. The nearest runnable comparison is a national run against the nodal one ([[market-resolution]]: one region per country, GB keeps two, tested on nwe-power-50). That is a resolution sensitivity, not a bound on what flow-based market coupling would show. The national run re-optimises at country resolution, with no flow-based domain and no GSK. What follows describes the method for when the payload is shipped.
+
 Clears a zonal electricity market the way European day-ahead coupling does: zonal net positions constrained by their estimated impact on every critical network element (CNEC) via zonal PTDFs, built from hourly optimized GSKs (Thomassen et al. 2025 §3.3). Runs dispatch-only on a config-selected snapshot window of the clustered electricity pre-network — NTC + autarky auxiliary runs, FB parameters, FBMC clearing, nodal LMP benchmark — one small LP each. Stage 1 of the two-stage market simulation; pair with [[redispatch]] for the honest total cost.
 
 ## Notes

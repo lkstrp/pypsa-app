@@ -142,7 +142,7 @@ def _send_notification(
     body_html = _render_html(
         subject=subject,
         content=content,
-        app_url=settings.base_url,
+        app_url=settings.public_base_url,
         action_url=action_url,
         action_label=action_label,
     )
@@ -181,9 +181,9 @@ def send_account_approved_email(
             f"Hi {username},\n\n"
             f"Your PyPSA App account has been approved. "
             f"You can now sign in and start using the application.\n\n"
-            f"Sign in at: {settings.base_url}\n\n"
+            f"Sign in at: {settings.public_base_url}\n\n"
         ),
-        action_url=settings.base_url,
+        action_url=settings.public_base_url,
         action_label="Sign in",
     )
 
@@ -197,7 +197,7 @@ def send_new_user_pending_email(
         return False
 
     safe_name = escape(username)
-    admin_url = f"{settings.base_url}/admin/users"
+    admin_url = f"{settings.public_base_url}/admin/users"
     return _send_notification(
         to=admin_emails,
         subject="New user pending approval",
@@ -243,7 +243,7 @@ def send_verification_email(email: str, username: str, link: str) -> bool:
 def send_signup_attempt_email(email: str) -> bool:
     """Tell an address that someone tried to sign up with it. True if delivered."""
     safe_email = escape(email)
-    login_url = f"{settings.base_url}/login"
+    login_url = f"{settings.public_base_url}/login"
     return _send_notification(
         to=email,
         subject="Sign-up attempt for your account",

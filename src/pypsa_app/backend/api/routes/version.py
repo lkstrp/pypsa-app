@@ -2,7 +2,7 @@
 
 from typing import Annotated
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 from sqlalchemy.orm import Session
 
 from pypsa_app.backend.api.deps import get_current_user_optional, get_db
@@ -15,8 +15,11 @@ router = APIRouter()
 
 @router.get("/")
 def get_version(
+    request: Request,
     db: Annotated[Session, Depends(get_db)],
     user: Annotated[User | None, Depends(get_current_user_optional)],
 ) -> VersionResponse:
     """The single bootstrap payload the frontend branches on."""
-    return version_response(db, user)
+    return version_response(
+        db, user, file_host_origin=request.app.state.file_host_origin
+    )

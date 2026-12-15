@@ -4,16 +4,18 @@
  * context, which the sidebar view gets through `FocusedTabProvider`.
  */
 import { useCallback, useEffect, useMemo, useRef } from "react"
+import type { Bounds } from "@/components/map"
 import { useProjectNetworks } from "@/lib/api/queries"
 import type { MapLayerSpec } from "@/lib/api/types"
 import { useIsDark } from "@/lib/theme"
 import { useScratch, useTabField } from "@/workspace"
 import { formatClock, parseClock, type ClockValue } from "./clock/clock"
 import type { LayerInstance, LayerState } from "./layers/contract"
+import { READY_REFETCH_MS } from "./layers/chart-query"
 import { LAYER_TYPES } from "./layers/registry"
 import { layerRows, specInstances } from "./model"
 import type { MapSelection } from "./selection/selection"
-import { layerName, patchLayer, seedHashes } from "./spec"
+import { hashKey, layerName, patchLayer, seedHashes } from "./spec"
 import { useLayerMap } from "./use-layer-map"
 import type { useMapDoc } from "./doc"
 
@@ -40,7 +42,12 @@ export function withDefaults(instance: LayerInstance): LayerInstance {
  * `edit` (editors only) saves a layer's params from its controls, a committed clock, and each
  * layer's first ready hash, so a later rewrite shows as changed.
  */
-export function useMapLayers(spec: Spec, projectId: string, edit?: Edit) {
+export function useMapLayers(
+  spec: Spec,
+  projectId: string,
+  edit?: Edit,
+  viewBounds: Bounds | null = null,
+) {
   const isDark = useIsDark()
   const instances = useMemo(() => (spec ? specInstances(spec).map(withDefaults) : []), [spec])
   const titles = useMemo(
@@ -53,7 +60,7 @@ export function useMapLayers(spec: Spec, projectId: string, edit?: Edit) {
   const hasNetwork = byVersion.length > 0
   const { data: listing, isPending: listingPending } = useProjectNetworks(
     hasNetwork ? projectId : undefined,
-    { throwOnError: false },
+    { throwOnError: false, refetchInterval: hasNetwork ? READY_REFETCH_MS : undefined },
   )
   const versions = useMemo(() => {
     const out: Record<string, string | null> = {}
@@ -114,17 +121,21 @@ export function useMapLayers(spec: Spec, projectId: string, edit?: Edit) {
     selection: { value: selectionValue, onValue: onSelection },
     isDark,
     titles,
+    viewBounds,
     onParams,
   })
 
   const readyHashes = useMemo(
     () =>
       Object.fromEntries(
-        Object.entries(map.states).flatMap(([id, st]) =>
-          st.kind === "ready" ? [[id, st.hash] as const] : [],
-        ),
+        instances.flatMap((i) => {
+          const st = map.states[i.id]
+          return st?.kind === "ready" && st.hash
+            ? [[hashKey(i.id, i.source), st.hash] as const]
+            : []
+        }),
       ),
-    [map.states],
+    [map.states, instances],
   )
   useEffect(() => {
     if (edit && spec && seedHashes(spec, readyHashes) !== spec)

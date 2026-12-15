@@ -17,10 +17,12 @@ import {
   type RecordedRequest,
 } from "@/test/query-harness"
 import type { WorkdirEntry } from "@/lib/api/types"
+import { tabHref } from "@/workspace"
 import { WorkdirTree } from "./WorkdirTree"
 
 const PROJECT_ID = "11111111-1111-1111-1111-111111111111"
-const WORKDIR = `/api/v1/projects/${PROJECT_ID}/workdir`
+const FILES = `/api/v1/projects/${PROJECT_ID}/files`
+const LINKS = `${FILES}/links`
 
 let http: FetchStub
 
@@ -31,6 +33,8 @@ const file = (path: string, size: number, extra: Partial<WorkdirEntry> = {}): Wo
   path,
   kind: "file",
   size,
+  media_type: null,
+  digest: null,
   ...extra,
 })
 
@@ -39,27 +43,48 @@ const dir = (path: string, extra: Partial<WorkdirEntry> = {}): WorkdirEntry => (
   path,
   kind: "dir",
   size: null,
+  media_type: null,
+  digest: null,
   ...extra,
 })
 
 /** Stub the workdir route per directory. The harness matches on pathname only. */
 const routeDirs = (byPath: Record<string, WorkdirEntry[]>) =>
-  http.route(WORKDIR, (request: RecordedRequest) => {
+  http.route(FILES, (request: RecordedRequest) => {
     const path = new URL(request.url).searchParams.get("path") ?? ""
-    return { path, entries: byPath[path] ?? [] }
+    return {
+      path,
+      at: "",
+      entries: byPath[path] ?? [],
+      stale: false,
+      source: "current",
+      run_id: null,
+    }
   })
 
 const dirRequests = (path: string) =>
   apiRequests(http).filter(
-    (r) => r.path === WORKDIR && (new URL(r.url).searchParams.get("path") ?? "") === path,
+    (r) => r.path === FILES && (new URL(r.url).searchParams.get("path") ?? "") === path,
   )
 
-/** The door route for one file or folder, answering `body` with `status`. */
-const routeDownload = (path: string, body: unknown, status: number) =>
-  http.route(`${WORKDIR}/${path}`, body, status)
+const LINK = {
+  url: "https://f.test/t/x",
+  expires_at: "2030-01-01T00:00:00Z",
+  source: "current",
+  digest: null,
+  size: 1,
+}
 
-const downloadRequests = (path: string) =>
-  apiRequests(http).filter((r) => r.path === `${WORKDIR}/${path}`)
+/** Answer the next mint with one item. */
+const routeMint = (item: object) => http.route(LINKS, { items: [item] }, 200)
+const mintError = (path: string, status: number, detail: string, code: string | null = null) => ({
+  path,
+  status,
+  code,
+  detail,
+})
+
+const mints = () => apiRequests(http).filter((r) => r.path === LINKS)
 
 /** Open the row's menu and pick its download item. */
 const clickDownload = async (name: string, item: RegExp = /^download$/i) => {
@@ -70,7 +95,9 @@ const clickDownload = async (name: string, item: RegExp = /^download$/i) => {
 let anchorClicks: string[]
 
 const mount = (props: { live?: boolean } = {}) => {
-  return renderApp(<WorkdirTree projectId={PROJECT_ID} {...props} />, { stub: http })
+  return renderApp(<WorkdirTree projectId={PROJECT_ID} {...props} />, {
+    stub: http,
+  })
 }
 
 beforeEach(() => {
@@ -81,7 +108,7 @@ beforeEach(() => {
   vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (
     this: HTMLAnchorElement,
   ) {
-    anchorClicks.push(new URL(this.href).pathname)
+    anchorClicks.push(this.href)
   })
 })
 
@@ -225,7 +252,9 @@ describe("WorkdirTree", () => {
       ["results", /^download folder$/i],
     ] as const) {
       await userEvent.click(
-        within(screen.getByTitle(name)).getByRole("button", { name: /actions/i }),
+        within(screen.getByTitle(name)).getByRole("button", {
+          name: /actions/i,
+        }),
       )
       expect(await screen.findAllByRole("menuitem")).toHaveLength(1)
       expect(screen.getByRole("menuitem", { name: item })).toBeInTheDocument()
@@ -268,23 +297,24 @@ describe("WorkdirTree", () => {
 })
 
 describe("WorkdirTree downloads", () => {
-  it("starts the browser download of a file once the check succeeds", async () => {
+  it("mints, then starts the browser download of a file", async () => {
     routeDirs({ "": [file("config.yaml", 100)] })
-    routeDownload("config.yaml", {}, 200)
+    routeMint(LINK)
     mount()
     await screen.findByText("config.yaml")
 
     await clickDownload("config.yaml")
 
-    await vi.waitFor(() => expect(anchorClicks).toEqual([`${WORKDIR}/config.yaml`]))
-    expect(downloadRequests("config.yaml")).toHaveLength(1)
+    await vi.waitFor(() => expect(anchorClicks).toEqual([LINK.url]))
+    expect(mints()[0]?.body).toEqual({
+      items: [{ path: "config.yaml", at: "", as: "download" }],
+    })
   })
 
-  it("shows the server's detail under a file whose check fails", async () => {
-    const detail =
-      "The cluster that holds this file is unreachable; open it again once the cluster is back"
+  it("shows the server's detail under a file whose mint fails with 503", async () => {
+    const detail = "The cluster that holds this file is unreachable"
     routeDirs({ "": [file("config.yaml", 100)] })
-    routeDownload("config.yaml", { detail }, 503)
+    http.route(LINKS, { detail }, 503)
     mount()
     await screen.findByText("config.yaml")
 
@@ -294,39 +324,48 @@ describe("WorkdirTree downloads", () => {
     expect(anchorClicks).toEqual([])
   })
 
-  it("shows a gone file's detail and refetches the listing", async () => {
-    const detail = "This file is no longer on the cluster; the next run retrieves it again"
+  it("shows a gone file's message and refetches the listing", async () => {
     routeDirs({ "": [file("config.yaml", 100)] })
-    routeDownload("config.yaml", { detail, code: "BLOB_GONE" }, 404)
+    routeMint(mintError("config.yaml", 404, "This file is no longer in the store", "blob_gone"))
     mount()
     await screen.findByText("config.yaml")
     const before = dirRequests("").length
 
     await clickDownload("config.yaml")
 
-    expect(await screen.findByRole("alert")).toHaveTextContent(detail)
+    expect(await screen.findByRole("alert")).toHaveTextContent("No longer available.")
     await vi.waitFor(() => expect(dirRequests("").length).toBeGreaterThan(before))
   })
 
-  it("says a run is in progress during a live run, linking to the run", async () => {
+  it("says a file failed its integrity check", async () => {
+    routeDirs({ "": [file("config.yaml", 100)] })
+    routeMint(mintError("config.yaml", 500, "digest mismatch", "blob_corrupt"))
+    mount()
+    await screen.findByText("config.yaml")
+
+    await clickDownload("config.yaml")
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(/integrity check/i)
+  })
+
+  it("says a run is in progress during a live run", async () => {
     routeDirs({ "": [dir("results")] })
-    routeDownload("results", { detail: "live", state: "live", run_id: "run-7" }, 409)
+    routeMint({ ...mintError("results", 409, "live"), run_id: "run-9" })
     mount()
     await screen.findByText("results")
 
     await clickDownload("results", /download folder/i)
 
-    const alert = await screen.findByRole("alert")
-    expect(alert).toHaveTextContent("A run is in progress.")
-    expect(within(alert).getByRole("link")).toHaveAttribute(
+    expect(await screen.findByRole("alert")).toHaveTextContent("A run is in progress.")
+    expect(screen.getByRole("link", { name: "View run" })).toHaveAttribute(
       "href",
-      expect.stringContaining("run-7"),
+      tabHref({ kind: "run", runId: "run-9", projectId: PROJECT_ID }),
     )
   })
 
   it("says a missing folder is gone, and refetches the listing", async () => {
     routeDirs({ "": [dir("results")] })
-    routeDownload("results", { detail: "missing", state: "missing" }, 404)
+    routeMint(mintError("results", 404, "missing"))
     mount()
     await screen.findByText("results")
     const before = dirRequests("").length
@@ -340,7 +379,7 @@ describe("WorkdirTree downloads", () => {
   it("keeps the missing answer once the refetched listing drops the folder", async () => {
     const listing = { "": [dir("results"), file("config.yaml", 100)] }
     routeDirs(listing)
-    routeDownload("results", { detail: "missing", state: "missing" }, 404)
+    routeMint(mintError("results", 404, "missing"))
     mount()
     await screen.findByText("results")
     listing[""] = [file("config.yaml", 100)]
@@ -353,39 +392,47 @@ describe("WorkdirTree downloads", () => {
 
   it("clears an answer when another folder is downloaded", async () => {
     routeDirs({ "": [dir("results"), dir("other")] })
-    routeDownload("results", { detail: "live", state: "live" }, 409)
-    routeDownload("other", {}, 200)
+    routeMint(mintError("results", 409, "live"))
     mount()
     await screen.findByText("results")
 
     await clickDownload("results", /download folder/i)
     await screen.findByRole("alert")
+    routeMint(LINK)
     await clickDownload("other", /download folder/i)
 
-    await vi.waitFor(() => expect(anchorClicks).toEqual([`${WORKDIR}/other`]))
+    await vi.waitFor(() => expect(anchorClicks).toEqual([LINK.url]))
     expect(screen.queryByRole("alert")).toBeNull()
   })
 })
 
 describe("WorkdirTree folder downloads", () => {
-  it("starts the browser download of a folder the door can serve", async () => {
+  it("mints a zip of the folder and starts its download", async () => {
     routeDirs({ "": [dir("results")] })
-    routeDownload("results", {}, 200)
+    routeMint(LINK)
     mount()
     await screen.findByText("results")
 
     await clickDownload("results", /download folder/i)
 
-    await vi.waitFor(() => expect(anchorClicks).toEqual([`${WORKDIR}/results`]))
+    await vi.waitFor(() => expect(anchorClicks).toEqual([LINK.url]))
+    expect(mints()[0]?.body).toEqual({
+      items: [{ path: "results", at: "", as: "zip" }],
+    })
   })
 
   it("opening the folder menu does not expand the folder", async () => {
-    routeDirs({ "": [dir("results")], results: [file("results/base.nc", 2048)] })
+    routeDirs({
+      "": [dir("results")],
+      results: [file("results/base.nc", 2048)],
+    })
     mount()
     await screen.findByText("results")
 
     await userEvent.click(
-      within(screen.getByTitle("results")).getByRole("button", { name: /actions/i }),
+      within(screen.getByTitle("results")).getByRole("button", {
+        name: /actions/i,
+      }),
     )
     await screen.findByRole("menuitem", { name: /download folder/i })
 
@@ -398,7 +445,7 @@ describe("WorkdirTree folder downloads", () => {
       "": [dir("results")],
       results: [dir("results/inner")],
     })
-    routeDownload("results/inner", { detail: "live", state: "live" }, 409)
+    routeMint(mintError("results/inner", 409, "live"))
     mount()
     await userEvent.click(await screen.findByText("results"))
     await screen.findByText("inner")

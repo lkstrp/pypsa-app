@@ -178,8 +178,7 @@ it runs with no output cache, writes no `output-cache/` entry and prints one con
 it, the wrapper exports `SNAKEMAKE_OUTPUT_CACHE=pypsa-app://` and passes `--cache`,
 `--local-storage-prefix` (a per-job dir under the tier root's `storage/`) and
 `--storage-pypsa-app-root`. The tier root is the hub's content store (`VM_STORE_DIR` under
-microvm), or `<remote_root>/.cache` on a slurm-ssh cluster. The old `.snakemake-cache` root
-stays mounted read-only for links older runs left. See [backends.md](../backends.md) for the
+microvm), or `<remote_root>/.cache` on a slurm-ssh cluster. See [backends.md](../backends.md) for the
 layout.
 
 The logger plugin attaches failure evidence and the scheduler job id to `job_error`, and the hub

@@ -27,7 +27,6 @@ from pypsa_app.backend.workdir.paths import (
     has_workflow,
     local_store,
     project_dir,
-    snakemake_cache_dir,
     store_dir,
 )
 from runner.plugin.pypsa_app_snapshot.guest_stat import (
@@ -102,10 +101,8 @@ def read_workflow_layout(project: Project) -> WorkflowLayout | None:
 
 
 def _is_link_root(target: Path) -> bool:
-    """Whether `target` is under the snakemake cache or the content store."""
-    return target.is_relative_to(snakemake_cache_dir().resolve()) or (
-        target.is_relative_to(store_dir().resolve())
-    )
+    """Whether `target` is under the content store."""
+    return target.is_relative_to(store_dir().resolve())
 
 
 def _tier_blob_digest(target: Path) -> str | None:
@@ -129,14 +126,27 @@ def is_lazy_link(target: Path) -> bool:
     return not target.exists() and _tier_blob_digest(target) is not None
 
 
-def visible_stat(project: Project, rel_path: str, target: Path) -> tuple[int, int]:
-    """The (size, mtime_ns) of a resolved file, from the walk state for a lazy blob."""
+def visible_stat(
+    project: Project,
+    rel_path: str,
+    target: Path,
+    walk_entries: Callable[[], dict[str, list[Any]]] | None = None,
+) -> tuple[int, int]:
+    """The (size, mtime_ns) of a resolved file, from the walk state for a lazy blob.
+
+    `walk_entries` supplies the walk state's entries, so a caller resolving many
+    files parses it once; without it each lazy blob reads it from disk.
+    """
     try:
         st = target.stat()
     except FileNotFoundError:
         if not is_lazy_link(target):
             raise
-        entry = load_state(project_dir(project))[1].get(rel_path)
+        if walk_entries is None:
+            entries = load_state(project_dir(project))[1]
+        else:
+            entries = walk_entries()
+        entry = entries.get(rel_path)
         if entry is None:
             raise
         return entry[1], entry[2]
@@ -202,7 +212,7 @@ def resolve_visible(
 ) -> Path:
     """Resolve a key inside root, refusing escapes and dot-prefixed segments.
 
-    The sanctioned symlinks, a leaf into `snakemake_cache_dir()` or `store_dir()`,
+    The sanctioned symlinks, a leaf into `store_dir()`,
     return their resolved target so a later symlink flip cannot retarget an open.
     Every other symlink is re-checked for dot segments.
 

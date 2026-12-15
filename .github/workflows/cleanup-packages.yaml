@@ -1,6 +1,7 @@
 name: Cleanup packages
 
-# Prunes the per-SHA images Checks' image push makes on every main commit, which share the Actions storage quota.
+# Prunes `sha-*` tags and untagged versions older than 30 days, which Checks' image push makes on every main
+# commit and which share the Actions storage quota. That window is the lifetime of a digest pin.
 
 on:
   schedule:
@@ -26,6 +27,8 @@ jobs:
       with:
         package: ${{ matrix.package }}
         # main, latest and release tags are never touched.
+        # Nothing younger than 30 days is a candidate; keep-n-tagged only applies to older versions.
+        older-than: 30 days
         keep-n-tagged: 30
         exclude-tags: 'main,latest,*.*.*'
         delete-untagged: true

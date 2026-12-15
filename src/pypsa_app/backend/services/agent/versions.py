@@ -41,18 +41,12 @@ BLANK_TOPIC_PROMPT = "I picked a topic on the new-chat screen. Start the study o
 
 def render_answers(parts: list[dict[str, Any]], text: str) -> str:
     """The answers as the lines the model reads, one per part in batch order,
-    the composer text last as the user's own words.
-
-    A part stored before `other` existed meant an empty `values` was answered
-    by the text, so it still reads that way when there is text.
-    """
+    the composer text last as the user's own words."""
     lines: list[str] = []
     for part in parts:
         key, values = part["key"], part["values"]
         if not values:
-            legacy = "other" not in part and text.strip()
-            state = "answered in the user's own words" if legacy else "unanswered"
-            lines.append(f"The {key} question: {state}")
+            lines.append(f"The {key} question: unanswered")
             continue
         picks = values[:-1] if part.get("other") else values
         if picks:

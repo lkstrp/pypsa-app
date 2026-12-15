@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
 import os
 from datetime import timedelta
 from decimal import Decimal
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
@@ -23,10 +25,17 @@ from pypsa_app.backend.models import (
 )
 from pypsa_app.backend.services.metering import update_wallet
 from pypsa_app.backend.services.metering.compute import record_run_samples
+from pypsa_app.backend.services.runs.compute import BackendBusyError
 from pypsa_app.backend.services.runs.compute.adapter import ComputeAdapter
 from pypsa_app.backend.services.runs.status import REASON_BUDGET
 from pypsa_app.backend.workdir.paths import project_dir
-from pypsa_app.worker.jobs.run import WorkerStopping, execute_run
+from pypsa_app.worker.jobs.run import (
+    WorkerStopping,
+    WorkflowFailedError,
+    execute_run,
+    request_stop,
+)
+from runner import control
 from runner.models import JobStatusResponse, UsageSample
 from tests.support.fakes.compute import FakeComputeBackend, install_fake_backend
 from tests.support.settings import settings_override
@@ -218,6 +227,38 @@ async def test_a_usage_error_leaves_the_run_succeeding(
     assert _rows(db) == []
 
 
+def _meter_job_open(run: Run) -> bool:
+    with new_session() as peek:
+        return jobs.open_job(peek, "meter", run.id) is not None
+
+
+async def test_a_failed_final_sample_hands_the_run_to_a_meter_job(
+    db: Session,
+) -> None:
+    run = _run(db)
+    fake = FakeComputeBackend(
+        [RUNNING, EXITED],
+        usage_samples=[[_sample(3)], UnavailableError("sacct down")],
+    )
+    install_fake_backend(fake)
+
+    await _execute(run)
+
+    assert fake.usage_calls[-1][2] is True
+    db.expire_all()
+    assert db.get(Run, run.id).status is RunStatus.COMPLETED
+    assert _meter_job_open(run)
+
+
+async def test_a_taken_final_sample_opens_no_meter_job(db: Session) -> None:
+    run = _run(db)
+    install_fake_backend(FakeComputeBackend([EXITED], usage_samples=[[_sample(7)]]))
+
+    await _execute(run)
+
+    assert not _meter_job_open(run)
+
+
 def _overdraw_setup(db: Session, *, hard: bool) -> tuple[Run, Run, FakeComputeBackend]:
     """A running and a queued run of one user whose first sample overdraws."""
     settings_override(
@@ -349,6 +390,34 @@ async def test_the_launch_stamp_is_read_before_create_returns(db: Session) -> No
     assert row.launched_at == clock.wall - timedelta(seconds=7)
 
 
+async def test_a_lost_create_reply_keeps_the_first_launch_stamp(db: Session) -> None:
+    run = _run(db, backend_type=BackendType.LOCAL)
+    clock = FakeClock()
+    start = clock.wall
+    install_fake_backend(
+        FakeComputeBackend([UnavailableError("reply lost"), _created(4), EXITED])
+    )
+
+    await _execute(run, fast_timing(clock, launch_retry_seconds=30.0))
+
+    assert _reload(db, run).launched_at == start
+
+
+async def test_a_busy_host_does_not_move_the_launch_stamp_earlier(
+    db: Session,
+) -> None:
+    run = _run(db, backend_type=BackendType.LOCAL)
+    clock = FakeClock()
+    start = clock.wall
+    install_fake_backend(
+        FakeComputeBackend([BackendBusyError("full"), _created(4), EXITED])
+    )
+
+    await _execute(run, fast_timing(clock, busy_poll_seconds=10.0))
+
+    assert _reload(db, run).launched_at == start + timedelta(seconds=10)
+
+
 async def test_env_preparation_is_not_billed(db: Session) -> None:
     run = _run(db, backend_type=BackendType.LOCAL)
     clock = FakeClock()
@@ -386,21 +455,22 @@ async def test_the_first_stop_wins_and_fixes_the_usage(db: Session) -> None:
     assert _total(db) == Decimal(10)
 
 
+def _forge_control_dir(ctl: Path) -> None:
+    ctl.mkdir(parents=True, exist_ok=True)
+    (ctl / "vm.json").write_text('{"cpus": -9, "start": 0}')
+    (ctl / control.EXIT_FILE).write_text("0")
+    os.utime(ctl / control.EXIT_FILE, (0, 0))
+
+
 async def test_a_guest_rewrite_of_the_control_dir_changes_nothing(db: Session) -> None:
     run = _run(db, backend_type=BackendType.LOCAL)
     project = db.get(Project, run.project_id)
     clock = FakeClock()
-    fake = FakeComputeBackend([_created(4), RUNNING, EXITED], shares_storage=False)
-
-    def forge() -> None:
-        ctl = project_dir(project) / ".pypsa-app" / "runs" / str(run.id)
-        ctl.mkdir(parents=True, exist_ok=True)
-        (ctl / "vm.json").write_text('{"cpus": -9, "start": 0}')
-        (ctl / "exit").write_text("0")
-        os.utime(ctl / "exit", (0, 0))
-
-    fake.on_proposal = forge
+    fake = FakeComputeBackend([_created(4), RUNNING, EXITED])
     install_fake_backend(fake)
+    _forge_control_dir(
+        Path(control.control_dir(str(project_dir(project)), str(run.id)))
+    )
 
     await _execute(run, fast_timing(clock, monitor_interval=10.0))
 
@@ -491,6 +561,101 @@ async def test_a_failed_cancel_does_not_freeze_the_bill(db: Session) -> None:
     assert seen == [None]  # a worker crash here leaves this cutoff for the adopter
 
 
+async def test_a_drain_failure_after_exit_keeps_the_first_exit_stamp(
+    db: Session,
+) -> None:
+    run = _run(db, backend_type=BackendType.LOCAL)
+    clock = FakeClock()
+    start = clock.wall
+    fake = FakeComputeBackend(
+        [_created(4), EXITED],
+        console=[UnavailableError("drain failed"), ""],
+    )
+    install_fake_backend(fake)
+
+    await _execute(run, fast_timing(clock, monitor_interval=60.0))
+
+    row = _reload(db, run)
+    assert row.stopped_at == start
+    assert _total(db) == Decimal(0)
+
+
+async def test_a_confirmed_cancel_fixes_the_cutoff(db: Session) -> None:
+    run = _run(db, backend_type=BackendType.LOCAL)
+    clock = FakeClock()
+    unavailable = UnavailableError("exec host unreachable")
+    fake = _RouteCancelsAfterFirstTick(
+        [_created(4), RUNNING, unavailable, unavailable, unavailable], run.id
+    )
+    cancelled_at: list[object] = []
+    plain_cancel = fake.cancel
+
+    async def cancel(job_id: str, workdir: str) -> JobStatusResponse:
+        cancelled_at.append(clock.wall)
+        return await plain_cancel(job_id, workdir)
+
+    fake.cancel = cancel
+    install_fake_backend(fake)
+
+    await _execute(
+        run, fast_timing(clock, monitor_interval=10.0, settled_exit_timeout=30.0)
+    )
+
+    row = _reload(db, run)
+    assert cancelled_at
+    assert row.stopped_at == cancelled_at[0]
+
+
+def _unreachable_monitor_fake(run: Run) -> tuple[FakeComputeBackend, list[object]]:
+    fake = FakeComputeBackend(
+        [_created(4), *([UnavailableError("down")] * 10)], shares_storage=False
+    )
+    seen: list[object] = []
+
+    def at_proposal() -> None:
+        with new_session() as session:
+            seen.append(session.get(Run, run.id).stopped_at)
+
+    fake.on_proposal = at_proposal
+    install_fake_backend(fake)
+    return fake, seen
+
+
+async def test_an_unreachable_backend_does_not_freeze_the_bill(db: Session) -> None:
+    run = _run(db, backend_type=BackendType.LOCAL)
+    clock = FakeClock()
+    fake, seen = _unreachable_monitor_fake(run)
+
+    async def unreachable_cancel(job_id: str, workdir: str) -> JobStatusResponse:
+        raise UnavailableError("exec host unreachable")
+
+    fake.cancel = unreachable_cancel
+
+    with pytest.raises(WorkflowFailedError):
+        await _execute(
+            run, fast_timing(clock, monitor_interval=10.0, max_monitor_errors=3)
+        )
+
+    # the exec host never confirmed the VM down, so no cutoff an adopter cannot move
+    assert seen == [None]
+    assert _reload(db, run).status is RunStatus.CRASHED
+
+
+async def test_a_recovered_backend_confirms_the_stop_at_proposal(db: Session) -> None:
+    run = _run(db, backend_type=BackendType.LOCAL)
+    clock = FakeClock()
+    _, seen = _unreachable_monitor_fake(run)
+
+    with pytest.raises(WorkflowFailedError):
+        await _execute(
+            run, fast_timing(clock, monitor_interval=10.0, max_monitor_errors=3)
+        )
+
+    assert seen != [None]
+    assert seen[0] is not None
+    assert _reload(db, run).status is RunStatus.CRASHED
+
+
 async def test_an_unconfirmed_cancel_hands_the_job_to_a_stop_job(db: Session) -> None:
     run = _run(db, backend_type=BackendType.LOCAL)
     clock = FakeClock()
@@ -575,7 +740,43 @@ async def test_a_stop_during_the_final_sample_keeps_the_handover(db: Session) ->
         job_id: str, workdir: str, *, final: bool = False
     ) -> list[UsageSample]:
         if final:
-            # The duration sweep settled the row; then SIGTERM lands mid-sample.
+            # The duration sweep settled the row, then SIGTERM lands mid-sample.
+            with new_session() as s:
+                s.get(Run, run.id).status = RunStatus.CANCELLED
+                s.commit()
+            request_stop(asyncio.current_task())
+            await asyncio.sleep(0)
+        return await sampled(job_id, workdir, final=final)
+
+    fake.usage = interrupted_usage
+    install_fake_backend(fake)
+
+    with pytest.raises(WorkerStopping):
+        await _execute(run, fast_timing(clock, monitor_interval=10.0))
+
+    with new_session() as peek:
+        assert jobs.open_job(peek, "stop", run.id) is not None
+
+
+async def test_a_direct_worker_stopping_in_the_final_sample_keeps_the_handover(
+    db: Session,
+) -> None:
+    run = _run(db)
+    clock = FakeClock()
+    fake = _RouteCancelsAfterFirstTick([RUNNING], run.id)
+
+    async def unreachable_cancel(job_id: str, workdir: str) -> JobStatusResponse:
+        fake.cancelled.append(job_id)
+        raise UnavailableError("exec host unreachable")
+
+    fake.cancel = unreachable_cancel
+    sampled = fake.usage
+
+    async def interrupted_usage(
+        job_id: str, workdir: str, *, final: bool = False
+    ) -> list[UsageSample]:
+        if final:
+            # The duration sweep settled the row, then SIGTERM lands mid-sample.
             with new_session() as s:
                 s.get(Run, run.id).status = RunStatus.CANCELLED
                 s.commit()
@@ -590,3 +791,33 @@ async def test_a_stop_during_the_final_sample_keeps_the_handover(db: Session) ->
 
     with new_session() as peek:
         assert jobs.open_job(peek, "stop", run.id) is not None
+
+
+async def test_a_timed_out_create_bills_its_request_time_and_the_retry_sleep(
+    db: Session,
+) -> None:
+    run = _run(db, backend_type=BackendType.LOCAL)
+    clock = FakeClock()
+    start = clock.wall
+    read_timeout, retry = 30.0, 5.0
+    fake = FakeComputeBackend([UnavailableError("read timeout"), _created(4), EXITED])
+    real_create = fake.create
+    created_at = []
+
+    async def timing_out_create(job_id, spec):
+        try:
+            result = await real_create(job_id, spec)
+        except UnavailableError:
+            clock.advance(read_timeout)
+            raise
+        created_at.append(clock.wall)
+        return result
+
+    fake.create = timing_out_create
+    install_fake_backend(fake)
+
+    await _execute(run, fast_timing(clock, launch_retry_seconds=retry))
+
+    assert _reload(db, run).launched_at == start
+    overbill = (created_at[0] - start).total_seconds()
+    assert overbill == read_timeout + retry

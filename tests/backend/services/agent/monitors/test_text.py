@@ -9,7 +9,9 @@ from datetime import timedelta
 from typing import TYPE_CHECKING, Any
 
 import pytest
-from sqlalchemy import func, select
+from sqlalchemy import event, func, select
+from sqlalchemy.orm import ORMExecuteState
+from sqlalchemy.orm import Session as OrmSession
 
 from tests.backend.services.agent.monitors.helpers import _fired_run_monitor, _monitor
 
@@ -18,6 +20,7 @@ if TYPE_CHECKING:
 
 
 from pypsa_app.backend import jobs as jobs_module
+from pypsa_app.backend.database import new_session
 from pypsa_app.backend.models import (
     AgentMessage,
     AgentMonitor,
@@ -29,11 +32,13 @@ from pypsa_app.backend.models import (
     RunJob,
     RunJobStatus,
     RunStatus,
+    StudyRun,
     utcnow,
 )
 from pypsa_app.backend.services import runtime_settings
 from pypsa_app.backend.services.agent import monitors as monitors_module
 from pypsa_app.backend.services.agent import outcomes as outcomes_module
+from pypsa_app.backend.services.agent import resume as resume_module
 from pypsa_app.backend.services.agent.monitors import clear_monitor
 from pypsa_app.backend.services.agent.session_log import (
     MemorySessionLog,
@@ -456,6 +461,223 @@ async def test_a_study_run_row_without_a_verdict_stays_armed_past_the_deadline(
     assert monitor.outcome is None
 
 
+# --- a rewritten verdict re-wakes a fired monitor -----------------------------
+
+
+def _fired_on_provisional(db: Session) -> tuple[AgentMonitor, Any, Any]:
+    """A monitor fired and delivered on a provisional infra-error verdict."""
+    user = add_user(db)
+    project = add_project(db, user)
+    session = add_session(db, user, project)
+    run = add_run(
+        db,
+        project=project,
+        status=RunStatus.COMPLETED,
+        study_id=study_for(db, session).id,
+    )
+    row = add_study_run(db, session, run, verdict="infra-error")
+    monitor = arm_run(db, session, run)
+    return monitor, row, session
+
+
+def _deliver(db: Session, monitor: AgentMonitor) -> None:
+    monitor.delivered_message_id = uuid.uuid4()
+    db.query(Job).delete()
+    db.commit()
+
+
+async def test_a_rewritten_verdict_fires_a_delivered_monitor_again(
+    db: Session,
+) -> None:
+    monitor, row, session = _fired_on_provisional(db)
+    await evaluate_monitors(MemorySessionLog())
+    db.refresh(monitor)
+    assert monitor.state == MonitorState.FIRED
+    _deliver(db, monitor)
+
+    row.verdict = "pass"
+    row.settled_at = utcnow() + timedelta(seconds=1)
+    db.commit()
+    await evaluate_monitors(MemorySessionLog())
+
+    db.refresh(monitor)
+    assert monitor.state == MonitorState.FIRED
+    assert monitor.delivered_message_id is None
+    assert monitor.outcome["corrected"] is True
+    assert jobs_module.open_job(db, "delivery", session.id) is not None
+    text = outcomes_module.outcome_text(db, monitor)
+    assert text.startswith(f"The bundle verdict of run {monitor.subject_id} changed")
+    assert "Bundle verdict: pass" in text
+
+
+async def test_a_second_rewrite_before_delivery_keeps_the_correction(
+    db: Session,
+) -> None:
+    monitor, row, _ = _fired_on_provisional(db)
+    await evaluate_monitors(MemorySessionLog())
+    db.refresh(monitor)
+    _deliver(db, monitor)
+    row.verdict = "fail"
+    row.settled_at = utcnow() + timedelta(seconds=1)
+    db.commit()
+    await evaluate_monitors(MemorySessionLog())
+    db.refresh(monitor)
+    assert monitor.delivered_message_id is None
+
+    row.verdict = "pass"
+    row.settled_at = utcnow() + timedelta(seconds=2)
+    db.commit()
+    await evaluate_monitors(MemorySessionLog())
+
+    db.refresh(monitor)
+    assert monitor.state == MonitorState.FIRED
+    assert monitor.outcome["corrected"] is True
+    assert "Bundle verdict: pass" in outcomes_module.outcome_text(db, monitor)
+
+
+async def test_an_unchanged_verdict_fires_a_monitor_once(db: Session) -> None:
+    monitor, _, session = _fired_on_provisional(db)
+    await evaluate_monitors(MemorySessionLog())
+    db.refresh(monitor)
+    _deliver(db, monitor)
+
+    await evaluate_monitors(MemorySessionLog())
+
+    db.refresh(monitor)
+    assert monitor.state == MonitorState.FIRED
+    assert monitor.delivered_message_id is not None
+    assert jobs_module.open_job(db, "delivery", session.id) is None
+
+
+async def test_a_rewritten_verdict_leaves_the_wake_to_an_armed_twin(
+    db: Session,
+) -> None:
+    monitor, row, session = _fired_on_provisional(db)
+    await evaluate_monitors(MemorySessionLog())
+    db.refresh(monitor)
+    _deliver(db, monitor)
+    twin = arm_run(db, session, db.get(Run, monitor.subject_id))
+    row.verdict = "pass"
+    row.settled_at = utcnow() + timedelta(seconds=1)
+    db.commit()
+
+    await evaluate_monitors(MemorySessionLog())
+    await evaluate_monitors(MemorySessionLog())
+
+    db.refresh(monitor)
+    db.refresh(twin)
+    assert twin.id != monitor.id
+    assert twin.state == MonitorState.FIRED
+    assert monitor.state == MonitorState.FIRED
+    assert monitor.delivered_message_id is not None
+    assert "replaces the earlier one" in outcomes_module.outcome_text(db, twin)
+
+
+async def test_a_monitor_armed_after_the_correction_went_out_is_unmarked(
+    db: Session,
+) -> None:
+    first, row, session = _fired_on_provisional(db)
+    await evaluate_monitors(MemorySessionLog())
+    db.refresh(first)
+    _deliver(db, first)
+    second = arm_run(db, session, db.get(Run, first.subject_id))
+    await evaluate_monitors(MemorySessionLog())
+    db.refresh(second)
+    _deliver(db, second)
+    row.verdict = "pass"
+    row.settled_at = utcnow() + timedelta(seconds=1)
+    db.commit()
+    await evaluate_monitors(MemorySessionLog())
+    db.refresh(second)
+    assert second.outcome["corrected"] is True
+    _deliver(db, second)
+
+    late = arm_run(db, session, db.get(Run, first.subject_id))
+    await evaluate_monitors(MemorySessionLog())
+
+    db.refresh(late)
+    assert late.state == MonitorState.FIRED
+    assert not late.outcome.get("corrected")
+
+
+async def test_a_correction_stamped_before_the_sweep_clock_rearms(
+    db: Session,
+) -> None:
+    monitor, row, _ = _fired_on_provisional(db)
+    provisional = utcnow() - timedelta(seconds=10)
+    row.settled_at = provisional
+    db.commit()
+    await evaluate_monitors(MemorySessionLog())
+    db.refresh(monitor)
+    assert monitor.state == MonitorState.FIRED
+    _deliver(db, monitor)
+
+    # Settlement stamped the verdict before the firing sweep's clock but committed
+    # it only after that sweep read the old one.
+    row.verdict = "pass"
+    row.settled_at = provisional + timedelta(milliseconds=1)
+    db.commit()
+    await evaluate_monitors(MemorySessionLog())
+
+    db.refresh(monitor)
+    assert monitor.delivered_message_id is None
+
+
+async def test_a_delivery_read_before_a_rewrite_leaves_the_corrected_wake(
+    db: Session,
+) -> None:
+    monitor, row, session = _fired_on_provisional(db)
+    await evaluate_monitors(MemorySessionLog())
+    db.refresh(monitor)
+
+    with new_session() as stale:
+        wakes = monitors_module.pending_wakes(stale, session.id)
+        assert [m.id for m in wakes.settled] == [monitor.id]
+        # The provisional wake goes out elsewhere, then the rewrite fires the row
+        # again before the stale delivery stamps.
+        _deliver(db, monitor)
+        row.verdict = "pass"
+        row.settled_at = utcnow() + timedelta(seconds=1)
+        db.commit()
+        await evaluate_monitors(MemorySessionLog())
+        db.refresh(monitor)
+        assert monitor.state == MonitorState.FIRED
+        assert monitor.delivered_message_id is None
+
+        won, notes = resume_module._stamp_and_note(
+            stale, wakes.settled, wakes.early, uuid.uuid4()
+        )
+        stale.commit()
+
+    db.refresh(monitor)
+    assert (won, notes) == ([], [])
+    assert monitor.delivered_message_id is None
+
+
+async def test_a_rewrite_rearms_one_of_two_fired_siblings(db: Session) -> None:
+    first, row, session = _fired_on_provisional(db)
+    await evaluate_monitors(MemorySessionLog())
+    db.refresh(first)
+    _deliver(db, first)
+    second = arm_run(db, session, db.get(Run, first.subject_id))
+    await evaluate_monitors(MemorySessionLog())
+    db.refresh(second)
+    assert second.state == MonitorState.FIRED
+    _deliver(db, second)
+
+    row.verdict = "pass"
+    row.settled_at = utcnow() + timedelta(seconds=1)
+    db.commit()
+    await evaluate_monitors(MemorySessionLog())
+    await evaluate_monitors(MemorySessionLog())
+
+    db.refresh(first)
+    db.refresh(second)
+    assert first.delivered_message_id is not None
+    assert second.delivered_message_id is None
+    assert second.outcome["corrected"] is True
+
+
 # --- early wake on the first failed job ------------------------------------
 
 
@@ -718,3 +940,196 @@ def test_clear_monitor_settles_to_cleared_with_json_safe_outcome() -> None:
     assert monitor.state == MonitorState.CLEARED
     assert isinstance(monitor.outcome["id"], str)
     assert monitor.settled_at == now
+
+
+async def test_a_rewrite_rendered_before_the_sweep_is_evaluated_again(
+    db: Session,
+) -> None:
+    monitor, row, session = _fired_on_provisional(db)
+    await evaluate_monitors(MemorySessionLog())
+    db.refresh(monitor)
+    assert monitor.state == MonitorState.FIRED
+    # The rewrite commits before the pending wake is delivered.
+    row.verdict = "pass"
+    row.settled_at = utcnow() + timedelta(seconds=1)
+    db.commit()
+
+    wakes = monitors_module.pending_wakes(db, session.id)
+    won, notes = resume_module._stamp_and_note(
+        db, wakes.settled, wakes.early, uuid.uuid4()
+    )
+    db.commit()
+    assert [m.id for m in won] == [monitor.id]
+    assert "Bundle verdict: pass" in notes[0]
+
+    # Delivery keeps the evaluated watermark, so the sweep re-evaluates the pass.
+    await evaluate_monitors(MemorySessionLog())
+    db.refresh(monitor)
+    assert monitor.state == MonitorState.FIRED
+    assert monitor.delivered_message_id is None, (
+        "the pass the delivery rendered is never evaluated: "
+        f"watermark={monitor.settled_at}, verdict_at={row.settled_at}"
+    )
+    assert monitor.settled_at == row.settled_at
+
+
+async def test_a_rewrite_landing_after_the_rearm_scan_marks_the_armed_twin(
+    db: Session,
+) -> None:
+    first, row, session = _fired_on_provisional(db)
+    await evaluate_monitors(MemorySessionLog())
+    db.refresh(first)
+    _deliver(db, first)
+    second = arm_run(db, session, db.get(Run, first.subject_id))
+    run_id = row.run_id
+    later = utcnow() + timedelta(seconds=1)
+    scanned: list[bool] = []
+    settled: list[bool] = []
+
+    def settle_after_scan(state: ORMExecuteState) -> None:
+        # Settlement commits after the re-arm scan, before the twin reads the verdict.
+        if settled or state.session is db or not state.is_select:
+            return
+        if not scanned:
+            if "JOIN study_runs" in str(state.statement):
+                scanned.append(True)
+            return
+        settled.append(True)
+        live = state.session.get(StudyRun, run_id)
+        live.verdict = "pass"
+        live.settled_at = later
+
+    event.listen(OrmSession, "do_orm_execute", settle_after_scan)
+    try:
+        await evaluate_monitors(MemorySessionLog())
+    finally:
+        event.remove(OrmSession, "do_orm_execute", settle_after_scan)
+    assert settled, "the evaluator never read past the re-arm scan"
+    await evaluate_monitors(MemorySessionLog())
+
+    db.refresh(second)
+    assert second.state == MonitorState.FIRED
+    assert second.delivered_message_id is None
+    assert (second.outcome or {}).get("corrected") is True, second.outcome
+
+
+async def test_an_expired_delivered_sibling_does_not_mark_a_first_verdict(
+    db: Session,
+) -> None:
+    monitor, row, session = _fired_on_provisional(db)
+    expired = AgentMonitor(
+        id=uuid.uuid4(),
+        session_id=session.id,
+        subject_id=monitor.subject_id,
+        kind=MonitorKind.RUN,
+        name="w",
+        message="watching",
+        state=MonitorState.EXPIRED,
+        outcome={"expired": True, "status": "RUNNING"},
+        settled_at=row.settled_at - timedelta(minutes=1),
+        delivered_message_id=uuid.uuid4(),
+    )
+    db.add(expired)
+    db.commit()
+
+    await evaluate_monitors(MemorySessionLog())
+
+    db.refresh(monitor)
+    assert monitor.state == MonitorState.FIRED
+    assert not monitor.outcome.get("corrected"), monitor.outcome
+
+
+async def test_a_rewrite_before_a_fired_sibling_delivers_keeps_the_notice(
+    db: Session,
+) -> None:
+    first, row, session = _fired_on_provisional(db)
+    await evaluate_monitors(MemorySessionLog())
+    db.refresh(first)
+    _deliver(db, first)
+    second = arm_run(db, session, db.get(Run, first.subject_id))
+    await evaluate_monitors(MemorySessionLog())
+    db.refresh(second)
+    assert second.state == MonitorState.FIRED
+    assert not (second.outcome or {}).get("corrected")
+    # The verdict is rewritten before the second wake is delivered.
+    row.verdict = "pass"
+    row.settled_at = utcnow() + timedelta(seconds=1)
+    db.commit()
+
+    wakes = monitors_module.pending_wakes(db, session.id)
+    _, notes = resume_module._stamp_and_note(
+        db, wakes.settled, wakes.early, uuid.uuid4()
+    )
+    db.commit()
+    await evaluate_monitors(MemorySessionLog())
+    db.refresh(first)
+    db.refresh(second)
+    later = [n for n in notes if "Bundle verdict: pass" in n]
+    # The sweep re-wakes one sibling on the pass, marked as a replacement.
+    renotified = [
+        m
+        for m in (first, second)
+        if m.state == MonitorState.FIRED
+        and m.delivered_message_id is None
+        and (m.outcome or {}).get("corrected")
+    ]
+    assert renotified or any("replaces the earlier one" in n for n in later), (
+        f"pass replaced a delivered infra-error without the notice: notes={notes}, "
+        f"first={first.state}/{first.delivered_message_id}, "
+        f"second={second.state}/{second.delivered_message_id}/{second.outcome}"
+    )
+
+
+async def test_a_stamp_on_a_rewritten_verdict_keeps_the_rewrite_pending(
+    db: Session,
+) -> None:
+    monitor, row, session = _fired_on_provisional(db)
+    await evaluate_monitors(MemorySessionLog())
+    db.refresh(monitor)
+    row.verdict = "pass"
+    row.settled_at = utcnow() + timedelta(seconds=1)
+    db.commit()
+
+    wakes = monitors_module.pending_wakes(db, session.id)
+    resume_module._stamp_and_note(db, wakes.settled, wakes.early, uuid.uuid4())
+    db.commit()
+    # The stamp keeps the watermark it read, so the sweep wakes the session on
+    # the pass even when the note above degraded to a pointer line.
+    await evaluate_monitors(MemorySessionLog())
+    db.refresh(monitor)
+    assert monitor.delivered_message_id is None, (
+        "the pass behind a stamped wake is never announced: "
+        f"watermark={monitor.settled_at}, verdict_at={row.settled_at}"
+    )
+    assert monitor.state == MonitorState.FIRED
+
+
+def test_an_early_pointer_line_drops_the_correction_notice() -> None:
+    monitor = AgentMonitor(
+        id=uuid.uuid4(),
+        kind=MonitorKind.RUN,
+        name="r",
+        subject_id=uuid.uuid4(),
+        outcome={"corrected": True},
+    )
+    assert "call get_run_status" in resume_module._pointer(monitor, early=False)
+    assert "replaces" not in resume_module._pointer(monitor, early=True)
+
+
+async def test_a_pointer_on_an_evaluated_correction_keeps_the_notice(
+    db: Session,
+) -> None:
+    monitor, row, _ = _fired_on_provisional(db)
+    await evaluate_monitors(MemorySessionLog())
+    db.refresh(monitor)
+    _deliver(db, monitor)
+    row.verdict = "pass"
+    row.settled_at = utcnow() + timedelta(seconds=1)
+    db.commit()
+    await evaluate_monitors(MemorySessionLog())
+    db.refresh(monitor)
+    assert monitor.outcome["corrected"] is True
+
+    pointer = resume_module._pointer(monitor, early=False)
+    assert "call get_run_status" in pointer
+    assert "replaces the earlier one" in pointer, pointer

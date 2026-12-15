@@ -10,7 +10,9 @@ The Mode column reads `both`, `server` or `local` for the app's own settings, th
 |----------|-------------|---------|------|----------|
 | `MODE` | Deployment mode. local is single-user on SQLite, server is multi-user on PostgreSQL. | `local` | both | boot |
 | `UPSTREAM_URL` | URL of the hosted pypsa-app instance this local install consumes services from (today: shared content store reads). | `` | local | live |
-| `BASE_URL` | Publicly accessible URL of the application | `http://localhost:5173` | server | live |
+| `BASE_URL` | Publicly accessible URL of the application. Required in server mode, optional in local mode. | - | both | boot |
+| `STORE_URL` | URL a run's store plugin reaches the app at, when it differs from BASE_URL, such as a loopback port forwarded to the api inside the deployment's network. Defaults to BASE_URL; the shipped compose file defaults it to the api's loopback port, which the slurm fixture forwards, so set it to an https URL a remote cluster reaches. | - | server | boot |
+| `APP_PORT` | Port the CLI serves the app on, set by `--port`. Local mode derives the allowed app origins and the file host port from it. | - | both | boot |
 | `BIND_HOST` | Host the CLI bound to, set by `--host`. Local mode also accepts requests addressed to it, unless it is a wildcard. | - | local | boot |
 | `DATA_DIR` | File storage directory to store application data and network files | - | both | boot |
 | `PROJECTS_ROOT` | Root directory for project workdirs. Defaults to a directory inside data_dir. | - | server | live |
@@ -22,6 +24,19 @@ The Mode column reads `both`, `server` or `local` for the app's own settings, th
 | `KNOWLEDGE_DIR` | Registry root (holding `general/` and `models/`) to read the assistant's knowledge base from instead of the bundled one, e.g. from a checkout. Read in place, cards are re-read on every call. | - | both | live |
 | `CORS_ORIGINS` | Comma-separated list of allowed CORS origins for the separate frontend | `http://localhost:5173,http://localhost:5174` | server | restart |
 
+## File host
+
+| Variable | Description | Default | Mode | Editable |
+|----------|-------------|---------|------|----------|
+| `FILE_HOST_URL` | Public URL of the file host, which serves project files from its own site. Subdomains of its host carry one piece of content each. Required in server mode, where it must be https (http only for a loopback host) and sit on another registrable domain than BASE_URL. | - | both | boot |
+| `FILE_HOST_PORT` | Port the file host listens on inside the api process. Defaults to 8001 in server mode and to the app port plus one in local mode. | - | both | boot |
+| `FILE_HOST_KEYS` | Link signing keys as a JSON list of {kid, secret} objects. The first key signs, all of them verify, so a rotation lists the new key first. Required in server mode, where each secret needs at least 32 characters and may not be a placeholder: generate one with python -c 'import secrets; print(secrets.token_urlsafe(32))'. Local mode without keys signs with a random key per process. | - | both | boot |
+| `FILE_LINK_INLINE_TTL` | Lifetime in seconds of inline and text file links | `300` | both | restart |
+| `FILE_LINK_DOWNLOAD_TTL` | Lifetime in seconds of download and zip file links | `3600` | both | restart |
+| `FILE_LINK_ZIP_MAX_ENTRIES` | Most files a folder zip link may hold, since one cached manifest lists them all | `50000` | both | restart |
+| `FILE_HOST_CODE_HOSTS` | Hosts a served HTML page may load scripts and styles from, as a JSON list | - | both | restart |
+| `FILE_HOST_DATA_HOSTS` | Hosts a served HTML page may fetch data and images from, as a JSON list | - | both | restart |
+
 ## Observability
 
 | Variable | Description | Default | Mode | Editable |
@@ -31,7 +46,7 @@ The Mode column reads `both`, `server` or `local` for the app's own settings, th
 | `SENTRY_ENVIRONMENT` | Sentry environment tag. | `production` | server | boot |
 | `TELEMETRY_LEVEL` | What assistant tracing exports. off exports nothing, whatever the OTEL endpoint says. metadata exports span names, timings, token counts, tool names and salted user and project hashes, no prompt, tool argument, tool result or message content. content also exports that content, for an instance whose users have been told. Any level other than off needs TELEMETRY_SALT. | `off` | both | boot |
 | `TELEMETRY_SALT` | Per-instance secret that keys the user and project id hashes in exported traces. Required when TELEMETRY_LEVEL is not off. | - | both | boot |
-| `FEEDBACK_SINK` | URL of the console feedback route the Send feedback dialog relays to. Local mode defaults to the public console; server mode has no default. Empty turns feedback off. | `https://testbench.pypsa.org/api/feedback` (local), `None` (server) | both | boot |
+| `FEEDBACK_SINK` | URL of the console feedback route the Send feedback dialog relays to. Local mode defaults to the public feedback endpoint; server mode has no default. Empty turns feedback off. | `https://feedback.pypsa.org/api/feedback` (local), `None` (server) | both | boot |
 | `FEEDBACK_SINK_TOKEN` | Bearer token sent to the feedback sink. Falls back to the Authorization entry of OTEL_EXPORTER_OTLP_HEADERS when FEEDBACK_SINK is set explicitly. | - | both | boot |
 
 ## Database
@@ -108,6 +123,7 @@ The Mode column reads `both`, `server` or `local` for the app's own settings, th
 | Variable | Description | Default | Mode | Editable |
 |----------|-------------|---------|------|----------|
 | `EXEC_RUNTIME` | The runtime the exec host runs jobs and tool calls under, which this app expects it to report: 'disabled' refuses runs and tool calls, 'unsafe-process' runs them unconfined on the exec host, 'microvm' runs each in an ephemeral microVM. Local mode always resolves to 'unsafe-process' (see resolved_exec_runtime). | `disabled` | server | restart |
+| `RUNS_LOCAL_ENABLED` | Offer the exec-host as a run backend. Off keeps tool calls and dry runs on it but sends every run to a backends-file backend. | `true` | server | restart |
 | `EXEC_HOST_URL` | Base URL of the exec host that runs jobs and tool calls. Required in server mode when EXEC_RUNTIME is not 'disabled'. | - | server | restart |
 | `EXEC_HOST_SECRET` | Bearer secret the exec host requires; shared with it. Required whenever EXEC_HOST_URL is set. | - | server | restart |
 
@@ -182,7 +198,7 @@ The Mode column reads `both`, `server` or `local` for the app's own settings, th
 | `VM_INSTALL_ROOTFS_MIB` | Root filesystem size in MiB for each environment install VM. | `2048` | vm | - |
 | `VM_INSTALL_TIMEOUT` | Seconds an environment install may take. Callers waiting on another install give up 60 seconds after this. | `1800` | vm | - |
 | `VM_DOWNLOAD_CACHE_DIR` | Absolute path to Snakemake's shared download cache, mounted into every VM. | - | vm | - |
-| `VM_STORE_DIR` | Absolute path to the run-files store volume: the content store and the shared output cache's tier root under `tier/`, the root the tool VM sees a per-project view of beside the legacy Snakemake cache. Required under `EXEC_RUNTIME=microvm`, the exec host refuses to start without it. | - | vm | - |
+| `VM_STORE_DIR` | Absolute path to the run-files store volume: the content store and the shared output cache's tier root under `tier/`, the root the tool VM sees a per-project view of. Required, the exec host refuses to start without it. | - | vm | - |
 | `VM_CACHE_QUOTA_MIB` | Quota in MiB for a VM's shared cache bind mounts. | `512000` | vm | - |
 | `VM_WORKDIR_QUOTA_MIB` | Quota in MiB for a VM's workdir bind mount. | `204800` | vm | - |
 | `VM_TOOL_CPUS` | vCPUs allotted to each tool-call VM. | `2` | vm | - |

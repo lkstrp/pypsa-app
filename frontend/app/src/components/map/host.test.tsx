@@ -11,6 +11,7 @@ import { Activity, type ReactElement } from "react"
 import { act, render } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { useMapHost, type MapHost } from "./host"
+import { liveMaps } from "./registry"
 import type { Bounds } from "./scene"
 
 const fake = vi.hoisted(() => {
@@ -260,6 +261,13 @@ describe("useMapHost failure", () => {
     const host = hostLog.at(-1)!
     expect(host.failure).toBeNull()
     expect(host.ready).toBe(true)
+  })
+
+  it("registers the built map as live until it unmounts", () => {
+    const { unmount } = render(<Probe />)
+    expect(liveMaps()).toHaveLength(1)
+    unmount()
+    expect(liveMaps()).toHaveLength(0)
   })
 })
 

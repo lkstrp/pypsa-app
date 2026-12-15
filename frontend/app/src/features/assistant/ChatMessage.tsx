@@ -98,7 +98,7 @@ export const ChatMessage = memo(function ChatMessage({
     return (
       <Message from="user">
         <div className="group flex max-w-80p flex-col items-end gap-1">
-          {answers.length > 0 && <AnswerCards answers={answers} hasText={text.trim() !== ""} />}
+          {answers.length > 0 && <AnswerCards answers={answers} />}
           {text && (
             <MessageContent className="max-w-full whitespace-pre-wrap">{text}</MessageContent>
           )}

@@ -2,6 +2,7 @@
 
 import uuid
 
+import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
@@ -14,7 +15,6 @@ from pypsa_app.backend.models import (
     UserStatus,
 )
 from pypsa_app.backend.services.runs import storage
-from pypsa_app.backend.workdir.paths import project_dir
 from tests.backend.api.routes.runs.helpers import add_run
 from tests.support.users import (
     add_member,
@@ -53,9 +53,6 @@ def test_viewer_reads_run_jobs_config_logs_and_outputs(
     run.config_snapshot = "run:\n  name: test\n"
     db.commit()
     storage.append_console(run.id, "line one\n")
-    output_path = project_dir(project) / "results" / "out.csv"
-    output_path.parent.mkdir(parents=True, exist_ok=True)
-    output_path.write_text("a,b\n1,2\n")
     viewer = add_user(db)
     add_member(db, project, viewer, ProjectRole.VIEWER)
     authenticate_as(app, viewer)
@@ -66,7 +63,6 @@ def test_viewer_reads_run_jobs_config_logs_and_outputs(
     assert client.get(f"/runs/{run.id}/jobs").status_code == 200
     assert client.get(f"/runs/{run.id}/config").status_code == 200
     assert logs.status_code == 200
-    assert client.get(f"/runs/{run.id}/outputs/results/out.csv").status_code == 200
 
 
 def test_viewer_is_403_on_cancel(app: FastAPI, db: Session) -> None:
@@ -173,6 +169,30 @@ def test_anonymous_gets_401(app: FastAPI, db: Session) -> None:
 
     assert client.get("/runs/").status_code == 401
     assert client.get(f"/runs/{run.id}").status_code == 401
+
+
+@pytest.mark.parametrize("output_format", [None, "text", "json"])
+def test_run_logs_for_an_anonymous_caller_are_401(
+    app: FastAPI, db: Session, output_format: str | None
+) -> None:
+    run = add_run(db, add_project(db, admin_user(db)), status=RunStatus.RUNNING)
+    anonymous(app)
+    params = {"format": output_format} if output_format else {}
+
+    res = TestClient(app).get(f"/runs/{run.id}/logs", params=params)
+
+    assert res.status_code == 401
+
+
+@pytest.mark.parametrize("output_format", [None, "text", "json"])
+def test_run_logs_of_an_unknown_run_are_404(
+    app: FastAPI, output_format: str | None
+) -> None:
+    params = {"format": output_format} if output_format else {}
+
+    res = TestClient(app).get(f"/runs/{uuid.uuid4()}/logs", params=params)
+
+    assert res.status_code == 404
 
 
 def test_pending_user_gets_403(app: FastAPI, db: Session) -> None:

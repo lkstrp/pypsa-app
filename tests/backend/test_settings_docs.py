@@ -1,7 +1,7 @@
 """The generated .env.example boots the server mode it declares.
 
 Functions are imported straight from tools.generate_settings_docs, the same
-way tests/backend/test_new_migration.py imports tools.new_migration.
+way tests/backend/test_regenerate_migration.py imports tools.regenerate_migration.
 No subprocess, so a red assertion points at the generator, not a script exit
 code.
 """
@@ -50,6 +50,10 @@ def test_generated_env_boots_the_server_mode_it_declares(
     for key in list(os.environ):
         if key.lower() in Settings.model_fields:
             monkeypatch.delenv(key)
+    # The one value the example leaves commented: the operator generates it.
+    monkeypatch.setenv(
+        "FILE_HOST_KEYS", '[{"kid": "k1", "secret": "' + "s" * 32 + '"}]'
+    )
 
     env_path = tmp_path / ".env.example"
     env_path.write_text(generate_env())

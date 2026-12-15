@@ -11,13 +11,14 @@ from recordstats import (
     FlatRecordRequired,
     RecordReadError,
     RecordStatsError,
-    StaleRecordError,
     StatisticsQueryError,
 )
 
 __all__ = [
     "KINDS",
     "RECORDSTATS_STATUS",
+    "BadGatewayError",
+    "BlobCorruptError",
     "BudgetExhaustedError",
     "ConflictError",
     "DomainError",
@@ -28,6 +29,7 @@ __all__ = [
     "PayloadTooLargeError",
     "PaymentRequiredError",
     "PublishPendingError",
+    "RunVersionGoneError",
     "TooManyRequestsError",
     "UnauthenticatedError",
     "UnavailableError",
@@ -56,6 +58,8 @@ class ErrorCode(StrEnum):
     PUBLISH_PENDING = "publish_pending"
     BUDGET_EXHAUSTED = "budget_exhausted"
     BLOB_GONE = "blob_gone"
+    BLOB_CORRUPT = "blob_corrupt"
+    RUN_VERSION_GONE = "run_version_gone"
 
 
 class DomainError(Exception):
@@ -160,6 +164,12 @@ class UnavailableError(DomainError):
     status_code = 503
 
 
+class BadGatewayError(DomainError):
+    """A store the request reads from answered with broken data."""
+
+    status_code = 502
+
+
 KINDS: tuple[type[DomainError], ...] = (
     UnauthenticatedError,
     ForbiddenError,
@@ -171,6 +181,7 @@ KINDS: tuple[type[DomainError], ...] = (
     UnprocessableError,
     TooManyRequestsError,
     UnavailableError,
+    BadGatewayError,
 )
 
 
@@ -178,6 +189,32 @@ class BudgetExhaustedError(PaymentRequiredError):
     """A hard-limit wallet has no credit left."""
 
     code = ErrorCode.BUDGET_EXHAUSTED
+
+
+class RunVersionGoneError(NotFoundError):
+    """A run's files are gone: its snapshot version no longer exists."""
+
+    code = ErrorCode.RUN_VERSION_GONE
+
+    def __init__(self, detail: str, run_id: uuid.UUID) -> None:
+        super().__init__(detail)
+        self.run_id = run_id
+
+    def extras(self) -> dict[str, Any]:
+        return {"run_id": str(self.run_id)}
+
+
+class BlobCorruptError(BadGatewayError):
+    """Stored bytes do not hash to their digest."""
+
+    code = ErrorCode.BLOB_CORRUPT
+
+    def __init__(self, detail: str, digest: str) -> None:
+        super().__init__(detail)
+        self.digest = digest
+
+    def extras(self) -> dict[str, Any]:
+        return {"digest": self.digest}
 
 
 class PublishPendingError(ConflictError):
@@ -199,7 +236,6 @@ RECORDSTATS_STATUS: dict[type[RecordStatsError], int] = {
     StatisticsQueryError: 422,
     CorruptRecordError: 422,
     RecordReadError: 422,
-    StaleRecordError: 409,
     ComponentNotFoundError: 404,
     AttributeNotFoundError: 404,
     FlatRecordRequired: 422,

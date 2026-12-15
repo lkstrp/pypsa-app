@@ -85,12 +85,17 @@ export const projectNetworksQuery = (projectId: string | undefined) =>
   })
 
 /** A project's networks, one entry per record or pending source file. Polls while any entry converts. */
-export function useProjectNetworks(projectId: string | undefined, opts?: ReadOptions) {
+export function useProjectNetworks(
+  projectId: string | undefined,
+  { refetchInterval: interval, ...opts }: ReadOptions & { refetchInterval?: number } = {},
+) {
   const query = projectNetworksQuery(projectId)
   return useQuery({
     ...query,
     refetchInterval: (q) =>
-      q.state.data?.data.some((n) => n.state === "converting") ? CONVERTING_POLL_MS : false,
+      q.state.data?.data.some((n) => n.state === "converting")
+        ? CONVERTING_POLL_MS
+        : (interval ?? false),
     ...gated(query, opts),
   })
 }

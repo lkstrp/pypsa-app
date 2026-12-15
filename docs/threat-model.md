@@ -99,6 +99,45 @@ linear or has a bound that is checked before it allocates, and a request over a 
 A viewer's own browser tab gets linear algorithms and a depth cap but no budget. Local mode is
 single-user and accepted as is.
 
+## Project files
+
+A project's files are user content, and some of it is HTML or SVG that runs script. The app
+origin never serves it. The api authorizes a request, resolves the path to a blob or a workdir
+file, and answers with a signed link to the file host: a second ASGI app on its own port in the
+api process, on another registrable domain than the app (`FILE_HOST_URL`). Every piece of content
+gets its own subdomain, named from its digest, so one file cannot read another's storage, and none
+of it shares a cookie or an origin with the app.
+
+A link is `<kid>.<payload>.<HMAC-SHA256>` in the URL path, never the query, so a referrer or a log
+line of the page it opens on does not carry it. It names the content, the display mode and an
+expiry. The file host checks the expiry once, when a request starts, and holds no session: a link
+is the whole grant, and a link a user shares works until it expires. The expiry is rounded up to
+a half-lifetime window, which keeps a link stable for caching, so it lives between 1x and 1.5x its
+TTL: up to about 450 s for `inline` and `text` and 5400 s for `download` and `zip` at the defaults
+(`FILE_LINK_INLINE_TTL`, `FILE_LINK_DOWNLOAD_TTL`). Rotate `FILE_HOST_KEYS` to revoke every link at
+once.
+
+The file host decides what a response claims to be from the detected bytes, never from the
+extension, the filename or the link: an `inline` link shows PNG, JPEG, GIF and WebP as images, and
+an HTML page only when it is loaded in an iframe and is under 32 MiB, under a CSP that sandboxes
+it without popups, forms or top-level navigation. A `text` link is `text/plain`, and everything
+else, SVG included, is an octet-stream attachment. Every response carries
+`X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer` and CORS for the app origin
+without credentials. A blob is checked against its known digest and answers `blob_corrupt` on a
+mismatch found before the headers go out: a blob already in the local tier, one that fits in the
+first peek, or any blob read through a Range request, which pulls and checks it whole first. A
+larger blob only the bucket holds streams as it is pulled, with the final piece withheld until the
+digest checks, so a mismatch cuts the response short of its `Content-Length` instead. No client
+completes such a transfer, but one that acts on bytes as they arrive may have read an unverified
+prefix. A workdir file with no known digest is served as is, and its subdomain is derived from
+its path, inode, size and mtime.
+
+Minting does not read content. The listing, the batch links route and the redirect route only
+`stat`, and a path that leaves the workdir or names a dot segment is refused before any lookup.
+
+The api still serves two kinds of bytes itself, and both carry `nosniff`: the text and JSON forms
+of a run's log (`text/plain`, never rendered) and a network export (an attachment).
+
 ## Server egress for chart maps
 
 The api process fetches vector tiles from `osm_tiles_url` (OpenFreeMap by default) to draw the context

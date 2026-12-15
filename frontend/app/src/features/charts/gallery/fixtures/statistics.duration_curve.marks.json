@@ -134,6 +134,9 @@
   "points": 10,
   "series": null,
   "series_count": 1,
+  "series_names": [
+   "total"
+  ],
   "unit": "currency / MWh",
   "x": "step"
  },

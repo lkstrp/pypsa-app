@@ -67,8 +67,9 @@ def capture_config_snapshot(
     """Snapshot the config the run launches with, preferring the local tree.
 
     If the configfile already exists in the project's checkout, that is the tree
-    that actually runs, so snapshot it. Otherwise fall back to the remote fetch.
-    Any failure returns None and never breaks run creation.
+    that actually runs, so snapshot it, and an undecodable one snapshots to None.
+    Only a missing file falls back to the remote fetch. Any failure returns None and
+    never breaks run creation.
     """
     if configfile:
         # The GitHub tree never holds app-dir files, so a miss there skips the fetch.
@@ -80,13 +81,15 @@ def capture_config_snapshot(
                 if not is_study_run_configfile(configfile):
                     return None
                 return app_file.read_text()
-        except (NotFoundError, OSError):
+        except (NotFoundError, OSError, UnicodeError):
             return None
         try:
             local = resolve_workdir_file(project, configfile)
             return local.read_text()
-        except (NotFoundError, ForbiddenError, OSError):
+        except (NotFoundError, FileNotFoundError):
             pass
+        except (ForbiddenError, OSError, UnicodeError):
+            return None
     return fetch_config_snapshot(workflow_url, configfile, ref)
 
 

@@ -20,7 +20,7 @@ import time
 from dataclasses import dataclass
 from functools import partial
 from pathlib import Path, PurePosixPath
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Any, Literal, NoReturn
 
 import yaml
 
@@ -39,7 +39,7 @@ from runner.transports.site_sweep import (
 from runner.transports.ssh import DEFAULT_RUN_TIMEOUT, PROBE_TIMEOUT
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Collection, Iterable
+    from collections.abc import Callable, Collection, Iterable, Sequence
 
     from runner.models import JobCreate, UsageSample
     from runner.transports.site_sweep import SweepReport
@@ -51,11 +51,22 @@ __all__ = [
     "SYSTEM_PROFILE_ROOT",
     "ProfileError",
     "ProfileResources",
+    "PullPlan",
     "SlurmSshTransport",
     "parse_profile_resources",
+    "pull_plan",
 ]
 
 logger = logging.getLogger(__name__)
+
+# `terminate`'s readback: rounds of `squeue` + `scancel`, seconds apart.
+_CANCEL_READBACKS = 10
+_CANCEL_READBACK_INTERVAL = 1
+_SQUEUE_FAILED_EXIT = 3
+# A soft terminate's one queue read, well inside ShellBackend's 5 s soft budget;
+# a timed-out read fails like any other and leaves the stop to the KILL.
+_SOFT_SQUEUE_TIMEOUT = 2
+_CANCEL_UNCONFIRMED_EXIT = 4
 
 REASON_PROFILE_MISSING = (
     "Snakemake profile {name!r} not found on {host}: create"
@@ -161,11 +172,87 @@ def parse_profile_resources(text: str) -> ProfileResources:
     return ProfileResources(partition=found["partition"], account=found["account"])
 
 
+_PROPOSAL = "the cluster's proposal.json"
+
+
 def _require_digests(digests: Iterable[str], source: str) -> None:
     """Raise `TransportError` unless every entry is a well-formed digest."""
     if not all(is_digest(d) for d in digests):
         msg = f"{source} names a malformed hash"
         raise TransportError(msg)
+
+
+@dataclass(frozen=True)
+class PullPlan:
+    """What a pull moves: `pull` the hashes the hub fetches, `site_held` the rest.
+
+    `site_held` maps the hash of each blob left on the cluster to its size.
+    """
+
+    pull: frozenset[str]
+    site_held: dict[str, int]
+
+
+def _refuse(what: str) -> NoReturn:
+    """Raise the `TransportError` of a malformed proposal, naming only `what`."""
+    msg = f"{_PROPOSAL} is malformed: {what}"
+    raise TransportError(msg)
+
+
+def _entries(document: dict[str, Any], key: str) -> list[dict[str, Any]]:
+    """The `key` list of the proposal, refused unless it is a list of objects."""
+    entries = document.get(key)
+    if not isinstance(entries, list):
+        _refuse(f"`{key}` is not a list")
+    if not all(isinstance(entry, dict) for entry in entries):
+        _refuse(f"an entry of `{key}` is not an object")
+    return entries
+
+
+def _require_shape(document: Any) -> None:
+    """Refuse a proposal the pull rules cannot read, never echoing its contents."""
+    if not isinstance(document, dict):
+        _refuse("not a JSON object")
+    for row in _entries(document, "files"):
+        for field in ("hash", "path"):
+            if not isinstance(row.get(field), str):
+                _refuse(f"a file row lacks a string `{field}`")
+    for blob in _entries(document, "blobs"):
+        if not isinstance(blob.get("hash"), str):
+            _refuse("a blob lacks a string `hash`")
+        if "size" not in blob:
+            _refuse("a blob lacks its `size`")
+    bundle = document.get("bundle_hash")
+    if bundle and not isinstance(bundle, str):
+        _refuse("`bundle_hash` is not a string")
+
+
+def pull_plan(document: Any, roots: Sequence[str]) -> PullPlan:
+    """The pull of a cluster proposal, `TransportError` when it is malformed.
+
+    `roots` are the cluster-owned roots: a file row under one stays on the cluster.
+    """
+    _require_shape(document)
+    stripped = [r.strip("/") for r in roots]
+    # Every required hash, not only the proposal's blobs: site.propose omits
+    # a hash the base already holds, which a non-retrieved row may still need.
+    pull = {
+        row["hash"]
+        for row in document["files"]
+        if not matches_any(row["path"], stripped)
+    }
+    if document.get("bundle_hash"):
+        pull.add(document["bundle_hash"])
+    blobs = {b["hash"]: b["size"] for b in document["blobs"]}
+    files = {row["hash"] for row in document["files"]}
+    _require_digests(pull | blobs.keys() | files, _PROPOSAL)
+    # Every retrieved row, not only the new ones: the hub never pulls them.
+    if any("size" not in row for row in document["files"] if row["hash"] not in pull):
+        _refuse("a cluster-held file row lacks its `size`")
+    held = {
+        row["hash"]: row["size"] for row in document["files"] if row["hash"] not in pull
+    }
+    return PullPlan(pull=frozenset(pull), site_held=held)
 
 
 def _object_list(hub_tier: Path, digests: Iterable[str], *, push: bool) -> Path | None:
@@ -396,26 +483,119 @@ class SlurmSshTransport(Transport):
     async def terminate(
         self, job_id: str, workdir: str, *, force: bool = False
     ) -> bool:
+        """Signal the run's group, then cancel its allocations until none is left.
+
+        The group is signalled first so it stops submitting. Then a readback
+        loop keeps cancelling the allocations named in the run's recorded job
+        names until a `squeue` read finds none, so a submission still in flight
+        at the first read is cancelled too. A later run in the same mirror
+        records its own names and outlives this cancel. A forced call also
+        waits for the group to be gone; a soft one reads once while the group
+        lives, leaving that wait to the caller's liveness polling.
+
+        Raises `TransportError` when `squeue` fails, after a name-scoped
+        `scancel` of the recorded names (a soft call whose group still lives
+        leaves both to the forced one, as it does a read slower than
+        `_SOFT_SQUEUE_TIMEOUT`), or when allocations, or for a forced call the
+        group, outlive the readback rounds: the cancel cannot be confirmed
+        then.
+        """
+        return await self._readback(
+            job_id, workdir, signal_name="KILL" if force else "TERM"
+        )
+
+    async def confirm_stopped(self, job_id: str, workdir: str) -> None:
+        """Cancel the allocations a gone group left behind, until none is left.
+
+        A soft `terminate`'s one read may predate a submission still in
+        flight, so once the group is gone the queue is read back again.
+        """
+        await self._readback(job_id, workdir, signal_name=None)
+
+    async def _readback(
+        self, job_id: str, workdir: str, *, signal_name: str | None
+    ) -> bool:
+        """`terminate`'s script, signalling the group with `signal_name` first."""
         pid_path = await self._remote(
             str(control.control_file(workdir, job_id, control.PID_FILE))
         )
         runs = await self._slurm_runs(workdir, job_id)
         user = self._user()
-        signal_name = "KILL" if force else "TERM"
-        # Only the allocations this run named: a later run in the same mirror
-        # shares its WorkDir and must outlive a retried stop of this one.
-        result = await self._session.run(
-            f"sort -u {runs} 2>/dev/null | while read -r n; do "
-            f'scancel --user={user} --name="$n"; done; '
-            f"kill -{signal_name} -- -$(cat {shlex.quote(pid_path)}) 2>/dev/null",
-            check=False,
+        force = signal_name == "KILL"
+        signal = (
+            f'[ -n "$pid" ] && kill -{signal_name} -- -"$pid" 2>/dev/null && hit=0; '
+            if signal_name
+            else ""
         )
+        # Only the forced call waits out the group. A soft one runs inside the
+        # backend's cancel budget, so it reads once while the group lives and
+        # leaves the wait to its `is_alive` polls and the forced readback; a
+        # failed read must not keep that caller from escalating to the KILL.
+        group_gone = '[ -z "$live" ] && ' if force else ""
+        soft_stop = '[ -n "$live" ] && break; ' if signal_name == "TERM" else ""
+        bound = f"timeout {_SOFT_SQUEUE_TIMEOUT} " if signal_name == "TERM" else ""
+        # A sent KILL does not prove the group gone: a member in D state outlives it.
+        group_outlived = (
+            '[ -n "$live" ] && { echo process group "$pid" outlived the KILL; '
+            f"exit {_CANCEL_UNCONFIRMED_EXIT}; }}; "
+            if force
+            else ""
+        )
+        result = await self._session.run(
+            f"pid=$(cat {shlex.quote(pid_path)} 2>/dev/null); hit=1; "
+            f"{signal}"
+            # Only the allocations this run named: a later run in the same mirror
+            # shares its WorkDir and must outlive a retried stop of this one.
+            f"n=\" $(sort -u {runs} 2>/dev/null | tr '\\n' ' ')\"; i=0; "
+            "while :; do "
+            # A zombie leader still holds its group id, so only live members count.
+            'live=$([ -n "$pid" ] && ps -A -o pgid= -o stat= | '
+            "awk -v g=\"$pid\" '$1==g && $2 !~ /^Z/'); "
+            f"out=$({bound}squeue --user={user} --noheader --format='%i %T %j') "
+            # Unread, the queue still gets the base's name-scoped cancel request.
+            f"|| {{ {soft_stop}c=$(sort -u {runs} 2>/dev/null | paste -sd, -); "
+            f'[ -n "$c" ] && scancel --user={user} --name="$c"; '
+            f"exit {_SQUEUE_FAILED_EXIT}; }}; "
+            # The whole name, which may hold spaces, must equal a recorded one;
+            # neither the id nor the state ever does. A COMPLETING allocation
+            # is already cancelled and only winding down.
+            "ids=$(printf '%s\\n' \"$out\" | "
+            'awk -v n="$n" \'BEGIN { k = split(n, w, " "); '
+            "for (j = 1; j <= k; j++) want[w[j]] } "
+            '{ name = $0; sub(/^[^ ]+ [^ ]+ /, "", name) } '
+            '(name in want) && $2 != "COMPLETING" {print $1}\'); '
+            f'[ -z "$ids" ] && {group_gone}break; '
+            '[ -n "$ids" ] && { hit=0; scancel $ids; }; '
+            f"{soft_stop}"
+            "i=$((i+1)); "
+            f'if [ "$i" -ge {_CANCEL_READBACKS} ]; then '
+            # A soft call gets here only once its group is gone.
+            '[ -n "$ids" ] && '
+            f"{{ echo Slurm allocations survived the cancel: $ids; "
+            f"exit {_CANCEL_UNCONFIRMED_EXIT}; }}; "
+            f"{group_outlived}"
+            "break; fi; "
+            f"sleep {_CANCEL_READBACK_INTERVAL}; "
+            "done; "
+            'exit "$hit"',
+            check=False,
+            timeout=DEFAULT_RUN_TIMEOUT + _CANCEL_READBACKS * _CANCEL_READBACK_INTERVAL,
+        )
+        if result.exit_status == _SQUEUE_FAILED_EXIT:
+            msg = f"squeue failed, cannot confirm the cancel: {result.stderr.strip()}"
+            raise TransportError(msg)
+        if result.exit_status == _CANCEL_UNCONFIRMED_EXIT:
+            msg = f"cannot confirm the cancel: {' '.join(result.stdout.split())}"
+            raise TransportError(msg)
         return result.exit_status == 0
 
     async def usage(
         self, job_id: str, workdir: str, *, final: bool = False
     ) -> list[UsageSample]:
-        """The run's allocations from `sacct`, by the job names it recorded."""
+        """The run's allocations from `sacct`, by the job names it recorded.
+
+        A failed `sacct` raises `TransportError`, so it never reads as no usage.
+        """
         memo = self._usage_memo.get(job_id)
         now = time.monotonic()
         if not final and memo is not None and now - memo[0] < SACCT_INTERVAL:
@@ -439,12 +619,8 @@ class SlurmSshTransport(Transport):
             check=False,
         )
         if result.exit_status != 0:
-            logger.warning(
-                "sacct failed for job %s: %s",
-                job_id,
-                result.stderr.strip(),
-            )
-            return []
+            msg = f"sacct failed for job {job_id}: {result.stderr.strip()}"
+            raise TransportError(msg)
         resolved, _, text = result.stdout.partition("\n")
         samples = parse_sacct(text, resolved.strip())
         self._usage_memo[job_id] = (now, samples)
@@ -621,31 +797,13 @@ class SlurmSshTransport(Transport):
         except ValueError as exc:
             msg = "the cluster's proposal.json is not valid JSON"
             raise TransportError(msg) from exc
-        roots = [r.strip("/") for r in await self._retrieved_roots(workdir)]
-        pull = {
-            row["hash"]
-            for row in document["files"]
-            if not matches_any(row["path"], roots)
-        }
-        if document.get("bundle_hash"):
-            pull.add(document["bundle_hash"])
-        blobs = {b["hash"]: b["size"] for b in document["blobs"]}
-        files = {row["hash"] for row in document["files"]}
-        _require_digests(pull | blobs.keys() | files, "the cluster's proposal.json")
-        # Every required hash, not only the proposal's blobs: site.propose omits
-        # a hash the base already holds, which a non-retrieved row may still need.
-        await self._rsync_objects(hub_tier, pull, push=False)
-        unverified = await asyncio.to_thread(_missing_objects, hub_tier, pull)
+        plan = pull_plan(document, await self._retrieved_roots(workdir))
+        await self._rsync_objects(hub_tier, plan.pull, push=False)
+        unverified = await asyncio.to_thread(_missing_objects, hub_tier, plan.pull)
         if unverified:
             msg = f"the cluster's objects do not hash to their digests: {unverified}"
             raise TransportError(msg)
-        # Every retrieved row, not only the new ones: the hub never pulls them.
-        held = {
-            row["hash"]: row["size"]
-            for row in document["files"]
-            if row["hash"] not in pull
-        }
-        return PulledProposal(document=document, site_held=held)
+        return PulledProposal(document=document, site_held=plan.site_held)
 
     async def mark_delivered(
         self, job_id: str, workdir: str, document: dict[str, Any]

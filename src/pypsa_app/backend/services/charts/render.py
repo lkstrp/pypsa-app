@@ -18,6 +18,7 @@ from pypsa_app.backend.schemas.directive import chart_directive
 from pypsa_app.backend.services.charts.bind import bind, materialize, materialize_now
 from pypsa_app.backend.services.charts.cache import cached_payload
 from pypsa_app.backend.services.charts.definition import parse_definition
+from pypsa_app.backend.services.charts.lint import refuse_unmatched_patch
 from pypsa_app.backend.services.charts.osm import OFFLINE_NOTE
 from pypsa_app.backend.services.charts.registry import (
     lint_of,
@@ -41,6 +42,7 @@ __all__ = [
     "render_chart_bound",
     "render_chart_request",
     "render_chart_response",
+    "render_chart_written",
     "with_style_lines",
 ]
 
@@ -183,4 +185,15 @@ async def render_chart_request(
     A file the hub cannot serve raises the door's `FileStateError`.
     """
     response, _bound = await render_chart_bound(db, project, definition)
+    return response
+
+
+async def render_chart_written(
+    db: Session, project: Project, definition: ChartDefinition
+) -> ChartRenderResponse:
+    """`render_chart_request` for a definition being written: a patch that names
+    a series the chart lacks is refused.
+    """
+    response = await render_chart_request(db, project, definition)
+    refuse_unmatched_patch(response)
     return response

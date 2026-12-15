@@ -125,6 +125,7 @@ export const EMPTY_SOURCE_VALUES: SourceValuesResponse = {
 export const VERSION: components["schemas"]["VersionResponse"] = {
   version: "1.0.0",
   pypsa_version: "1.0.0",
+  file_host_origin: "http://files.localhost:8001",
   mode: "server",
   currency: "EUR",
   auth_enabled: true,

@@ -122,10 +122,9 @@ def slurm_backend(
     return ComputeAdapter(shell, mirror=transport)
 
 
-def _commit_pulled(job_id: str, pulled: PulledProposal) -> None:
-    """Commit a pulled proposal in-process, the way the proposal route does."""
-    document = pulled.document
-    body = SnapshotPublish(
+def _pulled_body(document: dict[str, Any]) -> SnapshotPublish:
+    """The publish body of a pulled proposal document, held paths included."""
+    return SnapshotPublish(
         base_version=document["base_version"],
         bundle_hash=document["bundle_hash"],
         refs_digest=document["refs_digest"],
@@ -134,7 +133,14 @@ def _commit_pulled(job_id: str, pulled: PulledProposal) -> None:
         run_id=document["run_id"],
         cause="run",
         files=document["files"],
+        held=document.get("held", []),
     )
+
+
+def _commit_pulled(job_id: str, pulled: PulledProposal) -> None:
+    """Commit a pulled proposal in-process, the way the proposal route does."""
+    document = pulled.document
+    body = _pulled_body(document)
     with new_session() as db:
         commit_proposal(
             db,

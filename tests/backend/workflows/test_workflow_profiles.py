@@ -11,6 +11,7 @@ from pathlib import Path
 
 import pytest
 import yaml
+from pydantic import ValidationError
 
 from knowledge import KnowledgeError, Manifest, Registry, default_root
 from pypsa_app.backend.services.study.checks.config_static import schema_admits
@@ -170,7 +171,7 @@ def test_a_second_model_is_added_by_data_alone(tmp_path: Path) -> None:
 
 
 def _profiles_of(root: Path) -> dict[str, profile_module.WorkflowProfile]:
-    """`profiles()` with settings pointed at `root`, a URL default so boot passes."""
+    """`profiles()` with settings pointed at `root`; a broken registry fails boot."""
     install_overrides(knowledge_dir=str(root), default_model="alpha")
     return profiles()
 
@@ -180,7 +181,7 @@ def test_a_manifest_with_an_unknown_field_refuses_to_load(tmp_path: Path) -> Non
         tmp_path, "display_name: Alpha", "bogus: 1\ndisplay_name: Alpha"
     )
 
-    with pytest.raises(KnowledgeError, match="bogus"):
+    with pytest.raises(ValidationError, match="bogus"):
         _profiles_of(root)
 
 
@@ -190,14 +191,14 @@ def test_a_manifest_with_a_malformed_currency_refuses_to_load(
 ) -> None:
     root = _registry_with_malformed(tmp_path, "currency: EUR", f"currency: '{code}'")
 
-    with pytest.raises(KnowledgeError, match="currency"):
+    with pytest.raises(ValidationError, match="currency"):
         _profiles_of(root)
 
 
 def test_a_manifest_with_malformed_yaml_refuses_to_load(tmp_path: Path) -> None:
     root = _registry_with_malformed(tmp_path, "id: alpha", "id: [unclosed")
 
-    with pytest.raises(KnowledgeError, match=r"alpha/model\.yaml"):
+    with pytest.raises(ValidationError, match=r"alpha/model\.yaml"):
         _profiles_of(root)
 
 
@@ -206,7 +207,7 @@ def test_a_manifest_in_the_wrong_directory_refuses_to_load(tmp_path: Path) -> No
     shutil.copytree(FIXTURE_TREE, root)
     (root / "models" / "alpha").rename(root / "models" / "other")
 
-    with pytest.raises(KnowledgeError, match="expected 'other'"):
+    with pytest.raises(ValidationError, match="expected 'other'"):
         _profiles_of(root)
 
 

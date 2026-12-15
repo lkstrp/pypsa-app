@@ -46,6 +46,7 @@ export const compileGrid: Compiler<"grid"> = (payload, options) => {
         unit,
         bands: query?.bands,
         range: query?.range,
+        colormap: definition.style?.colormap,
         theme: palette.theme,
         dimension: 2,
       })

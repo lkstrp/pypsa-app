@@ -27,6 +27,7 @@ from runner.contentstore import is_digest, stream_digest
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
+    from os import stat_result
     from pathlib import Path
 
     from sqlalchemy.orm import Session
@@ -39,19 +40,21 @@ __all__ = ["Bound", "bind", "bind_all", "materialize", "materialize_now"]
 
 _MEMO_TTL = 7 * 24 * 3600
 
+_Stamp = tuple[str, int, int, int, int]
+
 
 @dataclass(frozen=True)
 class Bound:
     """A definition's inputs: ordered paths, their version and local copies.
 
-    `hashes` holds the content hash of each file already read at bind time.
+    `read` maps each file `bind` hashed by reading to its stamp and hash.
     """
 
     binds: Binds
     paths: tuple[str, ...]
     version: str
     locals: Mapping[str, Path] = field(default_factory=dict)
-    hashes: Mapping[str, str] = field(default_factory=dict)
+    read: Mapping[str, tuple[_Stamp, str]] = field(default_factory=dict)
 
 
 def _combine(paths: Sequence[str], versions: Sequence[str]) -> str:
@@ -59,26 +62,38 @@ def _combine(paths: Sequence[str], versions: Sequence[str]) -> str:
     return hashlib.sha256(json.dumps(pairs).encode()).hexdigest()
 
 
-def _content_hash(local: Path) -> str:
-    """The sha256 of hub file `local`: store name, memo, else read.
+def _content_hash(local: Path) -> tuple[_Stamp | None, str]:
+    """The stamp and sha256 of hub file `local`: store name, memo, else read.
 
-    A store name needs no stat, so a lazy tier link binds without a fetch.
+    A store name needs no stat, so a lazy tier link binds without a fetch. The
+    stamp is the stat taken before reading, so a write landing during or after
+    the read leaves it stale and `materialize` re-hashes.
     """
     if is_digest(local.name):
-        return local.name
-    stat = local.stat()
-    key = f"filehash:{local}:{stat.st_size}:{stat.st_mtime_ns}"
+        return None, local.name
+    stamp = _of(local, local.stat())
+    key = "filehash:" + ":".join(map(str, stamp))
     memo = get_cache_service()
     hit = memo.get(key)
     if isinstance(hit, str) and is_digest(hit):
-        return hit
+        return stamp, hit
     with local.open("rb") as handle:
         digest = stream_digest(handle)
     memo.set(key, digest, ttl=_MEMO_TTL)
-    return digest
+    return stamp, digest
 
 
-def _hashes(locals_: Mapping[str, Path]) -> dict[str, str]:
+def _of(local: Path, stat: stat_result) -> _Stamp:
+    """Inode and ctime catch a replacement that keeps size and mtime: utime
+    cannot set ctime, and unlink plus create changes it."""
+    return (str(local), stat.st_size, stat.st_mtime_ns, stat.st_ino, stat.st_ctime_ns)
+
+
+def _stamp(local: Path) -> _Stamp:
+    return _of(local, local.stat())
+
+
+def _hashes(locals_: Mapping[str, Path]) -> dict[str, tuple[_Stamp | None, str]]:
     return {path: _content_hash(local) for path, local in locals_.items()}
 
 
@@ -121,12 +136,16 @@ def _bind_files(
         for p in union
         if states[p].state == "present"
     }
-    hashes = _hashes(present)
+    read_all = _hashes(present)
     out = []
     for paths in path_lists:
-        versions = [hashes.get(path, states[path].state) for path in paths]
-        own = {p: hashes[p] for p in paths if p in hashes}
-        out.append(Bound("files", paths, _combine(paths, versions), hashes=own))
+        versions = [read_all[p][1] if p in read_all else states[p].state for p in paths]
+        read = {
+            p: (stamp, read_all[p][1])
+            for p in paths
+            if p in read_all and (stamp := read_all[p][0]) is not None
+        }
+        out.append(Bound("files", paths, _combine(paths, versions), read=read))
     return out
 
 
@@ -159,11 +178,20 @@ def bind_all(
 
 
 def _rekeyed(bound: Bound, locals_: Mapping[str, Path]) -> Bound:
-    """Re-key by content, hashing only paths `bind` did not already read."""
-    fresh = {p: local for p, local in locals_.items() if p not in bound.hashes}
-    hashes = {**bound.hashes, **_hashes(fresh)}
+    """Re-key by the bytes handed over, so a file replaced since `bind` cannot
+    render under the old version. A file whose stamp `bind` saw is not re-read.
+    """
+    hashes = {
+        p: bound.read[p][1]
+        for p, local in locals_.items()
+        if p in bound.read
+        and not is_digest(local.name)
+        and bound.read[p][0] == _stamp(local)
+    }
+    fresh = {p: local for p, local in locals_.items() if p not in hashes}
+    hashes |= {p: digest for p, (_, digest) in _hashes(fresh).items()}
     version = _combine(bound.paths, [hashes[p] for p in bound.paths])
-    return Bound(bound.binds, bound.paths, version, locals_, hashes)
+    return Bound(bound.binds, bound.paths, version, locals_)
 
 
 async def materialize(db: Session, project: Project, bound: Bound) -> Bound:

@@ -14,6 +14,7 @@ from pypsa_app.backend.api.deps import (
     get_active_user,
     get_db,
     get_session_log,
+    release_db,
     require_editable_session,
     resolve_body_project,
 )
@@ -249,6 +250,7 @@ async def stream_session(
     Open this stream before reading the view, then drop frames up to its ``seq``.
     """
     await run_in_threadpool(get_own_session, db, user, session_id)
+    await run_in_threadpool(release_db, db)
     return EventStreamResponse(await open_session_stream(log, session_id))
 
 

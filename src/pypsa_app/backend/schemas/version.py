@@ -41,6 +41,8 @@ class VersionResponse(BaseModel):
     version: str
     pypsa_version: str
     mode: Literal["local", "server"]
+    # Public base of the file host, which a viewer checks postMessage origins against.
+    file_host_origin: str
     # The instance's billing currency, which cost amounts are in.
     currency: str
     auth_enabled: bool

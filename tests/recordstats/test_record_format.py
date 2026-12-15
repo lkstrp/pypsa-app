@@ -22,7 +22,7 @@ import pypsa
 import pytest
 
 from recordstats.cache import open_record
-from recordstats.errors import CorruptRecordError, StaleRecordError
+from recordstats.errors import CorruptRecordError
 from recordstats.record import (
     load_network,
     open_datarecord,
@@ -233,9 +233,6 @@ def test_a_timestamp_axis_is_flagged(tmp_path: Path) -> None:
         assert reader.snapshot_count == 3
 
 
-_STALE = "the record was written by an older record format and cannot be read"
-
-
 def _edit_manifest(path: Path, edit: Callable[[dict[str, Any]], None]) -> None:
     manifest = path / "manifest.json"
     body = json.loads(manifest.read_text())
@@ -243,31 +240,12 @@ def _edit_manifest(path: Path, edit: Callable[[dict[str, Any]], None]) -> None:
     manifest.write_text(json.dumps(body))
 
 
-def test_an_old_layout_manifest_is_stale(tmp_path: Path) -> None:
-    path = _record(_sited(), tmp_path)
-
-    def old_layout(body: dict[str, Any]) -> None:
-        body["schema"].pop("meta")
-        body["meta"]["pypsa"] = {"attributes": {"name": "old"}}
-
-    _edit_manifest(path, old_layout)
-
-    with pytest.raises(StaleRecordError) as excinfo:
-        open_datarecord(path)
-
-    assert excinfo.value.detail == _STALE
-    with pytest.raises(StaleRecordError), open_record(path):
-        pass
-
-
-def test_a_manifest_without_schema_meta_attributes_is_stale(tmp_path: Path) -> None:
+def test_a_manifest_without_schema_meta_attributes_is_corrupt(tmp_path: Path) -> None:
     path = _record(_sited(), tmp_path)
     _edit_manifest(path, lambda body: body["schema"]["meta"].pop("attributes"))
 
-    with pytest.raises(StaleRecordError) as excinfo:
+    with pytest.raises(CorruptRecordError):
         open_datarecord(path)
-
-    assert excinfo.value.detail == _STALE
 
 
 def test_a_garbled_manifest_is_corrupt(tmp_path: Path) -> None:

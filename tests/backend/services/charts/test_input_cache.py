@@ -58,4 +58,4 @@ def test_the_key_hashes_the_salt_the_definition_the_version_and_the_tiles() -> N
     ).hexdigest()
 
     assert cache_key(dump, "v1") == f"chart:{digest}"
-    assert ENGINE_SALT == "13"
+    assert ENGINE_SALT == "14"

@@ -317,9 +317,9 @@ def test_a_telemetry_level_with_a_salt_is_accepted() -> None:
     assert s.telemetry_salt.get_secret_value() == "x"
 
 
-def test_feedback_sink_defaults_to_the_console_in_local_mode() -> None:
+def test_feedback_sink_defaults_to_the_public_feedback_endpoint_in_local_mode() -> None:
     s = Settings(mode="local")
-    assert s.feedback_sink == "https://testbench.pypsa.org/api/feedback"
+    assert s.feedback_sink == "https://feedback.pypsa.org/api/feedback"
     assert s.feedback_enabled is True
 
 
@@ -399,7 +399,7 @@ def test_feedback_sink_bearer_parses_the_otlp_header(
 def test_default_sink_never_gets_the_otlp_header(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The OTLP bearer is for the user's collector, not the public console."""
+    """The OTLP bearer is for the user's collector, not the public feedback endpoint."""
     monkeypatch.setenv("OTEL_EXPORTER_OTLP_HEADERS", "Authorization=Bearer%20abc123")
     monkeypatch.delenv("FEEDBACK_SINK", raising=False)
     local = Settings(mode="local")

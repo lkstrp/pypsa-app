@@ -21,13 +21,13 @@ is active; an exec host with `EXEC_RUNTIME=disabled` refuses every call. Runner 
 execution shapes: per-job transports and per-call `runner.calls`. The worker holds no VM and no KVM
 device.
 
-Under `microvm` a tool call sees only a per-project view of the run-files store and the Snakemake
-cache. Before each call the exec host builds `<root>/.views/<key>` under each root, holding hardlinks
-to every object the project's workdir links to under that root, and mounts it read-only at the root's
-own guest path, so the workdir's absolute symlinks resolve and nothing else from either root is
-visible. There is no bind fallback. At startup the exec host checks that it sees both roots and can
-hardlink into each (`check_view_roots`), lists the result in `/health` as `view_roots`, and refuses to
-boot when `VM_STORE_DIR` is unset or a root fails. The dry-run VM still mounts the whole cache.
+Under `microvm` a tool call sees only a per-project view of the run-files store. Before each call
+the exec host builds `<root>/.views/<key>` under the store, holding hardlinks to every object the
+project's workdir links to, and mounts it read-only at the store's own guest path, so the workdir's
+absolute symlinks resolve and nothing else from the store is visible. There is no bind fallback. At
+startup the exec host checks that it sees the store and can hardlink into it (`check_view_roots`),
+lists the result in `/health` as `view_roots`, and refuses to boot when `VM_STORE_DIR` is unset or
+the store fails. The dry-run VM mounts the store's objects read-only.
 
 ## Models
 
@@ -162,7 +162,15 @@ preset, a figure from a CSV under `analysis/` with its table chart, or a table o
 the user inputs as question drafts for `ask`; `get_topic_approach` returns the model's side
 (methods, defaults, questions, Approach, Trade-offs, Limitations); `find_runs` lists the bound
 model's configs with their runs, ranked by the quantities a topic needs, solved first, and says
-whether the project holds a run's files.
+where a run's files are (`files_in`): `project` when the project holds them, else `instance`
+when, in local mode, `<data dir>/registered-runs/<model id>/` holds them, a folder laid out as
+the model checkout (`results/<run>/networks/solved_<year>.nc` with its `.record` beside it,
+`resources/<run>/...`) that no project writes. A file counts when it has the size the run entry
+states. `attach_run` (exec family) brings such a run into the project as clones at the same
+paths: each solved file after its record, so the record stays current and nothing converts, and
+the input files of `get_input_figures` that the folder holds. A solved file the folder holds
+without its record is converted in the project, so its charts wait for that. The run's networks
+then list in the project and every chart reads them there.
 
 A method card may name a `script`, a Python file beside the general card (plain file name,
 `^[a-z][a-z0-9_]*\.py$`) that computes the method's answer. It uses numpy and the standard

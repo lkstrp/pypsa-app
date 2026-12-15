@@ -242,3 +242,109 @@ def test_manifest_is_pixi_toml_when_present(tmp_path: Path):
 
     assert snap is not None
     assert snap.manifest == "pixi.toml"
+
+
+def _listing_digest(workdir: Path, names: list[str]) -> str:
+    listing = "".join(
+        f"{hashlib.sha256((workdir / n).read_bytes()).hexdigest()}  {n}\n"
+        for n in names
+    )
+    return hashlib.sha256(listing.encode()).hexdigest()
+
+
+def test_read_env_without_a_package_table_keeps_its_files_and_digest(tmp_path: Path):
+    (tmp_path / "pixi.lock").write_text("lock")
+    (tmp_path / "pixi.toml").write_text(
+        '[workspace]\nname = "w"\n'
+        '[dependencies]\nr = { path = "r" }\n'
+        '[pypi-dependencies]\np = { path = "p.whl" }\n'
+        '[feature.f.dependencies]\nf = { path = "f" }\n'
+        '[target.linux-64.pypi-dependencies]\nt = { path = "t" }\n'
+    )
+    for name in ("r", "f", "t"):
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "x.txt").write_text(name)
+    (tmp_path / "p.whl").write_bytes(b"wheel")
+
+    names = ["pixi.lock", "pixi.toml", "f/x.txt", "p.whl", "r/x.txt", "t/x.txt"]
+    assert [f.name for f in read_env(tmp_path).files] == names
+    assert lock_hash(tmp_path) == _listing_digest(tmp_path, names)
+
+
+def _package_dep(workdir: Path, table: str, path: str = "pkgdep") -> None:
+    (workdir / "pixi.lock").write_text("lock")
+    (workdir / "pixi.toml").write_text(
+        f'[workspace]\nname = "w"\n[{table}]\npkgdep = {{ path = "{path}" }}\n'
+    )
+    (workdir / "pkgdep").mkdir()
+    (workdir / "pkgdep" / "c.txt").write_text("c")
+
+
+@pytest.mark.parametrize(
+    "key", ["host-dependencies", "build-dependencies", "run-dependencies"]
+)
+def test_read_env_lists_a_package_path_dependency(tmp_path: Path, key: str):
+    _package_dep(tmp_path, f"package.{key}")
+
+    assert [f.name for f in read_env(tmp_path).files] == [
+        "pixi.lock",
+        "pixi.toml",
+        "pkgdep/c.txt",
+    ]
+
+
+def test_read_env_lists_a_package_target_path_dependency(tmp_path: Path):
+    _package_dep(tmp_path, "package.target.linux-64.host-dependencies")
+
+    assert [f.name for f in read_env(tmp_path).files] == [
+        "pixi.lock",
+        "pixi.toml",
+        "pkgdep/c.txt",
+    ]
+
+
+def test_read_env_lists_a_pyproject_package_path_dependency(tmp_path: Path):
+    (tmp_path / "pixi.lock").write_text("lock")
+    (tmp_path / "pyproject.toml").write_text(
+        '[tool.pixi.package.run-dependencies]\npkgdep = { path = "pkgdep" }\n'
+    )
+    (tmp_path / "pkgdep").mkdir()
+    (tmp_path / "pkgdep" / "c.txt").write_text("c")
+
+    assert [f.name for f in read_env(tmp_path).files] == [
+        "pixi.lock",
+        "pyproject.toml",
+        "pkgdep/c.txt",
+    ]
+
+
+def test_lock_hash_changes_with_a_package_dependency_edit(tmp_path: Path):
+    (tmp_path / "pixi.lock").write_text("lock")
+    (tmp_path / "pixi.toml").write_text(
+        '[dependencies]\ndep = { path = "dep" }\n'
+        '[package.host-dependencies]\npkgdep = { path = "pkgdep" }\n'
+    )
+    for name, file in (("dep", "d.txt"), ("pkgdep", "c.txt")):
+        (tmp_path / name).mkdir()
+        (tmp_path / name / file).write_text(name)
+
+    assert [f.name for f in read_env(tmp_path).files] == [
+        "pixi.lock",
+        "pixi.toml",
+        "dep/d.txt",
+        "pkgdep/c.txt",
+    ]
+    before = lock_hash(tmp_path)
+    (tmp_path / "pkgdep" / "c.txt").write_text("edited")
+    assert lock_hash(tmp_path) != before
+
+
+@pytest.mark.parametrize("path", ["/etc", "../outside"])
+def test_read_env_refuses_a_package_path_outside_the_workdir(tmp_path: Path, path: str):
+    workdir = tmp_path / "w"
+    workdir.mkdir()
+    (tmp_path / "outside").mkdir()
+    _package_dep(workdir, "package.host-dependencies", path)
+
+    with pytest.raises(EnvInstallError, match="refusing"):
+        read_env(workdir)

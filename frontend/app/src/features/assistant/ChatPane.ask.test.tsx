@@ -2,7 +2,7 @@
 import { screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { describe, expect, it } from "vitest"
-import type { AnswerPart, Question } from "@/lib/api/types"
+import type { Question } from "@/lib/api/types"
 import {
   answerMessage,
   askMessage,
@@ -163,20 +163,6 @@ describe("ChatPane ask cards", () => {
     })
     const compact = await screen.findByTestId("answer-cards")
     expect(within(compact).getByText("fr")).toBeInTheDocument()
-  })
-
-  it("reads a legacy empty answer as answered by the message text", async () => {
-    // Stored before `other` existed: an empty answer meant the text answered it.
-    const legacy = { question_id: "q3", key: "extras", values: [] } as unknown as Omit<
-      AnswerPart,
-      "type"
-    >
-    setup({
-      messages: [prompt, askMessage(threeCardBatch), answerMessage([legacy], "Keep it small")],
-    })
-    const compact = await screen.findByTestId("answer-cards")
-    expect(within(compact).getByText("answered in your own words below")).toBeInTheDocument()
-    expect(within(compact).queryByText("skipped")).toBeNull()
   })
 
   it("shows no bubble for an answer-only user message", async () => {
@@ -399,6 +385,92 @@ describe("ChatPane ask cards", () => {
       await userEvent.click(await screen.findByRole("radio", { name: /100/ }))
       expect(screen.getByRole("radiogroup", { name: "Which horizons?" })).toBeInTheDocument()
       expect(screen.getByRole("spinbutton")).toHaveValue(null)
+    })
+
+    const loneNumber = (presets: number[]) =>
+      ({
+        ...number,
+        position: null,
+        total: null,
+        kind: "number",
+        fields: [],
+        presets: presets.map((value) => ({ value, tag: null, default: false })),
+      }) as Question
+
+    it("sends a lone number without presets on Continue", async () => {
+      start({ messages: [prompt, askMessage([loneNumber([])])] })
+      await userEvent.type(await screen.findByRole("spinbutton"), "42")
+      await userEvent.click(screen.getByRole("button", { name: "Continue" }))
+      const [body] = await sent()
+      expect(body).toMatchObject({ answers: [{ question_id: "q2", values: ["42"] }] })
+    })
+
+    it("shows a stored answer equal to a preset on that preset", async () => {
+      setup({
+        messages: [
+          prompt,
+          askMessage([loneNumber([10])]),
+          answerMessage([{ question_id: "q2", key: "horizons", values: ["10"], other: false }]),
+        ],
+      })
+      expect(await screen.findByRole("radio", { name: /10/ })).toBeChecked()
+      expect(screen.getByRole("spinbutton")).toHaveValue(null)
+    })
+
+    it("sends a typed 100 when a preset is 10", async () => {
+      start({ messages: [prompt, askMessage([loneNumber([10])])] })
+      await userEvent.type(await screen.findByRole("spinbutton"), "100")
+      await userEvent.click(screen.getByRole("button", { name: "Continue" }))
+      const [body] = await sent()
+      expect(body).toMatchObject({ answers: [{ question_id: "q2", values: ["100"] }] })
+    })
+
+    it("keeps a typed value equal to a preset in the field", async () => {
+      start({ messages: [prompt, askMessage([loneNumber([10])])] })
+      await userEvent.type(await screen.findByRole("spinbutton"), "10")
+      expect(screen.getByRole("spinbutton")).toHaveValue(10)
+      expect(screen.getByRole("radio", { name: /10/ })).not.toBeChecked()
+      await userEvent.click(screen.getByRole("button", { name: "Continue" }))
+      const [body] = await sent()
+      expect(body).toMatchObject({ answers: [{ question_id: "q2", values: ["10"] }] })
+    })
+
+    it("selects a preset clicked after typing", async () => {
+      start({ messages: [prompt, askMessage([loneNumber([10])])] })
+      await userEvent.type(await screen.findByRole("spinbutton"), "55")
+      await userEvent.click(screen.getByRole("radio", { name: /10/ }))
+      expect(screen.getByRole("radio", { name: /10/ })).toBeChecked()
+      expect(screen.getByRole("spinbutton")).toHaveValue(null)
+      await userEvent.click(screen.getByRole("button", { name: "Continue" }))
+      const [body] = await sent()
+      expect(body).toMatchObject({ answers: [{ question_id: "q2", values: ["10"] }] })
+    })
+
+    it("replaces a clicked preset with a typed number", async () => {
+      start({ messages: [prompt, askMessage([loneNumber([10])])] })
+      await userEvent.click(await screen.findByRole("radio", { name: /10/ }))
+      await userEvent.type(screen.getByRole("spinbutton"), "7")
+      expect(screen.getByRole("spinbutton")).toHaveValue(7)
+      expect(screen.getByRole("radio", { name: /10/ })).not.toBeChecked()
+      await userEvent.click(screen.getByRole("button", { name: "Continue" }))
+      const [body] = await sent()
+      expect(body).toMatchObject({ answers: [{ question_id: "q2", values: ["7"] }] })
+    })
+
+    it("disables Continue when the typed number is cleared", async () => {
+      start({ messages: [prompt, askMessage([loneNumber([10])])] })
+      const field = await screen.findByRole("spinbutton")
+      await userEvent.type(field, "5")
+      expect(screen.getByRole("button", { name: "Continue" })).toBeEnabled()
+      await userEvent.clear(field)
+      expect(screen.getByRole("button", { name: "Continue" })).toBeDisabled()
+    })
+
+    it("sends the typed number on Enter", async () => {
+      start({ messages: [prompt, askMessage([loneNumber([10])])] })
+      await userEvent.type(await screen.findByRole("spinbutton"), "100{Enter}")
+      const [body] = await sent()
+      expect(body).toMatchObject({ answers: [{ question_id: "q2", values: ["100"] }] })
     })
 
     it("sends the batch with the composer text", async () => {

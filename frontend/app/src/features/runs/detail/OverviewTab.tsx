@@ -46,8 +46,9 @@ export function OverviewTab({
         {run.publish_conflicts && run.publish_conflicts.length > 0 && (
           <div>
             <div className="mb-2 text-sm font-medium">
-              These files changed in both this run and the project meanwhile. The run&apos;s edits
-              won; a file the run deleted kept the project&apos;s change.
+              The project changed these paths while this run went on. The run&apos;s edits won, a
+              file the run deleted kept the project&apos;s change, and a link whose target the merge
+              removed was dropped.
             </div>
             <div className="flex flex-wrap gap-1.5">
               {run.publish_conflicts.map((path) => (

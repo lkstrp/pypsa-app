@@ -5,13 +5,9 @@ machine, adopting a directory as a project and browsing the filesystem to find
 one. Server mode never mounts it.
 """
 
-from typing import Annotated, Literal
+from typing import Annotated
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Form, Query, UploadFile
-from fastapi import Path as PathParam
-from fastapi.responses import (
-    StreamingResponse,
-)
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
@@ -22,8 +18,6 @@ from pypsa_app.backend.api.deps import (
     require_project,
 )
 from pypsa_app.backend.api.streaming import (
-    directory_download_response,
-    file_download_response,
     iter_upload_file,
 )
 from pypsa_app.backend.models import Project, User
@@ -38,7 +32,6 @@ from pypsa_app.backend.schemas.project import (
     ProjectResponse,
     ProjectUpdate,
     WorkdirEntryResponse,
-    WorkdirListingResponse,
     WorkflowCloneRequest,
     WorkflowStatusResponse,
 )
@@ -58,10 +51,7 @@ from pypsa_app.backend.services.projects.project import (
     update_project,
 )
 from pypsa_app.backend.services.projects.workdir import (
-    WorkdirArchive,
     upload_workdir_file,
-    workdir_download,
-    workdir_listing,
 )
 from pypsa_app.backend.services.projects.workflow import (
     clone_project_workflow as queue_workflow_clone,
@@ -203,43 +193,6 @@ async def get_project_workflow(
 ) -> WorkflowStatusResponse:
     """Report the project's workflow status."""
     return await workflow_status(db, auth.model)
-
-
-@router.get("/{project_id}/workdir")
-def list_project_workdir(
-    auth: Annotated[Authorized[Project], Depends(require_project)],
-    db: Annotated[Session, Depends(get_db)],
-    path: Annotated[
-        str, Query(description="Workdir-relative directory, default the root")
-    ] = "",
-) -> WorkdirListingResponse:
-    """List the immediate children of one workdir directory."""
-    return workdir_listing(db, auth.model, path)
-
-
-@router.get("/{project_id}/workdir/{path:path}")
-async def download_project_workdir_file(
-    path: Annotated[str, PathParam(description="File path relative to the workdir")],
-    auth: Annotated[Authorized[Project], Depends(require_project)],
-    db: Annotated[Session, Depends(get_db)],
-    output_format: Annotated[
-        Literal["text"] | None,
-        Query(alias="format", description="'text' for inline plain text"),
-    ] = None,
-) -> StreamingResponse:
-    """Download a workdir file, or display inline with ?format=text.
-
-    A PNG, JPEG, GIF or WebP image is served inline with its image type, so a
-    report can embed it by relative path. A directory downloads as a zip once
-    every file in it is on the hub. A lazy link is fetched into the hub tier
-    first: 404 when the blob is gone, 503 when the cluster is unreachable. Otherwise
-    the answer is an error body with `state` and `size`: 409 live, 404 missing. For a
-    directory `size` is the sum.
-    """
-    target = await workdir_download(db, auth.model, path)
-    if isinstance(target, WorkdirArchive):
-        return directory_download_response(target)
-    return file_download_response(target, path, output_format)
 
 
 @router.post("/{project_id}/workdir/files", status_code=201)

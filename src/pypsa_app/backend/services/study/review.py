@@ -88,7 +88,9 @@ def fold_for_review(db: Session, access: Access, session: AgentSession) -> Revie
     gated = gate(db, study, project)
     if gated.bundle is None or gated.verdict.failed:
         return ReviewFold(fails=gated.verdict.fail_lines().splitlines())
-    spec = build_run_spec(project_dir(project), gated.profile, gated.bundle)
+    spec = build_run_spec(
+        project_dir(project), gated.profile, gated.bundle, gated.reference_config
+    )
     study_review_config_file(project, session.id).write_text(spec.config_text)
     # No run follows a review, so nothing else would publish the written file.
     request_publish(db, project.id, cause="write")

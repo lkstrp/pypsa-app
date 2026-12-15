@@ -62,7 +62,7 @@ describe("ChatPane markdown", () => {
     })
 
     const image = await screen.findByAltText("The proposed cable")
-    expect(image.getAttribute("src")).toBe("/api/v1/projects/p1/workdir/figures/cable.png")
+    expect(image.getAttribute("src")).toBe("/api/v1/projects/p1/files/figures/cable.png?as=inline")
     expect(screen.queryByText(/Image blocked/)).toBeNull()
   })
 })

@@ -92,7 +92,9 @@ describe("RunPage overview tab", () => {
       runOverrides: { status: "COMPLETED", publish_conflicts: ["results/a.csv", "config/b.yaml"] },
     })
     await loaded()
-    expect(await screen.findByText(/changed in both this run and the project/i)).toBeInTheDocument()
+    expect(
+      await screen.findByText(/link whose target the merge removed was dropped/i),
+    ).toBeInTheDocument()
     expect(screen.getByText("results/a.csv")).toBeInTheDocument()
     expect(screen.getByText("config/b.yaml")).toBeInTheDocument()
   })
@@ -101,6 +103,8 @@ describe("RunPage overview tab", () => {
     setup({ runOverrides: { status: "COMPLETED", publish_conflicts } })
     await loaded()
     expect(await screen.findByText("pypsa-eur")).toBeInTheDocument()
-    expect(screen.queryByText(/changed in both this run and the project/i)).not.toBeInTheDocument()
+    expect(
+      screen.queryByText(/link whose target the merge removed was dropped/i),
+    ).not.toBeInTheDocument()
   })
 })

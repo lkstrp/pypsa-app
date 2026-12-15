@@ -198,6 +198,7 @@ def load_report(db: Session, report_id: uuid.UUID) -> Report | None:
 
 _SLUG_MAX = 240
 _SLUG_ATTEMPTS = 3
+_BLANK_LINE = re.compile(r"\n[ \t]*\n")
 
 
 def _slug_base(name: str) -> str:
@@ -398,8 +399,29 @@ def edit_report(
             "add more context"
         )
         raise UnprocessableError(msg)
-    _write_locked(db, locked, name=None, markdown=text.replace(old, new, 1))
+    body = text.replace(old, new, 1)
+    try:
+        check_length("markdown", body)
+    except UnprocessableError:
+        db.rollback()
+        raise
+    _write_locked(db, locked, name=None, markdown=body)
     return report_response(locked, access)
+
+
+def _has_block(text: str, block: str) -> bool:
+    """Whether ``block`` is a contiguous run of whole blocks of ``text``.
+
+    Both sides are split on blank lines, stripped and rejoined with ``\\n\\n``.
+    A stripped block holds no blank line, so the separator marks block edges
+    and a plain substring search stays linear.
+    """
+
+    def normalize(s: str) -> str:
+        parts = (p.strip() for p in _BLANK_LINE.split(s))
+        return "\n\n" + "\n\n".join(p for p in parts if p) + "\n\n"
+
+    return normalize(block) in normalize(text)
 
 
 def append_report(
@@ -408,13 +430,13 @@ def append_report(
     """Append ``markdown`` to the body as a new block, under the row lock.
 
     The body is re-read after the lock, so an append composes with earlier saves.
-    A block whose trimmed text already occurs in the body is a no-op.
+    A block whose trimmed text is already a block of the body is a no-op.
     """
     require(access, ProjectRole.EDITOR)
     check_length("markdown", markdown)
     locked = lock_and_refresh(db, report)
     stored = locked.markdown
-    if markdown.strip() in stored:
+    if _has_block(stored, markdown.strip()):
         db.rollback()
         return ReportAppendResponse(
             report=report_response(locked, access), appended=False

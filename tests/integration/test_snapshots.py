@@ -13,6 +13,7 @@ from tests.integration.helpers import (
     compose_stop,
     ensure_workflow,
     get_run,
+    list_project_files,
     poll_run,
     service_shell,
     submit_run,
@@ -48,11 +49,9 @@ def test_wiped_workdir_is_rebuilt_from_the_snapshot(
 
     assert second["work"]["up_to_date"] is True, second
     assert second["work"]["jobs_computed"] == 0, second
-    listing = api.get(
-        f"/api/v1/projects/{project['id']}/workdir", params={"path": "results"}
+    assert list_project_files(api, project, "results"), (
+        "the restored workdir has no results"
     )
-    assert listing.status_code == 200, listing.text
-    assert listing.json(), "the restored workdir has no results"
 
 
 def test_noop_run_on_a_warm_hub_is_quick_and_up_to_date(

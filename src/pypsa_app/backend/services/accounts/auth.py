@@ -241,7 +241,7 @@ def _digest(token: str) -> str:
 
 
 def _verification_link(token: str) -> str:
-    return f"{settings.base_url}/verify?token={token}"
+    return f"{settings.public_base_url}/verify?token={token}"
 
 
 def _admin_emails(db: Session) -> list[str]:
