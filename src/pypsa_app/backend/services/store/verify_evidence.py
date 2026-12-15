@@ -8,7 +8,7 @@ earlier run left behind, so a stale network still counts as present.
 """
 
 import uuid
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from posixpath import normpath
 from typing import Any
 
@@ -40,9 +40,13 @@ def _entry(
     }
 
 
-def _ancestors(path: str) -> list[str]:
-    parts = path.split("/")
-    return ["/".join(parts[:i]) for i in range(1, len(parts))]
+def _ancestors(path: str) -> Iterator[str]:
+    """`path`'s parent directories, shortest first, built one at a time so a deep
+    link target costs only as many prefixes as the lookup reaches."""
+    start = 0
+    while (cut := path.find("/", start)) != -1:
+        yield path[:cut]
+        start = cut + 1
 
 
 def _resolve(

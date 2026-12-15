@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import tracemalloc
 from typing import TYPE_CHECKING
 
 import pytest
@@ -183,6 +184,19 @@ def test_proposal_evidence_refuses_a_chain_of_forty_one_links() -> None:
     [entry] = proposal_evidence([{"stage": "solved", "path": "s0"}], files, entries)
 
     assert entry["present"] is False
+
+
+def test_proposal_evidence_stays_small_on_a_deep_link_target() -> None:
+    entries = [SnapshotEntry(path="a", kind="link", target="a/" * 511 + "a")]
+
+    tracemalloc.start()
+    try:
+        proposal_evidence([{"stage": "solved", "path": "a/x"}], [], entries)
+        _current, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+
+    assert peak < 50_000_000, peak
 
 
 def test_workdir_evidence_marks_a_file_present_without_reading_it(
