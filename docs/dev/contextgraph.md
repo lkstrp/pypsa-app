@@ -151,7 +151,7 @@ carrying a `Refusal` and saves nothing.
 | `fail(branch, note)` | Ends a side branch with a failed report. This is the engine's write for a branch that died. |
 | `wait(step, on)` | Parks an active step until the user, an event or a side branch. |
 | `resume(step)` | Makes a waiting step active again. |
-| `deliver(step, event)` | Adds an event to a step waiting on an event, and wakes it. |
+| `deliver(step, event)` | Adds an event to a step waiting on an event, and wakes it. Delivery is per step, not per wait: callers correlate an event with the wait it is meant to complete. |
 
 `available(step)` gives the `next` and `spawn` targets whose condition holds and whether
 the step may report. `step(id)`, `branch(id)`, `state` and `holder()` read.

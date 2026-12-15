@@ -473,7 +473,11 @@ class Session:
         self._change(change)
 
     def deliver(self, step_id: str, event: JsonValue) -> None:
-        """Append an event to a step waiting on an event, and make it active."""
+        """Append an event to a step waiting on an event, and make it active.
+
+        Delivery is per step, not per wait: any event wakes a step parked on an
+        event, so callers correlate events with the wait they mean to complete.
+        """
 
         def change(state: SessionState) -> tuple[SessionState, None]:
             step = state.steps[step_id]
