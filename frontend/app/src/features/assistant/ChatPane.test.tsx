@@ -1,6 +1,6 @@
 /** ChatPane tests: ChatPane.test.tsx. */
-import { act, screen, waitFor } from "@testing-library/react"
-import { describe, expect, it } from "vitest"
+import { act, fireEvent, screen, waitFor } from "@testing-library/react"
+import { afterEach, describe, expect, it, vi } from "vitest"
 import { RUN } from "@/test/query-harness"
 import {
   http,
@@ -71,6 +71,115 @@ describe("ChatPane", () => {
     expect(scroller?.contains(monitor)).toBe(true)
     expect(screen.getByRole("log").contains(review)).toBe(false)
     expect(scroller?.contains(composer)).toBe(false)
+  })
+})
+
+/**
+ * jsdom has no layout, so the scroller's geometry is stubbed: a pane `height`
+ * tall, the log ending `logEnd` below the content's top, `total` content in all.
+ * The global ResizeObserver stub never fires, so a capturing one stands in.
+ */
+function stubConversationLayout() {
+  const observers: ResizeObserverCallback[] = []
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      constructor(cb: ResizeObserverCallback) {
+        observers.push(cb)
+      }
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  )
+  return (geometry: { logEnd: number; total: number; height?: number }) => {
+    const { logEnd, total, height = 600 } = geometry
+    const content = document.querySelector<HTMLElement>('[data-slot="ai-conversation-content"]')!
+    const scroller = content.parentElement!
+    const log = screen.getByRole("log")
+    let scrollTop = 0
+    Object.defineProperties(scroller, {
+      clientHeight: { configurable: true, get: () => height },
+      scrollHeight: { configurable: true, get: () => total },
+      scrollTop: {
+        configurable: true,
+        get: () => scrollTop,
+        set: (v: number) => {
+          scrollTop = Math.max(0, Math.min(v, total - height))
+          scroller.dispatchEvent(new Event("scroll"))
+        },
+      },
+    })
+    const rect = (top: number, bottom: number) =>
+      ({ top, bottom, left: 0, right: 0, width: 0, height: bottom - top, x: 0, y: top }) as DOMRect
+    vi.spyOn(log, "getBoundingClientRect").mockImplementation(() =>
+      rect(-scrollTop, logEnd - scrollTop),
+    )
+    vi.spyOn(content, "getBoundingClientRect").mockImplementation(() =>
+      rect(-scrollTop, total - scrollTop),
+    )
+    act(() => {
+      for (const cb of observers) {
+        cb([{ contentRect: { height: total } } as ResizeObserverEntry], {} as ResizeObserver)
+      }
+    })
+    return scroller
+  }
+}
+
+describe("ChatPane following with a notices footer", () => {
+  afterEach(() => vi.restoreAllMocks())
+
+  const setupWithNotices = async () => {
+    const layout = stubConversationLayout()
+    setup({
+      messages: [
+        userMessage("Compare my networks"),
+        assistantMessage({
+          status: "streaming",
+          parts: { version: 1, parts: [{ type: "text", text: "Two networks." }] },
+        }),
+      ],
+      view: { monitors: [runMonitor()] },
+      runs: [{ ...RUN, id: "run-1", status: "RUNNING", configfile: "cfg.yaml" }],
+      fill: true,
+    })
+    await screen.findByText("Two networks.")
+    await screen.findByText("cfg.yaml")
+    return layout
+  }
+
+  it("keeps the end of the reply in view when the footer is taller than the pane", async () => {
+    const layout = await setupWithNotices()
+    const scroller = layout({ logEnd: 800, total: 2000 })
+
+    // The log ends at 800, so its end sits at the viewport's bottom edge at 200.
+    await waitFor(() => expect(scroller.scrollTop).toBeCloseTo(200, 0), { timeout: 3000 })
+  })
+
+  it("still follows to the very bottom when the footer fits under the reply", async () => {
+    const layout = await setupWithNotices()
+    const scroller = layout({ logEnd: 1350, total: 1400 })
+
+    // The very bottom: scrollHeight - 1 - clientHeight.
+    await waitFor(() => expect(scroller.scrollTop).toBeCloseTo(799, 0), { timeout: 3000 })
+  })
+
+  it("brings the scroll-to-bottom button back to the end of the reply", async () => {
+    const layout = await setupWithNotices()
+    const scroller = layout({ logEnd: 800, total: 2000 })
+    await waitFor(() => expect(scroller.scrollTop).toBeCloseTo(200, 0), { timeout: 3000 })
+
+    act(() => {
+      scroller.scrollTop = 0
+    })
+    const button = await screen.findByRole("button", { name: "Scroll to bottom" })
+    fireEvent.click(button)
+
+    await waitFor(() => expect(scroller.scrollTop).toBeCloseTo(200, 0), { timeout: 3000 })
+    await waitFor(() =>
+      expect(screen.queryByRole("button", { name: "Scroll to bottom" })).toBeNull(),
+    )
   })
 })
 

@@ -1,6 +1,10 @@
 import { ArrowDown } from "lucide-react"
 import type { ReactNode } from "react"
-import { StickToBottom, useStickToBottomContext } from "use-stick-to-bottom"
+import {
+  type GetTargetScrollTop,
+  StickToBottom,
+  useStickToBottomContext,
+} from "use-stick-to-bottom"
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
 
@@ -10,8 +14,24 @@ interface ConversationProps {
 }
 
 /**
+ * Follow to the very bottom while the log end stays in view there, else stop with
+ * the log end at the viewport's bottom edge, so a footer taller than the pane
+ * never scrolls the live reply away. The library caches the result per default
+ * target for a frame, which is safe: the log or the footer can only change
+ * height if the total content height changes too.
+ */
+const logEndTarget: GetTargetScrollTop = (defaultTarget, { scrollElement, contentElement }) => {
+  const log = contentElement.querySelector('[role="log"]')
+  if (!log) return defaultTarget
+  const logEnd = log.getBoundingClientRect().bottom - contentElement.getBoundingClientRect().top
+  return logEnd >= defaultTarget ? defaultTarget : logEnd - scrollElement.clientHeight
+}
+
+/**
  * Scroll surface for a chat log. Follows the bottom while content streams and
- * releases the moment the reader scrolls up.
+ * releases the moment the reader scrolls up. "Bottom" is the very end when the
+ * footer fits under the log, otherwise the end of the log; loading, following
+ * and the scroll-to-bottom button all use it.
  */
 function Conversation({ className, children }: ConversationProps) {
   return (
@@ -19,6 +39,7 @@ function Conversation({ className, children }: ConversationProps) {
       data-slot="ai-conversation"
       initial="smooth"
       resize="smooth"
+      targetScrollTop={logEndTarget}
       className={cn("relative min-h-0 flex-1", className)}
     >
       {children}
@@ -29,7 +50,8 @@ function Conversation({ className, children }: ConversationProps) {
 
 /**
  * The live region, scoped to the messages so scroll chrome stays unannounced.
- * `footer` scrolls with the log, after it, but outside the live region.
+ * `footer` scrolls with the log, after it, but outside the live region. Following
+ * shows it only while it fits under the log end; otherwise it sits below the fold.
  */
 function ConversationContent({
   className,
