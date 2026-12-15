@@ -5,9 +5,12 @@ type ClientError = components["schemas"]["ClientError"]
 type ApiFailure = components["schemas"]["ApiFailure"]
 
 const RING_SIZE = 50
+const ROUTE_RING_SIZE = 10
 const MAX_MESSAGE = 2000
 
 let clientErrors: ClientError[] = []
+let clientWarnings: ClientError[] = []
+let recentRoutes: string[] = []
 let apiFailures: ApiFailure[] = []
 let uninstall: (() => void) | null = null
 
@@ -34,6 +37,20 @@ function recordClientError(kind: "console" | "error" | "rejection", message: str
   })
 }
 
+function recordClientWarning(message: string) {
+  clientWarnings = push(clientWarnings, {
+    at: new Date().toISOString(),
+    kind: "warn",
+    message: message.slice(0, MAX_MESSAGE),
+  })
+}
+
+/** Append a pathname to the route history, skipping a repeat of the last one. */
+export function recordRoute(pathname: string) {
+  if (recentRoutes[recentRoutes.length - 1] === pathname) return
+  recentRoutes = [...recentRoutes, pathname].slice(-ROUTE_RING_SIZE)
+}
+
 export function recordApiFailure(failure: Omit<ApiFailure, "at">) {
   apiFailures = push(apiFailures, { at: new Date().toISOString(), ...failure })
 }
@@ -42,6 +59,7 @@ export function recordApiFailure(failure: Omit<ApiFailure, "at">) {
 export function installEvidence() {
   if (uninstall) return
   const original = console.error
+  const originalWarn = console.warn
   const onError = (event: ErrorEvent) => {
     recordClientError("error", event.message || describe(event.error))
   }
@@ -52,10 +70,15 @@ export function installEvidence() {
     recordClientError("console", args.map(describe).join(" "))
     original.apply(console, args)
   }
+  console.warn = (...args: unknown[]) => {
+    recordClientWarning(args.map(describe).join(" "))
+    originalWarn.apply(console, args)
+  }
   window.addEventListener("error", onError)
   window.addEventListener("unhandledrejection", onRejection)
   uninstall = () => {
     console.error = original
+    console.warn = originalWarn
     window.removeEventListener("error", onError)
     window.removeEventListener("unhandledrejection", onRejection)
   }
@@ -63,14 +86,23 @@ export function installEvidence() {
 
 export function snapshotEvidence(): {
   client_errors: ClientError[]
+  client_warnings: ClientError[]
+  recent_routes: string[]
   api_failures: ApiFailure[]
 } {
-  return { client_errors: [...clientErrors], api_failures: [...apiFailures] }
+  return {
+    client_errors: [...clientErrors],
+    client_warnings: [...clientWarnings],
+    recent_routes: [...recentRoutes],
+    api_failures: [...apiFailures],
+  }
 }
 
-/** Test only: empty both rings and allow `installEvidence` to run again. */
+/** Test only: empty every ring and allow `installEvidence` to run again. */
 export function resetEvidenceForTests() {
   clientErrors = []
+  clientWarnings = []
+  recentRoutes = []
   apiFailures = []
   uninstall?.()
   uninstall = null

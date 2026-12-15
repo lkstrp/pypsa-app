@@ -3,18 +3,23 @@ import { api } from "./api/client"
 import {
   installEvidence,
   recordApiFailure,
+  recordRoute,
   resetEvidenceForTests,
   snapshotEvidence,
 } from "./evidence"
 
 const realConsoleError = console.error
+const realConsoleWarn = console.warn
 
 describe("evidence", () => {
   let original: ReturnType<typeof vi.fn>
+  let originalWarn: ReturnType<typeof vi.fn>
 
   beforeEach(() => {
     original = vi.fn()
     console.error = original as unknown as typeof console.error
+    originalWarn = vi.fn()
+    console.warn = originalWarn as unknown as typeof console.warn
     resetEvidenceForTests()
     installEvidence()
   })
@@ -22,6 +27,7 @@ describe("evidence", () => {
   afterEach(() => {
     resetEvidenceForTests()
     console.error = realConsoleError
+    console.warn = realConsoleWarn
     vi.unstubAllGlobals()
   })
 
@@ -88,5 +94,40 @@ describe("evidence", () => {
         request_id: "req-1",
       }),
     ])
+  })
+
+  it("records console.warn apart from errors, cut to 2000, and calls the original", () => {
+    console.warn("w".repeat(5000))
+    expect(originalWarn).toHaveBeenCalledOnce()
+    const { client_warnings, client_errors } = snapshotEvidence()
+    expect(client_warnings).toHaveLength(1)
+    expect(client_warnings[0].kind).toBe("warn")
+    expect(client_warnings[0].message).toHaveLength(2000)
+    expect(client_errors).toHaveLength(0)
+  })
+
+  it("caps the warnings ring at 50", () => {
+    for (let i = 0; i < 60; i++) console.warn(`w${i}`)
+    const { client_warnings } = snapshotEvidence()
+    expect(client_warnings).toHaveLength(50)
+    expect(client_warnings[49].message).toBe("w59")
+  })
+
+  it("restores console.warn on uninstall", () => {
+    resetEvidenceForTests()
+    expect(console.warn).toBe(originalWarn)
+  })
+
+  it("keeps the last 10 routes, newest last, skipping repeats", () => {
+    recordRoute("/a")
+    recordRoute("/a")
+    recordRoute("/b")
+    recordRoute("/a")
+    expect(snapshotEvidence().recent_routes).toEqual(["/a", "/b", "/a"])
+    for (let i = 0; i < 12; i++) recordRoute(`/r${i}`)
+    const { recent_routes } = snapshotEvidence()
+    expect(recent_routes).toHaveLength(10)
+    expect(recent_routes[0]).toBe("/r2")
+    expect(recent_routes[9]).toBe("/r11")
   })
 })

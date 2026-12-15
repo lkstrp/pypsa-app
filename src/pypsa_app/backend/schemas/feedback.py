@@ -1,7 +1,7 @@
 """Feedback relay schemas, mirroring the console's `POST /api/feedback` contract."""
 
 import json
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -12,6 +12,7 @@ _IMAGE_B64_MAX = 4 * -(-2 * 1024 * 1024 // 3)
 _SNAPSHOT_MAX_BYTES = 256 * 1024
 _URL_MAX = 2048
 _USER_AGENT_MAX = 512
+_RENDERER_MAX = 256
 _MESSAGE_MAX = 4000
 _ERROR_KIND_MAX = 32
 _TIMESTAMP_MAX = 64
@@ -50,8 +51,51 @@ class ApiFailure(_Strict):
     request_id: str | None = Field(default=None, max_length=_REQUEST_ID_MAX)
 
 
+class FeedbackViewport(_Strict):
+    width: int = Field(ge=0)
+    height: int = Field(ge=0)
+    device_pixel_ratio: float = Field(gt=0)
+
+
+class FeedbackWebgl(_Strict):
+    webgl2: bool
+    renderer: str | None
+
+    @field_validator("renderer")
+    @classmethod
+    def _cut_renderer(cls, v: str | None) -> str | None:
+        """Cut, not refused, like `user_agent`."""
+        return None if v is None else v[:_RENDERER_MAX]
+
+
+class FeedbackMapLayer(_Strict):
+    id: str = Field(max_length=256)
+    type: str = Field(max_length=64)
+    visible: bool
+
+
+class FeedbackMap(_Strict):
+    center: tuple[float, float]  # lng, lat
+    zoom: float
+    layers: list[FeedbackMapLayer] = Field(max_length=50)
+
+
+class FeedbackEnvironment(_Strict):
+    viewport: FeedbackViewport
+    webgl: FeedbackWebgl
+    theme: Literal["light", "dark"]
+    project_id: str | None = Field(max_length=_URL_MAX)
+    network_id: str | None = Field(max_length=_URL_MAX)
+    map: FeedbackMap | None = None
+    recent_routes: list[Annotated[str, Field(max_length=_URL_MAX)]] = Field(
+        default_factory=list, max_length=10
+    )
+
+
 class FeedbackDiagnostics(_Strict):
     client_errors: list[ClientError] = Field(default_factory=list, max_length=50)
+    client_warnings: list[ClientError] = Field(default_factory=list, max_length=50)
+    environment: FeedbackEnvironment | None = None
     api_failures: list[ApiFailure] = Field(default_factory=list, max_length=50)
     snapshot: dict[str, Any] | None = None
 

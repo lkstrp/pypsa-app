@@ -18,6 +18,20 @@ from tests.support.settings import settings_override
 
 PATH = f"{API_V1_PREFIX}/feedback"
 
+ENVIRONMENT = {
+    "viewport": {"width": 1280, "height": 720, "device_pixel_ratio": 2.0},
+    "webgl": {"webgl2": True, "renderer": "ANGLE (Apple, M1)"},
+    "theme": "dark",
+    "project_id": "p1",
+    "network_id": None,
+    "map": {
+        "center": [13.4, 52.5],
+        "zoom": 5.5,
+        "layers": [{"id": "buses", "type": "circle", "visible": True}],
+    },
+    "recent_routes": ["/", "/chat"],
+}
+
 REPORT = {
     "kind": "bug",
     "comment": "the map is blank",
@@ -39,6 +53,8 @@ REPORT = {
             }
         ],
         "snapshot": {"messages": []},
+        "environment": ENVIRONMENT,
+        "client_warnings": [{"at": "t", "kind": "warn", "message": "hmm"}],
     },
     "images": [{"name": "a.png", "media_type": "image/png", "data": "AAAA"}],
 }
@@ -90,6 +106,46 @@ def test_forwarded_body_matches_the_contract(
     assert context["service_name"] == "pypsa-app"
     assert context["mode"] == "server"
     assert context["app_version"] == __version__
+
+
+def test_forwarded_body_carries_environment_and_warnings(
+    client: TestClient,
+    stub_sink: StubSink,
+) -> None:
+    client.post(PATH, json=REPORT)
+
+    diagnostics = stub_sink.requests[0].body["diagnostics"]
+    assert diagnostics["environment"] == ENVIRONMENT
+    assert diagnostics["client_warnings"] == REPORT["diagnostics"]["client_warnings"]
+
+
+def test_server_mode_keeps_environment_and_warnings(
+    client: TestClient,
+    stub_sink: StubSink,
+) -> None:
+    client.post(PATH, json=REPORT)
+
+    body = stub_sink.requests[0].body
+    assert re.fullmatch(r"[0-9a-f]{32}", body["context"]["user_hash"])
+    assert body["diagnostics"]["snapshot"] is None
+    assert body["diagnostics"]["environment"] == ENVIRONMENT
+    assert len(body["diagnostics"]["client_warnings"]) == 1
+
+
+def test_a_report_without_the_new_keys_is_accepted(
+    client: TestClient,
+    stub_sink: StubSink,
+) -> None:
+    import copy
+
+    report = copy.deepcopy(REPORT)
+    del report["diagnostics"]["environment"]
+    del report["diagnostics"]["client_warnings"]
+
+    assert client.post(PATH, json=report).status_code == 201
+    diagnostics = stub_sink.requests[0].body["diagnostics"]
+    assert diagnostics["environment"] is None
+    assert diagnostics["client_warnings"] == []
 
 
 def test_long_user_agent_is_cut_not_refused(
@@ -251,6 +307,11 @@ def test_unreachable_sink_is_502(client: TestClient) -> None:
         lambda r: r["diagnostics"]["api_failures"][0].update(path="/" * 2049),
         lambda r: r["diagnostics"]["api_failures"][0].update(method="G" * 2049),
         lambda r: r["diagnostics"]["api_failures"][0].update(request_id="r" * 257),
+        lambda r: r["diagnostics"]["environment"].update(extra=1),
+        lambda r: r["diagnostics"]["environment"].update(recent_routes=["/"] * 11),
+        lambda r: r["diagnostics"].update(
+            client_warnings=[{"at": "t", "kind": "warn", "message": "w"}] * 51
+        ),
     ],
 )
 def test_bad_shapes_are_422(

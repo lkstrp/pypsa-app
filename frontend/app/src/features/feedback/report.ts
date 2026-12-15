@@ -12,6 +12,7 @@ interface ReportInput {
   userAgent: string
   sessionId?: string
   evidence: ReturnType<typeof snapshotEvidence>
+  environment: NonNullable<FeedbackReport["diagnostics"]>["environment"]
   snapshot: NonNullable<FeedbackReport["diagnostics"]>["snapshot"]
   images: FeedbackImage[]
 }
@@ -33,6 +34,7 @@ export function browserName(userAgent: string): string {
 /** Context, evidence and snapshot only go along with diagnostics on; version and mode are added server side. */
 export function buildReport(input: ReportInput): FeedbackReport {
   const { diagnostics } = input
+  const { recent_routes: _routes, ...evidence } = input.evidence
   const contact = input.contact.trim()
   return {
     kind: input.kind,
@@ -46,7 +48,8 @@ export function buildReport(input: ReportInput): FeedbackReport {
         }
       : { route: "", user_agent: "" },
     diagnostics: {
-      ...(diagnostics ? input.evidence : { client_errors: [], api_failures: [] }),
+      ...(diagnostics ? evidence : { client_errors: [], client_warnings: [], api_failures: [] }),
+      environment: diagnostics ? input.environment : null,
       snapshot: diagnostics ? input.snapshot : null,
     },
     images: input.images.map(({ name, media_type, data }) => ({

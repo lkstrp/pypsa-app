@@ -52,6 +52,7 @@ import {
   prepareImage,
   type FeedbackImage,
 } from "./images"
+import { collectEnvironment } from "./environment"
 import { buildReport } from "./report"
 import { buildSnapshot } from "./snapshot"
 import { WhatsSent } from "./WhatsSent"
@@ -244,8 +245,9 @@ export function FeedbackDialog({ onOpenChange }: DialogProps<"feedback">) {
     }
   }
 
-  const currentReport = () =>
-    buildReport({
+  const currentReport = () => {
+    const evidence = snapshotEvidence()
+    return buildReport({
       kind,
       comment,
       contact,
@@ -253,10 +255,12 @@ export function FeedbackDialog({ onOpenChange }: DialogProps<"feedback">) {
       route,
       userAgent: navigator.userAgent,
       sessionId,
-      evidence: snapshotEvidence(),
+      evidence,
+      environment: collectEnvironment(evidence.recent_routes),
       snapshot: local && diagnostics && sessionView ? buildSnapshot(sessionView) : null,
       images,
     })
+  }
 
   const post = (report: FeedbackReport) => {
     setError(null)
