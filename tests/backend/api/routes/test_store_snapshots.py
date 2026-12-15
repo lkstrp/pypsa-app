@@ -359,6 +359,35 @@ def test_an_editor_session_publishes(
     }
 
 
+@pytest.mark.parametrize("kind", ["publish", "proposal"])
+def test_an_editor_session_cannot_name_a_run(
+    client: TestClient,
+    db: Session,
+    project: Project,
+    editor: dict[str, str],
+    kind: str,
+) -> None:
+    run = Run(
+        id=uuid.uuid4(), project_id=project.id, workflow="wf", status=RunStatus.RUNNING
+    )
+    run.published = False
+    db.add(run)
+    db.commit()
+    files = [_entry("a", b"a")]
+    body = (
+        _proposal(0, run.id, files)
+        if kind == "proposal"
+        else _body(1, files, run_id=str(run.id))
+    )
+
+    res = client.post(_url(project), json=body, headers=editor)
+
+    assert res.status_code == 403
+    db.expire_all()
+    assert db.get(Run, run.id).published is False
+    assert db.get(Project, project.id).snapshot_version in (None, 0)
+
+
 def test_an_editor_session_uploads_with_a_body_project(
     client: TestClient, app: FastAPI, db: Session, project: Project
 ) -> None:
