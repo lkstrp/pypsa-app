@@ -49,14 +49,25 @@ def _ancestors(path: str) -> Iterator[str]:
         start = cut + 1
 
 
+def _hidden(path: str) -> bool:
+    """Whether `path` has a dot-prefixed segment, which the workdir check refuses."""
+    return any(part.startswith(".") for part in path.split("/"))
+
+
+def _row(path: str, hashes: dict[str, str]) -> str | None:
+    """The hash of the row at `path`, None for a hidden row the workdir would hide."""
+    return None if _hidden(path) else hashes.get(path)
+
+
 def _resolve(
     path: str, hashes: dict[str, str], links: dict[str, str | None]
 ) -> str | None:
     """The hash `path` names in the proposal, following its own links, None when
-    a link leaves the project, dangles or loops past `_MAX_HOPS`."""
+    a link leaves the project, dangles, loops past `_MAX_HOPS` or lands on a hidden
+    row."""
     for _ in range(_MAX_HOPS):
         if path in hashes:
-            return hashes[path]
+            return _row(path, hashes)
         if path in links:
             dest = links[path]
         else:
@@ -69,17 +80,20 @@ def _resolve(
             return None
         path = dest
     # The row the last allowed link lands on still counts, as in the snapshot walk.
-    return hashes.get(path)
+    return _row(path, hashes)
 
 
 def _lookup_key(declared: str) -> str | None:
-    """`declared` as a snapshot path, None when it is absolute, has a `..` segment
-    or is one the store refuses. Only `./` and repeated separators collapse, so a
-    declaration the workdir check refuses never passes against another row."""
+    """`declared` as a snapshot path, None when it is absolute, has a `..` or a
+    dot-prefixed segment, or is one the store refuses. Only `./` and repeated
+    separators collapse, so a declaration the workdir check refuses never passes
+    against another row."""
     if not declared or ".." in declared.split("/"):
         return None
     path = normpath(declared)
-    return None if path_problem(path) is not None else path
+    if path == "." or _hidden(path) or path_problem(path) is not None:
+        return None
+    return path
 
 
 def proposal_evidence(

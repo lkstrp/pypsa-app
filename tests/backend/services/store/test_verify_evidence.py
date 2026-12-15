@@ -476,3 +476,42 @@ def test_a_live_run_snapshot_after_a_no_change_ack_replaces_the_evidence(
 
     assert SOLVED not in current_files(db, project.id)
     assert [e["present"] for e in _evidence(db, run)] == [False]
+
+
+@pytest.mark.parametrize(
+    "hidden", [".out/networks/solved.nc", "results/.tmp/solved.nc"]
+)
+def test_store_and_workdir_agree_on_a_hidden_declared_path(
+    db: Session, tmp_path: Path, hidden: str
+) -> None:
+    declared = [{"stage": "solved", "path": hidden}]
+    project, _study_row = _study(db, tmp_path)
+    network = project_dir(project) / hidden
+    network.parent.mkdir(parents=True)
+    network.write_bytes(b"n")
+    files = [SnapshotFile(path=hidden, hash="a" * 64, size=1)]
+
+    [store] = proposal_evidence(declared, files)
+    [workdir] = workdir_evidence(project, declared)
+
+    assert store["present"] is workdir["present"] is False
+
+
+def test_store_and_workdir_agree_on_a_link_into_a_hidden_directory(
+    db: Session, tmp_path: Path
+) -> None:
+    target = ".out/solved.nc"
+    declared = [{"stage": "solved", "path": SOLVED}]
+    project, _study_row = _study(db, tmp_path)
+    root = project_dir(project)
+    (root / target).parent.mkdir(parents=True)
+    (root / target).write_bytes(b"n")
+    (root / SOLVED).parent.mkdir(parents=True)
+    (root / SOLVED).symlink_to("../../.out/solved.nc")
+    files = [SnapshotFile(path=target, hash="a" * 64, size=1)]
+    entries = [SnapshotEntry(path=SOLVED, kind="link", target="../../.out/solved.nc")]
+
+    [store] = proposal_evidence(declared, files, entries)
+    [workdir] = workdir_evidence(project, declared)
+
+    assert store["present"] is workdir["present"] is False
