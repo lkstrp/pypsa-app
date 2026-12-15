@@ -134,6 +134,16 @@ def test_proposal_evidence_normalises_the_declared_path(
     assert (entry["path"], entry["present"]) == (declared, present)
 
 
+def test_proposal_evidence_refuses_a_parent_segment_even_through_a_link() -> None:
+    files = [SnapshotFile(path=SOLVED, hash="a" * 64, size=1)]
+    entries = [SnapshotEntry(path="results/x", kind="link", target="../out/sub")]
+    declared = "results/x/../networks/solved.nc"
+
+    [entry] = proposal_evidence([{"stage": "solved", "path": declared}], files, entries)
+
+    assert entry["present"] is False
+
+
 def test_store_and_workdir_evidence_agree_on_a_parent_segment(
     db: Session, tmp_path: Path
 ) -> None:
