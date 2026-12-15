@@ -780,9 +780,6 @@ def commit_proposal(
     _check_count(len(_proposed(body)))
     if caller_run_id is not None:
         _check_run_may_propose(db, caller_run_id, project_id)
-        # Only the run's own proposal: the hub's publish of a workdir run carries
-        # the shared tree, which is no evidence of that run.
-        record_proposal_evidence(db, caller_run_id, body.files)
 
     latest = _header(db, project_id, current_version) if current_version else None
     current_rows = {} if latest is None else _all_rows(db, latest)
@@ -792,10 +789,12 @@ def commit_proposal(
     git: SnapshotPublish | StoreSnapshot
     if not merged:
         rows, held_rows = _hold(proposal, current_rows, body.held)
+        own = rows
         git = body
     else:
         base_rows = {} if base_header is None else _all_rows(db, base_header)
         proposal, held_rows = _hold(proposal, base_rows, body.held)
+        own = proposal
         rows, conflicts = _merge(base_rows, current_rows, proposal)
         keep_current = (
             latest is not None
@@ -803,6 +802,18 @@ def commit_proposal(
             == body.refs_digest
         )
         git = latest if keep_current and latest is not None else body
+    if caller_run_id is not None:
+        # Only the run's own rows that survive its held paths: the hub's publish of
+        # a workdir run carries the shared tree, which is no evidence of that run.
+        record_proposal_evidence(
+            db,
+            caller_run_id,
+            [
+                r
+                for path, r in own.items()
+                if path not in held_rows and isinstance(r, SnapshotFile)
+            ],
+        )
     site_held = {
         **site_held,
         **_kept_blobs(rows, held_rows),

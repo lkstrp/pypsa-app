@@ -10,7 +10,7 @@ import pytest
 from pypsa_app.backend.errors import ForbiddenError
 from pypsa_app.backend.models import AgentSession, RunStatus, StudyRun
 from pypsa_app.backend.schemas.store import SnapshotFile, SnapshotPublish
-from pypsa_app.backend.services.store.snapshots import commit_proposal
+from pypsa_app.backend.services.store.snapshots import commit_proposal, current_files
 from pypsa_app.backend.services.store.tier import DiskTier
 from pypsa_app.backend.services.store.verify_evidence import (
     proposal_evidence,
@@ -216,3 +216,29 @@ def test_a_refused_proposal_records_no_evidence(db: Session, tmp_path: Path) -> 
     db.rollback()
 
     assert _evidence(db, run) is None
+
+
+def test_a_row_under_a_held_path_does_not_count_as_present(
+    db: Session, tmp_path: Path
+) -> None:
+    project, study = _study(db, tmp_path)
+    run = study_run(
+        db, study=study, status=RunStatus.RUNNING, verify=[("solved", SOLVED)]
+    )
+    store = DirectoryStore(tmp_path / "tier")
+    body = SnapshotPublish(
+        base_version=0,
+        refs_digest="a" * 64,
+        run_id=run.id,
+        cause="run",
+        held=["results/networks"],
+        files=[
+            SnapshotFile(path=SOLVED, hash=_put(store, b"network"), size=7),
+            SnapshotFile(path="keep.txt", hash=_put(store, b"k"), size=1),
+        ],
+    )
+    commit_proposal(db, DiskTier(store), run.project_id, body, caller_run_id=run.id)
+    db.commit()
+
+    assert SOLVED not in current_files(db, project.id)
+    assert [e["present"] for e in _evidence(db, run)] == [False]
