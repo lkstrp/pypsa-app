@@ -1,4 +1,9 @@
-"""The public `POST /api/feedback` route: token, caps and a per-IP rate limit."""
+"""The public `POST /api/feedback` route: token, caps and a per-IP rate limit.
+
+The rate limit applies to untrusted reports only. A trusted report comes from a
+hosted instance relaying all its users from one IP, and that instance limits
+its own users.
+"""
 
 from __future__ import annotations
 
@@ -177,14 +182,17 @@ def _error(description: str) -> dict[str, str]:
         _UNAUTHORIZED: _error("Bearer token given but wrong, or no token configured"),
         _TOO_LARGE: _error("Body over 8 MB or an image over 2 MB decoded"),
         _UNPROCESSABLE: _error("Bad shape, content type, base64 or image bytes"),
-        _TOO_MANY: _error("Rate limit reached; see the Retry-After header"),
+        _TOO_MANY: _error(
+            "Rate limit reached (untrusted reports only); see the Retry-After header"
+        ),
     },
 )
 async def post_feedback(request: Request) -> dict[str, str]:
     trusted = _trusted(request)
     limiter: RateLimiter = request.app.state.feedback_limiter
     ip = request.client.host if request.client else "unknown"
-    _check_rate(limiter, ip)
+    if not trusted:
+        _check_rate(limiter, ip)
     content_type = request.headers.get("content-type", "")
     if content_type.partition(";")[0].strip().lower() != "application/json":
         raise HTTPException(_UNPROCESSABLE, "Content-Type must be application/json")
@@ -198,8 +206,9 @@ async def post_feedback(request: Request) -> dict[str, str]:
     decoded = _decode_images(report)
     # Re-check and take the slot with no await between, so parallel requests
     # that passed the first check cannot all get through.
-    _check_rate(limiter, ip)
-    limiter.record(ip)
+    if not trusted:
+        _check_rate(limiter, ip)
+        limiter.record(ip)
     try:
         feedback_id: str = await asyncio.to_thread(
             request.app.state.feedback.add,
@@ -208,6 +217,7 @@ async def post_feedback(request: Request) -> dict[str, str]:
             decoded_images=decoded,
         )
     except BaseException:
-        limiter.release(ip)
+        if not trusted:
+            limiter.release(ip)
         raise
     return {"id": feedback_id}

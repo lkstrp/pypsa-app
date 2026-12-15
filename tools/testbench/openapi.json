@@ -385,7 +385,7 @@
             "description": "Bad shape, content type, base64 or image bytes"
           },
           "429": {
-            "description": "Rate limit reached; see the Retry-After header"
+            "description": "Rate limit reached (untrusted reports only); see the Retry-After header"
           }
         }
       }

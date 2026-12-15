@@ -244,6 +244,18 @@ async def test_rejected_reports_use_no_slot(testbench_app: Harness) -> None:
     assert (await http.post("/api/feedback", json=_body())).status_code == 201
 
 
+async def test_trusted_reports_skip_the_rate_limit(testbench_app: Harness) -> None:
+    app, http, _ = testbench_app
+    app.state.config.receiver_token = SecretStr("s3cret")
+    app.state.feedback_limiter = RateLimiter(1, 3600, Clock())
+    auth = {"Authorization": "Bearer s3cret"}
+    for _ in range(3):
+        resp = await http.post("/api/feedback", json=_body(), headers=auth)
+        assert resp.status_code == 201
+    assert (await http.post("/api/feedback", json=_body())).status_code == 201
+    assert (await http.post("/api/feedback", json=_body())).status_code == 429
+
+
 async def test_parallel_reports_cannot_exceed_the_limit(testbench_app: Harness) -> None:
     app, http, _ = testbench_app
     app.state.feedback_limiter = RateLimiter(3, 3600, Clock())

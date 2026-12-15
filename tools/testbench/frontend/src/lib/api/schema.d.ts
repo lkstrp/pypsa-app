@@ -1743,7 +1743,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Rate limit reached; see the Retry-After header */
+            /** @description Rate limit reached (untrusted reports only); see the Retry-After header */
             429: {
                 headers: {
                     [name: string]: unknown;

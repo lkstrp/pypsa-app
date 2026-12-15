@@ -110,8 +110,9 @@ The proxy bypass is exactly this one route; inbox reads and writes live under `/
   - `401` for a wrong bearer.
   - `413` when the whole body exceeds 8 MB or an image exceeds 2 MB. Three 2 MB images base64-encode to about 8 MB, so the body cap can win before the image cap.
   - `422` on a shape error, a non-JSON content type, undecodable base64 or image bytes that do not match `media_type`.
-  - `429` with `Retry-After` (seconds) when the per-IP limit of 10 reports per hour (sliding window) is hit.
-- **Rate limit:** keyed on the client IP from `request.client.host`, which uvicorn resolves from `X-Forwarded-For` (`forwarded_allow_ips`); the route never parses the header.
+  - `429` with `Retry-After` (seconds) when an untrusted report hits the per-IP limit of 10 reports per hour (sliding window).
+- **Rate limit:** applies to untrusted reports only; bearer-authenticated relays are exempt, since a hosted instance sends all its users' reports from one IP and limits them itself.
+  Keyed on the client IP from `request.client.host`, which uvicorn resolves from `X-Forwarded-For` (`forwarded_allow_ips`); the route never parses the header.
   It is checked before the body is read, and only a 201 uses up a slot.
 - **Retention:** the span sweeper never deletes reports; the operator deletes them from the inbox.
 - There is no CORS middleware.
