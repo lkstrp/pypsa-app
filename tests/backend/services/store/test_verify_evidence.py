@@ -441,3 +441,38 @@ def test_a_no_change_retry_keeps_the_first_evidence(
     propose(run.id, "run", [SOLVED])
 
     assert [e["present"] for e in _evidence(db, run)] == [True]
+
+
+def test_a_live_run_snapshot_after_a_no_change_ack_replaces_the_evidence(
+    db: Session, tmp_path: Path
+) -> None:
+    project, study = _study(db, tmp_path)
+    run = study_run(
+        db, study=study, status=RunStatus.RUNNING, verify=[("solved", SOLVED)]
+    )
+    store = DirectoryStore(tmp_path / "tier")
+    network = SnapshotFile(path=SOLVED, hash=_put(store, b"network"), size=7)
+    other = SnapshotFile(path="other.nc", hash=_put(store, b"else"), size=4)
+
+    def propose(run_id: uuid.UUID | None, cause: str, base: int, files: list) -> bool:
+        body = SnapshotPublish(
+            base_version=base,
+            refs_digest="a" * 64,
+            run_id=run_id,
+            cause=cause,
+            files=files,
+        )
+        published = commit_proposal(
+            db, DiskTier(store), run.project_id, body, caller_run_id=run_id
+        )
+        db.commit()
+        return published.written
+
+    assert propose(None, "write", 0, [network]) is True
+    assert propose(run.id, "run", 1, [network]) is False
+    assert [e["present"] for e in _evidence(db, run)] == [True]
+
+    assert propose(run.id, "run", 1, [other]) is True
+
+    assert SOLVED not in current_files(db, project.id)
+    assert [e["present"] for e in _evidence(db, run)] == [False]

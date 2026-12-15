@@ -127,17 +127,20 @@ def record_proposal_evidence(
     run_id: uuid.UUID | None,
     files: Iterable[SnapshotFile],
     entries: Iterable[SnapshotEntry] = (),
+    *,
+    replace: bool = False,
 ) -> None:
     """Write a proposal's evidence onto its run's `StudyRun`.
 
-    A proposal with no run, or whose run is not a study run, records nothing. The
-    first accepted proposal of a run stays its evidence: a retry that writes no
-    snapshot cannot change which declared paths count as present.
+    A proposal with no run, or whose run is not a study run, records nothing.
+    Without `replace` an existing evidence stays: a retry that writes no snapshot
+    cannot change which declared paths count as present. A proposal that writes the
+    run's snapshot passes `replace`, so the evidence follows the accepted output.
     """
     if run_id is None:
         return
     study_run = db.get(StudyRun, run_id)
-    if study_run is None or study_run.verify_evidence is not None:
+    if study_run is None or (study_run.verify_evidence is not None and not replace):
         return
     study_run.verify_evidence = proposal_evidence(
         study_run.verify or [], files, entries

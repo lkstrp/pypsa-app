@@ -730,6 +730,31 @@ def _replay(
     )
 
 
+def _record_evidence(
+    db: Session,
+    caller_run_id: uuid.UUID | None,
+    own: Mapping[str, _Row],
+    held_rows: Mapping[str, _Row],
+    *,
+    replace: bool,
+) -> None:
+    """Record a run token's proposal as its run's verify evidence.
+
+    Only the run's own rows that survive its held paths count: the hub's publish of
+    a workdir run carries the shared tree, which is no evidence of that run.
+    """
+    if caller_run_id is None:
+        return
+    kept = [r for path, r in own.items() if path not in held_rows]
+    record_proposal_evidence(
+        db,
+        caller_run_id,
+        [r for r in kept if isinstance(r, SnapshotFile)],
+        [r for r in kept if isinstance(r, SnapshotEntry)],
+        replace=replace,
+    )
+
+
 def commit_proposal(
     db: Session,
     tier: BlobTier,
@@ -745,7 +770,8 @@ def commit_proposal(
     A replay of a run id that already has a version, and a merge that changes
     nothing, answer ``written=False``. A run's ``published`` flag is set either way.
     A run token proposes only for a live run or a terminal run whose ``published``
-    is False. Its proposal records the run's verify evidence; a replay records none.
+    is False. Its proposal records the run's verify evidence; a replay records none,
+    a no-change acknowledgement only fills it and a written snapshot replaces it.
     """
     if body.base_version is None:
         msg = "commit_proposal needs a base_version"
@@ -802,16 +828,6 @@ def commit_proposal(
             == body.refs_digest
         )
         git = latest if keep_current and latest is not None else body
-    if caller_run_id is not None:
-        # Only the run's own rows that survive its held paths: the hub's publish of
-        # a workdir run carries the shared tree, which is no evidence of that run.
-        kept = [r for path, r in own.items() if path not in held_rows]
-        record_proposal_evidence(
-            db,
-            caller_run_id,
-            [r for r in kept if isinstance(r, SnapshotFile)],
-            [r for r in kept if isinstance(r, SnapshotEntry)],
-        )
     site_held = {
         **site_held,
         **_kept_blobs(rows, held_rows),
@@ -827,12 +843,16 @@ def commit_proposal(
         and git.origin_url == latest.origin_url
         and git.pinned_ref == latest.pinned_ref
     ):
+        # A no-change acknowledgement keeps the evidence of an earlier one.
+        _record_evidence(db, caller_run_id, own, held_rows, replace=False)
         _mark_published(db, project_id, body.run_id, conflicts)
         db.commit()
         return SnapshotPublished(
             version=current_version, written=False, merged=merged, conflicts=conflicts
         )
 
+    # The snapshot this writes is the run's accepted output, so its evidence wins.
+    _record_evidence(db, caller_run_id, own, held_rows, replace=True)
     version = _write_merged(
         db,
         tier,
