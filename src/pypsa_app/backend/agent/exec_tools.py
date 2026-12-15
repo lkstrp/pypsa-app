@@ -167,6 +167,9 @@ async def dry_run_impl(
 
 _SHELL_OPERATORS = "();<>|&\n"
 _SUBSTITUTION = re.compile(r"\$\(([^()]*)\)|`([^`]*)`")
+# Input the tokenizer cannot classify like the shell: a comment, or a quoted word
+# of operators only (`'>'` reads as a redirect once shlex drops its quotes).
+_UNPARSED = re.compile(r"#|(['\"])[();<>|&]+\1")
 _SHORT_CLUSTER = re.compile(r"-[A-Za-z]{2,}")
 # Snakemake 9's value-less short flags (`p k f F` as in runner/snakemake_args.py
 # `_SHORT_SWITCHES`); `-q` takes only optional choices, so a glued letter fails parsing.
@@ -223,13 +226,13 @@ def _shell_commands(line: str) -> list[tuple[list[str], list[str]]]:
     lex = shlex.shlex(line, posix=True, punctuation_chars=_SHELL_OPERATORS)
     lex.whitespace = " \t\r"
     lex.whitespace_split = True
+    lex.commenters = ""
     commands: list[tuple[list[str], list[str]]] = [([], [])]
     operand = False
     for token in lex:
         if token and set(token) <= set(_SHELL_OPERATORS):
-            if "<" in token or ">" in token:
-                operand = True
-            else:
+            operand = "<" in token or ">" in token
+            if not operand:
                 commands.append(([], []))
             continue
         commands[-1][0].append(token)
@@ -253,9 +256,12 @@ def _is_foreground_snakemake(command: str) -> bool:
     for m in _SUBSTITUTION.finditer(command):
         if _is_foreground_snakemake(m.group(1) or m.group(2) or ""):
             return True
+    # Fail closed: unparsed or unbalanced input naming snakemake is refused.
+    if _UNPARSED.search(command):
+        return "snakemake" in command
     try:
         commands = _shell_commands(command)
-    except ValueError:  # unbalanced quotes, refuse whatever names snakemake
+    except ValueError:
         return "snakemake" in command
     for words, args in commands:
         if _is_reader(args):

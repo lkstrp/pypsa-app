@@ -322,6 +322,15 @@ _SHELL_GUARD_REFUSAL = {
             "snakemake --config 'label=a -n b'", True, id="quoted-flag-is-a-value"
         ),
         pytest.param('sh -c "snakemake --cores 4"', True, id="behind-sh-c"),
+        pytest.param(
+            "echo ok # note\nsnakemake --cores 4", True, id="comment-hides-newline"
+        ),
+        pytest.param("echo foo#bar; snakemake --cores 4", True, id="hash-in-word"),
+        pytest.param("snakemake --cores 4 # -n", True, id="flag-in-comment"),
+        pytest.param("grep '#' log.txt", False, id="comment-without-snakemake"),
+        pytest.param(
+            "echo '>'; snakemake echo --cores 4", True, id="quoted-redirect-operator"
+        ),
     ],
 )
 def test_shell_guard_judges_snakemake_commands(command: str, *, refused: bool) -> None:
