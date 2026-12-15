@@ -665,6 +665,26 @@ export interface components {
             finished_at: string | null;
             manifest: components["schemas"]["BatchManifest"] | null;
         };
+        /**
+         * ClientEnvironment
+         * @description What the app's client saw when the report was sent.
+         */
+        ClientEnvironment: {
+            viewport: components["schemas"]["Viewport"];
+            webgl: components["schemas"]["WebGL"];
+            /**
+             * Theme
+             * @enum {string}
+             */
+            theme: "light" | "dark";
+            /** Project Id */
+            project_id?: string | null;
+            /** Network Id */
+            network_id?: string | null;
+            map?: components["schemas"]["MapState"] | null;
+            /** Recent Routes */
+            recent_routes?: string[];
+        };
         /** ClientError */
         ClientError: {
             /** At */
@@ -763,6 +783,9 @@ export interface components {
         FeedbackDiagnostics: {
             /** Client Errors */
             client_errors?: components["schemas"]["ClientError"][];
+            /** Client Warnings */
+            client_warnings?: components["schemas"]["ClientError"][];
+            environment?: components["schemas"]["ClientEnvironment"] | null;
             /** Api Failures */
             api_failures?: components["schemas"]["ApiFailure"][];
             /** Snapshot */
@@ -809,6 +832,24 @@ export interface components {
         HTTPValidationError: {
             /** Detail */
             detail?: components["schemas"]["ValidationError"][];
+        };
+        /** MapLayer */
+        MapLayer: {
+            /** Id */
+            id: string;
+            /** Type */
+            type: string;
+            /** Visible */
+            visible: boolean;
+        };
+        /** MapState */
+        MapState: {
+            /** Center */
+            center: number[];
+            /** Zoom */
+            zoom: number;
+            /** Layers */
+            layers?: components["schemas"]["MapLayer"][];
         };
         /**
          * ModelPrice
@@ -1309,6 +1350,22 @@ export interface components {
             input?: unknown;
             /** Context */
             ctx?: Record<string, never>;
+        };
+        /** Viewport */
+        Viewport: {
+            /** Width */
+            width: number;
+            /** Height */
+            height: number;
+            /** Device Pixel Ratio */
+            device_pixel_ratio: number;
+        };
+        /** WebGL */
+        WebGL: {
+            /** Webgl2 */
+            webgl2: boolean;
+            /** Renderer */
+            renderer?: string | null;
         };
         /**
          * FeedbackImage

@@ -73,6 +73,44 @@ async def test_untrusted_report_is_stored(testbench_app: Harness) -> None:
     assert path.read_bytes() == PNG
 
 
+ENVIRONMENT = {
+    "viewport": {"width": 1280, "height": 800, "device_pixel_ratio": 2.0},
+    "webgl": {"webgl2": True, "renderer": None},
+    "theme": "dark",
+    "project_id": "p1",
+    "network_id": None,
+    "map": {
+        "center": [13.4, 52.5],
+        "zoom": 5.5,
+        "layers": [{"id": "buses", "type": "circle", "visible": True}],
+    },
+    "recent_routes": ["/a", "/b"],
+}
+WARNING = {"at": "2026-02-01T09:59:00Z", "kind": "warn", "message": "slow"}
+
+
+async def test_richer_diagnostics_are_stored(testbench_app: Harness) -> None:
+    _, http, _ = testbench_app
+    diagnostics = {"environment": ENVIRONMENT, "client_warnings": [WARNING]}
+    resp = await http.post("/api/feedback", json=_body(diagnostics=diagnostics))
+    assert resp.status_code == 201
+    detail = (await http.get(f"/api/inbox/{resp.json()['id']}")).json()
+    assert detail["diagnostics"]["environment"] == ENVIRONMENT
+    assert detail["diagnostics"]["client_warnings"] == [WARNING]
+
+
+@pytest.mark.parametrize(
+    "diagnostics",
+    [{}, {"environment": None, "client_warnings": None}, {"client_warnings": []}],
+)
+async def test_richer_diagnostics_are_optional(
+    testbench_app: Harness, diagnostics: dict[str, Any]
+) -> None:
+    _, http, _ = testbench_app
+    resp = await http.post("/api/feedback", json=_body(diagnostics=diagnostics))
+    assert resp.status_code == 201
+
+
 async def test_matching_bearer_is_trusted(testbench_app: Harness) -> None:
     app, http, _ = testbench_app
     app.state.config.receiver_token = SecretStr("s3cret")
@@ -120,6 +158,8 @@ async def test_fourth_image_is_422(testbench_app: Harness) -> None:
     [
         _body(comment=""),
         _body(context={**_body()["context"], "user_hash": "xyz"}),
+        _body(diagnostics={"environment": {**ENVIRONMENT, "theme": "blue"}}),
+        _body(diagnostics={"client_warnings": [WARNING] * 51}),
     ],
 )
 async def test_shape_errors_are_422(
