@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import shutil
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 import pytest
 
@@ -17,7 +17,7 @@ from tests.support.file_links import (
     add_snapshot,
     file_host_client,
     follow,
-    post_links,
+    get_link,
 )
 from tests.support.hubstore import hub_bucket
 from tests.support.settings import settings_override
@@ -39,8 +39,8 @@ def routers():
     return ((router, "/projects"),)
 
 
-def fetch(app: FastAPI, project: Project, **item: Any) -> bytes:
-    (out,) = post_links(app, project, item)
+def fetch(app: FastAPI, project: Project, path: str, at: str = "") -> bytes:
+    out = get_link(app, project, path, at)
     assert "url" in out, out
     res = follow(file_host_client(app.state.file_host_origin), out["url"])
     assert res.status_code == 200, res.text
@@ -63,7 +63,7 @@ def test_local_mode_ranges_and_inline_work_through_the_link(
 ) -> None:
     _db, _user, project = store_env
     put_file(project, "x.bin", BIG)
-    (out,) = post_links(app, project, {"path": "x.bin", "as": "inline"})
+    out = get_link(app, project, "x.bin", as_="inline")
 
     res = follow(
         file_host_client(app.state.file_host_origin), out["url"], range="bytes=2-9"
@@ -78,7 +78,7 @@ def test_a_workdir_file_changed_after_mint_is_cut_not_served(
 ) -> None:
     _db, _user, project = store_env
     path = put_file(project, "x.txt", b"before")
-    (out,) = post_links(app, project, {"path": "x.txt"})
+    out = get_link(app, project, "x.txt")
     path.write_bytes(b"after!!")
 
     res = follow(file_host_client(app.state.file_host_origin), out["url"])

@@ -14,9 +14,8 @@ import { Link } from "react-router"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
-import { LinkErrorNotice } from "@/components/references/file-link"
-import { useFileLink } from "@/components/use-file-link"
-import { isRunVersionGone, type LinkError } from "@/lib/api/project-files"
+import { GoneFileNotice } from "@/components/references/file-link"
+import { fileHref } from "@/lib/api/project-files"
 import { formatBytes } from "@/lib/format"
 import { tabHref } from "@/workspace"
 import { baseName, dirName, type DataFile, type FileKind } from "./data-card-model"
@@ -76,17 +75,6 @@ export function DataCard({
   const name = baseName(file.path)
   const ready = file.state === "ready"
   const chip = onOpenProducer !== undefined && file.producer !== null
-  const link = useFileLink(projectId)
-  const goneError: LinkError | null =
-    file.state === "gone"
-      ? {
-          path: file.path,
-          status: 404,
-          code: "run_version_gone",
-          detail: "The files of this run are no longer kept.",
-        }
-      : null
-
   const title = <span className="block truncate font-mono text-xs font-medium">{name}</span>
 
   return (
@@ -104,7 +92,7 @@ export function DataCard({
             <Link
               to={tabHref({ kind: "network", path: file.path, projectId })}
               className="min-w-0 after:absolute after:inset-0"
-              title={file.path}
+              title={`Opens the project's current network at ${file.path}`}
             >
               {title}
             </Link>
@@ -146,22 +134,8 @@ export function DataCard({
           </div>
         )}
       </div>
-      {goneError && (
-        <LinkErrorNotice
-          error={goneError}
-          projectId={projectId}
-          onOpenCurrent={() => void link.open(file.path, { at: "", as: "download" })}
-          className={NOTICE_CLASS}
-        />
-      )}
-      {/* A gone card keeps its own notice, so a failed current-file request adds one. */}
-      {link.error && !(goneError && isRunVersionGone(link.error)) && (
-        <LinkErrorNotice
-          error={link.error}
-          projectId={projectId}
-          onOpenCurrent={link.openCurrent}
-          className={NOTICE_CLASS}
-        />
+      {file.state === "gone" && (
+        <GoneFileNotice projectId={projectId} path={file.path} className={NOTICE_CLASS} />
       )}
       {ready && (
         <div className="absolute top-1.5 right-1.5 z-raised flex gap-1 opacity-0 transition-opacity group-focus-within/card:opacity-100 group-hover/card:opacity-100">
@@ -169,7 +143,15 @@ export function DataCard({
             size="sm"
             variant="secondary"
             className="h-7"
-            onClick={() => link.open(file.path, { at: `run:${runId}`, as: "download" })}
+            render={
+              <a
+                download
+                href={fileHref(projectId, file.path, {
+                  at: `run:${runId}`,
+                  as: "download",
+                })}
+              />
+            }
           >
             <Download className="size-3.5" />
             Download

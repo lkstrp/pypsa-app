@@ -34,6 +34,11 @@ def vm_headroom_mib(slots: int) -> int:
 _HOST_RE = re.compile(r"[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?(:[0-9]{1,5})?")
 
 
+def is_store_host(value: str) -> bool:
+    """Whether value is a host[:port] the run launch accepts as store_host."""
+    return _HOST_RE.fullmatch(value) is not None
+
+
 class SiteStore(BaseModel):
     """What the cluster's site step needs of the project: its id and path patterns."""
 
@@ -71,7 +76,7 @@ class JobCreate(BaseModel):
     @field_validator("store_host")
     @classmethod
     def _validate_store_host(cls, v: str) -> str:
-        if v and not _HOST_RE.fullmatch(v):
+        if v and not is_store_host(v):
             msg = f"store_host must be host[:port]: {v!r}"
             raise ValueError(msg)
         return v

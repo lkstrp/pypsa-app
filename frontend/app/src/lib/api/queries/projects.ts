@@ -9,7 +9,6 @@ import {
   useQueryClient,
   type QueryClient,
 } from "@tanstack/react-query"
-import { useCallback } from "react"
 import { toast } from "sonner"
 import { useNavigate } from "react-router"
 import { ROLE_LABEL } from "@/lib/roles"
@@ -169,15 +168,6 @@ export function useWorkdirDir(
     refetchInterval: workdirPollInterval(live),
     ...gated(query, opts),
   })
-}
-
-/** Refetch one workdir directory's listing, after a download answer said it changed. */
-export function useRefetchWorkdirDir(projectId: string | undefined) {
-  const qc = useQueryClient()
-  return useCallback(
-    (path: string) => qc.invalidateQueries({ queryKey: projectKeys.workdir(projectId, path) }),
-    [qc, projectId],
-  )
 }
 
 export function useCreateProject() {
