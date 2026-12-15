@@ -14,17 +14,26 @@ interface ConversationProps {
 }
 
 /**
- * Follow to the very bottom while the log end stays in view there, else stop with
- * the log end at the viewport's bottom edge, so a footer taller than the pane
- * never scrolls the live reply away. The library caches the result per default
- * target for a frame, which is safe: the log or the footer can only change
- * height if the total content height changes too.
+ * How far below the viewport's top edge the log end must sit at the very bottom
+ * for the reply to count as in view: the log's bottom padding (`p-4`) plus one
+ * line of reply text (`text-sm leading-relaxed`).
+ */
+const LOG_END_MIN_VISIBLE = 16 + 24
+
+/**
+ * Follow to the very bottom while the reply's last line stays in view there, else
+ * stop with the log end at the viewport's bottom edge, so a footer as tall as the
+ * pane never scrolls the live reply away. The library caches the result per
+ * default target for a frame, which is safe: the log or the footer can only
+ * change height if the total content height changes too.
  */
 const logEndTarget: GetTargetScrollTop = (defaultTarget, { scrollElement, contentElement }) => {
   const log = contentElement.querySelector('[role="log"]')
   if (!log) return defaultTarget
   const logEnd = log.getBoundingClientRect().bottom - contentElement.getBoundingClientRect().top
-  return logEnd >= defaultTarget ? defaultTarget : logEnd - scrollElement.clientHeight
+  return logEnd - defaultTarget >= LOG_END_MIN_VISIBLE
+    ? defaultTarget
+    : logEnd - scrollElement.clientHeight
 }
 
 /**

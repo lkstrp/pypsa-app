@@ -165,6 +165,14 @@ describe("ChatPane following with a notices footer", () => {
     await waitFor(() => expect(scroller.scrollTop).toBeCloseTo(799, 0), { timeout: 3000 })
   })
 
+  it("keeps the end of the reply in view when the footer nearly fills the pane", async () => {
+    const layout = await setupWithNotices()
+    const scroller = layout({ logEnd: 800, total: 1401 })
+
+    // The very bottom is 800, which would put the log end at the viewport's top edge.
+    await waitFor(() => expect(scroller.scrollTop).toBeCloseTo(200, 0), { timeout: 3000 })
+  })
+
   it("brings the scroll-to-bottom button back to the end of the reply", async () => {
     const layout = await setupWithNotices()
     const scroller = layout({ logEnd: 800, total: 2000 })
