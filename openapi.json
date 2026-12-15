@@ -4319,7 +4319,6 @@
     "additionalProperties": false,
     "properties": {
      "id": {
-      "maxLength": 256,
       "title": "Id",
       "type": "string"
      },

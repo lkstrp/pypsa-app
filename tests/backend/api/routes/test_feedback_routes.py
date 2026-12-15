@@ -386,3 +386,13 @@ def test_a_long_past_route_is_not_refused(client: TestClient) -> None:
     report["diagnostics"]["environment"]["recent_routes"] = ["/" + "a" * 2048, "/chat"]
 
     assert client.post(PATH, json=report).status_code == 201
+
+
+def test_a_long_layer_id_is_not_refused(client: TestClient) -> None:
+    """A map layer id has no length cap, so diagnostics must not refuse one."""
+    import copy
+
+    report = copy.deepcopy(REPORT)
+    report["diagnostics"]["environment"]["map"]["layers"][0]["id"] = "l" * 257
+
+    assert client.post(PATH, json=report).status_code == 201

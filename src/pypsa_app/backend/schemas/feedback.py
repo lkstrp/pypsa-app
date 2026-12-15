@@ -13,6 +13,7 @@ _SNAPSHOT_MAX_BYTES = 256 * 1024
 _URL_MAX = 2048
 _USER_AGENT_MAX = 512
 _RENDERER_MAX = 256
+_LAYER_ID_MAX = 256
 _MESSAGE_MAX = 4000
 _ERROR_KIND_MAX = 32
 _TIMESTAMP_MAX = 64
@@ -69,9 +70,15 @@ class FeedbackWebgl(_Strict):
 
 
 class FeedbackMapLayer(_Strict):
-    id: str = Field(max_length=256)
+    id: str
     type: str = Field(max_length=64)
     visible: bool
+
+    @field_validator("id")
+    @classmethod
+    def _cut_id(cls, v: str) -> str:
+        """Cut, not refused: a map layer id has no length cap of its own."""
+        return v[:_LAYER_ID_MAX]
 
 
 class FeedbackMap(_Strict):
