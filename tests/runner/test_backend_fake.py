@@ -110,13 +110,6 @@ def _events_path() -> str:
     return str(control.control_file(WORKDIR, JOB_ID, control.STREAM_FILES["events"]))
 
 
-def _running(transport: FakeTransport) -> None:
-    """Make `JOB_ID` read as running: marker, fresh heartbeat, live process."""
-    transport.files[_marker()] = b"#!/bin/bash\n"
-    transport.touch(_heartbeat_path())
-    transport.alive_jobs.add(JOB_ID)
-
-
 class _Recording(FakeTransport):
     """Records the status-derivation probes as `(method, path-or-job_id)`."""
 
@@ -1269,7 +1262,7 @@ class TestTail:
 
     async def test_running_job_cuts_after_the_last_newline(self) -> None:
         transport = FakeTransport()
-        _running(transport)
+        transport.mark_running(WORKDIR, JOB_ID)
         transport.files[_console_path()] = b"line one\nline two\npartial"
         backend = ShellBackend(transport, _config())
 
@@ -1280,7 +1273,7 @@ class TestTail:
 
     async def test_running_job_holds_back_a_short_partial_line(self) -> None:
         transport = FakeTransport()
-        _running(transport)
+        transport.mark_running(WORKDIR, JOB_ID)
         transport.files[_console_path()] = b"partial"
         backend = ShellBackend(transport, _config())
 
@@ -1305,7 +1298,7 @@ class TestTail:
         self,
     ) -> None:
         transport = FakeTransport()
-        _running(transport)
+        transport.mark_running(WORKDIR, JOB_ID)
         transport.files[_console_path()] = b"x" * 70000
         backend = ShellBackend(transport, _config())
 
@@ -1318,7 +1311,7 @@ class TestTail:
         self,
     ) -> None:
         transport = FakeTransport()
-        _running(transport)
+        transport.mark_running(WORKDIR, JOB_ID)
         long_line = b"e" * 69999 + b"\n"
         content = long_line + b"short\n"
         transport.files[_events_path()] = content
@@ -1331,7 +1324,7 @@ class TestTail:
 
     async def test_running_events_hold_back_an_unfinished_long_line(self) -> None:
         transport = FakeTransport()
-        _running(transport)
+        transport.mark_running(WORKDIR, JOB_ID)
         transport.files[_events_path()] = b"e" * 70000
         backend = ShellBackend(transport, _config())
 
@@ -1359,7 +1352,7 @@ class TestTail:
 
     async def test_running_console_never_splits_a_character(self) -> None:
         transport = FakeTransport()
-        _running(transport)
+        transport.mark_running(WORKDIR, JOB_ID)
         transport.files[_console_path()] = b"a" * 65535 + "€".encode() + b"b"
         backend = ShellBackend(transport, _config())
 

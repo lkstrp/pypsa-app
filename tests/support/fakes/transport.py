@@ -100,6 +100,14 @@ class FakeTransport(Transport):
         self.files.setdefault(path, b"")
         self.mtimes[path] = self.now
 
+    def mark_running(self, workdir: str, job_id: str) -> None:
+        """Make `job_id` read as running: run script, fresh heartbeat, live process."""
+        self.files[str(control.control_file(workdir, job_id, control.RUN_SCRIPT))] = (
+            b"#!/bin/bash\n"
+        )
+        self.touch(str(control.control_file(workdir, job_id, control.HEARTBEAT_FILE)))
+        self.alive_jobs.add(job_id)
+
     async def age(self, path: str) -> float | None:
         if path not in self.files:
             return None
