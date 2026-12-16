@@ -60,8 +60,8 @@ defines or exemplifies it.
 ## 2. Layout and hierarchy
 
 - Shell: `DevBanner` > `SidebarProvider` > `Sidebar` + `SidebarInset bg-editor`. On `md` and up a
-  project workspace has no header row: the tab strip is the top row and its trailing slot carries the
-  chat toggle (`workspace/stage/Pane.tsx`). Outside workspaces and on mobile a header row (`h-11 border-b
+  project workspace has no header row: the tab strip is the top row. Outside workspaces and on mobile
+  (where the header carries the stage/assistant toggle) a header row (`h-11 border-b
   border-chrome-border`) carries the breadcrumbs (`shell/AppShell.tsx`). Pages render in `Outlet` and own
   their scroll (`h-full overflow-y-auto`). `body` never scrolls.
 - List page: `div.h-full.overflow-y-auto` > `div.mx-auto.flex.max-w-5xl.flex-col.gap-8.px-6.py-10`.
@@ -212,7 +212,8 @@ defines or exemplifies it.
   Rename, Cancel run, Copy, Download, Edit, Stop, Send, Browse, Reload, Retry, Confirm, Sign in, Log out,
   Change password, Reset password, Approve, Reject, Enable, Disable, Unregister. The issue that adds
   a run-start CTA adds its verb here.
-  Never "New X", never "Add" as a creation verb ("Add to X" and "Add member" append and are allowed),
+  Never "New X" (bar "New password" and the history popover's "New conversation", allowed in
+  `.oxlintrc.json`), never "Add" as a creation verb ("Add to X" and "Add member" append and are allowed),
   never bare "OK", "Retry" not "Try again". The `cta-copy` lint rule (`lint/cta-copy.ts`) enforces "New X"
   and "OK".
 - Enums and API values pass through `humanize()` (`src/lib/format.ts`) or the label maps in

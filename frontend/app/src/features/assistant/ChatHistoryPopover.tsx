@@ -1,11 +1,6 @@
-/**
- * The chat-history trigger and its popover: a search box over the project's
- * sessions grouped by day, hand-rolled (not the Autocomplete-based `Command`)
- * because a row hosts a nested overflow menu and an inline rename input, both
- * of which the Autocomplete's own key handling would swallow.
- */
-import { type KeyboardEvent, useEffect, useMemo, useState } from "react"
-import { Check, ChevronDown, Ellipsis, MessageSquare, Pencil, Trash2 } from "lucide-react"
+/** The chat-history popover, hand-rolled because the Autocomplete's key handling would swallow a row's overflow menu and rename input. */
+import { type KeyboardEvent, type ReactElement, useEffect, useMemo, useState } from "react"
+import { Check, Ellipsis, MessageSquare, Pencil, Plus, Trash2 } from "lucide-react"
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -32,15 +27,18 @@ const optionId = (id: string) => `chat-history-option-${id}`
 export function ChatHistoryPopover({
   sessions,
   activeId,
-  title,
   canEdit,
+  trigger,
   onSelect,
+  onNewChat,
 }: {
   sessions: ChatHistorySession[]
   activeId: string | undefined
-  title: string
   canEdit: boolean
+  trigger: ReactElement
   onSelect: (id: string) => void
+  /** Starts the new-chat composer. Offered as the first row to editors. */
+  onNewChat: () => void
 }) {
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState("")
@@ -98,12 +96,7 @@ export function ChatHistoryPopover({
 
   return (
     <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger className="flex min-w-0 items-center gap-1 rounded-sm outline-hidden focus-visible:ring-2 focus-visible:ring-ring">
-        <span data-testid="active-session-name" className="truncate text-panel font-medium">
-          {title}
-        </span>
-        <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" />
-      </PopoverTrigger>
+      <PopoverTrigger render={trigger} />
       <PopoverContent align="start" className="w-80 p-0">
         <div className="p-2 pb-1.5">
           <Input
@@ -116,6 +109,21 @@ export function ChatHistoryPopover({
             placeholder="Search chats"
           />
         </div>
+        {canEdit && (
+          <div className="px-1 pb-1">
+            <button
+              type="button"
+              onClick={() => {
+                onNewChat()
+                setOpen(false)
+              }}
+              className="flex w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-sm outline-hidden hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <Plus className="size-4 shrink-0 text-muted-foreground" />
+              New conversation
+            </button>
+          </div>
+        )}
         <ul role="listbox" aria-label="Chats" className="max-h-80 overflow-y-auto px-1">
           {sessions.length === 0 ? (
             <li className="px-2 py-4 text-center text-sm text-muted-foreground">No chats yet</li>
@@ -170,10 +178,7 @@ function HistoryRow({
   const [renaming, setRenaming] = useState(false)
   const update = useUpdateAgentSession(session.id)
 
-  // The Actions menu stays mounted across the rename toggle (only its trigger
-  // hides), since closing it in the same commit that mounts RenameInput races
-  // Base UI's focus-restore against autoFocus and cancels the rename via a
-  // spurious blur.
+  // Keep the Actions menu mounted during rename, or Base UI's focus-restore races autoFocus and a spurious blur cancels it.
   return (
     <li
       id={optionId(session.id)}
@@ -233,7 +238,11 @@ function HistoryRow({
               </DropdownMenuItem>
               <DropdownMenuItem
                 onClick={() => {
-                  showDialog({ kind: "delete-session", id: session.id, label: session.name })
+                  showDialog({
+                    kind: "delete-session",
+                    id: session.id,
+                    label: session.name,
+                  })
                   onClosePopover()
                 }}
               >

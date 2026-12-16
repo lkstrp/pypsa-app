@@ -120,8 +120,13 @@ async function readStatus(status: Locator): Promise<string> {
 test("a run launched from a new project reaches completed", async ({ page }) => {
   const { projectId, runId } = await launchRun(page, CONFIGFILE)
 
-  // The bare project route is the full-width chat now (the overview page is
-  // gone), so the run page is reached by its own URL.
+  // The bare project route is Home on the stage with the assistant column
+  // beside it (the overview page is gone), so the run page is reached by its
+  // own URL.
+  await page.goto(`/projects/${projectId}`)
+  await expect(page.getByText(/Open a network, map or report with/)).toBeVisible()
+  await expect(page.getByTestId("assistant-header")).toBeVisible()
+
   await page.goto(`/projects/${projectId}/runs/${runId}`)
 
   await expect(page).toHaveURL(new RegExp(`/projects/${projectId}/runs/${runId}`))

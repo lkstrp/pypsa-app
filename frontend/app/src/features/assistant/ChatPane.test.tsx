@@ -6,7 +6,6 @@ import {
   http,
   assistantMessage,
   runMonitor,
-  setFill,
   settled,
   setup,
   source,
@@ -142,7 +141,6 @@ describe("ChatPane following with a notices footer", () => {
       ],
       view: { monitors: [runMonitor()] },
       runs: [{ ...RUN, id: "run-1", status: "RUNNING", configfile: "cfg.yaml" }],
-      fill: true,
     })
     await screen.findByText("Two networks.")
     await screen.findByText("cfg.yaml")
@@ -203,7 +201,7 @@ describe("ChatPane empty session", () => {
   })
 
   it("carries no hero heading or footer in the wide pane either", async () => {
-    setup({ messages: [], fill: true })
+    setup({ messages: [] })
 
     await screen.findByPlaceholderText(/ask/i)
     expect(screen.queryByRole("heading", { name: "Where would you like to start?" })).toBeNull()
@@ -213,14 +211,7 @@ describe("ChatPane empty session", () => {
 })
 
 describe("ChatPane autofocus", () => {
-  it("focuses the composer on mount when filling", async () => {
-    setup({ messages: [], fill: true })
-
-    const box = await screen.findByPlaceholderText(/ask/i)
-    await waitFor(() => expect(box).toHaveFocus())
-  })
-
-  it("leaves the composer unfocused in the side pane", async () => {
+  it("leaves the composer unfocused on mount", async () => {
     setup({ messages: [] })
 
     expect(await screen.findByPlaceholderText(/ask/i)).not.toHaveFocus()
@@ -236,7 +227,6 @@ describe("ChatPane conversation", () => {
           parts: { version: 1, parts: [{ type: "text", text: "Two networks." }] },
         }),
       ],
-      fill: true,
     })
 
     expect(await screen.findByText("Two networks.")).toBeTruthy()
@@ -244,15 +234,5 @@ describe("ChatPane conversation", () => {
     expect(screen.getByPlaceholderText(/ask/i)).toBeTruthy()
     expect(screen.queryByRole("heading", { name: "Where would you like to start?" })).toBeNull()
     expect(screen.queryByRole("link", { name: "Browse networks" })).toBeNull()
-  })
-})
-
-describe("ChatPane composer focus", () => {
-  it("focuses the composer when fill flips on for an already-mounted pane", async () => {
-    setup({ fill: false })
-    const box = await screen.findByPlaceholderText(/ask/i)
-    expect(document.activeElement).not.toBe(box)
-    act(() => setFill(true))
-    await waitFor(() => expect(document.activeElement).toBe(box))
   })
 })

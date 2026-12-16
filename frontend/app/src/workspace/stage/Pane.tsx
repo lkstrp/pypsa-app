@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactNode } from "react"
+import { useEffect, useRef } from "react"
 import { Plus } from "lucide-react"
 import { dropTargetForElements } from "@atlaskit/pragmatic-drag-and-drop/element/adapter"
 import { autoScrollForElements } from "@atlaskit/pragmatic-drag-and-drop-auto-scroll/element"
@@ -26,16 +26,7 @@ import { useStripMetrics } from "./use-strip-metrics"
  * One pane: the pill strip with the "N more" chip and a plus, and the active
  * surface below. A press anywhere inside makes this the default target pane.
  */
-export function Pane({
-  pane,
-  projectId,
-  trailing,
-}: {
-  pane: PaneModel
-  projectId: string
-  /** Shown at the end of the strip, after the plus. */
-  trailing?: ReactNode
-}) {
+export function Pane({ pane, projectId }: { pane: PaneModel; projectId: string }) {
   const stripRef = useRef<HTMLDivElement>(null)
   const surfaces = pane.tabs.map((t) => resolveSurface(t.ref, projectId))
   const signature = pane.tabs.map((t) => refKey(t.ref)).join("|")
@@ -126,7 +117,6 @@ export function Pane({
         >
           <Plus className="size-3.5" />
         </IconButton>
-        {trailing}
       </div>
       <PaneBody
         paneId={pane.id}

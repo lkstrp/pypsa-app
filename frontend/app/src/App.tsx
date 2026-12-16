@@ -14,9 +14,26 @@ import { queryClient } from "@/lib/api/query-client"
 
 const ProjectsListPage = lazy(() => import("@/features/projects/ProjectsListPage"))
 const WorkspaceShell = lazy(() => import("@/workspace/WorkspaceShell"))
-const ProjectAssistantPanel = lazy(() => import("@/features/assistant/ProjectAssistantPanel"))
+const AssistantColumn = lazy(() => import("@/features/assistant/AssistantColumn"))
+const NewProjectColumn = lazy(() => import("@/features/assistant/NewProjectColumn"))
+const ProjectHome = lazy(() => import("@/features/projects/ProjectHome"))
 const AdminPage = lazy(() => import("@/features/admin/AdminPage"))
-const Landing = lazy(() => import("@/features/assistant/Landing"))
+
+/** The projects page beside the assistant column. */
+function ProjectsWithColumn() {
+  return (
+    <div className="flex min-h-0 flex-1 flex-col bg-ground md:flex-row">
+      <aside className="shrink-0 md:order-2 md:w-1/4 md:max-w-2/5 md:min-w-75">
+        <Suspense fallback={<Spinner />}>
+          <NewProjectColumn />
+        </Suspense>
+      </aside>
+      <div className="min-h-0 min-w-0 flex-1 bg-editor md:order-1">
+        <ProjectsListPage />
+      </div>
+    </div>
+  )
+}
 
 /**
  * The route table, exported for tests — BrowserRouter is the app's own concern.
@@ -35,14 +52,18 @@ export function AppRoutes() {
         <Route path="/verify" element={<VerifyPage />} />
         <Route path="/setup" element={<SetupPage />} />
         <Route element={<RootLayout />}>
-          <Route index element={<Landing />} />
-          <Route path="projects" element={<ProjectsListPage />} />
+          <Route index element={<Navigate to="/projects" replace />} />
+          <Route path="projects" element={<ProjectsWithColumn />} />
           <Route
             path="projects/:projectId/*"
             element={
               <WorkspaceShell
-                chat={(projectId, { fill }) => (
-                  <ProjectAssistantPanel projectId={projectId} fill={fill} />
+                assistant={(projectId) => <AssistantColumn projectId={projectId} />}
+                home={(projectId) => (
+                  // Its own boundary, since suspending to the shell's would unmount the workspace's URL sync.
+                  <Suspense fallback={null}>
+                    <ProjectHome projectId={projectId} />
+                  </Suspense>
                 )}
               />
             }
