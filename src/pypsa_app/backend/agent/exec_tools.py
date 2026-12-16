@@ -33,6 +33,7 @@ from pypsa_app.backend.services.projects.attach import (
     attach_registered_run,
 )
 from pypsa_app.backend.services.projects.workdir import write_workdir_file
+from pypsa_app.backend.utils.text_edit import Ambiguous, NotFound, replace_once
 from pypsa_app.backend.utils.uploads import max_upload_bytes
 from runner.calls.call import Call, ExecResult, JobClass, collect
 from runner.errors import ExecutorError, RuntimeUnavailableError, TransportError
@@ -375,16 +376,17 @@ async def edit_file_impl(
     except UnicodeDecodeError as err:
         msg = f"{path} is not UTF-8 text, use write_file or a script"
         raise ModelRetry(msg) from err
-    count = content.count(old_string)
-    if count == 0:
+    result = replace_once(content, old_string, new_string)
+    if isinstance(result, NotFound):
         msg = f"old_string not found in {path}"
         raise ModelRetry(msg)
-    if count > 1:
-        msg = f"old_string is not unique in {path} ({count} matches), add more context"
+    if isinstance(result, Ambiguous):
+        msg = (
+            f"old_string is not unique in {path} ({result.count} matches), "
+            "add more context"
+        )
         raise ModelRetry(msg)
-    if error := await _write(
-        deps, path, content.replace(old_string, new_string), "edit_file"
-    ):
+    if error := await _write(deps, path, result, "edit_file"):
         return {"error": error}
     return {"path": path, "replacements": 1}
 

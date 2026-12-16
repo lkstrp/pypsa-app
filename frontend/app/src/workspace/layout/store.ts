@@ -4,7 +4,6 @@
  */
 import { create } from "zustand"
 import { persist } from "zustand/middleware"
-import { isMobileViewport } from "@/hooks/use-mobile"
 import { persisted } from "@/lib/persisted"
 import { removeString } from "@/lib/storage"
 import { normalizeField, type FieldPatch } from "../codec"
@@ -75,9 +74,9 @@ interface LayoutStore {
   markDirty: (projectId: string, ref: M.SurfaceRef) => void
   clearDirty: (projectId: string, ref: M.SurfaceRef) => void
 
-  /** Chat, panel sizes and the mobile view. Only chat and sizes persist. */
+  /** Panel sizes and the mobile view. Only sizes persist. */
   frame: FrameState
-  /** Flip the chat on the surface the viewport uses: `mobileView` below md, `chat` above. */
+  /** Flip the mobile view between stage and assistant. The desktop column is always there. */
   toggleChat: () => void
   showChat: () => void
   setSizes: (surface: string, layout: unknown) => void
@@ -146,7 +145,7 @@ export const descOf = (ref: M.SurfaceRef, projectId: string): TabDescriptor | nu
 
 const setPaneOf = (layout: M.Layout, ref: M.SurfaceRef) => M.findTabPane(layout, ref)?.id
 
-type Stored = { projects: Record<string, StoredProject>; frame: Pick<FrameState, "chat" | "sizes"> }
+type Stored = { projects: Record<string, StoredProject>; frame: Pick<FrameState, "sizes"> }
 
 const persistOptions = persisted<LayoutStore, Stored>(
   LAYOUT_STORAGE_KEY,
@@ -171,7 +170,7 @@ const persistOptions = persisted<LayoutStore, Stored>(
         return [id, { layout, viewState }]
       }),
     ),
-    frame: { chat: s.frame.chat, sizes: s.frame.sizes },
+    frame: { sizes: s.frame.sizes },
   }),
 )
 
@@ -275,7 +274,7 @@ export const useLayoutStore = create<LayoutStore>()(
             target: opts?.background ? undefined : paneOf(ref),
           },
         )
-        // A surface opened behind the mobile full-frame chat must not stay hidden.
+        // A surface opened behind the mobile assistant must not stay hidden.
         if (!opts?.background) {
           set((s) =>
             s.frame.mobileView === "editor" ? s : { frame: { ...s.frame, mobileView: "editor" } },
@@ -369,16 +368,9 @@ export const useLayoutStore = create<LayoutStore>()(
 
       toggleChat: () =>
         set((s) => ({
-          frame: isMobileViewport()
-            ? { ...s.frame, mobileView: s.frame.mobileView === "chat" ? "editor" : "chat" }
-            : { ...s.frame, chat: !s.frame.chat },
+          frame: { ...s.frame, mobileView: s.frame.mobileView === "chat" ? "editor" : "chat" },
         })),
-      showChat: () =>
-        set((s) => ({
-          frame: isMobileViewport()
-            ? { ...s.frame, mobileView: "chat" }
-            : { ...s.frame, chat: true },
-        })),
+      showChat: () => set((s) => ({ frame: { ...s.frame, mobileView: "chat" } })),
       setSizes: (surface, layout) =>
         set((s) => ({ frame: { ...s.frame, sizes: { ...s.frame.sizes, [surface]: layout } } })),
     }
