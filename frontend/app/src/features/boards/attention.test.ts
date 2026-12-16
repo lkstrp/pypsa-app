@@ -1,8 +1,9 @@
 /** `revealChartRef` opens the scope's tab in the background and flags the board's section. */
 import { beforeEach, describe, expect, it } from "vitest"
 import type { ChartRefPart } from "@/lib/api/types"
-import { useTabStore } from "@/workspace"
+import { useLayoutStore } from "@/workspace"
 import { resetAttention, useAttention } from "@/workspace/attention"
+import { stageKeys } from "@/workspace/layout/test-support"
 import { revealChartRef } from "./attention"
 
 const part = (kind: "network" | "run" | "compare", id: string): ChartRefPart => ({
@@ -17,15 +18,14 @@ const part = (kind: "network" | "run" | "compare", id: string): ChartRefPart => 
 
 beforeEach(() => {
   resetAttention()
-  useTabStore.setState(useTabStore.getInitialState())
-  useTabStore.getState().setActiveProject("p1")
+  useLayoutStore.setState(useLayoutStore.getInitialState())
+  useLayoutStore.getState().setActiveProject("p1")
 })
 
 describe("revealChartRef", () => {
   it("opens a run tab in the background and flags inputs", () => {
     revealChartRef(part("run", "r1"))
-    const entries = useTabStore.getState().projects.p1.groups.flatMap((g) => g.entries)
-    expect(entries.map((e) => e.key)).toEqual(["run:r1"])
+    expect(stageKeys("p1")).toEqual(["run:r1"])
     expect(useAttention.getState().unseen["run:r1"]).toEqual(["inputs"])
   })
 

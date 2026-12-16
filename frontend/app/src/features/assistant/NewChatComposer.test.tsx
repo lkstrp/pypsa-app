@@ -22,7 +22,8 @@ import {
 import { useDialogStore } from "@/stores/dialogs"
 import { clearChatDraft, newChatDraftKey, peekChatDraft, sessionDraftKey } from "./drafts"
 import { useActiveSessions } from "./sessions"
-import { useTabStore, type TabEntry } from "@/workspace"
+import { useLayoutStore } from "@/workspace"
+import { seedTabs } from "@/workspace/layout/test-support"
 import { NewChatComposer } from "./NewChatComposer"
 
 let agentModels: string[] = ["model-a", "model-b"]
@@ -104,27 +105,11 @@ const failCreate = () => http.route(SESSIONS_PATH, { detail: "boom" }, 500)
 const routeCreate = () => http.route(SESSIONS_PATH, sessionView(), 200)
 const failPost = () => http.route("/api/v1/agent/sessions/s9/messages", { detail: "boom" }, 500)
 
-/** Seeds two groups: a report focused on the right, a network open on the left. */
+/** Seeds two panes: a report focused on the right, a network open on the left. */
 function seedTwoGroups() {
-  const entry = (desc: TabEntry["desc"], key: string): TabEntry => ({
-    key,
-    desc,
-    state: { fields: {}, scratch: {} },
-  })
-  const network = entry({ kind: "network", path: "a.nc", projectId: PROJECT }, "network:a.nc")
-  const report = entry({ kind: "report", reportId: REPORT_ID, projectId: PROJECT }, "report:r1")
-  useTabStore.setState({
-    activeProjectId: PROJECT,
-    projects: {
-      [PROJECT]: {
-        groups: [
-          { id: "g1", entries: [network], activeKey: network.key },
-          { id: "g2", entries: [report], activeKey: report.key },
-        ],
-        focusedGroupId: "g2",
-      },
-    },
-  })
+  seedTabs([{ kind: "network", path: "a.nc", projectId: PROJECT }])
+  const store = useLayoutStore.getState()
+  store.split({ kind: "report", id: REPORT_ID }, "p1", "right")
 }
 
 beforeEach(() => {
@@ -142,7 +127,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
-  useTabStore.setState({ projects: {}, activeProjectId: null })
+  useLayoutStore.setState({ projects: {}, activeProjectId: null })
 })
 
 describe("NewChatComposer", () => {

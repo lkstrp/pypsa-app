@@ -12,7 +12,9 @@ import {
   type TabDescriptor,
   type TabKindId,
 } from "./kinds"
-import { activeEntry, focusedGroup, useTabStore } from "./store"
+import { rendererOf } from "./registry"
+import { listPanes } from "./layout/model"
+import { activeSlice, descOf, focusedRef, useLayoutStore } from "./layout/store"
 import type { ScratchPatch, TabEntry } from "./types"
 
 /**
@@ -21,11 +23,11 @@ import type { ScratchPatch, TabEntry } from "./types"
  * may be another group's.
  */
 export interface TabContextValue {
-  groupId: string
+  /** The pane showing this tab. */
+  paneId: string
+  /** The surface's descriptor and its view state, keyed by `refKey`. */
   entry: TabEntry
-  /** Whether this tab's group is the focused one (owns the URL, dock tools follow it). */
-  isFocused: boolean
-  /** Patch this tab's URL-carried fields, store-backed through TabProvider. */
+  /** Patch this tab's view fields. They are browser-only and never reach the URL. */
   setFields: (patch: FieldPatch) => void
   /** Merge a patch (an object, or an updater of the current slot) into one scratch slot of this tab. */
   setScratch: (section: ScratchSection, patch: ScratchPatch) => void
@@ -48,19 +50,50 @@ export function useDescriptor<K extends TabKindId>(kind: K): DescriptorOf<K> {
 
 /** The project whose workspace is on screen, undefined outside one. */
 export function useProjectId(): string | undefined {
-  return useTabStore((s) => s.activeProjectId ?? undefined)
+  return useLayoutStore((s) => s.activeProjectId ?? undefined)
 }
 
-/** The focused group's active tab descriptor, or undefined when nothing is open. */
+/**
+ * The focused tab's descriptor: the active tab of the pane last interacted with.
+ * Undefined when nothing is open or the surface cannot be resolved.
+ */
 export function useFocusedDescriptor(): TabDescriptor | undefined {
-  return useTabStore((s) => activeEntry(focusedGroup(s))?.desc)
+  const projectId = useLayoutStore((s) => s.activeProjectId)
+  const kind = useLayoutStore((s) => focusedRef(s)?.kind)
+  const id = useLayoutStore((s) => focusedRef(s)?.id)
+  return useMemo(
+    () =>
+      projectId && kind !== undefined && id !== undefined
+        ? ((rendererOf(kind)?.decodeId(id, projectId) as TabDescriptor | null | undefined) ??
+          undefined)
+        : undefined,
+    [projectId, kind, id],
+  )
+}
+
+/** The descriptors of every surface on the active project's stage, panes in layout order. Placeholders are left out. */
+export function useOpenDescriptors(): TabDescriptor[] {
+  const projectId = useLayoutStore((s) => s.activeProjectId)
+  const layout = useLayoutStore((s) => activeSlice(s)?.history.present)
+  return useMemo(
+    () =>
+      projectId && layout
+        ? listPanes(layout).flatMap((p) =>
+            p.tabs.flatMap((t) => {
+              const desc = descOf(t.ref, projectId)
+              return desc ? [desc] : []
+            }),
+          )
+        : [],
+    [projectId, layout],
+  )
 }
 
 /** Patch the focused tab's fields, a non-hook for workspace panels and commands. */
 export function setFocusedFields(patch: FieldPatch) {
-  const s = useTabStore.getState()
-  const g = focusedGroup(s)
-  if (g.activeKey) s.setFields(g.id, g.activeKey, patch)
+  const s = useLayoutStore.getState()
+  const ref = focusedRef(s)
+  if (ref) s.setFields(ref, patch)
 }
 
 /**
@@ -72,7 +105,7 @@ export function useSetFields(): (patch: FieldPatch) => void {
   return useContext(TabContext)?.setFields ?? setFocusedFields
 }
 
-/** One URL-carried field of this tab: the stored value or the kind's default, and its setter. */
+/** One view field of this tab: the stored value or the kind's default, and its setter. */
 export function useTabField<N extends FieldName>(
   name: N,
 ): readonly [FieldValue<N>, (v: FieldValue<N>) => void] {

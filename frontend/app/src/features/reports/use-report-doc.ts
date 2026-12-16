@@ -29,7 +29,7 @@ import type { ReportResponse } from "@/lib/api/types"
 import { ReportConflictError, useReport, useSaveReport, toast } from "@/lib/api/queries"
 import { canEdit } from "@/lib/roles"
 import { clearDirty, markDirty } from "@/workspace"
-import { tabHref, tabKey } from "@/workspace"
+import { tabHref } from "@/workspace"
 import { copyToClipboard } from "@/lib/clipboard"
 import { useAtItems } from "./at-items"
 import { clearStash, peekStash, stashDraft } from "./drafts"
@@ -126,7 +126,7 @@ export function useReportDoc(reportId: string | undefined): ReportDoc {
         // the adopted content stay exactly as the conflict left them, and the
         // dropped edit is not a clean save, so the beat must not claim it is.
         setSaveError("This report changed elsewhere. A later edit was not saved.")
-        markDirty(tabKey({ kind: "report", reportId: meta.id, projectId: meta.project_id }))
+        markDirty({ kind: "report", reportId: meta.id, projectId: meta.project_id })
         return false
       }
       try {
@@ -147,7 +147,7 @@ export function useReportDoc(reportId: string | undefined): ReportDoc {
           apply({ ...latest, updated_at: saved.updated_at, markdown })
         setSaveError(null)
         if (!draftOpen.current) clearStash(meta.id)
-        clearDirty(tabKey({ kind: "report", reportId: meta.id, projectId: meta.project_id }))
+        clearDirty({ kind: "report", reportId: meta.id, projectId: meta.project_id })
         return true
       } catch (thrown) {
         if (thrown instanceof ReportConflictError && thrown.current) {
@@ -191,7 +191,7 @@ export function useReportDoc(reportId: string | undefined): ReportDoc {
             })
           }
           setSaveError(null)
-          markDirty(tabKey({ kind: "report", reportId: server.id, projectId: server.project_id }))
+          markDirty({ kind: "report", reportId: server.id, projectId: server.project_id })
           toast.warning("This report was changed elsewhere — reloaded the newer version.", {
             action: {
               label: "Copy my version",
@@ -206,7 +206,7 @@ export function useReportDoc(reportId: string | undefined): ReportDoc {
         setSaveError(message)
         const latest = current.current
         if (latest) stashDraft(meta.id, { report: { ...latest, markdown } })
-        markDirty(tabKey({ kind: "report", reportId: meta.id, projectId: meta.project_id }))
+        markDirty({ kind: "report", reportId: meta.id, projectId: meta.project_id })
         // The report's place in its project workspace, so the recovery works from
         // anywhere in the app.
         const target = tabHref({ kind: "report", reportId: meta.id, projectId: meta.project_id })

@@ -15,7 +15,7 @@ import {
   stubFetch,
   type FetchStub,
 } from "@/test/query-harness"
-import { useTabStore } from "@/workspace"
+import { useLayoutStore } from "@/workspace"
 import { BoardView, boardScopeKey, requestBoardFocus } from "./index"
 
 vi.mock("echarts", () => ({
@@ -323,20 +323,20 @@ describe("BoardView on a run", () => {
   it("explains the empty state and shows the chat panel from its button", async () => {
     setup()
     http.route(RUN_BOARD_PATH, runBoard())
-    useTabStore.setState((s) => ({ frame: { ...s.frame, chat: false } }))
+    useLayoutStore.setState((s) => ({ frame: { ...s.frame, chat: false } }))
     mountRun()
     expect(await screen.findByText(/ask the assistant for an input figure/i)).toBeInTheDocument()
     expect(screen.getByText(/as this run's config names them/i)).toBeInTheDocument()
     expect(screen.queryByRole("link", { name: /map/i })).not.toBeInTheDocument()
     expect(screen.queryByText(/not solved/i)).not.toBeInTheDocument()
     await userEvent.click(screen.getByRole("button", { name: /show chat/i }))
-    expect(useTabStore.getState().frame.chat).toBe(true)
+    expect(useLayoutStore.getState().frame.chat).toBe(true)
   })
 
   it("hides the show chat button while the chat is open", async () => {
     setup()
     http.route(RUN_BOARD_PATH, runBoard())
-    useTabStore.setState((s) => ({ frame: { ...s.frame, chat: true } }))
+    useLayoutStore.setState((s) => ({ frame: { ...s.frame, chat: true } }))
     mountRun()
     expect(await screen.findByText(/ask the assistant for an input figure/i)).toBeInTheDocument()
     expect(screen.getByText(/as this run's config names them/i)).toBeInTheDocument()

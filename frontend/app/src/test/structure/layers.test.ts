@@ -106,7 +106,10 @@ interface DebtLine {
 }
 
 /** Lower-to-higher edges that stay, each with its unit. `from` and `to` are path prefixes. */
-const DEBT: DebtLine[] = []
+const DEBT: DebtLine[] = [
+  // The pane's plus asks the shell's command palette to open scoped to that pane.
+  { from: "workspace/stage/Pane", to: "shell/store", unit: "pane-scoped palette" },
+]
 
 const STORES_ALLOWED = ["auth", "auth-provider", "dialogs"]
 const STORES_DEBT: Record<string, string> = {}

@@ -9,7 +9,7 @@ import { useLocation } from "react-router"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { ReportResponse } from "@/lib/api/types"
 import { RUN, renderApp, stubFetch, type FetchStub } from "@/test/query-harness"
-import { focusedGroup, useTabStore } from "@/workspace"
+import { focusedRef, useLayoutStore } from "@/workspace"
 import { isRefKind } from "./kinds"
 import { ReferenceChip } from "./ReferenceChip"
 
@@ -17,14 +17,14 @@ let http: FetchStub
 
 beforeEach(() => {
   http = stubFetch()
-  useTabStore.setState({ projects: {}, activeProjectId: "p1" })
+  useLayoutStore.setState({ projects: {}, activeProjectId: "p1" })
   // RunCard's hover body counts the run's own networks off the project
   // listing, so every test needs a standing route for it.
   http.route("/api/v1/projects/p1/networks", { data: [] })
 })
 
 afterEach(() => {
-  useTabStore.setState({ projects: {}, activeProjectId: null })
+  useLayoutStore.setState({ projects: {}, activeProjectId: null })
   vi.useRealTimers()
 })
 
@@ -184,7 +184,7 @@ describe("ReferenceChip", () => {
       project_id: "p1",
       configfile: "config/test/config.validator.yaml",
     })
-    useTabStore.getState().setActiveProject("p1")
+    useLayoutStore.getState().setActiveProject("p1")
     renderApp(
       <>
         <ReferenceChip kind="run" id="r1" />
@@ -196,9 +196,7 @@ describe("ReferenceChip", () => {
     const link = await screen.findByRole("link")
     expect(link).toHaveAttribute("href", "/projects/p1/runs/r1")
     await userEvent.click(link)
-    const group = focusedGroup(useTabStore.getState())
-    expect(group.activeKey).toBe("run:r1")
-    expect(group.entries.find((e) => e.key === "run:r1")?.desc.projectId).toBe("p1")
+    expect(focusedRef(useLayoutStore.getState())).toEqual({ kind: "run", id: "r1" })
     expect(screen.getByTestId("location").textContent).toBe("/projects/p1")
   })
 })

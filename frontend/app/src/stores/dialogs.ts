@@ -22,11 +22,11 @@ export type DialogRequest =
   | { kind: "delete-map"; id: string; label: string }
   /** The Chart slash item's picker; `insert` replaces the block the item was invoked on, bound to the caller's editor. */
   | { kind: "insert-chart"; projectId: string; insert: (directive: string) => void }
-  /** Closing tabs whose edits exist nowhere but memory. `discard` is the close the workspace deferred. */
+  /** Closing tabs whose edits exist nowhere but memory, by a close or, for `replace`, an undo, redo or layout link. */
   | {
       kind: "discard-tab"
       tabs: { key: string; desc: TabDescriptor }[]
-      mode: "close" | "closeOthers"
+      mode: "close" | "closeOthers" | "replace"
       discard: () => void
     }
   | { kind: "delete-user"; id: string; label: string }

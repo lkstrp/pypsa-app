@@ -2,7 +2,8 @@ import { ConfirmDialog } from "@/components/ConfirmDialog"
 import { useDeleteMap } from "@/lib/api/queries"
 import type { DialogRequest } from "@/stores/dialogs"
 import { discardDraft } from "./doc"
-import { groupsOf, useTabStore } from "@/workspace"
+import { useLayoutStore } from "@/workspace"
+import { listPanes } from "@/workspace/layout/model"
 
 type DeleteRequest = Extract<DialogRequest, { kind: "delete-map" }>
 
@@ -25,11 +26,12 @@ export function DeleteMapConfirm({
           // The deleted map must not PUT when its tabs close.
           discardDraft(request.id)
           // Not `closeTab`: the map is gone, so there is nothing for a discard stop to save.
-          const store = useTabStore.getState()
-          for (const group of groupsOf(store))
-            for (const entry of group.entries)
-              if (entry.desc.kind === "map" && entry.desc.mapId === request.id)
-                store.close(group.id, entry.key)
+          const store = useLayoutStore.getState()
+          const slice = store.activeProjectId ? store.projects[store.activeProjectId] : undefined
+          if (!slice) return
+          for (const pane of listPanes(slice.history.present))
+            for (const tab of pane.tabs)
+              if (tab.ref.kind === "map" && tab.ref.id === request.id) store.close(tab.ref)
         })
       }
       onOpenChange={onOpenChange}

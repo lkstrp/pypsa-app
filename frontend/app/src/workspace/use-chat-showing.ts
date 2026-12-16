@@ -4,11 +4,11 @@
  * callers that care check `useChatFill` as well.
  */
 import { useIsMobile } from "@/hooks/use-mobile"
-import { useTabStore } from "./store"
+import { useLayoutStore } from "./layout/store"
 
 export function useChatShowing(): boolean {
   const isMobile = useIsMobile()
-  const desktopChat = useTabStore((s) => s.frame.chat)
-  const mobileChat = useTabStore((s) => s.frame.mobileView === "chat")
+  const desktopChat = useLayoutStore((s) => s.frame.chat)
+  const mobileChat = useLayoutStore((s) => s.frame.mobileView === "chat")
   return isMobile ? mobileChat : desktopChat
 }

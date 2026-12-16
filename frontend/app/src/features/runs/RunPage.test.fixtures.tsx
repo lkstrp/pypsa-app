@@ -7,8 +7,16 @@ import { afterEach, beforeAll, beforeEach, vi } from "vitest"
 import { QueryBoundary } from "@/components/QueryBoundary"
 import { useDialogStore } from "@/stores/dialogs"
 import { useActiveSessions } from "@/features/assistant"
-import { OwnerGuard, TabProvider } from "@/workspace"
-import { activeEntry, DEFAULT_FRAME, groupsOf, useTabStore } from "@/workspace"
+import {
+  DEFAULT_FRAME,
+  PlaceholderSurface,
+  TabProvider,
+  refOf,
+  useLayoutStore,
+  useOpenDescriptors,
+  type TabState,
+} from "@/workspace"
+import { seedTabs, stageKeys } from "@/workspace/layout/test-support"
 import {
   LIST_META,
   ME,
@@ -71,7 +79,7 @@ export function installRunPageLifecycle() {
     vi.stubGlobal("EventSource", ScriptedEventSource)
     useDialogStore.setState({ open: null })
     useActiveSessions.setState({ activeSessions: {} })
-    useTabStore.setState({ frame: { ...DEFAULT_FRAME, chat: false } })
+    useLayoutStore.setState({ frame: { ...DEFAULT_FRAME, chat: false } })
   })
 
   afterEach(() => {
@@ -84,28 +92,32 @@ export function installRunPageLifecycle() {
 // "pypsa-eur", which only shows on Overview.
 export const loaded = () => screen.findByRole("tab", { name: /overview/i })
 /** The run tab's own state, where section and job live. */
-export const tabState = () => groupsOf(useTabStore.getState())[0]?.entries[0]?.state.fields ?? {}
-export const scratchState = () =>
-  groupsOf(useTabStore.getState())[0]?.entries[0]?.state.scratch ?? {}
-export const runTabOpen = () =>
-  groupsOf(useTabStore.getState()).some((g) => g.entries.some((e) => e.key === `run:${RUN_ID}`))
+const runState = () => {
+  const { projects, activeProjectId } = useLayoutStore.getState()
+  const slice = activeProjectId ? projects[activeProjectId] : undefined
+  return slice?.viewState[`run:${RUN_ID}`]
+}
+export const tabState = () => runState()?.fields ?? {}
+export const scratchState = () => runState()?.scratch ?? {}
+export const runTabOpen = () => stageKeys().includes(`run:${RUN_ID}`)
 
-/** The run tab as the editor group mounts it, following the live store. */
+/** The run tab as the stage mounts it, following the live store. */
 function Host() {
-  const group = useTabStore((s) => groupsOf(s)[0])
-  const entry = group && activeEntry(group)
-  if (!entry) return null
+  const desc = useOpenDescriptors()[0]
+  if (!desc) return null
   return (
-    <TabProvider groupId={group.id} entry={entry} isFocused>
+    <TabProvider paneId="p1" desc={desc}>
       <QueryBoundary
-        notFound={null}
-        onNotFound={() => useTabStore.getState().close(group.id, entry.key)}
+        notFound={
+          <PlaceholderSurface
+            token="run"
+            onClose={() => useLayoutStore.getState().close(refOf(desc))}
+          />
+        }
       >
-        <OwnerGuard groupId={group.id} entry={entry}>
-          <QueryBoundary>
-            <RunPage />
-          </QueryBoundary>
-        </OwnerGuard>
+        <QueryBoundary>
+          <RunPage />
+        </QueryBoundary>
       </QueryBoundary>
     </TabProvider>
   )
@@ -185,28 +197,12 @@ export const setup = ({
   // Overview's meta line names the project the role comes from.
   routeProject(http, PROJECT)
 
-  const key = `run:${RUN_ID}`
-  useTabStore.setState({
-    projects: {
-      [activeProjectId]: {
-        groups: [
-          {
-            id: "g1",
-            entries: [
-              {
-                key,
-                desc: { kind: "run", runId: RUN_ID, projectId: activeProjectId },
-                state: { fields: state, scratch },
-              },
-            ],
-            activeKey: key,
-          },
-        ],
-        focusedGroupId: "g1",
-      },
-    },
-    activeProjectId,
-  })
+  seedTabs([{ kind: "run", runId: RUN_ID, projectId: activeProjectId }], {
+    fields: state,
+    scratch,
+  } as Partial<TabState>)
+  // seedTabs resets the whole store, which opens the chat column again.
+  useLayoutStore.setState({ frame: { ...DEFAULT_FRAME, chat: false } })
   return renderApp(<Host />, { route: `/projects/${activeProjectId}/runs/${RUN_ID}`, stub: http })
     .client
 }

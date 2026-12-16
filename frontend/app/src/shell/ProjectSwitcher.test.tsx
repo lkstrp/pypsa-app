@@ -11,7 +11,7 @@ import { useLocation } from "react-router"
 import { beforeEach, describe, expect, it } from "vitest"
 import { SidebarProvider } from "@/components/ui/sidebar"
 import { useDialogStore } from "@/stores/dialogs"
-import { useTabStore } from "@/workspace"
+import { useLayoutStore } from "@/workspace"
 import { useShellStore } from "./store"
 import { renderApp, stubFetch, type FetchStub } from "@/test/query-harness"
 import { ProjectSwitcher } from "./ProjectSwitcher"
@@ -48,7 +48,9 @@ function Probe() {
 }
 
 function renderSwitcher(expanded = true, initialPath = "/projects/A") {
-  useTabStore.setState({ activeProjectId: initialPath.match(/^\/projects\/([^/]+)/)?.[1] ?? null })
+  useLayoutStore.setState({
+    activeProjectId: initialPath.match(/^\/projects\/([^/]+)/)?.[1] ?? null,
+  })
   return renderApp(
     <>
       <SidebarProvider>

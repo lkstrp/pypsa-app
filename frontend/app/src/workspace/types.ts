@@ -127,9 +127,27 @@ export interface ExplorerKind<T, S = undefined> {
   rename?(item: T, name: string, ctx: ExplorerCtx): void
 }
 
+/**
+ * Who owns a surface. Reserved: nothing reads it yet. A descriptor without
+ * `owner` is an entity surface.
+ */
+export type SurfaceOwner = { type: "entity" } | { type: "conversation"; sessionId: string }
+
+/** A named spot inside a surface that a link can point at. Reserved: nothing reads it yet. */
+export interface SurfaceAnchor {
+  id: string
+  label?: string
+}
+
+/** The descriptor shape the renderer contract expects. */
+export interface SurfaceDescriptor {
+  kind: string
+  owner?: SurfaceOwner
+}
+
 /** Everything the workspace engine needs to know about one kind of tab. */
 export interface TabKind<
-  D extends { kind: string } = { kind: string },
+  D extends SurfaceDescriptor = SurfaceDescriptor,
   E = unknown,
   T = unknown,
   S = unknown,
@@ -163,6 +181,10 @@ export interface TabKind<
   Watch?: ComponentType<{ desc: D }>
   explorer?: ExplorerKind<T, S>
   references: boolean
+  /** Reserved: addressable anchors inside the surface. */
+  anchors?(desc: D): readonly SurfaceAnchor[]
+  /** Reserved: browser-only view state of the surface, as a `[state, setState]` hook. */
+  useViewState?(desc: D): [unknown, (state: unknown) => void]
 }
 
 /** A scratch write: a partial object merged into the slot, or a function of the slot as it is at call time. */

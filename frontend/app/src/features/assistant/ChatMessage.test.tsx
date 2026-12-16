@@ -6,7 +6,7 @@ import { screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { MessagePart, ReportResponse } from "@/lib/api/types"
-import { useTabStore } from "@/workspace"
+import { useLayoutStore } from "@/workspace"
 import { useDialogStore } from "@/stores/dialogs"
 import {
   LIST_META,
@@ -57,7 +57,7 @@ let restoreClipboard: (() => void) | undefined
 
 beforeEach(() => {
   http = stubFetch()
-  useTabStore.setState({ projects: {}, activeProjectId: "p1" })
+  useLayoutStore.setState({ projects: {}, activeProjectId: "p1" })
 })
 
 afterEach(() => {
@@ -135,7 +135,7 @@ describe("ChatMessage parts", () => {
   })
 
   it("renders a change-card part as plain text without an active project", () => {
-    useTabStore.setState({ projects: {}, activeProjectId: undefined })
+    useLayoutStore.setState({ projects: {}, activeProjectId: undefined })
     renderTurn(
       assistantTurn([
         {

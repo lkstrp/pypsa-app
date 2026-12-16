@@ -4,7 +4,15 @@ import userEvent from "@testing-library/user-event"
 import { Route, Routes, useLocation, useNavigate } from "react-router"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { useDialogStore } from "@/stores/dialogs"
-import { groupsOf, markUnseen, retain, useRenameStore, useTabStore } from "@/workspace"
+import { markUnseen, refOf, retain, useRenameStore, useLayoutStore } from "@/workspace"
+import { seedTabs, stageKeys } from "@/workspace/layout/test-support"
+import { listPanes, refKey } from "@/workspace/layout/model"
+
+const paneIdOf = (desc: Parameters<typeof refOf>[0]) => {
+  const key = refKey(refOf(desc))
+  const layout = useLayoutStore.getState().projects[desc.projectId].history.present
+  return listPanes(layout).find((p) => p.tabs.some((t) => refKey(t.ref) === key))!.id
+}
 import { UrlSync } from "@/workspace"
 import { useMapDocStore } from "@/features/map/doc"
 import { useShellStore } from "./store"
@@ -72,7 +80,7 @@ beforeEach(() => {
   // Modality is document-wide state: start each test as if the user last pressed a key.
   document.dispatchEvent(new KeyboardEvent("keydown", { key: "Shift" }))
   fetchStub = stubFetch()
-  useTabStore.setState({ projects: {}, activeProjectId: "A" })
+  useLayoutStore.setState({ projects: {}, activeProjectId: "A" })
   useShellStore.setState({ foldedKinds: [], foldedGroups: {}, pins: {} })
   useDialogStore.setState({ open: null })
   retain([])
@@ -94,7 +102,9 @@ function Probe() {
 const path = () => screen.getByTestId("path").textContent
 
 function renderExplorer(initialPath = "/projects/A", expanded = true, runsEnabled = false) {
-  useTabStore.setState({ activeProjectId: initialPath.match(/^\/projects\/([^/]+)/)?.[1] ?? null })
+  useLayoutStore.setState({
+    activeProjectId: initialPath.match(/^\/projects\/([^/]+)/)?.[1] ?? null,
+  })
   return renderApp(
     <>
       <header>Sidebar header</header>
@@ -202,26 +212,7 @@ describe("SidebarExplorer", () => {
 
   it("shows a New results dot on the row of a tab with an unseen section", async () => {
     routeNetworks([network("n1", "Net one"), network("n2", "Net two")])
-    useTabStore.setState({
-      projects: {
-        A: {
-          groups: [
-            {
-              id: "g1",
-              entries: [
-                {
-                  key: "network:n1",
-                  desc: { kind: "network", path: "n1", projectId: "A" },
-                  state: { fields: {}, scratch: {} },
-                },
-              ],
-              activeKey: "network:n1",
-            },
-          ],
-          focusedGroupId: "g1",
-        },
-      },
-    })
+    seedTabs([{ kind: "network", path: "n1", projectId: "A" }])
     markUnseen("network:n1", "results")
     renderExplorer()
 
@@ -233,26 +224,7 @@ describe("SidebarExplorer", () => {
   })
 
   it("shows a New inputs dot on a run row with unseen inputs", async () => {
-    useTabStore.setState({
-      projects: {
-        A: {
-          groups: [
-            {
-              id: "g1",
-              entries: [
-                {
-                  key: "run:r1",
-                  desc: { kind: "run", runId: "r1", projectId: "A" },
-                  state: { fields: {}, scratch: {} },
-                },
-              ],
-              activeKey: "run:r1",
-            },
-          ],
-          focusedGroupId: "g1",
-        },
-      },
-    })
+    seedTabs([{ kind: "run", runId: "r1", projectId: "A" }])
     markUnseen("run:r1", "inputs")
     routeNetworks([])
     renderWithRuns([runRow("r1", "config/one.yaml")])
@@ -262,26 +234,7 @@ describe("SidebarExplorer", () => {
   })
 
   it("shows a New comparisons dot on a run row with unseen comparisons", async () => {
-    useTabStore.setState({
-      projects: {
-        A: {
-          groups: [
-            {
-              id: "g1",
-              entries: [
-                {
-                  key: "run:r1",
-                  desc: { kind: "run", runId: "r1", projectId: "A" },
-                  state: { fields: {}, scratch: {} },
-                },
-              ],
-              activeKey: "run:r1",
-            },
-          ],
-          focusedGroupId: "g1",
-        },
-      },
-    })
+    seedTabs([{ kind: "run", runId: "r1", projectId: "A" }])
     markUnseen("run:r1", "compare")
     routeNetworks([])
     renderWithRuns([runRow("r1", "config/one.yaml")])
@@ -295,28 +248,16 @@ describe("SidebarExplorer", () => {
     renderExplorer()
 
     await userEvent.click(await screen.findByText("Net one"))
-    expect(groupsOf(useTabStore.getState())[0].entries.map((e) => e.key)).toEqual(["network:n1"])
+    expect(stageKeys()).toEqual(["network:n1"])
     expect(screen.getByRole("button", { name: /net one/i })).toHaveAttribute("aria-current", "true")
     expect(screen.getByRole("button", { name: /net two/i })).not.toHaveAttribute("aria-current")
 
     cleanup()
-    const entry = (path: string) => ({
-      key: `network:${path}`,
-      desc: { kind: "network" as const, path, projectId: "A" },
-      state: { fields: {}, scratch: {} },
-    })
-    useTabStore.setState({
-      projects: {
-        A: {
-          groups: [
-            { id: "g1", entries: [entry("n1")], activeKey: "network:n1" },
-            { id: "g2", entries: [entry("n2")], activeKey: "network:n2" },
-          ],
-          focusedGroupId: "g2",
-        },
-      },
-      activeProjectId: "A",
-    })
+    seedTabs([{ kind: "network", path: "n1", projectId: "A" }])
+    const net2 = { kind: "network" as const, path: "n2", projectId: "A" }
+    useLayoutStore.getState().open(net2)
+    useLayoutStore.getState().split(refOf(net2), paneIdOf(net2), "right")
+    useLayoutStore.getState().touchPane(paneIdOf(net2))
     renderExplorer()
     expect(await screen.findByRole("button", { name: /net one/i })).not.toHaveAttribute(
       "aria-current",
@@ -334,7 +275,7 @@ describe("SidebarExplorer", () => {
     await userEvent.click(await screen.findByRole("menuitem", { name: "Delete" }))
     const request = { kind: "delete-network", projectId: "A", path: "n1", label: "Base case" }
     expect(useDialogStore.getState().open).toEqual(request)
-    expect(groupsOf(useTabStore.getState())[0]?.entries ?? []).toEqual([])
+    expect(stageKeys()).toEqual([])
 
     useDialogStore.setState({ open: null })
     await userEvent.keyboard("{Escape}")
@@ -355,7 +296,7 @@ describe("SidebarExplorer", () => {
   // createProjectReport invalidates on the client SidebarExplorer hands it, the one renderApp mounts.
   it("creates a report from the Reports action and opens it as a tab", async () => {
     // Starting with no active project lets UrlSync create the slice, as landing on a project does.
-    useTabStore.setState({ projects: {}, activeProjectId: null })
+    useLayoutStore.setState({ projects: {}, activeProjectId: null })
     fetchStub.route("/api/v1/projects/A", projectSummary("A", "Alpha", "editor"))
     fetchStub.route(
       "/api/v1/reports/",
@@ -387,9 +328,7 @@ describe("SidebarExplorer", () => {
 
     await userEvent.click(await screen.findByRole("button", { name: "Create report" }))
 
-    await waitFor(() =>
-      expect(groupsOf(useTabStore.getState())[0].entries.map((e) => e.key)).toEqual(["report:r1"]),
-    )
+    await waitFor(() => expect(stageKeys()).toEqual(["report:r1"]))
   })
 
   it("moves a pinned row above the separator and keeps the pin across a rehydrate", async () => {
@@ -462,7 +401,7 @@ describe("SidebarExplorer", () => {
         <button
           type="button"
           onClick={() => {
-            useTabStore.setState({ activeProjectId: "B" })
+            useLayoutStore.setState({ activeProjectId: "B" })
             navigate("/projects/B")
           }}
         >
@@ -545,9 +484,7 @@ describe("SidebarExplorer", () => {
       await userEvent.pointer({ keys: "[MouseRight]", target: header(/one.yaml/) })
       await userEvent.click(await screen.findByRole("menuitem", { name: "Open run" }))
 
-      await waitFor(() =>
-        expect(groupsOf(useTabStore.getState())[0].entries.map((e) => e.key)).toEqual(["run:r1"]),
-      )
+      await waitFor(() => expect(stageKeys()).toEqual(["run:r1"]))
     })
 
     it("renders no network rows before the runs list resolves", async () => {
@@ -694,9 +631,7 @@ describe("the Maps section", () => {
 
     await waitFor(() => expect(posts()).toHaveLength(1))
     expect(posts()[0].body).toMatchObject({ project_id: "A", name: "Untitled map" })
-    await waitFor(() =>
-      expect(groupsOf(useTabStore.getState())[0]?.entries.map((e) => e.key)).toEqual(["map:m2"]),
-    )
+    await waitFor(() => expect(stageKeys()).toEqual(["map:m2"]))
     expect(useRenameStore.getState().renaming).toEqual({ kind: "map", key: "m2", where: "tab" })
   })
 
@@ -733,7 +668,7 @@ describe("the Maps section", () => {
     await waitFor(() =>
       expect(posts().map((r) => r.url)).toEqual([expect.stringContaining("/m1/duplicate")]),
     )
-    expect(groupsOf(useTabStore.getState())[0]?.entries ?? []).toEqual([])
+    expect(stageKeys()).toEqual([])
   })
 
   it("Delete asks to confirm", async () => {

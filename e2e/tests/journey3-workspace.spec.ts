@@ -1,72 +1,109 @@
-/**
- * Journey 3: a seeded network opens as a tab in the workspace of the project
- * that holds it.
- *
- * The network is put on the stack through the public API rather than through the
- * upload dialog, because seeding is not what this journey is about, and the
- * import is a background task whose progress the browser would only be waiting
- * on. Every assertion below is still about what the app renders.
- *
- * Authenticated by the `setup` project's storageState, which the `chromium`
- * project applies to both the browser and the `request` fixture, so the seeding
- * calls ride the same session the page does.
- */
+/** Journey 3: panes, split by drag, URL write on drag end, link reopen in a second browser, undo, and legacy link normalising. */
 import { randomUUID } from "node:crypto"
-import { expect, test } from "@playwright/test"
+import { expect, test, type Page } from "@playwright/test"
 
 import { importFixtureNetwork } from "../helpers/api"
 
-test("a network opens as a tab in its project", async ({ page, request }) => {
-  // Unique names throughout, because the stack is shared and may already hold
-  // projects and networks from an earlier run of this suite or of the
-  // integration suite.
+const hashOf = (page: Page) => new URL(page.url()).hash
+
+/** The ordered pills of every pane, by `kind:id`, as the stage renders them. */
+async function panes(page: Page): Promise<string[][]> {
+  return page.locator("[data-pane]").evaluateAll((els) =>
+    els.map((el) =>
+      Array.from(el.querySelectorAll("[data-pill]"))
+        .filter((pill) => pill.getAttribute("aria-hidden") !== "true")
+        .map((pill) => pill.getAttribute("data-pill") ?? ""),
+    ),
+  )
+}
+
+test("panes: split, resize, share, undo and an old link", async ({ page, browser, request }) => {
   const suffix = randomUUID().slice(0, 8)
   const projectName = `e2e-workspace-${suffix}`
   const networkStem = `e2e-network-${suffix}`
+  const mapName = `e2e-map-${suffix}`
 
   const project = await request.post("/api/v1/projects/", { data: { name: projectName } })
   expect(project.status(), await project.text()).toBe(201)
   const { id: projectId } = (await project.json()) as { id: string }
 
-  // The listing's name is what every surface labels the network with. The
-  // unique upload stem makes it identify this run's record on a shared stack.
   const network = await importFixtureNetwork(request, projectId, networkStem)
-  const networkName = network.name
+  const map = await request.post("/api/v1/maps/", {
+    data: { project_id: projectId, name: mapName },
+  })
+  expect(map.status(), await map.text()).toBeLessThan(300)
 
-  // No count or emptiness is asserted, other rows are expected.
-  await page.goto("/projects")
-  await page.getByPlaceholder("Search projects…").fill(projectName)
-  await page.getByRole("table").getByText(projectName, { exact: true }).click()
-  await expect(page).toHaveURL(new RegExp(`/projects/${projectId}`))
-
-  // The outline sidebar names the project it is on and lists what it holds.
-  // `sidebar-inner` is the desktop branch only. Below 768px the rail is a Sheet
-  // that emits no such node, so a narrower viewport here would time out silently
-  // instead of failing loudly.
+  await page.goto(`/projects/${projectId}`)
   const sidebar = page.locator('[data-slot="sidebar-inner"]')
-  // The switcher trigger is labelled "Switch project" and carries the name as text.
-  await expect(sidebar.getByRole("button", { name: "Switch project" })).toContainText(projectName)
-  await expect(sidebar.getByRole("button", { name: "Networks", exact: true })).toBeVisible()
 
-  const outlineEntry = sidebar.getByRole("button", { name: networkName })
-  await expect(outlineEntry).toBeVisible()
-
-  await outlineEntry.click()
-
-  // The tab strip, the tab, and the network's name on it. The tab's own
-  // section bar is a second tablist, so pick the strip by the tab it holds.
-  await expect(page).toHaveURL(new RegExp(`/projects/${projectId}/networks/${network.path}`))
-  const networkTab = page.getByRole("tab", { name: networkName })
-  await expect(page.getByRole("tablist").filter({ has: networkTab })).toBeVisible()
-  await expect(networkTab).toBeVisible()
-
-  // The tab opens on Results, so switch to the map. maplibre resolves its worker
-  // script at runtime, invisible to the bundler. When it is missing from the
-  // build maplibre swallows the 404 and the basemap sits blank, so pin the
-  // worker request succeeding, never the external tile hosts.
+  // maplibre swallows a 404 on its runtime-resolved worker, so a build missing it only shows as a blank basemap.
   const workerScript = page.waitForResponse(
     (response) => response.url().includes("maplibre-gl-worker") && response.ok(),
   )
-  await page.getByRole("tab", { name: "Map", exact: true }).click()
+
+  // Pills carry the kind id, not the URL token.
+  await sidebar.getByRole("button", { name: network.name }).click()
+  await expect(page.locator('[data-pill^="network:"]')).toBeVisible()
+  await sidebar.getByRole("button", { name: mapName }).click()
+  await expect(page.locator('[data-pill^="map:"]')).toBeVisible()
   expect((await workerScript).headers()["content-type"]).toContain("text/javascript")
+  await expect(page.locator("[data-pane]")).toHaveCount(1)
+  await expect.poll(() => hashOf(page)).toMatch(/^#v1\//)
+
+  // Drag the map pill onto the right edge of the pane body to split it.
+  // pragmatic-drag-and-drop needs real pointer input, so the drag is stepped by hand.
+  const pill = page.locator('[data-pill^="map:"]')
+  const body = page.locator("[data-pane-drop]")
+  const from = (await pill.boundingBox())!
+  const to = (await body.boundingBox())!
+  await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(to.x + to.width / 2, to.y + to.height / 2, { steps: 10 })
+  await page.mouse.move(to.x + to.width * 0.95, to.y + to.height / 2, { steps: 10 })
+  await expect(page.locator('[data-drop-region="right"]')).toBeVisible()
+  await page.mouse.up()
+
+  await expect(page.locator("[data-pane]")).toHaveCount(2)
+  await expect.poll(async () => (await panes(page)).map((p) => p.length)).toEqual([1, 1])
+  await expect.poll(() => hashOf(page)).toMatch(/^#v1\/h\(/)
+  const split = hashOf(page)
+
+  // Resize: the address holds still while the handle is held, and follows once released.
+  const handle = page.locator("[data-gap]")
+  const bar = (await handle.boundingBox())!
+  const x = bar.x + bar.width / 2
+  const y = bar.y + bar.height / 2
+  await page.mouse.move(x, y)
+  await page.mouse.down()
+  await page.mouse.move(x + 120, y, { steps: 10 })
+  await page.waitForTimeout(300)
+  expect(hashOf(page)).toBe(split)
+  await page.mouse.up()
+  await expect.poll(() => hashOf(page)).not.toBe(split)
+  const resized = hashOf(page)
+  const layout = await panes(page)
+
+  // The same address in a second browser (no storage carried over) shows the same panes and tabs.
+  const state = await page.context().storageState()
+  const second = await browser.newContext({ storageState: { cookies: state.cookies, origins: [] } })
+  try {
+    const other = await second.newPage()
+    await other.goto(page.url())
+    await expect.poll(() => panes(other)).toEqual(layout)
+    expect(hashOf(other)).toBe(resized)
+  } finally {
+    await second.close()
+  }
+
+  // Cmd+Z returns the layout from before the resize. No text field has focus.
+  await page.locator("[data-stage]").click({ position: { x: 5, y: 5 } })
+  await page.keyboard.press("ControlOrMeta+z")
+  await expect.poll(() => hashOf(page)).toBe(split)
+  expect(await panes(page)).toEqual(layout)
+
+  // An old single-entity link opens that surface and normalises to the layout form.
+  await page.goto(`/projects/${projectId}/networks/${network.path}`)
+  await expect.poll(() => hashOf(page)).toMatch(/^#v1\//)
+  await expect(page.locator('[data-pill^="network:"]')).toBeVisible()
+  await expect(page).toHaveURL(new RegExp(`/projects/${projectId}#v1/`))
 })

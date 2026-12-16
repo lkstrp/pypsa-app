@@ -1,5 +1,5 @@
 /**
- * The workspace's contribution to the tab title: the focused group's active tab,
+ * The workspace's contribution to the tab title: the focused pane's active tab,
  * named the way the tab strip names it, over the project as the baseline.
  */
 import { act, waitFor } from "@testing-library/react"
@@ -13,28 +13,16 @@ import {
   stubFetch,
   type FetchStub,
 } from "@/test/query-harness"
-import { useTabStore } from "./store"
-import type { TabEntry } from "./types"
+import type { TabDescriptor } from "./kinds"
+import { refOf, useLayoutStore } from "./layout/store"
+import { seedTabs } from "./layout/test-support"
 import { WorkspaceTitle } from "./WorkspaceTitle"
 
 let fetchStub: FetchStub
 
-const entry = (key: string, desc: TabEntry["desc"]): TabEntry => ({
-  key,
-  desc,
-  state: { fields: {}, scratch: {} },
-})
-
-const NETWORK_TAB = entry("network:n1", { kind: "network", path: "n1", projectId: "A" })
-const REPORT_TAB = entry("report:r1", { kind: "report", reportId: "r1", projectId: "A" })
-const RUN_TAB = entry("run:run1", { kind: "run", runId: "run1", projectId: "A" })
-
-const seedTabs = (entries: TabEntry[], activeKey: string | null) => {
-  useTabStore.setState({
-    projects: { A: { groups: [{ id: "g1", entries, activeKey }], focusedGroupId: "g1" } },
-    activeProjectId: "A",
-  })
-}
+const NETWORK_TAB: TabDescriptor = { kind: "network", path: "n1", projectId: "A" }
+const REPORT_TAB: TabDescriptor = { kind: "report", reportId: "r1", projectId: "A" }
+const RUN_TAB: TabDescriptor = { kind: "run", runId: "run1", projectId: "A" }
 
 beforeEach(() => {
   document.title = "PyPSA App"
@@ -53,7 +41,7 @@ beforeEach(() => {
     project_id: "A",
     effective_role: "editor",
   })
-  seedTabs([], null)
+  seedTabs([], {}, "A")
 })
 
 const renderTitle = (runsEnabled = true) =>
@@ -65,13 +53,13 @@ const renderTitle = (runsEnabled = true) =>
   )
 
 describe("WorkspaceTitle", () => {
-  it("follows the focused group's active tab", async () => {
-    seedTabs([NETWORK_TAB, REPORT_TAB], "network:n1")
+  it("follows the focused pane's active tab", async () => {
+    seedTabs([NETWORK_TAB, REPORT_TAB])
     renderTitle()
 
     await waitFor(() => expect(document.title).toBe("Grid · Alpha · PyPSA App"))
 
-    act(() => useTabStore.getState().activate("g1", "report:r1"))
+    act(() => useLayoutStore.getState().activate(refOf(REPORT_TAB)))
     await waitFor(() => expect(document.title).toBe("Q1 review · Alpha · PyPSA App"))
   })
 
@@ -86,14 +74,14 @@ describe("WorkspaceTitle", () => {
       id: "run1",
       configfile: "config/test/config.validator.yaml",
     })
-    seedTabs([RUN_TAB], "run:run1")
+    seedTabs([RUN_TAB])
     renderTitle()
     await waitFor(() => expect(document.title).toBe("config.validator.yaml · Alpha · PyPSA App"))
   })
 
   it("keeps the fallback name of a tab whose listing fails", async () => {
     fetchStub.route("/api/v1/projects/A/networks", { detail: "boom" }, 500)
-    seedTabs([NETWORK_TAB], "network:n1")
+    seedTabs([NETWORK_TAB])
     renderTitle()
     await waitFor(() => expect(document.title).toBe("n1 · Alpha · PyPSA App"))
   })

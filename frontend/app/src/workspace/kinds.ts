@@ -3,16 +3,20 @@ import { MAP_KIND, type MapDescriptor } from "@/features/map/kind"
 import { NETWORK_KIND, type NetworkDescriptor } from "@/features/networks/kind"
 import { REPORT_KIND, type ReportDescriptor } from "@/features/reports/kind"
 import { RUN_KIND, type RunDescriptor } from "@/features/runs/kind"
+import { registerRenderer, rendererOf, type Renderer } from "./registry"
 import type { FieldCodec } from "./field-codecs"
 import type { FieldDef, TabKind } from "./types"
 
+/** The five built-ins with their precise types, for static access (`KINDS.run.Icon`). Runtime lookups go through the registry. */
 export const KINDS = {
-  inputs: INPUTS_KIND,
-  map: MAP_KIND,
-  network: NETWORK_KIND,
-  report: REPORT_KIND,
-  run: RUN_KIND,
+  inputs: { ...INPUTS_KIND, token: "inputs" },
+  map: { ...MAP_KIND, token: "map" },
+  network: { ...NETWORK_KIND, token: "net" },
+  report: { ...REPORT_KIND, token: "report" },
+  run: { ...RUN_KIND, token: "run" },
 } as const
+
+for (const renderer of Object.values(KINDS)) registerRenderer(renderer as unknown as Renderer)
 
 /** Named from the descriptor types, not derived from `KINDS`, which would be circular. */
 export type TabDescriptor =
@@ -63,7 +67,7 @@ export type ScratchOf<S extends ScratchSection> =
   Extract<ScratchSections, { id: S }> extends { scratch: { initial: infer T } } ? T : never
 
 export function kindOf(desc: TabDescriptor): TabKind {
-  return KINDS[desc.kind] as unknown as TabKind
+  return rendererOf(desc.kind)!
 }
 
 /** Kind-owned fields, then each section's in order. */
