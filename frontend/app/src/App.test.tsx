@@ -2,9 +2,10 @@
  * The route table is the app's public address space. The redirects, the root
  * and the bare admin path are contracts with bookmarks, so they are pinned here.
  */
+import type { ReactNode } from "react"
 import { screen, waitFor, within } from "@testing-library/react"
 import { useLocation, useNavigationType } from "react-router"
-import { afterEach, beforeEach, describe, expect, it } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { useLastSettingsSection } from "@/features/settings"
 import { useDialogStore } from "@/stores/dialogs"
 import { DEFAULT_FRAME, useLayoutStore } from "@/workspace"
@@ -36,6 +37,14 @@ import "@/features/runs/sections"
 import "@/features/settings/SettingsDialog"
 import "@/test/jsdom-shims"
 
+// jsdom measures every rect as zero, so the real group's pointer hit-test would swallow a click
+// anywhere, pull focus off the column's composer and eat the typing. Plain boxes stand in.
+vi.mock("@/components/ui/resizable", () => ({
+  ResizablePanelGroup: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
+  ResizablePanel: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
+  ResizableHandle: () => <div role="presentation" />,
+}))
+
 let http: FetchStub
 
 beforeEach(() => {
@@ -61,6 +70,7 @@ const setup = (path: string, extra?: (http: FetchStub) => void) => {
   http.route("/api/v1/version/", { ...VERSION, agent: "unconfigured" })
   http.route("/api/v1/auth/me", ME)
   http.route("/api/v1/reports/", [])
+  http.route("/api/v1/maps/", [])
   http.route("/api/v1/agent/sessions/", [])
   http.route("/api/v1/agent/topics", [])
   http.route("/api/v1/runs/", { data: [], meta: LIST_META })
@@ -159,7 +169,7 @@ describe("AppRoutes", () => {
     expect(location()).toBe("/networks/n1")
   })
 
-  it("mounts the workspace under a project, chat filling the empty editor", async () => {
+  it("mounts the workspace under a project, the column beside the stage", async () => {
     setup("/projects/p1")
     expect(await screen.findByText(/enable a model/i)).toBeInTheDocument()
     expect(location()).toBe("/projects/p1")
@@ -317,14 +327,14 @@ describe("AppRoutes bare project route", () => {
     useLayoutStore.setState({
       projects: {},
       activeProjectId: null,
-      frame: { ...DEFAULT_FRAME, chat: false },
+      frame: { ...DEFAULT_FRAME },
     })
     useDialogStore.setState({ open: null })
   }
   beforeEach(resetStores)
   afterEach(resetStores)
 
-  it("keeps the chat filling the frame for a populated project with no open tab", async () => {
+  it("shows Home on the stage beside the column for a populated project with no open tab", async () => {
     setup("/projects/p1", (h) => {
       h.route("/api/v1/projects/p1", POPULATED_PROJECT)
       h.route("/api/v1/projects/p1/contents", POPULATED_CONTENTS)
@@ -334,7 +344,8 @@ describe("AppRoutes bare project route", () => {
     // The explorer lists the contents with its own "Import network"; wait for it, then check the frame.
     await screen.findByRole("button", { name: "Import network" })
     const frame = within(document.querySelector<HTMLElement>('[data-slot="sidebar-inset"]')!)
-    expect(frame.queryByRole("heading", { name: "Acme" })).not.toBeInTheDocument()
+    expect(frame.getByRole("heading", { name: "Acme" })).toBeInTheDocument()
+    expect(frame.getByTestId("assistant-header")).toBeInTheDocument()
     expect(frame.queryByText("https://github.com/PyPSA/pypsa-eur")).not.toBeInTheDocument()
     expect(frame.queryByRole("button", { name: "Import network" })).not.toBeInTheDocument()
     expect(frame.queryByRole("button", { name: "Start chat" })).not.toBeInTheDocument()
@@ -398,10 +409,9 @@ describe("AppRoutes bare project route", () => {
       h.route("/api/v1/projects/p1/contents", POPULATED_CONTENTS)
     })
 
-    // A hidden chat pane runs no effects, so its gate is no load signal; the explorer's contents are.
+    // The explorer's contents are the load signal; the stage shows only Home, never an overview.
     await screen.findByRole("button", { name: "Import network" })
     const frame = within(document.querySelector<HTMLElement>('[data-slot="sidebar-inset"]')!)
-    expect(frame.queryByRole("heading", { name: "Acme" })).not.toBeInTheDocument()
     expect(frame.queryByText("https://github.com/PyPSA/pypsa-eur")).not.toBeInTheDocument()
     expect(location()).toBe("/projects/p1/overview")
   })

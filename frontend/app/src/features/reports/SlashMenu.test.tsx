@@ -61,7 +61,7 @@ const openMenu = () => {
 }
 
 beforeEach(() => {
-  useLayoutStore.setState({ frame: { ...DEFAULT_FRAME, chat: false } })
+  useLayoutStore.setState({ frame: { ...DEFAULT_FRAME } })
 })
 
 afterEach(() => {

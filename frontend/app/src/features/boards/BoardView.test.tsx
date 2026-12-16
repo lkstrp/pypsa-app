@@ -18,6 +18,12 @@ import {
 import { useLayoutStore } from "@/workspace"
 import { BoardView, boardScopeKey, requestBoardFocus } from "./index"
 
+const mobile = vi.hoisted(() => ({ value: false }))
+vi.mock("@/hooks/use-mobile", () => ({
+  useIsMobile: () => mobile.value,
+  isMobileViewport: () => mobile.value,
+}))
+
 vi.mock("echarts", () => ({
   init: vi.fn(() => ({
     setOption: vi.fn(),
@@ -70,6 +76,7 @@ const mount = () =>
   renderApp(<BoardView projectId="p1" kind="network" scopeId={NET} />, { stub: http })
 
 beforeEach(() => {
+  mobile.value = false
   scrollIntoView.mockClear()
   Element.prototype.scrollIntoView = scrollIntoView
 })
@@ -320,26 +327,36 @@ describe("BoardView on a run", () => {
     expect(apiRequests(http).some((r) => r.path.endsWith("/networks"))).toBe(false)
   })
 
-  it("explains the empty state and shows the chat panel from its button", async () => {
+  it("explains the empty state and brings the assistant forward from its button on mobile", async () => {
     setup()
     http.route(RUN_BOARD_PATH, runBoard())
-    useLayoutStore.setState((s) => ({ frame: { ...s.frame, chat: false } }))
+    mobile.value = true
+    useLayoutStore.setState((s) => ({ frame: { ...s.frame, mobileView: "editor" } }))
     mountRun()
     expect(await screen.findByText(/ask the assistant for an input figure/i)).toBeInTheDocument()
     expect(screen.getByText(/as this run's config names them/i)).toBeInTheDocument()
     expect(screen.queryByRole("link", { name: /map/i })).not.toBeInTheDocument()
     expect(screen.queryByText(/not solved/i)).not.toBeInTheDocument()
     await userEvent.click(screen.getByRole("button", { name: /show chat/i }))
-    expect(useLayoutStore.getState().frame.chat).toBe(true)
+    expect(useLayoutStore.getState().frame.mobileView).toBe("chat")
   })
 
-  it("hides the show chat button while the chat is open", async () => {
+  it("has no show chat button on desktop, where the assistant is always beside the stage", async () => {
     setup()
     http.route(RUN_BOARD_PATH, runBoard())
-    useLayoutStore.setState((s) => ({ frame: { ...s.frame, chat: true } }))
+    mobile.value = false
     mountRun()
     expect(await screen.findByText(/ask the assistant for an input figure/i)).toBeInTheDocument()
-    expect(screen.getByText(/as this run's config names them/i)).toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: /show chat/i })).not.toBeInTheDocument()
+  })
+
+  it("hides the show chat button on mobile while the assistant is showing", async () => {
+    setup()
+    http.route(RUN_BOARD_PATH, runBoard())
+    mobile.value = true
+    useLayoutStore.setState((s) => ({ frame: { ...s.frame, mobileView: "chat" } }))
+    mountRun()
+    expect(await screen.findByText(/ask the assistant for an input figure/i)).toBeInTheDocument()
     expect(screen.queryByRole("button", { name: /show chat/i })).not.toBeInTheDocument()
   })
 

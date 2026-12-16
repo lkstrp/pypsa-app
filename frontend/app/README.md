@@ -24,14 +24,14 @@ The exception is the workspace, the app's one tabbed surface, mounted under
 `/projects/:projectId/*`. There the shell reads:
 
 ```
-sidebar | editor | chat
+sidebar | stage | assistant column
 ```
 
 The sidebar with the project explorer belongs to the shell (`src/shell/`); `App.tsx` is the route table only. `workspace/WorkspaceFrame.tsx` owns the
-editor and the chat as two resizable columns, and the chat column only exists where the agent is
-enabled. The one chat toggle lives top-right in the shell header, whether the chat is open or
-closed. `workspace/` remembers which
-columns are showing and how wide they sit, so a reload restores the frame the user left.
+stage and the assistant column as two resizable columns on the ground. The column is always mounted on
+desktop and has no toggle, and an empty stage shows Home. `workspace/` remembers how wide the two sit, so a
+reload restores the frame the user left. Below md the stage and the column swap. The all-projects page has
+its own, smaller column (`NewProjectColumn`) that only starts a project.
 
 `src/workspace/` is the engine of that surface; `src/shell/` is the chrome (`RootLayout`,
 `AppShell`, sidebar and explorer, project switcher, command palette, dialog host, shell store). Each
