@@ -85,6 +85,15 @@ Both go into the tool's metadata and the stream reads them at result time with `
 stream carries the set on each `tool-result` as `touched`, and the frontend invalidates the
 matching caches.
 
+A primary-agent tool lives in one family module, `backend/agent/<family>_tools.py` (`subagents.py` for `delegate`). The family's `available(deps)` is its only
+visibility gate, and a per-tool `prepare` is reserved for a stage inside the family or a per-turn description (`delegate`). The module also exports
+`instructions`, rendering `context/families/<toolset id>.md` while the gate holds (an `<id>.off.md` beside it
+when it fails), so the prose for a tool lives in its family's file. `primary.py` wraps the families once and
+fixes the instruction order (stable text first, per-turn state last); nothing else filters the primary agent's
+toolsets or composes family prose. The subagents' own toolsets sit outside this rule: `subagents.py` filters each subagent's
+toolsets by its `requires` gates, and a subagent-only tool (the bundle reviewer's knowledge reads) may gate
+itself with a per-tool `prepare`.
+
 A model-facing tool must cross the auth boundary (a service call with the turn's `Access`), add a UI-rendered
 part, or be a reliability-critical structured op; anything else is skill instructions plus
 exec. Analysis is the exec path (`run_python` over the project's records); actions the app must own
