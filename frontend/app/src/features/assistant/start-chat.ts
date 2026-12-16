@@ -1,0 +1,59 @@
+import { useRef, useState } from "react"
+import { useQueryClient } from "@tanstack/react-query"
+import {
+  createAgentSession,
+  sendAgentMessage,
+  showApiError,
+  useCreateProject,
+  type OutgoingMessage,
+} from "@/lib/api/queries"
+import { showChat, viewContext } from "@/workspace"
+import { sessionDraftKey, stashChatDraft } from "./drafts"
+import { useActiveSessions } from "./sessions"
+
+/** Starts a chat, creating the project first when there is no `projectId`, and resolves to the project id or undefined on a failed create. */
+export function useStartChat(projectId?: string) {
+  const [sending, setSending] = useState(false)
+  const createProject = useCreateProject()
+  // A retry after a failed session create must not make a second project.
+  const createdProjectId = useRef<string | null>(null)
+  const qc = useQueryClient()
+  const setActiveSession = useActiveSessions((s) => s.setActiveSession)
+
+  const start = async (
+    message: Omit<OutgoingMessage, "context">,
+    model: string | null,
+    topic: string | null,
+  ): Promise<string | undefined> => {
+    setSending(true)
+    let resolvedProjectId = projectId ?? createdProjectId.current ?? undefined
+    try {
+      if (!resolvedProjectId) {
+        resolvedProjectId = (await createProject.mutateAsync({})).id
+        createdProjectId.current = resolvedProjectId
+      }
+      const session = await createAgentSession(qc, resolvedProjectId, model, topic)
+      try {
+        await sendAgentMessage(session.id, {
+          ...message,
+          context: viewContext(resolvedProjectId),
+        })
+      } catch (error) {
+        showApiError(error)
+        stashChatDraft(sessionDraftKey(session.id), message.content)
+      }
+      setActiveSession(resolvedProjectId, session.id)
+      showChat()
+      return resolvedProjectId
+    } catch (error) {
+      // The project create reports its own failure, so a resolved project id means the session create failed.
+      if (resolvedProjectId) showApiError(error)
+      return undefined
+    } finally {
+      // Project Home stays mounted after a start, so its tiles must come back.
+      setSending(false)
+    }
+  }
+
+  return { start, sending }
+}

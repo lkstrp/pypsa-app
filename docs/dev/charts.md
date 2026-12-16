@@ -9,7 +9,9 @@ How a chart gets from a definition to pixels. What users can ask for: [../assist
 `CapacityMapChart`, `ConversionGraphChart`, `GridChart`, `GeometryChart` and `TableChart`.
 `CHART_VARIANTS` lists them. Each carries its `form`, its `query`, its `FORMS` rules and either `networks`
 (record-bound) or `files` (run-file-bound: grid, geometry, table). `parse_definition`
-(`services/charts/definition.py`) validates a mapping and then runs the source's `check`.
+(`services/charts/definition.py`) validates a mapping and then runs the source's `check`. `ChartDefinition` is both the
+request and the echoed canonical output, so the echo carries every default and a rule that validates a
+definition reads values, never `model_fields_set`.
 
 A source is a `ChartSource` (`services/charts/source.py`), a protocol with `name`, `binds` (`"records"` or
 `"files"`) and `render(definition, bound)`, plus three hooks that carry the source's own words:
@@ -31,6 +33,10 @@ A source returns a `ChartPayload`: `data` plus `unit`, `notes`, `carriers` and t
 kind is the shape of the data, the form is how it is drawn, so one kind serves several forms (a `table`
 draws as bar, line, heatmap and more). `dispatch` has no kind of its own: it returns a `TableData`.
 
+Charts are typed data on the wire, never an ECharts option: no source returns a chart library's configuration, and
+the frontend compiles the payload (see Compilers). Carrier colours and names resolve once in `frontend/app/src/lib/registry/carriers.ts` (the
+record's `Carrier` table, then `chart-tokens.json`, then a hash), for charts and the map alike.
+
 A `TableData` is a tidy table plus an `Encoding`: the `x`, `series`, `time` and `facet` columns, `series_specs`
 (per series value: `axis` primary or secondary, `unit`, `carrier`), `reference_lines` and a `layout` of
 `overlay` or `stacked`. The tables are never sorted or pivoted server side; the duration curve sorts and the
@@ -42,6 +48,8 @@ heatmap pivots on the client.
 dispatches on `data.kind`, and `compileTable` picks the form's compiler within a table (the compare and
 dispatch sources route through it too). `compileStyled` adds the ordering and the `style` pass, `compileChart`
 adds the `echarts` patch on top; the app draws `compileChart`, the gallery checks `compileStyled`.
+The theme is applied at build time from `chartTheme(isDark)`. `features/charts/` also owns `attrs.ts`, the pill, the frame
+and the gallery; `components/chart/` is the generic ECharts mount and nothing more.
 
 ## Geo
 

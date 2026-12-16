@@ -199,6 +199,14 @@ Every status change of an existing run row goes through `transition()` in
 completion callback; a row settled by anyone else is a command the run job obeys by stopping its job.
 Only the QUEUED insert in `dispatch.py` writes a status elsewhere.
 
+### VM boundary
+
+`src/runner/vm/` is the microsandbox boundary: only it imports the SDK (`only-runner-vm-imports-microsandbox`).
+The exec host starts one `VmHost` per boot, and both consumers (the run transport, the call executor) drive a `Vm`
+handle from it, never a `Sandbox`. VM reuse across calls is a consumer change, not a substrate one.
+`tests/structure/test_vm_boundary.py` holds the package rule (which modules may name the SDK's handle types) and
+`tests/support/fakes/sdk.py` is the one SDK fake.
+
 ## Execution tab
 
 The run view's one Execution tab (the former Jobs tab is gone; `section=jobs` falls back to it) is a
