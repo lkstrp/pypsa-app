@@ -99,10 +99,8 @@ repos:
     pass_filenames: false
   - id: generate-schema-types
     name: schema.d.ts is current
-    # openapi-typescript 7.13.0 needs typescript 5, so a bump is an edit of this line.
-    entry: openapi-typescript openapi.json -o frontend/app/src/lib/api/schema.d.ts
-    language: node
-    additional_dependencies: [openapi-typescript@7.13.0, typescript@5.9.3]
+    entry: bash -c 'cd frontend/app && npm run api-types'
+    language: system
     files: ^(src/pypsa_app/|tools/dump_openapi\.py|openapi\.json|frontend/app/src/lib/api/schema\.d\.ts)
     pass_filenames: false
   - id: lint-imports

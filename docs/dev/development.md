@@ -89,9 +89,9 @@ barrel rule (curated named re-exports, no `export *`; intra-feature imports stay
 `import()` keeps deep paths for code splitting), with overrides for tests and the files that
 legitimately lazy-import deep feature paths.
 
-**API types.** Regenerate after backend route or schema changes with `uv run --no-sync pre-commit run dump-openapi --all-files; uv run --no-sync pre-commit run generate-schema-types --all-files`, both enforced by pre-commit. `tools/dump_openapi.py` merges server and local mode into repo-root
+**API types.** Regenerate after backend route or schema changes with `make api-types`, enforced by pre-commit and CI. The generator is pinned in `frontend/app/codegen`, its own package because it needs TypeScript 5. `tools/dump_openapi.py` merges server and local mode into repo-root
 `openapi.json` (auth and admin mount when `auth_enabled`, OIDC when `auth_enabled` and
-`oidc_enabled`, `projects.local_router` when `is_local`, runs when `runs_enabled`, the agent and settings always); the `generate-schema-types` hook then regenerates `schema.d.ts` from it.
+`oidc_enabled`, `projects.local_router` when `is_local`, runs when `runs_enabled`, the agent and settings always); `npm run api-types` in `frontend/app` then regenerates `schema.d.ts` from it.
 
 **Typecheck.** Use `npx tsc -b`: a bare `tsc --noEmit` fails on the TS5101 deprecation of `baseUrl` in
 the root `tsconfig.json`, which also has `"files": []` and so checks nothing.

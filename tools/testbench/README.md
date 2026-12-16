@@ -576,6 +576,9 @@ variable.
 
 ### Regenerating the API types
 
+This covers the testbench's own types. The app's `frontend/app/src/lib/api/schema.d.ts` comes
+from `make api-types` at the repo root.
+
 `frontend/src/lib/api/schema.d.ts` is generated from testbench's OpenAPI schema and committed.
 Regenerate it after any route or schema change in `testbench/api.py` / `testbench/schemas.py`:
 
