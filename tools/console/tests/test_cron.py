@@ -2,7 +2,7 @@ from datetime import UTC, datetime
 
 import pytest
 
-from console.cron import next_fire, parse_cron
+from console.api.cron import next_fire, parse_cron
 
 
 def at(*args: int) -> datetime:

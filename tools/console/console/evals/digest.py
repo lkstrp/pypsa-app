@@ -17,8 +17,8 @@ from console.evals.pricing import unpriced_local
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
 
-    from console.batches import TrialRow
     from console.evals.branching import BranchNode
+    from console.evals.records import TrialRow
     from console.evals.report import BatchManifest
 
 BUDGET = 20_000

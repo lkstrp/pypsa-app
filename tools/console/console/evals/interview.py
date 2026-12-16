@@ -17,9 +17,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal, cast
 from uuid import UUID
 
-import httpx
-
-from console.client import BUNDLE_VERDICT_RE, AppError, TokenTotals
+from console.client import BUNDLE_VERDICT_RE, TokenTotals
 from console.evals.base import BaseInterview, elapsed, over_budget
 from console.evals.branching import parse_point
 from console.evals.budget import BudgetExhausted, BudgetWatch
@@ -33,11 +31,10 @@ from console.evals.sim import (
 
 if TYPE_CHECKING:
     from collections.abc import Callable
-    from pathlib import Path
     from random import Random
 
     from console.client import AppClient, AppCost, AskQuestion, TurnResult
-    from console.config import BenchConfig
+    from console.config import ConsoleConfig
     from console.evals.branching import BranchStep
     from console.evals.budget import Budget
     from console.evals.outcome import Stage, Status
@@ -49,8 +46,6 @@ Until = Literal["bundle", "results"]
 _NEEDS_RERUN_CLOSURES = frozenset({"scripted", "rerun-replace", "rerun-compare"})
 _SUBMIT_BUNDLE = "submit_bundle"
 _RUN_ID_RE = re.compile(r'"run_id":\s*"([0-9a-f-]{36})"')
-# The evidence file holding the folded config the latest bundle run executed.
-RUN_CONFIG_ARTIFACT = "run-config.yaml"
 
 
 def _is_bundle_turn(turn: TurnResult) -> bool:
@@ -198,7 +193,7 @@ class Interview(BaseInterview):
         cand: Persona,
         client: AppClient,
         sim: SimUser,
-        config: BenchConfig,
+        config: ConsoleConfig,
         *,
         batch: str,
         rng: Random,
@@ -336,48 +331,6 @@ class Interview(BaseInterview):
             tokens=TokenTotals(),
             sim_tokens=TokenTotals(),
         )
-
-    async def save_evidence(self, dir: Path) -> None:  # noqa: A002 - interface-fixed name
-        await super().save_evidence(dir)
-        content = await self._run_config()
-        if content is not None:
-            artifacts_dir = dir / "artifacts"
-            artifacts_dir.mkdir(parents=True, exist_ok=True)
-            (artifacts_dir / RUN_CONFIG_ARTIFACT).write_text(content)
-
-    async def _run_config(self) -> str | None:
-        """The folded config the latest bundle run executed: the run's own
-        snapshot, else the session's newest `runs/<n>/config.yaml` under the
-        instance's data dir. The bundle names its methods, and what a method
-        sets reaches the run only through this fold."""
-        if self._last_run_id is not None:
-            try:
-                content = await self.client.run_config(self._last_run_id)
-            except (AppError, httpx.HTTPError) as exc:
-                self.log(f"could not fetch the run config: {exc}")
-            else:
-                if content is not None:
-                    return content
-        root = self.config.instance_data_dir
-        if root is None or self._project_id is None or self._session_id is None:
-            return None
-        runs = (
-            root
-            / "projects"
-            / str(self._project_id)
-            / ".pypsa-app"
-            / "sessions"
-            / str(self._session_id)
-            / "runs"
-        )
-        configs = [
-            path / "config.yaml"
-            for path in (runs.iterdir() if runs.is_dir() else ())
-            if path.name.isdigit() and (path / "config.yaml").is_file()
-        ]
-        if not configs:
-            return None
-        return max(configs, key=lambda path: int(path.parent.name)).read_text()
 
     def _budget_watch(self, dispatched: UUID | None) -> BudgetWatch | None:
         """The resume wait's poll hook when the batch keeps a capped ledger:

@@ -4,25 +4,25 @@
  */
 
 export interface paths {
-    "/api/triggers": {
+    "/api/schedules": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        /** List Triggers */
-        get: operations["list_triggers_api_triggers_get"];
+        /** List Schedules */
+        get: operations["list_schedules_api_schedules_get"];
         put?: never;
-        /** Create Trigger */
-        post: operations["create_trigger_api_triggers_post"];
+        /** Create Schedule */
+        post: operations["create_schedule_api_schedules_post"];
         delete?: never;
         options?: never;
         head?: never;
         patch?: never;
         trace?: never;
     };
-    "/api/triggers/{trigger_id}": {
+    "/api/schedules/{schedule_id}": {
         parameters: {
             query?: never;
             header?: never;
@@ -30,17 +30,17 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** Update Trigger */
-        put: operations["update_trigger_api_triggers__trigger_id__put"];
+        /** Update Schedule */
+        put: operations["update_schedule_api_schedules__schedule_id__put"];
         post?: never;
-        /** Delete Trigger */
-        delete: operations["delete_trigger_api_triggers__trigger_id__delete"];
+        /** Delete Schedule */
+        delete: operations["delete_schedule_api_schedules__schedule_id__delete"];
         options?: never;
         head?: never;
         patch?: never;
         trace?: never;
     };
-    "/api/triggers/{trigger_id}/run": {
+    "/api/schedules/{schedule_id}/run": {
         parameters: {
             query?: never;
             header?: never;
@@ -49,8 +49,8 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Run Trigger */
-        post: operations["run_trigger_api_triggers__trigger_id__run_post"];
+        /** Run Schedule */
+        post: operations["run_schedule_api_schedules__schedule_id__run_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -83,6 +83,26 @@ export interface paths {
         };
         /** Batch Branches */
         get: operations["batch_branches_api_batches__batch__branches_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/batches/{batch}/digest": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Batch Digest
+         * @description The batch's markdown digest, built from its stored rows.
+         */
+        get: operations["batch_digest_api_batches__batch__digest_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -602,6 +622,10 @@ export interface components {
                 [key: string]: components["schemas"]["ModelPrice"];
             };
             commit_drift?: components["schemas"]["CommitDrift"] | null;
+            /** Gate K */
+            gate_k?: number | null;
+            /** Gate Threshold */
+            gate_threshold?: number | null;
         };
         /**
          * BatchRow
@@ -610,8 +634,8 @@ export interface components {
         BatchRow: {
             /** Batch */
             batch: string;
-            /** Trigger Id */
-            trigger_id: number | null;
+            /** Schedule Id */
+            schedule_id: number | null;
             /**
              * State
              * @enum {string}
@@ -944,6 +968,102 @@ export interface components {
             /** Text */
             text: string;
         };
+        /** Schedule */
+        Schedule: {
+            /** Name */
+            name: string;
+            /** Schedule */
+            schedule: string;
+            /** Kinds */
+            kinds?: string | null;
+            /** Tier */
+            tier?: string | null;
+            /** Only Names */
+            only_names?: string | null;
+            /** Trials */
+            trials?: number | null;
+            /**
+             * Until
+             * @default bundle
+             * @enum {string}
+             */
+            until: "bundle" | "results";
+            /**
+             * Reuse
+             * @default true
+             */
+            reuse: boolean;
+            /**
+             * Aa
+             * @default false
+             */
+            aa: boolean;
+            /** Token Cap */
+            token_cap?: number | null;
+            /** Eur Cap */
+            eur_cap?: number | null;
+            /**
+             * Enabled
+             * @default false
+             */
+            enabled: boolean;
+            /** Id */
+            id: number;
+            /** Last Batch */
+            last_batch?: string | null;
+            /** Last State */
+            last_state?: string | null;
+            /** Created At */
+            created_at: string;
+            /** Updated At */
+            updated_at: string;
+        };
+        /**
+         * ScheduleIn
+         * @description The editable fields of a schedule.
+         *
+         *     `kinds` and `only_names` are comma-separated. A null `trials` means "k from
+         *     settings when the batch is enqueued, else 1".
+         */
+        ScheduleIn: {
+            /** Name */
+            name: string;
+            /** Schedule */
+            schedule: string;
+            /** Kinds */
+            kinds?: string | null;
+            /** Tier */
+            tier?: string | null;
+            /** Only Names */
+            only_names?: string | null;
+            /** Trials */
+            trials?: number | null;
+            /**
+             * Until
+             * @default bundle
+             * @enum {string}
+             */
+            until: "bundle" | "results";
+            /**
+             * Reuse
+             * @default true
+             */
+            reuse: boolean;
+            /**
+             * Aa
+             * @default false
+             */
+            aa: boolean;
+            /** Token Cap */
+            token_cap?: number | null;
+            /** Eur Cap */
+            eur_cap?: number | null;
+            /**
+             * Enabled
+             * @default false
+             */
+            enabled: boolean;
+        };
         /** SeenIn */
         SeenIn: {
             /** Seen */
@@ -1041,6 +1161,8 @@ export interface components {
             k?: number | null;
             /** Threshold */
             threshold?: number | null;
+            /** Retention Days */
+            retention_days?: number | null;
             /** Prices */
             prices?: {
                 [key: string]: components["schemas"]["ModelPrice"] | null;
@@ -1055,6 +1177,8 @@ export interface components {
             k?: number | null;
             /** Threshold */
             threshold?: number | null;
+            /** Retention Days */
+            retention_days?: number | null;
             /** Prices */
             prices?: {
                 [key: string]: components["schemas"]["ModelPrice"] | null;
@@ -1176,114 +1300,6 @@ export interface components {
              * @default false
              */
             review_current: boolean;
-        };
-        /** Trigger */
-        Trigger: {
-            /** Name */
-            name: string;
-            /**
-             * Kind
-             * @default schedule
-             * @constant
-             */
-            kind: "schedule";
-            /** Schedule */
-            schedule?: string | null;
-            /** Kinds */
-            kinds?: string | null;
-            /** Tier */
-            tier?: string | null;
-            /** Only Names */
-            only_names?: string | null;
-            /** Trials */
-            trials?: number | null;
-            /**
-             * Until
-             * @default bundle
-             * @enum {string}
-             */
-            until: "bundle" | "results";
-            /**
-             * Reuse
-             * @default true
-             */
-            reuse: boolean;
-            /**
-             * Aa
-             * @default false
-             */
-            aa: boolean;
-            /** Token Cap */
-            token_cap?: number | null;
-            /** Eur Cap */
-            eur_cap?: number | null;
-            /**
-             * Enabled
-             * @default false
-             */
-            enabled: boolean;
-            /** Id */
-            id: number;
-            /** Last Batch */
-            last_batch?: string | null;
-            /** Last State */
-            last_state?: string | null;
-            /** Created At */
-            created_at: string;
-            /** Updated At */
-            updated_at: string;
-        };
-        /**
-         * TriggerIn
-         * @description The editable fields of a trigger.
-         *
-         *     `kinds` and `only_names` are comma-separated. A null `trials` means "k from
-         *     settings at start, else 1".
-         */
-        TriggerIn: {
-            /** Name */
-            name: string;
-            /**
-             * Kind
-             * @default schedule
-             * @constant
-             */
-            kind: "schedule";
-            /** Schedule */
-            schedule?: string | null;
-            /** Kinds */
-            kinds?: string | null;
-            /** Tier */
-            tier?: string | null;
-            /** Only Names */
-            only_names?: string | null;
-            /** Trials */
-            trials?: number | null;
-            /**
-             * Until
-             * @default bundle
-             * @enum {string}
-             */
-            until: "bundle" | "results";
-            /**
-             * Reuse
-             * @default true
-             */
-            reuse: boolean;
-            /**
-             * Aa
-             * @default false
-             */
-            aa: boolean;
-            /** Token Cap */
-            token_cap?: number | null;
-            /** Eur Cap */
-            eur_cap?: number | null;
-            /**
-             * Enabled
-             * @default false
-             */
-            enabled: boolean;
         };
         /**
          * Turn
@@ -1412,7 +1428,7 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
-    list_triggers_api_triggers_get: {
+    list_schedules_api_schedules_get: {
         parameters: {
             query?: never;
             header?: never;
@@ -1427,12 +1443,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Trigger"][];
+                    "application/json": components["schemas"]["Schedule"][];
                 };
             };
         };
     };
-    create_trigger_api_triggers_post: {
+    create_schedule_api_schedules_post: {
         parameters: {
             query?: never;
             header?: never;
@@ -1441,7 +1457,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["TriggerIn"];
+                "application/json": components["schemas"]["ScheduleIn"];
             };
         };
         responses: {
@@ -1451,7 +1467,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Trigger"];
+                    "application/json": components["schemas"]["Schedule"];
                 };
             };
             /** @description Validation Error */
@@ -1465,18 +1481,18 @@ export interface operations {
             };
         };
     };
-    update_trigger_api_triggers__trigger_id__put: {
+    update_schedule_api_schedules__schedule_id__put: {
         parameters: {
             query?: never;
             header?: never;
             path: {
-                trigger_id: number;
+                schedule_id: number;
             };
             cookie?: never;
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["TriggerIn"];
+                "application/json": components["schemas"]["ScheduleIn"];
             };
         };
         responses: {
@@ -1486,7 +1502,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Trigger"];
+                    "application/json": components["schemas"]["Schedule"];
                 };
             };
             /** @description Validation Error */
@@ -1500,12 +1516,12 @@ export interface operations {
             };
         };
     };
-    delete_trigger_api_triggers__trigger_id__delete: {
+    delete_schedule_api_schedules__schedule_id__delete: {
         parameters: {
             query?: never;
             header?: never;
             path: {
-                trigger_id: number;
+                schedule_id: number;
             };
             cookie?: never;
         };
@@ -1529,12 +1545,12 @@ export interface operations {
             };
         };
     };
-    run_trigger_api_triggers__trigger_id__run_post: {
+    run_schedule_api_schedules__schedule_id__run_post: {
         parameters: {
             query?: never;
             header?: never;
             path: {
-                trigger_id: number;
+                schedule_id: number;
             };
             cookie?: never;
         };
@@ -1563,7 +1579,7 @@ export interface operations {
     list_batches_api_batches_get: {
         parameters: {
             query?: {
-                trigger_id?: number | null;
+                schedule_id?: number | null;
             };
             header?: never;
             path?: never;
@@ -1609,6 +1625,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["BatchBranches"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    batch_digest_api_batches__batch__digest_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                batch: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
                 };
             };
             /** @description Validation Error */

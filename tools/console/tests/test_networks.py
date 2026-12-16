@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from console import networks
+from console.evals import networks
 
 PAYLOAD = b"network bytes"
 PIN = {

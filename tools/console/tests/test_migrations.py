@@ -1,0 +1,109 @@
+"""Migrations as pure functions on fixed inputs, and `migrate` on a scratch file."""
+
+from __future__ import annotations
+
+import sqlite3
+from typing import TYPE_CHECKING
+
+import pytest
+
+from console.store.migrations import MIGRATIONS, StoreError, classify, migrate, pending
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
+    from pathlib import Path
+
+_LIST = [(1, "CREATE TABLE a (x)"), (2, "CREATE TABLE b (x)"), (3, "SELECT 1")]
+
+
+def test_everything_is_pending_before_the_first_migration() -> None:
+    assert pending(None, _LIST) == _LIST
+
+
+def test_only_newer_migrations_are_pending() -> None:
+    assert pending(1, _LIST) == _LIST[1:]
+
+
+def test_nothing_is_pending_at_the_latest_version() -> None:
+    assert pending(3, _LIST) == []
+
+
+def test_a_store_newer_than_the_code_is_refused() -> None:
+    with pytest.raises(StoreError, match="newer"):
+        pending(4, _LIST)
+
+
+def test_migrations_are_numbered_from_one_in_order() -> None:
+    assert [version for version, _ in MIGRATIONS] == list(range(1, len(MIGRATIONS) + 1))
+
+
+def test_no_tables_is_an_empty_store() -> None:
+    assert classify(set()) == "empty"
+
+
+def test_a_migrations_table_makes_a_managed_store() -> None:
+    assert classify({"schema_migrations", "spans"}) == "managed"
+
+
+def test_tables_without_a_migrations_table_are_foreign() -> None:
+    assert classify({"spans", "batches"}) == "foreign"
+
+
+@pytest.fixture
+def conn(tmp_path: Path) -> Iterator[sqlite3.Connection]:
+    opened = sqlite3.connect(tmp_path / "x.sqlite")
+    yield opened
+    opened.close()
+
+
+def _tables(conn: sqlite3.Connection) -> set[str]:
+    return {
+        name
+        for (name,) in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")
+    }
+
+
+def test_migrate_initialises_an_empty_file(conn: sqlite3.Connection) -> None:
+    migrate(conn)
+
+    assert {"spans", "batches", "schedules", "feedback"} <= _tables(conn)
+    versions = [row[0] for row in conn.execute("SELECT version FROM schema_migrations")]
+    assert versions == [version for version, _ in MIGRATIONS]
+    [(applied_at,)] = conn.execute("SELECT applied_at FROM schema_migrations LIMIT 1")
+    assert applied_at
+
+
+def test_migrate_refuses_a_foreign_file(
+    conn: sqlite3.Connection, tmp_path: Path
+) -> None:
+    conn.execute("CREATE TABLE spans (span_id TEXT)")
+    conn.commit()
+
+    with pytest.raises(StoreError) as excinfo:
+        migrate(conn)
+
+    assert str(excinfo.value) == (
+        f"{tmp_path / 'x.sqlite'} was not created by this console version: "
+        "start it on an empty data dir (CONSOLE_DATA_DIR)"
+    )
+    assert "schema_migrations" not in _tables(conn)
+
+
+def test_migrate_refuses_a_newer_version(conn: sqlite3.Connection) -> None:
+    migrate(conn)
+    conn.execute(
+        "INSERT INTO schema_migrations (version, applied_at) VALUES (99, 'later')"
+    )
+    conn.commit()
+
+    with pytest.raises(StoreError, match="newer"):
+        migrate(conn)
+
+
+def test_migrate_twice_changes_nothing(conn: sqlite3.Connection) -> None:
+    migrate(conn)
+    first = conn.execute("SELECT * FROM schema_migrations").fetchall()
+
+    migrate(conn)
+
+    assert conn.execute("SELECT * FROM schema_migrations").fetchall() == first

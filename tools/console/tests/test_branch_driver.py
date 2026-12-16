@@ -26,7 +26,7 @@ if TYPE_CHECKING:
     from pydantic_ai.messages import ModelMessage
     from pydantic_ai.models.function import AgentInfo
 
-    from console.config import BenchConfig
+    from console.config import ConsoleConfig
     from console.evals.branching import BranchNode
     from console.evals.personas import Persona
 
@@ -53,7 +53,7 @@ def _asking(key: str, options: list[str], kind: str = "choice") -> FakeTurn:
     )
 
 
-def _counting_sim(config: BenchConfig) -> SimUser:
+def _counting_sim(config: ConsoleConfig) -> SimUser:
     counter = itertools.count(1)
 
     def function(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
@@ -63,7 +63,7 @@ def _counting_sim(config: BenchConfig) -> SimUser:
 
 
 def _trunk(
-    fake: FakeApp, persona: Persona, config: BenchConfig
+    fake: FakeApp, persona: Persona, config: ConsoleConfig
 ) -> tuple[Interview, UUID]:
     session_id = uuid4()
     fake.queue_session_id(session_id)

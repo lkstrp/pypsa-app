@@ -39,7 +39,7 @@ async def test_healthz_returns_503_when_the_store_fails(
     console_app: tuple[FastAPI, httpx.AsyncClient, FakeApp],
 ) -> None:
     app, http_client, _fake = console_app
-    app.state.store.close()
+    app.state.db.close()
 
     response = await http_client.get("/healthz")
 

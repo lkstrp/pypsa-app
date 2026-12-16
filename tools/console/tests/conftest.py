@@ -11,14 +11,15 @@ import pytest
 from pydantic_ai.messages import ModelResponse, ToolCallPart
 from pydantic_ai.models.function import FunctionModel
 
-from console.api import create_app
-from console.batches import BatchStore
+from console.app import create_app
 from console.client import AppClient
-from console.config import BenchConfig
-from console.evals import cli
+from console.config import ConsoleConfig
+from console.evals import driver
 from console.evals.fidelity import MODES
-from console.feedback import FeedbackStore
-from console.store import SpanStore
+from console.store.batches import BatchStore
+from console.store.db import open_db
+from console.store.feedback import FeedbackStore
+from console.store.spans import SpanStore
 from tests.fake_app import FakeApp
 
 if TYPE_CHECKING:
@@ -79,7 +80,7 @@ def answer_model(verdict: str = "pass", reason: str = "scripted") -> FunctionMod
 @pytest.fixture(autouse=True)
 def _clean_fidelity_judge(monkeypatch: pytest.MonkeyPatch) -> None:
     """Interviews never reach a real model for the fidelity judge."""
-    monkeypatch.setattr(cli, "FIDELITY_MODEL", fidelity_model())
+    monkeypatch.setattr(driver, "FIDELITY_MODEL", fidelity_model())
 
 
 @pytest.fixture
@@ -91,23 +92,23 @@ async def console_app(
     ASGITransport never runs the lifespan, so `create_app` is handed both
     objects up front - this fixture is that seam.
     """
-    config = BenchConfig(results_dir=tmp_path)
-    store = SpanStore(Path(":memory:"))
-    batches = BatchStore(Path(":memory:"))
-    feedback = FeedbackStore(Path(":memory:"), tmp_path / "feedback")
+    config = ConsoleConfig(data_dir=tmp_path)
+    db = open_db(Path(":memory:"))
+    store = SpanStore(db)
+    batches = BatchStore(db)
+    feedback = FeedbackStore(db, tmp_path / "feedback")
     fake = FakeApp()
     async with AppClient(config, transport=fake.transport) as client:
         app = create_app(
             config, store=store, client=client, batches=batches, feedback=feedback
         )
+        app.state.db = db
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(
             transport=transport, base_url="http://test"
         ) as http_client:
             yield app, http_client, fake
-    store.close()
-    batches.close()
-    feedback.close()
+    db.close()
 
 
 @pytest.fixture(autouse=True)

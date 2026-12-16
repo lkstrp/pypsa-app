@@ -7,10 +7,11 @@ from pathlib import Path
 import httpx
 import pytest
 
-import console.api as api_module
-from console.api import create_app
-from console.config import BenchConfig
-from console.store import SpanStore
+import console.app as app_module
+from console.app import create_app
+from console.config import ConsoleConfig
+from console.store.db import open_db
+from console.store.spans import SpanStore
 
 _INDEX_HTML = "<html><body>console</body></html>"
 
@@ -23,9 +24,9 @@ async def static_client(
     static_dir = tmp_path / "static"
     static_dir.mkdir()
     (static_dir / "index.html").write_text(_INDEX_HTML)
-    monkeypatch.setattr(api_module, "_STATIC_DIR", static_dir)
-    config = BenchConfig(results_dir=tmp_path / "results")
-    app = create_app(config, store=SpanStore(Path(":memory:")))
+    monkeypatch.setattr(app_module, "_STATIC_DIR", static_dir)
+    config = ConsoleConfig(data_dir=tmp_path / "data")
+    app = create_app(config, store=SpanStore(open_db(Path(":memory:"))))
     transport = httpx.ASGITransport(app=app)
     return httpx.AsyncClient(transport=transport, base_url="http://test")
 
