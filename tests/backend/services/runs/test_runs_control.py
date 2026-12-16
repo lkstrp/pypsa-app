@@ -25,7 +25,7 @@ from pypsa_app.backend.models import (
     Run,
     RunStatus,
 )
-from pypsa_app.backend.services.runs import control, tokens
+from pypsa_app.backend.services.runs import control, dispatch, tokens
 from pypsa_app.backend.services.runs.compute import resolve
 from tests.support.callbacks import TaskQueue, record_callbacks
 from tests.support.fakes.compute import FakeComputeBackend, install_fake_backend
@@ -693,3 +693,21 @@ async def test_a_failed_delete_releases_the_session_before_the_callback(
         )
 
     assert open_during_send == [False]
+
+
+async def test_a_failed_delete_does_not_leave_the_project_blocked(
+    db: Session,
+) -> None:
+    install_fake_backend(_FailingDelete(RuntimeError("cluster down")))
+    run = _local_run(db)
+    run.published = False
+    db.commit()
+
+    with pytest.raises(UnavailableError):
+        await control.delete_run(
+            db, editor_access(run.project), run, add_task=lambda *_a, **_k: None
+        )
+
+    db.expire_all()
+    assert run.published is None
+    dispatch.refuse_unpublished(db, run.project)

@@ -201,9 +201,11 @@ class _Settled(NamedTuple):
 
 def _settle_for_delete(db: Session, run: Run) -> _Settled:
     """The DB half before the backend call: settle an active run CANCELLED, revoke
-    its store token and load the backend and workdir.
+    its store token, drop a pending proposal and load the backend and workdir.
 
     The token goes first, so a row kept for a retried delete grants no store writes.
+    A proposal still pending (`published` False) is dropped with it: it could not
+    deliver on the revoked token, and would otherwise hold the project's next run.
     """
     callback = None
     if run.status not in TERMINAL_STATUSES:
@@ -211,8 +213,10 @@ def _settle_for_delete(db: Session, run: Run) -> _Settled:
         db.commit()
         if won is not None:
             callback = won.callback
-    if run.store_token_hash is not None:
+    if run.store_token_hash is not None or run.published is False:
         run.store_token_hash = None
+        if run.published is False:
+            run.published = None
         db.commit()
     if run.project is None or run.backend is None:
         return _Settled(None, callback)
