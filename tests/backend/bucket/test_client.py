@@ -1,6 +1,7 @@
 """Bucket client against moto, and against Garage where the real backends run."""
 
 import hashlib
+import json
 import sys
 from collections.abc import Iterator
 from pathlib import Path
@@ -317,6 +318,26 @@ def test_a_malformed_chunk_list_raises_without_a_delete(
         list(bucket.iter_blob(DIGEST))
     assert bucket.head_blob(DIGEST) is None
     assert _keys(bucket) == {f"chunks/{DIGEST}"}
+
+
+def test_chunk_parts_still_names_the_parts_of_a_list_with_a_bad_total(
+    bucket: Bucket,
+) -> None:
+    digest = put_chunked(bucket, [b"aaaa", b"bbbb"])
+    bucket.write_chunk_list(
+        digest, ChunkList(9, 4, (Part(sha(b"aaaa"), 4), Part(sha(b"bbbb"), 4)))
+    )
+    assert {p.hash for p in bucket.chunk_parts(digest)} == {sha(b"aaaa"), sha(b"bbbb")}
+
+
+def test_chunk_parts_keeps_the_readable_entries_of_a_damaged_list(
+    bucket: Bucket,
+) -> None:
+    doc = {"parts": [{"hash": "a", "size": "4"}, {"size": 4}, "b", {"hash": "c"}]}
+    bucket.put_bytes(f"chunks/{DIGEST}", json.dumps(doc).encode())
+    assert [p.hash for p in bucket.chunk_parts(DIGEST)] == ["a", "c"]
+    bucket.put_bytes(f"chunks/{DIGEST}", b"not json")
+    assert bucket.chunk_parts(DIGEST) == ()
 
 
 def test_head_blob_is_none_once_a_part_is_deleted(bucket: Bucket) -> None:

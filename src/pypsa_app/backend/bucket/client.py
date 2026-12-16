@@ -241,16 +241,35 @@ class Bucket:
         return chunks
 
     def chunk_parts(self, digest: str) -> tuple[Part, ...]:
-        """The parts of ``digest``'s chunk list; none when it is absent or malformed."""
+        """Every part ``digest``'s chunk list names, read leniently for GC.
+
+        A list that fails `chunk_list`'s checks still names its parts: an entry
+        with a string hash counts, its size 0 when unreadable. Only an absent or
+        unparseable list names none.
+        """
+        raw = self.get_bytes(_chunks_key(digest))
+        if raw is None:
+            return ()
         try:
-            chunks = self.chunk_list(digest)
-        except BlobCorruptError:
+            entries = json.loads(raw)["parts"]
+            if not isinstance(entries, list):
+                raise TypeError(entries)  # noqa: TRY301
+        except (ValueError, KeyError, TypeError):
             logger.warning(
-                "Chunk list of blob %s is malformed, treating its parts as absent",
+                "Chunk list of blob %s is unparseable, treating its parts as absent",
                 digest,
             )
             return ()
-        return chunks.parts if chunks is not None else ()
+        parts: list[Part] = []
+        for p in entries:
+            if not isinstance(p, dict) or not isinstance(p.get("hash"), str):
+                continue
+            try:
+                size = _int(p.get("size"))
+            except TypeError:
+                size = 0
+            parts.append(Part(p["hash"], size))
+        return tuple(parts)
 
     def write_chunk_list(self, digest: str, chunks: ChunkList) -> None:
         doc = {
