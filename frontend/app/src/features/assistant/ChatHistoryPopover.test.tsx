@@ -4,7 +4,7 @@
 import { screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { beforeEach, afterEach, describe, expect, it, vi } from "vitest"
-import { DEFAULT_FRAME, useTabStore } from "@/workspace"
+import { DEFAULT_FRAME, useLayoutStore } from "@/workspace"
 import { useActiveSessions } from "./sessions"
 import { LIST_META, VERSION, renderApp, stubFetch, type FetchStub } from "@/test/query-harness"
 import { ScriptedEventSource } from "@/test/scripted-event-source"
@@ -55,7 +55,7 @@ let http: FetchStub
 
 beforeEach(() => {
   useActiveSessions.setState({ activeSessions: {} })
-  useTabStore.setState({ projects: {}, activeProjectId: null, frame: { ...DEFAULT_FRAME } })
+  useLayoutStore.setState({ projects: {}, activeProjectId: null, frame: { ...DEFAULT_FRAME } })
   http = stubFetch()
   http.route("/api/v1/agent/topics", [])
   ScriptedEventSource.reset()

@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, vi } from "vitest"
 import type { AnswerPart, MessagePart, Question } from "@/lib/api/types"
 import { useSessionView } from "@/lib/api/queries"
 import { clearChatDraft, sessionDraftKey } from "./drafts"
-import { useTabStore } from "@/workspace"
+import { useLayoutStore } from "@/workspace"
 import type { components } from "@/lib/api/schema"
 import {
   LIST_META,
@@ -32,7 +32,7 @@ export function installChatPaneLifecycle() {
 
   afterEach(() => {
     vi.unstubAllGlobals()
-    useTabStore.setState({ projects: {}, activeProjectId: null })
+    useLayoutStore.setState({ projects: {}, activeProjectId: null })
     restoreClipboard?.()
     restoreClipboard = undefined
     // The draft stash outlives the pane, so tests sharing session s1 must not inherit text.

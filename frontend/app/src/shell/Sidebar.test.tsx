@@ -21,7 +21,8 @@ import {
 } from "@/test/query-harness"
 import { SidebarProvider } from "@/components/ui/sidebar"
 import { useDialogStore } from "@/stores/dialogs"
-import { useTabStore } from "@/workspace"
+import { useLayoutStore } from "@/workspace"
+import { resetLayoutStore, seedTabs } from "@/workspace/layout/test-support"
 import { useShellStore } from "./store"
 import { Sidebar } from "./Sidebar"
 
@@ -47,7 +48,7 @@ beforeEach(() => {
   http = stubFetch()
   routeSession()
   projectRows = []
-  useTabStore.setState({ activeProjectId: null })
+  useLayoutStore.setState({ activeProjectId: null })
   localStorage.removeItem("pypsa-version-cache")
   mobile.value = false
   useDialogStore.setState({ open: null })
@@ -81,7 +82,7 @@ function ControlledSidebar() {
 }
 
 function renderSidebar(path = "/projects") {
-  useTabStore.setState({ activeProjectId: path.match(/^\/projects\/([^/]+)/)?.[1] ?? null })
+  useLayoutStore.setState({ activeProjectId: path.match(/^\/projects\/([^/]+)/)?.[1] ?? null })
   const projects = projectRows.map((p) => ({ ...PROJECT, ...p }))
   http.route("/api/v1/projects/", {
     data: projects,
@@ -352,28 +353,11 @@ describe("Sidebar gating", SLOW, () => {
 })
 
 describe("Sidebar tab view", SLOW, () => {
-  beforeEach(() => useTabStore.setState(useTabStore.getInitialState()))
-  const focusMap = () =>
-    useTabStore.setState({
-      projects: {
-        A: {
-          groups: [
-            {
-              id: "g1",
-              entries: [
-                {
-                  key: "m1",
-                  desc: { kind: "map", projectId: "A", mapId: "m1" },
-                  state: { fields: {}, scratch: {} },
-                },
-              ],
-              activeKey: "m1",
-            },
-          ],
-          focusedGroupId: "g1",
-        },
-      },
-    })
+  beforeEach(() => {
+    useLayoutStore.setState(useLayoutStore.getInitialState())
+    resetLayoutStore()
+  })
+  const focusMap = () => seedTabs([{ kind: "map", projectId: "A", mapId: "m1" }])
   const routeMap = () => {
     http.route("/api/v1/maps/m1", {
       id: "m1",

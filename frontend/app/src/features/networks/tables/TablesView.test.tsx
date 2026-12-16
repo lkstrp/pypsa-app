@@ -8,13 +8,13 @@ import { screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { beforeEach, describe, expect, it } from "vitest"
 import { TabProvider } from "@/workspace"
-import { useTabStore, type TabEntry } from "@/workspace"
+import type { TabDescriptor, TabEntry } from "@/workspace"
+import { resetLayoutStore, seedTabs, tabStateOf } from "@/workspace/layout/test-support"
 import { renderApp, stubFetch, type FetchStub } from "@/test/query-harness"
 import type { components } from "@/lib/api/schema"
 import TablesView from "./TablesView"
 
 const NETWORK_ID = "n1"
-const KEY = `network:${NETWORK_ID}`
 
 const generatorTable = {
   component: "Generator",
@@ -54,16 +54,12 @@ const emptyTable = {
 
 let http: FetchStub
 
-const entryOf = () => {
-  const slice = useTabStore.getState().projects.p1
-  return slice?.groups[0].entries.find((e) => e.key === KEY)
-}
+const DESC: TabDescriptor = { kind: "network", path: NETWORK_ID, projectId: "p1" }
+const entryOf = () => ({ state: tabStateOf(DESC) })
 
 function Harness() {
-  const entry = useTabStore((s) => s.projects.p1?.groups[0].entries.find((e) => e.key === KEY))
-  if (!entry) return null
   return (
-    <TabProvider groupId="g1" entry={entry} isFocused>
+    <TabProvider paneId="g1" desc={DESC}>
       <TablesView projectId="p1" path={NETWORK_ID} />
     </TabProvider>
   )
@@ -73,17 +69,7 @@ const setup = (
   fields: TabEntry["state"]["fields"] = {},
   scratch: TabEntry["state"]["scratch"] = {},
 ) => {
-  const entry: TabEntry = {
-    key: KEY,
-    desc: { kind: "network", path: NETWORK_ID, projectId: "p1" },
-    state: { fields, scratch },
-  }
-  useTabStore.setState({
-    activeProjectId: "p1",
-    projects: {
-      p1: { groups: [{ id: "g1", entries: [entry], activeKey: KEY }], focusedGroupId: "g1" },
-    },
-  })
+  seedTabs([DESC], { fields, scratch: scratch })
 
   renderApp(<Harness />, { stub: http })
 }
@@ -93,7 +79,7 @@ const rowFor = (name: string) => screen.getByText(name).closest("tr") as HTMLEle
 
 beforeEach(() => {
   http = stubFetch()
-  useTabStore.setState({ projects: {}, activeProjectId: null })
+  resetLayoutStore()
   http.route(`/api/v1/projects/p1/networks`, { data: [] })
   http.route(`/api/v1/projects/p1/networks/detail`, network)
   http.route(`/api/v1/projects/p1/networks/components/Carrier`, emptyTable)

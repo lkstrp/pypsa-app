@@ -12,7 +12,7 @@ import { EditorContent } from "@tiptap/react"
 import { useEffect, useRef, useState } from "react"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { apiRequests, renderApp, stubFetch, type FetchStub } from "@/test/query-harness"
-import { useTabStore } from "@/workspace"
+import { useLayoutStore } from "@/workspace"
 import type { NetworkEntry, ReportListItem, RunResponse } from "@/lib/api/types"
 import { AT_PAGE, useAtItems, type AtItem } from "./at-items"
 import { editorMarkdown, newReportEditor } from "./doc/editor"
@@ -147,11 +147,11 @@ let http: FetchStub
 beforeEach(() => {
   http = stubFetch()
   routeAtItems(http, [RUN_CO2, RUN_OTHER], [NETWORK], [REPORT])
-  useTabStore.setState({ projects: {}, activeProjectId: PROJECT_ID })
+  useLayoutStore.setState({ projects: {}, activeProjectId: PROJECT_ID })
 })
 
 afterEach(() => {
-  useTabStore.setState({ projects: {}, activeProjectId: null })
+  useLayoutStore.setState({ projects: {}, activeProjectId: null })
 })
 
 describe("AtMenu", () => {

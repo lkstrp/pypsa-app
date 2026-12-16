@@ -13,12 +13,12 @@ import {
   stubFetch,
 } from "@/test/query-harness"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
-import { useTabStore } from "@/workspace/store"
+import { useLayoutStore } from "@/workspace"
 import { useShellStore } from "./store"
 import { AppShell, ShellBreadcrumbs } from "./AppShell"
 
 beforeEach(() => {
-  useTabStore.setState({ activeProjectId: null })
+  useLayoutStore.setState({ activeProjectId: null })
   useShellStore.setState(useShellStore.getInitialState())
 })
 
@@ -53,7 +53,7 @@ describe("ShellBreadcrumbs", () => {
   })
 
   it("shows the project name as the current page once it resolves, absent before", async () => {
-    useTabStore.setState({ activeProjectId: "A" })
+    useLayoutStore.setState({ activeProjectId: "A" })
     const http = stubFetch()
     http.route("/api/v1/projects/A", PROJECT)
     renderCrumbs("/projects/A", http)
@@ -73,7 +73,7 @@ describe("ShellBreadcrumbs", () => {
   })
 
   it("lets the project crumb shrink and truncate while the root keeps its width", async () => {
-    useTabStore.setState({ activeProjectId: "A" })
+    useLayoutStore.setState({ activeProjectId: "A" })
     const http = stubFetch()
     http.route("/api/v1/projects/A", {
       ...PROJECT,
@@ -108,7 +108,7 @@ describe("AppShell chat toggle", () => {
   }
 
   it("shows no chat toggle on a project route whose workspace never mounted (404)", () => {
-    useTabStore.setState({ activeProjectId: null })
+    useLayoutStore.setState({ activeProjectId: null })
     renderShell()
     expect(screen.queryByRole("button", { name: /chat/i })).not.toBeInTheDocument()
   })
@@ -151,7 +151,7 @@ describe("AppShell chat toggle", () => {
   })
 
   it("renders no header row on a desktop workspace", () => {
-    useTabStore.setState({ activeProjectId: "p1" })
+    useLayoutStore.setState({ activeProjectId: "p1" })
     renderShell()
     expect(screen.queryByRole("navigation", { name: "breadcrumb" })).not.toBeInTheDocument()
     expect(screen.queryByRole("button", { name: /chat/i })).not.toBeInTheDocument()
@@ -167,7 +167,7 @@ describe("AppShell chat toggle", () => {
     })
 
     it("keeps the header row with breadcrumbs and the chat toggle on a workspace", () => {
-      useTabStore.setState({ activeProjectId: "p1" })
+      useLayoutStore.setState({ activeProjectId: "p1" })
       renderShell()
       expect(screen.getByRole("navigation", { name: "breadcrumb" })).toBeInTheDocument()
       expect(screen.getByRole("button", { name: /chat/i })).toBeInTheDocument()

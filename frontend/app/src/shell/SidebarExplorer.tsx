@@ -10,16 +10,15 @@ import { Separator } from "@/components/ui/separator"
 import { useProject } from "@/lib/api/queries"
 import { canEdit } from "@/lib/roles"
 import {
-  activeEntry,
-  focusedGroup,
-  groupsOf,
   kindOf,
   openTab,
+  tabKey,
   unseenLabels,
   finishRename,
+  useFocusedDescriptor,
+  useOpenDescriptors,
   useProjectId,
   useRenameStore,
-  useTabStore,
   useUnseenMap,
   type LinkRef,
   type RowMenuItem,
@@ -137,19 +136,20 @@ function ExplorerBody({ expanded }: { expanded: boolean }) {
   const toggleGroupFold = useShellStore((s) => s.toggleGroupFold)
   const [expandedMore, setExpandedMore] = useState<ReadonlySet<string>>(new Set())
   const togglePin = useShellStore((s) => s.togglePin)
-  const activeKey = useTabStore((s) => activeEntry(focusedGroup(s))?.key)
-  const activeDesc = useTabStore((s) => activeEntry(focusedGroup(s))?.desc)
-  const groups = useTabStore(groupsOf)
+  const activeDesc = useFocusedDescriptor()
+  const activeKey = activeDesc && tabKey(activeDesc)
+  const openDescs = useOpenDescriptors()
   const unseenMap = useUnseenMap()
   // Labels come from the kind's section declaration, which needs the open tab's descriptor.
   const unseen = useMemo(() => {
     const out: Record<string, readonly string[]> = {}
-    for (const entry of groups.flatMap((g) => g.entries)) {
-      const ids = unseenMap[entry.key]
-      if (ids) out[entry.key] = unseenLabels(entry.desc, ids)
+    for (const desc of openDescs) {
+      const key = tabKey(desc)
+      const ids = unseenMap[key]
+      if (ids) out[key] = unseenLabels(desc, ids)
     }
     return out
-  }, [groups, unseenMap])
+  }, [openDescs, unseenMap])
   const [hovered, setHovered] = useState<LinkRef | null>(null)
   const [focused, setFocused] = useState<LinkRef | null>(null)
 

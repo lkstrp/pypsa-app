@@ -1,15 +1,15 @@
 /** The chat toggle's state, the desktop preference above `md` and the mobile view below. */
 import { renderHook } from "@testing-library/react"
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import { DEFAULT_FRAME, type FrameState } from "./frame"
-import { useTabStore } from "./store"
+import { DEFAULT_FRAME, type FrameState } from "./layout/persistence"
+import { useLayoutStore } from "./layout/store"
 import { useChatShowing } from "./use-chat-showing"
 
 const mobile = vi.hoisted(() => ({ value: false }))
 vi.mock("@/hooks/use-mobile", () => ({ useIsMobile: () => mobile.value }))
 
 const setFrame = (patch: Partial<FrameState>) =>
-  useTabStore.setState((s) => ({ frame: { ...s.frame, ...patch } }))
+  useLayoutStore.setState((s) => ({ frame: { ...s.frame, ...patch } }))
 
 describe("useChatShowing", () => {
   beforeEach(() => {

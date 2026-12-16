@@ -2,7 +2,7 @@
 import { create } from "zustand"
 import { persist } from "zustand/middleware"
 import { isRecord, persisted } from "@/lib/persisted"
-import { KINDS, type TabKindId } from "@/workspace"
+import { rendererOf, renderers, type TabKindId } from "@/workspace"
 
 /** Recent-project list length. */
 export const RECENTS_CAP = 5
@@ -26,7 +26,11 @@ export interface ShellState {
   recentProjects: string[]
   /** Command palette open flag. Never persisted. */
   paletteOpen: boolean
+  /** Pane the open palette opens surfaces into. Set by a pane's plus, cleared when the palette closes. Never persisted. */
+  paletteTarget: string | null
   setPaletteOpen: (open: boolean) => void
+  /** Open the palette scoped to a pane. */
+  openPaletteFor: (paneId: string) => void
   setDesktopExpanded: (open: boolean) => void
   /** Fold or unfold one kind's explorer section for every project. */
   toggleFold: (kind: TabKindId) => void
@@ -45,9 +49,9 @@ type ShellData = Pick<
 
 /** Pinnable kinds, read at hydration. */
 const pinKinds = (): TabKindId[] =>
-  Object.values(KINDS)
+  renderers()
     .filter((k) => "explorer" in k)
-    .map((k) => k.id)
+    .map((k) => k.id as TabKindId)
 
 /** String entries only, deduped, order preserved. */
 const cleanIds = (v: unknown): string[] =>
@@ -55,7 +59,7 @@ const cleanIds = (v: unknown): string[] =>
 
 /** Known kinds only, deduped, order preserved. */
 const cleanKinds = (v: unknown): TabKindId[] =>
-  cleanIds(v).filter((id): id is TabKindId => id in KINDS)
+  cleanIds(v).filter((id): id is TabKindId => !!rendererOf(id))
 
 /** Boolean-valued entries only, the last FOLDED_GROUPS_CAP kept. */
 const cleanGroups = (v: unknown): Record<string, boolean> =>
@@ -117,8 +121,11 @@ export const useShellStore = create<ShellState>()(
       pins: {},
       recentProjects: [],
       paletteOpen: false,
+      paletteTarget: null,
 
-      setPaletteOpen: (open) => set({ paletteOpen: open }),
+      setPaletteOpen: (open) =>
+        set(open ? { paletteOpen: true } : { paletteOpen: false, paletteTarget: null }),
+      openPaletteFor: (paneId) => set({ paletteOpen: true, paletteTarget: paneId }),
       setDesktopExpanded: (open) => set({ desktopExpanded: open }),
 
       toggleFold: (kind) =>
@@ -133,9 +140,10 @@ export const useShellStore = create<ShellState>()(
           const { [key]: current, ...rest } = s.foldedGroups
           return {
             foldedGroups: Object.fromEntries(
-              Object.entries({ ...rest, [key]: !(current ?? defaultFolded) }).slice(
-                -FOLDED_GROUPS_CAP,
-              ),
+              Object.entries({
+                ...rest,
+                [key]: !(current ?? defaultFolded),
+              }).slice(-FOLDED_GROUPS_CAP),
             ),
           }
         }),

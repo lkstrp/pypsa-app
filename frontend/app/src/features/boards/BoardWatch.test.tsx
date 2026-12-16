@@ -7,17 +7,18 @@ import { beforeEach, describe, expect, it } from "vitest"
 import { fixture } from "@/features/charts/compilers/test-fixtures"
 import { boardKeys, networkKeys } from "@/lib/api/queries"
 import { resetAttention, useAttention } from "@/workspace/attention"
+import { resetLayoutStore, seedTabs } from "@/workspace/layout/test-support"
 import type { Board } from "@/lib/api/types"
 import { NETWORK_ENTRY, renderApp, stubFetch, type FetchStub } from "@/test/query-harness"
 import {
   TabPage,
   TabProvider,
   TabWatchers,
+  refOf,
   tabKey,
-  useTabStore,
+  useLayoutStore,
   useUnseen,
   type TabDescriptor,
-  type TabEntry,
   type TabKind,
 } from "@/workspace"
 
@@ -44,12 +45,6 @@ const board = (ids: string[], version = "v1"): Board => ({
   skipped: [],
 })
 
-const entryOf = (section: string): TabEntry => ({
-  key: KEY,
-  desc: DESC,
-  state: { fields: { section }, scratch: {} },
-})
-
 const FAKE_KIND = {
   sections: [
     {
@@ -68,38 +63,23 @@ function Flags() {
   return <p data-testid="flags">{useUnseen(KEY).join(",")}</p>
 }
 
-const open = (...keys: TabDescriptor[]) =>
-  useTabStore.setState({
-    projects: {
-      p1: {
-        groups: [
-          {
-            id: "g1",
-            entries: keys.map((desc) => ({
-              key: tabKey(desc),
-              desc,
-              state: { fields: {}, scratch: {} },
-            })),
-            activeKey: null,
-          },
-        ],
-        focusedGroupId: "g1",
-      },
-    },
-    activeProjectId: "p1",
-  })
+const open = (...descs: TabDescriptor[]) => {
+  seedTabs(descs)
+  useLayoutStore.getState().setActiveProject("p1")
+}
 
 let http: FetchStub
 let ids: string[]
 let version: string
 
 function setup(pane?: string) {
+  if (pane) seedTabs([DESC], { fields: { section: pane } })
   const ui = (
     <>
       <TabWatchers />
       <Flags />
       {pane && (
-        <TabProvider groupId="g1" entry={entryOf(pane)} isFocused={false}>
+        <TabProvider paneId="g1" desc={DESC}>
           <TabPage kind={FAKE_KIND} entity="x" />
         </TabProvider>
       )}
@@ -114,7 +94,7 @@ const refetch = (client: { invalidateQueries: (o: { queryKey: unknown[] }) => Pr
 
 beforeEach(() => {
   resetAttention()
-  useTabStore.setState(useTabStore.getInitialState())
+  resetLayoutStore()
   ids = ["e1"]
   version = "v1"
   http = stubFetch()
@@ -161,6 +141,17 @@ describe("board watchers", () => {
     expect(flags()).toBe("")
   })
 
+  it("does not re-run a watcher on a field write that leaves the open tabs alone", async () => {
+    const { client } = setup()
+    await waitFor(() =>
+      expect(client.getQueryData(boardKeys.board("p1", "network", PATH, "v1"))).toBeDefined(),
+    )
+    await waitFor(() => expect(useAttention.getState().baselines[KEY]).toBeDefined())
+    const before = useAttention.getState()
+    act(() => useLayoutStore.getState().setFields(refOf(DESC), { carrier: "x" }))
+    expect(useAttention.getState()).toBe(before)
+  })
+
   it("does not flag a re-convert under a new version with the same ids", async () => {
     const { client } = setup()
     await waitFor(() =>
@@ -183,7 +174,7 @@ describe("board watchers", () => {
     await refetch(client)
     await waitFor(() => expect(flags()).toBe("results"))
 
-    act(() => useTabStore.getState().close("g1", KEY))
+    act(() => useLayoutStore.getState().close(refOf(DESC)))
     await waitFor(() => expect(flags()).toBe(""))
 
     ids = ["e1", "e2", "e3"]
@@ -201,8 +192,8 @@ describe("board watchers", () => {
     await refetch(client)
     await waitFor(() => expect(flags()).toBe("results"))
 
-    act(() => useTabStore.getState().setActiveProject("p2"))
-    act(() => useTabStore.getState().setActiveProject("p1"))
+    act(() => useLayoutStore.getState().setActiveProject("p2"))
+    act(() => useLayoutStore.getState().setActiveProject("p1"))
     await waitFor(() => expect(client.isFetching()).toBe(0))
     expect(flags()).toBe("results")
   })
@@ -273,15 +264,11 @@ describe("run board watcher", () => {
       ],
       defaultSection: () => "inputs",
     } as unknown as TabKind<TabDescriptor, string>
-    const entry: TabEntry = {
-      key: runKey,
-      desc: run,
-      state: { fields: { section: "inputs" }, scratch: {} },
-    }
+    seedTabs([run], { fields: { section: "inputs" } })
     const { client } = renderApp(
       <>
         <TabWatchers />
-        <TabProvider groupId="g1" entry={entry} isFocused={false}>
+        <TabProvider paneId="g1" desc={run}>
           <TabPage kind={inputsKind} entity="x" />
         </TabProvider>
       </>,

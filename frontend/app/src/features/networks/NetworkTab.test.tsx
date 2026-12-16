@@ -6,13 +6,13 @@ import { QueryClient } from "@tanstack/react-query"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { QueryBoundary } from "@/components/QueryBoundary"
 import { TabProvider } from "@/workspace"
-import { useTabStore, type TabEntry } from "@/workspace"
+import type { TabDescriptor, TabEntry } from "@/workspace"
+import { resetLayoutStore, seedTabs, tabStateOf } from "@/workspace/layout/test-support"
 import { commands } from "@/shell/commands"
 import { NETWORK_ENTRY, renderApp, stubFetch, type FetchStub } from "@/test/query-harness"
 import NetworkTab from "./NetworkTab"
 
 const NETWORK_ID = "n1"
-const KEY = `network:${NETWORK_ID}`
 
 vi.mock("@/features/boards", () => ({
   BoardView: ({
@@ -48,17 +48,13 @@ vi.mock("@/features/networks/map/NetworkPreview", () => ({
   default: ({ path }: { path: string }) => <div data-testid="map-view">map:{path}</div>,
 }))
 
-const entryOf = () => {
-  const slice = useTabStore.getState().projects.p1
-  return slice?.groups[0].entries.find((e) => e.key === KEY)
-}
+const DESC: TabDescriptor = { kind: "network", path: NETWORK_ID, projectId: "p1" }
+const entryOf = () => ({ state: tabStateOf(DESC) })
 
 /** Reads the live tab entry from the store, so a section write re-renders the page. */
 function Harness() {
-  const entry = useTabStore((s) => s.projects.p1?.groups[0].entries.find((e) => e.key === KEY))
-  if (!entry) return null
   return (
-    <TabProvider groupId="g1" entry={entry} isFocused>
+    <TabProvider paneId="g1" desc={DESC}>
       <QueryBoundary>
         <NetworkTab />
       </QueryBoundary>
@@ -67,17 +63,7 @@ function Harness() {
 }
 
 const setup = (fields: TabEntry["state"]["fields"] = {}) => {
-  const entry: TabEntry = {
-    key: KEY,
-    desc: { kind: "network", path: NETWORK_ID, projectId: "p1" },
-    state: { fields, scratch: {} },
-  }
-  useTabStore.setState({
-    activeProjectId: "p1",
-    projects: {
-      p1: { groups: [{ id: "g1", entries: [entry], activeKey: KEY }], focusedGroupId: "g1" },
-    },
-  })
+  seedTabs([DESC], { fields, scratch: {} })
 
   renderApp(<Harness />, { stub: http })
 }
@@ -85,7 +71,7 @@ const setup = (fields: TabEntry["state"]["fields"] = {}) => {
 let http: FetchStub
 
 beforeEach(() => {
-  useTabStore.setState({ projects: {}, activeProjectId: null })
+  resetLayoutStore()
   http = stubFetch()
   http.route("/api/v1/projects/p1/networks/detail", {
     ...NETWORK_ENTRY,

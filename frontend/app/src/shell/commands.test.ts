@@ -6,7 +6,10 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { stubFetch, testQueryClient, type FetchStub } from "@/test/query-harness"
-import { DEFAULT_FRAME, groupsOf, useTabStore } from "@/workspace"
+import { DEFAULT_FRAME, useLayoutStore } from "@/workspace"
+import { resetLayoutStore, stageKeys } from "@/workspace/layout/test-support"
+import { listPanes } from "@/workspace/layout/model"
+import { activeSlice } from "@/workspace/layout/store"
 import {
   commands,
   groupedCommands,
@@ -38,7 +41,7 @@ const FULL: CommandCtx = {
 
 describe("groupedCommands", () => {
   afterEach(() => {
-    useTabStore.setState({ projects: {}, activeProjectId: null })
+    useLayoutStore.setState({ projects: {}, activeProjectId: null })
   })
 
   it("groups in declaration order, each group appearing once", () => {
@@ -120,8 +123,8 @@ describe("groupedCommands", () => {
   })
 
   it("names the panel toggles after the columns the frame has", () => {
-    useTabStore.getState().setActiveProject("p1")
-    useTabStore.getState().open({ kind: "network", path: "n1", projectId: "p1" })
+    useLayoutStore.getState().setActiveProject("p1")
+    useLayoutStore.getState().open({ kind: "network", path: "n1", projectId: "p1" })
 
     const all = ids(groupedCommands(FULL))
     expect(all).toContain("panel.sidebar")
@@ -131,7 +134,7 @@ describe("groupedCommands", () => {
   })
 
   it("hides the chat toggle in a workspace whose sole group has no entries", () => {
-    useTabStore.getState().setActiveProject("p1")
+    useLayoutStore.getState().setActiveProject("p1")
 
     const all = ids(groupedCommands(FULL))
     expect(all).not.toContain("panel.chat")
@@ -139,7 +142,7 @@ describe("groupedCommands", () => {
   })
 
   it("hides the chat toggle with no active project", () => {
-    useTabStore.setState({ projects: {}, activeProjectId: null })
+    useLayoutStore.setState({ projects: {}, activeProjectId: null })
 
     const all = ids(groupedCommands(FULL))
     expect(all).not.toContain("panel.chat")
@@ -181,11 +184,11 @@ describe("create.report", () => {
 
   beforeEach(() => {
     fetchStub = stubFetch()
-    useTabStore.setState({ projects: {}, activeProjectId: null })
+    useLayoutStore.setState({ projects: {}, activeProjectId: null })
   })
 
   afterEach(() => {
-    useTabStore.setState({ projects: {}, activeProjectId: null })
+    useLayoutStore.setState({ projects: {}, activeProjectId: null })
     vi.unstubAllGlobals()
   })
 
@@ -195,40 +198,38 @@ describe("create.report", () => {
   })
 
   it("names the active project in the create, then opens the report as a tab", async () => {
-    useTabStore.getState().setActiveProject("p1")
+    useLayoutStore.getState().setActiveProject("p1")
     fetchStub.reply({ id: "r1", updated_at: "t1", project_id: "p1" })
 
     const routes = run({ inWorkspace: true })
 
-    await vi.waitFor(() =>
-      expect(groupsOf(useTabStore.getState())[0].entries.map((e) => e.key)).toEqual(["report:r1"]),
-    )
+    await vi.waitFor(() => expect(stageKeys()).toEqual(["report:r1"]))
     expect(fetchStub.requests.map((r) => r.method)).toEqual(["POST"])
     expect(fetchStub.last()?.body).toMatchObject({ project_id: "p1" })
     expect(routes).toEqual([])
   })
 
   it("opens no tab when the create is refused", async () => {
-    useTabStore.getState().setActiveProject("p1")
+    useLayoutStore.getState().setActiveProject("p1")
     fetchStub.reply({ detail: "nope" }, 403)
 
     const routes = run({ inWorkspace: true })
 
     await vi.waitFor(() => expect(fetchStub.requests).toHaveLength(1))
-    expect(groupsOf(useTabStore.getState())[0].entries).toHaveLength(0)
+    expect(stageKeys()).toHaveLength(0)
     expect(routes).toEqual([])
   })
 })
 
 describe("dynamic command builders", () => {
   beforeEach(() => {
-    useTabStore.setState({ projects: {}, activeProjectId: null })
-    useTabStore.getState().setActiveProject("p1")
+    useLayoutStore.setState({ projects: {}, activeProjectId: null })
+    useLayoutStore.getState().setActiveProject("p1")
   })
   afterEach(() => {
-    useTabStore.setState({ projects: {}, activeProjectId: null })
+    useLayoutStore.setState({ projects: {}, activeProjectId: null })
   })
-  const openKeys = () => groupsOf(useTabStore.getState())[0].entries.map((e) => e.key)
+  const openKeys = () => stageKeys()
 
   it("labels a network by name and skips one that cannot open", () => {
     const built = entityCommands(
@@ -254,6 +255,21 @@ describe("dynamic command builders", () => {
     cmd.run({ ...FULL, navigate: (to) => routes.push(to) })
     expect(openKeys()).toEqual(["network:n1"])
     expect(routes).toEqual([])
+  })
+
+  it("opens into the pane the palette is scoped to", () => {
+    const [cmd] = entityCommands(
+      explorerKind("network"),
+      [{ path: "n1", name: "Grid", state: "ready" }],
+      "p1",
+    )
+    resetLayoutStore()
+    useLayoutStore.getState().setActiveProject("p1")
+    useLayoutStore.getState().open({ kind: "report", reportId: "r1", projectId: "p1" })
+    useLayoutStore.getState().split({ kind: "map", id: "m1" }, "p1", "right")
+    cmd.run({ ...FULL, paneId: "p2" })
+    const panes = listPanes(activeSlice(useLayoutStore.getState())!.history.present)
+    expect(panes.find((p) => p.id === "p2")?.tabs.map((t) => t.ref.id)).toContain("n1")
   })
 
   it("opens one project per entry at its workspace route", () => {
@@ -328,7 +344,7 @@ describe("dynamic command builders", () => {
 
 describe("sessionCommands", () => {
   afterEach(() => {
-    useTabStore.setState({ frame: { ...DEFAULT_FRAME } })
+    useLayoutStore.setState({ frame: { ...DEFAULT_FRAME } })
   })
 
   it("labels a session by its name, grouped as Open chat", () => {
@@ -351,7 +367,7 @@ describe("sessionCommands", () => {
 
   it("selects the session and shows the chat panel without navigating", () => {
     const [cmd] = sessionCommands([{ id: "s1", name: "First chat" }], "p1")
-    useTabStore.setState({ frame: { ...DEFAULT_FRAME, chat: false } })
+    useLayoutStore.setState({ frame: { ...DEFAULT_FRAME, chat: false } })
     const routes: string[] = []
     const selected: [string, string][] = []
 
@@ -362,7 +378,7 @@ describe("sessionCommands", () => {
     })
 
     expect(selected).toEqual([["p1", "s1"]])
-    expect(useTabStore.getState().frame.chat).toBe(true)
+    expect(useLayoutStore.getState().frame.chat).toBe(true)
     expect(routes).toEqual([])
   })
 })

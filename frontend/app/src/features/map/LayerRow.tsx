@@ -23,7 +23,7 @@ import { DropdownMenuItem } from "@/components/ui/dropdown-menu"
 import { RenameInput } from "@/components/rename-input"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { cn } from "@/lib/utils"
-import { useEdgeDraggable } from "@/workspace/use-edge-drag"
+import { useEdgeDraggable } from "@/lib/use-edge-drag"
 import type { LayerRowModel } from "./model"
 
 /** The drag payload type shared by the rows and the pane's drop monitor. */

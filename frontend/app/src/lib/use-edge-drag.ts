@@ -1,7 +1,8 @@
 /**
- * The two drag-and-drop shapes the shell uses, so the wiring is written once.
- * Both are element-level: the drop *resolution* still lives in the monitors
- * (use-tab-drop.ts, use-tool-drop.ts), which is where indices are worked out.
+ * An element that is both a drag handle and a reorder target, so the wiring is
+ * written once. It is element-level: the drop *resolution* lives in the
+ * monitors (the stage's `use-stage-drop`, `use-tool-drop`), which is where
+ * indices are worked out.
  *
  * Payloads and predicates are read through a ref at drag time rather than
  * captured in the effect, because pragmatic-drag-and-drop calls them lazily —

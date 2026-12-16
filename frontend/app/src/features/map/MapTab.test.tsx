@@ -13,7 +13,8 @@ import {
   testQueryClient,
   type FetchStub,
 } from "@/test/query-harness"
-import { TabProvider, useTabStore, type TabEntry } from "@/workspace"
+import { TabProvider, type TabDescriptor } from "@/workspace"
+import { resetLayoutStore, seedTabs, tabStateOf } from "@/workspace/layout/test-support"
 import { useMapDocStore } from "./doc"
 import { layerSpecOf } from "./layer-fixture"
 import { useMapUiStore } from "./ui"
@@ -43,7 +44,6 @@ const fixture = (name: string): ChartRenderResponse => {
   return hit[1]
 }
 
-const KEY = "m1"
 const FIXTURES = ["grid.cells", "geometry.points"]
 const BOUNDS = { west: 0, south: 0, east: 1, north: 1 }
 
@@ -59,13 +59,12 @@ const mapOf = (spec: Partial<MapSpec> = {}): MapResponse => ({
   updated_at: "2026-08-04T10:00:00",
 })
 
-const stored = () =>
-  useTabStore.getState().projects.p1.groups[0].entries.find((e) => e.key === KEY)!
+const DESC: TabDescriptor = { kind: "map", projectId: "p1", mapId: "m1" }
+const stored = () => ({ state: tabStateOf(DESC) })
 
 function Harness() {
-  const entry = useTabStore((s) => s.projects.p1.groups[0].entries.find((e) => e.key === KEY)!)
   return (
-    <TabProvider groupId="g1" entry={entry} isFocused>
+    <TabProvider paneId="g1" desc={DESC}>
       <MapTab />
     </TabProvider>
   )
@@ -83,20 +82,7 @@ function setup(
     fields?: Record<string, string>
   } = {},
 ) {
-  const entry: TabEntry = {
-    key: KEY,
-    desc: { kind: "map", projectId: "p1", mapId: "m1" },
-    state: { fields: opts.fields ?? {}, scratch: {} },
-  }
-  useTabStore.setState({
-    activeProjectId: "p1",
-    projects: {
-      p1: {
-        groups: [{ id: "g1", entries: [entry], activeKey: KEY }],
-        focusedGroupId: "g1",
-      },
-    },
-  })
+  seedTabs([DESC], { fields: opts.fields ?? {} })
   http.route("/api/v1/projects/p1", {
     ...PROJECT,
     id: "p1",
@@ -125,7 +111,7 @@ const roleLoaded = (client: QueryClient) =>
 
 beforeEach(() => {
   canvas.props = null
-  useTabStore.setState(useTabStore.getInitialState())
+  resetLayoutStore()
   useMapDocStore.setState(useMapDocStore.getInitialState())
   useMapUiStore.setState(useMapUiStore.getInitialState())
   http = stubFetch()
@@ -346,32 +332,16 @@ describe("MapTab", () => {
   })
 
   it("opens one add-layer picker when the map is in both groups", async () => {
-    const entry: TabEntry = {
-      key: KEY,
-      desc: { kind: "map", projectId: "p1", mapId: "m1" },
-      state: { fields: {}, scratch: {} },
-    }
-    useTabStore.setState({
-      activeProjectId: "p1",
-      projects: {
-        p1: {
-          groups: [
-            { id: "g1", entries: [entry], activeKey: KEY },
-            { id: "g2", entries: [entry], activeKey: KEY },
-          ],
-          focusedGroupId: "g1",
-        },
-      },
-    })
+    seedTabs([DESC])
     http.route("/api/v1/projects/p1", { ...PROJECT, id: "p1", effective_role: "editor" })
     http.route("/api/v1/maps/m1", mapOf({ layers: [] }))
     http.route("/api/v1/maps/sources", { networks: [], run_files: [], project_files: [] })
     renderApp(
       <>
-        <TabProvider groupId="g1" entry={entry} isFocused>
+        <TabProvider paneId="g1" desc={DESC}>
           <MapTab />
         </TabProvider>
-        <TabProvider groupId="g2" entry={entry} isFocused={false}>
+        <TabProvider paneId="g2" desc={DESC}>
           <MapTab />
         </TabProvider>
       </>,

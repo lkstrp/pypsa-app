@@ -1,13 +1,13 @@
 /**
  * The workspace's tab title, mounted beside UrlSync. UrlSync owns the URL, this
- * owns document.title: the focused group's active tab over the project name.
+ * owns document.title: the focused pane's active tab over the project name.
  */
 import type { ReactElement } from "react"
 import { useParams } from "react-router"
 import { useDocumentTitle } from "@/lib/document-title"
 import { useProject } from "@/lib/api/queries"
 import { kindOf, type TabDescriptor } from "./kinds"
-import { activeEntry, focusedGroup, useTabStore } from "./store"
+import { useFocusedDescriptor } from "./hooks"
 
 /** One per kind (keyed by it), so the kind's name hook set is stable across renders. */
 function TabTitle({ desc, projectId }: { desc: TabDescriptor; projectId: string | undefined }) {
@@ -26,7 +26,7 @@ function ProjectTitle({ projectId }: { projectId: string | undefined }) {
 
 export function WorkspaceTitle(): ReactElement {
   const { projectId } = useParams()
-  const desc = useTabStore((s) => activeEntry(focusedGroup(s))?.desc)
+  const desc = useFocusedDescriptor()
   return desc ? (
     <TabTitle key={desc.kind} desc={desc} projectId={projectId} />
   ) : (

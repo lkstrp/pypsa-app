@@ -1,7 +1,7 @@
-import { KINDS } from "./kinds"
+import { renderers } from "./registry"
 import type { FieldDef, SectionDef } from "./types"
 
-const SECTION_IDS = Object.values(KINDS).flatMap((k) =>
+const SECTION_IDS = renderers().flatMap((k) =>
   (k.sections as readonly SectionDef[]).map((s) => s.id),
 )
 
