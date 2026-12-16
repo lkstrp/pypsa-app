@@ -98,7 +98,22 @@ def test_an_old_flat_key_row_is_ignored_at_boot(db: Session, caplog) -> None:
 
     assert "store_lazy_min_bytes: unknown setting" in caplog.text
     with pytest.raises(UnprocessableError, match="store_lazy_min_bytes: unknown"):
-        runtime_settings.unset(db, "store_lazy_min_bytes", actor=ACTOR)
+        runtime_settings.write(db, {"store_lazy_min_bytes": 1}, actor=ACTOR)
+
+
+def test_unset_deletes_a_row_under_an_old_flat_key(db: Session) -> None:
+    db.add(RuntimeSetting(key="store_lazy_min_bytes", value="99"))
+    db.commit()
+
+    report = runtime_settings.unset(db, "store_lazy_min_bytes", actor=ACTOR)
+
+    assert report.changed == {}
+    assert _rows(db) == {}
+
+
+def test_unset_refuses_an_unknown_name_without_a_row(db: Session) -> None:
+    with pytest.raises(UnprocessableError, match="nope: unknown setting"):
+        runtime_settings.unset(db, "nope", actor=ACTOR)
 
 
 def test_a_type_error_in_a_multi_field_write_names_the_bad_field(
@@ -121,7 +136,11 @@ def test_a_type_error_in_a_multi_field_write_names_the_bad_field(
         ({"runs.worker_runs": "many"}, "runs.worker_runs", "integer"),
         ({"mode": "server"}, "mode", "set only by the environment at startup"),
         ({"nope": 1}, "nope", "unknown setting"),
-        ({"auth.oidc_only": True}, "auth.oidc_only", "OIDC_ONLY requires"),
+        (
+            {"auth.oidc_only": True},
+            "auth.oidc_only",
+            "PYPSA_APP_AUTH_OIDC_ONLY requires",
+        ),
     ],
 )
 def test_refused_writes_name_the_field_and_store_nothing(

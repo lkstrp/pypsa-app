@@ -381,6 +381,9 @@ def settings_unset(field: str) -> None:
             report = runtime_settings.unset(db, field, actor="cli")
         except UnprocessableError as exc:
             raise _refused(exc) from exc
+    if field not in report.changed:
+        click.echo(f"{field}: unset")
+        return
     click.echo(f"{field}: {_shown(field, _view(field).value)}")
     if report.changed.get(field) == "restart":
         click.echo("applies after a restart")

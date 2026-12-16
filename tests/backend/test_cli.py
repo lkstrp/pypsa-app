@@ -15,8 +15,11 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 from click.testing import CliRunner
+from sqlalchemy import create_engine
+from sqlalchemy.orm import Session
 
 from pypsa_app.backend.errors import UnprocessableError
+from pypsa_app.backend.models import RuntimeSetting
 from pypsa_app.backend.services.projects.local import (
     open_network_file as real_open_network_file,
 )
@@ -508,6 +511,22 @@ def test_settings_unset_refuses_an_unknown_name(db_url: str) -> None:
 
     assert result.exit_code != 0
     assert "store_upstream: unknown setting" in result.output
+
+
+def test_settings_unset_drops_a_row_under_an_old_flat_key(db_url: str) -> None:
+    assert _invoke("settings", "list").exit_code == 0  # migrates the database
+    engine = create_engine(db_url)
+    with Session(engine) as db:
+        db.add(RuntimeSetting(key="run_sync_interval", value="3"))
+        db.commit()
+
+    result = _invoke("settings", "unset", "run_sync_interval")
+
+    assert result.exit_code == 0, result.output
+    assert "run_sync_interval: unset" in result.output
+    with Session(engine) as db:
+        assert db.query(RuntimeSetting).count() == 0
+    engine.dispose()
 
 
 def test_settings_list_has_one_line_per_field(db_url: str) -> None:

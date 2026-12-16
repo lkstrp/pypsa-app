@@ -5,11 +5,14 @@ by `CATEGORY_ORDER` (`PYPSA_APP_<DOMAIN>_<FIELD>` names), then the exec host's
 `VmSettings` (`VM_<FIELD>` names) and `ExecHostSettings` (`EXEC_HOST_<FIELD>`
 names, `EXEC_RUNTIME` for `runtime`), both from `runner.exechost.settings`.
 The exec host's sections render commented, since compose's `environment:`
-blocks set them, not the app's dotenv file.
+blocks set them, not the app's dotenv file. The exceptions are the names in
+`COMPOSE_SETS`. Compose interpolates them from the dotenv file into the app's
+own variables, so the template sets those and leaves the app's commented.
 """
 
 import logging
 from collections import defaultdict
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
@@ -37,7 +40,6 @@ ALWAYS_COMMENTED = frozenset({"store.file_host_keys"})
 # default, so the generated env example actually boots server mode.
 SERVER_TEMPLATE: dict[str, str] = {
     "mode": "server",
-    "app.port": "8000",
     "app.base_url": "https://pypsa.example.com",
     "store.file_host_url": "https://pypsa-usercontent.example.net",
     "app.data_dir": "/var/lib/pypsa-app",
@@ -49,6 +51,14 @@ SERVER_TEMPLATE: dict[str, str] = {
     "store.bucket_secret_access_key": "changeme",
 }
 
+# App field to the compose variable its `environment:` entry is filled from,
+# which wins over the dotenv file.
+COMPOSE_SETS: dict[str, str] = {
+    "app.port": "APP_PORT",
+    "runs.exec_runtime": "EXEC_RUNTIME",
+    "runs.exec_host_secret": "EXEC_HOST_SECRET",
+}
+
 DOCKER_VARS = """
 # Docker Compose
 # --------------
@@ -58,6 +68,9 @@ DOCKER_VARS = """
 POSTGRES_DB=pypsa_app
 POSTGRES_USER=pypsa_app
 POSTGRES_PASSWORD=changeme
+
+# Port compose publishes the app on
+APP_PORT=8000
 """
 
 
@@ -123,6 +136,9 @@ def render_env_field(
     """
     if field.description:
         lines.append(f"# {field.description}")
+    if name in COMPOSE_SETS:
+        lines.append(f"# Compose sets this from {COMPOSE_SETS[name]}.")
+        force_commented = True
     if name in SERVER_TEMPLATE:
         val: str | None = SERVER_TEMPLATE[name]
         prefix = ""
@@ -136,7 +152,7 @@ def render_env_field(
 
 
 def render_doc_section(
-    heading: str, rows: list[tuple[str, str | None, FieldInfo, str, str]]
+    heading: str, rows: Sequence[tuple[str, str | None, FieldInfo, str, str]]
 ) -> list[str]:
     """One `## heading` table: rows of (env name, name, field, mode, editable)."""
     lines = [
@@ -171,7 +187,13 @@ def generate_env() -> str:
     for heading, fields in exec_host_process_fields().items():
         lines += [f"# {heading}", "# " + "-" * len(heading), ""]
         for env_name, field in fields:
-            render_env_field(lines, env_name, field, force_commented=True)
+            render_env_field(
+                lines,
+                env_name,
+                field,
+                force_commented=env_name not in COMPOSE_SETS.values()
+                or not format_val(field.default),
+            )
 
     return "\n".join(lines) + DOCKER_VARS
 

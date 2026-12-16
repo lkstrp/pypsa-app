@@ -555,7 +555,7 @@ def test_lifespan_server_boot_with_local_off_fails_a_queued_local_run(
     engine_db.expire_all()
     run = engine_db.get(Run, run_id)
     assert run.status is RunStatus.FAILED
-    assert "RUNS_LOCAL_ENABLED" in run.status_reason
+    assert "PYPSA_APP_RUNS_LOCAL_ENABLED" in run.status_reason
     assert engine_db.get(ComputeBackendRow, local.id).is_active is False
     assert [p.payload["run_id"] for p in recorder.awaited] == [str(run_id)]
 

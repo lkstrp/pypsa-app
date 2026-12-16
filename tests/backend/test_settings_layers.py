@@ -73,14 +73,16 @@ def test_boot_override_is_ignored(
 
 
 def test_out_of_scope_override_is_dropped_at_boot(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     monkeypatch.setenv("PYPSA_APP_MODE", "local")
     boot_base()
 
-    install_layered({"infra": {"redis_url": "redis://localhost:6379/0"}}, at_boot=True)
+    with caplog.at_level(logging.WARNING):
+        install_layered({"infra.redis_url": "redis://localhost:6379/0"}, at_boot=True)
 
     assert current().infra.redis_url is None
+    assert "infra.redis_url: not valid in local mode" in caplog.text
 
 
 def test_restart_override_applies_at_boot_not_on_rebuild(

@@ -197,7 +197,21 @@ def write(db: Session, edits: Mapping[str, Any], *, actor: str) -> WriteReport:
 
 
 def unset(db: Session, name: str, *, actor: str) -> WriteReport:
-    """Remove the stored override of one field."""
+    """Remove the stored override of one field.
+
+    Also deletes a stored row whose key is no setting, which boot skips and
+    nothing else clears.
+    """
+    if name not in FIELD_EDITABLE:
+        row = db.get(RuntimeSetting, name)
+        if row is None:
+            raise unavailable(name)
+        db.delete(row)
+        db.commit()
+        audit.audit_settings_event(
+            "settings.unset", actor=actor, field=name, editable="unknown"
+        )
+        return WriteReport({})
     return write(db, {name: None}, actor=actor)
 
 
