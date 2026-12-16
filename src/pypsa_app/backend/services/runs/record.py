@@ -100,6 +100,29 @@ class Applied:
     schema_mismatch: int | None = None
 
 
+def _is_retry(
+    status: RunJobStatus,
+    finished_at: datetime | None,
+    stored_failure: datetime | None,
+    started: datetime,
+) -> bool:
+    """Whether a job start is a Snakemake retry under the same job id.
+
+    A FAILED row starting after its failure is a retry; a replayed start
+    precedes the failure it led to. The start must be after both the failure
+    stored before this batch and the row's current finish time: a replay that
+    lands between a stored failure and a newer failure applied in the same
+    batch would otherwise wipe the final attempt's evidence. A start at the
+    failure's exact timestamp is not a retry.
+    """
+    return (
+        status == RunJobStatus.FAILED
+        and finished_at is not None
+        and started > (stored_failure if stored_failure is not None else finished_at)
+        and started > finished_at
+    )
+
+
 class _EventProjector:
     """One `apply_events` call's worth of state: the job-row cache, and which
     jobs a `benchmark` event has already refined this batch (see
@@ -180,13 +203,8 @@ class _EventProjector:
         ts = _naive(event.ts)
         for jobid in event.jobs:
             row = self._row(jobid)
-            # A FAILED row starting after its failure is a Snakemake retry under
-            # the same job id; a replayed start precedes the failure it led to.
-            if (
-                row.status == RunJobStatus.FAILED
-                and row.finished_at is not None
-                and ts > self._stored_failures.get(jobid, row.finished_at)
-                and ts > row.finished_at
+            if _is_retry(
+                row.status, row.finished_at, self._stored_failures.get(jobid), ts
             ):
                 for field in _ATTEMPT_FIELDS:
                     setattr(row, field, None)

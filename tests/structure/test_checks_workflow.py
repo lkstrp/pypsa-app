@@ -26,13 +26,13 @@ REQUIRED = {
     "lint": "Pre-commit + Mypy",
     "compose": "Compose config",
     "frontend": "Frontend",
-    "testbench": "Testbench",
+    "console": "Testbench",
     "pytest": "Pytest",
     "kvm": "Sandbox (KVM)",
     "integration": "Integration (fakellm)",
 }
 # Jobs that skip a push to main, because the merge queue ran them on that SHA.
-PR_TIER = {"lint", "compose", "frontend", "testbench", "pytest", "pytest-shard", "kvm"}
+PR_TIER = {"lint", "compose", "frontend", "console", "pytest", "pytest-shard", "kvm"}
 
 
 def _load(path: Any) -> dict[Any, Any]:

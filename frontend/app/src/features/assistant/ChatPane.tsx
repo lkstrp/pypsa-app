@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { Conversation, ConversationContent } from "./Conversation"
 import { PromptInput } from "./PromptInput"
 import { ChatMessage } from "./ChatMessage"
@@ -31,7 +31,14 @@ import {
   type AskContextValue,
   type Picks,
 } from "./ask"
-import { clearChatDraft, peekChatDraft, sessionDraftKey, stashChatDraft } from "./drafts"
+import {
+  clearChatDraft,
+  peekChatDraft,
+  restoreChatDraft,
+  sessionDraftKey,
+  stashChatDraft,
+  subscribeChatDraft,
+} from "./drafts"
 import { useRequestedMessage } from "./sessions"
 
 /**
@@ -73,6 +80,8 @@ export function ChatPane({
     setInput(text)
     stashChatDraft(draftKey, text)
   }
+  // A send started by an earlier instance of this pane restores here when rejected.
+  useEffect(() => subscribeChatDraft(draftKey, setInput), [draftKey])
   // Touched picks sit on the seeded defaults, per live batch.
   const [touchedPicks, setTouchedPicks] = useState<{
     id?: string
@@ -94,10 +103,12 @@ export function ChatPane({
     )
   }
 
-  // The stash is cleared at send start so a pane that unmounts mid-flight leaves
-  // none behind; only a rejected send puts it back, and the input is cleared only
-  // when one lands.
+  // One rule for every rejected send: its text goes back in front of the stash,
+  // into whichever composer for this session is mounted. The stash is cleared at
+  // send start so a pane that unmounts mid-flight leaves none behind, and the
+  // input is cleared only when a send lands.
   const submit = (message: Omit<OutgoingMessage, "context">, onRejected?: () => void) => {
+    const sent = input
     clearChatDraft(draftKey)
     startTurn(
       { ...message, context: viewContext(projectId) },
@@ -105,7 +116,7 @@ export function ChatPane({
         setInput("")
       },
       () => {
-        if (peekChatDraft(draftKey) === undefined) stashChatDraft(draftKey, input)
+        restoreChatDraft(draftKey, sent)
         onRejected?.()
       },
     )
@@ -115,16 +126,12 @@ export function ChatPane({
   const submitLone = (message: Omit<OutgoingMessage, "context">, onRejected: () => void) =>
     startTurn({ ...message, context: viewContext(projectId) }, undefined, onRejected)
 
-  // A requested message (`requestChatMessage`) leaves the draft alone; a rejected
-  // one goes back in front of it. The stash, not `input`, is the base, so the
-  // text survives a pane that unmounted mid-send.
+  // A requested message (`requestChatMessage`) leaves the draft alone until it is
+  // rejected, then follows the same restore rule as a typed send.
   const submitRequested = (text: string) =>
-    startTurn({ content: text, context: viewContext(projectId) }, undefined, () => {
-      const base = peekChatDraft(draftKey) ?? ""
-      const restored = base.trim() ? `${text}\n\n${base}` : text
-      stashChatDraft(draftKey, restored)
-      setInput(restored)
-    })
+    startTurn({ content: text, context: viewContext(projectId) }, undefined, () =>
+      restoreChatDraft(draftKey, text),
+    )
   useRequestedMessage(
     projectId,
     !send.isPending && !regenerate.isPending && !noWorkingModel,

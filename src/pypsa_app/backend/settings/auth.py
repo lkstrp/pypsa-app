@@ -147,6 +147,8 @@ class AuthSettings(BaseModel):
 
     smtp_port: int = Field(
         default=587,
+        ge=1,
+        le=65535,
         description="SMTP server port",
         json_schema_extra={
             "scope": "server",

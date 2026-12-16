@@ -154,11 +154,13 @@ _ACRONYMS = {
 
 
 def _unwrapped(annotation: Any) -> Any:
-    """The annotation with `Optional` removed."""
+    """The annotation with `Optional` and `Annotated` removed."""
     if typing.get_origin(annotation) in (typing.Union, types.UnionType):
         args = [a for a in typing.get_args(annotation) if a is not type(None)]
         if len(args) == 1:
-            return args[0]
+            annotation = args[0]
+    if typing.get_origin(annotation) is typing.Annotated:
+        annotation = typing.get_args(annotation)[0]
     return annotation
 
 

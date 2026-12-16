@@ -9,6 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from knowledge import KnowledgeError, Registry, default_root
 from pypsa_app.backend.settings.common import (
+    Port,
     env_var,
 )
 
@@ -51,7 +52,7 @@ class AppSettings(BaseModel):
         },
     )
 
-    port: int | None = Field(
+    port: Port | None = Field(
         default=None,
         description=(
             "Port the CLI serves the app on, set by `--port`. Local mode "

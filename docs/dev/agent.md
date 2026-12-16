@@ -133,7 +133,7 @@ The registry holds `general/` and `models/`:
 - `general/{topics,carriers/<book>,methods}` hold model-free cards: the concept;
   `general/quantities.yaml` is the quantity vocabulary.
 - `models/<id>/` holds one model: `model.yaml`, then `topics`, `carriers`, `methods`, `inputs`,
-  `data_quality/countries`, `gold`, `context`, `configs`, `runs` and `quantities.yaml`.
+  `data_quality/countries`, `context`, `configs`, `runs` and `quantities.yaml`.
 
 `configs/<config>.yaml` and `runs/<run name>.yaml` are strict YAML entries read by
 `src/knowledge/runs.py` (`Knowledge.configs()`, `.config(id)`, `.runs()`, `.run(name)`). A config
@@ -237,16 +237,6 @@ bump is one PR that edits `pinned_ref`. Unit tests never need the shipped cards:
 
 Card ids are in-repo ids: a card slug, a carrier id or a method id names a file under
 `src/knowledge/base`, and a rename is a change in the same PR as its references.
-
-Gold cases measure the assistant's card retrieval. They sit beside the cards as package data in
-`models/<id>/gold/<card kind>.yaml` and `general/gold/<card kind>.yaml` (`registry.yaml` for the
-registry kinds), a `cases:` list per file, and `src/knowledge/gold.py` owns the format. A case names no
-model, since the directory implies it, and a fact names no anchor. `src/knowledge/gold_set.py`
-validates them (`case_errors`): ids are unique, the file stem is the kind of the case's first card,
-and every card, section, lever key or input path resolves for the case's model.
-`python -m knowledge.gold_set --model <m>` prints the JSON export the testbench reads, with each fact
-`anchor` filled from the pin, or the error lines with exit 1. A card PR adds at least one case citing
-it, and deleting a card moves its cases in the same PR.
 
 ## Turns
 

@@ -45,6 +45,7 @@ from pypsa_app.backend.settings.networks import NetworksSettings
 from pypsa_app.backend.settings.renamed import renamed_env_problem
 from pypsa_app.backend.settings.runs import RunsSettings
 from pypsa_app.backend.settings.store import StoreSettings
+from pypsa_app.ports import MAX_PORT
 from runner.models import is_store_host
 
 logger = logging.getLogger(__name__)
@@ -555,7 +556,17 @@ class Settings(BaseSettings):
         if self.is_local:
             self._check_local_file_host()
             if self.store.file_host_port is None and self.app.port is not None:
-                self._derive("store.file_host_port", self.app.port + 1)
+                derived = self.app.port + 1
+                if derived > MAX_PORT:
+                    msg = (
+                        f"{env_var('app.port')}={self.app.port} leaves no room "
+                        f"for the derived {env_var('store.file_host_port')} "
+                        f"({derived} is above {MAX_PORT}); use a lower "
+                        f"{env_var('app.port')} (--port) or set "
+                        f"{env_var('store.file_host_port')} explicitly"
+                    )
+                    raise ValueError(msg)
+                self._derive("store.file_host_port", derived)
             return self
         self._check_server_file_host()
         self._check_store_host()

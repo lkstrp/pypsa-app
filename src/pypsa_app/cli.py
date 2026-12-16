@@ -21,6 +21,8 @@ from urllib.parse import urlsplit, urlunsplit
 import click
 import uvicorn
 
+from pypsa_app.ports import MAX_PORT, MIN_PORT
+
 if typing.TYPE_CHECKING:
     from pypsa_app.backend.services.runtime_settings import FieldView
 
@@ -109,7 +111,11 @@ def main() -> None:
     help="Host to bind to (default: 0.0.0.0 in server mode, 127.0.0.1 otherwise)",
 )
 @click.option(
-    "--port", default=8000, type=int, help="Port to bind to", show_default=True
+    "--port",
+    default=8000,
+    type=click.IntRange(MIN_PORT, MAX_PORT),
+    help="Port to bind to",
+    show_default=True,
 )
 @click.option(
     "--data-dir",
@@ -144,6 +150,9 @@ def serve(
     """
     if data_dir:
         os.environ["PYPSA_APP_APP_DATA_DIR"] = str(data_dir)
+    # The file host's local port and the allowed app origins derive from it.
+    # Set before the settings build below, so a port they refuse stops here.
+    os.environ["PYPSA_APP_APP_PORT"] = str(port)
 
     from pydantic import ValidationError  # noqa: PLC0415
 
@@ -166,8 +175,6 @@ def serve(
     if host is None:
         host = "0.0.0.0" if public else "127.0.0.1"  # noqa: S104
 
-    # The file host's local port and the allowed app origins derive from it.
-    os.environ["PYPSA_APP_APP_PORT"] = str(port)
     url = f"http://{host}:{port}/"
     if not public:
         # LocalHostMiddleware also accepts requests addressed to this bind.

@@ -9,6 +9,7 @@ from pypsa_app.backend.settings.common import (
     FILE_HOST_DATA_HOSTS,
     FILE_HOST_DEFAULT_PORT,
     FileHostKey,
+    Port,
 )
 
 
@@ -67,7 +68,7 @@ class StoreSettings(BaseModel):
         },
     )
 
-    file_host_port: int | None = Field(
+    file_host_port: Port | None = Field(
         default=None,
         description=(
             "Port the file host listens on inside the api process. Defaults "

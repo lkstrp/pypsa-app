@@ -127,8 +127,8 @@ The user and project hashes are keyed with `PYPSA_APP_INFRA_TELEMETRY_SALT`, whi
 
 `content` suits only an instance whose users know their conversations are exported.
 
-To send traces to a receiver that requires a bearer token (the testbench console's
-`TESTBENCH_RECEIVER_TOKEN`), set the standard
+To send traces to a receiver that requires a bearer token (the console's
+`CONSOLE_RECEIVER_TOKEN`), set the standard
 `OTEL_EXPORTER_OTLP_HEADERS=Authorization=Bearer%20<token>`.
 
 #### Feedback

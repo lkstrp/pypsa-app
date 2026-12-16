@@ -1,0 +1,138 @@
+"""The LLM provider the sim user falls back on: `CONSOLE_ASSISTANT_*`, or the
+connection an app data dir holds."""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+from typing import TYPE_CHECKING
+
+from pydantic import BaseModel
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+    from console.config import BenchConfig
+
+_DB_FILE = "pypsa-app.db"
+
+
+def sqlite_path(data_dir: Path) -> Path:
+    """Where local mode keeps its database under a data dir."""
+    return data_dir / _DB_FILE
+
+
+class AssistantSettings(BaseModel):
+    """A provider connection and model list, as another data dir configured it."""
+
+    base_url: str
+    api_key: str
+    models: list[str]
+
+
+# The app's own runtime-setting keys and model table.
+_BASE_URL_FIELD = "agent.llm_base_url"
+_API_KEY_FIELD = "agent.llm_api_key"
+_KEY_LEGACY_MODELS = "agent_llm_models"
+# The system user's `user_settings` rows predate the dotted keys.
+_LEGACY_USER_KEYS = {
+    "agent_llm_base_url": _BASE_URL_FIELD,
+    "agent_llm_api_key": _API_KEY_FIELD,
+}
+# A data dir with no base URL override runs on the app's env default.
+_DEFAULT_BASE_URL = "https://openrouter.ai/api/v1"
+
+
+def _decode(raw: object) -> object:
+    try:
+        return json.loads(str(raw))
+    except ValueError:
+        return None
+
+
+def read_assistant_settings(data_dir: Path) -> AssistantSettings | None:
+    """The assistant connection another app data dir holds, read from its
+    SQLite file read-only (it may be served by a running instance), or None
+    when there is no such file or no connection in it.
+
+    An instance-wide `runtime_settings` row wins over the system user's own
+    `user_settings` row. Its value is JSON-encoded, so a string setting reads
+    back through `json.loads`; the enabled models come from `agent_models`, the
+    default first.
+    """
+    source = sqlite_path(data_dir)
+    if not source.is_file():
+        return None
+    try:
+        con = sqlite3.connect(f"file:{source}?mode=ro", uri=True)
+    except sqlite3.Error:
+        return None
+    try:
+        values: dict[str, str] = {}
+        for query, encoded in (
+            (
+                (
+                    "SELECT s.key, s.value FROM user_settings s "
+                    "JOIN users u ON u.id = s.user_id WHERE u.username = 'system'"
+                ),
+                False,
+            ),
+            ("SELECT key, value FROM runtime_settings", True),
+        ):
+            try:
+                rows = con.execute(query).fetchall()
+            except sqlite3.Error:
+                continue
+            for key, raw in rows:
+                value = _decode(raw) if encoded else raw
+                if value:
+                    name = str(key) if encoded else _LEGACY_USER_KEYS.get(key, key)
+                    values[name] = str(value)
+        try:
+            model_rows = con.execute(
+                "SELECT id, is_default FROM agent_models ORDER BY is_default DESC, id"
+            ).fetchall()
+        except sqlite3.Error:
+            model_rows = []
+    finally:
+        con.close()
+    base_url = values.get(_BASE_URL_FIELD) or _DEFAULT_BASE_URL
+    api_key = values.get(_API_KEY_FIELD)
+    models = [str(model_id) for model_id, _default in model_rows]
+    if not models and values.get(_KEY_LEGACY_MODELS):
+        # Before the model table: a comma-separated setting, first the default.
+        legacy = values[_KEY_LEGACY_MODELS].split(",")
+        models = [m.strip() for m in legacy if m.strip()]
+    if not api_key or not models:
+        return None
+    return AssistantSettings(base_url=base_url, api_key=api_key, models=models)
+
+
+def assistant_settings(config: BenchConfig) -> AssistantSettings | None:
+    """The provider connection the sim falls back on: `CONSOLE_ASSISTANT_*` when
+    set, else the connection the app's own data dir holds."""
+    if config.assistant_base_url and config.assistant_model_list:
+        return AssistantSettings(
+            base_url=config.assistant_base_url,
+            api_key=config.assistant_api_key or "",
+            models=config.assistant_model_list,
+        )
+    return read_assistant_settings(config.assistant_from_data_dir)
+
+
+def sim_config(config: BenchConfig) -> BenchConfig:
+    """The config the sim user is built from: `CONSOLE_SIM_*` when a key is
+    set, else the assistant's own provider (and its default model, unless
+    `CONSOLE_SIM_MODEL` names one), so one configured endpoint serves both."""
+    if config.sim_api_key is not None:
+        return config
+    assistant = assistant_settings(config)
+    if assistant is None:
+        return config
+    update: dict[str, object] = {
+        "sim_base_url": assistant.base_url,
+        "sim_api_key": assistant.api_key,
+    }
+    if "sim_model" not in config.model_fields_set:
+        update["sim_model"] = assistant.models[0]
+    return config.model_copy(update=update)

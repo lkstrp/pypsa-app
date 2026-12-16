@@ -190,6 +190,27 @@ def test_port_and_reload_reach_uvicorn(cli):
     assert calls.uvicorn.call_args.kwargs["reload_dirs"] == [str(SOURCE_ROOT)]
 
 
+def test_top_port_with_an_explicit_file_host_port_reaches_uvicorn(cli):
+    os.environ["PYPSA_APP_STORE_FILE_HOST_PORT"] = "65000"
+    calls = cli("--port", 65535, "--no-browser")
+    assert calls.uvicorn.call_args.kwargs["port"] == 65535
+
+
+@pytest.mark.parametrize("port", [70000, -1, 0])
+def test_out_of_range_port_is_a_usage_error(cli, port):
+    calls = cli("--port", port, "--no-browser", exit_code=2)
+    assert "1<=x<=65535" in calls.result.output
+    assert not calls.uvicorn.called
+    assert not calls.migrations.called
+
+
+def test_top_port_without_room_for_the_file_host_port_is_refused(cli):
+    calls = cli("--port", 65535, "--no-browser", exit_code=1)
+    assert "derived PYPSA_APP_STORE_FILE_HOST_PORT" in calls.result.output
+    assert not calls.uvicorn.called
+    assert not calls.migrations.called
+
+
 def test_data_dir_flag_sets_data_dir_env(cli, tmp_path: Path):
     cli("--data-dir", tmp_path, "--no-browser")
     assert os.environ["PYPSA_APP_APP_DATA_DIR"] == str(tmp_path)

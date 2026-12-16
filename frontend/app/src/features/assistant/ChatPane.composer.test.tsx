@@ -18,6 +18,7 @@ import {
   installChatPaneLifecycle,
   userMessage,
 } from "./chat-pane.test.fixtures"
+import { requestChatMessage } from "./sessions"
 
 installChatPaneLifecycle()
 
@@ -241,6 +242,21 @@ describe("ChatPane draft stash", () => {
     expect(await screen.findByPlaceholderText(/ask/i)).toHaveValue("")
   })
 
+  it("keeps the sent text in the disabled composer while the send is held", async () => {
+    const { a } = mount("draft-held")
+    await settledFor(a)
+    const path = `/api/v1/agent/sessions/${a}/messages`
+    http.route(path, { message_id: "m9" }, 200)
+    holdBack(path, 300, "POST")
+    const box = screen.getByPlaceholderText(/ask/i)
+    await userEvent.type(box, "Held text")
+    await userEvent.click(screen.getByRole("button", { name: "Send" }))
+
+    await waitFor(() => expect(box).toBeDisabled())
+    expect(box).toHaveValue("Held text")
+    await waitFor(() => expect(box).toHaveValue(""))
+  })
+
   it("clears the draft when the pane unmounts before the send lands", async () => {
     const { view, remount, a } = mount("draft-midflight")
     await settledFor(a)
@@ -275,6 +291,63 @@ describe("ChatPane draft stash", () => {
     view.unmount()
     remount(a)
     expect(await screen.findByPlaceholderText(/ask/i)).toHaveValue("Not sent")
+  })
+
+  /** Answers the session's sends with a 409 after a delay; a queued reply would go to the session GET. */
+  const rejectLate = (id: string) => {
+    const path = `/api/v1/agent/sessions/${id}/messages`
+    http.route(path, { detail: "A turn is already running" }, 409)
+    holdBack(path, 400, "POST")
+  }
+  /** Sends `text` from the composer, then switches away and back while the send is held. */
+  const sendAndReturn = async (a: string, b: string, text: string) => {
+    await settledFor(a)
+    rejectLate(a)
+    await userEvent.type(screen.getByPlaceholderText(/ask/i), text)
+    await userEvent.click(screen.getByRole("button", { name: "Send" }))
+    act(() => switchSession(b))
+    act(() => switchSession(a))
+  }
+
+  it("shows a rejected send in the composer after switching away and back mid-send", async () => {
+    const { a, b } = mount("draft-late-empty")
+    await sendAndReturn(a, b, "Hello")
+
+    await waitFor(() => expect(screen.getByPlaceholderText(/ask/i)).toHaveValue("Hello"))
+  })
+
+  it("puts a late-rejected send in front of the text typed since", async () => {
+    const { a, b } = mount("draft-late-typed")
+    await sendAndReturn(a, b, "Hello")
+    await userEvent.type(screen.getByPlaceholderText(/ask/i), "x")
+
+    await waitFor(() => expect(screen.getByPlaceholderText(/ask/i)).toHaveValue("Hello\n\nx"))
+  })
+
+  it("puts a late-rejected requested message in front of the text typed since", async () => {
+    const { a, b } = mount("draft-late-requested")
+    await settledFor(a)
+    rejectLate(a)
+    act(() => requestChatMessage("p1", "Hello"))
+    await waitFor(() => expect(screen.getByPlaceholderText(/ask/i)).toBeDisabled())
+    act(() => switchSession(b))
+    act(() => switchSession(a))
+    await userEvent.type(await screen.findByPlaceholderText(/ask/i), "x")
+
+    await waitFor(() => expect(screen.getByPlaceholderText(/ask/i)).toHaveValue("Hello\n\nx"))
+  })
+
+  it("extends the restored text with the next keystroke", async () => {
+    const { view, remount, a, b } = mount("draft-late-extend")
+    await sendAndReturn(a, b, "Hello")
+    const box = screen.getByPlaceholderText(/ask/i)
+    await waitFor(() => expect(box).toHaveValue("Hello"))
+    await userEvent.type(box, "!")
+    expect(box).toHaveValue("Hello!")
+
+    view.unmount()
+    remount(a)
+    expect(await screen.findByPlaceholderText(/ask/i)).toHaveValue("Hello!")
   })
 
   it("keeps the typed slash command in the draft when its send is rejected", async () => {
