@@ -7,6 +7,7 @@ import {
   answerMessage,
   askMessage,
   assistantMessage,
+  expandEarlier,
   http,
   installChatPaneLifecycle,
   isSend,
@@ -84,6 +85,8 @@ describe("ChatPane ask cards", () => {
         assistantMessage({ id: "m5", created_at: "2026-08-17T09:32:00Z" }),
       ],
     })
+    await screen.findByText("Never mind")
+    await expandEarlier()
     expect(await screen.findByRole("radio", { name: /Europe/ })).toBeDisabled()
   })
 
@@ -96,6 +99,8 @@ describe("ChatPane ask cards", () => {
         { ...streamingMessage, id: "m5", created_at: "2026-08-17T09:32:00Z" },
       ],
     })
+    await screen.findByText("Hm")
+    await expandEarlier()
     expect(await screen.findByRole("radio", { name: /Europe/ })).toBeDisabled()
   })
 
@@ -119,6 +124,8 @@ describe("ChatPane ask cards", () => {
         ),
       ],
     })
+    await screen.findByTestId("answer-cards")
+    await expandEarlier()
     const germany = await screen.findByRole("radio", { name: /Germany/ })
     expect(germany).toBeDisabled()
     expect(germany).toBeChecked()
@@ -174,6 +181,7 @@ describe("ChatPane ask cards", () => {
       ],
     })
     await screen.findByTestId("answer-cards")
+    await expandEarlier()
     const userRows = document.querySelectorAll("[data-from='user']")
     expect(userRows).toHaveLength(2)
     expect(userRows[1].querySelector("[data-slot='ai-message-content']")).toBeNull()
@@ -413,6 +421,8 @@ describe("ChatPane ask cards", () => {
           answerMessage([{ question_id: "q2", key: "horizons", values: ["10"], other: false }]),
         ],
       })
+      await screen.findByTestId("answer-cards")
+      await expandEarlier()
       expect(await screen.findByRole("radio", { name: /10/ })).toBeChecked()
       expect(screen.getByRole("spinbutton")).toHaveValue(null)
     })
@@ -553,6 +563,8 @@ describe("ChatPane ask cards", () => {
           assistantMessage({ id: "m5", created_at: "2026-08-17T09:32:00Z" }),
         ],
       })
+      await screen.findByText("Hm")
+      await expandEarlier()
       await userEvent.click(await screen.findByRole("radio", { name: /Germany/ }))
       expect(screen.getByRole("radio", { name: /Germany/ })).not.toBeChecked()
       expect(http.requests.filter(isSend)).toHaveLength(0)

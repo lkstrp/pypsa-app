@@ -2,17 +2,17 @@ import type { components } from "@/lib/api/schema"
 import { cn } from "@/lib/utils"
 import { topicIcon } from "./topic-icon"
 
-/**
- * The hero's study-topic tiles, at most one picked, owned by the caller.
- */
+/** Study-topic tiles, at most one picked, owned by the caller. */
 export function TopicTiles({
   topics,
   picked,
   onPick,
+  disabled = false,
 }: {
   topics: components["schemas"]["TopicTile"][]
   picked: string | null
   onPick: (id: string | null) => void
+  disabled?: boolean
 }) {
   if (topics.length === 0) return null
   return (
@@ -28,11 +28,12 @@ export function TopicTiles({
           <button
             key={t.id}
             type="button"
+            disabled={disabled}
             title={t.question}
             aria-pressed={isPicked}
             onClick={() => onPick(isPicked ? null : t.id)}
             className={cn(
-              "group flex flex-col items-start gap-2 rounded-sm border p-3 text-left text-sm transition-colors max-md:min-h-11 focus-visible:-outline-offset-2",
+              "group flex flex-col disabled:pointer-events-none disabled:opacity-50 items-start gap-2 rounded-sm border p-3 text-left text-sm transition-colors max-md:min-h-11 focus-visible:-outline-offset-2",
               isPicked
                 ? "border-ring bg-accent text-accent-foreground"
                 : "border-transparent hover:bg-list-item-hover",

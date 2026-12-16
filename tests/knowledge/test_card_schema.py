@@ -11,7 +11,6 @@ KINDS = {
     "model-topics",
     "model-carriers",
     "model-methods",
-    "gold",
     "manifest",
     "config",
     "run",

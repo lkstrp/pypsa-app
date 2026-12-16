@@ -225,7 +225,7 @@ export function Sidebar() {
   // The mobile sheet always shows labels, whatever the desktop flag says.
   const expanded = open || isMobile
 
-  // The block's built-in shortcut is off so this is the only mod+B handler and mod+alt+B never double-fires.
+  // The block's built-in shortcut is off so this is the only mod+B handler.
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (!(isMac ? e.metaKey : e.ctrlKey) || e.shiftKey || e.altKey) return

@@ -70,6 +70,12 @@
   --editor: var(--background);
   --chrome: oklch(0.973 0 0);
   --chrome-border: oklch(0.905 0 0);
+  /* The assistant column's ground, one step darker than the editor. Pairs
+     (AA, ring-contrast test): ground-foreground, ground-muted, foreground and
+     muted-foreground (the message text) on ground. */
+  --ground: oklch(0.955 0 0);
+  --ground-foreground: oklch(0.145 0 0);
+  --ground-muted: oklch(0.45 0 0);
 
   --radius: 0.625rem;
 
@@ -140,6 +146,10 @@
   --editor: var(--background);
   --chrome: oklch(0.215 0 0);
   --chrome-border: oklch(1 0 0 / 10%);
+  /* One step lighter than the background. Same pairs as in :root. */
+  --ground: oklch(0.21 0 0);
+  --ground-foreground: oklch(0.945 0 0);
+  --ground-muted: oklch(0.78 0 0);
 
   --shadow-xs: 0 1px 2px 0 oklch(0 0 0 / 0.17);
   --shadow-sm: 0 1px 2px 0 oklch(0 0 0 / 0.35), 0 1px 3px 0 oklch(0 0 0 / 0.17);
@@ -199,6 +209,9 @@
   --color-editor: var(--editor);
   --color-chrome: var(--chrome);
   --color-chrome-border: var(--chrome-border);
+  --color-ground: var(--ground);
+  --color-ground-foreground: var(--ground-foreground);
+  --color-ground-muted: var(--ground-muted);
   --font-sans:
     ui-sans-serif, system-ui, sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol",
     "Noto Color Emoji";

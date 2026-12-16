@@ -3,10 +3,8 @@ import { dropTargetForElements } from "@atlaskit/pragmatic-drag-and-drop/element
 import { useGroupRef } from "react-resizable-panels"
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable"
 import { cn } from "@/lib/utils"
-import { useIsMobile } from "@/hooks/use-mobile"
 import type { Node, Pane as PaneModel, Split } from "../layout/model"
-import { ChatToggle } from "../ChatToggle"
-import { activeSlice, useLayoutStore } from "../layout/store"
+import { activeSlice, isStageEmpty, useLayoutStore } from "../layout/store"
 import { roundedSizes } from "./fit"
 import { Pane } from "./Pane"
 import { useStageDropMonitor } from "./use-stage-drop"
@@ -36,17 +34,8 @@ function GapHandle({ splitId, index }: { splitId: string; index: number }) {
   )
 }
 
-/** The pane in the top right corner, which hosts the chat toggle. */
-function topRightPane(node: Node): string {
-  if (node.type === "pane") return node.id
-  const child = node.dir === "h" ? node.children[node.children.length - 1] : node.children[0]
-  return topRightPane(child.node)
-}
-
 interface ViewProps {
   projectId: string
-  trailingId: string
-  trailing: ReactNode
 }
 
 function SplitView({ split, ...view }: { split: Split } & ViewProps) {
@@ -93,11 +82,7 @@ function SplitView({ split, ...view }: { split: Split } & ViewProps) {
 
 function NodeView({ node, ...view }: { node: Node } & ViewProps) {
   return node.type === "pane" ? (
-    <Pane
-      pane={node}
-      projectId={view.projectId}
-      trailing={node.id === view.trailingId ? view.trailing : undefined}
-    />
+    <Pane pane={node} projectId={view.projectId} />
   ) : (
     <SplitView split={node} {...view} />
   )
@@ -112,11 +97,11 @@ const EMPTY_PANE: PaneModel = { type: "pane", id: "p1", tabs: [], active: 0 }
  *
  * `onSettled` fires two animation frames after the layout last changed, once the panel groups have measured.
  */
-export function Stage({ onSettled }: { onSettled?: () => void }) {
+export function Stage({ onSettled, empty }: { onSettled?: () => void; empty?: ReactNode }) {
   useStageDropMonitor()
   const projectId = useLayoutStore((s) => s.activeProjectId)
   const layout = useLayoutStore((s) => activeSlice(s)?.history.present)
-  const isMobile = useIsMobile()
+  const stageEmpty = useLayoutStore(isStageEmpty)
   const settled = useRef(onSettled)
   settled.current = onSettled
 
@@ -131,18 +116,15 @@ export function Stage({ onSettled }: { onSettled?: () => void }) {
     }
   }, [layout])
 
-  // On desktop the chat toggle trails the top right pane's strip.
-  const trailing = isMobile ? undefined : <ChatToggle />
   if (!projectId) return null
-  const root = layout?.root ?? EMPTY_PANE
   return (
     <div data-stage className="h-full min-h-0 min-w-0">
-      <NodeView
-        node={root}
-        projectId={projectId}
-        trailingId={topRightPane(root)}
-        trailing={trailing}
-      />
+      {/* An empty stage shows the caller's `empty` content, else one empty pane. */}
+      {stageEmpty && empty ? (
+        empty
+      ) : (
+        <NodeView node={layout?.root ?? EMPTY_PANE} projectId={projectId} />
+      )}
     </div>
   )
 }

@@ -1,0 +1,117 @@
+/** The hook behind every new-chat surface: project and session creation, retry and topic. */
+import { act, waitFor } from "@testing-library/react"
+import { beforeEach, describe, expect, it } from "vitest"
+import {
+  ME,
+  PROJECT as PROJECT_FIXTURE,
+  renderApp,
+  stubFetch,
+  type FetchStub,
+} from "@/test/query-harness"
+import { useLayoutStore } from "@/workspace"
+import { useActiveSessions } from "./sessions"
+import { peekChatDraft, sessionDraftKey } from "./drafts"
+import { useStartChat } from "./start-chat"
+
+const SESSIONS_PATH = "/api/v1/agent/sessions/"
+const view = {
+  id: "s9",
+  name: "New session",
+  model: null,
+  project_id: "p1",
+  created_at: "2026-08-17T09:00:00Z",
+  updated_at: "2026-08-17T09:00:00Z",
+  seq: "0",
+  cost: { amount: 0, currency: "EUR", unpriced: [] },
+}
+
+let http: FetchStub
+
+beforeEach(() => {
+  http = stubFetch()
+  http.route(SESSIONS_PATH, view, 200)
+  http.route("/api/v1/agent/sessions/s9/messages", { message_id: "m9" }, 200)
+  http.route("/api/v1/projects/", { ...PROJECT_FIXTURE, id: "p9" }, 200)
+  useActiveSessions.setState({ activeSessions: {} })
+  useLayoutStore.setState(useLayoutStore.getInitialState(), true)
+})
+
+const mount = (projectId?: string) => {
+  const probe = {
+    current: undefined as unknown as ReturnType<typeof useStartChat>,
+  }
+  const Probe = () => {
+    probe.current = useStartChat(projectId)
+    return null
+  }
+  renderApp(<Probe />, { stub: http, auth: { version: {}, me: ME } })
+  return probe
+}
+
+const creates = () => http.requests.filter((r) => r.method === "POST" && r.path === SESSIONS_PATH)
+const projectCreates = () =>
+  http.requests.filter((r) => r.method === "POST" && r.path === "/api/v1/projects/")
+
+describe("useStartChat", () => {
+  it("passes the topic through to the session create", async () => {
+    const probe = mount("p1")
+    let landed: string | undefined
+    await act(async () => {
+      landed = await probe.current.start({ content: "" }, null, "alpha")
+    })
+    expect(landed).toBe("p1")
+    expect(creates().map((r) => r.body)).toEqual([{ project_id: "p1", topic: "alpha" }])
+    expect(useActiveSessions.getState().activeSessions.p1).toBe("s9")
+    expect(probe.current.sending).toBe(false)
+  })
+
+  it("brings the assistant forward on mobile once the chat starts", async () => {
+    const probe = mount("p1")
+    expect(useLayoutStore.getState().frame.mobileView).toBe("editor")
+    await act(async () => {
+      await probe.current.start({ content: "" }, null, "alpha")
+    })
+    expect(useLayoutStore.getState().frame.mobileView).toBe("chat")
+  })
+
+  it("creates the project when none is given and returns its id", async () => {
+    const probe = mount()
+    let landed: string | undefined
+    await act(async () => {
+      landed = await probe.current.start({ content: "hi" }, null, null)
+    })
+    expect(landed).toBe("p9")
+    expect(projectCreates()).toHaveLength(1)
+    expect(creates().map((r) => r.body)).toEqual([{ project_id: "p9" }])
+  })
+
+  it("reuses the project it made when the session create fails and is retried", async () => {
+    http.route(SESSIONS_PATH, { detail: "boom" }, 500)
+    const probe = mount()
+    let first: string | undefined = "unset"
+    await act(async () => {
+      first = await probe.current.start({ content: "hi" }, null, null)
+    })
+    expect(first).toBeUndefined()
+    await waitFor(() => expect(probe.current.sending).toBe(false))
+
+    http.route(SESSIONS_PATH, view, 200)
+    let second: string | undefined
+    await act(async () => {
+      second = await probe.current.start({ content: "hi" }, null, null)
+    })
+    expect(second).toBe("p9")
+    expect(projectCreates()).toHaveLength(1)
+  })
+
+  it("stashes the draft on a failed post and still lands the session", async () => {
+    http.route("/api/v1/agent/sessions/s9/messages", { detail: "boom" }, 500)
+    const probe = mount("p1")
+    let landed: string | undefined
+    await act(async () => {
+      landed = await probe.current.start({ content: "Lost text" }, null, null)
+    })
+    expect(landed).toBe("p1")
+    expect(peekChatDraft(sessionDraftKey("s9"))).toBe("Lost text")
+  })
+})
