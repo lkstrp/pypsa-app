@@ -621,3 +621,34 @@ async def test_delete_run_revokes_the_store_token_of_a_retained_run(
     with new_session() as fresh:
         assert fresh.get(Run, run.id) is not None
         assert tokens.resolve_run_token(fresh, token, now=datetime.now(UTC)) is None
+
+
+async def test_delete_run_refuses_when_the_backend_lookup_fails(
+    db: Session,
+) -> None:
+    def _broken(_row: ComputeBackendRow) -> FakeComputeBackend:
+        raise OSError("backends file unreadable")
+
+    resolve.resolver.install(_broken)
+    run = _local_run(db)
+    run_id = run.id
+
+    with pytest.raises(UnavailableError):
+        await control.delete_run(
+            db, editor_access(run.project), run, add_task=lambda *_a, **_k: None
+        )
+
+    assert _load(run_id).status == RunStatus.CANCELLED
+
+
+async def test_delete_run_skips_a_retired_backend(db: Session) -> None:
+    run = _local_run(db)
+    run.backend.is_active = False
+    db.commit()
+    run_id = run.id
+
+    await control.delete_run(
+        db, editor_access(run.project), run, add_task=lambda *_a, **_k: None
+    )
+
+    assert db.get(Run, run_id) is None

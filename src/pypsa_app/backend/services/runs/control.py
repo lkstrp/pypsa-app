@@ -27,7 +27,10 @@ from pypsa_app.backend.schemas.common import MessageResponse
 from pypsa_app.backend.services.access.policy import require
 from pypsa_app.backend.services.boards.rows import drop_board
 from pypsa_app.backend.services.runs.callback import send_async, send_pending
-from pypsa_app.backend.services.runs.compute.resolve import resolve_backend
+from pypsa_app.backend.services.runs.compute.resolve import (
+    RetiredBackendError,
+    resolve_backend,
+)
 from pypsa_app.backend.services.runs.status import TERMINAL_STATUSES, transition
 from pypsa_app.backend.services.runs.storage import delete_run_storage
 from pypsa_app.backend.workdir.paths import project_dir
@@ -77,19 +80,22 @@ async def stop_job(run_id: uuid.UUID, *, retired_local: bool = False) -> None:
 
 async def _backend_delete(run_id: uuid.UUID, target: _Target | None) -> None:
     """Ask the run's compute backend to remove its job, a job already gone counting
-    as removed and a backend that no longer resolves being skipped, since no retry
-    could reach it.
+    as removed and a retired backend being skipped, since no retry could reach it.
 
     Raises:
-        UnavailableError: The backend could not remove the job.
+        UnavailableError: The backend could not be resolved or remove the job.
     """
     if target is None:
         return
     try:
         backend = resolve_backend(target.backend)
-    except Exception:
+    except RetiredBackendError:
         logger.warning("No backend to delete run %s from", run_id, exc_info=True)
         return
+    except Exception as exc:
+        logger.warning("Resolving the backend of run %s failed", run_id, exc_info=True)
+        msg = "the run's compute backend could not be resolved, try again"
+        raise UnavailableError(msg) from exc
     try:
         try:
             await backend.delete(str(run_id), target.workdir)
