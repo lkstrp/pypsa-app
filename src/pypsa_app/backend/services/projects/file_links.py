@@ -10,13 +10,15 @@ import mimetypes
 import posixpath
 import re
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING, Any, Protocol, cast
+from typing import TYPE_CHECKING, Any, Protocol
 
 from sqlalchemy import or_, select
 
 from pypsa_app.backend.bucket import bucket
+from pypsa_app.backend.bucket.client import BucketUnavailableError
 from pypsa_app.backend.errors import (
     BlobGoneError,
     DomainError,
@@ -24,6 +26,7 @@ from pypsa_app.backend.errors import (
     NotFoundError,
     PayloadTooLargeError,
     RunVersionGoneError,
+    UnavailableError,
     UnprocessableError,
 )
 from pypsa_app.backend.filehost.manifests import ZipEntry, put_manifest
@@ -390,12 +393,44 @@ def _snapshot_entries(
     return entries
 
 
-def _require_blobs(entries: list[ZipEntry]) -> None:
-    store = content_store()
-    for entry in entries:
-        if not store.has(cast("BlobSource", entry.source).digest):
+# Bucket heads in flight at once while checking the blobs of one zip.
+_HEAD_WORKERS = 8
+
+
+class _Presence:
+    """Whether the store holds a blob, asked at most once per digest per `mint` call."""
+
+    def __init__(self) -> None:
+        self._known: dict[str, bool] = {}
+
+    def require(self, entries: list[ZipEntry]) -> None:
+        """Raise unless the store holds every blob the entries name."""
+        digests = {e.source.digest for e in entries if isinstance(e.source, BlobSource)}
+        unknown = sorted(digests - self._known.keys())
+        if unknown:
+            store = content_store()
+            workers = min(_HEAD_WORKERS, len(unknown))
+            with ThreadPoolExecutor(max_workers=workers) as pool:
+                asked = [(d, pool.submit(store.has, d)) for d in unknown]
+            for digest, future in asked:
+                try:
+                    self._known[digest] = future.result()
+                except BucketUnavailableError as exc:
+                    # Unknown, not absent: a retryable error for this item only.
+                    msg = "The file store is unavailable, try again"
+                    raise UnavailableError(msg) from exc
+        if not all(self._known[d] for d in digests):
             msg = "This file is no longer in the store"
             raise BlobGoneError(msg)
+
+
+@dataclass(frozen=True)
+class _Batch:
+    """What one `mint` call reads once and shares across its items."""
+
+    current_run: str | None
+    walk: _WalkState
+    presence: _Presence
 
 
 async def _mint_zip(
@@ -405,23 +440,22 @@ async def _mint_zip(
     at: At,
     *,
     now: float,
-    current_run: str | None,
-    walk: _WalkState,
+    batch: _Batch,
 ) -> tuple[Claims, int]:
     path = files.normalize(item.path)
     settled = _settled(db, project, at)
     if settled is None:
         found = await asyncio.to_thread(
-            _zip_current_entries, project, path, current_run, walk
+            _zip_current_entries, project, path, batch.current_run, batch.walk
         )
     else:
         # Rows are read here with the session, the blob checks run in a thread.
         found = _snapshot_entries(db, project, settled, path)
-        await asyncio.to_thread(_require_blobs, found)
+    await asyncio.to_thread(batch.presence.require, found)
     found.sort(key=lambda e: e.path)
     ttl = settings.store.file_link_download_ttl
     # Outlives the longest URL, which is the lifetime plus half a window.
-    digest, total = await asyncio.to_thread(put_manifest, found, ttl + ttl // 2)
+    digest, total = await asyncio.to_thread(put_manifest, found, ttl + max(ttl // 2, 1))
     name = (posixpath.basename(path) or project.name or "project").replace("/", "_")
     claims = Claims(
         source=ZipSource(digest, total),
@@ -443,8 +477,7 @@ async def _mint_item(
     *,
     origin: str,
     now: float,
-    current_run: str | None,
-    walk: _WalkState,
+    batch: _Batch,
 ) -> LinkResult:
     at = parse_at(item.at)
     await _check_path(db, project, item.path, at)
@@ -452,9 +485,7 @@ async def _mint_item(
         "current" if _settled(db, project, at) is None else "version"
     )
     if item.as_ == "zip":
-        claims, total = await _mint_zip(
-            db, project, item, at, now=now, current_run=current_run, walk=walk
-        )
+        claims, total = await _mint_zip(db, project, item, at, now=now, batch=batch)
         return LinkResult(
             url=link_url(origin, claims, settings.file_host_keyring),
             expires_at=datetime.fromtimestamp(claims.exp, UTC),
@@ -463,7 +494,7 @@ async def _mint_item(
             source=source_of,
         )
     path = files.normalize(item.path)
-    source = await _resolve(db, project, path, at, current_run, walk)
+    source = await _resolve(db, project, path, at, batch.current_run, batch.walk)
     inline = item.as_ in ("inline", "text")
     ttl = (
         settings.store.file_link_inline_ttl
@@ -495,8 +526,7 @@ async def mint(
 ) -> list[LinkResult | LinkError]:
     """A link or an error per item, in order. The caller has authorized `auth`."""
     project = auth.model
-    current_run = current_run_id(db, project)
-    walk = _WalkState(project)
+    batch = _Batch(current_run_id(db, project), _WalkState(project), _Presence())
     out: list[LinkResult | LinkError] = []
     for item in items:
         try:
@@ -507,8 +537,7 @@ async def mint(
                     item,
                     origin=origin,
                     now=now,
-                    current_run=current_run,
-                    walk=walk,
+                    batch=batch,
                 )
             )
         except DomainError as e:

@@ -73,6 +73,7 @@ from pypsa_app.backend.settings.model import (
     FEEDBACK_SINK_LOCAL_DEFAULT,
     MODE_DEFAULTS,
     Settings,
+    runs_enabled_for,
 )
 from pypsa_app.backend.settings.networks import NetworksSettings
 from pypsa_app.backend.settings.runs import RunsSettings
@@ -142,6 +143,7 @@ __all__ = [
     "out_of_scope_fields",
     "pinned_fields",
     "registration_verification_problem",
+    "runs_enabled_for",
     "settings",
     "value_of",
 ]

@@ -125,6 +125,68 @@ def test_failing_override_keeps_the_installed_model_on_rebuild(
     assert current() is before
 
 
+RESTART_WARNING = "restart the server to apply it"
+
+
+@pytest.mark.parametrize(
+    ("file_at_boot", "direction"), [(False, "switch on"), (True, "switch off")]
+)
+def test_rebuild_keeps_the_runs_decision_and_warns_when_it_would_flip(
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+    *,
+    file_at_boot: bool,
+    direction: str,
+) -> None:
+    backends = tmp_path / "backends.yaml"
+    if file_at_boot:
+        backends.write_text("backends: []\n")
+    settings_override(mode="server", app={"data_dir": str(tmp_path)})
+    if file_at_boot:
+        backends.unlink()
+    else:
+        backends.write_text("backends: []\n")
+
+    with caplog.at_level(logging.WARNING):
+        install_layered({}, at_boot=False)
+
+    assert current().runs_enabled is file_at_boot
+    warnings = [r for r in caplog.records if RESTART_WARNING in r.getMessage()]
+    assert len(warnings) == 1
+    assert direction in warnings[0].getMessage()
+
+
+def test_rebuild_that_keeps_the_runs_decision_logs_nothing(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    settings_override(mode="server", app={"data_dir": str(tmp_path)})
+
+    with caplog.at_level(logging.WARNING):
+        install_layered({"runs.worker_runs": 4}, at_boot=False)
+
+    assert current().runs_enabled is False
+    assert RESTART_WARNING not in caplog.text
+
+
+def test_boot_build_takes_the_fresh_runs_decision(tmp_path: Path) -> None:
+    settings_override(mode="server", app={"data_dir": str(tmp_path)})
+    (tmp_path / "backends.yaml").write_text("backends: []\n")
+
+    install_layered({}, at_boot=True)
+
+    assert current().runs_enabled is True
+
+
+def test_install_overrides_takes_the_fresh_runs_decision(tmp_path: Path) -> None:
+    settings_override(mode="server", app={"data_dir": str(tmp_path)})
+    backends = tmp_path / "other.yaml"
+    backends.write_text("backends: []\n")
+
+    settings_override(runs={"backends_file": str(backends)})
+
+    assert current().runs_enabled is True
+
+
 def test_broken_manifest_override_falls_back_at_boot(
     caplog: pytest.LogCaptureFixture,
     tmp_path: Path,

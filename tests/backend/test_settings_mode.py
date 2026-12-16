@@ -14,6 +14,7 @@ from pypsa_app.backend.settings import (
     Settings,
     explicit,
     out_of_scope_fields,
+    runs_enabled_for,
 )
 from tests.support.knowledge import FIXTURE_TREE, broken_manifest_tree
 from tests.support.settings import BUCKET_SETTINGS, merged
@@ -318,26 +319,47 @@ def _server(**domains: Any) -> Settings:
     return Settings(**server_kwargs(**domains))
 
 
+RUNTIMES = ("disabled", "unsafe-process", "microvm")
+
+
+@pytest.mark.parametrize("is_local", [False, True])
+@pytest.mark.parametrize("local_backend", [False, True])
+@pytest.mark.parametrize("file_present", [False, True])
+def test_runs_enabled_for_table(
+    *, is_local: bool, local_backend: bool, file_present: bool
+) -> None:
+    expected = is_local or local_backend or file_present
+    assert (
+        runs_enabled_for(
+            is_local=is_local,
+            local_backend_enabled=local_backend,
+            backends_file_present=file_present,
+        )
+        is expected
+    )
+
+
+@pytest.mark.parametrize("exec_runtime", RUNTIMES)
+@pytest.mark.parametrize("file_present", [False, True])
+def test_runs_enabled_follows_the_rule_at_construction(
+    tmp_path: Path, exec_runtime: str, *, file_present: bool
+) -> None:
+    if file_present:
+        (tmp_path / "backends.yaml").write_text("backends: []\n")
+    host = EXEC_HOST if exec_runtime != "disabled" else {}
+    s = _server(
+        app={"data_dir": str(tmp_path)}, runs={"exec_runtime": exec_runtime, **host}
+    )
+    assert s.runs_enabled is runs_enabled_for(
+        is_local=False,
+        local_backend_enabled=exec_runtime != "disabled",
+        backends_file_present=file_present,
+    )
+    assert s.runs_enabled is (exec_runtime != "disabled" or file_present)
+
+
 def test_runs_enabled_local_is_true() -> None:
     assert Settings(mode="local").runs_enabled is True
-
-
-def test_runs_enabled_server_without_file_or_runtime_is_false(tmp_path: Path) -> None:
-    s = _server(app={"data_dir": str(tmp_path)}, runs={"exec_runtime": "disabled"})
-    assert s.runs_enabled is False
-
-
-def test_runs_enabled_server_with_runtime_is_true(tmp_path: Path) -> None:
-    s = _server(
-        app={"data_dir": str(tmp_path)},
-        runs={"exec_runtime": "unsafe-process", **EXEC_HOST},
-    )
-    assert s.runs_enabled is True
-
-
-def test_runs_enabled_server_with_backends_file_is_true(tmp_path: Path) -> None:
-    (tmp_path / "backends.yaml").write_text("backends: []\n")
-    assert _server(app={"data_dir": str(tmp_path)}).runs_enabled is True
 
 
 def test_runs_enabled_server_with_local_off_and_no_file_is_false(

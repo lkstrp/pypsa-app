@@ -274,3 +274,30 @@ def test_the_in_process_fallback_stays_within_its_limit() -> None:
     assert len(mem._items) == 3
     assert mem.get("k0") is None
     assert mem.get("k4") == 4
+
+
+def test_a_swapped_manifest_of_the_same_size_is_refused(
+    tmp_path: Path, store: DirectoryStore, cache: FakeCache
+) -> None:
+    entries = entries_for(tmp_path, store)
+    url, _total = zip_url(entries)
+    other = tmp_path / "other.txt"
+    other.write_bytes(os.urandom(len(WORK)))
+    ost = other.stat()
+    swapped = [
+        entries[0],
+        ZipEntry(
+            entries[1].path,
+            entries[1].mode,
+            ost.st_size,
+            entries[1].mtime_ns,
+            WorkdirRef(str(other), ost.st_ino, ost.st_size, ost.st_mtime_ns, None),
+        ),
+        entries[2],
+    ]
+    key = next(iter(cache.data))
+    cache.data[key] = manifests._to_json(swapped)
+
+    res = get(make_client(), url)
+
+    assert res.status_code == 410, "a Redis writer swapped the grant's contents"

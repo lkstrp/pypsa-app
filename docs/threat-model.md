@@ -114,8 +114,10 @@ expiry. The file host checks the expiry once, when a request starts, and holds n
 is the whole grant, and a link a user shares works until it expires. The expiry is rounded up to
 a half-lifetime window, which keeps a link stable for caching, so it lives between 1x and 1.5x its
 TTL: up to about 450 s for `inline` and `text` and 5400 s for `download` and `zip` at the defaults
-(`PYPSA_APP_STORE_FILE_LINK_INLINE_TTL`, `PYPSA_APP_STORE_FILE_LINK_DOWNLOAD_TTL`). Rotate `PYPSA_APP_STORE_FILE_HOST_KEYS` to revoke every link at
-once.
+(`PYPSA_APP_STORE_FILE_LINK_INLINE_TTL`, `PYPSA_APP_STORE_FILE_LINK_DOWNLOAD_TTL`). Listing a new key in `PYPSA_APP_STORE_FILE_HOST_KEYS` first rotates
+keys without revoking anything. Removing a key from every listener stops new requests on its links,
+but a browser may reuse a response cached until the link expires, and nobody can recall delivered
+bytes.
 
 The file host decides what a response claims to be from the detected bytes, never from the
 extension, the filename or the link: an `inline` link shows PNG, JPEG, GIF and WebP as images, and

@@ -74,11 +74,19 @@ class FakeChild:
 
 
 class FakeSpawner:
-    def __init__(self, *, exit_on_terminate: bool = True) -> None:
+    def __init__(
+        self,
+        *,
+        exit_on_terminate: bool = True,
+        on_spawn: Callable[[Job], None] | None = None,
+    ) -> None:
         self.children: list[FakeChild] = []
         self._exit_on_terminate = exit_on_terminate
+        self._on_spawn = on_spawn
 
     async def __call__(self, job: Job) -> FakeChild:
+        if self._on_spawn is not None:
+            self._on_spawn(job)
         child = FakeChild(job, exit_on_terminate=self._exit_on_terminate)
         self.children.append(child)
         return child
@@ -188,6 +196,11 @@ def _mark_done(kind: JobKind, ref_id: uuid.UUID) -> None:
 
 
 _PASSES: weakref.WeakKeyDictionary[Worker, int] = weakref.WeakKeyDictionary()
+
+
+def _pass_count(worker: Worker) -> int:
+    """How many passes ``worker``'s loop has finished so far."""
+    return _PASSES[worker]
 
 
 async def _passes(worker: Worker, n: int = 6) -> None:

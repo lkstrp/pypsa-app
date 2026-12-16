@@ -48,6 +48,14 @@ from pypsa_app.backend.settings.store import StoreSettings
 
 logger = logging.getLogger(__name__)
 
+
+def runs_enabled_for(
+    *, is_local: bool, local_backend_enabled: bool, backends_file_present: bool
+) -> bool:
+    """Local mode always runs, server needs the local backend or a backends file."""
+    return is_local or local_backend_enabled or backends_file_present
+
+
 FEEDBACK_SINK_LOCAL_DEFAULT = "https://feedback.pypsa.org/api/feedback"
 
 # Each sub-model field's static default is its server value. A sub-model default
@@ -663,9 +671,10 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def decide_runs_enabled(self) -> Self:
-        """Local mode always runs, server needs the local backend or a backends file."""
-        self._runs_enabled = self.is_local or (
-            (self.runs.exec_runtime != "disabled" and self.runs.local_enabled)
-            or self.backends_file_path.exists()
+        """Decide runs once, by `runs_enabled_for`."""
+        self._runs_enabled = runs_enabled_for(
+            is_local=self.is_local,
+            local_backend_enabled=self.local_backend_enabled,
+            backends_file_present=self.backends_file_path.exists(),
         )
         return self

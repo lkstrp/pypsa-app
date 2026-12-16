@@ -22,6 +22,7 @@ from pydantic import SecretStr
 from pypsa_app.backend.api.deps import Authorized
 from pypsa_app.backend.api.routes.project_files import router
 from pypsa_app.backend.errors import BlobCorruptError, ErrorCode
+from pypsa_app.backend.filehost import manifests
 from pypsa_app.backend.filehost.tokens import verify, window_exp
 from pypsa_app.backend.models import RunStatus, SnapshotEntryKind, StoreSnapshotEntry
 from pypsa_app.backend.schemas.project_files import LinkError, LinkRequest, LinkResult
@@ -827,3 +828,117 @@ def test_a_folder_zip_reads_the_walk_state_once_per_mint(hubenv) -> None:
 
     sizes = {e.path: e.size for e in entries}
     assert sizes == {"results/big.nc": len(BIG), "results/small.csv": 3}
+
+
+def test_a_current_zip_with_a_lazy_blob_gone_everywhere_is_blob_gone(hubenv) -> None:
+    _db, project, app = hubenv
+    digest = hashlib.sha256(BIG).hexdigest()
+    store = content_store()
+    local_obj = store.local.root.joinpath("objects", digest[:2], digest)
+    if local_obj.exists():
+        local_obj.unlink()
+    store.bucket.delete_keys([f"objects/{digest}"])
+    assert not store.has(digest)
+
+    out = one(app, project, path="results", **{"as": "zip"})
+
+    assert (out.get("status"), out.get("code")) == (404, ErrorCode.BLOB_GONE), out
+
+
+def test_the_zip_manifest_outlives_its_url_at_ttl_1(local) -> None:
+    _db, project, app = local
+    settings_override(store={"file_link_download_ttl": 1})
+    put_file(project, "d/a.txt")
+    # Wall time read after monotonic and unfloored, so a second boundary crossed
+    # during the mint cannot make the URL look a whole second longer-lived.
+    mono_before = time.monotonic()
+    before = time.time()
+
+    out = one(app, project, path="d", **{"as": "zip"})
+
+    token = urlsplit(out["url"]).path.split("/")[1]
+    claims = verify(token, current().file_host_keyring, time.time())
+    expires_at, _value = manifests._memory._items[
+        manifests.MANIFEST_PREFIX + claims.source.manifest_digest
+    ]
+    assert expires_at - mono_before >= claims.exp - before
+
+
+def test_a_bucket_error_on_a_current_zip_is_an_item_error(
+    hubenv, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from botocore.exceptions import ClientError
+
+    _db, project, app = hubenv
+    digest = hashlib.sha256(BIG).hexdigest()
+    store = content_store()
+    local_obj = store.local.root.joinpath("objects", digest[:2], digest)
+    if local_obj.exists():
+        local_obj.unlink()
+
+    def unavailable(_digest: str) -> int | None:
+        err = {"Error": {"Code": "503", "Message": "Slow Down"}}
+        raise ClientError(err, "HeadObject")
+
+    monkeypatch.setattr(store.bucket, "head_blob", unavailable)
+
+    zip_out, small_out = post_links(
+        app,
+        project,
+        {"path": "results", "as": "zip"},
+        {"path": "results/small.csv"},
+    )
+
+    assert zip_out.get("status") == 503, zip_out
+    assert "url" in small_out, small_out
+
+
+def test_zips_sharing_a_cold_blob_head_it_once_per_batch(
+    hubenv, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _db, project, app = hubenv
+    digest = hashlib.sha256(BIG).hexdigest()
+    store = content_store()
+    local_obj = store.local.root.joinpath("objects", digest[:2], digest)
+    if local_obj.exists():
+        local_obj.unlink()
+    heads: list[str] = []
+    real = store.bucket.head_blob
+
+    def counted(d: str) -> int | None:
+        heads.append(d)
+        return real(d)
+
+    monkeypatch.setattr(store.bucket, "head_blob", counted)
+
+    outs = post_links(
+        app,
+        project,
+        {"path": "results", "as": "zip"},
+        {"path": "results", "as": "zip", "at": "v1"},
+    )
+
+    assert all("url" in o for o in outs), outs
+    assert heads == [digest]
+
+
+def test_the_presence_heads_of_distinct_blobs_run_concurrently(
+    hubenv, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from pypsa_app.backend.filehost.manifests import ZipEntry
+    from pypsa_app.backend.filehost.tokens import BlobSource
+
+    store = content_store()
+    # Each head waits for the other, so a serial loop times out.
+    both = threading.Barrier(2, timeout=5)
+
+    def head(_digest: str) -> int | None:
+        both.wait()
+        return 1
+
+    monkeypatch.setattr(store.bucket, "head_blob", head)
+    entries = [
+        ZipEntry(f"d/{c}", 0o644, 1, 0, BlobSource(c * 64, 1)) for c in ("a", "c")
+    ]
+
+    file_links._Presence().require(entries)
