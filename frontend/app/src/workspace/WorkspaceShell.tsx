@@ -1,7 +1,7 @@
 /**
  * The one tabbed surface of the app, mounted under a project. The stage of
- * panes on the left, the chat on the right. The project's items live in the
- * Library flyout. Everything else in the app is an ordinary routed page.
+ * panes on the left, the assistant column on the right. The project's items
+ * live in the Library flyout. Everything else in the app is an ordinary routed page.
  */
 import { useState, type ReactNode } from "react"
 import { useParams } from "react-router"
@@ -14,12 +14,11 @@ import { QueryBoundary } from "@/components/QueryBoundary"
 import { removeProject } from "./close"
 
 export default function WorkspaceShell({
-  chat,
-  empty,
+  assistant,
+  home,
 }: {
-  chat: (projectId: string, opts: { fill: boolean }) => ReactNode
-  /** What the stage shows while no tab is open. */
-  empty?: (projectId: string) => ReactNode
+  assistant: (projectId: string) => ReactNode
+  home: (projectId: string) => ReactNode
 }) {
   const { projectId } = useParams()
   // The stage reports when its panels have measured, which lets UrlSync write.
@@ -36,8 +35,8 @@ export default function WorkspaceShell({
         <UrlSync settled={settled} />
         <WorkspaceTitle />
         {projectId && (
-          <WorkspaceFrame chat={({ fill }) => chat(projectId, { fill })} hasEmpty={!!empty}>
-            <Stage onSettled={() => setSettled((n) => n + 1)} empty={empty?.(projectId)} />
+          <WorkspaceFrame assistant={assistant(projectId)}>
+            <Stage onSettled={() => setSettled((n) => n + 1)} empty={home(projectId)} />
           </WorkspaceFrame>
         )}
       </div>

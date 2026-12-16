@@ -48,6 +48,7 @@ beforeEach(() => {
   stub.route("/api/v1/runs/live1/jobs", { jobs: [], rules: [] })
   stub.route("/api/v1/projects/A/contents", EMPTY_CONTENTS)
   stub.route("/api/v1/projects/A/networks", { data: [] })
+  stub.route("/api/v1/agent/topics", [])
 })
 
 const report = (id: string) => ({

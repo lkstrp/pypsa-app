@@ -158,7 +158,7 @@ function renderAt(path: string, settle = true, withAppShell = false): RouterProb
     return null
   }
   const element = settle ? (
-    <WorkspaceShell chat={() => null} />
+    <WorkspaceShell assistant={() => null} home={() => null} />
   ) : (
     <>
       <UrlSync />

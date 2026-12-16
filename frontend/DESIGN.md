@@ -5,8 +5,8 @@ defines or exemplifies it.
 
 ## 1. Tokens
 
-- Fonts: `--font-sans` system stack, `--font-mono` JetBrains Mono Variable (`src/index.css` `@theme inline`,
-  import on line 1). No other font.
+- Fonts: `--font-sans` system stack, `--font-mono` JetBrains Mono Variable (`src/index.css`). No other font
+  in chrome; chart text is IBM Plex Sans (`features/charts/compilers/theme.ts`).
 - Type scale, app chrome: 11 (`text-2xs`, panel caption), 12 (`text-xs`, caption), 13 (`text-panel`, panel body),
   14 (`text-sm`, body), 24 (`text-2xl`, page title). 11 and 13 are named `--text-*` tokens in `src/index.css`,
   never `text-[13px]` (`src/components/list-rows.tsx`). No `text-base`, `text-lg`, `text-xl` in chrome.
@@ -18,39 +18,34 @@ defines or exemplifies it.
 - Spacing: Tailwind 4px grid only. No arbitrary `[Npx]` sizes; `h-[22px]` is `h-6`, `[35px]` is `h-9`.
   Page container `px-6 py-10 gap-8` (`features/projects/ProjectsListPage.tsx`), sections `gap-8`, inside a
   block `gap-2` to `gap-4`, toolbars `px-3 py-1.5` (`workspace/Toolbar.tsx`).
-- Radius tokens: sm 6, md 8, lg 10, xl 14, 2xl 24 (`--radius`, `--radius-*` in `src/index.css`).
-  Nesting rule: outer = inner + padding. Sanctioned pairs: `p-1` + `rounded-sm` in `rounded-lg`,
-  `p-2` + `rounded-sm` in `rounded-xl`, `p-4` + `rounded-md` in `rounded-2xl` (cards). Stock `ui/` internals
-  are accepted as shipped.
-- Shadows: `--shadow-xs` to `--shadow-2xl` in `src/index.css`, no `2xs`. Only floating layers (popover,
-  dropdown, dialog) cast shadows, all of them `--shadow-overlay` over `--scrim` (see §3 Overlays). Cards use
+- Radius: tokens `--radius` and `--radius-*` in `src/index.css`. Nesting rule: outer = inner + padding.
+  Sanctioned pairs: `p-1` + `rounded-sm` in `rounded-lg`, `p-2` + `rounded-sm` in `rounded-xl`, `p-4` +
+  `rounded-md` in `rounded-2xl` (cards). Stock `ui/` internals are accepted as shipped.
+- Shadows: tokens `--shadow-*` in `src/index.css`. Only floating layers (popover, dropdown, dialog) cast
+  shadows, all of them `--shadow-overlay` over `--scrim` (see §3 Overlays). Cards use
   `ring-1 ring-foreground/10` (`ui/card.tsx`).
-- Tab strip rules are inset, casting nothing: `shadow-tab-active` (primary top rule) and `shadow-tab-unseen` (warning top rule plus inset glow, outranks the active rule; the flagged tab keeps its normal text colour) in `src/index.css`.
-- Z-index: one named scale outside `ui/`, utilities in `src/index.css`, merged by `cn()` (`z` group in `src/lib/utils.ts`).
+- Tab strip rules are inset, casting nothing: `shadow-tab-active` (primary top rule) and `shadow-tab-unseen` (warning top rule plus inset glow, outranks the active rule; the flagged tab keeps its
+  normal text colour), defined in `src/index.css`.
+- Z-index: one named scale outside `ui/`, utilities in `src/index.css`, merged by `cn()` (`z` group in
+  `src/lib/utils.ts`); the lint message sends bare `z-N` here. Levels, lowest first:
+  - none: DOM order. An element that only needs to paint above unlifted siblings gets no z utility (the
+    loading spinner overlay in `features/networks/map/NetworkPreview.tsx`).
+  - `z-raised`: lifted within its component: pinned body cells, controls above a stretched link, the map
+    widget frame, timeline sticky headers.
+  - `z-sticky`: sticky headers, the map control stack.
+  - `z-pinned`: a pinned cell that must beat a sticky header (the table corner).
+  - `z-overlay`: a cover over a pane or region: split-drop highlight, tab-strip drop indicator, report table
+    of contents.
+  - `z-50`: portalled `ui/` surfaces, the ceiling. It has no name and nothing outside `ui/` reaches it; stock
+    `ui/` internals at z-10 and z-20 are accepted as shipped.
 
-  | Name | Value | Meaning |
-  |---|---|---|
-  | none | DOM order | paints above unlifted siblings only, no z utility |
-  | `z-raised` | 10 | lifted within its component: pinned body cells, controls above a stretched link, the map widget frame, timeline sticky headers |
-  | `z-sticky` | 20 | sticky headers, the map control stack |
-  | `z-pinned` | 30 | a pinned cell that must beat a sticky header (the table corner) |
-  | `z-overlay` | 40 | a cover over a pane or region: split-drop highlight, tab-strip drop indicator, report table of contents |
-  | `z-50` | 50 | portalled `ui/` surfaces, the ceiling, `ui/` only, never named |
-
-  Level 0 is DOM order: an element that only needs to paint above unlifted siblings gets no z utility
-  (the loading spinner overlay in `features/networks/map/MapView.tsx`). Portalled `ui/` surfaces sit at
-  `z-50`, the ceiling: it has no name and nothing outside `ui/` reaches it; stock `ui/` internals at z-10
-  and z-20 are accepted as shipped. A component using more than one named level puts `isolate` on its
-  root, and the pane wrapper is isolated, so a level only competes with its siblings
-  (`features/networks/tables/TablesView.tsx`, `workspace/stage/PaneBody.tsx`).
-- Palette, semantic tokens only, no primitive layer (`src/index.css` `:root` and `.dark`):
-  `background`, `canvas`, `surface-low`, `card`, `popover`, `muted`, `accent`, `secondary`, `border`,
-  `input`, `ring`; `primary` (brand green, the one saturated UI color); status `success`, `info`, `warning`,
-  `destructive`; `chart-1..5`; chrome `sidebar-*`, `chrome`, `chrome-border`, `editor`, `tab-active`,
-  `list-item-hover`.
+  A component using more than one named level puts `isolate` on its root, and the pane wrapper is isolated,
+  so a level only competes with its siblings (`features/networks/tables/TablesView.tsx`,
+  `workspace/stage/PaneBody.tsx`).
+- Palette: semantic tokens only, no primitive layer (`:root` and `.dark` in `src/index.css`). `primary` (brand
+  green) is the one saturated UI colour; status colours are `success`, `info`, `warning`, `destructive`.
 - Run status maps onto Badge variants: QUEUED `secondary`, RUNNING `info`, COMPLETED `success`, FAILED
-  and CRASHED `destructive`, CANCELLED `muted` (`components/run-status.tsx`). No raw palette classes
-  (`amber-*`, `sky-*`, `red-*`, `white`) anywhere, light or `dark:`.
+  and CRASHED `destructive`, CANCELLED `muted` (`components/run-status.tsx`).
 - Dark mode: `.dark` class (`@custom-variant dark`, `src/lib/theme.ts`). Every surface is a lighter
   tone of the dark ground, never a light card. Saturated hues only through the lower-chroma dark tokens.
 - Icons: lucide only (`components.json`), colored by `currentColor` or `text-muted-foreground`. Colored
@@ -61,8 +56,8 @@ defines or exemplifies it.
 
 - Shell: `DevBanner` > the `Rail` beside a column of title bar slot and routed page. The rail, the title bar, the stage background and the assistant column sit on `bg-ground`, a step darker than `bg-editor`. Each pane is a `bg-editor` card with `rounded-(--stage-radius)`; the transparent gaps between panes are the resize handles, `--stage-gap` wide, with a primary line on hover, drag and drop-over (`workspace/stage/Stage.tsx`). Below `md` the stage shows only the default target pane; below `md` the rail gives way to a top-left `MobileMenu`. Every page
   has the title bar row (`h-11 border-b border-chrome-border`, `shell/TitleBar.tsx`): the project switcher,
-  command bar, undo, redo and On stage on a project, the page title on a global page. On `md` and up the tab
-  strip's trailing slot carries the chat toggle (`workspace/stage/Pane.tsx`), below `md` the title bar does.
+  command bar, undo, redo and On stage on a project, the page title on a global page. On `md` and up the
+  assistant column is always there; below `md` the title bar carries the stage/assistant toggle.
   Pages render in `Outlet` and own their scroll (`h-full overflow-y-auto`). `body` never scrolls.
 - List page: `div.h-full.overflow-y-auto` > `div.mx-auto.flex.max-w-5xl.flex-col.gap-8.px-6.py-10`.
   Header row `flex flex-wrap items-end gap-4`: `h1.text-2xl.font-semibold.tracking-tight` + one-line
@@ -96,14 +91,9 @@ defines or exemplifies it.
 ## 3. Components
 
 - shadcn only, style `base-nova` on Base UI, neutral, lucide (`components.json`), from `src/components/ui/`.
-  In use: alert, alert-dialog, avatar, badge, breadcrumb, button, card, checkbox, collapsible, combobox,
-  command, context-menu, dialog, dropdown-menu, dropzone, empty, field, file-upload, input, input-group,
-  item, kbd, label, pagination, popover, progress, resizable, scroll-area, select, separator, sheet,
-  skeleton, sonner, spinner, switch, table, tabs, textarea, toggle, toggle-group, tooltip.
-- Shared widgets: `components/list-controls.tsx` (SearchInput, FacetFilter, ColumnsMenu, SortButton,
-  ListTable, Pager), `list-rows.tsx` (Row, Empty, ErrorState, InfoRow, TitleAction), `skeletons.tsx`,
-  `date-time.tsx`, `ConfirmDialog.tsx`, `workspace/SectionBar.tsx`, `workspace/Toolbar.tsx`,
-  `workspace/TabPage.tsx`.
+  The inventory is the directory itself.
+- Shared widgets live in `src/components/` (list controls and rows, skeletons, `ConfirmDialog.tsx`) and
+  `src/workspace/` (`SectionBar.tsx`, `Toolbar.tsx`, `TabPage.tsx`). Look there before building one.
 - No new primitives in `ui/`, no hand-written ones. Add via the shadcn registry. Never edit `ui/` files
   beyond authoring variants (`*-variants.ts` plus the prop pass-through in the component); override
   structural primitives with `className` or `[data-slot]` rules in `src/index.css` (input-fill block at its end).
@@ -212,7 +202,8 @@ defines or exemplifies it.
   Rename, Cancel run, Copy, Download, Edit, Stop, Send, Browse, Reload, Retry, Confirm, Sign in, Log out,
   Change password, Reset password, Approve, Reject, Enable, Disable, Unregister. The issue that adds
   a run-start CTA adds its verb here.
-  Never "New X", never "Add" as a creation verb ("Add to X" and "Add member" append and are allowed),
+  Never "New X" (bar "New password" and the history popover's "New conversation", allowed in
+  `.oxlintrc.json`), never "Add" as a creation verb ("Add to X" and "Add member" append and are allowed),
   never bare "OK", "Retry" not "Try again". The `cta-copy` lint rule (`lint/cta-copy.ts`) enforces "New X"
   and "OK".
 - Enums and API values pass through `humanize()` (`src/lib/format.ts`) or the label maps in
@@ -229,7 +220,7 @@ defines or exemplifies it.
 ## 7. Motion
 
 - No entrance or stagger animation on page content, tables, or panels.
-- Overlays keep the shadcn `tw-animate-css` defaults (`src/index.css` line 3).
+- Overlays keep the shadcn `tw-animate-css` defaults (`@import "tw-animate-css"` in `src/index.css`).
 - Transitions only on color, opacity, transform, 120 to 200 ms (`transition-colors`,
   `transition-opacity` in `features/assistant/ChatMessage.tsx`). `animate-spin` for spinners, `animate-pulse` for skeletons.
 - Exempt: the reply logo's thinking pulse and closing spin (`features/assistant/ThinkingLogo.tsx`),
@@ -248,16 +239,18 @@ defines or exemplifies it.
 
 ## 9. Forbidden
 
+The lint rules `design/banned-classes`, `design/cta-copy`, `design/focus-pairing`, `shadcn/no-raw-colors`,
+`shadcn/no-arbitrary-values` and `shadcn/no-restyle` (`.oxlintrc.json`, `lint/`) already reject raw palette
+colors, arbitrary values, bare `z-N`, `shadow-md` and up, `font-bold`, `text-3xl` and up, `uppercase`,
+radii above `rounded-lg`, "New X" and bare "OK" copy, and restyled Button, Badge, Tabs and Toggle. What
+they cannot see:
+
 - Gradients, hero sections, heading-over-three-cards, marketing layouts. Exempt: `features/auth/*Page.tsx` keep the shadcn login split (brand panel
   `lg:block`, `text-2xl font-bold` title, centered intro); the section bar's trailing fade
   (`[data-section-bar]::after` in `src/index.css`), masking its scrollable cut edge.
 - Decorative icons, decorative badges, sparkline squiggles, emoji.
-- Raw palette colors, hex or oklch in `className`, `dark:` raw colors, `text-white`.
-- Arbitrary pixel sizes, radii outside the token set, mixed radii on one surface, nesting that breaks
-  outer = inner + padding.
-- New fonts, `font-bold` outside `features/auth/*Page.tsx`, `text-3xl` and up, ALL CAPS.
-- `shadow-md` and up on cards or page content.
-- Bare `z-N`, `-z-N` or `z-[…]` outside `ui/`.
+- `text-white`, `bg-white`, `bg-black`: the raw-colour rule lets them through, use a token.
+- New fonts, mixed radii on one surface, nesting that breaks outer = inner + padding.
 - Cards inside cards, bordered section wrappers, more than one primary button per view.
 - Untouched shadcn defaults the app overrides: `Card` around a `Table` without `gap-0 py-0`; `Empty` in a
   table without `border-0 py-0`; section `TabsList` without `variant="line"`; `bg-transparent` on inputs
@@ -271,11 +264,11 @@ defines or exemplifies it.
 
 ## 10. Reference screens
 
-New screens must match one of these (`src/App.tsx` route table):
+New screens must match one of these (routes in `src/App.tsx`):
 
 - `/projects` list page: `features/projects/ProjectsListPage.tsx`
-- `/projects/:projectId/runs/:runId` run tab: `features/runs/RunPage.tsx`
+- run tab, inside a project workspace (`/projects/:projectId/*`, `workspace/kinds.ts`): `features/runs/RunPage.tsx`
 - settings dialog: `features/settings/SettingsDialog.tsx`, opened only through `openSettings` (the rail's Settings button); `/settings` renders NotFound
 
-Screenshots (`frontend/screenshots/<route>-{light,dark}.png`, 1440px wide) would be captured as these screens;
-the three components above are the reference.
+The repo-root `e2e/screenshots/design.spec.ts` captures these screens on demand into `frontend/screenshots/`
+and commits nothing.

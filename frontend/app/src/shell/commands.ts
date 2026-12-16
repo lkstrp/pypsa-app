@@ -12,7 +12,6 @@ import {
   MessageSquare,
   Monitor,
   Moon,
-  PanelRight,
   Plus,
   Rows2,
   Settings,
@@ -25,7 +24,6 @@ import type { QueryClient } from "@tanstack/react-query"
 import type { ComponentType } from "react"
 import { createProjectReport } from "@/lib/api/queries"
 import { openHome } from "@/features/home"
-import { KEYS } from "@/lib/keys"
 import { openSettings, showDialog } from "@/stores/dialogs"
 import {
   descOf,
@@ -35,7 +33,6 @@ import {
   openTab,
   setFocusedFields,
   showChat,
-  toggleChat,
   useLayoutStore,
   type TabDescriptor,
   type TabKind,
@@ -297,15 +294,6 @@ export const commands: Command[] = [
     icon: Rows2,
     enabled: (c) => inWorkspace(c) && canSplit("bottom"),
     run: () => splitFocused("bottom"),
-  },
-  {
-    id: "panel.chat",
-    label: "Toggle chat",
-    group: "View",
-    icon: PanelRight,
-    shortcut: KEYS.chat,
-    enabled: (c) => inWorkspace(c) && !isStageEmpty(useLayoutStore.getState()),
-    run: () => toggleChat(),
   },
   {
     id: "theme.toggle",

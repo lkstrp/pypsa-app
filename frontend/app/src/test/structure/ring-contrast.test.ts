@@ -9,7 +9,7 @@ const CSS = readFileSync(
   join(dirname(fileURLToPath(import.meta.url)), "..", "..", "index.css"),
   "utf8",
 )
-const SURFACES = ["background", "card", "popover", "muted", "accent", "ground", "chrome"]
+const SURFACES = ["background", "card", "popover", "muted", "accent", "sidebar", "ground", "chrome"]
 const SCHEMES = { ":root": /^:root\s*\{([^}]*)\}/m, ".dark": /^\.dark\s*\{([^}]*)\}/m }
 
 type Rgb = [number, number, number]
@@ -75,5 +75,20 @@ describe("focus ring contrast", () => {
     const bg = oklchToLinear(token(css, "background"))
     expect(contrast(composite(ring, bg, 0.5), bg)).toBeCloseTo(1.66, 1)
     expect(contrast(ring, bg)).toBeCloseTo(4.94, 1)
+  })
+})
+
+describe("ground text contrast", () => {
+  const cases = (Object.keys(SCHEMES) as (keyof typeof SCHEMES)[]).flatMap((scheme) =>
+    ["ground-foreground", "ground-muted", "foreground", "muted-foreground"].map((fg) => ({
+      scheme,
+      fg,
+    })),
+  )
+
+  it.each(cases)("$scheme --$fg on --ground is at least 4.5:1", ({ scheme, fg }) => {
+    const css = block(scheme)
+    const ratio = contrast(oklchToLinear(token(css, fg)), oklchToLinear(token(css, "ground")))
+    expect(ratio).toBeGreaterThanOrEqual(4.5)
   })
 })

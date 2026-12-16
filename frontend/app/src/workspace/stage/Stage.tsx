@@ -7,7 +7,6 @@ import { cn } from "@/lib/utils"
 import { useIsMobile } from "@/hooks/use-mobile"
 import { findPane } from "../layout/model"
 import type { Node, Pane as PaneModel, Split } from "../layout/model"
-import { ChatToggle } from "../ChatToggle"
 import { activeSlice, focusedPane, isStageEmpty, useLayoutStore } from "../layout/store"
 import { roundedSizes } from "./fit"
 import { Pane } from "./Pane"
@@ -42,17 +41,8 @@ function GapHandle({ splitId, index }: { splitId: string; index: number }) {
   )
 }
 
-/** The pane in the top right corner, which hosts the chat toggle. */
-function topRightPane(node: Node): string {
-  if (node.type === "pane") return node.id
-  const child = node.dir === "h" ? node.children[node.children.length - 1] : node.children[0]
-  return topRightPane(child.node)
-}
-
 interface ViewProps {
   projectId: string
-  trailingId: string
-  trailing: ReactNode
 }
 
 function SplitView({ split, ...view }: { split: Split } & ViewProps) {
@@ -99,11 +89,7 @@ function SplitView({ split, ...view }: { split: Split } & ViewProps) {
 
 function NodeView({ node, ...view }: { node: Node } & ViewProps) {
   return node.type === "pane" ? (
-    <Pane
-      pane={node}
-      projectId={view.projectId}
-      trailing={node.id === view.trailingId ? view.trailing : undefined}
-    />
+    <Pane pane={node} projectId={view.projectId} />
   ) : (
     <SplitView split={node} {...view} />
   )
@@ -159,8 +145,6 @@ export function Stage({
     }
   }, [layout])
 
-  // On desktop the chat toggle trails the top right pane's strip.
-  const trailing = isMobile ? undefined : <ChatToggle />
   if (!projectId) return null
   const full = layout?.root ?? EMPTY_PANE
   // A small screen shows only the default target pane.
@@ -176,24 +160,13 @@ export function Stage({
             picking && "ring-2 ring-inset ring-primary/50",
           )}
         >
-          {/* The card has no strip, so the chat toggle needs its own bar to stay reachable. */}
-          {trailing && (
-            <div className="flex h-9 shrink-0 items-center justify-end px-1.5 print:hidden">
-              {trailing}
-            </div>
-          )}
           <div className="min-h-0 flex-1">
             {/* Home suspends, so it sits below the panels to keep them mounted. */}
             <Suspense fallback={<Spinner />}>{empty}</Suspense>
           </div>
         </div>
       ) : (
-        <NodeView
-          node={root}
-          projectId={projectId}
-          trailingId={topRightPane(root)}
-          trailing={trailing}
-        />
+        <NodeView node={root} projectId={projectId} />
       )}
     </div>
   )

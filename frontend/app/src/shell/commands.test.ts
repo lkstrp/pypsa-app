@@ -94,7 +94,7 @@ describe("groupedCommands", () => {
 
   it("disables editor and view commands outside a project workspace", () => {
     const outside = ids(groupedCommands({ ...FULL, inWorkspace: false }))
-    for (const id of ["editor.close", "editor.splitRight", "panel.chat"]) {
+    for (const id of ["editor.close", "editor.splitRight"]) {
       expect(outside).not.toContain(id)
     }
   })
@@ -126,28 +126,14 @@ describe("groupedCommands", () => {
     expect(commands.find((c) => c.id === "panel.runs")).toBeUndefined()
   })
 
-  it("names the panel toggles after the columns the frame has", () => {
+  it("lists no chat toggle, in a workspace with or without tabs", () => {
     useLayoutStore.getState().setActiveProject("p1")
+    expect(ids(groupedCommands(FULL))).not.toContain("panel.chat")
+
     useLayoutStore.getState().open({ kind: "network", path: "n1", projectId: "p1" })
-
-    const all = ids(groupedCommands(FULL))
-    expect(all).toContain("panel.chat")
-    expect(all).not.toContain("panel.outline")
-    expect(all).not.toContain("panel.inspector")
-  })
-
-  it("hides the chat toggle in a workspace whose sole group has no entries", () => {
-    useLayoutStore.getState().setActiveProject("p1")
-
     const all = ids(groupedCommands(FULL))
     expect(all).not.toContain("panel.chat")
-  })
-
-  it("hides the chat toggle with no active project", () => {
-    useLayoutStore.setState({ projects: {}, activeProjectId: null })
-
-    const all = ids(groupedCommands(FULL))
-    expect(all).not.toContain("panel.chat")
+    expect(commands.some((c) => c.label === "Toggle chat")).toBe(false)
   })
 
   it("appends dynamic commands into their group", () => {
@@ -395,9 +381,9 @@ describe("sessionCommands", () => {
     expect(built.map((c) => c.id)).toEqual(["chat.s1", "chat.s2"])
   })
 
-  it("selects the session and shows the chat panel without navigating", () => {
+  it("selects the session and brings the assistant forward without navigating", () => {
     const [cmd] = sessionCommands([{ id: "s1", name: "First chat" }], "p1")
-    useLayoutStore.setState({ frame: { ...DEFAULT_FRAME, chat: false } })
+    useLayoutStore.setState({ frame: { ...DEFAULT_FRAME, mobileView: "editor" } })
     const routes: string[] = []
     const selected: [string, string][] = []
 
@@ -408,7 +394,7 @@ describe("sessionCommands", () => {
     })
 
     expect(selected).toEqual([["p1", "s1"]])
-    expect(useLayoutStore.getState().frame.chat).toBe(true)
+    expect(useLayoutStore.getState().frame.mobileView).toBe("chat")
     expect(routes).toEqual([])
   })
 })

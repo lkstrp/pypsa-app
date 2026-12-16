@@ -22,6 +22,7 @@ import {
   type RowMenuItem,
   type TabDescriptor,
 } from "@/workspace"
+import { TopicStarters } from "./TopicStarters"
 
 /** A surface as a row: its kind's icon and name. */
 function EntryRow({ desc, trailing }: { desc: TabDescriptor; trailing?: ReactNode }) {
@@ -163,6 +164,9 @@ export function HomeSurface({ projectId }: { projectId: string }) {
           ))}
         </section>
       )}
+      <QueryBoundary resetKey={projectId}>
+        <TopicStarters projectId={projectId} />
+      </QueryBoundary>
     </div>
   )
 }

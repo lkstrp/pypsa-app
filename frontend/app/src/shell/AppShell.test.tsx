@@ -98,6 +98,14 @@ describe("AppShell chat toggle", () => {
     expect(useShellStore.getState().flyout).toBeNull()
   })
 
+  it("renders no stage/assistant toggle on a desktop workspace", () => {
+    useLayoutStore.setState({ activeProjectId: "p1" })
+    renderShell()
+    expect(
+      screen.queryByRole("button", { name: /show (assistant|stage)/i }),
+    ).not.toBeInTheDocument()
+  })
+
   describe("on mobile", () => {
     const width = window.innerWidth
     beforeEach(() => {
@@ -107,10 +115,10 @@ describe("AppShell chat toggle", () => {
       window.innerWidth = width
     })
 
-    it("keeps the chat toggle in the title bar on a workspace", () => {
+    it("keeps the assistant toggle in the title bar on a workspace", () => {
       useLayoutStore.setState({ activeProjectId: "p1" })
       renderShell()
-      expect(screen.getByRole("button", { name: /chat/i })).toBeInTheDocument()
+      expect(screen.getByRole("button", { name: "Show assistant" })).toBeInTheDocument()
     })
 
     it("reaches the project switcher and Project settings beside the menu button", async () => {

@@ -79,7 +79,7 @@ export function installRunPageLifecycle() {
     vi.stubGlobal("EventSource", ScriptedEventSource)
     useDialogStore.setState({ open: null })
     useActiveSessions.setState({ activeSessions: {} })
-    useLayoutStore.setState({ frame: { ...DEFAULT_FRAME, chat: false } })
+    useLayoutStore.setState({ frame: { ...DEFAULT_FRAME } })
   })
 
   afterEach(() => {
@@ -201,8 +201,8 @@ export const setup = ({
     fields: state,
     scratch,
   } as Partial<TabState>)
-  // seedTabs resets the whole store, which opens the chat column again.
-  useLayoutStore.setState({ frame: { ...DEFAULT_FRAME, chat: false } })
+  // seedTabs resets the whole store.
+  useLayoutStore.setState({ frame: { ...DEFAULT_FRAME } })
   return renderApp(<Host />, { route: `/projects/${activeProjectId}/runs/${RUN_ID}`, stub: http })
     .client
 }

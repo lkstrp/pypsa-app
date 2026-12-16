@@ -4,8 +4,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { renderApp, stubFetch, type FetchStub } from "@/test/query-harness"
 import { useShellStore } from "@/shell/store"
 import { activeSlice, useLayoutStore } from "../layout/store"
-import { toggleChat } from "../actions"
-import { useDeclareEmptyContent } from "../use-chat-fill"
 import { beginPicking } from "./picking"
 import { resetLayoutStore } from "../layout/test-support"
 import type { Layout, Pane, SurfaceRef, Tab } from "../layout/model"
@@ -344,23 +342,6 @@ describe("empty stage", () => {
     dropEntry("r1", { type: "stage" })
     expect(await screen.findAllByRole("tab")).toHaveLength(1)
     expect(screen.queryByText("home here")).not.toBeInTheDocument()
-  })
-
-  it("keeps the chat toggle on the card, so a hidden chat can come back", async () => {
-    resetLayoutStore()
-    useLayoutStore.getState().setActiveProject("A")
-    useLayoutStore.getState().open({ kind: "report", reportId: "r1", projectId: "A" })
-    act(() => toggleChat())
-    act(() => useLayoutStore.getState().close(report("r1")))
-    // WorkspaceFrame declares Home as the empty content, which ends the chat fill.
-    function Framed() {
-      useDeclareEmptyContent(true)
-      return <Stage empty={<p>home here</p>} />
-    }
-    renderApp(<Framed />, { stub: http })
-    const card = screen.getByText("home here").closest("[data-empty-stage]") as HTMLElement
-    await userEvent.click(within(card).getByRole("button", { name: "Show chat" }))
-    expect(within(card).getByRole("button", { name: "Hide chat" })).toBeInTheDocument()
   })
 
   it("lights the card while picking, since a pick replaces it", () => {

@@ -115,7 +115,7 @@ const renderShell = (path = `/projects/${A}`) =>
             <>
               <UrlSync />
               <Link to="/networks">Global page</Link>
-              <WorkspaceFrame chat={() => null}>
+              <WorkspaceFrame assistant={<div />}>
                 <Stage />
               </WorkspaceFrame>
             </>

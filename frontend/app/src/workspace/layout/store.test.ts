@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest"
+import { beforeEach, describe, expect, it } from "vitest"
 import "../kinds"
 import type { TabDescriptor } from "../kinds"
 import { findTabPane, listPanes, refKey, reid, type SurfaceRef } from "./model"
@@ -315,11 +315,15 @@ describe("persistence", () => {
     expect(stored().projects.p1.viewState).toEqual({})
   })
 
-  it("keeps the frame's chat flag and sizes", () => {
-    s().toggleChat()
+  it("keeps the frame's sizes and no chat flag", () => {
     s().setSizes("stage", { a: 1 })
-    expect(stored().frame).toEqual({ chat: false, sizes: { stage: { a: 1 } } })
-    expect(parseStored(stored()).frame).toMatchObject({ chat: false, sizes: { stage: { a: 1 } } })
+    expect(stored().frame).toEqual({ sizes: { stage: { a: 1 } } })
+    expect(parseStored(stored()).frame).toMatchObject({ sizes: { stage: { a: 1 } } })
+  })
+
+  it("ignores a stored frame.chat from an old layout", () => {
+    const parsed = parseStored({ projects: {}, frame: { chat: false, sizes: { x: 1 } } })
+    expect(parsed.frame).toEqual({ sizes: { x: 1 }, mobileView: "editor" })
   })
 
   it("rejects malformed stored layouts", () => {
@@ -341,47 +345,22 @@ describe("persistence", () => {
   })
 })
 
-const setWidth = (width: number) =>
-  Object.defineProperty(window, "innerWidth", { value: width, writable: true, configurable: true })
 const frame = () => s().frame
 
 describe("frame", () => {
-  beforeEach(() => useLayoutStore.setState({ frame: { ...DEFAULT_FRAME, chat: false } }))
-  afterEach(() => setWidth(1024))
+  beforeEach(() => useLayoutStore.setState({ frame: { ...DEFAULT_FRAME } }))
 
-  describe("on a desktop viewport", () => {
-    beforeEach(() => setWidth(1024))
-
-    it("showChat opens the panel and leaves the mobile view alone", () => {
-      s().showChat()
-      expect(frame().chat).toBe(true)
-      expect(frame().mobileView).toBe("editor")
-    })
-
-    it("toggleChat flips chat and leaves mobileView", () => {
-      s().toggleChat()
-      expect(frame().chat).toBe(true)
-      s().toggleChat()
-      expect(frame().chat).toBe(false)
-      expect(frame().mobileView).toBe("editor")
-    })
-  })
-
-  describe("on a mobile viewport", () => {
-    beforeEach(() => setWidth(500))
-
-    it("showChat brings the mobile chat forward and leaves chat", () => {
+  describe("mobile view", () => {
+    it("showChat brings the chat forward", () => {
       s().showChat()
       expect(frame().mobileView).toBe("chat")
-      expect(frame().chat).toBe(false)
     })
 
-    it("toggleChat flips mobileView and leaves chat", () => {
+    it("toggleChat flips mobileView", () => {
       s().toggleChat()
       expect(frame().mobileView).toBe("chat")
       s().toggleChat()
       expect(frame().mobileView).toBe("editor")
-      expect(frame().chat).toBe(false)
     })
 
     it("opening a surface brings the editor forward", () => {
@@ -398,16 +377,16 @@ describe("frame", () => {
     expect(frame().sizes).toEqual({ shell: [30, 70], editor: [50, 50] })
   })
 
-  it("writes chat and sizes, never mobileView", () => {
+  it("writes sizes, never mobileView", () => {
     s().toggleChat()
     s().setSizes("shell", [25, 75])
     const written = JSON.parse(localStorage.getItem(LAYOUT_STORAGE_KEY)!)
-    expect(written.state.frame).toEqual({ chat: true, sizes: { shell: [25, 75] } })
+    expect(written.state.frame).toEqual({ sizes: { shell: [25, 75] } })
   })
 
   it("drops junk when parsing a stored frame", () => {
-    expect(parseFrame("junk")).toEqual({ chat: DEFAULT_FRAME.chat, sizes: {} })
-    expect(parseFrame({ chat: 0, sizes: null })).toEqual({ chat: DEFAULT_FRAME.chat, sizes: {} })
+    expect(parseFrame("junk")).toEqual({ sizes: {} })
+    expect(parseFrame({ chat: 0, sizes: null })).toEqual({ sizes: {} })
   })
 })
 
