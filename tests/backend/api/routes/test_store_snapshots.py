@@ -102,14 +102,17 @@ def _token(
         id=uuid.uuid4(),
         project_id=project.id,
         workflow="wf",
-        status=status,
+        status=RunStatus.RUNNING,
         published=published,
         created_at=created_at or utcnow(),
         completed_at=completed_at,
     )
     db.add(run)
     db.commit()
+    # Minted while live, as a worker does, then settled.
     token = mint_run_token(db, run.id)
+    db.refresh(run)
+    run.status = status
     db.commit()
     return {"Authorization": f"Bearer {token}"}, run.id
 

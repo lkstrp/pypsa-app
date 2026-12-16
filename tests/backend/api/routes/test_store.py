@@ -196,8 +196,10 @@ def test_write_with_an_expired_token_is_401(
         redis_url="redis://localhost:6379/0",
         run_token_grace=0,
     )
-    done = _run(db, RunStatus.COMPLETED, completed_at=utcnow() - timedelta(hours=1))
+    done = _run(db, completed_at=utcnow() - timedelta(hours=1))
     token = mint_run_token(db, done.id)
+    db.refresh(done)
+    done.status = RunStatus.COMPLETED
     db.commit()
     digest, size = _put_blob(bkt, b"e")
 

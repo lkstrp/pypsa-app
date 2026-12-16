@@ -711,3 +711,25 @@ async def test_a_failed_delete_does_not_leave_the_project_blocked(
     db.expire_all()
     assert run.published is None
     dispatch.refuse_unpublished(db, run.project)
+
+
+async def test_a_worker_mint_after_a_failed_delete_restores_no_grant(
+    db: Session,
+) -> None:
+    install_fake_backend(_FailingDelete(RuntimeError("cluster down")))
+    run = _local_run(db)
+    run_id = run.id
+    token = tokens.mint_run_token(db, run_id)
+    db.commit()
+
+    with pytest.raises(UnavailableError):
+        await control.delete_run(
+            db, editor_access(run.project), run, add_task=lambda *_a, **_k: None
+        )
+
+    # A worker past its `_stop_requested` check mints afterwards.
+    with new_session() as worker, pytest.raises(tokens.RunSettledError):
+        tokens.mint_run_token(worker, run_id)
+    with new_session() as fresh:
+        assert tokens.resolve_run_token(fresh, token, now=datetime.now(UTC)) is None
+        assert fresh.get_one(Run, run_id).store_token_hash is None

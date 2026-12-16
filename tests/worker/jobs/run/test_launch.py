@@ -256,6 +256,27 @@ async def test_a_replaced_hash_follows_the_token_of_an_adopted_job(
     assert db.get(Run, run.id).store_token_hash == "a" * 64
 
 
+async def test_a_run_settled_before_the_mint_gets_no_token_and_no_job(
+    db: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A delete settles the row after the worker passed its `_stop_requested` check.
+    _enable_tokens("app.example")
+    project = _project(db)
+    _make_clone_dir(project)
+    run = _queued_run(db, project, _backend(db))
+    run.status = RunStatus.CANCELLED
+    db.commit()
+    monkeypatch.setattr(run_job, "_stop_requested", lambda _run_id: None)
+    fake = _one_shot_fake()
+    install_fake_backend(fake)
+
+    await _execute(run)
+
+    assert fake.created == []
+    db.expire_all()
+    assert db.get(Run, run.id).store_token_hash is None
+
+
 @pytest.mark.parametrize("settings_overrides", [{"mode": "local"}])
 async def test_no_token_when_tokens_are_disabled_but_the_upstream_host_is_passed(
     db: Session,

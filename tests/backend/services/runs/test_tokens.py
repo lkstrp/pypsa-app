@@ -11,6 +11,8 @@ from pypsa_app.backend.models import Project, Run, RunStatus
 from pypsa_app.backend.models.base import utcnow
 from pypsa_app.backend.services.runs.tokens import (
     RunGrant,
+    RunSettledError,
+    adopt_run_token_digest,
     mint_run_token,
     resolve_run_token,
 )
@@ -39,6 +41,16 @@ def _run(db: Session, status: RunStatus = RunStatus.RUNNING, **kwargs: object) -
     return run
 
 
+def _settled_with_token(db: Session, **kwargs: object) -> tuple[Run, str]:
+    """A COMPLETED run holding the token it was minted while live."""
+    run = _run(db, **kwargs)
+    token = mint_run_token(db, run.id)
+    db.refresh(run)
+    run.status = RunStatus.COMPLETED
+    db.commit()
+    return run, token
+
+
 def test_mint_stores_only_the_hash(db: Session) -> None:
     run = _run(db)
 
@@ -61,8 +73,7 @@ def test_a_live_run_resolves(db: Session) -> None:
 
 def test_a_settled_run_resolves_inside_the_grace_and_not_after(db: Session) -> None:
     done = utcnow()
-    run = _run(db, RunStatus.COMPLETED, completed_at=done)
-    token = mint_run_token(db, run.id)
+    _, token = _settled_with_token(db, completed_at=done)
 
     settings_override(
         mode="server",
@@ -87,8 +98,7 @@ def test_two_runs_get_distinct_tokens(db: Session) -> None:
 
 def test_an_unpublished_run_keeps_its_token_past_the_grace(db: Session) -> None:
     done = utcnow()
-    run = _run(db, RunStatus.COMPLETED, completed_at=done, published=False)
-    token = mint_run_token(db, run.id)
+    run, token = _settled_with_token(db, completed_at=done, published=False)
 
     settings_override(
         mode="server",
@@ -101,3 +111,27 @@ def test_an_unpublished_run_keeps_its_token_past_the_grace(db: Session) -> None:
     run.published = True
     db.commit()
     assert resolve_run_token(db, token, now=done + timedelta(seconds=600)) is None
+
+
+def test_mint_refuses_a_settled_run(db: Session) -> None:
+    run = _run(db, RunStatus.CANCELLED, completed_at=utcnow())
+
+    with pytest.raises(RunSettledError):
+        mint_run_token(db, run.id)
+
+    db.refresh(run)
+    assert run.store_token_hash is None
+
+
+def test_adopt_writes_the_digest_of_a_live_run_only(db: Session) -> None:
+    live = _run(db)
+    done = _run(db, RunStatus.CANCELLED, completed_at=utcnow())
+
+    assert adopt_run_token_digest(db, live.id, "a" * 64)
+    assert not adopt_run_token_digest(db, done.id, "b" * 64)
+
+    db.commit()
+    db.refresh(live)
+    db.refresh(done)
+    assert live.store_token_hash == "a" * 64
+    assert done.store_token_hash is None

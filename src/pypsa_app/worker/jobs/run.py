@@ -76,7 +76,7 @@ from pypsa_app.backend.services.runs.status import (
     apply_backend_status,
     transition,
 )
-from pypsa_app.backend.services.runs.tokens import mint_run_token
+from pypsa_app.backend.services.runs.tokens import RunSettledError, mint_run_token
 from pypsa_app.backend.settings import settings
 from pypsa_app.backend.workdir.paths import exclude_app_dir, is_checkout, project_dir
 from pypsa_app.backend.workdir.record import RECORD_SUFFIX
@@ -304,6 +304,7 @@ async def _mint_store_token(spec: RunSpec, backend: ComputeBackend) -> str | Non
     created is handed back and keeps the token it was launched with: the hash stays.
     With no such job the hash is replaced, so the new job is not launched tokenless.
     A probe that fails otherwise leaves the hash alone, never revoking a live job.
+    A run settled meanwhile is refused the mint and raises `_SettledElsewhereError`.
     """
     if not settings.run_tokens_enabled:
         return None
@@ -312,7 +313,10 @@ async def _mint_store_token(spec: RunSpec, backend: ComputeBackend) -> str | Non
     if minted and not await _no_backend_job(spec, backend):
         return None
     with new_session() as db:
-        token = mint_run_token(db, spec.run_id)
+        try:
+            token = mint_run_token(db, spec.run_id)
+        except RunSettledError as exc:
+            raise _SettledElsewhereError from exc
         db.commit()
     return token
 
