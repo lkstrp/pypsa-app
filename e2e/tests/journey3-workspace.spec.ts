@@ -96,7 +96,8 @@ test("panes: split, resize, share, undo and an old link", async ({ page, browser
   }
 
   // Cmd+Z returns the layout from before the resize. No text field has focus.
-  await page.locator("[data-stage]").click({ position: { x: 5, y: 5 } })
+  // A click on the stage's corner would land on the sidebar rail, which overlaps it.
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
   await page.keyboard.press("ControlOrMeta+z")
   await expect.poll(() => hashOf(page)).toBe(split)
   expect(await panes(page)).toEqual(layout)
