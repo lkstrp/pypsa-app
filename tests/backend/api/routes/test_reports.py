@@ -747,3 +747,55 @@ def test_a_blank_append_is_rejected(
     res = client.post(f"/reports/{report['id']}/append", json={"markdown": markdown})
 
     assert res.status_code == 422
+
+
+def _report_with(db: Session, project: Project, markdown: str) -> Report:
+    created = report_service.create_report(db, editor_access(project), "R", markdown)
+    report = report_service.load_report(db, created.id)
+    assert report is not None
+    return report
+
+
+def _stored(db: Session, report: Report) -> str:
+    db.expire_all()
+    row = db.get(Report, report.id)
+    assert row is not None
+    return row.markdown
+
+
+def test_an_edit_rewrites_the_unique_match(db: Session, project: Project) -> None:
+    report = _report_with(db, project, "alpha beta gamma")
+
+    report_service.edit_report(db, editor_access(project), report, "beta", "delta")
+
+    assert _stored(db, report) == "alpha delta gamma"
+
+
+@pytest.mark.parametrize(
+    ("markdown", "old", "error"),
+    [
+        ("alpha beta", "missing", "not found"),
+        ("a b a", "a", r"not unique .*\(2 matches\)"),
+        ("abc", "", "not found"),
+        ("|---|---|", "|---|", "not unique"),
+    ],
+)
+def test_an_edit_without_a_single_match_writes_nothing(
+    db: Session, project: Project, markdown: str, old: str, error: str
+) -> None:
+    report = _report_with(db, project, markdown)
+
+    with pytest.raises(UnprocessableError, match=error):
+        report_service.edit_report(db, editor_access(project), report, old, "x")
+
+    assert _stored(db, report) == markdown
+
+
+def test_an_edit_with_empty_old_writes_an_empty_report(
+    db: Session, project: Project
+) -> None:
+    report = _report_with(db, project, "")
+
+    report_service.edit_report(db, editor_access(project), report, "", "first")
+
+    assert _stored(db, report) == "first"
