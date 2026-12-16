@@ -141,6 +141,7 @@ def post_snapshot(
             project_id,
             body,
             caller_run_id=caller.run_id,
+            acknowledge=caller.run_id is not None,
         )
     if caller.run_id is not None:
         raise ForbiddenError(PROPOSALS_ONLY_MSG)
