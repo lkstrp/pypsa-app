@@ -27,9 +27,11 @@ from pypsa_app.backend.workdir.tree import (
     resolve_visible,
     resolve_workdir_file,
     top_level_symlinks,
+    visible_stat,
     write_workdir_file,
 )
 from runner.plugin.pypsa_app_snapshot.guest_stat import guest_symlink_target
+from runner.plugin.pypsa_app_snapshot.walk import load_state, save_state
 from runner.sitetier import tier_root
 from tests.support.settings import settings_override
 from tests.support.workdir import (
@@ -910,3 +912,62 @@ def test_a_blob_gone_from_the_cluster_drops_its_link(ssh_site) -> None:
 
     assert not link.is_symlink()
     assert "big.nc" not in {e.name for e in list_workdir(project, "resources")}
+
+
+def test_a_cached_walk_entry_of_an_old_blob_is_not_used_after_a_rematerialisation(
+    store_env,
+) -> None:
+    _db, _user, project = store_env
+    objects = Path(tier_root(str(store_dir()))) / "objects"
+    old, new = "a" * 64, "b" * 64
+    link = project_dir(project) / "results/big.nc"
+    link.parent.mkdir(parents=True, exist_ok=True)
+    link.symlink_to(objects / old[:2] / old)
+    save_state(project_dir(project), 1, {"results/big.nc": [1, 500, 7, old]})
+    cached = load_state(project_dir(project))[1]
+
+    link.unlink()
+    link.symlink_to(objects / new[:2] / new)
+    save_state(project_dir(project), 2, {"results/big.nc": [1, 900, 8, new]})
+
+    size, mtime = visible_stat(
+        project, "results/big.nc", link.resolve(), lambda: cached
+    )
+
+    assert (size, mtime) == (900, 8)
+
+
+def test_peek_on_a_link_ahead_of_its_walk_row_does_not_raise(store_env) -> None:
+    from pypsa_app.backend.services.projects import files
+
+    _db, _user, project = store_env
+    objects = Path(tier_root(str(store_dir()))) / "objects"
+    old, new = "a" * 64, "b" * 64
+    link = project_dir(project) / "results/big.nc"
+    link.parent.mkdir(parents=True, exist_ok=True)
+    link.symlink_to(objects / new[:2] / new)
+    # The materializer placed the new link, the walk row still names the old blob.
+    save_state(project_dir(project), 1, {"results/big.nc": [1, 500, 7, old]})
+
+    (state,) = files.peek_on_disk(project, ["results/big.nc"], None)
+
+    assert state.state in {"missing", "present"}
+
+
+def test_scan_networks_keeps_a_source_whose_link_is_ahead_of_its_walk_row(
+    store_env,
+) -> None:
+    from pypsa_app.backend.workdir.networks import scan_networks
+
+    _db, _user, project = store_env
+    objects = Path(tier_root(str(store_dir()))) / "objects"
+    old, new = "a" * 64, "b" * 64
+    link = project_dir(project) / "results/net.nc"
+    link.parent.mkdir(parents=True, exist_ok=True)
+    link.symlink_to(objects / new[:2] / new)
+    # The materializer placed the new link, the walk row still names the old blob.
+    save_state(project_dir(project), 1, {"results/net.nc": [1, 500, 7, old]})
+
+    found = scan_networks(project)
+
+    assert "results/net.nc" in {s.path for s in found.sources}

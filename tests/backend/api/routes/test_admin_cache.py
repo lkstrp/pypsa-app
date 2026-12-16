@@ -100,3 +100,22 @@ def test_clear_redis_cache_by_plain_user_is_403(app: FastAPI, db: Session) -> No
     res = TestClient(app).delete("/admin/cache/redis")
 
     assert res.status_code == 403
+
+
+def test_clear_all_cache_keeps_zip_manifests() -> None:
+    class _FakeRedis:
+        def __init__(self) -> None:
+            self.keys = {"filehost:zip:abc", "runs:1", "stats:x"}
+
+        def scan_iter(self, match: str) -> list[str]:
+            assert match == "*"
+            return sorted(self.keys)
+
+        def delete(self, key: str) -> None:
+            self.keys.discard(key)
+
+    service = object.__new__(cache_module.CacheService)
+    service.redis_client = _FakeRedis()
+
+    assert service.clear_all_cache() == 2
+    assert service.redis_client.keys == {"filehost:zip:abc"}

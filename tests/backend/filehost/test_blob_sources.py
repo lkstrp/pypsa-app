@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import hashlib
 import os
-import sys
 import time
 from typing import TYPE_CHECKING
 
@@ -32,6 +31,9 @@ NAME = "store"
 BASE = "https://files.example.org"
 DATA = os.urandom(20_000)
 DIGEST = hashlib.sha256(DATA).hexdigest()
+
+# Above the client's 1 MiB read chunk: the stream crosses the head peek and a chunk.
+BIG = 1024 * 1024 + 4096
 
 
 @pytest.fixture
@@ -104,10 +106,9 @@ def test_cold_blob_streams_then_is_in_the_tier(
 
 
 def test_cold_blob_with_wrong_bytes_is_cut_and_not_kept(
-    tiered: TieredStore, bucket: Bucket, monkeypatch: pytest.MonkeyPatch
+    tiered: TieredStore, bucket: Bucket
 ) -> None:
-    monkeypatch.setattr(sys.modules[Bucket.__module__], "_READ_CHUNK", 1024)
-    bad = b"x" * 5000
+    bad = b"x" * BIG
     publish(bucket, bad, as_digest=DIGEST)
     c = make_client(base=BASE)
     # Larger than the head peek, so it is cut after the headers went out.
@@ -177,16 +178,13 @@ def test_chunked_blob_is_assembled(tiered: TieredStore, bucket: Bucket) -> None:
     assert tiered.holds(digest)
 
 
-def test_corrupt_part_cuts_the_stream(
-    tiered: TieredStore, bucket: Bucket, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(sys.modules[Bucket.__module__], "_READ_CHUNK", 1024)
-    parts = [os.urandom(3000), os.urandom(3000), os.urandom(3000)]
+def test_corrupt_part_cuts_the_stream(tiered: TieredStore, bucket: Bucket) -> None:
+    parts = [os.urandom(BIG), os.urandom(BIG), os.urandom(BIG)]
     digest = put_chunked(bucket, parts)
     middle = hashlib.sha256(parts[1]).hexdigest()
-    bucket.put_bytes(f"objects/{middle}", b"z" * 3000)
+    bucket.put_bytes(f"objects/{middle}", b"z" * BIG)
     with pytest.raises(sources.StreamCutError):
-        get(make_client(base=BASE), url(digest, 9000))
+        get(make_client(base=BASE), url(digest, 3 * BIG))
     assert not tiered.holds(digest)
 
 

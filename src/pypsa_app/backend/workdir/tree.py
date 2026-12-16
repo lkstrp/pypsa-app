@@ -135,19 +135,20 @@ def visible_stat(
     """The (size, mtime_ns) of a resolved file, from the walk state for a lazy blob.
 
     `walk_entries` supplies the walk state's entries, so a caller resolving many
-    files parses it once; without it each lazy blob reads it from disk.
+    files parses it once; without it each lazy blob reads it from disk. A cached entry
+    whose digest differs from the blob's is replaced by one disk read.
     """
     try:
         st = target.stat()
     except FileNotFoundError:
         if not is_lazy_link(target):
             raise
-        if walk_entries is None:
-            entries = load_state(project_dir(project))[1]
-        else:
-            entries = walk_entries()
-        entry = entries.get(rel_path)
-        if entry is None:
+        digest = _tier_blob_digest(target)
+        entry = walk_entries().get(rel_path) if walk_entries is not None else None
+        if entry is None or entry[3] != digest:
+            # A cached entry of an older blob would pair its size with the new one.
+            entry = load_state(project_dir(project))[1].get(rel_path)
+        if entry is None or entry[3] != digest:
             raise
         return entry[1], entry[2]
     return st.st_size, st.st_mtime_ns
