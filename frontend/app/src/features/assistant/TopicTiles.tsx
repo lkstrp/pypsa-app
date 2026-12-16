@@ -19,7 +19,7 @@ export function TopicTiles({
     <div
       role="group"
       aria-label="Study topics"
-      className="grid grid-cols-2 gap-1 rounded-lg bg-surface-low p-1 dark:bg-card md:grid-cols-3 lg:grid-cols-4"
+      className="grid grid-cols-2 gap-1 md:grid-cols-3 lg:grid-cols-4"
     >
       {topics.map((t) => {
         const Icon = topicIcon(t.id)
