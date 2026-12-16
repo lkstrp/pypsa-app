@@ -76,7 +76,11 @@ from pypsa_app.backend.services.runs.status import (
     apply_backend_status,
     transition,
 )
-from pypsa_app.backend.services.runs.tokens import RunSettledError, mint_run_token
+from pypsa_app.backend.services.runs.tokens import (
+    RunSettledError,
+    adopt_run_token_digest,
+    mint_run_token,
+)
 from pypsa_app.backend.settings import settings
 from pypsa_app.backend.workdir.paths import exclude_app_dir, is_checkout, project_dir
 from pypsa_app.backend.workdir.record import RECORD_SUFFIX
@@ -336,17 +340,20 @@ async def _no_backend_job(spec: RunSpec, backend: ComputeBackend) -> bool:
     return False
 
 
-def _adopt_store_token(run: Run, status: JobStatusResponse) -> None:
+def _adopt_store_token(db: Session, run: Run, status: JobStatusResponse) -> None:
     """Point the row's hash at the token of the job `create` handed back.
 
     The probe in `_mint_store_token` cannot see a launch still staging, so a
-    replaced hash would strand the token that launch finishes with.
+    replaced hash would strand the token that launch finishes with. The write is
+    guarded on a live row, so a delete that settled it since `run` was read keeps
+    its revocation, and raises `_SettledElsewhereError`.
     """
     digest = status.store_token_digest
     if digest is None or digest == run.store_token_hash:
         return
+    if not adopt_run_token_digest(db, run.id, digest):
+        raise _SettledElsewhereError
     logger.warning("Run %s adopted an earlier job, its store token restored", run.id)
-    run.store_token_hash = digest
 
 
 def prepare(spec: RunSpec) -> None:
@@ -428,7 +435,7 @@ async def launch(
         if run.status in TERMINAL_STATUSES:
             raise _SettledElsewhereError
         if not created:
-            _adopt_store_token(run, status)
+            _adopt_store_token(db, run, status)
         # The host's authenticated reply and the worker's clock are the billing span,
         # nothing the guest writes is.
         if status.vm_cpus is not None:

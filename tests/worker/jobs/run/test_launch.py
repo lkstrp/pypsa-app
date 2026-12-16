@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from pypsa_app.backend.database import new_session
 from pypsa_app.backend.errors import (
     ConflictError,
     DomainError,
@@ -275,6 +276,27 @@ async def test_a_run_settled_before_the_mint_gets_no_token_and_no_job(
     assert fake.created == []
     db.expire_all()
     assert db.get(Run, run.id).store_token_hash is None
+
+
+def test_an_adopted_digest_is_not_written_over_a_run_settled_since_its_read(
+    db: Session,
+) -> None:
+    # The launch read the row live, then a delete settled it and cleared its hash.
+    project = _project(db)
+    run = _queued_run(db, project, _backend(db), store_token_hash="b" * 64)
+    with new_session() as launcher:
+        stale = launcher.get_one(Run, run.id)
+        launcher.expunge(stale)
+    run.status = RunStatus.CANCELLED
+    run.store_token_hash = None
+    db.commit()
+    status = JobStatusResponse(job_id="x", state="running", store_token_digest="a" * 64)
+
+    with new_session() as launcher, pytest.raises(run_job._SettledElsewhereError):
+        run_job._adopt_store_token(launcher, stale, status)
+
+    db.expire_all()
+    assert db.get_one(Run, run.id).store_token_hash is None
 
 
 @pytest.mark.parametrize("settings_overrides", [{"mode": "local"}])
