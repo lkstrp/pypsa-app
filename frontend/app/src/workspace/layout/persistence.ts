@@ -106,25 +106,19 @@ function parseViewState(raw: unknown, projectId: string): Record<string, TabStat
   return out
 }
 
-/**
- * The workspace frame around the stage: whether the chat column is open, how
- * wide each resizable surface sits, and which pane shows on mobile. `mobileView`
- * is not persisted, so a reload lands on the editor.
- */
+/** The workspace frame's panel sizes and mobile view, of which only sizes persist. */
 export interface FrameState {
-  chat: boolean
   /** Per resizable surface id, its react-resizable-panels layout. Opaque here. */
   sizes: Record<string, unknown>
   mobileView: "editor" | "chat"
 }
 
-export const DEFAULT_FRAME: FrameState = { chat: true, sizes: {}, mobileView: "editor" }
+export const DEFAULT_FRAME: FrameState = { sizes: {}, mobileView: "editor" }
 
 /** The persisted half of a frame. Fields failing their type check fall back to the default. */
-export function parseFrame(raw: unknown): Pick<FrameState, "chat" | "sizes"> {
+export function parseFrame(raw: unknown): Pick<FrameState, "sizes"> {
   const p = isRecord(raw) ? raw : {}
   return {
-    chat: typeof p.chat === "boolean" ? p.chat : DEFAULT_FRAME.chat,
     sizes: isRecord(p.sizes) ? p.sizes : {},
   }
 }
@@ -136,7 +130,7 @@ export function parseStoredProject(raw: unknown, projectId: string): StoredProje
 
 export function parseStoredWorkspace(raw: unknown): {
   projects: Record<string, StoredProject>
-  frame: Pick<FrameState, "chat" | "sizes">
+  frame: Pick<FrameState, "sizes">
 } {
   const source = isRecord(raw) && isRecord(raw.projects) ? raw.projects : {}
   const projects: Record<string, StoredProject> = {}

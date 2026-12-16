@@ -9,7 +9,6 @@ A root holds the general cards every model shares and one directory per model:
                                                 deliverables of its answer), concept
     general/carriers/<book>/<slug>.md           CarrierFrontmatter, concept
     general/methods/<slug>.md                   MethodFrontmatter, concept
-    general/gold/<card kind>.yaml               GoldCase, optional
     models/<id>/model.yaml                      Manifest, read by `knowledge.registry`
     models/<id>/{topics,carriers/<book>,methods}/<slug>.md
                                                 TopicSection, CarrierSection,
@@ -17,7 +16,6 @@ A root holds the general cards every model shares and one directory per model:
     models/<id>/inputs/<slug>.yaml              InputFigures
     models/<id>/data_quality/countries/<ISO2>.yaml
                                                 DataQuality
-    models/<id>/gold/<card kind>.yaml           GoldCase
     models/<id>/configs/<config>.yaml           ConfigEntry, read by `knowledge.runs`
     models/<id>/runs/<run name>.yaml            RunEntry, read by `knowledge.runs`
     general/quantities.yaml                     QuantityFile, by `knowledge.quantities`
@@ -46,7 +44,6 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_valida
 from knowledge.errors import KnowledgeError
 
 if TYPE_CHECKING:
-    from knowledge.gold import GoldCase
     from knowledge.quantities import Quantity, Recipe, RecipeFile
     from knowledge.runs import ConfigEntry, RunEntry
 
@@ -538,7 +535,7 @@ class Knowledge:
     """The registry tree under `root`, read for one `model` pinned at `pin`.
 
     Only `Registry.knowledge` builds one. Without a model the handle is general
-    only: every card is uncovered, and there is no pin, context or gold of a model.
+    only: every card is uncovered, and there is no pin or context of a model.
     """
 
     root: Path
@@ -881,12 +878,6 @@ class Knowledge:
             )
             raise KnowledgeError(msg)
         return entry
-
-    def gold_cases(self) -> "list[GoldCase]":
-        """The gold cases of the model and of `general/gold`, sorted by id."""
-        from knowledge.gold import read_cases  # noqa: PLC0415
-
-        return [case for _, case in read_cases(self.root, self.model)]
 
     def context(self) -> list[str]:
         """The texts of the model's `context/*.md`, in file-name order."""

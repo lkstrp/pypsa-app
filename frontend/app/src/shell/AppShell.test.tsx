@@ -154,7 +154,9 @@ describe("AppShell chat toggle", () => {
     useLayoutStore.setState({ activeProjectId: "p1" })
     renderShell()
     expect(screen.queryByRole("navigation", { name: "breadcrumb" })).not.toBeInTheDocument()
-    expect(screen.queryByRole("button", { name: /chat/i })).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole("button", { name: /show (assistant|stage)/i }),
+    ).not.toBeInTheDocument()
   })
 
   describe("on mobile", () => {
@@ -166,11 +168,11 @@ describe("AppShell chat toggle", () => {
       window.innerWidth = width
     })
 
-    it("keeps the header row with breadcrumbs and the chat toggle on a workspace", () => {
+    it("keeps the header row with breadcrumbs and the assistant toggle on a workspace", () => {
       useLayoutStore.setState({ activeProjectId: "p1" })
       renderShell()
       expect(screen.getByRole("navigation", { name: "breadcrumb" })).toBeInTheDocument()
-      expect(screen.getByRole("button", { name: /chat/i })).toBeInTheDocument()
+      expect(screen.getByRole("button", { name: "Show assistant" })).toBeInTheDocument()
     })
   })
 })

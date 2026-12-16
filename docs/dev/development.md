@@ -74,6 +74,22 @@ from a spec key to its config key). Adding a model is a new `models/<id>/` direc
 its general twin. Re-anchoring after a fork bump is one line, `workflow.pinned_ref`. A workflow
 without a manifest runs with generic bundle checks.
 
+## Package boundaries
+
+`[tool.importlinter]` in `pyproject.toml` (the `lint-imports` hook) lists every import contract.
+
+`src/recordstats` is the one read side of a stored record, standalone like `runner` (`recordstats-standalone`).
+`open_record` hands out a reader over a process-cached, lazily initialised set of views (`record_cache_size`
+records per process), the typed reads are the only way to ask it for data, and the statistics engine runs on
+the same handle. SQL text lives only inside the package, and outside it code imports `from recordstats import ...`,
+never a submodule (`recordstats-door`; `tests/structure/test_recordstats_door.py` keeps the door's exports in
+step and its import light). The package also owns the statistics vocabulary the agent imports and the read
+errors the backend maps to statuses (`RECORDSTATS_STATUS` in `backend/errors.py`). It is meant to publish on its
+own: the view layer is a candidate for datarecord's named views, the engine is no pypsa candidate.
+`backend/workdir/record.py` is the write-side door (conversion, stamps); nothing else imports datarecord
+(`record-doors`). The package's own suite is `tests/recordstats/`, and
+`tests/structure/test_recordstats_standalone.py` keeps it free of `pypsa_app` imports.
+
 ## Frontend gates
 
 **Design lint.** The design system is enforced by `@shadcn/lint`, an AST-based gate folded into

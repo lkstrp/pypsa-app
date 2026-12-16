@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { Conversation, ConversationContent } from "./Conversation"
 import { PromptInput } from "./PromptInput"
 import { ChatMessage } from "./ChatMessage"
+import { CollapseControl, CollapsedExchange } from "./CollapsedExchange"
+import { exchangeAsk, exchangeOutcome, groupExchanges } from "./thread"
 import { ModelPicker } from "./ModelPicker"
 import { ModelSettingsHint } from "./ModelSettingsHint"
 import { MonitorCard } from "./MonitorCard"
@@ -48,12 +50,10 @@ export function ChatPane({
   sessionId,
   projectId,
   view,
-  fill,
 }: {
   sessionId: string
   projectId: string
   view: AgentSessionView | undefined
-  fill?: boolean
 }) {
   const send = useSendAgentMessage(sessionId)
   const regenerate = useRegenerateMessage(sessionId)
@@ -69,6 +69,16 @@ export function ChatPane({
   const sessionModel = view?.model ?? agentModels[0]
   const messages = useMemo(() => view?.messages ?? [], [view?.messages])
   const last = messages.length - 1
+  const exchanges = useMemo(() => groupExchanges(messages), [messages])
+  const indexById = useMemo(() => new Map(messages.map((m, i) => [m.id, i])), [messages])
+  // Keys of earlier exchanges the user opened, reset per session by the pane's key.
+  const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set())
+  const toggle = (key: string) =>
+    setExpanded((prev) => {
+      const next = new Set(prev)
+      if (!next.delete(key)) next.add(key)
+      return next
+    })
   const states = useMemo(() => batchStates(messages), [messages])
   const answers = useMemo(() => answeredValues(messages), [messages])
   const questions = useMemo(() => questionIndex(messages), [messages])
@@ -191,7 +201,7 @@ export function ChatPane({
 
   const composer = (
     <PromptInput
-      className="mx-auto w-full max-w-3xl"
+      className="w-full"
       value={input}
       onChange={changeInput}
       onSubmit={submitTyped}
@@ -201,7 +211,6 @@ export function ChatPane({
       placeholder={
         noWorkingModel ? "No working model yet" : (answerPlaceholder ?? "Ask about your networks…")
       }
-      autoFocus={fill}
       modelSlot={
         <ModelPicker
           value={sessionModel}
@@ -227,36 +236,57 @@ export function ChatPane({
             {/* The cards scroll with the conversation, so the pane keeps one
                 scroller and the composer below stays docked. */}
             <ConversationContent
-              className="mx-auto w-full max-w-3xl gap-4 px-6 py-6"
+              className="gap-4 px-4 py-4"
               footer={
-                <div data-slot="chat-notices" className="space-y-1.5 px-6 pb-1.5 empty:hidden">
+                <div data-slot="chat-notices" className="space-y-1.5 px-4 pb-1.5 empty:hidden">
                   <StudyReviewCard study={study.data?.study} />
                   <MonitorCard monitors={view?.monitors ?? []} sessionId={sessionId} />
                 </div>
               }
             >
-              {messages.map((m, i) => {
-                const actions = messageActions(m, i, last, { busy, live: live != null })
+              {exchanges.map((ex, n) => {
+                const isLastExchange = n === exchanges.length - 1
+                const open = isLastExchange || expanded.has(ex.key)
+                if (!open) {
+                  return (
+                    <CollapsedExchange
+                      key={ex.key}
+                      ask={exchangeAsk(ex)}
+                      outcome={exchangeOutcome(ex)}
+                      onExpand={() => toggle(ex.key)}
+                    />
+                  )
+                }
+                const rows = ex.ask ? [ex.ask, ...ex.rows] : ex.rows
                 return (
-                  <ChatMessage
-                    key={m.id}
-                    view={turnViewOf(m, sessionId)}
-                    canRegenerate={actions.regenerate}
-                    onRegenerate={onRegenerate}
-                    canSetVersion={actions.setVersion}
-                    onSetVersion={onSetVersion}
-                    versionPending={i === last && busy}
-                    isLast={i === last}
-                    sessionTotals={i === last ? sessionTotals : undefined}
-                  />
+                  <div key={ex.key} className="flex flex-col gap-4">
+                    {!isLastExchange && <CollapseControl onCollapse={() => toggle(ex.key)} />}
+                    {rows.map((m) => {
+                      const i = indexById.get(m.id) ?? 0
+                      const actions = messageActions(m, i, last, { busy, live: live != null })
+                      return (
+                        <ChatMessage
+                          key={m.id}
+                          view={turnViewOf(m, sessionId)}
+                          canRegenerate={actions.regenerate}
+                          onRegenerate={onRegenerate}
+                          canSetVersion={actions.setVersion}
+                          onSetVersion={onSetVersion}
+                          versionPending={i === last && busy}
+                          isLast={i === last}
+                          sessionTotals={i === last ? sessionTotals : undefined}
+                        />
+                      )
+                    })}
+                  </div>
                 )
               })}
             </ConversationContent>
           </Conversation>
-          <div className="shrink-0 px-6 pb-4">
+          <div className="shrink-0 px-4 pb-4">
             {composer}
             {noWorkingModel && (
-              <p className="mx-auto mt-2 w-full max-w-3xl text-xs text-muted-foreground">
+              <p className="mx-auto mt-2 w-full text-xs text-muted-foreground">
                 <ModelSettingsHint link="Manage models" ask="Ask an admin to enable a model" />
               </p>
             )}
