@@ -1,6 +1,7 @@
 """Bucket client against moto, and against Garage where the real backends run."""
 
 import hashlib
+import sys
 from collections.abc import Iterator
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
@@ -255,6 +256,19 @@ def test_correct_parts_under_a_wrong_chunk_list_fail_the_whole_check(
     assert caught.value.key == f"chunks/{digest}"
     assert bucket.chunk_list(digest) is None
     assert bucket.head(sha(b"aaaa")) == 4
+
+
+def test_a_chunked_stream_never_exceeds_its_declared_size(
+    bucket: Bucket, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(sys.modules[Bucket.__module__], "_READ_CHUNK", 4)
+    digest = put_chunked(bucket, [b"aaaa", b"bbbb"])
+    bucket.put_bytes(f"objects/{sha(b'aaaa')}", b"X" * 16)
+    got: list[bytes] = []
+    with pytest.raises(BlobCorruptError):
+        _drain(bucket.iter_blob(digest), got)
+    assert sum(len(p) for p in got) <= 8
+    assert bucket.head(sha(b"aaaa")) is None
 
 
 def _drain(pieces: Iterator[bytes], got: list[bytes]) -> None:

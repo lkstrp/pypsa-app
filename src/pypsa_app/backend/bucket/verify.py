@@ -26,7 +26,8 @@ def verify_stream(
     carries `key`, the bucket key proven bad: bytes that hash right are good
     content, and a size disagreeing with them is wrong metadata about them. With
     `hold_last` the final piece is withheld until the check passes, so a
-    consumer never receives a complete wrong stream.
+    consumer never receives a complete wrong stream. Nothing past `expect_size`
+    is ever yielded.
     """
     hasher = hashlib.sha256()
     size = 0
@@ -34,6 +35,10 @@ def verify_stream(
     for piece in pieces:
         hasher.update(piece)
         size += len(piece)
+        if expect_size is not None and size > expect_size:
+            # Too long already: read on only to learn whether the hash is bad.
+            pending = None
+            continue
         if hold_last:
             if pending is not None:
                 yield pending
