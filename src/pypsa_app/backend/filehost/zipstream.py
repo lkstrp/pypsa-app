@@ -16,7 +16,12 @@ import zlib
 from typing import TYPE_CHECKING, Literal, NamedTuple
 
 from pypsa_app.backend.errors import BlobCorruptError
-from pypsa_app.backend.filehost.manifests import cache_get, cache_set, get_manifest
+from pypsa_app.backend.filehost.manifests import (
+    cache_get,
+    cache_set,
+    get_manifest,
+    manifest_digest,
+)
 from pypsa_app.backend.filehost.sources import (
     OPENERS,
     ManifestGoneError,
@@ -282,6 +287,12 @@ def _open_zip(source: Source, _ranged: bool) -> ZipStream:  # noqa: FBT001
     entries = get_manifest(source.manifest_digest)
     if entries is None:
         msg = "zip manifest expired"
+        raise ManifestGoneError(msg)
+    if manifest_digest(entries) != source.manifest_digest:
+        logger.warning(
+            "zip manifest %s does not match its digest", source.manifest_digest
+        )
+        msg = "zip manifest does not match its digest"
         raise ManifestGoneError(msg)
     stream = ZipStream(entries)
     if stream.size != source.size:

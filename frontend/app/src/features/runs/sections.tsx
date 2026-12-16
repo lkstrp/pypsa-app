@@ -58,6 +58,7 @@ export function OutputsSection({ entity: run }: { entity: RunResponse }) {
       projectId={run.project_id}
       runId={run.id}
       live={!isTerminalRun(run.status)}
+      published={run.published}
       onOpenJob={(snakemakeJobId) => {
         setExecution({ sheet: "summary", row: "" })
         setFields({ section: "execution", job: String(snakemakeJobId) })

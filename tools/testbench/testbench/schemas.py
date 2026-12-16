@@ -250,8 +250,10 @@ class MapLayer(BaseModel):
 
 
 class MapState(BaseModel):
-    center: list[float] = Field(min_length=2, max_length=2)  # [lng, lat]
-    zoom: float
+    """An open map; `center` and `zoom` are null while it has no camera yet."""
+
+    center: list[float] | None = Field(default=None, min_length=2, max_length=2)
+    zoom: float | None = None
     layers: list[MapLayer] = Field(default_factory=list, max_length=50)
 
 

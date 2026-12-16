@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import timedelta
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
@@ -26,12 +27,14 @@ from pypsa_app.backend.services.networks.scan import (
 )
 from pypsa_app.backend.services.networks.verdicts import set_verdict
 from pypsa_app.backend.workdir import uploads as workdir_uploads
-from pypsa_app.backend.workdir.paths import project_dir
+from pypsa_app.backend.workdir.paths import project_dir, store_dir
 from pypsa_app.backend.workdir.uploads import (
     finish_staged_upload,
     partial_upload_path,
     stage_upload,
 )
+from runner.plugin.pypsa_app_snapshot.walk import save_state
+from runner.sitetier import tier_root
 from tests.support.git import mark_checkout
 from tests.support.networks import (
     add_network,
@@ -46,8 +49,6 @@ from tests.support.users import add_project
 from tests.support.workdir import add_live_run
 
 if TYPE_CHECKING:
-    from pathlib import Path
-
     from sqlalchemy.orm import Session
 
     from pypsa_app.backend.models import Project
@@ -383,3 +384,20 @@ def test_an_upload_finishing_during_the_scan_is_not_stale(
 
     assert listing.stale == []
     assert [u.upload_id for u in listing.uploads] == [upload_id]
+
+
+def test_a_record_whose_lazy_source_is_ahead_of_its_walk_row_is_no_orphan(
+    env,
+) -> None:
+    db, project, root = env
+    record = add_network(project, rel="results/net.record")
+    new = "b" * 64
+    link = root / "results/net.nc"
+    link.symlink_to(Path(tier_root(str(store_dir()))) / "objects" / new[:2] / new)
+    # The materializer placed the new link, the walk row still names the old blob.
+    save_state(root, 1, {"results/net.nc": [1, 500, 7, "a" * 64]})
+
+    listing = scan(db, project, live=False)
+
+    assert listing.orphans == []
+    assert record in {e.path for e in listing.entries}

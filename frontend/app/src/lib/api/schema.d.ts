@@ -4168,10 +4168,30 @@ export interface components {
             api_failures?: components["schemas"]["ApiFailure"][];
             /** Client Errors */
             client_errors?: components["schemas"]["ClientError"][];
+            /** Client Warnings */
+            client_warnings?: components["schemas"]["ClientError"][];
+            environment?: components["schemas"]["FeedbackEnvironment"] | null;
             /** Snapshot */
             snapshot?: {
                 [key: string]: unknown;
             } | null;
+        };
+        /** FeedbackEnvironment */
+        FeedbackEnvironment: {
+            map?: components["schemas"]["FeedbackMap"] | null;
+            /** Network Id */
+            network_id: string | null;
+            /** Project Id */
+            project_id: string | null;
+            /** Recent Routes */
+            recent_routes?: string[];
+            /**
+             * Theme
+             * @enum {string}
+             */
+            theme: "light" | "dark";
+            viewport: components["schemas"]["FeedbackViewport"];
+            webgl: components["schemas"]["FeedbackWebgl"];
         };
         /**
          * FeedbackImage
@@ -4187,6 +4207,30 @@ export interface components {
             media_type: "image/png" | "image/jpeg";
             /** Name */
             name: string;
+        };
+        /**
+         * FeedbackMap
+         * @description An open map; `center` and `zoom` are null while it has no camera yet.
+         */
+        FeedbackMap: {
+            /** Center */
+            center?: [
+                number,
+                number
+            ] | null;
+            /** Layers */
+            layers: components["schemas"]["FeedbackMapLayer"][];
+            /** Zoom */
+            zoom?: number | null;
+        };
+        /** FeedbackMapLayer */
+        FeedbackMapLayer: {
+            /** Id */
+            id: string;
+            /** Type */
+            type: string;
+            /** Visible */
+            visible: boolean;
         };
         /**
          * FeedbackReport
@@ -4218,6 +4262,22 @@ export interface components {
             session_id?: string | null;
             /** User Agent */
             user_agent: string;
+        };
+        /** FeedbackViewport */
+        FeedbackViewport: {
+            /** Device Pixel Ratio */
+            device_pixel_ratio: number;
+            /** Height */
+            height: number;
+            /** Width */
+            width: number;
+        };
+        /** FeedbackWebgl */
+        FeedbackWebgl: {
+            /** Renderer */
+            renderer: string | null;
+            /** Webgl2 */
+            webgl2: boolean;
         };
         /** @enum {string} */
         FigureOrigin: "catalogue" | "asked" | "adjusted" | "added";

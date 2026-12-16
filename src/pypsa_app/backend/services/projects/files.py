@@ -114,8 +114,7 @@ def _states(
     if hub.is_file() or is_lazy_link(hub):
         if fetch:
             hub = resolve_workdir_file(project, path)
-        size = visible_stat(project, path, hub, walk_entries)[0]
-        return [FileState(path, "present", size=size)]
+        return [_present(project, path, hub, walk_entries)]
     if file_only or not hub.is_dir():
         return [FileState(path, "missing")]
     listed = walk_visible(project, path, fetch=fetch)
@@ -123,15 +122,19 @@ def _states(
         return [FileState(path, "present")]
     out = []
     for rel, target in listed:
-        child = posixpath.join(path, rel)
-        out.append(
-            FileState(
-                child,
-                "present",
-                size=visible_stat(project, child, target, walk_entries)[0],
-            )
-        )
+        out.append(_present(project, posixpath.join(path, rel), target, walk_entries))
     return out
+
+
+def _present(
+    project: Project, path: str, target: Path, walk_entries: WalkEntries | None
+) -> FileState:
+    """`present` with its size, `missing` for a lazy link ahead of its walk row."""
+    try:
+        size = visible_stat(project, path, target, walk_entries)[0]
+    except FileNotFoundError:
+        return FileState(path, "missing")
+    return FileState(path, "present", size=size)
 
 
 def _all_live(states: list[FileState], run_id: str) -> list[FileState]:

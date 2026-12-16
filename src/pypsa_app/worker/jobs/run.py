@@ -47,6 +47,7 @@ from pypsa_app.backend.models import (
     Run,
     RunStatus,
     StorePublishRequest,
+    StudyRun,
 )
 from pypsa_app.backend.services.configs.fold import render_yaml
 from pypsa_app.backend.services.configs.resolve import revision_overlay
@@ -81,6 +82,7 @@ from pypsa_app.backend.services.runs.status import (
     transition,
 )
 from pypsa_app.backend.services.runs.tokens import mint_run_token
+from pypsa_app.backend.services.store.verify_evidence import Evidence, workdir_evidence
 from pypsa_app.backend.settings import settings
 from pypsa_app.backend.workdir.paths import (
     exclude_app_dir,
@@ -981,6 +983,31 @@ def _convert_outputs(spec: RunSpec) -> None:
         )
 
 
+def _workdir_evidence(spec: RunSpec) -> Evidence | None:
+    """The verify evidence of a study run that wrote into the hub workdir, None for
+    a run that is not a study run or when reading the workdir fails.
+
+    Taken while the run job still holds the project, so no later run's files stand
+    in for this one's.
+    """
+    try:
+        # Detached before hashing: no connection is held while networks are read.
+        with new_session() as db:
+            study_run = db.get(StudyRun, spec.run_id)
+            run = db.get(Run, spec.run_id)
+            if study_run is None or run is None:
+                return None
+            project = run.project
+            verify = list(study_run.verify or [])
+            db.expunge_all()
+        return workdir_evidence(project, verify)
+    except Exception:
+        logger.warning(
+            "Recording verify evidence for run %s failed", spec.run_id, exc_info=True
+        )
+        return None
+
+
 async def _deliver_proposal(
     spec: RunSpec, backend: ComputeBackend
 ) -> ProposalState | Literal["held"]:
@@ -1017,19 +1044,32 @@ async def finalize(
 
     Whenever `outcome.settle_outputs` is set the run stays RUNNING while its outputs
     settle: a store-mode run delivers its site's proposal, any other converts the
-    networks in the hub workdir.
+    networks in the hub workdir and, as a completed study run, records the verify
+    evidence it left there.
     """
     proposal: ProposalState | Literal["held"] | None = None
     if outcome.settle_outputs and spec.store_mode:
         proposal = await _deliver_proposal(spec, backend)
     elif outcome.settle_outputs:
         await asyncio.to_thread(_convert_outputs, spec)
+    evidence: Evidence | None = None
+    if (
+        outcome.settle_outputs
+        and not spec.store_mode
+        and outcome.status is RunStatus.COMPLETED
+    ):
+        evidence = await asyncio.to_thread(_workdir_evidence, spec)
 
     with stop_deferred():
         with new_session() as db:
             run = db.get(Run, spec.run_id)
             if run is None:
                 return None
+            if (
+                evidence is not None
+                and (study_run := db.get(StudyRun, spec.run_id)) is not None
+            ):
+                study_run.verify_evidence = evidence
             won = transition(
                 db,
                 spec.run_id,

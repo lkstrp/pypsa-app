@@ -1,10 +1,11 @@
 /** The data card's model: what kind a workdir path is and what state its file is in. */
-import { useMemo } from "react"
-import { useQueries } from "@tanstack/react-query"
+import { useEffect, useMemo, useRef } from "react"
+import { useQueries, useQueryClient } from "@tanstack/react-query"
 import {
   gated,
   useProjectNetworks,
   projectFilesQuery,
+  projectKeys,
   workdirPollInterval,
 } from "@/lib/api/queries"
 import { ApiError, isNotFound } from "@/lib/api/errors"
@@ -78,19 +79,34 @@ function stateOf(
 }
 
 /** The cards' data for `paths`: one shared directory query per distinct directory.
- * A path's producer is the job in `jobs` that lists it among its outputs. */
+ * A path's producer is the job in `jobs` that lists it among its outputs. `published` is the
+ * run's flag, false while its snapshot is not yet the project's version. */
 export function useDataFiles(
   projectId: string | undefined,
   paths: string[],
-  opts: { jobs: RunJob[]; live: boolean; runId: string },
+  opts: { jobs: RunJob[]; live: boolean; published?: boolean | null; runId: string },
 ): DataFile[] {
-  const { jobs, live, runId } = opts
+  const { jobs, live, published, runId } = opts
   const at = `run:${runId}`
   const producerOf = useMemo(() => {
     const map = new Map<string, RunJob>()
     for (const j of jobs) for (const path of j.outputs ?? []) map.set(path, j)
     return map
   }, [jobs])
+  // Polling stops at terminal, but the settled listing may differ (source, files): reread it
+  // once, and again when a terminal run's pending publication lands.
+  const queryClient = useQueryClient()
+  const wasLive = useRef(live)
+  const wasUnpublished = useRef(published === false)
+  useEffect(() => {
+    const ended = wasLive.current && !live
+    const landed = wasUnpublished.current && published === true
+    if ((ended || landed) && projectId) {
+      void queryClient.invalidateQueries({ queryKey: projectKeys.workdirRoot(projectId) })
+    }
+    wasLive.current = live
+    wasUnpublished.current = published === false
+  }, [live, published, projectId, queryClient])
   const { data: listing } = useProjectNetworks(projectId)
   const networkPaths = useMemo(
     () => new Set((listing?.data ?? []).filter((n) => n.state === "ready").map((n) => n.path)),
@@ -110,10 +126,15 @@ export function useDataFiles(
   })
   const entries = new Map<string, WorkdirEntry>()
   const goneDirs = new Set(dirs.filter((_, i) => isVersionGone(listings[i]?.error)))
-  for (const q of listings) for (const e of q.data?.entries ?? []) entries.set(e.path, e)
-  // A live run's current files are its own output, so only a settled run is marked.
+  // A dropped version overrides whatever the cache still holds for its directory.
+  listings.forEach((q, i) => {
+    if (goneDirs.has(dirs[i])) return
+    for (const e of q.data?.entries ?? []) entries.set(e.path, e)
+  })
+  // A live run's current files are its own output, so only a settled run is marked. A gone
+  // directory's cached listing still names its old source, which no longer holds.
   const currentDirs = new Set(
-    live ? [] : dirs.filter((_, i) => listings[i]?.data?.source === "current"),
+    live ? [] : dirs.filter((d, i) => !goneDirs.has(d) && listings[i]?.data?.source === "current"),
   )
 
   return paths.map((path) => {
