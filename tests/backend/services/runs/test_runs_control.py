@@ -652,3 +652,21 @@ async def test_delete_run_skips_a_retired_backend(db: Session) -> None:
     )
 
     assert db.get(Run, run_id) is None
+
+
+async def test_delete_run_refuses_when_the_backends_file_is_malformed(
+    db: Session,
+) -> None:
+    def _malformed(_row: ComputeBackendRow) -> FakeComputeBackend:
+        raise ValueError("backends file: malformed entry")
+
+    resolve.resolver.install(_malformed)
+    run = _local_run(db)
+    run_id = run.id
+
+    with pytest.raises(UnavailableError):
+        await control.delete_run(
+            db, editor_access(run.project), run, add_task=lambda *_a, **_k: None
+        )
+
+    assert db.get(Run, run_id) is not None
