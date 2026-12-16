@@ -225,9 +225,23 @@ def test_a_wrong_part_raises_and_only_it_is_deleted(bucket: Bucket) -> None:
 def test_a_part_of_the_wrong_size_raises(bucket: Bucket) -> None:
     part = Part(sha(b"aaaa"), 3)
     bucket.put_bytes(f"objects/{part.hash}", b"aaaa")
-    with pytest.raises(BlobCorruptError):
+    with pytest.raises(BlobCorruptError) as caught:
         list(bucket.iter_part(part))
-    assert bucket.head(part.hash) is None
+    assert caught.value.key is None
+    assert bucket.head(part.hash) == 4
+
+
+def test_a_hash_valid_part_survives_a_wrong_recorded_size(bucket: Bucket) -> None:
+    good = put_chunked(bucket, [b"aaaa", b"bb"])
+    other = sha(b"aaaa" + b"cc")
+    bucket.put_bytes(f"objects/{sha(b'cc')}", b"cc")
+    bucket.write_chunk_list(
+        other, ChunkList(6, 4, (Part(sha(b"aaaa"), 3), Part(sha(b"cc"), 3)))
+    )
+    with pytest.raises(BlobCorruptError):
+        list(bucket.iter_blob(other))
+    assert bucket.head(sha(b"aaaa")) == 4
+    assert b"".join(bucket.iter_blob(good)) == b"aaaabb"
 
 
 def test_correct_parts_under_a_wrong_chunk_list_fail_the_whole_check(

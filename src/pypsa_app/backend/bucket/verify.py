@@ -22,9 +22,11 @@ def verify_stream(
 ) -> Iterator[bytes]:
     """Yield `pieces`, then check their sha256 (and size, if given).
 
-    Raises `BlobCorruptError` for `digest` (carrying `key`, the bucket key proven
-    bad) on a mismatch. With `hold_last` the final piece is withheld until the
-    check passes, so a consumer never receives a complete wrong stream.
+    Raises `BlobCorruptError` for `digest` on a mismatch. Only a hash mismatch
+    carries `key`, the bucket key proven bad: bytes that hash right are good
+    content, and a size disagreeing with them is wrong metadata about them. With
+    `hold_last` the final piece is withheld until the check passes, so a
+    consumer never receives a complete wrong stream.
     """
     hasher = hashlib.sha256()
     size = 0
@@ -38,10 +40,12 @@ def verify_stream(
             pending = piece
         else:
             yield piece
-    got = hasher.hexdigest()
-    if got != expect_hash or (expect_size is not None and size != expect_size):
+    if hasher.hexdigest() != expect_hash:
         msg = f"Stored bytes of blob {digest} do not match {expect_hash}"
         raise BlobCorruptError(msg, digest, key=key)
+    if expect_size is not None and size != expect_size:
+        msg = f"Blob {digest} records {expect_size} bytes for {expect_hash}, not {size}"
+        raise BlobCorruptError(msg, digest)
     if pending is not None:
         yield pending
 

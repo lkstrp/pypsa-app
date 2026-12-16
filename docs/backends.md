@@ -355,7 +355,8 @@ the api instead of redirecting. Each URL signs `x-amz-checksum-sha256`, so the P
 header with the base64 of the raw sha256 digest. The header is defence only: Garage ≥ 1.0 and AWS
 S3 refuse a body that does not hash to its name, but some providers (Hetzner) store any body. So
 every hub read verifies, and the hub deletes an object or part that its own reads prove bad, so the
-next upload replaces it. `complete` hashes each part as it re-reads it and, on a bad part, deletes it
+next upload replaces it. A part that hashes right is never deleted, even when a chunk list
+records another size for it. `complete` hashes each part as it re-reads it and, on a bad part, deletes it
 and answers `409` with code `blob_corrupt` and the part index; the clients retry the upload once,
 re-sending only the missing parts. Clients of `/objects` verify what they read: the target of a `307` is
 unverified, and a chunked stream ends short of its `Content-Length` on a mismatch.
