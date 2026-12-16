@@ -81,10 +81,10 @@ legend card say "showing <nearest>" while that layer is selected.
 ## Map documents
 
 A project's maps are stored documents: each has a name, is shared with everyone in the project and
-is listed under **Maps** in the sidebar. Opening one opens it in a Map tab; the tab title carries
+is listed under **Maps** in the Library flyout. Opening one opens it in a Map tab; the tab title carries
 the map's name.
 
-The **+** on the Maps header creates "Untitled map" and opens it with the name ready to edit
+The **+** on the Maps section of the Library creates "Untitled map" and opens it with the name ready to edit
 (Enter or leaving the field saves, Escape cancels). Names may repeat. A map's row menu has
 Rename, Duplicate (named "<name> copy") and Delete, which asks first. With no maps the section
 shows "No maps yet · Create map". An empty map shows an **Add a layer** button in its centre.
@@ -94,8 +94,8 @@ maps; viewers can open and look at them.
 
 ### The Layers pane
 
-While a Map tab is active, the sidebar shows a Layers pane below the explorer, with its own
-scrolling and a draggable divider. Rows are listed top-first, each with a type icon and the layer
+While a Map tab is active, its **Layers** button opens a drawer inside the map pane, with its own
+scrolling. Rows are listed top-first, each with a type icon and the layer
 name. Editors also get an eye to hide or show it and, on hover, a grip to reorder and a **...** menu
 with Rename, Duplicate, Mark as seen or Repair, and Remove; viewers get read-only rows. A hidden
 layer is muted.

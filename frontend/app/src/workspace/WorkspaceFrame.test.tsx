@@ -215,6 +215,19 @@ const press = (altKey = false) =>
   })
 
 describe("WorkspaceFrame", () => {
+  it("shows the empty-stage content instead of the filling chat when one is supplied", async () => {
+    renderApp(
+      <WorkspaceFrame chat={({ fill }) => <ChatStub fill={fill} />} hasEmpty>
+        <Stage empty={<div>home here</div>} />
+      </WorkspaceFrame>,
+      { route: "/projects/A", stub: fetchStub },
+    )
+
+    const home = await screen.findByText("home here")
+    expect(home).toBeVisible()
+    expect(home.closest("[data-empty-stage]")).toBeInTheDocument()
+  })
+
   it("fills the frame with the chat when no project is active at all", async () => {
     useLayoutStore.setState({ projects: {}, activeProjectId: null })
     renderFrame()

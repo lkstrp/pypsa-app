@@ -1,9 +1,4 @@
-/**
- * The "Send feedback" dialog, reached from the sidebar footer when the server
- * names a feedback sink. Assembles its own context (route, browser, the active
- * chat session), takes up to three screenshots, and posts to /api/v1/feedback,
- * which relays to the console. Nothing leaves before Send.
- */
+/** The Send feedback dialog, reached from the rail when the server names a feedback sink. */
 import {
   useRef,
   useState,

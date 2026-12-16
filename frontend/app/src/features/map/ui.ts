@@ -1,7 +1,4 @@
-/**
- * Sheet, legend card and picker state of a map, keyed by map id so the sidebar view and the tab
- * share it. The selected layer is the map's one selection in tab scratch (`use-map-layers`).
- */
+/** Sheet, legend card and picker state of a map, keyed by map id so the Layers drawer and the tab share it. */
 import { createContext, useEffect } from "react"
 import { create } from "zustand"
 
@@ -13,12 +10,14 @@ export type MapPicker =
 
 interface MapUiState {
   sheet: boolean
+  /** Whether the Layers drawer is open in the map tab. */
+  drawer: boolean
   /** Whether the canvas legend card is expanded. */
   legend: boolean
   picker: MapPicker
 }
 
-const IDLE: MapUiState = { sheet: false, legend: true, picker: null }
+const IDLE: MapUiState = { sheet: false, drawer: false, legend: true, picker: null }
 
 export const useMapUiStore = create<{
   byMap: Record<string, MapUiState>
@@ -82,6 +81,7 @@ export function useMapUi(mapId: string) {
   return {
     ...state,
     setSheet: (sheet: boolean) => patch(mapId, { sheet }),
+    setDrawer: (drawer: boolean) => patch(mapId, { drawer }),
     setLegend: (legend: boolean) => patch(mapId, { legend }),
     openPicker: (picker: Exclude<MapPicker, null>) => patch(mapId, { picker }),
     closePicker: () => patch(mapId, { picker: null }),

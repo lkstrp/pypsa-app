@@ -17,27 +17,26 @@ Regenerate `src/lib/api/schema.d.ts` from the repo root with
 ## The shape of the app
 
 Almost every screen is an ordinary routed page inside `shell/AppShell.tsx`: a nav
-rail on the left, the routed page on the right. Networks, runs, projects, settings and admin
+rail on the left and a title bar above, the routed page in the middle. Networks, runs, projects, settings and admin
 are all just pages, declared in one route table in `src/App.tsx`.
 
 The exception is the workspace, the app's one tabbed surface, mounted under
 `/projects/:projectId/*`. There the shell reads:
 
 ```
-sidebar | editor | chat
+rail | stage (panes) | chat
 ```
 
-The sidebar with the project explorer belongs to the shell (`src/shell/`); `App.tsx` is the route table only. `workspace/WorkspaceFrame.tsx` owns the
+The rail, title bar (project switcher, command bar, undo and redo, On stage) and the Library and Activity flyouts belong to the shell (`src/shell/`); `App.tsx` is the route table only. `workspace/WorkspaceFrame.tsx` owns the
 editor and the chat as two resizable columns, and the chat column only exists where the agent is
 enabled. The one chat toggle lives top-right in the shell header, whether the chat is open or
 closed. `workspace/` remembers which
 columns are showing and how wide they sit, so a reload restores the frame the user left.
 
 `src/workspace/` is the engine of that surface; `src/shell/` is the chrome (`RootLayout`,
-`AppShell`, sidebar and explorer, project switcher, command palette, dialog host, shell store). Each
-pinnable kind declares an `explorer` entry on its `kind.ts`; the explorer, the palette's entity
-commands, the pins and the link index iterate `KINDS`, and `explorer-model.ts` is pure over the
-composed domain lists.
+`AppShell`, rail, title bar, flyouts, command bar, On stage, dialog host, shell store). Each
+library kind declares an `explorer` entry on its `kind.ts`; the library (`features/library`) and the command bar's entity
+commands iterate the kinds.
 
 **Tabs** are the artifacts worth editing side by side, and there are three kinds: `network`,
 `report` and `run`. Each kind is one `features/<kind>/kind.ts`, registered in the one table
@@ -62,7 +61,7 @@ explain most of the shell.
 |---|---|
 | `src/components/ui/` | Base UI primitives (Base UI + Tailwind), no domain knowledge |
 | `src/workspace/` | The one tabbed surface: kind table, layout store and codec (`layout/`), URL sync, stage of panes and pills (`stage/`), tab page |
-| `src/shell/` | App chrome: `RootLayout`, nav rail, sidebar and explorer, breadcrumb bar, project switcher, command palette, dialog host, shell store |
+| `src/shell/` | App chrome: `RootLayout`, rail, title bar, flyouts, project switcher, command bar, On stage, dialog host, shell store |
 | `src/components/` (root) | Widgets shared across features — list controls and rows, confirm dialog, error boundary |
 | `src/features/<domain>/` | One domain each: its pages, its panels, its dialogs |
 | `src/stores/` | Zustand stores and the hooks that read them. `auth.ts` is the session and capability source of truth |

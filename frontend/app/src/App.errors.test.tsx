@@ -9,7 +9,15 @@ import userEvent from "@testing-library/user-event"
 import { Suspense } from "react"
 import { useNavigate } from "react-router"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { LIST_META, ME, renderApp, stubFetch, VERSION, type FetchStub } from "@/test/query-harness"
+import {
+  LIST_META,
+  ME,
+  PROJECT,
+  renderApp,
+  stubFetch,
+  VERSION,
+  type FetchStub,
+} from "@/test/query-harness"
 import { AppRoutes } from "./App"
 import "@/test/jsdom-shims"
 
@@ -50,6 +58,8 @@ const setup = (entries: string[]) => {
   http.route("/api/v1/version/", VERSION)
   http.route("/api/v1/auth/me", ME)
   http.route("/api/v1/projects/", { data: [], meta: LIST_META })
+  // The title bar's project switcher reads the open project's name.
+  http.route("/api/v1/projects/p1", { ...PROJECT, id: "p1" })
 
   return renderApp(
     <>

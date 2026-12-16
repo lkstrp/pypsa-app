@@ -1,15 +1,17 @@
 import {
+  Activity,
   ArrowLeftToLine,
   ArrowRightToLine,
   Columns2,
   FileText,
   Folder,
   FolderOpen,
+  House,
+  Library,
   Map as MapIcon,
   MessageSquare,
   Monitor,
   Moon,
-  PanelLeft,
   PanelRight,
   Plus,
   Rows2,
@@ -22,10 +24,12 @@ import {
 import type { QueryClient } from "@tanstack/react-query"
 import type { ComponentType } from "react"
 import { createProjectReport } from "@/lib/api/queries"
+import { openHome } from "@/features/home"
 import { KEYS } from "@/lib/keys"
 import { openSettings, showDialog } from "@/stores/dialogs"
 import {
   descOf,
+  kindOf,
   focusedPane,
   isStageEmpty,
   openTab,
@@ -36,9 +40,10 @@ import {
   type TabDescriptor,
   type TabKind,
 } from "@/workspace"
-import type { Edge } from "@/workspace/layout/model"
+import { listPanes, type Edge, type SurfaceRef } from "@/workspace/layout/model"
 import { closeSurface } from "@/workspace/stage/close"
 import { resolveDrop } from "@/workspace/stage/resolve-drop"
+import { resolveSurface, type ResolvedSurface } from "@/workspace/stage/surface"
 import { useThemeStore } from "@/lib/theme"
 
 export interface CommandCtx {
@@ -56,18 +61,23 @@ export interface CommandCtx {
   canEditActiveProject?: boolean
   /** Pane the palette was opened for (a pane's plus); opens go there instead of the default pane. */
   paneId?: string
+  /** Open commands go beside the target pane instead of into it (Mod+Enter, Alt+click). */
+  beside?: boolean
   /** Route navigation, supplied by the palette (commands have no hook scope). */
   navigate: (to: string) => void
-  /** Expand or collapse the sidebar, supplied by the palette. */
-  toggleSidebar: () => void
   /** Make a chat session the project's active one, supplied by the palette. */
   selectSession: (projectId: string, sessionId: string) => void
   /** The app's client, supplied by the palette. */
   queryClient: QueryClient
 }
 
-/** Opens a surface, in the pane the palette is scoped to when it is. */
-const openFromPalette = (desc: TabDescriptor, paneId?: string) => openTab(desc, { paneId })
+/** Opens a surface: beside the target pane when asked, else in the pane the bar is scoped to, else the default target. */
+const openFromPalette = (desc: TabDescriptor, c: CommandCtx) => {
+  if (c.beside) useLayoutStore.getState().openBeside(desc)
+  else openTab(desc, { paneId: c.paneId })
+}
+
+const activeProject = () => useLayoutStore.getState().activeProjectId
 
 /** The focused pane and its active tab, which the Editor commands act on. */
 const focusedTab = () => {
@@ -105,12 +115,17 @@ const splitFocused = (edge: Edge) => {
   if (pane && tab) s.split(tab.ref, pane.id, edge)
 }
 
+/** Group of the open surfaces, listed first on an empty query. */
+export const ON_STAGE = "On stage"
+
 export interface Command {
   id: string
   label: string
   group: string
   icon?: ComponentType<{ className?: string }>
   shortcut?: string
+  /** The surface an On stage command activates; the bar shows its live name. */
+  surface?: ResolvedSurface
   /** Reads live layout-store state, so CommandPalette lists that state among its memo inputs. */
   enabled?: (ctx: CommandCtx) => boolean
   run: (ctx: CommandCtx) => void
@@ -155,11 +170,46 @@ export const commands: Command[] = [
       const projectId = useLayoutStore.getState().activeProjectId
       if (!projectId) return
       void createProjectReport(c.queryClient, projectId).then((report) => {
-        if (report) openFromPalette({ kind: "report", reportId: report.id, projectId }, c.paneId)
+        if (report) openFromPalette({ kind: "report", reportId: report.id, projectId }, c)
       })
     },
   },
 
+  {
+    id: "nav.home",
+    label: "Home",
+    group: "Navigation",
+    icon: House,
+    enabled: (c) => inWorkspace(c),
+    run: (c) => {
+      const projectId = activeProject()
+      if (!projectId) return
+      if (isStageEmpty(useLayoutStore.getState())) openHome(projectId)
+      else openFromPalette({ kind: "home", projectId }, c)
+    },
+  },
+  {
+    id: "nav.library",
+    label: "Library",
+    group: "Navigation",
+    icon: Library,
+    enabled: (c) => inWorkspace(c),
+    run: (c) => {
+      const projectId = activeProject()
+      if (projectId) openFromPalette({ kind: "library", projectId }, c)
+    },
+  },
+  {
+    id: "nav.activity",
+    label: "Activity",
+    group: "Navigation",
+    icon: Activity,
+    enabled: (c) => inWorkspace(c),
+    run: (c) => {
+      const projectId = activeProject()
+      if (projectId) openFromPalette({ kind: "activity", projectId }, c)
+    },
+  },
   {
     id: "nav.projects",
     label: "Projects",
@@ -249,14 +299,6 @@ export const commands: Command[] = [
     run: () => splitFocused("bottom"),
   },
   {
-    id: "panel.sidebar",
-    label: "Toggle sidebar",
-    group: "View",
-    icon: PanelLeft,
-    shortcut: KEYS.sidebar,
-    run: (c) => c.toggleSidebar(),
-  },
-  {
     id: "panel.chat",
     label: "Toggle chat",
     group: "View",
@@ -314,10 +356,40 @@ export function entityCommands(
         label: row.label,
         group: `Open ${kind.id}`,
         icon: kind.Icon,
-        run: (c) => openFromPalette(row.desc, c.paneId),
+        run: (c) => openFromPalette(row.desc, c),
       },
     ]
   })
+}
+
+/** Make an open surface active and its pane the target, as On stage and its commands do. */
+export function activateOnStage(paneId: string, ref: SurfaceRef) {
+  const s = useLayoutStore.getState()
+  s.activate(ref)
+  s.touchPane(paneId)
+  // Below md the chat may fill the frame, so bring the stage back for the pick to show.
+  s.showEditor()
+}
+
+/** One command per open surface, activating it and making its pane the target. */
+export function stageCommands(): Command[] {
+  const state = useLayoutStore.getState()
+  const projectId = state.activeProjectId
+  const present = projectId ? state.projects[projectId]?.history.present : undefined
+  if (!projectId || !present) return []
+  return listPanes(present).flatMap((pane) =>
+    pane.tabs.map((t): Command => {
+      const surface = resolveSurface(t.ref as SurfaceRef, projectId)
+      return {
+        id: `stage.${t.ref.kind}.${t.ref.id}`,
+        label: surface.token,
+        group: ON_STAGE,
+        surface,
+        icon: surface.desc ? (kindOf(surface.desc) as TabKind).Icon : undefined,
+        run: () => activateOnStage(pane.id, t.ref as SurfaceRef),
+      }
+    }),
+  )
 }
 
 export function projectCommands(projects: { id: string; name: string }[]): Command[] {
@@ -346,10 +418,10 @@ export function sessionCommands(
   }))
 }
 
-/** Static + dynamic commands the given context allows, grouped in declaration order. */
+/** The commands the given context allows, grouped, dynamic groups first. */
 export function groupedCommands(ctx: CommandCtx, dynamic: Command[] = []): [string, Command[]][] {
   const groups = new Map<string, Command[]>()
-  for (const cmd of [...commands, ...dynamic]) {
+  for (const cmd of [...dynamic, ...commands]) {
     if (cmd.enabled && !cmd.enabled(ctx)) continue
     const bucket = groups.get(cmd.group)
     if (bucket) bucket.push(cmd)

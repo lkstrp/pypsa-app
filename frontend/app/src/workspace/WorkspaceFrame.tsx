@@ -22,9 +22,9 @@ import { Spinner } from "@/components/ui/spinner"
 import { useIsMobile } from "@/hooks/use-mobile"
 import { isMac } from "@/lib/keys"
 import { toggleChat } from "./actions"
-import { useLayoutStore } from "./layout/store"
+import { isStageEmpty, useLayoutStore } from "./layout/store"
 import { TabWatchers } from "./TabWatchers"
-import { useChatFill } from "./use-chat-fill"
+import { useDeclareEmptyContent } from "./use-chat-fill"
 import { useChatShowing } from "./use-chat-showing"
 
 /** The split's key in the frame's per-surface sizes. */
@@ -32,13 +32,19 @@ const SURFACE = "workspace-split"
 
 export function WorkspaceFrame({
   chat,
+  hasEmpty = false,
   children,
 }: {
   /** Called with fill=true when the chat is the only column. */
   chat?: (opts: { fill: boolean }) => ReactNode
+  /** The stage shows its own content while empty, so the chat does not fill the frame. */
+  hasEmpty?: boolean
   children: ReactNode
 }) {
-  const chatFill = useChatFill()
+  // Tells the header toggle, the frame reads the prop so the first paint is right.
+  useDeclareEmptyContent(hasEmpty)
+  const stageEmpty = useLayoutStore(isStageEmpty)
+  const chatFill = stageEmpty && !hasEmpty
   const chatShowing = useChatShowing()
   const isMobile = useIsMobile()
   // Read once at mount, the group keeps its own layout afterwards.
@@ -46,9 +52,7 @@ export function WorkspaceFrame({
     () => useLayoutStore.getState().frame.sizes[SURFACE] as Layout | undefined,
   )
 
-  // mod+alt+B toggles the chat, mirroring VS Code. The sidebar owns mod+B. A
-  // no-op in the chat-fill state - the chat already fills the frame there. On
-  // mobile it swaps the mobile view, leaving the desktop preference alone.
+  // mod+alt+B toggles the chat, a no-op while the chat fills the frame.
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (!(isMac ? e.metaKey : e.ctrlKey) || e.shiftKey || !e.altKey) return
@@ -72,7 +76,7 @@ export function WorkspaceFrame({
       <TabWatchers />
       <ResizablePanelGroup
         orientation="horizontal"
-        className="min-h-0 flex-1"
+        className="min-h-0 flex-1 bg-ground p-(--stage-gap)"
         defaultLayout={layout}
         onLayoutChanged={(l) => {
           // A lone panel's 100% layout must not overwrite the saved split.
@@ -84,7 +88,12 @@ export function WorkspaceFrame({
             {children}
           </ResizablePanel>
         </Activity>
-        {split && <ResizableHandle key="handle" />}
+        {split && (
+          <ResizableHandle
+            key="handle"
+            className="w-(--stage-gap) bg-transparent hover:bg-transparent hover:after:bg-primary after:w-0.5"
+          />
+        )}
         {chat && (
           <Activity key="chat" mode={chatVisible ? "visible" : "hidden"}>
             {/* The chat pane brings its own scroller, so the panel's wrapper must not scroll.
@@ -94,7 +103,7 @@ export function WorkspaceFrame({
               defaultSize="50%"
               minSize="220px"
               collapsible
-              className="overflow-hidden!"
+              className="overflow-hidden! bg-ground"
             >
               <Suspense fallback={<Spinner />}>{chat({ fill: !split })}</Suspense>
             </ResizablePanel>

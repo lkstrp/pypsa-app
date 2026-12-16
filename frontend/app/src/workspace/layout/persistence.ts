@@ -12,10 +12,12 @@ import type { TabState } from "../types"
 import {
   EMPTY_LAYOUT,
   MAX_PANES,
+  RECENT_CAP,
   listPanes,
   normalize,
   type Layout,
   type Node,
+  type SurfaceRef,
   type Tab,
 } from "./model"
 
@@ -23,6 +25,8 @@ import {
 export interface StoredProject {
   layout: Layout
   viewState: Record<string, TabState>
+  /** Recently opened surfaces, newest first. */
+  recent: SurfaceRef[]
 }
 
 const isString = (v: unknown): v is string => typeof v === "string" && v !== ""
@@ -129,9 +133,24 @@ export function parseFrame(raw: unknown): Pick<FrameState, "chat" | "sizes"> {
   }
 }
 
+function parseRecent(raw: unknown): SurfaceRef[] {
+  if (!Array.isArray(raw)) return []
+  const out: SurfaceRef[] = []
+  for (const r of raw) {
+    if (isRecord(r) && isString(r.kind) && typeof r.id === "string") {
+      out.push({ kind: r.kind, id: r.id })
+    }
+  }
+  return out.slice(0, RECENT_CAP)
+}
+
 export function parseStoredProject(raw: unknown, projectId: string): StoredProject {
   const p = isRecord(raw) ? raw : {}
-  return { layout: parseStoredLayout(p.layout), viewState: parseViewState(p.viewState, projectId) }
+  return {
+    layout: parseStoredLayout(p.layout),
+    viewState: parseViewState(p.viewState, projectId),
+    recent: parseRecent(p.recent),
+  }
 }
 
 export function parseStoredWorkspace(raw: unknown): {

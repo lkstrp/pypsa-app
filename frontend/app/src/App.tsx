@@ -14,6 +14,7 @@ import { queryClient } from "@/lib/api/query-client"
 
 const ProjectsListPage = lazy(() => import("@/features/projects/ProjectsListPage"))
 const WorkspaceShell = lazy(() => import("@/workspace/WorkspaceShell"))
+const HomeSurface = lazy(() => import("@/features/home").then((m) => ({ default: m.HomeSurface })))
 const ProjectAssistantPanel = lazy(() => import("@/features/assistant/ProjectAssistantPanel"))
 const AdminPage = lazy(() => import("@/features/admin/AdminPage"))
 const Landing = lazy(() => import("@/features/assistant/Landing"))
@@ -44,6 +45,7 @@ export function AppRoutes() {
                 chat={(projectId, { fill }) => (
                   <ProjectAssistantPanel projectId={projectId} fill={fill} />
                 )}
+                empty={(projectId) => <HomeSurface projectId={projectId} />}
               />
             }
           />

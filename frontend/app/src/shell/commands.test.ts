@@ -6,7 +6,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { stubFetch, testQueryClient, type FetchStub } from "@/test/query-harness"
-import { DEFAULT_FRAME, useLayoutStore } from "@/workspace"
+import { DEFAULT_FRAME, focusedPane, useLayoutStore } from "@/workspace"
 import { resetLayoutStore, stageKeys } from "@/workspace/layout/test-support"
 import { listPanes } from "@/workspace/layout/model"
 import { activeSlice } from "@/workspace/layout/store"
@@ -18,14 +18,13 @@ import {
   sessionCommands,
   type CommandCtx,
 } from "./commands"
-import { EXPLORER_KINDS } from "./explorer-model"
+import { LIBRARY_KINDS } from "@/features/library"
 
-const explorerKind = (id: string) => EXPLORER_KINDS.find((k) => k.id === id)!
+const explorerKind = (id: string) => LIBRARY_KINDS.find((k) => k.id === id)!
 
 const ids = (groups: [string, { id: string }[]][]) =>
   groups.flatMap(([, cs]) => cs.map((c) => c.id))
 const navigate = () => {}
-const toggleSidebar = () => {}
 /** Every gate open, so a command missing from this list is one that is gated. */
 const FULL: CommandCtx = {
   networkPath: "networks/n1.record",
@@ -34,7 +33,6 @@ const FULL: CommandCtx = {
   inWorkspace: true,
   localFiles: true,
   navigate,
-  toggleSidebar,
   selectSession: () => {},
   queryClient: testQueryClient(),
 }
@@ -101,21 +99,27 @@ describe("groupedCommands", () => {
     }
   })
 
-  it("offers the sidebar toggle off the workspace route too", () => {
-    expect(ids(groupedCommands({ ...FULL, inWorkspace: false }))).toContain("panel.sidebar")
-  })
-
-  it("runs the host's toggleSidebar from the sidebar command", () => {
-    const toggle = vi.fn()
-    commands.find((c) => c.id === "panel.sidebar")!.run({ ...FULL, toggleSidebar: toggle })
-    expect(toggle).toHaveBeenCalledOnce()
-  })
-
-  it("offers the sidebar toggle labeled for the expanding sidebar", () => {
-    const sidebar = commands.find((c) => c.id === "panel.sidebar")
-    expect(sidebar?.label).toBe("Toggle sidebar")
+  it("offers no sidebar or explorer toggle", () => {
+    expect(commands.find((c) => c.id === "panel.sidebar")).toBeUndefined()
     expect(commands.find((c) => c.id === "panel.explorer")).toBeUndefined()
-    expect(commands.some((c) => c.label === "Toggle explorer")).toBe(false)
+    expect(commands.some((c) => /sidebar|explorer/i.test(c.label))).toBe(false)
+  })
+
+  it("sends no text to the assistant; only the chat toggle addresses it", () => {
+    const addressing = commands.filter((c) => /assistant|ask|prompt/i.test(`${c.id} ${c.label}`))
+    expect(addressing).toEqual([])
+  })
+
+  it("offers Home, Library and Activity in a workspace only", () => {
+    const names = ["nav.home", "nav.library", "nav.activity"]
+    expect(ids(groupedCommands(FULL))).toEqual(expect.arrayContaining(names))
+    const outside = ids(groupedCommands({ ...FULL, inWorkspace: false }))
+    for (const id of names) expect(outside).not.toContain(id)
+  })
+
+  it("lists dynamic groups before the static ones", () => {
+    const dynamic = [{ id: "x", label: "X", group: "Open x", run: () => {} }]
+    expect(groupedCommands(FULL, dynamic)[0][0]).toBe("Open x")
   })
 
   it("offers no runs pane toggle", () => {
@@ -127,7 +131,6 @@ describe("groupedCommands", () => {
     useLayoutStore.getState().open({ kind: "network", path: "n1", projectId: "p1" })
 
     const all = ids(groupedCommands(FULL))
-    expect(all).toContain("panel.sidebar")
     expect(all).toContain("panel.chat")
     expect(all).not.toContain("panel.outline")
     expect(all).not.toContain("panel.inspector")
@@ -138,7 +141,6 @@ describe("groupedCommands", () => {
 
     const all = ids(groupedCommands(FULL))
     expect(all).not.toContain("panel.chat")
-    expect(all).toContain("panel.sidebar")
   })
 
   it("hides the chat toggle with no active project", () => {
@@ -146,7 +148,6 @@ describe("groupedCommands", () => {
 
     const all = ids(groupedCommands(FULL))
     expect(all).not.toContain("panel.chat")
-    expect(all).toContain("panel.sidebar")
   })
 
   it("appends dynamic commands into their group", () => {
@@ -174,7 +175,6 @@ describe("create.report", () => {
     const routes: string[] = []
     create.run({
       navigate: (to) => routes.push(to),
-      toggleSidebar,
       selectSession: () => {},
       queryClient,
       ...ctx,
@@ -270,6 +270,36 @@ describe("dynamic command builders", () => {
     cmd.run({ ...FULL, paneId: "p2" })
     const panes = listPanes(activeSlice(useLayoutStore.getState())!.history.present)
     expect(panes.find((p) => p.id === "p2")?.tabs.map((t) => t.ref.id)).toContain("n1")
+  })
+
+  const home = () => commands.find((c) => c.id === "nav.home")!
+  const twoPanes = () => {
+    resetLayoutStore()
+    useLayoutStore.getState().setActiveProject("p1")
+    useLayoutStore.getState().open({ kind: "report", reportId: "r1", projectId: "p1" })
+    useLayoutStore.getState().split({ kind: "map", id: "m1" }, "p1", "right")
+  }
+  const paneOfHome = () =>
+    listPanes(activeSlice(useLayoutStore.getState())!.history.present).find((p) =>
+      p.tabs.some((t) => t.ref.kind === "home"),
+    )
+
+  it("opens Home into the pane the palette is scoped to", () => {
+    twoPanes()
+    expect(focusedPane(useLayoutStore.getState())?.id).not.toBe("p1")
+    home().run({ ...FULL, paneId: "p1" })
+    expect(paneOfHome()?.id).toBe("p1")
+  })
+
+  it("opens Home beside the target pane with the beside modifier", () => {
+    twoPanes()
+    const before = listPanes(activeSlice(useLayoutStore.getState())!.history.present).map(
+      (p) => p.id,
+    )
+    home().run({ ...FULL, beside: true })
+    const pane = paneOfHome()
+    expect(pane).toBeDefined()
+    expect(before).not.toContain(pane!.id)
   })
 
   it("opens one project per entry at its workspace route", () => {

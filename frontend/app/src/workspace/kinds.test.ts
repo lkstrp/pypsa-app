@@ -68,6 +68,27 @@ const SAMPLES: Record<keyof typeof KINDS, Sample> = {
     entities: ["rep1"],
     idKind: true,
   },
+  activity: {
+    desc: { kind: "activity", projectId: "p1" },
+    id: "",
+    entities: [{ kind: "activity", projectId: "p1" }],
+    idKind: false,
+    singleton: true,
+  },
+  home: {
+    desc: { kind: "home", projectId: "p1" },
+    id: "",
+    entities: [{ kind: "home", projectId: "p1" }],
+    idKind: false,
+    singleton: true,
+  },
+  library: {
+    desc: { kind: "library", projectId: "p1" },
+    id: "",
+    entities: [{ kind: "library", projectId: "p1" }],
+    idKind: false,
+    singleton: true,
+  },
   run: {
     desc: { kind: "run", runId: "r1", projectId: "p1" },
     id: "r1",
@@ -163,6 +184,10 @@ describe.each(kinds)("kind %s", (id, kind) => {
 
   it.skipIf(sample.singleton)("rejects an empty id", () => {
     expect(kind.decodeId("", "p1")).toBeNull()
+  })
+
+  it.skipIf(!sample.singleton)("rejects any id", () => {
+    expect(kind.decodeId("x", "p1")).toBeNull()
   })
 
   describe("persistence", () => {
@@ -430,15 +455,11 @@ describe("explorer contract", () => {
 
   describe("reports", () => {
     const { explorer } = KINDS.report
-    it("describes a row with its network links and count", () => {
+    it("describes a row with its network count", () => {
       const row = explorer.rowOf(report, "p1")
       expect(row).toMatchObject({
         desc: { kind: "report", reportId: "rep1", projectId: "p1" },
         label: "Plan",
-        links: [
-          { kind: "network", id: "a.nc" },
-          { kind: "network", id: "b.nc" },
-        ],
       })
       expect(row.trailing).toMatchObject({
         props: { "aria-label": "2 networks" },
@@ -495,7 +516,6 @@ describe("explorer contract", () => {
         minor: false,
         status: undefined,
         note: undefined,
-        links: [{ kind: "run", id: "r9" }],
       })
       expect(explorer.rowOf(net({ path: "x.nc", state: "converting" }), "p1")).toMatchObject({
         group: "folder:",
@@ -503,7 +523,6 @@ describe("explorer contract", () => {
         title: "x.nc",
         status: "running",
         note: "Converting…",
-        links: [],
       })
       expect(explorer.rowOf(net({ run_id: "r9", path: "other/base.nc" }), "p1")).toMatchObject({
         group: "run:r9",
@@ -547,7 +566,6 @@ describe("explorer contract", () => {
         desc: { kind: "run", runId: "r1", projectId: "p1" },
         label: "test.yaml",
         status: "running",
-        links: [],
       })
       expect(explorer.rowOf(listedRun("FAILED"), "p1").status).toBe("failed")
       expect(explorer.rowOf(listedRun("QUEUED"), "p1").status).toBe("queued")

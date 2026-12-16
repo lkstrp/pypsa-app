@@ -25,6 +25,8 @@ export function MapStage({
   onViewport,
   onShowInTables = noop,
   onShowSheet,
+  drawer,
+  onToggleDrawer,
   legendCard,
   emptyState,
 }: {
@@ -38,6 +40,9 @@ export function MapStage({
   onShowInTables?(layerId: string, component: string, row: string): void
   /** Opens the properties sheet; the palette shows its button only while this is given. */
   onShowSheet?(): void
+  /** Whether the Layers drawer is open, and its toggle on the palette. */
+  drawer?: boolean
+  onToggleDrawer?(): void
   /** The active layer's legend card, for a type without its own `Legend`. */
   legendCard?: ReactNode
   /** Shown over the canvas when the map is empty; the basemap controls stay. */
@@ -137,6 +142,8 @@ export function MapStage({
             )}
             <div data-map-chrome className="pointer-events-auto">
               <LayersPalette
+                drawer={drawer}
+                onToggleDrawer={onToggleDrawer}
                 onShowSheet={onShowSheet}
                 onFit={empty ? undefined : () => handle.current?.fit()}
                 mode={selection.mode}

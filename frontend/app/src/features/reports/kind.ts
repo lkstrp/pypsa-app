@@ -53,7 +53,6 @@ export const REPORT_KIND = {
       desc: { kind: "report", reportId: r.id, projectId },
       label: r.name,
       icon: createElement(FileText, { className: "size-3.5 shrink-0 text-muted-foreground" }),
-      links: r.network_paths.map((path) => ({ kind: "network" as const, id: path })),
       trailing:
         r.network_paths.length > 0
           ? createElement(

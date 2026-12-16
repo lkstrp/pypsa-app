@@ -1,9 +1,12 @@
 import { act, fireEvent, screen, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
-import { beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { renderApp, stubFetch, type FetchStub } from "@/test/query-harness"
 import { useShellStore } from "@/shell/store"
 import { activeSlice, useLayoutStore } from "../layout/store"
+import { toggleChat } from "../actions"
+import { useDeclareEmptyContent } from "../use-chat-fill"
+import { beginPicking } from "./picking"
 import { resetLayoutStore } from "../layout/test-support"
 import type { Layout, Pane, SurfaceRef, Tab } from "../layout/model"
 import type { StripMetrics } from "./use-strip-metrics"
@@ -28,6 +31,30 @@ vi.mock("@/components/ui/resizable", async (original) => {
     ResizablePanelGroup: (props: Parameters<typeof actual.ResizablePanelGroup>[0]) => {
       groups.props.push(props as never)
       return <actual.ResizablePanelGroup {...props} />
+    },
+  }
+})
+
+// Capture the one drop monitor so a library entry drop can be simulated; jsdom has no pointer drag.
+const monitors = vi.hoisted(() => ({
+  configs: [] as {
+    canMonitor?: (a: never) => boolean
+    onDrop?: (a: never) => void
+  }[],
+  targets: [] as { element: Element; canDrop?: (a: never) => boolean }[],
+}))
+vi.mock("@atlaskit/pragmatic-drag-and-drop/element/adapter", async (original) => {
+  const actual =
+    await original<typeof import("@atlaskit/pragmatic-drag-and-drop/element/adapter")>()
+  return {
+    ...actual,
+    monitorForElements: (config: (typeof monitors.configs)[number]) => {
+      monitors.configs.push(config)
+      return actual.monitorForElements(config as never)
+    },
+    dropTargetForElements: (config: (typeof monitors.targets)[number]) => {
+      monitors.targets.push(config)
+      return actual.dropTargetForElements(config as never)
     },
   }
 })
@@ -64,7 +91,7 @@ const renderStage = () => renderApp(<Stage />, { stub: http })
 
 beforeEach(() => {
   http = stubFetch()
-  for (const id of ["r1", "r2", "r3"])
+  for (const id of ["r1", "r2", "r3", "r4", "r5"])
     http.route(`/api/v1/reports/${id}`, () => ({ id, name: `Report ${id}`, project_id: "A" }))
   http.route("/api/v1/maps/m1", () => ({
     id: "m1",
@@ -179,6 +206,34 @@ describe("placeholder", () => {
   })
 })
 
+describe("small screen", () => {
+  const setWidth = (w: number) =>
+    Object.defineProperty(window, "innerWidth", { value: w, configurable: true, writable: true })
+  afterEach(() => setWidth(1024))
+
+  it("shows only the target pane and follows an activation in another pane", async () => {
+    setWidth(500)
+    stage(two(pane("p1", [tab(report("r1"))]), pane("p2", [tab(report("r2"))])))
+    renderStage()
+    await screen.findAllByRole("tab")
+    expect(document.querySelectorAll("[data-pane]")).toHaveLength(1)
+    expect(document.querySelector("[data-pane=p1]")).not.toBeNull()
+    expect(document.querySelector("[data-gap]")).toBeNull()
+    act(() => useLayoutStore.getState().activate(report("r2")))
+    await screen.findByRole("tab", { name: /Report r2/ })
+    expect(document.querySelectorAll("[data-pane]")).toHaveLength(1)
+    expect(document.querySelector("[data-pane=p2]")).not.toBeNull()
+  })
+
+  it("shows every pane on a wide screen", async () => {
+    stage(two(pane("p1", [tab(report("r1"))]), pane("p2", [tab(report("r2"))])))
+    renderStage()
+    await screen.findAllByRole("tab")
+    expect(document.querySelectorAll("[data-pane]")).toHaveLength(2)
+    expect(document.querySelectorAll("[data-gap]")).toHaveLength(1)
+  })
+})
+
 describe("resize", () => {
   it("dispatches rounded sizes at drag end", async () => {
     stage(two(pane("p1", [tab(report("r1"))]), pane("p2", [tab(report("r2"))])))
@@ -197,5 +252,154 @@ describe("resize", () => {
       groups.props.at(-1)!.onLayoutChanged?.({ p1: 10, p2: 90 }, { isUserInteraction: false }),
     )
     expect(present().root).toMatchObject({ children: [{ size: 60 }, { size: 40 }] })
+  })
+})
+
+/** Drop a library entry on `target` as the stage's monitor would see it. */
+function dropEntry(id: string, target: Record<string, unknown>) {
+  const config = monitors.configs[monitors.configs.length - 1]
+  const source = {
+    data: {
+      type: "entry",
+      ref: report(id),
+      desc: { kind: "report", reportId: id, projectId: "A" },
+    },
+  }
+  expect(config.canMonitor?.({ source } as never)).toBe(true)
+  act(() =>
+    config.onDrop?.({
+      source,
+      location: { current: { dropTargets: [{ data: target }] } },
+    } as never),
+  )
+}
+
+describe("library entry drops", () => {
+  it("an entry on an edge splits in one undo step", async () => {
+    stage({ root: pane("p1", [tab(report("r1"))]) })
+    renderStage()
+    await screen.findAllByRole("tab")
+    dropEntry("r2", { type: "edge", paneId: "p1", edge: "right" })
+    expect(document.querySelectorAll("[data-pane]")).toHaveLength(2)
+    act(() => useLayoutStore.getState().undo())
+    expect(document.querySelectorAll("[data-pane]")).toHaveLength(1)
+  })
+
+  it("an entry at the pane cap opens as a tab", async () => {
+    stage({
+      root: {
+        type: "split",
+        id: "s1",
+        dir: "h",
+        children: ["r1", "r2", "r3", "r4"].map((id, i) => ({
+          node: pane(`p${i + 1}`, [tab(report(id))]),
+          size: 25,
+        })),
+      },
+    })
+    renderStage()
+    await screen.findAllByRole("tab")
+    dropEntry("r5", { type: "edge", paneId: "p2", edge: "left" })
+    expect(document.querySelectorAll("[data-pane]")).toHaveLength(4)
+    expect(document.querySelectorAll("[data-tabstrip=p2] [data-pill]")).toHaveLength(2)
+  })
+
+  it("an entry already on the stage moves like a pill", async () => {
+    stage(two(pane("p1", [tab(report("r1")), tab(report("r2"))]), pane("p2", [tab(report("r3"))])))
+    renderStage()
+    await screen.findAllByRole("tab")
+    dropEntry("r1", { type: "center", paneId: "p2" })
+    expect(document.querySelectorAll("[data-tabstrip=p2] [data-pill]")).toHaveLength(2)
+    expect(document.querySelectorAll("[data-tabstrip=p1] [data-pill]")).toHaveLength(1)
+  })
+
+  it("a pill takes an entry, so it lands beside that pill", async () => {
+    stage({ root: pane("p1", [tab(report("r1")), tab(report("r2"))]) })
+    renderStage()
+    await screen.findAllByRole("tab")
+    const pill = document.querySelector('[data-pill="report:r2"]')!
+    const target = monitors.targets.findLast((t) => t.element === pill)!
+    const source = {
+      data: { type: "entry", ref: report("r3"), desc: { kind: "report", reportId: "r3" } },
+    }
+    expect(target.canDrop?.({ source } as never)).toBe(true)
+  })
+
+  it("an entry on the empty stage opens as the first tab", async () => {
+    resetLayoutStore()
+    useLayoutStore.getState().setActiveProject("A")
+    renderStage()
+    dropEntry("r1", { type: "stage" })
+    expect(await screen.findAllByRole("tab")).toHaveLength(1)
+  })
+})
+
+describe("empty stage", () => {
+  it("fills one card with the empty content, which takes a dropped entry", async () => {
+    resetLayoutStore()
+    useLayoutStore.getState().setActiveProject("A")
+    renderApp(<Stage empty={<p>home here</p>} />, { stub: http })
+    expect(screen.getByText("home here").closest("[data-empty-stage]")).toBeInTheDocument()
+    expect(document.querySelectorAll("[data-pane]")).toHaveLength(0)
+    dropEntry("r1", { type: "stage" })
+    expect(await screen.findAllByRole("tab")).toHaveLength(1)
+    expect(screen.queryByText("home here")).not.toBeInTheDocument()
+  })
+
+  it("keeps the chat toggle on the card, so a hidden chat can come back", async () => {
+    resetLayoutStore()
+    useLayoutStore.getState().setActiveProject("A")
+    useLayoutStore.getState().open({ kind: "report", reportId: "r1", projectId: "A" })
+    act(() => toggleChat())
+    act(() => useLayoutStore.getState().close(report("r1")))
+    // WorkspaceFrame declares Home as the empty content, which ends the chat fill.
+    function Framed() {
+      useDeclareEmptyContent(true)
+      return <Stage empty={<p>home here</p>} />
+    }
+    renderApp(<Framed />, { stub: http })
+    const card = screen.getByText("home here").closest("[data-empty-stage]") as HTMLElement
+    await userEvent.click(within(card).getByRole("button", { name: "Show chat" }))
+    expect(within(card).getByRole("button", { name: "Hide chat" })).toBeInTheDocument()
+  })
+
+  it("lights the card while picking, since a pick replaces it", () => {
+    resetLayoutStore()
+    useLayoutStore.getState().setActiveProject("A")
+    renderApp(<Stage empty={<p>home here</p>} />, { stub: http })
+    const card = screen.getByText("home here").closest("[data-empty-stage]")
+    expect(card).not.toHaveAttribute("data-target")
+    let release = () => {}
+    act(() => {
+      release = beginPicking()
+    })
+    expect(card).toHaveAttribute("data-target")
+    act(() => release())
+    expect(card).not.toHaveAttribute("data-target")
+  })
+})
+
+describe("picking light", () => {
+  it("lights only the target pane while picking and none after release", async () => {
+    stage(two(pane("p1", [tab(report("r1"))]), pane("p2", [tab(report("r2"))])))
+    useLayoutStore.getState().touchPane("p2")
+    renderStage()
+    await screen.findAllByRole("tab")
+    const lit = () =>
+      [...document.querySelectorAll("[data-pane][data-target]")].map((e) =>
+        e.getAttribute("data-pane"),
+      )
+    expect(lit()).toEqual([])
+    let release = () => {}
+    let releaseSecond = () => {}
+    act(() => {
+      release = beginPicking()
+      releaseSecond = beginPicking()
+    })
+    expect(lit()).toEqual(["p2"])
+    act(() => release())
+    expect(lit()).toEqual(["p2"])
+    act(() => releaseSecond())
+    expect(lit()).toEqual([])
   })
 })

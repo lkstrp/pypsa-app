@@ -10,44 +10,50 @@ import {
   CommandItem,
   CommandList,
 } from "@/components/ui/command"
+import { IconButton } from "@/components/icon-button"
 import { QueryBoundary } from "@/components/QueryBoundary"
 import { Kbd } from "@/components/ui/kbd"
-import { useSidebar } from "@/components/ui/sidebar"
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
+import { useIsMobile } from "@/hooks/use-mobile"
+import { Search } from "lucide-react"
+import { LIBRARY_KINDS } from "@/features/library"
 import { useActiveSessions } from "@/features/assistant"
 import { useAuth } from "@/stores/auth"
 import { useShellStore } from "./store"
 import { useProjectContents, useProjects } from "@/lib/api/queries"
-import { isMac, isTypingTarget } from "@/lib/keys"
+import { KEYS, isMac, isTypingTarget } from "@/lib/keys"
 import { canEdit } from "@/lib/roles"
-import { useFocusedDescriptor, useLayoutStore, useProjectId } from "@/workspace"
+import { beginPicking, useFocusedDescriptor, useLayoutStore, useProjectId } from "@/workspace"
+import { SurfaceName } from "@/workspace/stage/Pill"
 import {
+  ON_STAGE,
   entityCommands,
   groupedCommands,
   projectCommands,
   sessionCommands,
+  stageCommands,
+  type Command as CommandDef,
   type CommandCtx,
 } from "./commands"
-import { EXPLORER_KINDS } from "./explorer-model"
 import { searchCommandGroups } from "./search"
 
 function PaletteBody({ onDone }: { onDone: () => void }) {
-  const { toggleSidebar } = useSidebar()
   const selectSession = useActiveSessions((s) => s.setActiveSession)
   const focused = useFocusedDescriptor()
   const networkPath = focused?.kind === "network" ? focused.path : undefined
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const { runsEnabled, canAdminister, localFiles } = useAuth()
-  // Same params as the sidebar and the project facet, so this shares their cache entry.
+  // Same params as the library and the project facet, so this shares their cache entry.
   const { data: projects } = useProjects()
   const activeProjectId = useProjectId()
   const inWorkspace = activeProjectId !== undefined
   const activeProjectRole = projects?.data?.find((p) => p.id === activeProjectId)?.effective_role
-  // Same params as the sidebar, so this shares its cache entry rather than adding one.
+  // Same params as the library, so this shares its cache entry rather than adding one.
   const { data: contents } = useProjectContents(activeProjectId || undefined)
   // A fixed loop over a static table, so the hooks run in the same order every render.
-  // The kinds share the sidebar's queries, and a kind that is off lists nothing.
-  const lists = EXPLORER_KINDS.map((kind) => kind.explorer!.useList(activeProjectId || undefined))
+  // The kinds share the library's queries, and a kind that is off lists nothing.
+  const lists = LIBRARY_KINDS.map((kind) => kind.explorer!.useList(activeProjectId || undefined))
   // Editor predicates read live layout-store state, so it is a memo input.
   const layoutState = useLayoutStore()
   const paneId = useShellStore((s) => s.paletteTarget) ?? undefined
@@ -64,7 +70,6 @@ function PaletteBody({ onDone }: { onDone: () => void }) {
       localFiles,
       canEditActiveProject,
       navigate,
-      toggleSidebar,
       selectSession,
       queryClient,
     }),
@@ -77,7 +82,6 @@ function PaletteBody({ onDone }: { onDone: () => void }) {
       localFiles,
       canEditActiveProject,
       navigate,
-      toggleSidebar,
       selectSession,
       queryClient,
     ],
@@ -90,7 +94,8 @@ function PaletteBody({ onDone }: { onDone: () => void }) {
         ctx,
         activeProjectId
           ? [
-              ...EXPLORER_KINDS.flatMap((kind, i) =>
+              ...stageCommands(),
+              ...LIBRARY_KINDS.flatMap((kind, i) =>
                 kindItems[i] ? entityCommands(kind, kindItems[i], activeProjectId) : [],
               ),
               ...sessionCommands(contents?.sessions ?? [], activeProjectId),
@@ -101,39 +106,56 @@ function PaletteBody({ onDone }: { onDone: () => void }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [ctx, ...kindItems, contents?.sessions, projects, activeProjectId, layoutState],
   )
-  const groups = searchCommandGroups(all, query)
+  // On stage lists the open surfaces up front, once typing starts the Open groups find them.
+  const groups = query
+    ? searchCommandGroups(
+        all.filter(([name]) => name !== ON_STAGE),
+        query,
+      )
+    : searchCommandGroups(all, query)
+
+  const run = (cmd: CommandDef, beside: boolean) => {
+    onDone()
+    cmd.run({ ...ctx, beside })
+  }
+  // Mod+Enter runs the highlighted command beside the target.
+  const onKeyDownCapture = (e: React.KeyboardEvent) => {
+    if (e.key !== "Enter" || !(isMac ? e.metaKey : e.ctrlKey)) return
+    e.preventDefault()
+    e.stopPropagation()
+    e.currentTarget
+      .querySelector<HTMLElement>("[data-slot=command-item][data-highlighted]")
+      ?.dispatchEvent(new MouseEvent("click", { bubbles: true, altKey: true }))
+  }
 
   return (
     <Command items={groups} value={query} onValueChange={setQuery}>
-      <CommandInput placeholder="Search commands…" />
-      <CommandList>
-        <CommandEmpty>No results found.</CommandEmpty>
-        {groups.map((group) => (
-          <CommandGroup key={group.value} heading={group.value} items={group.items}>
-            {group.items.map((cmd) => (
-              <CommandItem
-                key={cmd.id}
-                value={cmd}
-                onClick={() => {
-                  onDone()
-                  cmd.run(ctx)
-                }}
-              >
-                {cmd.icon && <cmd.icon />}
-                <span>{cmd.label}</span>
-                {cmd.shortcut && <Kbd className="ml-auto">{cmd.shortcut}</Kbd>}
-              </CommandItem>
-            ))}
-          </CommandGroup>
-        ))}
-      </CommandList>
+      <div onKeyDownCapture={onKeyDownCapture}>
+        <CommandInput placeholder="Search commands…" />
+        <CommandList>
+          <CommandEmpty>No results found.</CommandEmpty>
+          {groups.map((group) => (
+            <CommandGroup key={group.value} heading={group.value} items={group.items}>
+              {group.items.map((cmd) => (
+                <CommandItem key={cmd.id} value={cmd} onClick={(e) => run(cmd, e.altKey)}>
+                  {cmd.icon && <cmd.icon />}
+                  {cmd.surface ? <SurfaceName surface={cmd.surface} /> : <span>{cmd.label}</span>}
+                  {cmd.shortcut && <Kbd className="ml-auto">{cmd.shortcut}</Kbd>}
+                </CommandItem>
+              ))}
+            </CommandGroup>
+          ))}
+        </CommandList>
+      </div>
     </Command>
   )
 }
 
+/** The title-bar field and its list, a popover under the field and a dialog below `md`. */
 export function CommandPalette() {
   const open = useShellStore((s) => s.paletteOpen)
   const setOpen = useShellStore((s) => s.setPaletteOpen)
+  const isMobile = useIsMobile()
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -148,11 +170,45 @@ export function CommandPalette() {
     return () => window.removeEventListener("keydown", onKeyDown)
   }, [])
 
+  // While the list is open the default target pane is lit.
+  useEffect(() => (open ? beginPicking() : undefined), [open])
+
+  const body = (
+    <QueryBoundary>
+      <PaletteBody onDone={() => setOpen(false)} />
+    </QueryBoundary>
+  )
+
+  const trigger = (
+    <button
+      type="button"
+      className="flex h-8 w-full max-w-md min-w-0 items-center gap-2 rounded-lg border border-input/30 bg-input/30 px-2 text-sm text-muted-foreground hover:bg-input/50"
+    >
+      <Search className="size-4 shrink-0 opacity-50" />
+      <span className="min-w-0 flex-1 truncate text-left">Find and open…</span>
+      <Kbd className="max-md:hidden">{KEYS.palette}</Kbd>
+    </button>
+  )
+
+  if (isMobile) {
+    // The bar would truncate to a stub on a phone's title bar, so it is a button there.
+    return (
+      <>
+        <IconButton label="Find and open…" side="bottom" onClick={() => setOpen(!open)}>
+          <Search className="size-4" />
+        </IconButton>
+        <CommandDialog open={open} onOpenChange={setOpen}>
+          {body}
+        </CommandDialog>
+      </>
+    )
+  }
   return (
-    <CommandDialog open={open} onOpenChange={setOpen}>
-      <QueryBoundary>
-        <PaletteBody onDone={() => setOpen(false)} />
-      </QueryBoundary>
-    </CommandDialog>
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger render={trigger} />
+      <PopoverContent align="center" className="w-lg max-w-full gap-0 p-0">
+        {body}
+      </PopoverContent>
+    </Popover>
   )
 }

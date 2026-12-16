@@ -10,6 +10,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
+import { cn } from "@/lib/utils"
 import { IconButton } from "@/components/icon-button"
 import { useShellStore } from "@/shell/store"
 import { EMPTY_LAYOUT, refKey, type Pane as PaneModel } from "../layout/model"
@@ -18,7 +19,9 @@ import { closeOtherSurfaces, closeSurface } from "./close"
 import { fitCount, visibleIndexes } from "./fit"
 import { PaneBody } from "./PaneBody"
 import { Pill, SurfaceName } from "./Pill"
-import { resolveDrop, type DragSource, type DropTarget } from "./resolve-drop"
+import { isDragSource } from "./use-stage-drop"
+import { resolveDrop, type DropTarget } from "./resolve-drop"
+import { usePickingLit } from "./picking"
 import { resolveSurface } from "./surface"
 import { useStripMetrics } from "./use-strip-metrics"
 
@@ -37,6 +40,7 @@ export function Pane({
   trailing?: ReactNode
 }) {
   const stripRef = useRef<HTMLDivElement>(null)
+  const lit = usePickingLit(pane.id)
   const surfaces = pane.tabs.map((t) => resolveSurface(t.ref, projectId))
   const signature = pane.tabs.map((t) => refKey(t.ref)).join("|")
   const metrics = useStripMetrics(stripRef, signature)
@@ -55,7 +59,7 @@ export function Pane({
     return combine(
       dropTargetForElements({
         element: list,
-        canDrop: ({ source }) => source.data.type === "pill",
+        canDrop: ({ source }) => isDragSource(source.data),
         getData: () => data,
       }),
       autoScrollForElements({ element: list }),
@@ -73,7 +77,11 @@ export function Pane({
   return (
     <div
       data-pane={pane.id}
-      className="flex h-full flex-col bg-editor"
+      data-target={lit ? "" : undefined}
+      className={cn(
+        "flex h-full flex-col overflow-hidden rounded-(--stage-radius) bg-editor",
+        lit && "ring-2 ring-inset ring-primary/50",
+      )}
       onPointerDownCapture={() => useLayoutStore.getState().touchPane(pane.id)}
     >
       <div
@@ -132,11 +140,9 @@ export function Pane({
         paneId={pane.id}
         surface={activeSurface}
         onClose={() => activeSurface && closeSurface(activeSurface)}
-        allow={(ref, target) => {
+        allow={(source, target) => {
           const layout = activeSlice(useLayoutStore.getState())?.history.present ?? EMPTY_LAYOUT
-          return (
-            resolveDrop(layout, { type: "pill", ref } satisfies DragSource, target, null) !== null
-          )
+          return resolveDrop(layout, source, target, null) !== null
         }}
       />
     </div>

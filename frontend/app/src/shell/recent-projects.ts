@@ -14,9 +14,6 @@ export interface RecentProject {
   role: ProjectRole
 }
 
-/** First two letters of a project's name, for the switcher's initials tile. */
-export const initials = (name: string) => name.slice(0, 2).toUpperCase()
-
 export function useRecentProjects(): {
   projects: RecentProject[]
   isPending: boolean

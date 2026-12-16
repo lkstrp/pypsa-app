@@ -1,4 +1,4 @@
-/** The usage feature shared by the Settings section, sidebar cue and admin tab. */
+/** The usage feature shared by the Settings section, rail cue and admin tab. */
 export { MonthNavigator } from "./MonthNavigator"
 export { currentUtcMonth } from "./month"
 export { DailyUsageChart } from "./DailyUsageChart"

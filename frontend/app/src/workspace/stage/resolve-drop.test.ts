@@ -117,3 +117,83 @@ describe("four-pane cap", () => {
     ).toMatchObject({ op: "split" })
   })
 })
+
+describe("resolveDrop with a library entry", () => {
+  const entry = (id: string): DragSource => ({
+    type: "entry",
+    ref: r(id),
+    desc: { kind: "map", projectId: "A" } as never,
+  })
+  const layout = build(pane("p1", "a", "b"), pane("p2", "c"))
+  const full = build(pane("p1", "a", "b"), pane("p2", "c"), pane("p3", "d"), pane("p4", "e"))
+
+  it("resolves an entry already on the stage like a pill", () => {
+    expect(resolveDrop(layout, entry("a"), pill("p2", 0), "left")).toEqual(
+      resolveDrop(layout, src("a"), pill("p2", 0), "left"),
+    )
+    expect(
+      resolveDrop(layout, entry("a"), { type: "edge", paneId: "p2", edge: "top" }, null),
+    ).toEqual({ op: "split", ref: r("a"), paneId: "p2", edge: "top" })
+  })
+  it("opens an off-stage entry at the pill, tail or centre position", () => {
+    expect(resolveDrop(layout, entry("x"), pill("p1", 1), "right")).toEqual({
+      op: "open",
+      ref: r("x"),
+      paneId: "p1",
+      index: 2,
+    })
+    expect(resolveDrop(layout, entry("x"), { type: "tail", paneId: "p2" }, null)).toMatchObject({
+      op: "open",
+      paneId: "p2",
+      index: 1,
+    })
+    expect(resolveDrop(layout, entry("x"), { type: "center", paneId: "p1" }, null)).toMatchObject({
+      op: "open",
+      paneId: "p1",
+      index: 2,
+    })
+  })
+  it("splits on an edge, falling back to a tab at the cap", () => {
+    const edge: DropTarget = { type: "edge", paneId: "p2", edge: "left" }
+    expect(resolveDrop(layout, entry("x"), edge, null)).toEqual({
+      op: "openSplit",
+      ref: r("x"),
+      paneId: "p2",
+      edge: "left",
+    })
+    expect(resolveDrop(full, entry("x"), edge, null)).toEqual({
+      op: "open",
+      ref: r("x"),
+      paneId: "p2",
+      index: 1,
+    })
+  })
+  it("opens a new pane at a gap, or nothing at the cap", () => {
+    const gap: DropTarget = { type: "gap", splitId: "s1", index: 1 }
+    expect(resolveDrop(layout, entry("x"), gap, null)).toEqual({
+      op: "openGap",
+      ref: r("x"),
+      splitId: "s1",
+      index: 1,
+    })
+    expect(resolveDrop(full, entry("x"), gap, null)).toBeNull()
+  })
+  it("opens as the first tab on the empty stage", () => {
+    const empty: Layout = { root: null }
+    const expected = { op: "open", ref: r("x"), paneId: null, index: 0 }
+    expect(resolveDrop(empty, entry("x"), { type: "stage" }, null)).toEqual(expected)
+    expect(resolveDrop(empty, entry("x"), { type: "center", paneId: "p1" }, null)).toEqual(expected)
+  })
+  it("opens into the tabless pane left after the last tab closes", () => {
+    const tabless = build(pane("p1"))
+    expect(resolveDrop(tabless, entry("x"), { type: "stage" }, null)).toEqual({
+      op: "open",
+      ref: r("x"),
+      paneId: null,
+      index: 0,
+    })
+  })
+  it("ignores a pill dragged onto the empty stage", () => {
+    expect(resolveDrop({ root: null }, src("a"), { type: "stage" }, null)).toBeNull()
+  })
+})
