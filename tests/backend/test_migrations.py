@@ -5,9 +5,11 @@ rest exercises `pypsa_app.backend.migrations`: `verify_schema` against a live
 database and the startup refusal `create_app` wires into its lifespan.
 """
 
+import threading
 from pathlib import Path
 
 import pytest
+from alembic import command
 from alembic.config import Config
 from alembic.migration import MigrationContext
 from alembic.script import ScriptDirectory
@@ -18,8 +20,10 @@ from pytest_alembic.tests import (  # noqa: F401
     test_upgrade,
 )
 from sqlalchemy import Engine, event, inspect, select, text
+from sqlalchemy.exc import OperationalError
 
-from pypsa_app.backend.database import get_engine, new_session
+from pypsa_app.backend import migrations
+from pypsa_app.backend.database import SweepLock, get_engine, new_session
 from pypsa_app.backend.main import create_app
 from pypsa_app.backend.migrations import (
     SchemaDriftError,
@@ -136,6 +140,224 @@ def test_run_migrations_resets_on_unknown_revision_when_enabled(
     run_migrations()  # no raise: drops and rebuilds from scratch
 
     verify_schema(db_engine)  # clean schema, stray column gone
+
+
+def test_prepare_database_resets_a_drifted_known_revision_when_enabled(
+    tmp_path: Path,
+) -> None:
+    settings_override(mode="local", data_dir=str(tmp_path))
+    run_migrations()
+    with get_engine().begin() as conn:
+        conn.execute(text("ALTER TABLE users ADD COLUMN stray INTEGER"))
+    settings_override(mode="server", data_dir=str(tmp_path), db_reset_on_drift=True)
+
+    prepare_database()  # stamp is head, schema differs: reset and rebuild
+
+    verify_schema(get_engine())
+    columns = {c["name"] for c in inspect(get_engine()).get_columns("users")}
+    assert "stray" not in columns
+    assert _stamp(get_engine()) == _current_head()
+
+
+def _unstamp_head_db(tmp_path: Path) -> None:
+    """A head schema with no stamp: the upgrade replays the baseline and fails."""
+    settings_override(mode="local", data_dir=str(tmp_path))
+    run_migrations()
+    with get_engine().begin() as conn:
+        conn.execute(text("DROP TABLE alembic_version"))
+
+
+def test_prepare_database_resets_when_the_upgrade_fails_when_enabled(
+    tmp_path: Path,
+) -> None:
+    _unstamp_head_db(tmp_path)
+    settings_override(mode="server", data_dir=str(tmp_path), db_reset_on_drift=True)
+
+    prepare_database()  # upgrade fails on the drifted schema: reset and rebuild
+
+    verify_schema(get_engine())
+    assert _stamp(get_engine()) == _current_head()
+
+
+def test_prepare_database_resets_an_unreadable_stamp_when_enabled(
+    tmp_path: Path,
+) -> None:
+    settings_override(mode="local", data_dir=str(tmp_path))
+    run_migrations()
+    with get_engine().begin() as conn:
+        conn.execute(text("DROP TABLE alembic_version"))
+        conn.execute(text("CREATE TABLE alembic_version (other VARCHAR(32))"))
+    settings_override(mode="server", data_dir=str(tmp_path), db_reset_on_drift=True)
+
+    prepare_database()
+
+    verify_schema(get_engine())
+    assert _stamp(get_engine()) == _current_head()
+
+
+def _head_db_with_a_user(tmp_path: Path) -> None:
+    """A migrated database holding one user, booted with the reset on."""
+    settings_override(mode="local", data_dir=str(tmp_path))
+    run_migrations()
+    with new_session() as db:
+        db.add(User(username="keep-me"))
+        db.commit()
+    settings_override(mode="server", data_dir=str(tmp_path), db_reset_on_drift=True)
+
+
+def _user_kept() -> bool:
+    with new_session() as db:
+        return db.scalar(select(User).where(User.username == "keep-me")) is not None
+
+
+def test_a_lost_upgrade_race_keeps_the_winners_schema(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _head_db_with_a_user(tmp_path)
+    real = command.upgrade
+    calls: list[int] = []
+
+    def loser(cfg: Config, rev: str) -> None:
+        # The loser read no stamp before the winner committed, so it replays the
+        # baseline DDL over the winner's tables.
+        calls.append(1)
+        if len(calls) == 1:
+            with get_engine().begin() as conn:
+                conn.execute(text("CREATE TABLE users (id INTEGER)"))
+        real(cfg, rev)
+
+    monkeypatch.setattr(command, "upgrade", loser)
+
+    prepare_database()
+
+    assert _user_kept()
+    assert _stamp(get_engine()) == _current_head()
+
+
+def _fail_first_upgrade(monkeypatch: pytest.MonkeyPatch) -> list[int]:
+    real = command.upgrade
+    calls: list[int] = []
+
+    def flaky(cfg: Config, rev: str) -> None:
+        calls.append(1)
+        if len(calls) == 1:
+            raise OperationalError("SELECT 1", {}, Exception("connection reset"))
+        real(cfg, rev)
+
+    monkeypatch.setattr(command, "upgrade", flaky)
+    return calls
+
+
+def test_a_transient_failure_keeps_a_healthy_database(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _head_db_with_a_user(tmp_path)
+    _fail_first_upgrade(monkeypatch)
+
+    prepare_database()
+
+    assert _user_kept()
+
+
+def test_a_failed_stamp_reread_raises_without_a_reset(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _head_db_with_a_user(tmp_path)
+    upgrades = _fail_first_upgrade(monkeypatch)
+    real = MigrationContext.get_current_revision
+    rereads: list[int] = []
+
+    def unreachable(self: MigrationContext) -> str | None:
+        # Only the reread after the failed upgrade loses the connection.
+        if upgrades:
+            rereads.append(1)
+        if len(rereads) == 1:
+            raise OperationalError("SELECT 1", {}, Exception("connection reset"))
+        return real(self)
+
+    monkeypatch.setattr(MigrationContext, "get_current_revision", unreachable)
+
+    with pytest.raises(OperationalError):
+        prepare_database()
+
+    assert _user_kept()
+
+
+def test_a_concurrent_preparer_keeps_the_rebuilt_schema(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    settings_override(mode="local", data_dir=str(tmp_path))
+    run_migrations()
+    with get_engine().begin() as conn:
+        conn.execute(text("ALTER TABLE users ADD COLUMN stray INTEGER"))
+    settings_override(mode="server", data_dir=str(tmp_path), db_reset_on_drift=True)
+    real = MigrationContext.get_current_revision
+    reads: list[int] = []
+
+    def other_preparer_wins(self: MigrationContext) -> str | None:
+        # The first read is the upgrade's own, the second the stamp read after
+        # the drift check. Before it returns, the other preparer rebuilds the
+        # schema and a record is committed to it.
+        reads.append(1)
+        if len(reads) == 2:
+            engine = get_engine()
+            migrations._reset_and_migrate(engine, real(self), "other preparer")
+            with new_session() as db:
+                db.add(User(username="keep-me"))
+                db.commit()
+        return real(self)
+
+    monkeypatch.setattr(MigrationContext, "get_current_revision", other_preparer_wins)
+
+    prepare_database()
+
+    assert _user_kept()
+
+
+def test_a_second_preparer_waits_for_the_first(db_engine: Engine) -> None:
+    if db_engine.dialect.name != "postgresql":
+        pytest.skip("SQLite serializes writers on its file lock")
+    run_migrations()
+    done = threading.Event()
+    with db_engine.connect() as holder:
+        holder.execute(
+            text("SELECT pg_advisory_lock(:key)"), {"key": int(SweepLock.PREPARE)}
+        )
+        thread = threading.Thread(target=lambda: (prepare_database(), done.set()))
+        thread.start()
+        assert not done.wait(1)  # blocked on the first preparer's lock
+        holder.execute(
+            text("SELECT pg_advisory_unlock(:key)"), {"key": int(SweepLock.PREPARE)}
+        )
+        thread.join(30)
+    assert done.is_set()
+
+
+def test_prepare_database_raises_when_the_upgrade_fails_by_default(
+    tmp_path: Path,
+) -> None:
+    _unstamp_head_db(tmp_path)
+    settings_override(mode="server", data_dir=str(tmp_path))
+
+    with pytest.raises(Exception):  # noqa: PT011
+        prepare_database()
+
+    assert _stamp(get_engine()) is None
+
+
+def test_prepare_database_refuses_a_drifted_known_revision_by_default(
+    tmp_path: Path,
+) -> None:
+    settings_override(mode="local", data_dir=str(tmp_path))
+    run_migrations()
+    with get_engine().begin() as conn:
+        conn.execute(text("ALTER TABLE users ADD COLUMN stray INTEGER"))
+    settings_override(mode="server", data_dir=str(tmp_path))
+
+    with pytest.raises(SchemaDriftError) as excinfo:
+        prepare_database()
+
+    assert "users.stray" in str(excinfo.value)
 
 
 def test_prepare_database_creates_a_missing_dir_and_migrates_to_head(

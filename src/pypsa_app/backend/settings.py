@@ -740,8 +740,9 @@ class Settings(BaseSettings):
         default=False,
         description=(
             "On boot, drop and recreate the schema instead of refusing when the "
-            "database is stamped with an unknown revision. For disposable "
-            "stacks (dev.pypsa.org) only, never production data."
+            "database is stamped with an unknown revision or its schema still "
+            "differs from this build after the upgrade. For disposable stacks "
+            "(dev.pypsa.org) only, never production data."
         ),
         json_schema_extra={
             "scope": "server",
