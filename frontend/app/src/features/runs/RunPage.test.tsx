@@ -308,7 +308,7 @@ describe("RunPage", () => {
     await userEvent.click(await screen.findByRole("button", { name: /dispatched from chat/i }))
 
     expect(useActiveSessions.getState().activeSessions[PROJECT_ID]).toBe("sess-1")
-    expect(useLayoutStore.getState().frame.chat).toBe(true)
+    expect(useLayoutStore.getState().frame.mobileView).toBe("chat")
     // Still on the run's own tab, nothing to navigate away to.
     expect(await screen.findByText("pypsa-eur")).toBeInTheDocument()
   })

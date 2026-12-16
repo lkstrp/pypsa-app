@@ -1,6 +1,7 @@
 /** Shared setup of the ChatPane test files: routed session, host, and message builders. */
-import { createElement, useEffect, useState } from "react"
-import { waitFor } from "@testing-library/react"
+import { createElement } from "react"
+import { screen, waitFor } from "@testing-library/react"
+import userEvent from "@testing-library/user-event"
 import { afterEach, beforeEach, expect, vi } from "vitest"
 import type { AnswerPart, MessagePart, Question } from "@/lib/api/types"
 import { useSessionView } from "@/lib/api/queries"
@@ -105,7 +106,6 @@ export interface SetupOptions {
   view?: Partial<AgentSession>
   runs?: components["schemas"]["RunResponse"][]
   agentModels?: string[]
-  fill?: boolean
   modelManagement?: "admin_page" | "settings_dialog" | null
   agent?: "ready" | "unconfigured"
 }
@@ -125,20 +125,9 @@ export const session = (over: Partial<AgentSession> = {}): AgentSession => ({
 })
 
 /** The pane under the view query, the seam the panel mounts it through. */
-export function Host({ sessionId = "s1", fill }: { sessionId?: string; fill?: boolean }) {
+export function Host({ sessionId = "s1" }: { sessionId?: string }) {
   const { data } = useSessionView(sessionId, "p1")
-  return createElement(ChatPane, { sessionId, projectId: "p1", view: data, fill })
-}
-
-/** Flips `fill` on the mounted pane in place, as the panel does when it grows. */
-export let setFill: (fill: boolean) => void = () => {}
-
-function FillHost({ initial }: { initial?: boolean }) {
-  const [fill, set] = useState(initial)
-  useEffect(() => {
-    setFill = set
-  }, [])
-  return createElement(Host, { fill })
+  return createElement(ChatPane, { sessionId, projectId: "p1", view: data })
 }
 
 export const setup = ({
@@ -146,7 +135,6 @@ export const setup = ({
   view: viewFields,
   runs,
   agentModels = [],
-  fill,
   modelManagement = null,
   agent = "ready",
 }: SetupOptions = {}) => {
@@ -161,7 +149,7 @@ export const setup = ({
   http.route("/api/v1/runs/", { data: runs ?? [], meta: LIST_META })
   for (const run of runs ?? []) http.route(`/api/v1/runs/${run.id}`, run, 200)
 
-  const view = renderApp(createElement(FillHost, { initial: fill }), { stub: http })
+  const view = renderApp(createElement(Host), { stub: http })
   return { client: view.client, view }
 }
 
@@ -301,3 +289,10 @@ export const textCard: TextQuestion = {
 }
 
 export const threeCardBatch: Question[] = [choiceCard, numberCard, textCard]
+
+/** Opens every collapsed earlier exchange, as a reader would to see an old reply in full. */
+export async function expandEarlier() {
+  for (const row of screen.queryAllByRole("button", { expanded: false })) {
+    await userEvent.click(row)
+  }
+}

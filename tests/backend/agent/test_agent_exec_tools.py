@@ -884,8 +884,38 @@ async def test_edit_file_zero_matches_is_retryable(deps: TurnDeps) -> None:
 async def test_edit_file_multiple_matches_is_retryable(deps: TurnDeps) -> None:
     await exec_tools.write_file(run_context(deps), "note.txt", "beta beta")
 
-    with pytest.raises(ModelRetry, match="not unique"):
+    with pytest.raises(ModelRetry, match=r"not unique .*\(2 matches\)"):
         await exec_tools.edit_file(run_context(deps), "note.txt", "beta", "x")
+
+    assert (_project_path(deps) / "note.txt").read_text() == "beta beta"
+
+
+async def test_edit_file_empty_old_string_writes_an_empty_file(deps: TurnDeps) -> None:
+    await exec_tools.write_file(run_context(deps), "note.txt", "")
+
+    await exec_tools.edit_file(run_context(deps), "note.txt", "", "first")
+
+    assert (_project_path(deps) / "note.txt").read_text() == "first"
+
+
+async def test_edit_file_empty_old_string_on_content_is_retryable(
+    deps: TurnDeps,
+) -> None:
+    await exec_tools.write_file(run_context(deps), "note.txt", "abc")
+
+    with pytest.raises(ModelRetry, match="not unique"):
+        await exec_tools.edit_file(run_context(deps), "note.txt", "", "x")
+
+    assert (_project_path(deps) / "note.txt").read_text() == "abc"
+
+
+async def test_edit_file_overlapping_matches_are_retryable(deps: TurnDeps) -> None:
+    await exec_tools.write_file(run_context(deps), "note.txt", "aaa")
+
+    with pytest.raises(ModelRetry, match="not unique"):
+        await exec_tools.edit_file(run_context(deps), "note.txt", "aa", "Z")
+
+    assert (_project_path(deps) / "note.txt").read_text() == "aaa"
 
 
 @pytest.mark.parametrize("bad_path", ["../escape.txt", "/etc/passwd"])

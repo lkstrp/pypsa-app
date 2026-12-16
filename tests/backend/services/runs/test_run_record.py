@@ -11,7 +11,7 @@ import dataclasses
 import logging
 import os
 import uuid
-from datetime import timedelta, timezone
+from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING, get_args
 
 import pytest
@@ -32,6 +32,7 @@ from pypsa_app.backend.services.runs.failures import failed_jobs_block
 from pypsa_app.backend.services.runs.record import (
     FailedJobLogs,
     _EventProjector,
+    _is_retry,
     apply_events,
     earliest_failed_job,
     failed_jobs_of,
@@ -869,6 +870,120 @@ class TestApplyEventsRetry:
         assert job.error_message == "ValueError: boom\nError in rule solve:"
         assert job.finished_at == T6.replace(tzinfo=None)
         assert replayed.failures == []
+
+    def test_start_at_the_stored_failures_timestamp_is_not_a_retry(
+        self, db: Session
+    ) -> None:
+        """A start equal to the stored failure time is not after it."""
+        run = _run(db)
+        apply_events(
+            db,
+            run,
+            [
+                job_info(1),
+                job_started(1, ts=TS),
+                _job_error(1, exception="ValueError: boom", external_jobid="41", ts=T1),
+                job_started(1, ts=T5),
+                _job_error(
+                    1, "Error in rule solve: second", external_jobid="42", ts=T6
+                ),
+            ],
+        )
+        db.commit()
+
+        apply_events(
+            db,
+            run,
+            [
+                job_started(1, ts=TS),
+                _job_error(1, exception="ValueError: boom", external_jobid="41", ts=T1),
+                job_started(1, ts=T6),
+            ],
+        )
+        db.commit()
+
+        (job,) = job_rows(db, run.id)
+        assert job.finished_at == T1.replace(tzinfo=None)
+        assert job.scheduler_job_id == "41"
+
+    def test_replayed_start_before_a_newer_in_batch_failure_keeps_its_evidence(
+        self, db: Session
+    ) -> None:
+        """A start must also be after the row's current failure."""
+        run = _run(db)
+        apply_events(
+            db,
+            run,
+            [
+                job_info(1),
+                job_started(1, ts=TS),
+                _job_error(1, exception="ValueError: boom", external_jobid="41", ts=T1),
+            ],
+        )
+        db.commit()
+
+        apply_events(
+            db,
+            run,
+            [
+                job_started(1, ts=T5),
+                _job_error(
+                    1, "Error in rule solve: second", external_jobid="42", ts=T6
+                ),
+                job_started(1, ts=T5),
+            ],
+        )
+        db.commit()
+
+        (job,) = job_rows(db, run.id)
+        assert job.error_message == "Error in rule solve: second"
+        assert job.finished_at == T6.replace(tzinfo=None)
+        assert job.scheduler_job_id == "42"
+
+
+_N0 = TS.replace(tzinfo=None)
+_N1 = T1.replace(tzinfo=None)
+_N5 = T5.replace(tzinfo=None)
+_N6 = T6.replace(tzinfo=None)
+
+
+@pytest.mark.parametrize(
+    ("status", "finished_at", "stored_failure", "started", "expected"),
+    [
+        pytest.param(RunJobStatus.RUNNING, None, None, _N5, False, id="running"),
+        pytest.param(
+            RunJobStatus.FAILED, None, None, _N5, False, id="failed-no-finish-time"
+        ),
+        pytest.param(RunJobStatus.FAILED, _N1, _N1, _N0, False, id="replay-before"),
+        pytest.param(RunJobStatus.FAILED, _N1, None, _N5, True, id="retry-after"),
+        pytest.param(
+            RunJobStatus.FAILED, _N1, _N6, _N6, False, id="equal-to-stored-failure"
+        ),
+        pytest.param(
+            RunJobStatus.FAILED, _N6, _N1, _N6, False, id="equal-to-finish-time"
+        ),
+        pytest.param(
+            RunJobStatus.FAILED, _N6, _N1, _N5, False, id="between-stored-and-newer"
+        ),
+        pytest.param(
+            RunJobStatus.FAILED,
+            _N5,
+            _N1,
+            _N6,
+            True,
+            id="after-stored-and-newer",
+        ),
+    ],
+)
+def test_is_retry(
+    status: RunJobStatus,
+    finished_at: datetime | None,
+    stored_failure: datetime | None,
+    started: datetime,
+    *,
+    expected: bool,
+) -> None:
+    assert _is_retry(status, finished_at, stored_failure, started) is expected
 
 
 class TestApplyEventsBenchmark:

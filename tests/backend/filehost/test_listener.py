@@ -124,7 +124,7 @@ def _running_server() -> listener._EmbeddedServer:
 async def test_unexpected_exit_calls_the_callback() -> None:
     exited = asyncio.Event()
     handle = await start_file_host(
-        settings_override(mode="local", store={"file_host_port": 0}),
+        settings_override(mode="local", store={"file_host_port": None}),
         on_unexpected_exit=exited.set,
     )
     # The loop reads this on its next tick, so serving dies mid-flight.
@@ -139,7 +139,7 @@ async def test_unexpected_exit_calls_the_callback() -> None:
 async def test_requested_stop_does_not_call_the_callback() -> None:
     calls: list[str] = []
     handle = await start_file_host(
-        settings_override(mode="local", store={"file_host_port": 0}),
+        settings_override(mode="local", store={"file_host_port": None}),
         on_unexpected_exit=lambda: calls.append("exit"),
     )
     await handle.stop()

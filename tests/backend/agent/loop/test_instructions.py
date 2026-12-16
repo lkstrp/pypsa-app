@@ -13,7 +13,13 @@ from pypsa_app.backend.schemas.turn import (
     MonitorContext,
 )
 from pypsa_app.backend.services.assistant.turn_sink import History
-from tests.backend.agent.loop.helpers import SESSION_ID, _exec_request, _request
+from tests.backend.agent.loop.helpers import (
+    SESSION_ID,
+    ToolDef,
+    _exec_request,
+    _request,
+    tool_defs,
+)
 from tests.support.agent import collect_events
 from tests.support.agent_llm import patch_build_model
 from tests.support.knowledge import fixture_knowledge
@@ -40,11 +46,15 @@ async def test_retrieval_discipline_reaches_the_model_request(
 async def test_card_index_is_byte_stable_across_turns_of_a_session(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The index closes the cached prefix, so a second turn must not move it."""
+    """The tools and the card index close the cached prefix, so a second turn
+    must not move either: same tool definitions in the same order, same text up
+    to the end of the index."""
     seen: list[str] = []
+    tools: list[list[ToolDef]] = []
 
     async def stream_model(messages, info: AgentInfo):
         seen.append(messages[-1].instructions)
+        tools.append(tool_defs([*info.function_tools, *info.output_tools]))
         yield "ok"
 
     patch_build_model(monkeypatch, FunctionModel(stream_function=stream_model))
@@ -52,6 +62,13 @@ async def test_card_index_is_byte_stable_across_turns_of_a_session(
         await collect_events(replace(_request(prompt), knowledge=fixture_knowledge()))
 
     assert len(seen) == 2
+    first_tools, second_tools = tools
+    changed = next(
+        (a[0] for a, b in zip(first_tools, second_tools, strict=False) if a != b),
+        None,
+    )
+    assert changed is None, f"tool {changed!r} differs on the second turn"
+    assert first_tools == second_tools, "the second turn offers other tools"
     first, second = seen
     block = card_index(fixture_knowledge())
     end = first.index(block) + len(block)

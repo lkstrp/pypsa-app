@@ -1,15 +1,17 @@
 /**
- * The chat-history popover, mounted through the panel that owns its trigger and session choice.
+ * The chat-history popover, mounted through the column that owns its trigger and session choice.
  */
-import { screen, waitFor, within } from "@testing-library/react"
+import { act, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
+import { useEffect, useState } from "react"
 import { beforeEach, afterEach, describe, expect, it, vi } from "vitest"
 import { DEFAULT_FRAME, useLayoutStore } from "@/workspace"
 import { useActiveSessions } from "./sessions"
 import { LIST_META, VERSION, renderApp, stubFetch, type FetchStub } from "@/test/query-harness"
 import { ScriptedEventSource } from "@/test/scripted-event-source"
 import type { components } from "@/lib/api/schema"
-import ProjectAssistantPanel from "./ProjectAssistantPanel"
+import AssistantColumn from "./AssistantColumn"
+import { ChatHistoryPopover, type ChatHistorySession } from "./ChatHistoryPopover"
 
 const ALPHA = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
 const BETA = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"
@@ -55,7 +57,11 @@ let http: FetchStub
 
 beforeEach(() => {
   useActiveSessions.setState({ activeSessions: {} })
-  useLayoutStore.setState({ projects: {}, activeProjectId: null, frame: { ...DEFAULT_FRAME } })
+  useLayoutStore.setState({
+    projects: {},
+    activeProjectId: null,
+    frame: { ...DEFAULT_FRAME },
+  })
   http = stubFetch()
   http.route("/api/v1/agent/topics", [])
   ScriptedEventSource.reset()
@@ -67,7 +73,11 @@ afterEach(() => {
 })
 
 const routes = (sessions: ReturnType<typeof session>[]) => {
-  http.route("/api/v1/version/", { ...VERSION, mode: "server", agent: "ready" })
+  http.route("/api/v1/version/", {
+    ...VERSION,
+    mode: "server",
+    agent: "ready",
+  })
   http.route("/api/v1/auth/me", {
     id: "u1",
     username: "alice",
@@ -94,20 +104,22 @@ const routes = (sessions: ReturnType<typeof session>[]) => {
 }
 
 const renderPanel = () => {
-  return renderApp(<ProjectAssistantPanel projectId={ALPHA} />, { stub: http })
+  return renderApp(<AssistantColumn projectId={ALPHA} />, { stub: http })
 }
 
 const TWO = [session("s1", "Grid capacity"), session("s2", "Cost curve")]
 
-/** The session the panel header names as open. */
-const openSessionName = () => screen.getByTestId("active-session-name").textContent
-
-/** The history popover's trigger button, carrying the title text and aria-expanded. */
-const historyTrigger = () =>
-  screen.getByTestId("active-session-name").closest("button") as HTMLButtonElement
+/** The header's History button. */
+const historyTrigger = () => screen.getByRole("button", { name: "History" })
 
 /** Open the chat-history popover from the header trigger. */
 const openHistory = async () => userEvent.click(historyTrigger())
+
+/** The thread (or composer) has mounted, so the session list has loaded and the active one is resolved. */
+const ready = async () => {
+  await screen.findByRole("button", { name: "History" })
+  await screen.findByPlaceholderText(/ask/i)
+}
 
 describe("ChatHistoryPopover", () => {
   const NOW = Date.now()
@@ -125,10 +137,10 @@ describe("ChatHistoryPopover", () => {
     sessionAt("s3", "Old scenario", agoIso(400 * DAY)),
   ]
 
-  it("shows the active session's title on the trigger, closed", async () => {
+  it("keeps the popover closed behind the History trigger", async () => {
     routes([session("s1", "Grid capacity")])
     renderPanel()
-    await waitFor(() => expect(openSessionName()).toBe("Grid capacity"))
+    await ready()
 
     expect(historyTrigger()).toHaveAttribute("aria-expanded", "false")
   })
@@ -136,7 +148,7 @@ describe("ChatHistoryPopover", () => {
   it("opens a listbox grouped by day, with the active option selected", async () => {
     routes(GROUPED)
     renderPanel()
-    await waitFor(() => expect(openSessionName()).toBe("Grid capacity"))
+    await ready()
 
     await openHistory()
     const listbox = await screen.findByRole("listbox", { name: "Chats" })
@@ -156,7 +168,7 @@ describe("ChatHistoryPopover", () => {
   it("narrows options by search, and shows No chats match for no hits", async () => {
     routes(TWO)
     renderPanel()
-    await waitFor(() => expect(openSessionName()).toBe("Grid capacity"))
+    await ready()
 
     await openHistory()
     const search = await screen.findByRole("textbox", { name: "Search chats" })
@@ -173,32 +185,42 @@ describe("ChatHistoryPopover", () => {
   it("selects the next session with ArrowDown then Enter", async () => {
     routes(TWO)
     renderPanel()
-    await waitFor(() => expect(openSessionName()).toBe("Grid capacity"))
+    await ready()
 
     await openHistory()
     await screen.findByRole("textbox", { name: "Search chats" })
     await userEvent.keyboard("{ArrowDown}")
     await userEvent.keyboard("{Enter}")
 
-    await waitFor(() => expect(openSessionName()).toBe("Cost curve"))
+    await openHistory()
+    expect(await screen.findByRole("option", { name: /Cost curve/ })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    )
   })
 
-  it("switches the title and closes the popover when an option is clicked", async () => {
+  it("switches the open session and closes the popover when an option is clicked", async () => {
     routes(TWO)
     renderPanel()
-    await waitFor(() => expect(openSessionName()).toBe("Grid capacity"))
+    await ready()
 
     await openHistory()
     await userEvent.click(await screen.findByRole("option", { name: /Cost curve/ }))
 
-    await waitFor(() => expect(openSessionName()).toBe("Cost curve"))
-    expect(screen.queryByRole("listbox", { name: "Chats" })).not.toBeInTheDocument()
+    await waitFor(() =>
+      expect(screen.queryByRole("listbox", { name: "Chats" })).not.toBeInTheDocument(),
+    )
+    await openHistory()
+    expect(await screen.findByRole("option", { name: /Cost curve/ })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    )
   })
 
   it("shows the unfiltered total in the footer, unchanged by the search filter", async () => {
     routes(TWO)
     renderPanel()
-    await waitFor(() => expect(openSessionName()).toBe("Grid capacity"))
+    await ready()
 
     await openHistory()
     expect(await screen.findByText("All chats (2)")).toBeInTheDocument()
@@ -207,12 +229,121 @@ describe("ChatHistoryPopover", () => {
     expect(screen.getByText("All chats (2)")).toBeInTheDocument()
   })
 
-  it("reads No chats on the trigger and No chats yet in the popover when the project has none", async () => {
+  it("reads No chats yet in the popover when the project has none", async () => {
     routes([])
     renderPanel()
-    await waitFor(() => expect(openSessionName()).toBe("No chats"))
+    await ready()
 
     await openHistory()
     expect(await screen.findByText("No chats yet")).toBeInTheDocument()
+  })
+})
+
+describe("ChatHistoryPopover highlight", () => {
+  const S1 = session("s1", "Grid capacity")
+  const S2 = session("s2", "Cost curve")
+  const S3 = session("s3", "Cost model")
+  const THREE = [S1, S2, S3]
+
+  /** The Host's sessions setter, so a test can swap in a new array as a refetch would. */
+  let setSessions: (sessions: ChatHistorySession[]) => void = () => {}
+  let onSelect = vi.fn()
+
+  function Host() {
+    const [sessions, set] = useState<ChatHistorySession[]>(THREE)
+    useEffect(() => {
+      setSessions = set
+    }, [])
+    return (
+      <ChatHistoryPopover
+        sessions={sessions}
+        activeId="s1"
+        canEdit
+        trigger={<button type="button">Grid capacity</button>}
+        onSelect={onSelect}
+        onNewChat={() => {}}
+      />
+    )
+  }
+
+  const openPopover = async () => {
+    renderApp(<Host />, { stub: http })
+    await userEvent.click(screen.getByText("Grid capacity"))
+    return screen.findByRole("textbox", { name: "Search chats" })
+  }
+
+  const swap = (sessions: ChatHistorySession[]) => act(() => setSessions(sessions))
+
+  beforeEach(() => {
+    onSelect = vi.fn()
+  })
+
+  it("highlights the active chat on open", async () => {
+    const search = await openPopover()
+    expect(search).toHaveAttribute("aria-activedescendant", "chat-history-option-s1")
+  })
+
+  it("highlights the active chat when the search matches it", async () => {
+    const search = await openPopover()
+    await userEvent.type(search, "grid")
+    expect(search).toHaveAttribute("aria-activedescendant", "chat-history-option-s1")
+  })
+
+  it("highlights the first match when the search filters out the active chat", async () => {
+    const search = await openPopover()
+    await userEvent.type(search, "cost")
+    expect(search).toHaveAttribute("aria-activedescendant", "chat-history-option-s2")
+  })
+
+  it("highlights the active chat again after a close and reopen", async () => {
+    await openPopover()
+    await userEvent.keyboard("{ArrowDown}{Escape}")
+    await userEvent.click(screen.getByText("Grid capacity"))
+
+    const search = await screen.findByRole("textbox", { name: "Search chats" })
+    expect(search).toHaveAttribute("aria-activedescendant", "chat-history-option-s1")
+  })
+
+  it("drops a pick made under an earlier search when the search changes back", async () => {
+    const search = await openPopover()
+    await userEvent.type(search, "cost")
+    await userEvent.keyboard("{ArrowDown}")
+    expect(search).toHaveAttribute("aria-activedescendant", "chat-history-option-s3")
+    await userEvent.type(search, "x{Backspace}")
+
+    expect(search).toHaveAttribute("aria-activedescendant", "chat-history-option-s2")
+  })
+
+  it("keeps the highlight on its chat when a session is renamed", async () => {
+    const search = await openPopover()
+    await userEvent.keyboard("{ArrowDown}{ArrowDown}")
+    swap([{ ...S1, name: "Grid capacity 2030" }, S2, S3])
+
+    expect(search).toHaveAttribute("aria-activedescendant", "chat-history-option-s3")
+    await userEvent.keyboard("{Enter}")
+    expect(onSelect).toHaveBeenCalledWith("s3")
+  })
+
+  it("keeps the highlight on its chat when the list is reordered, and moves from its new row", async () => {
+    const search = await openPopover()
+    await userEvent.keyboard("{ArrowDown}{ArrowDown}")
+    swap([S3, S1, S2])
+
+    expect(search).toHaveAttribute("aria-activedescendant", "chat-history-option-s3")
+    await userEvent.keyboard("{ArrowUp}")
+    expect(search).toHaveAttribute("aria-activedescendant", "chat-history-option-s3")
+    await userEvent.keyboard("{Enter}")
+    expect(onSelect).toHaveBeenCalledWith("s3")
+  })
+
+  it("falls back to the active chat when the highlighted one leaves the list", async () => {
+    const search = await openPopover()
+    await userEvent.keyboard("{ArrowDown}")
+    expect(search).toHaveAttribute("aria-activedescendant", "chat-history-option-s2")
+    swap([S1, S3])
+
+    expect(search).toHaveAttribute("aria-activedescendant", "chat-history-option-s1")
+    await userEvent.keyboard("{Enter}")
+    expect(onSelect).toHaveBeenCalledWith("s1")
   })
 })

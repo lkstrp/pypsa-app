@@ -1,17 +1,5 @@
-/**
- * The workspace frame, one of three layouts depending on whether the stage has
- * anything open and whether the chat is showing, all rendered from one stable
- * tree so switching layouts never remounts the chat. An empty editor in an untouched
- * project hands the whole frame to the chat, full width - there is nothing else
- * to look at yet. Once a tab is open, or the project has any content, the frame
- * splits the editor and the chat side by side (draggable, remembered per
- * session), or shows the editor alone when the chat is closed. On mobile there
- * is never a split. The chat toggle swaps the whole frame between the editor
- * and the full-frame chat, driven by the non-persisted mobile view rather than
- * the desktop preference, and opening a tab brings the editor forward. The
- * project tree lives in the app sidebar, not here.
- */
-import { Activity, Suspense, useEffect, useState, type ReactNode } from "react"
+/** The stage and the assistant column in one resizable group, swapping one at a time below md. */
+import { Activity, Suspense, useState, type ReactNode } from "react"
 import {
   ResizableHandle,
   ResizablePanel,
@@ -20,25 +8,20 @@ import {
 } from "@/components/ui/resizable"
 import { Spinner } from "@/components/ui/spinner"
 import { useIsMobile } from "@/hooks/use-mobile"
-import { isMac } from "@/lib/keys"
-import { toggleChat } from "./actions"
 import { useLayoutStore } from "./layout/store"
 import { TabWatchers } from "./TabWatchers"
-import { useChatFill } from "./use-chat-fill"
 import { useChatShowing } from "./use-chat-showing"
 
 /** The split's key in the frame's per-surface sizes. */
 const SURFACE = "workspace-split"
 
 export function WorkspaceFrame({
-  chat,
+  assistant,
   children,
 }: {
-  /** Called with fill=true when the chat is the only column. */
-  chat?: (opts: { fill: boolean }) => ReactNode
+  assistant?: ReactNode
   children: ReactNode
 }) {
-  const chatFill = useChatFill()
   const chatShowing = useChatShowing()
   const isMobile = useIsMobile()
   // Read once at mount, the group keeps its own layout afterwards.
@@ -46,37 +29,20 @@ export function WorkspaceFrame({
     () => useLayoutStore.getState().frame.sizes[SURFACE] as Layout | undefined,
   )
 
-  // mod+alt+B toggles the chat, mirroring VS Code. The sidebar owns mod+B. A
-  // no-op in the chat-fill state - the chat already fills the frame there. On
-  // mobile it swaps the mobile view, leaving the desktop preference alone.
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (!(isMac ? e.metaKey : e.ctrlKey) || e.shiftKey || !e.altKey) return
-      if (e.key.toLowerCase() !== "b") return
-      e.preventDefault()
-      if (chatFill) return
-      toggleChat()
-    }
-    window.addEventListener("keydown", onKeyDown)
-    return () => window.removeEventListener("keydown", onKeyDown)
-  }, [chatFill])
-
-  // One tree for every layout so a layout change never remounts the chat or editor.
+  // One tree for every layout so a layout change never remounts the column or the stage.
   // A hidden pane is an Activity, which closes its effects (the live stream) but keeps state and DOM.
-  const split = !!chat && !chatFill && chatShowing && !isMobile
-  const chatVisible = chatFill || chatShowing
-  const editorVisible = !chat || (!chatFill && !(isMobile && chatShowing))
+  const editorVisible = !assistant || !(isMobile && chatShowing)
 
   return (
     <>
       <TabWatchers />
       <ResizablePanelGroup
         orientation="horizontal"
-        className="min-h-0 flex-1"
+        className="min-h-0 flex-1 bg-ground"
         defaultLayout={layout}
         onLayoutChanged={(l) => {
           // A lone panel's 100% layout must not overwrite the saved split.
-          if ("editor-area" in l && "chat" in l) useLayoutStore.getState().setSizes(SURFACE, l)
+          if ("editor-area" in l && "assistant" in l) useLayoutStore.getState().setSizes(SURFACE, l)
         }}
       >
         <Activity key="editor" mode={editorVisible ? "visible" : "hidden"}>
@@ -84,19 +50,19 @@ export function WorkspaceFrame({
             {children}
           </ResizablePanel>
         </Activity>
-        {split && <ResizableHandle key="handle" />}
-        {chat && (
-          <Activity key="chat" mode={chatVisible ? "visible" : "hidden"}>
-            {/* The chat pane brings its own scroller, so the panel's wrapper must not scroll.
+        {assistant && !isMobile && <ResizableHandle key="handle" />}
+        {assistant && (
+          <Activity key="assistant" mode={chatShowing ? "visible" : "hidden"}>
+            {/* The column brings its own scroller, so the panel's wrapper must not scroll.
                 The `!` beats the library's inline `overflow: auto` on that wrapper. */}
             <ResizablePanel
-              id="chat"
-              defaultSize="50%"
-              minSize="220px"
-              collapsible
+              id="assistant"
+              defaultSize="28%"
+              minSize="300px"
+              maxSize="45%"
               className="overflow-hidden!"
             >
-              <Suspense fallback={<Spinner />}>{chat({ fill: !split })}</Suspense>
+              <Suspense fallback={<Spinner />}>{assistant}</Suspense>
             </ResizablePanel>
           </Activity>
         )}
