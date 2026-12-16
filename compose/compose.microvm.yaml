@@ -25,8 +25,8 @@ services:
   # The api and worker mirror the exec host's runtime, /health compares against it.
   api:
     environment:
-      EXEC_RUNTIME: microvm
+      PYPSA_APP_RUNS_EXEC_RUNTIME: microvm
 
   worker:
     environment:
-      EXEC_RUNTIME: microvm
+      PYPSA_APP_RUNS_EXEC_RUNTIME: microvm

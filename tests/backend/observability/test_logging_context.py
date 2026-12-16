@@ -95,9 +95,11 @@ def test_bootstrap_reinitialises_sentry_with_the_dsn_on_each_call(
     settings = Settings(
         mode="server",
         **BUCKET_SETTINGS,
-        database_url=POSTGRES_URL,
-        redis_url=REDIS_URL,
-        sentry_dsn="https://key@example.com/1",
+        infra={
+            "database_url": POSTGRES_URL,
+            "redis_url": REDIS_URL,
+            "sentry_dsn": "https://key@example.com/1",
+        },
     )
 
     bootstrap(settings)
@@ -159,8 +161,7 @@ def test_resolved_log_format_defaults_by_mode_and_can_be_overridden() -> None:
         Settings(
             mode="server",
             **BUCKET_SETTINGS,
-            database_url=POSTGRES_URL,
-            redis_url=REDIS_URL,
+            infra={"database_url": POSTGRES_URL, "redis_url": REDIS_URL},
         ).resolved_log_format
         == "json"
     )
@@ -168,9 +169,11 @@ def test_resolved_log_format_defaults_by_mode_and_can_be_overridden() -> None:
         Settings(
             mode="server",
             **BUCKET_SETTINGS,
-            database_url=POSTGRES_URL,
-            redis_url=REDIS_URL,
-            log_format="text",
+            infra={
+                "database_url": POSTGRES_URL,
+                "redis_url": REDIS_URL,
+                "log_format": "text",
+            },
         ).resolved_log_format
         == "text"
     )

@@ -65,8 +65,10 @@ async def test_cache_probe_reports_memory_in_local_mode() -> None:
 async def test_cache_probe_reports_redis_ping(*, ping: bool, expected: str) -> None:
     settings_override(
         mode="server",
-        database_url="postgresql://x/y",
-        redis_url="redis://localhost:6379/0",
+        infra={
+            "database_url": "postgresql://x/y",
+            "redis_url": "redis://localhost:6379/0",
+        },
     )
     cache_module.service.install(SimpleNamespace(ping=lambda: ping))  # type: ignore[arg-type]
 
@@ -93,8 +95,10 @@ def test_get_cache_service_is_redis_backed_when_redis_is_enabled(
 ) -> None:
     settings_override(
         mode="server",
-        database_url="postgresql://x/y",
-        redis_url="redis://localhost:6379/0",
+        infra={
+            "database_url": "postgresql://x/y",
+            "redis_url": "redis://localhost:6379/0",
+        },
     )
 
     assert isinstance(fresh_cache_service(), CacheService)

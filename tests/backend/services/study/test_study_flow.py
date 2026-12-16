@@ -77,8 +77,7 @@ def settings_overrides() -> dict[str, object]:
     """Applied on both database legs, so `db`-only tests run in this mode too."""
     return {
         "mode": "server",
-        "knowledge_dir": str(FIXTURE_TREE),
-        "default_model": "alpha",
+        "app": {"knowledge_dir": str(FIXTURE_TREE), "default_model": "alpha"},
     }
 
 

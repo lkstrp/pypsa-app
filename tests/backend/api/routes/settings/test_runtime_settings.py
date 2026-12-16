@@ -117,7 +117,7 @@ def test_put_api_key_persists_and_survives_new_session(
     assert body["has_api_key"] is True
     assert body["configured"] is True
     with new_session() as db:
-        stored = runtime_settings.load_overrides(db).get("agent_llm_api_key")
+        stored = runtime_settings.load_overrides(db).get("agent.llm_api_key")
         assert stored == "sk-secret"
 
 
@@ -166,7 +166,7 @@ def test_put_null_clears_override_back_to_env(
     assert body["has_api_key"] is False
     assert body["configured"] is False
     with new_session() as db:
-        assert runtime_settings.load_overrides(db).get("agent_llm_api_key") is None
+        assert runtime_settings.load_overrides(db).get("agent.llm_api_key") is None
 
 
 def test_put_blank_base_url_is_cleared_like_null(
@@ -179,20 +179,20 @@ def test_put_blank_base_url_is_cleared_like_null(
     assert res.status_code == 200, res.text
     assert res.json()["base_url"] == "https://openrouter.ai/api/v1"
     with new_session() as db:
-        assert runtime_settings.load_overrides(db).get("agent_llm_base_url") is None
+        assert runtime_settings.load_overrides(db).get("agent.llm_base_url") is None
 
 
 def test_put_to_a_pinned_base_url_is_422_naming_the_field(
     local_app: TestClient,
 ) -> None:
-    settings_override(mode="local", agent_llm_base_url="http://pinned.example/v1")
+    settings_override(mode="local", agent={"llm_base_url": "http://pinned.example/v1"})
 
     res = local_app.put(
         f"{API}/settings/agent-llm", json={"base_url": "http://other.example/v1"}
     )
 
     assert res.status_code == 422, res.text
-    assert "agent_llm_base_url" in res.text
+    assert "agent.llm_base_url" in res.text
 
 
 def test_llm_settings_returns_exactly_the_connection_fields(
@@ -814,26 +814,26 @@ def test_live_edit_enabling_verification_without_smtp_is_422(app: FastAPI, db) -
     client = TestClient(app)
     url = f"{API}/settings/instance"
     for name, value in (
-        ("auth_registration_verify_email", False),
-        ("auth_registration_enabled", True),
+        ("auth.registration_verify_email", False),
+        ("auth.registration_enabled", True),
     ):
         assert client.put(f"{url}/{name}", json={"value": value}).status_code == 200
 
-    res = client.put(f"{url}/auth_registration_verify_email", json={"value": True})
+    res = client.put(f"{url}/auth.registration_verify_email", json={"value": True})
 
     assert res.status_code == 422
     assert "SMTP_HOST" in res.json()["detail"]
     stored = {r.key: r.value for r in db.query(RuntimeSetting).all()}
-    assert stored["auth_registration_verify_email"] == "false"
+    assert stored["auth.registration_verify_email"] == "false"
 
 
 def test_unrelated_live_edit_is_not_refused_over_missing_smtp(app: FastAPI, db) -> None:
     authenticate_as(app, add_user(db, role=UserRole.ADMIN))
     client = TestClient(app)
     url = f"{API}/settings/instance"
-    db.add(RuntimeSetting(key="auth_registration_enabled", value="true"))
+    db.add(RuntimeSetting(key="auth.registration_enabled", value="true"))
     db.commit()
 
-    res = client.put(f"{url}/worker_runs", json={"value": 5})
+    res = client.put(f"{url}/runs.worker_runs", json={"value": 5})
 
     assert res.status_code == 200

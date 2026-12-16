@@ -42,7 +42,7 @@ def _store_over(client: Any) -> SessionStore:
 
 @pytest.fixture(params=["fake", "real"])
 def leg(request: pytest.FixtureRequest) -> Iterator[Leg]:
-    settings_override(mode="server", session_ttl=TTL)
+    settings_override(mode="server", auth={"session_ttl": TTL})
     if request.param == "fake":
         client = FakeRedis()
         yield Leg(_store_over(client), client)

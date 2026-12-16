@@ -50,7 +50,7 @@ def test_malformed_file_is_a_422_naming_the_file_and_key(
 
 @pytest.fixture
 def workdir(tmp_path: Path) -> tuple[Project, Path]:
-    settings_override(mode="server", projects_root=str(tmp_path / "projects"))
+    settings_override(mode="server", app={"projects_root": str(tmp_path / "projects")})
     project = Project(id=uuid.uuid4(), name="p")
     root = project_dir(project)
     root.mkdir(parents=True)

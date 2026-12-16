@@ -151,13 +151,17 @@ def _one_shot_fake() -> FakeComputeBackend:
 def _enable_tokens(host: str) -> None:
     settings_override(
         mode="server",
-        database_url="postgresql://u:p@db/app",
-        redis_url="redis://cache:6379/0",
-        base_url=f"https://{host}",
-        store_bucket_endpoint="http://garage:3900",
-        store_bucket_name="pypsa",
-        store_bucket_access_key_id="key",
-        store_bucket_secret_access_key="secret",
+        infra={
+            "database_url": "postgresql://u:p@db/app",
+            "redis_url": "redis://cache:6379/0",
+        },
+        app={"base_url": f"https://{host}"},
+        store={
+            "bucket_endpoint": "http://garage:3900",
+            "bucket_name": "pypsa",
+            "bucket_access_key_id": "key",
+            "bucket_secret_access_key": "secret",
+        },
     )
 
 
@@ -260,7 +264,7 @@ async def test_a_replaced_hash_follows_the_token_of_an_adopted_job(
 async def test_no_token_when_tokens_are_disabled_but_the_upstream_host_is_passed(
     db: Session,
 ) -> None:
-    settings_override(upstream_url="https://hosted.example")
+    settings_override(app={"upstream_url": "https://hosted.example"})
     project = _project(db)
     _make_clone_dir(project)
     run = _queued_run(db, project, _backend(db))

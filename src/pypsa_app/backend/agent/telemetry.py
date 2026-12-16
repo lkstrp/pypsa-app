@@ -6,8 +6,8 @@ instrumentation. `turn_events` opens one `turn` span per assistant reply,
 carrying the session and message id, so the agent, model request and tool
 spans hang beneath it.
 
-`TELEMETRY_LEVEL` decides what leaves: `off` (the default) builds nothing
-whatever the endpoint or an injected exporter say, `metadata` exports span
+`PYPSA_APP_INFRA_TELEMETRY_LEVEL` decides what leaves: `off` (the default) builds
+nothing whatever the endpoint or an injected exporter say, `metadata` exports span
 names, timings, token counts, tool names and salted user and project hashes
 but no content, `content` also exports prompts, tool arguments and results.
 Unless `off`, the gate is the standard `OTEL_EXPORTER_OTLP_ENDPOINT` (or
@@ -92,7 +92,7 @@ def configure(
     if _state.decided:
         return _state.provider
     if level is None:
-        level = settings.telemetry_level
+        level = settings.infra.telemetry_level
     if level == "off":
         _state.decided = True
         _state.provider = None

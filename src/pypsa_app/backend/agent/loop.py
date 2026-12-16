@@ -175,7 +175,7 @@ async def turn_events(turn: TurnInput, deps: TurnDeps) -> AsyncGenerator[TurnSig
                 model=built,
                 message_history=history,
                 usage_limits=UsageLimits(
-                    tool_calls_limit=settings.agent_tool_call_budget,
+                    tool_calls_limit=settings.agent.tool_call_budget,
                     # The tree budget is the only request cap across delegations.
                     request_limit=None,
                 ),
@@ -193,7 +193,7 @@ async def turn_events(turn: TurnInput, deps: TurnDeps) -> AsyncGenerator[TurnSig
                         str(exc)
                         if isinstance(exc, TreeBudgetExceeded)
                         else (
-                            f"Tool-call budget of {settings.agent_tool_call_budget} "
+                            f"Tool-call budget of {settings.agent.tool_call_budget} "
                             "exhausted for this turn"
                         )
                     )

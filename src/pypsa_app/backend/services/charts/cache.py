@@ -31,7 +31,7 @@ _MAX_ENTRIES = 256
 def cache_key(definition_dump: Mapping[str, Any], version: str) -> str:
     """A stable key over the engine salt, the definition, the bound version and
     the tile build a map's ground is read from."""
-    payload = [ENGINE_SALT, definition_dump, version, settings.osm_tiles_url]
+    payload = [ENGINE_SALT, definition_dump, version, settings.app.osm_tiles_url]
     digest = hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
     return f"chart:{digest}"
 
@@ -87,6 +87,6 @@ def cached_payload(
         return payload
     local.set(key, payload)
     get_cache_service().set(
-        key, payload.model_dump(mode="json"), ttl=settings.chart_cache_ttl
+        key, payload.model_dump(mode="json"), ttl=settings.infra.chart_cache_ttl
     )
     return payload

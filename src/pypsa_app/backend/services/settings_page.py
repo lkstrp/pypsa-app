@@ -3,11 +3,10 @@
 from pydantic_core import to_jsonable_python
 from sqlalchemy.orm import Session
 
-from pypsa_app.backend.errors import UnprocessableError
 from pypsa_app.backend.schemas.settings import InstanceSettingsResponse, SettingField
 from pypsa_app.backend.services import runtime_settings
 from pypsa_app.backend.services.runtime_settings import FieldView
-from pypsa_app.backend.settings import FIELD_CATEGORIES
+from pypsa_app.backend.settings import CATEGORY_ORDER
 
 
 def _to_field(view: FieldView) -> SettingField:
@@ -37,7 +36,7 @@ def instance_settings() -> InstanceSettingsResponse:
     fields = [_to_field(v) for v in runtime_settings.describe()]
     present = {f.category for f in fields}
     return InstanceSettingsResponse(
-        categories=[c for c in FIELD_CATEGORIES if c in present], fields=fields
+        categories=[c for c in CATEGORY_ORDER if c in present], fields=fields
     )
 
 
@@ -46,14 +45,13 @@ def field_state(name: str) -> SettingField:
     for view in runtime_settings.describe():
         if view.name == name:
             return _to_field(view)
-    msg = f"{name}: unknown setting"
-    raise UnprocessableError(msg)
+    raise runtime_settings.unavailable(name)
 
 
 def write_field(
     db: Session, name: str, value: object | None, *, actor: str
 ) -> SettingField:
     """Store one override, or clear it with `None`, and return the field's new state."""
-    field_state(name)  # refuses unknown, out-of-scope and retired names first
+    field_state(name)  # refuses unknown and out-of-scope names first
     runtime_settings.write(db, {name: value}, actor=actor)
     return field_state(name)

@@ -48,7 +48,7 @@ def ready(
     tmp_path: Path,
     fakellm_server: str,
 ) -> Session:
-    settings_override(data_dir=str(tmp_path))
+    settings_override(app={"data_dir": str(tmp_path)})
     make_fakellm_ready(fakellm_server)
     return engine_db
 
@@ -336,7 +336,7 @@ async def test_a_turn_past_its_timeout_ends_in_error_with_the_timeout_failure(
 ) -> None:
     # A wall-clock timeout races the setup before the first chunk on slow runners,
     # so the turn timeout is long and fired by hand once text has streamed.
-    settings_override(mode="server", agent_turn_timeout=600)
+    settings_override(mode="server", agent={"turn_timeout": 600})
     turn_timeouts: list[asyncio.Timeout] = []
     real_timeout = asyncio.timeout
 

@@ -46,6 +46,7 @@ from pypsa_app.backend.services.access.policy import (
     visible_projects_clause,
 )
 from pypsa_app.backend.settings import settings
+from pypsa_app.backend.utils.text_edit import Ambiguous, NotFound, replace_once
 
 if TYPE_CHECKING:
     import uuid
@@ -102,7 +103,7 @@ def list_visible_reports(
     db: Session, user: User, filter_q: str | None
 ) -> list[ReportListItem]:
     """Reports the user can see, newest first, optionally filtered."""
-    visible_enabled = settings.sharing_instance_visible_enabled
+    visible_enabled = settings.auth.sharing_instance_visible_enabled
     query = (
         select(Report)
         .join(Project, Report.project_id == Project.id)
@@ -378,6 +379,8 @@ def edit_report(
 ) -> ReportResponse:
     """Replace the one occurrence of ``old`` in the current text, under the row lock.
 
+    ``old`` must match once, overlapping matches included.
+
     No token: the text is re-read after the lock, so an edit composes with
     whatever was saved in between. An empty ``old`` matches only an empty
     document (the first write of a fresh report).
@@ -387,19 +390,18 @@ def edit_report(
     check_length("new_string", new)
     locked = lock_and_refresh(db, report)
     text = locked.markdown
-    count = int(text == "") if old == "" else text.count(old)
-    if count == 0:
+    body = NotFound() if old == "" and text != "" else replace_once(text, old, new)
+    if isinstance(body, NotFound):
         db.rollback()
         msg = "old_string not found in the report"
         raise UnprocessableError(msg)
-    if count > 1:
+    if isinstance(body, Ambiguous):
         db.rollback()
         msg = (
-            f"old_string is not unique in the report ({count} matches), "
+            f"old_string is not unique in the report ({body.count} matches), "
             "add more context"
         )
         raise UnprocessableError(msg)
-    body = text.replace(old, new, 1)
     try:
         check_length("markdown", body)
     except UnprocessableError:

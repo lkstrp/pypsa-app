@@ -1,6 +1,6 @@
 # Compute backends
 
-Which clusters a deployment can run workflows on, and how. `BACKENDS_FILE` names a YAML
+Which clusters a deployment can run workflows on, and how. `PYPSA_APP_RUNS_BACKENDS_FILE` names a YAML
 file with a top-level `backends` list; each entry declares one compute backend by `type`.
 This page covers the file format, what boot does with it, and the `slurm-ssh` backend in
 full. See [docs/authorization.md](authorization.md) for who may pick a given backend once
@@ -8,14 +8,14 @@ it exists (the allowlist).
 
 ## File location and boot sync
 
-`BACKENDS_FILE` (setting `backends_file`) defaults to `backends.yaml` under `data_dir` in
+`PYPSA_APP_RUNS_BACKENDS_FILE` (setting `runs.backends_file`) defaults to `backends.yaml` under `app.data_dir` in
 either deployment mode. The compose stack sets it explicitly to
 `/etc/pypsa-app/backends.yaml`, mounting `compose/backends.yaml` read-only into the `api`
 and `worker` containers at that path; local mode has no such override, so it reads
-straight out of `data_dir/backends.yaml`. Pointing `BACKENDS_FILE` at a path that does not
+straight out of `data_dir/backends.yaml`. Pointing `PYPSA_APP_RUNS_BACKENDS_FILE` at a path that does not
 exist fails boot outright; leaving it unset and having no file at the default location does
-not, it just means zero backends configured (server mode with `EXEC_RUNTIME=disabled`) or
-the local sentinel alone (local mode, or server mode with an `EXEC_RUNTIME` configured).
+not, it just means zero backends configured (server mode with `PYPSA_APP_RUNS_EXEC_RUNTIME=disabled`) or
+the local sentinel alone (local mode, or server mode with an `PYPSA_APP_RUNS_EXEC_RUNTIME` configured).
 
 At boot, every parsed entry is upserted into the `compute_backends` table by `name`:
 a name that already has a row updates its type and flips `is_active` back on, a new
@@ -23,19 +23,19 @@ name inserts an active row, and a row whose name is no longer present in the fil
 deactivated (`is_active = False`), never deleted -- a run that still points at it keeps a
 display name instead of losing its backend reference. Local mode always prepends a reserved
 sentinel row, the in-process `local` backend, ahead of the file's own entries; server mode
-prepends the same sentinel whenever `EXEC_RUNTIME` is not `disabled` and
-`RUNS_LOCAL_ENABLED` is on, so the `exec-host`
-service executes those runs, running the runtime `EXEC_RUNTIME` names (`microvm` needs the
+prepends the same sentinel whenever `PYPSA_APP_RUNS_EXEC_RUNTIME` is not `disabled` and
+`PYPSA_APP_RUNS_LOCAL_ENABLED` is on, so the `exec-host`
+service executes those runs, running the runtime `PYPSA_APP_RUNS_EXEC_RUNTIME` names (`microvm` needs the
 exec host's own `/dev/kvm`; `unsafe-process` needs none). Server mode therefore requires
-`EXEC_HOST_URL` and `EXEC_HOST_SECRET` (the same secret the exec host is started with) whenever
-`EXEC_RUNTIME` is not `disabled`. Turning `EXEC_RUNTIME` back to `disabled` retires the row the next
+`PYPSA_APP_RUNS_EXEC_HOST_URL` and `PYPSA_APP_RUNS_EXEC_HOST_SECRET` (the same secret the exec host is started with) whenever
+`PYPSA_APP_RUNS_EXEC_RUNTIME` is not `disabled`. Turning `PYPSA_APP_RUNS_EXEC_RUNTIME` back to `disabled` retires the row the next
 time boot syncs, the same deactivation a removed file entry gets, and fails any run still
-queued or running on it the same way `RUNS_LOCAL_ENABLED=false` does. A file entry is not
+queued or running on it the same way `PYPSA_APP_RUNS_LOCAL_ENABLED=false` does. A file entry is not
 allowed to name itself `local` (`RESERVED_LOCAL_NAME`), and a duplicate name within the file
 itself fails to load.
 
-In server mode, `RUNS_LOCAL_ENABLED=false` (setting `runs_local_enabled`, default on) leaves
-the sentinel out while `EXEC_RUNTIME` stays set: agent tool calls and dry runs keep executing on
+In server mode, `PYPSA_APP_RUNS_LOCAL_ENABLED=false` (setting `runs.local_enabled`, default on) leaves
+the sentinel out while `PYPSA_APP_RUNS_EXEC_RUNTIME` stays set: agent tool calls and dry runs keep executing on
 the exec host, but every run goes to a backends-file backend. It applies at the next restart,
 where the `local` row goes inactive (old runs keep its name, and turning the setting back on
 reactivates it) and any run still queued or running on it is failed with a reason naming both
@@ -48,7 +48,7 @@ dev/test/CI with trusted workflows only. `microvm` is the production runtime: th
 runs in an ephemeral guest with no access to the exec host's environment or network.
 
 The run-files store is the named compose volume `store`, mounted at `/data/store` in the api, worker
-and exec host (`STORE_DIR` on the first two, `VM_STORE_DIR` on the exec host). Under `microvm` the
+and exec host (`PYPSA_APP_STORE_LOCAL_DIR` on the first two, `VM_STORE_DIR` on the exec host). Under `microvm` the
 exec host builds hardlink views from it, which needs the store on one filesystem the exec host can
 hardlink within, and it refuses to start when `VM_STORE_DIR` is unset or the root fails that check.
 `VM_STORE_DIR` is required for every exec host runtime.
@@ -71,7 +71,7 @@ binaries (the `backend` Dockerfile stage installs `openssh-client` and `rsync` f
 | `remote_root` | no (default `~/pypsa-app`) | Directory on the login node under which each project workdir is mirrored, one subdirectory per workdir named `<basename>-<8 hex digest of the hub path>`, so two checkouts sharing a name never collide and a directory registered again at the same path reuses its mirror. A moved directory gets a fresh mirror, which the z3 sweep prunes once it is idle (see Eviction on the cluster). An absolute path writable by the cluster account, or one starting with `~`: `~` is resolved once against the login node's home, and every command the app sends then quotes the resolved path. A relative path fails the file load. |
 | `pixi_cache_dir` | no | Package cache for the install job. Absent, `<remote_root>/.cache/pixi`, on the same filesystem as the env store so pixi hardlinks packages into each environment. Override it only when that filesystem misbehaves with pixi's cache file locks. Absolute or `~`-rooted like `remote_root`. |
 | `cache_cap_mib` | no (default unbounded) | Cap in MiB on the blobs under `<remote_root>/.cache/objects`, the output cache's content. Above it the z3 sweep deletes the least recently used blobs until the rest fit. A blob linked from a mirror with a live run, or named by an undelivered `proposal.json`, is never deleted, even when that leaves the tier over the cap. |
-| `idle_days` | no (default `14`) | Days a blob, a mirror or a pixi environment may go unused before the z3 sweep removes it. The hub's own tier uses `STORE_SITE_IDLE_DAYS`. |
+| `idle_days` | no (default `14`) | Days a blob, a mirror or a pixi environment may go unused before the z3 sweep removes it. The hub's own tier uses `PYPSA_APP_STORE_SITE_IDLE_DAYS`. |
 | `snakemake_args` | no (default `[]`) | Extra Snakemake CLI arguments merged with the run's own. Sticky flags (`--set-resources`, `--set-threads`, `--set-scatter`, `--set-resource-scopes`, `--config`) merge per key, the run's value winning; everything else is passed through in order, the backend's ahead of the run's, after `--profile <name>`. The backend never injects `--executor slurm`, `--jobs N` or a partition or account itself; those come from the profile. A destructive or state-faking flag (`--unlock`, `--delete-*-output`, `--cleanup-*`, `--touch`, `--dry-run`, `--directory`) fails the file load; `--profile`, `--workflow-profile`, `--executor`, `--configfile` and `--logger`, which a run request may not carry, stay the backend's to set here. |
 | `profile` | no (default `slurm`) | Name of the Snakemake profile on the cluster account, passed to Snakemake as `--profile <name>`. Resolved on the login node as `~/.config/snakemake/<name>` (honouring `XDG_CONFIG_HOME`), then `/etc/xdg/snakemake/<name>`; the first directory holding a `config.v8+.yaml` or `config.yaml` wins, `config.v8+.yaml` first as Snakemake 8 does. A profile shipped in the workflow goes through `snakemake_args: ["--workflow-profile", ...]` instead. See Snakemake profile below. |
 | `default` | no (default `false`) | Marks the backend a run lands on when the request names none, on at most one entry. Without it, a run with several non-local backends must name one (see Choosing a backend from chat). |
@@ -215,12 +215,12 @@ instead of syncing the workdir:
    new blobs into the control directory and the site tier. Delivery then uploads the blobs by
    presigned URL and posts the proposal to the hub, which merges it into the project's current
    version. Failed and cancelled runs propose what they produced.
-`STORE_EXCLUDE` is the one way to keep paths out of the store. It takes fnmatch patterns, matched
+`PYPSA_APP_STORE_EXCLUDE_PATTERNS` is the one way to keep paths out of the store. It takes fnmatch patterns, matched
 as prefixes, and is added to the built-in exclusions (the engines' directories, `.pixi/` and
 the runs' control directories under `.pypsa-app/`, so a run's control directory and its token never enter the store).
 
 The cluster reaches the hub and the bucket directly. The worker passes it the hub's host from
-`STORE_URL` (`BASE_URL` when unset) and a per-run token, so that URL must name an address the
+`PYPSA_APP_STORE_APP_URL` (`PYPSA_APP_APP_BASE_URL` when unset) and a per-run token, so that URL must name an address the
 login node can reach over https (plain http works only for a loopback host), and the bucket endpoint must resolve there too. SSH carries launching, polling, cancelling and the
 delivery retry: when the bucket or the hub is down at the end of a run, the run turns terminal
 with `published` `false`, the proposal file stays in the control directory, and a `proposal`
@@ -232,7 +232,7 @@ A token of a published run, or of a run with nothing to publish, is refused with
 ### Without a bucket: the SSH courier
 
 Local mode has no bucket, so the hub is the store: it holds the objects of every project in a
-disk tier under `STORE_DIR` (`objects/<aa>/<sha256>`, `<aa>` the hash's first two characters), and
+disk tier under `PYPSA_APP_STORE_LOCAL_DIR` (`objects/<aa>/<sha256>`, `<aa>` the hash's first two characters), and
 the SSH connection that launches a run also carries its bytes. The cluster is given no hub URL
 and no run token.
 
@@ -269,13 +269,13 @@ control dir separately from the objects, so it also reaches bucket mode.
 terminal with `published` `false`. A `proposal` worker job retries the pull with backoff, and the
 project refuses a new run until it lands, as in the bucket case above.
 
-The cluster's output cache reads from the hosted instance named by `UPSTREAM_URL`. Nothing in the
+The cluster's output cache reads from the hosted instance named by `PYPSA_APP_APP_UPSTREAM_URL`. Nothing in the
 courier reads a bucket.
 
 #### The shared output cache
 
 Snakemake's output cache goes through the `pypsa-app` storage plugin, which the run wrapper
-binds to a tier root: `<remote_root>/.cache` on a cluster, `<STORE_DIR>/tier` on the hub.
+binds to a tier root: `<remote_root>/.cache` on a cluster, `<PYPSA_APP_STORE_LOCAL_DIR>/tier` on the hub.
 The hub tier is one directory beside the store's `.views/`, so a run VM binds it as one
 mount and its renames out of `tmp/` stay on one filesystem.
 The plugin claims `pypsa-app://` and, in this phase, takes only an empty host. Entries
@@ -326,11 +326,11 @@ backend is logged and does not stop the others.
 
 #### The shared tier
 
-When a bucket is configured (`STORE_BUCKET_*`), the app serves a second tier over HTTP under
+When a bucket is configured (`PYPSA_APP_STORE_BUCKET_*`), the app serves a second tier over HTTP under
 `/api/v1/store`, and the storage plugin reads and writes it. Blobs sit flat at `objects/<hash>`
 in the bucket, and a pointer maps a name to blobs. Reads need no credential. Pointer writes and
 uploads need the run's bearer token (`Authorization: Bearer <token>`), which is valid while the
-run is live and for `RUN_TOKEN_GRACE` seconds after. A snapshot proposal also needs the token's run
+run is live and for `PYPSA_APP_RUNS_TOKEN_GRACE` seconds after. A snapshot proposal also needs the token's run
 to be live or pending publish. Without a bucket the routes do not exist.
 
 `{name}` is `<key><ext>`: no `/`, not `.` or `..`, at most 255 characters. Tree paths are
@@ -341,11 +341,11 @@ relative POSIX paths without `..`. Hashes are lowercase hex sha256.
 | `GET /store/pointers/{name}` | `200 {"files": [{"path", "hash", "size"}], "created_at"}`, or `404`. A file is one entry with path `""`, a tree one entry per file. |
 | `PUT /store/pointers/{name}` | Bearer. Body `{"files": [...]}`. `200 {"written": bool}`; `401` on a missing, unknown or expired token; `422` when a hash is absent from the bucket or its size differs; `409` when the name exists with other files (first writer wins, an identical rewrite gives `written=false`). |
 | `GET /store/objects/{hash}` | `307` with `Location` a presigned GET when a public pointer names the hash and the bucket holds it, else `404`. |
-| `POST /store/uploads` | Bearer or session. Body `{"hash", "size"}`. `{"state": "present"}` when the bucket holds the blob, `{"state": "single", "url"}` for a blob up to `STORE_PART_SIZE`, or `{"state": "chunked", "part_size"}` above it. |
+| `POST /store/uploads` | Bearer or session. Body `{"hash", "size"}`. `{"state": "present"}` when the bucket holds the blob, `{"state": "single", "url"}` for a blob up to `PYPSA_APP_STORE_PART_SIZE`, or `{"state": "chunked", "part_size"}` above it. |
 | `POST /store/uploads/parts` | Bearer or session. Body `{"hash", "size", "parts": ["<sha256>", ...]}`. `{"urls": [url | null]}`, one presigned PUT per part, `null` where the part is already in the bucket. |
 | `POST /store/uploads/complete` | Bearer. Body `{"hash", "size"}`. `200 {"state": "present"}`; `422`, with the object deleted, when the bucket's size differs. |
 
-A blob up to `STORE_PART_SIZE` bytes (default 5 GiB, the AWS single-PUT limit) is one presigned
+A blob up to `PYPSA_APP_STORE_PART_SIZE` bytes (default 5 GiB, the AWS single-PUT limit) is one presigned
 PUT to `objects/<sha256>`. A larger blob is chunked in two steps: the first call answers
 `chunked{part_size}`, the client hashes each part, and `POST /store/uploads/parts` returns a presigned PUT
 for each part. A presigned PUT needs the part's checksum up front, which is why negotiation takes
@@ -375,7 +375,7 @@ hash or a version, so nothing is ever overwritten with different bytes. Phase 4'
 rebuilds the database from the two index objects below.
 
 - `objects/<sha256>`: a single blob, or one part of a chunked blob.
-- `chunks/<sha256>`: the chunk list of a blob above `STORE_PART_SIZE`, keyed by the whole blob's
+- `chunks/<sha256>`: the chunk list of a blob above `PYPSA_APP_STORE_PART_SIZE`, keyed by the whole blob's
   hash: `{"size": <int>, "part_size": <int>, "parts": [{"hash": "<sha256>", "size": <int>}]}`.
 - `projects/<project_id>/snapshots/<version:010d>.json`: the snapshot index of one version.
 - `index/pointers/<tier>/<key>.json`: the cache pointer index of one name.
@@ -406,7 +406,7 @@ Snapshot index, `projects/<project_id>/snapshots/<version:010d>.json`:
 `bundle_hash` names the git bundle blob that carries the workdir's `.git` history, with
 `refs_digest` fingerprinting its refs. The dev and test stacks run a single-node Garage
 (`compose/garage/`) as this bucket, set up by the one-shot `garage-init` service. Production names
-its own through `STORE_BUCKET_*`, which server mode requires.
+its own through `PYPSA_APP_STORE_BUCKET_*`, which server mode requires.
 
 A file the hub holds only as a dangling tier link lists as a file with its size.
 Downloading it through the project or run output download route fetches it on demand,
@@ -414,7 +414,7 @@ whatever its size. A blob gone from every source answers 404 `blob_gone`. While 
 the project is live, a file not on the hub answers 409 `live`.
 
 A fetched file lands in the hub's content-addressed store at
-`<STORE_DIR>/tier/objects/<aa>/<sha256>`, which defaults to a directory inside the data
+`<PYPSA_APP_STORE_LOCAL_DIR>/tier/objects/<aa>/<sha256>`, which defaults to a directory inside the data
 directory. Objects are immutable, and nothing deletes a store object. The workdir path becomes a symlink to the object, so a
 second project holding the same bytes links to it without another transfer. If the
 bytes that arrive differ from the recorded hash, the store keeps them under their real
@@ -461,7 +461,7 @@ can create a run against it, whether or not the login node is actually reachable
 That run is accepted and queued; it only fails once the run job actually reaches the host,
 and its first ssh call fails instead: the `$HOME` probe under the default `~`-rooted `remote_root`, or the control-file `stat` for an absolute root. `GET /health`'s `checks["exec_host"]`
 probes the exec host and reports its runtime (detail `unsafe-process` or `microvm <digest>`;
-`EXEC_RUNTIME`, pinned to `unsafe-process` in local mode, where it is not probed), not a probe of any backend -- a lying config fails the run
+`PYPSA_APP_RUNS_EXEC_RUNTIME`, pinned to `unsafe-process` in local mode, where it is not probed), not a probe of any backend -- a lying config fails the run
 itself, not this check.
 
 ## Choosing a backend from chat
@@ -553,13 +553,13 @@ in `api` and `worker`, holding the backends file, the private key and the
 services:
   api:
     environment:
-      BACKENDS_FILE: /etc/pypsa-app/cluster/backends.yaml
+      PYPSA_APP_RUNS_BACKENDS_FILE: /etc/pypsa-app/cluster/backends.yaml
     volumes:
     - /etc/pypsa-app/cluster:/etc/pypsa-app/cluster:ro
 
   worker:
     environment:
-      BACKENDS_FILE: /etc/pypsa-app/cluster/backends.yaml
+      PYPSA_APP_RUNS_BACKENDS_FILE: /etc/pypsa-app/cluster/backends.yaml
     volumes:
     - /etc/pypsa-app/cluster:/etc/pypsa-app/cluster:ro
 ```
@@ -584,10 +584,10 @@ own owner and mode, and the image changes no ownership at boot. Own the key by
 uid 1000 with mode `0400`; a key `appuser` cannot read, or one group- or world-readable
 that ssh refuses outright, surfaces only as a run that fails at its first ssh call. Place
 the directory before the first deploy with the mount: Docker creates a missing bind source
-as an empty root-owned directory, and a `BACKENDS_FILE` naming a missing file refuses to
+as an empty root-owned directory, and a `PYPSA_APP_RUNS_BACKENDS_FILE` naming a missing file refuses to
 boot.
 
 The run body executes in the worker child, not `api`: it rebuilds the backend from
-`BACKENDS_FILE` independently at run start, so both containers need the same environment
+`PYPSA_APP_RUNS_BACKENDS_FILE` independently at run start, so both containers need the same environment
 and mount, or every Slurm run fails on an unset `HPC_USER` or a missing key file even
 though `api` boots and lists the backend fine. `user` may equally be written literally.

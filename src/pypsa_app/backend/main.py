@@ -63,7 +63,7 @@ def _add_middleware(app: FastAPI, settings: Settings) -> None:
     """Middleware, outermost last, since Starlette runs the last one added first."""
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=[o.strip() for o in settings.cors_origins.split(",")],
+        allow_origins=[o.strip() for o in settings.app.cors_origins.split(",")],
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],
@@ -214,7 +214,7 @@ def create_app(
     )
 
     app.state.rate_limiter = (
-        build_rate_limiter(settings) if settings.ratelimit_active else None
+        build_rate_limiter(settings.infra) if settings.ratelimit_active else None
     )
     app.state.session_log = build_session_log(settings)
     # The lifespan builds and starts the worker, local mode only.

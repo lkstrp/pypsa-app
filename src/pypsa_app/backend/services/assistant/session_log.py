@@ -224,11 +224,11 @@ class RedisSessionLog:
 
 
 def build_session_log(settings: "Settings") -> SessionLog:
-    """Redis in server mode, where `redis_url` is required, memory in local mode."""
+    """Redis where `infra.redis_url` is required (server mode), else memory."""
     if settings.redis_enabled:
-        # Settings validation already requires redis_url in server mode.
-        assert settings.redis_url  # noqa: S101
-        return RedisSessionLog(settings.redis_url)
+        # Settings validation already requires infra.redis_url in server mode.
+        assert settings.infra.redis_url  # noqa: S101
+        return RedisSessionLog(settings.infra.redis_url)
     return MemorySessionLog()
 
 

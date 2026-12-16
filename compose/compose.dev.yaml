@@ -7,14 +7,14 @@
 x-dev-image: &dev-image pypsa-app:dev
 
 # The dev Garage, from compose/dev.env (not compose/.env, which the production file also
-# loads and which would satisfy its required STORE_BUCKET_* guard). Not secrets.
+# loads and which would satisfy its required PYPSA_APP_STORE_BUCKET_* guard). Not secrets.
 x-dev-bucket: &dev-bucket
-  STORE_BUCKET_ENDPOINT: ${STORE_BUCKET_ENDPOINT:?run with --env-file compose/.env --env-file compose/dev.env}
-  STORE_BUCKET_NAME: ${STORE_BUCKET_NAME:?}
-  STORE_BUCKET_ACCESS_KEY_ID: ${STORE_BUCKET_ACCESS_KEY_ID:?}
-  STORE_BUCKET_SECRET_ACCESS_KEY: ${STORE_BUCKET_SECRET_ACCESS_KEY:?}
-  STORE_BUCKET_REGION: ${STORE_BUCKET_REGION:-garage}
-  FILE_HOST_KEYS: ${FILE_HOST_KEYS:?run with --env-file compose/.env --env-file compose/dev.env}
+  PYPSA_APP_STORE_BUCKET_ENDPOINT: ${PYPSA_APP_STORE_BUCKET_ENDPOINT:?run with --env-file compose/.env --env-file compose/dev.env}
+  PYPSA_APP_STORE_BUCKET_NAME: ${PYPSA_APP_STORE_BUCKET_NAME:?}
+  PYPSA_APP_STORE_BUCKET_ACCESS_KEY_ID: ${PYPSA_APP_STORE_BUCKET_ACCESS_KEY_ID:?}
+  PYPSA_APP_STORE_BUCKET_SECRET_ACCESS_KEY: ${PYPSA_APP_STORE_BUCKET_SECRET_ACCESS_KEY:?}
+  PYPSA_APP_STORE_BUCKET_REGION: ${PYPSA_APP_STORE_BUCKET_REGION:-garage}
+  PYPSA_APP_STORE_FILE_HOST_KEYS: ${PYPSA_APP_STORE_FILE_HOST_KEYS:?run with --env-file compose/.env --env-file compose/dev.env}
 
 services:
   api:
@@ -86,9 +86,9 @@ services:
     entrypoint: ["sh", "/init.sh"]
     environment:
       GARAGE_ADMIN_TOKEN: dev-garage-admin-token-not-for-production
-      STORE_BUCKET_NAME: ${STORE_BUCKET_NAME:?}
-      STORE_BUCKET_ACCESS_KEY_ID: ${STORE_BUCKET_ACCESS_KEY_ID:?}
-      STORE_BUCKET_SECRET_ACCESS_KEY: ${STORE_BUCKET_SECRET_ACCESS_KEY:?}
+      PYPSA_APP_STORE_BUCKET_NAME: ${PYPSA_APP_STORE_BUCKET_NAME:?}
+      PYPSA_APP_STORE_BUCKET_ACCESS_KEY_ID: ${PYPSA_APP_STORE_BUCKET_ACCESS_KEY_ID:?}
+      PYPSA_APP_STORE_BUCKET_SECRET_ACCESS_KEY: ${PYPSA_APP_STORE_BUCKET_SECRET_ACCESS_KEY:?}
     volumes:
     - ./garage/init.sh:/init.sh:ro
     depends_on:

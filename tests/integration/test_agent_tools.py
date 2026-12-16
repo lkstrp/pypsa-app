@@ -153,7 +153,7 @@ def test_sandbox_env_and_network_are_isolated(
     turn = run_turn(
         api,
         session["id"],
-        "!shell env | grep -c -E '^(AGENT_|DATABASE_URL|REDIS_URL|OIDC_)' ; "
+        "!shell env | grep -c -E '^PYPSA_APP_' ; "
         "python3 -c \"import socket; socket.create_connection(('1.1.1.1', 443), 3)\"",
         timeout=TOOL_TIMEOUT,
     )

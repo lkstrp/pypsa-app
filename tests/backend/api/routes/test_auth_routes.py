@@ -34,15 +34,17 @@ from pypsa_app.backend.schemas.auth import SetupRequest
 from pypsa_app.backend.services import runtime_settings
 from pypsa_app.backend.services.accounts import auth as auth_service
 from pypsa_app.backend.settings import API_V1_PREFIX, SESSION_COOKIE_NAME, Settings
-from tests.support.settings import settings_override
+from tests.support.settings import merged, settings_override
 from tests.support.worker import IdleWorker
 
 GOOD_PASSWORD = "correct-horse"
 # oidc_only needs a complete OIDC configuration to parse.
 _OIDC = {
-    "oidc_issuer_url": "https://idp.example.com",
-    "oidc_client_id": "client",
-    "oidc_client_secret": "secret",
+    "auth": {
+        "oidc_issuer_url": "https://idp.example.com",
+        "oidc_client_id": "client",
+        "oidc_client_secret": "secret",
+    }
 }
 
 
@@ -59,10 +61,14 @@ def build_app(
     """
 
     def _make(**overrides: object) -> FastAPI:
-        config: dict[str, object] = {"mode": "server", **overrides}
+        config = merged({"mode": "server"}, overrides)
         if config["mode"] == "server":
-            config["database_url"] = f"sqlite:///{tmp_path}/test.db"
-        settings = settings_override(data_dir=str(tmp_path), **config)
+            config = merged(
+                config, {"infra": {"database_url": f"sqlite:///{tmp_path}/test.db"}}
+            )
+        settings = settings_override(
+            **merged({"app": {"data_dir": str(tmp_path)}}, config)
+        )
         run_migrations()
 
         app = FastAPI()
@@ -361,7 +367,7 @@ def test_setup_too_short_password_is_422(build_app: Callable[..., FastAPI]) -> N
 
 
 def test_register_is_403_when_disabled(build_app: Callable[..., FastAPI]) -> None:
-    app = build_app(auth_registration_enabled=False)
+    app = build_app(auth={"registration_enabled": False})
 
     res = TestClient(app).post(
         "/auth/register",
@@ -379,9 +385,11 @@ def test_register_creates_a_pending_user_when_approval_is_on(
     build_app: Callable[..., FastAPI],
 ) -> None:
     app = build_app(
-        auth_registration_enabled=True,
-        auth_registration_verify_email=False,
-        auth_registration_approval=True,
+        auth={
+            "registration_enabled": True,
+            "registration_verify_email": False,
+            "registration_approval": True,
+        }
     )
 
     res = TestClient(app).post(
@@ -403,9 +411,11 @@ def test_register_creates_an_active_user_when_approval_is_off(
     build_app: Callable[..., FastAPI],
 ) -> None:
     app = build_app(
-        auth_registration_enabled=True,
-        auth_registration_verify_email=False,
-        auth_registration_approval=False,
+        auth={
+            "registration_enabled": True,
+            "registration_verify_email": False,
+            "registration_approval": False,
+        }
     )
 
     res = TestClient(app).post(
@@ -425,9 +435,9 @@ def test_login_tier_429s_before_password_verification(
     build_app: Callable[..., FastAPI],
 ) -> None:
     """The sixth login attempt is a 429 while the first five are 401s."""
-    app = build_app(ratelimit_login="5/minute")
+    app = build_app(infra={"ratelimit_login": "5/minute"})
     app.state.rate_limiter = build_rate_limiter(
-        settings_module.settings, storage=MemoryStorage()
+        settings_module.settings.infra, storage=MemoryStorage()
     )
     _seed_user("victim")
 
@@ -442,7 +452,7 @@ def test_register_duplicate_username_is_409(
     build_app: Callable[..., FastAPI],
 ) -> None:
     app = build_app(
-        auth_registration_enabled=True, auth_registration_verify_email=False
+        auth={"registration_enabled": True, "registration_verify_email": False}
     )
     _seed_user("taken", email="taken@example.com")
 
@@ -460,7 +470,7 @@ def test_register_duplicate_username_is_409(
 
 def test_register_lowercases_the_email(build_app: Callable[..., FastAPI]) -> None:
     app = build_app(
-        auth_registration_enabled=True, auth_registration_verify_email=False
+        auth={"registration_enabled": True, "registration_verify_email": False}
     )
 
     res = TestClient(app).post(
@@ -477,7 +487,7 @@ def test_register_mixed_case_email_collides_with_a_lowercase_user(
     build_app: Callable[..., FastAPI],
 ) -> None:
     app = build_app(
-        auth_registration_enabled=True, auth_registration_verify_email=False
+        auth={"registration_enabled": True, "registration_verify_email": False}
     )
     _seed_user("taken", email="dup@example.com")
 
@@ -511,7 +521,7 @@ def test_setup_lowercases_the_email(build_app: Callable[..., FastAPI]) -> None:
 
 def test_register_duplicate_email_is_409(build_app: Callable[..., FastAPI]) -> None:
     app = build_app(
-        auth_registration_enabled=True, auth_registration_verify_email=False
+        auth={"registration_enabled": True, "registration_verify_email": False}
     )
     _seed_user("taken", email="dup@example.com")
 
@@ -533,7 +543,7 @@ def test_register_notifies_admins_with_string_emails(
 ) -> None:
     """The pending-signup notification carries only real admin emails, no None."""
     app = build_app(
-        auth_registration_enabled=True, auth_registration_verify_email=False
+        auth={"registration_enabled": True, "registration_verify_email": False}
     )
     _seed_user("boss", role=UserRole.ADMIN, email="boss@example.com")
     _seed_user("mute-admin", role=UserRole.ADMIN, email=None)
@@ -560,7 +570,7 @@ def test_register_without_admins_sends_no_notification(
     mails: "_Mails",
 ) -> None:
     app = build_app(
-        auth_registration_enabled=True, auth_registration_verify_email=False
+        auth={"registration_enabled": True, "registration_verify_email": False}
     )
 
     res = TestClient(app).post(
@@ -617,12 +627,17 @@ def mails(monkeypatch: pytest.MonkeyPatch) -> _Mails:
 
 def _verifying_app(build_app: Callable[..., FastAPI], **overrides: object) -> FastAPI:
     return build_app(
-        auth_registration_enabled=True,
-        auth_registration_verify_email=True,
-        smtp_enabled=True,
-        smtp_host="smtp.example.com",
-        smtp_from_address="noreply@example.com",
-        **overrides,
+        **merged(
+            {
+                "auth": {
+                    "registration_enabled": True,
+                    "registration_verify_email": True,
+                    "smtp_host": "smtp.example.com",
+                    "smtp_from_address": "noreply@example.com",
+                }
+            },
+            overrides,
+        )
     )
 
 
@@ -680,7 +695,9 @@ def test_verify_creates_the_user(
     status: str,
     notified: bool,
 ) -> None:
-    client = TestClient(_verifying_app(build_app, auth_registration_approval=approval))
+    client = TestClient(
+        _verifying_app(build_app, auth={"registration_approval": approval})
+    )
     _seed_user("boss", role=UserRole.ADMIN, email="boss@example.com")
     client.post("/auth/register", json=_SIGNUP)
 
@@ -789,7 +806,7 @@ def test_resend_answers_the_same_for_known_and_unknown_emails(
 def test_verify_and_resend_are_403_when_registration_is_disabled(
     build_app: Callable[..., FastAPI],
 ) -> None:
-    client = TestClient(build_app(auth_registration_enabled=False))
+    client = TestClient(build_app(auth={"registration_enabled": False}))
 
     assert (
         client.post(
@@ -814,9 +831,9 @@ def test_verify_and_resend_are_403_when_registration_is_disabled(
 def test_verification_routes_are_rate_limited(
     build_app: Callable[..., FastAPI], mails: _Mails, path: str, body: dict
 ) -> None:
-    app = _verifying_app(build_app, ratelimit_login="2/minute")
+    app = _verifying_app(build_app, infra={"ratelimit_login": "2/minute"})
     app.state.rate_limiter = build_rate_limiter(
-        settings_module.settings, storage=MemoryStorage()
+        settings_module.settings.infra, storage=MemoryStorage()
     )
     client = TestClient(app)
 
@@ -1204,8 +1221,7 @@ def test_version_setup_required_when_enabled_and_empty(
 ) -> None:
     app = build_app(
         mode="server",
-        auth_registration_enabled=True,
-        auth_registration_verify_email=False,
+        auth={"registration_enabled": True, "registration_verify_email": False},
     )
 
     res = TestClient(app).get("/version/")
@@ -1234,9 +1250,11 @@ def test_version_reports_registration_approval(
 ) -> None:
     app = build_app(
         mode="server",
-        auth_registration_enabled=True,
-        auth_registration_verify_email=False,
-        auth_registration_approval=True,
+        auth={
+            "registration_enabled": True,
+            "registration_verify_email": False,
+            "registration_approval": True,
+        },
     )
 
     res = TestClient(app).get("/version/")
@@ -1249,9 +1267,11 @@ def test_version_reports_no_registration_approval_when_disabled(
 ) -> None:
     app = build_app(
         mode="server",
-        auth_registration_enabled=True,
-        auth_registration_verify_email=False,
-        auth_registration_approval=False,
+        auth={
+            "registration_enabled": True,
+            "registration_verify_email": False,
+            "registration_approval": False,
+        },
     )
 
     res = TestClient(app).get("/version/")
@@ -1263,14 +1283,13 @@ def test_version_reports_registration_verify_email(
     build_app: Callable[..., FastAPI],
 ) -> None:
     on = build_app(
-        mode="server", auth_registration_enabled=True, smtp_host="mail.example"
+        mode="server", auth={"registration_enabled": True, "smtp_host": "mail.example"}
     )
     assert TestClient(on).get("/version/").json()["auth"]["registration_verify_email"]
 
     off = build_app(
         mode="server",
-        auth_registration_enabled=True,
-        auth_registration_verify_email=False,
+        auth={"registration_enabled": True, "registration_verify_email": False},
     )
     auth = TestClient(off).get("/version/").json()["auth"]
     assert auth["registration_verify_email"] is False
@@ -1280,10 +1299,12 @@ def test_version_advertises_oidc_when_configured(
     build_app: Callable[..., FastAPI],
 ) -> None:
     app = build_app(
-        oidc_issuer_url="https://issuer.example",
-        oidc_client_id="client",
-        oidc_client_secret="secret",
-        oidc_provider_name="Acme SSO",
+        auth={
+            "oidc_issuer_url": "https://issuer.example",
+            "oidc_client_id": "client",
+            "oidc_client_secret": "secret",
+            "oidc_provider_name": "Acme SSO",
+        }
     )
 
     res = TestClient(app).get("/version/")
@@ -1308,7 +1329,7 @@ def test_version_oidc_provider_name_is_none_when_oidc_off(
 def test_password_login_disabled_under_oidc_only(
     build_app: Callable[..., FastAPI],
 ) -> None:
-    app = build_app(**_OIDC, oidc_only=True)
+    app = build_app(**merged(_OIDC, {"auth": {"oidc_only": True}}))
 
     res = TestClient(app).get("/version/")
 
@@ -1318,8 +1339,8 @@ def test_password_login_disabled_under_oidc_only(
 def test_password_login_reenabled_by_turning_oidc_only_off(
     build_app: Callable[..., FastAPI],
 ) -> None:
-    app = build_app(**_OIDC, oidc_only=True)
-    settings_override(oidc_only=False)
+    app = build_app(**merged(_OIDC, {"auth": {"oidc_only": True}}))
+    settings_override(auth={"oidc_only": False})
 
     res = TestClient(app).get("/version/")
 
@@ -1334,12 +1355,12 @@ def test_written_oidc_only_refuses_password_routes_and_false_restores(
     login = {"identifier": "nobody", "password": GOOD_PASSWORD}
 
     with new_session() as db:
-        runtime_settings.write(db, {"oidc_only": True}, actor="test")
+        runtime_settings.write(db, {"auth.oidc_only": True}, actor="test")
     assert client.get("/version/").json()["auth"]["password_login_enabled"] is False
     assert client.post("/auth/login", json=login).status_code == 403
 
     with new_session() as db:
-        runtime_settings.write(db, {"oidc_only": False}, actor="test")
+        runtime_settings.write(db, {"auth.oidc_only": False}, actor="test")
     assert client.get("/version/").json()["auth"]["password_login_enabled"] is True
     assert client.post("/auth/login", json=login).status_code != 403
 
@@ -1347,7 +1368,7 @@ def test_written_oidc_only_refuses_password_routes_and_false_restores(
 def test_setup_not_required_under_oidc_only_with_no_users(
     build_app: Callable[..., FastAPI],
 ) -> None:
-    app = build_app(**_OIDC, oidc_only=True)
+    app = build_app(**merged(_OIDC, {"auth": {"oidc_only": True}}))
 
     res = TestClient(app).get("/version/")
 
@@ -1357,7 +1378,7 @@ def test_setup_not_required_under_oidc_only_with_no_users(
 
 
 def test_setup_403s_under_oidc_only(build_app: Callable[..., FastAPI]) -> None:
-    app = build_app(**_OIDC, oidc_only=True)
+    app = build_app(**merged(_OIDC, {"auth": {"oidc_only": True}}))
 
     res = TestClient(app).post(
         "/auth/setup",
@@ -1374,10 +1395,16 @@ def test_setup_403s_under_oidc_only(build_app: Callable[..., FastAPI]) -> None:
 
 def test_register_403s_under_oidc_only(build_app: Callable[..., FastAPI]) -> None:
     app = build_app(
-        **_OIDC,
-        oidc_only=True,
-        auth_registration_enabled=True,
-        auth_registration_verify_email=False,
+        **merged(
+            _OIDC,
+            {
+                "auth": {
+                    "oidc_only": True,
+                    "registration_enabled": True,
+                    "registration_verify_email": False,
+                }
+            },
+        )
     )
 
     res = TestClient(app).post(
@@ -1393,7 +1420,7 @@ def test_register_403s_under_oidc_only(build_app: Callable[..., FastAPI]) -> Non
 
 
 def test_login_403s_under_oidc_only(build_app: Callable[..., FastAPI]) -> None:
-    app = build_app(**_OIDC, oidc_only=True)
+    app = build_app(**merged(_OIDC, {"auth": {"oidc_only": True}}))
     _seed_user("alice", email="alice@example.com")
 
     res = TestClient(app).post(
@@ -1407,15 +1434,15 @@ def test_password_change_403s_under_oidc_only(
     build_app: Callable[..., FastAPI],
 ) -> None:
     """Password login enabled at login time, then turned off before the change."""
-    app = build_app(**_OIDC, oidc_only=True)
-    settings_override(oidc_only=False)
+    app = build_app(**merged(_OIDC, {"auth": {"oidc_only": True}}))
+    settings_override(auth={"oidc_only": False})
     _seed_user("alice", email="alice@example.com")
 
     with TestClient(app) as client:
         client.post(
             "/auth/login", json={"identifier": "alice", "password": GOOD_PASSWORD}
         )
-        settings_override(oidc_only=True)
+        settings_override(auth={"oidc_only": True})
         res = client.put(
             "/auth/password",
             json={
@@ -1430,8 +1457,8 @@ def test_password_change_403s_under_oidc_only(
 def test_override_reenables_the_password_routes(
     build_app: Callable[..., FastAPI],
 ) -> None:
-    app = build_app(**_OIDC, oidc_only=True)
-    settings_override(oidc_only=False)
+    app = build_app(**merged(_OIDC, {"auth": {"oidc_only": True}}))
+    settings_override(auth={"oidc_only": False})
 
     res = TestClient(app).post(
         "/auth/setup",
@@ -1449,8 +1476,8 @@ def test_logout_and_me_untouched_under_oidc_only(
     build_app: Callable[..., FastAPI],
 ) -> None:
     """Logout and /me stay reachable even though password login is off."""
-    app = build_app(**_OIDC, oidc_only=True)
-    settings_override(oidc_only=False)
+    app = build_app(**merged(_OIDC, {"auth": {"oidc_only": True}}))
+    settings_override(auth={"oidc_only": False})
     _seed_user("alice", email="alice@example.com")
 
     with TestClient(app) as client:
@@ -1459,7 +1486,7 @@ def test_logout_and_me_untouched_under_oidc_only(
         )
         assert login.status_code == 200
 
-        settings_override(oidc_only=True)
+        settings_override(auth={"oidc_only": True})
 
         assert client.get("/auth/me").status_code == 200
         assert client.post("/auth/logout").status_code == 204

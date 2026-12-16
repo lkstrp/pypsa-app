@@ -42,7 +42,7 @@ from tests.support.app import (
     paths,
 )
 from tests.support.fakes.fakellm_endpoint import FakeEndpoint
-from tests.support.settings import BUCKET_ENV, settings_override
+from tests.support.settings import BUCKET_ENV, merged, settings_override
 from tests.support.waiting import wait_for
 from tests.support.worker import IdleWorker
 
@@ -131,9 +131,11 @@ def test_oidc_router_is_absent_when_oidc_unconfigured() -> None:
 
 def test_oidc_router_is_present_once_oidc_is_configured() -> None:
     app = build_authenticated(
-        oidc_issuer_url="https://idp.example.com",
-        oidc_client_id="client",
-        oidc_client_secret="secret",
+        auth={
+            "oidc_issuer_url": "https://idp.example.com",
+            "oidc_client_id": "client",
+            "oidc_client_secret": "secret",
+        }
     )
 
     assert any(p.startswith(f"{API_V1_PREFIX}/auth/oidc") for p in paths(app))
@@ -154,10 +156,12 @@ def test_store_routes_are_absent_in_local_mode() -> None:
 
 def test_store_routes_appear_with_bucket_settings() -> None:
     app = build_authenticated(
-        store_bucket_endpoint="http://garage:3900",
-        store_bucket_name="store",
-        store_bucket_access_key_id="k",
-        store_bucket_secret_access_key="s",
+        store={
+            "bucket_endpoint": "http://garage:3900",
+            "bucket_name": "store",
+            "bucket_access_key_id": "k",
+            "bucket_secret_access_key": "s",
+        }
     )
 
     assert f"{API_V1_PREFIX}/store/pointers/{{name}}" in paths(app)
@@ -176,7 +180,7 @@ def test_runs_appear_once_a_backend_is_configured(tmp_path: Path) -> None:
         "    known_hosts: /keys/known_hosts\n"
         "    remote_root: /scratch/pypsa-app\n"
     )
-    app = build_authenticated(backends_file=str(backends_path))
+    app = build_authenticated(runs={"backends_file": str(backends_path)})
 
     assert any(p.startswith(f"{API_V1_PREFIX}/runs") for p in paths(app))
 
@@ -213,8 +217,12 @@ def _migrate(tmp_path: Path, mode: str = "local", **overrides: object) -> None:
     The version route reads the module-global settings and session.
     """
     if mode == "server":
-        overrides["database_url"] = f"sqlite:///{tmp_path}/test.db"
-    settings_override(mode=mode, data_dir=str(tmp_path), **overrides)
+        overrides = merged(
+            overrides, {"infra": {"database_url": f"sqlite:///{tmp_path}/test.db"}}
+        )
+    settings_override(
+        **merged({"mode": mode, "app": {"data_dir": str(tmp_path)}}, overrides)
+    )
     run_migrations()
 
 
@@ -300,7 +308,7 @@ def test_version_lists_enabled_models_default_first_without_the_endpoint(
 ) -> None:
     """`agent_models` mirrors `allowed_models` from curated rows alone, so an
     unreachable endpoint cannot empty the allowlist."""
-    _migrate(tmp_path, mode="server", agent_llm_api_key="sk-test")
+    _migrate(tmp_path, mode="server", agent={"llm_api_key": "sk-test"})
     with new_session() as db:
         seed_agent_models(db, "a", "b", "c", default="b")
 
@@ -429,9 +437,8 @@ def test_lifespan_seeds_the_catalogue_from_an_env_connection(
     fakellm_endpoint.models = [{"id": "gpt-4o"}]
     settings_override(
         mode="server",
-        agent_llm_api_key="sk-test",
-        agent_llm_base_url=fakellm_endpoint.url,
-        ratelimit_enabled=False,
+        agent={"llm_api_key": "sk-test", "llm_base_url": fakellm_endpoint.url},
+        infra={"ratelimit_enabled": False},
     )
 
     with TestClient(create_app(worker_factory=IdleWorker)) as client:
@@ -468,10 +475,10 @@ def test_server_mode_api_import_leaves_agent_and_worker_loop_unloaded(
         "assert not loaded, loaded"
     )
     env = os.environ | {
-        "MODE": "server",
+        "PYPSA_APP_MODE": "server",
         **BUCKET_ENV,
-        "DATABASE_URL": POSTGRES_URL,
-        "REDIS_URL": REDIS_URL,
+        "PYPSA_APP_INFRA_DATABASE_URL": POSTGRES_URL,
+        "PYPSA_APP_INFRA_REDIS_URL": REDIS_URL,
     }
 
     result = subprocess.run(
@@ -569,14 +576,14 @@ def test_server_settings_take_runs_enabled_from_the_validator(
     engine_db,
 ) -> None:
     """The validator decides runs_enabled, no attribute repatch."""
-    settings_override(mode="server", exec_runtime="unsafe-process")
+    settings_override(mode="server", runs={"exec_runtime": "unsafe-process"})
     assert settings_module.settings.runs_enabled is True
 
 
 def test_lifespan_checks_server_infrastructure_before_preparing_the_database(
     engine_db, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    settings_override(mode="server", ratelimit_enabled=False)
+    settings_override(mode="server", infra={"ratelimit_enabled": False})
 
     def _prepare() -> None:
         pytest.fail("the database was prepared before the infrastructure check")
@@ -617,7 +624,7 @@ def _runs_agree(app: FastAPI) -> tuple[bool, bool]:
 def test_runs_stay_off_when_a_backends_file_appears_and_settings_reload(
     db, tmp_path: Path
 ) -> None:
-    app = build_authenticated(data_dir=str(tmp_path))
+    app = build_authenticated(app={"data_dir": str(tmp_path)})
     (tmp_path / "backends.yaml").write_text("backends: []\n")
 
     runtime_settings.reload(db)
@@ -626,11 +633,11 @@ def test_runs_stay_off_when_a_backends_file_appears_and_settings_reload(
 
 
 def test_runs_stay_off_after_a_live_backends_file_write(db, tmp_path: Path) -> None:
-    app = build_authenticated(data_dir=str(tmp_path))
+    app = build_authenticated(app={"data_dir": str(tmp_path)})
     backends = tmp_path / "elsewhere.yaml"
     backends.write_text("backends: []\n")
 
-    runtime_settings.write(db, {"backends_file": str(backends)}, actor="admin")
+    runtime_settings.write(db, {"runs.backends_file": str(backends)}, actor="admin")
 
     assert _runs_agree(app) == (False, False)
 
@@ -640,7 +647,7 @@ def test_runs_stay_on_when_the_backends_file_goes_and_settings_reload(
 ) -> None:
     backends = tmp_path / "backends.yaml"
     backends.write_text("backends: []\n")
-    app = build_authenticated(data_dir=str(tmp_path))
+    app = build_authenticated(app={"data_dir": str(tmp_path)})
     backends.unlink()
 
     runtime_settings.reload(db)

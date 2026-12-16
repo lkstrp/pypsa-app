@@ -499,7 +499,9 @@ def test_project_sentence_renders_no_checkout_without_a_workflow_url() -> None:
 def test_an_uncloned_project_on_one_model_gets_the_clone_now_rule(
     tmp_path: Path,
 ) -> None:
-    settings_override(knowledge_dir=str(FIXTURE_TREE), default_model="alpha")
+    settings_override(
+        app={"knowledge_dir": str(FIXTURE_TREE), "default_model": "alpha"}
+    )
     project = ProjectDirInfo(project_id=PROJECT_ID, workdir=str(tmp_path))
 
     text = project_instructions(run_context(bare_deps(project=project)))
@@ -512,7 +514,7 @@ def test_an_uncloned_project_on_several_models_lists_them_and_the_rebind_window(
     tmp_path: Path,
 ) -> None:
     settings_override(
-        knowledge_dir=str(two_model_tree(tmp_path)), default_model="alpha"
+        app={"knowledge_dir": str(two_model_tree(tmp_path)), "default_model": "alpha"}
     )
     project = ProjectDirInfo(
         project_id=PROJECT_ID, workdir=str(tmp_path), model_id="alpha"
@@ -531,7 +533,9 @@ def test_an_uncloned_project_on_several_models_lists_them_and_the_rebind_window(
 def test_an_unbound_uncloned_project_names_the_default_a_bare_clone_takes(
     tmp_path: Path,
 ) -> None:
-    settings_override(knowledge_dir=str(two_model_tree(tmp_path)), default_model="beta")
+    settings_override(
+        app={"knowledge_dir": str(two_model_tree(tmp_path)), "default_model": "beta"}
+    )
     project = ProjectDirInfo(project_id=PROJECT_ID, workdir=str(tmp_path))
 
     text = project_instructions(run_context(bare_deps(project=project)))
@@ -542,7 +546,7 @@ def test_an_unbound_uncloned_project_names_the_default_a_bare_clone_takes(
 
 def test_an_uncloned_project_on_a_broken_registry_raises(tmp_path: Path) -> None:
     root = two_model_tree(tmp_path)
-    settings_override(knowledge_dir=str(root), default_model="alpha")
+    settings_override(app={"knowledge_dir": str(root), "default_model": "alpha"})
     manifest = root / "models" / "beta" / "model.yaml"
     manifest.write_text(manifest.read_text().replace("id: beta", "id: gamma"))
     project = ProjectDirInfo(project_id=PROJECT_ID, workdir=str(tmp_path))
@@ -553,7 +557,7 @@ def test_an_uncloned_project_on_a_broken_registry_raises(tmp_path: Path) -> None
 
 def test_a_cloned_project_gets_no_choosing_rule(tmp_path: Path) -> None:
     settings_override(
-        knowledge_dir=str(two_model_tree(tmp_path)), default_model="alpha"
+        app={"knowledge_dir": str(two_model_tree(tmp_path)), "default_model": "alpha"}
     )
     project = ProjectDirInfo(
         project_id=PROJECT_ID,

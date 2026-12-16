@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 from pypsa_app.backend.api.routes import settings as settings_routes
 from pypsa_app.backend.models import RuntimeSetting, UserRole
 from pypsa_app.backend.services.access.audit import AUDIT_LOGGER
-from pypsa_app.backend.settings import FIELD_CATEGORIES
+from pypsa_app.backend.settings import CATEGORY_ORDER, settings
 from tests.support.app import LOCAL_BASE_URL
 from tests.support.settings import settings_override
 from tests.support.users import add_user, anonymous, authenticate_as
@@ -41,9 +41,9 @@ def _field(client: TestClient, name: str) -> dict:
 
 class TestList:
     def test_secret_value_and_default_are_hidden(self, client: TestClient) -> None:
-        assert client.put(f"{URL}/agent_llm_api_key", json={"value": "sk-1"}).is_success
+        assert client.put(f"{URL}/agent.llm_api_key", json={"value": "sk-1"}).is_success
 
-        field = _field(client, "agent_llm_api_key")
+        field = _field(client, "agent.llm_api_key")
 
         assert field["is_set"] is True
         assert field["value"] is None
@@ -51,16 +51,16 @@ class TestList:
         assert "sk-1" not in client.get(URL).text
 
     def test_secret_unset_reports_not_set(self, client: TestClient) -> None:
-        assert _field(client, "agent_llm_api_key")["is_set"] is False
+        assert _field(client, "agent.llm_api_key")["is_set"] is False
 
     def test_reports_source_class_and_lock(self, client: TestClient) -> None:
-        settings_override(map_style_url="https://x.example/style")
-        client.put(f"{URL}/agent_dryrun_timeout", json={"value": 120})
+        settings_override(app={"map_style_url": "https://x.example/style"})
+        client.put(f"{URL}/agent.dryrun_timeout", json={"value": 120})
 
-        pinned = _field(client, "map_style_url")
-        overridden = _field(client, "agent_dryrun_timeout")
-        default = _field(client, "default_model")
-        boot = _field(client, "record_cache_size")
+        pinned = _field(client, "app.map_style_url")
+        overridden = _field(client, "agent.dryrun_timeout")
+        default = _field(client, "app.default_model")
+        boot = _field(client, "networks.record_cache_size")
 
         assert (pinned["source"], pinned["locked"]) == ("env", True)
         assert (overridden["source"], overridden["locked"]) == ("override", False)
@@ -75,80 +75,132 @@ class TestList:
         assert body["categories"]
         assert {f["category"] for f in body["fields"]} <= set(body["categories"])
         assert body["categories"] == [
-            c for c in FIELD_CATEGORIES if c in set(body["categories"])
+            c for c in CATEGORY_ORDER if c in set(body["categories"])
         ]
 
     def test_local_mode_omits_server_only_fields(self, local_app: TestClient) -> None:
         names = {f["name"] for f in local_app.get(LOCAL_URL).json()["fields"]}
 
-        assert "session_ttl" not in names
-        assert "agent_dryrun_timeout" in names
+        assert "auth.session_ttl" not in names
+        assert "agent.dryrun_timeout" in names
 
 
 class TestWrite:
     def test_put_stores_the_value(self, client: TestClient) -> None:
-        res = client.put(f"{URL}/agent_dryrun_timeout", json={"value": 99})
+        res = client.put(f"{URL}/agent.dryrun_timeout", json={"value": 99})
 
         assert res.status_code == 200
         assert res.json()["source"] == "override"
         assert res.json()["value"] == 99
-        assert _field(client, "agent_dryrun_timeout")["value"] == 99
+        assert _field(client, "agent.dryrun_timeout")["value"] == 99
+
+    def test_a_live_field_takes_effect_without_a_restart(
+        self, client: TestClient
+    ) -> None:
+        res = client.put(
+            f"{URL}/agent.llm_base_url", json={"value": "http://llm.example/v1"}
+        )
+
+        assert res.status_code == 200, res.text
+        assert res.json()["pending_restart"] is False
+        assert _field(client, "agent.llm_base_url")["value"] == "http://llm.example/v1"
+        assert settings.agent.llm_base_url == "http://llm.example/v1"
 
     def test_restart_field_is_pending(self, client: TestClient) -> None:
-        res = client.put(f"{URL}/worker_runs", json={"value": 5})
+        res = client.put(f"{URL}/runs.worker_runs", json={"value": 5})
 
         assert res.status_code == 200
         assert res.json()["editable"] == "restart"
         assert res.json()["pending_restart"] is True
 
     def test_delete_returns_to_default(self, client: TestClient) -> None:
-        client.put(f"{URL}/agent_dryrun_timeout", json={"value": 99})
+        client.put(f"{URL}/agent.dryrun_timeout", json={"value": 99})
 
-        res = client.delete(f"{URL}/agent_dryrun_timeout")
+        res = client.delete(f"{URL}/agent.dryrun_timeout")
 
         assert res.status_code == 200
         assert res.json()["source"] == "default"
         assert res.json()["value"] == 300
 
     def test_put_null_clears_the_override(self, client: TestClient) -> None:
-        client.put(f"{URL}/agent_dryrun_timeout", json={"value": 99})
+        client.put(f"{URL}/agent.dryrun_timeout", json={"value": 99})
 
-        res = client.put(f"{URL}/agent_dryrun_timeout", json={"value": None})
+        res = client.put(f"{URL}/agent.dryrun_timeout", json={"value": None})
 
         assert res.status_code == 200
         assert res.json()["source"] == "default"
 
     def test_invalid_value_names_the_field(self, client: TestClient) -> None:
-        res = client.put(f"{URL}/agent_dryrun_timeout", json={"value": 0})
+        res = client.put(f"{URL}/agent.dryrun_timeout", json={"value": 0})
 
         assert res.status_code == 422
-        assert res.json()["detail"].startswith("agent_dryrun_timeout: ")
+        assert res.json()["detail"].startswith("agent.dryrun_timeout: ")
         assert "greater than" in res.json()["detail"]
+
+    @pytest.mark.parametrize(
+        ("name", "value"),
+        [
+            ("agent.turn_timeout", 0),
+            ("runs.max_duration", -1),
+            ("runs.max_duration", 0),
+            ("infra.chart_cache_ttl", -1),
+            ("infra.chart_cache_ttl", 0),
+            ("auth.smtp_port", 0),
+            ("auth.smtp_port", 70000),
+        ],
+    )
+    def test_out_of_range_value_is_refused(
+        self, client: TestClient, name: str, value: int
+    ) -> None:
+        res = client.put(f"{URL}/{name}", json={"value": value})
+
+        assert res.status_code == 422
+        assert res.json()["detail"].startswith(f"{name}: ")
+
+    @pytest.mark.parametrize(
+        ("name", "value"),
+        [
+            ("agent.turn_timeout", 1),
+            ("runs.max_duration", 60),
+            ("infra.chart_cache_ttl", 1),
+            ("auth.smtp_port", 465),
+        ],
+    )
+    def test_in_range_value_is_accepted(
+        self, client: TestClient, name: str, value: int
+    ) -> None:
+        res = client.put(f"{URL}/{name}", json={"value": value})
+
+        assert res.status_code == 200
+        assert res.json()["value"] == value
 
     def test_default_monthly_credit_over_the_cap_is_refused(
         self, app: FastAPI, client: TestClient
     ) -> None:
         res = TestClient(
             app, base_url=LOCAL_BASE_URL, raise_server_exceptions=False
-        ).put(f"{URL}/billing_default_monthly_credit", json={"value": 10**30})
+        ).put(f"{URL}/billing.default_monthly_credit", json={"value": 10**30})
 
         assert res.status_code == 422
+        assert "less than or equal" in res.json()["detail"]
 
     def test_pinned_field_is_refused(self, client: TestClient) -> None:
-        settings_override(map_style_url="https://x.example/style")
+        settings_override(app={"map_style_url": "https://x.example/style"})
 
-        res = client.put(f"{URL}/map_style_url", json={"value": "https://y"})
+        res = client.put(f"{URL}/app.map_style_url", json={"value": "https://y"})
 
         assert res.status_code == 422
-        assert res.json()["detail"].startswith("map_style_url: ")
+        assert res.json()["detail"] == (
+            "app.map_style_url: pinned by the environment (PYPSA_APP_APP_MAP_STYLE_URL)"
+        )
 
     def test_boot_field_is_refused(self, client: TestClient) -> None:
-        res = client.put(f"{URL}/record_cache_size", json={"value": 3})
+        res = client.put(f"{URL}/networks.record_cache_size", json={"value": 3})
 
         assert res.status_code == 422
-        assert res.json()["detail"].startswith("record_cache_size: ")
+        assert res.json()["detail"].startswith("networks.record_cache_size: ")
 
-    @pytest.mark.parametrize("name", ["nope", "store_upstream"])
+    @pytest.mark.parametrize("name", ["nope", "store_upstream", "store_lazy_min_bytes"])
     def test_unknown_name_is_refused(self, client: TestClient, name: str) -> None:
         for res in (
             client.put(f"{URL}/{name}", json={"value": 1}),
@@ -157,25 +209,27 @@ class TestWrite:
             assert res.status_code == 422
             assert res.json()["detail"] == f"{name}: unknown setting"
 
-    def test_stale_retired_row_is_left_untouched(
+    def test_an_old_flat_key_row_is_ignored_and_left_untouched(
         self, client: TestClient, db, caplog: pytest.LogCaptureFixture
     ) -> None:
-        db.add(RuntimeSetting(key="store_upstream", value='"https://old.example.org"'))
+        db.add(RuntimeSetting(key="store_lazy_min_bytes", value="99"))
         db.commit()
 
         with caplog.at_level(logging.INFO, logger=AUDIT_LOGGER):
-            res = client.delete(f"{URL}/store_upstream")
+            res = client.delete(f"{URL}/store_lazy_min_bytes")
 
         assert res.status_code == 422
-        assert res.json()["detail"] == "store_upstream: unknown setting"
-        assert [r.key for r in db.query(RuntimeSetting).all()] == ["store_upstream"]
+        assert res.json()["detail"] == "store_lazy_min_bytes: unknown setting"
+        assert [r.key for r in db.query(RuntimeSetting).all()] == [
+            "store_lazy_min_bytes"
+        ]
         assert not [r for r in caplog.records if r.name == AUDIT_LOGGER]
 
     def test_out_of_scope_name_is_refused(self, local_app: TestClient) -> None:
-        res = local_app.put(f"{LOCAL_URL}/session_ttl", json={"value": 5})
+        res = local_app.put(f"{LOCAL_URL}/auth.session_ttl", json={"value": 5})
 
         assert res.status_code == 422
-        assert res.json()["detail"] == "session_ttl: unknown setting"
+        assert res.json()["detail"] == "auth.session_ttl: not valid in local mode"
 
 
 class TestAuthorization:
@@ -183,8 +237,8 @@ class TestAuthorization:
         ("method", "path"),
         [
             ("GET", URL),
-            ("PUT", f"{URL}/agent_dryrun_timeout"),
-            ("DELETE", f"{URL}/agent_dryrun_timeout"),
+            ("PUT", f"{URL}/agent.dryrun_timeout"),
+            ("DELETE", f"{URL}/agent.dryrun_timeout"),
         ],
     )
     def test_member_gets_403_and_anonymous_401(

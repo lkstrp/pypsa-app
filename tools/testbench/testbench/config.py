@@ -139,8 +139,8 @@ class BenchConfig(BaseSettings):
         """Env that makes a launched app export full-content traces to this console."""
         env = {
             "OTEL_EXPORTER_OTLP_ENDPOINT": self.endpoint,
-            "TELEMETRY_LEVEL": "content",
-            "TELEMETRY_SALT": self.instance_salt,
+            "PYPSA_APP_INFRA_TELEMETRY_LEVEL": "content",
+            "PYPSA_APP_INFRA_TELEMETRY_SALT": self.instance_salt,
         }
         if self.receiver_token is not None:
             token = self.receiver_token.get_secret_value()

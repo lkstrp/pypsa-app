@@ -1,5 +1,5 @@
 /** The chat-history popover, hand-rolled because the Autocomplete's key handling would swallow a row's overflow menu and rename input. */
-import { type KeyboardEvent, type ReactElement, useEffect, useMemo, useState } from "react"
+import { type KeyboardEvent, type ReactElement, useMemo, useState } from "react"
 import { Check, Ellipsis, MessageSquare, Pencil, Plus, Trash2 } from "lucide-react"
 import {
   DropdownMenu,
@@ -42,18 +42,24 @@ export function ChatHistoryPopover({
 }) {
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState("")
-  const [highlighted, setHighlighted] = useState(0)
+  // Only opening, a search edit or a new activeId drops the pick, a refetched list keeps it.
+  const [pick, setPick] = useState<{ activeId: string | undefined; id: string | undefined }>()
+  const highlightedId = pick && pick.activeId === activeId ? pick.id : undefined
+  const setHighlightedId = (id: string | undefined) => setPick({ activeId, id })
+  const onOpenChange = (next: boolean) => {
+    setPick(undefined)
+    setOpen(next)
+  }
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase()
     return q ? sessions.filter((s) => s.name.toLowerCase().includes(q)) : sessions
   }, [sessions, query])
 
-  useEffect(() => {
-    if (!open) return
-    const index = filtered.findIndex((s) => s.id === activeId)
-    setHighlighted(index >= 0 ? index : 0)
-  }, [open, filtered, activeId])
+  const fallbackId = filtered.some((s) => s.id === activeId) ? activeId : filtered[0]?.id
+  const highlightedRow =
+    filtered.find((s) => s.id === highlightedId) ?? filtered.find((s) => s.id === fallbackId)
+  const index = highlightedRow ? filtered.indexOf(highlightedRow) : -1
 
   const groups = useMemo(() => {
     const order: string[] = []
@@ -81,21 +87,18 @@ export function ChatHistoryPopover({
   const onSearchKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
     if (e.key === "ArrowDown") {
       e.preventDefault()
-      setHighlighted((i) => Math.min(i + 1, filtered.length - 1))
+      setHighlightedId(filtered[Math.min(index + 1, filtered.length - 1)]?.id)
     } else if (e.key === "ArrowUp") {
       e.preventDefault()
-      setHighlighted((i) => Math.max(i - 1, 0))
+      setHighlightedId(filtered[Math.max(index - 1, 0)]?.id)
     } else if (e.key === "Enter") {
       e.preventDefault()
-      const row = filtered[highlighted]
-      if (row) select(row.id)
+      if (highlightedRow) select(highlightedRow.id)
     }
   }
 
-  const highlightedRow = filtered[highlighted]
-
   return (
-    <Popover open={open} onOpenChange={setOpen}>
+    <Popover open={open} onOpenChange={onOpenChange}>
       <PopoverTrigger render={trigger} />
       <PopoverContent align="start" className="w-80 p-0">
         <div className="p-2 pb-1.5">
@@ -104,7 +107,10 @@ export function ChatHistoryPopover({
             aria-label="Search chats"
             aria-activedescendant={highlightedRow ? optionId(highlightedRow.id) : undefined}
             value={query}
-            onChange={(e) => setQuery(e.target.value)}
+            onChange={(e) => {
+              setPick(undefined)
+              setQuery(e.target.value)
+            }}
             onKeyDown={onSearchKeyDown}
             placeholder="Search chats"
           />

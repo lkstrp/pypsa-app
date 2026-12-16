@@ -91,7 +91,7 @@ class Instance(Base):
 
 
 class RuntimeSetting(Base):
-    """Overrides of `restart`/`live` settings fields, keyed by field name.
+    """Overrides of `restart`/`live` settings fields, keyed by dotted field name.
 
     The value is JSON-encoded. Any mode.
     """

@@ -245,7 +245,7 @@ def _cost(db: Session, *conditions: Any) -> Cost:
     ).all()
     return Cost(
         amount=-int(total or 0),
-        currency=current().billing_currency,
+        currency=current().billing.currency,
         unpriced=[r for r in unpriced if r is not None],
     )
 
@@ -297,7 +297,7 @@ def _run_costs(db: Session, run_ids: list[str]) -> dict[str, Cost]:
     ).tuples():
         if source_id is not None and resource is not None:
             unpriced.setdefault(source_id, []).append(resource)
-    currency = current().billing_currency
+    currency = current().billing.currency
     return {
         i: Cost(
             amount=-int(totals.get(i) or 0),

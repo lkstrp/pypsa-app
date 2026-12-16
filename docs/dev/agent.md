@@ -11,8 +11,8 @@ from `backend/agent/turn_job.py`. The agent calls services directly with the tur
 HTTP between it and the api.
 
 The worker executes tool calls through `runner.calls`, whose one primitive is `Executor.stream(call)`:
-over the exec host's call surface (`POST /calls/stream`) in server mode, with `EXEC_HOST_URL` and
-`EXEC_HOST_SECRET`, and in process under `unsafe-process` in local mode, where one `LocalExec` (`services/runs/compute/local.py`) gives
+over the exec host's call surface (`POST /calls/stream`) in server mode, with `PYPSA_APP_RUNS_EXEC_HOST_URL` and
+`PYPSA_APP_RUNS_EXEC_HOST_SECRET`, and in process under `unsafe-process` in local mode, where one `LocalExec` (`services/runs/compute/local.py`) gives
 runs and calls the same filtered environment and each turn a fresh call budget
 (`CallSurface.for_turn()`). A script travels as the
 call's `stdin`: written into the VM-private shadow under `microvm`, piped to the process under
@@ -115,14 +115,14 @@ Depth stays one; the delegation slots, the tree request budget and the salvage p
 Role separation, prompt hiding and citation enforcement are not reasons for a subagent: typed tools and the
 study checks do those.
 
-`AGENT_SUBAGENT_MODELS` (server-only) maps a subagent name to a model id. A subagent not listed runs on the
+`PYPSA_APP_AGENT_SUBAGENT_MODELS` (server-only) maps a subagent name to a model id. A subagent not listed runs on the
 turn's model. Boot checks every name and id against the model catalogue and refuses to start on an unknown one.
 
 ## Knowledge base
 
 The knowledge base ships in the wheel as package data under `src/knowledge/base`, a registry root read
 in place at `settings.knowledge_path`. The api reads the manifests (model listing, project creation,
-settings validation) and the worker reads the cards. `KNOWLEDGE_DIR`
+settings validation) and the worker reads the cards. `PYPSA_APP_APP_KNOWLEDGE_DIR`
 overrides the root, and a checkout's `src/knowledge/base` is the value to point it at; in containers it
 must be visible at the same path in `api` and `worker`. The policy tables are not part of it: they come
 from the `policy` extra (`policy-registry`, pinned to a git tag in `pyproject.toml`), and a bump
@@ -191,7 +191,7 @@ to the script of its analysis: user-input keys, quantities, deliverable files an
 when its tree is absent, and a registry that fails its checks raises at open. A session binds one
 model: the worker's `build_turn_input` opens the handle from the profile's id and puts it on the turn
 (`TurnDeps.knowledge`, with `TurnDeps.policy` beside it), and the study gate opens its own the same
-way. The project's `model_id` (bound at creation, from `ProjectCreate.model` or `default_model`,
+way. The project's `model_id` (bound at creation, from `ProjectCreate.model` or `app.default_model`,
 changeable by the first clone request, fixed once cloned) is the one source: a project with none gets the general-only handle, and the
 topic tiles (`GET /agent/topics`) read the general tree with no project. The `knowledge` tools show only when the turn carries a handle, the `policy` tools when the tree
 is present. The app's workflow profiles load from the manifests, lazily and cached per root.
@@ -233,7 +233,7 @@ path and symbol, and a test resolves every citation against a `workflows/pypsa-e
 The pin rule: the manifest's `workflow.pinned_ref` is the one pin, and no card carries an anchor.
 Preflight and `tests/knowledge/test_card_index_real_tree.py` check the handle's pin against it. A fork
 bump is one PR that edits `pinned_ref`. Unit tests never need the shipped cards: they point at
-`tests/fixtures/knowledge` through the `knowledge_dir` setting.
+`tests/fixtures/knowledge` through the `app.knowledge_dir` setting.
 
 Card ids are in-repo ids: a card slug, a carrier id or a method id names a file under
 `src/knowledge/base`, and a rename is a change in the same PR as its references.
@@ -257,7 +257,7 @@ session, and any api replica serves it. One open (queued or streaming) turn per 
 a partial unique index. Cancel is a flag on the turn's job: the api settles an unclaimed job
 `cancelled` at once and leaves a held one to its worker, which sees the flag within seconds. The
 reaper interrupts a turn when its 30 s `turn` job lease lapsed, or when its open row is older than
-`agent_turn_timeout` plus 120 s, which covers a live worker whose turn is stuck in a thread past its
+`agent.turn_timeout` plus 120 s, which covers a live worker whose turn is stuck in a thread past its
 `asyncio.timeout`.
 
 Forks. `POST /agent/sessions/{id}/fork` branches a session at a user message or a completed assistant

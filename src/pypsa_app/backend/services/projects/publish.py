@@ -417,7 +417,7 @@ def _publish(
         store,
         base=base,
         producer=producer,
-        exclude=settings.store_exclude,
+        exclude=settings.store.exclude_patterns,
         keep_absent=keep_absent,
         held=held,
         refused=_marker_held(workdir),
@@ -510,7 +510,7 @@ def ensure_current(
     """Bring the workdir to the project's current snapshot when it is cold or stale,
     else return None.
 
-    Linked rows of `store_lazy_min_bytes` or more stay dangling links unless `eager`,
+    Linked rows of `store.lazy_min_bytes` or more stay dangling links unless `eager`,
     which also fills them when the workdir is already current. That fill only
     writes the hub's tier and never touches the tree."""
     done, _held = sync_to_snapshot(
@@ -618,7 +618,7 @@ def _materialise_locked(
     if snap is None:
         return None, False
     objects = Path(tier_root(str(store_dir())))
-    min_bytes = settings.store_lazy_min_bytes
+    min_bytes = settings.store.lazy_min_bytes
     optional: Callable[[FileRow], bool] | None
     if registered:
         # A registered folder holds copies only, and never a link or a file for a

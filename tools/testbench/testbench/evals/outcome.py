@@ -9,6 +9,7 @@ from uuid import UUID  # noqa: TC003 - pydantic needs it for the field below
 from pydantic import BaseModel, Field
 
 from testbench.client import AppCost, TokenTotals, ToolCall
+from testbench.evals.branching import BranchStep  # noqa: TC001 - pydantic field type
 from testbench.evals.personas import (
     Kind,  # noqa: TC001 - pydantic needs it for the field below
     Tier,  # noqa: TC001 - pydantic needs it for the field below
@@ -174,6 +175,8 @@ class Outcome(BaseModel):
     retrieval: RetrievalScore | None = None
     # The project report the review was posted as, when it was.
     review_report_id: UUID | None = None
+    # The answers a branched leaf took, in order; empty for an unbranched interview.
+    branch_path: list[BranchStep] = Field(default_factory=list)
 
 
 class InterviewRow(BaseModel):

@@ -21,7 +21,7 @@ class FakeSessionStore:
     """
 
     def __init__(self, ttl: int | None = None, redis_client: Any = None) -> None:
-        self.ttl = ttl if ttl is not None else settings.session_ttl
+        self.ttl = ttl if ttl is not None else settings.auth.session_ttl
         # session_id -> (user_id, remaining_ttl_seconds)
         self._sessions: dict[str, tuple[UUID, int]] = {}
         self.expire_calls = 0

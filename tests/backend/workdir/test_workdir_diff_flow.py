@@ -639,7 +639,7 @@ def local_app(tmp_path, monkeypatch: pytest.MonkeyPatch):
     shim.chmod(0o755)
     monkeypatch.setenv("PATH", f"{bindir}{os.pathsep}{os.environ['PATH']}")
 
-    settings_override(mode="local", data_dir=str(tmp_path))
+    settings_override(mode="local", app={"data_dir": str(tmp_path)})
     with TestClient(
         create_app(worker_factory=IdleWorker), base_url=LOCAL_BASE_URL
     ) as client:

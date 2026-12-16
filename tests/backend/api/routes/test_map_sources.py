@@ -225,9 +225,9 @@ def test_an_attribute_entry_has_a_description_and_no_label(
 def test_a_rate_limited_map_values_read_is_429(
     app: FastAPI, http_client: SourcesClient
 ) -> None:
-    settings_override(mode="server", ratelimit_expensive="1/minute")
+    settings_override(mode="server", infra={"ratelimit_expensive": "1/minute"})
     app.state.rate_limiter = build_rate_limiter(
-        settings_module.settings, storage=MemoryStorage()
+        settings_module.settings.infra, storage=MemoryStorage()
     )
 
     codes = [

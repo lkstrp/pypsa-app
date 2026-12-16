@@ -444,7 +444,7 @@ def _download(project: Project, upload_id: str, url: str) -> None:
     path = workdir_uploads.staged_upload_path(project, upload_id)
     partial = workdir_uploads.partial_upload_path(path)
     timeout = httpx.Timeout(connect=10, read=30, write=None, pool=5)
-    limit = settings.network_import_timeout
+    limit = settings.networks.import_timeout
     deadline = time.monotonic() + limit
     with _Watchdog(deadline) as watchdog:
         try:
@@ -478,7 +478,8 @@ def _fetch(
             raise UnprocessableError(msg)
         content_length = resp.headers.get("content-length")
         if content_length and int(content_length) > max_bytes:
-            msg = f"Remote file too large. Maximum: {settings.max_upload_size_mb} MB"
+            max_mb = settings.networks.max_upload_size_mb
+            msg = f"Remote file too large. Maximum: {max_mb} MB"
             raise UnprocessableError(msg)
         chunks = _within_deadline(resp.iter_bytes(), deadline, limit)
         try:

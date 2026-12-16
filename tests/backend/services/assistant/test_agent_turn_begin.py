@@ -30,7 +30,7 @@ from tests.support.users import add_member, add_project, add_user
 
 
 def _ready(db: Session) -> None:
-    runtime_settings.write(db, {"agent_llm_api_key": "sk-test"}, actor="test")
+    runtime_settings.write(db, {"agent.llm_api_key": "sk-test"}, actor="test")
     seed_agent_models(db, "m1")
 
 
@@ -175,7 +175,7 @@ def test_a_turn_over_an_unjudged_non_network_file_begins_and_queues_the_verdict(
             lambda conn, _: conn.execute("PRAGMA busy_timeout = 500"),
         )
         get_engine().dispose()
-    settings_override(mode="server", data_dir=str(tmp_path))
+    settings_override(mode="server", app={"data_dir": str(tmp_path)})
     _ready(engine_db)
     message = _queued(engine_db)
     project = message.session.project
@@ -196,7 +196,7 @@ def test_a_hard_wallet_at_zero_settles_the_turn_with_a_budget_failure(
     engine_db: Session,
 ) -> None:
     _ready(engine_db)
-    settings_override(mode="server", billing_enabled=True)
+    settings_override(mode="server", billing={"enabled": True})
     message = _queued(engine_db)
 
     refused = begin_turn(message.id)

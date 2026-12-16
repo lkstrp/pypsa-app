@@ -14,6 +14,7 @@ import yaml
 from pydantic import ValidationError
 
 from knowledge import KnowledgeError, Manifest, Registry, default_root
+from pypsa_app.backend.models import Project
 from pypsa_app.backend.services.study.checks.config_static import schema_nodes
 from pypsa_app.backend.settings import install_overrides
 from pypsa_app.backend.workflows import profile as profile_module
@@ -28,7 +29,6 @@ from pypsa_app.backend.workflows.profile import (
     profiles,
     result_pattern,
 )
-from pypsa_app.backend.models import Project
 from pypsa_app.backend.workflows.selection import CloneTarget, resolve_clone
 from tests.support.knowledge import FIXTURE_TREE
 
@@ -92,13 +92,17 @@ def test_profile_for_project_is_none_without_a_model() -> None:
 
 
 def test_knowledge_for_a_model_id_binds_its_handle() -> None:
-    install_overrides(knowledge_dir=str(FIXTURE_TREE), default_model="alpha")
+    install_overrides(
+        app={"knowledge_dir": str(FIXTURE_TREE), "default_model": "alpha"}
+    )
 
     assert knowledge_for("alpha").model == "alpha"
 
 
 def test_knowledge_for_no_id_is_the_general_only_handle() -> None:
-    install_overrides(knowledge_dir=str(FIXTURE_TREE), default_model="alpha")
+    install_overrides(
+        app={"knowledge_dir": str(FIXTURE_TREE), "default_model": "alpha"}
+    )
 
     handle = knowledge_for(None)
 
@@ -107,7 +111,9 @@ def test_knowledge_for_no_id_is_the_general_only_handle() -> None:
 
 
 def test_knowledge_for_an_unknown_id_raises() -> None:
-    install_overrides(knowledge_dir=str(FIXTURE_TREE), default_model="alpha")
+    install_overrides(
+        app={"knowledge_dir": str(FIXTURE_TREE), "default_model": "alpha"}
+    )
 
     with pytest.raises(KnowledgeError):
         knowledge_for("nope")
@@ -138,7 +144,9 @@ def test_the_profile_is_built_from_the_manifest() -> None:
 
 
 def test_profiles_read_the_configured_registry() -> None:
-    install_overrides(knowledge_dir=str(FIXTURE_TREE), default_model="alpha")
+    install_overrides(
+        app={"knowledge_dir": str(FIXTURE_TREE), "default_model": "alpha"}
+    )
 
     assert set(profiles()) == {"alpha"}
     assert get_profile("alpha") is not None
@@ -162,7 +170,7 @@ def test_a_second_model_is_added_by_data_alone(tmp_path: Path) -> None:
         )
         .replace(current_ref, "  pinned_ref: abc123")
     )
-    install_overrides(knowledge_dir=str(root))
+    install_overrides(app={"knowledge_dir": str(root)})
 
     assert set(profiles()) == {"pypsa-eur", "pypsa-earth"}
     assert resolve_clone(Project(), "pypsa-earth", None) == CloneTarget(
@@ -172,7 +180,7 @@ def test_a_second_model_is_added_by_data_alone(tmp_path: Path) -> None:
 
 def _profiles_of(root: Path) -> dict[str, profile_module.WorkflowProfile]:
     """`profiles()` with settings pointed at `root`; a broken registry fails boot."""
-    install_overrides(knowledge_dir=str(root), default_model="alpha")
+    install_overrides(app={"knowledge_dir": str(root), "default_model": "alpha"})
     return profiles()
 
 

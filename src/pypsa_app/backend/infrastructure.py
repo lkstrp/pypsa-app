@@ -3,7 +3,7 @@
 import redis
 import redis.asyncio as aioredis
 
-from pypsa_app.backend.settings import Settings
+from pypsa_app.backend.settings import Settings, env_var
 
 
 def redis_client(url: str) -> redis.Redis:
@@ -24,19 +24,23 @@ def check_server_infrastructure(settings: Settings) -> None:
     """
     if settings.is_local:
         return
-    if not settings.database_url.startswith("postgresql"):
-        msg = "DATABASE_URL must be a postgresql URL for MODE=server"
+    if not settings.infra.database_url.startswith("postgresql"):
+        msg = (
+            f"{env_var('infra.database_url')} must be a postgresql URL "
+            f"for {env_var('mode')}=server"
+        )
         raise RuntimeError(msg)
-    if not settings.redis_url:
-        msg = "REDIS_URL is required for MODE=server"
+    if not settings.infra.redis_url:
+        msg = f"{env_var('infra.redis_url')} is required for {env_var('mode')}=server"
         raise RuntimeError(msg)
-    needs_exec_host = settings.exec_runtime != "disabled"
-    if (needs_exec_host or settings.exec_host_url) and not (
-        settings.exec_host_url and settings.exec_host_secret
+    needs_exec_host = settings.runs.exec_runtime != "disabled"
+    if (needs_exec_host or settings.runs.exec_host_url) and not (
+        settings.runs.exec_host_url and settings.runs.exec_host_secret
     ):
         msg = (
-            "EXEC_HOST_URL and EXEC_HOST_SECRET are required when "
-            "EXEC_RUNTIME is not 'disabled', and EXEC_HOST_SECRET whenever "
-            "EXEC_HOST_URL is set"
+            f"{env_var('runs.exec_host_url')} and {env_var('runs.exec_host_secret')} "
+            f"are required when {env_var('runs.exec_runtime')} is not 'disabled', "
+            f"and {env_var('runs.exec_host_secret')} whenever "
+            f"{env_var('runs.exec_host_url')} is set"
         )
         raise RuntimeError(msg)

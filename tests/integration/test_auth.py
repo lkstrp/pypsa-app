@@ -60,7 +60,7 @@ def test_register_creates_a_pending_user_that_cannot_log_in(
     """
     capabilities = anon.get("/api/v1/version/").json()["auth"]
     assert capabilities["registration_enabled"], (
-        "the stack under test must run with AUTH_REGISTRATION_ENABLED=true, "
+        "the stack under test must run with PYPSA_APP_AUTH_REGISTRATION_ENABLED=true, "
         "which compose/compose.test.yaml sets"
     )
 

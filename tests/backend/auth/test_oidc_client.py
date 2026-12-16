@@ -61,18 +61,22 @@ def _oidc_settings() -> None:
     # _process_state fixture, alongside the other holders.
     settings_override(
         mode="server",
-        oidc_issuer_url=ISSUER,
-        oidc_client_id=CLIENT_ID,
-        oidc_client_secret=CLIENT_SECRET,
+        auth={
+            "oidc_issuer_url": ISSUER,
+            "oidc_client_id": CLIENT_ID,
+            "oidc_client_secret": CLIENT_SECRET,
+        },
     )
 
 
 def test_construction_requires_oidc_enabled() -> None:
     settings_override(
         mode="server",
-        oidc_issuer_url=None,
-        oidc_client_id=None,
-        oidc_client_secret=None,
+        auth={
+            "oidc_issuer_url": None,
+            "oidc_client_id": None,
+            "oidc_client_secret": None,
+        },
     )
     with pytest.raises(RuntimeError):
         OIDCClient()

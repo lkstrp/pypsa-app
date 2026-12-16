@@ -31,7 +31,7 @@ class StoreGcResult:
 
 
 def store_gc() -> StoreGcResult:
-    """Run one pass at most every ``store_gc_interval_seconds``, bucket permitting.
+    """Run one pass at most every ``store.gc_interval_seconds``, bucket permitting.
 
     Pacing is `paced_pass`: a second instance skips the pass instead of repeating it.
     """
@@ -40,7 +40,7 @@ def store_gc() -> StoreGcResult:
     if not settings.store_bucket_enabled or store is None:
         return StoreGcResult()
     with paced_pass(
-        SweepLock.STORE_GC, STORE_GC_STATE, settings.store_gc_interval_seconds
+        SweepLock.STORE_GC, STORE_GC_STATE, settings.store.gc_interval_seconds
     ) as go:
         if not go:
             return StoreGcResult()

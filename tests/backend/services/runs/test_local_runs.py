@@ -190,11 +190,13 @@ def test_local_run_env_drops_settings_secrets_and_keeps_proxies(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The run `from_settings` builds filters its subprocess env at the seam."""
-    monkeypatch.setenv("AGENT_LLM_API_KEY", "leak-me")
+    monkeypatch.setenv("PYPSA_APP_AGENT_LLM_API_KEY", "leak-me")
     monkeypatch.setenv("HTTPS_PROXY", "http://proxy.example:3128")
     argv_log = tmp_path / "argv.log"
     write_fake_pixi(
-        pixi_bin, argv_log=argv_log, echo_env=["AGENT_LLM_API_KEY", "HTTPS_PROXY"]
+        pixi_bin,
+        argv_log=argv_log,
+        echo_env=["PYPSA_APP_AGENT_LLM_API_KEY", "HTTPS_PROXY"],
     )
     project = _project(db, workflow_url=str(origin_repo))
     _materialize_clone(project, origin_repo)
@@ -207,8 +209,8 @@ def test_local_run_env_drops_settings_secrets_and_keeps_proxies(
     row = _settled_row(uuid.UUID(res.json()["id"]))
     assert row.status is RunStatus.COMPLETED
     lines = argv_log.read_text().splitlines()
-    assert "AGENT_LLM_API_KEY=" in lines
-    assert "AGENT_LLM_API_KEY=leak-me" not in lines
+    assert "PYPSA_APP_AGENT_LLM_API_KEY=" in lines
+    assert "PYPSA_APP_AGENT_LLM_API_KEY=leak-me" not in lines
     assert "HTTPS_PROXY=http://proxy.example:3128" in lines
 
 
@@ -298,7 +300,7 @@ def test_local_run_with_an_upstream_gets_its_host_and_no_token(
     pixi_bin: Path,
     tmp_path: Path,
 ) -> None:
-    install_overrides(upstream_url="https://hosted.example:8443/x")
+    install_overrides(app={"upstream_url": "https://hosted.example:8443/x"})
     argv_log = tmp_path / "argv.log"
     write_fake_pixi(pixi_bin, argv_log=argv_log)
     project = _project(db, path=str(origin_repo))

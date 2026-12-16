@@ -5,12 +5,14 @@ through the API.
 
 ## Runtimes
 
-`EXEC_RUNTIME` (`compose/.env`) is one line feeding two containers: the `api` and the
-`exec-host` both read it, and `/health` compares the api's expectation with the runtime the exec
-host reports. The exec host is the one process that executes workflow runs and assistant tool
-calls; the `api` and `worker` reach it over HTTP with `EXEC_HOST_SECRET`. The
-setting defaults to `disabled` (fail-safe); `compose/.env` sets it to `unsafe-process` for
-the self-host, dev and test stacks. Local mode pins
+`EXEC_RUNTIME` (`compose/.env`) is one compose variable, and `compose/compose.yaml` passes it to
+three containers under two names: the `exec-host` reads it as `EXEC_RUNTIME`, the `api` and
+`worker` as `PYPSA_APP_RUNS_EXEC_RUNTIME`. `/health` compares the api's expectation with the
+runtime the exec host reports. The exec host is the one process that executes workflow runs and
+assistant tool calls; the `api` and `worker` reach it over HTTP with
+`PYPSA_APP_RUNS_EXEC_HOST_SECRET`, which compose fills from the same `EXEC_HOST_SECRET` the
+exec host reads. The setting defaults to `disabled` (fail-safe); `compose/.env` sets it to
+`unsafe-process` for the self-host, dev and test stacks. Local mode pins
 `unsafe-process` in process, with no exec host.
 
 Under `microvm`, a project's records are mounted read-only into tool calls; under `unsafe-process`,
@@ -18,7 +20,7 @@ a live run makes every call refuse.
 
 ## KVM overlay
 
-`compose/compose.microvm.yaml` is an opt-in overlay switching `EXEC_RUNTIME` to `microvm`, picked
+`compose/compose.microvm.yaml` is an opt-in overlay switching the runtime to `microvm`, picked
 up only on a host with `/dev/kvm`: `make dev` adds it when the device exists, and `KVM_GID= make dev`
 forces the base stack even on a KVM host. A device owned by the host's root group (gid 0) makes
 `make dev` refuse to boot: give `/dev/kvm` its own group, for example with the udev rule
@@ -30,8 +32,8 @@ exec-host re-pulls a registry `VM_IMAGE` at every start, so a host following the
 tag gets the new guest with a restart.
 
 The overlay gives the `exec-host` container, and only it, `/dev/kvm` and its group via
-`group_add`; the `api` and `worker` containers get none (the overlay only mirrors `EXEC_RUNTIME`
-into the `api` and `worker`). The microvm runtime opens the device without the container running
+`group_add`; the `api` and `worker` containers get none (the overlay only mirrors the runtime
+as `PYPSA_APP_RUNS_EXEC_RUNTIME` into the `api` and `worker`). The microvm runtime opens the device without the container running
 as root or gaining capabilities.
 The image runs as `appuser` (uid 1000) from its first process, so the bind sources `make dev`
 creates (`data/projects`, `data-exec/runner`) must be writable by uid 1000; on a Linux host whose
@@ -62,7 +64,7 @@ run job's monitor, which fails that run.
 
 Each run's output cache talks to the shared content store at `pypsa-app://<host>`. A hosted app with a
 bucket mints a bearer token per run and passes it through a private (mode 0600) control file, so it
-stays out of argv. A local install sets `UPSTREAM_URL` to the URL of a hosted app: its host goes
+stays out of argv. A local install sets `PYPSA_APP_APP_UPSTREAM_URL` to the URL of a hosted app: its host goes
 into the run, reads need no credential and the run has no token, so it never writes pointers or
 uploads. With neither, the cache is local only.
 
@@ -97,7 +99,7 @@ project, not on the run.
 
 ## Bucket and snapshots
 
-Server mode requires the bucket (`STORE_BUCKET_*`) and each project is published to it after
+Server mode requires the bucket (`PYPSA_APP_STORE_BUCKET_*`) and each project is published to it after
 every change, see [workdirs.md](workdirs.md#snapshots). A finished run reports
 `published: false` until its changes are in the snapshot, and a new run on that project answers
 409 `publish_pending` until then. `work` on a run says what it did: `up_to_date` (it succeeded with
@@ -110,9 +112,9 @@ are a cache of the bucket until #790. The dev and test stacks bring their own Ga
 full, a tool call waits up to `EXEC_HOST_BUSY_WAIT` (default 30 s) for a slot and then answers 503,
 while a run stays QUEUED and retries every 10 s.
 
-A worker claims only the capacities in `WORKER_KINDS` (default `run,task`), at most `WORKER_RUNS` runs
-and `WORKER_TASKS` short `task` jobs at once (default 2 each; 0 never claims that kind);
-`WORKER_TURNS` caps assistant turns. A project has at most one
+A worker claims only the capacities in `PYPSA_APP_RUNS_WORKER_KINDS` (default `run,task`), at most `PYPSA_APP_RUNS_WORKER_RUNS` runs
+and `PYPSA_APP_RUNS_WORKER_TASKS` short `task` jobs at once (default 2 each; 0 never claims that kind);
+`PYPSA_APP_RUNS_WORKER_TURNS` caps assistant turns. A project has at most one
 live job: a second run, or a workflow clone, on the same project waits QUEUED.
 
 Compute backends themselves (`compose/backends.yaml`, `slurm-ssh`) are covered in

@@ -53,24 +53,25 @@ def _bind(host: str, port: int) -> socket.socket:
 def _bind_with_fallback(settings: Settings) -> socket.socket:
     """Bind the file-host port.
 
-    A taken port falls back to a free one in local mode, unless FILE_HOST_URL is
-    set: links would then name a port nobody listens on.
+    A taken port falls back to a free one in local mode, unless
+    PYPSA_APP_STORE_FILE_HOST_URL is set: links would then name a port nobody
+    listens on.
     """
     if settings.serves_publicly:
-        if settings.file_host_port is None:
+        if settings.store.file_host_port is None:
             msg = "file_host_port must be set in server mode"
             raise RuntimeError(msg)
-        return _bind("0.0.0.0", settings.file_host_port)  # noqa: S104
-    host = settings.bind_host or "127.0.0.1"
+        return _bind("0.0.0.0", settings.store.file_host_port)  # noqa: S104
+    host = settings.app.bind_host or "127.0.0.1"
     try:
-        return _bind(host, settings.file_host_port or 0)
+        return _bind(host, settings.store.file_host_port or 0)
     except OSError as exc:
-        if exc.errno != errno.EADDRINUSE or settings.file_host_url:
+        if exc.errno != errno.EADDRINUSE or settings.store.file_host_url:
             raise
     sock = _bind(host, 0)
     logger.warning(
         "File host port %s is taken, listening on %s instead",
-        settings.file_host_port,
+        settings.store.file_host_port,
         sock.getsockname()[1],
     )
     return sock
@@ -78,9 +79,9 @@ def _bind_with_fallback(settings: Settings) -> socket.socket:
 
 def configured_origin(settings: Settings, port: int | None = None) -> str:
     """The public base links are minted against."""
-    if settings.file_host_url:
-        return settings.file_host_url.rstrip("/")
-    return f"http://localhost:{port or settings.file_host_port}"
+    if settings.store.file_host_url:
+        return settings.store.file_host_url.rstrip("/")
+    return f"http://localhost:{port or settings.store.file_host_port}"
 
 
 async def _wait_started(server: uvicorn.Server, task: asyncio.Task[None]) -> None:
@@ -108,8 +109,8 @@ async def start_file_host(
             base_url=origin,
             app_origins=settings.app_origins,
             keys=settings.file_host_keyring,
-            code_hosts=settings.file_host_code_hosts,
-            data_hosts=settings.file_host_data_hosts,
+            code_hosts=settings.store.file_host_code_hosts,
+            data_hosts=settings.store.file_host_data_hosts,
         )
     except BaseException:
         sock.close()

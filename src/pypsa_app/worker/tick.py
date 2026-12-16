@@ -48,7 +48,7 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 # Consecutive tick failures before escalating from WARNING to ERROR. One
-# minute at the default 10s run_sync_interval.
+# minute at the default 10s runs.sync_interval.
 _ESCALATION_THRESHOLD = 6
 
 # Flips `/health` before the log escalation above.
@@ -107,7 +107,7 @@ class TickPhases:
 
 def top_up_wallets() -> int:
     """Top up due wallets, lock-free as ``top_up_due`` writes one row per month."""
-    if not current().billing_enabled:
+    if not current().billing.enabled:
         return 0
     with new_session() as db:
         return top_up_due(db, utcnow())

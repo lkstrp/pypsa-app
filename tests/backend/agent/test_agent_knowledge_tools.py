@@ -503,7 +503,7 @@ async def test_find_runs_sees_the_files_a_project_holds_and_a_stale_ref(
 
 def _registered(data_dir: Path, content: bytes) -> Path:
     """The fixture run's one solved file in the instance's folder of registered runs."""
-    settings_override(mode="local", data_dir=str(data_dir))
+    settings_override(mode="local", app={"data_dir": str(data_dir)})
     root = data_dir / "registered-runs" / "alpha"
     solved = root / "results" / "alpha-base" / "networks" / "solved_2030.nc"
     solved.parent.mkdir(parents=True)
@@ -553,7 +553,7 @@ async def test_find_runs_leaves_the_shared_folder_to_local_mode(
 ) -> None:
     # A server-mode sandbox does not see the instance's data dir.
     _registered(tmp_path / "data", b"abc")
-    settings_override(mode="server", data_dir=str(tmp_path / "data"))
+    settings_override(mode="server", app={"data_dir": str(tmp_path / "data")})
 
     rows = await knowledge_tools.find_runs(run_context(deps))
 
@@ -996,7 +996,9 @@ async def test_per_model_tools_error_without_a_model(
 async def test_list_models_returns_the_registry_rows_and_the_default(
     deps: TurnDeps,
 ) -> None:
-    settings_override(knowledge_dir=str(FIXTURE_TREE), default_model="alpha")
+    settings_override(
+        app={"knowledge_dir": str(FIXTURE_TREE), "default_model": "alpha"}
+    )
 
     rows = await knowledge_tools.list_models(run_context(deps))
 

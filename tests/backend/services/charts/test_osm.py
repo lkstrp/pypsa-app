@@ -249,7 +249,7 @@ def test_a_feature_with_malformed_tags_still_draws() -> None:
 def test_the_app_store_follows_the_setting(tmp_path: Path) -> None:
     assert default_store() is None  # the suite runs without a tile server
     url = "https://tiles.test/planet/2026_pt/"
-    settings_override(osm_tiles_url=url, data_dir=str(tmp_path))
+    settings_override(app={"osm_tiles_url": url, "data_dir": str(tmp_path)})
     assert isinstance(default_store(), DiskTileStore)
     assert tile_cache_dir(url).parent == tmp_path / "cache" / "osm-tiles"
     assert tile_cache_dir(url).name.startswith("2026_pt-")

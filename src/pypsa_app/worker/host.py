@@ -23,7 +23,7 @@ def build_worker(
     return (factory or Worker)(
         kinds=frozenset(settings.worker_kind_set),
         caps=settings.worker_caps,
-        tick_interval=settings.run_sync_interval,
+        tick_interval=settings.runs.sync_interval,
         reconcile=settings.runs_enabled,
         log=runtime.log,
         runners=runners(runtime),

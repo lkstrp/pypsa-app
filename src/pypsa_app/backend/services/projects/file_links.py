@@ -313,10 +313,10 @@ def _zip_current_entries(
     for inner, _target in walk_visible(project, path, fetch=False):
         if not all(_plain_name(part) for part in inner.split("/")):
             continue
-        if len(entries) >= settings.file_link_zip_max_entries:
+        if len(entries) >= settings.store.file_link_zip_max_entries:
             msg = (
                 "This folder has more than "
-                f"{settings.file_link_zip_max_entries} files to zip"
+                f"{settings.store.file_link_zip_max_entries} files to zip"
             )
             raise PayloadTooLargeError(msg)
         rel = posixpath.join(path, inner) if path else inner
@@ -371,10 +371,10 @@ def _snapshot_entries(
         inner = row.key.removeprefix(path + "/") if path else row.key
         if not all(_plain_name(part) for part in inner.split("/")):
             continue
-        if len(entries) >= settings.file_link_zip_max_entries:
+        if len(entries) >= settings.store.file_link_zip_max_entries:
             msg = (
                 "This folder has more than "
-                f"{settings.file_link_zip_max_entries} files to zip"
+                f"{settings.store.file_link_zip_max_entries} files to zip"
             )
             raise PayloadTooLargeError(msg)
         entries.append(
@@ -422,7 +422,8 @@ class _Presence:
 
 def _ttl(as_: LinkAs) -> int:
     inline = as_ in ("inline", "text")
-    return settings.file_link_inline_ttl if inline else settings.file_link_download_ttl
+    store = settings.store
+    return store.file_link_inline_ttl if inline else store.file_link_download_ttl
 
 
 async def _mint_zip(

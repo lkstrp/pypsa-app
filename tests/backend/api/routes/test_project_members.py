@@ -287,7 +287,7 @@ def test_lookup_route_is_403_for_a_non_owner(app: FastAPI, db: Session) -> None:
 
 
 def test_lookup_service_autocomplete_substring_capped_active_only(db: Session) -> None:
-    settings_override(mode="server", sharing_member_lookup_enabled=True)
+    settings_override(mode="server", auth={"sharing_member_lookup_enabled": True})
     for i in range(12):
         add_user(db, email=f"finder-{i}@example.com")
     disabled = add_user(
@@ -306,7 +306,7 @@ def test_lookup_service_autocomplete_substring_capped_active_only(db: Session) -
 def test_lookup_service_autocomplete_off_returns_only_an_exact_match(
     db: Session,
 ) -> None:
-    settings_override(mode="server", sharing_member_lookup_enabled=False)
+    settings_override(mode="server", auth={"sharing_member_lookup_enabled": False})
     target = add_user(db, email="onlysubstring@example.com")
 
     with new_session() as session:
@@ -324,7 +324,7 @@ def test_lookup_route_substring_is_empty_when_disabled_exact_email_still_returns
     project = add_project(db, owner)
     target = add_user(db, email="findme@example.com")
     authenticate_as(app, owner)
-    settings_override(mode="server", sharing_member_lookup_enabled=False)
+    settings_override(mode="server", auth={"sharing_member_lookup_enabled": False})
     client = TestClient(app)
 
     substring = client.get(

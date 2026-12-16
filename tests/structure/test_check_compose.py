@@ -42,11 +42,11 @@ def _compliant() -> dict[str, Any]:
             },
             "api": {
                 "environment": {
-                    "DATABASE_URL": "postgresql://x",
-                    "REDIS_URL": "redis://redis",
-                    "EXEC_RUNTIME": "microvm",
-                    "EXEC_HOST_URL": "http://exec-host:8000",
-                    "BACKENDS_FILE": "/etc/pypsa-app/backends.yaml",
+                    "PYPSA_APP_INFRA_DATABASE_URL": "postgresql://x",
+                    "PYPSA_APP_INFRA_REDIS_URL": "redis://redis",
+                    "PYPSA_APP_RUNS_EXEC_RUNTIME": "microvm",
+                    "PYPSA_APP_RUNS_EXEC_HOST_URL": "http://exec-host:8000",
+                    "PYPSA_APP_RUNS_BACKENDS_FILE": "/etc/pypsa-app/backends.yaml",
                 },
                 "volumes": [
                     {
@@ -58,8 +58,8 @@ def _compliant() -> dict[str, Any]:
             },
             "worker": {
                 "environment": {
-                    "DATABASE_URL": "postgresql://x",
-                    "EXEC_RUNTIME": "microvm",
+                    "PYPSA_APP_INFRA_DATABASE_URL": "postgresql://x",
+                    "PYPSA_APP_RUNS_EXEC_RUNTIME": "microvm",
                 }
             },
             "postgres": {"environment": {"POSTGRES_DB": "d"}},
@@ -88,12 +88,14 @@ def test_compliant_render_passes(tmp_path: Path) -> None:
 
 def test_the_llm_key_on_the_exec_host_is_refused(tmp_path: Path) -> None:
     render = _compliant()
-    render["services"]["exec-host"]["environment"]["AGENT_LLM_API_KEY"] = "sk-x"
+    render["services"]["exec-host"]["environment"]["PYPSA_APP_AGENT_LLM_API_KEY"] = (
+        "sk-x"
+    )
 
     result = _run(tmp_path, render)
 
     assert result.returncode == 1
-    assert "exec-host: env AGENT_LLM_API_KEY" in result.stdout + result.stderr
+    assert "exec-host: env PYPSA_APP_AGENT_LLM_API_KEY" in result.stdout + result.stderr
 
 
 def test_crafted_render_reports_each_violation_class(tmp_path: Path) -> None:
@@ -106,8 +108,8 @@ def test_crafted_render_reports_each_violation_class(tmp_path: Path) -> None:
         {"type": "bind", "source": "/r/data/guest-image", "target": "/data/guest-image"}
     ]
     host = services["exec-host"]
-    host["environment"]["DATABASE_URL"] = "postgresql://x"
-    host["environment"]["EXEC_HOST_URL"] = "http://exec-host:8000"
+    host["environment"]["PYPSA_APP_INFRA_DATABASE_URL"] = "postgresql://x"
+    host["environment"]["PYPSA_APP_RUNS_EXEC_HOST_URL"] = "http://exec-host:8000"
     host["volumes"].append(
         {
             "type": "bind",
@@ -122,8 +124,8 @@ def test_crafted_render_reports_each_violation_class(tmp_path: Path) -> None:
     assert "api: /dev/kvm device" in text
     assert "worker: env VM_IMAGE" in text
     assert "api: env KVM_GID" in text
-    assert "exec-host: env DATABASE_URL" in text
-    assert "exec-host: env EXEC_HOST_URL" in text
+    assert "exec-host: env PYPSA_APP_INFRA_DATABASE_URL" in text
+    assert "exec-host: env PYPSA_APP_RUNS_EXEC_HOST_URL" in text
     assert "exec-host: volume targeting /etc/pypsa-app" in text
     assert "worker: guest-image volume" in text
     assert len(lines) == 7

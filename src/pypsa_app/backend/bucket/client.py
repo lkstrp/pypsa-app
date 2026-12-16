@@ -92,19 +92,19 @@ class Bucket:
     def from_settings(cls, settings: Settings) -> Bucket | None:
         if not settings.store_bucket_enabled:
             return None
-        name = settings.store_bucket_name
-        key = settings.store_bucket_access_key_id
-        secret = settings.store_bucket_secret_access_key
+        name = settings.store.bucket_name
+        key = settings.store.bucket_access_key_id
+        secret = settings.store.bucket_secret_access_key
         if name is None or key is None or secret is None:
             msg = "store_bucket_enabled without all bucket settings"
             raise RuntimeError(msg)
         return cls(
-            endpoint=settings.store_bucket_endpoint,
+            endpoint=settings.store.bucket_endpoint,
             name=name,
             access_key_id=key,
             secret_access_key=secret,
-            region=settings.store_bucket_region,
-            presign_seconds=settings.store_presign_seconds,
+            region=settings.store.bucket_region,
+            presign_seconds=settings.store.presign_seconds,
         )
 
     def _head_key(self, key: str) -> int | None:

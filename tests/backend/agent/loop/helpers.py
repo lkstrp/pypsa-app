@@ -1,8 +1,10 @@
 """Shared fakes and builders for the loop tests."""
 
+import json
 import uuid
 
 import pytest
+from pydantic_ai.tools import ToolDefinition
 
 from pypsa_app.backend.agent import networks_tools
 from pypsa_app.backend.schemas.network import NetworkEntry, ProjectNetworkListResponse
@@ -91,3 +93,19 @@ def _stub_networks(monkeypatch: pytest.MonkeyPatch):
     return stub_service(
         monkeypatch, networks_tools, "list_project_networks", returns=NETWORKS
     )
+
+
+ToolDef = tuple[str, str, str]
+
+
+def tool_defs(tools: list[ToolDefinition]) -> list[ToolDef]:
+    """Each tool as the model receives it: name, description and the parameter
+    schema as canonical JSON, in request order."""
+    return [
+        (
+            t.name,
+            t.description or "",
+            json.dumps(t.parameters_json_schema, sort_keys=True),
+        )
+        for t in tools
+    ]

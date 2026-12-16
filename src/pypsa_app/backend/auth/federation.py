@@ -97,7 +97,7 @@ def _is_initial_admin(identity: OIDCIdentity) -> bool:
     setting holds whichever of the two the operator had on hand when
     configuring it.
     """
-    initial_admin = settings.oidc_initial_admin
+    initial_admin = settings.auth.oidc_initial_admin
     if not initial_admin:
         return False
     if initial_admin == identity.subject:
@@ -132,7 +132,7 @@ def resolve_oidc_user(db: Session, identity: OIDCIdentity) -> User:
         db.refresh(user)
         return user
 
-    if not settings.oidc_jit_enabled:
+    if not settings.auth.oidc_jit_enabled:
         raise ProvisioningDisabledError
 
     if identity.email_verified is False:

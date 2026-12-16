@@ -19,7 +19,7 @@ if TYPE_CHECKING:
 
 def max_upload_bytes() -> int:
     """The configured upload size limit in bytes."""
-    return settings.max_upload_size_mb * 1024 * 1024
+    return settings.networks.max_upload_size_mb * 1024 * 1024
 
 
 def stream_to_file_with_limit(
@@ -33,7 +33,8 @@ def stream_to_file_with_limit(
                 continue
             bytes_written += len(chunk)
             if bytes_written > max_bytes:
-                msg = f"File too large. Maximum: {settings.max_upload_size_mb} MB"
+                limit = settings.networks.max_upload_size_mb
+                msg = f"File too large. Maximum: {limit} MB"
                 raise PayloadTooLargeError(msg)
             f.write(chunk)
     return bytes_written

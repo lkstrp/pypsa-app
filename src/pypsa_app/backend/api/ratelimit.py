@@ -23,13 +23,13 @@ from limits.errors import StorageError
 from pypsa_app.backend.api.deps import get_current_user_optional
 from pypsa_app.backend.errors import TooManyRequestsError, UnavailableError
 from pypsa_app.backend.models import User
-from pypsa_app.backend.settings import Settings, settings
+from pypsa_app.backend.settings import InfraSettings, settings
 
 logger = logging.getLogger(__name__)
 
 
 def get_client_ip(request: Request) -> str:
-    if settings.trust_cloudflare_ip:
+    if settings.infra.trust_cloudflare_ip:
         cf_ip = request.headers.get("cf-connecting-ip")
         if cf_ip:
             return cf_ip
@@ -60,7 +60,7 @@ class RateLimiter:
 
 
 def build_rate_limiter(
-    settings: Settings, storage: Storage | None = None
+    settings: InfraSettings, storage: Storage | None = None
 ) -> RateLimiter:
     """Parse the configured tiers; default to Redis-backed counters."""
     if storage is None:

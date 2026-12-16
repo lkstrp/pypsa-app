@@ -863,7 +863,7 @@ async def test_finish_waits_out_a_write_lock_another_connection_holds(
     """
     if engine_db.get_bind().dialect.name != "sqlite":
         pytest.skip("SQLite's single write lock")
-    settings_override(mode="server", data_dir=str(tmp_path))
+    settings_override(mode="server", app={"data_dir": str(tmp_path)})
     sink.put(TextDelta("x"))
     await _settle_window(sink)
     locking = threading.Event()

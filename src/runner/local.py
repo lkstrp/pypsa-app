@@ -22,17 +22,18 @@ Confinement = Literal["none"]
 
 
 def subprocess_env(
-    parent: Mapping[str, str], denied_names: Iterable[str]
+    parent: Mapping[str, str], *, denied_prefixes: Iterable[str] = ()
 ) -> dict[str, str]:
-    """`parent` minus `denied_names` and any name ending in a `DENIED_SUFFIXES`.
+    """`parent` minus `denied_prefixes` matches and any `DENIED_SUFFIXES` ending.
 
-    Names match case-insensitively, as the settings do.
+    Names match case-insensitively.
     """
-    denied = {name.upper() for name in denied_names}
+    prefixes = tuple(prefix.upper() for prefix in denied_prefixes)
     return {
         name: value
         for name, value in parent.items()
-        if name.upper() not in denied and not name.upper().endswith(DENIED_SUFFIXES)
+        if not name.upper().startswith(prefixes)
+        and not name.upper().endswith(DENIED_SUFFIXES)
     }
 
 
