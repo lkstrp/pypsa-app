@@ -72,13 +72,18 @@ class TokenError(Exception):
         self.reason = reason
 
 
+def window_end(now: float, ttl: int) -> int:
+    """The end of the half-lifetime window `now` falls in."""
+    half = max(ttl // 2, 1)
+    return (int(now) // half + 1) * half
+
+
 def window_exp(now: float, ttl: int) -> int:
     """Expiry that is stable across a half-lifetime window.
 
     A URL lives between 1x and 1.5x `ttl`.
     """
-    half = max(ttl // 2, 1)
-    return (int(now) // half + 1) * half + ttl
+    return window_end(now, ttl) + ttl
 
 
 def _b64(raw: bytes) -> str:

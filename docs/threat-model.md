@@ -134,11 +134,26 @@ completes such a transfer, but one that acts on bytes as they arrive may have re
 prefix. A workdir file with no known digest is served as is, and its subdomain is derived from
 its path, inode, size and mtime.
 
-Minting does not read content. The listing, the batch links route and the redirect route only
-`stat`, and a path that leaves the workdir or names a dot segment is refused before any lookup.
+Minting does not read content. The listing and the redirect route only `stat`, and a path that leaves the workdir or names a dot segment is refused before any lookup.
 
-The api still serves two kinds of bytes itself, and both carry `nosniff`: the text and JSON forms
-of a run's log (`text/plain`, never rendered) and a network export (an attachment).
+The redirect `GET /projects/{id}/files/{path}?at=&as=` is the single app-side address of a
+project file. It answers 307 to the signed link. When the file resolves to a stored version
+(content-addressed), the redirect is `private` and cacheable until the end of the current
+half-TTL window. A removed member gets no new link once the current window ends, and a link
+already minted stays valid until its expiry, at most 1.5x the TTL after minting. A current
+workdir file's redirect stays `private, no-store`, because its link pins the file's stat and a
+rewritten file would 404 through a cached redirect. Errors are `private, no-store`.
+
+Rule: the api never streams stored user bytes. An endpoint that returns a stored file answers 307
+to the file host through the project file route. The live run log routes are the exception: the
+text and JSON forms of a run's log (`text/plain`, never rendered) stay on the api and carry
+`nosniff`. `networks/export` (an attachment) also stays until #1332.
+
+Fetch through the redirect is unverified, because the build host's headless Chromium would not
+launch. Per the Fetch spec it is expected to succeed, without credentials. The first hop is the
+app's own origin, so the request origin is not tainted and carries `Origin: <app origin>`, which
+the file host's CORS header allows (it sets no `Access-Control-Allow-Credentials`). No previewer
+depends on it yet.
 
 ## Server egress for chart maps
 

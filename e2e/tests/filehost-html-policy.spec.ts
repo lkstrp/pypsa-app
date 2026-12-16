@@ -13,7 +13,7 @@ import { readFileSync } from "node:fs"
 import path from "node:path"
 import { expect, test, type FrameLocator, type Page } from "@playwright/test"
 
-import { cloneFixtureWorkflow, mintFileLink, uploadWorkdirFile } from "../helpers/api"
+import { cloneFixtureWorkflow, followFileRedirect, uploadWorkdirFile } from "../helpers/api"
 
 const RICH = path.join(__dirname, "..", "fixtures", "rich")
 
@@ -78,7 +78,7 @@ for (const fixture of FIXTURES) {
       readFileSync(path.join(RICH, `${fixture.name}.html`)),
       "text/html",
     )
-    const url = await mintFileLink(request, projectId, workdirPath, "inline")
+    const url = await followFileRedirect(request, projectId, workdirPath, "inline")
 
     const violations = await collectViolations(page)
     await page.goto("/")

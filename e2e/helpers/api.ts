@@ -120,19 +120,19 @@ export async function uploadWorkdirFile(
   expect(response.status(), await response.text()).toBe(201)
 }
 
-/** Mint one file-host URL for a current-state project file through the batch endpoint. */
-export async function mintFileLink(
+/** Resolve a current-state project file through the app redirect and return the file-host URL. */
+export async function followFileRedirect(
   request: APIRequestContext,
   projectId: string,
   filePath: string,
   as: "inline" | "download" | "text" | "zip",
 ): Promise<string> {
-  const response = await request.post(`/api/v1/projects/${projectId}/files/links`, {
-    data: { items: [{ path: filePath, at: "", as }] },
+  const encoded = filePath.split("/").map(encodeURIComponent).join("/")
+  const response = await request.get(`/api/v1/projects/${projectId}/files/${encoded}?as=${as}`, {
+    maxRedirects: 0,
   })
-  expect(response.status(), await response.text()).toBe(200)
-  const { items } = (await response.json()) as { items: { url?: string; code?: string }[] }
-  const url = items[0]?.url
-  if (!url) throw new Error(`mint of ${filePath} failed: ${JSON.stringify(items[0])}`)
-  return url
+  expect(response.status(), await response.text()).toBe(307)
+  const location = response.headers()["location"]
+  if (!location) throw new Error(`redirect of ${filePath} has no location header`)
+  return location
 }

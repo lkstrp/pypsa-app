@@ -12,7 +12,6 @@ import re
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
-from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, Protocol
 
 from sqlalchemy import or_, select
@@ -38,6 +37,7 @@ from pypsa_app.backend.filehost.tokens import (
     WorkdirRef,
     ZipSource,
     link_url,
+    window_end,
     window_exp,
 )
 from pypsa_app.backend.models import (
@@ -49,10 +49,6 @@ from pypsa_app.backend.models import (
 )
 from pypsa_app.backend.schemas.project_files import (
     FileSource,
-    LinkError,
-    LinkRequest,
-    LinkResult,
-    LinksResponse,
     ProjectFileEntry,
     ProjectFilesListing,
 )
@@ -398,7 +394,7 @@ _HEAD_WORKERS = 8
 
 
 class _Presence:
-    """Whether the store holds a blob, asked at most once per digest per `mint` call."""
+    """Whether the store holds a blob, asked at most once per digest."""
 
     def __init__(self) -> None:
         self._known: dict[str, bool] = {}
@@ -424,141 +420,77 @@ class _Presence:
             raise BlobGoneError(msg)
 
 
-@dataclass(frozen=True)
-class _Batch:
-    """What one `mint` call reads once and shares across its items."""
-
-    current_run: str | None
-    walk: _WalkState
-    presence: _Presence
+def _ttl(as_: LinkAs) -> int:
+    inline = as_ in ("inline", "text")
+    return settings.file_link_inline_ttl if inline else settings.file_link_download_ttl
 
 
 async def _mint_zip(
     db: Session,
     project: Project,
-    item: LinkRequest,
+    path: str,
     at: At,
     *,
     now: float,
-    batch: _Batch,
-) -> tuple[Claims, int]:
-    path = files.normalize(item.path)
+    current_run: str | None,
+    walk: _WalkState,
+) -> Claims:
+    path = files.normalize(path)
     settled = _settled(db, project, at)
     if settled is None:
         found = await asyncio.to_thread(
-            _zip_current_entries, project, path, batch.current_run, batch.walk
+            _zip_current_entries, project, path, current_run, walk
         )
     else:
         # Rows are read here with the session, the blob checks run in a thread.
         found = _snapshot_entries(db, project, settled, path)
-    await asyncio.to_thread(batch.presence.require, found)
+    await asyncio.to_thread(_Presence().require, found)
     found.sort(key=lambda e: e.path)
-    ttl = settings.file_link_download_ttl
+    ttl = _ttl("zip")
     # Outlives the longest URL, which is the lifetime plus half a window.
     digest, total = await asyncio.to_thread(put_manifest, found, ttl + max(ttl // 2, 1))
     name = (posixpath.basename(path) or project.name or "project").replace("/", "_")
-    claims = Claims(
+    return Claims(
         source=ZipSource(digest, total),
         as_="zip",
         filename=f"{name}.zip",
         exp=window_exp(now, ttl),
     )
-    return claims, total
-
-
-def _digest(source: Source) -> str | None:
-    return source.digest if isinstance(source, (BlobSource, WorkdirRef)) else None
 
 
 async def _mint_item(
     db: Session,
     project: Project,
-    item: LinkRequest,
+    path: str,
+    at: At,
+    as_: LinkAs,
     *,
-    origin: str,
     now: float,
-    batch: _Batch,
-) -> LinkResult:
-    at = parse_at(item.at)
-    await _check_path(db, project, item.path, at)
-    source_of: FileSource = (
-        "current" if _settled(db, project, at) is None else "version"
-    )
-    if item.as_ == "zip":
-        claims, total = await _mint_zip(db, project, item, at, now=now, batch=batch)
-        return LinkResult(
-            url=link_url(origin, claims, settings.file_host_keyring),
-            expires_at=datetime.fromtimestamp(claims.exp, UTC),
-            digest=None,
-            size=total,
-            source=source_of,
+    walk: _WalkState,
+) -> Claims:
+    await _check_path(db, project, path, at)
+    current_run = current_run_id(db, project)
+    if as_ == "zip":
+        return await _mint_zip(
+            db, project, path, at, now=now, current_run=current_run, walk=walk
         )
-    path = files.normalize(item.path)
-    source = await _resolve(db, project, path, at, batch.current_run, batch.walk)
-    inline = item.as_ in ("inline", "text")
-    ttl = settings.file_link_inline_ttl if inline else settings.file_link_download_ttl
-    claims = Claims(
+    path = files.normalize(path)
+    source = await _resolve(db, project, path, at, current_run, walk)
+    return Claims(
         source=source,
-        as_=item.as_,
+        as_=as_,
         filename=posixpath.basename(path),
-        exp=window_exp(now, ttl),
-    )
-    return LinkResult(
-        url=link_url(origin, claims, settings.file_host_keyring),
-        expires_at=datetime.fromtimestamp(claims.exp, UTC),
-        digest=_digest(source),
-        size=source.size,
-        source=source_of,
+        exp=window_exp(now, _ttl(as_)),
     )
 
 
-async def mint(
-    db: Session,
-    auth: ProjectGrant,
-    items: list[LinkRequest],
-    *,
-    origin: str,
-    now: float,
-) -> list[LinkResult | LinkError]:
-    """A link or an error per item, in order. The caller has authorized `auth`."""
-    project = auth.model
-    batch = _Batch(current_run_id(db, project), _WalkState(project), _Presence())
-    out: list[LinkResult | LinkError] = []
-    for item in items:
-        try:
-            out.append(
-                await _mint_item(
-                    db,
-                    project,
-                    item,
-                    origin=origin,
-                    now=now,
-                    batch=batch,
-                )
-            )
-        except DomainError as e:
-            out.append(
-                LinkError(
-                    path=item.path,
-                    status=e.status_code,
-                    code=e.code,
-                    detail=e.detail,
-                    run_id=e.extras().get("run_id"),
-                ).with_cause(e)
-            )
-    return out
+@dataclass(frozen=True)
+class MintedUrl:
+    """A file-host URL, the end of the window it is stable in and the file's source."""
 
-
-async def mint_links(
-    db: Session,
-    auth: ProjectGrant,
-    items: list[LinkRequest],
-    *,
-    origin: str,
-    now: float,
-) -> LinksResponse:
-    """`mint` wrapped as the batch response."""
-    return LinksResponse(items=await mint(db, auth, items, origin=origin, now=now))
+    url: str
+    window_end: int
+    source: FileSource
 
 
 async def mint_url(
@@ -570,15 +502,27 @@ async def mint_url(
     as_: LinkAs,
     origin: str,
     now: float,
-) -> str:
-    """The file-host URL of one file, its domain error raised."""
-    (result,) = await mint(
-        db, auth, [LinkRequest(path=path, at=at, as_=as_)], origin=origin, now=now
+) -> MintedUrl:
+    """The file-host URL of one file. The caller has authorized `auth`.
+
+    Raises the `DomainError` of a missing, forbidden or invalid file.
+    """
+    project = auth.model
+    parsed = parse_at(at)
+    claims = await _mint_item(
+        db,
+        project,
+        path,
+        parsed,
+        as_,
+        now=now,
+        walk=_WalkState(project),
     )
-    if isinstance(result, LinkError):
-        assert result.cause is not None  # noqa: S101 mint sets it on every error
-        raise result.cause
-    return result.url
+    return MintedUrl(
+        url=link_url(origin, claims, settings.file_host_keyring),
+        window_end=window_end(now, _ttl(as_)),
+        source="current" if _settled(db, project, parsed) is None else "version",
+    )
 
 
 def _media_type(name: str) -> str | None:

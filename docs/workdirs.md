@@ -138,7 +138,8 @@ serves the bytes (see the [threat model](threat-model.md#project-files)). Every 
 a file as a project-relative path at a point in time `at`: empty for the current state, `v<N>` for
 a version, `run:<id>` for the version a run produced. A run with no snapshot (live, a pending
 proposal, or any run in local mode) is answered from the current files instead, and every listing
-and link says which answered in `source`: `version` or `current`.
+says which answered in `source`: `version` or `current`. A redirect reports it in the
+`X-File-Source` header.
 
 - `GET /api/v1/projects/{id}/files?path=&at=` lists one directory: name, path, kind, size,
   `media_type` and `digest` per entry, and `stale` with the live `run_id` while a run may still
@@ -146,12 +147,12 @@ and link says which answered in `source`: `version` or `current`.
   A `digest` is present when a store link, a fresh walk-state entry or a snapshot row knows it,
   and null otherwise. A listing never hashes and never opens a file. A version or run is listed
   from its snapshot rows.
-- `POST /api/v1/projects/{id}/files/links` takes a batch of `{path, at, as}` with `as` one of
-  `download`, `inline`, `text` or `zip`, and returns `{url, expires_at, digest, size, source}` or an error
-  per item: 404 missing or `run_version_gone`, 403, 409 for a path that is not on the hub during
-  a live run, 503 when the cluster is unreachable. A folder is linked with `as: zip`.
-- `GET /api/v1/projects/{id}/files/{path}?at=&as=` answers 307 to the same link, with
-  `Cache-Control: no-store`.
+- `GET /api/v1/projects/{id}/files/{path}?at=&as=` answers 307 to a signed file-host link, with
+  `X-File-Source: version|current`. `as` is one of `download`, `inline`, `text` or `zip`; a folder
+  uses `zip`. A file that resolves to a stored version carries `Cache-Control: private,
+  max-age=<seconds to the end of the current link window>`; a current workdir file is
+  `private, no-store`, and so are errors. Errors: 404 missing or `run_version_gone`, 403, 409 for
+  a path that is not on the hub during a live run, 503 when the cluster is unreachable.
 
 A run's console log (`GET /runs/{id}/logs`) and `networks/export` stay on the api. Uploads under
 `workdir/files` are unchanged.

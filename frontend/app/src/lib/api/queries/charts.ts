@@ -3,8 +3,19 @@ import { queryOptions, useQuery } from "@tanstack/react-query"
 import { api, unwrapSchema } from "../client"
 import { ApiError } from "../errors"
 import type { ChartDefinition, ChartRenderResponse } from "../types"
-import type { DoorErrorBody } from "../project-files"
 import { gated, type ReadOptions } from "./shared"
+
+/** The error body of the chart routes, typed here because the OpenAPI schema omits it. */
+export interface DoorErrorBody {
+  detail: string
+  /** Branch on this, not on `code`. */
+  state: string
+  /** The file the answer is about, on a chart render's refusal. */
+  path?: string | null
+  size?: number | null
+  run_id?: string | null
+  code?: string | null
+}
 
 export const chartKeys = {
   /** One inline definition's render, keyed on the request body as sent. */
