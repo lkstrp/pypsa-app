@@ -56,10 +56,19 @@ def _study(db: Session, tmp_path: Path) -> tuple[Project, Study]:
     return project, study_for(db, session)
 
 
-def _touch(project: Project, relpath: str) -> None:
-    path = project_dir(project) / relpath
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text("x")
+def _record(db: Session, run: Run, *present: str) -> None:
+    """Record evidence on `run` holding `present` among its verify paths."""
+    row = db.get(StudyRun, run.id)
+    row.verify_evidence = [
+        {
+            "stage": v["stage"],
+            "path": v["path"],
+            "present": v["path"] in present,
+            "hash": "a" * 64 if v["path"] in present else None,
+        }
+        for v in row.verify
+    ]
+    db.commit()
 
 
 def _codes(row: StudyRun) -> list[tuple[str, str]]:
@@ -69,14 +78,13 @@ def _codes(row: StudyRun) -> list[tuple[str, str]]:
 def test_a_completed_run_with_every_verify_network_present_passes(
     db: Session, tmp_path: Path
 ) -> None:
-    project, study = _study(db, tmp_path)
-    for path in (SOLVED, PREPARED, COLLECTED):
-        _touch(project, path)
+    _project, study = _study(db, tmp_path)
     run = study_run(
         db,
         study=study,
         verify=[("solved", SOLVED), ("prepared", PREPARED), ("collected", COLLECTED)],
     )
+    _record(db, run, SOLVED, PREPARED, COLLECTED)
 
     row = settle_study_run(db, run)
 
@@ -94,9 +102,9 @@ def test_a_completed_run_with_every_verify_network_present_passes(
 def test_a_missing_solved_or_prepared_network_fails(
     db: Session, tmp_path: Path, stage: str
 ) -> None:
-    project, study = _study(db, tmp_path)
-    _touch(project, COLLECTED)
+    _project, study = _study(db, tmp_path)
     run = study_run(db, study=study, verify=[(stage, SOLVED), ("collected", COLLECTED)])
+    _record(db, run, COLLECTED)
 
     row = settle_study_run(db, run)
 
@@ -109,11 +117,11 @@ def test_a_missing_solved_or_prepared_network_fails(
 
 
 def test_a_missing_collected_network_only_warns(db: Session, tmp_path: Path) -> None:
-    project, study = _study(db, tmp_path)
-    _touch(project, SOLVED)
+    _project, study = _study(db, tmp_path)
     run = study_run(
         db, study=study, verify=[("solved", SOLVED), ("collected", COLLECTED)]
     )
+    _record(db, run, SOLVED)
 
     row = settle_study_run(db, run)
 
@@ -121,18 +129,35 @@ def test_a_missing_collected_network_only_warns(db: Session, tmp_path: Path) -> 
     assert _codes(row) == [("pass", "network-present"), ("warn", "network-missing")]
 
 
-@pytest.mark.parametrize("path", ["results/networks", "../outside.nc", "/etc/passwd"])
-def test_a_directory_or_refused_path_counts_as_missing(
-    db: Session, tmp_path: Path, path: str
+def test_settlement_reads_the_evidence_never_the_shared_workdir(
+    db: Session, tmp_path: Path
 ) -> None:
     project, study = _study(db, tmp_path)
-    (project_dir(project) / "results" / "networks").mkdir(parents=True)
-    run = study_run(db, study=study, verify=[("solved", path)])
+    network = project_dir(project) / SOLVED
+    network.parent.mkdir(parents=True)
+    network.write_text("a later run's network")
+    run = study_run(db, study=study, verify=[("solved", SOLVED)])
+    _record(db, run)
 
     row = settle_study_run(db, run)
 
     assert row.verdict == "fail"
     assert _codes(row) == [("fail", "network-missing")]
+
+
+def test_a_completed_run_without_evidence_is_an_infra_error(
+    db: Session, tmp_path: Path
+) -> None:
+    project, study = _study(db, tmp_path)
+    network = project_dir(project) / SOLVED
+    network.parent.mkdir(parents=True)
+    network.write_text("x")
+    run = study_run(db, study=study, verify=[("solved", SOLVED)])
+
+    row = settle_study_run(db, run)
+
+    assert row.verdict == "infra-error"
+    assert _codes(row) == [("fail", "verify-evidence-missing")]
 
 
 def test_a_completed_run_without_verify_skips(db: Session, tmp_path: Path) -> None:
@@ -297,9 +322,9 @@ def test_an_internal_error_settles_infra_error_and_never_raises(
 def test_settlement_is_idempotent_and_keeps_the_bundle_snapshot(
     db: Session, tmp_path: Path
 ) -> None:
-    project, study = _study(db, tmp_path)
-    _touch(project, SOLVED)
+    _project, study = _study(db, tmp_path)
     run = study_run(db, study=study, verify=[("solved", SOLVED)])
+    _record(db, run, SOLVED)
 
     first = settle_study_run(db, run)
     db.commit()
