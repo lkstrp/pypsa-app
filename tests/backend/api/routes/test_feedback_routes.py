@@ -67,8 +67,7 @@ BIG = {"messages": ["x" * (256 * 1024 - len('{"messages":[""]}') + 1)]}
 def settings_overrides(stub_sink: StubSink) -> dict[str, object]:
     return {
         "mode": "server",
-        "feedback_sink": stub_sink.url,
-        "telemetry_salt": "test-salt",
+        "infra": {"feedback_sink": stub_sink.url, "telemetry_salt": "test-salt"},
     }
 
 
@@ -201,7 +200,7 @@ def test_hash_is_null_without_a_salt(
     client: TestClient,
     stub_sink: StubSink,
 ) -> None:
-    settings_override(telemetry_salt=None)
+    settings_override(infra={"telemetry_salt": None})
 
     client.post(PATH, json=REPORT)
 
@@ -213,7 +212,7 @@ def test_bearer_is_sent_when_configured(
     stub_sink: StubSink,
 ) -> None:
     client.post(PATH, json=REPORT)
-    settings_override(feedback_sink_token="receiver-token")
+    settings_override(infra={"feedback_sink_token": "receiver-token"})
     client.post(PATH, json=REPORT)
 
     first, second = stub_sink.requests
@@ -282,7 +281,7 @@ def test_unreachable_sink_is_502(client: TestClient) -> None:
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         port = s.getsockname()[1]
-    settings_override(feedback_sink=f"http://127.0.0.1:{port}/api/feedback")
+    settings_override(infra={"feedback_sink": f"http://127.0.0.1:{port}/api/feedback"})
 
     response = client.post(PATH, json=REPORT)
 
@@ -329,7 +328,7 @@ def test_bad_shapes_are_422(
 
 
 def test_route_is_absent_when_the_sink_is_unset() -> None:
-    app = build(feedback_sink="")
+    app = build(infra={"feedback_sink": ""})
 
     client = TestClient(app, base_url=LOCAL_BASE_URL)
     assert PATH not in paths(app)
@@ -340,7 +339,7 @@ def test_route_is_absent_when_the_sink_is_unset() -> None:
 
 
 def test_route_is_mounted_when_the_sink_is_set() -> None:
-    app = build(feedback_sink="http://127.0.0.1:1/api/feedback")
+    app = build(infra={"feedback_sink": "http://127.0.0.1:1/api/feedback"})
 
     assert PATH in paths(app)
 
@@ -350,8 +349,7 @@ class TestLocalMode:
     def settings_overrides(self, stub_sink: StubSink) -> dict[str, object]:
         return {
             "mode": "local",
-            "feedback_sink": stub_sink.url,
-            "telemetry_salt": "test-salt",
+            "infra": {"feedback_sink": stub_sink.url, "telemetry_salt": "test-salt"},
         }
 
     def test_local_mode_adds_no_hash_and_keeps_the_snapshot(

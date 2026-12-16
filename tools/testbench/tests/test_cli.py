@@ -114,8 +114,8 @@ def _fake_app_command(tmp_path: Path) -> tuple[Path, Path, Path]:
         "{\n"
         '  echo "OTEL_EXPORTER_OTLP_ENDPOINT=$OTEL_EXPORTER_OTLP_ENDPOINT"\n'
         '  echo "$@"\n'
-        '  echo "TELEMETRY_LEVEL=$TELEMETRY_LEVEL"\n'
-        '  echo "TELEMETRY_SALT=$TELEMETRY_SALT"\n'
+        '  echo "PYPSA_APP_INFRA_TELEMETRY_LEVEL=$PYPSA_APP_INFRA_TELEMETRY_LEVEL"\n'
+        '  echo "PYPSA_APP_INFRA_TELEMETRY_SALT=$PYPSA_APP_INFRA_TELEMETRY_SALT"\n'
         '  echo "OTEL_EXPORTER_OTLP_HEADERS=$OTEL_EXPORTER_OTLP_HEADERS"\n'
         f'}} > "{output}"\n'
         "sleep 30\n"
@@ -141,8 +141,8 @@ def test_up_launches_the_child_with_the_endpoint_and_args_then_stops_it(
     assert lines[0] == "OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4999"
     assert lines[1] == "~/study --no-browser"
     assert lines[2:] == [
-        "TELEMETRY_LEVEL=content",
-        "TELEMETRY_SALT=testbench-local",
+        "PYPSA_APP_INFRA_TELEMETRY_LEVEL=content",
+        "PYPSA_APP_INFRA_TELEMETRY_SALT=testbench-local",
         "OTEL_EXPORTER_OTLP_HEADERS=Authorization=Bearer%20tok",
     ]
     pid = int(pidfile.read_text().strip())

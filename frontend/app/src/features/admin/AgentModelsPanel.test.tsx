@@ -21,14 +21,14 @@ import { useWriteSetting } from "@/lib/api/queries"
 import { AgentModelsPanel } from "./AgentModelsPanel"
 
 const LIST_PATH = "/api/v1/settings/instance"
-const BASE_PATH = `${LIST_PATH}/agent_llm_base_url`
-const KEY_PATH = `${LIST_PATH}/agent_llm_api_key`
+const BASE_PATH = `${LIST_PATH}/agent.llm_base_url`
+const KEY_PATH = `${LIST_PATH}/agent.llm_api_key`
 const MODELS_PATH = "/api/v1/settings/agent-models"
 
 const field = (name: string, patch: Partial<SettingField> = {}): SettingField => ({
   name,
   label: name,
-  env_var: `PYPSA_APP_${name.toUpperCase()}`,
+  env_var: `PYPSA_APP_${name.replace(".", "_").toUpperCase()}`,
   category: "Assistant",
   description: "",
   control: "string",
@@ -45,11 +45,11 @@ const field = (name: string, patch: Partial<SettingField> = {}): SettingField =>
   ...patch,
 })
 
-const BASE_FIELD = field("agent_llm_base_url", {
+const BASE_FIELD = field("agent.llm_base_url", {
   value: "https://api.openai.com/v1",
   source: "override",
 })
-const KEY_FIELD = field("agent_llm_api_key", { control: "secret", is_set: true })
+const KEY_FIELD = field("agent.llm_api_key", { control: "secret", is_set: true })
 
 const listing = (fields: SettingField[]): InstanceSettingsResponse => ({
   categories: ["Assistant"],
@@ -180,7 +180,7 @@ describe("AgentModelsPanel connection form", () => {
 
   it("shows a refused write under its input and runs no test", async () => {
     setup()
-    http.route(BASE_PATH, { detail: "agent_llm_base_url: must be an http(s) URL" }, 422)
+    http.route(BASE_PATH, { detail: "agent.llm_base_url: must be an http(s) URL" }, 422)
     await screen.findByDisplayValue("https://api.openai.com/v1")
     await userEvent.type(screen.getByLabelText("Base URL"), "x")
     await userEvent.click(screen.getByRole("button", { name: "Save" }))
@@ -217,7 +217,7 @@ describe("AgentModelsPanel connection form", () => {
       ),
     })
     await act(() =>
-      result.current.mutateAsync({ name: "agent_llm_base_url", value: "https://other.test/v1" }),
+      result.current.mutateAsync({ name: "agent.llm_base_url", value: "https://other.test/v1" }),
     )
     expect(await screen.findByDisplayValue("https://other.test/v1")).toBeInTheDocument()
     expect(apiRequests(http).filter((r) => r.path === LIST_PATH)).toHaveLength(before)
@@ -276,7 +276,7 @@ describe("AgentModelsPanel catalogue refresh", () => {
   it("still refreshes when the key is refused after the base URL was written", async () => {
     setup()
     http.route(BASE_PATH, { ...BASE_FIELD, value: "https://x.test/v1" })
-    http.route(KEY_PATH, { detail: "agent_llm_api_key: invalid" }, 422)
+    http.route(KEY_PATH, { detail: "agent.llm_api_key: invalid" }, 422)
     await screen.findByDisplayValue("https://api.openai.com/v1")
     await waitFor(() => expect(refreshes()).toHaveLength(1))
     const base = screen.getByLabelText("Base URL")

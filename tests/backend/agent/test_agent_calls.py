@@ -255,7 +255,7 @@ async def test_an_admin_override_audits_each_call_on_a_closed_project(
 async def test_an_admin_read_of_an_instance_visible_project_is_not_audited(
     engine_db: Session, caplog: pytest.LogCaptureFixture
 ) -> None:
-    settings_override(mode="server", sharing_instance_visible_enabled=True)
+    settings_override(mode="server", auth={"sharing_instance_visible_enabled": True})
     admin = add_user(engine_db, role=UserRole.ADMIN)
     project = add_project(engine_db, add_user(engine_db), instance_visible=True)
     session = add_session(engine_db, admin, project)

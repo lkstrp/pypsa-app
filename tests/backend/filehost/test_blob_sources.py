@@ -53,7 +53,7 @@ def bucket() -> Iterator[Bucket]:
 @pytest.fixture
 def local(tmp_path: Path) -> DirectoryStore:
     """The hub tier under a fresh store dir, with no bucket configured."""
-    settings_module.install_overrides(store_dir=str(tmp_path / "store"))
+    settings_module.install_overrides(store={"local_dir": str(tmp_path / "store")})
     bucket_pkg.client.install(None)
     return local_store()
 

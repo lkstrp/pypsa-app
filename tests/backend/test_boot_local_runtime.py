@@ -21,7 +21,9 @@ async def test_local_exec_installs_envs_into_the_pixi_store(
     (tmp_path / "bin").mkdir()
     pixi = write_fake_pixi(tmp_path / "bin")
     configured = settings_override(
-        mode="local", pixi_path=str(pixi), data_dir=str(tmp_path / "data")
+        mode="local",
+        runs={"pixi_path": str(pixi)},
+        app={"data_dir": str(tmp_path / "data")},
     )
     workdir = tmp_path / "wf"
     workdir.mkdir()
@@ -41,12 +43,12 @@ async def test_boot_refuses_a_subagent_model_outside_the_catalogue(
 ) -> None:
     seed_agent_models(engine_db, "good-model")
     settings_override(
-        mode="server", agent_subagent_models={"diagnostician": "good-model"}
+        mode="server", agent={"subagent_models": {"diagnostician": "good-model"}}
     )
     await boot._verify_subagent_models()
 
     settings_override(
-        mode="server", agent_subagent_models={"diagnostician": "other-model"}
+        mode="server", agent={"subagent_models": {"diagnostician": "other-model"}}
     )
     with pytest.raises(TreeError, match="other-model"):
         await boot._verify_subagent_models()
@@ -54,7 +56,9 @@ async def test_boot_refuses_a_subagent_model_outside_the_catalogue(
 
 async def test_boot_refuses_an_unknown_subagent_name(engine_db: Session) -> None:
     seed_agent_models(engine_db, "good-model")
-    settings_override(mode="server", agent_subagent_models={"nobody": "good-model"})
+    settings_override(
+        mode="server", agent={"subagent_models": {"nobody": "good-model"}}
+    )
 
     with pytest.raises(TreeError, match="nobody"):
         await boot._verify_subagent_models()

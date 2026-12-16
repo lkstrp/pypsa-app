@@ -30,7 +30,7 @@ def test_member_page_shows_memberships_and_instance_visible_projects(
     add_member(db, add_project(db, other, name="a-member"), me)
     add_project(db, other, name="b-visible", instance_visible=True)
     add_project(db, other, name="c-hidden")
-    settings_override(sharing_instance_visible_enabled=True)
+    settings_override(auth={"sharing_instance_visible_enabled": True})
 
     page = list_projects_page(db, me, PAGE)
 
@@ -46,7 +46,7 @@ def test_member_page_hides_instance_visible_projects_when_sharing_is_off(
     other = add_user(db)
     add_member(db, add_project(db, other, name="a-member"), me)
     add_project(db, other, name="b-visible", instance_visible=True)
-    settings_override(sharing_instance_visible_enabled=False)
+    settings_override(auth={"sharing_instance_visible_enabled": False})
 
     page = list_projects_page(db, me, PAGE)
 

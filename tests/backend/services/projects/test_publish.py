@@ -242,7 +242,7 @@ def test_a_registered_publish_keeps_an_absent_retrieved_row(
 @pytest.mark.parametrize("settings_overrides", [{"mode": "local"}])
 def test_a_managed_publish_passes_a_dangling_retrieved_link(local_world) -> None:
     db, project = local_world
-    settings_override(store_lazy_min_bytes=100)
+    settings_override(store={"lazy_min_bytes": 100})
     project.model_id = "pypsa-eur"
     db.commit()
     root = project_dir(project)
@@ -263,7 +263,7 @@ def test_a_managed_publish_passes_a_dangling_retrieved_link(local_world) -> None
 @pytest.mark.parametrize("settings_overrides", [{"mode": "local"}])
 def test_an_undelivered_executable_retrieved_row_is_left_absent(local_world) -> None:
     db, project = local_world
-    settings_override(store_lazy_min_bytes=100)
+    settings_override(store={"lazy_min_bytes": 100})
     project.model_id = "pypsa-eur"
     db.commit()
     root = project_dir(project)
@@ -283,7 +283,7 @@ def test_an_absent_undelivered_retrieved_row_survives_the_next_publish(
     local_world,
 ) -> None:
     db, project = local_world
-    settings_override(store_lazy_min_bytes=100)
+    settings_override(store={"lazy_min_bytes": 100})
     project.model_id = "pypsa-eur"
     db.commit()
     root = project_dir(project)

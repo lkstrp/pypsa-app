@@ -61,4 +61,4 @@ def test_the_bucket_is_emptied_at_every_entry() -> None:
 def test_settings_match_the_client() -> None:
     with s3.store_bucket() as bucket:
         settings = s3.settings_for(bucket)
-        assert settings["store_bucket_name"] == bucket.name
+        assert settings["store"]["bucket_name"] == bucket.name

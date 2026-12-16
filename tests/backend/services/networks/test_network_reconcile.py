@@ -324,7 +324,7 @@ def test_a_refused_download_writes_its_detail_and_drops_the_staging(
 ) -> None:
     db, project, root = env
     if limit_mb is not None:
-        settings_override(mode="server", max_upload_size_mb=limit_mb)
+        settings_override(mode="server", networks={"max_upload_size_mb": limit_mb})
     stage_url(project, "https://example.com/grid.nc")
 
     with respx.mock as mock:
@@ -571,7 +571,7 @@ def test_deleting_a_failed_upload_clears_its_verdict(env) -> None:
 
 def test_a_chunked_oversize_download_fails_for_good_with_its_detail(env) -> None:
     db, project, root = env
-    settings_override(mode="server", max_upload_size_mb=1)
+    settings_override(mode="server", networks={"max_upload_size_mb": 1})
     stage_url(project, "https://example.com/grid.nc")
 
     with respx.mock as mock:
@@ -591,7 +591,7 @@ def test_a_slow_drip_download_fails_past_the_deadline_and_drops_the_partial(
     env, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     db, project, root = env
-    settings_override(mode="server", network_import_timeout=60)
+    settings_override(mode="server", networks={"import_timeout": 60})
     upload_id = stage_url(project, "https://example.com/grid.nc")
     partial = partial_upload_path(staged_upload_path(project, upload_id))
     # Each read moves 35 s on: the first chunk lands in time, the second past 60 s.
@@ -749,7 +749,7 @@ def test_the_watchdog_shuts_down_the_socket_a_tls_wrap_returns() -> None:
 @pytest.mark.usefixtures("fast_clock")
 def test_a_slow_header_drip_is_bounded_by_the_deadline(env) -> None:
     _db, project, _root = env
-    settings_override(mode="server", network_import_timeout=60)
+    settings_override(mode="server", networks={"import_timeout": 60})
     with header_drip_server() as base:
         url = f"{base}/grid.nc"
         upload_id = stage_url(project, url)
@@ -763,7 +763,7 @@ def test_a_slow_header_drip_is_bounded_by_the_deadline(env) -> None:
 @pytest.mark.usefixtures("fast_clock")
 def test_a_header_drip_past_the_deadline_is_recorded_as_a_final_failure(env) -> None:
     db, project, _root = env
-    settings_override(mode="server", network_import_timeout=60)
+    settings_override(mode="server", networks={"import_timeout": 60})
     with header_drip_server() as base:
         stage_url(project, f"{base}/grid.nc")
         reconcile(project)
@@ -776,7 +776,7 @@ def test_a_header_drip_past_the_deadline_is_recorded_as_a_final_failure(env) -> 
 @pytest.mark.usefixtures("fast_clock")
 def test_a_close_framed_body_cut_at_the_deadline_is_not_published(env) -> None:
     db, project, root = env
-    settings_override(mode="server", network_import_timeout=60)
+    settings_override(mode="server", networks={"import_timeout": 60})
     with header_drip_server(body=True) as base:
         upload_id = stage_url(project, f"{base}/grid.nc")
         partial = partial_upload_path(staged_upload_path(project, upload_id))

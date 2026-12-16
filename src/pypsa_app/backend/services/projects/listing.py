@@ -54,7 +54,7 @@ def list_projects_page(
     db: Session, user: User, filters: FilteredListParams
 ) -> ProjectListResponse:
     """List the projects visible to ``user``, memberships plus instance-visible ones."""
-    visible_enabled = settings.sharing_instance_visible_enabled
+    visible_enabled = settings.auth.sharing_instance_visible_enabled
     query = (
         select(Project)
         .options(selectinload(Project.members))

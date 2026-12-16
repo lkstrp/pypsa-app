@@ -56,8 +56,8 @@ def file_host_client(origin: str | None = None) -> TestClient:
         base_url=base,
         app_origins=s.app_origins,
         keys=s.file_host_keyring,
-        code_hosts=s.file_host_code_hosts,
-        data_hosts=s.file_host_data_hosts,
+        code_hosts=s.store.file_host_code_hosts,
+        data_hosts=s.store.file_host_data_hosts,
     )
     return TestClient(app, base_url=base)
 

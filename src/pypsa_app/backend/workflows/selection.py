@@ -75,7 +75,7 @@ def resolve_clone(project: Project, workflow: str | None, ref: str | None) -> Cl
         if project.model_id is not None:
             selection = project.model_id
         elif not cloned:
-            selection = settings.default_model
+            selection = settings.app.default_model
         else:
             assert project.workflow_url is not None  # noqa: S101
             selection = project.workflow_url
@@ -107,4 +107,4 @@ def _bound_message(project: Project) -> str:
 def default_workflow_url() -> str:
     """The repository of the `default_model`'s manifest."""
     registry = Registry.open(settings.knowledge_path)
-    return registry.manifest(settings.default_model).workflow.repository
+    return registry.manifest(settings.app.default_model).workflow.repository

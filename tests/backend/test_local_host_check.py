@@ -56,8 +56,8 @@ def test_explicit_bind_host_passes() -> None:
     client = TestClient(
         build(
             mode="local",
-            bind_host="192.168.1.5",
-            file_host_url="http://192.168.1.5:8001",
+            app={"bind_host": "192.168.1.5"},
+            store={"file_host_url": "http://192.168.1.5:8001"},
         )
     )
     assert _status(client, "192.168.1.5:8000") == 200
@@ -68,8 +68,8 @@ def test_explicit_ipv6_bind_host_passes_bracketed() -> None:
     client = TestClient(
         build(
             mode="local",
-            bind_host="fe80::1",
-            file_host_url="http://[fe80::1]:8001",
+            app={"bind_host": "fe80::1"},
+            store={"file_host_url": "http://[fe80::1]:8001"},
         )
     )
     assert _status(client, "[fe80::1]:8000") == 200
@@ -78,7 +78,11 @@ def test_explicit_ipv6_bind_host_passes_bracketed() -> None:
 @pytest.mark.parametrize("bind", ["0.0.0.0", "::"])
 def test_wildcard_bind_adds_no_names(bind: str) -> None:
     client = TestClient(
-        build(mode="local", bind_host=bind, file_host_url="http://files.example:8001")
+        build(
+            mode="local",
+            app={"bind_host": bind},
+            store={"file_host_url": "http://files.example:8001"},
+        )
     )
     assert _status(client, f"{bind}:8000") == 400
     assert _status(client, f"[{bind}]:8000") == 400

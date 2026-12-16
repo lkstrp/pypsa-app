@@ -46,7 +46,7 @@ def _joined_digest(bucket: Bucket, parts: list[Part]) -> str:
 
 
 def _check_part_layout(size: int, hashes: list[str]) -> None:
-    part_size = settings.store_part_size
+    part_size = settings.store.part_size
     if size <= part_size:
         msg = "a blob of at most one part is uploaded as a single object"
         raise UnprocessableError(msg)
@@ -70,7 +70,7 @@ def request_upload(
         stored = None
     if stored is not None and is_published(db, req.hash):
         raise UnprocessableError(_PUBLISHED)
-    part_size = settings.store_part_size
+    part_size = settings.store.part_size
     if req.size > part_size:
         return UploadChunked(part_size=part_size)
     url = bucket.presign_put(req.hash)
@@ -113,7 +113,7 @@ def _complete_chunked(
     db: Session, digest: str, size: int, hashes: list[str]
 ) -> UploadPresent:
     bucket = require_bucket()
-    part_size = settings.store_part_size
+    part_size = settings.store.part_size
     _check_part_layout(size, hashes)
     # Identical chunks repeat a hash: head each distinct part once.
     heads: dict[str, int | None] = {}

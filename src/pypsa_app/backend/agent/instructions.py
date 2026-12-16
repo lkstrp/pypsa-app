@@ -38,7 +38,7 @@ def _choosing_rule(bound: str | None) -> str:
     models = model_listing().models
     if len(models) <= 1:
         return TREE.render("choose-model-one", shared=shared)
-    default = settings.default_model
+    default = settings.app.default_model
     lines = "\n".join(
         f"- {m.id} ({m.display_name}{', default' if m.id == default else ''})"
         for m in models

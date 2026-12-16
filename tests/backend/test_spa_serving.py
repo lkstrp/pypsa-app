@@ -31,7 +31,7 @@ def spa_client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(spa, "SPA_DIR", spa_dir)
     monkeypatch.setattr(spa, "SPA_INDEX", spa_dir / "index.html")
 
-    settings_override(mode="local", data_dir=str(tmp_path / "data"))
+    settings_override(mode="local", app={"data_dir": str(tmp_path / "data")})
     with TestClient(
         create_app(worker_factory=IdleWorker), base_url=LOCAL_BASE_URL
     ) as client:
@@ -66,7 +66,7 @@ def test_missing_build_warns_at_startup(
     monkeypatch.setattr(spa, "SPA_DIR", spa_dir)
     monkeypatch.setattr(spa, "SPA_INDEX", spa_dir / "index.html")
 
-    settings_override(mode="local", data_dir=str(tmp_path / "data"))
+    settings_override(mode="local", app={"data_dir": str(tmp_path / "data")})
 
     with (
         caplog.at_level(logging.WARNING, logger="pypsa_app.backend.boot"),

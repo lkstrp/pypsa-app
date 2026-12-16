@@ -203,7 +203,7 @@ def test_session_cost_sums_its_messages_only(db: Session) -> None:
     _usage(db, user, source_id=str(other.id))
     cost = session_cost(db, session.id)
     assert cost.amount == 5000
-    assert cost.currency == current().billing_currency
+    assert cost.currency == current().billing.currency
     assert cost.unpriced == []
 
 
@@ -254,7 +254,7 @@ def test_run_cost_sums_compute_and_exec_rows(db: Session) -> None:
     _usage(db, user, source_id="r1")
     cost = run_cost(db, "r1")
     assert cost.amount == 400
-    assert cost.currency == current().billing_currency
+    assert cost.currency == current().billing.currency
     assert cost.unpriced == []
 
 

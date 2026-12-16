@@ -52,7 +52,8 @@ def taken() -> socket.socket:
 async def test_listener_answers_with_security_headers() -> None:
     port = free_port()
     handle = await start_file_host(
-        settings_override(mode="local", file_host_port=port), on_unexpected_exit=_never
+        settings_override(mode="local", store={"file_host_port": port}),
+        on_unexpected_exit=_never,
     )
     try:
         assert handle.origin == f"http://localhost:{port}"
@@ -71,7 +72,7 @@ async def test_taken_port_in_local_mode_falls_back_to_a_free_one(
 ) -> None:
     wanted = taken.getsockname()[1]
     handle = await start_file_host(
-        settings_override(mode="local", file_host_port=wanted),
+        settings_override(mode="local", store={"file_host_port": wanted}),
         on_unexpected_exit=_never,
     )
     try:
@@ -88,8 +89,10 @@ async def test_configured_url_does_not_fall_back_to_another_port(
         await start_file_host(
             settings_override(
                 mode="local",
-                file_host_port=taken.getsockname()[1],
-                file_host_url="http://files.localhost:9",
+                store={
+                    "file_host_port": taken.getsockname()[1],
+                    "file_host_url": "http://files.localhost:9",
+                },
             ),
             on_unexpected_exit=_never,
         )
@@ -101,9 +104,8 @@ async def test_taken_port_in_server_mode_raises() -> None:
         blocker.listen()
         settings = settings_override(
             mode="server",
-            database_url=POSTGRES_URL,
-            redis_url=REDIS_URL,
-            file_host_port=blocker.getsockname()[1],
+            infra={"database_url": POSTGRES_URL, "redis_url": REDIS_URL},
+            store={"file_host_port": blocker.getsockname()[1]},
         )
         with pytest.raises(OSError):  # noqa: PT011
             await start_file_host(settings, on_unexpected_exit=_never)
@@ -122,7 +124,7 @@ def _running_server() -> listener._EmbeddedServer:
 async def test_unexpected_exit_calls_the_callback() -> None:
     exited = asyncio.Event()
     handle = await start_file_host(
-        settings_override(mode="local", file_host_port=0),
+        settings_override(mode="local", store={"file_host_port": 0}),
         on_unexpected_exit=exited.set,
     )
     # The loop reads this on its next tick, so serving dies mid-flight.
@@ -137,7 +139,7 @@ async def test_unexpected_exit_calls_the_callback() -> None:
 async def test_requested_stop_does_not_call_the_callback() -> None:
     calls: list[str] = []
     handle = await start_file_host(
-        settings_override(mode="local", file_host_port=0),
+        settings_override(mode="local", store={"file_host_port": 0}),
         on_unexpected_exit=lambda: calls.append("exit"),
     )
     await handle.stop()

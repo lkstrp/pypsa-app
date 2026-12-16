@@ -5,7 +5,7 @@ Dex's config (tests/integration/fixtures/dex/config.yaml) issues from
 resolves. This suite runs on the host, so only the test's own connections
 get rewritten to `localhost:5556`, the port compose.test.yaml publishes. The
 app-side issuer stays `http://dex:5556/dex` throughout, matching the api
-service's `OIDC_ISSUER_URL`.
+service's `PYPSA_APP_AUTH_OIDC_ISSUER_URL`.
 
 The fixture user is `oidc-user@example.com` / `oidc-password`, a fixed
 bcrypt hash baked into the Dex config. Runs are re-runnable on a warm stack,

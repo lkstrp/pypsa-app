@@ -61,22 +61,26 @@ def _empty(client: Any, name: str) -> None:
 
 
 def settings_for(bucket: Bucket) -> dict[str, object]:
-    """The `store_bucket_*` settings that point at the same bucket as `bucket`."""
+    """The `store` settings that point at the same bucket as `bucket`."""
     if not is_real():
         return {
-            "store_bucket_endpoint": None,
-            "store_bucket_name": bucket.name,
-            "store_bucket_access_key_id": _MOTO_KEY,
-            "store_bucket_secret_access_key": _MOTO_SECRET,
-            "store_bucket_region": _MOTO_REGION,
+            "store": {
+                "bucket_endpoint": None,
+                "bucket_name": bucket.name,
+                "bucket_access_key_id": _MOTO_KEY,
+                "bucket_secret_access_key": _MOTO_SECRET,
+                "bucket_region": _MOTO_REGION,
+            }
         }
     coords = _coordinates()
     return {
-        "store_bucket_endpoint": coords.endpoint,
-        "store_bucket_name": bucket.name,
-        "store_bucket_access_key_id": coords.access_key_id,
-        "store_bucket_secret_access_key": coords.secret_access_key,
-        "store_bucket_region": coords.region,
+        "store": {
+            "bucket_endpoint": coords.endpoint,
+            "bucket_name": bucket.name,
+            "bucket_access_key_id": coords.access_key_id,
+            "bucket_secret_access_key": coords.secret_access_key,
+            "bucket_region": coords.region,
+        }
     }
 
 
@@ -87,13 +91,13 @@ def drop_bucket(bucket: Bucket) -> None:
     client.delete_bucket(Bucket=bucket.name)
 
 
-def _bucket_on(name: str, settings: dict[str, object]) -> Bucket:
+def _bucket_on(name: str, store: dict[str, object]) -> Bucket:
     return Bucket(
-        endpoint=settings["store_bucket_endpoint"],  # type: ignore[arg-type]
+        endpoint=store["bucket_endpoint"],  # type: ignore[arg-type]
         name=name,
-        access_key_id=settings["store_bucket_access_key_id"],  # type: ignore[arg-type]
-        secret_access_key=settings["store_bucket_secret_access_key"],  # type: ignore[arg-type]
-        region=settings["store_bucket_region"],  # type: ignore[arg-type]
+        access_key_id=store["bucket_access_key_id"],  # type: ignore[arg-type]
+        secret_access_key=store["bucket_secret_access_key"],  # type: ignore[arg-type]
+        region=store["bucket_region"],  # type: ignore[arg-type]
         presign_seconds=_PRESIGN_SECONDS,
     )
 
@@ -124,10 +128,10 @@ def store_bucket() -> Iterator[Bucket]:
     bucket = _bucket_on(
         name,
         {
-            "store_bucket_endpoint": coords.endpoint,
-            "store_bucket_access_key_id": coords.access_key_id,
-            "store_bucket_secret_access_key": coords.secret_access_key,
-            "store_bucket_region": coords.region,
+            "bucket_endpoint": coords.endpoint,
+            "bucket_access_key_id": coords.access_key_id,
+            "bucket_secret_access_key": coords.secret_access_key,
+            "bucket_region": coords.region,
         },
     )
     client = _admin_client(bucket)

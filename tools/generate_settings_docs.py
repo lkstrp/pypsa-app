@@ -1,23 +1,32 @@
-"""Generate .env.example and markdown docs from Pydantic settings.
+"""Generate .env.example and markdown docs from the settings.
 
-Renders three settings classes: the app's own `Settings`, then the exec host's
+Renders the app's own settings, walked from `settings.meta.FIELDS` and grouped
+by `CATEGORY_ORDER` (`PYPSA_APP_<DOMAIN>_<FIELD>` names), then the exec host's
 `VmSettings` (`VM_<FIELD>` names) and `ExecHostSettings` (`EXEC_HOST_<FIELD>`
 names, `EXEC_RUNTIME` for `runtime`), both from `runner.exechost.settings`.
-Rows group under each field's `category`. The exec host's sections render
-commented, since compose's `environment:` blocks set them, not the app's dotenv
-file. Variables the app section already renders (`EXEC_RUNTIME`,
-`EXEC_HOST_SECRET`) are not repeated.
+The exec host's sections render commented, since compose's `environment:`
+blocks set them, not the app's dotenv file. The exceptions are the names in
+`COMPOSE_SETS`. Compose interpolates them from the dotenv file into the app's
+own variables, so the template sets those and leaves the app's commented.
 """
 
 import logging
 from collections import defaultdict
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
 from pydantic.fields import FieldInfo
 from pydantic_core import PydanticUndefined
 
-from pypsa_app.backend.settings import DERIVED_DATABASE_URL, Settings
+from pypsa_app.backend.settings import (
+    CATEGORY_ORDER,
+    DERIVED_DATABASE_URL,
+    FIELDS,
+    MODE_DEFAULTS,
+    FieldSpec,
+)
+from pypsa_app.backend.settings.common import extra
 from runner.exechost.settings import ExecHostSettings, VmSettings
 
 ROOT = Path(__file__).parent.parent
@@ -25,22 +34,29 @@ logger = logging.getLogger(__name__)
 
 # Fields rendered commented even though their example is a value: it is a
 # placeholder the operator must replace (a weak one is refused at boot).
-ALWAYS_COMMENTED = frozenset({"file_host_keys"})
+ALWAYS_COMMENTED = frozenset({"store.file_host_keys"})
 
 # Fields rendered uncommented with this fixed value instead of the code
 # default, so the generated env example actually boots server mode.
 SERVER_TEMPLATE: dict[str, str] = {
     "mode": "server",
-    "app_port": "8000",
-    "base_url": "https://pypsa.example.com",
-    "file_host_url": "https://pypsa-usercontent.example.net",
-    "data_dir": "/var/lib/pypsa-app",
-    "database_url": "postgresql://pypsa_app:changeme@localhost:5432/pypsa_app",
-    "redis_url": "redis://localhost:6379/0",
-    "store_bucket_endpoint": "http://localhost:3900",
-    "store_bucket_name": "pypsa-app",
-    "store_bucket_access_key_id": "changeme",
-    "store_bucket_secret_access_key": "changeme",
+    "app.base_url": "https://pypsa.example.com",
+    "store.file_host_url": "https://pypsa-usercontent.example.net",
+    "app.data_dir": "/var/lib/pypsa-app",
+    "infra.database_url": "postgresql://pypsa_app:changeme@localhost:5432/pypsa_app",
+    "infra.redis_url": "redis://localhost:6379/0",
+    "store.bucket_endpoint": "http://localhost:3900",
+    "store.bucket_name": "pypsa-app",
+    "store.bucket_access_key_id": "changeme",
+    "store.bucket_secret_access_key": "changeme",
+}
+
+# App field to the compose variable its `environment:` entry is filled from,
+# which wins over the dotenv file.
+COMPOSE_SETS: dict[str, str] = {
+    "app.port": "APP_PORT",
+    "runs.exec_runtime": "EXEC_RUNTIME",
+    "runs.exec_host_secret": "EXEC_HOST_SECRET",
 }
 
 DOCKER_VARS = """
@@ -48,19 +64,18 @@ DOCKER_VARS = """
 # --------------
 # These variables are only used by Docker Compose, not by the Python application.
 
-# PostgreSQL settings (used by postgres container and to build DATABASE_URL)
+# PostgreSQL settings (used by the postgres container and to build the database URL)
 POSTGRES_DB=pypsa_app
 POSTGRES_USER=pypsa_app
 POSTGRES_PASSWORD=changeme
+
+# Port compose publishes the app on
+APP_PORT=8000
 """
 
 
-def get_extra(field: FieldInfo, key: str, default: Any = None) -> Any:
-    return (field.json_schema_extra or {}).get(key, default)
-
-
 def format_val(v: Any) -> str | None:
-    # Required fields carry PydanticUndefined, not a real default; render blank.
+    # Required fields carry PydanticUndefined, not a real default, so render blank.
     # DERIVED_DATABASE_URL is an internal sentinel, not a value to set,
     # render it blank too.
     if v is None or v is PydanticUndefined or v == DERIVED_DATABASE_URL:
@@ -68,92 +83,86 @@ def format_val(v: Any) -> str | None:
     return str(v).lower() if isinstance(v, bool) else str(v)
 
 
-def mode_defaults(field: FieldInfo) -> dict[str, Any] | None:
-    """Per-mode values of a mode-aware default factory, else None."""
-    factory = field.default_factory
-    if factory is None or not field.default_factory_takes_validated_data:
-        return None
-    return {mode: factory({"mode": mode}) for mode in ("local", "server")}
-
-
-def default_for_env(field: FieldInfo) -> Any:
+def default_for_env(name: str, field: FieldInfo) -> Any:
     """The default the env template shows, the server one."""
-    per_mode = mode_defaults(field)
+    per_mode = MODE_DEFAULTS.get(name)
     return field.default if per_mode is None else per_mode["server"]
 
 
-def default_for_docs(field: FieldInfo) -> str | None:
-    per_mode = mode_defaults(field)
+def default_for_docs(name: str, field: FieldInfo) -> str | None:
+    per_mode = MODE_DEFAULTS.get(name)
     if per_mode is None:
         val = format_val(field.default)
         return None if val is None else f"`{val}`"
     return ", ".join(f"`{v}` ({mode})" for mode, v in per_mode.items())
 
 
-def is_commented(field: FieldInfo) -> bool:
-    dep = get_extra(field, "depends_on")
+def is_commented(name: str, field: FieldInfo) -> bool:
+    dep = extra(field).get("depends_on")
     if not dep:
-        return default_for_env(field) is None
-    dep_field = Settings.model_fields.get(dep)
-    return dep_field and dep_field.default in (None, False)
+        return default_for_env(name, field) is None
+    return FIELDS[dep].info.default in (None, False)
 
 
-def grouped_fields() -> dict[str, list[tuple[str, FieldInfo]]]:
-    groups: dict[str, list[tuple[str, FieldInfo]]] = defaultdict(list)
-    for name, field in Settings.model_fields.items():
-        if get_extra(field, "renamed_to"):
-            continue
-        groups[get_extra(field, "category", "Other")].append((name, field))
-    return groups
+def grouped_fields() -> dict[str, list[FieldSpec]]:
+    groups: dict[str, list[FieldSpec]] = defaultdict(list)
+    for spec in FIELDS.values():
+        groups[spec.category].append(spec)
+    return {cat: groups[cat] for cat in CATEGORY_ORDER if cat in groups}
 
 
 def exec_host_process_fields() -> dict[str, list[tuple[str, FieldInfo]]]:
-    """The exec host's fields as (env name, field), grouped by `category`.
-
-    `VmSettings` first, then `ExecHostSettings` minus the fields `Settings`
-    already renders.
-    """
+    """The exec host's fields as (env name, field), grouped by `category`."""
     groups: dict[str, list[tuple[str, FieldInfo]]] = defaultdict(list)
     for name, field in VmSettings.model_fields.items():
-        groups[get_extra(field, "category")].append((f"VM_{name.upper()}", field))
+        groups[extra(field)["category"]].append((f"VM_{name.upper()}", field))
     for name, field in ExecHostSettings.model_fields.items():
         env_name = "EXEC_RUNTIME" if name == "runtime" else f"EXEC_HOST_{name.upper()}"
-        if env_name.lower() not in Settings.model_fields:
-            groups[get_extra(field, "category")].append((env_name, field))
+        groups[extra(field)["category"]].append((env_name, field))
     return groups
 
 
 def render_env_field(
-    lines: list[str], env_name: str, field: FieldInfo, *, force_commented: bool
+    lines: list[str],
+    env_name: str,
+    field: FieldInfo,
+    *,
+    name: str | None = None,
+    force_commented: bool = False,
 ) -> None:
-    """Append one field's `.env.example` lines (comment + KEY=value)."""
+    """Append one field's `.env.example` lines (comment + KEY=value).
+
+    `name` is the dotted app setting name, None for an exec host variable.
+    """
     if field.description:
         lines.append(f"# {field.description}")
-    field_name = env_name.lower()
-    if field_name in SERVER_TEMPLATE:
-        val: str | None = SERVER_TEMPLATE[field_name]
+    if name in COMPOSE_SETS:
+        lines.append(f"# Compose sets this from {COMPOSE_SETS[name]}.")
+        force_commented = True
+    if name in SERVER_TEMPLATE:
+        val: str | None = SERVER_TEMPLATE[name]
         prefix = ""
     else:
-        val = format_val(default_for_env(field))
+        val = format_val(default_for_env(name or "", field))
         if val is None:
-            val = get_extra(field, "example")
-        commented = force_commented or is_commented(field)
-        prefix = "# " if commented or field_name in ALWAYS_COMMENTED else ""
+            val = extra(field).get("example")
+        commented = force_commented or is_commented(name or "", field)
+        prefix = "# " if commented or name in ALWAYS_COMMENTED else ""
     lines += [f"{prefix}{env_name}={val or ''}", ""]
 
 
 def render_doc_section(
-    heading: str, rows: list[tuple[str, FieldInfo, str, str]]
+    heading: str, rows: Sequence[tuple[str, str | None, FieldInfo, str, str]]
 ) -> list[str]:
-    """One `## heading` table: rows of (env name, field, mode, editable)."""
+    """One `## heading` table: rows of (env name, name, field, mode, editable)."""
     lines = [
         f"## {heading}",
         "",
         "| Variable | Description | Default | Mode | Editable |",
         "|----------|-------------|---------|------|----------|",
     ]
-    for env_name, field, mode, editable in rows:
-        default_str = default_for_docs(field) or "-"
+    for env_name, name, field, mode, editable in rows:
+        default_str = default_for_docs(name or "", field) or "-"
         description = field.description or ""
         lines.append(
             f"| `{env_name}` | {description} | {default_str} | {mode} | {editable} |"
@@ -170,15 +179,21 @@ def generate_env() -> str:
         "# docs/configuration.md gives each name's scope.",
         "",
     ]
-    for cat, fields in grouped_fields().items():
+    for cat, specs in grouped_fields().items():
         lines += [f"# {cat}", "# " + "-" * len(cat), ""]
-        for name, field in fields:
-            render_env_field(lines, name.upper(), field, force_commented=False)
+        for spec in specs:
+            render_env_field(lines, spec.env_var, spec.info, name=spec.name)
 
     for heading, fields in exec_host_process_fields().items():
         lines += [f"# {heading}", "# " + "-" * len(heading), ""]
         for env_name, field in fields:
-            render_env_field(lines, env_name, field, force_commented=True)
+            render_env_field(
+                lines,
+                env_name,
+                field,
+                force_commented=env_name not in COMPOSE_SETS.values()
+                or not format_val(field.default),
+            )
 
     return "\n".join(lines) + DOCKER_VARS
 
@@ -190,12 +205,15 @@ def generate_docs() -> str:
         "Environment variables for PyPSA App.",
         "",
         (
+            "The app's own settings are `PYPSA_APP_<DOMAIN>_<FIELD>`, plus "
+            "`PYPSA_APP_MODE`. "
             "The Mode column reads `both`, `server` or `local` for the app's own "
             "settings, the modes that may set the variable (read from the app's "
             "own env file); `vm` marks a variable that "
             "only the exec host reads (`VM_` prefix); `exec-host` "
             "marks a variable read by the separate exec host process "
-            "(`EXEC_HOST_` prefix), which alone runs jobs and tool calls. "
+            "(`EXEC_HOST_` prefix, `EXEC_RUNTIME`), which alone runs jobs and "
+            "tool calls. "
             "Neither is set through the app's own env file. "
             "The Editable column reads `boot` (env or default only), `restart` "
             "(editable and stored, applied at startup) or `live` (applied at the "
@@ -203,15 +221,10 @@ def generate_docs() -> str:
         ),
         "",
     ]
-    for cat, fields in grouped_fields().items():
+    for cat, specs in grouped_fields().items():
         rows = [
-            (
-                name.upper(),
-                field,
-                get_extra(field, "scope"),
-                get_extra(field, "editable"),
-            )
-            for name, field in fields
+            (spec.env_var, spec.name, spec.info, spec.scope, spec.editable)
+            for spec in specs
         ]
         lines += render_doc_section(cat, rows)
 
@@ -221,6 +234,7 @@ def generate_docs() -> str:
             [
                 (
                     env_name,
+                    None,
                     field,
                     "vm" if env_name.startswith("VM_") else "exec-host",
                     "-",

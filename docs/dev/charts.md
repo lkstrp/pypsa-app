@@ -55,10 +55,10 @@ the map style a payload the same way.
 The server attaches a map's OpenStreetMap context in one place: `registry.render_definition` runs every
 payload through `osm.with_ground`, which sets `ChartPayload.ground` (a typed `MapContext`: areas, lines,
 places, the credit, and the `bbox` it was cut for) on a `geo`, `grid` or `geometry` payload. The tiles come
-from the pinned `osm_tiles_url` build, one zoom per window scale, and are kept under
+from the pinned `app.osm_tiles_url` build, one zoom per window scale, and are kept under
 `<data dir>/cache/osm-tiles/<build>/`. A tile that cannot be fetched leaves the payload bare with a note, and
 the render cache does not keep that payload; an empty or `none` setting makes no request. The suite sets
-`OSM_TILES_URL=none`; `tests/support/tiles.py` serves a synthetic tile for tests and the `.ground` gallery case.
+`PYPSA_APP_APP_OSM_TILES_URL=none`; `tests/support/tiles.py` serves a synthetic tile for tests and the `.ground` gallery case.
 
 `frameMap` (`compilers/maps.ts`) picks the map from the payload: the ground when there is one (land, water and
 land cover as one registered map styled through `geo.regions`, lines and towns as silent series, the credit as

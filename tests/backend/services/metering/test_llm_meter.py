@@ -125,7 +125,7 @@ class World:
 
 @pytest.fixture
 def world(engine_db: Session) -> World:
-    settings_override(billing_llm_prices=PRICES)
+    settings_override(billing={"llm_prices": PRICES})
     return World(engine_db)
 
 

@@ -86,10 +86,10 @@ def _run(db: Session, *, backend_type: BackendType = BackendType.SLURM_SSH) -> R
 
 async def test_samples_become_priced_rows_for_the_dispatcher(db: Session) -> None:
     settings_override(
-        billing_backend_core_hour_rates={}, billing_exec_cpu_hour_rate=0.0
+        billing={"backend_core_hour_rates": {}, "exec_cpu_hour_rate": 0.0}
     )
     run = _run(db)
-    settings_override(billing_backend_core_hour_rates={run.backend.name: 3.6})
+    settings_override(billing={"backend_core_hour_rates": {run.backend.name: 3.6}})
     fake = FakeComputeBackend(
         [RUNNING, RUNNING, EXITED],
         usage_samples=[[_sample(10)], [_sample(25)], [_sample(40)]],
@@ -111,7 +111,7 @@ async def test_samples_become_priced_rows_for_the_dispatcher(db: Session) -> Non
 
 
 async def test_the_local_backend_writes_exec_rows(db: Session) -> None:
-    settings_override(billing_exec_cpu_hour_rate=3.6)
+    settings_override(billing={"exec_cpu_hour_rate": 3.6})
     run = _run(db, backend_type=BackendType.LOCAL)
 
     with new_session() as session:
@@ -263,12 +263,14 @@ def _overdraw_setup(db: Session, *, hard: bool) -> tuple[Run, Run, FakeComputeBa
     """A running and a queued run of one user whose first sample overdraws."""
     settings_override(
         mode="server",
-        billing_enabled=True,
-        billing_default_monthly_credit=None,
-        billing_backend_core_hour_rates={},
+        billing={
+            "enabled": True,
+            "default_monthly_credit": None,
+            "backend_core_hour_rates": {},
+        },
     )
     run = _run(db)
-    settings_override(billing_backend_core_hour_rates={run.backend.name: 3.6})
+    settings_override(billing={"backend_core_hour_rates": {run.backend.name: 3.6}})
     update_wallet(db, run.user_id, {"hard_limit": hard})
     sibling = _queued_run(db, _project(db), run.backend, user_id=run.user_id)
     fake = FakeComputeBackend(
@@ -514,9 +516,11 @@ async def test_a_microvm_hard_wallet_overdraw_cancels_within_an_interval(
 ) -> None:
     settings_override(
         mode="server",
-        billing_enabled=True,
-        billing_default_monthly_credit=None,
-        billing_exec_cpu_hour_rate=3.6,
+        billing={
+            "enabled": True,
+            "default_monthly_credit": None,
+            "exec_cpu_hour_rate": 3.6,
+        },
     )
     run = _run(db, backend_type=BackendType.LOCAL)
     update_wallet(db, run.user_id, {"hard_limit": True})

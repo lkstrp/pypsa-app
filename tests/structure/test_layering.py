@@ -19,6 +19,7 @@ import shutil
 import sys
 from typing import TYPE_CHECKING
 
+from pypsa_app.backend.settings import FIELDS
 from tests.structure.walker import (
     REPO_ROOT,
     SRC_ROOT,
@@ -41,7 +42,8 @@ RUNNER_ROOT = SRC_ROOT / "runner"
 _WORKDIR_ROOT_NAMES = frozenset({"projects_path", "projects_root", "workdir_root"})
 _WORKDIR_ROOT_ALLOWED_FILES = frozenset(
     {
-        "pypsa_app/backend/settings.py",
+        "pypsa_app/backend/settings/app.py",
+        "pypsa_app/backend/settings/model.py",
         "pypsa_app/backend/workdir/paths.py",
         "runner/exechost/settings.py",
         "runner/exechost/app.py",
@@ -82,6 +84,8 @@ def _layout_literals(path: Path) -> set[str]:
         if isinstance(node, ast.Constant)
         and isinstance(node.value, str)
         and id(node) not in docstrings
+        # A setting name such as `networks.record_cache_size` is not a path.
+        and node.value not in FIELDS
         and any(name in node.value for name in _LAYOUT_LITERALS)
     }
 
@@ -125,6 +129,9 @@ def test_app_layout_scanner_reports_planted_violations(tmp_path: Path) -> None:
         "from runner.control import APP_DIR\n"
     )
     (root / "backend" / "services" / "b.py").write_text('X = "x/.pypsa-app/y"\n')
+    (root / "backend" / "services" / "h.py").write_text(
+        'X = "project.json"\nY = "networks.record_cache_size"\n'
+    )
     (root / "backend" / "services" / "c.py").write_text(
         '"""Mentions .pypsa-app/ and project.json."""\n\n'
         'def f() -> None:\n    """Also .record here."""\n'
@@ -145,13 +152,14 @@ def test_app_layout_scanner_reports_planted_violations(tmp_path: Path) -> None:
         "pypsa_app/backend/services/b.py": {"x/.pypsa-app/y"},
         "pypsa_app/backend/services/d.py": {"APP_DIR"},
         "pypsa_app/backend/services/g.py": {"APP_DIR"},
+        "pypsa_app/backend/services/h.py": {"project.json"},
     }
 
 
 _RUNS_PATH_NAME = frozenset({"runs_path"})
 _RUNS_PATH_ALLOWED_FILES = frozenset(
     {
-        "pypsa_app/backend/settings.py",
+        "pypsa_app/backend/settings/model.py",
         "pypsa_app/backend/services/runs/storage.py",
     }
 )

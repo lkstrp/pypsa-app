@@ -33,8 +33,10 @@ def test_local_mode_reports_version_mode_and_closed_capabilities(db: Session) ->
 def test_server_mode_reports_auth_and_sharing_settings(db: Session) -> None:
     settings_override(
         mode="server",
-        sharing_instance_visible_enabled=True,
-        sharing_member_lookup_enabled=False,
+        auth={
+            "sharing_instance_visible_enabled": True,
+            "sharing_member_lookup_enabled": False,
+        },
     )
     seed_agent_models(db, "m1")
 
@@ -51,16 +53,16 @@ def test_server_mode_reports_auth_and_sharing_settings(db: Session) -> None:
 
 @pytest.mark.parametrize("settings_overrides", [{"mode": "local"}])
 def test_pixi_available_follows_pixi_path(db: Session, tmp_path: Path) -> None:
-    settings_override(mode="local", pixi_path=str(write_fake_pixi(tmp_path)))
+    settings_override(mode="local", runs={"pixi_path": str(write_fake_pixi(tmp_path))})
     assert version_response(db).pixi_available is True
 
-    settings_override(mode="local", pixi_path=str(tmp_path / "no-pixi"))
+    settings_override(mode="local", runs={"pixi_path": str(tmp_path / "no-pixi")})
     assert version_response(db).pixi_available is False
 
 
 def test_billing_follows_the_setting(db: Session) -> None:
-    settings_override(mode="server", billing_enabled=False)
+    settings_override(mode="server", billing={"enabled": False})
     assert version_response(db).billing is False
 
-    settings_override(mode="server", billing_enabled=True)
+    settings_override(mode="server", billing={"enabled": True})
     assert version_response(db).billing is True

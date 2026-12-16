@@ -13,7 +13,7 @@ import { settingsKeys, useResetSetting, useWriteSetting } from "./settings"
 const field = (name: string): SettingField => ({
   name,
   label: name,
-  env_var: `PYPSA_APP_${name.toUpperCase()}`,
+  env_var: `PYPSA_APP_${name.replace(".", "_").toUpperCase()}`,
   category: "Assistant",
   description: "",
   control: "string",
@@ -31,7 +31,7 @@ const field = (name: string): SettingField => ({
 
 const MODELS_PATH = "/api/v1/settings/agent-models"
 const VERSION_PATH = "/api/v1/version/"
-const BASE_PATH = "/api/v1/settings/instance/agent_llm_base_url"
+const BASE_PATH = "/api/v1/settings/instance/agent.llm_base_url"
 
 /** Paths requested from now on, in order, as the stub records them. */
 function requestsSince(stub: { requests: { path: string }[] }, from: number) {
@@ -44,18 +44,18 @@ describe("settings write hooks", () => {
       "write",
       () => useWriteSetting(),
       (h: ReturnType<typeof useWriteSetting>) =>
-        h.mutateAsync({ name: "agent_llm_base_url", value: "https://x.test/v1" }),
+        h.mutateAsync({ name: "agent.llm_base_url", value: "https://x.test/v1" }),
     ],
     [
       "reset",
       () => useResetSetting(),
-      (h: ReturnType<typeof useResetSetting>) => h.mutateAsync("agent_llm_base_url"),
+      (h: ReturnType<typeof useResetSetting>) => h.mutateAsync("agent.llm_base_url"),
     ],
   ] as const)(
     "%s requests the agent models refresh before the version, with no models query cached",
     async (_label, hook, run) => {
       const { result, client, stub } = renderAppHook(hook as never)
-      stub.route(BASE_PATH, field("agent_llm_base_url"))
+      stub.route(BASE_PATH, field("agent.llm_base_url"))
       stub.route(MODELS_PATH, { models: [], error: null, bootstrap_refusal: null })
       await waitFor(() => expect(stub.requests.some((r) => r.path === VERSION_PATH)).toBe(true))
       expect(client.getQueryData(settingsKeys.agentModels())).toBeUndefined()
@@ -72,12 +72,12 @@ describe("settings write hooks", () => {
 
   it("still refetches the version when the models refresh fails", async () => {
     const { result, stub } = renderAppHook(() => useWriteSetting())
-    stub.route(BASE_PATH, field("agent_llm_base_url"))
+    stub.route(BASE_PATH, field("agent.llm_base_url"))
     stub.route(MODELS_PATH, { detail: "boom" }, 500)
     await waitFor(() => expect(stub.requests.some((r) => r.path === VERSION_PATH)).toBe(true))
     const from = stub.requests.length
     await act(() =>
-      result.current.mutateAsync({ name: "agent_llm_base_url", value: "https://x.test/v1" }),
+      result.current.mutateAsync({ name: "agent.llm_base_url", value: "https://x.test/v1" }),
     )
     await waitFor(() => expect(requestsSince(stub, from)).toContain(VERSION_PATH))
     expect(requestsSince(stub, from).indexOf(MODELS_PATH)).toBeLessThan(
@@ -87,10 +87,10 @@ describe("settings write hooks", () => {
 
   it("refreshes nothing for the assistant when the caller defers the sync", async () => {
     const { result, stub } = renderAppHook(() => useWriteSetting())
-    stub.route(BASE_PATH, field("agent_llm_base_url"))
+    stub.route(BASE_PATH, field("agent.llm_base_url"))
     await act(() =>
       result.current.mutateAsync({
-        name: "agent_llm_base_url",
+        name: "agent.llm_base_url",
         value: "https://x.test/v1",
         deferSync: true,
       }),

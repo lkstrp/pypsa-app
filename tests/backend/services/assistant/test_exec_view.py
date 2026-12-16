@@ -21,7 +21,7 @@ def settings_overrides() -> dict[str, object]:
 
 
 def test_exec_payload_is_none_when_exec_is_inactive() -> None:
-    settings_override(mode="server", exec_runtime="disabled")
+    settings_override(mode="server", runs={"exec_runtime": "disabled"})
 
     assert exec_payload() is None
 
@@ -29,9 +29,8 @@ def test_exec_payload_is_none_when_exec_is_inactive() -> None:
 def test_exec_payload_carries_the_five_settings_fields() -> None:
     settings_override(
         mode="server",
-        exec_runtime="unsafe-process",
-        agent_exec_timeout=77,
-        agent_dryrun_timeout=88,
+        runs={"exec_runtime": "unsafe-process"},
+        agent={"exec_timeout": 77, "dryrun_timeout": 88},
     )
 
     payload = exec_payload()
@@ -44,9 +43,9 @@ def test_exec_payload_carries_the_five_settings_fields() -> None:
         "default_repo_url",
         "dryrun_timeout",
     }
-    assert payload["python"] == settings.agent_exec_python
+    assert payload["python"] == settings.agent.exec_python
     assert payload["timeout"] == 77
-    assert payload["output_cap"] == settings.agent_exec_output_cap
+    assert payload["output_cap"] == settings.agent.exec_output_cap
     assert payload["dryrun_timeout"] == 88
 
 

@@ -34,7 +34,7 @@ from tests.support.settings import settings_override
 @pytest.fixture
 def project(tmp_path: Path) -> tuple[Project, Path]:
     """A project whose workdir is a clone of a small origin repo."""
-    settings_override(mode="server", projects_root=str(tmp_path / "projects"))
+    settings_override(mode="server", app={"projects_root": str(tmp_path / "projects")})
     origin = tmp_path / "origin"
     origin.mkdir()
     git("init", "-b", "main", cwd=origin)

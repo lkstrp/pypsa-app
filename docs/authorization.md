@@ -19,7 +19,7 @@ carries the `admin` role, it just cannot sign in:
 
 | Status | Meaning | Enters via |
 |--------|---------|------------|
-| `pending` | registered but not yet usable | self-registration, when `AUTH_REGISTRATION_APPROVAL` is on |
+| `pending` | registered but not yet usable | self-registration, when `PYPSA_APP_AUTH_REGISTRATION_APPROVAL` is on |
 | `active` | can sign in and act | setup, admin-created users, self-registration with approval off, `POST /api/v1/admin/users/{user_id}/approve`, `POST /api/v1/admin/users/{user_id}/enable` |
 | `disabled` | blocked from signing in, sessions revoked | `POST /api/v1/admin/users/{user_id}/disable` (also serves as "reject" for a pending account) |
 
@@ -137,7 +137,7 @@ wins on the ladder.
 Two settings, both server-only and both on by default, gate the two sharing
 mechanisms this phase ships:
 
-- `sharing_instance_visible_enabled` (`SHARING_INSTANCE_VISIBLE_ENABLED`) — whether a
+- `sharing_instance_visible_enabled` (`PYPSA_APP_AUTH_SHARING_INSTANCE_VISIBLE_ENABLED`) — whether a
   project owner can turn on `instance_visible` at all. Off refuses the flag
   everywhere: `PATCH` on a project 422s (`"Instance-wide visibility is disabled on this instance"`) if it tries to turn the
   flag *on*, the ladder and the project listings stop granting or listing
@@ -145,7 +145,7 @@ mechanisms this phase ships:
   from before the setting was flipped, and every response reports
   `instance_visible=False` regardless of what the row holds. Turning the flag *off*
   on a project is never refused.
-- `sharing_member_lookup_enabled` (`SHARING_MEMBER_LOOKUP_ENABLED`) — whether
+- `sharing_member_lookup_enabled` (`PYPSA_APP_AUTH_SHARING_MEMBER_LOOKUP_ENABLED`) — whether
   `GET /api/v1/projects/{project_id}/members/lookup` does substring matching on
   username or email. Off restricts it to an exact (case-insensitive) match on either
   field; a project owner can still add anyone by exact username or email, they just

@@ -748,9 +748,8 @@ async def test_local_exec_dry_runs_with_the_configured_pixi(
     pixi = write_fake_pixi(tmp_path / "bin", argv_log=log)
     configured = settings_override(
         mode="server",
-        exec_runtime="unsafe-process",
-        pixi_path=str(pixi),
-        data_dir=str(tmp_path / "data"),
+        runs={"exec_runtime": "unsafe-process", "pixi_path": str(pixi)},
+        app={"data_dir": str(tmp_path / "data")},
     )
     workdir = _project_path(deps)
     (workdir / "pixi.lock").write_text("version: 6\n")
@@ -775,10 +774,12 @@ async def test_local_exec_dry_runs_with_the_local_run_backend_off(
     pixi = write_fake_pixi(tmp_path / "bin", argv_log=tmp_path / "argv.log")
     configured = settings_override(
         mode="server",
-        exec_runtime="unsafe-process",
-        runs_local_enabled=False,
-        pixi_path=str(pixi),
-        data_dir=str(tmp_path / "data"),
+        app={"data_dir": str(tmp_path / "data")},
+        runs={
+            "exec_runtime": "unsafe-process",
+            "local_enabled": False,
+            "pixi_path": str(pixi),
+        },
     )
     workdir = _project_path(deps)
     (workdir / "pixi.lock").write_text("version: 6\n")
@@ -1016,7 +1017,7 @@ def lazy_project(
 ) -> Iterator[Project]:
     """A project whose large published file is a dangling tier link."""
     for _ in hub_bucket(monkeypatch):
-        settings_override(mode="server", store_lazy_min_bytes=100)
+        settings_override(mode="server", store={"lazy_min_bytes": 100})
         put_file(project_row, "out/big.nc", LAZY)
         hub.request_publish(engine_db, project_row.id, cause="write")
         engine_db.commit()
@@ -1107,7 +1108,7 @@ def _context(deps: TurnDeps) -> UsageContext:
 async def test_a_tool_call_in_a_usage_context_writes_one_exec_row(
     deps: TurnDeps, engine_db
 ) -> None:
-    settings_override(billing_exec_cpu_hour_rate=3.6)
+    settings_override(billing={"exec_cpu_hour_rate": 3.6})
     deps.exec = replace(deps.exec, executor=RecordingExecutor(result=_vm_result()))
 
     with usage_context(_context(deps)):
@@ -1122,7 +1123,7 @@ async def test_a_tool_call_in_a_usage_context_writes_one_exec_row(
 
 
 async def test_a_dry_run_writes_a_dryrun_row(deps: TurnDeps, engine_db) -> None:
-    settings_override(billing_exec_cpu_hour_rate=3.6)
+    settings_override(billing={"exec_cpu_hour_rate": 3.6})
     deps.exec = replace(deps.exec, executor=RecordingExecutor(result=_vm_result()))
 
     with usage_context(_context(deps)):
@@ -1135,7 +1136,7 @@ async def test_a_dry_run_writes_a_dryrun_row(deps: TurnDeps, engine_db) -> None:
 async def test_the_default_rate_writes_a_zero_priced_row(
     deps: TurnDeps, engine_db
 ) -> None:
-    settings_override(billing_exec_cpu_hour_rate=0.0)
+    settings_override(billing={"exec_cpu_hour_rate": 0.0})
     deps.exec = replace(deps.exec, executor=RecordingExecutor(result=_vm_result()))
 
     with usage_context(_context(deps)):
@@ -1148,7 +1149,7 @@ async def test_the_default_rate_writes_a_zero_priced_row(
 
 
 async def test_an_unsafe_process_call_writes_no_row(deps: TurnDeps, engine_db) -> None:
-    settings_override(billing_exec_cpu_hour_rate=3.6)
+    settings_override(billing={"exec_cpu_hour_rate": 3.6})
 
     with usage_context(_context(deps)):
         await exec_tools.run_python(run_context(deps), "print(1)")
@@ -1159,7 +1160,7 @@ async def test_an_unsafe_process_call_writes_no_row(deps: TurnDeps, engine_db) -
 async def test_a_call_outside_a_usage_context_writes_no_row(
     deps: TurnDeps, engine_db
 ) -> None:
-    settings_override(billing_exec_cpu_hour_rate=3.6)
+    settings_override(billing={"exec_cpu_hour_rate": 3.6})
     deps.exec = replace(deps.exec, executor=RecordingExecutor(result=_vm_result()))
 
     await exec_tools.run_python(run_context(deps), "print(1)")

@@ -89,7 +89,7 @@ repos:
     name: settings docs are current
     entry: uv run --no-sync python tools/generate_settings_docs.py
     language: system
-    files: ^(src/pypsa_app/backend/settings\.py|tools/generate_settings_docs\.py)$
+    files: ^(src/pypsa_app/backend/settings/.*\.py|tools/generate_settings_docs\.py)$
     pass_filenames: false
   - id: dump-openapi
     name: openapi.json is current

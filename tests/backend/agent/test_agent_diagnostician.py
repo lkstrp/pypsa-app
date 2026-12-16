@@ -229,7 +229,7 @@ async def _model(
 
 @pytest.fixture
 def workdir(engine_db, _rows: None, tmp_path: Path) -> Path:
-    settings_override(data_dir=str(tmp_path))
+    settings_override(app={"data_dir": str(tmp_path)})
     project = engine_db.get(Project, PROJECT_ID)
     project.workflow_sha = "a" * 40
     engine_db.commit()

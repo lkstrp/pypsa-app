@@ -55,7 +55,7 @@ def build_engine(url: str) -> Engine:
 
 
 engine: Holder[Engine] = Holder(
-    lambda: build_engine(settings.database_url), on_reset=lambda e: e.dispose()
+    lambda: build_engine(settings.infra.database_url), on_reset=lambda e: e.dispose()
 )
 
 

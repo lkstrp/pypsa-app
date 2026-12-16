@@ -67,7 +67,7 @@ def world(
 def hub_world(world) -> tuple[Session, Project]:
     """A hub with a one-day idle limit, which `_hub_sweep` runs two days past."""
     settings_override(
-        mode="server", store_sweep_interval_seconds=0, store_site_idle_days=1
+        mode="server", store={"sweep_interval_seconds": 0, "site_idle_days": 1}
     )
     return world
 
@@ -79,7 +79,7 @@ def _hub_sweep(**kwargs) -> site_sweep.SiteSweepResult:
 
 def test_an_idle_days_of_zero_is_refused() -> None:
     with pytest.raises(ValidationError):
-        settings_override(store_site_idle_days=0)
+        settings_override(store={"site_idle_days": 0})
 
 
 def _tier() -> Path:
@@ -230,7 +230,7 @@ def test_an_unreadable_proposal_skips_the_object_sweep(hub_world) -> None:
 def test_a_run_admitted_after_the_plan_keeps_its_links(hub_world, monkeypatch) -> None:
     db, project = hub_world
     # A tier over its cap, so the least recently used object goes.
-    settings_override(store_site_cap_bytes=0)
+    settings_override(store={"site_cap_bytes": 0})
     digest = _linked(project, "results/net.nc", b"input")
     now = time.time() + 2 * DAY_S
     real_plan = site_sweep.plan_sweep
@@ -305,7 +305,7 @@ def test_an_env_named_by_a_workdir_lock_survives(hub_world) -> None:
 
 def test_the_phase_is_paced_and_stamps_after_a_failure(hub_world, monkeypatch) -> None:
     db, _project = hub_world
-    settings_override(store_sweep_interval_seconds=3600)
+    settings_override(store={"sweep_interval_seconds": 3600})
     assert _hub_sweep().ran is True
     assert _hub_sweep().ran is False
 
@@ -350,7 +350,7 @@ def z3(hub_world, tmp_path: Path):
         "  - {name: z3, type: slurm-ssh, host: z3, cache_cap_mib: 2, idle_days: 5}\n"
         "  - {name: other, type: slurm-ssh, host: other}\n"
     )
-    settings_override(backends_file=str(backends))
+    settings_override(runs={"backends_file": str(backends)})
     rows = {
         name: ComputeBackendRow(name=name, type=BackendType.SLURM_SSH, is_active=True)
         for name in ("z3", "other")

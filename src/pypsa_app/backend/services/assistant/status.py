@@ -7,7 +7,7 @@ are the only other status writes.
 
 ``reap_stale_turns`` is the reaper's bulk form. It interrupts a turn by two
 rules: its ``turn`` job lease lapsed, or its open row is older than
-``agent_turn_timeout`` plus ``TURN_BACKSTOP_SLACK`` (120 s). The second covers a
+``agent.turn_timeout`` plus ``TURN_BACKSTOP_SLACK`` (120 s). The second covers a
 live worker whose turn is stuck in a thread past its ``asyncio.timeout``, and a
 row no worker claimed.
 """
@@ -69,12 +69,12 @@ def settle_message(
 def reap_stale_turns(db: Session) -> int:
     """Settle open turns whose job lease lapsed to interrupted.
 
-    Stale means a lapsed lease, or a row older than ``agent_turn_timeout`` plus
+    Stale means a lapsed lease, or a row older than ``agent.turn_timeout`` plus
     ``TURN_BACKSTOP_SLACK``. The backstop alone covers a row no worker claimed
     (``lease_until`` NULL never matches). Caller commits. Returns the count reaped.
     """
     backstop = db_now(
-        -(timedelta(seconds=settings.agent_turn_timeout) + TURN_BACKSTOP_SLACK)
+        -(timedelta(seconds=settings.agent.turn_timeout) + TURN_BACKSTOP_SLACK)
     )
     stale = set(
         db.scalars(

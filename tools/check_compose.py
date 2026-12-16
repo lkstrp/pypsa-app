@@ -18,15 +18,10 @@ TEST_SERVICES = frozenset(
 )
 RUNNER_VOLUME = "runner"
 EXEC_ONLY_ENV = re.compile(r"^(VM_|KVM_GID$)")
-EXEC_HOST_FORBIDDEN_ENV = (
-    "DATABASE_URL",
-    "REDIS_URL",
-    "EXEC_HOST_URL",
-    "AGENT_LLM_API_KEY",
-    "BACKENDS_FILE",
-)
+# The exec host reads no app setting, no database, Redis, LLM key or backends file.
+EXEC_HOST_FORBIDDEN_ENV = re.compile(r"^PYPSA_APP_")
 FORBIDDEN_TARGET = "/etc/pypsa-app"
-# Host paths only the exec host may see: the guest image and the VM caches.
+# Host paths only the exec host may see, the guest image and the VM caches.
 EXEC_ONLY_SOURCE = re.compile(r"(^|/)(guest-image|(data|data-exec)/runner)(/|$)")
 MAX_ARGV = 2
 
@@ -121,7 +116,7 @@ def check(render: dict[str, Any]) -> list[str]:
         violations.extend(
             f"{name}: env {key} must not be set"
             for key in _env_keys(service)
-            if key in EXEC_HOST_FORBIDDEN_ENV
+            if EXEC_HOST_FORBIDDEN_ENV.match(key)
         )
         violations.extend(
             f"{name}: volume targeting {FORBIDDEN_TARGET} ({target})"

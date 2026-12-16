@@ -55,7 +55,7 @@ _HOOK = "http://listener.invalid/hook"
 @pytest.fixture
 def _caps(db_engine: object) -> None:
     # The caps are server-only, the lifespan tests below build their own settings.
-    settings_override(mode="server", run_max_queue_age=60, run_max_duration=60)
+    settings_override(mode="server", runs={"max_queue_age": 60, "max_duration": 60})
 
 
 @pytest.fixture
@@ -397,7 +397,7 @@ def test_lifespan_server_boot_with_a_backends_file_syncs_the_slurm_ssh_backend(
     fake_session_store,
     tmp_path: Path,
 ) -> None:
-    """A one-entry BACKENDS_FILE syncs into a single slurm-ssh row, and the
+    """A one-entry backends file syncs into a single slurm-ssh row, and the
     boot syncs exactly that row."""
     monkeypatch.setattr(boot, "check_server_infrastructure", lambda _settings: None)
     backends_path = tmp_path / "backends.yaml"
@@ -412,9 +412,8 @@ def test_lifespan_server_boot_with_a_backends_file_syncs_the_slurm_ssh_backend(
         "    remote_root: /scratch/pypsa-app\n"
     )
     settings_override(
-        redis_url="redis://localhost:6379/0",
-        ratelimit_enabled=False,
-        backends_file=str(backends_path),
+        infra={"redis_url": "redis://localhost:6379/0", "ratelimit_enabled": False},
+        runs={"backends_file": str(backends_path)},
     )
     cache_module.service.install(SimpleNamespace(ping=lambda: True))
     install_fake_backend(FakeComputeBackend())
@@ -437,13 +436,12 @@ def test_lifespan_server_boot_with_no_backends_file_deactivates_stale_rows(
     fake_session_store,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """No BACKENDS_FILE on disk still calls `sync_backends(db, [])`, so a row
+    """No backends file on disk still calls `sync_backends(db, [])`, so a row
     from a previous boot's file deactivates instead of lingering active, and
     no backend stays active."""
     monkeypatch.setattr(boot, "check_server_infrastructure", lambda _settings: None)
     settings_override(
-        redis_url="redis://localhost:6379/0",
-        ratelimit_enabled=False,
+        infra={"redis_url": "redis://localhost:6379/0", "ratelimit_enabled": False}
     )
     assert settings_module.settings.runs_enabled is False
     with new_session() as db:
@@ -468,12 +466,11 @@ def test_lifespan_server_boot_with_exec_runtime_syncs_the_local_sentinel(
     monkeypatch: pytest.MonkeyPatch,
     fake_session_store,
 ) -> None:
-    """A configured EXEC_RUNTIME alone syncs the `local` backend row in server mode."""
+    """A configured exec runtime alone syncs the `local` backend row in server mode."""
     monkeypatch.setattr(boot, "check_server_infrastructure", lambda _settings: None)
     settings_override(
-        redis_url="redis://localhost:6379/0",
-        ratelimit_enabled=False,
-        exec_runtime="unsafe-process",
+        infra={"redis_url": "redis://localhost:6379/0", "ratelimit_enabled": False},
+        runs={"exec_runtime": "unsafe-process"},
     )
     cache_module.service.install(SimpleNamespace(ping=lambda: True))
 
@@ -496,19 +493,18 @@ def test_lifespan_server_boot_deactivates_the_local_sentinel_once_exec_runtime_d
     monkeypatch: pytest.MonkeyPatch,
     fake_session_store,
 ) -> None:
-    """Turning EXEC_RUNTIME off retires the sentinel row."""
+    """Turning the exec runtime off retires the sentinel row."""
     monkeypatch.setattr(boot, "check_server_infrastructure", lambda _settings: None)
     settings_override(
-        redis_url="redis://localhost:6379/0",
-        ratelimit_enabled=False,
-        exec_runtime="unsafe-process",
+        infra={"redis_url": "redis://localhost:6379/0", "ratelimit_enabled": False},
+        runs={"exec_runtime": "unsafe-process"},
     )
     cache_module.service.install(SimpleNamespace(ping=lambda: True))
 
     with TestClient(create_app(worker_factory=IdleWorker, serve_file_host=False)):
         pass
 
-    settings_override(exec_runtime="disabled")
+    settings_override(runs={"exec_runtime": "disabled"})
     assert settings_module.settings.runs_enabled is False
 
     with TestClient(create_app(worker_factory=IdleWorker, serve_file_host=False)):
@@ -529,19 +525,20 @@ def test_lifespan_server_boot_with_local_off_fails_a_queued_local_run(
     fake_session_store,
     tmp_path: Path,
 ) -> None:
-    """RUNS_LOCAL_ENABLED=false retires the sentinel and fails a run still queued
-    on it, naming the setting, while boot completes."""
+    """PYPSA_APP_RUNS_LOCAL_ENABLED=false retires the sentinel and fails a run
+    still queued on it, naming the setting, while boot completes."""
     monkeypatch.setattr(boot, "check_server_infrastructure", lambda _settings: None)
     backends_path = tmp_path / "backends.yaml"
     backends_path.write_text(
         "backends:\n  - {name: cluster, type: slurm-ssh, host: cluster.invalid}\n"
     )
     settings_override(
-        redis_url="redis://localhost:6379/0",
-        ratelimit_enabled=False,
-        exec_runtime="unsafe-process",
-        runs_local_enabled=False,
-        backends_file=str(backends_path),
+        infra={"redis_url": "redis://localhost:6379/0", "ratelimit_enabled": False},
+        runs={
+            "exec_runtime": "unsafe-process",
+            "local_enabled": False,
+            "backends_file": str(backends_path),
+        },
     )
     cache_module.service.install(SimpleNamespace(ping=lambda: True))
     recorder = record_callbacks()
@@ -558,7 +555,7 @@ def test_lifespan_server_boot_with_local_off_fails_a_queued_local_run(
     engine_db.expire_all()
     run = engine_db.get(Run, run_id)
     assert run.status is RunStatus.FAILED
-    assert "RUNS_LOCAL_ENABLED" in run.status_reason
+    assert "PYPSA_APP_RUNS_LOCAL_ENABLED" in run.status_reason
     assert engine_db.get(ComputeBackendRow, local.id).is_active is False
     assert [p.payload["run_id"] for p in recorder.awaited] == [str(run_id)]
 
@@ -569,16 +566,15 @@ def test_lifespan_server_boot_with_an_explicit_missing_backends_file_refuses_to_
     fake_session_store,
     tmp_path: Path,
 ) -> None:
-    """An explicitly configured BACKENDS_FILE that does not exist on disk
+    """An explicitly configured backends file that does not exist on disk
     must fail boot rather than silently run with no backends. Unlike the
     default path (unset setting), a caller who names a path this way
     almost certainly typoed it or forgot to mount it."""
     monkeypatch.setattr(boot, "check_server_infrastructure", lambda _settings: None)
     missing_path = tmp_path / "does-not-exist.yaml"
     settings_override(
-        redis_url="redis://localhost:6379/0",
-        ratelimit_enabled=False,
-        backends_file=str(missing_path),
+        infra={"redis_url": "redis://localhost:6379/0", "ratelimit_enabled": False},
+        runs={"backends_file": str(missing_path)},
     )
     cache_module.service.install(SimpleNamespace(ping=lambda: True))
 
@@ -600,14 +596,14 @@ class TestLocalBoot:
         """`verify_exec_host_runtime` raising in the lifespan stops the app serving."""
 
         async def _raise(_settings: object) -> None:
-            msg = "EXEC_RUNTIME=microvm but the exec host reports runtime disabled"
+            msg = "PYPSA_APP_RUNS_EXEC_RUNTIME=microvm but the exec host runs disabled"
             raise ExecHostMismatchError(msg)
 
         monkeypatch.setattr(boot, "verify_exec_host_runtime", _raise)
 
         app = create_app(worker_factory=IdleWorker, serve_file_host=False)
         with (
-            pytest.raises(RuntimeError, match="EXEC_RUNTIME"),
+            pytest.raises(RuntimeError, match="PYPSA_APP_RUNS_EXEC_RUNTIME"),
             TestClient(app),
         ):
             pass
@@ -628,7 +624,7 @@ class TestLocalBoot:
             "    known_hosts: /keys/known_hosts\n"
             "    remote_root: /scratch/pypsa-app\n"
         )
-        settings_override(backends_file=str(backends_path))
+        settings_override(runs={"backends_file": str(backends_path)})
 
         app = create_app(worker_factory=IdleWorker, serve_file_host=False)
         with TestClient(app):
@@ -637,11 +633,11 @@ class TestLocalBoot:
     def test_lifespan_local_boot_with_a_malformed_backends_file_refuses_to_boot(
         self, engine_db: Session, tmp_path: Path
     ) -> None:
-        """A malformed BACKENDS_FILE fails boot the same way a bad setting does,
+        """A malformed backends file fails boot the same way a bad setting does,
         local mode included even though its own sentinel needs no file at all."""
         backends_path = tmp_path / "backends.yaml"
         backends_path.write_text("not-a-backends-document: true\n")
-        settings_override(backends_file=str(backends_path))
+        settings_override(runs={"backends_file": str(backends_path)})
 
         app = create_app(worker_factory=IdleWorker, serve_file_host=False)
         with pytest.raises(UnavailableError, match="backends"), TestClient(app):
@@ -661,11 +657,12 @@ def test_lifespan_server_boot_with_local_off_stops_a_running_local_run(
         "backends:\n  - {name: cluster, type: slurm-ssh, host: cluster.invalid}\n"
     )
     settings_override(
-        redis_url="redis://localhost:6379/0",
-        ratelimit_enabled=False,
-        exec_runtime="unsafe-process",
-        runs_local_enabled=False,
-        backends_file=str(backends_path),
+        infra={"redis_url": "redis://localhost:6379/0", "ratelimit_enabled": False},
+        runs={
+            "exec_runtime": "unsafe-process",
+            "local_enabled": False,
+            "backends_file": str(backends_path),
+        },
     )
     cache_module.service.install(SimpleNamespace(ping=lambda: True))
     # The fake even bypasses the inactive-row refusal, so any stop attempt lands.
@@ -699,11 +696,12 @@ def test_lifespan_server_boot_with_local_off_sends_boot_callbacks_concurrently(
         "backends:\n  - {name: cluster, type: slurm-ssh, host: cluster.invalid}\n"
     )
     settings_override(
-        redis_url="redis://localhost:6379/0",
-        ratelimit_enabled=False,
-        exec_runtime="unsafe-process",
-        runs_local_enabled=False,
-        backends_file=str(backends_path),
+        infra={"redis_url": "redis://localhost:6379/0", "ratelimit_enabled": False},
+        runs={
+            "exec_runtime": "unsafe-process",
+            "local_enabled": False,
+            "backends_file": str(backends_path),
+        },
     )
     cache_module.service.install(SimpleNamespace(ping=lambda: True))
     in_flight = peak = 0

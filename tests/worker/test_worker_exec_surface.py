@@ -20,10 +20,12 @@ def _settings(
 ) -> None:
     settings_override(
         mode="server",
-        database_url="sqlite:///worker.db",
-        exec_runtime="unsafe-process" if active else "disabled",
-        exec_host_url=url,
-        exec_host_secret=secret,
+        infra={"database_url": "sqlite:///worker.db"},
+        runs={
+            "exec_runtime": "unsafe-process" if active else "disabled",
+            "exec_host_url": url,
+            "exec_host_secret": secret,
+        },
     )
 
 
@@ -59,7 +61,10 @@ async def test_active_exec_without_its_host_settings_refuses_to_boot(
 ) -> None:
     _settings(active=True, url=url, secret=secret)
 
-    with pytest.raises(RuntimeError, match="EXEC_HOST_URL or EXEC_HOST_SECRET"):
+    with pytest.raises(
+        RuntimeError,
+        match="PYPSA_APP_RUNS_EXEC_HOST_URL or PYPSA_APP_RUNS_EXEC_HOST_SECRET",
+    ):
         await worker_main._exec_surface()
     assert started == []
 
@@ -115,10 +120,12 @@ async def test_the_surface_client_expects_the_configured_runtime(
 ) -> None:
     settings_override(
         mode="server",
-        database_url="sqlite:///worker.db",
-        exec_runtime="microvm",
-        exec_host_url=URL,
-        exec_host_secret=SECRET,
+        infra={"database_url": "sqlite:///worker.db"},
+        runs={
+            "exec_runtime": "microvm",
+            "exec_host_url": URL,
+            "exec_host_secret": SECRET,
+        },
     )
 
     client, _surface = await worker_main._exec_surface()
@@ -133,7 +140,7 @@ async def test_the_surface_client_expects_the_configured_runtime(
 @pytest.mark.parametrize("settings_overrides", [{"mode": "local"}])
 def test_main_refuses_to_start_on_server_mode_with_sqlite(db: Session) -> None:
     url = db.get_bind().engine.url.render_as_string(hide_password=False)
-    settings_override(mode="server", database_url=url)
+    settings_override(mode="server", infra={"database_url": url})
 
     with pytest.raises(RuntimeError, match="postgresql URL"):
         worker_main.main()

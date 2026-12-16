@@ -221,9 +221,9 @@ def test_compute_backend_for_refuses_an_inactive_local_row() -> None:
 
 
 def test_runner_config_from_settings_maps_the_local_fields() -> None:
-    settings = Settings(pixi_path="/usr/bin/pixi")
+    settings = Settings(runs={"pixi_path": "/usr/bin/pixi"})
 
-    config = runner_config_from_settings(settings)
+    config = runner_config_from_settings(settings.runs)
 
     assert config.local_runtime == "unsafe-process"
     assert config.pixi_path == "/usr/bin/pixi"
@@ -241,11 +241,12 @@ def test_from_settings_builds_in_process_without_an_exec_host_url() -> None:
 def test_from_settings_picks_the_client_when_the_exec_host_url_is_set() -> None:
     settings_override(
         mode="server",
-        database_url=POSTGRES_URL,
-        redis_url=REDIS_URL,
-        exec_runtime="unsafe-process",
-        exec_host_url="http://exec-host:8000",
-        exec_host_secret="s" * 16,
+        infra={"database_url": POSTGRES_URL, "redis_url": REDIS_URL},
+        runs={
+            "exec_runtime": "unsafe-process",
+            "exec_host_url": "http://exec-host:8000",
+            "exec_host_secret": "s" * 16,
+        },
     )
     backend = ComputeAdapter.from_settings()
 
@@ -255,11 +256,12 @@ def test_from_settings_picks_the_client_when_the_exec_host_url_is_set() -> None:
 def test_from_settings_hands_the_client_the_configured_runtime() -> None:
     settings_override(
         mode="server",
-        database_url=POSTGRES_URL,
-        redis_url=REDIS_URL,
-        exec_runtime="microvm",
-        exec_host_url="http://exec-host:8000",
-        exec_host_secret="s" * 16,
+        infra={"database_url": POSTGRES_URL, "redis_url": REDIS_URL},
+        runs={
+            "exec_runtime": "microvm",
+            "exec_host_url": "http://exec-host:8000",
+            "exec_host_secret": "s" * 16,
+        },
     )
 
     backend = ComputeAdapter.from_settings()

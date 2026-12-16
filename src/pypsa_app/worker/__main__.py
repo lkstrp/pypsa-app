@@ -1,8 +1,8 @@
 """The server-mode worker service: ``python -m pypsa_app.worker``.
 
-Needs the database (``DATABASE_URL``) and nothing from the api. Registers as an
-instance serving the kinds with a cap above 0, heartbeats on its own task, and
-runs the worker loop until SIGTERM or SIGINT asks it to stop.
+Needs the database (``PYPSA_APP_INFRA_DATABASE_URL``) and nothing from the api.
+Registers as an instance serving the kinds with a cap above 0, heartbeats on its
+own task, and runs the worker loop until SIGTERM or SIGINT asks it to stop.
 """
 
 import asyncio
@@ -21,7 +21,7 @@ from pypsa_app.backend.services import runtime_settings
 from pypsa_app.backend.services.assistant.session_log import build_session_log
 from pypsa_app.backend.services.projects.publish import materialise_all
 from pypsa_app.backend.services.runs.backend_sync import load_configured_backends
-from pypsa_app.backend.settings import settings
+from pypsa_app.backend.settings import env_var, field_source, settings
 from pypsa_app.worker.host import build_worker
 from pypsa_app.worker.jobs import Runtime
 from pypsa_app.worker.site_sweep import mark_hub_dirs
@@ -42,12 +42,16 @@ async def _exec_surface() -> tuple[ExecHostClient | None, CallSurface | None]:
     """The exec-host client and its call surface, both `None` when exec is off."""
     if not settings.exec_active:
         return None, None
-    if settings.exec_host_url is None or settings.exec_host_secret is None:
-        msg = "EXEC_RUNTIME is active but EXEC_HOST_URL or EXEC_HOST_SECRET is unset"
+    if settings.runs.exec_host_url is None or settings.runs.exec_host_secret is None:
+        msg = (
+            f"{env_var('runs.exec_runtime')} is active but "
+            f"{env_var('runs.exec_host_url')} or "
+            f"{env_var('runs.exec_host_secret')} is unset"
+        )
         raise RuntimeError(msg)
     client = ExecHostClient(
-        settings.exec_host_url,
-        settings.exec_host_secret,
+        settings.runs.exec_host_url,
+        settings.runs.exec_host_secret,
         expected_runtime=settings.resolved_exec_runtime,
     )
     try:
@@ -62,7 +66,7 @@ async def _exec_surface() -> tuple[ExecHostClient | None, CallSurface | None]:
 async def serve() -> None:
     """Register, run the worker loop to a stop, then deregister."""
     log = build_session_log(settings)
-    nudge = build_job_nudge(settings)
+    nudge = build_job_nudge(settings.infra)
     jobs_nudge.install(nudge)
     mark_hub_dirs()
     client, surface = await _exec_surface()
@@ -106,8 +110,10 @@ async def serve() -> None:
 
 def main() -> int:
     bootstrap(settings)
-    if "database_url" not in settings.model_fields_set:
-        logger.error("DATABASE_URL is required, the worker has no api to ask")
+    if field_source("infra.database_url") != "env":
+        logger.error(
+            "PYPSA_APP_INFRA_DATABASE_URL is required, the worker has no api to ask"
+        )
         return 2
     # The api migrates; a worker that boots first or against another build stops here.
     verify_schema(get_engine())

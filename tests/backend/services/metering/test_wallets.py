@@ -41,7 +41,7 @@ def _spend(db: Session, user, micros: int) -> None:
 
 
 def test_creation_seeds_the_default_and_tops_up_once(db: Session) -> None:
-    _server(billing_default_monthly_credit=5)
+    _server(billing={"default_monthly_credit": 5})
     user = add_user(db)
     wallet = wallet_for(db, user.id)
     again = wallet_for(db, user.id)
@@ -54,7 +54,7 @@ def test_creation_seeds_the_default_and_tops_up_once(db: Session) -> None:
 
 
 def test_a_wallet_without_a_default_has_no_credit(db: Session) -> None:
-    _server(billing_default_monthly_credit=None)
+    _server(billing={"default_monthly_credit": None})
     user = add_user(db)
     assert wallet_for(db, user.id).monthly_credit is None
     assert balance(db, user.id) == 0
@@ -118,13 +118,13 @@ def test_update_wallet_sets_and_clears_fields(db: Session) -> None:
 
 
 def test_admit_passes_with_billing_off(db: Session) -> None:
-    _server(billing_enabled=False)
+    _server(billing={"enabled": False})
     admit(db, add_user(db), Meter.LLM)
 
 
 @pytest.mark.parametrize("spent", [0, 1_230_000])
 def test_admit_refuses_a_hard_wallet_at_zero_and_below(db: Session, spent: int) -> None:
-    _server(billing_enabled=True)
+    _server(billing={"enabled": True})
     user = add_user(db)
     _spend(db, user, spent)
     with pytest.raises(BudgetExhaustedError) as err:
@@ -134,7 +134,7 @@ def test_admit_refuses_a_hard_wallet_at_zero_and_below(db: Session, spent: int) 
 
 
 def test_admit_passes_with_credit_and_a_soft_wallet(db: Session, caplog) -> None:
-    _server(billing_enabled=True)
+    _server(billing={"enabled": True})
     funded, soft = add_user(db), add_user(db)
     grant(db, funded.id, 1, actor_id=funded.id, note="x")
     admit(db, funded, Meter.LLM)
@@ -146,10 +146,10 @@ def test_admit_passes_with_credit_and_a_soft_wallet(db: Session, caplog) -> None
 
 def test_overdraft_has_three_states(db: Session) -> None:
     hard, soft = add_user(db), add_user(db)
-    _server(billing_enabled=False)
+    _server(billing={"enabled": False})
     _spend(db, hard, 1)
     assert overdraft(db, hard.id) == "none"
-    _server(billing_enabled=True)
+    _server(billing={"enabled": True})
     assert overdraft(db, hard.id) == "hard"
     update_wallet(db, soft.id, {"hard_limit": False})
     assert overdraft(db, soft.id) == "none"
@@ -159,13 +159,13 @@ def test_overdraft_has_three_states(db: Session) -> None:
 
 def test_overdraft_reads_the_balance_after_the_first_top_up(db: Session) -> None:
     user = add_user(db)
-    _server(billing_enabled=False, billing_default_monthly_credit=5)
+    _server(billing={"enabled": False, "default_monthly_credit": 5})
     _spend(db, user, 1)
-    _server(billing_enabled=True, billing_default_monthly_credit=5)
+    _server(billing={"enabled": True, "default_monthly_credit": 5})
     assert overdraft(db, user.id) == "none"
 
 
 def test_format_amount_uses_the_billing_currency() -> None:
-    settings_override(billing_currency="EUR")
+    settings_override(billing={"currency": "EUR"})
     assert format_amount(-1_234_567) == "-1.23 EUR"
     assert format_amount(0) == "0.00 EUR"

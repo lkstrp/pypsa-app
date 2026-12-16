@@ -136,7 +136,7 @@ def may_commit(
     published: bool | None,
 ) -> bool:
     """Whether a run can still commit: unpublished, live, or in the token grace."""
-    grace = timedelta(seconds=settings.run_token_grace)
+    grace = timedelta(seconds=settings.runs.token_grace)
     return (
         published is False
         or status not in _TERMINAL
@@ -160,7 +160,7 @@ def pending_upload_live(db: Session, now: datetime) -> set[str]:
     """The digests the collector must keep, deleting the expired rows.
 
     A row is live while its run has an unpublished snapshot, is not terminal, or
-    completed within ``run_token_grace`` seconds (the token rule).
+    completed within ``runs.token_grace`` seconds (the token rule).
     """
     rows = db.execute(
         select(

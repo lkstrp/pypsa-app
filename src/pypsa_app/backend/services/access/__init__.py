@@ -4,7 +4,7 @@
 steps. A non-`active` account holds nothing. An explicit `ProjectMember` row wins
 outright. Absent a row, an admin resolves to `owner` through the instance
 capability (`via_admin=True`). Absent both, `Project.instance_visible` opens
-`viewer` to every active user while `sharing_instance_visible_enabled` is on.
+`viewer` to every active user while `auth.sharing_instance_visible_enabled` is on.
 Otherwise there is no role. Roles rank by `policy.ROLE_RANK`
 (`viewer < editor < owner`), and `policy.is_admin` is the one admin test, since
 instance administration is the `admin` role alone, separate from project roles.

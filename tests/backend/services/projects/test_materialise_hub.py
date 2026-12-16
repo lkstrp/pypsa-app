@@ -187,7 +187,7 @@ def test_a_live_run_keeps_the_workdir_but_its_own_entry_may_rebuild(world) -> No
 
 def _lazy_world(world, monkeypatch: pytest.MonkeyPatch):
     db, project = world
-    settings_override(mode="server", store_lazy_min_bytes=100)
+    settings_override(mode="server", store={"lazy_min_bytes": 100})
     root = project_dir(project)
     put_file(project, "big.nc", b"b" * 500)
     put_file(project, "small.nc", b"s" * 10)
@@ -212,7 +212,7 @@ def test_a_git_tracked_row_is_a_file_however_large(
     world, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     db, project = world
-    settings_override(mode="server", store_lazy_min_bytes=100)
+    settings_override(mode="server", store={"lazy_min_bytes": 100})
     _init_repo(project)
     root = project_dir(project)
     put_file(project, "config.yaml", b"a: 1\n" * 100)
@@ -275,7 +275,7 @@ def test_local_ensure_current_links_large_rows_and_copies_small_ones(
     store_env,
 ) -> None:
     db, _user, project = store_env
-    settings_override(store_lazy_min_bytes=100)
+    settings_override(store={"lazy_min_bytes": 100})
     root = project_dir(project)
     put_file(project, "big.nc", b"b" * 500)
     put_file(project, "small.nc", b"s" * 10)
@@ -295,7 +295,7 @@ def test_a_registered_project_gets_copies_and_no_link_for_a_missing_retrieved_bl
     registered_env, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     db, _user, project = registered_env
-    settings_override(store_lazy_min_bytes=100)
+    settings_override(store={"lazy_min_bytes": 100})
     project.model_id = "pypsa-eur"
     db.commit()
     root = project_dir(project)
@@ -339,7 +339,7 @@ def test_a_bucket_eager_materialise_fills_retrieved_rows(
     world, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     db, project = world
-    settings_override(mode="server", store_lazy_min_bytes=100)
+    settings_override(mode="server", store={"lazy_min_bytes": 100})
     project.model_id = "pypsa-eur"
     db.commit()
     root = project_dir(project)

@@ -1,57 +1,85 @@
 """Build and install test settings."""
 
 import json
+from collections.abc import Mapping
 from typing import Any
 
 from pypsa_app.backend import settings as settings_module
-from pypsa_app.backend.settings import Settings, install_overrides
+from pypsa_app.backend.settings import (
+    Settings,
+    env_var,
+    explicit,
+    install_overrides,
+    nest,
+)
 
 # Dummy bucket, app URL and cross-site file host that server mode requires.
 BUCKET_SETTINGS: dict[str, Any] = {
-    "store_bucket_endpoint": "http://localhost:9000",
-    "store_bucket_name": "store",
-    "store_bucket_access_key_id": "testing",
-    "store_bucket_secret_access_key": "testing",
-    "base_url": "http://localhost:5173",
-    "file_host_url": "https://usercontent.example.net",
-    "file_host_keys": [
-        {"kid": "k1", "secret": "test-file-host-secret-0123456789abcdef"}
-    ],
+    "app": {"base_url": "http://localhost:5173"},
+    "store": {
+        "bucket_endpoint": "http://localhost:9000",
+        "bucket_name": "store",
+        "bucket_access_key_id": "testing",
+        "bucket_secret_access_key": "testing",
+        "file_host_url": "https://usercontent.example.net",
+        "file_host_keys": [
+            {"kid": "k1", "secret": "test-file-host-secret-0123456789abcdef"}
+        ],
+    },
 }
 
 
-def with_bucket(overrides: dict[str, object]) -> dict[str, object]:
+def merged(*layers: Mapping[str, Any]) -> dict[str, Any]:
+    """The layers laid over each other, a domain's fields merged, later wins."""
+    out: dict[str, Any] = {}
+    for layer in layers:
+        for key, value in layer.items():
+            if isinstance(value, Mapping):
+                out[key] = {**out.get(key, {}), **value}
+            else:
+                out[key] = value
+    return out
+
+
+def with_bucket(overrides: Mapping[str, Any]) -> dict[str, Any]:
     """`overrides` plus the dummy bucket and file host when they ask for server mode."""
     if overrides.get("mode") != "server":
-        return overrides
-    return {**BUCKET_SETTINGS, **overrides}
+        return dict(overrides)
+    return merged(BUCKET_SETTINGS, overrides)
 
 
 def settings_override(**overrides: object) -> Settings:
     """Install a Settings keeping the installed one's explicit fields plus the
-    overrides."""
+    overrides, given as `mode=` and `<domain>={field: value}`."""
     return install_overrides(**with_bucket(overrides))
+
+
+def _env_value(value: object) -> str:
+    return value if isinstance(value, str) else json.dumps(value)
 
 
 # The same coordinates as environment variables.
 BUCKET_ENV: dict[str, str] = {
-    k.upper(): v if isinstance(v, str) else json.dumps(v)
-    for k, v in BUCKET_SETTINGS.items()
+    env_var(f"{domain}.{field}"): _env_value(value)
+    for domain, fields in BUCKET_SETTINGS.items()
+    for field, value in fields.items()
 }
 
 
 def drop_knowledge_from_base() -> None:
-    """Let a stored `knowledge_dir` override apply over the test base.
+    """Let a stored `app.knowledge_dir` override apply over the test base.
 
     The autouse `_process_state` fixture reinstalls the test's settings after.
     """
     instance = settings_module.current()
     settings_module.install(
         Settings(
-            **{
-                name: getattr(instance, name)
-                for name in instance.model_fields_set
-                if name not in {"knowledge_dir", "default_model"}
-            }
+            **nest(
+                {
+                    name: value
+                    for name, value in explicit(instance).items()
+                    if name not in {"app.knowledge_dir", "app.default_model"}
+                }
+            )
         )
     )

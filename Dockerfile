@@ -104,7 +104,7 @@ USER appuser
 ENV PATH="/app/.venv/bin:$PATH"
 
 # The image always runs the multi-user server stack.
-ENV MODE=server
+ENV PYPSA_APP_MODE=server
 
 EXPOSE 8000
 

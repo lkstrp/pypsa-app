@@ -245,7 +245,7 @@ def test_the_view_caps_recent_jobs_newest_first(engine_db: Session) -> None:
 def test_the_view_tails_the_console_when_asked(
     engine_db: Session, tmp_path: Path
 ) -> None:
-    settings_override(mode="server", data_dir=str(tmp_path))
+    settings_override(mode="server", app={"data_dir": str(tmp_path)})
     session, project = _setup(engine_db)
     run = _run(engine_db, session, project, status=RunStatus.RUNNING)
 
@@ -261,7 +261,7 @@ def test_the_view_tails_the_console_when_asked(
 def test_the_view_carries_one_jobs_lines_when_asked(
     engine_db: Session, tmp_path: Path
 ) -> None:
-    settings_override(mode="server", data_dir=str(tmp_path))
+    settings_override(mode="server", app={"data_dir": str(tmp_path)})
     session, project = _setup(engine_db)
     run = _run(engine_db, session, project, status=RunStatus.FAILED)
     storage.append_console(
@@ -280,7 +280,7 @@ def test_the_view_carries_one_jobs_lines_when_asked(
 def test_the_jobs_lines_are_capped_to_the_last_200(
     engine_db: Session, tmp_path: Path
 ) -> None:
-    settings_override(mode="server", data_dir=str(tmp_path))
+    settings_override(mode="server", app={"data_dir": str(tmp_path)})
     session, project = _setup(engine_db)
     run = _run(engine_db, session, project, status=RunStatus.FAILED)
     storage.append_console(run.id, "".join(f"Job 1: step {i}\n" for i in range(250)))

@@ -74,7 +74,7 @@ if TYPE_CHECKING:
 
 def _make_ready(db: Session) -> None:
     """A usable model config, the precondition `open_interactive_turn` checks."""
-    runtime_settings.write(db, {"agent_llm_api_key": "sk-test"}, actor="test")
+    runtime_settings.write(db, {"agent.llm_api_key": "sk-test"}, actor="test")
     seed_agent_models(db, "m1")
 
 
@@ -808,7 +808,7 @@ async def test_a_bundle_run_swept_failed_gets_a_status_row_and_one_delivery(
     run, sessions, _ = _bundle_sessions(db, tmp_path, RunStatus.RUNNING, watchers=1)
     run.started_at = utcnow() - timedelta(hours=2)
     db.commit()
-    settings_override(mode="server", run_max_duration=60)
+    settings_override(mode="server", runs={"max_duration": 60})
 
     async def _stop(_run_id: uuid.UUID) -> None:
         return None

@@ -262,13 +262,13 @@ def _delete_expired_signups(db: Session) -> None:
 
 def _new_user_status() -> UserStatus:
     return (
-        UserStatus.PENDING if settings.auth_registration_approval else UserStatus.ACTIVE
+        UserStatus.PENDING if settings.auth.registration_approval else UserStatus.ACTIVE
     )
 
 
 def require_registration_enabled() -> None:
     """403 while self-service registration is off."""
-    if not settings.auth_registration_enabled:
+    if not settings.auth.registration_enabled:
         msg = "Registration is disabled"
         raise ForbiddenError(msg)
 
@@ -277,7 +277,7 @@ def register(db: Session, body: RegisterRequest) -> RegisterOutcome:
     """Register an account, verified by email first when the instance requires it."""
     require_registration_enabled()
 
-    if settings.auth_registration_verify_email:
+    if settings.auth.registration_verify_email:
         if registration_verification_problem(current()) is not None:
             msg = "Registration is unavailable: the instance cannot send email"
             raise UnavailableError(msg)
@@ -515,4 +515,4 @@ def change_password(
 
 def password_login_enabled() -> bool:
     """Whether password login is offered, on unless `oidc_only` is set."""
-    return not settings.oidc_only
+    return not settings.auth.oidc_only
