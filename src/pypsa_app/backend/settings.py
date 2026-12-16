@@ -1114,6 +1114,7 @@ class Settings(BaseSettings):
     )
     run_max_duration: int = Field(
         default=259200,
+        ge=1,
         description=(
             "Maximum seconds a run may stay RUNNING before it is stopped and "
             "failed: the run's own supervisor stops it locally, the reconcile "
@@ -1506,6 +1507,7 @@ class Settings(BaseSettings):
     )
     agent_turn_timeout: int = Field(
         default_factory=_limit_default("agent_turn_timeout"),
+        ge=1,
         description="Wall clock limit in seconds for one agent turn.",
         json_schema_extra={"scope": "both", "editable": "live", "category": "Agent"},
     )
@@ -1557,6 +1559,7 @@ class Settings(BaseSettings):
     )
     chart_cache_ttl: int = Field(
         default=86400,
+        ge=1,
         description=(
             "Time-to-live in seconds for the chart render Redis cache entries."
         ),
@@ -1629,6 +1632,8 @@ class Settings(BaseSettings):
     )
     smtp_port: int = Field(
         default=587,
+        ge=1,
+        le=65535,
         description="SMTP server port",
         json_schema_extra={
             "scope": "server",

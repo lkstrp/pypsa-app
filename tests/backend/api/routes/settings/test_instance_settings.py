@@ -125,6 +125,43 @@ class TestWrite:
         assert res.json()["detail"].startswith("agent_dryrun_timeout: ")
         assert "greater than" in res.json()["detail"]
 
+    @pytest.mark.parametrize(
+        ("name", "value"),
+        [
+            ("agent_turn_timeout", 0),
+            ("run_max_duration", -1),
+            ("run_max_duration", 0),
+            ("chart_cache_ttl", -1),
+            ("chart_cache_ttl", 0),
+            ("smtp_port", 0),
+            ("smtp_port", 70000),
+        ],
+    )
+    def test_out_of_range_value_is_refused(
+        self, client: TestClient, name: str, value: int
+    ) -> None:
+        res = client.put(f"{URL}/{name}", json={"value": value})
+
+        assert res.status_code == 422
+        assert res.json()["detail"].startswith(f"{name}: ")
+
+    @pytest.mark.parametrize(
+        ("name", "value"),
+        [
+            ("agent_turn_timeout", 1),
+            ("run_max_duration", 60),
+            ("chart_cache_ttl", 1),
+            ("smtp_port", 465),
+        ],
+    )
+    def test_in_range_value_is_accepted(
+        self, client: TestClient, name: str, value: int
+    ) -> None:
+        res = client.put(f"{URL}/{name}", json={"value": value})
+
+        assert res.status_code == 200
+        assert res.json()["value"] == value
+
     def test_default_monthly_credit_over_the_cap_is_refused(
         self, app: FastAPI, client: TestClient
     ) -> None:
