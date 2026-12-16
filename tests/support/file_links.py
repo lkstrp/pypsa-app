@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import time
 import uuid
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
@@ -10,6 +11,7 @@ from urllib.parse import urlsplit
 from starlette.testclient import TestClient
 
 from pypsa_app.backend.filehost.app import create_file_host_app
+from pypsa_app.backend.filehost.tokens import verify
 from pypsa_app.backend.models import (
     SnapshotCause,
     StoreNamespace,
@@ -28,16 +30,22 @@ if TYPE_CHECKING:
     from pypsa_app.backend.models import Project, Run
 
 
-def post_links(
-    app: FastAPI, project: Project, *items: dict[str, Any]
-) -> list[dict[str, Any]]:
-    """The batch endpoint's items for `items` (each `{path, at?, as?}`)."""
-    res = TestClient(app).post(
-        f"/projects/{project.id}/files/links", json={"items": list(items)}
+def get_link(
+    app: FastAPI, project: Project, path: str, at: str = "", as_: str = "download"
+) -> dict[str, Any]:
+    """The unfollowed redirect: `{url, claims}` on 307, else `{status, **json}`."""
+    # The client would resolve `..` itself, an encoded one reaches the route.
+    res = TestClient(app).get(
+        f"/projects/{project.id}/files/{path.replace('..', '%2e%2e')}",
+        params={"at": at, "as": as_},
+        follow_redirects=False,
     )
-    assert res.status_code == 200, res.text
-    out: list[dict[str, Any]] = res.json()["items"]
-    return out
+    if res.status_code != 307:
+        return {"status": res.status_code, **res.json()}
+    url = res.headers["location"]
+    token = urlsplit(url).path.split("/")[1]
+    claims = verify(token, current().file_host_keyring, time.time())
+    return {"url": url, "claims": claims}
 
 
 def file_host_client(origin: str | None = None) -> TestClient:

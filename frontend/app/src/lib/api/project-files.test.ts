@@ -1,25 +1,7 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { stubFetch, type FetchStub } from "@/test/query-harness"
-import { downloadFile, fileHref, followLink, mintLinks, fileImageSrc } from "./project-files"
+import { describe, expect, it } from "vitest"
+import { fileHref, fileImageSrc, workdirImagePath } from "./project-files"
 
 const PID = "11111111-1111-1111-1111-111111111111"
-const LINKS = `/api/v1/projects/${PID}/files/links`
-
-let http: FetchStub
-let clicks: string[]
-let tabs: string[]
-
-beforeEach(() => {
-  http = stubFetch()
-  clicks = []
-  tabs = []
-  vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (
-    this: HTMLAnchorElement,
-  ) {
-    ;(this.target === "_blank" ? tabs : clicks).push(this.href)
-  })
-})
-afterEach(() => vi.restoreAllMocks())
 
 describe("fileHref", () => {
   it("encodes each segment and keeps the slashes", () => {
@@ -50,103 +32,10 @@ describe("fileImageSrc", () => {
   })
 })
 
-describe("mintLinks", () => {
-  it("posts the items and returns the per-item answers", async () => {
-    const item = {
-      url: "https://f/x",
-      expires_at: "2030-01-01T00:00:00Z",
-      source: "current" as const,
-      digest: null,
-      size: 1,
-    }
-    http.route(LINKS, { items: [item] })
-    const out = await mintLinks(PID, [{ path: "a.txt", as: "download", at: "" }])
-    expect(out).toEqual([item])
-    expect(http.last()?.body).toEqual({
-      items: [{ path: "a.txt", as: "download", at: "" }],
-    })
-  })
-})
-
-describe("downloadFile", () => {
-  it("starts the browser download from the minted url", async () => {
-    http.route(LINKS, {
-      items: [
-        {
-          url: "https://f.test/t/a.txt",
-          expires_at: "2030-01-01T00:00:00Z",
-          source: "current",
-          digest: null,
-          size: 1,
-        },
-      ],
-    })
-    expect(await downloadFile(PID, "a.txt")).toBeNull()
-    expect(clicks).toEqual(["https://f.test/t/a.txt"])
-  })
-
-  it("opens a text link in a new tab instead of downloading it", async () => {
-    http.route(
-      LINKS,
-      {
-        items: [
-          {
-            url: "https://f.test/t/a.log",
-            expires_at: "2030-01-01T00:00:00Z",
-            source: "current",
-            digest: null,
-            size: 1,
-          },
-        ],
-      },
-      200,
-    )
-    expect(await followLink(PID, "a.log", { at: "run:r1", as: "text" })).toBeNull()
-    expect(http.last()?.body).toEqual({
-      items: [{ path: "a.log", at: "run:r1", as: "text" }],
-    })
-    expect(tabs).toEqual(["https://f.test/t/a.log"])
-    expect(clicks).toEqual([])
-  })
-
-  it("mints a folder as a zip at the given version", async () => {
-    http.route(LINKS, {
-      items: [
-        {
-          url: "https://f.test/t/r.zip",
-          expires_at: "2030-01-01T00:00:00Z",
-          source: "current",
-          digest: null,
-          size: 1,
-        },
-      ],
-    })
-    await downloadFile(PID, "results", { at: "run:r1", zip: true })
-    expect(http.last()?.body).toEqual({
-      items: [{ path: "results", at: "run:r1", as: "zip" }],
-    })
-  })
-
-  it.each([
-    [404, "run_version_gone"],
-    [500, "blob_corrupt"],
-    [404, "blob_gone"],
-    [409, null],
-    [404, null],
-  ])("returns the item error %s %s without downloading", async (status, code) => {
-    const error = { path: "a.txt", status, code, detail: "nope" }
-    http.route(LINKS, { items: [error] })
-    expect(await downloadFile(PID, "a.txt")).toEqual(error)
-    expect(clicks).toEqual([])
-  })
-
-  it("turns a failed batch (503) into an error carrying its status", async () => {
-    http.route(LINKS, { detail: "File host is down" }, 503)
-    expect(await downloadFile(PID, "a.txt")).toMatchObject({
-      path: "a.txt",
-      status: 503,
-      detail: "File host is down",
-    })
-    expect(clicks).toEqual([])
+describe("workdirImagePath", () => {
+  it("returns a relative path and rejects the rest", () => {
+    expect(workdirImagePath("figures/x.png")).toBe("figures/x.png")
+    for (const src of ["", "a/../b.png", "/abs.png", "https://e.com/x.png", "#f"])
+      expect(workdirImagePath(src)).toBeNull()
   })
 })

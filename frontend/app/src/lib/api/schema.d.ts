@@ -1346,26 +1346,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/projects/{project_id}/files/links": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Create File Links
-         * @description A short-lived file-host URL per item, or its error, in order.
-         */
-        post: operations["create_file_links_api_v1_projects__project_id__files_links_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/projects/{project_id}/files/{path}": {
         parameters: {
             query?: never;
@@ -1878,7 +1858,9 @@ export interface paths {
          * @description Delete a run: settle it CANCELLED if still active, then remove the row.
          *
          *     A run settled here sends its completion callback (status ``CANCELLED``) after the
-         *     response, so the row may already be gone when the listener receives it.
+         *     response, so the row may already be gone when the listener receives it. A 503
+         *     leaves the row in place when the backend could not remove the job, so the
+         *     delete can be retried.
          */
         delete: operations["delete_run_api_v1_runs__run_id__delete"];
         options?: never;
@@ -4580,69 +4562,6 @@ export interface components {
         } | null;
         /** @enum {string} */
         LineRole: "river" | "trunk" | "motorway" | "rail" | "coast" | "stateBorder" | "countryBorder";
-        /** LinkError */
-        LinkError: {
-            /** Code */
-            code?: string | null;
-            /** Detail */
-            detail: string;
-            /** Path */
-            path: string;
-            /** Run Id */
-            run_id?: string | null;
-            /** Status */
-            status: number;
-        };
-        /** LinkRequest */
-        LinkRequest: {
-            /**
-             * As
-             * @default download
-             * @enum {string}
-             */
-            as: "download" | "inline" | "text" | "zip";
-            /**
-             * At
-             * @description "" for the current state, "v<N>" for a version, "run:<id>" for the version a run produced where one is kept, else the current files (see `source` on the answer)
-             * @default
-             */
-            at: string;
-            /**
-             * Path
-             * @description Project-relative path
-             */
-            path: string;
-        };
-        /** LinkResult */
-        LinkResult: {
-            /** Digest */
-            digest: string | null;
-            /**
-             * Expires At
-             * Format: date-time
-             */
-            expires_at: string;
-            /** Size */
-            size: number;
-            /**
-             * Source
-             * @description "version" when a kept version answered `at`, "current" when the current files did, as for a run with no snapshot (live, pending, or local mode)
-             * @enum {string}
-             */
-            source: "current" | "version";
-            /** Url */
-            url: string;
-        };
-        /** LinksRequest */
-        LinksRequest: {
-            /** Items */
-            items: components["schemas"]["LinkRequest"][];
-        };
-        /** LinksResponse */
-        LinksResponse: {
-            /** Items */
-            items: (components["schemas"]["LinkResult"] | components["schemas"]["LinkError"])[];
-        };
         /**
          * ListMeta
          * @description List endpoint metadata: pagination offsets and counts.
@@ -7633,8 +7552,6 @@ export interface components {
             currency: string;
             /** Feedback Enabled */
             feedback_enabled: boolean;
-            /** File Host Origin */
-            file_host_origin: string;
             /** Instance Settings */
             instance_settings: ("admin_page" | "settings_dialog") | null;
             /** Local Files */
@@ -10151,42 +10068,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ProjectFilesListing"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    create_file_links_api_v1_projects__project_id__files_links_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description Project UUID */
-                project_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["LinksRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["LinksResponse"];
                 };
             };
             /** @description Validation Error */

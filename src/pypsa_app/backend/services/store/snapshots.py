@@ -301,7 +301,11 @@ def publish_snapshot(
     db: Session, tier: BlobTier, project_id: uuid.UUID, body: SnapshotPublish
 ) -> SnapshotPublished:
     """Record ``body`` as the project's next snapshot, first writer wins, a replay
-    answers ``written=False``."""
+    answers ``written=False``.
+
+    ``body.run_id`` only attributes the snapshot: an exact-version publish never
+    flags a run published, only a proposal its deliverer commits does.
+    """
     if body.version is None:
         msg = "publish_snapshot needs a version"
         raise UnprocessableError(msg)
@@ -332,6 +336,7 @@ def publish_snapshot(
             entries=body.entries,
             version=body.version,
             base_version=body.version - 1,
+            delivery=None,
         )
     except IntegrityError:
         # A concurrent writer took the version.
@@ -353,12 +358,13 @@ def _write_snapshot(  # noqa: PLR0913 one writer for both commit paths
     entries: list[SnapshotEntry],
     version: int,
     base_version: int,
+    delivery: uuid.UUID | None,
     site_held: Mapping[str, int] = {},
     conflicts: list[str] | None = None,
 ) -> None:
     """Insert ``version`` with ``files`` and ``entries``, point the project at it,
-    flag the run and write the index. An ``IntegrityError`` means the version was
-    taken."""
+    flag ``delivery`` published and write the index. An ``IntegrityError`` means
+    the version was taken."""
     _check_blobs(db, tier, files, git.bundle_hash, site_held)
     snapshot = StoreSnapshot(
         project_id=project.id,
@@ -405,7 +411,7 @@ def _write_snapshot(  # noqa: PLR0913 one writer for both commit paths
         for e in entries
     )
     project.snapshot_version = version
-    _mark_published(db, project.id, body.run_id, conflicts or [])
+    _mark_published(db, project.id, delivery, conflicts or [])
     clear_pending(db, [*(f.hash for f in files), git.bundle_hash], body.run_id)
     try:
         db.flush()
@@ -638,10 +644,12 @@ def _write_merged(  # noqa: PLR0913 one writer for both commit paths
     rows: list[_Row],
     *,
     base_version: int,
+    delivery: uuid.UUID | None,
     site_held: Mapping[str, int] = {},
     conflicts: list[str],
 ) -> int:
-    """Insert the next version with ``rows``, flag the run and write the index."""
+    """Insert the next version with ``rows``, flag ``delivery`` and write the
+    index."""
     version = (project.snapshot_version or 0) + 1
     _write_snapshot(
         db,
@@ -653,20 +661,11 @@ def _write_merged(  # noqa: PLR0913 one writer for both commit paths
         entries=[r for r in rows if isinstance(r, SnapshotEntry)],
         version=version,
         base_version=base_version,
+        delivery=delivery,
         site_held=site_held,
         conflicts=conflicts,
     )
     return version
-
-
-def _check_run_token(body: SnapshotPublish, caller_run_id: uuid.UUID) -> None:
-    """Refuse a run token's proposal for another run or with another cause."""
-    if body.run_id != caller_run_id:
-        msg = "the run token belongs to another run"
-        raise ForbiddenError(msg)
-    if body.cause != "run":
-        msg = "a run token proposes with cause run"
-        raise ForbiddenError(msg)
 
 
 def _check_run_may_propose(
@@ -685,6 +684,18 @@ def _check_run_may_propose(
         raise ForbiddenError(msg)
 
 
+def _check_authority(body: SnapshotPublish, caller_run_id: uuid.UUID | None) -> None:
+    """Refuse a run token speaking for any run but its own."""
+    if caller_run_id is None:
+        return
+    if body.run_id != caller_run_id:
+        msg = "the run token belongs to another run"
+        raise ForbiddenError(msg)
+    if body.cause != "run":
+        msg = "a run token proposes with cause run"
+        raise ForbiddenError(msg)
+
+
 def _replay(
     db: Session,
     project_id: uuid.UUID,
@@ -692,6 +703,7 @@ def _replay(
     *,
     base_version: int,
     current_version: int,
+    delivery: uuid.UUID | None,
 ) -> SnapshotPublished | None:
     """Answer a proposal the run already settled: by its version, or, when it
     wrote none, by the conflicts kept on the run row.
@@ -706,8 +718,9 @@ def _replay(
         )
     )
     if snapshot is not None:
-        _mark_published(db, project_id, run_id, list(snapshot.conflicts))
-        db.commit()
+        if delivery is not None:
+            _mark_published(db, project_id, delivery, list(snapshot.conflicts))
+            db.commit()
         return SnapshotPublished(
             version=snapshot.version,
             written=False,
@@ -764,16 +777,19 @@ def commit_proposal(
     body: SnapshotPublish,
     *,
     caller_run_id: uuid.UUID | None,
+    acknowledge: bool,
     site_held: Mapping[str, int] = {},
 ) -> SnapshotPublished:
     """Merge a site's proposal into the project's current snapshot by path
     ownership and commit the result as the next version.
 
     A replay of a run id that already has a version, and a merge that changes
-    nothing, answer ``written=False``. A run's ``published`` flag is set either way.
-    A run token proposes only for a live run or a terminal run whose ``published``
-    is False. Its proposal records the run's verify evidence; a replay records none,
-    a no-change retry at the same version keeps it, a no-change acknowledgement at a
+    nothing, answer ``written=False``. ``body.run_id`` attributes the snapshot,
+    while ``acknowledge`` also sets that run's ``published`` flag, on a replay
+    too: set by the run's own token or the hub, never by a session. A run token
+    proposes only for a live run or a terminal run whose ``published`` is False.
+    Its proposal records the run's verify evidence; a replay records none, a
+    no-change retry at the same version keeps it, a no-change acknowledgement at a
     newer version or a written snapshot replaces it.
     """
     if body.base_version is None:
@@ -791,8 +807,8 @@ def commit_proposal(
     if base_version and base_header is None:
         msg = "base_version names no snapshot"
         raise UnprocessableError(msg)
-    if caller_run_id is not None:
-        _check_run_token(body, caller_run_id)
+    _check_authority(body, caller_run_id)
+    delivery = body.run_id if acknowledge else None
 
     if body.run_id is not None:
         # A replay records no evidence: its file list is not the acknowledged one.
@@ -802,6 +818,7 @@ def commit_proposal(
             body.run_id,
             base_version=base_version,
             current_version=current_version,
+            delivery=delivery,
         )
         if answer is not None:
             return answer
@@ -851,7 +868,7 @@ def commit_proposal(
         _record_evidence(
             db, caller_run_id, own, held_rows, version=current_version, replace=False
         )
-        _mark_published(db, project_id, body.run_id, conflicts)
+        _mark_published(db, project_id, delivery, conflicts)
         db.commit()
         return SnapshotPublished(
             version=current_version, written=False, merged=merged, conflicts=conflicts
@@ -869,6 +886,7 @@ def commit_proposal(
         git,
         sorted(rows.values(), key=lambda r: r.path),
         base_version=base_version,
+        delivery=delivery,
         site_held=site_held,
         conflicts=conflicts,
     )

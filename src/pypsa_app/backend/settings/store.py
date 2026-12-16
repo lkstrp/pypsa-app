@@ -56,7 +56,9 @@ class StoreSettings(BaseModel):
             "its own site. Subdomains of its host carry one piece of content "
             "each. Required in server mode, where it must be https (http "
             "only for a loopback host) and sit on another registrable "
-            "domain than PYPSA_APP_APP_BASE_URL."
+            "domain than PYPSA_APP_APP_BASE_URL. A public "
+            "PYPSA_APP_APP_BASE_URL needs its own PYPSA_APP_STORE_FILE_HOST_URL, "
+            "since a loopback one is refused."
         ),
         json_schema_extra={
             "scope": "both",

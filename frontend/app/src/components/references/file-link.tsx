@@ -1,47 +1,26 @@
-/** What a failed file link says, and the retry at the current state once a run's version is gone. */
-import type { ReactNode } from "react"
-import { Link } from "react-router"
+/** The notice on a run's file whose version was dropped, with the way to the current file. */
 import { Alert, AlertDescription } from "@/components/ui/alert"
-import { Button } from "@/components/ui/button"
-import { isRunVersionGone, linkErrorText, type LinkError } from "@/lib/api/project-files"
-import { tabHref } from "@/workspace"
+import { fileHref } from "@/lib/api/project-files"
 
-/** A run in progress is a state to wait out, not a failure. */
-const isNotice = (error: LinkError) => error.status === 409
-
-/** The error in words, with its way on: the blocking run, or the current file. */
-export function LinkErrorNotice({
-  error,
+export function GoneFileNotice({
   projectId,
-  text = linkErrorText(error),
-  onOpenCurrent,
+  path,
   className,
 }: {
-  error: LinkError
   projectId: string
-  text?: ReactNode
-  /** Offered when the run's version has been dropped. */
-  onOpenCurrent?: () => void
+  path: string
   className?: string
 }) {
   return (
     <Alert
-      variant={isNotice(error) ? "default" : "destructive"}
+      variant="destructive"
       className={className ?? "rounded-none border-0 bg-transparent px-5 py-1 text-panel"}
     >
       <AlertDescription className="text-2xs">
-        {text}
-        {error.status === 409 && error.run_id && (
-          <>
-            {" "}
-            <Link to={tabHref({ kind: "run", runId: error.run_id, projectId })}>View run</Link>
-          </>
-        )}
-        {isRunVersionGone(error) && onOpenCurrent && (
-          <Button variant="link" size="xs" onClick={onOpenCurrent}>
-            Open current file
-          </Button>
-        )}
+        The files of this run are no longer kept.{" "}
+        <a href={fileHref(projectId, path)} className="underline underline-offset-2">
+          Open current file
+        </a>
       </AlertDescription>
     </Alert>
   )

@@ -786,3 +786,19 @@ def test_a_loopback_bind_is_an_allowed_app_origin() -> None:
     assert "http://localhost:8000" in s.app_origins
     v6 = Settings(mode="local", app={"bind_host": "::1", "port": 8000})
     assert "http://[::1]:8000" in v6.app_origins
+
+
+def test_a_store_url_the_run_launch_refuses_is_refused_at_startup() -> None:
+    with pytest.raises(ValueError, match="PYPSA_APP_STORE_APP_URL"):
+        Settings(**server_kwargs(store={"app_url": "http://[::1]:8000"}))
+
+
+def test_a_public_base_url_refuses_a_loopback_file_host() -> None:
+    """Compose's localhost fallback must not pass beside a public base URL."""
+    with pytest.raises(ValueError, match="PYPSA_APP_STORE_FILE_HOST_URL"):
+        Settings(
+            **server_kwargs(
+                app={"base_url": "https://pypsa.example.com"},
+                store={"file_host_url": "http://localhost:8001"},
+            )
+        )

@@ -149,6 +149,7 @@ def _commit_pulled(job_id: str, pulled: PulledProposal) -> None:
             uuid.UUID(document["project_id"]),
             body,
             caller_run_id=uuid.UUID(job_id),
+            acknowledge=True,
             site_held=pulled.site_held,
         )
         db.commit()

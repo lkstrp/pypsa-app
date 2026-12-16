@@ -7,6 +7,7 @@ response.
 
 from __future__ import annotations
 
+import contextlib
 import logging
 from typing import TYPE_CHECKING, NamedTuple
 
@@ -14,7 +15,7 @@ from starlette.concurrency import run_in_threadpool
 
 from pypsa_app.backend import jobs
 from pypsa_app.backend.database import new_session
-from pypsa_app.backend.errors import ForbiddenError, NotFoundError
+from pypsa_app.backend.errors import ForbiddenError, NotFoundError, UnavailableError
 from pypsa_app.backend.models import (
     BackendType,
     ComputeBackendRow,
@@ -25,7 +26,7 @@ from pypsa_app.backend.models import (
 from pypsa_app.backend.schemas.common import MessageResponse
 from pypsa_app.backend.services.access.policy import require
 from pypsa_app.backend.services.boards.rows import drop_board
-from pypsa_app.backend.services.runs.callback import send_pending
+from pypsa_app.backend.services.runs.callback import send_async, send_pending
 from pypsa_app.backend.services.runs.compute.resolve import resolve_backend
 from pypsa_app.backend.services.runs.status import TERMINAL_STATUSES, transition
 from pypsa_app.backend.services.runs.storage import delete_run_storage
@@ -74,20 +75,40 @@ async def stop_job(run_id: uuid.UUID, *, retired_local: bool = False) -> None:
         logger.warning("Backend cancel failed for run %s", run_id, exc_info=True)
 
 
-async def _best_effort_backend_delete(
-    run_id: uuid.UUID, target: _Target | None
-) -> None:
-    """Ask the run's compute backend to remove its job, swallowing any failure."""
+async def _backend_delete(run_id: uuid.UUID, target: _Target | None) -> None:
+    """Ask the run's compute backend to remove its job, a job already gone counting
+    as removed and a backend that no longer resolves being skipped, since no retry
+    could reach it.
+
+    Raises:
+        UnavailableError: The backend could not remove the job.
+    """
     if target is None:
         return
     try:
         backend = resolve_backend(target.backend)
+    except Exception:
+        logger.warning("No backend to delete run %s from", run_id, exc_info=True)
+        return
+    try:
         try:
             await backend.delete(str(run_id), target.workdir)
         finally:
             await backend.stop()
-    except Exception:
+    except NotFoundError:
+        logger.debug("No job to delete for run %s", run_id)
+    except Exception as exc:
         logger.warning("Backend delete failed for run %s", run_id, exc_info=True)
+        msg = "the compute backend could not remove the run's job, try again"
+        raise UnavailableError(msg) from exc
+
+
+async def _best_effort_backend_delete(
+    run_id: uuid.UUID, target: _Target | None
+) -> None:
+    """`_backend_delete`, swallowing a failure it already logged."""
+    with contextlib.suppress(UnavailableError):
+        await _backend_delete(run_id, target)
 
 
 class _Target(NamedTuple):
@@ -173,8 +194,10 @@ class _Settled(NamedTuple):
 
 
 def _settle_for_delete(db: Session, run: Run) -> _Settled:
-    """The DB half before the backend call: settle an active run CANCELLED and load
-    the backend and workdir.
+    """The DB half before the backend call: settle an active run CANCELLED, revoke
+    its store token and load the backend and workdir.
+
+    The token goes first, so a row kept for a retried delete grants no store writes.
     """
     callback = None
     if run.status not in TERMINAL_STATUSES:
@@ -182,6 +205,9 @@ def _settle_for_delete(db: Session, run: Run) -> _Settled:
         db.commit()
         if won is not None:
             callback = won.callback
+    if run.store_token_hash is not None:
+        run.store_token_hash = None
+        db.commit()
     if run.project is None or run.backend is None:
         return _Settled(None, callback)
     return _Settled(_Target(run.backend, str(project_dir(run.project))), callback)
@@ -197,7 +223,11 @@ def _remove_row(db: Session, run: Run) -> None:
 async def release_run(
     db: Session, run: Run, *, add_task: Callable[..., object]
 ) -> None:
-    """Settle an active run CANCELLED, queue its callback, remove its job and logs."""
+    """Settle an active run CANCELLED, queue its callback, remove its job and logs.
+
+    The job removal is best-effort: a project delete goes ahead whatever the backend
+    answers.
+    """
     settled = await run_in_threadpool(_settle_for_delete, db, run)
     schedule_callback(add_task, settled.callback)
     run_id = run.id
@@ -207,10 +237,26 @@ async def release_run(
 
 
 async def _delete_run(
-    db: Session, run: Run, *, add_task: Callable[..., object]
+    db: Session, run: Run, *, add_task: Callable[..., object], force: bool
 ) -> MessageResponse:
-    """`release_run`, then remove the row."""
-    await release_run(db, run, add_task=add_task)
+    """Settle the run, remove its job, logs and row.
+
+    When the backend cannot remove the job, the row and logs stay so a second delete
+    retries the stop, and the CANCELLED callback goes out before the error since the
+    response's background tasks never run. ``force`` removes the row regardless.
+    """
+    settled = await run_in_threadpool(_settle_for_delete, db, run)
+    run_id = run.id
+    try:
+        await _backend_delete(run_id, settled.target)
+    except UnavailableError:
+        if not force:
+            if settled.callback is not None:
+                await send_async(settled.callback)
+            raise
+        logger.warning("Removing run %s with its job left behind", run_id)
+    schedule_callback(add_task, settled.callback)
+    await run_in_threadpool(delete_run_storage, run_id)
     await run_in_threadpool(_remove_row, db, run)
     return MessageResponse(message="Run removed")
 
@@ -218,17 +264,21 @@ async def _delete_run(
 async def delete_run(
     db: Session, access: Access, run: Run, *, add_task: Callable[..., object]
 ) -> MessageResponse:
-    """`_delete_run` for an editor of the run's project."""
+    """`_delete_run` for an editor of the run's project, refused while the backend
+    cannot remove the job.
+    """
     require(access, ProjectRole.EDITOR)
-    return await _delete_run(db, run, add_task=add_task)
+    return await _delete_run(db, run, add_task=add_task, force=False)
 
 
 async def admin_delete_run(
     db: Session, admin: User, run: Run, *, add_task: Callable[..., object]
 ) -> MessageResponse:
-    """Delete any run on an admin's behalf; the route's access ladder audited it."""
+    """Delete any run on an admin's behalf, even when its backend cannot remove the
+    job; the route's access ladder audited it.
+    """
     run_id = run.id
-    response = await _delete_run(db, run, add_task=add_task)
+    response = await _delete_run(db, run, add_task=add_task, force=True)
     logger.info("Run deleted by admin: %s by %s", run_id, admin.username)
     return response
 

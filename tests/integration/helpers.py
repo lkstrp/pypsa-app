@@ -86,22 +86,21 @@ def list_project_files(
 def read_project_file(
     api: httpx.Client, project: dict[str, Any], path: str, *, as_: str = "text"
 ) -> httpx.Response:
-    """A project file's content: mint a signed link, then GET it on the file host.
+    """A project file's content: take the redirect's `Location`, then GET it.
 
-    The minted URL is absolute on a per-content subdomain of the file-host origin
+    The `Location` URL is absolute on a per-content subdomain of the file-host origin
     (`<label>.localhost:<port>`) and carries its own authority, so it is fetched
     without the api client's session. A `*.localhost` name is dialled as plain
     `localhost` with the minted Host header, as not every resolver maps subdomains.
     """
-    minted = api.post(
-        f"/api/v1/projects/{project['id']}/files/links",
-        json={"items": [{"path": path, "as": as_}]},
+    redirect = api.get(
+        f"/api/v1/projects/{project['id']}/files/{path}",
+        params={"as": as_},
+        follow_redirects=False,
     )
-    assert minted.status_code == 200, minted.text
-    (item,) = minted.json()["items"]
-    assert "url" in item, item
+    assert redirect.status_code == 307, redirect.text
 
-    parts = urlsplit(item["url"])
+    parts = urlsplit(redirect.headers["location"])
     host = parts.hostname or ""
     dial = parts._replace(
         netloc="localhost" + (f":{parts.port}" if parts.port else "")

@@ -28,7 +28,7 @@ The app's own settings are `PYPSA_APP_<DOMAIN>_<FIELD>`, plus `PYPSA_APP_MODE`. 
 
 | Variable | Description | Default | Mode | Editable |
 |----------|-------------|---------|------|----------|
-| `PYPSA_APP_STORE_FILE_HOST_URL` | Public URL of the file host, which serves project files from its own site. Subdomains of its host carry one piece of content each. Required in server mode, where it must be https (http only for a loopback host) and sit on another registrable domain than PYPSA_APP_APP_BASE_URL. | - | both | boot |
+| `PYPSA_APP_STORE_FILE_HOST_URL` | Public URL of the file host, which serves project files from its own site. Subdomains of its host carry one piece of content each. Required in server mode, where it must be https (http only for a loopback host) and sit on another registrable domain than PYPSA_APP_APP_BASE_URL. A public PYPSA_APP_APP_BASE_URL needs its own PYPSA_APP_STORE_FILE_HOST_URL, since a loopback one is refused. | - | both | boot |
 | `PYPSA_APP_STORE_FILE_HOST_PORT` | Port the file host listens on inside the api process. Defaults to 8001 in server mode and to the app port plus one in local mode. | - | both | boot |
 | `PYPSA_APP_STORE_FILE_HOST_KEYS` | Link signing keys as a JSON list of {kid, secret} objects. The first key signs, all of them verify, so a rotation lists the new key first. Required in server mode, where each secret needs at least 32 characters and may not be a placeholder: generate one with python -c 'import secrets; print(secrets.token_urlsafe(32))'. Local mode without keys signs with a random key per process. | - | both | boot |
 | `PYPSA_APP_STORE_FILE_LINK_INLINE_TTL` | Lifetime in seconds of inline and text file links | `300` | both | restart |

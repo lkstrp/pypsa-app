@@ -1,4 +1,4 @@
-"""Minting file links: resolution, errors, the batch endpoint and the 307."""
+"""Minting file links: resolution, errors and the 307 of the file route."""
 
 from __future__ import annotations
 
@@ -16,19 +16,26 @@ from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
 import pytest
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
 
 from pypsa_app.backend.api.deps import Authorized
+from pypsa_app.backend.api.no_store import NO_STORE, NoStoreMiddleware
 from pypsa_app.backend.api.routes.project_files import router
 from pypsa_app.backend.errors import BlobCorruptError, ErrorCode
 from pypsa_app.backend.filehost import manifests
-from pypsa_app.backend.filehost.tokens import verify, window_exp
+from pypsa_app.backend.filehost.tokens import (
+    BlobSource,
+    WorkdirRef,
+    verify,
+    window_end,
+    window_exp,
+)
 from pypsa_app.backend.models import RunStatus, SnapshotEntryKind, StoreSnapshotEntry
-from pypsa_app.backend.schemas.project_files import LinkError, LinkRequest, LinkResult
 from pypsa_app.backend.services.projects import file_links
 from pypsa_app.backend.services.projects import publish as hub
-from pypsa_app.backend.services.projects.file_links import mint
+from pypsa_app.backend.services.projects.file_links import mint_url
 from pypsa_app.backend.settings import FileHostKey, current
 from pypsa_app.backend.workdir import tree
 from pypsa_app.backend.workdir.paths import content_store, project_dir, store_dir
@@ -40,7 +47,7 @@ from tests.support.file_links import (
     add_snapshot,
     file_host_client,
     follow,
-    post_links,
+    get_link,
 )
 from tests.support.hubstore import hub_bucket
 from tests.support.settings import settings_override
@@ -50,7 +57,6 @@ from tests.support.workdir import add_live_run, put_file
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
-    from fastapi import FastAPI
     from sqlalchemy.orm import Session
 
     from pypsa_app.backend.models import Project
@@ -97,8 +103,15 @@ def rewrite(project: Project, path: str, data: bytes) -> None:
     put_file(project, path, data)
 
 
-def one(app: FastAPI, project: Project, **item: Any) -> dict[str, Any]:
-    (out,) = post_links(app, project, item)
+def one(
+    app: FastAPI, project: Project, path: str, at: str = "", **extra: str
+) -> dict[str, Any]:
+    """The link of `path`, with the `digest` and `size` its claims carry."""
+    out = get_link(app, project, path, at, extra.get("as", "download"))
+    if "claims" in out:
+        source = out["claims"].source
+        digest = source.digest if isinstance(source, (BlobSource, WorkdirRef)) else None
+        out |= {"digest": digest, "size": source.size}
     return out
 
 
@@ -158,8 +171,11 @@ def test_local_mode_run_at_gives_the_current_disk(local) -> None:
     out = one(app, project, path="log.txt", at=f"run:{run.id}")
 
     assert out["size"] == 3
-    assert "digest" in out
-    assert out["source"] == "current"
+    assert isinstance(out["claims"].source, WorkdirRef)
+    assert (
+        follow(file_host_client(app.state.file_host_origin), out["url"]).content
+        == b"now"
+    )
 
 
 def test_local_mode_has_no_versions(local) -> None:
@@ -343,24 +359,23 @@ def test_a_zip_walk_runs_off_the_event_loop_and_never_uses_the_session_there(
     assert threads == [False]
 
 
-def test_a_missing_file_is_404_per_item_and_the_batch_continues(local) -> None:
+def test_a_missing_file_answers_the_plain_api_error(local) -> None:
     _db, project, app = local
-    put_file(project, "a.txt")
 
-    gone, fine = post_links(app, project, {"path": "nope.txt"}, {"path": "a.txt"})
+    out = one(app, project, path="nope.txt")
 
-    assert (gone["status"], gone["path"]) == (404, "nope.txt")
-    assert fine["url"]
+    assert out["status"] == 404
+    assert "detail" in out
 
 
-def test_the_batch_is_capped_at_200(local) -> None:
+def test_the_batch_route_is_gone(local) -> None:
     _db, project, app = local
+
     res = TestClient(app).post(
-        f"/projects/{project.id}/files/links",
-        json={"items": [{"path": "a"}] * 201},
+        f"/projects/{project.id}/files/links", json={"items": [{"path": "a"}]}
     )
 
-    assert res.status_code == 422
+    assert res.status_code == 405
 
 
 def test_a_strangers_private_project_is_404(local) -> None:
@@ -368,9 +383,7 @@ def test_a_strangers_private_project_is_404(local) -> None:
     other = add_project(db, add_user(db))
     authenticate_as(app, add_user(db))
 
-    res = TestClient(app).post(
-        f"/projects/{other.id}/files/links", json={"items": [{"path": "a"}]}
-    )
+    res = TestClient(app).get(f"/projects/{other.id}/files/a", follow_redirects=False)
 
     assert res.status_code == 404
 
@@ -385,7 +398,7 @@ def test_a_viewer_may_mint(local) -> None:
     assert one(app, project, path="a.txt")["url"]
 
 
-def test_the_redirect_is_a_307_with_no_store(local) -> None:
+def test_the_redirect_is_a_307_to_the_file_host(local) -> None:
     _db, project, app = local
     put_file(project, "a b.txt", b"hello")
 
@@ -396,8 +409,114 @@ def test_the_redirect_is_a_307_with_no_store(local) -> None:
     )
 
     assert res.status_code == 307
-    assert res.headers["cache-control"] == "no-store"
     assert urlsplit(res.headers["location"]).path.endswith("/a%20b.txt")
+    assert urlsplit(res.headers["location"]).netloc != "testserver"
+
+
+def _redirect_at(
+    app: FastAPI,
+    monkeypatch: pytest.MonkeyPatch,
+    project: Project,
+    now: float,
+    **q,
+):
+    monkeypatch.setattr(time, "time", lambda: now)
+    return TestClient(app).get(
+        f"/projects/{project.id}/files/results/small.csv",
+        params=q,
+        follow_redirects=False,
+    )
+
+
+def test_a_version_redirect_is_cacheable_to_the_end_of_the_window(
+    hubenv, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _db, project, app = hubenv
+    half = current().store.file_link_download_ttl // 2
+    start = (int(NOW) // half + 1) * half
+
+    first = _redirect_at(app, monkeypatch, project, start + 0.0, at="v1")
+    last = _redirect_at(app, monkeypatch, project, start + half - 1.0, at="v1")
+
+    assert first.headers["x-file-source"] == "version"
+    assert first.headers["cache-control"] == f"private, max-age={half}"
+    assert last.headers["cache-control"] == "private, max-age=1"
+
+
+def test_the_inline_version_redirect_counts_to_its_own_window(
+    hubenv, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _db, project, app = hubenv
+    half = current().store.file_link_inline_ttl // 2
+    start = (int(NOW) // half + 1) * half
+
+    res = _redirect_at(
+        app, monkeypatch, project, start + 0.0, at="v1", **{"as": "inline"}
+    )
+
+    assert res.headers["cache-control"] == f"private, max-age={half}"
+
+
+def test_a_current_file_redirect_stays_no_store(local) -> None:
+    _db, project, app = local
+    put_file(project, "a.txt")
+    # The no-store default is the api middleware's, so mount the route under it.
+    outer = FastAPI()
+    outer.add_middleware(NoStoreMiddleware)
+    outer.mount("/api", app)
+
+    res = TestClient(outer).get(
+        f"/api/projects/{project.id}/files/a.txt", follow_redirects=False
+    )
+
+    assert res.status_code == 307
+    assert res.headers["x-file-source"] == "current"
+    assert res.headers["cache-control"] == NO_STORE
+
+
+@pytest.mark.parametrize(
+    ("path", "query", "status"),
+    [("nope.txt", {}, 404), ("a.txt", {"at": "x"}, 422)],
+)
+def test_an_error_stays_uncached(
+    local, path: str, query: dict[str, str], status: int
+) -> None:
+    _db, project, app = local
+    put_file(project, "a.txt")
+
+    # The no-store default is the api middleware's, so mount the route under it.
+    outer = FastAPI()
+    outer.add_middleware(NoStoreMiddleware)
+    outer.mount("/api", app)
+
+    res = TestClient(outer).get(
+        f"/api/projects/{project.id}/files/{path}",
+        params=query,
+        follow_redirects=False,
+    )
+
+    assert res.status_code == status
+    assert res.headers["cache-control"] == NO_STORE
+
+
+def test_the_redirect_names_the_source_of_a_current_and_a_run_file(local) -> None:
+    db, project, app = local
+    put_file(project, "log.txt", b"now")
+    run = add_run(db, project)
+    client = TestClient(app)
+
+    current = client.get(
+        f"/projects/{project.id}/files/log.txt", follow_redirects=False
+    )
+    at_run = client.get(
+        f"/projects/{project.id}/files/log.txt",
+        params={"at": f"run:{run.id}"},
+        follow_redirects=False,
+    )
+
+    assert current.headers["x-file-source"] == "current"
+    assert at_run.status_code == 307
+    assert at_run.headers["x-file-source"] == "current"
 
 
 def test_the_redirect_raises_an_error_item_as_its_error(local) -> None:
@@ -423,9 +542,9 @@ def test_the_redirect_refuses_a_bad_at(local) -> None:
     assert res.status_code == 422
 
 
-async def _mint(db, project, paths, now) -> list[LinkResult | LinkError]:
+async def _mint(db, project, now, path="a.txt", as_="download"):
     auth = Authorized(model=project, user=None, access=None)  # type: ignore[arg-type]
-    return await mint(db, auth, paths, origin=ORIGIN, now=now)
+    return await mint_url(db, auth, path, at="", as_=as_, origin=ORIGIN, now=now)
 
 
 async def test_two_mints_in_a_window_are_equal_and_the_next_window_differs(
@@ -436,30 +555,32 @@ async def test_two_mints_in_a_window_are_equal_and_the_next_window_differs(
     ttl = current().store.file_link_inline_ttl
     half = ttl // 2
     start = (int(NOW) // half + 1) * half
-    item = [LinkRequest(path="a.txt", **{"as": "inline"})]
 
-    (a,) = await _mint(db, project, item, start + 1.0)
-    (b,) = await _mint(db, project, item, start + half - 1.0)
-    (c,) = await _mint(db, project, item, start + half + 1.0)
+    a = await _mint(db, project, start + 1.0, as_="inline")
+    b = await _mint(db, project, start + half - 1.0, as_="inline")
+    c = await _mint(db, project, start + half + 1.0, as_="inline")
 
-    assert isinstance(a, LinkResult)
     assert a.url == b.url
     assert a.url != c.url
-    assert int(a.expires_at.timestamp()) == window_exp(start + 1.0, ttl)
+    assert a.window_end == start + half == window_end(start + 1.0, ttl)
+    token = urlsplit(a.url).path.split("/")[1]
+    assert verify(token, current().file_host_keyring, NOW).exp == window_exp(
+        start + 1.0, ttl
+    )
 
 
 async def test_download_links_live_longer_than_inline(local) -> None:
     db, project, _app = local
     put_file(project, "a.txt")
+    ring = current().file_host_keyring
 
-    (inline,) = await _mint(
-        db, project, [LinkRequest(path="a.txt", **{"as": "text"})], NOW
-    )
-    (down,) = await _mint(db, project, [LinkRequest(path="a.txt")], NOW)
+    def exp(link) -> int:
+        return verify(urlsplit(link.url).path.split("/")[1], ring, NOW).exp
 
-    assert isinstance(inline, LinkResult)
-    assert isinstance(down, LinkResult)
-    assert down.expires_at > inline.expires_at
+    inline = await _mint(db, project, NOW, as_="text")
+    down = await _mint(db, project, NOW)
+
+    assert exp(down) > exp(inline)
 
 
 async def test_an_old_plus_new_keyring_verifies_both(local) -> None:
@@ -468,13 +589,12 @@ async def test_an_old_plus_new_keyring_verifies_both(local) -> None:
     old = FileHostKey(kid="old", secret=SecretStr("o" * 32))
     new = FileHostKey(kid="new", secret=SecretStr("n" * 32))
     settings_override(store={"file_host_keys": [old]})
-    (before,) = await _mint(db, project, [LinkRequest(path="a.txt")], NOW)
+    before = await _mint(db, project, NOW)
     settings_override(store={"file_host_keys": [new, old]})
-    (after,) = await _mint(db, project, [LinkRequest(path="a.txt")], NOW)
+    after = await _mint(db, project, NOW)
 
     ring = current().file_host_keyring
     for res in (before, after):
-        assert isinstance(res, LinkResult)
         token = urlsplit(res.url).path.split("/")[1]
         assert verify(token, ring, NOW).filename == "a.txt"
     assert urlsplit(before.url).path.split("/")[1].startswith("old.")
@@ -504,7 +624,11 @@ def test_a_version_gives_the_snapshots_bytes_after_the_disk_changed(hubenv) -> N
     assert cur["digest"] is None
     assert v1["digest"] == hashlib.sha256(b"abc").hexdigest()
     assert v1["size"] == 3
-    assert (cur["source"], v1["source"]) == ("current", "version")
+    host = file_host_client(app.state.file_host_origin)
+    assert isinstance(cur["claims"].source, WorkdirRef)
+    assert follow(host, cur["url"]).content == b"changed!"
+    assert isinstance(v1["claims"].source, BlobSource)
+    assert follow(host, v1["url"]).content == b"abc"
 
 
 def test_a_version_that_does_not_exist_is_404(hubenv) -> None:
@@ -569,7 +693,8 @@ def test_a_live_run_gives_current_and_a_path_off_the_hub_is_409(hubenv) -> None:
     off = one(app, project, path="results/not-yet.csv", at=f"run:{run.id}")
 
     assert here["size"] == 3
-    assert here["source"] == "current"
+    host = file_host_client(app.state.file_host_origin)
+    assert follow(host, here["url"]).content == b"abc"
     assert off["status"] == 409
     assert off["run_id"] == str(run.id)
 
@@ -595,12 +720,11 @@ def test_corrupt_bucket_bytes_at_materialise_are_blob_corrupt(
     assert (out["status"], out["code"]) == (502, ErrorCode.BLOB_CORRUPT)
 
 
-def test_a_batch_loads_the_walk_state_once_and_off_the_event_loop(
+def test_a_link_loads_the_walk_state_once_and_off_the_event_loop(
     local, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _db, project, app = local
-    for name in ("a", "b", "c"):
-        put_file(project, f"out/{name}.csv", b"abc")
+    put_file(project, "out/a.csv", b"abc")
     real = file_links.load_state
     calls: list[bool] = []
 
@@ -614,9 +738,9 @@ def test_a_batch_loads_the_walk_state_once_and_off_the_event_loop(
 
     monkeypatch.setattr(file_links, "load_state", spy)
 
-    out = post_links(app, project, *({"path": f"out/{n}.csv"} for n in "abc"))
+    out = one(app, project, path="out/a.csv")
 
-    assert [o["size"] for o in out] == [3, 3, 3]
+    assert out["size"] == 3
     assert calls == [False]
 
 
@@ -661,12 +785,11 @@ def test_a_finished_run_with_a_pending_proposal_gives_the_current_disk(hubenv) -
     assert out["size"] == 3
 
 
-def test_a_file_vanishing_before_its_stat_is_404_for_that_item(
+def test_a_file_vanishing_before_its_stat_is_404(
     local, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _db, project, app = local
     put_file(project, "out/gone.csv", b"abc")
-    put_file(project, "out/kept.csv", b"abc")
     real = file_links._tier_blob_digest
 
     def vanish(target: Path) -> str | None:
@@ -676,12 +799,7 @@ def test_a_file_vanishing_before_its_stat_is_404_for_that_item(
 
     monkeypatch.setattr(file_links, "_tier_blob_digest", vanish)
 
-    gone, kept = post_links(
-        app, project, {"path": "out/gone.csv"}, {"path": "out/kept.csv"}
-    )
-
-    assert gone["status"] == 404
-    assert kept["size"] == 3
+    assert one(app, project, path="out/gone.csv")["status"] == 404
 
 
 def test_a_zip_works_when_the_project_root_is_reached_through_a_symlink(
@@ -864,7 +982,7 @@ def test_the_zip_manifest_outlives_its_url_at_ttl_1(local) -> None:
     assert expires_at - mono_before >= claims.exp - before
 
 
-def test_a_bucket_error_on_a_current_zip_is_an_item_error(
+def test_a_bucket_error_on_a_current_zip_is_a_503(
     hubenv, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from botocore.exceptions import ClientError
@@ -882,44 +1000,9 @@ def test_a_bucket_error_on_a_current_zip_is_an_item_error(
 
     monkeypatch.setattr(store.bucket, "head_blob", unavailable)
 
-    zip_out, small_out = post_links(
-        app,
-        project,
-        {"path": "results", "as": "zip"},
-        {"path": "results/small.csv"},
-    )
+    out = one(app, project, path="results", **{"as": "zip"})
 
-    assert zip_out.get("status") == 503, zip_out
-    assert "url" in small_out, small_out
-
-
-def test_zips_sharing_a_cold_blob_head_it_once_per_batch(
-    hubenv, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    _db, project, app = hubenv
-    digest = hashlib.sha256(BIG).hexdigest()
-    store = content_store()
-    local_obj = store.local.root.joinpath("objects", digest[:2], digest)
-    if local_obj.exists():
-        local_obj.unlink()
-    heads: list[str] = []
-    real = store.bucket.head_blob
-
-    def counted(d: str) -> int | None:
-        heads.append(d)
-        return real(d)
-
-    monkeypatch.setattr(store.bucket, "head_blob", counted)
-
-    outs = post_links(
-        app,
-        project,
-        {"path": "results", "as": "zip"},
-        {"path": "results", "as": "zip", "at": "v1"},
-    )
-
-    assert all("url" in o for o in outs), outs
-    assert heads == [digest]
+    assert out["status"] == 503, out
 
 
 def test_the_presence_heads_of_distinct_blobs_run_concurrently(

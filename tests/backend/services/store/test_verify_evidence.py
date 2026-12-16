@@ -267,6 +267,7 @@ def _propose(
         run.project_id,
         body,
         caller_run_id=run.id if caller else None,
+        acknowledge=caller,
     )
     db.commit()
 
@@ -375,7 +376,14 @@ def test_a_row_under_a_held_path_does_not_count_as_present(
             SnapshotFile(path="keep.txt", hash=_put(store, b"k"), size=1),
         ],
     )
-    commit_proposal(db, DiskTier(store), run.project_id, body, caller_run_id=run.id)
+    commit_proposal(
+        db,
+        DiskTier(store),
+        run.project_id,
+        body,
+        caller_run_id=run.id,
+        acknowledge=True,
+    )
     db.commit()
 
     assert SOLVED not in current_files(db, project.id)
@@ -404,7 +412,14 @@ def test_a_declared_link_to_a_delivered_network_counts_as_present(
         ],
         entries=[SnapshotEntry(path=SOLVED, kind="link", target="actual.nc")],
     )
-    commit_proposal(db, DiskTier(store), run.project_id, body, caller_run_id=run.id)
+    commit_proposal(
+        db,
+        DiskTier(store),
+        run.project_id,
+        body,
+        caller_run_id=run.id,
+        acknowledge=True,
+    )
     db.commit()
 
     assert [e["present"] for e in _evidence(db, run)] == [True]
@@ -430,7 +445,12 @@ def test_a_no_change_retry_keeps_the_first_evidence(
             held=held,
         )
         published = commit_proposal(
-            db, DiskTier(store), run.project_id, body, caller_run_id=run_id
+            db,
+            DiskTier(store),
+            run.project_id,
+            body,
+            caller_run_id=run_id,
+            acknowledge=run_id is not None,
         )
         db.commit()
         return published.written
@@ -464,7 +484,12 @@ def test_a_live_run_snapshot_after_a_no_change_ack_replaces_the_evidence(
             files=files,
         )
         published = commit_proposal(
-            db, DiskTier(store), run.project_id, body, caller_run_id=run_id
+            db,
+            DiskTier(store),
+            run.project_id,
+            body,
+            caller_run_id=run_id,
+            acknowledge=run_id is not None,
         )
         db.commit()
         return published.written
@@ -540,7 +565,12 @@ def test_a_new_no_change_ack_against_a_newer_version_rebinds_the_evidence(
             files=files,
         )
         published = commit_proposal(
-            db, DiskTier(store), run.project_id, body, caller_run_id=run_id
+            db,
+            DiskTier(store),
+            run.project_id,
+            body,
+            caller_run_id=run_id,
+            acknowledge=run_id is not None,
         )
         db.commit()
         return published

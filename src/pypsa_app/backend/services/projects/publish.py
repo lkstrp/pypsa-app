@@ -216,6 +216,8 @@ class HubStore:
                 self._project_id,
                 body,
                 caller_run_id=None,
+                # The hub publishes its own run's tree, so it acknowledges it.
+                acknowledge=True,
                 site_held={
                     f.hash: f.size for f in body.files if _under(f.path, self._held)
                 },

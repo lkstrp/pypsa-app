@@ -1,4 +1,4 @@
-"""A project's files at a point in time: listing, batch links and a redirect."""
+"""A project's files at a point in time: a listing and the redirect to a file."""
 
 import time
 from typing import Annotated
@@ -10,14 +10,9 @@ from sqlalchemy.orm import Session
 from pypsa_app.backend.api.deps import Authorized, get_db, require_project
 from pypsa_app.backend.filehost.tokens import LinkAs
 from pypsa_app.backend.models import Project
-from pypsa_app.backend.schemas.project_files import (
-    LinksRequest,
-    LinksResponse,
-    ProjectFilesListing,
-)
+from pypsa_app.backend.schemas.project_files import ProjectFilesListing
 from pypsa_app.backend.services.projects.file_links import (
     list_files,
-    mint_links,
     mint_url,
 )
 
@@ -37,23 +32,6 @@ async def list_project_files(
     return await list_files(db, auth, path, at)
 
 
-@router.post("/{project_id}/files/links")
-async def create_file_links(
-    request: Request,
-    body: LinksRequest,
-    auth: Annotated[Authorized[Project], Depends(require_project)],
-    db: Annotated[Session, Depends(get_db)],
-) -> LinksResponse:
-    """A short-lived file-host URL per item, or its error, in order."""
-    return await mint_links(
-        db,
-        auth,
-        body.items,
-        origin=request.app.state.file_host_origin,
-        now=time.time(),
-    )
-
-
 @router.get("/{project_id}/files/{path:path}", status_code=307)
 async def redirect_to_file(
     request: Request,
@@ -64,13 +42,19 @@ async def redirect_to_file(
     as_: Annotated[LinkAs, Query(alias="as")] = "download",
 ) -> RedirectResponse:
     """Redirect to the file's URL on the file host."""
-    url = await mint_url(
+    now = time.time()
+    link = await mint_url(
         db,
         auth,
         path,
         at=at,
         as_=as_,
         origin=request.app.state.file_host_origin,
-        now=time.time(),
+        now=now,
     )
-    return RedirectResponse(url, status_code=307, headers={"Cache-Control": "no-store"})
+    headers: dict[str, str] = {"X-File-Source": link.source}
+    if link.source == "version":
+        # A current file's URL pins its stat, so only a stored version is cacheable.
+        max_age = max(0, link.window_end - int(now))
+        headers["Cache-Control"] = f"private, max-age={max_age}"
+    return RedirectResponse(link.url, status_code=307, headers=headers)

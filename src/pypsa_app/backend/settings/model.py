@@ -45,6 +45,7 @@ from pypsa_app.backend.settings.networks import NetworksSettings
 from pypsa_app.backend.settings.renamed import renamed_env_problem
 from pypsa_app.backend.settings.runs import RunsSettings
 from pypsa_app.backend.settings.store import StoreSettings
+from runner.models import is_store_host
 
 logger = logging.getLogger(__name__)
 
@@ -557,6 +558,7 @@ class Settings(BaseSettings):
                 self._derive("store.file_host_port", self.app.port + 1)
             return self
         self._check_server_file_host()
+        self._check_store_host()
         if self.store.file_host_port is None:
             self._derive("store.file_host_port", FILE_HOST_DEFAULT_PORT)
         return self
@@ -576,6 +578,17 @@ class Settings(BaseSettings):
                 "localhost; set it to a URL that reaches the bind"
             )
             raise ValueError(msg)
+
+    def _check_store_host(self) -> None:
+        """Refuse a store host the run launch would reject at the first run."""
+        if not self.store_bucket_enabled or is_store_host(self.store_host):
+            return
+        name = "store.app_url" if self.store.app_url else "app.base_url"
+        msg = (
+            f"{env_var(name)} must be a host[:port] URL the store plugin can "
+            f"reach, got host {self.store_host!r}; use a hostname or an IPv4 address"
+        )
+        raise ValueError(msg)
 
     def _check_server_file_host(self) -> None:
         store = self.store
@@ -616,6 +629,14 @@ class Settings(BaseSettings):
             raise ValueError(msg)
         if is_loopback_host(app_host) and is_loopback_host(file_host):
             return
+        if is_loopback_host(file_host) and not is_loopback_host(app_host):
+            msg = (
+                f"{env_var('store.file_host_url')} is required for a public "
+                f"deployment: its host {file_host!r} is loopback, which the "
+                f"browser can not reach beside {env_var('app.base_url')} host "
+                f"{app_host!r}"
+            )
+            raise ValueError(msg)
         if file_host == app_host or site_of(file_host) == site_of(app_host):
             msg = (
                 f"{env_var('store.file_host_url')} host {file_host!r} must be on "

@@ -15,7 +15,7 @@ from pypsa_app.backend.api.routes.runs import router as runs_router
 from pypsa_app.backend.models import RunStatus
 from pypsa_app.backend.workdir.paths import project_dir
 from runner.plugin.pypsa_app_snapshot.walk import save_state
-from tests.support.file_links import add_snapshot, file_host_client, follow, post_links
+from tests.support.file_links import add_snapshot, file_host_client, follow, get_link
 from tests.support.settings import settings_override
 from tests.support.users import (
     add_project,
@@ -228,7 +228,7 @@ def test_the_listing_the_links_and_the_redirect_do_not_shadow_each_other(local) 
     base = f"/projects/{project.id}/files"
 
     assert client.get(base).json()["entries"][0]["path"] == "files"
-    assert client.post(f"{base}/links", json={"items": []}).json() == {"items": []}
+    assert client.post(f"{base}/links", json={"items": []}).status_code == 405
     redirect = client.get(f"{base}/files/links", follow_redirects=False)
     assert redirect.status_code == 307
 
@@ -281,12 +281,8 @@ def test_a_listed_image_opens_inline_and_other_files_download(local) -> None:
     put_file(project, "figures/plot.svg", b"<svg><script>x</script></svg>")
     client = file_host_client()
 
-    inline, svg = post_links(
-        app,
-        project,
-        {"path": "figures/plot.png", "as": "inline"},
-        {"path": "figures/plot.svg", "as": "download"},
-    )
+    inline = get_link(app, project, "figures/plot.png", as_="inline")
+    svg = get_link(app, project, "figures/plot.svg", as_="download")
     image = follow(client, inline["url"])
     drawing = follow(client, svg["url"])
 
@@ -300,6 +296,6 @@ def test_a_listed_image_opens_inline_and_other_files_download(local) -> None:
 def test_a_link_to_a_path_outside_the_workdir_is_refused(local) -> None:
     _db, project, app = local
 
-    (out,) = post_links(app, project, {"path": "../../secret.png", "as": "inline"})
+    out = get_link(app, project, "../../secret.png", as_="inline")
 
     assert out["status"] == 403

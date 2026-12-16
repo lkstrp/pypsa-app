@@ -5848,169 +5848,6 @@
     ],
     "type": "string"
    },
-   "LinkError": {
-    "properties": {
-     "code": {
-      "anyOf": [
-       {
-        "type": "string"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "title": "Code"
-     },
-     "detail": {
-      "title": "Detail",
-      "type": "string"
-     },
-     "path": {
-      "title": "Path",
-      "type": "string"
-     },
-     "run_id": {
-      "anyOf": [
-       {
-        "type": "string"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "title": "Run Id"
-     },
-     "status": {
-      "title": "Status",
-      "type": "integer"
-     }
-    },
-    "required": [
-     "path",
-     "status",
-     "detail"
-    ],
-    "title": "LinkError",
-    "type": "object"
-   },
-   "LinkRequest": {
-    "properties": {
-     "as": {
-      "default": "download",
-      "enum": [
-       "download",
-       "inline",
-       "text",
-       "zip"
-      ],
-      "title": "As",
-      "type": "string"
-     },
-     "at": {
-      "default": "",
-      "description": "\"\" for the current state, \"v<N>\" for a version, \"run:<id>\" for the version a run produced where one is kept, else the current files (see `source` on the answer)",
-      "title": "At",
-      "type": "string"
-     },
-     "path": {
-      "description": "Project-relative path",
-      "maxLength": 1024,
-      "title": "Path",
-      "type": "string"
-     }
-    },
-    "required": [
-     "path"
-    ],
-    "title": "LinkRequest",
-    "type": "object"
-   },
-   "LinkResult": {
-    "properties": {
-     "digest": {
-      "anyOf": [
-       {
-        "type": "string"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "title": "Digest"
-     },
-     "expires_at": {
-      "format": "date-time",
-      "title": "Expires At",
-      "type": "string"
-     },
-     "size": {
-      "title": "Size",
-      "type": "integer"
-     },
-     "source": {
-      "description": "\"version\" when a kept version answered `at`, \"current\" when the current files did, as for a run with no snapshot (live, pending, or local mode)",
-      "enum": [
-       "current",
-       "version"
-      ],
-      "title": "Source",
-      "type": "string"
-     },
-     "url": {
-      "title": "Url",
-      "type": "string"
-     }
-    },
-    "required": [
-     "url",
-     "expires_at",
-     "digest",
-     "size",
-     "source"
-    ],
-    "title": "LinkResult",
-    "type": "object"
-   },
-   "LinksRequest": {
-    "properties": {
-     "items": {
-      "items": {
-       "$ref": "#/components/schemas/LinkRequest"
-      },
-      "maxItems": 200,
-      "title": "Items",
-      "type": "array"
-     }
-    },
-    "required": [
-     "items"
-    ],
-    "title": "LinksRequest",
-    "type": "object"
-   },
-   "LinksResponse": {
-    "properties": {
-     "items": {
-      "items": {
-       "anyOf": [
-        {
-         "$ref": "#/components/schemas/LinkResult"
-        },
-        {
-         "$ref": "#/components/schemas/LinkError"
-        }
-       ]
-      },
-      "title": "Items",
-      "type": "array"
-     }
-    },
-    "required": [
-     "items"
-    ],
-    "title": "LinksResponse",
-    "type": "object"
-   },
    "ListMeta": {
     "description": "List endpoint metadata: pagination offsets and counts.",
     "properties": {
@@ -13844,10 +13681,6 @@
       "title": "Feedback Enabled",
       "type": "boolean"
      },
-     "file_host_origin": {
-      "title": "File Host Origin",
-      "type": "string"
-     },
      "instance_settings": {
       "anyOf": [
        {
@@ -13922,7 +13755,6 @@
      "version",
      "pypsa_version",
      "mode",
-     "file_host_origin",
      "currency",
      "auth_enabled",
      "runs_enabled",
@@ -18045,62 +17877,6 @@
     ]
    }
   },
-  "/api/v1/projects/{project_id}/files/links": {
-   "post": {
-    "description": "A short-lived file-host URL per item, or its error, in order.",
-    "operationId": "create_file_links_api_v1_projects__project_id__files_links_post",
-    "parameters": [
-     {
-      "description": "Project UUID",
-      "in": "path",
-      "name": "project_id",
-      "required": true,
-      "schema": {
-       "description": "Project UUID",
-       "format": "uuid",
-       "title": "Project Id",
-       "type": "string"
-      }
-     }
-    ],
-    "requestBody": {
-     "content": {
-      "application/json": {
-       "schema": {
-        "$ref": "#/components/schemas/LinksRequest"
-       }
-      }
-     },
-     "required": true
-    },
-    "responses": {
-     "200": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/LinksResponse"
-        }
-       }
-      },
-      "description": "Successful Response"
-     },
-     "422": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/HTTPValidationError"
-        }
-       }
-      },
-      "description": "Validation Error"
-     }
-    },
-    "summary": "Create File Links",
-    "tags": [
-     "projects"
-    ]
-   }
-  },
   "/api/v1/projects/{project_id}/files/{path}": {
    "get": {
     "description": "Redirect to the file's URL on the file host.",
@@ -19965,7 +19741,7 @@
   },
   "/api/v1/runs/{run_id}": {
    "delete": {
-    "description": "Delete a run: settle it CANCELLED if still active, then remove the row.\n\nA run settled here sends its completion callback (status ``CANCELLED``) after the\nresponse, so the row may already be gone when the listener receives it.",
+    "description": "Delete a run: settle it CANCELLED if still active, then remove the row.\n\nA run settled here sends its completion callback (status ``CANCELLED``) after the\nresponse, so the row may already be gone when the listener receives it. A 503\nleaves the row in place when the backend could not remove the job, so the\ndelete can be retried.",
     "operationId": "delete_run_api_v1_runs__run_id__delete",
     "parameters": [
      {
