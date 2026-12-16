@@ -1,8 +1,9 @@
 /**
  * The chat-history popover, mounted through the panel that owns its trigger and session choice.
  */
-import { screen, waitFor, within } from "@testing-library/react"
+import { act, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
+import { useEffect, useState } from "react"
 import { beforeEach, afterEach, describe, expect, it, vi } from "vitest"
 import { DEFAULT_FRAME, useLayoutStore } from "@/workspace"
 import { useActiveSessions } from "./sessions"
@@ -10,6 +11,7 @@ import { LIST_META, VERSION, renderApp, stubFetch, type FetchStub } from "@/test
 import { ScriptedEventSource } from "@/test/scripted-event-source"
 import type { components } from "@/lib/api/schema"
 import ProjectAssistantPanel from "./ProjectAssistantPanel"
+import { ChatHistoryPopover, type ChatHistorySession } from "./ChatHistoryPopover"
 
 const ALPHA = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
 const BETA = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"
@@ -214,5 +216,113 @@ describe("ChatHistoryPopover", () => {
 
     await openHistory()
     expect(await screen.findByText("No chats yet")).toBeInTheDocument()
+  })
+})
+
+describe("ChatHistoryPopover highlight", () => {
+  const S1 = session("s1", "Grid capacity")
+  const S2 = session("s2", "Cost curve")
+  const S3 = session("s3", "Cost model")
+  const THREE = [S1, S2, S3]
+
+  /** The Host's sessions setter, so a test can swap in a new array as a refetch would. */
+  let setSessions: (sessions: ChatHistorySession[]) => void = () => {}
+  let onSelect = vi.fn()
+
+  function Host() {
+    const [sessions, set] = useState<ChatHistorySession[]>(THREE)
+    useEffect(() => {
+      setSessions = set
+    }, [])
+    return (
+      <ChatHistoryPopover
+        sessions={sessions}
+        activeId="s1"
+        title="Grid capacity"
+        canEdit
+        onSelect={onSelect}
+      />
+    )
+  }
+
+  const openPopover = async () => {
+    renderApp(<Host />, { stub: http })
+    await userEvent.click(screen.getByText("Grid capacity"))
+    return screen.findByRole("textbox", { name: "Search chats" })
+  }
+
+  const swap = (sessions: ChatHistorySession[]) => act(() => setSessions(sessions))
+
+  beforeEach(() => {
+    onSelect = vi.fn()
+  })
+
+  it("highlights the active chat on open", async () => {
+    const search = await openPopover()
+    expect(search).toHaveAttribute("aria-activedescendant", "chat-history-option-s1")
+  })
+
+  it("highlights the active chat when the search matches it", async () => {
+    const search = await openPopover()
+    await userEvent.type(search, "grid")
+    expect(search).toHaveAttribute("aria-activedescendant", "chat-history-option-s1")
+  })
+
+  it("highlights the first match when the search filters out the active chat", async () => {
+    const search = await openPopover()
+    await userEvent.type(search, "cost")
+    expect(search).toHaveAttribute("aria-activedescendant", "chat-history-option-s2")
+  })
+
+  it("highlights the active chat again after a close and reopen", async () => {
+    await openPopover()
+    await userEvent.keyboard("{ArrowDown}{Escape}")
+    await userEvent.click(screen.getByText("Grid capacity"))
+
+    const search = await screen.findByRole("textbox", { name: "Search chats" })
+    expect(search).toHaveAttribute("aria-activedescendant", "chat-history-option-s1")
+  })
+
+  it("drops a pick made under an earlier search when the search changes back", async () => {
+    const search = await openPopover()
+    await userEvent.type(search, "cost")
+    await userEvent.keyboard("{ArrowDown}")
+    expect(search).toHaveAttribute("aria-activedescendant", "chat-history-option-s3")
+    await userEvent.type(search, "x{Backspace}")
+
+    expect(search).toHaveAttribute("aria-activedescendant", "chat-history-option-s2")
+  })
+
+  it("keeps the highlight on its chat when a session is renamed", async () => {
+    const search = await openPopover()
+    await userEvent.keyboard("{ArrowDown}{ArrowDown}")
+    swap([{ ...S1, name: "Grid capacity 2030" }, S2, S3])
+
+    expect(search).toHaveAttribute("aria-activedescendant", "chat-history-option-s3")
+    await userEvent.keyboard("{Enter}")
+    expect(onSelect).toHaveBeenCalledWith("s3")
+  })
+
+  it("keeps the highlight on its chat when the list is reordered, and moves from its new row", async () => {
+    const search = await openPopover()
+    await userEvent.keyboard("{ArrowDown}{ArrowDown}")
+    swap([S3, S1, S2])
+
+    expect(search).toHaveAttribute("aria-activedescendant", "chat-history-option-s3")
+    await userEvent.keyboard("{ArrowUp}")
+    expect(search).toHaveAttribute("aria-activedescendant", "chat-history-option-s3")
+    await userEvent.keyboard("{Enter}")
+    expect(onSelect).toHaveBeenCalledWith("s3")
+  })
+
+  it("falls back to the active chat when the highlighted one leaves the list", async () => {
+    const search = await openPopover()
+    await userEvent.keyboard("{ArrowDown}")
+    expect(search).toHaveAttribute("aria-activedescendant", "chat-history-option-s2")
+    swap([S1, S3])
+
+    expect(search).toHaveAttribute("aria-activedescendant", "chat-history-option-s1")
+    await userEvent.keyboard("{Enter}")
+    expect(onSelect).toHaveBeenCalledWith("s1")
   })
 })
