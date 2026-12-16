@@ -1,11 +1,11 @@
 /**
- * The one tabbed surface of the app, mounted under a project. Editor groups with
- * split view on the left, the chat on the right. The project tree lives in the
+ * The one tabbed surface of the app, mounted under a project. The stage of
+ * panes on the left, the chat on the right. The project tree lives in the
  * app sidebar. Everything else in the app is an ordinary routed page.
  */
-import type { ReactNode } from "react"
+import { useState, type ReactNode } from "react"
 import { useParams } from "react-router"
-import { EditorArea } from "./EditorArea"
+import { Stage } from "./stage"
 import { UrlSync } from "./UrlSync"
 import { WorkspaceFrame } from "./WorkspaceFrame"
 import { WorkspaceTitle } from "./WorkspaceTitle"
@@ -19,6 +19,8 @@ export default function WorkspaceShell({
   chat: (projectId: string, opts: { fill: boolean }) => ReactNode
 }) {
   const { projectId } = useParams()
+  // The stage reports when its panels have measured, which lets UrlSync write.
+  const [settled, setSettled] = useState(0)
 
   return (
     // A project that 404s has no workspace left to keep.
@@ -28,11 +30,11 @@ export default function WorkspaceShell({
       notFound={<NotFound variant="link" />}
     >
       <div className="flex h-full flex-col">
-        <UrlSync />
+        <UrlSync settled={settled} />
         <WorkspaceTitle />
         {projectId && (
           <WorkspaceFrame chat={({ fill }) => chat(projectId, { fill })}>
-            <EditorArea />
+            <Stage onSettled={() => setSettled((n) => n + 1)} />
           </WorkspaceFrame>
         )}
       </div>

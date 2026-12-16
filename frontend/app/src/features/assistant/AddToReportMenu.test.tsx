@@ -5,7 +5,8 @@ import { screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import type { ProjectContentsResponse, ReportResponse } from "@/lib/api/types"
-import { useTabStore } from "@/workspace"
+import { useLayoutStore } from "@/workspace"
+import { seedTabs } from "@/workspace/layout/test-support"
 import {
   EMPTY_CONTENTS,
   PROJECT,
@@ -18,7 +19,7 @@ import {
 import { AddToReportMenu } from "./AddToReportMenu"
 
 afterEach(() => {
-  useTabStore.setState({ projects: {}, activeProjectId: null })
+  useLayoutStore.setState({ projects: {}, activeProjectId: null })
 })
 
 const BLOCK = '::chart{source="statistics" form="bar" caption="What is built"}'
@@ -55,21 +56,12 @@ const reportResponse = (n: number, name: string): ReportResponse => ({
 })
 
 function openTabs(focusedId: string | null, otherIds: string[]) {
-  const entry = (id: string) => ({
-    key: `report:${id}`,
-    desc: { kind: "report" as const, reportId: id, projectId: PROJECT.id },
-    state: { fields: {}, scratch: {} },
-  })
-  const entries = [...(focusedId ? [focusedId] : []), ...otherIds].map(entry)
-  useTabStore.setState({
-    activeProjectId: PROJECT.id,
-    projects: {
-      [PROJECT.id]: {
-        groups: [{ id: "g1", entries, activeKey: focusedId ? `report:${focusedId}` : null }],
-        focusedGroupId: "g1",
-      },
-    },
-  })
+  const desc = (id: string) => ({ kind: "report" as const, reportId: id, projectId: PROJECT.id })
+  seedTabs([])
+  useLayoutStore.getState().setActiveProject(PROJECT.id)
+  const store = useLayoutStore.getState()
+  if (focusedId) store.open(desc(focusedId))
+  for (const id of otherIds) store.open(desc(id), { background: true })
 }
 
 function mount(opts: { role?: "editor" | "viewer"; contents?: ProjectContentsResponse } = {}) {

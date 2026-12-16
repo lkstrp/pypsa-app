@@ -64,6 +64,8 @@ class BillingSettings(BaseModel):
     default_monthly_credit: float | None = Field(
         default=None,
         ge=0,
+        # MAX_MICROS of schemas/wallets.py in currency units.
+        le=10**9,
         description=(
             "Monthly credit in the billing currency that seeds each new wallet. "
             "Unset gives new wallets no monthly credit."

@@ -8,7 +8,7 @@
 import { screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { useState } from "react"
-import { useTabStore } from "@/workspace"
+import { useLayoutStore } from "@/workspace"
 import { describe, expect, it, vi } from "vitest"
 import { DeleteRunConfirm } from "./confirms"
 import { useActiveSessions } from "@/features/assistant"
@@ -308,7 +308,7 @@ describe("RunPage", () => {
     await userEvent.click(await screen.findByRole("button", { name: /dispatched from chat/i }))
 
     expect(useActiveSessions.getState().activeSessions[PROJECT_ID]).toBe("sess-1")
-    expect(useTabStore.getState().frame.chat).toBe(true)
+    expect(useLayoutStore.getState().frame.chat).toBe(true)
     // Still on the run's own tab, nothing to navigate away to.
     expect(await screen.findByText("pypsa-eur")).toBeInTheDocument()
   })
@@ -349,7 +349,7 @@ describe("RunPage", () => {
     expect(screen.queryByText(/^Editor via /)).not.toBeInTheDocument()
   })
 
-  it("closes its tab after deleting the run being viewed", async () => {
+  it("shows the placeholder after deleting the run being viewed", async () => {
     const { default: userEvent } = await import("@testing-library/user-event")
     const client = setup({ runOverrides: { status: "COMPLETED" } })
     await loaded()
@@ -373,8 +373,9 @@ describe("RunPage", () => {
 
     await userEvent.click(screen.getByRole("button", { name: "Delete run" }))
 
-    await waitFor(() => expect(runTabOpen()).toBe(false))
-    expect(screen.queryByText("pypsa-eur")).not.toBeInTheDocument()
+    // The tab stays, as a placeholder, rather than closing behind the user's back.
+    await waitFor(() => expect(screen.queryByText("pypsa-eur")).not.toBeInTheDocument())
+    expect(runTabOpen()).toBe(true)
   })
 
   it("renders no Output files card on the overview and never asks for an outputs list", async () => {

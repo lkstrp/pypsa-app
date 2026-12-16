@@ -8,7 +8,7 @@
  */
 import { act, waitFor } from "@testing-library/react"
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import { clearDirty, isDirtyKey, useTabStore } from "@/workspace"
+import { isDirtyKey, useLayoutStore } from "@/workspace"
 import { clearStash, peekStash, stashDraft } from "./drafts"
 import {
   renderAppHook,
@@ -61,11 +61,10 @@ beforeEach(() => {
   http.route("/api/v1/reports/", [])
   // Both outlive a single hook by design, so they have to be reset between tests.
   clearStash("r1")
-  clearDirty("report:r1")
   // Dirty state only exists for an open tab.
-  useTabStore.setState(useTabStore.getInitialState())
-  useTabStore.getState().setActiveProject("p1")
-  useTabStore.getState().open({ kind: "report", reportId: "r1", projectId: "p1" })
+  useLayoutStore.setState(useLayoutStore.getInitialState())
+  useLayoutStore.getState().setActiveProject("p1")
+  useLayoutStore.getState().open({ kind: "report", reportId: "r1", projectId: "p1" })
 })
 
 /** GET body for the hand-rolled fetch mocks: the report, or an empty list for the `@` picker's reads. */

@@ -18,7 +18,8 @@ import {
   stubFetch,
 } from "@/test/query-harness"
 import { networkKeys } from "@/lib/api/queries/networks"
-import { TabProvider, useTabStore, type TabEntry } from "@/workspace"
+import { TabProvider, type TabDescriptor, type TabEntry } from "@/workspace"
+import { resetLayoutStore, seedTabs, tabStateOf } from "@/workspace/layout/test-support"
 import NetworkPreview from "./NetworkPreview"
 
 // `real` mounts the actual engine surface instead of the recording stand-in.
@@ -50,8 +51,6 @@ vi.mock("@/features/map", async (importOriginal) => ({
 }))
 
 vi.mock("@/components/map/webgl", () => ({ webgl2Available: () => canvas.webgl2 }))
-
-const KEY = "network:n1"
 
 const GEO: MapGeoResponse = {
   ...EMPTY_MAP_GEO,
@@ -125,33 +124,22 @@ const CAPACITY_SOURCES: MapSourcesResponse = {
 
 let http: ReturnType<typeof stubFetch>
 
-const stored = () =>
-  useTabStore.getState().projects.p1.groups[0].entries.find((e) => e.key === KEY)!
+const DESC: TabDescriptor = { kind: "network", path: "n1", projectId: "p1" }
+const stored = () => ({ state: tabStateOf(DESC) })
 
 /** The one layer's group, as the canvas receives it. */
 const scene = () => canvas.props!.groups![0].scene
 
 function Harness() {
-  const entry = useTabStore((s) => s.projects.p1.groups[0].entries.find((e) => e.key === KEY)!)
   return (
-    <TabProvider groupId="g1" entry={entry} isFocused>
+    <TabProvider paneId="g1" desc={DESC}>
       <NetworkPreview projectId="p1" path="n1" />
     </TabProvider>
   )
 }
 
 function mountTab(fields: TabEntry["state"]["fields"] = {}) {
-  const entry: TabEntry = {
-    key: KEY,
-    desc: { kind: "network", path: "n1", projectId: "p1" },
-    state: { fields, scratch: {} },
-  }
-  useTabStore.setState({
-    activeProjectId: "p1",
-    projects: {
-      p1: { groups: [{ id: "g1", entries: [entry], activeKey: KEY }], focusedGroupId: "g1" },
-    },
-  })
+  seedTabs([DESC], { fields })
   return renderApp(<Harness />, { stub: http })
 }
 
@@ -167,7 +155,7 @@ beforeEach(() => {
   openAsMap.fn = null
   canvas.handle.fit.mockClear()
   canvas.handle.flyTo.mockClear()
-  useTabStore.setState(useTabStore.getInitialState())
+  resetLayoutStore()
   http = stubFetch()
   http.route("/api/v1/projects/p1/networks", { data: [] })
   http.route("/api/v1/projects/p1/networks/detail", {

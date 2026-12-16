@@ -9,7 +9,7 @@ import { screen, fireEvent } from "@testing-library/react"
 import { EditorContent } from "@tiptap/react"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { renderApp, stubFetch, type FetchStub } from "@/test/query-harness"
-import { useTabStore } from "@/workspace"
+import { useLayoutStore } from "@/workspace"
 import { editorMarkdown, newReportEditor } from "./doc/editor"
 
 function pmDom(): HTMLElement {
@@ -22,11 +22,11 @@ let http: FetchStub
 
 beforeEach(() => {
   http = stubFetch()
-  useTabStore.setState({ projects: {}, activeProjectId: "p1" })
+  useLayoutStore.setState({ projects: {}, activeProjectId: "p1" })
 })
 
 afterEach(() => {
-  useTabStore.setState({ projects: {}, activeProjectId: null })
+  useLayoutStore.setState({ projects: {}, activeProjectId: null })
 })
 
 function mount(markdown: string) {

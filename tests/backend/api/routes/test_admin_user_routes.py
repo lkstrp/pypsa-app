@@ -577,6 +577,47 @@ def test_a_grant_must_be_positive(app: FastAPI, db: Session) -> None:
     assert res.status_code == 422
 
 
+@pytest.mark.parametrize("amount", [10**15 + 1, 2**63])
+def test_a_grant_over_the_cap_is_refused(
+    app: FastAPI, db: Session, amount: int
+) -> None:
+    target = add_user(db)
+
+    res = TestClient(app, raise_server_exceptions=False).post(
+        f"/admin/users/{target.id}/wallet/grants", json={"amount": amount}
+    )
+
+    assert res.status_code == 422
+
+
+@pytest.mark.parametrize("credit", [10**15 + 1, 2**63])
+def test_a_monthly_credit_over_the_cap_is_refused(
+    app: FastAPI, db: Session, credit: int
+) -> None:
+    settings_override(mode="server", billing={"default_monthly_credit": None})
+    target = add_user(db)
+
+    res = TestClient(app, raise_server_exceptions=False).patch(
+        f"/admin/users/{target.id}/wallet", json={"monthly_credit": credit}
+    )
+
+    assert res.status_code == 422
+
+
+def test_two_grants_at_the_cap_sum_without_overflow(app: FastAPI, db: Session) -> None:
+    settings_override(mode="server", billing={"default_monthly_credit": None})
+    target = add_user(db)
+    client = TestClient(app, raise_server_exceptions=False)
+    url = f"/admin/users/{target.id}/wallet/grants"
+
+    first = client.post(url, json={"amount": 10**15})
+    second = client.post(url, json={"amount": 10**15})
+
+    assert first.status_code == 200
+    assert second.status_code == 200
+    assert second.json()["balance"] == 2 * 10**15
+
+
 def _named(db: Session, username: str, **kwargs: UserRole) -> User:
     user = add_user(db, **kwargs)
     user.username = username

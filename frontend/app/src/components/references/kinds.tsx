@@ -4,7 +4,7 @@ import { RunStatusDot } from "@/components/run-status"
 import type { NetworkEntry, ReportResponse, RunResponse } from "@/lib/api/types"
 import { useProjectNetworks, useReport, useRun } from "@/lib/api/queries"
 import { runLabel } from "@/lib/run-label"
-import { KINDS as TAB_KINDS, useTabStore, type TabDescriptor, type TabKindId } from "@/workspace"
+import { KINDS as TAB_KINDS, useProjectId, type TabDescriptor, type TabKindId } from "@/workspace"
 import { NetworkCard, ReportCard, RunCard } from "./cards"
 
 type RefTabKind = Extract<(typeof TAB_KINDS)[TabKindId], { references: true }>
@@ -66,7 +66,7 @@ export type NetworkRefEntity = NetworkEntry & { projectId: string }
 
 /** A network reference's id is its record path, looked up in the active project's listing. */
 function useNetworkRef(id: string): RefQuery<NetworkRefEntity> {
-  const projectId = useTabStore((s) => s.activeProjectId) ?? undefined
+  const projectId = useProjectId()
   const { data, isPending } = useProjectNetworks(projectId, decorative)
   const path = id
   const entry = data?.data.find((n) => n.path === path)

@@ -545,12 +545,10 @@ export function recordInvalidations(client: QueryClient): unknown[][] {
 }
 
 /**
- * The editor's own open-tabs strip, scoped by its `data-tabstrip` marker. A
- * network tab's SectionBar (its Map/Tables switch) is a second "tab"-rooted
- * widget once it mounts, so a bare `findByRole("tab")` turns ambiguous.
+ * The first pane's open-tabs strip, since a network tab's SectionBar is a second tab-rooted widget.
  */
 export function editorTabStrip(): HTMLElement {
-  const el = document.querySelector<HTMLElement>("[data-tabstrip]")
-  if (!el) throw new Error("editorTabStrip: no [data-tabstrip] element is rendered")
+  const el = document.querySelector<HTMLElement>('[data-pane] > div > [role="tablist"]')
+  if (!el) throw new Error("editorTabStrip: no pane tab strip is rendered")
   return el
 }

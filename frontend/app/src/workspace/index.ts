@@ -1,7 +1,6 @@
 /**
- * The workspace engine: the one tabbed surface. The store is truth; the URL
- * projects the focused group's active tab, and `UrlSync` is the only writer
- * of the router from the store.
+ * The workspace engine: the one stage of panes and tabs. The layout store is
+ * the source of truth, the URL hash projects it, and `UrlSync` is the only writer.
  *
  * Two doors open a tab. `tabHref` builds the link for anything a user may
  * middle-click or copy (`UrlSync` absorbs the navigation); `openTab` is for
@@ -23,6 +22,8 @@ export {
   type TabDescriptor,
   type TabKindId,
 } from "./kinds"
+export { registerRenderer, rendererOf, renderers, type Renderer } from "./registry"
+export { PlaceholderSurface } from "./PlaceholderSurface"
 export type { FieldCodec } from "./field-codecs"
 export type {
   ExplorerCtx,
@@ -35,6 +36,9 @@ export type {
   RowMenuItem,
   ScratchDef,
   SectionDef,
+  SurfaceAnchor,
+  SurfaceDescriptor,
+  SurfaceOwner,
   TabKind,
 } from "./types"
 export {
@@ -49,14 +53,6 @@ export {
 } from "./codec"
 export { finishRename, useRenameStore, type Renaming } from "./rename"
 export {
-  activeEntry,
-  focusedGroup,
-  focusedGroupIdOf,
-  groupsOf,
-  isEditorEmpty,
-  useTabStore,
-} from "./store"
-export {
   clearUnseen,
   markUnseen,
   observe,
@@ -68,13 +64,14 @@ export {
 } from "./attention"
 export { viewContext } from "./view-context"
 export { openTab, showChat, toggleChat } from "./actions"
-export { DEFAULT_FRAME, type FrameState } from "./frame"
+export { DEFAULT_FRAME, type FrameState } from "./layout/persistence"
 export type { ScratchPatch, TabEntry, TabState } from "./types"
 export {
   type TabContextValue,
   setFocusedFields,
   useDescriptor,
   useFocusedDescriptor,
+  useOpenDescriptors,
   useProjectId,
   useScratch,
   useSetFields,
@@ -82,10 +79,19 @@ export {
   useTabField,
 } from "./hooks"
 export { FocusedTabProvider, TabProvider } from "./TabProvider"
-export { clearDirty, closeOthers, closeTab, isDirtyKey, markDirty, removeProject } from "./close"
+export {
+  LAYOUT_STORAGE_KEY,
+  activeSlice,
+  descOf,
+  focusedPane,
+  focusedRef,
+  isStageEmpty,
+  refOf,
+  useLayoutStore,
+} from "./layout/store"
+export { Stage } from "./stage"
+export { clearDirty, isDirtyKey, markDirty, removeProject } from "./close"
 export { UrlSync } from "./UrlSync"
-export { EditorArea } from "./EditorArea"
-export { OwnerGuard } from "./OwnerGuard"
 export { TabPage } from "./TabPage"
 export { TabWatchers } from "./TabWatchers"
 export { InsideTabPage } from "./section-context"

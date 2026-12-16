@@ -6,7 +6,7 @@ import userEvent from "@testing-library/user-event"
 import { Route, Routes } from "react-router"
 import { beforeEach, afterEach, describe, expect, it, vi } from "vitest"
 import { ProjectAssistantPanel, useActiveSessions } from "@/features/assistant"
-import { DEFAULT_FRAME, EditorArea, UrlSync, WorkspaceFrame, useTabStore } from "@/workspace"
+import { DEFAULT_FRAME, Stage, UrlSync, WorkspaceFrame, useLayoutStore } from "@/workspace"
 import {
   EMPTY_MAP_GEO,
   EMPTY_MAP_SOURCES,
@@ -69,7 +69,7 @@ let http: FetchStub
 
 beforeEach(() => {
   useActiveSessions.setState({ activeSessions: {} })
-  useTabStore.setState({ projects: {}, activeProjectId: null, frame: { ...DEFAULT_FRAME } })
+  useLayoutStore.setState({ projects: {}, activeProjectId: null, frame: { ...DEFAULT_FRAME } })
   http = stubFetch()
   ScriptedEventSource.reset()
   vi.stubGlobal("EventSource", ScriptedEventSource)
@@ -147,7 +147,7 @@ const renderShell = (path: string) =>
             <>
               <UrlSync />
               <WorkspaceFrame chat={() => <ProjectAssistantPanel projectId={ALPHA} />}>
-                <EditorArea />
+                <Stage />
               </WorkspaceFrame>
             </>
           }
@@ -164,8 +164,8 @@ const toggles = () => screen.queryAllByRole("button", { name: /(hide|show) chat/
 describe("tab strip chat toggle", () => {
   beforeEach(() => {
     // A tab open so the toggle stays clickable rather than the chat filling the frame.
-    useTabStore.getState().setActiveProject(ALPHA)
-    useTabStore.getState().open({ kind: "network", path: "n1", projectId: ALPHA })
+    useLayoutStore.getState().setActiveProject(ALPHA)
+    useLayoutStore.getState().open({ kind: "network", path: "n1", projectId: ALPHA })
   })
 
   it("shows one toggle, inside the tab strip, and it closes the panel", async () => {
@@ -185,7 +185,7 @@ describe("tab strip chat toggle", () => {
   })
 
   it("survives the closed panel and reopens it", async () => {
-    useTabStore.setState({ frame: { ...DEFAULT_FRAME, chat: false } })
+    useLayoutStore.setState({ frame: { ...DEFAULT_FRAME, chat: false } })
     routes({ sessions: [session("s1", "Grid capacity")] })
     renderShell(`/projects/${ALPHA}`)
 
@@ -241,7 +241,7 @@ describe("tab strip chat toggle", () => {
 
   it("stays off non-workspace routes", async () => {
     // No UrlSync mounts on /networks, so no project is active there.
-    useTabStore.getState().setActiveProject(null)
+    useLayoutStore.getState().setActiveProject(null)
     routes()
     renderShell("/networks")
 
@@ -251,7 +251,7 @@ describe("tab strip chat toggle", () => {
   })
 
   it("fills the frame with the placeholder and has no toggle when unconfigured", async () => {
-    useTabStore.setState({ projects: {}, activeProjectId: null })
+    useLayoutStore.setState({ projects: {}, activeProjectId: null })
     routes({ agent: "unconfigured" })
     renderShell(`/projects/${ALPHA}`)
 
@@ -266,7 +266,7 @@ describe("tab strip chat toggle", () => {
 
     const main = (await screen.findAllByRole("main"))[0]
     await within(main).findByRole("button", { name: "Start chat" })
-    act(() => useTabStore.getState().close("g1", "network:n1"))
+    act(() => useLayoutStore.getState().close({ kind: "network", id: "n1" }))
 
     await waitFor(() => expect(toggles()).toHaveLength(0))
     expect(within(main).getByRole("button", { name: "Start chat" })).toBeInTheDocument()

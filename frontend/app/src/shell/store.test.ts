@@ -216,3 +216,18 @@ describe("persistence", () => {
     expect(parseShellState({ pins: ["a"] }).pins).toEqual({})
   })
 })
+
+describe("paletteTarget", () => {
+  it("is set by openPaletteFor and cleared when the palette closes", () => {
+    store().openPaletteFor("p2")
+    expect(store().paletteOpen).toBe(true)
+    expect(store().paletteTarget).toBe("p2")
+    store().setPaletteOpen(false)
+    expect(store().paletteTarget).toBeNull()
+  })
+
+  it("a plain open keeps no target", () => {
+    store().setPaletteOpen(true)
+    expect(store().paletteTarget).toBeNull()
+  })
+})

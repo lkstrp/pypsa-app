@@ -20,7 +20,8 @@ import {
   stubFetch,
   type FetchStub,
 } from "@/test/query-harness"
-import { useTabStore } from "@/workspace"
+import { useLayoutStore } from "@/workspace"
+import { seedTabs } from "@/workspace/layout/test-support"
 import { DeleteProjectDialog, EditProjectDialog, OpenLocalDialog } from "./dialogs"
 
 const PROJECT_ID = "22222222-2222-2222-2222-222222222222"
@@ -397,16 +398,8 @@ describe("DeleteProjectDialog on a registered project", () => {
   })
 
   const seedSlice = () => {
-    const entry = { key: "network:n1", desc: { kind: "network", path: "n1" }, state: {} }
-    useTabStore.setState({
-      activeProjectId: null,
-      projects: {
-        [PROJECT_ID]: {
-          groups: [{ id: "g", entries: [entry], activeKey: entry.key }],
-          focusedGroupId: "g",
-        },
-      },
-    } as never)
+    seedTabs([{ kind: "network", path: "n1", projectId: PROJECT_ID }])
+    useLayoutStore.getState().setActiveProject(null)
   }
 
   const confirmDelete = async (reply: () => void) => {
@@ -422,7 +415,7 @@ describe("DeleteProjectDialog on a registered project", () => {
   it("drops the project's workspace slice once the delete lands", async () => {
     seedSlice()
     await confirmDelete(() => http.route(PROJECT_PATH, { message: "Project deleted" }, 200))
-    await waitFor(() => expect(useTabStore.getState().projects[PROJECT_ID]).toBeUndefined())
+    await waitFor(() => expect(useLayoutStore.getState().projects[PROJECT_ID]).toBeUndefined())
     await waitFor(() => expect(onDeleteOpenChange).toHaveBeenCalledWith(false))
   })
 
@@ -432,7 +425,7 @@ describe("DeleteProjectDialog on a registered project", () => {
     await waitFor(() =>
       expect(screen.getByRole("button", { name: "Delete project" })).toBeEnabled(),
     )
-    expect(useTabStore.getState().projects[PROJECT_ID]).toBeDefined()
+    expect(useLayoutStore.getState().projects[PROJECT_ID]).toBeDefined()
     expect(onDeleteOpenChange).not.toHaveBeenCalled()
   })
 

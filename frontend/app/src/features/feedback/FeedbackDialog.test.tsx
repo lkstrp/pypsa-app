@@ -8,7 +8,8 @@ import userEvent from "@testing-library/user-event"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { agentKeys } from "@/lib/api/queries"
 import type { AgentSessionView, FeedbackReport } from "@/lib/api/types"
-import { useTabStore, type TabEntry } from "@/workspace"
+import { useLayoutStore, type TabDescriptor } from "@/workspace"
+import { seedTabs } from "@/workspace/layout/test-support"
 import { useThemeStore } from "@/lib/theme"
 import { useMapDocStore } from "@/features/map"
 import { useActiveSessions } from "@/features/assistant"
@@ -116,7 +117,7 @@ const VIEW: AgentSessionView = {
 }
 
 function withSession() {
-  useTabStore.setState({ activeProjectId: "p1" })
+  useLayoutStore.setState({ activeProjectId: "p1" })
   useActiveSessions.setState({ activeSessions: { p1: SESSION } })
   http.route("/api/v1/agent/sessions/", [
     {
@@ -181,7 +182,7 @@ afterEach(() => {
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
   resetEvidenceForTests()
-  useTabStore.setState({ activeProjectId: null })
+  useLayoutStore.setState({ activeProjectId: null })
   useActiveSessions.setState({ activeSessions: {} })
 })
 
@@ -190,17 +191,9 @@ const NAMES = ["Secret Project", "Secret Network", "Secret Map", "Secret Layer"]
 
 /** Seeds the tabs, map draft, theme, viewport, routes and a console warning a report reads. */
 function seedEnvironment(tab: "map" | "none" | "network" = "map") {
-  const entries: Record<string, TabEntry> = {
-    map: {
-      key: "m1",
-      desc: { kind: "map", projectId: "p1", mapId: "m1" },
-      state: { fields: { cam: "10.5,50.25,6.5" }, scratch: {} },
-    },
-    network: {
-      key: "n1",
-      desc: { kind: "network", projectId: "p1", path: "n1" },
-      state: { fields: {}, scratch: {} },
-    },
+  const descs: Record<"map" | "network", TabDescriptor> = {
+    map: { kind: "map", projectId: "p1", mapId: "m1" },
+    network: { kind: "network", projectId: "p1", path: "n1" },
   }
   withSession()
   routeProject(
@@ -210,22 +203,8 @@ function seedEnvironment(tab: "map" | "none" | "network" = "map") {
       networks: [{ ...NETWORK_ENTRY, path: "n1", name: NAMES[1] }],
     },
   )
-  const entry = tab === "none" ? undefined : entries[tab]
-  useTabStore.setState({
-    activeProjectId: "p1",
-    projects: {
-      p1: {
-        groups: [
-          {
-            id: "g1",
-            entries: entry ? [entry] : [],
-            activeKey: entry?.key ?? null,
-          },
-        ],
-        focusedGroupId: "g1",
-      },
-    },
-  })
+  if (tab === "none") seedTabs([], {}, "p1")
+  else seedTabs([descs[tab]], tab === "map" ? { fields: { cam: "10.5,50.25,6.5" } } : {})
   useMapDocStore.setState({
     drafts: {
       m1: {

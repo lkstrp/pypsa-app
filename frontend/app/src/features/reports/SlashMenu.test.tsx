@@ -13,7 +13,7 @@ import { EditorContent } from "@tiptap/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { useDialogStore } from "@/stores/dialogs"
 import { renderApp, stubFetch } from "@/test/query-harness"
-import { DEFAULT_FRAME, useTabStore } from "@/workspace"
+import { DEFAULT_FRAME, useLayoutStore } from "@/workspace"
 import { requestNewChat } from "@/features/assistant"
 import { editorMarkdown, newReportEditor } from "./doc/editor"
 
@@ -61,11 +61,11 @@ const openMenu = () => {
 }
 
 beforeEach(() => {
-  useTabStore.setState({ frame: { ...DEFAULT_FRAME, chat: false } })
+  useLayoutStore.setState({ frame: { ...DEFAULT_FRAME, chat: false } })
 })
 
 afterEach(() => {
-  useTabStore.setState({ projects: {}, activeProjectId: null })
+  useLayoutStore.setState({ projects: {}, activeProjectId: null })
   useDialogStore.setState({ open: null })
   vi.clearAllMocks()
 })

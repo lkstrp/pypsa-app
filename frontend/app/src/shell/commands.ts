@@ -1,6 +1,5 @@
 import {
   ArrowLeftToLine,
-  ArrowRightLeft,
   ArrowRightToLine,
   Columns2,
   FileText,
@@ -13,6 +12,7 @@ import {
   PanelLeft,
   PanelRight,
   Plus,
+  Rows2,
   Settings,
   Shield,
   Sun,
@@ -25,19 +25,20 @@ import { createProjectReport } from "@/lib/api/queries"
 import { KEYS } from "@/lib/keys"
 import { openSettings, showDialog } from "@/stores/dialogs"
 import {
-  activeEntry,
-  closeTab,
-  focusedGroup,
-  focusedGroupIdOf,
-  groupsOf,
-  isEditorEmpty,
+  descOf,
+  focusedPane,
+  isStageEmpty,
   openTab,
   setFocusedFields,
   showChat,
   toggleChat,
-  useTabStore,
+  useLayoutStore,
+  type TabDescriptor,
   type TabKind,
 } from "@/workspace"
+import type { Edge } from "@/workspace/layout/model"
+import { closeSurface } from "@/workspace/stage/close"
+import { resolveDrop } from "@/workspace/stage/resolve-drop"
 import { useThemeStore } from "@/lib/theme"
 
 export interface CommandCtx {
@@ -53,6 +54,8 @@ export interface CommandCtx {
   localFiles?: boolean
   /** False, or no active project, opens Import network without a project so the dialog creates one. */
   canEditActiveProject?: boolean
+  /** Pane the palette was opened for (a pane's plus); opens go there instead of the default pane. */
+  paneId?: string
   /** Route navigation, supplied by the palette (commands have no hook scope). */
   navigate: (to: string) => void
   /** Expand or collapse the sidebar, supplied by the palette. */
@@ -63,20 +66,43 @@ export interface CommandCtx {
   queryClient: QueryClient
 }
 
-/** The focused group and its active tab — what the Editor commands act on. */
+/** Opens a surface, in the pane the palette is scoped to when it is. */
+const openFromPalette = (desc: TabDescriptor, paneId?: string) => openTab(desc, { paneId })
+
+/** The focused pane and its active tab, which the Editor commands act on. */
 const focusedTab = () => {
-  const s = useTabStore.getState()
-  const group = focusedGroup(s)
-  return { s, group, entry: activeEntry(group) }
+  const s = useLayoutStore.getState()
+  const pane = focusedPane(s)
+  const tab = pane?.tabs[pane.active]
+  return { s, pane, tab, index: pane?.active ?? -1 }
 }
 
 const moveFocusedTab = (delta: number) => {
-  const { s, group, entry } = focusedTab()
-  if (!entry) return
-  const index = group.entries.findIndex((e) => e.key === entry.key)
+  const { s, pane, tab, index } = focusedTab()
+  if (!pane || !tab) return
   const to = index + delta
-  if (to < 0 || to >= group.entries.length) return
-  s.moveTab({ groupId: group.id, key: entry.key }, { groupId: group.id, index: to })
+  if (to < 0 || to >= pane.tabs.length) return
+  s.move(tab.ref, pane.id, to)
+}
+
+/** Whether splitting the focused pane's active tab off to `edge` changes the stage. */
+const canSplit = (edge: Edge) => {
+  const { s, pane, tab } = focusedTab()
+  const layout = s.activeProjectId && s.projects[s.activeProjectId]?.history.present
+  if (!pane || !tab || !layout) return false
+  return (
+    resolveDrop(
+      layout,
+      { type: "pill", ref: tab.ref },
+      { type: "edge", paneId: pane.id, edge },
+      null,
+    ) !== null
+  )
+}
+
+const splitFocused = (edge: Edge) => {
+  const { s, pane, tab } = focusedTab()
+  if (pane && tab) s.split(tab.ref, pane.id, edge)
 }
 
 export interface Command {
@@ -85,10 +111,7 @@ export interface Command {
   group: string
   icon?: ComponentType<{ className?: string }>
   shortcut?: string
-  /**
-   * Not a pure function of ctx: the Editor predicates read live tab-store state,
-   * which is why CommandPalette lists the tab-store state among its memo inputs.
-   */
+  /** Reads live layout-store state, so CommandPalette lists that state among its memo inputs. */
   enabled?: (ctx: CommandCtx) => boolean
   run: (ctx: CommandCtx) => void
 }
@@ -103,7 +126,7 @@ export const commands: Command[] = [
     group: "Create",
     icon: Plus,
     run: (c) => {
-      const projectId = useTabStore.getState().activeProjectId
+      const projectId = useLayoutStore.getState().activeProjectId
       showDialog({
         kind: "upload-network",
         projectId: projectId && c.canEditActiveProject ? projectId : undefined,
@@ -129,10 +152,10 @@ export const commands: Command[] = [
     // to create it into.
     enabled: (c) => inWorkspace(c),
     run: (c) => {
-      const projectId = useTabStore.getState().activeProjectId
+      const projectId = useLayoutStore.getState().activeProjectId
       if (!projectId) return
       void createProjectReport(c.queryClient, projectId).then((report) => {
-        if (report) openTab({ kind: "report", reportId: report.id, projectId })
+        if (report) openFromPalette({ kind: "report", reportId: report.id, projectId }, c.paneId)
       })
     },
   },
@@ -182,10 +205,11 @@ export const commands: Command[] = [
     label: "Close editor",
     group: "Editor",
     icon: X,
-    enabled: (c) => inWorkspace(c) && !!focusedTab().entry,
+    enabled: (c) => inWorkspace(c) && !!focusedTab().tab,
     run: () => {
-      const { group, entry } = focusedTab()
-      if (entry) closeTab(group.id, entry.key)
+      const { s, tab } = focusedTab()
+      if (!tab || !s.activeProjectId) return
+      closeSurface({ ref: tab.ref, desc: descOf(tab.ref, s.activeProjectId) })
     },
   },
   {
@@ -193,11 +217,7 @@ export const commands: Command[] = [
     label: "Move editor left",
     group: "Editor",
     icon: ArrowLeftToLine,
-    enabled: (c) => {
-      if (!inWorkspace(c)) return false
-      const { group, entry } = focusedTab()
-      return !!entry && group.entries.findIndex((e) => e.key === entry.key) > 0
-    },
+    enabled: (c) => inWorkspace(c) && focusedTab().index > 0,
     run: () => moveFocusedTab(-1),
   },
   {
@@ -207,10 +227,8 @@ export const commands: Command[] = [
     icon: ArrowRightToLine,
     enabled: (c) => {
       if (!inWorkspace(c)) return false
-      const { group, entry } = focusedTab()
-      return (
-        !!entry && group.entries.findIndex((e) => e.key === entry.key) < group.entries.length - 1
-      )
+      const { pane, tab, index } = focusedTab()
+      return !!pane && !!tab && index < pane.tabs.length - 1
     },
     run: () => moveFocusedTab(1),
   },
@@ -219,38 +237,16 @@ export const commands: Command[] = [
     label: "Split editor right",
     group: "Editor",
     icon: Columns2,
-    enabled: (c) => inWorkspace(c) && !!focusedTab().entry,
-    run: () => {
-      const { s, group, entry } = focusedTab()
-      if (entry) s.splitRight(group.id, entry.key)
-    },
+    enabled: (c) => inWorkspace(c) && canSplit("right"),
+    run: () => splitFocused("right"),
   },
   {
-    id: "editor.moveToOtherGroup",
-    label: "Move editor to other group",
+    id: "editor.splitDown",
+    label: "Split editor down",
     group: "Editor",
-    icon: ArrowRightLeft,
-    enabled: (c) => {
-      if (!inWorkspace(c)) return false
-      const { s, group, entry } = focusedTab()
-      return !!entry && (groupsOf(s).length > 1 || group.entries.length > 1)
-    },
-    run: () => {
-      const { s, group, entry } = focusedTab()
-      if (entry) s.moveToOtherGroup(group.id, entry.key)
-    },
-  },
-  {
-    id: "editor.focusOtherGroup",
-    label: "Focus other editor group",
-    group: "Editor",
-    icon: Columns2,
-    enabled: (c) => inWorkspace(c) && groupsOf(useTabStore.getState()).length > 1,
-    run: () => {
-      const s = useTabStore.getState()
-      const other = groupsOf(s).find((g) => g.id !== focusedGroupIdOf(s))
-      if (other) s.focusGroup(other.id)
-    },
+    icon: Rows2,
+    enabled: (c) => inWorkspace(c) && canSplit("bottom"),
+    run: () => splitFocused("bottom"),
   },
   {
     id: "panel.sidebar",
@@ -266,7 +262,7 @@ export const commands: Command[] = [
     group: "View",
     icon: PanelRight,
     shortcut: KEYS.chat,
-    enabled: (c) => inWorkspace(c) && !isEditorEmpty(useTabStore.getState()),
+    enabled: (c) => inWorkspace(c) && !isStageEmpty(useLayoutStore.getState()),
     run: () => toggleChat(),
   },
   {
@@ -318,7 +314,7 @@ export function entityCommands(
         label: row.label,
         group: `Open ${kind.id}`,
         icon: kind.Icon,
-        run: () => openTab(row.desc),
+        run: (c) => openFromPalette(row.desc, c.paneId),
       },
     ]
   })

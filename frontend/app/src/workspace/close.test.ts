@@ -4,42 +4,51 @@
  * when nothing would be lost, raise a confirm when something would.
  */
 import { beforeEach, describe, expect, it } from "vitest"
-import { closeOthers, closeTab, markDirty, isDirtyKey, removeProject } from "./close"
 import { useDialogStore } from "@/stores/dialogs"
+import { clearDirty, markDirty, isDirtyKey, removeProject } from "./close"
+import type { TabDescriptor } from "./kinds"
+import { refKey } from "./layout/model"
+import { refOf, useLayoutStore } from "./layout/store"
+import { resetLayoutStore, stageKeys } from "./layout/test-support"
+import {
+  closeOtherSurfaces,
+  closeSurface,
+  redoLayout,
+  undoLayout,
+  type PillSurface,
+} from "./stage/close"
 import { openTab } from "./actions"
-import { tabKey } from "./codec"
-import { groupsOf, useTabStore } from "./store"
 
-const REPORT = tabKey({ kind: "report", reportId: "r1", projectId: "p1" })
+const REPORT_DESC: TabDescriptor = { kind: "report", reportId: "r1", projectId: "p1" }
+const KEPT_DESC: TabDescriptor = { kind: "network", path: "n1", projectId: "p1" }
+const REPORT = refKey(refOf(REPORT_DESC))
 /** The tab a closeOthers keeps, standing in for "some other clean tab". */
-const KEPT = tabKey({ kind: "network", path: "n1", projectId: "p1" })
+const KEPT = refKey(refOf(KEPT_DESC))
 
-const openKeys = () => groupsOf(useTabStore.getState()).flatMap((g) => g.entries.map((e) => e.key))
-const groupId = () => groupsOf(useTabStore.getState())[0]!.id
+const surface = (desc: TabDescriptor): PillSurface => ({ ref: refOf(desc), desc })
 
 beforeEach(() => {
-  useTabStore.persist?.clearStorage?.()
-  useTabStore.setState(useTabStore.getInitialState())
-  useTabStore.getState().setActiveProject("p1")
+  resetLayoutStore()
+  useLayoutStore.getState().setActiveProject("p1")
   useDialogStore.setState({ open: null })
 })
 
-describe("closeTab", () => {
+describe("closeSurface", () => {
   it("closes a clean tab without a word", () => {
-    openTab({ kind: "report", reportId: "r1", projectId: "p1" })
-    closeTab(groupId(), REPORT)
+    openTab(REPORT_DESC)
+    closeSurface(surface(REPORT_DESC))
 
-    expect(openKeys()).not.toContain(REPORT)
+    expect(stageKeys()).not.toContain(REPORT)
     expect(useDialogStore.getState().open).toBeNull()
   })
 
   it("leaves a dirty tab open and asks instead", () => {
-    openTab({ kind: "report", reportId: "r1", projectId: "p1" })
-    markDirty(REPORT)
-    closeTab(groupId(), REPORT)
+    openTab(REPORT_DESC)
+    markDirty(REPORT_DESC)
+    closeSurface(surface(REPORT_DESC))
 
     // Still open: the confirm decides, not the guard.
-    expect(openKeys()).toContain(REPORT)
+    expect(stageKeys()).toContain(REPORT)
     expect(useDialogStore.getState().open).toMatchObject({
       kind: "discard-tab",
       mode: "close",
@@ -48,35 +57,35 @@ describe("closeTab", () => {
   })
 
   it("the request's discard closes the tab and drops its dirty key", () => {
-    openTab({ kind: "report", reportId: "r1", projectId: "p1" })
-    markDirty(REPORT)
-    closeTab(groupId(), REPORT)
+    openTab(REPORT_DESC)
+    markDirty(REPORT_DESC)
+    closeSurface(surface(REPORT_DESC))
     const request = useDialogStore.getState().open
     if (request?.kind !== "discard-tab") throw new Error("expected discard-tab")
     request.discard()
 
-    expect(openKeys()).not.toContain(REPORT)
+    expect(stageKeys()).not.toContain(REPORT)
     expect(isDirtyKey(REPORT)).toBe(false)
   })
 })
 
-describe("closeOthers", () => {
+describe("closeOtherSurfaces", () => {
   it("closes the others when none of them hold anything", () => {
-    openTab({ kind: "report", reportId: "r1", projectId: "p1" })
-    openTab({ kind: "network", path: "n1", projectId: "p1" })
-    closeOthers(groupId(), KEPT)
+    openTab(REPORT_DESC)
+    openTab(KEPT_DESC)
+    closeOtherSurfaces(refOf(KEPT_DESC), [surface(REPORT_DESC)])
 
-    expect(openKeys()).toEqual([KEPT])
+    expect(stageKeys()).toEqual([KEPT])
     expect(useDialogStore.getState().open).toBeNull()
   })
 
   it("asks when one of the tabs it would close is dirty", () => {
-    openTab({ kind: "report", reportId: "r1", projectId: "p1" })
-    openTab({ kind: "network", path: "n1", projectId: "p1" })
-    markDirty(REPORT)
-    closeOthers(groupId(), KEPT)
+    openTab(REPORT_DESC)
+    openTab(KEPT_DESC)
+    markDirty(REPORT_DESC)
+    closeOtherSurfaces(refOf(KEPT_DESC), [surface(REPORT_DESC)])
 
-    expect(openKeys()).toContain(REPORT)
+    expect(stageKeys()).toContain(REPORT)
     expect(useDialogStore.getState().open).toMatchObject({
       kind: "discard-tab",
       mode: "closeOthers",
@@ -85,21 +94,80 @@ describe("closeOthers", () => {
   })
 
   it("ignores dirtiness in the tab being kept", () => {
-    openTab({ kind: "report", reportId: "r1", projectId: "p1" })
-    openTab({ kind: "network", path: "n1", projectId: "p1" })
+    openTab(REPORT_DESC)
+    openTab(KEPT_DESC)
     // The kept tab keeps its edits, so there is nothing to warn about.
-    markDirty(KEPT)
-    closeOthers(groupId(), KEPT)
+    markDirty(KEPT_DESC)
+    closeOtherSurfaces(refOf(KEPT_DESC), [surface(REPORT_DESC)])
 
     expect(useDialogStore.getState().open).toBeNull()
-    expect(openKeys()).toEqual([KEPT])
+    expect(stageKeys()).toEqual([KEPT])
+  })
+})
+
+describe("undo and redo", () => {
+  it("undo a clean open straight through", () => {
+    openTab(REPORT_DESC)
+    undoLayout()
+
+    expect(stageKeys()).toEqual([])
+    expect(useDialogStore.getState().open).toBeNull()
+  })
+
+  it("ask before an undo closes a dirty tab, and undo once confirmed", () => {
+    openTab(REPORT_DESC)
+    markDirty(REPORT_DESC)
+    undoLayout()
+
+    expect(stageKeys()).toContain(REPORT)
+    const request = useDialogStore.getState().open
+    expect(request).toMatchObject({
+      kind: "discard-tab",
+      mode: "replace",
+      tabs: [{ key: REPORT, desc: { kind: "report", reportId: "r1" } }],
+    })
+    if (request?.kind !== "discard-tab") throw new Error("expected discard-tab")
+    request.discard()
+    expect(stageKeys()).toEqual([])
+  })
+
+  it("ask before a redo closes a dirty tab", () => {
+    openTab(REPORT_DESC)
+    useLayoutStore.getState().close(refOf(REPORT_DESC))
+    useLayoutStore.getState().undo()
+    markDirty(REPORT_DESC)
+    redoLayout()
+
+    expect(stageKeys()).toContain(REPORT)
+    expect(useDialogStore.getState().open).toMatchObject({ kind: "discard-tab", mode: "replace" })
+  })
+})
+
+describe("dirty marks", () => {
+  it("land in the descriptor's project after a switch away from it", () => {
+    openTab(REPORT_DESC)
+    useLayoutStore.getState().setActiveProject("p2")
+    markDirty(REPORT_DESC)
+    useLayoutStore.getState().setActiveProject("p1")
+
+    expect(isDirtyKey(REPORT)).toBe(true)
+  })
+
+  it("clear in the descriptor's project after a switch away from it", () => {
+    openTab(REPORT_DESC)
+    markDirty(REPORT_DESC)
+    useLayoutStore.getState().setActiveProject("p2")
+    clearDirty(REPORT_DESC)
+    useLayoutStore.getState().setActiveProject("p1")
+
+    expect(isDirtyKey(REPORT)).toBe(false)
   })
 })
 
 describe("removeProject", () => {
   it("never asks, even for a dirty tab", () => {
-    openTab({ kind: "report", reportId: "r1", projectId: "p1" })
-    markDirty(REPORT)
+    openTab(REPORT_DESC)
+    markDirty(REPORT_DESC)
     removeProject("p1")
 
     expect(useDialogStore.getState().open).toBeNull()

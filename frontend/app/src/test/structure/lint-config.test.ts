@@ -61,6 +61,7 @@ describe("eslint-disable pragmas", () => {
     }
     expect(pragmaCounts(files)).toEqual({
       "workspace/UrlSync.tsx": 2,
+      "workspace/stage/Stage.tsx": 1,
       "features/reports/use-report-doc.ts": 1,
       "lib/api/queries/runs.ts": 1,
       "components/use-list-state.ts": 1,

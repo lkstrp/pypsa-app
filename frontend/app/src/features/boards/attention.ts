@@ -1,5 +1,5 @@
 import type { ChartRefPart } from "@/lib/api/types"
-import { markUnseen, tabKey, useTabStore } from "@/workspace"
+import { markUnseen, openTab, tabKey } from "@/workspace"
 import { scopeTab } from "./scope"
 
 /**
@@ -9,6 +9,6 @@ import { scopeTab } from "./scope"
 export function revealChartRef(part: ChartRefPart): void {
   const tab = scopeTab(part.scope_kind, part.project_id, part.scope_id)
   const { desc, section } = tab
-  useTabStore.getState().openInBackground(desc, { section })
+  openTab(desc, { background: true, fields: { section } })
   markUnseen(tabKey(desc), section)
 }

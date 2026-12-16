@@ -763,6 +763,12 @@ html:not(.dark) [data-slot="input-group"] [data-slot="input-group-control"] {
   margin: 0.75em 0;
   padding-left: 1.5em;
 }
+.report-doc .ProseMirror ul {
+  list-style-type: disc;
+}
+.report-doc .ProseMirror ol {
+  list-style-type: decimal;
+}
 .report-doc .ProseMirror blockquote {
   margin: 0.75em 0;
   padding-left: 1em;

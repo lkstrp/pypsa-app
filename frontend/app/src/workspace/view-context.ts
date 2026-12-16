@@ -1,6 +1,7 @@
 import type { MessageContext, TabRef } from "@/lib/api/types"
-import { activeEntry, focusedIn, useTabStore } from "./store"
 import type { TabDescriptor } from "./kinds"
+import { listPanes } from "./layout/model"
+import { descOf, focusedRef, useLayoutStore } from "./layout/store"
 
 /** The API accepts at most this many open tabs. */
 const MAX_OPEN = 50
@@ -22,21 +23,27 @@ const refOf = (desc: TabDescriptor): TabRef | null => {
 }
 
 /**
- * What the project's workspace shows right now: the focused group's active
- * tab, and every other tab of the project (groups left to right, then tab
- * order, deduplicated). Read at send time, so it is not a hook.
+ * What the project's workspace shows right now: the focused pane's active
+ * tab, and every other tab of the project (panes in layout order, then tab
+ * order, deduplicated). Surfaces that do not resolve are left out. Read at
+ * send time, so it is not a hook.
  */
 export function viewContext(projectId: string): MessageContext {
-  const slice = useTabStore.getState().projects[projectId]
+  const state = useLayoutStore.getState()
+  const slice = state.projects[projectId]
   if (!slice) return { focused: null, open: [] }
-  const active = activeEntry(focusedIn(slice))
-  const focused = active ? refOf(active.desc) : null
+  const focusedDesc = (() => {
+    const ref = focusedRef({ projects: state.projects, activeProjectId: projectId })
+    return ref ? descOf(ref, projectId) : null
+  })()
+  const focused = focusedDesc ? refOf(focusedDesc) : null
   const seen = new Set<string>(focused ? [`${focused.kind}:${focused.id}`] : [])
   const open: TabRef[] = []
-  for (const g of slice.groups)
-    for (const e of g.entries) {
+  for (const pane of listPanes(slice.history.present))
+    for (const tab of pane.tabs) {
       if (open.length >= MAX_OPEN) return { focused, open }
-      const ref = refOf(e.desc)
+      const desc = descOf(tab.ref, projectId)
+      const ref = desc && refOf(desc)
       if (!ref) continue
       const key = `${ref.kind}:${ref.id}`
       if (seen.has(key)) continue

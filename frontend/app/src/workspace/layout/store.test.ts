@@ -1,0 +1,418 @@
+import { afterEach, beforeEach, describe, expect, it } from "vitest"
+import "../kinds"
+import type { TabDescriptor } from "../kinds"
+import { findTabPane, listPanes, refKey, reid, type SurfaceRef } from "./model"
+import { DEFAULT_FRAME, parseFrame } from "./persistence"
+import { LAYOUT_STORAGE_KEY, LEGACY_STORAGE_KEY, parseStored, refOf, useLayoutStore } from "./store"
+
+const P = "p1"
+const net = (path: string): TabDescriptor => ({ kind: "network", path, projectId: P })
+const run = (runId: string): TabDescriptor => ({ kind: "run", runId, projectId: P })
+const A = net("a")
+const B = net("b")
+const C = run("c")
+
+const s = () => useLayoutStore.getState()
+const slice = () => s().projects[P]
+const layout = () => slice().history.present
+const panes = () => listPanes(layout())
+const keys = (i: number) => panes()[i].tabs.map((t) => refKey(t.ref))
+
+beforeEach(() => {
+  localStorage.clear()
+  useLayoutStore.setState(useLayoutStore.getInitialState(), true)
+  s().setActiveProject(P)
+})
+
+describe("open", () => {
+  it("opens a tab, records an undo step and targets its pane", () => {
+    s().open(A)
+    expect(keys(0)).toEqual([refKey(refOf(A))])
+    expect(slice().history.past).toHaveLength(1)
+    expect(slice().lastPaneId).toBe(panes()[0].id)
+  })
+
+  it("activates an open surface without an undo step", () => {
+    s().open(A)
+    s().open(B)
+    const past = slice().history.past.length
+    s().open(A)
+    expect(panes()[0].active).toBe(0)
+    expect(slice().history.past).toHaveLength(past)
+  })
+
+  it("seeds view-state fields, ignoring defaults", () => {
+    s().open(net("a"), { fields: { section: "map", pie: "1" } })
+    const state = slice().viewState[refKey(refOf(A))]
+    expect(state.fields.section).toBe("map")
+    expect(state.fields.pie).toBeUndefined()
+  })
+
+  it("ignores a descriptor of another project", () => {
+    s().open({ ...A, projectId: "other" })
+    expect(layout().root).toBeNull()
+  })
+})
+
+describe("actions", () => {
+  beforeEach(() => {
+    s().open(A)
+    s().open(B)
+    s().open(C)
+  })
+
+  it("closes a tab and prunes its dirty mark", () => {
+    s().markDirty(C.projectId, refOf(C))
+    s().close(refOf(C))
+    expect(keys(0)).toHaveLength(2)
+    expect(slice().dirty).toEqual({})
+  })
+
+  it("closeOthers keeps the tab and activates it", () => {
+    s().closeOthers(refOf(B))
+    expect(keys(0)).toEqual([refKey(refOf(B))])
+    expect(panes()[0].active).toBe(0)
+  })
+
+  it("splits a tab out and remembers the new pane as the target", () => {
+    s().split(refOf(C), panes()[0].id, "right")
+    expect(panes()).toHaveLength(2)
+    expect(slice().lastPaneId).toBe(findTabPane(layout(), refOf(C))!.id)
+  })
+
+  it("moves a tab between panes", () => {
+    s().split(refOf(C), panes()[0].id, "right")
+    s().move(refOf(A), panes()[1].id, 0)
+    expect(keys(1)[0]).toBe(refKey(refOf(A)))
+    expect(slice().lastPaneId).toBe(panes()[1].id)
+  })
+
+  it("touchPane sets the default target and ignores unknown panes", () => {
+    s().split(refOf(C), panes()[0].id, "right")
+    const first = panes()[0].id
+    s().touchPane(first)
+    expect(slice().lastPaneId).toBe(first)
+    s().touchPane("nope")
+    expect(slice().lastPaneId).toBe(first)
+  })
+
+  it("activate is not an undo step", () => {
+    const past = slice().history.past.length
+    s().activate(refOf(A))
+    expect(panes()[0].active).toBe(0)
+    expect(slice().history.past).toHaveLength(past)
+  })
+
+  it("pins a tab", () => {
+    s().pin(refOf(A), true)
+    expect(panes()[0].tabs[0].pinned).toBe(true)
+  })
+
+  it("moves to a new pane at a gap and resizes", () => {
+    s().split(refOf(C), panes()[0].id, "right")
+    const root = layout().root!
+    if (root.type !== "split") throw new Error("expected a split")
+    s().resize(root.id, [30, 70])
+    const next = layout().root!
+    if (next.type !== "split") throw new Error("expected a split")
+    expect(next.children.map((c) => c.size)).toEqual([30, 70])
+    s().insertAtGap(refOf(A), root.id, 1)
+    expect(panes()).toHaveLength(3)
+  })
+
+  it("undoes and redoes, keeping the target pane valid", () => {
+    s().split(refOf(C), panes()[0].id, "right")
+    const split = slice().lastPaneId
+    s().undo()
+    expect(panes()).toHaveLength(1)
+    expect(slice().lastPaneId).toBe(panes()[0].id)
+    s().redo()
+    expect(panes()).toHaveLength(2)
+    expect(split).toBeTruthy()
+  })
+})
+
+describe("no-op commits", () => {
+  beforeEach(() => {
+    s().open(A)
+    s().open(B)
+    s().split(refOf(B), panes()[0].id, "right")
+  })
+
+  const steps = () => slice().history.past.length
+
+  it("skips a move that changes nothing", () => {
+    const before = steps()
+    s().move(refOf(B), panes()[1].id, 0)
+    expect(steps()).toBe(before)
+  })
+
+  it("skips a resize to the current sizes", () => {
+    const root = layout().root!
+    if (root.type !== "split") throw new Error("expected a split")
+    const before = steps()
+    s().resize(
+      root.id,
+      root.children.map((c) => c.size),
+    )
+    expect(steps()).toBe(before)
+  })
+
+  it("skips a pin to the current flag", () => {
+    const before = steps()
+    s().pin(refOf(A), false)
+    expect(steps()).toBe(before)
+  })
+})
+
+describe("applyLink", () => {
+  it("replaces the layout and lets undo restore the previous one", () => {
+    s().open(A)
+    const prev = layout()
+    s().open(B)
+    s().applyLink({ root: null })
+    expect(layout().root).toBeNull()
+    s().undo()
+    expect(layout().root).not.toBeNull()
+    expect(prev.root).not.toBeNull()
+  })
+
+  it("treats a link that differs only in node ids as a no-op", () => {
+    s().open(A)
+    s().open(B)
+    s().split(refOf(B), panes()[0].id, "right")
+    s().close(refOf(A))
+    const before = layout()
+    // A reload decodes the link with fresh ids; the stored layout kept the ones operations gave it.
+    expect(reid(before)).not.toEqual(before)
+    const past = slice().history.past.length
+
+    expect(s().applyLink(reid(before))).toBe(true)
+    expect(layout()).toBe(before)
+    expect(slice().history.past).toHaveLength(past)
+  })
+
+  it("keeps a pinned tab pinned when its own link is read back, as on reload", () => {
+    s().open(A)
+    s().pin(refOf(A), true)
+    const before = layout()
+    const past = slice().history.past.length
+    // The codec never carries flags, so the decoded tab comes back unpinned.
+    const decoded = reid({
+      root: { ...panes()[0], tabs: [{ ref: refOf(A), pinned: false, byAssistant: false }] },
+    })
+
+    expect(s().applyLink(decoded)).toBe(true)
+    expect(layout()).toBe(before)
+    expect(slice().history.past).toHaveLength(past)
+  })
+
+  it("refuses more than four panes", () => {
+    s().open(A)
+    const before = layout()
+    const pane = (id: string, k: SurfaceRef) => ({
+      type: "pane" as const,
+      id,
+      tabs: [{ ref: k, pinned: false, byAssistant: false }],
+      active: 0,
+    })
+    const five = {
+      root: {
+        type: "split" as const,
+        id: "s",
+        dir: "h" as const,
+        children: ["1", "2", "3", "4", "5"].map((i) => ({
+          node: pane(i, { kind: "network", id: i }),
+          size: 20,
+        })),
+      },
+    }
+    s().applyLink(five)
+    expect(layout()).toBe(before)
+  })
+})
+
+describe("view state", () => {
+  it("survives a move and a split", () => {
+    s().open(A, { fields: { section: "map" } })
+    s().open(B)
+    s().setScratch(refOf(A), "results" as never, { x: 1 })
+    s().split(refOf(A), panes()[0].id, "right")
+    s().move(refOf(A), panes()[0].id, 0)
+    const state = slice().viewState[refKey(refOf(A))]
+    expect(state.fields.section).toBe("map")
+    expect(state.scratch).toBeDefined()
+  })
+
+  it("patches fields, clearing defaults, without touching history", () => {
+    s().open(A)
+    const past = slice().history.past.length
+    s().setFields(refOf(A), { section: "map" })
+    expect(slice().viewState[refKey(refOf(A))].fields.section).toBe("map")
+    s().setFields(refOf(A), { section: "results" })
+    expect(slice().viewState[refKey(refOf(A))].fields.section).toBeUndefined()
+    expect(slice().history.past).toHaveLength(past)
+  })
+
+  it("is kept in memory for undo after a close", () => {
+    s().open(A, { fields: { section: "map" } })
+    s().close(refOf(A))
+    s().undo()
+    expect(slice().viewState[refKey(refOf(A))].fields.section).toBe("map")
+  })
+})
+
+describe("projects", () => {
+  it("removeProject forgets the slice", () => {
+    s().open(A)
+    s().removeProject(P)
+    expect(s().projects[P]).toBeUndefined()
+  })
+
+  it("keeps projects apart", () => {
+    s().open(A)
+    s().setActiveProject("p2")
+    expect(s().projects.p2.history.present.root).toBeNull()
+    expect(slice().history.present.root).not.toBeNull()
+  })
+})
+
+describe("persistence", () => {
+  const stored = () => JSON.parse(localStorage.getItem(LAYOUT_STORAGE_KEY)!).state
+
+  it("writes the layout, flags and view state, but no undo history", () => {
+    s().open(A, { fields: { section: "map" } })
+    s().pin(refOf(A), true)
+    const { projects } = stored()
+    expect(projects.p1.layout.root.tabs[0].pinned).toBe(true)
+    expect(projects.p1.viewState[refKey(refOf(A))].fields.section).toBe("map")
+    expect(projects.p1.history).toBeUndefined()
+  })
+
+  it("round trips through parseStored", () => {
+    s().open(A, { fields: { section: "map" } })
+    s().split(refOf(B), "p1", "right")
+    s().open(B)
+    s().pin(refOf(A), true)
+    const raw = JSON.parse(JSON.stringify(stored()))
+    const parsed = parseStored(raw)
+    expect(parsed.projects.p1.history.present).toEqual(layout())
+    expect(parsed.projects.p1.history.past).toEqual([])
+    expect(parsed.projects.p1.viewState).toEqual(slice().viewState)
+  })
+
+  it("drops view state of surfaces that are not open", () => {
+    s().open(A, { fields: { section: "map" } })
+    s().close(refOf(A))
+    expect(stored().projects.p1.viewState).toEqual({})
+  })
+
+  it("keeps the frame's chat flag and sizes", () => {
+    s().toggleChat()
+    s().setSizes("stage", { a: 1 })
+    expect(stored().frame).toEqual({ chat: false, sizes: { stage: { a: 1 } } })
+    expect(parseStored(stored()).frame).toMatchObject({ chat: false, sizes: { stage: { a: 1 } } })
+  })
+
+  it("rejects malformed stored layouts", () => {
+    const parsed = parseStored({
+      projects: {
+        p1: { layout: { root: { type: "pane", tabs: "x" } }, viewState: 3 },
+        p2: 7,
+      },
+    })
+    expect(parsed.projects.p1.history.present.root).toBeNull()
+    expect(parsed.projects.p2.history.present.root).toBeNull()
+  })
+
+  it("deletes the old two-group key on load without migrating it", async () => {
+    localStorage.setItem(LEGACY_STORAGE_KEY, JSON.stringify({ state: { projects: { p1: {} } } }))
+    const { dropLegacyWorkspace } = await import("./store")
+    dropLegacyWorkspace()
+    expect(localStorage.getItem(LEGACY_STORAGE_KEY)).toBeNull()
+  })
+})
+
+const setWidth = (width: number) =>
+  Object.defineProperty(window, "innerWidth", { value: width, writable: true, configurable: true })
+const frame = () => s().frame
+
+describe("frame", () => {
+  beforeEach(() => useLayoutStore.setState({ frame: { ...DEFAULT_FRAME, chat: false } }))
+  afterEach(() => setWidth(1024))
+
+  describe("on a desktop viewport", () => {
+    beforeEach(() => setWidth(1024))
+
+    it("showChat opens the panel and leaves the mobile view alone", () => {
+      s().showChat()
+      expect(frame().chat).toBe(true)
+      expect(frame().mobileView).toBe("editor")
+    })
+
+    it("toggleChat flips chat and leaves mobileView", () => {
+      s().toggleChat()
+      expect(frame().chat).toBe(true)
+      s().toggleChat()
+      expect(frame().chat).toBe(false)
+      expect(frame().mobileView).toBe("editor")
+    })
+  })
+
+  describe("on a mobile viewport", () => {
+    beforeEach(() => setWidth(500))
+
+    it("showChat brings the mobile chat forward and leaves chat", () => {
+      s().showChat()
+      expect(frame().mobileView).toBe("chat")
+      expect(frame().chat).toBe(false)
+    })
+
+    it("toggleChat flips mobileView and leaves chat", () => {
+      s().toggleChat()
+      expect(frame().mobileView).toBe("chat")
+      s().toggleChat()
+      expect(frame().mobileView).toBe("editor")
+      expect(frame().chat).toBe(false)
+    })
+
+    it("opening a surface brings the editor forward", () => {
+      s().showChat()
+      s().open(A)
+      expect(frame().mobileView).toBe("editor")
+    })
+  })
+
+  it("keeps sizes per surface", () => {
+    s().setSizes("shell", [20, 80])
+    s().setSizes("editor", [50, 50])
+    s().setSizes("shell", [30, 70])
+    expect(frame().sizes).toEqual({ shell: [30, 70], editor: [50, 50] })
+  })
+
+  it("writes chat and sizes, never mobileView", () => {
+    s().toggleChat()
+    s().setSizes("shell", [25, 75])
+    const written = JSON.parse(localStorage.getItem(LAYOUT_STORAGE_KEY)!)
+    expect(written.state.frame).toEqual({ chat: true, sizes: { shell: [25, 75] } })
+  })
+
+  it("drops junk when parsing a stored frame", () => {
+    expect(parseFrame("junk")).toEqual({ chat: DEFAULT_FRAME.chat, sizes: {} })
+    expect(parseFrame({ chat: 0, sizes: null })).toEqual({ chat: DEFAULT_FRAME.chat, sizes: {} })
+  })
+})
+
+describe("open target", () => {
+  it("defaults to the pane last interacted with", () => {
+    s().open(A)
+    s().split(refOf(B), "p1", "right")
+    expect(panes()).toHaveLength(2)
+    s().touchPane(panes()[1].id)
+    s().open(C)
+    expect(keys(1)).toContain(refKey(refOf(C)))
+    s().touchPane(panes()[0].id)
+    s().open(run("d"))
+    expect(keys(0)).toContain(refKey(refOf(run("d"))))
+  })
+})

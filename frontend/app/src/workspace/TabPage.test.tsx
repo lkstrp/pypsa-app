@@ -4,9 +4,10 @@
  * frame's context makes that throw instead of silently doubling up.
  */
 import { render, screen, within } from "@testing-library/react"
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { ComponentType } from "react"
 import { markUnseen, resetAttention } from "./attention"
+import { seedTabs } from "./layout/test-support"
 import type { TabDescriptor } from "./kinds"
 import { SectionBar } from "./SectionBar"
 import { TabPage } from "./TabPage"
@@ -47,12 +48,13 @@ const entry: TabEntry = {
 }
 
 describe("TabPage", () => {
+  beforeEach(() => seedTabs([entry.desc]))
   afterEach(resetAttention)
 
   it("puts the dot on an inactive flagged section only", async () => {
     markUnseen(entry.key, "two")
     const { unmount } = render(
-      <TabProvider groupId="g1" entry={entry} isFocused>
+      <TabProvider paneId="g1" desc={entry.desc}>
         <TabPage kind={ONE_KIND} entity="e1" />
       </TabProvider>,
     )
@@ -66,7 +68,7 @@ describe("TabPage", () => {
   it("shows no dot on a flagged section that is on screen", async () => {
     markUnseen(entry.key, "one")
     const { unmount } = render(
-      <TabProvider groupId="g1" entry={entry} isFocused>
+      <TabProvider paneId="g1" desc={entry.desc}>
         <TabPage kind={ONE_KIND} entity="e1" />
       </TabProvider>,
     )
@@ -80,7 +82,7 @@ describe("TabPage", () => {
     const consoleError = vi.spyOn(console, "error").mockImplementation(() => {})
     expect(() =>
       render(
-        <TabProvider groupId="g1" entry={entry} isFocused>
+        <TabProvider paneId="g1" desc={entry.desc}>
           <TabPage kind={NESTING_KIND} entity="e1" />
         </TabProvider>,
       ),
@@ -89,9 +91,9 @@ describe("TabPage", () => {
   })
 
   it("falls back to the default section for a stale stored value", async () => {
-    const stale: TabEntry = { ...entry, state: { fields: { section: "gone" }, scratch: {} } }
+    seedTabs([entry.desc], { fields: { section: "gone" } as never })
     render(
-      <TabProvider groupId="g1" entry={stale} isFocused>
+      <TabProvider paneId="g1" desc={entry.desc}>
         <TabPage kind={MARKER_KIND} entity="e1" />
       </TabProvider>,
     )

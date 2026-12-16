@@ -19,7 +19,7 @@ import { useShellStore } from "./store"
 import { useProjectContents, useProjects } from "@/lib/api/queries"
 import { isMac, isTypingTarget } from "@/lib/keys"
 import { canEdit } from "@/lib/roles"
-import { useFocusedDescriptor, useProjectId, useTabStore } from "@/workspace"
+import { useFocusedDescriptor, useLayoutStore, useProjectId } from "@/workspace"
 import {
   entityCommands,
   groupedCommands,
@@ -48,13 +48,15 @@ function PaletteBody({ onDone }: { onDone: () => void }) {
   // A fixed loop over a static table, so the hooks run in the same order every render.
   // The kinds share the sidebar's queries, and a kind that is off lists nothing.
   const lists = EXPLORER_KINDS.map((kind) => kind.explorer!.useList(activeProjectId || undefined))
-  // Editor predicates read live tab-store state, so it is a memo input.
-  const tabState = useTabStore()
+  // Editor predicates read live layout-store state, so it is a memo input.
+  const layoutState = useLayoutStore()
+  const paneId = useShellStore((s) => s.paletteTarget) ?? undefined
   const [query, setQuery] = useState("")
 
   const canEditActiveProject = activeProjectRole !== undefined && canEdit(activeProjectRole)
   const ctx: CommandCtx = useMemo(
     () => ({
+      paneId,
       networkPath,
       runsEnabled,
       canAdminister,
@@ -67,6 +69,7 @@ function PaletteBody({ onDone }: { onDone: () => void }) {
       queryClient,
     }),
     [
+      paneId,
       networkPath,
       runsEnabled,
       canAdminister,
@@ -96,7 +99,7 @@ function PaletteBody({ onDone }: { onDone: () => void }) {
       ),
     // `kindItems` is rebuilt each render; its contents change only with the queries.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [ctx, ...kindItems, contents?.sessions, projects, activeProjectId, tabState],
+    [ctx, ...kindItems, contents?.sessions, projects, activeProjectId, layoutState],
   )
   const groups = searchCommandGroups(all, query)
 

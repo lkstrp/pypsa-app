@@ -10,7 +10,7 @@ import { useState } from "react"
 import { act, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import { EditorArea } from "./EditorArea"
+import { Stage } from "./stage"
 import { useAuth } from "@/stores/auth"
 import {
   editorTabStrip,
@@ -26,11 +26,12 @@ import {
   type FetchStub,
 } from "@/test/query-harness"
 import { openTab as openTabDoor } from "./actions"
-import { DEFAULT_FRAME, type FrameState } from "./frame"
-import { useTabStore } from "./store"
+import { DEFAULT_FRAME, type FrameState } from "./layout/persistence"
+import { listPanes } from "./layout/model"
+import { refOf, useLayoutStore } from "./layout/store"
 
 const setFrame = (patch: Partial<FrameState>) =>
-  useTabStore.setState((s) => ({ frame: { ...s.frame, ...patch } }))
+  useLayoutStore.setState((s) => ({ frame: { ...s.frame, ...patch } }))
 import { ChatToggle } from "./ChatToggle"
 import { WorkspaceFrame } from "./WorkspaceFrame"
 
@@ -144,8 +145,8 @@ beforeEach(() => {
     offset: 0,
     total: 0,
   })
-  useTabStore.setState({ projects: {}, activeProjectId: null, frame: { ...DEFAULT_FRAME } })
-  useTabStore.getState().setActiveProject("A")
+  useLayoutStore.setState({ projects: {}, activeProjectId: null, frame: { ...DEFAULT_FRAME } })
+  useLayoutStore.getState().setActiveProject("A")
 })
 
 /** A chat with state of its own, standing in for the draft a remount would lose. */
@@ -175,7 +176,7 @@ const renderFrame = ({
     <>
       <AgentProbe />
       <WorkspaceFrame chat={chat ? ({ fill }) => <ChatStub fill={fill} /> : undefined}>
-        <EditorArea />
+        <Stage />
       </WorkspaceFrame>
     </>,
     { route: path, stub: fetchStub, auth: { version: { agent } } },
@@ -192,7 +193,7 @@ const renderFrameWithToggle = ({
       <AgentProbe />
       {mobileFlag.get() && <ChatToggle />}
       <WorkspaceFrame chat={chat ? ({ fill }) => <ChatStub fill={fill} /> : undefined}>
-        <EditorArea />
+        <Stage />
       </WorkspaceFrame>
     </>,
     { route: path, stub: fetchStub, auth: { version: { agent } } },
@@ -201,9 +202,10 @@ const renderFrameWithToggle = ({
 const chat = () => screen.queryByTestId("chat-pane")
 /** The chat's DOM node, in the document whether or not it is showing. */
 const draftBox = () => screen.getByLabelText("draft") as HTMLInputElement
-const openTab = () => useTabStore.getState().open({ kind: "network", path: "n1", projectId: "A" })
+const openTab = () =>
+  useLayoutStore.getState().open({ kind: "network", path: "n1", projectId: "A" })
 const openSecondTab = () => openTabDoor({ kind: "network", path: "n2", projectId: "A" })
-const closeTab = () => useTabStore.getState().close("g1", "network:n1")
+const closeTab = () => useLayoutStore.getState().close({ kind: "network", id: "n1" })
 /** mod+B, with both modifiers set so the assertion holds on either platform. */
 const press = (altKey = false) =>
   act(() => {
@@ -214,7 +216,7 @@ const press = (altKey = false) =>
 
 describe("WorkspaceFrame", () => {
   it("fills the frame with the chat when no project is active at all", async () => {
-    useTabStore.setState({ projects: {}, activeProjectId: null })
+    useLayoutStore.setState({ projects: {}, activeProjectId: null })
     renderFrame()
 
     expect(await screen.findByTestId("chat-pane")).toHaveAttribute("data-fill", "true")
@@ -279,7 +281,7 @@ describe("WorkspaceFrame", () => {
 
     press(true)
     expect(chat()).toBeInTheDocument()
-    expect(useTabStore.getState().frame.chat).toBe(true)
+    expect(useLayoutStore.getState().frame.chat).toBe(true)
 
     act(() => openTab())
     await within(editorTabStrip()).findByRole("tab")
@@ -301,7 +303,7 @@ describe("WorkspaceFrame", () => {
     await within(editorTabStrip()).findByRole("tab")
 
     expect(chat()).not.toBeVisible()
-    expect(useTabStore.getState().frame.chat).toBe(false)
+    expect(useLayoutStore.getState().frame.chat).toBe(false)
   })
 
   it("returns to the filling chat once the last tab closes, even with the store's chat closed", async () => {
@@ -315,7 +317,7 @@ describe("WorkspaceFrame", () => {
     act(() => closeTab())
 
     expect(await screen.findByTestId("chat-pane")).toHaveAttribute("data-fill", "true")
-    expect(useTabStore.getState().frame.chat).toBe(false)
+    expect(useLayoutStore.getState().frame.chat).toBe(false)
   })
 
   it("gives the chat panel half the frame with no ceiling, and the editor a floor", async () => {
@@ -341,7 +343,7 @@ describe("WorkspaceFrame", () => {
   it("shows the empty editor placeholder outside a project route, whatever the store says", async () => {
     renderFrame({ chat: false, path: "/reports" })
 
-    expect(await screen.findByText(/no editor open/i)).toBeInTheDocument()
+    expect(await screen.findByText(/nothing open here/i)).toBeInTheDocument()
     expect(chat()).not.toBeInTheDocument()
 
     act(() => openTab())
@@ -352,7 +354,7 @@ describe("WorkspaceFrame", () => {
   it("shows the empty editor placeholder on a project route with no chat callback", async () => {
     renderFrame({ chat: false })
 
-    expect(await screen.findByText(/no editor open/i)).toBeInTheDocument()
+    expect(await screen.findByText(/nothing open here/i)).toBeInTheDocument()
   })
 
   it("discards sizes persisted under the old surface key but keeps the new one", async () => {
@@ -472,11 +474,11 @@ describe("layout changes keep the chat mounted", () => {
 
     const split = { "editor-area": 40, chat: 60 }
     act(() => onLayoutChanged?.(split))
-    expect(useTabStore.getState().frame.sizes["workspace-split"]).toEqual(split)
+    expect(useLayoutStore.getState().frame.sizes["workspace-split"]).toEqual(split)
 
     act(() => onLayoutChanged?.({ "editor-area": 100 }))
     act(() => onLayoutChanged?.({ chat: 100 }))
-    expect(useTabStore.getState().frame.sizes["workspace-split"]).toEqual(split)
+    expect(useLayoutStore.getState().frame.sizes["workspace-split"]).toEqual(split)
   })
 })
 
@@ -484,7 +486,13 @@ describe("trailing chat toggle", () => {
   const strips = () => Array.from(document.querySelectorAll<HTMLElement>("[data-tabstrip]"))
   const split = async () => {
     act(() => openTab())
-    act(() => useTabStore.getState().splitRight("g1", "network:n1"))
+    act(() => openSecondTab())
+    act(() => {
+      const second = { kind: "network" as const, path: "n2", projectId: "A" }
+      const layout = useLayoutStore.getState().projects.A.history.present
+      const pane = listPanes(layout)[0]
+      useLayoutStore.getState().split(refOf(second), pane.id, "right")
+    })
     await waitFor(() => expect(strips()).toHaveLength(2))
   }
 
@@ -499,7 +507,6 @@ describe("trailing chat toggle", () => {
     expect(screen.getAllByRole("button", { name: /(hide|show) chat/i })).toHaveLength(1)
     expect(within(right).getByRole("tablist")).not.toContainElement(toggle)
     expect(toggle.closest("[role=tab]")).toBeNull()
-    expect(toggle.parentElement).toHaveClass("ml-auto")
   })
 
   it("is absent from the strips on mobile", async () => {
@@ -538,7 +545,7 @@ describe("ChatToggle", () => {
 
     await userEvent.click(toggle)
     expect(screen.getByTestId("chat-pane")).toBeInTheDocument()
-    expect(useTabStore.getState().frame.chat).toBe(true)
+    expect(useLayoutStore.getState().frame.chat).toBe(true)
   })
 
   it("stays disabled for a project with content while no tab is open", async () => {
@@ -629,7 +636,7 @@ describe("on mobile", () => {
     expect(chat()).not.toBeVisible()
     expect(within(editorTabStrip()).getAllByRole("tab")).toHaveLength(2)
     expect(selectedTabIndex()).toBe(selectedBefore)
-    expect(useTabStore.getState().frame.chat).toBe(true)
+    expect(useLayoutStore.getState().frame.chat).toBe(true)
   })
 
   it("brings the editor forward when a tab opens while the chat is showing", async () => {
@@ -644,7 +651,7 @@ describe("on mobile", () => {
 
     expect(chat()).not.toBeVisible()
     expect(within(editorTabStrip()).getAllByRole("tab")).toHaveLength(2)
-    expect(useTabStore.getState().frame.chat).toBe(true)
+    expect(useLayoutStore.getState().frame.chat).toBe(true)
   })
 
   it("lands on the filling chat once the last tab closes", async () => {
@@ -673,11 +680,11 @@ describe("on mobile", () => {
 
     await userEvent.click(screen.getByRole("button", { name: /show chat/i }))
     expect(screen.getByTestId("chat-pane")).toHaveAttribute("data-fill", "true")
-    expect(useTabStore.getState().frame.chat).toBe(false)
+    expect(useLayoutStore.getState().frame.chat).toBe(false)
 
     await userEvent.click(screen.getByRole("button", { name: /hide chat/i }))
     expect(chat()).not.toBeVisible()
-    expect(useTabStore.getState().frame.chat).toBe(false)
+    expect(useLayoutStore.getState().frame.chat).toBe(false)
   })
 
   it("mod+alt+B swaps the frame and leaves the persisted preference alone", async () => {
@@ -691,6 +698,6 @@ describe("on mobile", () => {
 
     press(true)
     expect(chat()).not.toBeVisible()
-    expect(useTabStore.getState().frame.chat).toBe(true)
+    expect(useLayoutStore.getState().frame.chat).toBe(true)
   })
 })

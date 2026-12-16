@@ -2,7 +2,7 @@
 import type { QueryClient } from "@tanstack/react-query"
 import type { ReactNode } from "react"
 import {
-  KINDS,
+  renderers,
   kindOf,
   tabKey,
   type ExplorerCtx,
@@ -18,7 +18,7 @@ import {
 import { buildLinkIndex, rowLinkState, type LinkSource, type RowLink } from "./explorer-links"
 
 /** Kinds that list themselves in the explorer, in display order. */
-export const EXPLORER_KINDS: readonly TabKind[] = (Object.values(KINDS) as unknown as TabKind[])
+export const EXPLORER_KINDS: readonly TabKind[] = renderers()
   .filter((k) => k.explorer)
   .sort((a, b) => a.explorer!.order - b.explorer!.order)
 

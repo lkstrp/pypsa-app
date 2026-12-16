@@ -217,3 +217,58 @@ under `tests/fixtures/contextgraph/`, each paired with its exact `(rule, node)` 
 test that every `broken-*` folder on disk is covered. The `session` fixture folder drives
 the engine tests, which assert refusals by `Refusal`, with scenario tests for the example
 session, a nested cancel and a mid-session round trip through JSON.
+
+## Today's app as a graph
+
+`tests/fixtures/contextgraph/today/` writes today's assistant as a graph, on paper: the
+nodes carry placeholder prose, stub tools and stub job logic, and nothing in the assistant
+calls them. `tests/contextgraph/test_today_graph.py` loads it and
+`tests/contextgraph/test_today_scenarios.py` walks it through the session engine.
+
+| From | Edge | To | Condition |
+|---|---|---|---|
+| `chat` | start study, `next` | `scoping` | none |
+| `scoping` | specs settled, `next` | `bundle` | every required spec is set |
+| `bundle` | spec dropped, `next` | `scoping` | a required spec is missing |
+| `bundle` | review, blocking spawn | `bundle_review` | a bundle hash is set |
+| `bundle` | submit, blocking spawn | `study_run` | specs settled, review fresh and passed, fewer than 2 attempts |
+| `bundle` | verdict, `next` | `findings` | a verdict is set |
+| `findings` | resubmit, `next` | `bundle` | verdict `fail` and fewer than 2 attempts |
+| `findings` | close study, `next` | `chat` | verdict `pass` |
+| `findings`, `chat` | diagnose, blocking spawn | `diagnosis` | verdict `fail`, or run status `failed` |
+| `chat` | ad hoc run, side branch | `adhoc_run` | none |
+| `chat`, `scoping` | clone, side branch | `workflow_clone` | none |
+
+`chat` and `scoping` are the entries, `scoping` taking the topic as data. The main branch
+visits only the four interactive nodes, so the runs are job side branches.
+
+### Findings
+
+Clean:
+
+- The stage gates are conditions over the branch scope, with no stored stage.
+- A dropped spec flips the same condition that settled it, so `bundle` falls back to `scoping`.
+- The bundle review and the diagnosis are blocking spawns with typed reports.
+- The ad hoc run and the clone are job side branches whose report lands on the current step.
+- The two-attempt cap, prose-only today, becomes a condition on submit and resubmit,
+  though it counts per session, not per study (see Awkward).
+
+Awkward:
+
+- Submit is a spawn of `study_run`, not a `next`, and the verdict moves the step on.
+- A report reaches a condition only after code copies its fields into scope.
+- Scope keys cannot be deleted, so a resubmit clears the stale verdict by writing None.
+- `scoping` and `bundle` each carry a copy of the specs condition: the folder has no shared module.
+- A job's code has no slot except `tools`.
+- The main scope outlives a study, so the next study starts with the old specs settled,
+  the old verdict and review set, and the attempts counted, which can lock submit for good.
+- `bundle` also writes `specs`, since a spec is dropped from there, so two nodes write one key.
+- No edge leads from `scoping` back to `chat`, so leaving a study means walking it to close.
+
+Cannot:
+
+- Conditions over project facts, such as the bundle's content hash or the ready verify
+  network that close checks: there is no project scope, only values code writes.
+- Tools that appear mid-session when a skill loads: `tools` is fixed per node.
+- A clone that blocks only the tools needing the checkout: a spawn blocks the whole step.
+- A gate on the user's Submit or Not yet answer, unless code writes it to scope.

@@ -260,6 +260,94 @@ class TestSpawnDetached:
         assert record.job_id == JOB_ID
         assert record.exc_info is not None
 
+    async def test_stale_vm_destroy_error_becomes_launch_error(
+        self,
+        make_transport: MakeTransport,
+        fake_sdk: FakeSandboxSDK,
+        tmp_path: Path,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        """A dead VM that cannot be destroyed still holds the name, so the launch fails."""
+        seeded = _seed(fake_sdk, name=vm_name(JOB_ID), status=SandboxStatus.STOPPED)
+        destroy_error = MicrosandboxError("destroy failed")
+        seeded.destroy_error = destroy_error
+        transport = await make_transport()
+
+        with (
+            caplog.at_level(logging.WARNING),
+            pytest.raises(LaunchError, match="The run VM failed to start") as excinfo,
+        ):
+            await transport.spawn_detached(
+                str(tmp_path / "run.sh"), job_id=JOB_ID, workdir=WORKDIR
+            )
+
+        assert excinfo.value.__cause__ is destroy_error
+        [record] = [r for r in caplog.records if r.levelno == logging.WARNING]
+        assert record.job_id == JOB_ID
+        assert record.exc_info is not None
+        assert len(fake_sdk.create_calls) == 1
+
+    async def test_stale_vm_lookup_error_becomes_launch_error(
+        self,
+        make_transport: MakeTransport,
+        fake_sdk: FakeSandboxSDK,
+        tmp_path: Path,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        seeded = _seed(fake_sdk, name=vm_name(JOB_ID), status=SandboxStatus.STOPPED)
+        transport = await make_transport()
+        lookup_error = MicrosandboxError("lookup failed")
+        fake_sdk.get_error = lookup_error
+
+        with (
+            caplog.at_level(logging.WARNING),
+            pytest.raises(LaunchError, match="The run VM failed to start") as excinfo,
+        ):
+            await transport.spawn_detached(
+                str(tmp_path / "run.sh"), job_id=JOB_ID, workdir=WORKDIR
+            )
+
+        assert excinfo.value.__cause__ is lookup_error
+        [record] = [r for r in caplog.records if r.levelno == logging.WARNING]
+        assert record.job_id == JOB_ID
+        assert record.exc_info is not None
+        assert seeded.destroy_calls == 0
+
+    @pytest.mark.parametrize("failing_step", ["destroy", "recreate"])
+    async def test_failed_replacement_clears_a_concurrent_tombstone(
+        self,
+        make_transport: MakeTransport,
+        fake_sdk: FakeSandboxSDK,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        failing_step: str,
+    ) -> None:
+        """No post-create tombstone check runs after a failed replacement, so it consumes the tombstone."""
+        seeded = _seed(fake_sdk, name=vm_name(JOB_ID), status=SandboxStatus.STOPPED)
+        transport = await make_transport()
+        if failing_step == "destroy":
+            seeded.destroy_error = MicrosandboxError("destroy failed")
+        else:
+            fake_sdk.create_error = MicrosandboxError
+        real_get = fake_sdk.get
+
+        async def _get_with_concurrent_cancel(name: str) -> Any:
+            # The cancel sees no VM yet, so it leaves a tombstone.
+            monkeypatch.setattr(fake_sdk, "get", real_get)
+            fake_sdk.get_error = SandboxNotFoundError(name)
+            assert await transport.terminate(JOB_ID, WORKDIR) is False
+            fake_sdk.get_error = None
+            return await real_get(name)
+
+        monkeypatch.setattr(fake_sdk, "get", _get_with_concurrent_cancel)
+
+        with pytest.raises(LaunchError, match="The run VM failed to start"):
+            await transport.spawn_detached(
+                str(tmp_path / "run.sh"), job_id=JOB_ID, workdir=WORKDIR
+            )
+
+        assert JOB_ID not in transport._cancelled_during_launch
+
 
 class TestIsAlive:
     async def test_true_for_starting_or_running(

@@ -59,15 +59,17 @@ if TYPE_CHECKING:
 # over it).
 _EPOCH = datetime(1970, 1, 1)  # noqa: DTZ001 naive, matching the TIMESTAMP columns
 
-# A failed attempt writes these fields; a Snakemake retry clears them.
-_ATTEMPT_FIELDS = (
+# Only a failed attempt writes these fields; a finish clears them.
+_ERROR_FIELDS = (
     "error_message",
     "traceback",
     "cause",
     "cause_class",
-    "finished_at",
     "scheduler_job_id",
 )
+# A failed attempt writes these fields; a Snakemake retry start clears all of
+# them, a finish all but `finished_at`, which it sets itself.
+_ATTEMPT_FIELDS = (*_ERROR_FIELDS, "finished_at")
 
 # Maps the plugin's lowercase wire values to the StrEnum members.
 _CACHE_OUTCOMES = {"hit": RunJobCache.HIT, "stored": RunJobCache.STORED}
@@ -195,6 +197,11 @@ class _EventProjector:
     def _apply_job_finished(self, event: JobFinished) -> None:
         ts = _naive(event.ts)
         row = self._row(event.jobid)
+        # The finish owns the row even when an error came first with no retry
+        # start in between.
+        for field in _ERROR_FIELDS:
+            setattr(row, field, None)
+        self._failed.pop(event.jobid, None)
         row.status = RunJobStatus.COMPLETED
         row.finished_at = ts
         if event.cache is not None:
