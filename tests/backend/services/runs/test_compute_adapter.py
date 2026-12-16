@@ -576,3 +576,30 @@ def test_a_pulled_proposal_carries_its_held_paths() -> None:
     }
 
     assert adapter._pulled_body(document).held == ["d/empty"]
+
+
+def test_a_pulled_proposal_carries_its_link_entries() -> None:
+    document = {
+        "base_version": 1,
+        "bundle_hash": None,
+        "refs_digest": None,
+        "origin_url": None,
+        "pinned_ref": None,
+        "run_id": "00000000-0000-0000-0000-000000000001",
+        "project_id": "00000000-0000-0000-0000-000000000002",
+        "files": [{"path": "actual.nc", "hash": "a" * 64, "size": 1}],
+        "entries": [
+            {
+                "path": "results/networks/solved.nc",
+                "kind": "link",
+                "target": "../../actual.nc",
+            }
+        ],
+    }
+
+    [entry] = adapter._pulled_body(document).entries
+
+    assert (entry.path, entry.target) == (
+        "results/networks/solved.nc",
+        "../../actual.nc",
+    )

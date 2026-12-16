@@ -1858,7 +1858,9 @@ export interface paths {
          * @description Delete a run: settle it CANCELLED if still active, then remove the row.
          *
          *     A run settled here sends its completion callback (status ``CANCELLED``) after the
-         *     response, so the row may already be gone when the listener receives it.
+         *     response, so the row may already be gone when the listener receives it. A 503
+         *     leaves the row in place when the backend could not remove the job, so the
+         *     delete can be retried.
          */
         delete: operations["delete_run_api_v1_runs__run_id__delete"];
         options?: never;

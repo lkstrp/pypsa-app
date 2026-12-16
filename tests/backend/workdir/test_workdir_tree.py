@@ -836,14 +836,20 @@ def test_binding_a_chart_on_a_dangling_tier_link_fetches_nothing(
     assert bound.version == bind._combine(("results/big.nc",), [digest])
 
 
-def test_settle_counts_a_dangling_tier_link_present_without_fetching(
+def test_verify_evidence_counts_a_dangling_tier_link_present_without_fetching(
     lazy_world, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from pypsa_app.backend.services.study import settle
+    from pypsa_app.backend.services.store.verify_evidence import workdir_evidence
 
     project, _hub = lazy_world
 
-    assert settle._is_file(project, "results/big.nc") is True
+    (entry,) = workdir_evidence(
+        project, [{"stage": "solved", "path": "results/big.nc"}]
+    )
+
+    assert entry["present"] is True
+    assert entry["hash"] == hashlib.sha256(b"b" * 500).hexdigest()
+    assert not (project_dir(project) / "results/big.nc").exists()
 
 
 @pytest.fixture

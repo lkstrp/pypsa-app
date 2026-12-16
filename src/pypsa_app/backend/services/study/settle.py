@@ -1,7 +1,8 @@
 """Settling a study run: a terminal status mapped to a verdict on its `StudyRun` row.
 
 The settle job's body. It executes nothing: it reads the run's status and failed
-job, and checks that every declared verify network exists in the workdir.
+job, and checks that the run's recorded verify evidence holds every declared verify
+network. It never looks at the shared workdir, which a later run may have rewritten.
 """
 
 import logging
@@ -9,9 +10,7 @@ from uuid import UUID
 
 from sqlalchemy.orm import Session
 
-from pypsa_app.backend.errors import ForbiddenError, NotFoundError
 from pypsa_app.backend.models import (
-    Project,
     Run,
     RunJobCauseClass,
     RunStatus,
@@ -20,7 +19,6 @@ from pypsa_app.backend.models import (
 )
 from pypsa_app.backend.schemas.study import Finding, StudyVerdict, Verdict
 from pypsa_app.backend.services.runs.record import earliest_failed_job
-from pypsa_app.backend.workdir.tree import is_lazy_link, resolve_workdir_file
 
 logger = logging.getLogger(__name__)
 
@@ -37,15 +35,6 @@ def _one_fail(code: str, msg: str) -> Verdict:
     verdict = Verdict(checker=_CHECKER)
     verdict.fail(code, msg)
     return verdict
-
-
-def _is_file(project: Project, relpath: str) -> bool:
-    """Whether `relpath` resolves to a file inside the project workdir."""
-    try:
-        path = resolve_workdir_file(project, relpath, fetch=False)
-        return path.is_file() or is_lazy_link(path)
-    except (NotFoundError, ForbiddenError):
-        return False
 
 
 def _failed(db: Session, run: Run) -> _Settled:
@@ -68,8 +57,9 @@ def _failed(db: Session, run: Run) -> _Settled:
     return settled, verdict, cause_class
 
 
-def _completed(project: Project, study_run: StudyRun) -> _Settled:
-    """The verdict of a COMPLETED run: every declared verify network must exist."""
+def _completed(study_run: StudyRun) -> _Settled:
+    """The verdict of a COMPLETED run: its evidence must hold every declared verify
+    network, and a run with none recorded is an infra error."""
     verdict = Verdict(checker=_CHECKER)
     entries = study_run.verify or []
     if not entries:
@@ -77,9 +67,19 @@ def _completed(project: Project, study_run: StudyRun) -> _Settled:
             "no-network-declared",
             "no verify network declared -- network presence not checked",
         )
+        return "pass", verdict, None
+    if study_run.verify_evidence is None:
+        verdict.fail(
+            "verify-evidence-missing",
+            "the run recorded no evidence of its verify networks",
+        )
+        return "infra-error", verdict, None
+    present = {
+        str(e.get("path", "")) for e in study_run.verify_evidence if e.get("present")
+    }
     for entry in entries:
         path = str(entry.get("path", ""))
-        if _is_file(project, path):
+        if path in present:
             verdict.ok("network-present", path)
         elif entry.get("stage") in _REQUIRED_STAGES:
             verdict.fail("network-missing", path)
@@ -95,9 +95,8 @@ def _compute(db: Session, run: Run, study_run: StudyRun | None) -> _Settled:
             _one_fail("study-run-unlinked", "the run has no study submission row"),
             None,
         )
-    project = run.project
     if run.status is RunStatus.COMPLETED:
-        return _completed(project, study_run)
+        return _completed(study_run)
     if run.status is RunStatus.FAILED:
         return _failed(db, run)
     verdict = Verdict(checker=_CHECKER)

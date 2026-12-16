@@ -41,6 +41,7 @@ from pypsa_app.backend.schemas.store import (
 from pypsa_app.backend.services.store import index
 from pypsa_app.backend.services.store.pending import claim_digests, clear_pending
 from pypsa_app.backend.services.store.tier import BlobTier
+from pypsa_app.backend.services.store.verify_evidence import record_proposal_evidence
 from runner.plugin.pypsa_app_snapshot.rules import (
     climbs_after_name,
     link_destination,
@@ -658,6 +659,16 @@ def _write_merged(  # noqa: PLR0913 one writer for both commit paths
     return version
 
 
+def _check_run_token(body: SnapshotPublish, caller_run_id: uuid.UUID) -> None:
+    """Refuse a run token's proposal for another run or with another cause."""
+    if body.run_id != caller_run_id:
+        msg = "the run token belongs to another run"
+        raise ForbiddenError(msg)
+    if body.cause != "run":
+        msg = "a run token proposes with cause run"
+        raise ForbiddenError(msg)
+
+
 def _check_run_may_propose(
     db: Session, run_id: uuid.UUID, project_id: uuid.UUID
 ) -> None:
@@ -719,6 +730,33 @@ def _replay(
     )
 
 
+def _record_evidence(
+    db: Session,
+    caller_run_id: uuid.UUID | None,
+    own: Mapping[str, _Row],
+    held_rows: Mapping[str, _Row],
+    *,
+    version: int,
+    replace: bool,
+) -> None:
+    """Record a run token's proposal as its run's verify evidence.
+
+    Only the run's own rows that survive its held paths count: the hub's publish of
+    a workdir run carries the shared tree, which is no evidence of that run.
+    """
+    if caller_run_id is None:
+        return
+    kept = [r for path, r in own.items() if path not in held_rows]
+    record_proposal_evidence(
+        db,
+        caller_run_id,
+        [r for r in kept if isinstance(r, SnapshotFile)],
+        [r for r in kept if isinstance(r, SnapshotEntry)],
+        version=version,
+        replace=replace,
+    )
+
+
 def commit_proposal(
     db: Session,
     tier: BlobTier,
@@ -734,7 +772,9 @@ def commit_proposal(
     A replay of a run id that already has a version, and a merge that changes
     nothing, answer ``written=False``. A run's ``published`` flag is set either way.
     A run token proposes only for a live run or a terminal run whose ``published``
-    is False.
+    is False. Its proposal records the run's verify evidence; a replay records none,
+    a no-change retry at the same version keeps it, a no-change acknowledgement at a
+    newer version or a written snapshot replaces it.
     """
     if body.base_version is None:
         msg = "commit_proposal needs a base_version"
@@ -752,14 +792,10 @@ def commit_proposal(
         msg = "base_version names no snapshot"
         raise UnprocessableError(msg)
     if caller_run_id is not None:
-        if body.run_id != caller_run_id:
-            msg = "the run token belongs to another run"
-            raise ForbiddenError(msg)
-        if body.cause != "run":
-            msg = "a run token proposes with cause run"
-            raise ForbiddenError(msg)
+        _check_run_token(body, caller_run_id)
 
     if body.run_id is not None:
+        # A replay records no evidence: its file list is not the acknowledged one.
         answer = _replay(
             db,
             project_id,
@@ -782,10 +818,12 @@ def commit_proposal(
     git: SnapshotPublish | StoreSnapshot
     if not merged:
         rows, held_rows = _hold(proposal, current_rows, body.held)
+        own = rows
         git = body
     else:
         base_rows = {} if base_header is None else _all_rows(db, base_header)
         proposal, held_rows = _hold(proposal, base_rows, body.held)
+        own = proposal
         rows, conflicts = _merge(base_rows, current_rows, proposal)
         keep_current = (
             latest is not None
@@ -808,12 +846,21 @@ def commit_proposal(
         and git.origin_url == latest.origin_url
         and git.pinned_ref == latest.pinned_ref
     ):
+        # A no-change retry keeps the evidence of an earlier acknowledgement at
+        # this version; one against a newer version replaces it.
+        _record_evidence(
+            db, caller_run_id, own, held_rows, version=current_version, replace=False
+        )
         _mark_published(db, project_id, body.run_id, conflicts)
         db.commit()
         return SnapshotPublished(
             version=current_version, written=False, merged=merged, conflicts=conflicts
         )
 
+    # The snapshot this writes is the run's accepted output, so its evidence wins.
+    _record_evidence(
+        db, caller_run_id, own, held_rows, version=current_version + 1, replace=True
+    )
     version = _write_merged(
         db,
         tier,

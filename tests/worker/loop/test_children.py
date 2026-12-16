@@ -49,6 +49,7 @@ from tests.worker.loop.helpers import (
     _nudge_seen,
     _nudge_waiter,
     _parked,
+    _pass_count,
     _passes,
     _reap_only,
     _running,
@@ -864,7 +865,11 @@ async def test_a_second_worker_adopts_a_stopped_workers_run_within_a_claim_inter
 ) -> None:
     run_id = _running_run()
     before = _job(run_id)
-    spawner_a, spawner_b = FakeSpawner(), FakeSpawner()
+    spawned_at_pass: list[int] = []
+    spawner_a = FakeSpawner()
+    spawner_b = FakeSpawner(
+        on_spawn=lambda _job: spawned_at_pass.append(_pass_count(worker_b))
+    )
     worker_a = _worker(spawner_a, kinds=frozenset({"run"}))
     worker_b = _worker(spawner_b, kinds=frozenset({"run"}))
     a_id, b_id = uuid.uuid4(), uuid.uuid4()
@@ -883,17 +888,17 @@ async def test_a_second_worker_adopts_a_stopped_workers_run_within_a_claim_inter
 
             worker_a.request_stop()
             await asyncio.wait_for(task_a, timeout=5)
-            stopped_at = asyncio.get_running_loop().time()
+            stopped_at_pass = _pass_count(worker_b)
             await async_wait_for(
                 lambda: len(spawner_b.children) == 1 or None,
                 timeout=5.0,
                 interval=0.02,
                 message="B adopts the run",
             )
-            elapsed = asyncio.get_running_loop().time() - stopped_at
 
-    # One claim pass plus the DB round trips, not the 60 s lease.
-    assert elapsed < INTERVAL * 20
+    # Counted in B's claim passes, not seconds, so a starved runner cannot fail
+    # it: one claim pass, not the 60 s lease.
+    assert spawned_at_pass[0] - stopped_at_pass <= 2
     adopted = spawner_b.children[0]
     assert adopted.ref_id == run_id
     assert adopted.attempts == 1
