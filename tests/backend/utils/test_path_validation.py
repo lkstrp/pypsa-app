@@ -64,7 +64,7 @@ def test_a_real_file_passes_through(tmp_path: Path) -> None:
 
 def test_local_mode_admits_a_path_outside_the_data_dir(tmp_path: Path) -> None:
     """A registered network file lives where the user keeps it, not in data_dir."""
-    settings_override(mode="local", data_dir=str(tmp_path / "data"))
+    settings_override(mode="local", app={"data_dir": str(tmp_path / "data")})
     outside = tmp_path / "elsewhere" / "study.nc"
     outside.parent.mkdir()
     outside.write_bytes(b"x")
@@ -73,7 +73,7 @@ def test_local_mode_admits_a_path_outside_the_data_dir(tmp_path: Path) -> None:
 
 
 def test_server_mode_still_contains_the_default_to_the_data_dir(tmp_path: Path) -> None:
-    settings_override(mode="server", data_dir=str(tmp_path / "data"))
+    settings_override(mode="server", app={"data_dir": str(tmp_path / "data")})
 
     with pytest.raises(ForbiddenError) as raised:
         validate_path(tmp_path / "elsewhere" / "study.nc")

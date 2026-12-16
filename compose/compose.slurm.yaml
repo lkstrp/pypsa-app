@@ -13,7 +13,7 @@ services:
     hostname: slurm
     init: true
     environment:
-      # The entrypoint forwards the STORE_URL loopback port to the api.
+      # The entrypoint forwards the PYPSA_APP_STORE_APP_URL loopback port to the api.
       APP_PORT: ${APP_PORT:-8000}
     restart: unless-stopped
     # slurmd's cgroup v2 init cannot be disabled in Ubuntu 24.04's slurm build,

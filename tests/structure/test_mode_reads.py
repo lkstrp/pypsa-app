@@ -1,9 +1,9 @@
 """Backend code reads the deployment mode in the assembly modules only.
 
 Reports ``path:line: rule`` for ``is-local-read`` (any ``.is_local`` attribute)
-and ``mode-compare`` (``==``/``!=`` against ``settings.mode``). ``settings.py``,
-``boot.py``, ``infrastructure.py`` and ``main.py`` at the backend root are
-exempt.
+and ``mode-compare`` (``==``/``!=`` against ``settings.mode``). Every file of the
+``backend/settings/`` package, plus ``boot.py``, ``infrastructure.py`` and
+``main.py`` at the backend root, is exempt.
 """
 
 from __future__ import annotations
@@ -16,7 +16,7 @@ from tests.structure.walker import SRC_ROOT, parse, py_files
 if TYPE_CHECKING:
     from pathlib import Path
 
-EXEMPT = {"settings.py", "boot.py", "infrastructure.py", "main.py"}
+EXEMPT = {"boot.py", "infrastructure.py", "main.py"}
 
 
 def _is_settings_mode(node: ast.expr) -> bool:
@@ -29,6 +29,8 @@ def _is_settings_mode(node: ast.expr) -> bool:
 
 
 def _exempt(path: Path) -> bool:
+    if path.parent.name == "settings" and path.parent.parent.name == "backend":
+        return True
     return path.name in EXEMPT and path.parent.name == "backend"
 
 
@@ -88,7 +90,17 @@ def test_assembly_files_are_skipped(tmp_path: Path) -> None:
     backend.mkdir()
     paths = [
         _module(backend, "x = settings.is_local\n", name)
-        for name in ("settings.py", "boot.py", "main.py")
+        for name in ("boot.py", "main.py")
+    ]
+    assert [v for p in paths for v in check(p)] == []
+
+
+def test_settings_package_files_are_skipped(tmp_path: Path) -> None:
+    package = tmp_path / "backend" / "settings"
+    package.mkdir(parents=True)
+    paths = [
+        _module(package, "x = settings.is_local\n", name)
+        for name in ("model.py", "layers.py")
     ]
     assert [v for p in paths for v in check(p)] == []
 
@@ -96,5 +108,5 @@ def test_assembly_files_are_skipped(tmp_path: Path) -> None:
 def test_same_names_below_backend_root_are_checked(tmp_path: Path) -> None:
     sub = tmp_path / "backend" / "services"
     sub.mkdir(parents=True)
-    path = _module(sub, "x = settings.is_local\n", "settings.py")
+    path = _module(sub, "x = settings.is_local\n", "boot.py")
     assert check(path) == [f"{path}:1: is-local-read"]

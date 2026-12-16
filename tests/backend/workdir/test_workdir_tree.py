@@ -711,7 +711,7 @@ def lazy_world(store_env, monkeypatch: pytest.MonkeyPatch):
 
     db, _user, project = store_env
     for _ in hub_bucket(monkeypatch):
-        settings_override(mode="server", store_lazy_min_bytes=100)
+        settings_override(mode="server", store={"lazy_min_bytes": 100})
         put_file(project, "results/big.nc", b"b" * 500)
         hub.request_publish(db, project.id, cause="write")
         db.commit()
@@ -869,7 +869,7 @@ def ssh_site(store_env, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     _transport, spec = build_slurm_transport(tmp_path, monkeypatch)
     backends = tmp_path / "backends.yaml"
     backends.write_text(yaml.safe_dump({"backends": [spec.model_dump()]}))
-    settings_override(backends_file=str(backends))
+    settings_override(runs={"backends_file": str(backends)})
     data = b"held on the cluster"
     digest = hashlib.sha256(data).hexdigest()
     site = tmp_path / "remote" / ".cache" / "objects" / digest[:2] / digest

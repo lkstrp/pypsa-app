@@ -9,7 +9,8 @@ import userEvent from "@testing-library/user-event"
 import { describe, expect, it } from "vitest"
 import { TabProvider } from "@/workspace"
 import { useTabEntry } from "@/workspace"
-import { useTabStore, type TabEntry } from "@/workspace"
+import type { TabDescriptor } from "@/workspace"
+import { seedTabs, tabStateOf } from "@/workspace/layout/test-support"
 import type { MapGeoResponse, SourceValuesResponse } from "@/lib/api/types"
 import { valuesBusTable } from "./tables"
 import { MapInspector } from "./inspector"
@@ -300,8 +301,6 @@ describe("MapInspector absence", () => {
 })
 
 describe("MapInspector show-in-tables tab store patch", () => {
-  const KEY = "network:n1"
-
   function ShowInTablesHarness({ target }: { target: InspectorTarget }) {
     const { setFields, setScratch } = useTabEntry()
     const onShowInTables = (component: string, row: string) => {
@@ -312,27 +311,18 @@ describe("MapInspector show-in-tables tab store patch", () => {
   }
 
   it("switches the section to tables, selects the row and seeds the table's search", async () => {
-    const entry: TabEntry = {
-      key: KEY,
-      desc: { kind: "network", path: "n1", projectId: "p1" },
-      state: { fields: {}, scratch: {} },
-    }
-    useTabStore.setState({
-      projects: {
-        p1: { groups: [{ id: "g1", entries: [entry], activeKey: KEY }], focusedGroupId: "g1" },
-      },
-      activeProjectId: "p1",
-    })
+    const desc: TabDescriptor = { kind: "network", path: "n1", projectId: "p1" }
+    seedTabs([desc])
 
     render(
-      <TabProvider groupId="g1" entry={entry} isFocused>
+      <TabProvider paneId="g1" desc={desc}>
         <ShowInTablesHarness target={{ kind: "bus", index: 0 }} />
       </TabProvider>,
     )
 
     await userEvent.click(screen.getByRole("button", { name: "Show in tables" }))
 
-    const state = useTabStore.getState().projects.p1?.groups[0].entries[0].state
+    const state = tabStateOf(desc)
     expect(state?.fields.section).toBe("tables")
     expect(state?.fields.component).toBe("Bus")
     expect(state?.fields.row).toBe("A")

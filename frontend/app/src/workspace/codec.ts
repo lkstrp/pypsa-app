@@ -1,5 +1,6 @@
 import { matchPath } from "react-router"
-import { allFields, fieldOf, KINDS, kindOf, type FieldName, type TabDescriptor } from "./kinds"
+import { allFields, fieldOf, kindOf, type FieldName, type TabDescriptor } from "./kinds"
+import { renderers } from "./registry"
 import type { TabKind } from "./types"
 
 export type FieldPatch = Partial<Record<FieldName, string | null>>
@@ -56,7 +57,7 @@ export function resolveTab(pathname: string, search = ""): ResolvedTab | null {
   const match = matchPath("/projects/:projectId/:segment/*", pathname)
   const { projectId, segment } = match?.params ?? {}
   if (!projectId || !segment) return null
-  const kind = Object.values(KINDS).find((k) => k.segment === segment) as TabKind | undefined
+  const kind = renderers().find((k) => k.segment === segment) as TabKind | undefined
   if (!kind) return null
   const desc = kind.decodeId(match?.params["*"] ?? "", projectId)
   if (!desc) return null

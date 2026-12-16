@@ -41,15 +41,17 @@ composed domain lists.
 
 **Tabs** are the artifacts worth editing side by side, and there are three kinds: `network`,
 `report` and `run`. Each kind is one `features/<kind>/kind.ts`, registered in the one table
-`workspace/kinds.ts`. `workspace/store.ts` is the source of truth; the URL is a projection of the
-focused group's active tab, maintained by `workspace/UrlSync.tsx`, which is the only code that
+`workspace/kinds.ts`. `workspace/layout/store.ts` is the source of truth: one pane layout per
+project, with undo. The URL is a projection of the active project's layout (`#v1/...`, encoded by
+`workspace/layout/codec.ts`), maintained by `workspace/UrlSync.tsx`, which is the only code that
 writes the router from the store. There are two doors: `tabHref` (`workspace/codec.ts`) for
 anything a user may middle-click or copy, and `openTab` (`workspace/actions.ts`) for programmatic
 opens. Content reads *its own* tab through `useTabEntry`/`useTabField` (`workspace/hooks.ts`),
-never "the active tab", so the same component works in both editor groups.
+never "the active tab", so the same component works in every pane.
 
-`workspace/EditorArea.tsx` lays out the editor groups, one full-size or two side by side, and
-`EditorGroup.tsx` pairs a `TabStrip` with the active tab's kind `content`, which renders a `TabPage`.
+`workspace/stage/Stage.tsx` lays out the panes, up to four in nested splits, and `stage/Pane.tsx`
+pairs a strip of `Pill`s with the active tab's kind `content` (`stage/PaneBody.tsx`), which renders a
+`TabPage`.
 
 Start at `src/workspace/kinds.ts` and `src/workspace/WorkspaceFrame.tsx` — between them they
 explain most of the shell.
@@ -59,7 +61,7 @@ explain most of the shell.
 | Path | Holds |
 |---|---|
 | `src/components/ui/` | Base UI primitives (Base UI + Tailwind), no domain knowledge |
-| `src/workspace/` | The one tabbed surface: kind table, tab store, URL codec and sync, editor area, groups, tab strip, tab page |
+| `src/workspace/` | The one tabbed surface: kind table, layout store and codec (`layout/`), URL sync, stage of panes and pills (`stage/`), tab page |
 | `src/shell/` | App chrome: `RootLayout`, nav rail, sidebar and explorer, breadcrumb bar, project switcher, command palette, dialog host, shell store |
 | `src/components/` (root) | Widgets shared across features — list controls and rows, confirm dialog, error boundary |
 | `src/features/<domain>/` | One domain each: its pages, its panels, its dialogs |
@@ -68,10 +70,10 @@ explain most of the shell.
 | `src/lib/api/` | `client.ts` is the HTTP boundary, `queries/` the cached reads and writes (barrel `index.ts`, one file per domain, each `lib/api/queries/<domain>.ts` exports its own key factory, `shared.ts`) |
 | `src/lib/registry/` | Static PyPSA knowledge: component specs, carrier colours |
 
-Four stores persist, each under its own key: `workspace/store.ts` as `pypsa-workspace`,
+Four stores persist, each under its own key: `workspace/layout/store.ts` as `pypsa-layout`,
 `shell/store.ts` as `pypsa-sidebar`, the file chooser (`features/projects`) as `pypsa-file-chooser`,
-`lib/theme.ts` as `pypsa-theme`. The orphaned `pypsa-workspace-layout` key is no longer read. There are no versions and no migrations: a stored blob is parsed and what does
-not validate is dropped (`workspace/persistence.ts`). Alpha users lose their open tabs and layout
+`lib/theme.ts` as `pypsa-theme`. The orphaned `pypsa-workspace-layout` key is no longer read, and the old `pypsa-workspace` key is deleted on load. There are no versions and no migrations: a stored blob is parsed and what does
+not validate is dropped (`workspace/layout/persistence.ts`). Alpha users lose their open tabs and layout
 once; the old `pypsa-editor-tabs` key is no longer read.
 
 `lib/storage.ts` is the one sanctioned direct-`localStorage` path (`readString`/`writeString`/

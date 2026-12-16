@@ -47,7 +47,9 @@ def _store_with(ttl: int) -> tuple[SessionStore, FakeRedis]:
 @pytest.fixture
 def migrated_db(tmp_path) -> None:
     """A migrated sqlite database in server mode, isolated per test."""
-    settings_override(mode="server", database_url=f"sqlite:///{tmp_path}/test.db")
+    settings_override(
+        mode="server", infra={"database_url": f"sqlite:///{tmp_path}/test.db"}
+    )
     run_migrations()
 
 
@@ -64,7 +66,7 @@ def _make_user(username: str, role: UserRole) -> "UUID":  # noqa: F821
 
 
 def test_touch_does_not_refresh_when_ttl_is_above_half() -> None:
-    settings_override(mode="server", session_ttl=1000)
+    settings_override(mode="server", auth={"session_ttl": 1000})
     store, fake = _store_with(ttl=600)  # above half of 1000
 
     store.touch("some-session")
@@ -73,7 +75,7 @@ def test_touch_does_not_refresh_when_ttl_is_above_half() -> None:
 
 
 def test_touch_refreshes_when_ttl_is_below_half() -> None:
-    settings_override(mode="server", session_ttl=1000)
+    settings_override(mode="server", auth={"session_ttl": 1000})
     store, fake = _store_with(ttl=400)  # below half of 1000
 
     store.touch("some-session")
@@ -84,7 +86,7 @@ def test_touch_refreshes_when_ttl_is_below_half() -> None:
 @pytest.mark.parametrize("missing_ttl", [-2, -1])
 def test_touch_ignores_a_missing_or_persistent_session(missing_ttl: int) -> None:
     """-2 is no key, -1 is a key with no expiry. Neither is ours to extend."""
-    settings_override(mode="server", session_ttl=1000)
+    settings_override(mode="server", auth={"session_ttl": 1000})
     store, fake = _store_with(ttl=missing_ttl)
 
     store.touch("some-session")
@@ -101,7 +103,7 @@ def test_refresh_session_is_gone() -> None:
 
 
 def test_delete_user_sessions_revokes_all(redis_client) -> None:
-    settings_override(mode="server", session_ttl=1000)
+    settings_override(mode="server", auth={"session_ttl": 1000})
 
     store = _store_over(redis_client)
     uid = uuid.uuid4()
@@ -116,7 +118,7 @@ def test_delete_user_sessions_revokes_all(redis_client) -> None:
 
 
 def test_delete_user_sessions_respects_except(redis_client) -> None:
-    settings_override(mode="server", session_ttl=1000)
+    settings_override(mode="server", auth={"session_ttl": 1000})
 
     store = _store_over(redis_client)
     uid = uuid.uuid4()
@@ -132,7 +134,7 @@ def test_delete_user_sessions_respects_except(redis_client) -> None:
 
 def test_delete_session_prunes_the_user_index(redis_client) -> None:
     """A logged-out session leaves no stale id for delete_user_sessions to chase."""
-    settings_override(mode="server", session_ttl=1000)
+    settings_override(mode="server", auth={"session_ttl": 1000})
 
     store = _store_over(redis_client)
     uid = uuid.uuid4()
@@ -210,7 +212,7 @@ def test_unknown_session_id_is_signed_out(migrated_db, fake_session_store) -> No
 
 
 def test_auth_off_resolves_the_system_user_whatever_the_id(tmp_path) -> None:
-    settings_override(mode="local", data_dir=str(tmp_path))
+    settings_override(mode="local", app={"data_dir": str(tmp_path)})
     run_migrations()
     system = _make_user("system", UserRole.ADMIN)
     with new_session() as db:

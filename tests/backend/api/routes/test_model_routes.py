@@ -18,7 +18,9 @@ def routers() -> tuple[tuple[APIRouter, str], ...]:
 
 @pytest.fixture(autouse=True)
 def _fixture_registry() -> None:
-    settings_override(knowledge_dir=str(FIXTURE_TREE), default_model="alpha")
+    settings_override(
+        app={"knowledge_dir": str(FIXTURE_TREE), "default_model": "alpha"}
+    )
 
 
 def test_listing_carries_the_default_and_every_model(app: FastAPI, db: Session) -> None:

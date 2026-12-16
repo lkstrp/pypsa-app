@@ -69,9 +69,9 @@ class OIDCClient:
             raise RuntimeError(msg)
 
         # oidc_enabled guarantees these are set, cast so callers below don't.
-        self._issuer = cast("str", settings.oidc_issuer_url).rstrip("/")
-        self._client_id = cast("str", settings.oidc_client_id)
-        self._client_secret = cast("str", settings.oidc_client_secret)
+        self._issuer = cast("str", settings.auth.oidc_issuer_url).rstrip("/")
+        self._client_id = cast("str", settings.auth.oidc_client_id)
+        self._client_secret = cast("str", settings.auth.oidc_client_secret)
 
         self._discovery: dict[str, Any] | None = None
         self._discovery_fetched_at: float = 0.0

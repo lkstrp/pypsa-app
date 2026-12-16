@@ -256,7 +256,7 @@ def test_load_configured_backends_retires_an_entry_removed_from_the_file(
 def test_load_configured_backends_has_no_sentinel_without_an_exec_runtime(
     db: Session,
 ) -> None:
-    settings_override(mode="server", exec_runtime="disabled")
+    settings_override(mode="server", runs={"exec_runtime": "disabled"})
 
     rows = load_configured_backends(db)
 
@@ -266,7 +266,7 @@ def test_load_configured_backends_has_no_sentinel_without_an_exec_runtime(
 def test_load_configured_backends_fails_on_an_explicit_missing_file(
     db: Session,
 ) -> None:
-    settings_override(mode="server", backends_file="/nowhere/backends.yaml")
+    settings_override(mode="server", runs={"backends_file": "/nowhere/backends.yaml"})
 
     with pytest.raises(UnavailableError, match="does not exist"):
         load_configured_backends(db)
@@ -275,8 +275,8 @@ def test_load_configured_backends_fails_on_an_explicit_missing_file(
 @pytest.mark.parametrize(
     ("overrides", "has_sentinel"),
     [
-        ({"mode": "server", "exec_runtime": "disabled"}, False),
-        ({"mode": "server", "exec_runtime": "unsafe-process"}, True),
+        ({"mode": "server", "runs": {"exec_runtime": "disabled"}}, False),
+        ({"mode": "server", "runs": {"exec_runtime": "unsafe-process"}}, True),
         ({"mode": "local"}, True),
     ],
 )
@@ -293,7 +293,7 @@ def test_load_configured_backends_inserts_the_sentinel_with_a_local_backend(
 def test_load_configured_backends_follows_a_live_backends_file_edit(
     db: Session, tmp_path: Path
 ) -> None:
-    settings_override(mode="server", exec_runtime="unsafe-process")
+    settings_override(mode="server", runs={"exec_runtime": "unsafe-process"})
     first = tmp_path / "a.yaml"
     first.write_text(
         "backends:\n- {name: first, type: slurm-ssh, host: cluster.invalid}\n"
@@ -302,17 +302,17 @@ def test_load_configured_backends_follows_a_live_backends_file_edit(
     second.write_text(
         "backends:\n- {name: second, type: slurm-ssh, host: cluster.invalid}\n"
     )
-    runtime_settings.write(db, {"backends_file": str(first)}, actor="admin")
+    runtime_settings.write(db, {"runs.backends_file": str(first)}, actor="admin")
     load_configured_backends(db)
 
-    runtime_settings.write(db, {"backends_file": str(second)}, actor="admin")
+    runtime_settings.write(db, {"runs.backends_file": str(second)}, actor="admin")
     rows = {r.name: r for r in load_configured_backends(db)}
 
     assert rows["first"].is_active is False
     assert rows["second"].is_active is True
 
 
-# --- runs_local_enabled ---------------------------------------------------------
+# --- runs.local_enabled ---------------------------------------------------------
 
 _EXEC_HOST = {"exec_host_url": "http://exec-host:8000", "exec_host_secret": "s" * 16}
 
@@ -320,9 +320,11 @@ _EXEC_HOST = {"exec_host_url": "http://exec-host:8000", "exec_host_secret": "s" 
 def _server_with_local(*, enabled: bool) -> None:
     settings_override(
         mode="server",
-        exec_runtime="unsafe-process",
-        runs_local_enabled=enabled,
-        **_EXEC_HOST,
+        runs={
+            "exec_runtime": "unsafe-process",
+            "local_enabled": enabled,
+            **_EXEC_HOST,
+        },
     )
 
 

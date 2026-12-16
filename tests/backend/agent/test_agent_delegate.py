@@ -426,7 +426,7 @@ async def test_children_past_the_default_request_limit_do_not_trip_the_parent() 
 
 
 async def test_child_tool_calls_do_not_count_against_the_parents_tool_budget() -> None:
-    settings_override(agent_tool_call_budget=25)
+    settings_override(agent={"tool_call_budget": 25})
     PROBE.fan = 20  # fits the budget of 25, the 40 child calls would not
     PROBE.looks = 2
     PROBE.ping = True  # the parent's next call is checked against the limit
@@ -558,7 +558,9 @@ def _no_child_model(config: ModelConfig) -> FunctionModel:
 async def test_a_failed_review_stores_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
     _register_reviewer(monkeypatch, _builds)
     patch_build_model(monkeypatch, _no_child_model)
-    settings_override(mode="server", agent_subagent_models={"helper": "broken-model"})
+    settings_override(
+        mode="server", agent={"subagent_models": {"helper": "broken-model"}}
+    )
 
     events = await _run()
 
@@ -577,7 +579,9 @@ async def test_the_setting_picks_a_different_model_for_the_named_subagent(
         return FunctionModel(stream_function=_script)
 
     patch_build_model(monkeypatch, record)
-    settings_override(mode="server", agent_subagent_models={"helper": "cheap-model"})
+    settings_override(
+        mode="server", agent={"subagent_models": {"helper": "cheap-model"}}
+    )
 
     await _run()
 

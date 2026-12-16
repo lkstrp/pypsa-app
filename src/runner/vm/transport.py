@@ -60,6 +60,15 @@ def _shadow_root(job_id: str) -> Path:
     return Path(tempfile.gettempdir()) / "runner-shadow" / job_id
 
 
+def _launch_failed(
+    exc: MicrosandboxError, job_id: str, event: str = "run VM failed to start"
+) -> LaunchError:
+    """Log `exc` against `job_id` and return the launch error the caller raises."""
+    logger.warning(event, exc_info=exc, extra={"job_id": job_id})
+    msg = "The run VM failed to start"
+    return LaunchError(msg)
+
+
 def _make_run_bind_dirs(shadow_root: Path, config: RunnerConfig) -> None:
     """Create the `.pypsa-app` shadow scratch and the site tier root, which a bind
     needs before boot."""
@@ -176,23 +185,19 @@ class MicroVMTransport(LocalFiles):
     ) -> Vm | None:
         """Handle `SandboxAlreadyExistsError`, `None` for a relaunch of a live
         duplicate, else a fresh VM."""
-        existing = await self._host.get(name)
-        if existing is not None and existing.live:
-            return None
-        if existing is not None:
-            await existing.destroy(force=True)
         try:
+            existing = await self._host.get(name)
+            if existing is not None and existing.live:
+                return None
+            if existing is not None:
+                await existing.destroy(force=True)
             return await self._create_vm(
                 name, job_id, workdir, max_duration, shadow_root
             )
         except MicrosandboxError as e:
-            logger.warning(
-                "run VM failed to start",
-                exc_info=True,
-                extra={"job_id": job_id},
-            )
-            msg = "The run VM failed to start"
-            raise LaunchError(msg) from e
+            # No post-create tombstone check runs, so consume it here.
+            self._cancelled_during_launch.discard(job_id)
+            raise _launch_failed(e, job_id) from e
 
     async def spawn_detached(
         self,
@@ -252,13 +257,7 @@ class MicroVMTransport(LocalFiles):
         except MicrosandboxError as e:
             # No post-create tombstone check runs, so consume it here.
             self._cancelled_during_launch.discard(job_id)
-            logger.warning(
-                "run VM failed to start",
-                exc_info=True,
-                extra={"job_id": job_id},
-            )
-            msg = "The run VM failed to start"
-            raise LaunchError(msg) from e
+            raise _launch_failed(e, job_id) from e
 
         if job_id in self._cancelled_during_launch:
             # `terminate` ran mid-boot and left a tombstone, so the cancel wins.
@@ -272,13 +271,7 @@ class MicroVMTransport(LocalFiles):
             await self._launch_wrapper(vm, script, workdir)
         except MicrosandboxError as e:
             await self._destroy_quietly(vm, job_id, "a failed wrapper launch")
-            logger.warning(
-                "run wrapper failed to launch",
-                exc_info=True,
-                extra={"job_id": job_id},
-            )
-            msg = "The run VM failed to start"
-            raise LaunchError(msg) from e
+            raise _launch_failed(e, job_id, "run wrapper failed to launch") from e
         except BaseException:
             # A cancel mid-launch must not leak the slot.
             await asyncio.shield(self._destroy_quietly(vm, job_id, "an abort"))

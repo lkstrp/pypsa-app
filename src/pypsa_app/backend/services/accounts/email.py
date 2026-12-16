@@ -53,7 +53,7 @@ def _build_message(
     """Build a multipart email message with text and HTML alternatives."""
     msg = EmailMessage()
     msg["Subject"] = subject
-    msg["From"] = f"PyPSA App <{settings.smtp_from_address}>"
+    msg["From"] = f"PyPSA App <{settings.auth.smtp_from_address}>"
     msg["To"] = to
     msg.set_content(body_text)
     msg.add_alternative(body_html, subtype="html")
@@ -62,22 +62,22 @@ def _build_message(
 
 def _smtp_send(msg: EmailMessage) -> None:
     """Open an SMTP connection and send a message."""
-    host = settings.smtp_host
+    host = settings.auth.smtp_host
     if host is None:
         # _send_email already gates on smtp_enabled, which requires a host.
         msg_text = "SMTP host is not configured"
         raise RuntimeError(msg_text)
     server: smtplib.SMTP
-    if settings.smtp_port == 465:  # noqa: PLR2004
-        server = smtplib.SMTP_SSL(host, settings.smtp_port, timeout=10)
+    if settings.auth.smtp_port == 465:  # noqa: PLR2004
+        server = smtplib.SMTP_SSL(host, settings.auth.smtp_port, timeout=10)
     else:
-        server = smtplib.SMTP(host, settings.smtp_port, timeout=10)
+        server = smtplib.SMTP(host, settings.auth.smtp_port, timeout=10)
 
     with server:
-        if settings.smtp_port != 465 and settings.smtp_use_tls:  # noqa: PLR2004
+        if settings.auth.smtp_port != 465 and settings.auth.smtp_use_tls:  # noqa: PLR2004
             server.starttls()
-        if settings.smtp_username and settings.smtp_password:
-            server.login(settings.smtp_username, settings.smtp_password)
+        if settings.auth.smtp_username and settings.auth.smtp_password:
+            server.login(settings.auth.smtp_username, settings.auth.smtp_password)
         server.send_message(msg)
 
 

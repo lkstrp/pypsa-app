@@ -51,20 +51,20 @@ recreate it, or start with `db_reset_on_drift` to have boot drop and rebuild it.
 ## Configuration
 
 - `compose/backends.yaml`: the compose stack's compute backends; see [backends.md](../backends.md).
-- Tests build settings with `settings_override(**overrides)` from `tests/support/settings.py`,
+- Tests build settings with `settings_override(mode="server", runs={"sync_interval": 5})` (nested by domain) from `tests/support/settings.py`,
   the one way to get a validated, installed `Settings`. Attribute patches
   (`monkeypatch.setattr(settings, ...)`) are held to the patch allowlist in
   `tests/structure/test_patch_allowlist.py`: no new in-tree target outside its `BOUNDARY` stubs.
 - Local mode's env surface is the settings whose Mode column in `docs/configuration.md` is `both` or
-  `local`, generated from `FIELD_SCOPES`; any other setting is refused with "`NAME` is a
-  `<scope>`-mode setting and MODE=`local`".
+  `local`, generated from `FIELD_SCOPES`; any other setting is refused with "`PYPSA_APP_<DOMAIN>_<FIELD>` is a
+  `<scope>`-mode setting and PYPSA_APP_MODE=`local`".
 
 A project binds one registry model, `Project.model_id`, chosen at creation (`ProjectCreate.model`:
-absent binds `settings.default_model`, null binds none) or by the first clone request, whose `workflow`
+absent binds `settings.app.default_model`, null binds none) or by the first clone request, whose `workflow`
 field takes a registry id or a raw URL (a raw URL binds none). `GET /api/v1/models` and
 `GET /api/v1/models/{id}` list the registered models with card metadata and derived counts
 (`schemas/models.py::ModelSummary`), and the frontend's `useModels()` feeds the projects page select.
-`DEFAULT_MODEL` is validated against the registry at boot.
+`PYPSA_APP_APP_DEFAULT_MODEL` is validated against the registry at boot.
 
 Workflow profiles load from the knowledge registry: the `workflow` block of
 `src/knowledge/base/models/<id>/model.yaml` holds the repo pin and retrieved inputs plus the

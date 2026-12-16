@@ -196,7 +196,7 @@ def test_a_turn_past_the_backstop_is_interrupted_despite_a_live_lease(
     turn = _turn(engine_db, tmp_path, lease_left=_LIVE_LEASE)
     old = db_now(
         -(
-            timedelta(seconds=settings_module.settings.agent_turn_timeout)
+            timedelta(seconds=settings_module.settings.agent.turn_timeout)
             + TURN_BACKSTOP_SLACK
         )
         - timedelta(seconds=10)
@@ -227,7 +227,7 @@ def test_a_queued_turn_no_worker_claimed_is_interrupted_past_the_backstop(
         status=MessageStatus.QUEUED,
         created_at=db_now(
             -(
-                timedelta(seconds=settings_module.settings.agent_turn_timeout)
+                timedelta(seconds=settings_module.settings.agent.turn_timeout)
                 + TURN_BACKSTOP_SLACK
                 + timedelta(seconds=10)
             )

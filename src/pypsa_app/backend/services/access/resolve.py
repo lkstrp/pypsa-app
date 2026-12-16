@@ -49,7 +49,7 @@ def resolve_access(
     if project is None:
         raise NotFoundError(not_found)
 
-    instance_visible_enabled = settings.sharing_instance_visible_enabled
+    instance_visible_enabled = settings.auth.sharing_instance_visible_enabled
     access = effective_role(
         user, project, instance_visible_enabled=instance_visible_enabled
     )

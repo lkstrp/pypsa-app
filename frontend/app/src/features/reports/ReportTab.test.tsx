@@ -15,8 +15,14 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 import { useDialogStore } from "@/stores/dialogs"
 import { clearStash, peekStash, stashDraft } from "./drafts"
 import { QueryBoundary } from "@/components/QueryBoundary"
-import { OwnerGuard, TabProvider } from "@/workspace"
-import { useTabStore, type TabEntry } from "@/workspace"
+import {
+  PlaceholderSurface,
+  TabProvider,
+  refOf,
+  useLayoutStore,
+  useOpenDescriptors,
+} from "@/workspace"
+import { seedTabs, stageKeys } from "@/workspace/layout/test-support"
 import type { ReportResponse } from "@/lib/api/types"
 import { apiRequests, renderApp, stubFetch, type FetchStub } from "@/test/query-harness"
 import { DeleteReportConfirm } from "./confirms"
@@ -30,7 +36,6 @@ let http: FetchStub
 
 const PROJECT_ID = "p1"
 const REPORT_ID = "r1"
-const TAB_KEY = `report:${REPORT_ID}`
 
 const report = (partial: Partial<ReportResponse> = {}): ReportResponse => ({
   id: REPORT_ID,
@@ -56,23 +61,24 @@ const project = {
   updated_at: "2026-08-01T00:00:00Z",
 }
 
-/** Reads the live tab entry so a store-driven state patch re-renders the tab. */
+/** Reads the live open surface so a store-driven state patch re-renders the tab. */
 function Harness() {
-  const entry = useTabStore((s) => s.projects[PROJECT_ID]?.groups[0].entries[0])
+  const desc = useOpenDescriptors()[0]
   const open = useDialogStore((s) => s.open)
   const close = useDialogStore((s) => s.close)
-  if (!entry) return null
+  if (!desc) return null
+  const placeholder = (
+    <PlaceholderSurface
+      token="report"
+      onClose={() => useLayoutStore.getState().close(refOf(desc))}
+    />
+  )
   return (
-    <TabProvider groupId="g1" entry={entry} isFocused>
-      <QueryBoundary
-        notFound={null}
-        onNotFound={() => useTabStore.getState().close("g1", entry.key)}
-      >
-        <OwnerGuard groupId="g1" entry={entry}>
-          <QueryBoundary>
-            <ReportTab />
-          </QueryBoundary>
-        </OwnerGuard>
+    <TabProvider paneId="p1" desc={desc}>
+      <QueryBoundary notFound={placeholder}>
+        <QueryBoundary notFound={placeholder}>
+          <ReportTab />
+        </QueryBoundary>
       </QueryBoundary>
       {open?.kind === "delete-report" && (
         <DeleteReportConfirm request={open} onOpenChange={(o) => !o && close()} />
@@ -82,20 +88,7 @@ function Harness() {
 }
 
 const seedTab = () => {
-  const entry: TabEntry = {
-    key: TAB_KEY,
-    desc: { kind: "report", reportId: REPORT_ID, projectId: PROJECT_ID },
-    state: { fields: {}, scratch: {} },
-  }
-  useTabStore.setState({
-    activeProjectId: PROJECT_ID,
-    projects: {
-      [PROJECT_ID]: {
-        groups: [{ id: "g1", entries: [entry], activeKey: TAB_KEY }],
-        focusedGroupId: "g1",
-      },
-    },
-  })
+  seedTabs([{ kind: "report", reportId: REPORT_ID, projectId: PROJECT_ID }])
 }
 
 const setup = () => {
@@ -117,7 +110,7 @@ beforeEach(() => {
   http.route("/api/v1/reports/", [])
   clearStash(REPORT_ID)
   useDialogStore.setState({ open: null })
-  useTabStore.setState({ projects: {}, activeProjectId: null, dirty: {} })
+  useLayoutStore.setState(useLayoutStore.getInitialState(), true)
 })
 
 describe("ReportTab", () => {
@@ -185,6 +178,14 @@ describe("ReportTab", () => {
     await screen.findByText("Some text.")
     expect(liveEditor().isEditable).toBe(false)
     expect(screen.getByRole("textbox", { name: "Report title" })).toHaveAttribute("readonly")
+  })
+
+  it("names the body editor for screen readers", async () => {
+    http.route("/api/v1/reports/r1", report())
+    setup()
+
+    await screen.findByText("Some text.")
+    expect(screen.getByRole("textbox", { name: "Report body" })).toBeInTheDocument()
   })
 
   it("edits the title and sends the name on the same beat", async () => {
@@ -264,7 +265,7 @@ describe("ReportTab", () => {
     await waitFor(() => expect(document.querySelector(".is-editor-empty")).toBeInTheDocument())
   })
 
-  it("closes the tab once the delete is confirmed", async () => {
+  it("shows the placeholder once the delete is confirmed", async () => {
     http.route("/api/v1/reports/r1", report())
     setup()
 
@@ -274,13 +275,11 @@ describe("ReportTab", () => {
     expect(await screen.findByRole("alertdialog")).toBeInTheDocument()
 
     http.reply({ message: "Report deleted" })
-    // The refetch the delete triggers meets the 404 the guard closes on.
+    // The refetch the delete triggers meets the 404 that turns the tab into a placeholder.
     http.route("/api/v1/reports/r1", { detail: "Report not found" }, 404)
     await userEvent.click(screen.getByRole("button", { name: "Delete report" }))
 
-    await waitFor(() =>
-      expect(useTabStore.getState().projects[PROJECT_ID]?.groups[0].entries).toHaveLength(0),
-    )
+    expect(await screen.findByText("This item is unavailable")).toBeInTheDocument()
   })
 
   it("clears the report's stash when the delete is confirmed", async () => {
@@ -315,7 +314,7 @@ describe("ReportTab", () => {
 
     expect(await screen.findByRole("alert")).toHaveTextContent("Database unavailable")
     expect(screen.getByRole("alertdialog")).toBeInTheDocument()
-    expect(useTabStore.getState().projects[PROJECT_ID]?.groups[0].entries).toHaveLength(1)
+    expect(stageKeys()).toHaveLength(1)
     expect(peekStash(REPORT_ID)).toBeDefined()
   })
 

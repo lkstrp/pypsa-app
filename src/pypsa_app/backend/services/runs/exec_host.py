@@ -17,7 +17,7 @@ from pypsa_app.backend.observability.health import (
     unconfined,
     unhealthy,
 )
-from pypsa_app.backend.settings import Settings, current
+from pypsa_app.backend.settings import RunsSettings, Settings, current
 from runner.exechost.client import ExecHostClient
 from runner.models import HealthResponse
 
@@ -46,16 +46,18 @@ class ExecHostMismatchError(RuntimeError):
 
 
 async def probe_exec_host(
-    settings: Settings,
+    runs: RunsSettings,
     *,
     timeout: float = 3.0,  # noqa: ASYNC109 bounds the probe, not a context manager
 ) -> ExecHostProbe:
     """GET the exec host's `/health`. Never raises."""
-    if not (settings.exec_host_url and settings.exec_host_secret):
+    if not (runs.exec_host_url and runs.exec_host_secret):
         return ExecHostProbe(
-            reachable=False, health=None, error="EXEC_HOST_URL is not set"
+            reachable=False,
+            health=None,
+            error="PYPSA_APP_RUNS_EXEC_HOST_URL is not set",
         )
-    client = ExecHostClient(settings.exec_host_url, settings.exec_host_secret)
+    client = ExecHostClient(runs.exec_host_url, runs.exec_host_secret)
     try:
         try:
             health = await asyncio.wait_for(client.health(), timeout)
@@ -71,11 +73,11 @@ async def probe_exec_host(
 
 
 async def verify_exec_host_runtime(settings: Settings) -> None:
-    """Refuse to boot when `EXEC_RUNTIME` disagrees with what the exec host reports."""
-    if not settings.exec_host_url or not settings.exec_active:
+    """Refuse to boot when `runs.exec_runtime` disagrees with the exec host."""
+    if not settings.runs.exec_host_url or not settings.exec_active:
         return
 
-    probe = await probe_exec_host(settings)
+    probe = await probe_exec_host(settings.runs)
     if not probe.reachable:
         logger.warning("Exec host unreachable: %s", probe.error)
         return
@@ -86,11 +88,17 @@ async def verify_exec_host_runtime(settings: Settings) -> None:
     reported = probe.health.runtime
     expected = settings.resolved_exec_runtime
     if reported != expected:
-        msg = f"EXEC_RUNTIME={expected} but the exec host reports runtime {reported}"
+        msg = (
+            f"PYPSA_APP_RUNS_EXEC_RUNTIME={expected} "
+            f"but the exec host reports runtime {reported}"
+        )
         raise ExecHostMismatchError(msg)
 
     if reported == "microvm" and probe.health.image_digest is None:
-        msg = "EXEC_RUNTIME=microvm but the exec host reports no image digest"
+        msg = (
+            "PYPSA_APP_RUNS_EXEC_RUNTIME=microvm "
+            "but the exec host reports no image digest"
+        )
         raise ExecHostMismatchError(msg)
 
 
@@ -106,14 +114,14 @@ def _exec_runtime_check(runtime: str, image_digest: str | None) -> Check:
 
 
 def in_process_pixi_missing(settings: Settings) -> bool:
-    """Whether jobs run in this process but `PIXI_PATH` resolves to nothing.
+    """Whether jobs run in this process but `runs.pixi_path` resolves to nothing.
 
     Looked up on every call, so installing pixi while the app runs clears it.
     A remote exec host brings its own pixi.
     """
-    if not settings.exec_active or settings.exec_host_url:
+    if not settings.exec_active or settings.runs.exec_host_url:
         return False
-    return shutil.which(settings.pixi_path) is None
+    return shutil.which(settings.runs.pixi_path) is None
 
 
 class ExecHostHealthProbe:
@@ -126,11 +134,14 @@ class ExecHostHealthProbe:
 
     async def check(self) -> Check:
         settings = current()
-        if not settings.exec_host_url:
+        if not settings.runs.exec_host_url:
             if in_process_pixi_missing(settings):
-                return unhealthy(f"pixi not found (PIXI_PATH={settings.pixi_path})")
+                return unhealthy(
+                    "pixi not found "
+                    f"(PYPSA_APP_RUNS_PIXI_PATH={settings.runs.pixi_path})"
+                )
             return healthy("unsafe-process")
-        probe = await probe_exec_host(settings, timeout=CLIENT_TIMEOUT)
+        probe = await probe_exec_host(settings.runs, timeout=CLIENT_TIMEOUT)
         if not probe.reachable:
             return unhealthy("exec host unreachable")
         if probe.health is None:
@@ -139,6 +150,7 @@ class ExecHostHealthProbe:
         reported = probe.health.runtime
         if reported != expected:
             return unhealthy(
-                f"exec host reports runtime {reported}, EXEC_RUNTIME={expected}"
+                f"exec host reports runtime {reported}, "
+                f"PYPSA_APP_RUNS_EXEC_RUNTIME={expected}"
             )
         return _exec_runtime_check(reported, probe.health.image_digest)

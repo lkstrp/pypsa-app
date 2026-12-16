@@ -299,6 +299,7 @@ class FakeSandboxSDK:
         self.handles: dict[str, FakeSandbox] = {}
         self.create_calls: list[dict[str, Any]] = []
         self.create_error: type[BaseException] | None = None
+        self.get_error: BaseException | None = None
         # None simulates the commands `_simulate` knows, a list answers every exec_stream.
         self.exec_events: list[FakeExecEvent] | None = None
         self.exec_error: BaseException | None = None
@@ -333,6 +334,8 @@ class FakeSandboxSDK:
         return handle
 
     async def get(self, name: str) -> FakeSandboxHandle:
+        if self.get_error is not None:
+            raise self.get_error
         sandbox = self.handles.get(name)
         if sandbox is None:
             msg = f"sandbox not found: {name}"

@@ -7,7 +7,7 @@
  */
 import { waitFor } from "@testing-library/react"
 import { beforeEach, describe, expect, it } from "vitest"
-import { useTabStore } from "@/workspace"
+import { useLayoutStore } from "@/workspace"
 import { useShellStore } from "./store"
 import { renderAppHook, stubFetch, type FetchStub } from "@/test/query-harness"
 import { useRecentProjects } from "./recent-projects"
@@ -35,7 +35,7 @@ const routeProjects = (ids: string[]) =>
 beforeEach(() => {
   http = stubFetch()
   useShellStore.setState({ recentProjects: [] })
-  useTabStore.setState({ activeProjectId: null })
+  useLayoutStore.setState({ activeProjectId: null })
 })
 
 describe("useRecentProjects", () => {
@@ -54,7 +54,7 @@ describe("useRecentProjects", () => {
     const ids = ["P1", "P2", "P3", "P4", "P5", "P9"]
     routeProjects(ids)
     useShellStore.setState({ recentProjects: ["P1", "P2", "P3", "P4", "P5"] })
-    useTabStore.setState({ activeProjectId: "P9" })
+    useLayoutStore.setState({ activeProjectId: "P9" })
 
     const { result } = renderAppHook(() => useRecentProjects(), { stub: http })
 

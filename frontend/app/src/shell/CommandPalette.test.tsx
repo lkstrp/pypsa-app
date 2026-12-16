@@ -9,7 +9,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { useLocation } from "react-router"
 import type { MapListItem } from "@/lib/api/types"
 import { useDialogStore } from "@/stores/dialogs"
-import { groupsOf, useTabStore } from "@/workspace"
+import { useLayoutStore } from "@/workspace"
+import { stageKeys } from "@/workspace/layout/test-support"
 import { useThemeStore } from "@/lib/theme"
 import {
   EMPTY_CONTENTS,
@@ -78,7 +79,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
-  useTabStore.setState({ activeProjectId: null })
+  useLayoutStore.setState({ activeProjectId: null })
 })
 
 describe("CommandPalette", () => {
@@ -151,7 +152,7 @@ describe("Import network project scoping", () => {
     const http = setup()
     http.route("/api/v1/projects/", projectList("p1", "viewer"))
     routeProject(http, { ...PROJECT, id: "p1" })
-    useTabStore.setState({ activeProjectId: "p1" })
+    useLayoutStore.setState({ activeProjectId: "p1" })
 
     await runImportNetwork()
 
@@ -165,7 +166,7 @@ describe("Import network project scoping", () => {
     const http = setup()
     http.route("/api/v1/projects/", projectList("p1", "editor"))
     routeProject(http, { ...PROJECT, id: "p1" })
-    useTabStore.setState({ activeProjectId: "p1" })
+    useLayoutStore.setState({ activeProjectId: "p1" })
 
     await runImportNetwork()
 
@@ -193,7 +194,7 @@ describe("Chat sessions in the palette", () => {
         },
       ],
     })
-    useTabStore.setState({ activeProjectId: "p1" })
+    useLayoutStore.setState({ activeProjectId: "p1" })
 
     const user = userEvent.setup()
     await user.keyboard("{Control>}k{/Control}")
@@ -308,7 +309,7 @@ const search = async (text: string) => {
 describe("Project-scoped palette", () => {
   it("finds the open project's network, report, run and session", async () => {
     setupScoped()
-    useTabStore.setState({ activeProjectId: "A" })
+    useLayoutStore.setState({ activeProjectId: "A" })
 
     await search("Alpha")
     expect(await screen.findByRole("option", { name: "Alpha grid" })).toBeInTheDocument()
@@ -319,7 +320,7 @@ describe("Project-scoped palette", () => {
 
   it("reaches every run of the project, past the old 50-run cap", async () => {
     setupScoped()
-    useTabStore.setState({ activeProjectId: "A" })
+    useLayoutStore.setState({ activeProjectId: "A" })
 
     await search("alpha-60.yaml")
     expect(await screen.findByRole("option", { name: "alpha-60.yaml" })).toBeInTheDocument()
@@ -327,7 +328,7 @@ describe("Project-scoped palette", () => {
 
   it("never lists another project's networks or runs", async () => {
     setupScoped()
-    useTabStore.setState({ activeProjectId: "A" })
+    useLayoutStore.setState({ activeProjectId: "A" })
 
     await search("Beta")
     await screen.findByText("No results found.")
@@ -361,19 +362,17 @@ describe("Project-scoped palette", () => {
 
   it("opens a picked report as a tab in the active project", async () => {
     setupScoped()
-    useTabStore.setState({ activeProjectId: "A" })
+    useLayoutStore.setState({ activeProjectId: "A" })
 
     const user = await search("Alpha summary")
     await user.click(await screen.findByRole("option", { name: "Alpha summary" }))
-    await waitFor(() =>
-      expect(groupsOf(useTabStore.getState())[0].entries.map((e) => e.key)).toEqual(["report:ra"]),
-    )
+    await waitFor(() => expect(stageKeys()).toEqual(["report:ra"]))
     expect(screen.getByTestId("path")).toHaveTextContent(/^\/$/)
   })
 
   it("groups entities as Open report, Open network, Open run, Open map, Open chat", async () => {
     setupScoped()
-    useTabStore.setState({ activeProjectId: "A" })
+    useLayoutStore.setState({ activeProjectId: "A" })
 
     const user = userEvent.setup()
     await user.keyboard("{Control>}k{/Control}")
@@ -382,9 +381,9 @@ describe("Project-scoped palette", () => {
     expect(headings).toEqual(["Open report", "Open network", "Open run", "Open map", "Open chat"])
   })
 
-  it("keeps the list across re-renders and refreshes it on a tab-store change", async () => {
+  it("keeps the list across re-renders and refreshes it on a layout-store change", async () => {
     setupScoped()
-    useTabStore.setState({ activeProjectId: "A" })
+    useLayoutStore.setState({ activeProjectId: "A" })
     const spy = vi.mocked(commandsModule.groupedCommands)
 
     const user = await search("Alpha")

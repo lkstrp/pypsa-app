@@ -33,14 +33,14 @@ def test_nothing_resolves_on_an_unconfigured_instance(db: Session) -> None:
 
 
 @pytest.mark.parametrize(
-    "settings_overrides", [{"mode": "local", "agent_llm_api_key": "sk-env"}]
+    "settings_overrides", [{"mode": "local", "agent": {"llm_api_key": "sk-env"}}]
 )
 def test_local_mode_resolves_the_env_key_and_a_save_is_refused(db: Session) -> None:
     connection = resolve_connection(db)
     assert connection is not None
     assert connection.api_key == "sk-env"
 
-    with pytest.raises(UnprocessableError, match="agent_llm_api_key"):
+    with pytest.raises(UnprocessableError, match=r"agent\.llm_api_key"):
         save_connection(db, {"api_key": "sk-saved"}, actor="test")
 
     connection = resolve_connection(db)
@@ -70,7 +70,7 @@ def test_a_blank_value_clears_the_override(db: Session) -> None:
     save_connection(db, {"api_key": ""}, actor="test")
 
     assert resolve_connection(db) is None
-    assert runtime_settings.load_overrides(db).get("agent_llm_api_key") is None
+    assert runtime_settings.load_overrides(db).get("agent.llm_api_key") is None
 
 
 def test_save_and_test_reports_ok(db: Session, fakellm_endpoint: FakeEndpoint) -> None:
@@ -122,7 +122,7 @@ def test_save_llm_settings_answers_with_the_settings_and_the_test(
 def test_sync_on_boot_seeds_from_settings(
     db: Session, fakellm_endpoint: FakeEndpoint
 ) -> None:
-    settings_override(agent_llm_base_url=fakellm_endpoint.url)
+    settings_override(agent={"llm_base_url": fakellm_endpoint.url})
     assert agent_capability(db).state == "unconfigured"
 
     sync_on_boot(db)
@@ -135,7 +135,7 @@ def test_sync_on_boot_seeds_from_settings(
 def test_sync_on_boot_leaves_a_seeded_catalogue_alone(
     db: Session, fakellm_endpoint: FakeEndpoint
 ) -> None:
-    settings_override(agent_llm_base_url=fakellm_endpoint.url)
+    settings_override(agent={"llm_base_url": fakellm_endpoint.url})
     seed_agent_models(db, "kept")
 
     sync_on_boot(db)

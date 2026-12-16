@@ -47,7 +47,7 @@ def build_body(
 ) -> dict[str, Any]:
     """The console body: the report plus the server-side context."""
     pseudonymized = settings.feedback_pseudonymized
-    salt = settings.telemetry_salt
+    salt = settings.infra.telemetry_salt
     user_hash = (
         hash_id(user.id)
         if pseudonymized and salt is not None and salt.get_secret_value()
@@ -81,7 +81,7 @@ def relay(
         headers["Authorization"] = f"Bearer {bearer}"
     try:
         response = httpx.post(
-            str(settings.feedback_sink),
+            str(settings.infra.feedback_sink),
             json=build_body(report, user),
             headers=headers,
             timeout=_TIMEOUT,
@@ -89,7 +89,7 @@ def relay(
     except httpx.TransportError:
         logger.warning(
             "Feedback sink %s is unreachable",
-            httpx.URL(str(settings.feedback_sink)).host,
+            httpx.URL(str(settings.infra.feedback_sink)).host,
             exc_info=True,
         )
         return RelayResult(502, {"detail": "The feedback sink is unreachable."})
@@ -98,7 +98,7 @@ def relay(
         # make the client redirect to /login and drop the report.
         logger.warning(
             "Feedback sink %s refused the bearer token",
-            httpx.URL(str(settings.feedback_sink)).host,
+            httpx.URL(str(settings.infra.feedback_sink)).host,
         )
         return RelayResult(502, {"detail": "The feedback sink refused this app."})
     passed = {}

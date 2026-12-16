@@ -11,8 +11,18 @@ import { beforeEach, afterEach, describe, expect, it, vi } from "vitest"
 import { QueryBoundary } from "@/components/QueryBoundary"
 import { AppDialogs } from "@/shell"
 import { useDialogStore } from "@/stores/dialogs"
-import { DEFAULT_FRAME, groupsOf, show, tabKey, useTabStore, useUnseen } from "@/workspace"
+import {
+  DEFAULT_FRAME,
+  focusedRef,
+  refOf,
+  show,
+  tabKey,
+  useLayoutStore,
+  useUnseen,
+} from "@/workspace"
 import { resetAttention } from "@/workspace/attention"
+import { refKey } from "@/workspace/layout/model"
+import { seedTabs, stageKeys } from "@/workspace/layout/test-support"
 import { requestChatMessage, requestNewChat, useActiveSessions } from "./sessions"
 import {
   LIST_META,
@@ -87,7 +97,7 @@ let http: FetchStub
 beforeEach(() => {
   vi.clearAllMocks()
   useActiveSessions.setState({ activeSessions: {}, pendingMessage: {} })
-  useTabStore.setState({ projects: {}, activeProjectId: null, frame: { ...DEFAULT_FRAME } })
+  useLayoutStore.setState({ projects: {}, activeProjectId: null, frame: { ...DEFAULT_FRAME } })
   useDialogStore.setState({ open: null })
   resetAttention()
   http = stubFetch()
@@ -781,22 +791,7 @@ describe("ProjectAssistantPanel", () => {
 
     async function openWithActiveReport() {
       routes({ sessions: [session("s1", "Grid capacity", ALPHA)] })
-      const key = tabKey(REPORT)
-      useTabStore.setState({
-        activeProjectId: ALPHA,
-        projects: {
-          [ALPHA]: {
-            groups: [
-              {
-                id: "g1",
-                entries: [{ key, desc: REPORT, state: { fields: {}, scratch: {} } }],
-                activeKey: key,
-              },
-            ],
-            focusedGroupId: "g1",
-          },
-        },
-      })
+      seedTabs([REPORT])
       renderUi(
         <>
           <ProjectAssistantPanel projectId={ALPHA} />
@@ -808,32 +803,30 @@ describe("ProjectAssistantPanel", () => {
       await waitFor(() =>
         expect(http.requests.filter((r) => r.path === viewPath("s1")).length).toBeGreaterThan(1),
       )
-      return key
     }
-    const group = () => groupsOf(useTabStore.getState())[0]!
 
     it("opens the network behind the active tab and flags its Results section", async () => {
-      const key = await openWithActiveReport()
+      await openWithActiveReport()
       act(() => ScriptedEventSource.instances.at(-1)!.emit(chartRef(), "6-0"))
       await waitFor(() => expect(screen.getByTestId("flags")).toHaveTextContent("results"))
-      expect(group().entries.map((e) => e.key)).toEqual([key, tabKey(NET)])
-      expect(group().activeKey).toBe(key)
+      expect(stageKeys(ALPHA)).toEqual([refKey(refOf(REPORT)), refKey(refOf(NET))])
+      expect(focusedRef(useLayoutStore.getState())).toEqual(refOf(REPORT))
     })
 
     it("does not flag a network already on screen on Results", async () => {
       await openWithActiveReport()
       const hide = show(tabKey(NET), "results")
       act(() => ScriptedEventSource.instances.at(-1)!.emit(chartRef(), "6-0"))
-      await waitFor(() => expect(group().entries).toHaveLength(2))
+      await waitFor(() => expect(stageKeys(ALPHA)).toHaveLength(2))
       expect(screen.getByTestId("flags")).toBeEmptyDOMElement()
       hide()
     })
   })
 
   it("shows a hidden chat when a message is requested", () => {
-    useTabStore.setState({ frame: { ...DEFAULT_FRAME, chat: false } })
+    useLayoutStore.setState({ frame: { ...DEFAULT_FRAME, chat: false } })
     act(() => requestChatMessage(ALPHA, "hi"))
-    expect(useTabStore.getState().frame.chat).toBe(true)
+    expect(useLayoutStore.getState().frame.chat).toBe(true)
     expect(useActiveSessions.getState().pendingMessage[ALPHA]).toBe("hi")
   })
 

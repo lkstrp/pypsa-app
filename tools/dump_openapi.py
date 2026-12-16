@@ -22,8 +22,9 @@ logger = logging.getLogger(__name__)
 Settings.model_config["env_file"] = None
 
 # Its mere existence, not its content, is what makes the server-mode app
-# mount the runs router the same way a real deployment's BACKENDS_FILE would
-# (`Settings.runs_enabled`). The content is never parsed here.
+# mount the runs router the same way a real deployment's
+# PYPSA_APP_RUNS_BACKENDS_FILE would (`Settings.runs_enabled`). The content is never
+# parsed here.
 _tmp_dir = tempfile.TemporaryDirectory()
 _backends_file = Path(_tmp_dir.name) / "backends.yaml"
 _backends_file.write_text("backends: []\n")
@@ -31,24 +32,31 @@ _backends_file.write_text("backends: []\n")
 # Placeholder values, nothing connects while reading the schema.
 _SERVER = Settings(
     mode="server",
-    base_url="https://app.example.invalid",
-    file_host_url="https://usercontent.example.net",
-    file_host_keys=[
-        {"kid": "dummy", "secret": "dummy-spec-dump-secret-0123456789abcdef"}
-    ],
-    database_url="postgresql://dummy:dummy@localhost:5432/dummy",
-    redis_url="redis://localhost:6379/0",
-    backends_file=str(_backends_file),
-    exec_host_url="http://exec-host:8000",
-    exec_host_secret="dummy-spec-dump-secret",  # noqa: S106
-    session_secret_key="dummy-spec-dump-secret",  # noqa: S106
-    oidc_issuer_url="https://idp.example.invalid",
-    oidc_client_id="dummy-spec-dump",
-    oidc_client_secret="dummy-spec-dump",  # noqa: S106
-    store_bucket_endpoint="http://bucket.invalid:3900",
-    store_bucket_name="dummy",
-    store_bucket_access_key_id="dummy",
-    store_bucket_secret_access_key="dummy-spec-dump",  # noqa: S106
+    app={"base_url": "https://app.example.invalid"},
+    store={
+        "file_host_url": "https://usercontent.example.net",
+        "file_host_keys": [
+            {"kid": "dummy", "secret": "dummy-spec-dump-secret-0123456789abcdef"}
+        ],
+        "bucket_endpoint": "http://bucket.invalid:3900",
+        "bucket_name": "dummy",
+        "bucket_access_key_id": "dummy",
+        "bucket_secret_access_key": "dummy-spec-dump",
+    },
+    infra={
+        "database_url": "postgresql://dummy:dummy@localhost:5432/dummy",
+        "redis_url": "redis://localhost:6379/0",
+    },
+    runs={
+        "backends_file": str(_backends_file),
+        "exec_host_url": "http://exec-host:8000",
+        "exec_host_secret": "dummy-spec-dump-secret",
+    },
+    auth={
+        "oidc_issuer_url": "https://idp.example.invalid",
+        "oidc_client_id": "dummy-spec-dump",
+        "oidc_client_secret": "dummy-spec-dump",
+    },
 )
 _LOCAL = Settings(mode="local")
 

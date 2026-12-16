@@ -24,7 +24,7 @@ if TYPE_CHECKING:
 
 @pytest.fixture(autouse=True)
 def _data_dir(tmp_path: Path) -> None:
-    settings_override(data_dir=str(tmp_path))
+    settings_override(app={"data_dir": str(tmp_path)})
 
 
 def _run_id() -> uuid.UUID:

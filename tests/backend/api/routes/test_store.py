@@ -192,9 +192,11 @@ def test_write_with_an_expired_token_is_401(
 ) -> None:
     settings_override(
         mode="server",
-        database_url="postgresql://x/y",
-        redis_url="redis://localhost:6379/0",
-        run_token_grace=0,
+        infra={
+            "database_url": "postgresql://x/y",
+            "redis_url": "redis://localhost:6379/0",
+        },
+        runs={"token_grace": 0},
     )
     done = _run(db, RunStatus.COMPLETED, completed_at=utcnow() - timedelta(hours=1))
     token = mint_run_token(db, done.id)
@@ -390,9 +392,11 @@ PART = 10
 def small_parts(client: TestClient, auth: dict[str, str]) -> None:
     settings_override(
         mode="server",
-        database_url="postgresql://x/y",
-        redis_url="redis://localhost:6379/0",
-        store_part_size=PART,
+        infra={
+            "database_url": "postgresql://x/y",
+            "redis_url": "redis://localhost:6379/0",
+        },
+        store={"part_size": PART},
     )
 
 
@@ -923,13 +927,15 @@ def test_a_chunked_completion_is_rate_limited_but_a_single_one_is_not(
 def _limit_expensive(app: FastAPI) -> None:
     settings_override(
         mode="server",
-        database_url="postgresql://x/y",
-        redis_url="redis://localhost:6379/0",
-        store_part_size=PART,
-        ratelimit_expensive="1/minute",
+        infra={
+            "database_url": "postgresql://x/y",
+            "redis_url": "redis://localhost:6379/0",
+            "ratelimit_expensive": "1/minute",
+        },
+        store={"part_size": PART},
     )
     app.state.rate_limiter = build_rate_limiter(
-        settings_module.settings, storage=MemoryStorage()
+        settings_module.settings.infra, storage=MemoryStorage()
     )
 
 

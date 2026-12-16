@@ -159,7 +159,7 @@ def test_redis_hit(
     from tests.support.settings import settings_override
 
     scale, path = record_case
-    settings_override(mode="server", redis_url=redis_url)
+    settings_override(mode="server", infra={"redis_url": redis_url})
     service = CacheService()
     cache_module.service.install(service)
     written: list[str] = []

@@ -198,7 +198,10 @@ def lookup_users(db: Session, access: Access, q: str) -> MemberLookupResponse:
         User.username.ilike(exact, escape="\\"),
         User.email.ilike(exact, escape="\\"),
     ]
-    if settings.sharing_member_lookup_enabled and len(q) >= _MIN_AUTOCOMPLETE_QUERY_LEN:
+    if (
+        settings.auth.sharing_member_lookup_enabled
+        and len(q) >= _MIN_AUTOCOMPLETE_QUERY_LEN
+    ):
         substring = f"%{_escape_like(q)}%"
         conditions += [
             User.username.ilike(substring, escape="\\"),

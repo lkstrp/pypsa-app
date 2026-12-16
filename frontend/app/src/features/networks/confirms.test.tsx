@@ -8,7 +8,7 @@
 import { screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import { EditorArea, groupsOf, useTabStore } from "@/workspace"
+import { Stage, useLayoutStore } from "@/workspace"
 import {
   PROJECT,
   apiRequests,
@@ -24,9 +24,9 @@ let http: FetchStub
 beforeEach(() => {
   http = stubFetch()
   routeProject(http, { ...PROJECT, id: "p1" })
-  useTabStore.persist?.clearStorage?.()
-  useTabStore.setState(useTabStore.getInitialState())
-  useTabStore.getState().setActiveProject("p1")
+  useLayoutStore.persist?.clearStorage?.()
+  useLayoutStore.setState(useLayoutStore.getInitialState())
+  useLayoutStore.getState().setActiveProject("p1")
 })
 
 const DETAIL = "/api/v1/projects/p1/networks/detail"
@@ -39,7 +39,7 @@ const setup = ({ withEditor = false } = {}) => {
         request={{ kind: "delete-network", projectId: "p1", path: "n1", label: "grid.nc" }}
         onOpenChange={onOpenChange}
       />
-      {withEditor && <EditorArea />}
+      {withEditor && <Stage />}
     </>,
     { stub: http },
   )
@@ -89,8 +89,8 @@ describe("DeleteNetworkConfirm", () => {
     expect(onOpenChange.mock.calls[0]?.[0]).toBe(false)
   })
 
-  it("closes the deleted network's tab", async () => {
-    useTabStore.getState().open({ kind: "network", path: "n1", projectId: "p1" })
+  it("shows a placeholder for the deleted network's tab", async () => {
+    useLayoutStore.getState().open({ kind: "network", path: "n1", projectId: "p1" })
     http.route(DETAIL, () => ({ path: "n1" }))
     setup({ withEditor: true })
     // The open pane has read the network before the delete lands.
@@ -98,9 +98,7 @@ describe("DeleteNetworkConfirm", () => {
     http.route(DETAIL, { detail: "Network not found" }, 404)
     await confirmDelete()
 
-    await waitFor(() => {
-      const open = groupsOf(useTabStore.getState()).flatMap((g) => g.entries.map((e) => e.key))
-      expect(open.some((k) => k.includes("n1"))).toBe(false)
-    })
+    // A deleted surface stays as a placeholder tab, it is not closed behind the user's back.
+    expect(await screen.findByText("This item is unavailable")).toBeInTheDocument()
   })
 })

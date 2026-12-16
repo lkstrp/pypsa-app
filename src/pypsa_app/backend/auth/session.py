@@ -30,12 +30,12 @@ class SessionStore:
 
         # redis-py types sync client methods as Awaitable | Any. Annotate as Any
         # so call sites here don't each have to unwrap it.
-        self.redis_client: Any = redis_client(cast("str", settings.redis_url))
+        self.redis_client: Any = redis_client(cast("str", settings.infra.redis_url))
         logger.info(
             "Session store initialized",
             extra={
-                "redis_url": settings.redis_url,
-                "session_ttl": settings.session_ttl,
+                "redis_url": settings.infra.redis_url,
+                "session_ttl": settings.auth.session_ttl,
             },
         )
 
@@ -49,14 +49,14 @@ class SessionStore:
         session_id = secrets.token_urlsafe(32)
         session_key = f"session:{session_id}"
 
-        self.redis_client.setex(session_key, settings.session_ttl, str(user_id))
+        self.redis_client.setex(session_key, settings.auth.session_ttl, str(user_id))
         self.redis_client.sadd(self._user_index_key(user_id), session_id)
 
         logger.info(
             "Session created",
             extra={
                 "user_id": str(user_id),
-                "session_ttl": settings.session_ttl,
+                "session_ttl": settings.auth.session_ttl,
             },
         )
 
@@ -125,11 +125,11 @@ class SessionStore:
         if remaining < 0:
             return
 
-        if remaining < settings.session_ttl // 2:
-            self.redis_client.expire(session_key, settings.session_ttl)
+        if remaining < settings.auth.session_ttl // 2:
+            self.redis_client.expire(session_key, settings.auth.session_ttl)
             logger.debug(
                 "Session expiry slid",
-                extra={"session_ttl": settings.session_ttl},
+                extra={"session_ttl": settings.auth.session_ttl},
             )
 
     def ping(self) -> bool:

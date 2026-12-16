@@ -1,123 +1,151 @@
 import { useEffect, useLayoutEffect, useRef } from "react"
 import { useLocation, useNavigate, useParams } from "react-router"
+import { toast } from "@/lib/api/queries"
 import { resolveLocation } from "./codec"
-import { historyKey, projectLocation, useTabStore } from "./store"
+import { decodeLayout, encodeLayout } from "./layout/codec"
+import { activeSlice, useLayoutStore } from "./layout/store"
+import { replaceLayout } from "./stage/close"
+import { useUndoKeys } from "./use-undo-keys"
+
+const UNREADABLE_LAYOUT = "This layout link could not be read"
+
+/** A hash of the layout grammar: `#v<version>/...`. Other hashes are not ours. */
+const LAYOUT_HASH = /^#v\d+(\/|$)/
 
 /**
- * The single bridge between the router and the tab store, in two one-directional
- * change-driven flows:
+ * The single bridge between the router and the layout store. Mounted under a
+ * project's workspace route, whose project it makes the active one.
  *
- * URL -> store: a location change (deep link, back/forward, an in-content <Link>)
- * is resolved and absorbed by the store. This is the only url -> store path.
- * "/projects/:projectId" is the empty workspace's own projection and is absorbed
- * without touching the store. Mounted under a project's workspace route, whose
- * project it makes the active one for as long as it is on screen.
+ * URL to store: a location change that is not our own echo is read. A layout
+ * hash is applied as a link, a single-entity path opens that surface, and an
+ * unreadable location leaves the stage alone.
  *
- * Store -> URL: the focused group's active tab is projected back to the address
- * bar. A change of history identity (tab, report mode, see historyKey) pushes.
- * A refinement of the same place (selection, run section) replaces. A location
- * the store just absorbed is only canonicalized (replace), never pushed on top of.
- * A store `redirect` (an open on another project, a tab relocated by the
- * OwnerGuard) is navigated to first. It is not marked as our own echo, so the
- * arrival is absorbed and synced like any location.
+ * Store to URL: layout changes are written with `replace`, never mid-drag. After a
+ * link or entry location, writes wait for `settled`, so the first write is not
+ * the panels' own first layout.
  *
- * Whose artifact a tab is, is not decided here: the OwnerGuard closes or
- * relocates it once its pane has asked the server.
- *
- * An unresolvable URL is left alone. The store keeps its groups, the editor area
- * shows "not found", and the bad URL stays visible until the user acts. The
- * focused group is deactivated so no stale tab reads as current.
+ * Echoes are told apart by remembering the locations we navigated to, in order.
  */
-export function UrlSync() {
+export function UrlSync({ settled = 0 }: { settled?: number }) {
   const navigate = useNavigate()
-  const { pathname, search } = useLocation()
+  const { pathname, search, hash } = useLocation()
   const { projectId } = useParams()
-  const location = pathname + search
-  // Render-time subscriptions only re-run the effect, decisions read fresh state.
-  const projected = useTabStore(projectLocation)
-  const hk = useTabStore(historyKey)
-  const redirect = useTabStore((s) => s.redirect)
-  /** The one location our own navigate() will echo back, consumed on arrival. */
-  const lastNavigated = useRef<string | null>(null)
-  /** The location the store last absorbed, so its projection replaces instead of pushing. */
-  const absorbed = useRef<string | null>(null)
-  /** An unresolvable location whose deactivate() call must not navigate away. */
-  const swallowAt = useRef<string | null>(null)
-  const prev = useRef<{ projected: string; hk: string } | null>(null)
+  const location = pathname + search + hash
+  useUndoKeys()
 
-  // The route's project owns the tabs from here on. Cleared on unmount so the
-  // actions stay inert outside a project workspace.
+  const current = useRef(location)
+  current.current = location
+  /** Locations we navigated to, oldest first, not yet seen arriving. */
+  const echoes = useRef<string[]>([])
+  /** Writes wait while a link or entry location is still settling in. */
+  const holding = useRef(false)
+  /** The layout that was read in while holding. A later change is a user act, proof the stage is up. */
+  const heldLayout = useRef<unknown>(null)
+  /** Whether the effect has already rendered with `heldLayout`: the render of the commit that read it may still hold the one before. */
+  const heldSeen = useRef(false)
+  const seenSettled = useRef(settled)
+  /** The layout the stage held when an unreadable location arrived. No write replaces that URL until the layout changes. */
+  const unreadableAt = useRef<unknown>(null)
+  /** The project this sync last read a location for, so entering one counts as a first layout. */
+  const enteredProject = useRef<string | undefined>(undefined)
+
+  const presentLayout = () => {
+    const s = useLayoutStore.getState()
+    return activeSlice(s)?.history.present
+  }
+
+  // Cleared on unmount so the actions stay inert outside a project workspace.
   useLayoutEffect(() => {
-    useTabStore.getState().setActiveProject(projectId ?? null)
-    // A redirect left over from before this workspace mounted points nowhere useful.
-    useTabStore.getState().clearRedirect()
-    return () => useTabStore.getState().setActiveProject(null)
+    useLayoutStore.getState().setActiveProject(projectId ?? null)
+    return () => useLayoutStore.getState().setActiveProject(null)
   }, [projectId])
 
-  // URL -> store. Layout effect so tabs never paint a stale frame.
+  // URL -> store. Layout effect so the stage never paints a stale frame.
   useLayoutEffect(() => {
-    if (location === lastNavigated.current) {
-      lastNavigated.current = null
+    const at = echoes.current.indexOf(location)
+    if (at >= 0) {
+      echoes.current = echoes.current.slice(at + 1)
       return
     }
-    const resolution = resolveLocation(pathname, search, projectId ?? "")
-    if (resolution.status === "root") {
-      // The bare project route is the empty workspace's projection. Absorb
-      // without touching the store. The store->URL pass canonicalizes it
-      // (replace) to the focused tab if tabs are open.
-      absorbed.current = location
-      return
+    echoes.current = []
+    if (!projectId) return
+    const store = useLayoutStore.getState()
+    const before = presentLayout()
+    unreadableAt.current = null
+    const entered = enteredProject.current !== projectId
+    enteredProject.current = projectId
+    // A changed layout, or a project just entered, is followed by a settle. An unchanged layout never settles.
+    const hold = (changed: boolean) => {
+      holding.current = entered || changed
+      heldLayout.current = presentLayout()
+      heldSeen.current = false
     }
-    if (resolution.status === "tab") {
-      absorbed.current = location
-      useTabStore.getState().syncFromLocation(resolution.tab)
+    /** Keeps the address, holding on entry so the last project's stale layout is never written over it. */
+    const keepAddress = () => {
+      unreadableAt.current = before
+      if (entered) hold(false)
+    }
+
+    if (LAYOUT_HASH.test(hash)) {
+      const decoded = decodeLayout(hash, projectId)
+      if ("error" in decoded) {
+        keepAddress()
+        toast.error(UNREADABLE_LAYOUT)
+        return
+      }
+      const link = decoded.layout
+      let refused = false
+      const ranNow = replaceLayout(link, () => {
+        if (useLayoutStore.getState().applyLink(link)) return
+        refused = true
+        toast.error(UNREADABLE_LAYOUT)
+      })
+      if (refused || !ranNow) {
+        keepAddress()
+        return
+      }
     } else {
-      // Unresolvable, so deactivate the tabs (a 404 next to a highlighted tab
-      // would lie) but keep the URL, the editor area shows "not found" for it.
-      swallowAt.current = location
-      useTabStore.getState().deactivate()
+      const resolution = resolveLocation(pathname, search, projectId)
+      if (resolution.status === "unknown") {
+        keepAddress()
+        toast.error("This link could not be opened")
+        return
+      }
+      if (resolution.status === "tab") {
+        store.open(resolution.tab.desc, { fields: resolution.tab.fields })
+      }
     }
+    hold(presentLayout() !== before)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [location])
 
   // Store -> URL.
+  const layout = useLayoutStore((s) => activeSlice(s)?.history.present)
   useEffect(() => {
-    const s = useTabStore.getState()
-    if (s.redirect) {
-      const { href, replace } = s.redirect
-      s.clearRedirect()
-      // The old location's projection must not navigate back.
-      absorbed.current = null
-      prev.current = { projected: projectLocation(s), hk: historyKey(s) }
-      navigate(href, { replace })
-      return
+    if (settled !== seenSettled.current) {
+      seenSettled.current = settled
+      holding.current = false
     }
-    const now = { projected: projectLocation(s), hk: historyKey(s) }
-    const before = prev.current
-    prev.current = now
-    if (now.projected === location) {
-      absorbed.current = null
-      return
+    if (holding.current) {
+      if (layout === heldLayout.current) heldSeen.current = true
+      else if (heldSeen.current) holding.current = false
     }
-    if (swallowAt.current === location) {
-      // Swallow the deactivate() for this location exactly once, so a later
-      // real store change still navigates away.
-      swallowAt.current = null
-      return
+    if (holding.current || !projectId || !layout) return
+    if (unreadableAt.current !== null && unreadableAt.current === layout) return
+    unreadableAt.current = null
+
+    const target = `/projects/${encodeURIComponent(projectId)}${encodeLayout(layout) ?? ""}`
+    if (target === current.current) return
+    try {
+      navigate(target, { replace: true })
+      echoes.current.push(target)
+    } catch (e) {
+      // A refused write (replaceState is throttled) is harmless, the next layout change writes again.
+      if (!(e instanceof DOMException && e.name === "SecurityError")) throw e
     }
-    if (absorbed.current === location) {
-      // The store just absorbed this location, align the URL with its canonical form.
-      absorbed.current = null
-      lastNavigated.current = now.projected
-      navigate(now.projected, { replace: true })
-    } else if (before && now.projected !== before.projected) {
-      lastNavigated.current = now.projected
-      navigate(now.projected, { replace: now.hk === before.hk })
-    }
-    // Otherwise this is a location the store doesn't speak for (unresolvable URL,
-    // or the pre-sync first run): leave it.
+    // `navigate` is left out on purpose, the effect is driven by the layout and the settle signal.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [projected, hk, location, redirect])
+  }, [layout, settled, projectId])
 
   return null
 }

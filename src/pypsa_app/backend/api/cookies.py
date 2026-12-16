@@ -35,7 +35,7 @@ def attach_session_cookie[R: Response](response: R, user_id: UUID) -> R:
         key=SESSION_COOKIE_NAME,
         value=session_id,
         httponly=True,
-        secure=cookie_secure(settings.base_url),
+        secure=cookie_secure(settings.app.base_url),
         samesite="lax",
     )
     return response
@@ -47,7 +47,7 @@ def clear_session_cookie[R: Response](response: R) -> R:
         key=SESSION_COOKIE_NAME,
         path="/",
         httponly=True,
-        secure=cookie_secure(settings.base_url),
+        secure=cookie_secure(settings.app.base_url),
         samesite="lax",
     )
     return response
@@ -59,7 +59,7 @@ def attach_state_cookie[R: Response](response: R, state: str) -> R:
         key=STATE_COOKIE_NAME,
         value=state,
         httponly=True,
-        secure=cookie_secure(settings.base_url),
+        secure=cookie_secure(settings.app.base_url),
         samesite="lax",
         max_age=STATE_COOKIE_MAX_AGE,
     )

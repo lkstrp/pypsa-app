@@ -324,7 +324,9 @@ def test_create_is_refused_while_an_earlier_run_is_unpublished(
 def test_create_with_a_callback_host_outside_the_allowed_domains_is_422(
     app: FastAPI, db: Session, tmp_path: Path
 ) -> None:
-    settings_override(mode="server", callback_url_allowed_domains="example.com")
+    settings_override(
+        mode="server", runs={"callback_url_allowed_domains": "example.com"}
+    )
     owner = admin_user(db)
     project = add_pinned_project(db, owner, str(tmp_path / "no-such-origin"))
     add_local_backend(app, db)
@@ -345,7 +347,7 @@ def test_create_with_a_callback_host_outside_the_allowed_domains_is_422(
 def test_create_with_a_callback_while_callbacks_are_disabled_is_422(
     app: FastAPI, db: Session, tmp_path: Path
 ) -> None:
-    settings_override(mode="server", callback_url_allowed_domains="")
+    settings_override(mode="server", runs={"callback_url_allowed_domains": ""})
     owner = admin_user(db)
     project = add_pinned_project(db, owner, str(tmp_path / "no-such-origin"))
     add_local_backend(app, db)
@@ -561,7 +563,7 @@ def _gated_run(app: FastAPI, db: Session, tmp_path: Path, **settings: object):
 def test_a_hard_wallet_at_zero_is_refused_with_402(
     app: FastAPI, db: Session, tmp_path: Path
 ) -> None:
-    _, res = _gated_run(app, db, tmp_path, billing_enabled=True)
+    _, res = _gated_run(app, db, tmp_path, billing={"enabled": True})
     assert res.status_code == 402, res.text
     assert res.json()["code"] == "budget_exhausted"
     assert "0" in res.json()["detail"]
@@ -572,7 +574,7 @@ def test_a_hard_wallet_at_zero_is_refused_with_402(
 def test_a_soft_wallet_at_zero_dispatches(
     app: FastAPI, db: Session, tmp_path: Path
 ) -> None:
-    settings_override(mode="server", billing_enabled=True)
+    settings_override(mode="server", billing={"enabled": True})
     add_local_backend(app, db)
     user = add_user(db)
     update_wallet(db, user.id, {"hard_limit": False})
@@ -588,5 +590,5 @@ def test_a_soft_wallet_at_zero_dispatches(
 def test_a_run_dispatches_with_gating_off(
     app: FastAPI, db: Session, tmp_path: Path
 ) -> None:
-    _, res = _gated_run(app, db, tmp_path, billing_enabled=False)
+    _, res = _gated_run(app, db, tmp_path, billing={"enabled": False})
     assert res.status_code == 201, res.text

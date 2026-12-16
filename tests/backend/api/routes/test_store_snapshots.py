@@ -674,7 +674,7 @@ def test_a_proposal_does_not_flag_a_run_of_another_project(
     db.commit()
     body = SnapshotPublish.model_validate(_proposal(0, foreign.id, [_entry("a", b"a")]))
 
-    commit_proposal(db, bkt, project.id, body, caller_run_id=None)
+    commit_proposal(db, bkt, project.id, body, caller_run_id=None, acknowledge=True)
 
     db.expire_all()
     assert db.get(Run, foreign.id).published is False
@@ -1381,13 +1381,15 @@ def test_repro_merged_proposal_exceeds_the_file_cap(
     first = SnapshotPublish.model_validate(
         _proposal(0, run_id(), [_entry("a", b"a"), _entry("b", b"b")])
     )
-    commit_proposal(db, bkt, project.id, first, caller_run_id=None)
+    commit_proposal(db, bkt, project.id, first, caller_run_id=None, acknowledge=False)
     second = SnapshotPublish.model_validate(
         _proposal(0, run_id(), [_entry("c", b"c"), _entry("d", b"d")])
     )
 
     with pytest.raises(Exception, match="at most"):
-        commit_proposal(db, bkt, project.id, second, caller_run_id=None)
+        commit_proposal(
+            db, bkt, project.id, second, caller_run_id=None, acknowledge=False
+        )
 
 
 def test_repro_a_merged_proposal_over_the_cap_is_refused(

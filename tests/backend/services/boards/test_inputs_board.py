@@ -82,7 +82,7 @@ def project(db: Session, tmp_path: Path) -> Project:
     root = tmp_path / "knowledge"
     shutil.copytree(FIXTURE_TREE, root)
     (root / "models" / "alpha" / "inputs" / "grids.yaml").write_text(CARD)
-    settings_override(knowledge_dir=str(root), default_model="alpha")
+    settings_override(app={"knowledge_dir": str(root), "default_model": "alpha"})
     project = add_project(db, admin_user(db))
     project.model_id = "alpha"
     db.commit()

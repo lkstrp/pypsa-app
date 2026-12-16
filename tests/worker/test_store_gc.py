@@ -41,7 +41,7 @@ def test_phase_does_nothing_without_a_bucket() -> None:
 
 def test_phase_collects_and_is_paced_by_the_interval(db: Session, bkt: Bucket) -> None:
     settings_override(
-        mode="server", store_gc_interval_seconds=3600, store_gc_grace_seconds=3600
+        mode="server", store={"gc_interval_seconds": 3600, "gc_grace_seconds": 3600}
     )
     digest = _orphan(bkt)
 
@@ -52,7 +52,7 @@ def test_phase_collects_and_is_paced_by_the_interval(db: Session, bkt: Bucket) -
 
     assert store_gc.store_gc().ran is False
 
-    settings_override(store_gc_interval_seconds=0)
+    settings_override(store={"gc_interval_seconds": 0})
     assert store_gc.store_gc().ran is True
 
 
@@ -61,7 +61,7 @@ def test_pacing_is_recorded_in_the_database_not_the_process(
 ) -> None:
     """Another worker process reads the same record, so it skips the pass too."""
     settings_override(
-        mode="server", store_gc_interval_seconds=3600, store_gc_grace_seconds=3600
+        mode="server", store={"gc_interval_seconds": 3600, "gc_grace_seconds": 3600}
     )
     assert store_gc.store_gc().ran is True
 
@@ -76,7 +76,7 @@ def test_pacing_is_recorded_in_the_database_not_the_process(
 
 def test_phase_deletes_only_after_the_grace(db: Session, bkt: Bucket) -> None:
     settings_override(
-        mode="server", store_gc_interval_seconds=0, store_gc_grace_seconds=3600
+        mode="server", store={"gc_interval_seconds": 0, "gc_grace_seconds": 3600}
     )
     digest = _orphan(bkt)
     row_age = utcnow() - timedelta(days=2)
@@ -93,7 +93,7 @@ def test_a_failing_pass_still_waits_for_the_interval(
     db: Session, bkt: Bucket, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     settings_override(
-        mode="server", store_gc_interval_seconds=3600, store_gc_grace_seconds=3600
+        mode="server", store={"gc_interval_seconds": 3600, "gc_grace_seconds": 3600}
     )
 
     def _down(*_a: object, **_k: object) -> None:

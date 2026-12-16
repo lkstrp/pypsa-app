@@ -4,10 +4,13 @@ import type { NetworkEntry, RunListResponse, RunResponse } from "@/lib/api/types
 import { useDialogStore } from "@/stores/dialogs"
 import { EMPTY_CONTENTS, stubFetch } from "@/test/query-harness"
 import { pushFields, resolveLocation, resolveTab, tabHref, tabKey } from "./codec"
-import { parseProjectTabs } from "./persistence"
+import { parseStoredProject } from "./layout/persistence"
+import { refKey } from "./layout/model"
+import { refOf } from "./layout/store"
+import { renderers } from "./registry"
 import { allFields, KINDS, kindOf, type FieldName, type TabDescriptor } from "./kinds"
 import { nonDefault } from "./field-probe"
-import type { ExplorerCtx, ExplorerKind, SectionDef, TabEntry, TabKind } from "./types"
+import type { ExplorerCtx, ExplorerKind, SectionDef, TabKind, TabState } from "./types"
 
 const run = (status: RunResponse["status"]): RunResponse => ({
   id: "r1",
@@ -73,7 +76,7 @@ const SAMPLES: Record<keyof typeof KINDS, Sample> = {
   },
 }
 
-const kinds = Object.entries(KINDS) as [keyof typeof KINDS, TabKind][]
+const kinds = renderers().map((r) => [r.id, r] as [keyof typeof KINDS, TabKind])
 
 describe.each(kinds)("kind %s", (id, kind) => {
   const sample = SAMPLES[id]
@@ -139,7 +142,10 @@ describe.each(kinds)("kind %s", (id, kind) => {
   })
 
   it("decodes a url under project A to a descriptor owned by A", () => {
-    expect(kind.decodeId(sample.id, "A")).toEqual({ ...sample.desc, projectId: "A" })
+    expect(kind.decodeId(sample.id, "A")).toEqual({
+      ...sample.desc,
+      projectId: "A",
+    })
     expect(resolveTab(`/projects/A/${kind.segment}/${sample.id}`)?.desc.projectId).toBe("A")
   })
 
@@ -162,89 +168,55 @@ describe.each(kinds)("kind %s", (id, kind) => {
   describe("persistence", () => {
     const fields = Object.fromEntries(
       allFields(kind).map((f) => [f.name, nonDefault(f)]),
-    ) as TabEntry["state"]["fields"]
+    ) as TabState["fields"]
     const scratchSection = kind.sections.find((s) => s.scratch)
     const scratch = scratchSection?.scratch
       ? { [scratchSection.id]: scratchSection.scratch.initial }
       : {}
-    const slice = (entries: unknown[]) => ({
-      groups: [{ id: "g1", entries, activeKey: tabKey(sample.desc) }],
-      focusedGroupId: "g1",
-    })
-    const good = {
-      key: tabKey(sample.desc),
-      desc: sample.desc,
-      state: { fields, scratch },
-    }
-    const parsedEntries = (entries: unknown[]) =>
-      parseProjectTabs(slice(entries), "p1").groups[0].entries
+    const key = refKey(refOf(sample.desc))
+    const parsedViewState = (viewState: Record<string, unknown>) =>
+      parseStoredProject({ layout: { root: null }, viewState }, "p1").viewState
+    const parsed = (state: unknown) => parsedViewState({ [key]: state })[key]
 
-    it("accepts a slice built from a round-tripped entry unchanged", () => {
-      expect(parseProjectTabs(slice([good]), "p1")).toEqual(slice([good]))
+    it("accepts the view state of a round-tripped surface unchanged", () => {
+      expect(parsed({ fields, scratch })).toEqual({ fields, scratch })
     })
 
     it("drops an unknown kind", () => {
-      expect(parsedEntries([{ ...good, desc: { kind: "nope" } }])).toEqual([])
-    })
-
-    it("drops a malformed descriptor", () => {
-      expect(parsedEntries([{ ...good, desc: { kind: id } }])).toEqual([])
-    })
-
-    it("drops an entry whose projectId is missing or foreign", () => {
-      const { projectId: _gone, ...bare } = sample.desc
-      expect(parsedEntries([{ ...good, desc: bare }])).toEqual([])
-      expect(parsedEntries([{ ...good, desc: { ...sample.desc, projectId: "other" } }])).toEqual([])
+      expect(parsedViewState({ "nope:x": { fields, scratch } })).toEqual({})
     })
 
     it("drops an undeclared field", () => {
-      const [e] = parsedEntries([
-        { ...good, state: { fields: { ...fields, bogus: "x" }, scratch } },
-      ])
-      expect(e.state.fields).toEqual(fields)
+      expect(parsed({ fields: { ...fields, bogus: "x" }, scratch })?.fields).toEqual(fields)
     })
 
     it.skipIf(!scratchSection)(
       "drops a scratch slot that is not a record and keeps a parsed one",
       () => {
-        const id = scratchSection!.id
-        const [dropped] = parsedEntries([{ ...good, state: { fields, scratch: { [id]: "x" } } }])
-        expect(dropped.state.scratch).toEqual({})
-        const [kept] = parsedEntries([{ ...good, state: { fields, scratch } }])
-        expect(kept.state.scratch).toEqual(scratch)
+        const slot = scratchSection!.id
+        expect(parsed({ fields, scratch: { [slot]: "x" } })?.scratch).toEqual({})
+        expect(parsed({ fields, scratch })?.scratch).toEqual(scratch)
       },
     )
 
     it("drops an undeclared scratch slot", () => {
-      const [e] = parsedEntries([
-        { ...good, state: { fields, scratch: { ...scratch, bogus: {} } } },
-      ])
-      expect(e.state.scratch).toEqual(scratch)
+      expect(parsed({ fields, scratch: { ...scratch, bogus: {} } })?.scratch).toEqual(scratch)
     })
 
     it.each(kind.sections.filter((s) => !s.scratch).map((s) => s.id))(
       "drops a slot for %s, which has no scratch",
-      (id) => {
-        const [e] = parsedEntries([{ ...good, state: { fields, scratch: { [id]: {} } } }])
-        expect(e.state.scratch).toEqual({})
+      (slot) => {
+        expect(parsed({ fields, scratch: { [slot]: {} } })?.scratch).toEqual({})
       },
     )
 
     it.skipIf(allFields(kind).length === 0)(
-      "removes a default-valued field and keeps the entry",
+      "removes a default-valued field and keeps the state",
       () => {
         const first = allFields(kind)[0]
-        const [e] = parsedEntries([
-          {
-            ...good,
-            state: {
-              fields: { ...fields, [first.name]: first.default },
-              scratch,
-            },
-          },
-        ])
-        expect(e.key).toBe(good.key)
-        expect(e.state.fields).not.toHaveProperty(first.name)
+        const state = parsed({ fields: { ...fields, [first.name]: first.default }, scratch })
+        expect(state).toBeDefined()
+        expect(state?.fields).not.toHaveProperty(first.name)
       },
     )
   })
@@ -263,7 +235,7 @@ describe.each(kinds)("kind %s", (id, kind) => {
 })
 
 describe.each(
-  Object.values(KINDS).flatMap((k) =>
+  renderers().flatMap((k) =>
     (k.sections as readonly SectionDef[])
       .filter((s) => s.scratch)
       .map((s) => [`${k.id}.${s.id}`, s] as const),
@@ -284,21 +256,14 @@ describe.each(
 })
 
 describe("scratch persistence", () => {
-  const desc = { kind: "network", path: "n.nc", projectId: "p1" }
-  const load = (scratch: unknown) =>
-    parseProjectTabs(
-      {
-        groups: [
-          {
-            id: "g1",
-            entries: [{ key: "network:n.nc", desc, state: { fields: {}, scratch } }],
-            activeKey: "network:n.nc",
-          },
-        ],
-        focusedGroupId: "g1",
-      },
+  const desc: TabDescriptor = { kind: "network", path: "n.nc", projectId: "p1" }
+  const load = (scratch: unknown, d: TabDescriptor = desc) => {
+    const key = refKey(refOf(d))
+    return parseStoredProject(
+      { layout: { root: null }, viewState: { [key]: { fields: {}, scratch } } },
       "p1",
-    ).groups[0].entries[0].state.scratch
+    ).viewState[key].scratch
+  }
 
   it("drops a map slot with non-list keys and keeps a sibling tables slot", () => {
     expect(load({ map: { keys: "a" }, tables: { buses: { sortBy: "x" } } })).toEqual({
@@ -317,24 +282,8 @@ describe("scratch persistence", () => {
   })
 
   it("drops a jobs slot with a non-boolean dimCached", () => {
-    const runDesc = { kind: "run", runId: "r1", projectId: "p1" }
-    const slice = {
-      groups: [
-        {
-          id: "g1",
-          entries: [
-            {
-              key: "run:r1",
-              desc: runDesc,
-              state: { fields: {}, scratch: { jobs: { dimCached: "yes" } } },
-            },
-          ],
-          activeKey: "run:r1",
-        },
-      ],
-      focusedGroupId: "g1",
-    }
-    expect(parseProjectTabs(slice, "p1").groups[0].entries[0].state.scratch).toEqual({})
+    const runDesc: TabDescriptor = { kind: "run", runId: "r1", projectId: "p1" }
+    expect(load({ jobs: { dimCached: "yes" } }, runDesc)).toEqual({})
   })
 })
 
@@ -400,7 +349,11 @@ describe("registry", () => {
   })
 
   it("round-trips a network path with slashes and a percent sign", () => {
-    const desc: TabDescriptor = { kind: "network", path: "a b/100%/c#d.nc", projectId: "p1" }
+    const desc: TabDescriptor = {
+      kind: "network",
+      path: "a b/100%/c#d.nc",
+      projectId: "p1",
+    }
     const href = tabHref(desc)
     expect(href).toBe("/projects/p1/networks/a%20b/100%25/c%23d.nc")
     expect(resolveTab(href)?.desc).toEqual(desc)
@@ -427,12 +380,16 @@ describe("registry", () => {
 
   it("classifies locations", () => {
     expect(resolveLocation("/projects/p", "", "p")).toEqual({ status: "root" })
-    expect(resolveLocation("/projects/p/", "", "p")).toEqual({ status: "root" })
+    expect(resolveLocation("/projects/p/", "", "p")).toEqual({
+      status: "root",
+    })
     expect(resolveLocation("/projects/p/runs/r1", "section=execution", "p")).toMatchObject({
       status: "tab",
       tab: { desc: { kind: "run", runId: "r1", projectId: "p" } },
     })
-    expect(resolveLocation("/projects/p/overview", "", "p")).toEqual({ status: "unknown" })
+    expect(resolveLocation("/projects/p/overview", "", "p")).toEqual({
+      status: "unknown",
+    })
   })
 })
 
@@ -454,13 +411,17 @@ describe("explorer contract", () => {
     }) as NetworkEntry
   const listedRun = (status: string) =>
     ({ ...run("RUNNING"), status }) as RunListResponse["data"][number]
-  const report = { id: "rep1", name: "Plan", network_paths: ["a.nc", "b.nc"] } as never
+  const report = {
+    id: "rep1",
+    name: "Plan",
+    network_paths: ["a.nc", "b.nc"],
+  } as never
   const shown = () => useDialogStore.getState().open
 
   beforeEach(() => useDialogStore.setState({ open: null }))
 
   it("sorts the explorer kinds Reports, Networks, Inputs, Runs, Maps by order", () => {
-    const explorers = Object.values(KINDS)
+    const explorers = renderers()
       .map((k) => ("explorer" in k ? (k.explorer as ExplorerKind<unknown>) : null))
       .filter((e): e is ExplorerKind<unknown> => !!e)
       .sort((a, b) => a.order - b.order)
@@ -479,7 +440,9 @@ describe("explorer contract", () => {
           { kind: "network", id: "b.nc" },
         ],
       })
-      expect(row.trailing).toMatchObject({ props: { "aria-label": "2 networks" } })
+      expect(row.trailing).toMatchObject({
+        props: { "aria-label": "2 networks" },
+      })
       expect(
         explorer.rowOf({ ...(report as object), network_paths: [] } as never, "p1").trailing,
       ).toBeUndefined()
@@ -490,7 +453,11 @@ describe("explorer contract", () => {
       expect(explorer.categoryActions(ctx(false))).toEqual([])
       const [del] = explorer.actions(report, ctx(true))
       del.onSelect()
-      expect(shown()).toEqual({ kind: "delete-report", id: "rep1", label: "Plan" })
+      expect(shown()).toEqual({
+        kind: "delete-report",
+        id: "rep1",
+        label: "Plan",
+      })
     })
 
     it("opens the report it creates", async () => {
@@ -502,7 +469,11 @@ describe("explorer contract", () => {
       expect(create.label).toBe("Create report")
       create.onSelect()
       await vi.waitFor(() =>
-        expect(open).toHaveBeenCalledWith({ kind: "report", reportId: "new1", projectId: "p1" }),
+        expect(open).toHaveBeenCalledWith({
+          kind: "report",
+          reportId: "new1",
+          projectId: "p1",
+        }),
       )
       expect(http.requests.find((r) => r.method === "POST")?.body).toMatchObject({
         project_id: "p1",
@@ -514,7 +485,11 @@ describe("explorer contract", () => {
     const { explorer } = KINDS.network
     it("describes ready, converting and failed rows", () => {
       expect(explorer.rowOf(net({ run_id: "r9" }), "p1")).toMatchObject({
-        desc: { kind: "network", path: "results/networks/base.nc", projectId: "p1" },
+        desc: {
+          kind: "network",
+          path: "results/networks/base.nc",
+          projectId: "p1",
+        },
         label: "base",
         group: "run:r9",
         minor: false,
@@ -589,9 +564,17 @@ describe("explorer contract", () => {
       const [del] = explorer.actions(listedRun("COMPLETED"), ctx(true))
       expect(explorer.actions(listedRun("COMPLETED"), ctx(true))).toHaveLength(1)
       del.onSelect()
-      expect(shown()).toEqual({ kind: "delete-run", id: "r1", label: "test.yaml" })
+      expect(shown()).toEqual({
+        kind: "delete-run",
+        id: "r1",
+        label: "test.yaml",
+      })
       explorer.actions(listedRun("QUEUED"), ctx(true))[0].onSelect()
-      expect(shown()).toEqual({ kind: "cancel-run", id: "r1", label: "test.yaml" })
+      expect(shown()).toEqual({
+        kind: "cancel-run",
+        id: "r1",
+        label: "test.yaml",
+      })
     })
 
     it("gives viewers nothing", () => {

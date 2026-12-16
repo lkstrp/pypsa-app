@@ -40,7 +40,11 @@ WILDCARD_WARNING = (
     "LAN clients get a 400. Use server mode for network access."
 )
 
-_INFO_ENV_KEYS = ("DATA_DIR", "DATABASE_URL", "REDIS_URL")
+_INFO_ENV_KEYS = (
+    "PYPSA_APP_APP_DATA_DIR",
+    "PYPSA_APP_INFRA_DATABASE_URL",
+    "PYPSA_APP_INFRA_REDIS_URL",
+)
 
 
 def _redact_url(value: str) -> str:
@@ -145,10 +149,10 @@ def serve(
     registers through its API.
     """
     if data_dir:
-        os.environ["DATA_DIR"] = str(data_dir)
+        os.environ["PYPSA_APP_APP_DATA_DIR"] = str(data_dir)
     # The file host's local port and the allowed app origins derive from it.
     # Set before the settings build below, so a port they refuse stops here.
-    os.environ["APP_PORT"] = str(port)
+    os.environ["PYPSA_APP_APP_PORT"] = str(port)
 
     from pydantic import ValidationError  # noqa: PLC0415
 
@@ -174,13 +178,13 @@ def serve(
     url = f"http://{host}:{port}/"
     if not public:
         # LocalHostMiddleware also accepts requests addressed to this bind.
-        os.environ["BIND_HOST"] = host
+        os.environ["PYPSA_APP_APP_BIND_HOST"] = host
         if host in WILDCARD_BINDS:
             click.echo(WILDCARD_WARNING, err=True)
             url = f"http://localhost:{port}/"
     click.echo(f"   App: {url}")
     click.echo(f"   API docs: {url}docs")
-    click.echo(f"\n   Database: {_redact_url(app_settings.database_url)}")
+    click.echo(f"\n   Database: {_redact_url(app_settings.infra.database_url)}")
 
     if not public and not no_browser:
         # Daemon, so a failed start does not leave the waiter hanging.
@@ -262,7 +266,7 @@ def _register(target: Path) -> None:
 def manage() -> None:
     """Operator commands for a pypsa-app server-mode deployment.
 
-    They open a session against `DATABASE_URL` and never serve.
+    They open a session against `PYPSA_APP_INFRA_DATABASE_URL` and never serve.
     """
 
 
@@ -291,9 +295,9 @@ def _refused(exc: Exception) -> click.ClickException:
 
 
 def _wants_text(name: str) -> bool:
-    from pypsa_app.backend.settings import Settings  # noqa: PLC0415
+    from pypsa_app.backend.settings import FIELDS  # noqa: PLC0415
 
-    annotation = Settings.model_fields[name].annotation
+    annotation = FIELDS[name].info.annotation
     return annotation is str or set(typing.get_args(annotation)) == {str, type(None)}
 
 
@@ -384,19 +388,18 @@ def settings_unset(field: str) -> None:
             report = runtime_settings.unset(db, field, actor="cli")
         except UnprocessableError as exc:
             raise _refused(exc) from exc
-    if any(v.name == field for v in runtime_settings.describe()):
-        click.echo(f"{field}: {_shown(field, _view(field).value)}")
-    else:
-        # Retired fields are hidden from the view, but a stale row can still be dropped.
+    if field not in report.changed:
         click.echo(f"{field}: unset")
+        return
+    click.echo(f"{field}: {_shown(field, _view(field).value)}")
     if report.changed.get(field) == "restart":
         click.echo("applies after a restart")
 
 
 def _field_names() -> frozenset[str]:
-    from pypsa_app.backend.settings import Settings  # noqa: PLC0415
+    from pypsa_app.backend.settings import FIELDS  # noqa: PLC0415
 
-    return frozenset(Settings.model_fields)
+    return frozenset(FIELDS)
 
 
 @manage.command("publish-all")
@@ -411,7 +414,7 @@ def publish_all() -> None:
     from pypsa_app.backend.workdir.paths import project_dir  # noqa: PLC0415
 
     if not settings.store_bucket_enabled:
-        msg = "publish-all needs MODE=server"
+        msg = "publish-all needs PYPSA_APP_MODE=server"
         raise click.UsageError(msg)
     _prepare_db()
     with new_session() as db:
@@ -448,7 +451,7 @@ def reindex_cmd() -> None:
     from pypsa_app.backend.settings import settings  # noqa: PLC0415
 
     if not settings.store_bucket_enabled:
-        msg = "reindex needs MODE=server"
+        msg = "reindex needs PYPSA_APP_MODE=server"
         raise click.UsageError(msg)
     _prepare_db()
     try:

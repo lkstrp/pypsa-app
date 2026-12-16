@@ -12,7 +12,7 @@ import os
 # No test fetches map tiles: set before any import can build the settings, so
 # every Settings() the suite builds draws the chart maps without their
 # OpenStreetMap context.
-os.environ["OSM_TILES_URL"] = "none"
+os.environ["PYPSA_APP_APP_OSM_TILES_URL"] = "none"
 
 import sys
 from collections.abc import Iterator
@@ -115,9 +115,9 @@ def _skip_or_fail(reason: str | None, require_env: str) -> None:
 def _process_state() -> Iterator[None]:
     """Isolate every test from process state (settings, singletons and the nudge).
 
-    Also drops a developer's KNOWLEDGE_DIR: unit tests read the bundled tree
-    unless passed `knowledge_dir`. Takes no fixtures and must be set up before
-    `monkeypatch`. A no-op until a test module imported the app.
+    Also drops a developer's `PYPSA_APP_APP_KNOWLEDGE_DIR`: unit tests read the
+    bundled tree unless passed `app.knowledge_dir`. Takes no fixtures and must be
+    set up before `monkeypatch`. A no-op until a test module imported the app.
     """
     if not _app_loaded():
         yield
@@ -127,7 +127,7 @@ def _process_state() -> Iterator[None]:
     from pypsa_app.backend.jobs_nudge import MemoryJobNudge
 
     instance = settings_module.current()
-    settings_module.install_overrides(knowledge_dir=None)
+    settings_module.install_overrides(app={"knowledge_dir": None})
     yield
     settings_module.install(instance)
     process_state.reset()

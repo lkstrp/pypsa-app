@@ -137,8 +137,8 @@ def _sweep_tier(plan: SitePlan, now: float | None, started: float) -> int:
         protect = live_digests(plan.live_workdirs, controls)
         result = sweep(
             tier,
-            cap_bytes=settings.store_site_cap_bytes,
-            idle_days=settings.store_site_idle_days,
+            cap_bytes=settings.store.site_cap_bytes,
+            idle_days=settings.store.site_idle_days,
             protect=protect,
             now=now,
             started=started,
@@ -154,7 +154,7 @@ def _prune_envs(plan: SitePlan, now: float | None) -> int:
     if plan.env_keep is None:
         return 0
     envs = Path(PixiLayout.from_root(str(pixi_store_dir())).envs_dir)
-    return len(prune_envs(envs, plan.env_keep, current().store_site_idle_days, now))
+    return len(prune_envs(envs, plan.env_keep, current().store.site_idle_days, now))
 
 
 def _live_workdirs(backend_id: object) -> list[Path]:
@@ -249,7 +249,7 @@ def mark_hub_dirs() -> None:
 def site_sweep(
     now: float | None = None, transport_for: TransportFor = slurm_transport
 ) -> SiteSweepResult:
-    """Run one pass at most every ``store_sweep_interval_seconds``.
+    """Run one pass at most every ``store.sweep_interval_seconds``.
 
     Each active slurm-ssh backend's login node is swept after the hub's own disk,
     over the transport `transport_for` opens. `now` is the clock the hub's idle
@@ -262,7 +262,7 @@ def site_sweep(
     with paced_pass(
         SweepLock.SITE_SWEEP,
         SITE_SWEEP_STATE,
-        current().store_sweep_interval_seconds,
+        current().store.sweep_interval_seconds,
     ) as go:
         if not go:
             return SiteSweepResult()

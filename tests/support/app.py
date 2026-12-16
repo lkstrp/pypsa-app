@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING
 
 from pypsa_app.backend.main import create_app
 from pypsa_app.backend.settings import API_V1_PREFIX
-from tests.support.settings import settings_override
+from tests.support.settings import merged, settings_override
 
 if TYPE_CHECKING:
     from fastapi import FastAPI
@@ -33,13 +33,17 @@ def build_authenticated(**overrides: object) -> FastAPI:
     """A server-mode app with auth on and the rate limiter off."""
     # Limiter off, or every request over the app would count against Redis.
     return build(
-        **{
-            "mode": "server",
-            "database_url": POSTGRES_URL,
-            "redis_url": REDIS_URL,
-            "ratelimit_enabled": False,
-        }
-        | overrides
+        **merged(
+            {
+                "mode": "server",
+                "infra": {
+                    "database_url": POSTGRES_URL,
+                    "redis_url": REDIS_URL,
+                    "ratelimit_enabled": False,
+                },
+            },
+            overrides,
+        )
     )
 
 

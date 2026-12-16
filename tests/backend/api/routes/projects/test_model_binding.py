@@ -16,7 +16,9 @@ ALPHA = Registry.open(FIXTURE_TREE).manifest("alpha").workflow
 
 @pytest.fixture(autouse=True)
 def _fixture_registry() -> None:
-    settings_override(knowledge_dir=str(FIXTURE_TREE), default_model="alpha")
+    settings_override(
+        app={"knowledge_dir": str(FIXTURE_TREE), "default_model": "alpha"}
+    )
 
 
 def _create(app: FastAPI, db: Session, body: dict[str, object]) -> dict[str, object]:

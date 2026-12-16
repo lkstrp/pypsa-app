@@ -13,29 +13,33 @@ services:
     command: ["pypsa-app"]
     env_file: .env
     environment:
-      MODE: server
-      DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
-      REDIS_URL: redis://redis:6379/0
-      DATA_DIR: /data
+      PYPSA_APP_MODE: server
+      PYPSA_APP_INFRA_DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
+      PYPSA_APP_INFRA_REDIS_URL: redis://redis:6379/0
+      PYPSA_APP_APP_DATA_DIR: /data
       # The public app origin: file-host CORS, embedding and the site check read it.
-      BASE_URL: ${BASE_URL:-http://localhost:${APP_PORT:-8000}}
+      PYPSA_APP_APP_BASE_URL: ${PYPSA_APP_APP_BASE_URL:-http://localhost:${APP_PORT:-8000}}
       # Runs reach the store through the forwarded loopback port, not the public URL.
-      STORE_URL: ${STORE_URL:-http://localhost:${APP_PORT:-8000}}
+      PYPSA_APP_STORE_APP_URL: ${PYPSA_APP_STORE_APP_URL:-http://localhost:${APP_PORT:-8000}}
       # Project files are served from their own origin, never the app's. The .env value wins.
-      FILE_HOST_URL: ${FILE_HOST_URL:-http://localhost:${FILE_HOST_PORT:-8001}}
+      PYPSA_APP_STORE_FILE_HOST_URL: ${PYPSA_APP_STORE_FILE_HOST_URL:-http://localhost:${FILE_HOST_PORT:-8001}}
       # The listener stays on the published target port, whatever .env sets for the host side.
-      FILE_HOST_PORT: "8001"
-      BACKENDS_FILE: /etc/pypsa-app/backends.yaml
-      EXEC_HOST_URL: http://exec-host:8000
+      PYPSA_APP_STORE_FILE_HOST_PORT: "8001"
+      PYPSA_APP_RUNS_BACKENDS_FILE: /etc/pypsa-app/backends.yaml
+      PYPSA_APP_RUNS_EXEC_HOST_URL: http://exec-host:8000
+      # The exec host's runtime and shared secret, from .env. The api and worker mirror the
+      # runtime, /health compares against it.
+      PYPSA_APP_RUNS_EXEC_RUNTIME: ${EXEC_RUNTIME:-disabled}
+      PYPSA_APP_RUNS_EXEC_HOST_SECRET: ${EXEC_HOST_SECRET}
       # Absolute in-container mount path, shared with the worker.
-      PROJECTS_ROOT: /data/projects
-      STORE_DIR: /data/store
+      PYPSA_APP_APP_PROJECTS_ROOT: /data/projects
+      PYPSA_APP_STORE_LOCAL_DIR: /data/store
       # The shared content store bucket, required, every project is a snapshot in it.
-      STORE_BUCKET_ENDPOINT: ${STORE_BUCKET_ENDPOINT:?}
-      STORE_BUCKET_NAME: ${STORE_BUCKET_NAME:?}
-      STORE_BUCKET_ACCESS_KEY_ID: ${STORE_BUCKET_ACCESS_KEY_ID:?}
-      STORE_BUCKET_SECRET_ACCESS_KEY: ${STORE_BUCKET_SECRET_ACCESS_KEY:?}
-      STORE_BUCKET_REGION: ${STORE_BUCKET_REGION:-garage}
+      PYPSA_APP_STORE_BUCKET_ENDPOINT: ${PYPSA_APP_STORE_BUCKET_ENDPOINT:?}
+      PYPSA_APP_STORE_BUCKET_NAME: ${PYPSA_APP_STORE_BUCKET_NAME:?}
+      PYPSA_APP_STORE_BUCKET_ACCESS_KEY_ID: ${PYPSA_APP_STORE_BUCKET_ACCESS_KEY_ID:?}
+      PYPSA_APP_STORE_BUCKET_SECRET_ACCESS_KEY: ${PYPSA_APP_STORE_BUCKET_SECRET_ACCESS_KEY:?}
+      PYPSA_APP_STORE_BUCKET_REGION: ${PYPSA_APP_STORE_BUCKET_REGION:-garage}
     ports:
     - "${APP_BIND:-127.0.0.1}:${APP_PORT:-8000}:8000"
     - "${APP_BIND:-127.0.0.1}:${FILE_HOST_PORT:-8001}:8001"
@@ -70,36 +74,40 @@ services:
     stop_grace_period: 30s
     env_file: .env
     environment:
-      MODE: server
-      DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
-      REDIS_URL: redis://redis:6379/0
-      DATA_DIR: /data
-      # The api's, settings validate the same origins; a run's store host is STORE_URL.
-      BASE_URL: ${BASE_URL:-http://localhost:${APP_PORT:-8000}}
-      STORE_URL: ${STORE_URL:-http://localhost:${APP_PORT:-8000}}
+      PYPSA_APP_MODE: server
+      PYPSA_APP_INFRA_DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
+      PYPSA_APP_INFRA_REDIS_URL: redis://redis:6379/0
+      PYPSA_APP_APP_DATA_DIR: /data
+      # The api's, settings validate the same origins; a run's store host is PYPSA_APP_STORE_APP_URL.
+      PYPSA_APP_APP_BASE_URL: ${PYPSA_APP_APP_BASE_URL:-http://localhost:${APP_PORT:-8000}}
+      PYPSA_APP_STORE_APP_URL: ${PYPSA_APP_STORE_APP_URL:-http://localhost:${APP_PORT:-8000}}
       # Settings validate the same file host rule as the api's.
-      FILE_HOST_URL: ${FILE_HOST_URL:-http://localhost:${FILE_HOST_PORT:-8001}}
-      PROJECTS_ROOT: /data/projects
-      STORE_DIR: /data/store
+      PYPSA_APP_STORE_FILE_HOST_URL: ${PYPSA_APP_STORE_FILE_HOST_URL:-http://localhost:${FILE_HOST_PORT:-8001}}
+      PYPSA_APP_APP_PROJECTS_ROOT: /data/projects
+      PYPSA_APP_STORE_LOCAL_DIR: /data/store
       # The shared content store bucket, required, every project is a snapshot in it.
-      STORE_BUCKET_ENDPOINT: ${STORE_BUCKET_ENDPOINT:?}
-      STORE_BUCKET_NAME: ${STORE_BUCKET_NAME:?}
-      STORE_BUCKET_ACCESS_KEY_ID: ${STORE_BUCKET_ACCESS_KEY_ID:?}
-      STORE_BUCKET_SECRET_ACCESS_KEY: ${STORE_BUCKET_SECRET_ACCESS_KEY:?}
-      STORE_BUCKET_REGION: ${STORE_BUCKET_REGION:-garage}
+      PYPSA_APP_STORE_BUCKET_ENDPOINT: ${PYPSA_APP_STORE_BUCKET_ENDPOINT:?}
+      PYPSA_APP_STORE_BUCKET_NAME: ${PYPSA_APP_STORE_BUCKET_NAME:?}
+      PYPSA_APP_STORE_BUCKET_ACCESS_KEY_ID: ${PYPSA_APP_STORE_BUCKET_ACCESS_KEY_ID:?}
+      PYPSA_APP_STORE_BUCKET_SECRET_ACCESS_KEY: ${PYPSA_APP_STORE_BUCKET_SECRET_ACCESS_KEY:?}
+      PYPSA_APP_STORE_BUCKET_REGION: ${PYPSA_APP_STORE_BUCKET_REGION:-garage}
       # Workflow runs this worker executes at once, an HPC run only submits and polls.
-      WORKER_RUNS: "10"
+      PYPSA_APP_RUNS_WORKER_RUNS: "10"
       # Runs execute here, so the worker needs the api's backends file or every
       # slurm-ssh run fails at launch.
-      BACKENDS_FILE: /etc/pypsa-app/backends.yaml
-      EXEC_HOST_URL: http://exec-host:8000
+      PYPSA_APP_RUNS_BACKENDS_FILE: /etc/pypsa-app/backends.yaml
+      PYPSA_APP_RUNS_EXEC_HOST_URL: http://exec-host:8000
+      # The exec host's runtime and shared secret, from .env. The api and worker mirror the
+      # runtime, /health compares against it.
+      PYPSA_APP_RUNS_EXEC_RUNTIME: ${EXEC_RUNTIME:-disabled}
+      PYPSA_APP_RUNS_EXEC_HOST_SECRET: ${EXEC_HOST_SECRET}
       # Assistant turns this worker runs at once.
-      WORKER_TURNS: "20"
+      PYPSA_APP_RUNS_WORKER_TURNS: "20"
       # Only the worker runs the turn loop, so only it exports assistant traces.
-      # Nothing is exported unless TELEMETRY_LEVEL is metadata or content.
+      # Nothing is exported unless PYPSA_APP_INFRA_TELEMETRY_LEVEL is metadata or content.
       OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
-      TELEMETRY_LEVEL: ${TELEMETRY_LEVEL:-off}
-      TELEMETRY_SALT: ${TELEMETRY_SALT:-}
+      PYPSA_APP_INFRA_TELEMETRY_LEVEL: ${PYPSA_APP_INFRA_TELEMETRY_LEVEL:-off}
+      PYPSA_APP_INFRA_TELEMETRY_SALT: ${PYPSA_APP_INFRA_TELEMETRY_SALT:-}
       OTEL_EXPORTER_OTLP_HEADERS: ${OTEL_EXPORTER_OTLP_HEADERS:-}
     command: ["python", "-m", "pypsa_app.worker"]
     volumes:

@@ -290,7 +290,7 @@ def _list_runs(
     passes ``False`` to see every row, each still stamped with the caller's
     own resolved role.
     """
-    visible_enabled = settings.sharing_instance_visible_enabled
+    visible_enabled = settings.auth.sharing_instance_visible_enabled
     restrict_clause = (
         visible_projects_clause(user, instance_visible_enabled=visible_enabled)
         if restrict

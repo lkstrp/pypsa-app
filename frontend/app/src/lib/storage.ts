@@ -21,6 +21,14 @@ export function writeString(key: string, value: string): void {
   }
 }
 
+export function removeString(key: string): void {
+  try {
+    localStorage.removeItem(key)
+  } catch {
+    // Storage access can be blocked entirely, and there is nothing to remove then.
+  }
+}
+
 export function readJson<T>(key: string, validate: (v: unknown) => v is T): T | null {
   const raw = readString(key)
   if (raw === null) return null

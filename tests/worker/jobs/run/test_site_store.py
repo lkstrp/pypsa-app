@@ -77,7 +77,7 @@ async def test_store_mode_finalize_delivers_the_proposal(
     assert [p[0] for p in fake.proposals] == [str(run.id)]
     assert fake.created[0][1].site_store is not None
     assert fake.created[0][1].site_store.project_id == str(project.id)
-    assert fake.created[0][1].site_store.exclude == settings.store_exclude
+    assert fake.created[0][1].site_store.exclude == settings.store.exclude_patterns
 
 
 async def test_a_delivered_proposal_settles_the_run(world) -> None:

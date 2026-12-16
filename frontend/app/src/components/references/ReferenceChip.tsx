@@ -1,7 +1,7 @@
 import type { MouseEvent } from "react"
 import { Unlink } from "lucide-react"
 import { HoverCard, HoverCardContent, HoverCardTrigger } from "@/components/ui/hover-card"
-import { openTab, tabHref, useTabStore } from "@/workspace"
+import { openTab, tabHref, useProjectId } from "@/workspace"
 import { NotFoundCard } from "./cards"
 import { KINDS, type RefKind, type RefKindSpec } from "./kinds"
 
@@ -26,7 +26,7 @@ export function ReferenceChip({ kind, id }: { kind: RefKind; id: string }) {
 
 function ReferenceChipFor<T>({ spec, id }: { spec: RefKindSpec<T>; id: string }) {
   const query = spec.useEntity(id)
-  const activeProjectId = useTabStore((s) => s.activeProjectId)
+  const activeProjectId = useProjectId()
   const entity = query.data
 
   if (query.isPending) {

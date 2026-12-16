@@ -42,7 +42,7 @@ defines or exemplifies it.
   `z-50`, the ceiling: it has no name and nothing outside `ui/` reaches it; stock `ui/` internals at z-10
   and z-20 are accepted as shipped. A component using more than one named level puts `isolate` on its
   root, and the pane wrapper is isolated, so a level only competes with its siblings
-  (`features/networks/tables/TablesView.tsx`, `workspace/EditorGroup.tsx`).
+  (`features/networks/tables/TablesView.tsx`, `workspace/stage/PaneBody.tsx`).
 - Palette, semantic tokens only, no primitive layer (`src/index.css` `:root` and `.dark`):
   `background`, `canvas`, `surface-low`, `card`, `popover`, `muted`, `accent`, `secondary`, `border`,
   `input`, `ring`; `primary` (brand green, the one saturated UI color); status `success`, `info`, `warning`,
@@ -61,7 +61,7 @@ defines or exemplifies it.
 
 - Shell: `DevBanner` > `SidebarProvider` > `Sidebar` + `SidebarInset bg-editor`. On `md` and up a
   project workspace has no header row: the tab strip is the top row and its trailing slot carries the
-  chat toggle (`workspace/TabStrip.tsx`). Outside workspaces and on mobile a header row (`h-11 border-b
+  chat toggle (`workspace/stage/Pane.tsx`). Outside workspaces and on mobile a header row (`h-11 border-b
   border-chrome-border`) carries the breadcrumbs (`shell/AppShell.tsx`). Pages render in `Outlet` and own
   their scroll (`h-full overflow-y-auto`). `body` never scrolls.
 - List page: `div.h-full.overflow-y-auto` > `div.mx-auto.flex.max-w-5xl.flex-col.gap-8.px-6.py-10`.
@@ -130,7 +130,7 @@ defines or exemplifies it.
   inside, button disabled), disabled, `aria-disabled` (dimmed but still hoverable, for a tooltip
   explaining why), focus ring in `primary`, offset 2px on the `default` variant (`ui/button-variants.ts`). Dialog footer buttons `min-w-24`.
 - Reveal-on-hover lives on a row-owned wrapper around the button (`opacity-0 group-hover:opacity-100`),
-  never on the button (`workspace/TabStrip.tsx`).
+  never on the button (`workspace/stage/Pill.tsx`).
 - Tooltips on every icon-only button. A button bound in `src/lib/keys.ts` shows its shortcut with `Kbd`
   in the tooltip (`shell/CommandPalette.tsx`).
 - Loading: `PageSkeleton`, `TableSkeleton`, `DetailSkeleton` match the shape they replace

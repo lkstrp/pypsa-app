@@ -109,7 +109,7 @@ def test_an_admin_on_an_instance_visible_project(
     write: bool,
     logged: int,
 ) -> None:
-    settings_override(mode="server", sharing_instance_visible_enabled=enabled)
+    settings_override(mode="server", auth={"sharing_instance_visible_enabled": enabled})
     admin = add_user(engine_db, role=UserRole.ADMIN)
     project = add_project(engine_db, add_user(engine_db), instance_visible=True)
 

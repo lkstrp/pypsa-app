@@ -7,7 +7,8 @@ import { useLocation, useNavigationType } from "react-router"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { useLastSettingsSection } from "@/features/settings"
 import { useDialogStore } from "@/stores/dialogs"
-import { DEFAULT_FRAME, useTabStore } from "@/workspace"
+import { DEFAULT_FRAME, useLayoutStore } from "@/workspace"
+import { seedTabs } from "@/workspace/layout/test-support"
 import {
   consoleJson,
   editorTabStrip,
@@ -313,7 +314,7 @@ describe("AppRoutes bare project route", () => {
   // non-empty here and split the frame these tests want filled. Reset before
   // and after.
   const resetStores = () => {
-    useTabStore.setState({
+    useLayoutStore.setState({
       projects: {},
       activeProjectId: null,
       frame: { ...DEFAULT_FRAME, chat: false },
@@ -413,13 +414,13 @@ describe("AppRoutes mis-filed artifacts", () => {
   // lose, which is what still surfaces the URL's own "not found". Isolated to
   // this block so it never bleeds into the run-tab tests below.
   beforeEach(() => {
-    useTabStore.setState({ projects: {}, activeProjectId: null })
+    useLayoutStore.setState({ projects: {}, activeProjectId: null })
   })
   afterEach(() => {
-    useTabStore.setState({ projects: {}, activeProjectId: null })
+    useLayoutStore.setState({ projects: {}, activeProjectId: null })
   })
 
-  it("redirects a report opened under the wrong project to its own", async () => {
+  it("shows the placeholder for a report opened under the wrong project", async () => {
     setup("/projects/p2/reports/r1", (h) => {
       h.route("/api/v1/projects/p2/contents", EMPTY_CONTENTS)
       h.route("/api/v1/reports/r1", {
@@ -433,46 +434,29 @@ describe("AppRoutes mis-filed artifacts", () => {
         updated_at: "2026-01-01T00:00:00Z",
       })
     })
-    await waitFor(() => expect(location()).toBe("/projects/p1/reports/r1"))
-    await waitFor(() =>
-      expect(within(editorTabStrip()).getByRole("tab", { name: /Findings/ })).toBeInTheDocument(),
-    )
+    // The artifact is never moved to its own project; the pane shows the placeholder.
+    expect(await screen.findByText("This item is unavailable")).toBeInTheDocument()
+    await waitFor(() => expect(location()).toBe("/projects/p2"))
   })
 
-  it("redirects a run opened under the wrong project to its own", async () => {
+  it("shows the placeholder for a run opened under the wrong project", async () => {
     setup("/projects/p2/runs/j1", (h) => {
       h.route("/api/v1/version/", { ...VERSION, runs_enabled: true })
       h.route("/api/v1/projects/p2/contents", EMPTY_CONTENTS)
       h.route("/api/v1/projects/p2/networks", { data: [] })
       h.route("/api/v1/runs/j1", RUN)
+      // The run pane reads its boards before the owner check turns it into the placeholder.
+      for (const scope of ["run", "compare"]) {
+        h.route(`/api/v1/projects/p2/boards/${scope}`, { detail: "Board not found" }, 404)
+      }
     })
-    await waitFor(() => expect(location()).toBe("/projects/p1/runs/j1"))
-    // The run's own section bar, present regardless of which section is active.
-    expect(await screen.findByRole("tab", { name: /overview/i })).toBeInTheDocument()
+    expect(await screen.findByText("This item is unavailable")).toBeInTheDocument()
+    await waitFor(() => expect(location()).toBe("/projects/p2"))
   })
 
-  it("closes the tab silently for a network path that answers 404 and falls back to the remaining tab", async () => {
-    // A report tab is already open, so it is the tab the URL falls back to.
-    useTabStore.setState({
-      projects: {
-        p1: {
-          groups: [
-            {
-              id: "g1",
-              entries: [
-                {
-                  key: "report:r1",
-                  desc: { kind: "report", reportId: "r1", projectId: "p1" },
-                  state: { fields: {}, scratch: {} },
-                },
-              ],
-              activeKey: "report:r1",
-            },
-          ],
-          focusedGroupId: "g1",
-        },
-      },
-    })
+  it("shows the placeholder for a network path that answers 404 and keeps the other tab", async () => {
+    // A report tab is already open next to the unavailable network.
+    seedTabs([{ kind: "report", reportId: "r1", projectId: "p1" }])
     setup("/projects/p1/networks/networks/n404.record", (h) => {
       h.route("/api/v1/projects/p1/networks/detail", { detail: "Network not found" }, 404)
       h.route("/api/v1/reports/r1", {
@@ -486,11 +470,9 @@ describe("AppRoutes mis-filed artifacts", () => {
         updated_at: "2026-01-01T00:00:00Z",
       })
     })
-    await waitFor(() => expect(location()).toBe("/projects/p1/reports/r1"))
+    expect(await screen.findByText("This item is unavailable")).toBeInTheDocument()
     expect(screen.queryByText(/network not found/i)).not.toBeInTheDocument()
-    const tabs = within(editorTabStrip()).getAllByRole("tab")
-    expect(tabs).toHaveLength(1)
-    expect(tabs[0]).toHaveTextContent(/Findings/)
+    expect(within(editorTabStrip()).getAllByRole("tab")).toHaveLength(2)
   })
 
   it("opens a network tab even when contents cannot be read", async () => {
@@ -537,10 +519,11 @@ describe("AppRoutes run page", () => {
       "aria-selected",
       "true",
     )
-    expect(location()).toBe(`/projects/p1/runs/${RUN_ID}`)
+    // The entry link is normalised to the layout form: the path names the project only.
+    await waitFor(() => expect(location()).toBe("/projects/p1"))
   })
 
-  it("selects the Config tab from ?section=config and keeps the URL", async () => {
+  it("selects the Config tab from ?section=config", async () => {
     setup(`/projects/p1/runs/${RUN_ID}?section=config`, (h) => {
       h.route("/api/v1/version/", { ...VERSION, runs_enabled: true })
       h.route(`/api/v1/runs/${RUN_ID}`, RUN)
@@ -553,10 +536,9 @@ describe("AppRoutes run page", () => {
       "aria-selected",
       "true",
     )
-    expect(location()).toBe(`/projects/p1/runs/${RUN_ID}?section=config`)
   })
 
-  it("rewrites ?section= on a section click without adding a history entry", async () => {
+  it("switches section on a click without touching the URL", async () => {
     setup(`/projects/p1/runs/${RUN_ID}`, (h) => {
       h.route("/api/v1/version/", { ...VERSION, runs_enabled: true })
       h.route(`/api/v1/runs/${RUN_ID}`, { ...RUN, status: "COMPLETED" })
@@ -579,9 +561,9 @@ describe("AppRoutes run page", () => {
     const { default: userEvent } = await import("@testing-library/user-event")
     await userEvent.click(screen.getByRole("tab", { name: /outputs/i }))
 
-    await waitFor(() => expect(location()).toBe(`/projects/p1/runs/${RUN_ID}?section=outputs`))
-    // A refinement of the same tab replaces, it never pushes a new entry.
-    expect(screen.getByTestId("navtype").textContent).toBe("REPLACE")
+    expect(screen.getByRole("tab", { name: /outputs/i })).toHaveAttribute("aria-selected", "true")
+    // The section is view state, not part of the shared layout link.
+    expect(location()).toBe("/projects/p1")
   })
 
   it("resolves ?section=jobs&job=1 to the Execution tab with the job picked", async () => {

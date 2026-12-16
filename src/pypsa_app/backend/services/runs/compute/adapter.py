@@ -68,7 +68,7 @@ if TYPE_CHECKING:
         Mirror,
         ProposalState,
     )
-    from pypsa_app.backend.settings import Settings
+    from pypsa_app.backend.settings import RunsSettings
     from runner.control import Stream
     from runner.envstore import EnvRef
     from runner.models import (
@@ -90,11 +90,11 @@ __all__ = [
 logger = logging.getLogger(__name__)
 
 
-def runner_config_from_settings(settings: Settings) -> RunnerConfig:
+def runner_config_from_settings(runs: RunsSettings) -> RunnerConfig:
     """Build runner's own config for local mode, which only runs `unsafe-process`."""
     return RunnerConfig(
         local_runtime="unsafe-process",
-        pixi_path=settings.pixi_path,
+        pixi_path=runs.pixi_path,
         # Client args come after these, so an explicit --cores wins.
         default_snakemake_args=DEFAULT_SNAKEMAKE_ARGS,
         site_tier=tier_root(str(store_dir())),
@@ -149,6 +149,7 @@ def _commit_pulled(job_id: str, pulled: PulledProposal) -> None:
             uuid.UUID(document["project_id"]),
             body,
             caller_run_id=uuid.UUID(job_id),
+            acknowledge=True,
             site_held=pulled.site_held,
         )
         db.commit()
@@ -205,20 +206,21 @@ class ComputeAdapter:
 
     @classmethod
     def from_settings(cls) -> ComputeAdapter:
-        """Build over the exec host when `EXEC_HOST_URL` is set, else in process."""
-        if settings.exec_host_url:
-            secret = settings.exec_host_secret
+        """Build over the exec host if `runs.exec_host_url` is set, else in process."""
+        if settings.runs.exec_host_url:
+            secret = settings.runs.exec_host_secret
             assert secret is not None  # noqa: S101 the settings validator pairs it with the URL
             return cls(
                 ExecHostClient(
-                    settings.exec_host_url,
+                    settings.runs.exec_host_url,
                     secret,
                     expected_runtime=settings.resolved_exec_runtime,
                 )
             )
         return cls(
             build_backend(
-                runner_config_from_settings(settings), local=build_local_exec(settings)
+                runner_config_from_settings(settings.runs),
+                local=build_local_exec(settings),
             )
         )
 

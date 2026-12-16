@@ -139,7 +139,7 @@ def model_listing(registry: Registry | None = None) -> ModelListResponse:
     created without one falls back to."""
     entries = (registry or Registry.open(settings.knowledge_path)).models()
     return ModelListResponse(
-        default_model=settings.default_model,
+        default_model=settings.app.default_model,
         models=[ModelSummary.from_entry(entry) for entry in entries],
     )
 
@@ -158,12 +158,12 @@ def model_summary(model_id: str) -> ModelSummary:
 def creation_model(model: str | None, *, given: bool) -> str | None:
     """The model id a new project is bound to.
 
-    A request that names none (``given`` false) takes ``default_model``, an explicit
+    A request that names none (``given`` false) takes ``app.default_model``, an explicit
     null binds none, and an id the registry does not hold raises
     `UnprocessableError` listing the registry ids.
     """
     if not given:
-        return settings.default_model
+        return settings.app.default_model
     if model is None:
         return None
     known = Registry.open(settings.knowledge_path).ids()
@@ -265,7 +265,7 @@ def update_project(db: Session, access: Access, body: ProjectUpdate) -> Project:
 
     visibility_changed = False
     if body.instance_visible is not None:
-        if body.instance_visible and not settings.sharing_instance_visible_enabled:
+        if body.instance_visible and not settings.auth.sharing_instance_visible_enabled:
             msg = "Instance-wide visibility is disabled on this instance"
             raise UnprocessableError(msg)
         visibility_changed = body.instance_visible != project.instance_visible
@@ -333,7 +333,7 @@ def apply_generated_project_name(
 def project_response(project: Project, access: Access) -> ProjectResponse:
     """A project's response, stamped with the access it was resolved under."""
     role = resolved_role(access)
-    instance_visible_enabled = settings.sharing_instance_visible_enabled
+    instance_visible_enabled = settings.auth.sharing_instance_visible_enabled
     return ProjectResponse(
         id=project.id,
         name=project.name,

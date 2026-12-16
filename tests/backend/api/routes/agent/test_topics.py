@@ -20,7 +20,9 @@ def _ids(response) -> list[str]:
 def test_the_general_topics_are_listed_without_a_project(
     agent_client: TestClient,
 ) -> None:
-    settings_override(knowledge_dir=str(FIXTURE_TREE), default_model="alpha")
+    settings_override(
+        app={"knowledge_dir": str(FIXTURE_TREE), "default_model": "alpha"}
+    )
 
     r = agent_client.get(URL)
 
@@ -36,6 +38,6 @@ def test_a_tree_with_no_topics_answers_empty(
     shutil.rmtree(tmp_path / "general" / "topics")
     shutil.rmtree(tmp_path / "models" / "alpha" / "topics", ignore_errors=True)
     (tmp_path / "general" / "topics").mkdir()
-    settings_override(knowledge_dir=str(tmp_path), default_model="alpha")
+    settings_override(app={"knowledge_dir": str(tmp_path), "default_model": "alpha"})
 
     assert agent_client.get(URL).json() == []

@@ -50,15 +50,19 @@ def test_from_settings_none_without_bucket() -> None:
 def test_from_settings_builds_bucket() -> None:
     s = Settings(
         mode="server",
-        database_url="postgresql+psycopg2://u:p@h/db",
-        redis_url="redis://h/0",
-        store_bucket_endpoint="http://garage:3900",
-        store_bucket_name=NAME,
-        store_bucket_access_key_id="k",
-        store_bucket_secret_access_key="s",
-        base_url=BUCKET_SETTINGS["base_url"],
-        file_host_url=BUCKET_SETTINGS["file_host_url"],
-        file_host_keys=BUCKET_SETTINGS["file_host_keys"],
+        infra={
+            "database_url": "postgresql+psycopg2://u:p@h/db",
+            "redis_url": "redis://h/0",
+        },
+        store={
+            "bucket_endpoint": "http://garage:3900",
+            "bucket_name": NAME,
+            "bucket_access_key_id": "k",
+            "bucket_secret_access_key": "s",
+            "file_host_url": BUCKET_SETTINGS["store"]["file_host_url"],
+            "file_host_keys": BUCKET_SETTINGS["store"]["file_host_keys"],
+        },
+        app={"base_url": BUCKET_SETTINGS["app"]["base_url"]},
     )
     assert isinstance(Bucket.from_settings(s), Bucket)
 
@@ -71,17 +75,23 @@ def test_from_settings_raises_on_a_none_setting() -> None:
 
     s = Enabled(
         mode="server",
-        database_url="postgresql+psycopg2://u:p@h/db",
-        redis_url="redis://h/0",
-        store_bucket_endpoint="http://garage:3900",
-        store_bucket_name=NAME,
-        store_bucket_access_key_id="k",
-        store_bucket_secret_access_key="s",
-        base_url=BUCKET_SETTINGS["base_url"],
-        file_host_url=BUCKET_SETTINGS["file_host_url"],
-        file_host_keys=BUCKET_SETTINGS["file_host_keys"],
+        infra={
+            "database_url": "postgresql+psycopg2://u:p@h/db",
+            "redis_url": "redis://h/0",
+        },
+        store={
+            "bucket_endpoint": "http://garage:3900",
+            "bucket_name": NAME,
+            "bucket_access_key_id": "k",
+            "bucket_secret_access_key": "s",
+            "file_host_url": BUCKET_SETTINGS["store"]["file_host_url"],
+            "file_host_keys": BUCKET_SETTINGS["store"]["file_host_keys"],
+        },
+        app={"base_url": BUCKET_SETTINGS["app"]["base_url"]},
     )
-    broken = s.model_copy(update={"store_bucket_name": None})
+    broken = s.model_copy(
+        update={"store": s.store.model_copy(update={"bucket_name": None})}
+    )
     with pytest.raises(RuntimeError, match="store_bucket_enabled"):
         Bucket.from_settings(broken)
 

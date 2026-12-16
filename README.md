@@ -27,7 +27,7 @@ Redis publish no ports, so reach the database with
 
 ### Compute backends
 
-`BACKENDS_FILE` points at a YAML file declaring the extra clusters a deployment can run workflows
+`PYPSA_APP_RUNS_BACKENDS_FILE` points at a YAML file declaring the extra clusters a deployment can run workflows
 on, alongside the `local` entry every stack gets for free. See [docs/backends.md](docs/backends.md)
 for the field reference and a compose example.
 
@@ -49,7 +49,7 @@ uv run pypsa-app --info          # version, interpreter, and the data/database e
 A registered directory is used in place, never copied (a run on a remote backend writes its
 results back into it, never overwriting a newer local file); a registered network file is read where
 it lies and converted into the app's own record, leaving the original untouched. Local mode
-reads env vars or a `.env` file (`--data-dir` overrides `DATA_DIR`); the Mode column of
+reads env vars or a `.env` file (`--data-dir` overrides `PYPSA_APP_APP_DATA_DIR`); the Mode column of
 [docs/configuration.md](docs/configuration.md) lists which settings apply, and a server-only one is
 refused. The data directory and database are private to your user (0700 and 0600).
 
@@ -61,7 +61,7 @@ mode with reload and the vite dev server, no Docker. See
 
 - [docs/assistant.md](docs/assistant.md): what the assistant does, model choice, tracing and configuration.
 - [docs/authorization.md](docs/authorization.md): project roles and the access policy.
-- [docs/backends.md](docs/backends.md): compute backends and `BACKENDS_FILE`.
+- [docs/backends.md](docs/backends.md): compute backends and `PYPSA_APP_RUNS_BACKENDS_FILE`.
 - [docs/charts.md](docs/charts.md): the chart forms, the pill actions and what the assistant can adjust.
 - [docs/configuration.md](docs/configuration.md): generated settings reference.
 - [docs/glossary.md](docs/glossary.md): the store, bucket, site tier, snapshot, proposal and related terms.

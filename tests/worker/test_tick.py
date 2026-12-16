@@ -379,7 +379,7 @@ async def test_tick_settles_and_delivers_a_run_monitor(
     )
     db.add(run)
     db.commit()
-    settings_override(mode="server", run_max_duration=60)
+    settings_override(mode="server", runs={"max_duration": 60})
 
     async def _stop(_run_id: uuid.UUID) -> None:
         return None
@@ -565,7 +565,7 @@ async def test_failed_top_up_counts_once_and_the_other_phases_still_run(
 
 def _wallet_due(db: Session, *, billing: bool) -> None:
     """A wallet with a credit whose month has never been topped up."""
-    settings_override(mode="server", billing_enabled=billing)
+    settings_override(mode="server", billing={"enabled": billing})
     user = add_user(db)
     update_wallet(db, user.id, {"monthly_credit": 5_000_000})
 

@@ -1,7 +1,7 @@
 """Sentry init, opt-in and off unless a DSN is configured.
 
 `sentry_sdk` is imported lazily, inside the DSN branch, so a deployment that
-never sets ``SENTRY_DSN`` never needs the dependency installed and never
+never sets ``PYPSA_APP_INFRA_SENTRY_DSN`` never needs the dependency installed and never
 pays the import.
 """
 
@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING, Any
 
 from pypsa_app.backend.__version__ import __version__
 from pypsa_app.backend.observability.correlation import request_id_var
-from pypsa_app.backend.settings import Settings, settings
+from pypsa_app.backend.settings import Settings, env_var, settings
 
 if TYPE_CHECKING:
     from sentry_sdk._types import Event
@@ -24,7 +24,7 @@ def _before_send(event: "Event", _hint: dict[str, Any]) -> "Event":
 
 def init_error_tracking(config: Settings) -> bool:
     """Initialise Sentry when a DSN is configured. Returns whether it was."""
-    if not config.sentry_dsn:
+    if not config.infra.sentry_dsn:
         return False
 
     try:
@@ -37,14 +37,14 @@ def init_error_tracking(config: Settings) -> bool:
         )
     except ImportError as exc:
         msg = (
-            "SENTRY_DSN is set but sentry-sdk is not installed; "
+            f"{env_var('infra.sentry_dsn')} is set but sentry-sdk is not installed; "
             "install the server extra"
         )
         raise RuntimeError(msg) from exc
 
     sentry_sdk.init(
-        dsn=config.sentry_dsn,
-        environment=config.sentry_environment,
+        dsn=config.infra.sentry_dsn,
+        environment=config.infra.sentry_environment,
         release=__version__,
         send_default_pii=False,
         traces_sample_rate=0.0,
@@ -56,7 +56,7 @@ def init_error_tracking(config: Settings) -> bool:
 
 def capture_exception(exc: BaseException) -> None:
     """Report ``exc`` to Sentry when a DSN is configured."""
-    if not settings.sentry_dsn:
+    if not settings.infra.sentry_dsn:
         return
     import sentry_sdk  # noqa: PLC0415 -- only with a DSN
 

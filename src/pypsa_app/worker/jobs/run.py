@@ -280,14 +280,14 @@ def _job_create(spec: RunSpec) -> JobCreate:
         workdir_path=str(spec.workdir),
         configfile=spec.configfile,
         snakemake_args=spec.snakemake_args,
-        max_duration_seconds=settings.run_max_duration,
+        max_duration_seconds=settings.runs.max_duration,
         keep=spec.keep,
         store_host=settings.store_host,
         store_token=spec.store_token,
         site_store=(
             SiteStore(
                 project_id=str(spec.project_id),
-                exclude=settings.store_exclude,
+                exclude=settings.store.exclude_patterns,
                 lazy=[f"*{RECORD_SUFFIX}"],
                 courier="bucket" if settings.store_bucket_enabled else "ssh",
                 retrieved=spec.retrieved,
@@ -697,7 +697,7 @@ async def _meter_tick(
 
 async def _enforce_wallet(db: Session, run: Run, warning: SoftWarning) -> None:
     """Settle the user's runs once a committed sample overdraws a hard wallet."""
-    if settings.billing_enabled and run.user_id is not None:
+    if settings.billing.enabled and run.user_id is not None:
         for settled in enforce_wallet(db, run.user_id, warning):
             await stop_job(settled.run_id)
             if settled.callback is not None:
