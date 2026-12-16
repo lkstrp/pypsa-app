@@ -22,7 +22,6 @@ from pypsa_app.backend.errors import (
     UnprocessableError,
 )
 from pypsa_app.backend.schemas.store import SnapshotPublish
-from pypsa_app.backend.services.execution.local import build_local_exec
 from pypsa_app.backend.services.runs.compute import (
     BackendBusyError,
     ProfileError,
@@ -30,6 +29,7 @@ from pypsa_app.backend.services.runs.compute import (
     require_valid_job_id,
     require_valid_workdir,
 )
+from pypsa_app.backend.services.runs.compute.local import build_local_exec
 from pypsa_app.backend.services.runs.compute.mirror import HubMirror
 from pypsa_app.backend.services.store.snapshots import commit_proposal
 from pypsa_app.backend.services.store.tier import durable_tier

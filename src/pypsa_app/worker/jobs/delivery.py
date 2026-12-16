@@ -6,15 +6,15 @@ import asyncio
 import functools
 from typing import TYPE_CHECKING
 
-from pypsa_app.backend.services.agent.announce import (
+from pypsa_app.backend.services.assistant.announce import (
     announce_messages,
     announce_monitors,
 )
-from pypsa_app.backend.services.agent.resume import deliver
+from pypsa_app.backend.services.assistant.resume import deliver
 
 if TYPE_CHECKING:
     from pypsa_app.backend.inloop import InLoopRunner, JobRef, JobSignals
-    from pypsa_app.backend.services.agent.session_log import SessionLog
+    from pypsa_app.backend.services.assistant.session_log import SessionLog
     from pypsa_app.worker.jobs import Runtime
 
 

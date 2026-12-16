@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
+from pypsa_app.backend.services.charts.bound import Binds, Bound
 from pypsa_app.backend.services.charts.currency import letter_currency, letter_notes
 from pypsa_app.backend.services.charts.inputs import geometry, grid, table
 from pypsa_app.backend.services.charts.notes import plain_notes
@@ -25,8 +26,7 @@ if TYPE_CHECKING:
         ChartLint,
         ChartPayload,
     )
-    from pypsa_app.backend.services.charts.bind import Bound
-    from pypsa_app.backend.services.charts.source import Binds, ChartSource
+    from pypsa_app.backend.services.charts.source import ChartSource
 
 _BUILTIN: tuple[ChartSource[Any], ...] = (
     statistics.SOURCE,

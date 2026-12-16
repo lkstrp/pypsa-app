@@ -20,6 +20,7 @@ from pypsa_app.backend.schemas.charts import (
     SeriesSpec,
     TableData,
 )
+from pypsa_app.backend.services.charts.bound import Bound
 from pypsa_app.backend.services.charts.carriers import carrier_styles
 from pypsa_app.backend.services.charts.encoding import OTHER, fold_series
 from pypsa_app.backend.services.charts.limits import require_within_row_limit
@@ -42,7 +43,6 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from pypsa_app.backend.schemas.charts import DispatchQuery
-    from pypsa_app.backend.services.charts.bind import Bound
     from recordstats import RecordReader, SnapshotWindow
 
 Form = Literal["storage", "generator"]

@@ -511,3 +511,8 @@ def change_password(
         )
     except session_module.STORE_TRANSIENT_ERRORS:
         logger.exception("Could not revoke other sessions after password change")
+
+
+def password_login_enabled() -> bool:
+    """Whether password login is offered, on unless `oidc_only` is set."""
+    return not settings.oidc_only

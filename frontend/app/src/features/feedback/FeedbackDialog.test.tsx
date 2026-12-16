@@ -8,11 +8,28 @@ import userEvent from "@testing-library/user-event"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { agentKeys } from "@/lib/api/queries"
 import type { AgentSessionView, FeedbackReport } from "@/lib/api/types"
-import { useTabStore } from "@/workspace"
+import { useTabStore, type TabEntry } from "@/workspace"
+import { useThemeStore } from "@/lib/theme"
+import { useMapDocStore } from "@/features/map"
 import { useActiveSessions } from "@/features/assistant"
-import { installEvidence, recordApiFailure, resetEvidenceForTests } from "@/lib/evidence"
+import {
+  installEvidence,
+  recordApiFailure,
+  recordRoute,
+  resetEvidenceForTests,
+} from "@/lib/evidence"
 import { ScriptedEventSource } from "@/test/scripted-event-source"
-import { ME, apiRequests, renderApp, stubFetch, toasts, type FetchStub } from "@/test/query-harness"
+import {
+  ME,
+  NETWORK_ENTRY,
+  PROJECT,
+  apiRequests,
+  renderApp,
+  routeProject,
+  stubFetch,
+  toasts,
+  type FetchStub,
+} from "@/test/query-harness"
 import { FeedbackDialog } from "./FeedbackDialog"
 import { capturePage } from "./capture"
 
@@ -31,7 +48,12 @@ vi.mock("./RegionSelector", () => ({
 
 type PostedReport = FeedbackReport & {
   context: { session_id?: string }
-  diagnostics: { api_failures: unknown[]; snapshot: unknown }
+  diagnostics: {
+    api_failures: unknown[]
+    client_warnings: { message: string }[]
+    environment: NonNullable<FeedbackReport["diagnostics"]>["environment"]
+    snapshot: unknown
+  }
   images: unknown[]
 }
 
@@ -162,6 +184,86 @@ afterEach(() => {
   useTabStore.setState({ activeProjectId: null })
   useActiveSessions.setState({ activeSessions: {} })
 })
+
+// The network name is a stamped one: the network id is its path, which carries an unstamped name.
+const NAMES = ["Secret Project", "Secret Network", "Secret Map", "Secret Layer"]
+
+/** Seeds the tabs, map draft, theme, viewport, routes and a console warning a report reads. */
+function seedEnvironment(tab: "map" | "none" | "network" = "map") {
+  const entries: Record<string, TabEntry> = {
+    map: {
+      key: "m1",
+      desc: { kind: "map", projectId: "p1", mapId: "m1" },
+      state: { fields: { cam: "10.5,50.25,6.5" }, scratch: {} },
+    },
+    network: {
+      key: "n1",
+      desc: { kind: "network", projectId: "p1", path: "n1" },
+      state: { fields: {}, scratch: {} },
+    },
+  }
+  withSession()
+  routeProject(
+    http,
+    { ...PROJECT, id: "p1", name: NAMES[0] },
+    {
+      networks: [{ ...NETWORK_ENTRY, path: "n1", name: NAMES[1] }],
+    },
+  )
+  const entry = tab === "none" ? undefined : entries[tab]
+  useTabStore.setState({
+    activeProjectId: "p1",
+    projects: {
+      p1: {
+        groups: [
+          {
+            id: "g1",
+            entries: entry ? [entry] : [],
+            activeKey: entry?.key ?? null,
+          },
+        ],
+        focusedGroupId: "g1",
+      },
+    },
+  })
+  useMapDocStore.setState({
+    drafts: {
+      m1: {
+        name: NAMES[2],
+        spec: {
+          version: 1,
+          layers: [
+            {
+              id: "l1",
+              type: "points",
+              visible: true,
+              name: NAMES[3],
+              params: {},
+              source: { kind: "file", path: "a.nc", hash: "h" },
+            },
+            {
+              id: "l2",
+              type: "lines",
+              visible: false,
+              params: {},
+              source: { kind: "file", path: "a.nc", hash: "h" },
+            },
+          ],
+        },
+        token: "t",
+        dirty: false,
+        saving: false,
+      },
+    },
+  })
+  useThemeStore.setState({ isDark: true })
+  vi.stubGlobal("innerWidth", 1280)
+  vi.stubGlobal("innerHeight", 800)
+  vi.stubGlobal("devicePixelRatio", 2)
+  recordRoute("/a")
+  recordRoute("/b")
+  console.warn("careful")
+}
 
 // The dialog mounts the whole app harness, which can take seconds on a loaded runner.
 describe("FeedbackDialog", { timeout: 15_000 }, () => {
@@ -467,8 +569,88 @@ describe("FeedbackDialog", { timeout: 15_000 }, () => {
     expect(body.context).toEqual({ route: "", user_agent: "" })
     expect(body.diagnostics).toEqual({
       client_errors: [],
+      client_warnings: [],
       api_failures: [],
+      environment: null,
       snapshot: null,
+    })
+  })
+
+  describe("environment", () => {
+    async function send(diagnostics = true) {
+      const user = userEvent.setup()
+      renderDialog("server")
+      if (!diagnostics) {
+        await user.click(screen.getByRole("switch", { name: /Include diagnostics/ }))
+      }
+      await comment(user, "details")
+      await user.click(screen.getByRole("button", { name: "Send feedback" }))
+      return postedBody()
+    }
+
+    it("on sends the environment and warnings", async () => {
+      installEvidence()
+      seedEnvironment()
+      const body = await send()
+      expect(body.diagnostics.environment).toEqual({
+        viewport: { width: 1280, height: 800, device_pixel_ratio: 2 },
+        webgl: { webgl2: true, renderer: "Test GPU" },
+        theme: "dark",
+        project_id: "p1",
+        network_id: null,
+        map: {
+          center: [10.5, 50.25],
+          zoom: 6.5,
+          layers: [
+            { id: "l1", type: "points", visible: true },
+            { id: "l2", type: "lines", visible: false },
+          ],
+        },
+        recent_routes: ["/a", "/b"],
+      })
+      expect(body.diagnostics.client_warnings).toHaveLength(1)
+      expect(body.diagnostics.client_warnings[0].message).toContain("careful")
+    })
+
+    it("off sends no environment and no warnings", async () => {
+      installEvidence()
+      seedEnvironment()
+      const body = await send(false)
+      expect(body.diagnostics.environment).toBeNull()
+      expect(body.diagnostics.client_warnings).toEqual([])
+    })
+
+    it("without a map tab the map is null", async () => {
+      seedEnvironment("none")
+      const body = await send()
+      expect(body.diagnostics.environment?.map).toBeNull()
+    })
+
+    it("a network tab gives its path as network id", async () => {
+      seedEnvironment("network")
+      const body = await send()
+      expect(body.diagnostics.environment).toMatchObject({
+        network_id: "n1",
+        map: null,
+      })
+    })
+
+    it("carries the ids but none of the names", async () => {
+      seedEnvironment()
+      const body = await send()
+      const json = JSON.stringify(body)
+      expect(json).toContain('"project_id":"p1"')
+      expect(json).toContain('"id":"l1"')
+      for (const name of NAMES) expect(json).not.toContain(name)
+    })
+
+    it("carries the network id but not the network or project name", async () => {
+      seedEnvironment("network")
+      const body = await send()
+      const json = JSON.stringify(body)
+      expect(json).toContain('"network_id":"n1"')
+      expect(json).toContain('"project_id":"p1"')
+      for (const name of NAMES) expect(json).not.toContain(name)
     })
   })
 
@@ -701,6 +883,57 @@ describe("FeedbackDialog", { timeout: 15_000 }, () => {
       expect(screen.getByText("2026.9.0")).toBeInTheDocument()
       expect(screen.getByText("server")).toBeInTheDocument()
       expect(screen.getByText("details")).toBeInTheDocument()
+    })
+
+    it("lists the environment, layers, routes and warnings", async () => {
+      vi.spyOn(console, "warn").mockImplementation(() => {})
+      installEvidence()
+      seedEnvironment()
+      const user = userEvent.setup()
+      renderDialog("server")
+      await comment(user, "details")
+      await openWhatsSent(user)
+
+      expect(screen.getByRole("heading", { name: "Environment" })).toBeInTheDocument()
+      expect(screen.getByText("1280 × 800 at 2x")).toBeInTheDocument()
+      expect(screen.getByText("WebGL2 · Test GPU")).toBeInTheDocument()
+      expect(screen.getByText("Dark")).toBeInTheDocument()
+      expect(screen.getByText("p1")).toBeInTheDocument()
+      expect(screen.getByText("10.5, 50.25 at zoom 6.5")).toBeInTheDocument()
+      expect(screen.getByText("l1 points visible")).toBeInTheDocument()
+      expect(screen.getByText("l2 lines hidden")).toBeInTheDocument()
+      expect(screen.getByText("/a")).toBeInTheDocument()
+      expect(screen.getByText("/b")).toBeInTheDocument()
+      expect(screen.getByText("Warnings")).toBeInTheDocument()
+      expect(screen.getByText(/careful/)).toBeInTheDocument()
+    })
+
+    it("says so when no map is open", async () => {
+      seedEnvironment("none")
+      const user = userEvent.setup()
+      renderDialog("server")
+      await comment(user, "details")
+      await openWhatsSent(user)
+
+      expect(screen.getByText("No map open")).toBeInTheDocument()
+    })
+
+    it("with diagnostics off shows no environment or warnings", async () => {
+      vi.spyOn(console, "warn").mockImplementation(() => {})
+      installEvidence()
+      seedEnvironment()
+      const user = userEvent.setup()
+      renderDialog("server")
+      await user.click(screen.getByRole("switch", { name: /Include diagnostics/ }))
+      await comment(user, "private")
+      await openWhatsSent(user)
+
+      expect(screen.queryByRole("heading", { name: "Environment" })).toBeNull()
+      expect(screen.queryByText("1280 × 800 at 2x")).toBeNull()
+      expect(screen.queryByText("l1 points visible")).toBeNull()
+      expect(screen.queryByText("/a")).toBeNull()
+      expect(screen.queryByText("Warnings")).toBeNull()
+      expect(screen.queryByText(/careful/)).toBeNull()
     })
 
     it("with diagnostics off shows the note and no lists", async () => {

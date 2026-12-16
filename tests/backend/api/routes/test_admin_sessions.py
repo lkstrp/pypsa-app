@@ -1,6 +1,6 @@
 """HTTP-seam tests for the admin assistant-session endpoints, GET (list every
 session, across every user and project, no messages) and DELETE (bypasses
-session privacy, ``services.agent.session.delete_agent_session``).
+session privacy, ``services.assistant.session.delete_agent_session``).
 """
 
 import uuid

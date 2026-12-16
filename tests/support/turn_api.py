@@ -13,7 +13,7 @@ from fastapi import FastAPI
 from pypsa_app.backend.database import new_session
 from pypsa_app.backend.models import AgentMessage, AgentSession, MessageStatus
 from pypsa_app.backend.services import runtime_settings
-from pypsa_app.backend.services.agent.session_log import ZERO_ID, SessionLog
+from pypsa_app.backend.services.assistant.session_log import ZERO_ID, SessionLog
 from pypsa_app.backend.settings import API_V1_PREFIX
 from tests.support.agent_llm import seed_agent_models
 from tests.support.streaming_asgi import StreamingASGITransport

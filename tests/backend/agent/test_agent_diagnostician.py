@@ -39,13 +39,13 @@ from pypsa_app.backend.schemas.turn import (
     ProjectDirInfo,
 )
 from pypsa_app.backend.services import boards
-from pypsa_app.backend.services.agent import turn_actions
-from pypsa_app.backend.services.agent.results import (
+from pypsa_app.backend.services.assistant import turn_actions
+from pypsa_app.backend.services.assistant.results import (
     AgentLiveRunResponse,
     AgentRunStatusResponse,
 )
-from pypsa_app.backend.services.agent.turn_input import TurnInput
-from pypsa_app.backend.services.agent.turn_sink import (
+from pypsa_app.backend.services.assistant.turn_input import TurnInput
+from pypsa_app.backend.services.assistant.turn_sink import (
     DelegationEnd,
     ToolResult,
     TurnSignal,

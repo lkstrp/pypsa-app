@@ -30,11 +30,11 @@ from pypsa_app.backend.schemas.turn import (
     MonitorContext,
     ProjectDirInfo,
 )
-from pypsa_app.backend.services.agent import files as agent_files
-from pypsa_app.backend.services.agent import turn_actions
-from pypsa_app.backend.services.execution.local import build_local_exec
+from pypsa_app.backend.services.assistant import files as agent_files
+from pypsa_app.backend.services.assistant import turn_actions
 from pypsa_app.backend.services.metering.llm import UsageContext, usage_context
 from pypsa_app.backend.services.projects import publish as hub
+from pypsa_app.backend.services.runs.compute.local import build_local_exec
 from pypsa_app.backend.workdir import tree
 from pypsa_app.backend.workdir.paths import project_dir
 from runner.calls.call import ExecResult
@@ -249,6 +249,153 @@ async def test_run_shell_runs_in_the_project(deps: TurnDeps) -> None:
 
     assert result["exit_code"] == 0
     assert "config.yaml" in result["stdout"]
+
+
+_SHELL_GUARD_REFUSAL = {
+    "error": "Refusing to run a full snakemake workflow in the shell. "
+    "Validate with the dry_run tool and dispatch with run_config."
+}
+
+
+@pytest.mark.parametrize(
+    ("command", "refused"),
+    [
+        pytest.param("snakemake -n | head", False, id="dry-run-piped"),
+        pytest.param("pixi run snakemake -n", False, id="dry-run-via-pixi"),
+        pytest.param("snakemake --lint", False, id="lint"),
+        pytest.param("snakemake --dag", False, id="dag"),
+        pytest.param("snakemake --unlock", False, id="unlock"),
+        pytest.param("snakemake --version", False, id="version"),
+        pytest.param("snakemake --help", False, id="help"),
+        pytest.param("snakemake --list-rules", False, id="list-rules"),
+        pytest.param("snakemake --dry-run", False, id="dry-run-long"),
+        pytest.param("snakemake --dryrun", False, id="dryrun-long"),
+        pytest.param("ls", False, id="no-snakemake"),
+        pytest.param("cat Snakefile", False, id="snakefile-is-not-snakemake"),
+        pytest.param(
+            "grep snakemake log.txt | head -n 5", False, id="snakemake-as-argument"
+        ),
+        pytest.param("snakemake -n 2>&1 > log.txt", False, id="dry-run-redirected"),
+        pytest.param("snakemake --cores 4", True, id="full-run"),
+        pytest.param("pixi run snakemake --cores 4", True, id="full-run-via-pixi"),
+        pytest.param("./bin/snakemake --cores 4", True, id="full-run-path-qualified"),
+        pytest.param("snakemake -ssnakefile --cores 4", True, id="glued-snakefile"),
+        pytest.param("snakemake -np", False, id="cluster-np"),
+        pytest.param("snakemake -pn", False, id="cluster-pn"),
+        pytest.param("snakemake --cores 4 -nq", False, id="cluster-nq-after-cores"),
+        pytest.param("snakemake -nkfF", False, id="cluster-nkfF"),
+        pytest.param("snakemake --dry-run=x", False, id="dry-run-with-value"),
+        pytest.param("snakemake --lint=json", False, id="lint-with-value"),
+        pytest.param("snakemake --dag=dot", False, id="dag-with-value"),
+        pytest.param("snakemake --list-rules=x", False, id="list-with-value"),
+        pytest.param("snakemake --cores 4; echo -n", True, id="semicolon-other-n"),
+        pytest.param("snakemake --cores 4 | grep -n foo", True, id="pipe-other-n"),
+        pytest.param(
+            "pixi run snakemake --cores 4 && ls --list-x", True, id="and-other-list"
+        ),
+        pytest.param(
+            "snakemake -n && snakemake --cores 4", True, id="dry-run-then-full-run"
+        ),
+        pytest.param("snakemake --cores 4 & echo -n", True, id="background-other-n"),
+        pytest.param("snakemake --cores 4\necho -n", True, id="newline-other-n"),
+        pytest.param("snakemake -sn", True, id="cluster-glued-s"),
+        pytest.param("snakemake -cn", True, id="cluster-glued-c"),
+        pytest.param("snakemake -jn", True, id="cluster-glued-j"),
+        pytest.param("grep snakemake log.txt", False, id="reader-of-snakemake"),
+        pytest.param(
+            "timeout 600 snakemake --cores 4", True, id="full-run-behind-timeout"
+        ),
+        pytest.param("echo `snakemake --cores 4`", True, id="backtick-behind-reader"),
+        pytest.param("echo $(snakemake --cores 4)", True, id="subshell-behind-reader"),
+        pytest.param(
+            'echo "$(snakemake --cores 4)"', True, id="quoted-subshell-behind-reader"
+        ),
+        pytest.param("snakemake > -np", True, id="redirect-operand-is-no-flag"),
+        pytest.param("> cat snakemake --cores 4", True, id="redirect-before-command"),
+        pytest.param("rg --pre snakemake . input.txt", True, id="rg-preprocessor"),
+        pytest.param("rg --pre=snakemake . input.txt", True, id="rg-preprocessor-eq"),
+        pytest.param("rg snakemake log.txt", False, id="rg-search"),
+        pytest.param("snakemake --cores 4 -- -np", True, id="cluster-after-dashdash"),
+        pytest.param("snakemake 2>&1 -n", False, id="fd-redirect-before-flag"),
+        # Quoting is outside the plain shape, so even a real dry run goes to dry_run.
+        pytest.param("snakemake --config 'label=a;b' -n", True, id="quoted-separator"),
+        pytest.param(
+            "snakemake --config 'label=a -n b'", True, id="quoted-flag-is-a-value"
+        ),
+        pytest.param('sh -c "snakemake --cores 4"', True, id="behind-sh-c"),
+        pytest.param(
+            "echo ok # note\nsnakemake --cores 4", True, id="comment-hides-newline"
+        ),
+        pytest.param("echo foo#bar; snakemake --cores 4", True, id="hash-in-word"),
+        pytest.param("snakemake --cores 4 # -n", True, id="flag-in-comment"),
+        pytest.param("grep '#' log.txt", False, id="comment-without-snakemake"),
+        pytest.param(
+            "echo '>'; snakemake echo --cores 4", True, id="quoted-redirect-operator"
+        ),
+        pytest.param(
+            "> '>>' snakemake cat", True, id="quoted-redirect-filename-before-command"
+        ),
+        pytest.param(
+            "snakemake > '>' -- -np",
+            True,
+            id="quoted-redirect-before-dashdash",
+        ),
+        pytest.param(
+            "snakemake 2> '<' -- -n", True, id="quoted-fd-redirect-before-dashdash"
+        ),
+        pytest.param(
+            'echo "$(snakemake --cores $(printf 4))"', True, id="nested-substitution"
+        ),
+        pytest.param(
+            "sh -c 'exec snakemake --cores 4' -np", True, id="flag-outside-sh-c"
+        ),
+        pytest.param("snakemake --cores 4 \\\n-n", True, id="line-continuation"),
+        pytest.param(
+            "cat log; >x snakemake --cores 4", True, id="separator-then-redirect"
+        ),
+        pytest.param("snakemake  -n\t--cores 4", False, id="extra-whitespace"),
+        pytest.param("snakemake -n > dry.txt 2>&1", False, id="dry-run-to-file"),
+        pytest.param("pytest tests/test_snakemake.py", False, id="name-inside-word"),
+        pytest.param("timeout 600 snakemake -n", False, id="dry-run-behind-timeout"),
+        pytest.param(
+            "snakemake -n -- ;snakemake --cores 4", True, id="separator-after-dashdash"
+        ),
+        pytest.param("snakemake -n -- all", False, id="dry-run-with-target"),
+        pytest.param("snakemake;./snakemake -np", True, id="separator-in-executable"),
+        pytest.param(
+            "x;/usr/bin/snakemake -n", True, id="separator-before-executable-path"
+        ),
+        pytest.param(
+            "pixi run snakemake&&./snakemake -n",
+            True,
+            id="and-in-executable-behind-pixi",
+        ),
+    ],
+)
+def test_shell_guard_judges_snakemake_commands(command: str, *, refused: bool) -> None:
+    assert exec_tools._is_foreground_snakemake(command) is refused
+
+
+async def test_shell_guard_refuses_a_full_run_before_the_executor(
+    deps: TurnDeps,
+) -> None:
+    rec = RecordingExecutor()
+    deps.exec = replace(deps.exec, executor=rec)
+
+    result = await exec_tools.run_shell(run_context(deps), "snakemake --cores 4")
+
+    assert result == _SHELL_GUARD_REFUSAL
+    assert rec.calls == []
+
+
+async def test_shell_guard_passes_a_dry_run_to_the_executor(deps: TurnDeps) -> None:
+    rec = RecordingExecutor()
+    deps.exec = replace(deps.exec, executor=rec)
+
+    await exec_tools.run_shell(run_context(deps), "snakemake -n | head")
+
+    [call] = rec.calls
+    assert call.argv == ["/bin/sh", "-c", "snakemake -n | head"]
 
 
 async def test_file_round_trip_and_parent_dirs(deps: TurnDeps) -> None:

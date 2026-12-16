@@ -197,16 +197,6 @@ def record_dest(project: Project, source_rel: str) -> Path:
     return resolve_visible(project, record_rel_for(source_rel), must_exist=False)
 
 
-def record_matches(project: Project, source: ScannedSource) -> bool:
-    """Whether the source's record was converted from the source's current stat."""
-    stamp = read_stamp(record_dest(project, source.path))
-    return (
-        stamp is not None
-        and stamp.source_size == source.size
-        and stamp.source_mtime_ns == source.mtime_ns
-    )
-
-
 def discard_record(project: Project, source_rel: str) -> None:
     """Remove the record converted from `source_rel`, if there is one."""
     shutil.rmtree(record_dest(project, source_rel), ignore_errors=True)

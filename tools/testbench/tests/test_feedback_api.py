@@ -73,6 +73,44 @@ async def test_untrusted_report_is_stored(testbench_app: Harness) -> None:
     assert path.read_bytes() == PNG
 
 
+ENVIRONMENT = {
+    "viewport": {"width": 1280, "height": 800, "device_pixel_ratio": 2.0},
+    "webgl": {"webgl2": True, "renderer": None},
+    "theme": "dark",
+    "project_id": "p1",
+    "network_id": None,
+    "map": {
+        "center": [13.4, 52.5],
+        "zoom": 5.5,
+        "layers": [{"id": "buses", "type": "circle", "visible": True}],
+    },
+    "recent_routes": ["/a", "/b"],
+}
+WARNING = {"at": "2026-02-01T09:59:00Z", "kind": "warn", "message": "slow"}
+
+
+async def test_richer_diagnostics_are_stored(testbench_app: Harness) -> None:
+    _, http, _ = testbench_app
+    diagnostics = {"environment": ENVIRONMENT, "client_warnings": [WARNING]}
+    resp = await http.post("/api/feedback", json=_body(diagnostics=diagnostics))
+    assert resp.status_code == 201
+    detail = (await http.get(f"/api/inbox/{resp.json()['id']}")).json()
+    assert detail["diagnostics"]["environment"] == ENVIRONMENT
+    assert detail["diagnostics"]["client_warnings"] == [WARNING]
+
+
+@pytest.mark.parametrize(
+    "diagnostics",
+    [{}, {"environment": None, "client_warnings": None}, {"client_warnings": []}],
+)
+async def test_richer_diagnostics_are_optional(
+    testbench_app: Harness, diagnostics: dict[str, Any]
+) -> None:
+    _, http, _ = testbench_app
+    resp = await http.post("/api/feedback", json=_body(diagnostics=diagnostics))
+    assert resp.status_code == 201
+
+
 async def test_matching_bearer_is_trusted(testbench_app: Harness) -> None:
     app, http, _ = testbench_app
     app.state.config.receiver_token = SecretStr("s3cret")
@@ -88,6 +126,51 @@ async def test_matching_bearer_is_trusted(testbench_app: Harness) -> None:
     path = app.state.feedback.image_path(row.id, 0)
     assert path is not None
     assert path.suffix == ".jpg"
+
+
+async def test_warnings_and_environment_are_stored(testbench_app: Harness) -> None:
+    app, http, _ = testbench_app
+    diagnostics = {
+        "client_warnings": [{"at": "t", "kind": "warn", "message": "slow"}],
+        "environment": {
+            "viewport": {"width": 1280, "height": 800, "device_pixel_ratio": 2.0},
+            "webgl": {"webgl2": True, "renderer": "ANGLE"},
+            "theme": "dark",
+            "project_id": "p1",
+            "network_id": "n1.nc",
+            "map": {
+                "center": [13.4, 52.5],
+                "zoom": 5.0,
+                "layers": [{"id": "buses", "type": "circle", "visible": True}],
+            },
+            "recent_routes": ["/projects/p1"],
+        },
+    }
+    resp = await http.post("/api/feedback", json=_body(diagnostics=diagnostics))
+    assert resp.status_code == 201
+    row = app.state.feedback.get(resp.json()["id"])
+    assert row is not None
+    stored = row.diagnostics.model_dump(mode="json")
+    assert stored["client_warnings"] == diagnostics["client_warnings"]
+    assert stored["environment"] == diagnostics["environment"]
+
+
+async def test_a_map_without_a_camera_is_stored(testbench_app: Harness) -> None:
+    app, http, _ = testbench_app
+    environment = {
+        "viewport": {"width": 1280, "height": 800, "device_pixel_ratio": 2.0},
+        "webgl": {"webgl2": True, "renderer": None},
+        "theme": "light",
+        "map": {"center": None, "zoom": None, "layers": []},
+    }
+    resp = await http.post(
+        "/api/feedback", json=_body(diagnostics={"environment": environment})
+    )
+    assert resp.status_code == 201
+    row = app.state.feedback.get(resp.json()["id"])
+    assert row is not None
+    stored = row.diagnostics.model_dump(mode="json")["environment"]["map"]
+    assert stored == {"center": None, "zoom": None, "layers": []}
 
 
 async def test_wrong_bearer_is_401(testbench_app: Harness) -> None:
@@ -120,6 +203,8 @@ async def test_fourth_image_is_422(testbench_app: Harness) -> None:
     [
         _body(comment=""),
         _body(context={**_body()["context"], "user_hash": "xyz"}),
+        _body(diagnostics={"environment": {**ENVIRONMENT, "theme": "blue"}}),
+        _body(diagnostics={"client_warnings": [WARNING] * 51}),
     ],
 )
 async def test_shape_errors_are_422(
@@ -202,6 +287,18 @@ async def test_rejected_reports_use_no_slot(testbench_app: Harness) -> None:
     app.state.feedback_limiter = RateLimiter(1, 3600, Clock())
     assert (await http.post("/api/feedback", json=_body(comment=""))).status_code == 422
     assert (await http.post("/api/feedback", json=_body())).status_code == 201
+
+
+async def test_trusted_reports_skip_the_rate_limit(testbench_app: Harness) -> None:
+    app, http, _ = testbench_app
+    app.state.config.receiver_token = SecretStr("s3cret")
+    app.state.feedback_limiter = RateLimiter(1, 3600, Clock())
+    auth = {"Authorization": "Bearer s3cret"}
+    for _ in range(3):
+        resp = await http.post("/api/feedback", json=_body(), headers=auth)
+        assert resp.status_code == 201
+    assert (await http.post("/api/feedback", json=_body())).status_code == 201
+    assert (await http.post("/api/feedback", json=_body())).status_code == 429
 
 
 async def test_parallel_reports_cannot_exceed_the_limit(testbench_app: Harness) -> None:

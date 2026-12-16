@@ -26,7 +26,7 @@ from pypsa_app.backend.schemas.common import MessageResponse
 from pypsa_app.backend.services.access.policy import require
 from pypsa_app.backend.services.boards.rows import drop_board
 from pypsa_app.backend.services.runs.callback import send_pending
-from pypsa_app.backend.services.runs.compute import resolve_backend
+from pypsa_app.backend.services.runs.compute.resolve import resolve_backend
 from pypsa_app.backend.services.runs.status import TERMINAL_STATUSES, transition
 from pypsa_app.backend.services.runs.storage import delete_run_storage
 from pypsa_app.backend.workdir.paths import project_dir

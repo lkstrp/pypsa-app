@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button"
 import { DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import type { FeedbackReport } from "@/lib/api/types"
 import { DialogBody } from "@/components/DialogBody"
-import { formatBytes } from "@/lib/format"
+import { formatBytes, humanize } from "@/lib/format"
 import { decodedBytes, MAX_IMAGES, type FeedbackImage } from "./images"
 import { browserName } from "./report"
 
@@ -96,7 +96,14 @@ export function WhatsSent({
   sending,
   error,
 }: WhatsSentProps) {
-  const { client_errors = [], api_failures = [], snapshot } = report.diagnostics ?? {}
+  const {
+    client_errors = [],
+    client_warnings = [],
+    api_failures = [],
+    environment,
+    snapshot,
+  } = report.diagnostics ?? {}
+  const recentRoutes = environment?.recent_routes ?? []
   const chat = report.context.session_id
   return (
     <>
@@ -190,6 +197,15 @@ export function WhatsSent({
                     </li>
                   ))}
                 </List>
+                <List title="Warnings" empty={client_warnings.length === 0}>
+                  {client_warnings.map((w, i) => (
+                    <li key={i} className="flex flex-wrap gap-x-2 py-0.5 break-all">
+                      <span className="text-muted-foreground">{w.at}</span>
+                      <span>{w.kind}</span>
+                      <span>{w.message}</span>
+                    </li>
+                  ))}
+                </List>
                 <List title="Failed API calls" empty={api_failures.length === 0}>
                   {api_failures.map((f, i) => (
                     <li key={i} className="flex flex-wrap gap-x-2 py-0.5 break-all">
@@ -210,6 +226,51 @@ export function WhatsSent({
               </p>
             )}
           </Section>
+          {diagnostics && environment && (
+            <Section title="Environment">
+              <Rows>
+                <Row label="Window">
+                  {environment.viewport.width} × {environment.viewport.height} at{" "}
+                  {environment.viewport.device_pixel_ratio}x
+                </Row>
+                <Row label="WebGL">
+                  {environment.webgl.webgl2 ? "WebGL2" : "No WebGL2"}
+                  {" · "}
+                  {environment.webgl.renderer ?? "Hidden by the browser"}
+                </Row>
+                <Row label="Theme">{humanize(environment.theme)}</Row>
+                <Row label="Project" mono={environment.project_id != null}>
+                  {environment.project_id ?? "–"}
+                </Row>
+                <Row label="Network" mono={environment.network_id != null}>
+                  {environment.network_id ?? "–"}
+                </Row>
+                <Row label="Map">
+                  {!environment.map
+                    ? "No map open"
+                    : environment.map.center && environment.map.zoom != null
+                      ? `${environment.map.center[0]}, ${environment.map.center[1]} at zoom ${environment.map.zoom}`
+                      : "Camera not set"}
+                </Row>
+              </Rows>
+              {environment.map && (
+                <List title="Map layers" empty={environment.map.layers.length === 0}>
+                  {environment.map.layers.map((l) => (
+                    <li key={l.id} className="py-0.5 break-all">
+                      {l.id} {l.type} {l.visible ? "visible" : "hidden"}
+                    </li>
+                  ))}
+                </List>
+              )}
+              <List title="Recent routes" empty={recentRoutes.length === 0}>
+                {recentRoutes.map((r, i) => (
+                  <li key={i} className="py-0.5 break-all">
+                    {r}
+                  </li>
+                ))}
+              </List>
+            </Section>
+          )}
           {error && (
             <Alert variant="destructive">
               <AlertDescription>{error}</AlertDescription>

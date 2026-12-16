@@ -7,15 +7,15 @@ from typing import TYPE_CHECKING
 
 from pypsa_app.backend.agent.turn_job import TurnState, begin, run
 from pypsa_app.backend.inloop import JobRef, JobSignals, Outcomes, drive
-from pypsa_app.backend.services.agent.turn_sink import TurnSink
+from pypsa_app.backend.services.assistant.turn_sink import TurnSink
 
 if TYPE_CHECKING:
     import uuid
 
     from pypsa_app.backend.inloop import InLoopRunner
     from pypsa_app.backend.schemas.turn import Outcome
-    from pypsa_app.backend.services.agent.session_log import SessionLog
-    from pypsa_app.backend.services.agent.turn_input import TurnInput
+    from pypsa_app.backend.services.assistant.session_log import SessionLog
+    from pypsa_app.backend.services.assistant.turn_input import TurnInput
     from pypsa_app.worker.jobs import Runtime
     from runner.calls.runtime import CallSurface
 

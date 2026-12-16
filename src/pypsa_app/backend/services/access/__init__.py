@@ -32,7 +32,7 @@ The assistant's `Access` is resolved fresh per tool call through
 `project.visibility_changed` from `project.update_project` (only when the flag
 flips), `admin.override` from `resolve.resolve_access`, and
 `backend.allowlist_changed` from `users.set_backend_allowlist` (only when the set
-changes). `runs/access.get_user_backends` is the single source of which compute
+changes). `runs/backends.get_user_backends` is the single source of which compute
 backends a user may run against. `users.delete_user` refuses while the target is
 the sole owner of a project, counted by `_sole_owned_project_count`.
 """

@@ -43,7 +43,7 @@ from pypsa_app.backend.schemas.turn import (
     MonitorContext,
     ProjectDirInfo,
 )
-from pypsa_app.backend.services.agent.turn_input import TurnInput
+from pypsa_app.backend.services.assistant.turn_input import TurnInput
 from pypsa_app.backend.services.charts.presets import presets_prose
 from tests.support.agent import (
     EXEC_CONFIG,

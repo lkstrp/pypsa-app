@@ -14,7 +14,7 @@ from pypsa_app.backend.api.deps import (
 from pypsa_app.backend.models import ComputeBackendRow, User
 from pypsa_app.backend.schemas.backend import BackendAllowlistUpdate, BackendResponse
 from pypsa_app.backend.services.accounts import users as users_service
-from pypsa_app.backend.services.runs import access
+from pypsa_app.backend.services.runs import backends
 
 router = APIRouter()
 
@@ -25,7 +25,7 @@ def list_backends(
     admin: Annotated[User, Depends(require_admin)],  # noqa: ARG001 auth dependency gates the route
 ) -> list[BackendResponse]:
     """List all registered compute backends."""
-    return access.admin_backends(db)
+    return backends.admin_backends(db)
 
 
 @router.get("/backends/{backend_id}")
@@ -33,7 +33,7 @@ def get_backend_detail(
     backend: Annotated[ComputeBackendRow, Depends(admin_backend)],
 ) -> BackendResponse:
     """Get a single backend by ID."""
-    return access.backend_response(backend)
+    return backends.backend_response(backend)
 
 
 @router.put("/backends/{backend_id}/allowlist")

@@ -52,18 +52,18 @@ from pypsa_app.backend.schemas.project import ProjectUpdate
 from pypsa_app.backend.schemas.study import Bundle
 from pypsa_app.backend.services.access.audit import AUDIT_LOGGER
 from pypsa_app.backend.services.access.policy import Access, effective_role
-from pypsa_app.backend.services.agent import (
+from pypsa_app.backend.services.assistant import (
     chart_readback,
     monitors,
     turn_actions,
     turn_open,
     versions,
 )
-from pypsa_app.backend.services.agent import files as agent_files
-from pypsa_app.backend.services.agent import fork as agent_fork
-from pypsa_app.backend.services.agent.backends import add_backend
-from pypsa_app.backend.services.agent.session import create_session
-from pypsa_app.backend.services.agent.skills import close_study_for_run
+from pypsa_app.backend.services.assistant import files as agent_files
+from pypsa_app.backend.services.assistant import fork as agent_fork
+from pypsa_app.backend.services.assistant.backends import add_backend
+from pypsa_app.backend.services.assistant.session import create_session
+from pypsa_app.backend.services.assistant.skills import close_study_for_run
 from pypsa_app.backend.services.boards import service as boards_service
 from pypsa_app.backend.services.maps import document as map_service
 from pypsa_app.backend.services.metering import run_cost

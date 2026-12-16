@@ -35,7 +35,7 @@ from pypsa_app.backend.database import build_engine, new_session
 from pypsa_app.backend.migrations import run_migrations
 from pypsa_app.backend.models import Project, User, UserRole, UserStatus
 from pypsa_app.backend.schemas.turn import ProjectDirInfo
-from pypsa_app.backend.services.agent.session_log import MemorySessionLog
+from pypsa_app.backend.services.assistant.session_log import MemorySessionLog
 from pypsa_app.backend.workdir.paths import project_dir
 from pypsa_app.backend.workdir.record import write_network_record
 from tests.support import backends, s3

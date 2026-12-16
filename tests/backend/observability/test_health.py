@@ -26,7 +26,7 @@ from pypsa_app.backend.observability.health import (
     unconfined,
     unhealthy,
 )
-from pypsa_app.backend.services.execution.local import (
+from pypsa_app.backend.services.runs.compute.local import (
     LocalExecutorProbe,
     build_local_exec,
 )

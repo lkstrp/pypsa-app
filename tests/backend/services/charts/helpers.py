@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, Any
 
 import pandas as pd
 
-from pypsa_app.backend.services.charts.bind import Bound
+from pypsa_app.backend.services.charts.bound import Bound
 from pypsa_app.backend.services.charts.definition import parse_definition
 from pypsa_app.backend.services.charts.registry import render_definition
 from pypsa_app.backend.workdir.record import write_network_record
@@ -20,7 +20,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from pypsa_app.backend.schemas.charts import ChartPayload
-    from pypsa_app.backend.services.charts.source import Binds
+    from pypsa_app.backend.services.charts.bound import Binds
 
 
 def bound_over(binds: Binds, locals: Mapping[str, Path]) -> Bound:  # noqa: A002

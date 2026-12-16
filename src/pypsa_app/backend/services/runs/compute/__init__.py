@@ -8,18 +8,17 @@ the one implementation. It wraps three surfaces: a `JobSurface` (the in-process
 `runner.backend.ShellBackend`, or the exec-host client), a `Mirror` for the
 workdir's path and output verbs (`compute/mirror.py`'s `HubMirror` for the
 `local` sentinel backend, or the `SlurmSshTransport` for a `slurm-ssh` one), and
-the transport underneath the shell. `compute_backend_for` is the one place a
-`ComputeBackendRow` becomes one of them.
+the transport underneath the shell. `resolve.compute_backend_for` is the one place
+a `ComputeBackendRow` becomes one of them.
 """
 
 from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path, PurePath
-from typing import TYPE_CHECKING, Any, Protocol
+from typing import Any, Protocol
 
 from pypsa_app.backend.database import new_session
 from pypsa_app.backend.errors import (
@@ -28,8 +27,11 @@ from pypsa_app.backend.errors import (
     UnavailableError,
     UnprocessableError,
 )
-from pypsa_app.backend.models import BackendType, ComputeBackendRow, Project
-from pypsa_app.backend.process_state import Holder
+from pypsa_app.backend.models import Project
+from pypsa_app.backend.services.runs.backends_file import (
+    SlurmSshBackendSpec,
+    load_backends_file,
+)
 from pypsa_app.backend.services.store import read_snapshot
 from pypsa_app.backend.settings import settings
 from pypsa_app.backend.workdir.paths import local_store, read_project_identity
@@ -48,26 +50,19 @@ from runner.transports.slurm_ssh import (
 )
 from runner.transports.ssh import SshSession, SshTarget, ssh_control_root
 
-if TYPE_CHECKING:
-    from pypsa_app.backend.services.runs.backends_file import SlurmSshBackendSpec
-
 __all__ = [
     "BackendBusyError",
-    "BackendResolver",
     "ComputeBackend",
     "Mirror",
     "ProfileError",
     "ProposalState",
     "PulledProposal",
     "SlurmSshTransport",
-    "compute_backend_for",
     "contained_path",
     "fetch_from_sites",
     "require_valid_job_id",
     "require_valid_workdir",
-    "resolve_backend",
     "resolve_profile",
-    "resolver",
     "retrieved_roots",
     "slurm_transport",
     "validate_workdir",
@@ -231,10 +226,6 @@ def slurm_transport(spec: SlurmSshBackendSpec) -> SlurmSshTransport:
 
 async def _fetch_from_each(digest: str) -> tuple[bool, bool]:
     """Ask each ssh backend in turn: (one delivered it, one was unreachable)."""
-    from pypsa_app.backend.services.runs.backends_file import (  # noqa: PLC0415
-        load_backends_file,
-    )
-
     unreachable = False
     for spec in load_backends_file(settings.backends_file_path):
         transport = slurm_transport(spec)
@@ -281,48 +272,3 @@ async def resolve_profile(transport: SlurmSshTransport) -> ProfileResources:
         return await transport.resolve_profile()
     except TransportError as exc:
         raise UnavailableError(str(exc)) from exc
-
-
-def compute_backend_for(row: ComputeBackendRow) -> ComputeBackend:
-    """The `ComputeBackend` for a row, `local` or `slurm-ssh` per its entry.
-
-    An inactive row is refused.
-    """
-    if not row.is_active:
-        msg = f"backend {row.name} is inactive"
-        raise UnavailableError(msg)
-
-    if row.type == BackendType.LOCAL:
-        from pypsa_app.backend.services.runs.compute.adapter import (  # noqa: PLC0415
-            ComputeAdapter,
-        )
-
-        return ComputeAdapter.from_settings()
-
-    if row.type == BackendType.SLURM_SSH:
-        from pypsa_app.backend.services.runs.backends_file import (  # noqa: PLC0415
-            SlurmSshBackendSpec,
-            load_backends_file,
-        )
-        from pypsa_app.backend.services.runs.compute.adapter import (  # noqa: PLC0415
-            slurm_backend,
-        )
-
-        for spec in load_backends_file(settings.backends_file_path):
-            if isinstance(spec, SlurmSshBackendSpec) and spec.name == row.name:
-                return slurm_backend(slurm_transport(spec), spec)
-        msg = f"backend {row.name!r} is not declared in the backends file"
-        raise UnavailableError(msg)
-
-    msg = f"backend type {row.type} is not available yet"
-    raise UnavailableError(msg)
-
-
-type BackendResolver = Callable[[ComputeBackendRow], ComputeBackend]
-
-resolver: Holder[BackendResolver] = Holder(lambda: compute_backend_for)
-
-
-def resolve_backend(row: ComputeBackendRow) -> ComputeBackend:
-    """The `ComputeBackend` for a row through the installed resolver."""
-    return resolver.current()(row)

@@ -94,7 +94,7 @@ mirrors both (`chartDirective`, `definitionFromAttrs`). Nothing is stored beside
 
 ## Edit loop
 
-Two pieces ship. `read_chart` (`agent/charts_tools.py`, `services/agent/chart_readback.py`) reads a chart back
+Two pieces ship. `read_chart` (`agent/charts_tools.py`, `services/assistant/chart_readback.py`) reads a chart back
 by reference (a chat chart, a board entry, a report chart) as its definition, frame attrs and directive.
 "Adjust in chat" (`AdjustPrompt`, `adjustMessage` in `features/charts/adjust.ts`) sends the agent a message
 naming the chart in one of three surface formats; the agent reads it back, changes what was asked and

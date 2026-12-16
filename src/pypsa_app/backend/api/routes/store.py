@@ -16,6 +16,7 @@ from pypsa_app.backend.api.deps import (
     require_store_upload,
 )
 from pypsa_app.backend.api.ratelimit import enforce_expensive
+from pypsa_app.backend.bucket import require_bucket
 from pypsa_app.backend.bucket.client import ChunkList
 from pypsa_app.backend.errors import ForbiddenError
 from pypsa_app.backend.schemas.store import (
@@ -36,7 +37,6 @@ from pypsa_app.backend.schemas.store import (
 )
 from pypsa_app.backend.services import store
 from pypsa_app.backend.services.runs.tokens import RunGrant
-from pypsa_app.backend.services.store import access
 
 router = APIRouter()
 
@@ -72,7 +72,7 @@ def get_object(
     location = store.object_location(db, digest)
     if isinstance(location, ChunkList):
         return StreamingResponse(
-            access.require_bucket().iter_blob(digest),
+            require_bucket().iter_blob(digest),
             media_type="application/octet-stream",
             headers={"Content-Length": str(location.size)},
         )
@@ -119,6 +119,7 @@ def post_upload_complete(
 
 
 PROPOSALS_ONLY_MSG = "a run token publishes only by proposal"
+SESSION_RUN_MSG = "only a run token names a run in a snapshot publish"
 
 
 @router.post("/projects/{project_id}/snapshots")
@@ -129,17 +130,21 @@ def post_snapshot(
     caller: Annotated[StoreCaller, Depends(require_run_token_or_session)],
 ) -> SnapshotPublished:
     """Publish the next snapshot of a project, or merge a site's proposal."""
+    # A run_id writes the snapshot under that run and flags it published, so a
+    # session must not pick one: only the run's own token or the hub may.
+    if caller.run_id is None and body.run_id is not None:
+        raise ForbiddenError(SESSION_RUN_MSG)
     if body.base_version is not None:
         return store.commit_proposal(
             db,
-            access.require_bucket(),
+            require_bucket(),
             project_id,
             body,
             caller_run_id=caller.run_id,
         )
     if caller.run_id is not None:
         raise ForbiddenError(PROPOSALS_ONLY_MSG)
-    return store.publish_snapshot(db, access.require_bucket(), project_id, body)
+    return store.publish_snapshot(db, require_bucket(), project_id, body)
 
 
 @router.get("/projects/{project_id}/snapshots/current")

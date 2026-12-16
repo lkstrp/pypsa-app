@@ -25,7 +25,7 @@ from pydantic_ai.messages import (
 from pypsa_app.backend.agent import effects
 from pypsa_app.backend.agent.effects import Effects
 from pypsa_app.backend.schemas.agent import ToolCallPart
-from pypsa_app.backend.services.agent.turn_sink import (
+from pypsa_app.backend.services.assistant.turn_sink import (
     NewPart,
     TextDelta,
     ToolResult,

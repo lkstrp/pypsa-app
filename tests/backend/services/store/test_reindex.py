@@ -13,6 +13,7 @@ from click.testing import CliRunner
 from sqlalchemy import delete, select, update
 from sqlalchemy.exc import IntegrityError
 
+from pypsa_app.backend.bucket import client as bucket_client
 from pypsa_app.backend.bucket.client import ChunkList, Part
 from pypsa_app.backend.errors import ConflictError
 from pypsa_app.backend.models import (
@@ -27,7 +28,7 @@ from pypsa_app.backend.models import (
     StoreTier,
 )
 from pypsa_app.backend.models.base import utcnow
-from pypsa_app.backend.services.store import access, index
+from pypsa_app.backend.services.store import index
 from pypsa_app.backend.services.store import reindex as reindex_mod
 from pypsa_app.backend.services.store.reindex import reindex
 from pypsa_app.cli import main
@@ -46,10 +47,10 @@ H2 = "b" * 64
 
 
 @pytest.fixture
-def bkt(monkeypatch: pytest.MonkeyPatch) -> Iterator[Bucket]:
+def bkt() -> Iterator[Bucket]:
     settings_override(mode="server")
     with s3.store_bucket() as b:
-        monkeypatch.setattr(access, "bucket", lambda: b)
+        bucket_client.install(b)
         yield b
 
 

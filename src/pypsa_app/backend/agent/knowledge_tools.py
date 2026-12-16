@@ -45,7 +45,7 @@ from pypsa_app.backend.schemas.questions import (
     TextDraft,
 )
 from pypsa_app.backend.services.charts.presets import PRESETS
-from pypsa_app.backend.services.models import model_listing
+from pypsa_app.backend.services.projects.project import model_listing
 from pypsa_app.backend.settings import settings
 
 logger = logging.getLogger(__name__)

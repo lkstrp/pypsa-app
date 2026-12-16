@@ -945,6 +945,69 @@ describe("ProjectAssistantPanel", () => {
     )
   })
 
+  it("keeps an existing session readable with no pixi notice when pixi is missing", async () => {
+    routes({ pixiAvailable: false, sessions: [session("s1", "Grid capacity", ALPHA)] })
+    renderUi(<ProjectAssistantPanel projectId={ALPHA} />)
+
+    await waitFor(() => expect(openSessionName()).toBe("Grid capacity"))
+    expect(screen.queryByText("pixi not found")).not.toBeInTheDocument()
+  })
+
+  describe("while an existing chat's list loads", () => {
+    const GATE_TEXTS = [
+      "No model connected",
+      "Configure a model",
+      "Assistant not configured",
+      "pixi not found",
+    ]
+
+    /** Render with the list held back, recording every DOM state until the chat title shows. */
+    const renderHeld = async (setup: SetupOptions) => {
+      routes({ ...setup, sessions: [session("s1", "Grid capacity", ALPHA)] })
+      holdBack(SESSIONS_PATH, 300)
+      let sawGate = false
+      let sawPlaceholder = false
+      let sawStartChat = false
+      const record = () => {
+        const text = document.body.textContent ?? ""
+        if (GATE_TEXTS.some((t) => text.includes(t))) sawGate = true
+        if (screen.queryByTestId("panel-loading")) {
+          sawPlaceholder = true
+          if (screen.queryByRole("button", { name: "Start chat" })) sawStartChat = true
+        }
+      }
+      const observer = new MutationObserver(record)
+      observer.observe(document.body, { subtree: true, childList: true, characterData: true })
+      try {
+        renderUi(<ProjectAssistantPanel projectId={ALPHA} />)
+        await waitFor(() => expect(openSessionName()).toBe("Grid capacity"))
+      } finally {
+        observer.disconnect()
+      }
+      return { sawGate, sawPlaceholder, sawStartChat }
+    }
+
+    it("shows the placeholder, never the model gate, on an unconfigured instance", async () => {
+      const seen = await renderHeld({ agent: "unconfigured", modelManagement: "admin_page" })
+      expect(seen).toEqual({ sawGate: false, sawPlaceholder: true, sawStartChat: false })
+    })
+
+    it("shows the placeholder, never the pixi notice, when pixi is missing", async () => {
+      const seen = await renderHeld({ pixiAvailable: false })
+      expect(seen).toEqual({ sawGate: false, sawPlaceholder: true, sawStartChat: false })
+    })
+  })
+
+  it("throws a failing session list to the boundary, not the gate, when unconfigured", async () => {
+    routes({ agent: "unconfigured", modelManagement: "admin_page" })
+    http.route(SESSIONS_PATH, { detail: "Session store is down" }, 500)
+    renderUi(<ProjectAssistantPanel projectId={ALPHA} />)
+
+    expect(await screen.findByText("Session store is down")).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: /^retry$/i })).toBeInTheDocument()
+    expect(screen.queryByText("Configure a model")).not.toBeInTheDocument()
+  })
+
   it("shows the same gate, linked to Admin > Models, for a server admin", async () => {
     routes({ agent: "unconfigured", modelManagement: "admin_page" })
     renderUi(

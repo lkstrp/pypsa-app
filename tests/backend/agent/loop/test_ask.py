@@ -8,8 +8,8 @@ from pydantic_ai.models.function import AgentInfo, DeltaToolCall, FunctionModel
 
 from pypsa_app.backend.schemas.questions import AskPart
 from pypsa_app.backend.schemas.turn import RecordedEntry
-from pypsa_app.backend.services.agent import turn_actions
-from pypsa_app.backend.services.agent.turn_sink import History, NewPart
+from pypsa_app.backend.services.assistant import turn_actions
+from pypsa_app.backend.services.assistant.turn_sink import History, NewPart
 from pypsa_app.backend.services.study.specs import required_keys
 from tests.backend.agent.loop.helpers import (
     _created,

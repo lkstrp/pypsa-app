@@ -34,8 +34,8 @@ from pypsa_app.backend.models import (
     UserStatus,
     utcnow,
 )
-from pypsa_app.backend.services.agent import monitors as monitors_module
-from pypsa_app.backend.services.agent.session_log import MemorySessionLog
+from pypsa_app.backend.services.assistant import monitors as monitors_module
+from pypsa_app.backend.services.assistant.session_log import MemorySessionLog
 from pypsa_app.backend.services.metering import update_wallet
 from pypsa_app.backend.services.runs import reconcile
 from pypsa_app.backend.services.runs.backend_sync import LOCAL_BACKEND_NAME

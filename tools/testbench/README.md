@@ -103,15 +103,16 @@ The proxy bypass is exactly this one route; inbox reads and writes live under `/
   - `comment`: 1 to 4000 characters.
   - `contact`: optional, up to 128 characters.
   - `context`: `service_name`, `mode` (`local` or `server`), `app_version`, `route`, `user_agent`, `session_id` (UUID or null), `user_hash` (32 hex characters or null).
-  - `diagnostics`: optional object with `client_errors` (list of `{at, kind, message}`, at most 50), `api_failures` (list of `{at, method, path, status, request_id}`, at most 50) and `snapshot` (the conversation object the app builds, or null).
+  - `diagnostics`: optional object with `client_errors` and `client_warnings` (each a list of `{at, kind, message}`, at most 50), `environment` (null or `{viewport, webgl, theme, project_id, network_id, map, recent_routes}`, see `ClientEnvironment` in `testbench/schemas.py`), `api_failures` (list of `{at, method, path, status, request_id}`, at most 50) and `snapshot` (the conversation object the app builds, or null).
   - `images`: 0 to 3 entries of `{name, media_type, data}`; `media_type` is `image/png` or `image/jpeg`, `data` is base64, each decoded image at most 2 MB, and the bytes must match the media type.
 - **Responses:**
   - `201 {"id": "<uuid4 hex>"}`.
   - `401` for a wrong bearer.
   - `413` when the whole body exceeds 8 MB or an image exceeds 2 MB. Three 2 MB images base64-encode to about 8 MB, so the body cap can win before the image cap.
   - `422` on a shape error, a non-JSON content type, undecodable base64 or image bytes that do not match `media_type`.
-  - `429` with `Retry-After` (seconds) when the per-IP limit of 10 reports per hour (sliding window) is hit.
-- **Rate limit:** keyed on the client IP from `request.client.host`, which uvicorn resolves from `X-Forwarded-For` (`forwarded_allow_ips`); the route never parses the header.
+  - `429` with `Retry-After` (seconds) when an untrusted report hits the per-IP limit of 10 reports per hour (sliding window).
+- **Rate limit:** applies to untrusted reports only; bearer-authenticated relays are exempt, since a hosted instance sends all its users' reports from one IP and limits them itself.
+  Keyed on the client IP from `request.client.host`, which uvicorn resolves from `X-Forwarded-For` (`forwarded_allow_ips`); the route never parses the header.
   It is checked before the body is read, and only a 201 uses up a slot.
 - **Retention:** the span sweeper never deletes reports; the operator deletes them from the inbox.
 - There is no CORS middleware.

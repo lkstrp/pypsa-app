@@ -15,6 +15,7 @@ from pypsa_app.backend.schemas.charts import (
     Encoding,
     TableChart,
 )
+from pypsa_app.backend.services.charts.bound import Bound
 from pypsa_app.backend.services.charts.encoding import (
     VALUE,
     check_facet_column,
@@ -39,7 +40,6 @@ if TYPE_CHECKING:
     import xarray as xr
 
     from pypsa_app.backend.schemas.chart_inputs import TableQuery
-    from pypsa_app.backend.services.charts.bind import Bound
 
 # Panels whose largest values are further apart than this get their own axes.
 OWN_AXES_ABOVE: Final = 4.0

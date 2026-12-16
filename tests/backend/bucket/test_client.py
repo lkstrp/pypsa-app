@@ -8,6 +8,7 @@ import boto3
 import pytest
 from moto import mock_aws
 
+from pypsa_app.backend.bucket import client, require_bucket
 from pypsa_app.backend.bucket.client import (
     Bucket,
     BucketUnavailableError,
@@ -35,6 +36,11 @@ def bucket():
             region="us-east-1",
             presign_seconds=600,
         )
+
+
+def test_require_bucket_returns_the_installed_client(bucket: Bucket) -> None:
+    client.install(bucket)
+    assert require_bucket() is bucket
 
 
 def test_from_settings_none_without_bucket() -> None:

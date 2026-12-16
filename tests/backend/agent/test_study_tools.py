@@ -23,9 +23,12 @@ from pypsa_app.backend.models import (
 )
 from pypsa_app.backend.schemas.study import Bundle
 from pypsa_app.backend.schemas.turn import ProjectDirInfo
-from pypsa_app.backend.services.agent import turn_actions
-from pypsa_app.backend.services.agent.results import AgentBundleSubmitResponse
-from pypsa_app.backend.services.agent.skills import close_study_for_run, record_loads
+from pypsa_app.backend.services.assistant import turn_actions
+from pypsa_app.backend.services.assistant.results import AgentBundleSubmitResponse
+from pypsa_app.backend.services.assistant.skills import (
+    close_study_for_run,
+    record_loads,
+)
 from pypsa_app.backend.services.study.lifecycle import open_study_of
 from tests.support.agent import deps_for, local_exec, run_context, tool_names
 from tests.support.agent_services import stub_service

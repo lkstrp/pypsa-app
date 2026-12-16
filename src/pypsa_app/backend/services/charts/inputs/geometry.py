@@ -14,6 +14,7 @@ import shapely
 from pypsa_app.backend.errors import UnprocessableError
 from pypsa_app.backend.schemas.chart_inputs import GeometryData
 from pypsa_app.backend.schemas.charts import ChartLint, ChartPayload, GeometryChart
+from pypsa_app.backend.services.charts.bound import Bound
 from pypsa_app.backend.services.charts.inputs.readers import (
     apply_filters,
     local_path,
@@ -29,7 +30,6 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from pypsa_app.backend.schemas.chart_inputs import Bbox, Join
-    from pypsa_app.backend.services.charts.bind import Bound
 
 MAX_VERTICES = 100_000
 _PIXELS = 1000

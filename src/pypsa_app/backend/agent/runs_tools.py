@@ -13,9 +13,9 @@ from pypsa_app.backend.agent.deps import TurnDeps, halt_turn
 from pypsa_app.backend.errors import ErrorCode
 from pypsa_app.backend.schemas.turn import ArmedMonitor, MonitorContext
 from pypsa_app.backend.services import boards
-from pypsa_app.backend.services.agent import turn_actions
-from pypsa_app.backend.services.agent.monitors import WORKFLOW_CLONE_NAME
-from pypsa_app.backend.services.agent.turn_sink import MonitorsChanged
+from pypsa_app.backend.services.assistant import turn_actions
+from pypsa_app.backend.services.assistant.monitors import WORKFLOW_CLONE_NAME
+from pypsa_app.backend.services.assistant.turn_sink import MonitorsChanged
 from runner.snakemake_args import SnakemakeArgsError, parse_client_args
 
 toolset: FunctionToolset[TurnDeps] = FunctionToolset(id="runs")

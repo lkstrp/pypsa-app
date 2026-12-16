@@ -22,7 +22,12 @@ from pypsa_app.backend.errors import (
     UnavailableError,
     UnprocessableError,
 )
-from pypsa_app.backend.models import NetworkSourceVerdict, SourceOrigin, VerdictKind
+from pypsa_app.backend.models import (
+    NetworkSourceVerdict,
+    Run,
+    SourceOrigin,
+    VerdictKind,
+)
 from pypsa_app.backend.services.networks.scan import (
     NetworkListing,
     is_due,
@@ -35,7 +40,10 @@ from pypsa_app.backend.services.networks.verdicts import (
     read_verdicts,
     set_verdict,
 )
-from pypsa_app.backend.services.projects.publish import request_publish
+from pypsa_app.backend.services.projects.publish import (
+    request_publish,
+    sync_to_snapshot,
+)
 from pypsa_app.backend.services.runs.live import (
     RunInProgressError,
     live_run,
@@ -58,12 +66,13 @@ from pypsa_app.backend.workdir.record import (
 from pypsa_app.backend.workflows.profile import profile_for_project
 
 if TYPE_CHECKING:
+    import uuid
     from collections.abc import Iterable, Iterator, Sequence
     from pathlib import Path
 
     from sqlalchemy.orm import Session
 
-    from pypsa_app.backend.models import Project, Run
+    from pypsa_app.backend.models import Project
     from pypsa_app.backend.workdir.networks import ScannedSource
     from pypsa_app.backend.workdir.uploads import StagedUpload
 
@@ -659,3 +668,25 @@ def reconcile(
         _convert_uploads(project, listing, retry_delays)
     _sweep(project, listing)
     return listing.work_keys()
+
+
+def settle_run_version(run_id: uuid.UUID, *, started_only: bool = False) -> bool:
+    """Bring the hub's workdir to the version a delivered proposal wrote and convert
+    the run's networks, so the hub's view and records show the run's files.
+
+    Returns False when the sync is held, by another live run or a pending publish,
+    and the workdir still lags the snapshot; the networks are then left unconverted.
+    With `started_only` a queued run holds it only once its run job is claimed: the
+    open `proposal` job keeps an unclaimed one from starting.
+    """
+    with new_session() as db:
+        run = db.get(Run, run_id)
+        if run is None:
+            return True
+        project = run.project
+        db.expunge_all()
+    _, held = sync_to_snapshot(project.id, own_run=run_id, started_only=started_only)
+    if held:
+        return False
+    reconcile(project, run=run)
+    return True

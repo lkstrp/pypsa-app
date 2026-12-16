@@ -7,7 +7,7 @@ import pytest
 from pydantic_ai.models.function import AgentInfo, DeltaToolCall, FunctionModel
 
 from pypsa_app.backend.models import Project
-from pypsa_app.backend.services.agent.turn_sink import ToolResult
+from pypsa_app.backend.services.assistant.turn_sink import ToolResult
 from tests.backend.agent.loop.helpers import PROJECT_ID, _request
 from tests.support.agent import collect_events, of
 from tests.support.agent_llm import patch_build_model

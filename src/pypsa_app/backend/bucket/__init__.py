@@ -14,4 +14,11 @@ def bucket() -> Bucket | None:
     return client.current()
 
 
-__all__ = ["Bucket", "bucket", "client"]
+def require_bucket() -> Bucket:
+    """The process-wide bucket client, asserting a bucket is configured."""
+    b = bucket()
+    assert b is not None, "a bucket is configured"  # noqa: S101
+    return b
+
+
+__all__ = ["Bucket", "bucket", "client", "require_bucket"]

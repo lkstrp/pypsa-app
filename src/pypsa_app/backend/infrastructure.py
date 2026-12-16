@@ -1,6 +1,19 @@
-"""Server-mode infrastructure check, shared by the api boot and the worker."""
+"""Server-mode infrastructure: the stack check and the Redis clients."""
+
+import redis
+import redis.asyncio as aioredis
 
 from pypsa_app.backend.settings import Settings
+
+
+def redis_client(url: str) -> redis.Redis:
+    """A sync Redis client on a lazy pool, replies decoded to str."""
+    return redis.Redis.from_url(url, decode_responses=True)
+
+
+def async_redis_client(url: str) -> aioredis.Redis:
+    """An asyncio Redis client on a lazy pool, replies decoded to str."""
+    return aioredis.Redis.from_url(url, decode_responses=True)
 
 
 def check_server_infrastructure(settings: Settings) -> None:

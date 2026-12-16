@@ -11,10 +11,10 @@ from pypsa_app.backend.schemas.turn import (
     MonitorContext,
     ProjectDirInfo,
 )
-from pypsa_app.backend.services.agent.results import (
+from pypsa_app.backend.services.assistant.results import (
     AgentRunCreatedResponse,
 )
-from pypsa_app.backend.services.agent.turn_input import TurnInput
+from pypsa_app.backend.services.assistant.turn_input import TurnInput
 from tests.support.agent import exec_turn, make_turn
 from tests.support.agent_services import stub_service
 

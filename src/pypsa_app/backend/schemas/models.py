@@ -1,10 +1,8 @@
 """The registry listing's wire shape, shared by the models route and the agent tool."""
 
-from typing import Literal
-
 from pydantic import BaseModel
 
-from knowledge import ModelEntry
+from knowledge import ModelEntry, ModelStatus
 
 
 class ModelSummary(BaseModel):
@@ -12,7 +10,7 @@ class ModelSummary(BaseModel):
 
     id: str
     display_name: str
-    status: Literal["curated", "experimental", "deprecated"]
+    status: ModelStatus
     description: str
     repository: str
     documentation: str | None

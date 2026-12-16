@@ -96,12 +96,82 @@ function Snapshot({ snapshot }: { snapshot: Record<string, unknown> }) {
 const TH = "px-3 py-1.5 text-left font-medium whitespace-nowrap first:pl-0"
 const TD = "px-3 py-1.5 first:pl-0"
 
+type Diagnostics = FeedbackDetail["diagnostics"]
+
+function Pairs({ rows }: { rows: [string, unknown][] }) {
+  return (
+    <dl className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1 text-sm">
+      {rows.map(([key, value]) => (
+        <div key={key} className="contents">
+          <dt className="text-muted-foreground">{key}</dt>
+          <dd className="font-mono text-xs break-all">{value == null ? "–" : String(value)}</dd>
+        </div>
+      ))}
+    </dl>
+  )
+}
+
+function Environment({ env }: { env: NonNullable<Diagnostics["environment"]> }) {
+  const { viewport: v, webgl, map } = env
+  const layers = map?.layers ?? []
+  return (
+    <Section title="Environment">
+      <Pairs
+        rows={[
+          ["viewport", `${v.width}×${v.height} @${v.device_pixel_ratio}x`],
+          ["webgl", `${webgl.webgl2 ? "webgl2" : "webgl1"}, ${webgl.renderer ?? "renderer unknown"}`],
+          ["theme", env.theme],
+          ["project_id", env.project_id],
+          ["network_id", env.network_id],
+          ["map", map && (map.center && map.zoom != null ? `center ${map.center.join(", ")}, zoom ${map.zoom}` : "camera not set")],
+          ["layers", layers.length ? layers.map((l) => `${l.id} (${l.type})${l.visible ? "" : " hidden"}`).join(", ") : null],
+          ["recent_routes", (env.recent_routes ?? []).join(" → ") || null],
+        ]}
+      />
+    </Section>
+  )
+}
+
+function ClientMessages({ title, entries }: { title: string; entries: NonNullable<Diagnostics["client_errors"]> }) {
+  if (entries.length === 0) return null
+  return (
+    <Section title={title}>
+      <div className="overflow-x-auto">
+        <table className="w-full text-sm">
+          <thead className="text-xs text-muted-foreground">
+            <tr className="border-b border-border">
+              <th className={TH}>At</th>
+              <th className={TH}>Kind</th>
+              <th className={TH}>Message</th>
+            </tr>
+          </thead>
+          <tbody>
+            {entries.map((e, i) => (
+              <tr key={i} className="border-b border-border last:border-0">
+                <td className={`${TD} whitespace-nowrap`}>{formatTimestamp(e.at)}</td>
+                <td className={TD}>{e.kind}</td>
+                <td className={`${TD} break-words`}>{e.message}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </Section>
+  )
+}
+
 function Report({ report }: { report: FeedbackDetail }) {
   const navigate = useNavigate()
   const setSeen = useSetSeen(report.id)
   const remove = useDeleteReport()
   const [confirming, setConfirming] = useState(false)
-  const { client_errors: clientErrors = [], api_failures: apiFailures = [], snapshot } = report.diagnostics
+  const {
+    client_errors: clientErrors = [],
+    client_warnings: clientWarnings = [],
+    api_failures: apiFailures = [],
+    environment,
+    snapshot,
+  } = report.diagnostics
   const actionError = setSeen.error ?? remove.error
 
   return (
@@ -154,39 +224,11 @@ function Report({ report }: { report: FeedbackDetail }) {
         </Section>
       )}
       <Section title="Context">
-        <dl className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1 text-sm">
-          {Object.entries(report.context).map(([key, value]) => (
-            <div key={key} className="contents">
-              <dt className="text-muted-foreground">{key}</dt>
-              <dd className="font-mono text-xs break-all">{value == null ? "–" : String(value)}</dd>
-            </div>
-          ))}
-        </dl>
+        <Pairs rows={Object.entries(report.context)} />
       </Section>
-      {clientErrors.length > 0 && (
-        <Section title="Client errors">
-          <div className="overflow-x-auto">
-<table className="w-full text-sm">
-            <thead className="text-xs text-muted-foreground">
-              <tr className="border-b border-border">
-                <th className={TH}>At</th>
-                <th className={TH}>Kind</th>
-                <th className={TH}>Message</th>
-              </tr>
-            </thead>
-            <tbody>
-              {clientErrors.map((e, i) => (
-                <tr key={i} className="border-b border-border last:border-0">
-                  <td className={`${TD} whitespace-nowrap`}>{formatTimestamp(e.at)}</td>
-                  <td className={TD}>{e.kind}</td>
-                  <td className={`${TD} break-words`}>{e.message}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-          </div>
-        </Section>
-      )}
+      {environment && <Environment env={environment} />}
+      <ClientMessages title="Client errors" entries={clientErrors} />
+      <ClientMessages title="Client warnings" entries={clientWarnings} />
       {apiFailures.length > 0 && (
         <Section title="API failures">
           <div className="overflow-x-auto">

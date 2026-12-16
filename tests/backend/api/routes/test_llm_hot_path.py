@@ -11,7 +11,7 @@ from pypsa_app.backend.api.routes.agent import router as agent_router
 from pypsa_app.backend.api.routes.version import router as version_router
 from pypsa_app.backend.errors import UnavailableError
 from pypsa_app.backend.models import AgentMessage
-from pypsa_app.backend.services.agent.turn_input import build_turn_input
+from pypsa_app.backend.services.assistant.turn_input import build_turn_input
 from pypsa_app.backend.settings import API_V1_PREFIX
 from tests.support.agent import capture_opened_turns, networks_payload, seed_turn
 from tests.support.agent_llm import forbid_http, seed_agent_models

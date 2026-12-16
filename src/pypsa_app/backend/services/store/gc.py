@@ -20,6 +20,7 @@ from typing import TYPE_CHECKING
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
+from pypsa_app.backend.bucket import bucket
 from pypsa_app.backend.bucket.client import Bucket, BucketUnavailableError
 from pypsa_app.backend.models import (
     Project,
@@ -31,7 +32,7 @@ from pypsa_app.backend.models import (
     StorePointer,
     StoreSnapshot,
 )
-from pypsa_app.backend.services.store import access, index
+from pypsa_app.backend.services.store import index
 from pypsa_app.backend.services.store.pending import (
     digest_pending_live,
     may_commit,
@@ -122,7 +123,7 @@ def apply_retention(db: Session, now: datetime) -> RetentionResult:
     # The index object goes first and the rows only once it is gone, so a
     # refused delete keeps the version for the next pass instead of leaving an
     # index that reindex would adopt.
-    store = access.bucket()
+    store = bucket()
     ids: list[uuid.UUID] = []
     failures = 0
     for snap_id, project_id, version in doomed:
@@ -202,7 +203,7 @@ def apply_cache_cap(db: Session) -> CapResult:
         names.setdefault((tier.value, key.split("/", 1)[0]), []).append((used, size))
     order = sorted(names.items(), key=lambda kv: max(u for u, _ in kv[1]))
     # Index first, rows after, as in retention. A refused delete keeps the name.
-    store = access.bucket()
+    store = bucket()
     gone = 0
     freed = 0
     for (tier, name), files in order:

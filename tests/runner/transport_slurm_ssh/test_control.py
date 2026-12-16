@@ -153,6 +153,61 @@ async def test_soft_terminate_leaves_a_lingering_group_to_the_caller(
     assert term_proof_group.poll() is None
 
 
+async def test_terminate_under_a_remote_root_with_a_space_scancels_the_runs_allocations(
+    make_transport: Callable[..., SlurmSshTransport],
+    workdir: Path,
+    shim_dir: Path,
+    tmp_path: Path,
+    live_group: subprocess.Popen[bytes],
+) -> None:
+    root = tmp_path / "my scratch"
+    root.mkdir()
+    transport = make_transport(remote_root=str(root))
+    await transport.write_file(
+        str(control.control_file(str(workdir), JOB_ID, "pid")), str(live_group.pid)
+    )
+    await _record_runs(transport, workdir, JOB_ID, RUN_UUID)
+    (shim_dir / "squeue.txt").write_text(f"12345 RUNNING {RUN_UUID}\n")
+
+    assert await transport.terminate(JOB_ID, str(workdir)) is True
+
+    scancels = [
+        line
+        for line in (shim_dir / "calls.log").read_text().splitlines()
+        if line.startswith("scancel ")
+    ]
+    assert scancels == ["scancel 12345"]
+    assert live_group.wait(timeout=5) != 0
+
+
+async def test_terminate_force_under_a_remote_root_with_a_space_kills_the_group(
+    make_transport: Callable[..., SlurmSshTransport],
+    workdir: Path,
+    shim_dir: Path,
+    tmp_path: Path,
+    term_proof_group: subprocess.Popen[bytes],
+) -> None:
+    root = tmp_path / "my scratch"
+    root.mkdir()
+    transport = make_transport(remote_root=str(root))
+    await transport.write_file(
+        str(control.control_file(str(workdir), JOB_ID, "pid")),
+        str(term_proof_group.pid),
+    )
+    await _record_runs(transport, workdir, JOB_ID, RUN_UUID)
+    (shim_dir / "squeue.txt").write_text(f"12345 RUNNING {RUN_UUID}\n")
+
+    assert await transport.terminate(JOB_ID, str(workdir), force=True) is True
+
+    scancels = [
+        line
+        for line in (shim_dir / "calls.log").read_text().splitlines()
+        if line.startswith("scancel ")
+    ]
+    assert scancels == ["scancel 12345"]
+    assert term_proof_group.wait(timeout=5) == -9
+
+
 async def test_terminate_without_a_user_asks_for_the_login_nodes_user(
     make_transport: Callable[..., SlurmSshTransport], workdir: Path, shim_dir: Path
 ) -> None:

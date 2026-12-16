@@ -129,12 +129,91 @@ the edge's condition holds, and the handover or brief fits the fields the target
 and `prose(id)`. An unknown id raises `KeyError`, not `GraphError`: boot errors and run-time
 lookups stay distinct.
 
-## What is enforced today
+## Session engine
 
-The package enforces the definitions and the boot checks. Sessions, steps, branches, scopes,
-the edge-time checks, reports and the conversation holder belong to the session engine,
-which is not built yet. The rules above describe that engine.
+`Engine(graph, store)` starts and reopens sessions. `start(entry, fields=None, note=None,
+session_id=None)` opens a session at an entry node, with a fresh uuid unless an id is given.
+`open(session_id)` returns a handle on a stored session, or raises `KeyError`. A handle is
+a `Session`. Ids are strings: the main branch is `main`, other branches and steps are
+numbered in the order they were made (`b1`, `b2` and `s1`, `s2`, and so on).
+
+Every call on a `Session` applies one checked change and saves it, or raises `Refused`
+carrying a `Refusal` and saves nothing.
+
+| Call | Effect |
+|---|---|
+| `take_next(step, target, fields, note)` | Closes the step and opens one at `target` on the same branch, with the handover. |
+| `spawn(step, target, fields, note)` | Starts a side branch at `target` with the brief. The step stays open. Returns the branch id. |
+| `write(step, key, value)` | Writes a declared scope key on the step's own branch. |
+| `append(step, entry)` | Adds an entry to the step's thread. |
+| `report(step, fields, note)` | Ends the step's side branch with a done report. Returns the step it landed on. |
+| `cancel(branch, by=None)` | Ends a side branch and everything under it with cancelled reports. `by` is the step that asks, or None for the user. |
+| `fail(branch, note)` | Ends a side branch with a failed report. This is the engine's write for a branch that died. |
+| `wait(step, on)` | Parks an active step until the user, an event or a side branch. |
+| `resume(step)` | Makes a waiting step active again. |
+| `deliver(step, event)` | Adds an event to a step waiting on an event, and wakes it. Delivery is per step, not per wait: callers correlate an event with the wait it is meant to complete. |
+
+`available(step)` gives the `next` and `spawn` targets whose condition holds and whether
+the step may report. `step(id)`, `branch(id)`, `state` and `holder()` read.
+
+### Refusals
+
+| `Refusal` | Raised when |
+|---|---|
+| `not-entry` | `start` names a node that is unknown or not an entry. |
+| `not-an-edge` | The target is not a `next` or `spawn` edge of the step's node. |
+| `condition-false` | The edge's condition does not hold on the branch scope. |
+| `fields-mismatch` | Handover, brief, report or start fields do not fit the declared fields. |
+| `step-closed` | The step is closed. |
+| `step-waiting` | The step is waiting, or asked to wait while it already is. |
+| `blocked-by-side-branch` | `next` or `report` while a blocking side branch of the step is open. |
+| `scope-key-undeclared` | `write` of a key the node does not declare. |
+| `main-cannot-report` | `report` from a step on the main branch. |
+| `not-reportable` | `report` from a node without a `report`. |
+| `not-spawner` | `cancel` by a step that did not spawn the branch. |
+| `main-cannot-end` | `cancel` or `fail` of the main branch. |
+| `branch-closed` | `cancel` or `fail` of a branch that has reported. |
+| `nothing-to-wait-for` | `wait` on a branch with no open branch spawned by the step. |
+| `not-waiting` | `resume` of a step that is not waiting. |
+| `not-waiting-for-event` | `deliver` to a step that is not waiting for an event. |
+| `non-finite` | A written, appended or delivered value, or checked fields, hold NaN or an infinity, which JSON cannot carry. |
+
+A refusal is checked before anything changes, so a refused call leaves the stored state as
+it was. An unknown step or branch id raises `KeyError`, not `Refused`.
+
+### Routing and cancel
+
+A report is stored on its branch and on the step it lands on. A blocking branch lands on the
+step that spawned it. A non-blocking one lands on the current step of its parent branch, so
+a later step gets it, not the one that spawned it. A step waiting on a branch wakes when any
+report lands on it.
+
+`cancel` closes forwards and depth first. It ends every open branch under the target, deepest
+first, then the target, each with a cancelled report that lands as above. A branch that has
+already reported is left alone, and so are branches elsewhere in the tree.
+
+### Holder
+
+`holder()` is derived from state and never stored. It starts at the main branch's current
+step and follows the latest open blocking branch of each step down, latest by the
+number in its branch id, so a store that reorders JSON keys does not change it. The deepest interactive
+step on that chain holds the conversation. A main step that waits on a blocking branch
+keeps it until an interactive node on that branch takes it, and gets it back when the branch
+reports.
+
+### Store
+
+State is plain JSON-able data: `SessionState.model_dump_json()` and `model_validate_json`
+round trip it unchanged. A `SessionStore` has `create(state)`, `load(session_id)` and
+`save(state)`; `InMemoryStore` is the one in the package.
+`create` raises `ValueError` for a duplicate id and `load` raises `KeyError` for an unknown
+one. The engine loads before and saves after each call, so a session can be carried to a new
+store and engine and continue from there. A move is stop, copy, resume: the source takes no
+further writes once copied. The engine does not enforce this, as a store has no notion of
+ownership.
 
 The suite is `tests/contextgraph/`: one valid fixture folder and one broken folder per rule
 under `tests/fixtures/contextgraph/`, each paired with its exact `(rule, node)` set, and a
-test that every `broken-*` folder on disk is covered.
+test that every `broken-*` folder on disk is covered. The `session` fixture folder drives
+the engine tests, which assert refusals by `Refusal`, with scenario tests for the example
+session, a nested cancel and a mid-session round trip through JSON.

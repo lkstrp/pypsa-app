@@ -18,6 +18,7 @@ from pypsa_app.backend.schemas.charts import (
     ReferenceLine,
     StatisticsChart,
 )
+from pypsa_app.backend.services.charts.bound import Bound
 from pypsa_app.backend.services.charts.carriers import carrier_styles
 from pypsa_app.backend.services.charts.encoding import (
     OTHER,
@@ -48,7 +49,6 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
     from pathlib import Path
 
-    from pypsa_app.backend.services.charts.bind import Bound
 
 NO_TIME_AXIS = 'needs a time axis: set groupby_time="none" or a step'
 TOTAL = "total"

@@ -7,11 +7,11 @@ from pydantic_ai.models.function import AgentInfo, DeltaToolCall, FunctionModel
 
 from pypsa_app.backend.agent.loop import turn_deps
 from pypsa_app.backend.agent.tree import TREE
-from pypsa_app.backend.services.agent import turn_actions
-from pypsa_app.backend.services.agent.results import (
+from pypsa_app.backend.services.assistant import turn_actions
+from pypsa_app.backend.services.assistant.results import (
     AgentWorkflowClonedResponse,
 )
-from pypsa_app.backend.services.agent.turn_sink import (
+from pypsa_app.backend.services.assistant.turn_sink import (
     MonitorsChanged,
 )
 from runner.calls.executor import LocalExecutor

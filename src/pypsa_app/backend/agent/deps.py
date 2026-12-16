@@ -19,7 +19,7 @@ from pypsa_app.backend.schemas.turn import (
     MonitorContext,
     ProjectDirInfo,
 )
-from pypsa_app.backend.services.agent.turn_sink import TurnSignal
+from pypsa_app.backend.services.assistant.turn_sink import TurnSignal
 from runner.calls.executor import Executor
 from runner.envstore import EnvSurface
 

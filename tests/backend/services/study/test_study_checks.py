@@ -25,7 +25,7 @@ from pypsa_app.backend.services.study.checks.citations import (
 from pypsa_app.backend.services.study.checks.config_static import (
     check_config_static,
     grep_consumers,
-    schema_admits,
+    schema_nodes,
     type_compatible,
 )
 from pypsa_app.backend.services.study.checks.cross_field import check_cross_field
@@ -238,9 +238,11 @@ def test_schema_admits_a_real_key_and_rejects_a_typo() -> None:
     }
     default_cfg = {"clustering": {"cluster_network": {"n_clusters": 50}}}
 
-    assert schema_admits(schema, "clustering.cluster_network.n_clusters", default_cfg)
-    assert not schema_admits(
-        schema, "clustering.cluster_network.n_cluster", default_cfg
+    assert bool(
+        schema_nodes(schema, "clustering.cluster_network.n_clusters", default_cfg)
+    )
+    assert not bool(
+        schema_nodes(schema, "clustering.cluster_network.n_cluster", default_cfg)
     )
 
 

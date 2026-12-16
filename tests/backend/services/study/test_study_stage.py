@@ -52,7 +52,7 @@ from tests.support.study import (
 if TYPE_CHECKING:
     from sqlalchemy.orm import Session
 
-    from pypsa_app.backend.services.agent.turn_input import TurnInput
+    from pypsa_app.backend.services.assistant.turn_input import TurnInput
 
 
 @pytest.fixture

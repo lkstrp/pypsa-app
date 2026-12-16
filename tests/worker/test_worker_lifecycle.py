@@ -20,9 +20,9 @@ from pypsa_app.backend.api.routes.agent import router as agent_router
 from pypsa_app.backend.database import db_now, new_session
 from pypsa_app.backend.liveness import as_instance
 from pypsa_app.backend.models import OPEN_STATUSES, AgentMessage, Job, MessageStatus
-from pypsa_app.backend.services.agent.session_log import ZERO_ID, MemorySessionLog
-from pypsa_app.backend.services.agent.status import reap_stale_turns
-from pypsa_app.backend.services.agent.turn_sink import TurnSink
+from pypsa_app.backend.services.assistant.session_log import ZERO_ID, MemorySessionLog
+from pypsa_app.backend.services.assistant.status import reap_stale_turns
+from pypsa_app.backend.services.assistant.turn_sink import TurnSink
 from pypsa_app.worker.loop import Worker
 from pypsa_app.worker.timing import REAL
 from tests.support.fakes.fakellm_endpoint import make_fakellm_ready

@@ -385,7 +385,7 @@
             "description": "Bad shape, content type, base64 or image bytes"
           },
           "429": {
-            "description": "Rate limit reached; see the Retry-After header"
+            "description": "Rate limit reached (untrusted reports only); see the Retry-After header"
           }
         }
       }
@@ -1918,6 +1918,73 @@
         "title": "BatchRow",
         "description": "One batch with the console's state columns and its manifest."
       },
+      "ClientEnvironment": {
+        "properties": {
+          "viewport": {
+            "$ref": "#/components/schemas/Viewport"
+          },
+          "webgl": {
+            "$ref": "#/components/schemas/WebGL"
+          },
+          "theme": {
+            "type": "string",
+            "enum": [
+              "light",
+              "dark"
+            ],
+            "title": "Theme"
+          },
+          "project_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project Id"
+          },
+          "network_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Network Id"
+          },
+          "map": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MapState"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "recent_routes": {
+            "items": {
+              "type": "string",
+              "maxLength": 2048
+            },
+            "type": "array",
+            "maxItems": 10,
+            "title": "Recent Routes"
+          }
+        },
+        "type": "object",
+        "required": [
+          "viewport",
+          "webgl",
+          "theme"
+        ],
+        "title": "ClientEnvironment",
+        "description": "What the app's client saw when the report was sent."
+      },
       "ClientError": {
         "properties": {
           "at": {
@@ -2143,6 +2210,24 @@
             "maxItems": 50,
             "title": "Client Errors"
           },
+          "client_warnings": {
+            "items": {
+              "$ref": "#/components/schemas/ClientError"
+            },
+            "type": "array",
+            "maxItems": 50,
+            "title": "Client Warnings"
+          },
+          "environment": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ClientEnvironment"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "api_failures": {
             "items": {
               "$ref": "#/components/schemas/ApiFailure"
@@ -2255,6 +2340,71 @@
         },
         "type": "object",
         "title": "HTTPValidationError"
+      },
+      "MapLayer": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "type": {
+            "type": "string",
+            "title": "Type"
+          },
+          "visible": {
+            "type": "boolean",
+            "title": "Visible"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "type",
+          "visible"
+        ],
+        "title": "MapLayer"
+      },
+      "MapState": {
+        "properties": {
+          "center": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "number"
+                },
+                "type": "array",
+                "maxItems": 2,
+                "minItems": 2
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Center"
+          },
+          "zoom": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Zoom"
+          },
+          "layers": {
+            "items": {
+              "$ref": "#/components/schemas/MapLayer"
+            },
+            "type": "array",
+            "maxItems": 50,
+            "title": "Layers"
+          }
+        },
+        "type": "object",
+        "title": "MapState",
+        "description": "An open map; `center` and `zoom` are null while it has no camera yet."
       },
       "ModelPrice": {
         "properties": {
@@ -3805,6 +3955,53 @@
           "type"
         ],
         "title": "ValidationError"
+      },
+      "Viewport": {
+        "properties": {
+          "width": {
+            "type": "integer",
+            "title": "Width"
+          },
+          "height": {
+            "type": "integer",
+            "title": "Height"
+          },
+          "device_pixel_ratio": {
+            "type": "number",
+            "title": "Device Pixel Ratio"
+          }
+        },
+        "type": "object",
+        "required": [
+          "width",
+          "height",
+          "device_pixel_ratio"
+        ],
+        "title": "Viewport"
+      },
+      "WebGL": {
+        "properties": {
+          "webgl2": {
+            "type": "boolean",
+            "title": "Webgl2"
+          },
+          "renderer": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Renderer"
+          }
+        },
+        "type": "object",
+        "required": [
+          "webgl2"
+        ],
+        "title": "WebGL"
       },
       "FeedbackImage": {
         "description": "One screenshot: base64 `data`, decoded by the route.",

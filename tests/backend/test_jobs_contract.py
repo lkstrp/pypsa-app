@@ -19,7 +19,7 @@ from pypsa_app.backend.models import (
     Job,
     MessageStatus,
 )
-from pypsa_app.backend.services.agent.turn_begin import begin_turn
+from pypsa_app.backend.services.assistant.turn_begin import begin_turn
 from pypsa_app.backend.settings import JOB_KINDS, JobKind
 from pypsa_app.worker import reaper
 from tests.support.agent_monitors import add_session

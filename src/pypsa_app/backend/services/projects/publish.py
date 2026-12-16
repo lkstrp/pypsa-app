@@ -21,6 +21,7 @@ from sqlalchemy import and_, or_, select, text, true, update
 
 from pypsa_app.backend import jobs
 from pypsa_app.backend.bucket import bucket
+from pypsa_app.backend.database import get_engine, new_session
 from pypsa_app.backend.errors import BlobCorruptError, NotFoundError, UnavailableError
 from pypsa_app.backend.models import (
     Job,
@@ -40,6 +41,7 @@ from pypsa_app.backend.schemas.store import (
     UploadPresent,
     UploadRequest,
 )
+from pypsa_app.backend.services.runs import storage
 from pypsa_app.backend.services.runs.compute import fetch_from_sites
 from pypsa_app.backend.services.runs.live import live_run
 from pypsa_app.backend.services.store import snapshots, uploads
@@ -252,7 +254,6 @@ class HubStore:
 
 def fetch_into_tier(digest: str, size: int | None) -> Path:
     """Download a blob into the hub's tier, from the bucket or else a cluster."""
-    from pypsa_app.backend.database import new_session  # noqa: PLC0415
 
     if bucket() is None:
         return fetch_from_sites(digest)
@@ -307,8 +308,6 @@ def store_run_log(run_id: uuid.UUID) -> str | None:
     Returns the digest, None when there is no bucket or no log. Raises on a failed
     upload, which the caller treats as best effort.
     """
-    from pypsa_app.backend.database import new_session  # noqa: PLC0415
-    from pypsa_app.backend.services.runs import storage  # noqa: PLC0415
 
     shared = bucket()
     path = storage.console_log_path(run_id)
@@ -330,38 +329,10 @@ def store_run_log(run_id: uuid.UUID) -> str | None:
     raise UnavailableError(msg)
 
 
-def settle_run_version(run_id: uuid.UUID, *, started_only: bool = False) -> bool:
-    """Bring the hub's workdir to the version a delivered proposal wrote and convert
-    the run's networks, so the hub's view and records show the run's files.
-
-    Returns False when the sync is held, by another live run or a pending publish,
-    and the workdir still lags the snapshot; the networks are then left unconverted.
-    With `started_only` a queued run holds it only once its run job is claimed: the
-    open `proposal` job keeps an unclaimed one from starting.
-    """
-    from pypsa_app.backend.database import new_session  # noqa: PLC0415
-    from pypsa_app.backend.services.networks.reconcile import (  # noqa: PLC0415
-        reconcile,
-    )
-
-    with new_session() as db:
-        run = db.get(Run, run_id)
-        if run is None:
-            return True
-        project = run.project
-        db.expunge_all()
-    _, held = _sync(project.id, own_run=run_id, started_only=started_only)
-    if held:
-        return False
-    reconcile(project, run=run)
-    return True
-
-
 def publish_project(
     project_id: uuid.UUID, *, cause: str | None = None
 ) -> PublishResult:
     """Publish the project's workdir as one snapshot, consuming its pending requests."""
-    from pypsa_app.backend.database import new_session  # noqa: PLC0415
 
     with new_session() as db:
         project = db.get(Project, project_id)
@@ -425,7 +396,6 @@ def _publish(
     """Publish `workdir`. A registered folder keeps every absent retrieved row, a
     provisioned one those whose blob the tier lacks, as materialise left them absent:
     a retrieved row deleted from disk otherwise leaves the snapshot."""
-    from pypsa_app.backend.database import new_session  # noqa: PLC0415
 
     store = HubStore(
         new_session, durable_tier(), project_id, producer.run_id, held=held
@@ -458,7 +428,6 @@ _LOCK_NAMESPACE = 0x70797073  # "pyps", the first key of the two-int advisory lo
 @contextlib.contextmanager
 def workdir_lock(project_id: uuid.UUID) -> Iterator[None]:
     """Serialise the walks and rewrites of one project's workdir across processes."""
-    from pypsa_app.backend.database import get_engine  # noqa: PLC0415
 
     engine = get_engine()
     if engine.dialect.name != "postgresql":
@@ -542,11 +511,13 @@ def ensure_current(
     Linked rows of `store_lazy_min_bytes` or more stay dangling links unless `eager`,
     which also fills them when the workdir is already current. That fill only
     writes the hub's tier and never touches the tree."""
-    done, _held = _sync(project_id, progress=progress, own_run=own_run, eager=eager)
+    done, _held = sync_to_snapshot(
+        project_id, progress=progress, own_run=own_run, eager=eager
+    )
     return done
 
 
-def _sync(
+def sync_to_snapshot(
     project_id: uuid.UUID,
     *,
     progress: Callable[[int, int], None] | None = None,
@@ -556,7 +527,6 @@ def _sync(
 ) -> tuple[Materialised | None, bool]:
     """`ensure_current`, also reporting whether the sync was held, by another live run
     or a pending publish, with the workdir below the snapshot."""
-    from pypsa_app.backend.database import new_session  # noqa: PLC0415
 
     with new_session() as db:
         project = db.get(Project, project_id)
@@ -601,7 +571,6 @@ def _materialise_locked(
 ) -> tuple[Materialised | None, bool]:
     """Materialise under the workdir lock; the flag is whether a hold left the workdir
     below the snapshot."""
-    from pypsa_app.backend.database import new_session  # noqa: PLC0415
 
     with new_session() as db:
         project = db.get(Project, project_id)
@@ -773,7 +742,6 @@ def _lazy(
 def materialise_all() -> int:
     """Bring every provisioned project's workdir current, logging failures, and count
     the rebuilt ones."""
-    from pypsa_app.backend.database import new_session  # noqa: PLC0415
 
     with new_session() as db:
         ids = list(

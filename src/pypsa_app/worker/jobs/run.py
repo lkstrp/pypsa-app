@@ -22,6 +22,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import dataclasses
+import itertools
 import logging
 import signal
 import time
@@ -46,21 +47,18 @@ from pypsa_app.backend.models import (
     StorePublishRequest,
 )
 from pypsa_app.backend.services.metering.compute import record_run_samples, run_meter
-from pypsa_app.backend.services.networks.reconcile import reconcile
+from pypsa_app.backend.services.networks.reconcile import reconcile, settle_run_version
 from pypsa_app.backend.services.projects.publish import (
     ensure_current,
     publish_project,
     request_publish,
-    settle_run_version,
     store_run_log,
 )
 from pypsa_app.backend.services.runs import storage
 from pypsa_app.backend.services.runs.budget import SoftWarning, enforce_wallet
 from pypsa_app.backend.services.runs.callback import send_pending
-from pypsa_app.backend.services.runs.compute import (
-    BackendBusyError,
-    resolve_backend,
-)
+from pypsa_app.backend.services.runs.compute import BackendBusyError
+from pypsa_app.backend.services.runs.compute.resolve import resolve_backend
 from pypsa_app.backend.services.runs.control import stop_job
 from pypsa_app.backend.services.runs.job_logs import enrich_failed_jobs
 from pypsa_app.backend.services.runs.record import apply_events
@@ -106,6 +104,8 @@ LAUNCH_ATTEMPTS = 3
 
 # Bytes requested per tail call, a chunk this long may be only part of the backlog.
 TAIL_LIMIT = 65536
+# Chunks one drain of a running job reads at most, 1 MiB; the next tick goes on.
+_LIVE_DRAIN_CHUNKS = 16
 
 
 class RunNotFoundError(RuntimeError):
@@ -444,10 +444,13 @@ async def _drain(
 
     Short is measured in bytes consumed (`next_offset - offset`), never
     `len(chunk.data)`, since multi-byte UTF-8 decoded with `errors="replace"` can fill
-    the byte limit with fewer characters.
+    the byte limit with fewer characters. A full chunk the backend cut back to a
+    UTF-8 boundary consumes up to 3 bytes less and is not short. A running job's
+    drain stops after `_LIVE_DRAIN_CHUNKS`, so steady output cannot hold the monitor
+    away from cancellation and metering; an exited one drains to the end.
     """
     parts: list[str] = []
-    while True:
+    for turn in itertools.count(1):
         chunk = await backend.tail(
             str(spec.run_id), str(spec.workdir), stream, offset, TAIL_LIMIT
         )
@@ -455,8 +458,11 @@ async def _drain(
             parts.append(chunk.data)
         consumed = chunk.next_offset - offset
         offset = chunk.next_offset
-        if consumed < TAIL_LIMIT:
-            return "".join(parts), offset
+        if consumed <= TAIL_LIMIT - 4 or (
+            not chunk.exited and turn >= _LIVE_DRAIN_CHUNKS
+        ):
+            break
+    return "".join(parts), offset
 
 
 async def _apply_event_text(

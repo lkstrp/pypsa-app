@@ -18,7 +18,7 @@ if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Mapping
 
     from pypsa_app.backend.inloop import InLoopRunner
-    from pypsa_app.backend.services.agent.session_log import SessionLog
+    from pypsa_app.backend.services.assistant.session_log import SessionLog
     from pypsa_app.backend.settings import JobKind
     from runner.calls.runtime import CallSurface
 

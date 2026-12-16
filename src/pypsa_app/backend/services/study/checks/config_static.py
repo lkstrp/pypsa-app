@@ -105,7 +105,7 @@ def _child_node(
     return _OPEN
 
 
-def _schema_nodes(
+def schema_nodes(
     schema: dict[str, Any],
     dotted: str,
     default_cfg: dict[str, Any] | None = None,
@@ -132,13 +132,6 @@ def _schema_nodes(
             return []
         frontier = nxt
     return frontier
-
-
-def schema_admits(
-    schema: dict[str, Any], dotted: str, default_cfg: dict[str, Any] | None
-) -> bool:
-    """Whether the schema admits the dotted key, given the default config."""
-    return bool(_schema_nodes(schema, dotted, default_cfg))
 
 
 def _branch_allows(branch: dict[str, Any], value: Any) -> bool:
@@ -224,7 +217,7 @@ def _check_key(
     default = MISSING if default_cfg is None else deep_get(default_cfg, key)
     nodes: list[dict[str, Any]] = []
     if schema is not None:
-        nodes = _schema_nodes(schema, key, default_cfg)
+        nodes = schema_nodes(schema, key, default_cfg)
         if not nodes:
             verdict.fail(
                 "key-not-in-schema",

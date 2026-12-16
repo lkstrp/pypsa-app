@@ -48,7 +48,7 @@ from pypsa_app.backend.observability.bootstrap import bootstrap
 from pypsa_app.backend.observability.correlation import RequestIdMiddleware
 from pypsa_app.backend.observability.health import check_health
 from pypsa_app.backend.services import runtime_settings
-from pypsa_app.backend.services.agent.session_log import build_session_log
+from pypsa_app.backend.services.assistant.session_log import build_session_log
 from pypsa_app.backend.settings import (
     API_V1_PREFIX,
     Settings,

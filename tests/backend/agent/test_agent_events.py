@@ -18,7 +18,7 @@ from pypsa_app.backend.agent.events import (
     stream_nodes,
 )
 from pypsa_app.backend.schemas.agent import ToolCallPart
-from pypsa_app.backend.services.agent.turn_sink import (
+from pypsa_app.backend.services.assistant.turn_sink import (
     NewPart,
     TextDelta,
     ToolResult,

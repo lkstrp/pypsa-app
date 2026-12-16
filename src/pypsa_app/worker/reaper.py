@@ -16,7 +16,7 @@ from pypsa_app.backend.database import (
 )
 from pypsa_app.backend.liveness import STALE_AFTER, current_instance_id
 from pypsa_app.backend.models import Instance
-from pypsa_app.backend.services.agent.status import reap_stale_turns
+from pypsa_app.backend.services.assistant.status import reap_stale_turns
 
 logger = logging.getLogger(__name__)
 

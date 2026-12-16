@@ -34,8 +34,8 @@ from pypsa_app.backend.schemas.turn import (
     RecordedEntry,
     TextEntry,
 )
-from pypsa_app.backend.services.agent.turn_input import TurnInput
-from pypsa_app.backend.services.agent.turn_sink import (
+from pypsa_app.backend.services.assistant.turn_input import TurnInput
+from pypsa_app.backend.services.assistant.turn_sink import (
     Failed,
     History,
     NewPart,

@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING
 import pytest
 from sqlalchemy import delete, event, select
 
+from pypsa_app.backend.bucket import client as bucket_client
 from pypsa_app.backend.bucket.client import (
     Bucket,
     BucketUnavailableError,
@@ -39,7 +40,6 @@ from pypsa_app.backend.services.projects import publish as publish_mod
 from pypsa_app.backend.services.projects.publish import HubStore
 from pypsa_app.backend.services.runs import storage as runs_storage
 from pypsa_app.backend.services.store import (
-    access,
     apply_cache_cap,
     apply_retention,
     collect,
@@ -67,9 +67,9 @@ LATER = timedelta(seconds=2 * GRACE)
 
 
 @pytest.fixture
-def bkt(monkeypatch: pytest.MonkeyPatch) -> Iterator[Bucket]:
+def bkt() -> Iterator[Bucket]:
     with s3.store_bucket() as b:
-        monkeypatch.setattr(access, "bucket", lambda: b)
+        bucket_client.install(b)
         yield b
 
 

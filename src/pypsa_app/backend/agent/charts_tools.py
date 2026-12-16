@@ -27,7 +27,7 @@ from pypsa_app.backend.schemas.charts import (
 )
 from pypsa_app.backend.schemas.directive import definition_payload
 from pypsa_app.backend.services import boards
-from pypsa_app.backend.services.agent import chart_readback
+from pypsa_app.backend.services.assistant import chart_readback
 from pypsa_app.backend.services.charts.catalogue import ENTRIES
 from pypsa_app.backend.services.charts.definition import source_of
 from pypsa_app.backend.services.charts.encoding import MAX_SERIES

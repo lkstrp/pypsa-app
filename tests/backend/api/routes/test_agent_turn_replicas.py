@@ -8,7 +8,7 @@ from pypsa_app.backend.api.error_handlers import install_exception_handlers
 from pypsa_app.backend.api.routes.agent import router as agent_router
 from pypsa_app.backend.database import new_session
 from pypsa_app.backend.models import OPEN_STATUSES, AgentMessage, MessageStatus
-from pypsa_app.backend.services.agent.session_log import (
+from pypsa_app.backend.services.assistant.session_log import (
     ZERO_ID,
     log_order,
 )

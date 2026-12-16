@@ -18,7 +18,7 @@ from pypsa_app.backend.api.deps import (
 from pypsa_app.backend.models import User
 from pypsa_app.backend.schemas.agent import AgentSessionListResponse
 from pypsa_app.backend.schemas.common import FilteredListParams
-from pypsa_app.backend.services.agent.session import (
+from pypsa_app.backend.services.assistant.session import (
     admin_delete_session,
     get_session_for_admin,
     list_sessions_page,

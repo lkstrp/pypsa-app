@@ -70,7 +70,7 @@ class ComputeBackendRow(Base):
     """A registered compute backend (`local` or `slurm-ssh`).
 
     No ``allowlist_users`` rows means open to every active member, otherwise only
-    admins and the listed users (see ``services/runs/access.get_user_backends``).
+    admins and the listed users (see ``services/runs/backends.get_user_backends``).
     """
 
     __tablename__ = "compute_backends"

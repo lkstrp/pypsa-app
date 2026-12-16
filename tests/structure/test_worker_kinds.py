@@ -12,7 +12,7 @@ import pytest
 
 from pypsa_app.backend import jobs
 from pypsa_app.backend.jobs_nudge import MemoryJobNudge
-from pypsa_app.backend.services.agent.session_log import MemorySessionLog
+from pypsa_app.backend.services.assistant.session_log import MemorySessionLog
 from pypsa_app.backend.settings import JOB_KINDS, WORKER_KIND_NAMES, settings
 from pypsa_app.worker import child, host
 from pypsa_app.worker.jobs import (

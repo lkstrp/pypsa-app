@@ -18,6 +18,7 @@ from rasterio.warp import transform_bounds
 from pypsa_app.backend.errors import UnprocessableError
 from pypsa_app.backend.schemas.chart_inputs import GridCategory, GridData
 from pypsa_app.backend.schemas.charts import ChartLint, ChartPayload, GridChart
+from pypsa_app.backend.services.charts.bound import Bound
 from pypsa_app.backend.services.charts.inputs.kinds import RASTER
 from pypsa_app.backend.services.charts.inputs.readers import (
     local_path,
@@ -38,7 +39,6 @@ if TYPE_CHECKING:
     import xarray as xr
 
     from pypsa_app.backend.schemas.chart_inputs import Bbox, GridClass, GridQuery
-    from pypsa_app.backend.services.charts.bind import Bound
 
 MAX_GRID_CELLS = 40_000
 _SPACING_TOLERANCE = 0.01

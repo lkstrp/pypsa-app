@@ -113,6 +113,34 @@ describe("Inbox detail", () => {
     expect(http.requests.some((r) => r.method === "PATCH")).toBe(false)
   })
 
+  it("shows the client environment and warnings", async () => {
+    http.route("/api/inbox/f1", {
+      ...DETAIL,
+      diagnostics: {
+        ...DETAIL.diagnostics,
+        client_warnings: [{ at: "2026-02-01T09:59:10Z", kind: "warn", message: "tiles slow" }],
+        environment: {
+          viewport: { width: 1280, height: 800, device_pixel_ratio: 2 },
+          webgl: { webgl2: true, renderer: null },
+          theme: "dark",
+          project_id: "p1",
+          network_id: null,
+          map: { center: [13.4, 52.5], zoom: 5.5, layers: [{ id: "buses", type: "circle", visible: false }] },
+          recent_routes: ["/a", "/maps"],
+        },
+      },
+    })
+    renderAt("/inbox/f1")
+    const env = await screen.findByRole("region", { name: "Environment" })
+    expect(within(env).getByText("1280×800 @2x")).toBeInTheDocument()
+    expect(within(env).getByText("webgl2, renderer unknown")).toBeInTheDocument()
+    expect(within(env).getByText("center 13.4, 52.5, zoom 5.5")).toBeInTheDocument()
+    expect(within(env).getByText("buses (circle) hidden")).toBeInTheDocument()
+    expect(within(env).getByText("/a → /maps")).toBeInTheDocument()
+    const warnings = screen.getByRole("region", { name: "Client warnings" })
+    expect(within(warnings).getByText("tiles slow")).toBeInTheDocument()
+  })
+
   it("links to the session only when it has spans", async () => {
     http.route("/api/inbox/f1", { ...DETAIL, session_id: "s9", has_spans: true })
     renderAt("/inbox/f1")

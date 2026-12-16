@@ -12,6 +12,7 @@ import sqlalchemy as sa
 from pypsa_app.backend import jobs
 from pypsa_app.backend.jobs import TASK_ATTEMPTS_CAP, Outcome
 from pypsa_app.backend.models import Job, Project, Run, RunStatus, StudyRun
+from pypsa_app.backend.services.networks.reconcile import settle_run_version
 from pypsa_app.backend.services.projects import publish as hub
 from pypsa_app.backend.services.store.snapshots import current_files
 from pypsa_app.backend.workdir.paths import local_store, project_dir
@@ -130,7 +131,7 @@ def test_settle_run_version_brings_the_workdir_to_the_new_version(world) -> None
     hub._write_marker(workdir, 1)
     run = _queued_run(db, project, _backend(db))
 
-    hub.settle_run_version(run.id)
+    settle_run_version(run.id)
 
     assert (workdir / "results/out.csv").read_bytes() == b"1\n"
     assert hub._marker_version(workdir) == 2
@@ -261,7 +262,7 @@ def test_a_sync_held_by_a_queued_run_keeps_the_job_open(world) -> None:
     db, project, _bkt = world
     _fake, run, _other, workdir = _held_by_a_queued_run(db, project)
 
-    assert hub.settle_run_version(run.id) is False
+    assert settle_run_version(run.id) is False
     assert job.entry(run.id) == Outcome.FAILED
     assert hub._marker_version(workdir) == 1
 

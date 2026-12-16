@@ -33,7 +33,7 @@ from pypsa_app.backend.schemas.auth import (
 )
 from pypsa_app.backend.schemas.common import MessageResponse
 from pypsa_app.backend.services.accounts import auth as auth_service
-from pypsa_app.backend.services.accounts.password_login import password_login_enabled
+from pypsa_app.backend.services.accounts.auth import password_login_enabled
 from pypsa_app.backend.services.accounts.users import user_response
 
 router = APIRouter()

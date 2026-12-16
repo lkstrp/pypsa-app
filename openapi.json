@@ -4142,6 +4142,24 @@
       "title": "Client Errors",
       "type": "array"
      },
+     "client_warnings": {
+      "items": {
+       "$ref": "#/components/schemas/ClientError"
+      },
+      "maxItems": 50,
+      "title": "Client Warnings",
+      "type": "array"
+     },
+     "environment": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/FeedbackEnvironment"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
      "snapshot": {
       "anyOf": [
        {
@@ -4156,6 +4174,76 @@
      }
     },
     "title": "FeedbackDiagnostics",
+    "type": "object"
+   },
+   "FeedbackEnvironment": {
+    "additionalProperties": false,
+    "properties": {
+     "map": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/FeedbackMap"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "network_id": {
+      "anyOf": [
+       {
+        "maxLength": 2048,
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Network Id"
+     },
+     "project_id": {
+      "anyOf": [
+       {
+        "maxLength": 2048,
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Project Id"
+     },
+     "recent_routes": {
+      "items": {
+       "type": "string"
+      },
+      "maxItems": 10,
+      "title": "Recent Routes",
+      "type": "array"
+     },
+     "theme": {
+      "enum": [
+       "light",
+       "dark"
+      ],
+      "title": "Theme",
+      "type": "string"
+     },
+     "viewport": {
+      "$ref": "#/components/schemas/FeedbackViewport"
+     },
+     "webgl": {
+      "$ref": "#/components/schemas/FeedbackWebgl"
+     }
+    },
+    "required": [
+     "viewport",
+     "webgl",
+     "theme",
+     "project_id",
+     "network_id"
+    ],
+    "title": "FeedbackEnvironment",
     "type": "object"
    },
    "FeedbackImage": {
@@ -4187,6 +4275,82 @@
      "data"
     ],
     "title": "FeedbackImage",
+    "type": "object"
+   },
+   "FeedbackMap": {
+    "additionalProperties": false,
+    "description": "An open map; `center` and `zoom` are null while it has no camera yet.",
+    "properties": {
+     "center": {
+      "anyOf": [
+       {
+        "maxItems": 2,
+        "minItems": 2,
+        "prefixItems": [
+         {
+          "type": "number"
+         },
+         {
+          "type": "number"
+         }
+        ],
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Center"
+     },
+     "layers": {
+      "items": {
+       "$ref": "#/components/schemas/FeedbackMapLayer"
+      },
+      "maxItems": 50,
+      "title": "Layers",
+      "type": "array"
+     },
+     "zoom": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Zoom"
+     }
+    },
+    "required": [
+     "layers"
+    ],
+    "title": "FeedbackMap",
+    "type": "object"
+   },
+   "FeedbackMapLayer": {
+    "additionalProperties": false,
+    "properties": {
+     "id": {
+      "title": "Id",
+      "type": "string"
+     },
+     "type": {
+      "maxLength": 64,
+      "title": "Type",
+      "type": "string"
+     },
+     "visible": {
+      "title": "Visible",
+      "type": "boolean"
+     }
+    },
+    "required": [
+     "id",
+     "type",
+     "visible"
+    ],
+    "title": "FeedbackMapLayer",
     "type": "object"
    },
    "FeedbackReport": {
@@ -4274,6 +4438,59 @@
      "user_agent"
     ],
     "title": "FeedbackReportContext",
+    "type": "object"
+   },
+   "FeedbackViewport": {
+    "additionalProperties": false,
+    "properties": {
+     "device_pixel_ratio": {
+      "exclusiveMinimum": 0.0,
+      "title": "Device Pixel Ratio",
+      "type": "number"
+     },
+     "height": {
+      "minimum": 0.0,
+      "title": "Height",
+      "type": "integer"
+     },
+     "width": {
+      "minimum": 0.0,
+      "title": "Width",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "width",
+     "height",
+     "device_pixel_ratio"
+    ],
+    "title": "FeedbackViewport",
+    "type": "object"
+   },
+   "FeedbackWebgl": {
+    "additionalProperties": false,
+    "properties": {
+     "renderer": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Renderer"
+     },
+     "webgl2": {
+      "title": "Webgl2",
+      "type": "boolean"
+     }
+    },
+    "required": [
+     "webgl2",
+     "renderer"
+    ],
+    "title": "FeedbackWebgl",
     "type": "object"
    },
    "FigureOrigin": {
@@ -7011,7 +7228,7 @@
     "type": "object"
    },
    "MessageStatus": {
-    "description": "An ``AgentMessage``'s status, stored as a string.\n\nQUEUED and STREAMING are the open statuses (``OPEN_STATUSES``). Every\nmove off an open status goes through ``services/agent/status.py``.",
+    "description": "An ``AgentMessage``'s status, stored as a string.\n\nQUEUED and STREAMING are the open statuses (``OPEN_STATUSES``). Every\nmove off an open status goes through ``services/assistant/status.py``.",
     "enum": [
      "complete",
      "queued",
