@@ -180,6 +180,14 @@ describe("ReportTab", () => {
     expect(screen.getByRole("textbox", { name: "Report title" })).toHaveAttribute("readonly")
   })
 
+  it("names the body editor for screen readers", async () => {
+    http.route("/api/v1/reports/r1", report())
+    setup()
+
+    await screen.findByText("Some text.")
+    expect(screen.getByRole("textbox", { name: "Report body" })).toBeInTheDocument()
+  })
+
   it("edits the title and sends the name on the same beat", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
     http.route("/api/v1/reports/r1", report())

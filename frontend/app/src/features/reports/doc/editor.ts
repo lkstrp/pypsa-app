@@ -47,6 +47,7 @@ export function newReportEditor(opts: {
     content,
     contentType: "markdown",
     editable,
+    editorProps: { attributes: { "aria-label": "Report body" } },
     onUpdate: ({ editor }) => onUpdate?.(editor),
   })
 }
