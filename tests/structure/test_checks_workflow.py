@@ -166,6 +166,7 @@ def test_lint_fails_on_stale_api_types(workflow: dict[Any, Any]) -> None:
         for run in runs
         if "make api-types" in run
         and "git diff --exit-code" in run
+        and "git ls-files --error-unmatch" in run
         and "openapi.json" in run
         and "frontend/app/src/lib/api/schema.d.ts" in run
     ]
