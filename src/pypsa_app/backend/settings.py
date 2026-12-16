@@ -18,11 +18,12 @@ import urllib.parse
 from collections.abc import Mapping
 from pathlib import Path
 from types import MappingProxyType
-from typing import Any, Literal, Self, cast
+from typing import Annotated, Any, Literal, Self, cast
 
 import tldextract
 from platformdirs import user_data_dir
 from pydantic import (
+    AfterValidator,
     BaseModel,
     Field,
     PrivateAttr,
@@ -40,6 +41,7 @@ from pydantic_settings import (
 )
 
 from knowledge import KnowledgeError, Registry, default_root
+from pypsa_app.ports import MAX_PORT, MIN_PORT
 from runner.models import is_store_host
 
 logger = logging.getLogger(__name__)
@@ -170,6 +172,18 @@ class FileHostKey(BaseModel):
 
 
 FILE_HOST_DEFAULT_PORT = 8001
+
+
+def _check_port(port: int) -> int:
+    if not MIN_PORT <= port <= MAX_PORT:
+        msg = f"port {port} is outside {MIN_PORT} to {MAX_PORT}"
+        raise ValueError(msg)
+    return port
+
+
+# A validator, not ge/le, so a low port's error names the whole range too.
+Port = Annotated[int, AfterValidator(_check_port)]
+
 FILE_HOST_MIN_SECRET_LENGTH = 32
 # Secrets that ship in examples and dev defaults, publicly known.
 FILE_HOST_PLACEHOLDER_SECRETS = frozenset(
@@ -342,7 +356,7 @@ class Settings(BaseSettings):
             "category": "Application",
         },
     )
-    app_port: int | None = Field(
+    app_port: Port | None = Field(
         default=None,
         description=(
             "Port the CLI serves the app on, set by `--port`. Local mode "
@@ -537,7 +551,7 @@ class Settings(BaseSettings):
             "category": "File host",
         },
     )
-    file_host_port: int | None = Field(
+    file_host_port: Port | None = Field(
         default=None,
         description=(
             "Port the file host listens on inside the api process. Defaults "
@@ -1890,7 +1904,15 @@ class Settings(BaseSettings):
         if self.is_local:
             self._check_local_file_host()
             if self.file_host_port is None and self.app_port is not None:
-                self._derive("file_host_port", self.app_port + 1)
+                derived = self.app_port + 1
+                if derived > MAX_PORT:
+                    msg = (
+                        f"APP_PORT={self.app_port} leaves no room for the derived "
+                        f"FILE_HOST_PORT ({derived} is above {MAX_PORT}); use a "
+                        "lower APP_PORT (--port) or set FILE_HOST_PORT explicitly"
+                    )
+                    raise ValueError(msg)
+                self._derive("file_host_port", derived)
             return self
         self._check_server_file_host()
         self._check_store_host()
@@ -2103,11 +2125,13 @@ _ACRONYMS = {
 
 
 def _unwrapped(annotation: Any) -> Any:
-    """The annotation with `Optional` removed."""
+    """The annotation with `Optional` and `Annotated` removed."""
     if typing.get_origin(annotation) in (typing.Union, types.UnionType):
         args = [a for a in typing.get_args(annotation) if a is not type(None)]
         if len(args) == 1:
-            return args[0]
+            annotation = args[0]
+    if typing.get_origin(annotation) is Annotated:
+        annotation = typing.get_args(annotation)[0]
     return annotation
 
 

@@ -8,6 +8,7 @@ from pydantic import ValidationError
 from pypsa_app.backend.boot import check_server_infrastructure
 from pypsa_app.backend.settings import (
     FIELD_SCOPES,
+    FILE_HOST_DEFAULT_PORT,
     SCOPES,
     Settings,
     out_of_scope_fields,
@@ -687,6 +688,29 @@ def test_local_loopback_bind_needs_no_file_host_url() -> None:
 def test_local_file_host_port_follows_the_app_port() -> None:
     assert Settings(app_port=9100).file_host_port == 9101
     assert Settings(app_port=9100, file_host_port=9500).file_host_port == 9500
+
+
+def test_local_file_host_port_at_the_port_range_bounds() -> None:
+    assert Settings(app_port=1).file_host_port == 2
+    assert Settings(app_port=65535, file_host_port=65534).file_host_port == 65534
+
+
+def test_server_file_host_port_defaults_to_the_fixed_port() -> None:
+    assert Settings(**server_kwargs()).file_host_port == FILE_HOST_DEFAULT_PORT
+
+
+@pytest.mark.parametrize("field", ["app_port", "file_host_port"])
+@pytest.mark.parametrize("value", [-5, 0, 65536, 70000])
+def test_out_of_range_port_is_refused(field: str, value: int) -> None:
+    with pytest.raises(ValidationError) as exc:
+        Settings(**{field: value})
+    assert field in str(exc.value)
+    assert "65535" in str(exc.value)
+
+
+def test_local_top_app_port_without_a_file_host_port_is_refused() -> None:
+    with pytest.raises(ValidationError, match=r"(?s)APP_PORT.*FILE_HOST_PORT"):
+        Settings(app_port=65535)
 
 
 def test_app_origins_server_is_the_base_url_origin() -> None:
