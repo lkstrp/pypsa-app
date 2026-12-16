@@ -1,7 +1,6 @@
 name: Cleanup packages
 
-# Prunes `sha-*` tags and untagged versions older than 30 days, which Checks' image push makes on every main
-# commit and which share the Actions storage quota. That window is the lifetime of a digest pin.
+# Prunes `sha-*` tags and untagged versions older than 30 days, the lifetime of a digest pin.
 
 on:
   schedule:
@@ -26,8 +25,7 @@ jobs:
       uses: dataaxiom/ghcr-cleanup-action@d52806a0dc70b430571a37da1fde39733ffd640f  # v1.2.2
       with:
         package: ${{ matrix.package }}
-        # main, latest and release tags are never touched.
-        # Nothing younger than 30 days is a candidate; keep-n-tagged only applies to older versions.
+        # main, latest, release tags and anything under 30 days are kept.
         older-than: 30 days
         keep-n-tagged: 30
         exclude-tags: 'main,latest,*.*.*'
