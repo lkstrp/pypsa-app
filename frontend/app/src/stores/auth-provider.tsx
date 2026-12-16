@@ -3,13 +3,25 @@
  * then /auth/me. An explicit auth.enabled:false is authenticated with no
  * user, setup pending funnels to /setup, and otherwise /auth/me answers 200
  * (authenticated) or 401 (anonymous). Anything else is `error` rather than a
- * splash that spins forever.
+ * splash that spins forever. A page restored from the back-forward cache
+ * re-reads /auth/me, so Back after logout lands on login rather than the
+ * cached signed-in page.
  */
-import type { ReactNode } from "react"
-import { useMe, useVersion } from "@/lib/api/queries"
+import { useQueryClient } from "@tanstack/react-query"
+import { useEffect, type ReactNode } from "react"
+import { authKeys, useMe, useVersion } from "@/lib/api/queries"
 import { AuthContext, capabilities, type AuthMode, type AuthState } from "@/stores/auth"
 
 export function AuthProvider({ children }: { children: ReactNode }) {
+  const queryClient = useQueryClient()
+  useEffect(() => {
+    const onPageShow = (e: PageTransitionEvent) => {
+      if (e.persisted) void queryClient.invalidateQueries({ queryKey: authKeys.me() })
+    }
+    window.addEventListener("pageshow", onPageShow)
+    return () => window.removeEventListener("pageshow", onPageShow)
+  }, [queryClient])
+
   const { data: version, isError: versionError } = useVersion({ throwOnError: false })
   // Only an explicit enabled:false means auth is off, so stubs without the block still consult /auth/me.
   const auth = version?.auth
