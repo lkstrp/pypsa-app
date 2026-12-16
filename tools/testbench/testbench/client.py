@@ -103,6 +103,19 @@ class ToolCall(BaseModel):
     parent_id: str | None = None
 
 
+class AskQuestion(BaseModel):
+    """One question of an `ask` part, a card the user answers.
+
+    `options` holds the option values of a `choice` card, empty for the others.
+    """
+
+    id: str
+    key: str
+    kind: str
+    question: str
+    options: list[str] = []
+
+
 class TurnResult(BaseModel):
     """One assistant turn, folded from its stored message parts.
 
@@ -127,6 +140,8 @@ class TurnResult(BaseModel):
     charts: list[dict[str, Any]] = []
     # The report(s) the turn wrote to (`report-ref` parts).
     report_ids: list[str] = []
+    # The questions of the turn's `ask` parts, in part order.
+    asks: list[AskQuestion] = []
     tokens: TokenTotals
 
 
@@ -225,6 +240,18 @@ def _fold(row: dict[str, Any]) -> TurnResult:
     ]
     charts = [p for p in parts if p.get("type") in {"chart", "chart-ref"}]
     report_ids = [str(p["report_id"]) for p in parts if p.get("type") == "report-ref"]
+    asks = [
+        AskQuestion(
+            id=str(q.get("id", "")),
+            key=str(q.get("key", "")),
+            kind=str(q.get("kind", "")),
+            question=str(q.get("question", "")),
+            options=[str(o["value"]) for o in q.get("options") or []],
+        )
+        for p in parts
+        if p.get("type") == "ask"
+        for q in p.get("questions") or []
+    ]
     tokens = TokenTotals(
         input=row.get("input_tokens") or 0,
         output=row.get("output_tokens") or 0,
@@ -240,6 +267,7 @@ def _fold(row: dict[str, Any]) -> TurnResult:
         calls=calls,
         charts=charts,
         report_ids=report_ids,
+        asks=asks,
         tokens=tokens,
     )
 
@@ -484,12 +512,24 @@ class AppClient:
         row: dict[str, Any] = response.json()
         return row
 
-    async def post_message(self, session_id: UUID, content: str) -> UUID:
-        """Start a turn. 409 means a turn is still streaming: `TurnInProgress`."""
+    async def post_message(
+        self,
+        session_id: UUID,
+        content: str,
+        answers: list[dict[str, Any]] | None = None,
+    ) -> UUID:
+        """Start a turn, raising `TurnInProgress` on a 409.
+
+        `answers` are `{question_id, values}` entries for the ask cards the
+        previous turn left open.
+        """
+        body: dict[str, Any] = {"content": content}
+        if answers:
+            body["answers"] = answers
         response = await self._request(
             "session_message",
             path_params={"session_id": str(session_id)},
-            body={"content": content},
+            body=body,
         )
         if response.status_code == _CONFLICT:
             raise TurnInProgress(response.status_code, _detail_of(response))
@@ -573,9 +613,14 @@ class AppClient:
                 raise TurnTimeout(msg)
             await asyncio.sleep(_TURN_POLL_INTERVAL)
 
-    async def send(self, session_id: UUID, content: str) -> TurnResult:
+    async def send(
+        self,
+        session_id: UUID,
+        content: str,
+        answers: list[dict[str, Any]] | None = None,
+    ) -> TurnResult:
         """Post one message, poll its turn to the end, then fold the stored row."""
-        message_id = await self.post_message(session_id, content)
+        message_id = await self.post_message(session_id, content, answers)
         return await self.wait_for_turn(session_id, message_id)
 
     async def list_sessions(self) -> list[dict[str, Any]]:

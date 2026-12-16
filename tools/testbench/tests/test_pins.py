@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import pytest
 
-from testbench.evals.personas import load_personas
+from testbench.evals.branching import BranchStep
+from testbench.evals.personas import BranchAnswer, load_personas
 from testbench.evals.pins import Pins, commit_from_version, resolve_pins, trial_key
 
 _PINS = Pins(
@@ -67,3 +68,12 @@ def test_resolve_falls_through_the_sources() -> None:
         judge_model="j",
     )
     assert (pins.app_commit, pins.assistant_model, pins.judge_model) == ("f", "g", "j")
+
+
+def test_a_branch_path_changes_the_key_and_an_empty_one_does_not() -> None:
+    persona = load_personas()[0]
+    step = BranchStep(
+        point="plan", answer=BranchAnswer(value="confirm", id="confirm", expect=None)
+    )
+    assert trial_key(persona, _PINS, 0, ()) == trial_key(persona, _PINS, 0)
+    assert trial_key(persona, _PINS, 0, [step]) != trial_key(persona, _PINS, 0)

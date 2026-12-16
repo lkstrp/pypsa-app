@@ -6,8 +6,13 @@ from datetime import UTC, datetime
 
 from fastapi import APIRouter, HTTPException, Request, Response
 
-from testbench.batches import BatchRow  # noqa: TC001 - FastAPI reads annotations
+from testbench.batches import (  # noqa: TC001 - FastAPI reads annotations
+    BatchRow,
+    TrialRow,
+)
 from testbench.cron import next_fire, parse_cron
+from testbench.evals.branching import BranchNode  # noqa: TC001 - used at runtime
+from testbench.schemas import BatchBranches, BranchView
 from testbench.triggers import (
     Settings,
     SettingsOut,
@@ -93,6 +98,34 @@ async def list_batches(
     request: Request, trigger_id: int | None = None
 ) -> list[BatchRow]:
     return request.app.state.batches.batch_rows(trigger_id)  # type: ignore[no-any-return]
+
+
+def _view(node: BranchNode, rows: dict[str, TrialRow]) -> BranchView:
+    row = rows.get(node.name) if node.name else None
+    return BranchView(
+        point=node.point,
+        answer=node.answer,
+        state=node.state,
+        name=node.name,
+        reason=node.reason,
+        status=row.status if row else None,
+        passed=row.passed if row else None,
+        error=row.error if row else None,
+        session_id=row.session_id if row else None,
+        children=[_view(child, rows) for child in node.children],
+    )
+
+
+@router.get("/api/batches/{batch}/branches")
+async def batch_branches(request: Request, batch: str) -> list[BatchBranches]:
+    store = request.app.state.batches
+    if store.batch_row(batch) is None:
+        raise HTTPException(_NOT_FOUND, "unknown batch")
+    rows = {row.interview: row for row in store.rows(batch)}
+    return [
+        BatchBranches(case_name=case, trial_index=index, tree=_view(tree, rows))
+        for case, index, tree in store.trees(batch)
+    ]
 
 
 @router.post("/api/batches/{batch}/cancel")

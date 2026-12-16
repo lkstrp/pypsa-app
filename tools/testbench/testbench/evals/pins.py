@@ -14,6 +14,9 @@ from typing import TYPE_CHECKING, Any
 from pydantic import BaseModel, ConfigDict
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
+    from testbench.evals.branching import BranchStep
     from testbench.evals.personas import Persona
     from testbench.evals.retrieval.gold import GoldCase
 
@@ -92,17 +95,19 @@ def resolve_pins(
     )
 
 
-def trial_key(persona: Persona, pins: Pins, index: int) -> str:
-    """sha256 over the drawn persona, the pin set and the trial index."""
-    canonical = json.dumps(
-        {
-            "persona": persona.model_dump(mode="json"),
-            "pins": pins.model_dump(mode="json"),
-            "index": index,
-        },
-        sort_keys=True,
-        separators=(",", ":"),
-    )
+def trial_key(
+    persona: Persona, pins: Pins, index: int, path: Sequence[BranchStep] = ()
+) -> str:
+    """sha256 over the drawn persona, pins, trial index and a branch leaf's path."""
+    exclude = None if persona.branches else {"branches", "branch_budget"}
+    payload: dict[str, Any] = {
+        "persona": persona.model_dump(mode="json", exclude=exclude),
+        "pins": pins.model_dump(mode="json"),
+        "index": index,
+    }
+    if path:
+        payload["path"] = [step.model_dump(mode="json") for step in path]
+    canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(canonical.encode()).hexdigest()
 
 

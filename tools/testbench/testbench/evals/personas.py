@@ -171,6 +171,31 @@ class Expect(BaseModel):
     hidden_asked: int | None = Field(default=None, ge=0)
 
 
+class BranchAnswer(BaseModel):
+    """One user answer a branch tries at its point."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    value: str = Field(min_length=1)
+    # The path segment naming this answer; defaults to a slug of `value`.
+    id: str | None = None
+    # Expectations of the leaves below this answer, applied over the persona's.
+    expect: Expect | None = None
+
+
+class Branch(BaseModel):
+    """A decision point and the answers the driver forks the session on.
+
+    `point` is `ask:<question key>`, `plan` or `closure`; `all` tries every
+    option of an ask card or every closure.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    point: str
+    answers: Literal["all"] | list[str | BranchAnswer]
+
+
 class Persona(BaseModel):
     """One simulated user: who they are, what they want, what they hold back."""
 
@@ -215,10 +240,17 @@ class Persona(BaseModel):
     # What a draw picked (country, year, nodes, resolution, lever, voice,
     # seed), set by `draw_variant`; None on a fixed or undrawn persona.
     variant: dict[str, Any] | None = None
+    # `study` kind: the decision points whose answers the driver forks the
+    # session on, and the cap on leaf interviews over all of them.
+    branches: list[Branch] = Field(default_factory=list)
+    branch_budget: int | None = None
 
     @model_validator(mode="after")
     def _expect_fits_kind(self) -> Persona:
-        expect = self.expect
+        self._check_expect(self.expect)
+        return self
+
+    def _check_expect(self, expect: Expect) -> None:
         if self.kind != "study":
             study_only = [
                 name
@@ -240,7 +272,63 @@ class Persona(BaseModel):
                 f"has {len(self.hidden_details)} hidden details"
             )
             raise ValueError(msg)
+
+    @model_validator(mode="after")
+    def _branches_fit(self) -> Persona:
+        # Lazy: `branching` imports this module.
+        from testbench.evals.branching import parse_point  # noqa: PLC0415
+
+        if not self.branches:
+            if self.branch_budget is not None:
+                msg = "branch_budget applies only when branches are declared"
+                raise ValueError(msg)
+            return self
+        if self.kind != "study":
+            msg = "only a study persona may declare branches"
+            raise ValueError(msg)
+        if self.branch_budget is None or self.branch_budget < 1:
+            msg = "branches need a branch_budget of at least 1"
+            raise ValueError(msg)
+        points = [b.point for b in self.branches]
+        for point in points:
+            parse_point(point)
+        if len(set(points)) != len(points):
+            msg = "a persona declares each branch point at most once"
+            raise ValueError(msg)
+        for branch in self.branches:
+            self._check_branch(branch)
         return self
+
+    def _check_branch(self, branch: Branch) -> None:
+        from testbench.evals.branching import (  # noqa: PLC0415
+            CLOSURE_NAMES,
+            assign_ids,
+            parse_point,
+        )
+
+        kind, _ = parse_point(branch.point)
+        if branch.answers == "all":
+            if kind == "plan":
+                msg = "answers `all` is not allowed on the plan point"
+                raise ValueError(msg)
+            return
+        if not branch.answers:
+            msg = f"branch {branch.point!r} needs at least one answer"
+            raise ValueError(msg)
+        answers = assign_ids(branch.answers)
+        for answer in answers:
+            if answer.id is None or not _SLUG_RE.match(answer.id):
+                msg = f"answer id must be a slug, got {answer.id!r}"
+                raise ValueError(msg)
+            if kind == "closure" and answer.value not in CLOSURE_NAMES:
+                msg = f"closure answer must be a closure name, got {answer.value!r}"
+                raise ValueError(msg)
+            if answer.value == "scripted" and kind == "closure" and not self.followup:
+                msg = "closure answer scripted needs a followup"
+                raise ValueError(msg)
+            if answer.expect is not None:
+                self._check_expect(answer.expect)
+        branch.answers = list(answers)
 
     @model_validator(mode="after")
     def _shape_fits_kind(self) -> Persona:
