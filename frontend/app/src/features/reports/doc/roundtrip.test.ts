@@ -584,3 +584,136 @@ describe("fidelity regressions (review findings)", () => {
     expect(twice).toBe(once)
   })
 })
+
+describe("task lists", () => {
+  it.each([
+    ["unchecked and checked items", "- [ ] todo\n- [x] done"],
+    ["a nested list", "- [ ] a\n  - [x] b\n- [ ] c"],
+    ["a task list next to a bullet list", "- [ ] t\n\n- b"],
+    ["a task list after a paragraph", "Hello body\n\n- [ ] todo\n- [x] done"],
+  ])("%s come back byte-identical", (_name, md) => {
+    expect(roundtrip(md)).toBe(md)
+  })
+
+  it("a task item and a bullet in one list keep both and reach a fixed point", () => {
+    const once = roundtrip("- plain\n- [ ] task")
+    expect(once).toContain("- plain")
+    expect(once).toContain("- [ ] task")
+    expect(roundtrip(once)).toBe(once)
+  })
+
+  function toggle(editor: ReturnType<typeof newReportEditor>, checked: boolean) {
+    const box = editor.view.dom.querySelector<HTMLInputElement>(
+      'li[data-type="taskItem"] input[type=checkbox]',
+    )!
+    box.checked = checked
+    box.dispatchEvent(new Event("change", { bubbles: true }))
+    return box
+  }
+
+  it("toggling a checkbox in an editable editor flips the markdown", () => {
+    const editor = newReportEditor({ content: "- [ ] todo", editable: true })
+    toggle(editor, true)
+    expect(editorMarkdown(editor)).toBe("- [x] todo")
+    toggle(editor, false)
+    expect(editorMarkdown(editor)).toBe("- [ ] todo")
+    editor.destroy()
+  })
+
+  it("a read-only editor does not toggle", () => {
+    const editor = newReportEditor({ content: "- [ ] todo", editable: false })
+    const box = toggle(editor, true)
+    expect(editorMarkdown(editor)).toBe("- [ ] todo")
+    expect(box.checked).toBe(false)
+    editor.destroy()
+  })
+})
+
+describe("footnote references", () => {
+  it.each([
+    ["a reference in a sentence", "Term[^1] in a sentence."],
+    ["two references in one paragraph", "A[^1] and B[^2] here."],
+    ["a text label", "Term[^note] here."],
+    ["a reference in a bullet", "- item[^1]"],
+    ["a reference followed by a definition", "Term[^1]\n\n[^1]: Footnote text"],
+  ])("%s comes back byte-identical", (_name, md) => {
+    expect(roundtrip(md)).toBe(md)
+  })
+
+  it("keeps a code span with a reference as a code span", () => {
+    const editor = newReportEditor({ content: "`a [^1] b`", editable: true })
+    expect(editor.view.dom.querySelector('sup[data-type="footnoteRef"]')).toBeNull()
+    expect(editor.view.dom.querySelector("code")).not.toBeNull()
+    expect(editorMarkdown(editor)).toBe("`a [^1] b`")
+    editor.destroy()
+  })
+
+  it("keeps a fenced block with a reference as a code block", () => {
+    const md = "```\n[^1]\n```"
+    const editor = newReportEditor({ content: md, editable: true })
+    expect(editor.view.dom.querySelector('sup[data-type="footnoteRef"]')).toBeNull()
+    expect(editor.view.dom.querySelector("pre")).not.toBeNull()
+    expect(editorMarkdown(editor)).toBe(md)
+    editor.destroy()
+  })
+
+  it.each(["[^]", "[^a b]"])("%s stays literal text", (md) => {
+    const editor = newReportEditor({ content: md, editable: true })
+    expect(editor.view.dom.querySelector('sup[data-type="footnoteRef"]')).toBeNull()
+    editor.destroy()
+    expect(roundtrip(md)).toBe(md.replace(/[[\]]/g, "\\$&"))
+  })
+
+  it("renders a superscript chip with the label", () => {
+    const editor = newReportEditor({ content: "Term[^1]", editable: true })
+    const sup = editor.view.dom.querySelector('sup[data-type="footnoteRef"]')
+    expect(sup?.textContent).toBe("1")
+    editor.destroy()
+  })
+
+  it("keeps the reference when its rendered HTML is pasted back", () => {
+    const source = newReportEditor({ content: "Term[^1] x", editable: true })
+    const html = source.getHTML()
+    source.destroy()
+    const target = newReportEditor({ content: "", editable: true })
+    target.commands.insertContent(html, { parseOptions: { preserveWhitespace: false } })
+    expect(editorMarkdown(target)).toContain("Term[^1] x")
+    target.destroy()
+  })
+})
+
+describe("mixed documents", () => {
+  it("round trips task lists, footnotes, tables, callouts and charts together byte-identical", () => {
+    const md = [
+      "# Report",
+      "",
+      "- [ ] todo",
+      "  - [x] nested",
+      "- [x] done",
+      "",
+      "A claim[^1] in prose.",
+      "",
+      "| a   | b   |",
+      "| --- | --- |",
+      "| 1   | 2   |",
+      "",
+      "> [!NOTE]",
+      "> Remember this.",
+      "",
+      '::chart{source="statistics" form="bar"}',
+      "",
+      "[^1]: First line of the note",
+      "    continued on a second line",
+    ].join("\n")
+    expect(roundtrip(md)).toBe(md)
+  })
+
+  it("keeps task items and footnotes when text elsewhere is edited", () => {
+    const md = "Hello body\n\n- [ ] todo\n- [x] done\n\nTerm[^1]\n\n[^1]: Footnote text"
+    const editor = newReportEditor({ content: md, editable: true })
+    editor.commands.insertContentAt(1 + "Hello body".length, " EDITED")
+    const out = editorMarkdown(editor)
+    editor.destroy()
+    expect(out).toBe(md.replace("Hello body", "Hello body EDITED"))
+  })
+})

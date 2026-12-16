@@ -782,6 +782,57 @@ html:not(.dark) [data-slot="input-group"] [data-slot="input-group-control"] {
 .report-doc .ProseMirror ol {
   list-style-type: decimal;
 }
+.report-doc .ProseMirror ul[data-type="taskList"] {
+  list-style-type: none;
+  padding-left: 0;
+}
+.report-doc .ProseMirror ul[data-type="taskList"] ul[data-type="taskList"] {
+  padding-left: 1.5em;
+  margin: 0;
+}
+.report-doc .ProseMirror li[data-type="taskItem"] {
+  display: flex;
+  align-items: baseline;
+  gap: 0.5em;
+}
+.report-doc .ProseMirror li[data-type="taskItem"] > div {
+  flex: 1;
+}
+.report-doc .ProseMirror li[data-type="taskItem"] > div > * {
+  margin-top: 0;
+  margin-bottom: 0;
+}
+.report-doc .ProseMirror li[data-type="taskItem"] > label {
+  position: relative;
+}
+.report-doc .ProseMirror li[data-type="taskItem"] > label input[type="checkbox"] {
+  accent-color: var(--primary);
+}
+/* Grow the hit target to 44px wide without moving the row. The overlay ends at
+   the gap between box and text (0.5em) and is only one line tall, so it never
+   covers the item text or reaches into adjacent rows. */
+.report-doc .ProseMirror li[data-type="taskItem"] > label::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  right: -0.5em;
+  width: 44px;
+  height: 1.5em;
+  transform: translateY(-50%);
+}
+.report-doc .ProseMirror[contenteditable="false"] li[data-type="taskItem"] input[type="checkbox"] {
+  cursor: default;
+}
+.report-doc .ProseMirror .report-footnote-ref {
+  font-size: 0.75em;
+  vertical-align: super;
+  line-height: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 0 0.125em;
+  margin: 0;
+  color: var(--muted-foreground);
+}
 .report-doc .ProseMirror blockquote {
   margin: 0.75em 0;
   padding-left: 1em;
