@@ -652,6 +652,76 @@ class TestApplyEventsRetry:
         assert job.status == RunJobStatus.COMPLETED
         assert job.scheduler_job_id is None
 
+    @staticmethod
+    def _error_then_finish() -> list[RunEvent]:
+        """An error and then a finish with no retry start in between."""
+        return [
+            job_info(1),
+            job_started(1, ts=TS),
+            _job_error(
+                1,
+                exception="ValueError: boom",
+                log=["a.log"],
+                external_jobid="42",
+                ts=T1,
+            ),
+            job_finished(1, ts=T6),
+        ]
+
+    @staticmethod
+    def _assert_clean_finish(job: RunJob) -> None:
+        assert job.status == RunJobStatus.COMPLETED
+        assert job.error_message is None
+        assert job.traceback is None
+        assert job.cause is None
+        assert job.cause_class is None
+        assert job.scheduler_job_id is None
+        assert job.finished_at == T6.replace(tzinfo=None)
+
+    def test_finish_after_error_in_one_batch_is_clean(self, db: Session) -> None:
+        run = _run(db)
+        applied = apply_events(db, run, self._error_then_finish())
+        db.commit()
+
+        (job,) = job_rows(db, run.id)
+        self._assert_clean_finish(job)
+        assert applied.failures == []
+
+    def test_finish_after_error_across_batches_is_clean(self, db: Session) -> None:
+        run = _run(db)
+        events = self._error_then_finish()
+        first = apply_events(db, run, events[:3])
+        db.commit()
+        second = apply_events(db, run, events[3:])
+        db.commit()
+
+        (job,) = job_rows(db, run.id)
+        self._assert_clean_finish(job)
+        assert [f.job.snakemake_job_id for f in first.failures] == [1]
+        assert second.failures == []
+
+    @pytest.mark.parametrize("split", [False, True], ids=["one-batch", "split"])
+    def test_replayed_error_then_finish_converges(
+        self,
+        db: Session,
+        split: bool,  # noqa: FBT001
+    ) -> None:
+        run = _run(db)
+        events = self._error_then_finish()
+        apply_events(db, run, events)
+        db.commit()
+
+        tail = events[2:]
+        batches = [tail[:1], tail[1:]] if split else [tail]
+        for batch in batches:
+            last = apply_events(db, run, batch)
+            db.commit()
+        db.expire_all()
+
+        (job,) = job_rows(db, run.id)
+        self._assert_clean_finish(job)
+        assert last.failures == []
+
     def test_failed_retry_keeps_only_the_last_attempt(self, db: Session) -> None:
         run = _run(db)
         applied = apply_events(
