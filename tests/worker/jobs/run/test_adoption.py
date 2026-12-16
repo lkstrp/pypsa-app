@@ -20,6 +20,7 @@ from pypsa_app.backend.models import (
 from pypsa_app.backend.services.runs import storage
 from pypsa_app.backend.services.runs.record import job_rows
 from pypsa_app.backend.services.runs.status import (
+    REASON_ADOPTION_FAILED,
     REASON_JOB_UNKNOWN,
     REASON_NONZERO_EXIT,
 )
@@ -171,6 +172,29 @@ async def test_adoption_of_unknown_job_marks_row_crashed(
     row = db.get(Run, run.id)
     assert row.status is RunStatus.CRASHED
     assert row.status_reason == REASON_JOB_UNKNOWN
+
+
+async def test_adoption_whose_status_poll_raises_settles_failed_and_cancels_the_job(
+    db: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project = _project(db)
+    _make_clone_dir(project)
+    backend_row = _backend(db)
+    run = _running_run(db, project, backend_row)
+    fake = FakeComputeBackend([RuntimeError("status poll broke")])
+    install_fake_backend(fake)
+
+    with pytest.raises(RuntimeError, match="status poll broke") as info:
+        await _adopt(run)
+
+    # WorkflowFailedError is a RuntimeError too, so pin the original propagating.
+    assert type(info.value) is RuntimeError
+    db.expire_all()
+    row = db.get(Run, run.id)
+    assert row.status is RunStatus.FAILED
+    assert row.status_reason == REASON_ADOPTION_FAILED
+    assert row.completed_at is not None
+    assert fake.cancelled == [str(run.id)]
 
 
 async def test_adoption_fires_the_callback_exactly_once(
