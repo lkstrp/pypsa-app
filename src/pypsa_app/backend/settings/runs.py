@@ -108,6 +108,7 @@ class RunsSettings(BaseModel):
 
     max_duration: int = Field(
         default=259200,
+        ge=1,
         description=(
             "Maximum seconds a run may stay RUNNING before it is stopped and "
             "failed: the run's own supervisor stops it locally, the reconcile "

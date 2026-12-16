@@ -148,6 +148,7 @@ class InfraSettings(BaseModel):
 
     chart_cache_ttl: int = Field(
         default=86400,
+        ge=1,
         description=(
             "Time-to-live in seconds for the chart render Redis cache entries."
         ),
