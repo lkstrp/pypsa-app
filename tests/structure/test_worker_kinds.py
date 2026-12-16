@@ -91,7 +91,7 @@ def test_only_the_host_builds_a_worker(module_name: str) -> None:
 
 
 def test_build_worker_serves_the_task_capacity_kinds() -> None:
-    settings_override(worker_kinds="task")
+    settings_override(runs={"worker_kinds": "task"})
     worker = host.build_worker(
         Runtime(log=MemorySessionLog(), exec=None), nudge=MemoryJobNudge()
     )
@@ -131,7 +131,7 @@ def test_importing_the_child_leaves_the_agent_stack_unloaded() -> None:
 
 
 def test_build_worker_hands_its_factory_its_configuration() -> None:
-    settings_override(worker_kinds="task")
+    settings_override(runs={"worker_kinds": "task"})
     nudge = MemoryJobNudge()
     seen: list[dict[str, object]] = []
 
@@ -146,6 +146,6 @@ def test_build_worker_hands_its_factory_its_configuration() -> None:
     (kwargs,) = seen
     assert kwargs["kinds"] == frozenset({"task"})
     assert kwargs["caps"] == settings.worker_caps
-    assert kwargs["tick_interval"] == settings.run_sync_interval
+    assert kwargs["tick_interval"] == settings.runs.sync_interval
     assert kwargs["reconcile"] == settings.runs_enabled
     assert kwargs["nudge"] is nudge

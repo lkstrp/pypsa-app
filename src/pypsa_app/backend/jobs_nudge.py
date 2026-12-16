@@ -17,7 +17,7 @@ from typing import Any, Protocol
 
 from pypsa_app.backend.infrastructure import async_redis_client, redis_client
 from pypsa_app.backend.process_state import Holder
-from pypsa_app.backend.settings import JOB_KINDS, JobKind, Settings
+from pypsa_app.backend.settings import JOB_KINDS, InfraSettings, JobKind
 from pypsa_app.backend.settings import current as current_settings
 
 logger = logging.getLogger(__name__)
@@ -251,14 +251,14 @@ class RedisJobNudge:
         self._publisher.close()
 
 
-def build_job_nudge(settings: Settings) -> JobNudge:
+def build_job_nudge(settings: InfraSettings) -> JobNudge:
     """Redis when `redis_url` is set, memory otherwise."""
     if settings.redis_url:
         return RedisJobNudge(settings.redis_url)
     return MemoryJobNudge()
 
 
-nudge: Holder[JobNudge] = Holder(lambda: build_job_nudge(current_settings()))
+nudge: Holder[JobNudge] = Holder(lambda: build_job_nudge(current_settings().infra))
 
 
 def current() -> JobNudge:

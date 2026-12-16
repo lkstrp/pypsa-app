@@ -64,7 +64,7 @@ def test_write_tools_teach_no_code_cells() -> None:
 
 @pytest.fixture
 def project(engine_db: Session, tmp_path: Path) -> tuple[User, Project]:
-    settings_override(mode="server", data_dir=str(tmp_path))
+    settings_override(mode="server", app={"data_dir": str(tmp_path)})
     user = add_user(engine_db)
     return user, add_project(engine_db, user)
 

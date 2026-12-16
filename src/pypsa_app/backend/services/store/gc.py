@@ -79,12 +79,12 @@ def apply_retention(db: Session, now: datetime) -> RetentionResult:
     """Drop the snapshot versions no retention rule keeps, rows and index objects.
 
     Kept: each project's current version, pinned ones, the newest
-    ``store_retention_runs`` run versions per project and every other version
-    newer than ``store_retention_days``. A live run (one that may still commit)
+    ``store.retention_runs`` run versions per project and every other version
+    newer than ``store.retention_days``. A live run (one that may still commit)
     holds every version from the newest one created at or before its start, since
     that is the base it may commit against.
     """
-    cutoff = now - timedelta(days=settings.store_retention_days)
+    cutoff = now - timedelta(days=settings.store.retention_days)
     rows = db.execute(
         select(
             StoreSnapshot.id,
@@ -113,7 +113,7 @@ def apply_retention(db: Session, now: datetime) -> RetentionResult:
         keep = keep or version >= held.get(project_id, version + 1)
         if cause == SnapshotCause.RUN:
             run_seen[project_id] = run_seen.get(project_id, 0) + 1
-            keep = keep or run_seen[project_id] <= settings.store_retention_runs
+            keep = keep or run_seen[project_id] <= settings.store.retention_runs
         else:
             keep = keep or created_at >= cutoff
         if not keep:
@@ -185,7 +185,7 @@ def _delete_cache_pointer(db: Session, name: str) -> None:
 
 def apply_cache_cap(db: Session) -> CapResult:
     """Drop least recently used cache pointers until their bytes fit the cap."""
-    cap = settings.store_cache_cap_bytes
+    cap = settings.store.cache_cap_bytes
     if cap is None:
         return CapResult()
     used_at = func.coalesce(StorePointer.last_used_at, StorePointer.created_at)
@@ -257,10 +257,10 @@ def collect(db: Session, bucket: Bucket, now: datetime) -> CollectResult:
 
     A digest found unreachable gets a candidate row, its grace running from that
     pass. It is deleted only once the candidate is older than
-    ``store_gc_grace_seconds`` and so is its bucket object, and only if a fresh
+    ``store.gc_grace_seconds`` and so is its bucket object, and only if a fresh
     read of the mark still leaves it unreachable.
     """
-    grace = timedelta(seconds=settings.store_gc_grace_seconds)
+    grace = timedelta(seconds=settings.store.gc_grace_seconds)
     horizon = now - grace
     objects = {
         d: _naive_utc(o.last_modified)
@@ -369,7 +369,7 @@ def _delete_due(
     """
     if not due:
         return 0
-    horizon = now - timedelta(seconds=settings.store_gc_grace_seconds)
+    horizon = now - timedelta(seconds=settings.store.gc_grace_seconds)
     parts_named = _ChunkedParts(bucket)
     deleted = 0
     for digest in sorted(due):

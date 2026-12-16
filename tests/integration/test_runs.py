@@ -348,7 +348,7 @@ def test_second_run_on_the_same_project_stays_queued_until_the_first_frees_it(
     running (`slow_step`'s sleep, comfortably longer than the sampling window
     below). Run B, submitted on the *same* project while A is running, cannot
     take the lock. Sampled every 2s for 30s, spanning some thirty of the
-    stack's reconcile ticks (`RUN_SYNC_INTERVAL=1.0` in
+    stack's reconcile ticks (`PYPSA_APP_RUNS_SYNC_INTERVAL=1.0` in
     `compose/compose.test.yaml`), it must read QUEUED every time rather than
     the reconciler promoting it to RUNNING regardless or failing it outright.
     Cancelling A frees the lock, and B then runs the fixture workflow to

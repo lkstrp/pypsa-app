@@ -61,7 +61,7 @@ def test_wallet_is_created_with_balance_and_next_top_up(
     app: FastAPI, db: Session
 ) -> None:
     settings_override(
-        mode="server", billing_enabled=True, billing_default_monthly_credit=5
+        mode="server", billing={"enabled": True, "default_monthly_credit": 5}
     )
     user = add_user(db)
     authenticate_as(app, user)
@@ -79,7 +79,7 @@ def test_wallet_is_created_with_balance_and_next_top_up(
 
 
 def test_wallet_with_gating_off_is_currency_only(app: FastAPI, db: Session) -> None:
-    settings_override(mode="server", billing_enabled=False)
+    settings_override(mode="server", billing={"enabled": False})
     user = add_user(db)
     authenticate_as(app, user)
 
@@ -104,7 +104,7 @@ def test_wallet_in_local_mode_is_gating_off(app: FastAPI, db: Session) -> None:
 
 def test_usage_for_a_member(app: FastAPI, db: Session) -> None:
     settings_override(
-        mode="server", billing_llm_prices={"model-a": {"input": 1, "output": 1}}
+        mode="server", billing={"llm_prices": {"model-a": {"input": 1, "output": 1}}}
     )
     user = add_user(db)
     project = Project(name="Grid")

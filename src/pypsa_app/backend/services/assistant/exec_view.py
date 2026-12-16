@@ -20,11 +20,11 @@ def exec_payload() -> dict[str, Any] | None:
     if not settings.exec_active:
         return None
     return {
-        "python": settings.agent_exec_python,
-        "timeout": settings.agent_exec_timeout,
-        "output_cap": settings.agent_exec_output_cap,
+        "python": settings.agent.exec_python,
+        "timeout": settings.agent.exec_timeout,
+        "output_cap": settings.agent.exec_output_cap,
         "default_repo_url": default_workflow_url(),
-        "dryrun_timeout": settings.agent_dryrun_timeout,
+        "dryrun_timeout": settings.agent.dryrun_timeout,
     }
 
 

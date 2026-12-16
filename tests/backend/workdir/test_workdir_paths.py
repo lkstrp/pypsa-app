@@ -72,7 +72,7 @@ def test_project_dir_is_the_registered_path_when_set(engine_db, tmp_path) -> Non
 
 
 def test_explicit_projects_root_wins(engine_db, tmp_path: Path) -> None:
-    settings_override(projects_root=str(tmp_path / "proot"), mode="server")
+    settings_override(app={"projects_root": str(tmp_path / "proot")}, mode="server")
 
     assert settings.projects_path == tmp_path / "proot"
 

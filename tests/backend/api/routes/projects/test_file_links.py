@@ -84,8 +84,8 @@ def hubenv(
     """A server-mode hub with a bucket: `big.nc` is a dangling lazy link."""
     db, _user, project = store_env
     for _ in hub_bucket(monkeypatch):
-        settings_override(mode="server", store_lazy_min_bytes=100)
-        app.state.file_host_origin = current().file_host_url
+        settings_override(mode="server", store={"lazy_min_bytes": 100})
+        app.state.file_host_origin = current().store.file_host_url
         put_file(project, "results/big.nc", BIG)
         put_file(project, "results/small.csv", b"abc")
         hub.request_publish(db, project.id, cause="write")
@@ -432,7 +432,7 @@ def test_a_version_redirect_is_cacheable_to_the_end_of_the_window(
     hubenv, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _db, project, app = hubenv
-    half = current().file_link_download_ttl // 2
+    half = current().store.file_link_download_ttl // 2
     start = (int(NOW) // half + 1) * half
 
     first = _redirect_at(app, monkeypatch, project, start + 0.0, at="v1")
@@ -447,7 +447,7 @@ def test_the_inline_version_redirect_counts_to_its_own_window(
     hubenv, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _db, project, app = hubenv
-    half = current().file_link_inline_ttl // 2
+    half = current().store.file_link_inline_ttl // 2
     start = (int(NOW) // half + 1) * half
 
     res = _redirect_at(
@@ -552,7 +552,7 @@ async def test_two_mints_in_a_window_are_equal_and_the_next_window_differs(
 ) -> None:
     db, project, _app = local
     put_file(project, "a.txt")
-    ttl = current().file_link_inline_ttl
+    ttl = current().store.file_link_inline_ttl
     half = ttl // 2
     start = (int(NOW) // half + 1) * half
 
@@ -588,9 +588,9 @@ async def test_an_old_plus_new_keyring_verifies_both(local) -> None:
     put_file(project, "a.txt")
     old = FileHostKey(kid="old", secret=SecretStr("o" * 32))
     new = FileHostKey(kid="new", secret=SecretStr("n" * 32))
-    settings_override(file_host_keys=[old])
+    settings_override(store={"file_host_keys": [old]})
     before = await _mint(db, project, NOW)
-    settings_override(file_host_keys=[new, old])
+    settings_override(store={"file_host_keys": [new, old]})
     after = await _mint(db, project, NOW)
 
     ring = current().file_host_keyring
@@ -855,7 +855,7 @@ def test_a_folder_over_the_entry_limit_is_refused_per_item(local) -> None:
     _db, project, app = local
     for i in range(3):
         put_file(project, f"d/{i}.txt")
-    settings_override(file_link_zip_max_entries=2)
+    settings_override(store={"file_link_zip_max_entries": 2})
 
     res = one(app, project, path="d", **{"as": "zip"})
 
@@ -965,7 +965,7 @@ def test_a_current_zip_with_a_lazy_blob_gone_everywhere_is_blob_gone(hubenv) -> 
 
 def test_the_zip_manifest_outlives_its_url_at_ttl_1(local) -> None:
     _db, project, app = local
-    settings_override(file_link_download_ttl=1)
+    settings_override(store={"file_link_download_ttl": 1})
     put_file(project, "d/a.txt")
     # Wall time read after monotonic and unfloored, so a second boundary crossed
     # during the mint cannot make the URL look a whole second longer-lived.

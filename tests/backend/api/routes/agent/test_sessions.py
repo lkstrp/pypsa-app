@@ -449,7 +449,7 @@ def _message_spend(db: Session, message: AgentMessage, amount: int) -> None:
 
 
 def test_message_and_session_carry_cost_and_tokens(agent_client, db: Session) -> None:
-    settings_override(billing_exec_cpu_hour_rate=0.5)
+    settings_override(billing={"exec_cpu_hour_rate": 0.5})
     project = _add_project(db, _caller(db))
     session_id = _create_session(agent_client, str(project.id))
     first = _seed_reply(db, session_id, "assistant", "a", seconds=1)
@@ -487,7 +487,7 @@ def test_message_cost_is_null_unpriced_but_tokens_remain(
 
 
 def test_message_frame_carries_the_turn_cost(agent_client, db: Session) -> None:
-    settings_override(billing_exec_cpu_hour_rate=0.5)
+    settings_override(billing={"exec_cpu_hour_rate": 0.5})
     project = _add_project(db, _caller(db))
     session_id = _create_session(agent_client, str(project.id))
     reply = _seed_reply(db, session_id, "assistant", "a")
@@ -1037,7 +1037,9 @@ def _post_with_topic(agent_client, project: Project, topic: str | None):
 def test_a_session_created_with_a_topic_opens_a_study_with_the_card(
     agent_client, db: Session
 ) -> None:
-    settings_override(knowledge_dir=str(FIXTURE_TREE), default_model="alpha")
+    settings_override(
+        app={"knowledge_dir": str(FIXTURE_TREE), "default_model": "alpha"}
+    )
     project = _add_project(db, _caller(db))
 
     r = _post_with_topic(agent_client, project, "alpha")
@@ -1057,7 +1059,9 @@ def test_a_session_created_with_a_topic_opens_a_study_with_the_card(
 def test_a_general_topic_no_model_covers_still_opens_a_study(
     agent_client, db: Session
 ) -> None:
-    settings_override(knowledge_dir=str(FIXTURE_TREE), default_model="alpha")
+    settings_override(
+        app={"knowledge_dir": str(FIXTURE_TREE), "default_model": "alpha"}
+    )
     project = _add_project(db, _caller(db))
 
     r = _post_with_topic(agent_client, project, "beta")
@@ -1070,7 +1074,9 @@ def test_an_unknown_topic_is_422_and_persists_nothing(
     agent_client, db: Session
 ) -> None:
     topic = "nope"
-    settings_override(knowledge_dir=str(FIXTURE_TREE), default_model="alpha")
+    settings_override(
+        app={"knowledge_dir": str(FIXTURE_TREE), "default_model": "alpha"}
+    )
     project = _add_project(db, _caller(db))
 
     r = _post_with_topic(agent_client, project, topic)
@@ -1081,7 +1087,9 @@ def test_an_unknown_topic_is_422_and_persists_nothing(
 
 
 def test_a_session_without_a_topic_has_no_study(agent_client, db: Session) -> None:
-    settings_override(knowledge_dir=str(FIXTURE_TREE), default_model="alpha")
+    settings_override(
+        app={"knowledge_dir": str(FIXTURE_TREE), "default_model": "alpha"}
+    )
     project = _add_project(db, _caller(db))
 
     r = _post_with_topic(agent_client, project, None)
@@ -1111,7 +1119,9 @@ def test_a_blank_first_message_on_a_plain_session_is_422(
 def test_a_blank_first_message_on_a_topic_session_runs_the_blank_topic_prompt(
     agent_client, db: Session
 ) -> None:
-    settings_override(knowledge_dir=str(FIXTURE_TREE), default_model="alpha")
+    settings_override(
+        app={"knowledge_dir": str(FIXTURE_TREE), "default_model": "alpha"}
+    )
     project = _add_project(db, _caller(db))
     session_id = _post_with_topic(agent_client, project, "alpha").json()["id"]
 
@@ -1129,7 +1139,9 @@ def test_a_blank_first_message_on_a_topic_session_runs_the_blank_topic_prompt(
 def test_a_blank_second_message_on_a_topic_session_is_422(
     agent_client, db: Session
 ) -> None:
-    settings_override(knowledge_dir=str(FIXTURE_TREE), default_model="alpha")
+    settings_override(
+        app={"knowledge_dir": str(FIXTURE_TREE), "default_model": "alpha"}
+    )
     project = _add_project(db, _caller(db))
     session_id = _post_with_topic(agent_client, project, "alpha").json()["id"]
     assert _post_blank(agent_client, session_id).status_code == 200

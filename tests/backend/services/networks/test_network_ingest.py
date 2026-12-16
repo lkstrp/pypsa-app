@@ -224,7 +224,7 @@ def test_an_unsupported_extension_is_refused_before_anything_is_staged(
 def test_an_upload_over_the_limit_is_a_413_and_leaves_nothing_staged(
     app: FastAPI, db: Session
 ) -> None:
-    settings_override(mode="server", max_upload_size_mb=1)
+    settings_override(mode="server", networks={"max_upload_size_mb": 1})
     project = add_project(db, admin_user(db))
 
     res = TestClient(app).post(
@@ -400,7 +400,7 @@ def test_a_url_of_an_unsupported_type_is_refused(app: FastAPI, db: Session) -> N
 def test_a_remote_file_over_the_size_cap_lists_failed(
     app: FastAPI, db: Session
 ) -> None:
-    settings_override(mode="server", max_upload_size_mb=1)
+    settings_override(mode="server", networks={"max_upload_size_mb": 1})
     client = TestClient(app)
     project = add_project(db, admin_user(db))
     url = "https://example.com/big.nc"

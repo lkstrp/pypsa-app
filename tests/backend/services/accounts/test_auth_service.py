@@ -133,7 +133,7 @@ def test_setup_succeeds_when_only_the_system_user_exists(db: Session) -> None:
 
 
 def test_register_disabled_raises_403(db: Session) -> None:
-    settings_override(mode="server", auth_registration_enabled=False)
+    settings_override(mode="server", auth={"registration_enabled": False})
 
     with pytest.raises(ForbiddenError) as exc_info:
         auth_service.register(
@@ -151,9 +151,11 @@ def test_register_enabled_creates_a_pending_user_when_approval_is_on(
 ) -> None:
     settings_override(
         mode="server",
-        auth_registration_enabled=True,
-        auth_registration_verify_email=False,
-        auth_registration_approval=True,
+        auth={
+            "registration_enabled": True,
+            "registration_verify_email": False,
+            "registration_approval": True,
+        },
     )
 
     result = auth_service.register(
@@ -172,9 +174,11 @@ def test_register_enabled_creates_a_pending_user_when_approval_is_on(
 def test_register_creates_an_active_user_when_approval_is_off(db: Session) -> None:
     settings_override(
         mode="server",
-        auth_registration_enabled=True,
-        auth_registration_verify_email=False,
-        auth_registration_approval=False,
+        auth={
+            "registration_enabled": True,
+            "registration_verify_email": False,
+            "registration_approval": False,
+        },
     )
 
     result = auth_service.register(
@@ -191,8 +195,7 @@ def test_register_creates_an_active_user_when_approval_is_off(db: Session) -> No
 def test_register_duplicate_username_is_409(db: Session) -> None:
     settings_override(
         mode="server",
-        auth_registration_enabled=True,
-        auth_registration_verify_email=False,
+        auth={"registration_enabled": True, "registration_verify_email": False},
     )
     _seed_user(db, "taken", email="taken@example.com")
 
@@ -210,8 +213,7 @@ def test_register_duplicate_username_is_409(db: Session) -> None:
 def test_register_duplicate_email_is_409(db: Session) -> None:
     settings_override(
         mode="server",
-        auth_registration_enabled=True,
-        auth_registration_verify_email=False,
+        auth={"registration_enabled": True, "registration_verify_email": False},
     )
     _seed_user(db, "taken", email="dup@example.com")
 
@@ -229,8 +231,7 @@ def test_register_duplicate_email_is_409(db: Session) -> None:
 def test_register_returns_admin_emails_string_only(db: Session) -> None:
     settings_override(
         mode="server",
-        auth_registration_enabled=True,
-        auth_registration_verify_email=False,
+        auth={"registration_enabled": True, "registration_verify_email": False},
     )
     _seed_user(db, "boss", role=UserRole.ADMIN, email="boss@example.com")
     _seed_user(db, "mute-admin", role=UserRole.ADMIN, email=None)
@@ -249,8 +250,7 @@ def test_register_with_no_admin_emails_is_empty(db: Session) -> None:
     """The seeded system admin has no email, so no admins have one here."""
     settings_override(
         mode="server",
-        auth_registration_enabled=True,
-        auth_registration_verify_email=False,
+        auth={"registration_enabled": True, "registration_verify_email": False},
     )
 
     result = auth_service.register(
@@ -266,8 +266,7 @@ def test_register_with_no_admin_emails_is_empty(db: Session) -> None:
 def test_register_mixed_case_email_collides_with_lowercase_user(db: Session) -> None:
     settings_override(
         mode="server",
-        auth_registration_enabled=True,
-        auth_registration_verify_email=False,
+        auth={"registration_enabled": True, "registration_verify_email": False},
     )
     _seed_user(db, "taken", email="bob@x.org")
 
@@ -286,11 +285,13 @@ def test_register_mixed_case_email_collides_with_lowercase_user(db: Session) -> 
 def _verifying(*, approval: bool = True) -> None:
     settings_override(
         mode="server",
-        auth_registration_enabled=True,
-        auth_registration_verify_email=True,
-        auth_registration_approval=approval,
-        smtp_host="smtp.test",
-        base_url="http://app.test",
+        auth={
+            "registration_enabled": True,
+            "registration_verify_email": True,
+            "registration_approval": approval,
+            "smtp_host": "smtp.test",
+        },
+        app={"base_url": "http://app.test"},
     )
 
 
@@ -336,7 +337,7 @@ def test_register_with_verification_writes_a_pending_row_and_no_user(
 
 def test_register_with_verification_but_no_smtp_is_refused(db: Session) -> None:
     _verifying()
-    settings_override(smtp_host=None)
+    settings_override(auth={"smtp_host": None})
 
     with pytest.raises(UnavailableError):
         _signup(db)

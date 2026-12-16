@@ -321,7 +321,7 @@ class TestLoginFlows:
 
     @pytest.fixture
     def settings_overrides(self) -> dict[str, object]:
-        return {"mode": "server", "base_url": "http://localhost"}
+        return {"mode": "server", "app": {"base_url": "http://localhost"}}
 
     def test_created_user_can_log_in(self, auth_app: FastAPI) -> None:
         client = TestClient(auth_app)
@@ -516,7 +516,7 @@ def test_user_list_carries_no_permissions_key(app: FastAPI) -> None:
 def test_reading_a_wallet_creates_it_with_the_default_credit(
     app: FastAPI, db: Session
 ) -> None:
-    settings_override(mode="server", billing_default_monthly_credit=5)
+    settings_override(mode="server", billing={"default_monthly_credit": 5})
     target = add_user(db)
 
     res = TestClient(app).get(f"/admin/users/{target.id}/wallet")
@@ -528,14 +528,14 @@ def test_reading_a_wallet_creates_it_with_the_default_credit(
         "balance": 5_000_000,
         "monthly_credit": 5_000_000,
         "hard_limit": True,
-        "currency": current().billing_currency,
+        "currency": current().billing.currency,
     }
 
 
 def test_patching_a_wallet_sets_and_clears_credit_and_flips_the_limit(
     app: FastAPI, db: Session
 ) -> None:
-    settings_override(mode="server", billing_default_monthly_credit=None)
+    settings_override(mode="server", billing={"default_monthly_credit": None})
     target = add_user(db)
     client = TestClient(app)
     url = f"/admin/users/{target.id}/wallet"
@@ -555,7 +555,7 @@ def test_patching_a_wallet_sets_and_clears_credit_and_flips_the_limit(
 
 
 def test_a_grant_raises_the_balance(app: FastAPI, db: Session) -> None:
-    settings_override(mode="server", billing_default_monthly_credit=None)
+    settings_override(mode="server", billing={"default_monthly_credit": None})
     target = add_user(db)
 
     res = TestClient(app).post(
@@ -594,7 +594,7 @@ def test_a_grant_over_the_cap_is_refused(
 def test_a_monthly_credit_over_the_cap_is_refused(
     app: FastAPI, db: Session, credit: int
 ) -> None:
-    settings_override(mode="server", billing_default_monthly_credit=None)
+    settings_override(mode="server", billing={"default_monthly_credit": None})
     target = add_user(db)
 
     res = TestClient(app, raise_server_exceptions=False).patch(
@@ -605,7 +605,7 @@ def test_a_monthly_credit_over_the_cap_is_refused(
 
 
 def test_two_grants_at_the_cap_sum_without_overflow(app: FastAPI, db: Session) -> None:
-    settings_override(mode="server", billing_default_monthly_credit=None)
+    settings_override(mode="server", billing={"default_monthly_credit": None})
     target = add_user(db)
     client = TestClient(app, raise_server_exceptions=False)
     url = f"/admin/users/{target.id}/wallet/grants"
@@ -651,7 +651,7 @@ def _ledger(
 
 def test_admin_usage_totals_daily_and_per_user_rows(app: FastAPI, db: Session) -> None:
     settings_override(
-        mode="server", billing_llm_prices={"model-a": {"input": 1, "output": 1}}
+        mode="server", billing={"llm_prices": {"model-a": {"input": 1, "output": 1}}}
     )
     big = _named(db, "big")
     small = _named(db, "small")
@@ -689,7 +689,7 @@ def test_admin_usage_totals_daily_and_per_user_rows(app: FastAPI, db: Session) -
 def test_users_list_carries_balances_when_gating_is_on(
     app: FastAPI, db: Session
 ) -> None:
-    settings_override(mode="server", billing_enabled=True)
+    settings_override(mode="server", billing={"enabled": True})
     target = _named(db, "funded")
     _ledger(db, target, 900, kind=LedgerKind.GRANT, meter=None)
     _ledger(db, target, -400)
@@ -703,7 +703,7 @@ def test_users_list_carries_balances_when_gating_is_on(
 def test_users_list_balance_is_null_when_gating_is_off(
     app: FastAPI, db: Session
 ) -> None:
-    settings_override(mode="server", billing_enabled=False)
+    settings_override(mode="server", billing={"enabled": False})
     add_user(db)
 
     data = TestClient(app).get("/admin/users").json()["data"]

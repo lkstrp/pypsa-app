@@ -1,0 +1,230 @@
+"""Infrastructure: logging, telemetry, database, Redis and rate limits."""
+
+from typing import Literal, Self
+
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, model_validator
+
+from pypsa_app.backend.settings.common import (
+    DERIVED_DATABASE_URL,
+    env_var,
+)
+
+
+class InfraSettings(BaseModel):
+    """Infrastructure: logging, telemetry, database, Redis and rate limits."""
+
+    model_config = ConfigDict(frozen=True, extra="ignore")
+
+    log_format: Literal["text", "json"] | None = Field(
+        default=None,
+        description=(
+            "Log line format. Defaults to json in server mode, text in local mode."
+        ),
+        json_schema_extra={
+            "scope": "both",
+            "editable": "boot",
+            "category": "Observability",
+        },
+    )
+
+    sentry_dsn: str | None = Field(
+        default=None,
+        description="Sentry DSN. Unset disables error tracking entirely.",
+        json_schema_extra={
+            "scope": "server",
+            "editable": "boot",
+            "category": "Observability",
+        },
+    )
+
+    sentry_environment: str = Field(
+        default="production",
+        description="Sentry environment tag.",
+        json_schema_extra={
+            "scope": "server",
+            "editable": "boot",
+            "category": "Observability",
+        },
+    )
+
+    telemetry_level: Literal["off", "metadata", "content"] = Field(
+        default="off",
+        description=(
+            "What assistant tracing exports. off exports nothing, whatever the "
+            "OTEL endpoint says. metadata exports span names, timings, token "
+            "counts, tool names and salted user and project hashes, no prompt, "
+            "tool argument, tool result or message content. content also exports "
+            "that content, for an instance whose users have been told. "
+            "Any level other than off needs PYPSA_APP_INFRA_TELEMETRY_SALT."
+        ),
+        json_schema_extra={
+            "scope": "both",
+            "editable": "boot",
+            "category": "Observability",
+        },
+    )
+
+    telemetry_salt: SecretStr | None = Field(
+        default=None,
+        description=(
+            "Per-instance secret that keys the user and project id hashes in "
+            "exported traces. Required when PYPSA_APP_INFRA_TELEMETRY_LEVEL is "
+            "not off."
+        ),
+        json_schema_extra={
+            "secret": True,
+            "scope": "both",
+            "editable": "boot",
+            "category": "Observability",
+        },
+    )
+
+    feedback_sink: str | None = Field(
+        default=None,
+        description=(
+            "URL of the console feedback route the Send feedback dialog relays "
+            "to. Local mode defaults to the public feedback endpoint; server "
+            "mode has no default. Empty turns feedback off."
+        ),
+        json_schema_extra={
+            "scope": "both",
+            "editable": "boot",
+            "category": "Observability",
+        },
+    )
+
+    feedback_sink_token: SecretStr | None = Field(
+        default=None,
+        description=(
+            "Bearer token sent to the feedback sink. Falls back to the "
+            "Authorization entry of OTEL_EXPORTER_OTLP_HEADERS when "
+            "PYPSA_APP_INFRA_FEEDBACK_SINK is set explicitly."
+        ),
+        json_schema_extra={
+            "secret": True,
+            "scope": "both",
+            "editable": "boot",
+            "category": "Observability",
+        },
+    )
+
+    database_url: str = Field(
+        default=DERIVED_DATABASE_URL,
+        description=(
+            "Database URL (SQLite and PostgreSQL are supported). "
+            "Defaults to a SQLite file inside data_dir."
+        ),
+        json_schema_extra={
+            "scope": "server",
+            "editable": "boot",
+            "category": "Database",
+        },
+    )
+
+    db_reset_on_drift: bool = Field(
+        default=False,
+        description=(
+            "On boot, drop and recreate the schema instead of refusing when the "
+            "database is stamped with an unknown revision or its schema still "
+            "differs from this build after the upgrade. For disposable stacks "
+            "(dev.pypsa.org) only, never production data."
+        ),
+        json_schema_extra={
+            "scope": "server",
+            "editable": "boot",
+            "category": "Database",
+        },
+    )
+
+    redis_url: str | None = Field(
+        default=None,
+        description="Redis connection URL for caching (optional)",
+        json_schema_extra={
+            "scope": "server",
+            "editable": "restart",
+            "category": "Redis",
+        },
+    )
+
+    chart_cache_ttl: int = Field(
+        default=86400,
+        ge=1,
+        description=(
+            "Time-to-live in seconds for the chart render Redis cache entries."
+        ),
+        json_schema_extra={
+            "scope": "server",
+            "editable": "live",
+            "category": "Redis",
+            "depends_on": "infra.redis_url",
+        },
+    )
+
+    ratelimit_enabled: bool = Field(
+        default=True,
+        description="Enable per route rate limiting.",
+        json_schema_extra={
+            "scope": "server",
+            "editable": "restart",
+            "category": "Rate limiting",
+        },
+    )
+
+    ratelimit_default: str = Field(
+        default="120/minute",
+        description="Default per key rate limit applied to all routes",
+        json_schema_extra={
+            "scope": "server",
+            "editable": "restart",
+            "category": "Rate limiting",
+        },
+    )
+
+    ratelimit_login: str = Field(
+        default="5/minute;20/hour",
+        description="Rate limit for the auth routes (setup, register, login).",
+        json_schema_extra={
+            "scope": "server",
+            "editable": "restart",
+            "category": "Rate limiting",
+        },
+    )
+
+    ratelimit_expensive: str = Field(
+        default="60/minute;600/hour",
+        description=(
+            "Rate limit for the app's expensive synchronous routes "
+            "(network export, statistics and chart renders)."
+        ),
+        json_schema_extra={
+            "scope": "server",
+            "editable": "restart",
+            "category": "Rate limiting",
+        },
+    )
+
+    trust_cloudflare_ip: bool = Field(
+        default=False,
+        description=(
+            "Trust the CF-Connecting-IP header as the client IP for rate limiting. "
+            "Only enable when the app sits behind a Cloudflare tunnel."
+        ),
+        json_schema_extra={
+            "scope": "server",
+            "editable": "live",
+            "category": "Rate limiting",
+        },
+    )
+
+    @model_validator(mode="after")
+    def check_telemetry_salt(self) -> Self:
+        salt = self.telemetry_salt
+        if self.telemetry_level != "off" and (
+            salt is None or not salt.get_secret_value()
+        ):
+            msg = (
+                f"{env_var('infra.telemetry_level')} other than off requires "
+                f"{env_var('infra.telemetry_salt')} to be set"
+            )
+            raise ValueError(msg)
+        return self

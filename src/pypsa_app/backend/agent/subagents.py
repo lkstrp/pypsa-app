@@ -192,7 +192,7 @@ def dump_output(output: object) -> Any:
 def _child_model(name: str, parent: AbstractModel, config: ModelConfig) -> Model:
     """The model `name` runs on: its configured id on the turn's connection, else
     the parent's."""
-    if model_id := settings.agent_subagent_models.get(name):
+    if model_id := settings.agent.subagent_models.get(name):
         return model_seam.build_model(config.model_copy(update={"model": model_id}))
     if isinstance(parent, Model):
         return parent
@@ -426,10 +426,13 @@ def verify_subagent_models(
     Raises `TreeError` otherwise.
     """
     if unknown := sorted(set(models) - set(registry)):
-        msg = f"AGENT_SUBAGENT_MODELS names unknown subagent(s): {unknown}"
+        msg = f"PYPSA_APP_AGENT_SUBAGENT_MODELS names unknown subagent(s): {unknown}"
         raise TreeError(msg)
     if outside := sorted(
         f"{name}={model}" for name, model in models.items() if model not in allowed
     ):
-        msg = f"AGENT_SUBAGENT_MODELS uses model(s) outside the catalogue: {outside}"
+        msg = (
+            "PYPSA_APP_AGENT_SUBAGENT_MODELS uses model(s) outside the catalogue: "
+            f"{outside}"
+        )
         raise TreeError(msg)

@@ -75,17 +75,17 @@ in-loop task in the worker itself):
 
 | Kind | Lease | Carrier | Cap |
 |---|---|---|---|
-| `run` | 60 s | child | `WORKER_RUNS` |
+| `run` | 60 s | child | `PYPSA_APP_RUNS_WORKER_RUNS` |
 | `clone` | 60 s | child | rides under `task` |
 | `settle` | 60 s | child | rides under `task` |
 | `reconcile` | 60 s | child | rides under `task` |
-| `turn` | 30 s | in-loop | `WORKER_TURNS` |
+| `turn` | 30 s | in-loop | `PYPSA_APP_RUNS_WORKER_TURNS` |
 | `delivery` | 30 s | in-loop | rides under `turn` |
 
 `settle` is a worker child that a terminal `transition()` on a bundle run enqueues; it writes the
 verdict columns of the run's `StudyRun` row. `delivery` is an in-loop job beside `turn`, one per session with an
 undelivered monitor wake; its body opens one `event` message and queues the reply turn. Only
-`WORKER_KINDS` capacities (`run`, `task`, `turn`) are configurable; `task` is a
+`PYPSA_APP_RUNS_WORKER_KINDS` capacities (`run`, `task`, `turn`) are configurable; `task` is a
 capacity, not a job kind, and the kinds riding under a capacity are claimed whenever it is.
 
 The periodic tick (`worker/tick.py`) runs three phases in order, each isolated so one failure never
@@ -117,7 +117,7 @@ The integration stack has a Garage (`compose/garage/`) with a one-shot `garage-i
 admin API. `tests/integration/test_snapshots.py` covers rebuild after a wipe, a warm no-op run and a
 bucket outage (`compose_stop("garage")`, `published: false`, 409 `publish_pending`, then recovery).
 
-The dev Garage's `STORE_BUCKET_*` values live in `compose/dev.env`, not `compose/.env`, so the
+The dev Garage's `PYPSA_APP_STORE_BUCKET_*` values live in `compose/dev.env`, not `compose/.env`, so the
 production `compose.yaml` still refuses to start without an operator bucket. The Makefile's
 `COMPOSE` and `COMPOSE_STACK` pass `--env-file compose/.env --env-file compose/dev.env`; a direct
 `docker compose` on the dev or test files needs the same two flags.
@@ -189,9 +189,9 @@ A cancel request sets `cancel_requested` on the run's open job row, which the ru
 every monitor tick and during the busy poll; the UI shows the run as "cancelling" until the job
 settles it CANCELLED. A worker that dies mid-run stops renewing, its lease expires, and another
 worker claims the job and resumes at `monitor`. The reconcile sweep
-(`services/runs/reconcile.py`) is the only reconcile rule left: it fails a QUEUED run older than `RUN_MAX_QUEUE_AGE` while no live worker serves runs, and
-enforces `RUN_MAX_DURATION` (in local mode the run's own supervisor stops the process at the deadline, then the sweep fails it), writing `status_reason` on the forced
-terminal it produces. The worker's tick calls it every `run_sync_interval`, and its health
+(`services/runs/reconcile.py`) is the only reconcile rule left: it fails a QUEUED run older than `PYPSA_APP_RUNS_MAX_QUEUE_AGE` while no live worker serves runs, and
+enforces `PYPSA_APP_RUNS_MAX_DURATION` (in local mode the run's own supervisor stops the process at the deadline, then the sweep fails it), writing `status_reason` on the forced
+terminal it produces. The worker's tick calls it every `runs.sync_interval`, and its health
 (consecutive-failure escalation) lives on `app.state.tick_health`.
 
 Every status change of an existing run row goes through `transition()` in

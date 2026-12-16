@@ -23,7 +23,7 @@ def endpoint(fakellm_endpoint: FakeEndpoint) -> FakeEndpoint:
 @pytest.fixture
 def local_app(tmp_path):
     """A local-mode app on a fresh SQLite database, migrations applied."""
-    settings_override(mode="local", data_dir=str(tmp_path))
+    settings_override(mode="local", app={"data_dir": str(tmp_path)})
     with TestClient(
         create_app(worker_factory=IdleWorker), base_url=LOCAL_BASE_URL
     ) as client:
@@ -32,9 +32,9 @@ def local_app(tmp_path):
 
 @pytest.fixture
 def settings_overrides(endpoint: FakeEndpoint) -> dict[str, object]:
-    """Server mode with AGENT_LLM_BASE_URL set in the environment (a keyless local
+    """Server mode with the LLM base URL set in the environment (a keyless local
     endpoint), so a connection resolves with no saved override."""
-    return {"mode": "server", "agent_llm_base_url": endpoint.url}
+    return {"mode": "server", "agent": {"llm_base_url": endpoint.url}}
 
 
 @pytest.fixture

@@ -25,11 +25,11 @@ from pypsa_app.backend.settings import field_source, settings
 
 
 def _resolved_base_url() -> str:
-    return settings.agent_llm_base_url
+    return settings.agent.llm_base_url
 
 
 def _resolved_api_key() -> str | None:
-    return settings.agent_llm_api_key
+    return settings.agent.llm_api_key
 
 
 def resolve_connection(db: Session) -> Connection | None:  # noqa: ARG001
@@ -39,7 +39,7 @@ def resolve_connection(db: Session) -> Connection | None:  # noqa: ARG001
     endpoint), counts as configured.
     """
     api_key = _resolved_api_key()
-    if api_key is None and field_source("agent_llm_base_url") == "default":
+    if api_key is None and field_source("agent.llm_base_url") == "default":
         return None
     return Connection(base_url=_resolved_base_url(), api_key=api_key)
 
@@ -61,8 +61,8 @@ def save_connection(db: Session, updates: dict[str, str | None], *, actor: str) 
     """
     edits: dict[str, str | None] = {}
     for field, name in (
-        ("base_url", "agent_llm_base_url"),
-        ("api_key", "agent_llm_api_key"),
+        ("base_url", "agent.llm_base_url"),
+        ("api_key", "agent.llm_api_key"),
     ):
         if field in updates:
             value = updates[field]

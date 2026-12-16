@@ -98,7 +98,7 @@ def _spend(db: Session, run: Run, amount: int) -> None:
 
 
 def test_run_cost_on_detail_and_list(app: FastAPI, db: Session) -> None:
-    settings_override(billing_exec_cpu_hour_rate=0.5)
+    settings_override(billing={"exec_cpu_hour_rate": 0.5})
     project = add_project(db, admin_user(db))
     run = add_run(db, project)
     free = add_run(db, project)

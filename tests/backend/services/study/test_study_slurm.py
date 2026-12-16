@@ -50,8 +50,7 @@ def settings_overrides() -> dict[str, object]:
     """Local mode, so outputs come home over the ssh courier, not the bucket."""
     return {
         "mode": "local",
-        "knowledge_dir": str(FIXTURE_TREE),
-        "default_model": "alpha",
+        "app": {"knowledge_dir": str(FIXTURE_TREE), "default_model": "alpha"},
     }
 
 

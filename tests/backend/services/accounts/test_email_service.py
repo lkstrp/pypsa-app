@@ -19,13 +19,15 @@ def smtp_config() -> None:
     """Enable SMTP with a plain host so the SMTP (non-SSL) path is taken."""
     settings_override(
         mode="server",
-        smtp_host="smtp.test",
-        smtp_port=587,
-        smtp_username=None,
-        smtp_password=None,
-        smtp_use_tls=False,
-        smtp_from_address="noreply@test.local",
-        base_url="http://app.test",
+        auth={
+            "smtp_host": "smtp.test",
+            "smtp_port": 587,
+            "smtp_username": None,
+            "smtp_password": None,
+            "smtp_use_tls": False,
+            "smtp_from_address": "noreply@test.local",
+        },
+        app={"base_url": "http://app.test"},
     )
 
 
@@ -74,11 +76,13 @@ def test_pending_notification_reaches_every_admin(
 def test_ssl_port_uses_smtp_ssl(monkeypatch: pytest.MonkeyPatch) -> None:
     settings_override(
         mode="server",
-        smtp_host="smtp.test",
-        smtp_port=465,
-        smtp_username=None,
-        smtp_password=None,
-        base_url="http://app.test",
+        auth={
+            "smtp_host": "smtp.test",
+            "smtp_port": 465,
+            "smtp_username": None,
+            "smtp_password": None,
+        },
+        app={"base_url": "http://app.test"},
     )
     ssl_cls = MagicMock()
     plain_cls = MagicMock()
@@ -96,12 +100,14 @@ def test_login_used_when_credentials_present(
 ) -> None:
     settings_override(
         mode="server",
-        smtp_host="smtp.test",
-        smtp_port=587,
-        smtp_use_tls=True,
-        smtp_username="user",
-        smtp_password="secret",
-        base_url="http://app.test",
+        auth={
+            "smtp_host": "smtp.test",
+            "smtp_port": 587,
+            "smtp_use_tls": True,
+            "smtp_username": "user",
+            "smtp_password": "secret",
+        },
+        app={"base_url": "http://app.test"},
     )
     smtp_cls = MagicMock()
     monkeypatch.setattr(email_module.smtplib, "SMTP", smtp_cls)
@@ -118,7 +124,7 @@ def test_login_used_when_credentials_present(
 
 def test_disabled_smtp_is_a_noop(monkeypatch: pytest.MonkeyPatch) -> None:
     """No smtp_host means SMTP is off, so nothing is sent and False returns."""
-    settings_override(mode="server", smtp_host=None)
+    settings_override(mode="server", auth={"smtp_host": None})
     smtp_cls = MagicMock()
     monkeypatch.setattr(email_module.smtplib, "SMTP", smtp_cls)
 

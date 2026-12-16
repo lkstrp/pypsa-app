@@ -205,7 +205,7 @@ def test_admin_reading_an_instance_visible_project_is_audited_when_sharing_is_of
     admin's GET is a genuine override, not a plain read of an open project."""
     project = add_project(db, add_user(db), instance_visible=True, name="open")
     authenticate_as(app, admin_user(db))
-    settings_override(mode="server", sharing_instance_visible_enabled=False)
+    settings_override(mode="server", auth={"sharing_instance_visible_enabled": False})
 
     with caplog.at_level(logging.INFO, logger=AUDIT_LOGGER):
         res = TestClient(app).get(f"/projects/{project.id}")
@@ -245,7 +245,7 @@ def test_instance_visible_project_is_404_to_a_stranger_when_the_setting_is_off(
 
     assert client.get(f"/projects/{project.id}").status_code == 200
 
-    settings_override(mode="server", sharing_instance_visible_enabled=False)
+    settings_override(mode="server", auth={"sharing_instance_visible_enabled": False})
 
     assert client.get(f"/projects/{project.id}").status_code == 404
 
@@ -258,7 +258,7 @@ def test_list_omits_an_instance_visible_project_when_the_setting_is_off(
     caller = add_user(db)
     add_project(db, caller, name="mine")
     authenticate_as(app, caller)
-    settings_override(mode="server", sharing_instance_visible_enabled=False)
+    settings_override(mode="server", auth={"sharing_instance_visible_enabled": False})
 
     res = TestClient(app).get("/projects/")
 
@@ -272,7 +272,7 @@ def test_patch_setting_instance_visible_is_422_when_disabled_description_still_w
     owner = add_user(db)
     project = add_project(db, owner)
     authenticate_as(app, owner)
-    settings_override(mode="server", sharing_instance_visible_enabled=False)
+    settings_override(mode="server", auth={"sharing_instance_visible_enabled": False})
     client = TestClient(app)
 
     turned_on = client.patch(f"/projects/{project.id}", json={"instance_visible": True})
@@ -294,7 +294,7 @@ def test_response_reports_instance_visible_false_when_disabled_even_if_the_row_i
 ) -> None:
     owner = admin_user(db)
     project = add_project(db, owner, instance_visible=True)
-    settings_override(mode="server", sharing_instance_visible_enabled=False)
+    settings_override(mode="server", auth={"sharing_instance_visible_enabled": False})
 
     res = TestClient(app).get(f"/projects/{project.id}")
 

@@ -47,7 +47,7 @@ from tests.support.fakes.fakellm_endpoint import FakeEndpoint
 from tests.support.fakes.redis import FakeRedis
 from tests.support.fakes.session_store import FakeSessionStore
 from tests.support.git import mark_checkout
-from tests.support.settings import settings_override
+from tests.support.settings import merged, settings_override
 from tests.support.study import add_backend
 from tests.support.users import add_project, add_user, admin_user
 from tests.support.workdir import materialize
@@ -206,21 +206,23 @@ def install_engine(
     if leg == "sqlite":
         # Local mode derives the database URL from data_dir and rejects an explicit one.
         if overrides.get("mode") == "server":
-            overrides.setdefault("database_url", f"sqlite:///{tmp_path}/pypsa-app.db")
-        settings_override(data_dir=str(tmp_path), **overrides)
-        url = settings_module.current().database_url
+            overrides = merged(
+                {"infra": {"database_url": f"sqlite:///{tmp_path}/pypsa-app.db"}},
+                overrides,
+            )
+        settings_override(**merged({"app": {"data_dir": str(tmp_path)}}, overrides))
+        url = settings_module.current().infra.database_url
     else:
         if overrides.get("mode") == "local":
             pytest.skip("local mode has no postgres leg")
         assert postgres_url, "the postgres leg needs the worker's database URL"
         url = postgres_url
-        rest = {
-            key: value
-            for key, value in overrides.items()
-            if key not in ("mode", "database_url")
-        }
-        rest.setdefault("data_dir", str(tmp_path))
-        settings_override(mode="server", database_url=url, **rest)
+        rest = merged(
+            {"app": {"data_dir": str(tmp_path)}},
+            {key: value for key, value in overrides.items() if key != "mode"},
+            {"infra": {"database_url": url}},
+        )
+        settings_override(mode="server", **rest)
 
     engine = build_engine(url)
 
@@ -251,7 +253,7 @@ def db_engine(
     url = request.getfixturevalue("postgres_worker_url")
     with s3.store_bucket() as bucket:
         overrides = (
-            {**settings_overrides, **s3.settings_for(bucket)}
+            merged(settings_overrides, s3.settings_for(bucket))
             if s3.is_real()
             else settings_overrides
         )

@@ -38,14 +38,14 @@ def _auth_capabilities(db: Session) -> AuthCapabilities:
     pw_login_enabled = password_login_enabled()
     return AuthCapabilities(
         enabled=True,
-        registration_enabled=settings.auth_registration_enabled,
-        registration_approval=settings.auth_registration_approval,
-        registration_verify_email=settings.auth_registration_verify_email,
+        registration_enabled=settings.auth.registration_enabled,
+        registration_approval=settings.auth.registration_approval,
+        registration_verify_email=settings.auth.registration_verify_email,
         # An OIDC-only instance skips /setup, unless password login is on with no users.
         setup_required=pw_login_enabled and not login_capable_user_exists(db),
         password_login_enabled=pw_login_enabled,
         oidc_enabled=settings.oidc_enabled,
-        oidc_provider_name=settings.oidc_provider_name
+        oidc_provider_name=settings.auth.oidc_provider_name
         if settings.oidc_enabled
         else None,
     )
@@ -56,8 +56,8 @@ def _sharing_capabilities() -> SharingCapabilities:
     if not settings.auth_enabled:
         return SharingCapabilities(instance_visible=False, member_lookup=False)
     return SharingCapabilities(
-        instance_visible=settings.sharing_instance_visible_enabled,
-        member_lookup=settings.sharing_member_lookup_enabled,
+        instance_visible=settings.auth.sharing_instance_visible_enabled,
+        member_lookup=settings.auth.sharing_member_lookup_enabled,
     )
 
 
@@ -81,7 +81,7 @@ def version_response(db: Session, user: User | None = None) -> VersionResponse:
         version=__version__,
         pypsa_version=pypsa.__version__,
         mode=settings.mode,
-        currency=current().billing_currency,
+        currency=current().billing.currency,
         auth_enabled=settings.auth_enabled,
         runs_enabled=settings.runs_enabled,
         agent=agent.state,
@@ -93,7 +93,7 @@ def version_response(db: Session, user: User | None = None) -> VersionResponse:
         model_management=surface,
         instance_settings=surface,
         pixi_available=not in_process_pixi_missing(settings),
-        billing=settings.billing_enabled,
-        map_style_url=settings.map_style_url,
-        map_style_url_dark=settings.map_style_url_dark,
+        billing=settings.billing.enabled,
+        map_style_url=settings.app.map_style_url,
+        map_style_url_dark=settings.app.map_style_url_dark,
     )

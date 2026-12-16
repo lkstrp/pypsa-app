@@ -72,7 +72,7 @@ def effective_role(
     explicit membership row wins over the admin bypass, and absent both,
     ``instance_visible`` grants everyone a viewer role, but only while
     ``instance_visible_enabled`` (the caller's
-    ``settings.sharing_instance_visible_enabled`` read) is true.
+    ``settings.auth.sharing_instance_visible_enabled`` read) is true.
     """
     role = membership_role(user, project)
     if role is not None:

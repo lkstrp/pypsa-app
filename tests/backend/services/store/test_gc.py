@@ -77,10 +77,12 @@ def bkt() -> Iterator[Bucket]:
 def _settings() -> None:
     settings_override(
         mode="server",
-        store_gc_grace_seconds=GRACE,
-        store_retention_runs=2,
-        store_retention_days=10,
-        store_cache_cap_bytes=None,
+        store={
+            "gc_grace_seconds": GRACE,
+            "retention_runs": 2,
+            "retention_days": 10,
+            "cache_cap_bytes": None,
+        },
     )
 
 
@@ -376,7 +378,7 @@ def test_a_blob_reported_present_to_a_run_is_kept_until_its_commit(
 def test_a_part_already_present_is_kept_until_completion(
     db: Session, bkt: Bucket
 ) -> None:
-    settings_override(store_part_size=8)
+    settings_override(store={"part_size": 8})
     project = _project(db)
     run = _run(db, project)
     p1 = _blob(bkt, b"part-one")
@@ -395,7 +397,7 @@ def test_a_part_already_present_is_kept_until_completion(
 
 def test_a_part_stored_only_as_chunks_gets_a_put_url(db: Session, bkt: Bucket) -> None:
     # Chunked at part size 2, then the setting grows to 4 and the blob is a part.
-    settings_override(store_part_size=4)
+    settings_override(store={"part_size": 4})
     run = _run(db, _project(db))
     a = _blob(bkt, b"ab")
     b = _blob(bkt, b"c")
@@ -440,7 +442,7 @@ def test_presigning_a_new_blob_heads_it_once(
 def test_part_urls_do_not_head_the_parent_blob(
     db: Session, bkt: Bucket, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    settings_override(store_part_size=8)
+    settings_override(store={"part_size": 8})
     run = _run(db, _project(db))
     p1 = _blob(bkt, b"part-one")
     whole = hashlib.sha256(b"part-onepart-two").hexdigest()
@@ -587,7 +589,7 @@ def test_retention_anchors_on_creation_not_on_start(db: Session, bkt: Bucket) ->
 def test_retention_keeps_the_base_of_an_unpublished_run_with_a_valid_token(
     db: Session, bkt: Bucket
 ) -> None:
-    settings_override(run_token_grace=3600)
+    settings_override(runs={"token_grace": 3600})
     project = _project(db, 6)
     day = timedelta(days=1)
     _snapshot(db, project, 5, cause=SnapshotCause.TURN, age=day * 40)
@@ -648,7 +650,7 @@ def test_cache_cap_evicts_lru_and_the_collector_removes_the_blob(
     _cache(db, "new", new, 10, timedelta(days=1))
     for name in ("old", "mid", "new"):
         index.write_pointer_index(bkt, "public", name, [], None, utcnow())
-    settings_override(mode="server", store_cache_cap_bytes=20)
+    settings_override(mode="server", store={"cache_cap_bytes": 20})
 
     result = apply_cache_cap(db)
 
@@ -695,7 +697,7 @@ def test_cache_cap_keeps_a_name_whose_index_delete_failed_and_retries(
 ) -> None:
     _cache(db, "only", _blob(bkt, b"a" * 10), 10, timedelta(days=3))
     index.write_pointer_index(bkt, "public", "only", [], None, utcnow())
-    settings_override(mode="server", store_cache_cap_bytes=5)
+    settings_override(mode="server", store={"cache_cap_bytes": 5})
     real = bkt.delete_keys
     _refuse_deletes(bkt, monkeypatch)
 
@@ -712,7 +714,7 @@ def test_one_failing_cap_victim_does_not_stall_the_cap(
 ) -> None:
     _cache(db, "old", _blob(bkt, b"a" * 10), 10, timedelta(days=3))
     _cache(db, "new", _blob(bkt, b"b" * 10), 10, timedelta(days=1))
-    settings_override(mode="server", store_cache_cap_bytes=10)
+    settings_override(mode="server", store={"cache_cap_bytes": 10})
     real = bkt.delete_keys
     bad = index.pointer_index_key("public", "old")
 
@@ -782,7 +784,7 @@ def test_a_failed_parts_delete_leaves_the_parts_for_their_own_pass(
 def test_retention_keeps_a_version_published_between_its_reads(
     db: Session, bkt: Bucket, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    settings_override(mode="server", store_retention_runs=0, store_retention_days=0)
+    settings_override(mode="server", store={"retention_runs": 0, "retention_days": 0})
     project = _project(db, 1)
     _snapshot(db, project, 1, cause=SnapshotCause.RUN)
     real = gc_mod.timedelta

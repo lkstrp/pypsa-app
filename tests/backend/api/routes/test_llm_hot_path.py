@@ -29,7 +29,7 @@ def _off_the_network(monkeypatch: pytest.MonkeyPatch) -> None:
 @pytest.fixture
 def settings_overrides() -> dict[str, object]:
     """Applied on both database legs, so `db`-only tests run in this mode too."""
-    return {"mode": "server", "agent_llm_api_key": "sk-test"}
+    return {"mode": "server", "agent": {"llm_api_key": "sk-test"}}
 
 
 @pytest.fixture

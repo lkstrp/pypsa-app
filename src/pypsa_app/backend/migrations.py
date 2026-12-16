@@ -72,7 +72,7 @@ def run_migrations(script_location: Path = _ALEMBIC_DIR) -> None:
         # get_revision wraps an unknown id's ResolutionError in a CommandError,
         # so catch both rather than let the raw alembic error leak.
         except (ResolutionError, CommandError):
-            if settings.db_reset_on_drift:
+            if settings.infra.db_reset_on_drift:
                 _reset_schema(get_engine(), stamped, "unknown to this build")
             else:
                 head = script.get_current_head()
@@ -228,7 +228,7 @@ def _migrate_and_verify(*, private: bool) -> None:
     # A revision replayed over a drifted schema fails with whatever the DBAPI
     # or the data migration raises, so a failure is drift unless shown otherwise.
     except Exception as error:
-        if not settings.db_reset_on_drift:
+        if not settings.infra.db_reset_on_drift:
             raise
         _recover_failed_upgrade(get_engine(), error)
     if private:
@@ -240,7 +240,7 @@ def _migrate_and_verify(*, private: bool) -> None:
     try:
         verify_schema(get_engine())
     except SchemaDriftError:
-        if not settings.db_reset_on_drift:
+        if not settings.infra.db_reset_on_drift:
             raise
         engine = get_engine()
         reason = "schema differs from this build"

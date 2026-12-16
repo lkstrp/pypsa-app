@@ -130,7 +130,7 @@ def _running(db: Session, project: Any, *, age: dict[str, int], **extra: Any) ->
 def test_the_sweep_fires_each_callback_once_and_each_session_gets_one_delivery(
     engine_db: Session, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    settings_override(mode="server", run_max_duration=60)
+    settings_override(mode="server", runs={"max_duration": 60})
     rec = _Recorder(monkeypatch)
     user = add_user(engine_db)
     project = add_project(engine_db, user)
@@ -280,7 +280,7 @@ def test_a_held_reconcile_lock_makes_the_sweep_a_no_op(
 ) -> None:
     if engine_db.get_bind().dialect.name != "postgresql":
         pytest.skip("advisory locks are Postgres-only")
-    settings_override(mode="server", run_max_duration=60)
+    settings_override(mode="server", runs={"max_duration": 60})
     rec = _Recorder(monkeypatch)
     user = add_user(engine_db)
     project = add_project(engine_db, user)
@@ -336,7 +336,7 @@ def test_a_held_monitors_lock_makes_the_evaluate_pass_a_no_op(
 
 
 def test_two_replicas_topping_up_write_one_row_per_wallet(engine_db: Session) -> None:
-    settings_override(mode="server", billing_enabled=True)
+    settings_override(mode="server", billing={"enabled": True})
     user = add_user(engine_db)
     update_wallet(engine_db, user.id, {"monthly_credit": 5_000_000})
 

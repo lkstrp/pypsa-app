@@ -67,8 +67,10 @@ def load_configured_backends(db: Session) -> list[ComputeBackendRow]:
     Shared by boot, the worker and the chat registration. Loads no instances:
     `compute_backend_for` builds one per call from the row.
     """
-    if settings.backends_file and not settings.backends_file_path.exists():
-        msg = f"BACKENDS_FILE={settings.backends_file} does not exist"
+    if settings.runs.backends_file and not settings.backends_file_path.exists():
+        msg = (
+            f"PYPSA_APP_RUNS_BACKENDS_FILE={settings.runs.backends_file} does not exist"
+        )
         raise UnavailableError(msg)
     specs: list[BackendSpec] = list(load_backends_file(settings.backends_file_path))
     if settings.local_backend_enabled:
@@ -88,7 +90,7 @@ class OrphanedRuns(NamedTuple):
 def fail_orphaned_local_runs(db: Session) -> OrphanedRuns:
     """Fail QUEUED and RUNNING runs on an inactive local backend row. Commits.
 
-    Such a run was left behind when RUNS_LOCAL_ENABLED went off, and no worker
+    Such a run was left behind when PYPSA_APP_RUNS_LOCAL_ENABLED went off, and no worker
     will settle it.
     """
     orphans = db.execute(

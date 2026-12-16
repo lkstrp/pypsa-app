@@ -15,13 +15,17 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 from click.testing import CliRunner
+from sqlalchemy import create_engine
+from sqlalchemy.orm import Session
 
 from pypsa_app.backend.errors import UnprocessableError
+from pypsa_app.backend.models import RuntimeSetting
 from pypsa_app.backend.services.projects.local import (
     open_network_file as real_open_network_file,
 )
 from pypsa_app.backend.settings import (
     Settings,
+    env_var,
     out_of_scope_fields,
     settings,
 )
@@ -35,11 +39,11 @@ def _isolate_env():
     """Fully restore os.environ, since the command writes to it directly."""
     saved = dict(os.environ)
     for key in (
-        "MODE",
-        "DATA_DIR",
-        "BIND_HOST",
-        "APP_PORT",
-        *(f.upper() for f in out_of_scope_fields("local")),
+        "PYPSA_APP_MODE",
+        "PYPSA_APP_APP_DATA_DIR",
+        "PYPSA_APP_APP_BIND_HOST",
+        "PYPSA_APP_APP_PORT",
+        *(env_var(f) for f in out_of_scope_fields("local")),
     ):
         os.environ.pop(key, None)
     yield
@@ -55,7 +59,7 @@ def cli(tmp_path: Path):
     `data_dir` through `settings_override`. Yields `invoke(*args, exit_code=0)`, a
     namespace of the mocks plus the click result.
     """
-    settings_override(data_dir=str(tmp_path / "cli-data"))
+    settings_override(app={"data_dir": str(tmp_path / "cli-data")})
     with (
         patch("pypsa_app.cli.uvicorn.run") as uvicorn_run,
         patch("pypsa_app.cli.threading.Thread") as thread,
@@ -116,14 +120,14 @@ def test_bare_invocation_serves_and_opens_browser_in_local(cli):
 
 
 def test_server_mode_binds_all_interfaces_and_opens_no_browser(cli):
-    os.environ.update(MODE="server", **BUCKET_ENV)
+    os.environ.update(PYPSA_APP_MODE="server", **BUCKET_ENV)
     calls = cli()
     assert calls.uvicorn.call_args.kwargs["host"] == "0.0.0.0"
     assert browser_url(calls) is None
 
 
 def test_mode_local_in_env_binds_loopback_and_opens_browser(cli):
-    os.environ["MODE"] = "local"
+    os.environ["PYPSA_APP_MODE"] = "local"
     calls = cli()
     assert calls.uvicorn.call_args.kwargs["host"] == "127.0.0.1"
     assert browser_url(calls) == "http://127.0.0.1:8000/"
@@ -136,7 +140,7 @@ def test_no_browser_flag_suppresses_the_browser(cli):
 
 
 def test_explicit_host_wins_over_server_mode(cli):
-    os.environ.update(MODE="server", **BUCKET_ENV)
+    os.environ.update(PYPSA_APP_MODE="server", **BUCKET_ENV)
     calls = cli("--host", "192.0.2.10")
     assert calls.uvicorn.call_args.kwargs["host"] == "192.0.2.10"
 
@@ -151,18 +155,18 @@ def test_explicit_host_wins_in_local(cli):
 )
 def test_local_mode_hands_the_bind_host_to_the_app(cli, args, expected):
     cli(*args, "--no-browser")
-    assert os.environ["BIND_HOST"] == expected
+    assert os.environ["PYPSA_APP_APP_BIND_HOST"] == expected
 
 
 def test_serve_exports_the_port_as_app_port(cli):
     cli("--port", 9100, "--no-browser")
-    assert os.environ["APP_PORT"] == "9100"
+    assert os.environ["PYPSA_APP_APP_PORT"] == "9100"
 
 
 def test_server_mode_hands_no_bind_host_to_the_app(cli):
-    os.environ.update(MODE="server", **BUCKET_ENV)
+    os.environ.update(PYPSA_APP_MODE="server", **BUCKET_ENV)
     cli("--host", "192.0.2.10")
-    assert "BIND_HOST" not in os.environ
+    assert "PYPSA_APP_APP_BIND_HOST" not in os.environ
 
 
 @pytest.mark.parametrize("wildcard", ["0.0.0.0", "::"])
@@ -188,13 +192,19 @@ def test_port_and_reload_reach_uvicorn(cli):
 
 def test_data_dir_flag_sets_data_dir_env(cli, tmp_path: Path):
     cli("--data-dir", tmp_path, "--no-browser")
-    assert os.environ["DATA_DIR"] == str(tmp_path)
+    assert os.environ["PYPSA_APP_APP_DATA_DIR"] == str(tmp_path)
+
+
+def test_data_dir_flag_reaches_the_booted_settings(cli, tmp_path: Path):
+    """The flag's env write is read back by a settings build, not just set."""
+    cli("--data-dir", tmp_path, "--no-browser")
+    assert Settings().app.data_dir == str(tmp_path)
 
 
 def test_sets_no_server_only_env_vars_in_local(cli, tmp_path: Path):
-    """The command must not export a var that MODE=local's Settings() rejects."""
+    """The command must not export a var that local mode rejects."""
     cli("--port", 9000, "--data-dir", tmp_path, "--no-browser")
-    leaked = out_of_scope_fields("local") & {k.lower() for k in os.environ}
+    leaked = {env_var(f) for f in out_of_scope_fields("local")} & set(os.environ)
     assert not leaked
 
     # The documented startup path must actually construct without raising.
@@ -225,21 +235,21 @@ def test_help_lists_serve_and_manage():
 def test_info_prints_version_and_exits_without_serving(cli):
     calls = cli("--info")
     assert "Version:" in calls.result.output
-    assert "DATA_DIR" in calls.result.output
-    assert "DATABASE_URL" in calls.result.output
-    assert "REDIS_URL" in calls.result.output
+    assert "PYPSA_APP_APP_DATA_DIR" in calls.result.output
+    assert "PYPSA_APP_INFRA_DATABASE_URL" in calls.result.output
+    assert "PYPSA_APP_INFRA_REDIS_URL" in calls.result.output
     assert not calls.uvicorn.called
 
 
 def test_info_shows_not_set_for_an_unset_key(cli):
     calls = cli("--info")
-    assert "REDIS_URL: (not set)" in calls.result.output
+    assert "PYPSA_APP_INFRA_REDIS_URL: (not set)" in calls.result.output
     assert not calls.uvicorn.called
 
 
 def test_database_password_is_masked_in_banner_and_info(cli):
-    os.environ.update(MODE="server", **BUCKET_ENV)
-    os.environ["DATABASE_URL"] = "postgresql://u:secret@h/db"
+    os.environ.update(PYPSA_APP_MODE="server", **BUCKET_ENV)
+    os.environ["PYPSA_APP_INFRA_DATABASE_URL"] = "postgresql://u:secret@h/db"
     for args in (["--no-browser"], ["--info"]):
         output = cli(*args).result.output
         assert "secret" not in output
@@ -247,7 +257,7 @@ def test_database_password_is_masked_in_banner_and_info(cli):
 
 
 def test_redis_password_is_masked_in_info(cli):
-    os.environ["REDIS_URL"] = "redis://:pw@r:6379/0"
+    os.environ["PYPSA_APP_INFRA_REDIS_URL"] = "redis://:pw@r:6379/0"
     output = cli("--info").result.output
     assert "redis://:***@r:6379/0" in output
     assert ":pw@" not in output
@@ -256,7 +266,7 @@ def test_redis_password_is_masked_in_info(cli):
 def test_banner_shows_derived_sqlite_url_in_local(
     cli, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
-    monkeypatch.delenv("DATABASE_URL", raising=False)
+    monkeypatch.delenv("PYPSA_APP_INFRA_DATABASE_URL", raising=False)
     output = cli("--data-dir", tmp_path, "--no-browser").result.output
     assert f"sqlite:///{tmp_path.resolve()}/pypsa-app.db" in output
     assert "Not configured" not in output
@@ -374,7 +384,7 @@ def test_nonexistent_nc_target_reports_the_services_refusal(cli, tmp_path: Path)
 
 
 def test_target_in_server_mode_is_a_usage_error(cli, tmp_path: Path):
-    os.environ.update(MODE="server", **BUCKET_ENV)
+    os.environ.update(PYPSA_APP_MODE="server", **BUCKET_ENV)
     workdir = tmp_path / "study"
     mark_checkout(workdir)
     calls = cli(workdir, exit_code=2)
@@ -385,11 +395,12 @@ def test_target_in_server_mode_is_a_usage_error(cli, tmp_path: Path):
 
 @pytest.fixture
 def dotenv_server(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    """A cwd whose `.env` sets MODE=server, read the way the app reads it."""
+    """A cwd whose `.env` sets PYPSA_APP_MODE=server, read the way the app reads it."""
     monkeypatch.setitem(Settings.model_config, "env_file", ".env")
     with CliRunner().isolated_filesystem(temp_dir=tmp_path) as cwd:
         Path(cwd, ".env").write_text(
-            "MODE=server\n" + "".join(f"{k}={v}\n" for k, v in BUCKET_ENV.items())
+            "PYPSA_APP_MODE=server\n"
+            + "".join(f"{k}={v}\n" for k, v in BUCKET_ENV.items())
         )
         yield Path(cwd)
 
@@ -412,9 +423,9 @@ def test_target_with_mode_from_dotenv_is_a_usage_error(
 
 
 def test_invalid_setting_fails_before_serving(cli):
-    os.environ["WORKER_KINDS"] = "bogus"
+    os.environ["PYPSA_APP_RUNS_WORKER_KINDS"] = "bogus"
     calls = cli("--no-browser", exit_code=1)
-    assert "WORKER_KINDS" in calls.result.output
+    assert "PYPSA_APP_RUNS_WORKER_KINDS" in calls.result.output
     assert not calls.uvicorn.called
 
 
@@ -438,7 +449,9 @@ def test_project_registration_error_reports_and_does_not_serve(cli, tmp_path: Pa
 def db_url(tmp_path: Path) -> str:
     """An isolated sqlite database the CLI's own migration step creates."""
     url = f"sqlite:///{tmp_path}/pypsa-app.db"
-    settings_override(mode="server", database_url=url, data_dir=str(tmp_path))
+    settings_override(
+        mode="server", infra={"database_url": url}, app={"data_dir": str(tmp_path)}
+    )
     return url
 
 
@@ -466,8 +479,8 @@ def test_manage_creates_a_missing_data_dir(tmp_path: Path) -> None:
     data_dir = tmp_path / "missing" / "data"
     settings_override(
         mode="server",
-        database_url=f"sqlite:///{tmp_path}/pypsa-app.db",
-        data_dir=str(data_dir),
+        infra={"database_url": f"sqlite:///{tmp_path}/pypsa-app.db"},
+        app={"data_dir": str(data_dir)},
     )
 
     result = _invoke("settings", "list")
@@ -479,39 +492,41 @@ def test_manage_creates_a_missing_data_dir(tmp_path: Path) -> None:
 def test_settings_set_then_get_shows_override_then_unset_restores_default(
     db_url: str,
 ) -> None:
-    result = _invoke("settings", "set", "session_ttl", "7200")
+    result = _invoke("settings", "set", "auth.session_ttl", "7200")
     assert result.exit_code == 0, result.output
     assert "7200" in result.output
 
-    got = _invoke("settings", "get", "session_ttl")
+    got = _invoke("settings", "get", "auth.session_ttl")
     assert got.exit_code == 0, got.output
     assert "source: override" in got.output
     assert "class: live" in got.output
     assert "value: 7200" in got.output
 
-    assert _invoke("settings", "unset", "session_ttl").exit_code == 0
-    assert "source: default" in _invoke("settings", "get", "session_ttl").output
+    assert _invoke("settings", "unset", "auth.session_ttl").exit_code == 0
+    assert "source: default" in _invoke("settings", "get", "auth.session_ttl").output
 
 
-def test_settings_unset_drops_a_stale_retired_row(db_url: str) -> None:
-    from sqlalchemy import create_engine, text
-
-    assert _invoke("settings", "list").exit_code == 0  # migrates the database
-    engine = create_engine(db_url)
-    with engine.begin() as conn:
-        conn.execute(
-            text("INSERT INTO runtime_settings (key, value) VALUES (:k, :v)"),
-            {"k": "store_upstream", "v": '"https://old.example.org"'},
-        )
-
+def test_settings_unset_refuses_an_unknown_name(db_url: str) -> None:
     result = _invoke("settings", "unset", "store_upstream")
 
-    assert result.exit_code == 0, result.output or result.exception
-    assert "store_upstream: unset" in result.output
-    with engine.connect() as conn:
-        assert conn.execute(text("SELECT count(*) FROM runtime_settings")).scalar() == 0
+    assert result.exit_code != 0
+    assert "store_upstream: unknown setting" in result.output
+
+
+def test_settings_unset_drops_a_row_under_an_old_flat_key(db_url: str) -> None:
+    assert _invoke("settings", "list").exit_code == 0  # migrates the database
+    engine = create_engine(db_url)
+    with Session(engine) as db:
+        db.add(RuntimeSetting(key="run_sync_interval", value="3"))
+        db.commit()
+
+    result = _invoke("settings", "unset", "run_sync_interval")
+
+    assert result.exit_code == 0, result.output
+    assert "run_sync_interval: unset" in result.output
+    with Session(engine) as db:
+        assert db.query(RuntimeSetting).count() == 0
     engine.dispose()
-    assert _invoke("settings", "set", "store_upstream", "x").exit_code != 0
 
 
 def test_settings_list_has_one_line_per_field(db_url: str) -> None:
@@ -524,23 +539,26 @@ def test_settings_list_has_one_line_per_field(db_url: str) -> None:
 
 
 def test_settings_list_marks_pinned_fields(db_url: str) -> None:
-    settings_override(session_ttl=100)
+    settings_override(auth={"session_ttl": 100})
 
     result = _invoke("settings", "list")
 
     line = next(
-        ln for ln in result.output.splitlines() if ln.startswith("session_ttl ")
+        ln for ln in result.output.splitlines() if ln.startswith("auth.session_ttl ")
     )
     assert "(pinned by the environment)" in line
 
 
 def test_settings_set_on_a_pinned_field_is_refused(db_url: str) -> None:
-    settings_override(session_ttl=100)
+    settings_override(auth={"session_ttl": 100})
 
-    result = _invoke("settings", "set", "session_ttl", "50")
+    result = _invoke("settings", "set", "auth.session_ttl", "50")
 
     assert result.exit_code == 1
-    assert "session_ttl: pinned by the environment (SESSION_TTL)" in result.output
+    assert (
+        "auth.session_ttl: pinned by the environment (PYPSA_APP_AUTH_SESSION_TTL)"
+        in result.output
+    )
 
 
 def test_settings_set_on_a_boot_field_is_refused(db_url: str) -> None:
@@ -551,31 +569,31 @@ def test_settings_set_on_a_boot_field_is_refused(db_url: str) -> None:
 
 
 def test_settings_set_on_a_restart_field_says_so(db_url: str) -> None:
-    result = _invoke("settings", "set", "cors_origins", "http://x")
+    result = _invoke("settings", "set", "app.cors_origins", "http://x")
 
     assert result.exit_code == 0, result.output
     assert "applies after a restart" in result.output
 
 
 def test_settings_set_parses_json_for_non_text_fields(db_url: str) -> None:
-    result = _invoke("settings", "set", "oidc_only", "false")
+    result = _invoke("settings", "set", "auth.oidc_only", "false")
 
     assert result.exit_code == 0, result.output
 
 
 def test_settings_set_keeps_text_fields_as_is(db_url: str) -> None:
-    result = _invoke("settings", "set", "agent_llm_base_url", "123")
+    result = _invoke("settings", "set", "agent.llm_base_url", "123")
 
     assert result.exit_code == 0, result.output
-    assert "123" in _invoke("settings", "get", "agent_llm_base_url").output
+    assert "123" in _invoke("settings", "get", "agent.llm_base_url").output
 
 
 def test_settings_set_and_get_mask_a_secret(db_url: str) -> None:
-    result = _invoke("settings", "set", "agent_llm_api_key", "sk-very-secret")
+    result = _invoke("settings", "set", "agent.llm_api_key", "sk-very-secret")
 
     assert result.exit_code == 0, result.output
     assert "sk-very-secret" not in result.output
-    got = _invoke("settings", "get", "agent_llm_api_key")
+    got = _invoke("settings", "get", "agent.llm_api_key")
     assert "sk-very-secret" not in got.output
     assert "value: '***'" in got.output
     assert "sk-very-secret" not in _invoke("settings", "list").output
@@ -584,9 +602,11 @@ def test_settings_set_and_get_mask_a_secret(db_url: str) -> None:
 def test_settings_list_masks_the_password_in_a_url(tmp_path: Path) -> None:
     settings_override(
         mode="server",
-        database_url=f"sqlite:///{tmp_path}/pypsa-app.db",
-        data_dir=str(tmp_path),
-        redis_url="redis://user:hunter2@localhost:6379/0",
+        infra={
+            "database_url": f"sqlite:///{tmp_path}/pypsa-app.db",
+            "redis_url": "redis://user:hunter2@localhost:6379/0",
+        },
+        app={"data_dir": str(tmp_path)},
     )
 
     result = _invoke("settings", "list")
@@ -617,7 +637,11 @@ def test_occupied_port_exits_nonzero(tmp_path: Path):
                 "--port",
                 str(port),
             ],
-            env={**os.environ, "MODE": "local", "DATA_DIR": str(tmp_path / "data")},
+            env={
+                **os.environ,
+                "PYPSA_APP_MODE": "local",
+                "PYPSA_APP_APP_DATA_DIR": str(tmp_path / "data"),
+            },
             capture_output=True,
             text=True,
             timeout=300,

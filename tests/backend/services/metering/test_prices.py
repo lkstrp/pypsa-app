@@ -8,8 +8,10 @@ from pypsa_app.backend.settings import LlmPrice, install_overrides
 
 def test_llm_price_and_token_unit_prices() -> None:
     install_overrides(
-        billing_llm_prices={
-            "m": {"input": 3, "output": 15, "cache_read": 0.3, "cache_write": 3.75}
+        billing={
+            "llm_prices": {
+                "m": {"input": 3, "output": 15, "cache_read": 0.3, "cache_write": 3.75}
+            }
         }
     )
     price = prices.llm_price("m")
@@ -25,7 +27,7 @@ def test_llm_price_and_token_unit_prices() -> None:
 
 def test_exec_and_backend_rates_are_per_core_second() -> None:
     install_overrides(
-        billing_exec_cpu_hour_rate=3600, billing_backend_core_hour_rates={"hpc": 36}
+        billing={"exec_cpu_hour_rate": 3600, "backend_core_hour_rates": {"hpc": 36}}
     )
     assert prices.exec_unit_price() == Decimal(1_000_000)
     assert prices.backend_unit_price("hpc") == Decimal(10_000)

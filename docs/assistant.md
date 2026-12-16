@@ -72,7 +72,7 @@ policy registry. The cards form a registry: model-free general cards plus one di
 with its manifest and model cards. It ships inside the wheel and the image. The api reads the
 manifests (model listing, project creation, settings validation) and the worker reads the cards.
 
-Each project is bound to the instance's `DEFAULT_MODEL` at creation, and the Projects page
+Each project is bound to the instance's `PYPSA_APP_APP_DEFAULT_MODEL` at creation, and the Projects page
 `Model` select preselects it. The model is picked in chat, before the first clone (see below). The knowledge tools are
 offered whenever the base is present. In a project bound to a model, the card index lists every
 general card and marks the ones the model has no section for (`[no <model> section]`), and
@@ -100,19 +100,19 @@ settles the model:
 
 The model connection and agent limits below apply in both modes, described in
 [configuration.md](configuration.md). The model connection is a stored setting, written from the admin page's Models tab (server mode), the settings page (local mode) or `pypsa-app manage settings set`. A variable set in the environment pins its field, and the write is refused. In server mode the catalogue is synced at boot, and the Models tab lists it and tests the connection. Local defaults for the limits are looser: 60 tool
-calls (`AGENT_TOOL_CALL_BUDGET`), 600 s per exec call, 1800 s per turn and 256 KiB of output.
+calls (`PYPSA_APP_AGENT_TOOL_CALL_BUDGET`), 600 s per exec call, 1800 s per turn and 256 KiB of output.
 
-- `AGENT_LLM_API_KEY` and `AGENT_LLM_BASE_URL` for the model provider.
-- `AGENT_TURN_TIMEOUT` for the limit on one turn, and `AGENT_TOOL_CALL_BUDGET` for its tool calls.
-- `AGENT_EXEC_TIMEOUT`, `AGENT_EXEC_OUTPUT_CAP`, `AGENT_EXEC_PYTHON` and `AGENT_DRYRUN_TIMEOUT` for execution calls.
-- `AGENT_SUBAGENT_MODELS` (server mode only) to run a subagent on another model than the session's; it maps a subagent name to a model id from the catalogue.
-- `KNOWLEDGE_DIR` points the assistant at a registry root, from a checkout of the knowledge base, instead of the bundled one; in server mode the path must be visible in both the `api` and `worker` containers.
+- `PYPSA_APP_AGENT_LLM_API_KEY` and `PYPSA_APP_AGENT_LLM_BASE_URL` for the model provider.
+- `PYPSA_APP_AGENT_TURN_TIMEOUT` for the limit on one turn, and `PYPSA_APP_AGENT_TOOL_CALL_BUDGET` for its tool calls.
+- `PYPSA_APP_AGENT_EXEC_TIMEOUT`, `PYPSA_APP_AGENT_EXEC_OUTPUT_CAP`, `PYPSA_APP_AGENT_EXEC_PYTHON` and `PYPSA_APP_AGENT_DRYRUN_TIMEOUT` for execution calls.
+- `PYPSA_APP_AGENT_SUBAGENT_MODELS` (server mode only) to run a subagent on another model than the session's; it maps a subagent name to a model id from the catalogue.
+- `PYPSA_APP_APP_KNOWLEDGE_DIR` points the assistant at a registry root, from a checkout of the knowledge base, instead of the bundled one; in server mode the path must be visible in both the `api` and `worker` containers.
 
 ### Tracing
 
 The assistant can export OpenTelemetry traces: one `turn` span per assistant reply, tagged with the
 session and message id, with pydantic-ai's model request and tool spans beneath it, over OTLP/HTTP.
-Export needs both a `TELEMETRY_LEVEL` other than `off` and an OTLP endpoint
+Export needs both a `PYPSA_APP_INFRA_TELEMETRY_LEVEL` other than `off` and an OTLP endpoint
 (`OTEL_EXPORTER_OTLP_ENDPOINT`). The endpoint alone sends nothing, and `off` (the default) exports
 nothing whatever the endpoint says.
 
@@ -122,7 +122,7 @@ nothing whatever the endpoint says.
 | `metadata` | Span names, timings, token counts, tool names, the keyed user and project hashes (`pypsa_app.user_hash`, `pypsa_app.project_hash`) and exception types only. No prompts, tool arguments, tool results, message content or exception messages. |
 | `content` | Everything in `metadata`, plus prompts, tool arguments and results, message content and full exception text. |
 
-The user and project hashes are keyed with `TELEMETRY_SALT`, which is required for `metadata` and
+The user and project hashes are keyed with `PYPSA_APP_INFRA_TELEMETRY_SALT`, which is required for `metadata` and
 `content`; use a distinct secret value per instance. The raw ids are never exported.
 
 `content` suits only an instance whose users know their conversations are exported.
@@ -134,13 +134,13 @@ To send traces to a receiver that requires a bearer token (the testbench console
 #### Feedback
 
 **Send feedback** in the sidebar relays a report (kind, comment, optional contact, up to three
-screenshots) through the app to the console route named by `FEEDBACK_SINK`. Nothing leaves the
-machine until the user presses Send. Local mode defaults `FEEDBACK_SINK` to the public feedback
+screenshots) through the app to the console route named by `PYPSA_APP_INFRA_FEEDBACK_SINK`. Nothing leaves the
+machine until the user presses Send. Local mode defaults `PYPSA_APP_INFRA_FEEDBACK_SINK` to the public feedback
 endpoint at `https://feedback.pypsa.org/api/feedback`. Server mode has no default and sends nothing until an
 operator sets it. An empty value turns feedback off in either mode and hides the sidebar item.
 
-The relay sends `FEEDBACK_SINK_TOKEN` as the bearer token, or the `Authorization` entry of
-`OTEL_EXPORTER_OTLP_HEADERS` when no token is set and `FEEDBACK_SINK` is set explicitly; the default
+The relay sends `PYPSA_APP_INFRA_FEEDBACK_SINK_TOKEN` as the bearer token, or the `Authorization` entry of
+`OTEL_EXPORTER_OTLP_HEADERS` when no token is set and `PYPSA_APP_INFRA_FEEDBACK_SINK` is set explicitly; the default
 public feedback endpoint never gets the OTLP bearer. Every report carries the service name, mode and
 app version. The dialog's **Include diagnostics** switch gates the rest. The **What's sent** view
 shows the whole report before it leaves.
@@ -168,5 +168,5 @@ switch diagnostics off.
 
 With the switch off, the report holds only the always-sent items; the diagnostics fields are empty.
 
-Server mode never sends a transcript, and it sends the user id hashed with `TELEMETRY_SALT`, or no
-user id when no salt is set. It strips nothing else.
+Server mode never sends a transcript, and it sends the user id hashed with
+`PYPSA_APP_INFRA_TELEMETRY_SALT`, or no user id when no salt is set. It strips nothing else.

@@ -194,11 +194,11 @@ def test_first_usage_month_ignores_older_credits(db: Session) -> None:
     ("overrides", "expected"),
     [
         ({}, False),
-        ({"billing_exec_cpu_hour_rate": 0}, False),
-        ({"billing_backend_core_hour_rates": {"slurm": 0}}, False),
-        ({"billing_llm_prices": {"m": {"input": 1, "output": 2}}}, True),
-        ({"billing_exec_cpu_hour_rate": 0.5}, True),
-        ({"billing_backend_core_hour_rates": {"slurm": 0, "k8s": 0.1}}, True),
+        ({"billing": {"exec_cpu_hour_rate": 0}}, False),
+        ({"billing": {"backend_core_hour_rates": {"slurm": 0}}}, False),
+        ({"billing": {"llm_prices": {"m": {"input": 1, "output": 2}}}}, True),
+        ({"billing": {"exec_cpu_hour_rate": 0.5}}, True),
+        ({"billing": {"backend_core_hour_rates": {"slurm": 0, "k8s": 0.1}}}, True),
     ],
 )
 def test_any_priced(overrides: dict, *, expected: bool) -> None:

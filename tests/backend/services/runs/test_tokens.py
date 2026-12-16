@@ -66,9 +66,11 @@ def test_a_settled_run_resolves_inside_the_grace_and_not_after(db: Session) -> N
 
     settings_override(
         mode="server",
-        database_url="postgresql://x/y",
-        redis_url="redis://localhost:6379/0",
-        run_token_grace=60,
+        infra={
+            "database_url": "postgresql://x/y",
+            "redis_url": "redis://localhost:6379/0",
+        },
+        runs={"token_grace": 60},
     )
 
     assert resolve_run_token(db, token, now=done + timedelta(seconds=60))
@@ -92,9 +94,11 @@ def test_an_unpublished_run_keeps_its_token_past_the_grace(db: Session) -> None:
 
     settings_override(
         mode="server",
-        database_url="postgresql://x/y",
-        redis_url="redis://localhost:6379/0",
-        run_token_grace=60,
+        infra={
+            "database_url": "postgresql://x/y",
+            "redis_url": "redis://localhost:6379/0",
+        },
+        runs={"token_grace": 60},
     )
 
     assert resolve_run_token(db, token, now=done + timedelta(seconds=600))

@@ -166,8 +166,8 @@ def test_connection_test_has_no_side_effects(
     endpoint.models = TWO_MODELS
     with new_session() as db:
         before = (
-            runtime_settings.load_overrides(db).get("agent_llm_base_url"),
-            runtime_settings.load_overrides(db).get("agent_llm_api_key"),
+            runtime_settings.load_overrides(db).get("agent.llm_base_url"),
+            runtime_settings.load_overrides(db).get("agent.llm_api_key"),
         )
 
     _test(local_app, base_url=endpoint.url, api_key="sk-new")
@@ -175,8 +175,8 @@ def test_connection_test_has_no_side_effects(
     with new_session() as db:
         assert db.query(AgentModel).count() == 0
         assert (
-            runtime_settings.load_overrides(db).get("agent_llm_base_url"),
-            runtime_settings.load_overrides(db).get("agent_llm_api_key"),
+            runtime_settings.load_overrides(db).get("agent.llm_base_url"),
+            runtime_settings.load_overrides(db).get("agent.llm_api_key"),
         ) == before
 
 
@@ -349,8 +349,7 @@ def test_router_present_in_server_mode() -> None:
         Settings(
             mode="server",
             **BUCKET_SETTINGS,
-            database_url=POSTGRES_URL,
-            redis_url=REDIS_URL,
+            infra={"database_url": POSTGRES_URL, "redis_url": REDIS_URL},
         )
     )
 

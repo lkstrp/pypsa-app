@@ -178,9 +178,9 @@ def test_an_invalid_query_is_422(app: FastAPI, db: Session) -> None:
 
 
 def test_a_rate_limited_render_is_429(app: FastAPI, db: Session) -> None:
-    settings_override(mode="server", ratelimit_expensive="2/minute")
+    settings_override(mode="server", infra={"ratelimit_expensive": "2/minute"})
     app.state.rate_limiter = build_rate_limiter(
-        settings_module.settings, storage=MemoryStorage()
+        settings_module.settings.infra, storage=MemoryStorage()
     )
     owner = add_user(db)
     project = add_project(db, owner)

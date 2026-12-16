@@ -27,6 +27,7 @@ from pypsa_app.backend.services.llm import catalogue
 from pypsa_app.backend.settings import (
     FIELD_EDITABLE,
     FIELD_SCOPES,
+    FIELDS,
     Editable,
     Settings,
     settings,
@@ -38,13 +39,20 @@ SETTINGS_RELOAD_SECONDS = 60
 
 # Field listeners run inside the write transaction with the old and new values.
 _LISTENERS: Mapping[str, Callable[[Session, Any, Any], None]] = {
-    "agent_llm_base_url": catalogue.reset_for_base_url,
+    "agent.llm_base_url": catalogue.reset_for_base_url,
 }
 
 
 def _refusal(field: str, reason: str) -> UnprocessableError:
     """A refused settings write, worded `<field>: <reason>`."""
     return UnprocessableError(f"{field}: {reason}")
+
+
+def unavailable(name: str) -> UnprocessableError:
+    """The refusal for a name that is not an editable setting in the running mode."""
+    if name in FIELDS:
+        return _refusal(name, f"not valid in {settings.mode} mode")
+    return _refusal(name, "unknown setting")
 
 
 @dataclass(frozen=True)
@@ -106,24 +114,21 @@ def _refuse_edits(edits: Mapping[str, Any]) -> None:
     out_of_scope = settings_module.out_of_scope_fields(settings.mode)
     for name in edits:
         if name not in FIELD_EDITABLE or name in out_of_scope:
-            raise _refusal(name, "unknown setting")
-        if settings_module.is_retired(name):
-            # A stale row of a retired field can still be dropped, never set.
-            if edits[name] is None:
-                continue
-            raise _refusal(name, "unknown setting")
+            raise unavailable(name)
         if FIELD_EDITABLE[name] == "boot":
             raise _refusal(name, "set only by the environment at startup")
         if name in pinned:
-            raise _refusal(name, f"pinned by the environment ({name.upper()})")
+            raise _refusal(
+                name, f"pinned by the environment ({settings_module.env_var(name)})"
+            )
 
 
 def _validation_refusal(exc: ValidationError, edits: Mapping[str, Any]) -> Exception:
     """Name the edited field the first error points at, else the first edited one."""
     first = exc.errors()[0]
-    loc = first["loc"]
-    field = loc[0] if loc and loc[0] in edits else next(iter(edits))
-    return _refusal(str(field), first["msg"])
+    dotted = ".".join(str(part) for part in first["loc"][:2])
+    field = dotted if dotted in edits else next(iter(edits))
+    return _refusal(field, first["msg"])
 
 
 def _candidate(merged: Mapping[str, Any], edits: Mapping[str, Any]) -> Settings:
@@ -154,7 +159,7 @@ def write(db: Session, edits: Mapping[str, Any], *, actor: str) -> WriteReport:
             merged[name] = value
     candidate = _candidate(merged, edits)
 
-    dumped = candidate.model_dump(mode="json")
+    dumped = settings_module.flatten(candidate.model_dump(mode="json"))
     old = {name: settings_module.configured_value(name) for name in edits}
     set_names = []
     for name, value in edits.items():
@@ -177,7 +182,7 @@ def write(db: Session, edits: Mapping[str, Any], *, actor: str) -> WriteReport:
     db.flush()
     for name, listener in _LISTENERS.items():
         if name in edits:
-            listener(db, old[name], getattr(candidate, name))
+            listener(db, old[name], settings_module.value_of(candidate, name))
     db.commit()
     for name in edits:
         audit.audit_settings_event(
@@ -192,7 +197,21 @@ def write(db: Session, edits: Mapping[str, Any], *, actor: str) -> WriteReport:
 
 
 def unset(db: Session, name: str, *, actor: str) -> WriteReport:
-    """Remove the stored override of one field."""
+    """Remove the stored override of one field.
+
+    Also deletes a stored row whose key is no setting, which boot skips and
+    nothing else clears.
+    """
+    if name not in FIELD_EDITABLE:
+        row = db.get(RuntimeSetting, name)
+        if row is None:
+            raise unavailable(name)
+        db.delete(row)
+        db.commit()
+        audit.audit_settings_event(
+            "settings.unset", actor=actor, field=name, editable="unknown"
+        )
+        return WriteReport({})
     return write(db, {name: None}, actor=actor)
 
 
@@ -233,9 +252,9 @@ def describe() -> list[FieldView]:
     out_of_scope = settings_module.out_of_scope_fields(settings.mode)
     views = []
     for name, editable in FIELD_EDITABLE.items():
-        if name in out_of_scope or settings_module.is_retired(name):
+        if name in out_of_scope:
             continue
-        field = Settings.model_fields[name]
+        field = FIELDS[name].info
         control, options = settings_module.field_control(name)
         default = settings_module.field_default(name, settings.mode)
         views.append(
@@ -248,7 +267,11 @@ def describe() -> list[FieldView]:
                 scope=FIELD_SCOPES[name],
                 pinned=name in pinned,
                 pending_restart=editable == "restart"
-                and _pending_restart(name, getattr(settings, name), pinned),
+                and _pending_restart(
+                    name,
+                    settings_module.value_of(settings_module.current(), name),
+                    pinned,
+                ),
                 label=settings_module.field_label(name),
                 env_var=settings_module.env_var(name),
                 category=settings_module.field_category(name),

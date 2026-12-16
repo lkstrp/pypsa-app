@@ -37,8 +37,8 @@ class CacheService:
         """Initialize Redis connection"""
         # redis-py types sync client methods as Awaitable | Any. Annotate as Any
         # so call sites here don't each have to unwrap it.
-        self.redis_client: Any = redis_client(cast("str", settings.redis_url))
-        logger.info("Connected to Redis at %s", settings.redis_url)
+        self.redis_client: Any = redis_client(cast("str", settings.infra.redis_url))
+        logger.info("Connected to Redis at %s", settings.infra.redis_url)
 
     def get(self, key: str) -> Any:
         """The cached JSON for a key, or None when there is nothing stored.

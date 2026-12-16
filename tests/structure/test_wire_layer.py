@@ -94,10 +94,12 @@ def test_every_openapi_component_originates_in_the_wire_layer(
         "    remote_root: /scratch/pypsa-app\n"
     )
     server = build_authenticated(
-        oidc_issuer_url="https://idp.example.com",
-        oidc_client_id="client",
-        oidc_client_secret="secret",
-        backends_file=str(backends),
+        auth={
+            "oidc_issuer_url": "https://idp.example.com",
+            "oidc_client_id": "client",
+            "oidc_client_secret": "secret",
+        },
+        runs={"backends_file": str(backends)},
     )
     local = create_app(Settings(mode="local"), worker_factory=IdleWorker)
     names = {

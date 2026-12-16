@@ -61,7 +61,7 @@ def test_idmap_remaps_ids_inside_json() -> None:
 
 
 def _source(db: Session, tmp_path: Path):
-    settings_override(mode="server", projects_root=str(tmp_path / "p"))
+    settings_override(mode="server", app={"projects_root": str(tmp_path / "p")})
     owner = add_user(db)
     source = create_project(db, owner, "src", description="d")
     source.workflow_url = "https://example.org/wf.git"

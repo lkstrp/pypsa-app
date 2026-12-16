@@ -49,7 +49,7 @@ from tests.support.oidc import mock_discovery as _mock_discovery
 from tests.support.oidc import mock_jwks as _mock_jwks
 from tests.support.oidc import mock_token as _mock_token
 from tests.support.oidc import sign as _sign
-from tests.support.settings import settings_override
+from tests.support.settings import merged, settings_override
 
 DEFAULT_SUBJECT = "user-123"
 DEFAULT_EMAIL = "user@example.com"
@@ -74,16 +74,19 @@ def build_app(
 
     def _make(**overrides: object) -> FastAPI:
         settings_override(
-            **{
-                "mode": "server",
-                "database_url": f"sqlite:///{tmp_path}/test.db",
-                "data_dir": str(tmp_path),
-                "base_url": "http://localhost",
-                "oidc_issuer_url": ISSUER,
-                "oidc_client_id": CLIENT_ID,
-                "oidc_client_secret": CLIENT_SECRET,
-                **overrides,
-            }
+            **merged(
+                {
+                    "mode": "server",
+                    "infra": {"database_url": f"sqlite:///{tmp_path}/test.db"},
+                    "app": {"data_dir": str(tmp_path), "base_url": "http://localhost"},
+                    "auth": {
+                        "oidc_issuer_url": ISSUER,
+                        "oidc_client_id": CLIENT_ID,
+                        "oidc_client_secret": CLIENT_SECRET,
+                    },
+                },
+                overrides,
+            )
         )
         run_migrations()
 
@@ -325,7 +328,7 @@ def test_jit_disabled_redirects_provisioning_disabled(
 ) -> None:
     _mock_discovery()
     _mock_jwks(jwks)
-    app = build_app(oidc_jit_enabled=False)
+    app = build_app(auth={"oidc_jit_enabled": False})
     before = _user_count()
 
     client = TestClient(app)
@@ -471,7 +474,7 @@ def test_initial_admin_match_provisions_admin_and_signs_in(
 ) -> None:
     _mock_discovery()
     _mock_jwks(jwks)
-    app = build_app(oidc_initial_admin=DEFAULT_SUBJECT)
+    app = build_app(auth={"oidc_initial_admin": DEFAULT_SUBJECT})
 
     client = TestClient(app)
     state = _login_and_get_state(client)

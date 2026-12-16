@@ -1039,8 +1039,8 @@ def _child_exit_code(
     settings = settings_module.current()
     env = {
         **os.environ,
-        "MODE": settings.mode,
-        "DATA_DIR": str(settings.data_dir),
+        "PYPSA_APP_MODE": settings.mode,
+        "PYPSA_APP_APP_DATA_DIR": str(settings.app.data_dir),
         **(extra_env or {}),
     }
     return subprocess.run(
@@ -1070,7 +1070,9 @@ def test_the_publish_child_exits_snooze_for_a_live_run_and_failed_on_a_raise(
     assert _child_exit_code("publish", project.id) == jobs.Outcome.SNOOZE
     assert _child_exit_code("publish", uuid.uuid4()) == jobs.Outcome.SETTLED
     assert (
-        _child_exit_code("publish", idle.id, {"STORE_DIR": str(not_a_directory)})
+        _child_exit_code(
+            "publish", idle.id, {"PYPSA_APP_STORE_LOCAL_DIR": str(not_a_directory)}
+        )
         == jobs.Outcome.FAILED
     )
 

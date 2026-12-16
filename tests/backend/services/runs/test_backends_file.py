@@ -411,18 +411,18 @@ def test_slurm_ssh_unset_env_reference_in_pixi_cache_dir_raises(
 
 
 def test_backends_file_setting_is_accepted_in_local_mode(tmp_path: Path) -> None:
-    s = Settings(mode="local", backends_file=str(tmp_path / "backends.yaml"))
-    assert s.backends_file == str(tmp_path / "backends.yaml")
+    s = Settings(mode="local", runs={"backends_file": str(tmp_path / "backends.yaml")})
+    assert s.runs.backends_file == str(tmp_path / "backends.yaml")
 
 
 def test_backends_file_path_defaults_under_data_dir(tmp_path: Path) -> None:
-    s = Settings(data_dir=str(tmp_path))
+    s = Settings(app={"data_dir": str(tmp_path)})
     assert s.backends_file_path == tmp_path / "backends.yaml"
 
 
 def test_backends_file_path_honours_explicit_value(tmp_path: Path) -> None:
     explicit = tmp_path / "elsewhere" / "custom.yaml"
-    s = Settings(data_dir=str(tmp_path), backends_file=str(explicit))
+    s = Settings(app={"data_dir": str(tmp_path)}, runs={"backends_file": str(explicit)})
     assert s.backends_file_path == explicit
 
 
