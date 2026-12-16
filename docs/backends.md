@@ -341,7 +341,7 @@ relative POSIX paths without `..`. Hashes are lowercase hex sha256.
 | `GET /store/pointers/{name}` | `200 {"files": [{"path", "hash", "size"}], "created_at"}`, or `404`. A file is one entry with path `""`, a tree one entry per file. |
 | `PUT /store/pointers/{name}` | Bearer. Body `{"files": [...]}`. `200 {"written": bool}`; `401` on a missing, unknown or expired token; `422` when a hash is absent from the bucket or its size differs; `409` when the name exists with other files (first writer wins, an identical rewrite gives `written=false`). |
 | `GET /store/objects/{hash}` | `307` with `Location` a presigned GET when a public pointer names the hash and the bucket holds it, else `404`. |
-| `POST /store/uploads` | Bearer or session. Body `{"hash", "size"}`. `{"state": "present"}` when the bucket holds the blob, `{"state": "single", "url"}` for a blob up to `STORE_PART_SIZE`, or `{"state": "chunked", "part_size"}` above it. |
+| `POST /store/uploads` | Bearer or session. Body `{"hash", "size"}`. `{"state": "present"}` when the bucket holds the blob, `{"state": "single", "url"}` for a blob up to `STORE_PART_SIZE`, or `{"state": "chunked", "part_size"}` above it. `422` when a published blob records another size, even with a part missing. |
 | `POST /store/uploads/parts` | Bearer or session. Body `{"hash", "size", "parts": ["<sha256>", ...]}`. `{"urls": [url | null]}`, one presigned PUT per part, `null` where the part is already in the bucket. |
 | `POST /store/uploads/complete` | Bearer. Body `{"hash", "size"}`. `200 {"state": "present"}`; `422`, with the object deleted, when the bucket's size differs. |
 

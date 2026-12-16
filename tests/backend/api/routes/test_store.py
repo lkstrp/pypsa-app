@@ -1101,3 +1101,23 @@ def test_completion_with_a_part_missing_from_an_existing_chunk_list_is_not_prese
     done = _complete(client, auth, digest, len(data), hashes)
 
     assert done.status_code == 422
+
+
+@pytest.mark.usefixtures("small_parts")
+def test_a_published_chunked_blob_missing_a_part_keeps_its_size(
+    client: TestClient, auth: dict[str, str], bkt: Bucket
+) -> None:
+    data = bytes(range(25))
+    digest, hashes = _put_parts(client, auth, data)
+    _complete(client, auth, digest, len(data), hashes)
+    _publish(client, auth, digest, len(data))
+    bkt._client.delete_object(Bucket=NAME, Key=f"objects/{hashes[1]}")
+
+    r = client.post("/store/uploads", json={"hash": digest, "size": 3}, headers=auth)
+
+    assert r.status_code == 422, r.json()
+    again = client.post(
+        "/store/uploads", json={"hash": digest, "size": len(data)}, headers=auth
+    )
+    assert again.status_code == 200, again.json()
+    assert "part_size" in again.json()

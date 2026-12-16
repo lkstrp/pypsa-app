@@ -78,8 +78,11 @@ def request_upload(
         if not record_pending(db, bucket, [req.hash], run_id, check=[req.hash]):
             return UploadPresent()
         stored = None
-    if stored is not None and is_published(db, req.hash):
-        raise UnprocessableError(_PUBLISHED)
+    # A published digest keeps its size even while a part of it is missing.
+    if stored != req.size and is_published(db, req.hash):
+        declared = stored if stored is not None else bucket.declared_size(req.hash)
+        if declared not in (None, req.size):
+            raise UnprocessableError(_PUBLISHED)
     part_size = settings.store_part_size
     if req.size > part_size:
         return UploadChunked(part_size=part_size)

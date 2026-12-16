@@ -157,6 +157,21 @@ class Bucket:
                 return None
         return chunks.size
 
+    def declared_size(self, digest: str) -> int | None:
+        """The size the bucket records for ``digest``, complete or not.
+
+        The single object's size, else the size its chunk list records even with
+        a part missing; None when neither is there or the list is malformed.
+        """
+        size = self.head(digest)
+        if size is not None:
+            return size
+        try:
+            chunks = self.chunk_list(digest)
+        except BlobCorruptError:
+            return None
+        return chunks.size if chunks is not None else None
+
     def put_bytes(self, key: str, data: bytes) -> None:
         try:
             self._client.put_object(Bucket=self.name, Key=key, Body=data)
