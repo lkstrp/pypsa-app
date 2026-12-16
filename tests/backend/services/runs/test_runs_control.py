@@ -670,3 +670,26 @@ async def test_delete_run_refuses_when_the_backends_file_is_malformed(
         )
 
     assert db.get(Run, run_id) is not None
+
+
+async def test_a_failed_delete_releases_the_session_before_the_callback(
+    db: Session,
+) -> None:
+    install_fake_backend(_FailingDelete(RuntimeError("cluster down")))
+    recorder = record_callbacks()
+    open_during_send: list[bool] = []
+
+    async def _send(pending: object) -> None:
+        open_during_send.append(db.in_transaction())
+
+    recorder.send_async = _send  # type: ignore[method-assign]
+    run = _local_run(db)
+    run.callback_url = "https://example.invalid/hook"
+    db.commit()
+
+    with pytest.raises(UnavailableError):
+        await control.delete_run(
+            db, editor_access(run.project), run, add_task=lambda *_a, **_k: None
+        )
+
+    assert open_during_send == [False]

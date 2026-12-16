@@ -249,7 +249,8 @@ async def _delete_run(
 
     When the backend cannot remove the job, the row and logs stay so a second delete
     retries the stop, and the CANCELLED callback goes out before the error since the
-    response's background tasks never run. ``force`` removes the row regardless.
+    response's background tasks never run. The session's connection is released
+    first, so a slow listener holds none. ``force`` removes the row regardless.
     """
     settled = await run_in_threadpool(_settle_for_delete, db, run)
     run_id = run.id
@@ -257,6 +258,7 @@ async def _delete_run(
         await _backend_delete(run_id, settled.target)
     except UnavailableError:
         if not force:
+            await run_in_threadpool(db.commit)
             if settled.callback is not None:
                 await send_async(settled.callback)
             raise
