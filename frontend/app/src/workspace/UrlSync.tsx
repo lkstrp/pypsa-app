@@ -135,7 +135,9 @@ export function UrlSync({ settled = 0 }: { settled?: number }) {
     unreadableAt.current = null
 
     const target = `/projects/${encodeURIComponent(projectId)}${encodeLayout(layout) ?? ""}`
-    if (target === current.current) return
+    // The router commits a navigation in a transition, so a render in between still holds the old
+    // location: the last write not yet arrived is the address we are already going to.
+    if (target === (echoes.current.at(-1) ?? current.current)) return
     try {
       navigate(target, { replace: true })
       echoes.current.push(target)

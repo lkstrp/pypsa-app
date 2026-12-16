@@ -1,11 +1,12 @@
 /**
- * The chat toggle trails the editor tab strip on a desktop workspace, so it survives the panel unmounting.
+ * The assistant column is always beside the stage on desktop, with no toggle. Below md the shell header
+ * carries the one toggle that swaps stage and assistant, and the hidden side keeps its state.
  */
-import { act, screen, waitFor, within } from "@testing-library/react"
+import { act, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { Route, Routes } from "react-router"
 import { beforeEach, afterEach, describe, expect, it, vi } from "vitest"
-import { ProjectAssistantPanel, useActiveSessions } from "@/features/assistant"
+import { AssistantColumn, useActiveSessions } from "@/features/assistant"
 import { DEFAULT_FRAME, Stage, UrlSync, WorkspaceFrame, useLayoutStore } from "@/workspace"
 import {
   EMPTY_MAP_GEO,
@@ -20,6 +21,12 @@ import {
 import { ScriptedEventSource } from "@/test/scripted-event-source"
 import type { components } from "@/lib/api/schema"
 import { AppShell } from "./AppShell"
+
+const mobile = vi.hoisted(() => ({ value: false }))
+vi.mock("@/hooks/use-mobile", () => ({
+  useIsMobile: () => mobile.value,
+  isMobileViewport: () => mobile.value,
+}))
 
 const ALPHA = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
 const BETA = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"
@@ -68,6 +75,7 @@ const viewPath = (id: string) => `/api/v1/agent/sessions/${id}`
 let http: FetchStub
 
 beforeEach(() => {
+  mobile.value = false
   useActiveSessions.setState({ activeSessions: {} })
   useLayoutStore.setState({ projects: {}, activeProjectId: null, frame: { ...DEFAULT_FRAME } })
   http = stubFetch()
@@ -146,7 +154,7 @@ const renderShell = (path: string) =>
           element={
             <>
               <UrlSync />
-              <WorkspaceFrame chat={() => <ProjectAssistantPanel projectId={ALPHA} />}>
+              <WorkspaceFrame assistant={<AssistantColumn projectId={ALPHA} />}>
                 <Stage />
               </WorkspaceFrame>
             </>
@@ -158,45 +166,95 @@ const renderShell = (path: string) =>
     { route: path, stub: http },
   )
 
-/** Every chat toggle on screen, open or closed state. */
-const toggles = () => screen.queryAllByRole("button", { name: /(hide|show) chat/i })
+const toggle = () => screen.queryByRole("button", { name: /^show (assistant|stage)$/i })
+const columnHeader = () => screen.findByRole("button", { name: "History" })
+const openTab = () =>
+  useLayoutStore.getState().open({ kind: "network", path: "n1", projectId: ALPHA })
+const closeTab = () => useLayoutStore.getState().close({ kind: "network", id: "n1" })
 
-describe("tab strip chat toggle", () => {
+describe("on desktop", () => {
   beforeEach(() => {
-    // A tab open so the toggle stays clickable rather than the chat filling the frame.
     useLayoutStore.getState().setActiveProject(ALPHA)
-    useLayoutStore.getState().open({ kind: "network", path: "n1", projectId: ALPHA })
   })
 
-  it("shows one toggle, inside the tab strip, and it closes the panel", async () => {
+  it("shows the column beside an empty stage, with no chat toggle", async () => {
     routes({ sessions: [session("s1", "Grid capacity")] })
     renderShell(`/projects/${ALPHA}`)
 
-    // Other regions share the Start chat name, so scope to main.
-    const main = (await screen.findAllByRole("main"))[0]
-    await within(main).findByRole("button", { name: "Start chat" })
-    const toggle = await screen.findByRole("button", { name: /hide chat/i })
-    expect(toggles()).toHaveLength(1)
-    expect(toggle.closest("[data-tabstrip]")).not.toBeNull()
-    expect(toggle).toHaveAttribute("aria-pressed", "true")
-
-    await userEvent.click(toggle)
-    expect(within(main).queryByRole("button", { name: "Start chat" })).not.toBeInTheDocument()
+    expect(await columnHeader()).toBeVisible()
+    expect(screen.queryByRole("button", { name: /(hide|show) chat/i })).not.toBeInTheDocument()
+    expect(toggle()).not.toBeInTheDocument()
   })
 
-  it("survives the closed panel and reopens it", async () => {
-    useLayoutStore.setState({ frame: { ...DEFAULT_FRAME, chat: false } })
+  it("keeps the column, with no toggle, while tabs are open and after they close", async () => {
+    openTab()
     routes({ sessions: [session("s1", "Grid capacity")] })
     renderShell(`/projects/${ALPHA}`)
 
     await screen.findAllByRole("tablist")
-    const main = (await screen.findAllByRole("main"))[0]
-    const toggle = await screen.findByRole("button", { name: /show chat/i })
-    expect(toggle).toHaveAttribute("aria-pressed", "false")
-    expect(within(main).queryByRole("button", { name: "Start chat" })).not.toBeInTheDocument()
+    expect(await columnHeader()).toBeVisible()
+    expect(screen.queryByRole("button", { name: /(hide|show) chat/i })).not.toBeInTheDocument()
+    expect(toggle()).not.toBeInTheDocument()
 
-    await userEvent.click(toggle)
-    expect(await within(main).findByRole("button", { name: "Start chat" })).toBeInTheDocument()
+    act(() => closeTab())
+    expect(await columnHeader()).toBeVisible()
+  })
+
+  it("shows the unconfigured placeholder in the column, with no toggle", async () => {
+    useLayoutStore.setState({ projects: {}, activeProjectId: null })
+    routes({ agent: "unconfigured" })
+    renderShell(`/projects/${ALPHA}`)
+
+    expect(await screen.findByText("Assistant not configured")).toBeInTheDocument()
+    expect(toggle()).not.toBeInTheDocument()
+  })
+
+  it("has no toggle on non-workspace routes", async () => {
+    // No UrlSync mounts on /networks, so no project is active there.
+    useLayoutStore.getState().setActiveProject(null)
+    routes()
+    renderShell("/networks")
+
+    await screen.findByText("networks page")
+    await waitFor(() => expect(http.requests.some((r) => r.path === "/api/v1/version/")).toBe(true))
+    expect(toggle()).not.toBeInTheDocument()
+  })
+})
+
+describe("on mobile", () => {
+  beforeEach(() => {
+    mobile.value = true
+    useLayoutStore.getState().setActiveProject(ALPHA)
+    openTab()
+  })
+
+  it("swaps stage and assistant through the header toggle", async () => {
+    routes({ sessions: [session("s1", "Grid capacity")] })
+    renderShell(`/projects/${ALPHA}`)
+
+    await screen.findAllByRole("tablist")
+    const show = await screen.findByRole("button", { name: "Show assistant" })
+    expect(show).toHaveAttribute("aria-pressed", "false")
+
+    await userEvent.click(show)
+    expect(await columnHeader()).toBeVisible()
+    expect(screen.queryByRole("tablist")).not.toBeInTheDocument()
+
+    await userEvent.click(screen.getByRole("button", { name: "Show stage" }))
+    expect(await screen.findAllByRole("tablist")).not.toHaveLength(0)
+    expect(screen.getByRole("button", { name: "History", hidden: true })).not.toBeVisible()
+  })
+
+  it("brings the stage forward when a tab opens while the assistant is showing", async () => {
+    routes({ sessions: [session("s1", "Grid capacity")] })
+    renderShell(`/projects/${ALPHA}`)
+    await userEvent.click(await screen.findByRole("button", { name: "Show assistant" }))
+    expect(await columnHeader()).toBeVisible()
+
+    act(() => useLayoutStore.getState().open({ kind: "network", path: "n2", projectId: ALPHA }))
+
+    expect(await screen.findByRole("button", { name: "Show assistant" })).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: "History", hidden: true })).not.toBeVisible()
   })
 
   it("closes the session stream while hidden and reopens it on reveal, the reply still on screen", async () => {
@@ -222,53 +280,19 @@ describe("tab strip chat toggle", () => {
       200,
     )
     renderShell(`/projects/${ALPHA}`)
+    await userEvent.click(await screen.findByRole("button", { name: "Show assistant" }))
 
     await waitFor(() => expect(ScriptedEventSource.instances).toHaveLength(1))
     expect(await screen.findByText(/Replayed answer\./)).toBeInTheDocument()
-    const first = ScriptedEventSource.instances[0]
-    expect(first.url).toContain("/api/v1/agent/sessions/s1/stream")
+    expect(ScriptedEventSource.instances[0].url).toContain("/api/v1/agent/sessions/s1/stream")
 
-    await userEvent.click(await screen.findByRole("button", { name: /hide chat/i }))
-    await waitFor(() => expect(first.closed).toBe(true))
+    await userEvent.click(await screen.findByRole("button", { name: "Show stage" }))
+    await waitFor(() => expect(ScriptedEventSource.instances.every((i) => i.closed)).toBe(true))
 
-    await userEvent.click(await screen.findByRole("button", { name: /show chat/i }))
-    await waitFor(() => expect(ScriptedEventSource.instances).toHaveLength(2))
-    expect(ScriptedEventSource.instances[1].url).toContain("/api/v1/agent/sessions/s1/stream")
-    expect(ScriptedEventSource.instances[1].closed).toBe(false)
+    await userEvent.click(await screen.findByRole("button", { name: "Show assistant" }))
+    await waitFor(() => expect(ScriptedEventSource.instances.at(-1)!.closed).toBe(false))
+    expect(ScriptedEventSource.instances.at(-1)!.closed).toBe(false)
     // The reopen replays the delta under a fresh log id; the text stays on screen either way.
     expect(await screen.findByText(/Replayed answer\./)).toBeVisible()
-  })
-
-  it("stays off non-workspace routes", async () => {
-    // No UrlSync mounts on /networks, so no project is active there.
-    useLayoutStore.getState().setActiveProject(null)
-    routes()
-    renderShell("/networks")
-
-    await screen.findByText("networks page")
-    await waitFor(() => expect(http.requests.some((r) => r.path === "/api/v1/version/")).toBe(true))
-    expect(toggles()).toHaveLength(0)
-  })
-
-  it("fills the frame with the placeholder and has no toggle when unconfigured", async () => {
-    useLayoutStore.setState({ projects: {}, activeProjectId: null })
-    routes({ agent: "unconfigured" })
-    renderShell(`/projects/${ALPHA}`)
-
-    expect(await screen.findByText("Assistant not configured")).toBeInTheDocument()
-    // The chat fills the frame, there is no strip and the chat cannot be hidden.
-    expect(toggles()).toHaveLength(0)
-  })
-
-  it("drops the toggle with the strip once the preset tab closes, keeping the chat visible", async () => {
-    routes({ sessions: [session("s1", "Grid capacity")] })
-    renderShell(`/projects/${ALPHA}`)
-
-    const main = (await screen.findAllByRole("main"))[0]
-    await within(main).findByRole("button", { name: "Start chat" })
-    act(() => useLayoutStore.getState().close({ kind: "network", id: "n1" }))
-
-    await waitFor(() => expect(toggles()).toHaveLength(0))
-    expect(within(main).getByRole("button", { name: "Start chat" })).toBeInTheDocument()
   })
 })
