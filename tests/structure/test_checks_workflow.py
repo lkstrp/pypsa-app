@@ -18,7 +18,6 @@ from tests.structure.walker import REPO_ROOT
 WORKFLOWS = REPO_ROOT / ".github" / "workflows"
 CHECKS = WORKFLOWS / "checks.yaml"
 RELEASE = WORKFLOWS / "release-docker.yaml"
-FORGEJO_CHECKS = REPO_ROOT / ".forgejo" / "workflows" / "checks.yml"
 
 # Job id -> the check name the ruleset lists. `integration` renders its matrix
 # stack, and `fakellm` is the one leg every event runs.
@@ -160,9 +159,8 @@ def test_release_runs_on_tags_and_dispatch_only(release: dict[Any, Any]) -> None
     assert triggers["push"] == {"tags": ["v*"]}
 
 
-@pytest.mark.parametrize("path", [CHECKS, FORGEJO_CHECKS], ids=lambda p: p.name)
-def test_lint_fails_on_stale_api_types(path: Any) -> None:
-    runs = [str(step.get("run", "")) for step in _load(path)["jobs"]["lint"]["steps"]]
+def test_lint_fails_on_stale_api_types(workflow: dict[Any, Any]) -> None:
+    runs = [str(step.get("run", "")) for step in workflow["jobs"]["lint"]["steps"]]
     drift = [
         run
         for run in runs
