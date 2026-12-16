@@ -125,6 +125,15 @@ class TestWrite:
         assert res.json()["detail"].startswith("agent_dryrun_timeout: ")
         assert "greater than" in res.json()["detail"]
 
+    def test_default_monthly_credit_over_the_cap_is_refused(
+        self, app: FastAPI, client: TestClient
+    ) -> None:
+        res = TestClient(
+            app, base_url=LOCAL_BASE_URL, raise_server_exceptions=False
+        ).put(f"{URL}/billing_default_monthly_credit", json={"value": 10**30})
+
+        assert res.status_code == 422
+
     def test_pinned_field_is_refused(self, client: TestClient) -> None:
         settings_override(map_style_url="https://x.example/style")
 
