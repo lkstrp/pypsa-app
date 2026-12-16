@@ -54,7 +54,7 @@ The Mode column reads `both`, `server` or `local` for the app's own settings, th
 | Variable | Description | Default | Mode | Editable |
 |----------|-------------|---------|------|----------|
 | `DATABASE_URL` | Database URL (SQLite and PostgreSQL are supported). Defaults to a SQLite file inside data_dir. | - | server | boot |
-| `DB_RESET_ON_DRIFT` | On boot, drop and recreate the schema instead of refusing when the database is stamped with an unknown revision. For disposable stacks (dev.pypsa.org) only, never production data. | `false` | server | boot |
+| `DB_RESET_ON_DRIFT` | On boot, drop and recreate the schema instead of refusing when the database is stamped with an unknown revision or its schema still differs from this build after the upgrade. For disposable stacks (dev.pypsa.org) only, never production data. | `false` | server | boot |
 
 ## Authentication
 

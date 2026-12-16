@@ -168,6 +168,7 @@ class SweepLock(enum.IntEnum):
     SETUP = 0x7079_7073_0000_0004
     STORE_GC = 0x7079_7073_0000_0005
     SITE_SWEEP = 0x7079_7073_0000_0006
+    PREPARE = 0x7079_7073_0000_0007
 
 
 def try_advisory_xact_lock(db: Session, key: SweepLock) -> bool:

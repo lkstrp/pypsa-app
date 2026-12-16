@@ -123,7 +123,7 @@ def slurm_backend(
 
 
 def _pulled_body(document: dict[str, Any]) -> SnapshotPublish:
-    """The publish body of a pulled proposal document, held paths included."""
+    """The publish body of a pulled proposal document, links and held paths included."""
     return SnapshotPublish(
         base_version=document["base_version"],
         bundle_hash=document["bundle_hash"],
@@ -133,6 +133,7 @@ def _pulled_body(document: dict[str, Any]) -> SnapshotPublish:
         run_id=document["run_id"],
         cause="run",
         files=document["files"],
+        entries=document.get("entries", []),
         held=document.get("held", []),
     )
 
