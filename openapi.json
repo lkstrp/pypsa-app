@@ -19965,7 +19965,7 @@
   },
   "/api/v1/runs/{run_id}": {
    "delete": {
-    "description": "Delete a run: settle it CANCELLED if still active, then remove the row.\n\nA run settled here sends its completion callback (status ``CANCELLED``) after the\nresponse, so the row may already be gone when the listener receives it.",
+    "description": "Delete a run: settle it CANCELLED if still active, then remove the row.\n\nA run settled here sends its completion callback (status ``CANCELLED``) after the\nresponse, so the row may already be gone when the listener receives it. A 503\nleaves the row in place when the backend could not remove the job, so the\ndelete can be retried.",
     "operationId": "delete_run_api_v1_runs__run_id__delete",
     "parameters": [
      {
