@@ -104,30 +104,31 @@ jobs:
         files: frontend/app/coverage/lcov.info
         flags: frontend
 
-  # tools/testbench is its own uv project, so its gates run apart from the app's.
-  testbench:
+  # tools/console is its own uv project, so its gates run apart from the app's.
+  # The check keeps its old name: the merge ruleset requires `Testbench`.
+  console:
     name: Testbench
     if: github.event_name != 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     defaults:
       run:
-        working-directory: tools/testbench
+        working-directory: tools/console
     steps:
     - name: Checkout repository
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
 
     - uses: ./.github/actions/setup
       with:
-        npm-lockfiles: tools/testbench/frontend/package-lock.json
+        npm-lockfiles: tools/console/frontend/package-lock.json
 
     - run: uv sync --extra dev
     - run: uv run ruff check .
     - run: uv run ruff format --check .
-    - run: uv run mypy testbench
+    - run: uv run mypy console
     - run: uv run pytest
     - run: npm ci && npm run lint && npm run build
-      working-directory: tools/testbench/frontend
+      working-directory: tools/console/frontend
 
   pytest-shard:
     name: Pytest shard (${{ matrix.shard }}/4)
@@ -495,11 +496,11 @@ jobs:
           type=raw,value=main,enable=${{ steps.tip.outputs.latest == 'true' }}
           type=sha,prefix=sha-
 
-    - name: Extract metadata for the testbench image
-      id: meta-testbench
+    - name: Extract metadata for the console image
+      id: meta-console
       uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302  # v6.2.0
       with:
-        images: ghcr.io/${{ steps.owner.outputs.owner }}/pypsa-app-testbench
+        images: ghcr.io/${{ steps.owner.outputs.owner }}/pypsa-app-console
         tags: |
           type=raw,value=main,enable=${{ steps.tip.outputs.latest == 'true' }}
           type=sha,prefix=sha-
@@ -534,15 +535,15 @@ jobs:
         provenance: mode=max
         sbom: true
 
-    # tools/testbench is its own build context (the root .dockerignore excludes tools/).
-    - name: Build and push testbench image
+    # tools/console is its own build context (the root .dockerignore excludes tools/).
+    - name: Build and push console image
       uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc  # v7.4.0
       with:
-        context: tools/testbench
+        context: tools/console
         push: true
-        tags: ${{ steps.meta-testbench.outputs.tags }}
-        labels: ${{ steps.meta-testbench.outputs.labels }}
-        cache-from: type=gha,scope=testbench
-        cache-to: type=gha,mode=max,scope=testbench
+        tags: ${{ steps.meta-console.outputs.tags }}
+        labels: ${{ steps.meta-console.outputs.labels }}
+        cache-from: type=gha,scope=console
+        cache-to: type=gha,mode=max,scope=console
         provenance: mode=max
         sbom: true

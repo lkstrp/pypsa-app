@@ -1,4 +1,4 @@
-"""JSON Schemas of the cards, manifest and gold files, for editors.
+"""JSON Schemas of the cards and the manifest, for editors.
 
 `python -m knowledge.schema` rewrites the files under `schemas/` and deletes the
 ones it no longer exports.
@@ -16,7 +16,6 @@ from knowledge.cards import (
     TopicFrontmatter,
     TopicSection,
 )
-from knowledge.gold import GoldFile
 from knowledge.manifest import Manifest
 from knowledge.quantities import QuantityFile, RecipeFile
 from knowledge.runs import ConfigEntry, RunEntry
@@ -25,7 +24,7 @@ SCHEMA_DIR = Path(__file__).parent / "schemas"
 
 
 def frontmatter_schemas() -> dict[str, dict[str, Any]]:
-    """The schema per file name stem: general and model card frontmatter, `gold`,
+    """The schema per file name stem: general and model card frontmatter,
     `manifest`, the model's `config` and `run` entries, and the quantity files."""
     return {
         "general-topics": TopicFrontmatter.model_json_schema(),
@@ -34,7 +33,6 @@ def frontmatter_schemas() -> dict[str, dict[str, Any]]:
         "model-topics": TopicSection.model_json_schema(),
         "model-carriers": CarrierSection.model_json_schema(),
         "model-methods": MethodSection.model_json_schema(),
-        "gold": GoldFile.model_json_schema(),
         "manifest": Manifest.model_json_schema(),
         "config": ConfigEntry.model_json_schema(),
         "run": RunEntry.model_json_schema(),

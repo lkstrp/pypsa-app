@@ -64,7 +64,6 @@ def test_the_general_only_handle_leaves_every_card_uncovered():
     assert handle.context() == []
     assert handle.input_files() == []
     assert handle.data_quality_cards() == []
-    assert [c.id for c in handle.gold_cases()] == ["wind-concept"]
     with pytest.raises(KnowledgeError, match=r"topics/alpha has no model section"):
         handle.topic("alpha")
 

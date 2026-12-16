@@ -1,34 +1,34 @@
-/** The chat toggle's state, the desktop preference above `md` and the mobile view below. */
+/** The chat's showing state: always on above `md`, the mobile view below. */
 import { renderHook } from "@testing-library/react"
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import { DEFAULT_FRAME, type FrameState } from "./layout/persistence"
+import { DEFAULT_FRAME } from "./layout/persistence"
 import { useLayoutStore } from "./layout/store"
 import { useChatShowing } from "./use-chat-showing"
 
 const mobile = vi.hoisted(() => ({ value: false }))
 vi.mock("@/hooks/use-mobile", () => ({ useIsMobile: () => mobile.value }))
 
-const setFrame = (patch: Partial<FrameState>) =>
-  useLayoutStore.setState((s) => ({ frame: { ...s.frame, ...patch } }))
+const setView = (mobileView: "editor" | "chat") =>
+  useLayoutStore.setState((s) => ({ frame: { ...s.frame, mobileView } }))
 
 describe("useChatShowing", () => {
   beforeEach(() => {
     mobile.value = false
-    setFrame(DEFAULT_FRAME)
+    useLayoutStore.setState({ frame: DEFAULT_FRAME })
   })
 
-  it("follows the desktop preference above md, ignoring the mobile view", () => {
-    setFrame({ chat: true, mobileView: "editor" })
+  it("is always true above md, whatever the mobile view", () => {
+    setView("editor")
     expect(renderHook(() => useChatShowing()).result.current).toBe(true)
-    setFrame({ chat: false, mobileView: "chat" })
-    expect(renderHook(() => useChatShowing()).result.current).toBe(false)
+    setView("chat")
+    expect(renderHook(() => useChatShowing()).result.current).toBe(true)
   })
 
-  it("follows the mobile view below md, ignoring the desktop preference", () => {
+  it("follows the mobile view below md", () => {
     mobile.value = true
-    setFrame({ chat: true, mobileView: "editor" })
+    setView("editor")
     expect(renderHook(() => useChatShowing()).result.current).toBe(false)
-    setFrame({ chat: false, mobileView: "chat" })
+    setView("chat")
     expect(renderHook(() => useChatShowing()).result.current).toBe(true)
   })
 })

@@ -4,11 +4,13 @@ import functools
 import ipaddress
 import secrets
 import urllib.parse
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 import tldextract
-from pydantic import BaseModel, Field, SecretStr
+from pydantic import AfterValidator, BaseModel, Field, SecretStr
 from pydantic.fields import FieldInfo
+
+from pypsa_app.ports import MAX_PORT, MIN_PORT
 
 ENV_PREFIX = "PYPSA_APP_"
 
@@ -76,6 +78,18 @@ class FileHostKey(BaseModel):
 
 
 FILE_HOST_DEFAULT_PORT = 8001
+
+
+def _check_port(port: int) -> int:
+    if not MIN_PORT <= port <= MAX_PORT:
+        msg = f"port {port} is outside {MIN_PORT} to {MAX_PORT}"
+        raise ValueError(msg)
+    return port
+
+
+# A validator, not ge/le, so a low port's error names the whole range too.
+Port = Annotated[int, AfterValidator(_check_port)]
+
 FILE_HOST_MIN_SECRET_LENGTH = 32
 # Secrets that ship in examples and dev defaults, publicly known.
 FILE_HOST_PLACEHOLDER_SECRETS = frozenset(

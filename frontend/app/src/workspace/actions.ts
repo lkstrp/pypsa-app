@@ -4,9 +4,7 @@ import { useLayoutStore } from "./layout/store"
 
 /**
  * Open (or activate) a surface on the stage, in the pane last interacted with
- * unless `paneId` says otherwise. The URL follows via UrlSync. The store brings
- * the editor forward, so a tab is never left hidden behind the mobile
- * full-frame chat.
+ * unless `paneId` says otherwise.
  */
 export function openTab(
   desc: TabDescriptor,
@@ -15,12 +13,12 @@ export function openTab(
   useLayoutStore.getState().open(desc, opts)
 }
 
-/** Show the chat on whichever surface the viewport uses. For non-hook intents (palette, new-chat, run links). */
+/** Bring the assistant forward on mobile, for non-hook intents. */
 export function showChat(): void {
   useLayoutStore.getState().showChat()
 }
 
-/** Toggle likewise, the non-hook counterpart of the header toggle. */
+/** Swap the mobile view, the non-hook counterpart of the header toggle. */
 export function toggleChat(): void {
   useLayoutStore.getState().toggleChat()
 }
