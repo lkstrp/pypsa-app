@@ -74,8 +74,10 @@ def load_source_network(
 
 @contextmanager
 def _dispatchable(path: Path) -> Iterator[Path]:
-    """`path`, behind a lowercased-suffix symlink when its real one is uppercased, since
-    pypsa reads by suffix."""
+    """Return `path`, behind a lowercased-suffix symlink when needed.
+
+    That is when its real suffix is uppercased, since pypsa reads by suffix.
+    """
     suffix = path.suffix.lower()
     if path.suffix == suffix:
         yield path
@@ -112,8 +114,10 @@ _NAME_BREAK = re.compile(r"[^A-Za-z0-9_]+")
 
 
 def _conform_custom_columns(n: pypsa.Network) -> None:
-    """Join the words of a custom static column's name with `_` where datarecord would
-    refuse the name, as it does a link column called `energy to power ratio`.
+    """Join the words of a custom static column's name with `_` where needed.
+
+    That is where datarecord would refuse the name, as it does a link column
+    called `energy to power ratio`.
 
     A name that still breaks the rule, or that another column or a component
     attribute holds, is left for datarecord to refuse.
@@ -192,7 +196,7 @@ class ConversionStamp(BaseModel):
 
 
 def _read_manifest(record_dir: Path) -> dict[str, Any] | None:
-    """The raw manifest JSON, `None` when absent or unreadable."""
+    """Return the raw manifest JSON, `None` when absent or unreadable."""
     try:
         data = json.loads((record_dir / _MANIFEST).read_text())
     except (OSError, ValueError):
@@ -213,7 +217,7 @@ def is_record_dir(path: Path) -> bool:
 
 
 def read_stamp(record_dir: Path) -> ConversionStamp | None:
-    """The record's `ConversionStamp`, `None` when absent.
+    """Return the record's `ConversionStamp`, `None` when absent.
 
     A present stamp failing validation reads as a bare `format=0` converted
     stamp, so the scan reconverts or sweeps it instead of treating it as a
@@ -233,7 +237,7 @@ def read_stamp(record_dir: Path) -> ConversionStamp | None:
 
 
 def record_version(record_dir: Path) -> str:
-    """An opaque token that changes whenever the record is rewritten."""
+    """Return an opaque token that changes whenever the record is rewritten."""
     return str((record_dir / _MANIFEST).stat().st_mtime_ns)
 
 
@@ -249,8 +253,9 @@ def convert_to_record(  # noqa: PLR0913
     replace: bool,
     currency: str | None,
 ) -> ConversionStamp:
-    """Convert the network file `source` into a stamped record at `dest`, published by
-    rename.
+    """Convert the network file `source` into a stamped record at `dest`.
+
+    The record is published by rename.
 
     `staging_root` must share a filesystem with `dest`. An existing `dest` is a
     `FileExistsError`
@@ -332,8 +337,10 @@ _SNIFFERS = {
 
 
 def is_network_source(path: Path) -> bool:
-    """Whether `path` looks like a PyPSA network, from its header alone. Never
-    raises."""
+    """Return whether `path` looks like a PyPSA network, from its header alone.
+
+    Never raises.
+    """
     sniff = _SNIFFERS.get(path.suffix.lower())
     if sniff is None:
         return False

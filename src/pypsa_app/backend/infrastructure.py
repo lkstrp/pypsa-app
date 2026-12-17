@@ -7,12 +7,12 @@ from pypsa_app.backend.settings import Settings, env_var
 
 
 def redis_client(url: str) -> redis.Redis:
-    """A sync Redis client on a lazy pool, replies decoded to str."""
+    """Return a sync Redis client on a lazy pool, replies decoded to str."""
     return redis.Redis.from_url(url, decode_responses=True)
 
 
 def async_redis_client(url: str) -> aioredis.Redis:
-    """An asyncio Redis client on a lazy pool, replies decoded to str."""
+    """Return an asyncio Redis client on a lazy pool, replies decoded to str."""
     return aioredis.Redis.from_url(url, decode_responses=True)
 
 

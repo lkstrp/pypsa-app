@@ -59,9 +59,10 @@ def _ids_and_targets(collected: Collected) -> list[Violation]:
 def _reach(
     by_id: Mapping[str, Node], starts: Iterable[str], *, spawn: bool
 ) -> list[str]:
-    """The nodes reachable from `starts` through `next` (and `spawn`) edges, in order.
+    """Return the nodes reachable from `starts` through `next` (and `spawn`) edges.
 
-    The starts are included, and edges to unknown targets are skipped.
+    The nodes are in order. The starts are included, and edges to unknown targets are
+    skipped.
     """
     seen: dict[str, None] = {}
     queue = [s for s in starts if s in by_id]

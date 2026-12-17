@@ -145,12 +145,15 @@ _NEEDS: dict[Quantity, tuple[str, ...]] = {
 
 
 def static_cost_components(query: StatisticsQuery) -> tuple[str, ...]:
-    """The components the static cost metrics count: those with a nominal capacity."""
+    """Return the components the static cost metrics count.
+
+    Those are the ones with a nominal capacity.
+    """
     return capacity_components(query)
 
 
 def opex_components(query: StatisticsQuery) -> tuple[str, ...]:
-    """The components `opex` counts."""
+    """Return the components `opex` counts."""
     requested = query.filters.components
     return tuple(
         c
@@ -160,7 +163,7 @@ def opex_components(query: StatisticsQuery) -> tuple[str, ...]:
 
 
 def cost_unit(_ctx: Computation) -> str:
-    """pypsa labels every cost `currency`."""
+    """PyPSA labels every cost `currency`."""
     return "currency"
 
 
@@ -196,7 +199,7 @@ def overnight_cost(ctx: Computation) -> pd.DataFrame:
 def _combined(
     ctx: Computation, parts: list[tuple[int, str]], time_col: str | None = None
 ) -> str:
-    """SQL summing grouped frames, each with a sign, a missing key counting 0."""
+    """Return SQL summing grouped frames, each with a sign, a missing key counting 0."""
     keys = ", ".join(dimension_columns(ctx, time_col))
     union = " UNION ALL ".join(
         f"SELECT {keys}, {sign} * value AS value FROM ({part})"  # noqa: S608
@@ -209,7 +212,7 @@ def _combined(
 
 
 def _annuity(rate: str, lifetime: str) -> str:
-    """pypsa's `annuity` over SQL columns, `1/L` at r=0 and the limit for infinite L."""
+    """PyPSA's `annuity` over SQL columns, `1/L` at r=0 and the limit for infinite L."""
     return (
         f"CASE WHEN isinf({lifetime}) THEN greatest({rate}, 0.0) "
         f"WHEN {rate} = 0 THEN 1.0 / {lifetime} "
@@ -357,7 +360,7 @@ def _static_values(ctx: Computation, quantity: Quantity) -> str:
 
 
 def _quantity_sql(quantity: Quantity, nyears: float, mean_years: float) -> str:
-    """The per-asset SQL of `quantity` over the columns of `_base`."""
+    """Return the per-asset SQL of `quantity` over the columns of `_base`."""
     annual = (
         f"CASE WHEN {_missing('overnight_cost')} THEN capital_cost "
         f"ELSE overnight_cost * {_annuity('discount_rate', 'lifetime')} "
@@ -394,7 +397,7 @@ def _opex_mode(ctx: Computation) -> TimeMode:
 
 
 def _opex_values(ctx: Computation, mode: TimeMode) -> tuple[str, str | None]:
-    """The opex relation and its time column, ready for `group_sql`."""
+    """Return the opex relation and its time column, ready for `group_sql`."""
     query = ctx.query
     wanted = query.cost_types if query.cost_types is not None else _ALL_COST_TYPES
     terms: list[tuple[str, Weighting]] = []
@@ -428,7 +431,7 @@ def _opex_values(ctx: Computation, mode: TimeMode) -> tuple[str, str | None]:
 def _terms(
     ctx: Computation, c: str, cost_type: CostType
 ) -> list[tuple[str, Weighting]]:
-    """The (values relation, weighting) terms of `cost_type` on component `c`."""
+    """Return the (values relation, weighting) terms of `cost_type` on component `c`."""
     reader = ctx.reader
     columns = reader.static_columns(c)
     specs = reader.attribute_specs(c)
@@ -524,7 +527,7 @@ def _term(  # noqa: PLR0913 - one SQL builder, the arguments are its parts
 
 
 def system_cost(ctx: Computation) -> pd.DataFrame:
-    """capex + fom + opex, a group missing from one part counting 0.
+    """Capex + fom + opex, a group missing from one part counting 0.
 
     pypsa's `system_cost` passes `groupby_time` to `opex` alone and treats
     `False` as `"sum"` (deprecated), so `none` means `sum` here.
@@ -547,7 +550,7 @@ def system_cost(ctx: Computation) -> pd.DataFrame:
 
 
 def _in_windowed_periods(ctx: Computation, grouped: str, time_col: str | None) -> str:
-    """A static cost frame kept for the periods the window intersects.
+    """Return a static cost frame kept for the periods the window intersects.
 
     Capex and fom are per-period statics: a period the window touches keeps
     its full cost, one it misses drops it. With a step the cost lands in the

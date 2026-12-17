@@ -101,7 +101,7 @@ def pane_positions(node: StageNode) -> list[StagePane]: ...
 @overload
 def pane_positions(node: LayoutNode) -> list[LayoutPane]: ...
 def pane_positions(node: StageNode | LayoutNode) -> list[StagePane] | list[LayoutPane]:
-    """The panes in reading order: depth first, children in order."""
+    """Return the panes in reading order: depth first, children in order."""
     return panes_of(node)
 
 
@@ -114,7 +114,7 @@ def placement(node: StageNode | LayoutNode) -> list[str]:
 
 
 def _name(tab: StageTab, reports: dict[uuid.UUID, Report]) -> tuple[str, str] | None:
-    """The tab's readable name and address id, None for a report to hide."""
+    """Return the tab's readable name and address id, None for a report to hide."""
     if tab.kind != "report":
         return tab.id.rsplit("/", 1)[-1] or tab.id or tab.kind, tab.id
     report = reports.get(uuid.UUID(tab.id))
@@ -124,7 +124,7 @@ def _name(tab: StageTab, reports: dict[uuid.UUID, Report]) -> tuple[str, str] | 
 def describe_stage(
     db: Session, project_id: uuid.UUID, context: MessageContext
 ) -> TurnView:
-    """The stage block for the instructions, and the focused pane's report.
+    """Return the stage block for the instructions, and the focused pane's report.
 
     Report ids resolve against ``project_id`` in one query; a report that is not
     in the project is left out.
@@ -233,7 +233,7 @@ def _short(surface: StageSurface) -> str:
 
 
 def resolve_surface(db: Session, access: Access, text: str) -> tuple[StageSurface, str]:
-    """A ``kind:id`` string as a surface with the id the browser uses, and a name.
+    """Parse a ``kind:id`` string as a surface with the id the browser uses, and a name.
 
     A report may be named by slug or UUID and must be the project's; a run must
     exist in the project. Other kinds pass through, one without an id such as
@@ -322,7 +322,7 @@ class StagePlan:
         return [] if self.root is None else pane_positions(self.root)
 
     def pane_at(self, position: int | None) -> LayoutPane:
-        """The pane at ``position``, else the focused one, else the first."""
+        """Return the pane at ``position``, else the focused one, else the first."""
         panes = self.panes()
         if not panes:
             msg = "The stage is empty; there are no panes yet."
@@ -338,7 +338,7 @@ class StagePlan:
         return next((p for p in self.panes() if surface in p.tabs), None)
 
     def position_of(self, surface: StageSurface) -> int:
-        """The position of the first pane holding ``surface``."""
+        """Return the position of the first pane holding ``surface``."""
         pane = self.pane_showing(surface)
         if pane is None:
             msg = f"{surface.kind}:{surface.id} is not on the stage."

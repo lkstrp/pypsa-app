@@ -72,7 +72,7 @@ def _from_domain(error: DomainError) -> CallRefusal:
 
 
 def _classify(error: Exception, action: str) -> CallError:
-    """The `CallError` a service's exception becomes."""
+    """Return the `CallError` a service's exception becomes."""
     if isinstance(error, DomainError):
         if error.status_code < HTTPStatus.INTERNAL_SERVER_ERROR:
             return _from_domain(error)
@@ -140,12 +140,15 @@ async def acall[T](
 
 
 def session_of(db: Session, deps: TurnDeps) -> TurnSession:
-    """The turn's agent session row on `db`."""
+    """Return the turn's agent session row on `db`."""
     return load_turn_session(db, deps.session_id)
 
 
 def uuid_arg(value: str, name: str) -> uuid.UUID:
-    """A model-supplied id as a UUID, else the refusal a bad path or body id earned."""
+    """Return a model-supplied id as a UUID, else the refusal a bad id earned.
+
+    The refusal is the one a bad path or body id earned.
+    """
     try:
         return uuid.UUID(value)
     except ValueError as e:
@@ -155,7 +158,10 @@ def uuid_arg(value: str, name: str) -> uuid.UUID:
 
 
 async def result(deps: TurnDeps, awaitable: Awaitable[BaseModel]) -> dict[str, Any]:
-    """The JSON object a service call answers, or the policy's `{"error": ...}`."""
+    """Return the JSON object a service call answers.
+
+    Or the policy's `{"error": ...}`.
+    """
     try:
         return (await awaitable).model_dump(mode="json")
     except CallError as e:
@@ -163,14 +169,14 @@ async def result(deps: TurnDeps, awaitable: Awaitable[BaseModel]) -> dict[str, A
 
 
 async def error_result(deps: TurnDeps, error: CallError) -> dict[str, Any]:
-    """The `{"error": ...}` result the policy gives a failed or refused call."""
+    """Return the `{"error": ...}` result the policy gives a failed or refused call."""
     if error.code == ErrorCode.WORKFLOW_NOT_READY:
         return await workflow_not_ready(deps)
     return {"error": str(error)}
 
 
 async def workflow_not_ready(deps: TurnDeps) -> dict[str, Any]:
-    """The shared not-ready result, read live off the project's workflow status.
+    """Return the shared not-ready result, read live off the project's workflow status.
 
     `cloning` with an armed clone monitor halts the turn until it fires.
     """

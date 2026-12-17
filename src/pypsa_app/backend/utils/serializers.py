@@ -1,4 +1,4 @@
-"""Serialization utilities for converting data structures to JSON"""
+"""Serialization utilities for converting data structures to JSON."""
 
 import math
 from typing import Any
@@ -7,7 +7,7 @@ import pandas as pd
 
 
 def is_nonfinite_float(value: Any) -> bool:
-    """True for a NaN or inf float, neither of which JSON can represent."""
+    """Return True for a NaN or inf float, neither of which JSON can represent."""
     return isinstance(value, float) and (math.isnan(value) or math.isinf(value))
 
 
@@ -23,7 +23,7 @@ def clean_float(value: Any) -> float | None:
 
 
 def sanitize_metadata(data: Any) -> Any:
-    """Recursively sanitize metadata to be JSON-compatible (removes inf/nan)"""
+    """Recursively sanitize metadata to be JSON-compatible (removes inf/nan)."""
     if isinstance(data, dict):
         return {k: sanitize_metadata(v) for k, v in data.items()}
     if isinstance(data, list):

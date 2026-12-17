@@ -40,7 +40,7 @@ class TieredStore:
         return True
 
     def has(self, digest: str) -> bool:
-        """Raises BucketUnavailableError when the bucket cannot answer."""
+        """Raise BucketUnavailableError when the bucket cannot answer."""
         if self.local.has(digest):
             return True
         try:

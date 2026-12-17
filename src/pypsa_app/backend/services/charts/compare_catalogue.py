@@ -99,7 +99,10 @@ def _emissions(members: Sequence[ComparedMember]) -> CompareChart | SkipReason:
 
 
 def _electricity(members: Sequence[ComparedMember]) -> str | None:
-    """The first member's electricity carrier, None unless every member has one."""
+    """Return the first member's electricity carrier.
+
+    None unless every member has one.
+    """
     if not all(m.profile.electricity for m in members):
         return None
     return members[0].profile.electricity

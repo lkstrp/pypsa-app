@@ -156,7 +156,7 @@ _ACRONYMS = {
 
 
 def _unwrapped(annotation: Any) -> Any:
-    """The annotation with `Optional` and `Annotated` removed."""
+    """Return the annotation with `Optional` and `Annotated` removed."""
     if typing.get_origin(annotation) in (typing.Union, types.UnionType):
         args = [a for a in typing.get_args(annotation) if a is not type(None)]
         if len(args) == 1:
@@ -182,7 +182,7 @@ _SCALAR_CONTROLS: dict[Any, Control] = {
 
 
 def field_control(name: str) -> tuple[Control, tuple[str, ...] | None]:
-    """The control type for the field, plus the options of an enumeration."""
+    """Return the control type for the field, plus the options of an enumeration."""
     spec = FIELDS[name]
     if spec.secret:
         return "secret", None
@@ -199,12 +199,15 @@ def field_control(name: str) -> tuple[Control, tuple[str, ...] | None]:
 
 
 def field_category(name: str) -> str:
-    """The category the field is grouped under."""
+    """Return the category the field is grouped under."""
     return FIELDS[name].category
 
 
 def field_label(name: str) -> str:
-    """The `label` marker, else sentence case of the field name, acronyms uppercased."""
+    """Return the `label` marker, else sentence case of the field name.
+
+    Acronyms uppercased.
+    """
     label = extra(FIELDS[name].info).get("label")
     if label:
         return str(label)
@@ -217,7 +220,7 @@ def field_label(name: str) -> str:
 
 
 def field_default(name: str, mode: str) -> Any:
-    """The field's default under this mode, so per-mode defaults resolve."""
+    """Return the field's default under this mode, so per-mode defaults resolve."""
     per_mode = MODE_DEFAULTS.get(name)
     if per_mode is not None:
         return per_mode[typing.cast("Literal['local', 'server']", mode)]
@@ -250,14 +253,14 @@ def out_of_scope_fields(mode: Literal["local", "server"]) -> frozenset[str]:
 
 
 def value_of(instance: Settings, name: str) -> Any:
-    """The instance's value of a dotted field."""
+    """Return the instance's value of a dotted field."""
     spec = FIELDS[name]
     holder = instance if spec.domain is None else getattr(instance, spec.domain)
     return getattr(holder, spec.field)
 
 
 def explicit(instance: Settings) -> dict[str, Any]:
-    """The fields the instance had set explicitly, by dotted name."""
+    """Return the fields the instance had set explicitly, by dotted name."""
     out: dict[str, Any] = {}
     if "mode" in instance.model_fields_set:
         out["mode"] = instance.mode

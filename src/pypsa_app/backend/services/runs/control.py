@@ -46,8 +46,10 @@ logger = logging.getLogger(__name__)
 
 
 async def stop_job(run_id: uuid.UUID, *, retired_local: bool = False) -> None:
-    """Ask the run's compute backend to cancel and stop its job, best-effort and never
-    raising, a no-op when the row, project or backend row is gone or unusable.
+    """Ask the run's compute backend to cancel and stop its job.
+
+    This is best-effort and never raises, a no-op when the row, project or backend row
+    is gone or unusable.
 
     ``retired_local`` reaches a run on the inactive local sentinel, which
     `resolve_backend` refuses: the exec host may still hold its job.
@@ -76,9 +78,10 @@ async def stop_job(run_id: uuid.UUID, *, retired_local: bool = False) -> None:
 
 
 async def _backend_delete(run_id: uuid.UUID, target: _Target | None) -> None:
-    """Ask the run's compute backend to remove its job, a job already gone counting
-    as removed and a backend that no longer resolves being skipped, since no retry
-    could reach it.
+    """Ask the run's compute backend to remove its job.
+
+    A job already gone counts as removed and a backend that no longer resolves is
+    skipped, since no retry could reach it.
 
     Raises:
         UnavailableError: The backend could not remove the job.
@@ -143,8 +146,9 @@ def cancel_run(db: Session, access: Access, run: Run) -> CancelOutcome | None:
 def schedule_cancel_followup(
     add_task: Callable[..., object], run_id: uuid.UUID, outcome: CancelOutcome
 ) -> None:
-    """Queue the job stop and the completion callback behind a settled cancel,
-    ``add_task`` being a ``BackgroundTasks.add_task``.
+    """Queue the job stop and the completion callback behind a settled cancel.
+
+    ``add_task`` is a ``BackgroundTasks.add_task``.
     """
     if not outcome.settled:
         return
@@ -194,8 +198,10 @@ class _Settled(NamedTuple):
 
 
 def _settle_for_delete(db: Session, run: Run) -> _Settled:
-    """The DB half before the backend call: settle an active run CANCELLED, revoke
-    its store token and load the backend and workdir.
+    """Return the DB half before the backend call.
+
+    It settles an active run CANCELLED, revokes its store token and loads the backend
+    and workdir.
 
     The token goes first, so a row kept for a retried delete grants no store writes.
     """
@@ -264,8 +270,9 @@ async def _delete_run(
 async def delete_run(
     db: Session, access: Access, run: Run, *, add_task: Callable[..., object]
 ) -> MessageResponse:
-    """`_delete_run` for an editor of the run's project, refused while the backend
-    cannot remove the job.
+    """Run `_delete_run` for an editor of the run's project.
+
+    It is refused while the backend cannot remove the job.
     """
     require(access, ProjectRole.EDITOR)
     return await _delete_run(db, run, add_task=add_task, force=False)
@@ -274,8 +281,10 @@ async def delete_run(
 async def admin_delete_run(
     db: Session, admin: User, run: Run, *, add_task: Callable[..., object]
 ) -> MessageResponse:
-    """Delete any run on an admin's behalf, even when its backend cannot remove the
-    job; the route's access ladder audited it.
+    """Delete any run on an admin's behalf.
+
+    This works even when its backend cannot remove the job; the route's access ladder
+    audited it.
     """
     run_id = run.id
     response = await _delete_run(db, run, add_task=add_task, force=True)

@@ -103,7 +103,7 @@ async def verify_exec_host_runtime(settings: Settings) -> None:
 
 
 def _exec_runtime_check(runtime: str, image_digest: str | None) -> Check:
-    """The reported-runtime half of `ExecHostHealthProbe`."""
+    """Return the reported-runtime half of `ExecHostHealthProbe`."""
     if runtime == "unsafe-process":
         return unconfined("unsafe-process")
     if runtime == "microvm":

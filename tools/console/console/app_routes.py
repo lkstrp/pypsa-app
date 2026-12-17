@@ -32,5 +32,5 @@ ROUTES: dict[str, tuple[str, str]] = {
 
 
 def route(name: str, **params: str) -> str:
-    """The path of `name` with `params` filled in; `KeyError` if unknown."""
+    """Return the path of `name` with `params` filled in; `KeyError` if unknown."""
     return ROUTES[name][1].format(**params)

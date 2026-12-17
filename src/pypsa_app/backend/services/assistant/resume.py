@@ -91,7 +91,7 @@ def _ref_part(monitor: AgentMonitor) -> dict[str, Any]:
 
 
 def _pointer(monitor: AgentMonitor, *, early: bool) -> str:
-    """The pointer line a note degrades to when its rendering raises."""
+    """Return the pointer line a note degrades to when its rendering raises."""
     # The stamp drops a correction from the pending set, so the pointer
     # carries its notice.
     corrected = (
@@ -131,8 +131,9 @@ def _stamp(
     *,
     early: bool,
 ) -> list[uuid.UUID]:
-    """Stamp ``message_id`` on each of ``monitors`` still unstamped, returning the
-    ids this call stamped. The caller commits.
+    """Stamp ``message_id`` on each of ``monitors`` still unstamped.
+
+    Returns the ids this call stamped. The caller commits.
 
     A settled row is stamped only while its ``settled_at`` is the one read, so a row
     re-armed or fired again since then is left for the delivery of its new wake.
@@ -182,8 +183,9 @@ def _stamp_and_note(
     early: list[AgentMonitor],
     message_id: uuid.UUID,
 ) -> tuple[list[AgentMonitor], list[str]]:
-    """Stamp ``message_id`` on ``settled`` and ``early`` through the guarded update
-    and note only the rows this call won, so a row another writer stamped first is
+    """Stamp ``message_id`` on ``settled`` and ``early`` through the guarded update.
+
+    Only the rows this call won are noted, so a row another writer stamped first is
     never noted twice.
 
     A won row keeps the ``settled_at`` it was evaluated at, even when its note
@@ -210,8 +212,9 @@ class Delivery:
 
 
 def deliver(session_id: uuid.UUID) -> Delivery:
-    """Carry ``session_id``'s pending wakes into it as one event message, and close
-    its ``delivery`` job.
+    """Carry ``session_id``'s pending wakes into it as one event message.
+
+    Its ``delivery`` job is closed too.
 
     The event notes only the wakes this call stamped; a wake another writer stamped
     after the read is left out. A gone session, nothing pending, an open row already
@@ -283,8 +286,10 @@ def deliver(session_id: uuid.UUID) -> Delivery:
 def monitor_context(
     db: Session, session: AgentSession, *, delivered_message_id: uuid.UUID
 ) -> dict[str, Any]:
-    """The turn-opening ``MonitorContext`` shape for ``session``: every still armed
-    row plus one note per wake no event message has carried yet.
+    """Return the turn-opening ``MonitorContext`` shape for ``session``.
+
+    It holds every still armed row plus one note per wake no event message has
+    carried yet.
 
     The pending wakes and the session's cleared undelivered rows are stamped with
     ``delivered_message_id``, the turn's own prompt row, through guarded updates, so

@@ -55,7 +55,10 @@ _memory = _Memory()
 
 
 def cache_get(key: str) -> Any:
-    """The cache service's value, else the in-process one. Blocking: use a thread."""
+    """Return the cache service's value, else the in-process one.
+
+    Blocking: use a thread.
+    """
     value = get_cache_service().get(key)
     return value if value is not None else _memory.get(key)
 

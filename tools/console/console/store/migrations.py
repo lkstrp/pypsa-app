@@ -93,7 +93,7 @@ class StoreError(Exception):
 
 
 def pending(current: int | None, migrations: Sequence[Migration]) -> list[Migration]:
-    """The migrations newer than `current` (None: none applied), in order."""
+    """Return the migrations newer than `current` (None: none applied), in order."""
     latest = max((version for version, _ in migrations), default=0)
     if current is not None and current > latest:
         msg = (

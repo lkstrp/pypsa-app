@@ -229,7 +229,7 @@ def _naive_utc(value: datetime) -> datetime:
 
 
 def _digest_of(key: str, prefix: str) -> str | None:
-    """The digest a listed key names, None for anything not shaped like one."""
+    """Return the digest a listed key names, None for anything not shaped like one."""
     digest = key.removeprefix(prefix)
     return digest if _DIGEST.fullmatch(digest) else None
 

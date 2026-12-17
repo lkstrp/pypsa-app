@@ -60,7 +60,7 @@ def step_expr(column: str, window: Window) -> str:
 
 
 def window_conditions(column: str, window: Window) -> tuple[str, dict[str, object]]:
-    """A `WHERE` clause and its bind params windowing `column`.
+    """Return a `WHERE` clause and its bind params windowing `column`.
 
     Empty off a non-timestamp axis, where the window is never applied. Aware
     bounds are normalised to naive UTC before binding.

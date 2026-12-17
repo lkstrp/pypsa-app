@@ -210,7 +210,7 @@ class Bucket:
         self.put_bytes(_chunks_key(digest), json.dumps(doc).encode())
 
     def iter_blob(self, digest: str) -> Iterator[bytes]:
-        """The blob's bytes: the single object, else each part in order."""
+        """Return the blob's bytes: the single object, else each part in order."""
         if self.head(digest) is not None:
             yield from self._iter_object(_key(digest))
             return
@@ -222,7 +222,7 @@ class Bucket:
             yield from self._iter_object(_key(part.hash))
 
     def iter_part(self, part: Part) -> Iterator[bytes]:
-        """The bytes of one stored part of a chunked blob."""
+        """Return the bytes of one stored part of a chunked blob."""
         yield from self._iter_object(_key(part.hash))
 
     def _iter_object(self, key: str) -> Iterator[bytes]:
@@ -251,7 +251,7 @@ class Bucket:
         return self._presign("get_object", digest)
 
     def presign_put(self, digest: str) -> str:
-        """A PUT URL that signs ``x-amz-checksum-sha256`` over ``digest``.
+        """Return a PUT URL that signs ``x-amz-checksum-sha256`` over ``digest``.
 
         The checksum is signed, but not every provider enforces it (#1257), so a
         stored body may not hash to ``digest``.

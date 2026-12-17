@@ -16,7 +16,10 @@ SNAPSHOT_PACKAGE = "pypsa_app_snapshot"
 
 
 def plugin_files(package: str) -> dict[str, str]:
-    """The `package`'s `*.py` files, deployed relative path to text, sorted by name."""
+    """Return the `package`'s `*.py` files, deployed relative path to text.
+
+    They are sorted by name.
+    """
     root = resources.files(__name__).joinpath(package)
     return {
         f"{package}/{entry.name}": entry.read_text(encoding="utf-8")

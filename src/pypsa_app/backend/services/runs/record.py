@@ -76,14 +76,17 @@ _CACHE_OUTCOMES = {"hit": RunJobCache.HIT, "stored": RunJobCache.STORED}
 
 
 def _naive(ts: datetime) -> datetime:
-    """An aware timestamp as naive UTC, for the TIMESTAMP columns."""
+    """Return an aware timestamp as naive UTC, for the TIMESTAMP columns."""
     return ts.astimezone(UTC).replace(tzinfo=None)
 
 
 @dataclass(frozen=True)
 class FailedJobLogs:
-    """A failed job with no traceback or plugin evidence and the log paths its
-    event named, with the event's exception and bare message."""
+    """A failed job with no traceback or plugin evidence.
+
+    It carries the log paths its event named, with the event's exception and bare
+    message.
+    """
 
     job: RunJob
     log_paths: list[str]
@@ -124,9 +127,10 @@ def _is_retry(
 
 
 class _EventProjector:
-    """One `apply_events` call's worth of state: the job-row cache, and which
-    jobs a `benchmark` event has already refined this batch (see
-    `_apply_job_finished`).
+    """One `apply_events` call's worth of state.
+
+    That is the job-row cache, and which jobs a `benchmark` event has already refined
+    this batch (see `_apply_job_finished`).
     """
 
     def __init__(self, db: Session, run: Run) -> None:
@@ -350,7 +354,7 @@ def apply_events(db: Session, run: Run, events: Iterable[RunEvent]) -> Applied:
 
 
 def failed_jobs_of(run: Run) -> list[RunJob]:
-    """The run's failed jobs, earliest first by `finished_at`, then by job id."""
+    """Return the run's failed jobs, earliest first by `finished_at`, then by job id."""
     failed = [job for job in run.jobs if job.status == RunJobStatus.FAILED]
     return sorted(
         failed, key=lambda job: (job.finished_at or _EPOCH, job.snakemake_job_id)
@@ -366,7 +370,7 @@ def job_rows(db: Session, run_id: uuid.UUID) -> list[RunJob]:
 
 
 def earliest_failed_job(db: Session, run_id: uuid.UUID) -> RunJob | None:
-    """The run's earliest failed job in one row, the head of `failed_jobs_of`.
+    """Return the run's earliest failed job in one row, the head of `failed_jobs_of`.
 
     ``nulls_first`` is spelled out because Postgres sorts nulls last on ASC,
     and `failed_jobs_of` sorts a null finish as the epoch.
@@ -442,7 +446,7 @@ def upstream_edges(jobs: Sequence[RunJob]) -> dict[int, list[tuple[int, str]]]:
 
 
 def _in_workdir(path: str) -> bool:
-    """A normalized path that is non-empty, relative and inside the workdir."""
+    """Return a normalized path that is non-empty, relative and inside the workdir."""
     return (
         bool(path)
         and not path.startswith("/")
@@ -456,7 +460,7 @@ def _workdir_relative(paths: Sequence[str] | None) -> list[str]:
 
 
 def jobs_response(db: Session, run: Run) -> RunJobsResponse:
-    """The `GET /runs/{run_id}/jobs` payload: rows, per-rule aggregates, DAG."""
+    """Return the `GET /runs/{run_id}/jobs` payload: rows, per-rule aggregates, DAG."""
     jobs = job_rows(db, run.id)
     edges = upstream_edges(jobs)
     return RunJobsResponse(

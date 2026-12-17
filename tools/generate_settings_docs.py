@@ -84,7 +84,7 @@ def format_val(v: Any) -> str | None:
 
 
 def default_for_env(name: str, field: FieldInfo) -> Any:
-    """The default the env template shows, the server one."""
+    """Return the default the env template shows, the server one."""
     per_mode = MODE_DEFAULTS.get(name)
     return field.default if per_mode is None else per_mode["server"]
 
@@ -112,7 +112,7 @@ def grouped_fields() -> dict[str, list[FieldSpec]]:
 
 
 def exec_host_process_fields() -> dict[str, list[tuple[str, FieldInfo]]]:
-    """The exec host's fields as (env name, field), grouped by `category`."""
+    """Return the exec host's fields as (env name, field), grouped by `category`."""
     groups: dict[str, list[tuple[str, FieldInfo]]] = defaultdict(list)
     for name, field in VmSettings.model_fields.items():
         groups[extra(field)["category"]].append((f"VM_{name.upper()}", field))

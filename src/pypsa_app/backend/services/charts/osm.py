@@ -1,5 +1,6 @@
-"""The OpenStreetMap context under a chart map: water, land cover, rivers,
-roads, rail, the coast, borders and towns.
+"""The OpenStreetMap context under a chart map.
+
+It covers water, land cover, rivers, roads, rail, the coast, borders and towns.
 
 Read from a pinned OpenMapTiles vector tile build (`settings.osm_tiles_url`),
 one zoom per window scale, decoded tile by tile, clipped to the window, merged
@@ -225,8 +226,11 @@ class _Place:
 
 
 class TileStore(Protocol):
-    """Where tiles come from: bytes, `b""` for a tile that does not exist,
-    None when the store cannot say (the server is unreachable)."""
+    """Where tiles come from.
+
+    Bytes, `b""` for a tile that does not exist, None when the store cannot say (the
+    server is unreachable).
+    """
 
     def tile(self, z: int, x: int, y: int) -> bytes | None: ...
 
@@ -242,9 +246,11 @@ class MemoryTileStore:
 
 
 class DiskTileStore:
-    """Tiles fetched from `url` (`{url}/{z}/{x}/{y}.pbf`) and kept under `root`;
-    a 404 is kept as an empty file so it is asked once. Only a tile that
-    decodes and fits `_MAX_TILE_BYTES` is kept, so the disk holds no bad tile."""
+    """Tiles fetched from `url` (`{url}/{z}/{x}/{y}.pbf`) and kept under `root`.
+
+    A 404 is kept as an empty file so it is asked once. Only a tile that
+    decodes and fits `_MAX_TILE_BYTES` is kept, so the disk holds no bad tile.
+    """
 
     def __init__(self, root: Path, url: str) -> None:
         self._root = root
@@ -288,7 +294,7 @@ class DiskTileStore:
         return data
 
     def _fetch(self, url: str) -> bytes | None:
-        """The tile at `url`, `b""` for a 404, None when it cannot be had."""
+        """Return the tile at `url`, `b""` for a 404, None when it cannot be had."""
         try:
             with self._client.stream("GET", url) as response:
                 if response.status_code == httpx.codes.NOT_FOUND:
@@ -319,8 +325,11 @@ class DiskTileStore:
 
 
 def tile_cache_dir(url: str) -> Path:
-    """Where the tiles of `url`'s build are kept: a folder named by the build
-    and a hash of the whole url, so two hosts with one build name never mix."""
+    """Where the tiles of `url`'s build are kept.
+
+    That is a folder named by the build and a hash of the whole url, so two hosts with
+    one build name never mix.
+    """
     build = re.sub(r"[^A-Za-z0-9_.-]", "_", url.rstrip("/").rsplit("/", 1)[-1])
     digest = hashlib.sha256(url.rstrip("/").encode()).hexdigest()[:12]
     return settings.data_dir_path / "cache" / "osm-tiles" / f"{build}-{digest}"
@@ -333,7 +342,7 @@ def _disk_store(root: Path, url: str) -> DiskTileStore:
 
 
 def default_store() -> TileStore | None:
-    """The app's tile store, None when the setting leaves the maps bare."""
+    """Return the app's tile store, None when the setting leaves the maps bare."""
     url = settings.app.osm_tiles_url.strip()
     if url.lower() in ("", "none"):
         return None
@@ -360,7 +369,7 @@ def _lat_of(y: float, zoom: int) -> float:
 
 
 def _merged(polygons: list[Any]) -> Any:
-    """The polygons' union on the output grid.
+    """Return the polygons' union on the output grid.
 
     A tile's edge is computed once for its box and once for its geometry, and
     the two differ in the last bit on some machines. On the grid both land on
@@ -371,7 +380,7 @@ def _merged(polygons: list[Any]) -> Any:
 
 
 def tiles_for(window: Window, zoom: int) -> list[tuple[int, int]]:
-    """The `(x, y)` tiles covering `window` at `zoom`."""
+    """Return the `(x, y)` tiles covering `window` at `zoom`."""
     last = 2**zoom - 1
     xs = range(
         max(0, _tile_x(window.west, zoom)), min(last, _tile_x(window.east, zoom)) + 1
@@ -384,8 +393,10 @@ def tiles_for(window: Window, zoom: int) -> list[tuple[int, int]]:
 
 
 def zoom_for(window: Window) -> int:
-    """The zoom a window reads at: region, country or continent, stepping out
-    while the window would take more tiles than `_MAX_TILES`."""
+    """Return the zoom a window reads at: region, country or continent.
+
+    It steps out while the window would take more tiles than `_MAX_TILES`.
+    """
     zoom = next(z for width, z in _ZOOMS if window.width >= width)
     while zoom > _MIN_ZOOM and len(tiles_for(window, zoom)) > _MAX_TILES:
         zoom -= 1
@@ -393,7 +404,7 @@ def zoom_for(window: Window) -> int:
 
 
 def _at_scale[T](table: dict[int, T], zoom: int) -> T:
-    """The table's entry for `zoom`'s scale: the nearest key at or below it."""
+    """Return the table's entry for `zoom`'s scale: the nearest key at or below it."""
     return table[max((z for z in table if z <= zoom), default=min(table))]
 
 
@@ -453,7 +464,10 @@ class _Tile:
     def geometries(
         self, layer: str, pick: Callable[[Properties], bool], tolerance: float
     ) -> list[Any]:
-        """The picked features' geometries inside the box, simplified to `tolerance`."""
+        """Return the picked features' geometries inside the box.
+
+        They are simplified to `tolerance`.
+        """
         found: list[Any] = []
         b = self._box
         for _, geometry in self._picked(layer, pick):
@@ -628,8 +642,10 @@ class _Collector:
         return lines
 
     def _spread(self, ordered: list[_Place]) -> list[_Place]:
-        """The weightiest places, each clear of the ones kept before it, up
-        to the scale's count."""
+        """Return the weightiest places, each clear of the ones kept before it.
+
+        It stops at the scale's count.
+        """
         lon_px = self._pixel
         lat_px = self._pixel * self._window.aspect_scale
         kept: list[_Place] = []
@@ -645,8 +661,10 @@ class _Collector:
         return kept
 
     def _coast(self) -> list[Any]:
-        """The sea's edge inside the window: the merged ocean's boundary less
-        the window frame it was clipped to."""
+        """Return the sea's edge inside the window.
+
+        That is the merged ocean's boundary less the window frame it was clipped to.
+        """
         parts = [
             p
             for g in self._ocean
@@ -698,8 +716,10 @@ class _Collector:
 def context_for(
     window: Window, store: TileStore, *, pixels: int = _PIXELS
 ) -> MapContext | None:
-    """The context of `window` from `store`, fitted to a card `pixels` wide;
-    None when any tile could not be had."""
+    """Return the context of `window` from `store`.
+
+    It is fitted to a card `pixels` wide; None when any tile could not be had.
+    """
     zoom = zoom_for(window)
     coords = tiles_for(window, zoom)
     workers = max(1, min(_WORKERS, len(coords)))
@@ -735,8 +755,11 @@ def context_for(
 
 
 def pie_window(data: GeoData) -> Window:
-    """A capacity map's window: its buses' extent with a margin, as the client
-    frames it, so the context and the pies line up."""
+    """Return a capacity map's window.
+
+    That is its buses' extent with a margin, as the client frames it, so the context
+    and the pies line up.
+    """
     lons = [p.lon for p in data.pies]
     lats = [p.lat for p in data.pies]
     west, east, south, north = min(lons), max(lons), min(lats), max(lats)
@@ -760,9 +783,12 @@ def _window_of(payload: ChartPayload) -> Window | None:
 
 
 def with_ground(payload: ChartPayload, store: TileStore | None = None) -> ChartPayload:
-    """`payload` with the OpenStreetMap context of its map, from `store` or
-    the app's; unchanged for a chart that is no map or without a tile store,
-    with `OFFLINE_NOTE` when a tile could not be had."""
+    """Return `payload` with the OpenStreetMap context of its map.
+
+    The context comes from `store` or the app's; the payload is unchanged for a chart
+    that is no map or without a tile store, with `OFFLINE_NOTE` when a tile could not
+    be had.
+    """
     window = _window_of(payload)
     if window is None or window.width <= 0:
         return payload

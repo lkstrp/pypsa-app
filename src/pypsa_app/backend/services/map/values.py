@@ -232,7 +232,7 @@ def _label_key(value: object) -> object:
 
 
 def _step_labels(stepped: StepAxis) -> dict[object, str]:
-    """The label of each engine bucket, keyed by its first snapshot."""
+    """Return the label of each engine bucket, keyed by its first snapshot."""
     if stepped.step == "all":
         return {}
     return {

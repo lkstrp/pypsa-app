@@ -137,7 +137,10 @@ def is_loopback_host(host: str) -> bool:
 
 
 def site_of(host: str) -> str:
-    """The registrable domain of `host`, the last label when no suffix is known."""
+    """Return the registrable domain of `host`.
+
+    It is the last label when no suffix is known.
+    """
     try:
         ipaddress.ip_address(host)
     except ValueError:
@@ -167,11 +170,11 @@ class LlmPrice(BaseModel):
 
 
 def extra(info: FieldInfo) -> dict[str, Any]:
-    """The field's `json_schema_extra` markers, empty when it has none."""
+    """Return the field's `json_schema_extra` markers, empty when it has none."""
     marker = info.json_schema_extra
     return marker if isinstance(marker, dict) else {}
 
 
 def env_var(name: str) -> str:
-    """The environment variable of a dotted field name (`runs.sync_interval`)."""
+    """Return the environment variable of a dotted field name (`runs.sync_interval`)."""
     return ENV_PREFIX + name.replace(".", "_").upper()

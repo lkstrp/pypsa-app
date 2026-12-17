@@ -95,8 +95,11 @@ class Plan:
 
 @dataclass(frozen=True)
 class _Trial:
-    """One run of a persona: the drawn persona, which repeat it is and the
-    key it is recorded under."""
+    """One run of a persona.
+
+    It holds the drawn persona, which repeat it is and the key it is recorded
+    under.
+    """
 
     persona: Persona
     index: int
@@ -120,13 +123,15 @@ def _trials(chosen: list[Persona], pins: Pins, n: int) -> list[_Trial]:
 
 
 def interview_name(batch: str, cand: Persona, suffix: str = "") -> str:
-    """Matches BaseInterview's own name formula, needed to seed its rng before
-    the instance exists."""
+    """Match BaseInterview's own name formula.
+
+    It is needed to seed its rng before the instance exists.
+    """
     return f"{batch}-{cand.name}{suffix}"
 
 
 def _make_logger(name: str) -> Callable[[str], None]:
-    """A log callback printing `name: msg` to stderr, which the runner tails."""
+    """Return a log callback printing `name: msg` to stderr, which the runner tails."""
 
     def log(msg: str) -> None:
         print(f"{name}: {msg}", file=sys.stderr)  # noqa: T201, the driver's own log channel
@@ -135,9 +140,12 @@ def _make_logger(name: str) -> Callable[[str], None]:
 
 
 def draw_variants(chosen: list[Persona], seed_prefix: str, n: int) -> list[Persona]:
-    """Every template drawn `n` times, each draw its own persona, seeded by
-    the batch, the template's key and the draw's index, so a
-    seed replays a night; a persona without `variants` passes through once."""
+    """Draw every template `n` times.
+
+    Each draw is its own persona, seeded by the batch, the template's key and the
+    draw's index, so a seed replays a night; a persona without `variants` passes
+    through once.
+    """
     drawn: list[Persona] = []
     for cand in chosen:
         if cand.kind != "study" or cand.variants is None:
@@ -205,10 +213,12 @@ async def _judge_fidelity(interview: BaseInterview, outcome: Outcome) -> Fidelit
 async def _persist(
     interview: BaseInterview, outcome: Outcome, plan: Plan
 ) -> Fidelity | None:
-    """Fetch the interview's evidence, then finish the outcome: metrics, the
-    fidelity verdict, grading and the pass flag.
+    """Fetch the interview's evidence, then finish the outcome.
 
-    Returns the fidelity verdicts (None for an `infra` interview)."""
+    The outcome gets metrics, the fidelity verdict, grading and the pass flag.
+
+    Returns the fidelity verdicts (None for an `infra` interview).
+    """
     evidence = await interview.collect_evidence()
     outcome.metrics = compute_metrics(
         interview.persona,
@@ -231,8 +241,10 @@ async def _persist(
 
 
 def _reused_outcome(trial: _Trial, plan: Plan) -> Outcome | None:
-    """Record this trial as a reuse of a recent one and return its outcome,
-    or None when it has to run."""
+    """Record this trial as a reuse of a recent one and return its outcome.
+
+    Returns None when it has to run.
+    """
     if plan.store is None or plan.reuse_since is None:
         return None
     found = plan.store.find_trial(trial.key, plan.reuse_since)
@@ -244,7 +256,7 @@ def _reused_outcome(trial: _Trial, plan: Plan) -> Outcome | None:
 
 
 def _outcome_of(found: TrialRow, name: str, batch: str, trial: _Trial) -> Outcome:
-    """The batch-facing outcome of a reused trial: its verdict, no new work."""
+    """Return the batch-facing outcome of a reused trial: its verdict, no new work."""
     return Outcome(
         name=name,
         batch=batch,
@@ -268,8 +280,10 @@ def _outcome_of(found: TrialRow, name: str, batch: str, trial: _Trial) -> Outcom
 
 
 async def _check_drift(client: AppClient, watch: _DriftWatch) -> None:
-    """Record the first commit change seen on the version route. A failed
-    read counts as no drift."""
+    """Record the first commit change seen on the version route.
+
+    A failed read counts as no drift.
+    """
     if watch.drift is not None or watch.pinned is None:
         return
     try:
@@ -290,8 +304,11 @@ async def _run_one(
     pins: Pins,
     budget: Budget | None = None,
 ) -> list[Outcome]:
-    """Run one trial. A persona with branches yields one outcome per leaf,
-    any other trial exactly one."""
+    """Run one trial.
+
+    A persona with branches yields one outcome per leaf, any other trial exactly
+    one.
+    """
     branched = trial.persona.kind == "study" and bool(trial.persona.branches)
     reused = None if branched else _reused_outcome(trial, plan)
     if reused is not None:
@@ -411,8 +428,10 @@ async def _run_batch(
     pins: Pins,
     budget: Budget | None = None,
 ) -> list[Outcome]:
-    """Chat kinds share `workers` slots, studies their own `study_workers`.
-    A branched persona's leaves all run inside its one study slot."""
+    """Share `workers` slots among chat kinds; studies get their own `study_workers`.
+
+    A branched persona's leaves all run inside its one study slot.
+    """
     chat_slots = asyncio.Semaphore(plan.workers)
     study_slots = asyncio.Semaphore(plan.study_workers)
 
@@ -426,12 +445,12 @@ async def _run_batch(
 
 
 def _reuse_since(days: int | None) -> datetime | None:
-    """The start of the reuse window, None when reuse is off."""
+    """Return the start of the reuse window, None when reuse is off."""
     return None if days is None else datetime.now(UTC) - timedelta(days=days)
 
 
 def read_settings(config: ConsoleConfig) -> Settings:
-    """The console store's settings as they are now."""
+    """Return the console store's settings as they are now."""
     db = open_db(config.db_path)
     try:
         return ScheduleStore(db).settings(config.priced_models())
@@ -440,8 +459,11 @@ def read_settings(config: ConsoleConfig) -> Settings:
 
 
 def _freeze_settings(config: ConsoleConfig, manifest: BatchManifest) -> None:
-    """Copy the price table and the gate's k and threshold onto `manifest` at
-    batch start, so the exit code and a later digest judge by the same gate."""
+    """Copy the price table and the gate's k and threshold onto `manifest`.
+
+    This happens at batch start, so the exit code and a later digest judge by the
+    same gate.
+    """
     settings = read_settings(config)
     manifest.prices = {
         model: rate for model, rate in settings.prices.items() if rate is not None
@@ -455,8 +477,10 @@ class ForeignCurrencyError(Exception):
 
 
 def _require_eur(currency: str | None) -> None:
-    """Refuse the batch when the instance bills in anything but EUR, letting an older
-    app without the field through."""
+    """Refuse the batch when the instance bills in anything but EUR.
+
+    An older app without the field is let through.
+    """
     if currency not in (None, "EUR"):
         msg = (
             f"instance bills in {currency}, the console's eur columns and caps need EUR"
@@ -551,8 +575,10 @@ async def drive(  # noqa: PLR0913 - the batch's fixed inputs and steps
 
 
 def _batch_totals(plan: Plan, budget: Budget | None) -> BatchTotals:
-    """What the batch spent, for its row: the run-cost ledger, the caps ledger
-    and the commit drift it saw."""
+    """Return what the batch spent, for its row.
+
+    That is the run-cost ledger, the caps ledger and the commit drift it saw.
+    """
     spent = plan.caps.spent()
     drift = plan.watch.drift
     totals = BatchTotals(

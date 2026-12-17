@@ -31,7 +31,7 @@ class CostParts(BaseModel):
     unpriced: list[str] = Field(default_factory=list)
 
     def total(self) -> float | None:
-        """The sum of the priced parts, or None when none is priced."""
+        """Return the sum of the priced parts, or None when none is priced."""
         parts = [
             p
             for p in (self.assistant, self.sim, self.judge, self.core_hours)
@@ -59,7 +59,7 @@ def price_tokens(tokens: TokenTotals, model: str, prices: PriceTable) -> float |
 
 
 def price_outcome(outcome: Outcome, pins: Pins, prices: PriceTable) -> CostParts:
-    """An outcome's cost by source.
+    """Return an outcome's cost by source.
 
     Assistant and core-hours are the app's ledger amounts; sim and judge are
     priced here from the console rates at the pinned models. A session whose
@@ -95,6 +95,6 @@ def price_outcome(outcome: Outcome, pins: Pins, prices: PriceTable) -> CostParts
 
 
 def unpriced_local(pins: Pins, prices: PriceTable) -> list[str]:
-    """The sim and judge models the console has no rate for, each once."""
+    """Return the sim and judge models the console has no rate for, each once."""
     names = (pins.sim_model, pins.judge_model)
     return list(dict.fromkeys(n for n in names if n not in prices))

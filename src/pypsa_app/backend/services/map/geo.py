@@ -58,7 +58,7 @@ def network_map(
     *,
     version_of: Callable[[Path], str] = record_version,
 ) -> MapGeoResponse:
-    """The map payload for one bus carrier of the record at `record_path`.
+    """Return the map payload for one bus carrier of the record at `record_path`.
 
     `bus_carrier=None` resolves to AC when the network has AC buses, else the
     first carrier by name. Raises `NotFoundError` when `bus_carrier`

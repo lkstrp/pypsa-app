@@ -31,7 +31,7 @@ if TYPE_CHECKING:
 
 
 def bundle_hash(bundle: Any) -> str:
-    """The sha256 of the bundle's canonical JSON."""
+    """Return the sha256 of the bundle's canonical JSON."""
     canonical = json.dumps(bundle, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(canonical.encode()).hexdigest()
 
@@ -70,8 +70,11 @@ def store_review(
 
 @dataclass(frozen=True)
 class ReviewFold:
-    """The bundle folded for a review dry run: targets and the workdir-relative
-    configfile, or the fail lines that stopped it."""
+    """Return the bundle folded for a review dry run.
+
+    That is the targets and the workdir-relative configfile, or the fail lines
+    that stopped it.
+    """
 
     targets: list[str] = field(default_factory=list)
     configfile: str = ""

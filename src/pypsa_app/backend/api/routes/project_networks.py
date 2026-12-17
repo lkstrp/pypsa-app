@@ -142,13 +142,16 @@ def get_network_map(
 
 @router.get("/{project_id}/networks/catalogue")  # noqa: FAST003
 def get_network_catalogue(record: RecordDir, path: NetworkPath) -> NetworkCatalogue:
-    """The record's profile and the charts it can draw, each a definition or a skip."""
+    """Return the record's profile and the charts it can draw.
+
+    Each chart is a definition or a skip.
+    """
     return network_catalogue(record, path)
 
 
 @router.get("/{project_id}/networks/map/snapshots")  # noqa: FAST003
 def get_network_map_snapshots(record: RecordDir) -> MapSnapshotsResponse:
-    """The whole snapshot axis, raw values ascending, plus its horizon."""
+    """Return the whole snapshot axis, raw values ascending, plus its horizon."""
     return network_map_snapshots(record)
 
 
@@ -157,7 +160,10 @@ def get_network_map_sources(
     record: RecordDir,
     carrier: Annotated[str | None, Query()] = None,
 ) -> MapSourcesResponse:
-    """The map source catalog for one bus carrier, read straight from the record."""
+    """Return the map source catalog for one bus carrier.
+
+    It is read straight from the record.
+    """
     return network_map_sources(record, carrier)
 
 

@@ -73,7 +73,7 @@ class TokenError(Exception):
 
 
 def window_end(now: float, ttl: int) -> int:
-    """The end of the half-lifetime window `now` falls in."""
+    """Return the end of the half-lifetime window `now` falls in."""
     half = max(ttl // 2, 1)
     return (int(now) // half + 1) * half
 
@@ -106,7 +106,7 @@ def _mac(key: FileHostKey, message: bytes) -> bytes:
 
 
 def label_for(source: Source, key: FileHostKey) -> str:
-    """The host label naming the content's origin.
+    """Return the host label naming the content's origin.
 
     A digest label and a `w`/`z` label can never collide, since hex has neither letter.
     """
@@ -182,7 +182,7 @@ def sign(claims: Claims, keys: list[FileHostKey]) -> str:
 
 
 def key_for(token: str, keys: list[FileHostKey]) -> FileHostKey | None:
-    """The keyring entry a token names, None when the kid is unknown."""
+    """Return the keyring entry a token names, None when the kid is unknown."""
     kid = token.partition(".")[0]
     return next((k for k in keys if k.kid == kid), None)
 
@@ -217,7 +217,7 @@ def verify(token: str, keys: list[FileHostKey], now: float) -> Claims:
 
 
 def host_for(base_url: str, label: str) -> str:
-    """The Host header value of a piece of content's origin."""
+    """Return the Host header value of a piece of content's origin."""
     parts = urllib.parse.urlsplit(base_url)
     host = (parts.hostname or "").lower()
     try:
@@ -233,7 +233,7 @@ def host_for(base_url: str, label: str) -> str:
 
 
 def link_url(base_url: str, claims: Claims, keys: list[FileHostKey]) -> str:
-    """The full URL of a claim, labelled by the signing key's origin."""
+    """Return the full URL of a claim, labelled by the signing key's origin."""
     scheme = urllib.parse.urlsplit(base_url).scheme
     label = label_for(claims.source, keys[0])
     token = sign(claims, keys)

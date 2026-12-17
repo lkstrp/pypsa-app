@@ -98,8 +98,9 @@ class ComputeBackendRow(Base):
 
 
 class RunStatus(enum.StrEnum):
-    """Coarse run status shared by every execution backend, mapped from the backend's
-    states in ``services/runs/status.py``.
+    """Coarse run status shared by every execution backend.
+
+    Mapped from the backend's states in ``services/runs/status.py``.
     """
 
     QUEUED = "QUEUED"

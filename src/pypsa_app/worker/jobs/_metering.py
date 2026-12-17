@@ -46,7 +46,9 @@ class _MeterState:
 
 
 def vm_usage(run: Run, now: datetime) -> list[UsageSample]:
-    """The run VM's cumulative core-seconds over the row's span, empty without one.
+    """Return the run VM's cumulative core-seconds over the row's span.
+
+    Empty without one.
 
     A run already active at the upgrade that added the span has none, since adoption
     never launches, so it stays unbilled until it ends. There is no fallback.
@@ -107,8 +109,9 @@ async def _record_usage(
     timing: Timing,
     final: bool = False,
 ) -> bool:
-    """Meter the job's cumulative usage into `db`, False when the backend could not
-    report it, the error logged.
+    """Meter the job's cumulative usage into `db`.
+
+    False when the backend could not report it, the error logged.
     """
     if run_meter(run.backend) is Meter.COMPUTE:
         try:
@@ -127,8 +130,9 @@ async def _record_usage(
 
 
 def _hand_over_meter(db: Session, run_id: uuid.UUID) -> None:
-    """Open a `meter` job that retries the final sample until the backend reports it,
-    since the run settles terminal and nothing else meters it then. The caller commits.
+    """Open a `meter` job that retries the final sample until the backend reports it.
+
+    The run settles terminal and nothing else meters it then. The caller commits.
     """
     queue.enqueue(db, "meter", run_id, group_key=f"run:{run_id}", wake=True)
     logger.warning("Run %s settles with its final usage sample missing", run_id)

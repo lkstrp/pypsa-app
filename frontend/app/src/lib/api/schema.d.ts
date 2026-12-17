@@ -93,7 +93,7 @@ export interface paths {
         post?: never;
         /**
          * Clear Redis Cache
-         * @description Clear all Redis cache
+         * @description Clear all Redis cache.
          */
         delete: operations["clear_redis_cache_api_v1_admin_cache_redis_delete"];
         options?: never;
@@ -110,7 +110,7 @@ export interface paths {
         };
         /**
          * Get Redis Stats
-         * @description Get Redis cache statistics
+         * @description Get Redis cache statistics.
          */
         get: operations["get_redis_stats_api_v1_admin_cache_redis_stats_get"];
         put?: never;
@@ -256,7 +256,7 @@ export interface paths {
         };
         /**
          * List Users
-         * @description List all users
+         * @description List all users.
          */
         get: operations["list_users_api_v1_admin_users_get"];
         put?: never;
@@ -306,7 +306,7 @@ export interface paths {
         put?: never;
         /**
          * Approve User
-         * @description Approve a pending user
+         * @description Approve a pending user.
          */
         post: operations["approve_user_api_v1_admin_users__user_id__approve_post"];
         delete?: never;
@@ -390,7 +390,7 @@ export interface paths {
         head?: never;
         /**
          * Update User Role
-         * @description Update user role
+         * @description Update user role.
          */
         patch: operations["update_user_role_api_v1_admin_users__user_id__role_patch"];
         trace?: never;
@@ -404,7 +404,7 @@ export interface paths {
         };
         /**
          * Get User Wallet
-         * @description A user's wallet, created on first read.
+         * @description Return a user's wallet, created on first read.
          */
         get: operations["get_user_wallet_api_v1_admin_users__user_id__wallet_get"];
         put?: never;
@@ -512,8 +512,9 @@ export interface paths {
         put?: never;
         /**
          * Fork
-         * @description Branch the session at ``body.message_id`` into a new session on a copy of
-         *     its project, VIEWER or above on it.
+         * @description Branch the session at ``body.message_id`` into a new session.
+         *
+         *     The new session runs on a copy of its project, VIEWER or above on it.
          *
          *     Forking at a user message queues the reply turn, ``message_id`` names it.
          */
@@ -577,8 +578,9 @@ export interface paths {
         put?: never;
         /**
          * Regenerate Message
-         * @description Answer the session's last prompt again as a new version of its last
-         *     reply, queued like `post_message`.
+         * @description Answer the session's last prompt again as a new version of its last reply.
+         *
+         *     It is queued like `post_message`.
          */
         post: operations["regenerate_message_api_v1_agent_sessions__session_id__messages__message_id__regenerate_post"];
         delete?: never;
@@ -618,7 +620,7 @@ export interface paths {
         };
         /**
          * Get Session Study
-         * @description The session's open study with its stored bundle review, or null.
+         * @description Return the session's open study with its stored bundle review, or null.
          */
         get: operations["get_session_study_api_v1_agent_sessions__session_id__study_get"];
         put?: never;
@@ -638,7 +640,7 @@ export interface paths {
         };
         /**
          * List Topics
-         * @description The general study topics, for any active user.
+         * @description Return the general study topics, for any active user.
          */
         get: operations["list_topics_api_v1_agent_topics_get"];
         put?: never;
@@ -698,7 +700,7 @@ export interface paths {
         };
         /**
          * Me
-         * @description The signed-in user, 401 when signed out, 403 for an inactive account.
+         * @description Return the signed-in user, 401 when signed out, 403 for an inactive account.
          */
         get: operations["me_api_v1_auth_me_get"];
         put?: never;
@@ -908,7 +910,7 @@ export interface paths {
         };
         /**
          * List Maps
-         * @description The project's maps, newest first.
+         * @description Return the project's maps, newest first.
          */
         get: operations["list_maps_api_v1_maps__get"];
         put?: never;
@@ -955,7 +957,7 @@ export interface paths {
         };
         /**
          * List Sources
-         * @description The ready networks and the grid or geometry files a layer can read.
+         * @description Return the ready networks and the grid or geometry files a layer can read.
          */
         get: operations["list_sources_api_v1_maps_sources_get"];
         put?: never;
@@ -1016,7 +1018,9 @@ export interface paths {
         };
         /**
          * Get Usage
-         * @description The user's spend for one UTC calendar month, the current one by default.
+         * @description Return the user's spend for one UTC calendar month.
+         *
+         *     The current month is the default.
          */
         get: operations["get_usage_api_v1_me_usage_get"];
         put?: never;
@@ -1036,7 +1040,7 @@ export interface paths {
         };
         /**
          * Get Wallet
-         * @description The user's balance and top-up, or only the currency when gating is off.
+         * @description Return the user's balance and top-up, or only the currency when gating is off.
          */
         get: operations["get_wallet_api_v1_me_wallet_get"];
         put?: never;
@@ -1215,7 +1219,9 @@ export interface paths {
         };
         /**
          * Get Board
-         * @description The board of a network or a run: figures, hidden slots and skipped entries.
+         * @description Return the board of a network or a run.
+         *
+         *     It holds figures, hidden slots and skipped entries.
          */
         get: operations["get_board_api_v1_projects__project_id__boards__scope_kind__get"];
         put?: never;
@@ -1425,16 +1431,20 @@ export interface paths {
         post?: never;
         /**
          * Remove Project Member
-         * @description Remove a member from a project. Owner (or admin) only; an owner may
-         *     remove themselves too, subject to the last-owner rule.
+         * @description Remove a member from a project.
+         *
+         *     Owner (or admin) only; an owner may remove themselves too, subject to the last-owner
+         *     rule.
          */
         delete: operations["remove_project_member_api_v1_projects__project_id__members__user_id__delete"];
         options?: never;
         head?: never;
         /**
          * Update Project Member Role
-         * @description Change a member's role. Owner (or admin) only; an owner may change
-         *     their own role too, subject to the last-owner rule.
+         * @description Change a member's role.
+         *
+         *     Owner (or admin) only; an owner may change their own role too, subject to the
+         *     last-owner rule.
          */
         patch: operations["update_project_member_role_api_v1_projects__project_id__members__user_id__patch"];
         trace?: never;
@@ -1472,7 +1482,9 @@ export interface paths {
         };
         /**
          * Get Network Catalogue
-         * @description The record's profile and the charts it can draw, each a definition or a skip.
+         * @description Return the record's profile and the charts it can draw.
+         *
+         *     Each chart is a definition or a skip.
          */
         get: operations["get_network_catalogue_api_v1_projects__project_id__networks_catalogue_get"];
         put?: never;
@@ -1581,7 +1593,7 @@ export interface paths {
         };
         /**
          * Get Network Map Snapshots
-         * @description The whole snapshot axis, raw values ascending, plus its horizon.
+         * @description Return the whole snapshot axis, raw values ascending, plus its horizon.
          */
         get: operations["get_network_map_snapshots_api_v1_projects__project_id__networks_map_snapshots_get"];
         put?: never;
@@ -1601,7 +1613,9 @@ export interface paths {
         };
         /**
          * Get Network Map Sources
-         * @description The map source catalog for one bus carrier, read straight from the record.
+         * @description Return the map source catalog for one bus carrier.
+         *
+         *     It is read straight from the record.
          */
         get: operations["get_network_map_sources_api_v1_projects__project_id__networks_map_sources_get"];
         put?: never;
@@ -1730,8 +1744,9 @@ export interface paths {
         };
         /**
          * List Reports
-         * @description Reports visible to the caller, newest first. A list never
-         *     carries the markdown body.
+         * @description Return the reports visible to the caller, newest first.
+         *
+         *     A list never carries the markdown body.
          */
         get: operations["list_reports_api_v1_reports__get"];
         put?: never;
@@ -1966,8 +1981,10 @@ export interface paths {
         };
         /**
          * Stream Run Logs
-         * @description Stream the run's console log via SSE of tagged lines, plain text with
-         *     ?format=text, or a one-shot array of tagged lines with ?format=json.
+         * @description Stream the run's console log.
+         *
+         *     It is SSE of tagged lines, plain text with ?format=text, or a one-shot array
+         *     of tagged lines with ?format=json.
          *
          *     A run that has not launched yet streams an empty file until its row turns terminal
          *     or lines land.
@@ -1990,7 +2007,7 @@ export interface paths {
         };
         /**
          * Get Agent Llm Settings
-         * @description The resolved connection. Never returns a key, only whether one is set.
+         * @description Return the resolved connection. Never returns a key, only whether one is set.
          */
         get: operations["get_agent_llm_settings_api_v1_settings_agent_llm_get"];
         /**
@@ -2038,7 +2055,7 @@ export interface paths {
         };
         /**
          * Get Agent Models
-         * @description The endpoint's catalogue merged with the curated rows.
+         * @description Return the endpoint's catalogue merged with the curated rows.
          */
         get: operations["get_agent_models_api_v1_settings_agent_models_get"];
         put?: never;
@@ -2126,7 +2143,7 @@ export interface paths {
         };
         /**
          * Get Pointer
-         * @description The files a store name points at.
+         * @description Return the files a store name points at.
          */
         get: operations["get_pointer_api_v1_store_pointers__name__get"];
         /**
@@ -2170,7 +2187,7 @@ export interface paths {
         };
         /**
          * Get Current Snapshot
-         * @description The project's current snapshot.
+         * @description Return the project's current snapshot.
          */
         get: operations["get_current_snapshot_api_v1_store_projects__project_id__snapshots_current_get"];
         put?: never;
@@ -2270,7 +2287,7 @@ export interface paths {
         };
         /**
          * Get Version
-         * @description The single bootstrap payload the frontend branches on.
+         * @description Return the single bootstrap payload the frontend branches on.
          */
         get: operations["get_version_api_v1_version__get"];
         put?: never;
@@ -3260,8 +3277,9 @@ export interface components {
         };
         /**
          * ChartRenderResponse
-         * @description A rendered chart: the canonical definition, the payload flattened in,
-         *     the networks' names, the title, the directive and the lint.
+         * @description A rendered chart: the canonical definition, the payload flattened in.
+         *
+         *     It also carries the networks' names, the title, the directive and the lint.
          */
         ChartRenderResponse: {
             /** Carriers */
@@ -3396,8 +3414,9 @@ export interface components {
         };
         /**
          * CloneRefPart
-         * @description A watched workflow clone's settled outcome, as the parent session
-         *     sees it, replayed as a chip instead of the model's own text.
+         * @description A watched workflow clone's settled outcome, as the parent session sees it.
+         *
+         *     Replayed as a chip instead of the model's own text.
          */
         CloneRefPart: {
             /** Error */
@@ -3844,8 +3863,9 @@ export interface components {
         };
         /**
          * Encoding
-         * @description Which table column sits on x, which splits series, whether x is time, and
-         *     which column splits the chart into panels.
+         * @description Which table column sits on x, which splits series, whether x is time.
+         *
+         *     It also names which column splits the chart into panels.
          *
          *     `series_specs` is keyed by series value, `reference_lines` draws on the
          *     plot, and `layout` "stacked" puts primary-axis series in an upper grid and
@@ -4011,8 +4031,9 @@ export interface components {
         FigureOrigin: "catalogue" | "asked" | "adjusted" | "added";
         /**
          * FileWindow
-         * @description A project-relative geometry file framing the figure, optionally the
-         *     features whose `property` is in `values`.
+         * @description A project-relative geometry file framing the figure.
+         *
+         *     Optionally the features whose `property` is in `values`.
          */
         FileWindow: {
             /**
@@ -4269,8 +4290,9 @@ export interface components {
         };
         /**
          * GraphNode
-         * @description A graph node at a layout position: `name` is the unique display name,
-         *     `id` the raw carrier it is coloured by.
+         * @description A graph node at a layout position.
+         *
+         *     `name` is the unique display name, `id` the raw carrier it is coloured by.
          */
         GraphNode: {
             /**
@@ -4373,8 +4395,9 @@ export interface components {
         };
         /**
          * GridData
-         * @description Cell values on a regular grid, rows y ascending: `values[j][i]` is the
-         *     cell at `y[j]`, `x[i]`.
+         * @description Cell values on a regular grid, rows y ascending.
+         *
+         *     `values[j][i]` is the cell at `y[j]`, `x[i]`.
          */
         GridData: {
             /** Bbox */
@@ -4595,8 +4618,10 @@ export interface components {
         };
         /**
          * LayoutPart
-         * @description The stage the assistant wants. `adds` is set while the turn only opened
-         *     panes, so the browser can apply them without touching the user's layout.
+         * @description The stage the assistant wants.
+         *
+         *     `adds` is set while the turn only opened panes, so the browser can apply
+         *     them without touching the user's layout.
          */
         LayoutPart: {
             /** Adds */
@@ -4664,8 +4689,9 @@ export interface components {
         };
         /**
          * MapContext
-         * @description What a map stands on, read from OpenStreetMap vector tiles for `bbox`:
-         *     water and land cover, rivers, roads, rail, the coast, borders and towns.
+         * @description What a map stands on, read from OpenStreetMap vector tiles for `bbox`.
+         *
+         *     Water and land cover, rivers, roads, rail, the coast, borders and towns.
          */
         MapContext: {
             /**
@@ -4833,8 +4859,9 @@ export interface components {
         };
         /**
          * MapLayerRender
-         * @description What a layer render answers: the chart with its source hash, or the
-         *     path of a source that is gone.
+         * @description What a layer render answers: the chart with its source hash.
+         *
+         *     Or the path of a source that is gone.
          */
         MapLayerRender: components["schemas"]["MapLayerReady"] | components["schemas"]["MapLayerMissing"];
         /**
@@ -5655,8 +5682,9 @@ export interface components {
         };
         /**
          * ProjectOpenFileRequest
-         * @description Open the network file at ``path`` as a new project. Synchronous, the
-         *     file must be an existing `.nc`, `.h5` or `.xlsx`.
+         * @description Open the network file at ``path`` as a new project.
+         *
+         *     Synchronous, the file must be an existing `.nc`, `.h5` or `.xlsx`.
          */
         ProjectOpenFileRequest: {
             /** Path */
@@ -5664,8 +5692,9 @@ export interface components {
         };
         /**
          * ProjectRegisterRequest
-         * @description Adopt the checkout at ``path`` as a project. Synchronous, the
-         *     directory must already be a git checkout.
+         * @description Adopt the checkout at ``path`` as a project.
+         *
+         *     Synchronous, the directory must already be a git checkout.
          */
         ProjectRegisterRequest: {
             /** Path */
@@ -6425,8 +6454,9 @@ export interface components {
         };
         /**
          * RunStatus
-         * @description Coarse run status shared by every execution backend, mapped from the backend's
-         *     states in ``services/runs/status.py``.
+         * @description Coarse run status shared by every execution backend.
+         *
+         *     Mapped from the backend's states in ``services/runs/status.py``.
          * @enum {string}
          */
         RunStatus: "QUEUED" | "RUNNING" | "COMPLETED" | "FAILED" | "CANCELLED" | "CRASHED";
@@ -6586,8 +6616,9 @@ export interface components {
         };
         /**
          * SankeyNode
-         * @description A sankey node: its unique name and the dimension and id it is coloured
-         *     by; `members` are the nodes a one-to-one chain merged into it.
+         * @description A sankey node: its unique name and the dimension and id it is coloured by.
+         *
+         *     `members` are the nodes a one-to-one chain merged into it.
          */
         SankeyNode: {
             /**
@@ -7553,7 +7584,7 @@ export interface components {
         };
         /**
          * UserListResponse
-         * @description Paginated list of users
+         * @description Paginated list of users.
          */
         UserListResponse: {
             /** Data */
@@ -7562,7 +7593,7 @@ export interface components {
         };
         /**
          * UserPublicResponse
-         * @description Minimal public user info for embedding in other responses
+         * @description Minimal public user info for embedding in other responses.
          */
         UserPublicResponse: {
             /** Avatar Url */
@@ -7577,7 +7608,7 @@ export interface components {
         };
         /**
          * UserResponse
-         * @description Full user information response
+         * @description Full user information response.
          */
         UserResponse: {
             /** Avatar Url */
@@ -7615,7 +7646,7 @@ export interface components {
         UserRole: "admin" | "member";
         /**
          * UserRoleUpdate
-         * @description Request body for role update
+         * @description Request body for role update.
          */
         UserRoleUpdate: {
             role: components["schemas"]["UserRole"];

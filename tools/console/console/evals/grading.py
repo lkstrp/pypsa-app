@@ -22,7 +22,7 @@ if TYPE_CHECKING:
 
 Stage = Literal["scoping", "bundle", "run", "results"]
 _STAGES: tuple[Stage, ...] = ("scoping", "bundle", "run", "results")
-_CHART_DIRECTIVE = re.compile(r"^\s*::chart\{(.*)\}\s*$", re.M)
+_CHART_DIRECTIVE = re.compile(r"^\s*::chart\{(.*)\}\s*$", re.MULTILINE)
 _KIND_ATTR = re.compile(r"""\bkind\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'}]+))""")
 
 
@@ -62,7 +62,7 @@ def _kinds(evidence: Evidence, report: str) -> list[str]:
 def observe(
     outcome: Outcome, evidence: Evidence, fidelity: Fidelity | None
 ) -> Observed:
-    """What the interview's evidence shows."""
+    """Return what the interview's evidence shows."""
     report = evidence.report or ""
     return Observed(
         stage=_stage(outcome),
@@ -194,7 +194,8 @@ def passed(status: str, results: list[ExpectationResult]) -> bool | None:
 
     Else True when nothing failed or is unknown. A graded interview always
     carries the `must_not` result, so no results means it was never graded
-    (skipped by the run cost cap, or no turns)."""
+    (skipped by the run cost cap, or no turns).
+    """
     if status in ("infra", "sim-error") or not results:
         return None
     return all(result.result in ("pass", "skipped") for result in results)

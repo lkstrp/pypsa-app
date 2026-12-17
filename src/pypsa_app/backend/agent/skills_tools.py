@@ -18,7 +18,7 @@ def available(deps: TurnDeps) -> bool:
 
 
 def instructions(ctx: RunContext[TurnDeps]) -> str:
-    """The skills text, then the catalog of every skill.
+    """Return the skills text, then the catalog of every skill.
 
     Every skill is listed on every request, so the prefix stays stable.
     """
@@ -30,8 +30,9 @@ def instructions(ctx: RunContext[TurnDeps]) -> str:
 
 @effects.tool(toolset, touches=frozenset(), name=LOAD_TOOL_NAME)
 async def load_skill(ctx: RunContext[TurnDeps], skill: str) -> dict[str, str | bool]:
-    """Load a skill listed in your instructions. Its method and tools apply
-    from your next step and stay in effect on later turns.
+    """Load a skill listed in your instructions.
+
+    Its method and tools apply from your next step and stay in effect on later turns.
     """
     if skill not in TREE.skill_names:
         known = ", ".join(sorted(TREE.skill_names))

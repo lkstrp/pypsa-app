@@ -167,7 +167,10 @@ def _check_prices(query: StatisticsQuery) -> None:
 
 
 def _time_options_refused(metric: str) -> tuple[str, ...]:
-    """The time options `metric` takes none of: a static metric has no time axis."""
+    """Return the time options `metric` takes none of.
+
+    A static metric has no time axis.
+    """
     if metric in STATIC_METRICS:
         return ("groupby_time", "step", "window")
     return ()

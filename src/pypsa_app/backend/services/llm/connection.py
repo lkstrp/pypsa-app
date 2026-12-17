@@ -33,7 +33,7 @@ def _resolved_api_key() -> str | None:
 
 
 def resolve_connection(db: Session) -> Connection | None:  # noqa: ARG001
-    """The connection a turn or a fetch would use, or None when unconfigured.
+    """Return the connection a turn or a fetch would use, or None when unconfigured.
 
     A key, or a base URL set by an override or the environment (a keyless local
     endpoint), counts as configured.
@@ -76,7 +76,10 @@ def connection_under_test(
     base_url: str | None,
     api_key: str | None,
 ) -> Connection:
-    """The chat connection a test button names, blank fields using the saved values."""
+    """Return the chat connection a test button names.
+
+    Blank fields use the saved values.
+    """
     url = base_url.strip() if base_url and base_url.strip() else None
     key = api_key.strip() if api_key and api_key.strip() else None
     return Connection(
@@ -88,8 +91,10 @@ def connection_under_test(
 def save_and_test(
     db: Session, updates: dict[str, str | None], *, actor: str
 ) -> AgentConnectionTestResult | None:
-    """Save the overrides, then sync and test the resolved connection with one fetch. A
-    refused probe never fails the save."""
+    """Save the overrides, then sync and test the resolved connection with one fetch.
+
+    A refused probe never fails the save.
+    """
     save_connection(db, updates, actor=actor)
     connection = resolve_connection(db)
     if connection is None:
@@ -100,8 +105,11 @@ def save_and_test(
 
 
 def sync_on_boot(db: Session) -> None:
-    """Seed an empty catalogue from the resolved connection, so an env-configured
-    instance is ready without an admin opening the models page. No-op otherwise."""
+    """Seed an empty catalogue from the resolved connection.
+
+    This way an env-configured instance is ready without an admin opening the models
+    page. No-op otherwise.
+    """
     if db.query(AgentModel).first() is not None:
         return
     connection = resolve_connection(db)
@@ -117,7 +125,9 @@ class AgentCapability:
 
 
 def agent_capability(db: Session) -> AgentCapability:
-    """The assistant's state and allowed models for this instance, from rows only.
+    """Return the assistant's state and allowed models for this instance.
+
+    From rows only.
 
     `unconfigured` means no usable model exists, `ready` means a turn can start.
     """
@@ -127,7 +137,7 @@ def agent_capability(db: Session) -> AgentCapability:
 
 
 def llm_settings(db: Session) -> AgentLLMSettingsResponse:
-    """The resolved connection, carrying whether a key is set but never a key."""
+    """Return the resolved connection, carrying whether a key is set but never a key."""
     base_url, has_api_key, configured = connection_settings(db)
     return AgentLLMSettingsResponse(
         base_url=base_url,
@@ -152,7 +162,7 @@ def test_llm_connection(
 
 
 def agent_models(db: Session, *, refresh: bool) -> AgentModelsResponse:
-    """The curated rows, merged with the endpoint's catalogue on `refresh`."""
+    """Return the curated rows, merged with the endpoint's catalogue on `refresh`."""
     return catalogue.list_models(db, resolve_connection(db), refresh=refresh)
 
 

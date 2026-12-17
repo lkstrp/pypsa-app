@@ -48,7 +48,7 @@ class ChangedFile(NamedTuple):
 
 
 def current_branch(project: Project) -> str | None:
-    """The clone's current branch name, or None when detached or absent.
+    """Return the clone's current branch name, or None when detached or absent.
 
     `--abbrev-ref HEAD` reads back the literal `HEAD` on a detached checkout,
     which is not a branch name, so that value maps to None too.
@@ -102,7 +102,7 @@ def snapshot_tree(project: Project) -> str:
 
 
 def diff_summary(project: Project, from_tree: str, to_tree: str) -> list[ChangedFile]:
-    """Changed files between two trees, rename-detected, sorted by path."""
+    """Return changed files between two trees, rename-detected, sorted by path."""
     name_status = _git(
         project, "diff", "-M", "--name-status", "-z", from_tree, to_tree
     ).stdout
@@ -154,7 +154,7 @@ def origin_url(path: Path) -> str | None:
 
 
 def _default_branch(dest: Path, url: str) -> str:
-    """The remote's default branch name, read off its HEAD symref.
+    """Return the remote's default branch name, read off its HEAD symref.
 
     `git ls-remote --symref` works over the dumb-http transport the
     integration gitserver uses (it just serves the plain `HEAD` file over

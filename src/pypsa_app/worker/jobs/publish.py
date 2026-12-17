@@ -45,9 +45,11 @@ def _settled(project_id: uuid.UUID) -> bool:
 
 
 def _waiting_for_live_run(project_id: uuid.UUID) -> bool:
-    """Snooze, open and unclaimed, while a run is live or queued, so the job neither
-    starves the run nor strands requests. A queued run an open proposal job holds back
-    does not count: the proposal waits for this publish."""
+    """Snooze, open and unclaimed, while a run is live or queued.
+
+    So the job neither starves the run nor strands requests. A queued run an open
+    proposal job holds back does not count: the proposal waits for this publish.
+    """
     with new_session() as db:
         project = db.scalar(
             select(Project).where(Project.id == project_id).with_for_update()
@@ -82,8 +84,10 @@ def _loop(project_id: uuid.UUID) -> bool:
 
 
 def entry(project_id: uuid.UUID) -> int:
-    """Publish the project's requests and close the job, returning settled, snooze for
-    a live run, or failed."""
+    """Publish the project's requests and close the job.
+
+    Returns settled, snooze for a live run, or failed.
+    """
     try:
         settled = _loop(project_id)
     except Exception:

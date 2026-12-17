@@ -257,8 +257,9 @@ def _restore_snapshots(db: Session, bucket: Bucket, report: ReindexReport) -> No
 
 
 def reindex(db: Session, bucket: Bucket) -> ReindexReport:
-    """Rebuild pointers and snapshots from ``bucket`` and point each project at its
-    newest version, never lowering one.
+    """Rebuild pointers and snapshots from ``bucket``.
+
+    Point each project at its newest version, never lowering one.
 
     Holds the collector's lock on a session of its own across both phases and
     raises ConflictError at once when another process holds it.

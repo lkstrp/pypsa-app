@@ -57,12 +57,12 @@ class Entry:
 
 
 def loaded_carriers(profile: RecordProfile) -> list[str]:
-    """The non-mass bus carriers with a load, in profile order."""
+    """Return the non-mass bus carriers with a load, in profile order."""
     return [b.name for b in profile.bus_carriers if not b.mass and b.load > 0]
 
 
 def sector_bus_carriers(profile: RecordProfile) -> dict[str, list[str]]:
-    """The energy bus carriers of each sector that serves a load, in profile order.
+    """Return the energy bus carriers of each load-serving sector, in profile order.
 
     A sector that only supplies the others (fuels, with their vents) shows in
     the panels of what it feeds, as their boilers, turbines and synthesis
@@ -120,9 +120,11 @@ def _balance(
     form: str,
     **query: Any,
 ) -> ChartDefinition | SkipReason:
-    """An energy balance by carrier: a panel per sector when one period couples
-    two or more sectors with a load, else the electricity bus, a panel per
-    period on a multi-period record."""
+    """Return an energy balance by carrier.
+
+    It has a panel per sector when one period couples two or more sectors with a load,
+    else the electricity bus, a panel per period on a multi-period record.
+    """
     if profile.electricity is None:
         return "NO_ELECTRICITY"
     if _too_many_periods(profile):
@@ -155,7 +157,10 @@ def _balance(
 def _first_week(
     start: datetime, end: datetime, step: timedelta | None
 ) -> SnapshotWindow | None:
-    """The first full Monday-to-Monday week of snapshots, None when there is none."""
+    """Return the first full Monday-to-Monday week of snapshots.
+
+    None when there is none.
+    """
     step = step or timedelta(0)
     midnight = datetime.combine(start.date(), datetime.min.time(), start.tzinfo)
     if midnight < start:

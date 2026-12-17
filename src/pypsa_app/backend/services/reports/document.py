@@ -81,7 +81,7 @@ class ReportCandidate(TypedDict):
 
 
 def candidate_listing(candidates: list[ReportCandidate]) -> str:
-    """The candidates as ``slug (name), ...``, ``none`` when empty."""
+    """Return the candidates as ``slug (name), ...``, ``none`` when empty."""
     return ", ".join(f"{c['slug']} ({c['name']})" for c in candidates) or "none"
 
 
@@ -102,7 +102,7 @@ class ReportNotFoundError(NotFoundError):
 def list_visible_reports(
     db: Session, user: User, filter_q: str | None
 ) -> list[ReportListItem]:
-    """Reports the user can see, newest first, optionally filtered."""
+    """Return the reports the user can see, newest first, optionally filtered."""
     visible_enabled = settings.auth.sharing_instance_visible_enabled
     query = (
         select(Report)
@@ -124,7 +124,8 @@ def list_visible_reports(
 
 
 def report_list_item(report: Report, access: Access) -> ReportListItem:
-    """A report's list entry, stamped with the access it was resolved under.
+    """Return a report's list entry, stamped with the access it was resolved under.
+
     A list never needs the markdown body.
     """
     return ReportListItem(
@@ -139,7 +140,7 @@ def report_list_item(report: Report, access: Access) -> ReportListItem:
 
 
 def report_response(report: Report, access: Access) -> ReportResponse:
-    """A report's full response, its markdown from the row."""
+    """Return a report's full response, its markdown from the row."""
     return ReportResponse(
         id=report.id,
         name=report.name,
@@ -185,7 +186,7 @@ def is_current(report: Report, token: datetime) -> bool:
 
 
 def load_report(db: Session, report_id: uuid.UUID) -> Report | None:
-    """A report with its project's membership rows."""
+    """Return a report with its project's membership rows."""
     return (
         db.scalars(
             select(Report)
@@ -203,13 +204,13 @@ _BLANK_LINE = re.compile(r"\n[ \t]*\n")
 
 
 def _slug_base(name: str) -> str:
-    """The kebab-case slug of a name, ``report`` when nothing is left."""
+    """Return the kebab-case slug of a name, ``report`` when nothing is left."""
     slug = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")[:_SLUG_MAX].strip("-")
     return slug or "report"
 
 
 def _free_slug(db: Session, project_id: uuid.UUID, base: str) -> str:
-    """``base``, or its lowest free ``-2``, ``-3``, ... suffix in the project."""
+    """Return ``base``, or its lowest free ``-2``, ``-3``, ... suffix in the project."""
     taken = set(
         db.scalars(
             select(Report.slug).where(
@@ -255,7 +256,7 @@ def add_report(db: Session, access: Access, name: str, markdown: str) -> Report:
 
 
 def project_reports(db: Session, access: Access) -> list[Report]:
-    """The project's reports, newest first."""
+    """Return the project's reports, newest first."""
     return list(
         db.scalars(
             select(Report)
@@ -266,12 +267,12 @@ def project_reports(db: Session, access: Access) -> list[Report]:
 
 
 def report_candidates(db: Session, access: Access) -> list[ReportCandidate]:
-    """The project's reports as slug and name, newest first."""
+    """Return the project's reports as slug and name, newest first."""
     return [{"slug": r.slug, "name": r.name} for r in project_reports(db, access)]
 
 
 def resolve_report(db: Session, access: Access, slug: str) -> Report:
-    """The project's report with ``slug``, else ``ReportNotFoundError``."""
+    """Return the project's report with ``slug``, else ``ReportNotFoundError``."""
     report = db.scalars(
         select(Report).where(
             Report.project_id == access.project.id, Report.slug == slug
@@ -412,9 +413,9 @@ def edit_report(
 
 
 def _has_block(text: str, block: str) -> bool:
-    """Whether ``block`` is a contiguous run of whole blocks of ``text``.
+    r"""Whether ``block`` is a contiguous run of whole blocks of ``text``.
 
-    Both sides are split on blank lines, stripped and rejoined with ``\\n\\n``.
+    Both sides are split on blank lines, stripped and rejoined with ``\n\n``.
     A stripped block holds no blank line, so the separator marks block edges
     and a plain substring search stays linear.
     """

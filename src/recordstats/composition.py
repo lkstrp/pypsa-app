@@ -65,7 +65,7 @@ class SnapshotSummary:
 
 
 def atmosphere_carrier(bus_carriers: Sequence[BusCarrierSummary]) -> str | None:
-    """The mass carrier named `co2` that stands for the atmosphere, if any.
+    """Return the mass carrier named `co2` that stands for the atmosphere, if any.
 
     Among mass carriers whose name contains `co2` (any case): the exact name
     `co2`, else one containing `atmosphere`, else the shortest (alphabetical on ties).
@@ -189,7 +189,7 @@ def bus_carrier_summaries(reader: RecordReader) -> tuple[BusCarrierSummary, ...]
 def asset_carriers(
     reader: RecordReader, component: str, *, energy_only: bool = False
 ) -> tuple[str, ...]:
-    """The sorted distinct carriers of `component`'s members.
+    """Return the sorted distinct carriers of `component`'s members.
 
     With `energy_only`, members whose every port is on a mass bus are left out.
     """
@@ -215,7 +215,7 @@ def asset_carriers(
 
 
 def snapshot_summary(reader: RecordReader) -> SnapshotSummary:
-    """The snapshot count, span, step and weighted hours."""
+    """Return the snapshot count, span, step and weighted hours."""
     weights = reader.weightings()
     weighted = float(weights["objective"].sum()) if not weights.empty else 0.0
     count = reader.snapshot_count
@@ -240,7 +240,7 @@ def snapshot_summary(reader: RecordReader) -> SnapshotSummary:
 
 
 def component_counts(reader: RecordReader) -> dict[str, int]:
-    """The member count of every component the record holds."""
+    """Return the member count of every component the record holds."""
     counts = {}
     for component in sorted(reader.components):
         frame = reader.query(
@@ -251,7 +251,7 @@ def component_counts(reader: RecordReader) -> dict[str, int]:
 
 
 def countries(reader: RecordReader) -> tuple[str, ...]:
-    """The sorted distinct bus countries, empty without a `country` column."""
+    """Return the sorted distinct bus countries, empty without a `country` column."""
     if not _has_column(reader, "Bus", "country"):
         return ()
     frame = reader.static("Bus", ["country"])
@@ -259,7 +259,7 @@ def countries(reader: RecordReader) -> tuple[str, ...]:
 
 
 def emission_factors(reader: RecordReader) -> dict[str, float]:
-    """The non-zero `Carrier.co2_emissions` values by carrier name."""
+    """Return the non-zero `Carrier.co2_emissions` values by carrier name."""
     if not _has_column(reader, "Carrier", "co2_emissions"):
         return {}
     frame = reader.static("Carrier", ["co2_emissions"])
@@ -271,7 +271,7 @@ def emission_factors(reader: RecordReader) -> dict[str, float]:
 
 
 def co2_limit(reader: RecordReader) -> float | None:
-    """The smallest CO2 cap among the `<=` and `==` global constraints, if any.
+    """Return the smallest CO2 cap among the `<=` and `==` global constraints, if any.
 
     Caps at or above 1e12 stand for no limit and are ignored.
     """

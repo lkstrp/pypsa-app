@@ -181,7 +181,10 @@ class _Driver:
         path: Sequence[BranchStep],
         remaining: frozenset[str],
     ) -> Outcome:
-        """A finished run as a leaf: its path set, infra when a point was missed."""
+        """Return a finished run as a leaf.
+
+        Its path set, infra when a point was missed.
+        """
         outcome = self._with_path(result, path)
         missed = [p for p in self.order if p in remaining]
         if not missed:
@@ -280,8 +283,11 @@ class _Driver:
         parent: Interview,
         forks: Sequence[Interview | tuple[Interview, Outcome] | None],
     ) -> None:
-        """Charge the parent's prefix to one child: the first on a forked
-        session, else the first at all. The others carry it as shared spend."""
+        """Charge the parent's prefix to one child.
+
+        That child is the first on a forked session, else the first at all. The
+        others carry it as shared spend.
+        """
         children = [f[0] if isinstance(f, tuple) else f for f in forks if f is not None]
         if len(children) <= 1:
             return
@@ -300,7 +306,10 @@ class _Driver:
         branch: Branch,
         answer: BranchAnswer,
     ) -> Interview | tuple[Interview, Outcome]:
-        """The child on a forked session, or an infra leaf when the fork fails."""
+        """Return the child on a forked session.
+
+        Returns an infra leaf when the fork fails.
+        """
         step = self._step(branch, answer)
         name = leaf_name(self.trunk_name, [*path, step])
         log = self.logger(name) if self.logger is not None else None

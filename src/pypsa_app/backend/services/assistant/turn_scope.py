@@ -30,7 +30,7 @@ type TurnSession = AgentSession
 def turn_scope(
     user_id: UUID, project_id: UUID, *, action: str, write: bool = True
 ) -> Iterator[tuple[Session, Access]]:
-    """A fresh session and the turn user's ``Access`` resolved on it right now.
+    """Return a fresh session and the turn user's ``Access`` resolved on it right now.
 
     The one door the agent opens a session through, so each of its calls
     re-checks the user (disabled, deleted or removed mid-turn is refused).
@@ -51,7 +51,7 @@ def turn_scope(
 
 
 def load_turn_session(db: Session, session_id: UUID) -> AgentSession:
-    """The turn's agent session row, a 404 once it is deleted."""
+    """Return the turn's agent session row, a 404 once it is deleted."""
     session = db.get(AgentSession, session_id)
     if session is None:
         msg = "Session not found"

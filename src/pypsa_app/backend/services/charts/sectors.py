@@ -80,7 +80,10 @@ _RULES: Final[tuple[tuple[tuple[str, ...], str], ...]] = (
 
 
 def sector_of(name: str) -> str | None:
-    """The sector a carrier or bus carrier belongs to by its name, None if unsure."""
+    """Return the sector a carrier or bus carrier belongs to by its name.
+
+    None if unsure.
+    """
     key = name.lower().strip()
     if key in _EXACT:
         return _EXACT[key]
@@ -91,7 +94,10 @@ def sector_of(name: str) -> str | None:
 
 
 def member_sector(carrier: str, bus_carrier: str | None) -> str:
-    """A component's sector: its carrier's, then its bus carrier's, else `Other`."""
+    """Return a component's sector.
+
+    That is its carrier's, then its bus carrier's, else `Other`.
+    """
     by_carrier = sector_of(carrier)
     if by_carrier is not None:
         return by_carrier

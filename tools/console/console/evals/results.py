@@ -1,5 +1,8 @@
-"""Verdict numbers of finished batches: tier rates, spend, cache stats, flips
-between batches and a case's history. Pure functions on `TrialRow` lists."""
+"""Verdict numbers of finished batches.
+
+Tier rates, spend, cache stats, flips between batches and a case's history, as
+pure functions on `TrialRow` lists.
+"""
 
 from __future__ import annotations
 
@@ -91,7 +94,10 @@ def cache_stats(tokens: TokenTotals, turns: int, cost_eur: float | None) -> Cach
 
 
 def batch_spend(manifest: BatchManifest, rows: list[TrialRow]) -> Spend:
-    """What the batch itself spent: a reused row's cost was paid by its origin batch."""
+    """Return what the batch itself spent.
+
+    A reused row's cost was paid by its origin batch.
+    """
     spent = [r for r in rows if not r.reused]
     costs = [r.cost_eur for r in spent if r.cost_eur is not None]
     cost = sum(costs) if costs else None
@@ -139,7 +145,7 @@ def _tally(rows: list[TrialRow]) -> tuple[int, int]:
 
 
 def _rates(rows: list[TrialRow]) -> dict[str, float | None]:
-    """The counted pass rate per tier, straight from the tally."""
+    """Return the counted pass rate per tier, straight from the tally."""
     rates: dict[str, float | None] = {}
     for tier in {r.tier for r in rows}:
         passed, n_counted = _tally([r for r in rows if r.tier == tier])
@@ -189,7 +195,8 @@ def case_history(rows: list[TrialRow]) -> list[CaseBatch]:
     """One entry per batch the case's rows belong to, in row order.
 
     The rows come newest batch first from the store. A reused trial keeps its
-    origin's `recorded_at`, so sorting on it would misplace reuse batches."""
+    origin's `recorded_at`, so sorting on it would misplace reuse batches.
+    """
     batches: dict[str, list[TrialRow]] = {}
     for row in rows:
         batches.setdefault(row.batch, []).append(row)

@@ -68,7 +68,7 @@ _SIM_NOT_CONFIGURED_DETAIL = "sim not configured: set CONSOLE_SIM_API_KEY"
 async def _app_messages(
     client: AppClient, session_id: str
 ) -> list[dict[str, Any]] | None:
-    """The app's messages for `session_id`, or `None` when the app can't be reached.
+    """Return the app's messages for `session_id`, or `None` when it is unreachable.
 
     An unreachable or erroring app degrades the turn list to span-only rows
     rather than failing the request.
@@ -100,7 +100,10 @@ def _parse_ref(ref: str) -> tuple[str, str]:
 def _get_prompt_document(
     store: SpanStore, session_id: str, message_id: str
 ) -> PromptDocument:
-    """A turn's `PromptDocument`, 404 when unknown, 409 with no model request yet."""
+    """Return a turn's `PromptDocument`.
+
+    404 when unknown, 409 with no model request yet.
+    """
     spans = store.spans_for_message(session_id, message_id)
     if not spans:
         raise HTTPException(status_code=_NOT_FOUND, detail="unknown turn")
@@ -131,7 +134,10 @@ async def _proxy_errors() -> AsyncIterator[None]:
 
 
 def _get_prompt_diff(store: SpanStore, a: str, b: str) -> PromptDiff:
-    """The `PromptDiff` of the two `<session_id>/<message_id>` refs `a` and `b`."""
+    """Return the `PromptDiff` of the refs `a` and `b`.
+
+    Each is a `<session_id>/<message_id>` ref.
+    """
     session_a, message_a = _parse_ref(a)
     session_b, message_b = _parse_ref(b)
     doc_a = _get_prompt_document(store, session_a, message_a)
@@ -140,7 +146,7 @@ def _get_prompt_diff(store: SpanStore, a: str, b: str) -> PromptDiff:
 
 
 async def _ledger_cost(client: AppClient, session_id: str) -> float | None:
-    """The app's ledger cost of the session.
+    """Return the app's ledger cost of the session.
 
     None for a non-UUID id, a session the app does not know (404) or an app
     without a cost block. Any other failure is logged and leaves cost None.
@@ -162,7 +168,7 @@ async def _ledger_cost(client: AppClient, session_id: str) -> float | None:
 
 
 def _new_session_row(app_row: dict[str, Any]) -> SessionRow:
-    """The merged `SessionRow` for a session the console just had the app create.
+    """Return the merged `SessionRow` for a session the console just had the app create.
 
     `known_to_app` is always True and every span-derived field is zero/None -
     nothing has traced through the receiver for a session that was only just
@@ -189,7 +195,7 @@ def _new_session_row(app_row: dict[str, Any]) -> SessionRow:
 
 
 def _get_sim(request: Request, config: ConsoleConfig) -> SimUser:
-    """The request's `SimUser`, building and caching one on first use.
+    """Return the request's `SimUser`, building and caching one on first use.
 
     The injected sim (`create_app(sim=...)`) always wins; otherwise one is
     built lazily here and cached on `app.state`, and only once
@@ -237,8 +243,10 @@ async def _relay(
 
 
 def _add_acting_routes(router: APIRouter, config: ConsoleConfig) -> None:
-    """Register the routes that act as the user, covering personas, new
-    sessions, compose and sim-reply."""
+    """Register the routes that act as the user.
+
+    They cover personas, new sessions, compose and sim-reply.
+    """
 
     @router.get("/api/personas")
     async def get_personas() -> list[Persona]:
@@ -297,8 +305,10 @@ def _add_acting_routes(router: APIRouter, config: ConsoleConfig) -> None:
 
 
 def _add_proxy_routes(router: APIRouter) -> None:
-    """Register the routes that proxy reads from the app, covering session
-    detail and its sub-resources, projects, models."""
+    """Register the routes that proxy reads from the app.
+
+    They cover session detail and its sub-resources, projects, models.
+    """
 
     @router.get("/api/sessions/{session_id}")
     async def get_session_detail(session_id: str, request: Request) -> SessionRow:
@@ -404,7 +414,7 @@ def _add_proxy_routes(router: APIRouter) -> None:
 
 
 def build_router(config: ConsoleConfig) -> APIRouter:
-    """The session and batch read routes, plus the app-proxy and acting ones."""
+    """Return the session and batch read routes, plus the app-proxy and acting ones."""
     router = APIRouter()
 
     @router.get("/api/sessions")

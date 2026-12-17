@@ -27,7 +27,7 @@ __all__ = [
 
 
 def compute_backend_for(row: ComputeBackendRow) -> ComputeBackend:
-    """The `ComputeBackend` for a row, `local` or `slurm-ssh` per its entry.
+    """Return the `ComputeBackend` for a row, `local` or `slurm-ssh` per its entry.
 
     An inactive row is refused.
     """
@@ -55,5 +55,5 @@ resolver: Holder[BackendResolver] = Holder(lambda: compute_backend_for)
 
 
 def resolve_backend(row: ComputeBackendRow) -> ComputeBackend:
-    """The `ComputeBackend` for a row through the installed resolver."""
+    """Return the `ComputeBackend` for a row through the installed resolver."""
     return resolver.current()(row)

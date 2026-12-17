@@ -116,8 +116,10 @@ async def _encode_sse(
 async def _live_frames(
     broker: SpanBroker, session_id: str
 ) -> AsyncGenerator[tuple[str, dict[str, Any]]]:
-    """SSE frames for one session: a `span` frame per newly attributed span,
-    a `ping` frame every `_PING_INTERVAL_S` of silence.
+    """Yield SSE frames for one session.
+
+    That is a `span` frame per newly attributed span, a `ping` frame every
+    `_PING_INTERVAL_S` of silence.
 
     One pending `anext()` call is kept alive across a ping timeout (a timed-
     out wait never cancels it), so a quiet subscriber is only ever
@@ -205,7 +207,7 @@ class _LiveStreamResponse(StreamingResponse):
 def sse_response(
     frames: AsyncGenerator[tuple[str, dict[str, Any]]],
 ) -> StreamingResponse:
-    """An SSE response over `frames`, owning its own cancellation.
+    """Return an SSE response over `frames`, owning its own cancellation.
 
     Shared by the live span stream and the compose/sim-reply routes,
     `_LiveStreamResponse` closes the body iterator on every exit path (normal
@@ -217,5 +219,5 @@ def sse_response(
 
 
 def live_stream_response(broker: SpanBroker, session_id: str) -> StreamingResponse:
-    """The `GET /api/sessions/{session_id}/live` response: SSE over `broker`."""
+    """Return the `GET /api/sessions/{session_id}/live` response: SSE over `broker`."""
     return sse_response(_live_frames(broker, session_id))

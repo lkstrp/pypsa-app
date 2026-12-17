@@ -645,7 +645,7 @@ def test_specs_block_renders_the_settled_entries() -> None:
 
 def test_specs_block_without_entries_says_nothing_settled() -> None:
     assert specs_block({}, EUR).splitlines()[-1] == "Settled: nothing yet"
-    assert re.search(r"^Settled:", specs_block({}, EUR), re.M)
+    assert re.search(r"^Settled:", specs_block({}, EUR), re.MULTILINE)
 
 
 def test_required_keys_are_the_pre_bundle_keys_in_order() -> None:

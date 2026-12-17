@@ -41,7 +41,7 @@ def list_users(
     filters: Annotated[FilteredListParams, Query()],
     db: Annotated[Session, Depends(get_db)],
 ) -> UserListResponse:
-    """List all users"""
+    """List all users."""
     return users_service.list_users_page(db, filters)
 
 
@@ -70,7 +70,7 @@ def update_user_role(
     admin: Annotated[User, Depends(get_active_user)],
     db: Annotated[Session, Depends(get_db)],
 ) -> UserResponse:
-    """Update user role"""
+    """Update user role."""
     return user_response(
         users_service.update_role(db, user, role_update.role, actor=admin)
     )
@@ -83,7 +83,7 @@ def approve_user(
     admin: Annotated[User, Depends(get_active_user)],
     db: Annotated[Session, Depends(get_db)],
 ) -> UserResponse:
-    """Approve a pending user"""
+    """Approve a pending user."""
     approved = users_service.approve_user(db, user, actor=admin)
 
     if approved.email:
@@ -143,7 +143,7 @@ def get_user_wallet(
     user: Annotated[User, Depends(admin_user)],
     db: Annotated[Session, Depends(get_db)],
 ) -> WalletResponse:
-    """A user's wallet, created on first read."""
+    """Return a user's wallet, created on first read."""
     return wallet_response(db, user.id)
 
 

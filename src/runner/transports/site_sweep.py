@@ -238,7 +238,10 @@ class SweepReport:
 
 
 def plan_text(protect_mirrors: list[str], keep_envs: list[str] | None) -> str:
-    """The plan file for the live mirrors and the env keep-set (None: keep all envs)."""
+    """Build the plan file for the live mirrors and the env keep-set.
+
+    A keep-set of None keeps all envs.
+    """
     lines = [f"{MIRROR_PREFIX}{m}" for m in protect_mirrors]
     if keep_envs is not None:
         lines.append(ENVS_KNOWN)
@@ -255,10 +258,10 @@ def sweep_command(
     idle_days: int,
     now: int,
 ) -> str:
-    """The shell command running the sweep over `remote_root` within `budget` seconds.
+    """Build the shell command running the sweep over `remote_root`.
 
-    `cap_bytes` of None disables the cap. The script stops taking new deletions at the
-    deadline, and `timeout` cuts the one in hand.
+    It runs within `budget` seconds. `cap_bytes` of None disables the cap. The script
+    stops taking new deletions at the deadline, and `timeout` cuts the one in hand.
     """
     return (
         f"timeout {budget} sh -c {shlex.quote(SCRIPT)} sh "

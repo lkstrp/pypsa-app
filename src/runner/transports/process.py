@@ -118,7 +118,7 @@ class ProcessTransport(LocalFiles):
         return await self._signal(pid, signal.SIGKILL if force else signal.SIGTERM)
 
     async def release(self, job_id: str, workdir: str) -> None:
-        """A plain process needs no resource release beyond exiting."""
+        """Do nothing: a plain process needs no resource release beyond exiting."""
 
     async def _signal(self, pid: int, sig: int) -> bool:
         def _kill() -> bool:

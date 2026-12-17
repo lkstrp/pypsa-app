@@ -44,8 +44,11 @@ _MAX_INGEST_NAME_BYTES = 200
 
 
 def check_ingest_name(filename: str) -> str:
-    """The base name of `filename`, or `UnprocessableError` for a NUL, a dot prefix or
-    one too long for `-N.record`."""
+    """Return the base name of `filename`.
+
+    Raises `UnprocessableError` for a NUL, a dot prefix or one too long for
+    `-N.record`.
+    """
     name = PurePosixPath(filename).name
     if "\x00" in name:
         msg = "File name must not contain a NUL character"
@@ -60,8 +63,10 @@ def check_ingest_name(filename: str) -> str:
 
 
 def _source_stems(directory: Path) -> set[str]:
-    """Case-folded stems of the source files in `directory`, so a case-insensitive
-    filesystem cannot reuse a name."""
+    """Return case-folded stems of the source files in `directory`.
+
+    So a case-insensitive filesystem cannot reuse a name.
+    """
     try:
         names = os.listdir(directory)  # noqa: PTH208 - names only
     except OSError:
@@ -74,7 +79,9 @@ def _source_stems(directory: Path) -> set[str]:
 
 
 def upload_record_rel(project: Project, filename: str) -> str:
-    """The first free `networks/<stem>.record`, then `<stem>-2.record`, and so on.
+    """Return the first free `networks/<stem>.record`.
+
+    Then `<stem>-2.record`, and so on.
 
     A name is taken by an existing path or by a source file next to it that
     converts to the same record.
@@ -96,7 +103,10 @@ def upload_record_dest(project: Project, rel: str) -> Path:
 
 
 def upload_source_rel(record_rel: str, filename: str) -> str:
-    """The source path kept beside upload record `record_rel`, in its file's suffix."""
+    """Return the source path kept beside upload record `record_rel`.
+
+    It is in its file's suffix.
+    """
     return (
         PurePosixPath(record_rel).with_suffix(PurePosixPath(filename).suffix).as_posix()
     )
@@ -105,8 +115,10 @@ def upload_source_rel(record_rel: str, filename: str) -> str:
 def place_upload_source(
     project: Project, source: Path, source_rel: str, *, link: bool
 ) -> Path:
-    """Put `source` beside its record under a hidden name, hardlinking only when `link`,
-    else copying."""
+    """Put `source` beside its record under a hidden name.
+
+    It hardlinks only when `link`, else copies.
+    """
     final = resolve_visible(project, source_rel, must_exist=False)
     final.parent.mkdir(parents=True, exist_ok=True)
     dest = final.with_name(f".{uuid.uuid4().hex[:12]}-{final.name}")
@@ -128,8 +140,9 @@ def place_upload_source(
 def publish_upload_source(
     project: Project, placed: Path, source_rel: str, record_rel: str
 ) -> None:
-    """Move the file `place_upload_source` returned to `source_rel`, never overwriting
-    one that appeared meanwhile.
+    """Move the file `place_upload_source` returned to `source_rel`.
+
+    It never overwrites one that appeared meanwhile.
 
     On failure `placed` and the record at `record_rel` are discarded, since a record
     without its source is an orphan.
@@ -179,7 +192,10 @@ def stage_upload(
 
 
 def partial_upload_path(path: Path) -> Path:
-    """The hidden name a file is streamed into before it is published as `path`."""
+    """Return the hidden name a file is streamed into.
+
+    It is used before the file is published as `path`.
+    """
     return path.with_name(f"{_PARTIAL_PREFIX}{path.name}")
 
 
@@ -189,7 +205,10 @@ def finish_staged_upload(path: Path) -> None:
 
 
 def _staged_file(directory: Path) -> Path | None:
-    """The one regular file of a staging dir, None when it holds none, markers aside."""
+    """Return the one regular file of a staging dir, markers aside.
+
+    The result is None when it holds none.
+    """
     try:
         return next(
             (
@@ -204,7 +223,7 @@ def _staged_file(directory: Path) -> Path | None:
 
 
 def staged_upload_path(project: Project, upload_id: str) -> Path:
-    """The staged file of upload `upload_id`, or `NotFoundError`."""
+    """Return the staged file of upload `upload_id`, or `NotFoundError`."""
     path = _staged_file(_staged_dir(project, upload_id))
     if path is None:
         msg = "Network not found"
@@ -263,7 +282,10 @@ def _is_receiving(directory: Path) -> bool:
 
 
 def list_staging_ids(project: Project) -> list[str]:
-    """The id of every staging dir of the project, except those still receiving."""
+    """Return the id of every staging dir of the project.
+
+    Those still receiving are excluded.
+    """
     root = app_dir(project) / _STAGED_UPLOADS_DIR
     if not root.is_dir():
         return []

@@ -49,7 +49,7 @@ _RUN_ID_RE = re.compile(r'"run_id":\s*"([0-9a-f-]{36})"')
 
 
 def _is_bundle_turn(turn: TurnResult) -> bool:
-    """True only for a `submit_bundle` call that actually dispatched a run.
+    """Return True only for a `submit_bundle` call that actually dispatched a run.
 
     A tool name alone is a poor signal: a call the referee rejected (422,
     surfaced to the model as a retry prompt) or one that hit a transport or
@@ -67,9 +67,11 @@ def _is_bundle_turn(turn: TurnResult) -> bool:
 
 
 def _dispatched_run_id(turn: TurnResult) -> UUID | None:
-    """The run a bundle turn dispatched, off its `submit_bundle` summary (the
-    JSON success body, or its first 200 characters), so the budget ledger
-    can watch the run before the settle event names it."""
+    """Return the run a bundle turn dispatched, off its `submit_bundle` summary.
+
+    The summary is the JSON success body, or its first 200 characters, so the
+    budget ledger can watch the run before the settle event names it.
+    """
     summary = turn.tool_summaries.get(_SUBMIT_BUNDLE) or ""
     try:
         body = json.loads(summary)
@@ -96,7 +98,7 @@ class PointWatch:
     points: frozenset[str] = frozenset()
 
     def asks(self, asks: list[AskQuestion]) -> str | None:
-        """The first watched `ask:<key>` point among a turn's questions."""
+        """Return the first watched `ask:<key>` point among a turn's questions."""
         for ask in asks:
             if f"ask:{ask.key}" in self.points:
                 return f"ask:{ask.key}"
@@ -240,7 +242,7 @@ class Interview(BaseInterview):
         name: str,
         log: Callable[[str], None] | None = None,
     ) -> Interview:
-        """A copy of this paused interview on a forked session, taking `step`.
+        """Return a copy of this paused interview on a forked session, taking `step`.
 
         The state, dialog and turns are deep copies. A `None` session is for a
         leaf that never got one. Without `log` the copy logs through this one.
@@ -284,7 +286,10 @@ class Interview(BaseInterview):
         return await self._finish()
 
     async def spend(self) -> SharedSpend:
-        """What this interview has spent so far, its session's ledger included."""
+        """Return what this interview has spent so far.
+
+        Its session's ledger is included.
+        """
         state = self._state
         return SharedSpend(
             tokens=state.tokens,
@@ -294,9 +299,11 @@ class Interview(BaseInterview):
         )
 
     def _closure_fields(self, closure: str, name: str) -> dict[str, Any]:
-        """The closure-dependent attributes for `closure`: the persona text and
-        the oracle cap. The explore count comes from the leaf's `name`, so a
-        leaf draws the same on every run."""
+        """Return the closure-dependent attributes for `closure`.
+
+        Those are the persona text and the oracle cap. The explore count comes
+        from the leaf's `name`, so a leaf draws the same on every run.
+        """
         n_explore = (
             random.Random(name).randint(1, 3)  # noqa: S311 - a draw, not a secret
             if closure == "explore"
@@ -315,8 +322,10 @@ class Interview(BaseInterview):
         }
 
     def skipped(self, reason: str) -> Outcome:
-        """The outcome of an interview the batch never started (its cap was
-        reached before its turn came): status `budget`, nothing else."""
+        """Return the outcome of an interview the batch never started.
+
+        Its cap was reached before its turn came: status `budget`, nothing else.
+        """
         self.log(f"skipped: {reason}")
         return self._outcome(
             status="budget",
@@ -333,8 +342,10 @@ class Interview(BaseInterview):
         )
 
     def _budget_watch(self, dispatched: UUID | None) -> BudgetWatch | None:
-        """The resume wait's poll hook when the batch keeps a capped ledger:
-        tracks the run this turn dispatched and cancels it at the cap."""
+        """Return the resume wait's poll hook when the batch keeps a capped ledger.
+
+        The hook tracks the run this turn dispatched and cancels it at the cap.
+        """
         if self.budget is None or self.budget.cap_eur is None:
             return None
         if dispatched is not None:
@@ -342,7 +353,7 @@ class Interview(BaseInterview):
         return BudgetWatch(self.budget, [dispatched] if dispatched else [])
 
     async def _run_cost(self, run_id: UUID) -> dict[str, Any]:
-        """A settled run's cost block and EUR off the app's ledger."""
+        """Return a settled run's cost block and EUR off the app's ledger."""
         cost = await self.client.run_cost(run_id)
         if self.budget is not None:
             self.budget.record(run_id, cost)
@@ -358,7 +369,7 @@ class Interview(BaseInterview):
         return outcome
 
     async def _next_reply(self, watch: PointWatch | None) -> tuple[str, Reached | None]:
-        """The user's next line: the pending branch answer, else the sim's.
+        """Return the user's next line: the pending branch answer, else the sim's.
 
         A confirmation the sim writes at a watched `plan` comes back as a
         `Reached` instead, unsent.

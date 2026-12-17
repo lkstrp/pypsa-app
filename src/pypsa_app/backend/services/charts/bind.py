@@ -46,7 +46,7 @@ def _combine(paths: Sequence[str], versions: Sequence[str]) -> str:
 
 
 def _content_hash(local: Path) -> tuple[Stamp | None, str]:
-    """The stamp and sha256 of hub file `local`: store name, memo, else read.
+    """Return the stamp and sha256 of hub file `local`: store name, memo, else read.
 
     A store name needs no stat, so a lazy tier link binds without a fetch. The
     stamp is the stat taken before reading, so a write landing during or after
@@ -67,8 +67,10 @@ def _content_hash(local: Path) -> tuple[Stamp | None, str]:
 
 
 def _of(local: Path, stat: stat_result) -> Stamp:
-    """Inode and ctime catch a replacement that keeps size and mtime: utime
-    cannot set ctime, and unlink plus create changes it."""
+    """Inode and ctime catch a replacement that keeps size and mtime.
+
+    utime cannot set ctime, and unlink plus create changes it.
+    """
     return (str(local), stat.st_size, stat.st_mtime_ns, stat.st_ino, stat.st_ctime_ns)
 
 
@@ -133,7 +135,7 @@ def _bind_files(
 
 
 def bind(db: Session, project: Project, definition: ChartDefinition) -> Bound:
-    """The paths `definition` names and their version. Never fetches."""
+    """Return the paths `definition` names and their version. Never fetches."""
     if binding_of(definition) == "records":
         return _bind_records(project, definition)
     [bound] = _bind_files(db, project, [_file_paths(definition)])
@@ -161,8 +163,10 @@ def bind_all(
 
 
 def _rekeyed(bound: Bound, locals_: Mapping[str, Path]) -> Bound:
-    """Re-key by the bytes handed over, so a file replaced since `bind` cannot
-    render under the old version. A file whose stamp `bind` saw is not re-read.
+    """Re-key by the bytes handed over.
+
+    A file replaced since `bind` then cannot render under the old version. A file whose
+    stamp `bind` saw is not re-read.
     """
     hashes = {
         p: bound.read[p][1]

@@ -68,8 +68,10 @@ class _Folders:
         return posix.name in self.names(posix.parent.as_posix())
 
     def first(self, path: str) -> dict[str, str] | None:
-        """The values of the placeholders left in `path`'s name, from the first
-        file in name order that fits, or `None` when no file does.
+        """Return the values of the placeholders left in `path`'s name.
+
+        They come from the first file in name order that fits, or `None` when no file
+        does.
         """
         posix = PurePosixPath(path)
         pattern = ""
@@ -89,7 +91,7 @@ class _Folders:
 def _entry(
     folders: _Folders, file: InputFile, slot: BoardSlot, run: str
 ) -> tuple[CatalogueEntry, bool]:
-    """The slot's entry, and whether the row's own file is in the project."""
+    """Return the slot's entry, and whether the row's own file is in the project."""
     values = {"run": run, **slot.values}
     path = _fill(file.path, values)
     if _PLACEHOLDER.search(path):
@@ -123,8 +125,10 @@ def _entry(
 def inputs_catalogue(
     knowledge: Knowledge, run: str, list_files: Callable[[str], list[str]]
 ) -> tuple[list[CatalogueEntry], bool]:
-    """One entry per board slot of the model's input rows, for the run folder `run`,
-    and whether the project holds any row's own file for it.
+    """Return one entry per board slot of the model's input rows.
+
+    This is for the run folder `run`, plus whether the project holds any row's own file
+    for it.
 
     `list_files` gives the file names of a project folder, none for a missing one.
     """

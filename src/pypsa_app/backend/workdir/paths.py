@@ -40,7 +40,7 @@ class WorkflowNotReadyError(ConflictError):
 
 
 def project_dir(project: Project) -> Path:
-    """The workdir root for a project. Pure path math, no I/O.
+    """Return the workdir root for a project. Pure path math, no I/O.
 
     A registered project resolves to its own directory, a provisioned one to the
     id-keyed dir under projects_path.
@@ -51,47 +51,62 @@ def project_dir(project: Project) -> Path:
 
 
 def projects_dir() -> Path:
-    """The root the provisioned project workdirs live under (not created here)."""
+    """Return the root the provisioned project workdirs live under.
+
+    It is not created here.
+    """
     return settings.projects_path
 
 
 def pixi_store_dir() -> Path:
-    """The local-mode pixi directory (not created here), dot-prefixed so it never
-    collides with a project dir."""
+    """Return the local-mode pixi directory (not created here).
+
+    It is dot-prefixed so it never collides with a project dir.
+    """
     return settings.projects_path / ".pixi"
 
 
 def store_dir() -> Path:
-    """The content store root (not created here)."""
+    """Return the content store root (not created here)."""
     return settings.store_path
 
 
 def local_store() -> DirectoryStore:
-    """The hub's local tier under `store_dir()`."""
+    """Return the hub's local tier under `store_dir()`."""
     return DirectoryStore(Path(tier_root(str(store_dir()))))
 
 
 def content_store() -> Store:
-    """The hub's content-addressed store, tiered over the bucket when one is set."""
+    """Return the hub's content-addressed store.
+
+    It is tiered over the bucket when one is set.
+    """
     local = local_store()
     shared = bucket()
     return local if shared is None else TieredStore(local, shared)
 
 
 def workdir_locks_dir() -> Path:
-    """The dir of the per-project workdir lock files on sqlite (not created here)."""
+    """Return the dir of the per-project workdir lock files on sqlite.
+
+    It is not created here.
+    """
     return settings.projects_path / ".locks"
 
 
 def is_checkout(path: Path) -> bool:
-    """True when `path` holds a git checkout, keyed on `.git/HEAD` since a VM leaves an
-    empty `.git`."""
+    """Return True when `path` holds a git checkout.
+
+    It is keyed on `.git/HEAD` since a VM leaves an empty `.git`.
+    """
     return (path / ".git" / "HEAD").is_file()
 
 
 def has_workflow(project: Project) -> bool:
-    """True when the workflow checkout is ready to run from, a provisioned one also
-    needing its sha."""
+    """Return True when the workflow checkout is ready to run from.
+
+    A provisioned one also needs its sha.
+    """
     return is_checkout(project_dir(project)) and (
         project.path is not None or project.workflow_sha is not None
     )
@@ -114,8 +129,10 @@ UPLOADS_DIR = "networks"
 
 
 def dir_holds_only_app_dir(path: Path) -> bool:
-    """True when `path` is absent or holds nothing but the app-owned dir, an empty
-    `.git` or an upload folder."""
+    """Return True when `path` is absent or holds nothing but app-owned content.
+
+    That is the app-owned dir, an empty `.git` or an upload folder.
+    """
     if not path.is_dir():
         return True
     return all(
@@ -132,8 +149,9 @@ _EXCLUDE_LINES = (f"{APP_DIR}/", f"*{RECORD_SUFFIX}/", ".script-*")
 
 
 def exclude_app_dir(path: Path, *, best_effort: bool = False) -> None:
-    """Keep `.pypsa-app/` and the script runner's temp files out of the checkout's git
-    status. Idempotent.
+    """Keep `.pypsa-app/` and the script runner's temp files out of git status.
+
+    Idempotent.
 
     Uses `.git/info/exclude` since `.gitignore` is the checkout's own, and a write
     failure is logged.
@@ -161,18 +179,22 @@ SNAPSHOT_STATE_DIR = f"{APP_DIR}/state"
 
 
 def snapshot_marker(workdir: Path) -> Path:
-    """The file naming the snapshot version `workdir` was last materialised at."""
+    """Return the file naming the snapshot version.
+
+    It is the version `workdir` was last materialised at.
+    """
     return workdir / SNAPSHOT_STATE_DIR / "snapshot.json"
 
 
 def app_dir(project: Project) -> Path:
-    """The app-owned dir inside the checkout. Pure path math, no I/O."""
+    """Return the app-owned dir inside the checkout. Pure path math, no I/O."""
     return project_dir(project) / APP_DIR
 
 
 def app_dir_file(project: Project, rel_path: str) -> Path | None:
-    """The file a workdir-relative key under the app dir names, None when the key is
-    not under it.
+    """Return the file a workdir-relative key under the app dir names.
+
+    The result is None when the key is not under it.
 
     Raises NotFoundError when the key is missing or resolves outside the app dir.
     """
@@ -191,7 +213,10 @@ _IDENTITY_NAME = "project.json"
 
 
 def read_project_identity(path: Path) -> uuid.UUID | None:
-    """The project id the directory at `path` claims, if it claims a well-formed one."""
+    """Return the project id the directory at `path` claims.
+
+    It is returned if it claims a well-formed one.
+    """
     identity = path / APP_DIR / _IDENTITY_NAME
     try:
         stored = json.loads(identity.read_text())["project_id"]
@@ -217,12 +242,15 @@ def ensure_app_dir(project: Project) -> Path:
 
 
 def sessions_dir(project: Project) -> Path:
-    """The dir holding every agent session's dir. Pure path math, no I/O."""
+    """Return the dir holding every agent session's dir. Pure path math, no I/O."""
     return app_dir(project) / "sessions"
 
 
 def session_dir(project: Project, session_id: uuid.UUID) -> Path:
-    """An agent session's dir under the app-owned tree. Pure path math, no I/O."""
+    """Return an agent session's dir under the app-owned tree.
+
+    Pure path math, no I/O.
+    """
     return sessions_dir(project) / str(session_id)
 
 
@@ -238,7 +266,7 @@ SESSION_RUNS_DIR = "runs"
 
 
 def study_run_configfile(session_id: uuid.UUID, run_id: uuid.UUID) -> str:
-    """The workdir-relative path of a study run's folded config."""
+    """Return the workdir-relative path of a study run's folded config."""
     return f"{APP_DIR}/sessions/{session_id}/{SESSION_RUNS_DIR}/{run_id}/config.yaml"
 
 
@@ -258,8 +286,10 @@ def is_study_run_configfile(rel_path: str) -> bool:
 def study_run_config_file(
     project: Project, session_id: uuid.UUID, run_id: uuid.UUID
 ) -> Path:
-    """The path a study run's folded config writes to, its dir created, gated on
-    the checkout."""
+    """Return the path a study run's folded config writes to.
+
+    Its dir is created, gated on the checkout.
+    """
     if not has_workflow(project):
         raise WorkflowNotReadyError
     sdir = create_session_dir(project, session_id)
@@ -272,13 +302,18 @@ SESSION_REVIEW_DIR = "review"
 
 
 def study_review_configfile(session_id: uuid.UUID) -> str:
-    """The workdir-relative path of the folded config a bundle review dry-runs."""
+    """Return the workdir-relative path of the folded config.
+
+    It is the one a bundle review dry-runs.
+    """
     return f"{APP_DIR}/sessions/{session_id}/{SESSION_REVIEW_DIR}/config.yaml"
 
 
 def study_review_config_file(project: Project, session_id: uuid.UUID) -> Path:
-    """The path a review's folded config writes to, its dir created, gated on
-    the checkout."""
+    """Return the path a review's folded config writes to.
+
+    Its dir is created, gated on the checkout.
+    """
     if not has_workflow(project):
         raise WorkflowNotReadyError
     sdir = create_session_dir(project, session_id)

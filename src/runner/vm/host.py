@@ -60,7 +60,7 @@ _MEMINFO_PATH = Path("/proc/meminfo")
 
 
 def kvm_available(device: Path = Path("/dev/kvm")) -> bool:
-    """True when the KVM device node can be read, written and really opened.
+    """Return True when the KVM device node can be read, written and really opened.
 
     `os.access` alone can pass where `open()` is still refused.
     """
@@ -82,7 +82,10 @@ def kernel_version(release: str | None = None) -> tuple[int, int]:
 
 
 def host_cpu_count() -> int:
-    """The number of CPUs this process may use, per its scheduler affinity mask."""
+    """Return the number of CPUs this process may use.
+
+    This follows its scheduler affinity mask.
+    """
     return len(os.sched_getaffinity(0))
 
 
@@ -101,8 +104,10 @@ def host_memory_mib() -> int:
 
 
 def check_vm_host(device: Path = Path("/dev/kvm")) -> None:
-    """Raise `VmHostError` naming the first failing check, KVM device access then the
-    kernel floor."""
+    """Raise `VmHostError` naming the first failing check.
+
+    The checks run in order: KVM device access, then the kernel floor.
+    """
     if not kvm_available(device):
         msg = f"KVM device {device} is missing or not accessible"
         raise VmHostError(msg)
@@ -278,10 +283,16 @@ class VmHost:
             raise VmHostError(msg)
 
     async def stop(self) -> None:
-        """A no-op, detached run VMs outlive the host, call VMs end with their call."""
+        """Do nothing: detached run VMs outlive the host.
+
+        Call VMs end with their call.
+        """
 
     def health(self) -> VmHealth:
-        """The guest image, run sizing and host facts, as the transport reports them."""
+        """Return the guest image, run sizing and host facts.
+
+        They are as the transport reports them.
+        """
         return VmHealth(
             kvm_available=self._image is not None,
             image_digest=self.image_digest,
@@ -308,8 +319,9 @@ class VmHost:
         busy: type[Exception],
         wait: float,
     ) -> Vm:
-        """Reserve a slot and boot a VM of `job_class`, the `Vm` owning the slot and
-        `shadow_root`.
+        """Reserve a slot and boot a VM of `job_class`.
+
+        The `Vm` owns the slot and `shadow_root`.
 
         A failure propagates after releasing the slot and removing `shadow_root`.
         """
@@ -354,7 +366,7 @@ class VmHost:
         return [Vm(h.name, h, created=False) async for h in _list_labelled(kind)]
 
     async def get(self, name: str) -> Vm | None:
-        """The VM named `name`, `None` when the SDK does not know it."""
+        """Return the VM named `name`, `None` when the SDK does not know it."""
         try:
             handle = await Sandbox.get(name)
         except SandboxNotFoundError:

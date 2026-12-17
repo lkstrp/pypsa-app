@@ -119,7 +119,7 @@ RENAMED_ENV: Mapping[str, str] = MappingProxyType(
 
 
 def renamed_env_problem(env: Mapping[str, str | None]) -> str | None:
-    """The refusal for the old names set non-empty in `env`, None without any."""
+    """Return the refusal for the old names set non-empty in `env`, None without any."""
     found = sorted({k.upper() for k, v in env.items() if v} & RENAMED_ENV.keys())
     if not found:
         return None

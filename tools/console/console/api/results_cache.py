@@ -1,5 +1,8 @@
-"""Bounded caches of per-batch results, so listing batches does not reload rows,
-rerun the bootstrap or recompare every batch on every poll."""
+"""Bounded caches of per-batch results.
+
+Listing batches then does not reload rows, rerun the bootstrap or recompare
+every batch on every poll.
+"""
 
 from __future__ import annotations
 
@@ -48,7 +51,7 @@ class ResultsCache:
     def rows(
         self, record: BatchRecord, count: int, build: Callable[[], list[TrialRow]]
     ) -> list[TrialRow]:
-        """The batch's rows, `count` being its recorded interview count."""
+        """Return the batch's rows, `count` being its recorded interview count."""
         return self._rows.get(_key(record, count), build)
 
     def numbers(
@@ -66,6 +69,6 @@ class ResultsCache:
         previous: BatchRecord,
         build: Callable[[], BatchChange],
     ) -> BatchChange:
-        """The change of `record` against `previous`, a finished batch."""
+        """Return the change of `record` against `previous`, a finished batch."""
         key = (_key(record, len(rows)), previous.batch, previous.finished_at)
         return self._changes.get(key, build)

@@ -98,7 +98,8 @@ class HubStore:
     """The `SnapshotStore` of the hub itself, calling the store services in-process.
 
     Rows under `held` prefixes belong to another site, so a publish does not need
-    their blobs in the tier."""
+    their blobs in the tier.
+    """
 
     def __init__(
         self,
@@ -256,7 +257,6 @@ class HubStore:
 
 def fetch_into_tier(digest: str, size: int | None) -> Path:
     """Download a blob into the hub's tier, from the bucket or else a cluster."""
-
     if bucket() is None:
         return fetch_from_sites(digest)
     tier = Path(tier_root(str(store_dir())))
@@ -283,8 +283,11 @@ def request_publish(
     run_id: uuid.UUID | None = None,
     message_id: uuid.UUID | None = None,
 ) -> None:
-    """Ask for the project to be snapshotted, under the project row lock the job's
-    mark-done takes. The caller commits."""
+    """Ask for the project to be snapshotted.
+
+    This runs under the project row lock the job's mark-done takes. The caller
+    commits.
+    """
     if not settings.store_bucket_enabled:
         return
     db.scalar(select(Project.id).where(Project.id == project_id).with_for_update())
@@ -310,7 +313,6 @@ def store_run_log(run_id: uuid.UUID) -> str | None:
     Returns the digest, None when there is no bucket or no log. Raises on a failed
     upload, which the caller treats as best effort.
     """
-
     shared = bucket()
     path = storage.console_log_path(run_id)
     if shared is None or not path.is_file():
@@ -335,7 +337,6 @@ def publish_project(
     project_id: uuid.UUID, *, cause: str | None = None
 ) -> PublishResult:
     """Publish the project's workdir as one snapshot, consuming its pending requests."""
-
     with new_session() as db:
         project = db.get(Project, project_id)
         if project is None:
@@ -395,10 +396,12 @@ def _publish(
     *,
     registered: bool,
 ) -> PublishResult:
-    """Publish `workdir`. A registered folder keeps every absent retrieved row, a
-    provisioned one those whose blob the tier lacks, as materialise left them absent:
-    a retrieved row deleted from disk otherwise leaves the snapshot."""
+    """Publish `workdir`.
 
+    A registered folder keeps every absent retrieved row, a provisioned one those
+    whose blob the tier lacks, as materialise left them absent: a retrieved row
+    deleted from disk otherwise leaves the snapshot.
+    """
     store = HubStore(
         new_session, durable_tier(), project_id, producer.run_id, held=held
     )
@@ -430,7 +433,6 @@ _LOCK_NAMESPACE = 0x70797073  # "pyps", the first key of the two-int advisory lo
 @contextlib.contextmanager
 def workdir_lock(project_id: uuid.UUID) -> Iterator[None]:
     """Serialise the walks and rewrites of one project's workdir across processes."""
-
     engine = get_engine()
     if engine.dialect.name != "postgresql":
         lock_dir = workdir_locks_dir()
@@ -466,7 +468,7 @@ def _marker_version(workdir: Path) -> int | None:
 
 
 def _marker_held(workdir: Path) -> list[str]:
-    """The paths of the marker's version that materialise could not restore."""
+    """Return the paths of the marker's version that materialise could not restore."""
     try:
         held = json.loads(snapshot_marker(workdir).read_text()).get("held", [])
     except (OSError, ValueError, AttributeError):
@@ -475,8 +477,10 @@ def _marker_held(workdir: Path) -> list[str]:
 
 
 def _write_marker(workdir: Path, version: int, held: Sequence[str] = ()) -> None:
-    """Record that the workdir holds snapshot `version`, as materialise does, but for
-    the `held` paths it could not restore."""
+    """Record that the workdir holds snapshot `version`, as materialise does.
+
+    The `held` paths it could not restore are left out.
+    """
     path = snapshot_marker(workdir)
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".tmp")
@@ -488,8 +492,11 @@ def _write_marker(workdir: Path, version: int, held: Sequence[str] = ()) -> None
 
 
 def _has_dangling(workdir: Path, retrieved: Sequence[str]) -> bool:
-    """Whether the walk state holds a linked row whose blob is not in the hub's tier,
-    leaving out retrieved rows, which stay dangling until the cluster's files arrive."""
+    """Return whether the walk state holds a linked row missing from the hub's tier.
+
+    That is a row whose blob is not in the hub's tier. Retrieved rows are left
+    out, which stay dangling until the cluster's files arrive.
+    """
     tier = Path(tier_root(str(store_dir())))
     _written, entries = load_state(workdir)
     return any(
@@ -507,12 +514,14 @@ def ensure_current(
     own_run: uuid.UUID | None = None,
     eager: bool = False,
 ) -> Materialised | None:
-    """Bring the workdir to the project's current snapshot when it is cold or stale,
-    else return None.
+    """Bring the workdir to the project's current snapshot when it is cold or stale.
+
+    Otherwise return None.
 
     Linked rows of `store.lazy_min_bytes` or more stay dangling links unless `eager`,
     which also fills them when the workdir is already current. That fill only
-    writes the hub's tier and never touches the tree."""
+    writes the hub's tier and never touches the tree.
+    """
     done, _held = sync_to_snapshot(
         project_id, progress=progress, own_run=own_run, eager=eager
     )
@@ -527,9 +536,11 @@ def sync_to_snapshot(
     eager: bool = False,
     started_only: bool = False,
 ) -> tuple[Materialised | None, bool]:
-    """`ensure_current`, also reporting whether the sync was held, by another live run
-    or a pending publish, with the workdir below the snapshot."""
+    """Run `ensure_current`, also reporting whether the sync was held.
 
+    A hold comes from another live run or a pending publish, with the workdir
+    below the snapshot.
+    """
     with new_session() as db:
         project = db.get(Project, project_id)
         if project is None or project.snapshot_version is None:
@@ -571,9 +582,10 @@ def _materialise_locked(
     eager: bool = False,
     started_only: bool = False,
 ) -> tuple[Materialised | None, bool]:
-    """Materialise under the workdir lock; the flag is whether a hold left the workdir
-    below the snapshot."""
+    """Materialise under the workdir lock.
 
+    The flag is whether a hold left the workdir below the snapshot.
+    """
     with new_session() as db:
         project = db.get(Project, project_id)
         if project is None or project.snapshot_version is None:
@@ -742,9 +754,10 @@ def _lazy(
 
 
 def materialise_all() -> int:
-    """Bring every provisioned project's workdir current, logging failures, and count
-    the rebuilt ones."""
+    """Bring every provisioned project's workdir current, logging failures.
 
+    Count the rebuilt ones.
+    """
     with new_session() as db:
         ids = list(
             db.scalars(select(Project.id).where(Project.snapshot_version.is_not(None)))

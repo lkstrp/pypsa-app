@@ -222,8 +222,10 @@ async def launch(
 
 
 def _stop_requested(run_id: uuid.UUID) -> RuntimeError | None:
-    """The error to raise when the row is terminal or gone, or its job carries a cancel
-    request, None when neither or the read failed.
+    """Return the error to raise when the run should stop.
+
+    That is when the row is terminal or gone, or its job carries a cancel
+    request. None when neither or the read failed.
     """
     try:
         with new_session() as db:

@@ -1,4 +1,4 @@
-"""PyPSA App"""
+"""PyPSA App."""
 
 from importlib.metadata import version
 

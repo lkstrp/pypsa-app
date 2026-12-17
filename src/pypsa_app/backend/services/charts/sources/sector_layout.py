@@ -83,9 +83,11 @@ def _pitched[K: Key](positions: dict[K, Point]) -> dict[K, Point]:
 
 
 def _spread[K: Key](positions: dict[K, Point]) -> dict[K, Point]:
-    """`positions` pushed apart pairwise until no two sit under `_MIN_SEP`
-    (or the rounds run out). Two coincident nodes part along a fixed angle per
-    pair, so the layout stays deterministic."""
+    """Return `positions` pushed apart pairwise until no two sit under `_MIN_SEP`.
+
+    The rounds may run out first. Two coincident nodes part along a fixed angle per
+    pair, so the layout stays deterministic.
+    """
     keys = sorted(positions)
     points = [list(positions[k]) for k in keys]
     for _ in range(_SPREAD_ROUNDS):
@@ -137,7 +139,7 @@ def weighted_graph[K: Key](keys: list[K], edges: list[tuple[K, K, str, float]]) 
 
 
 def stable_subgraph(graph: Any, nodes: Any) -> Any:
-    """The subgraph on `nodes` with nodes and edges in `graph`'s order.
+    """Return the subgraph on `nodes` with nodes and edges in `graph`'s order.
 
     `Graph.subgraph` iterates a node set in hash order, which would make the
     Kamada-Kawai start, and so the layout, differ from run to run.
@@ -152,8 +154,11 @@ def stable_subgraph(graph: Any, nodes: Any) -> Any:
 
 
 def _local_layout[K: Key](graph: Any, members: list[K]) -> dict[K, Point]:
-    """One sector's nodes: Kamada-Kawai per connected part, the parts packed
-    on shelves, nearest neighbours `_PITCH` apart."""
+    """Return one sector's nodes laid out.
+
+    Kamada-Kawai runs per connected part, the parts packed on shelves, nearest
+    neighbours `_PITCH` apart.
+    """
     sub = stable_subgraph(graph, members)
     parts = sorted(nx.connected_components(sub), key=lambda c: (-len(c), sorted(c)))
     placed: list[tuple[dict[K, Point], float, float]] = []
@@ -181,10 +186,12 @@ def _local_layout[K: Key](graph: Any, members: list[K]) -> dict[K, Point]:
 
 
 def _radii(local: Mapping[Any, Point], w: float, h: float) -> tuple[float, float]:
-    """The smallest ellipse in the bounding box's proportions, centred on it,
-    that holds every node of a sector, plus the label room, never under the
-    floors. A point set along a line gets a flat ellipse, a full box the
-    circumscribed one."""
+    """Return the smallest ellipse that holds every node of a sector.
+
+    It is in the bounding box's proportions, centred on it, plus the label room, never
+    under the floors. A point set along a line gets a flat ellipse, a full box the
+    circumscribed one.
+    """
     half_w, half_h = max(w / 2, _THIN), max(h / 2, _THIN)
     reach = max(
         (math.hypot(x / half_w, y / half_h) for x, y in local.values()), default=0.0
@@ -204,8 +211,11 @@ def _centres(
     radii: dict[str, tuple[float, float]],
     between: dict[frozenset[str], int],
 ) -> dict[str, Point]:
-    """Where each sector's ellipse sits: Kamada-Kawai over the sectors with
-    connected ones nearer, then spread until no two ellipses touch."""
+    """Return where each sector's ellipse sits.
+
+    Kamada-Kawai runs over the sectors with connected ones nearer, then they spread
+    until no two ellipses touch.
+    """
     graph: Any = nx.Graph()
     graph.add_nodes_from(order)
     dist: dict[str, dict[str, float]] = {s: {} for s in order}
@@ -271,8 +281,10 @@ def _settled(
 
 
 def _posed(points: list[list[float]]) -> list[Point]:
-    """`points` centred on their mean, their main axis along x, and mirrored so
-    the order-weighted sums of x and y are not negative."""
+    """Return `points` centred on their mean, their main axis along x.
+
+    They are mirrored so the order-weighted sums of x and y are not negative.
+    """
     n = len(points)
     mx = sum(p[0] for p in points) / n
     my = sum(p[1] for p in points) / n
@@ -297,9 +309,11 @@ def _need(
     pair: tuple[str, str],
     direction: Point,
 ) -> float:
-    """How far apart the centres of a pair of sectors must sit along
-    `direction` for their ellipses to keep their gap: `_GAP`, widened for a
-    pair with few edges between them."""
+    """Return how far apart the centres of a pair of sectors must sit.
+
+    This is along `direction` for their ellipses to keep their gap: `_GAP`, widened
+    for a pair with few edges between them.
+    """
     a, b = pair
     dx, dy = direction
     edges = between.get(frozenset(pair), 0)
@@ -313,10 +327,12 @@ def _packed(
     between: dict[frozenset[str], int],
     centres: dict[str, Point],
 ) -> dict[str, Point]:
-    """`centres` scaled out of Kamada-Kawai's unit box by the median pair's
-    need, then pushed apart pair by pair until no two ellipses come within
+    """Return `centres` scaled out of Kamada-Kawai's unit box by the median pair's need.
+
+    They are then pushed apart pair by pair until no two ellipses come within
     `_GAP`. Only the pairs that overlap move, so the sectors pack close
-    instead of all spreading by the tightest pair's factor."""
+    instead of all spreading by the tightest pair's factor.
+    """
     factors: list[float] = []
     points = {s: [x, y] for s, (x, y) in centres.items()}
     for i, a in enumerate(order):

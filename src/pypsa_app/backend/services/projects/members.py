@@ -48,7 +48,7 @@ def _escape_like(value: str) -> str:
 
 
 def _get_member(db: Session, project: Project, user_id: UUID) -> ProjectMember | None:
-    """The membership row for ``user_id`` on ``project``, or None."""
+    """Return the membership row for ``user_id`` on ``project``, or None."""
     return db.get(ProjectMember, (project.id, user_id))
 
 
@@ -161,8 +161,11 @@ def change_role(
 
 
 def remove_member(db: Session, access: Access, *, user_id: UUID) -> None:
-    """Remove a member. An owner may remove themselves, subject to the same
-    last-owner rule as everyone else."""
+    """Remove a member.
+
+    An owner may remove themselves, subject to the same last-owner rule as
+    everyone else.
+    """
     require(access, ProjectRole.OWNER)
     project = access.project
     member = _get_member(db, project, user_id)

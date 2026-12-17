@@ -168,11 +168,11 @@ class _WalkState:
         return self._loaded
 
     def entries(self) -> dict[str, list[Any]]:
-        """The walk state's entries, `{path: [ino, size, mtime_ns, digest]}`."""
+        """Return the walk state's entries, `{path: [ino, size, mtime_ns, digest]}`."""
         return self._load()[1]
 
     def digest(self, path: str, st: os.stat_result) -> str | None:
-        """The walk state's digest of a file, when its stats still match."""
+        """Return the walk state's digest of a file, when its stats still match."""
         written_ns, entries = self._load()
         entry = entries.get(path)
         if (
@@ -221,7 +221,7 @@ def _is_directory(project: Project, path: str) -> bool:
 def _current_on_disk(
     project: Project, path: str, current_run: str | None, walk: _WalkState
 ) -> Source:
-    """The current state of a file, all filesystem work and no session."""
+    """Return the current state of a file, all filesystem work and no session."""
     return _current_with_mtime(project, path, current_run, walk)[0]
 
 
@@ -269,7 +269,10 @@ def _current_with_mtime(
 
 
 def _settled(db: Session, project: Project, at: At) -> int | Run | None:
-    """The version or settled run whose snapshot answers `at`, None for the disk."""
+    """Return the version or settled run whose snapshot answers `at`.
+
+    None for the disk.
+    """
     if isinstance(at, Version):
         if not settings.snapshots_enabled:
             msg = "Local mode keeps no versions"
@@ -303,7 +306,10 @@ async def _resolve(
 def _zip_current_entries(
     project: Project, path: str, current_run: str | None, walk: _WalkState
 ) -> list[ZipEntry]:
-    """The files of a directory as they are on disk, all filesystem work, no session."""
+    """Return the files of a directory as they are on disk.
+
+    All filesystem work, no session.
+    """
     top = resolve_visible(project, path, must_exist=True, fetch=False)
     if not top.is_dir():
         msg = "Only a folder can be zipped"
@@ -328,7 +334,10 @@ def _zip_current_entries(
 
 
 def _plain_name(name: str) -> bool:
-    """A name a zip can carry: not hidden, no backslash, valid UTF-8."""
+    """Return whether a name is one a zip can carry.
+
+    Not hidden, no backslash, valid UTF-8.
+    """
     if name.startswith(".") or "\\" in name:
         return False
     try:
@@ -360,7 +369,10 @@ def _snapshot_dir_exists(db: Session, snapshot: StoreSnapshot, path: str) -> boo
 def _snapshot_entries(
     db: Session, project: Project, version: int | Run, path: str
 ) -> list[ZipEntry]:
-    """The visible files of a snapshot folder, plain values read with the session."""
+    """Return the visible files of a snapshot folder.
+
+    Plain values read with the session.
+    """
     snapshot = _snapshot_of(db, project, version)
     rows = snapshot_files_under(db, snapshot.id, path)
     if not rows and path and not _snapshot_dir_exists(db, snapshot, path):
@@ -504,7 +516,7 @@ async def mint_url(
     origin: str,
     now: float,
 ) -> MintedUrl:
-    """The file-host URL of one file. The caller has authorized `auth`.
+    """Return the file-host URL of one file. The caller has authorized `auth`.
 
     Raises the `DomainError` of a missing, forbidden or invalid file.
     """
@@ -531,7 +543,10 @@ def _media_type(name: str) -> str | None:
 
 
 def _disk_digest(project: Project, path: str, walk: _WalkState) -> str | None:
-    """A file's digest from its store link or a fresh walk state, never by reading."""
+    """Return a file's digest from its store link or a fresh walk state.
+
+    Never by reading.
+    """
     try:
         target = resolve_visible(project, path, must_exist=True, fetch=False)
         return _tier_blob_digest(target) or walk.digest(path, target.stat())
@@ -540,7 +555,10 @@ def _disk_digest(project: Project, path: str, walk: _WalkState) -> str | None:
 
 
 def _current_children(project: Project, path: str) -> list[ProjectFileEntry]:
-    """The children of a directory on the hub, all filesystem work and no session."""
+    """Return the children of a directory on the hub.
+
+    All filesystem work and no session.
+    """
     walk = _WalkState(project)
     return [
         ProjectFileEntry(
@@ -558,7 +576,7 @@ def _current_children(project: Project, path: str) -> list[ProjectFileEntry]:
 def _snapshot_children(
     db: Session, project: Project, version: int | Run, path: str
 ) -> list[ProjectFileEntry]:
-    """The children of a snapshot directory, from its pointer and entry rows."""
+    """Return the children of a snapshot directory, from its pointer and entry rows."""
     snapshot = _snapshot_of(db, project, version)
     prefix = path + "/" if path else ""
     dirs: set[str] = set()
@@ -616,7 +634,10 @@ def _snapshot_children(
 async def list_files(
     db: Session, auth: ProjectGrant, path: str, at: str
 ) -> ProjectFilesListing:
-    """The children of a directory at `at`, digests from links, walk state or rows."""
+    """Return the children of a directory at `at`.
+
+    Digests from links, walk state or rows.
+    """
     project = auth.model
     here = files.normalize(path)
     point = parse_at(at)

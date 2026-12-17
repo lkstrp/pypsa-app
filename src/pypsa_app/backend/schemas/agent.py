@@ -65,8 +65,10 @@ MonitorOutcomeStatus = Literal["finished", "failed", "timed_out", "cancelled"]
 
 
 class CloneRefPart(BaseModel):
-    """A watched workflow clone's settled outcome, as the parent session
-    sees it, replayed as a chip instead of the model's own text."""
+    """A watched workflow clone's settled outcome, as the parent session sees it.
+
+    Replayed as a chip instead of the model's own text.
+    """
 
     type: Literal["clone-ref"]
     project_id: UUID
@@ -225,8 +227,11 @@ class LayoutAdd(BaseModel):
 
 
 class LayoutPart(BaseModel):
-    """The stage the assistant wants. `adds` is set while the turn only opened
-    panes, so the browser can apply them without touching the user's layout."""
+    """The stage the assistant wants.
+
+    `adds` is set while the turn only opened panes, so the browser can apply
+    them without touching the user's layout.
+    """
 
     type: Literal["layout"]
     layout: LayoutNode
@@ -436,7 +441,7 @@ def panes_of(node: StageNode) -> list[StagePane]: ...
 @overload
 def panes_of(node: LayoutNode) -> list[LayoutPane]: ...
 def panes_of(node: StageNode | LayoutNode) -> list[StagePane] | list[LayoutPane]:
-    """The panes in reading order: depth first, children in order.
+    """Return the panes in reading order: depth first, children in order.
 
     Works on the context's stage and on the layout part alike.
     """

@@ -16,7 +16,7 @@ router = APIRouter()
 def get_redis_stats(
     user: Annotated[User, Depends(require_admin)],  # noqa: ARG001 auth dependency gates the route
 ) -> RedisStatsResponse:
-    """Get Redis cache statistics"""
+    """Get Redis cache statistics."""
     return cache.redis_stats()
 
 
@@ -24,5 +24,5 @@ def get_redis_stats(
 def clear_redis_cache(
     user: Annotated[User, Depends(require_admin)],
 ) -> ClearCacheResponse:
-    """Clear all Redis cache"""
+    """Clear all Redis cache."""
     return cache.clear_redis_cache(user)

@@ -41,8 +41,11 @@ def _entry(
 
 
 def _ancestors(path: str) -> Iterator[str]:
-    """`path`'s parent directories, shortest first, built one at a time so a deep
-    link target costs only as many prefixes as the lookup reaches."""
+    """Return `path`'s parent directories, shortest first.
+
+    They are built one at a time so a deep link target costs only as many
+    prefixes as the lookup reaches.
+    """
     start = 0
     while (cut := path.find("/", start)) != -1:
         yield path[:cut]
@@ -55,16 +58,21 @@ def _hidden(path: str) -> bool:
 
 
 def _row(path: str, hashes: dict[str, str]) -> str | None:
-    """The hash of the row at `path`, None for a hidden row the workdir would hide."""
+    """Return the hash of the row at `path`.
+
+    None for a hidden row the workdir would hide.
+    """
     return None if _hidden(path) else hashes.get(path)
 
 
 def _resolve(
     path: str, hashes: dict[str, str], links: dict[str, str | None]
 ) -> str | None:
-    """The hash `path` names in the proposal, following its own links, None when
-    a link leaves the project, dangles, loops past `_MAX_HOPS` or lands on a hidden
-    row."""
+    """Return the hash `path` names in the proposal, following its own links.
+
+    None when a link leaves the project, dangles, loops past `_MAX_HOPS` or lands
+    on a hidden row.
+    """
     for _ in range(_MAX_HOPS):
         if path in hashes:
             return _row(path, hashes)
@@ -84,10 +92,13 @@ def _resolve(
 
 
 def _lookup_key(declared: str) -> str | None:
-    """`declared` as a snapshot path, None when it is absolute, has a `..` or a
-    dot-prefixed segment, or is one the store refuses. Only `./` and repeated
+    """Return `declared` as a snapshot path.
+
+    None when it is absolute, has a `..` or a dot-prefixed segment, or is one the
+    store refuses. Only `./` and repeated
     separators collapse, so a declaration the workdir check refuses never passes
-    against another row."""
+    against another row.
+    """
     if not declared or ".." in declared.split("/"):
         return None
     path = normpath(declared)
@@ -101,9 +112,12 @@ def proposal_evidence(
     files: Iterable[SnapshotFile],
     entries: Iterable[SnapshotEntry] = (),
 ) -> Evidence:
-    """The evidence of a proposal: a verify path is present when the proposal's own
-    files list it, directly or through its own links, never the merged tree or the
-    hub workdir. The declared path is looked up normalised and kept as declared."""
+    """Return the evidence of a proposal.
+
+    A verify path is present when the proposal's own files list it, directly or
+    through its own links, never the merged tree or the hub workdir. The declared
+    path is looked up normalised and kept as declared.
+    """
     hashes = {f.path: f.hash for f in files}
     links = {
         e.path: link_destination(e.path, e.target or "")
@@ -119,8 +133,11 @@ def proposal_evidence(
 
 
 def _workdir_entry(project: Project, verify: dict[str, Any]) -> dict[str, Any]:
-    """A tier link is present with its blob name as hash, a plain file present with
-    no hash, since settlement reads only `present` and a network can run to GBs."""
+    """Return a tier link as present with its blob name as hash.
+
+    A plain file is present with no hash. Settlement reads only `present` and a
+    network can run to GBs.
+    """
     try:
         path = resolve_workdir_file(project, str(verify.get("path", "")), fetch=False)
     except (NotFoundError, ForbiddenError):
@@ -132,7 +149,10 @@ def _workdir_entry(project: Project, verify: dict[str, Any]) -> dict[str, Any]:
 
 
 def workdir_evidence(project: Project, verify: Iterable[dict[str, Any]]) -> Evidence:
-    """The evidence of a run that writes straight into the workdir, taken as it ends."""
+    """Return the evidence of a run that writes straight into the workdir.
+
+    It is taken as the run ends.
+    """
     return [_workdir_entry(project, v) for v in verify]
 
 

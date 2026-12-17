@@ -119,7 +119,7 @@ class WorkdirFile:
             raise StreamCutError(msg)
 
     def iter_range(self, start: int, end: int) -> Generator[bytes]:
-        """A ranged read skips the digest check but keeps the stat checks.
+        """Skip the digest check on a ranged read but keep the stat checks.
 
         The last chunk is held back until the digest of a full read matched,
         so a mismatch cuts the connection before the final byte.

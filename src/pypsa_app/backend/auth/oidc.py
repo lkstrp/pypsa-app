@@ -247,7 +247,7 @@ client: Holder[OIDCClient] = Holder(OIDCClient)
 
 
 def get_oidc_client() -> OIDCClient:
-    """The process's OIDC client, built lazily on first use.
+    """Return the process's OIDC client, built lazily on first use.
 
     Raises RuntimeError when OIDC is not configured, since callers only reach
     this when oidc_enabled is true.

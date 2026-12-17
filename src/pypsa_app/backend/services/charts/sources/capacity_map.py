@@ -29,7 +29,7 @@ from recordstats import open_record
 
 
 def _pie(bus: str, lon: float, lat: float, capacity: dict[str, float]) -> GeoPie | None:
-    """The pie of `capacity` at a bus, None when no slice is positive."""
+    """Return the pie of `capacity` at a bus, None when no slice is positive."""
     slices = [
         PieSlice(carrier=carrier, value=value)
         for carrier, value in capacity.items()
@@ -129,11 +129,11 @@ class CapacityMapSource:
         )
 
     def title(self, definition: CapacityMapChart) -> str:
-        """The generic subject and form title."""
+        """Return the generic subject and form title."""
         return default_title(definition)
 
     def lint(self, definition: CapacityMapChart, payload: ChartPayload) -> ChartLint:  # noqa: ARG002
-        """What the payload draws, counted as its kind."""
+        """Return what the payload draws, counted as its kind."""
         return geo_lint(payload)
 
     def check(self, definition: CapacityMapChart) -> None:

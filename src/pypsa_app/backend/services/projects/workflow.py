@@ -123,8 +123,10 @@ CloneState = Literal["absent", "cloning", "ready", "failed"]
 
 
 def clone_state(db: Session, project: Project) -> tuple[CloneState, str | None]:
-    """The project's workflow-clone state and error: `ready` on disk, else `cloning`
-    for an open `clone` job, `failed` for a recorded error, else `absent`.
+    """Return the project's workflow-clone state and error.
+
+    The state is `ready` on disk, else `cloning` for an open `clone` job,
+    `failed` for a recorded error, else `absent`.
     """
     if workdir_paths.has_workflow(project):
         return "ready", None
@@ -136,7 +138,10 @@ def clone_state(db: Session, project: Project) -> tuple[CloneState, str | None]:
 
 
 async def workflow_status(db: Session, project: Project) -> WorkflowStatusResponse:
-    """The project's workflow status, `clone_state` plus the branch when ready."""
+    """Return the project's workflow status.
+
+    That is `clone_state` plus the branch when ready.
+    """
     state, error = await run_in_threadpool(clone_state, db, project)
     branch = None
     if state == "ready":

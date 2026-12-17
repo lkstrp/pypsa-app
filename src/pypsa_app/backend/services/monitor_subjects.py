@@ -27,8 +27,10 @@ if TYPE_CHECKING:
 def armed_subject_ids(
     db: Session, *, user: User, subject_ids: Sequence[uuid.UUID]
 ) -> set[uuid.UUID]:
-    """The subset of ``subject_ids`` an ARMED monitor on one of ``user``'s own
-    sessions watches, for marking rows a listing shows as monitored.
+    """Return the subset of ``subject_ids`` an ARMED monitor watches.
+
+    The monitor is on one of ``user``'s own sessions. It marks the rows a listing
+    shows as monitored.
 
     One indexed join from ``AgentMonitor`` to ``AgentSession`` scoped to the
     user, no query at all when ``subject_ids`` is empty.

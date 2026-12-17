@@ -1,5 +1,7 @@
-"""Which frame column goes where: the one rule behind every generic chart, and
-the frame as the table payload.
+"""Which frame column goes where.
+
+This is the one rule behind every generic chart, and the frame as the table
+payload.
 """
 
 from __future__ import annotations
@@ -55,8 +57,9 @@ def assign_encoding(
     facet: str | None = None,
     fold: int | None = None,
 ) -> tuple[pd.DataFrame, Encoding, list[str]]:
-    """The frame to draw, its encoding and a `<column>: <value>` note per dropped
-    column.
+    """Return the frame to draw, its encoding and the dropped-column notes.
+
+    There is a `<column>: <value>` note per dropped column.
 
     Single-valued categorical and structural columns are dropped, then x is the
     time column or the first candidate and the series the next. A `facet`
@@ -196,8 +199,10 @@ def _fold_chosen(
     notes: list[str],
     facet: str | None = None,
 ) -> pd.DataFrame:
-    """Fold `column` (the series, else a categorical x), noting how many; with
-    a `facet`, by the largest share a value takes of any one panel."""
+    """Fold `column` (the series, else a categorical x), noting how many.
+
+    With a `facet`, fold by the largest share a value takes of any one panel.
+    """
     if not METRICS[query.metric].additive:
         msg = (
             f"{query.metric} cannot be folded: its values do not add up; "

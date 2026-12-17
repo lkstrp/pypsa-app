@@ -56,7 +56,7 @@ def _verdict_lines(verdict: Verdict | None) -> list[str]:
 
 
 def _cited_ids(specs: dict[str, Any], bundle: dict[str, Any]) -> list[str]:
-    """The topic card and every change's book/card the bundle leans on."""
+    """Return the topic card and every change's book/card the bundle leans on."""
     ids: list[str] = []
     topic = (specs.get("topic_card") or {}).get("value")
     if topic:
@@ -90,7 +90,10 @@ def _section(title: str, body: str) -> str:
 
 
 async def build_brief(ctx: RunContext[TurnDeps], prose: str) -> Brief:
-    """The reviewer's brief from the open study, hashed as the reviewer sees it."""
+    """Return the reviewer's brief from the open study.
+
+    It is hashed as the reviewer sees it.
+    """
     try:
         material = await calls.call(
             ctx.deps,
@@ -137,7 +140,7 @@ reviewer_knowledge_toolset: FunctionToolset[SubagentDeps] = FunctionToolset(
 async def _has_knowledge(
     ctx: RunContext[SubagentDeps], tool_def: ToolDefinition
 ) -> ToolDefinition | None:
-    """The card readers show only when the turn has a knowledge handle."""
+    """Show the card readers only when the turn has a knowledge handle."""
     return tool_def if ctx.deps.turn.knowledge is not None else None
 
 

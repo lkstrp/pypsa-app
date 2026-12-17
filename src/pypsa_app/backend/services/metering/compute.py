@@ -16,7 +16,7 @@ EXEC_RESOURCE = "run"
 
 
 def run_meter(backend: ComputeBackendRow | None) -> Meter:
-    """The meter a run on ``backend`` bills: Slurm is `compute`, else `exec`."""
+    """Return the meter a run on ``backend`` bills: Slurm is `compute`, else `exec`."""
     if backend is not None and backend.type is BackendType.SLURM_SSH:
         return Meter.COMPUTE
     return Meter.EXEC

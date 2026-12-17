@@ -38,7 +38,7 @@ def _axis_info(idx: pd.Index) -> dict[str, Any]:
 
 
 def _plain(value: object) -> object:
-    """A numpy scalar as its Python value."""
+    """Return a numpy scalar as its Python value."""
     return value.item() if hasattr(value, "item") else value
 
 
@@ -66,7 +66,7 @@ def _countries(reader: RecordReader) -> list[str]:
 
 
 def record_info(record_dir: Path) -> RecordInfo:
-    """The headline facts of the record at `record_dir`, read lazily from it.
+    """Return the headline facts of the record at `record_dir`, read lazily from it.
 
     Dimensions count the snapshot axis (with start, end and frequency when it
     holds timestamps), the investment periods and the scenarios. Component

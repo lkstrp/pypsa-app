@@ -24,8 +24,11 @@ SCHEMA_DIR = Path(__file__).parent / "schemas"
 
 
 def frontmatter_schemas() -> dict[str, dict[str, Any]]:
-    """The schema per file name stem: general and model card frontmatter,
-    `manifest`, the model's `config` and `run` entries, and the quantity files."""
+    """Return the schema per file name stem.
+
+    The stems are general and model card frontmatter, `manifest`, the model's
+    `config` and `run` entries, and the quantity files.
+    """
     return {
         "general-topics": TopicFrontmatter.model_json_schema(),
         "general-carriers": CarrierFrontmatter.model_json_schema(),

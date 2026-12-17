@@ -42,7 +42,10 @@ def _content(content: object) -> str:
 
 
 def render_transcript(messages: list[ModelMessage]) -> str:
-    """A plain-text transcript, as providers reject tool-use blocks without tools."""
+    """Return a plain-text transcript.
+
+    Providers reject tool-use blocks without tools.
+    """
     lines: list[str] = []
     for message in messages:
         if isinstance(message, ModelRequest):
@@ -68,7 +71,7 @@ async def summarize(
     *,
     session_id: str,
 ) -> str | None:
-    """A hand-off summary of `messages`, None on an empty answer or a failure."""
+    """Return a hand-off summary of `messages`, None on an empty answer or a failure."""
     try:
         built = model_seam.build_model(model)
         with telemetry.role_span("compaction"):

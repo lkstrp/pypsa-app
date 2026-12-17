@@ -1,5 +1,7 @@
-"""Rendering a chart definition: records from its networks, through the cache,
-flattened into the response with its title, directive and lint.
+"""Rendering a chart definition.
+
+Records come from its networks, through the cache, flattened into the response
+with its title, directive and lint.
 """
 
 from __future__ import annotations
@@ -55,14 +57,17 @@ class RenderedChart:
 
 
 def cache_dump(definition: ChartDefinition) -> dict[str, Any]:
-    """The definition as the cache hashes it, without `style` and `echarts`."""
+    """Return the definition as the cache hashes it, without `style` and `echarts`."""
     return definition.model_dump(mode="json", exclude={"style", "echarts"})
 
 
 def with_style_lines(
     payload: ChartPayload, definition: ChartDefinition
 ) -> ChartPayload:
-    """A copy of `payload` with the definition's `style.lines` as reference lines."""
+    """Return a copy of `payload` with the definition's `style.lines` drawn.
+
+    The lines are added as reference lines.
+    """
     style = definition.style
     if style is None:
         return payload
@@ -90,7 +95,7 @@ def render_cached(definition: ChartDefinition, bound: Bound) -> ChartPayload:
 
 
 def render_bound(definition: ChartDefinition, bound: Bound) -> RenderedChart:
-    """The definition's payload and its networks' current names.
+    """Return the definition's payload and its networks' current names.
 
     Names are read after the cache, so a rename never serves a stale one. A
     file-bound chart carries no networks.
@@ -112,7 +117,10 @@ def render_bound(definition: ChartDefinition, bound: Bound) -> RenderedChart:
 
 
 def member_label(definition: ChartDefinition, path: str) -> str | None:
-    """The name a compare definition's `labels` give the member at `path`, if any."""
+    """Return the name a compare definition's `labels` give the member at `path`.
+
+    None if there is none.
+    """
     given = getattr(definition, "labels", None)
     if not given:
         return None
@@ -125,8 +133,9 @@ def chart_response(
     payload: ChartPayload,
     networks: list[ChartNetwork],
 ) -> ChartRenderResponse:
-    """`payload` flattened into the response, with the title, directive and lint
-    of `definition`.
+    """Return `payload` flattened into the response.
+
+    The response carries the title, directive and lint of `definition`.
     """
     query = definition.query
     return ChartRenderResponse(
@@ -191,8 +200,9 @@ async def render_chart_request(
 async def render_chart_written(
     db: Session, project: Project, definition: ChartDefinition
 ) -> ChartRenderResponse:
-    """`render_chart_request` for a definition being written: a patch that names
-    a series the chart lacks is refused.
+    """Run `render_chart_request` for a definition being written.
+
+    A patch that names a series the chart lacks is refused.
     """
     response = await render_chart_request(db, project, definition)
     refuse_unmatched_patch(response)

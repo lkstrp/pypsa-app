@@ -1,5 +1,7 @@
-"""The pixi version the app pins, where its release assets are downloaded from,
-and the lock hash that identifies an installed environment.
+"""The pixi version the app pins, its asset source and the lock hash.
+
+Covers the pixi version the app pins, where its release assets are downloaded
+from, and the lock hash that identifies an installed environment.
 
 Assets are named `pixi-<arch>-unknown-linux-musl.tar.gz` under `<base>/v<version>/`.
 
@@ -134,7 +136,7 @@ def _read_file(workdir: Path, name: str) -> EnvFile:
 
 
 def _path_deps(name: str, data: bytes) -> list[str]:
-    """The `path` of every local dependency the pixi manifest declares.
+    """Return the `path` of every local dependency the pixi manifest declares.
 
     Reads `dependencies` and `pypi-dependencies` of the root, `feature.*` and
     their `target.*` tables, and the host, build and run dependencies of
@@ -157,7 +159,7 @@ def _path_deps(name: str, data: bytes) -> list[str]:
 
 
 def _tables_at(table: dict[str, Any], where: tuple[str, ...]) -> list[dict[str, Any]]:
-    """The tables at key path `where`, `*` matching every sub-table."""
+    """Return the tables at key path `where`, `*` matching every sub-table."""
     tables = [table]
     for step in where:
         found: list[Any] = []
@@ -182,7 +184,7 @@ def _pixi_manifest(name: str, raw: bytes) -> dict[str, Any]:
 
 
 def _dep_files(workdir: Path, root: Path, dep: str) -> list[str]:
-    """The files under path dependency `dep`, relative to `workdir`.
+    """Return the files under path dependency `dep`, relative to `workdir`.
 
     A dependency on the workdir itself adds nothing: its manifest already ships.
     """

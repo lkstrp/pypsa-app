@@ -41,8 +41,10 @@ def _rules() -> tuple[_Rule, ...]:
 
 
 def display_name(name: str, dimension: str = "carrier") -> str:
-    """`name` without the `-Carrier` suffix, rewritten by the rules of
-    `dimension`, its first letter upper-cased."""
+    """Return `name` without the `-Carrier` suffix.
+
+    It is rewritten by the rules of `dimension`, its first letter upper-cased.
+    """
     shown = name.strip().removesuffix(_CARRIER_SUFFIX)
     for rule in _rules():
         if rule.dimension is None or rule.dimension == dimension:

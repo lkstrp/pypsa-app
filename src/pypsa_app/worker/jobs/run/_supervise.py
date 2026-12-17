@@ -73,8 +73,9 @@ def _store_mode(*, shares_storage: bool) -> bool:
 async def _supervise(
     spec: RunSpec, backend: ComputeBackend, *, adoption: bool, timing: Timing
 ) -> RunStatus | None:
-    """The run body once the spec is loaded and the backend resolved, a fresh launch or
-    a monitor resumed over a job a dead worker created.
+    """Run the body once the spec is loaded and the backend resolved.
+
+    It is a fresh launch or a monitor resumed over a job a dead worker created.
 
     The ending is computed once as an `_Outcome` and `_epilogue` carries it out once,
     `WorkerStopping` skipping it. Returns the row's settled status, None when nothing
@@ -182,8 +183,10 @@ _PROGRESS_INTERVAL = 1.0
 
 
 def _restore_workdir(run_id: uuid.UUID, *, eager: bool, store_mode: bool) -> bool:
-    """Rebuild a cold or stale workdir, reporting progress as run events, False when
-    the store could not be read."""
+    """Rebuild a cold or stale workdir, reporting progress as run events.
+
+    False when the store could not be read.
+    """
     with new_session() as db:
         run = db.get(Run, run_id)
         if run is None:
@@ -243,8 +246,10 @@ def _restore_workdir(run_id: uuid.UUID, *, eager: bool, store_mode: bool) -> boo
 
 
 def _shares_storage(run_id: uuid.UUID) -> bool:
-    """Whether the run's backend works in the hub's own workdir, True when it cannot be
-    resolved, which `execute_run` reports."""
+    """Return whether the run's backend works in the hub's own workdir.
+
+    True when it cannot be resolved, which `execute_run` reports.
+    """
     try:
         with new_session() as db:
             run = db.get(Run, run_id)
@@ -257,7 +262,7 @@ def _shares_storage(run_id: uuid.UUID) -> bool:
 
 
 def entry(run_id: uuid.UUID) -> int:
-    """The `run` child: close a settled run, give up past the cap, else run it."""
+    """Run the `run` child: close a settled run, give up past the cap, else run it."""
     with new_session() as db:
         run = db.get(Run, run_id)
         status = None if run is None else run.status

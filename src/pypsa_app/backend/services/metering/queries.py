@@ -114,7 +114,7 @@ def message_costs(
 def project_usage(
     db: Session, month: date, *, user_id: uuid.UUID
 ) -> list[ProjectSpend]:
-    """A user's month per project, highest spend first."""
+    """Return a user's month per project, highest spend first."""
     where = (*_in_month(month), LedgerEntry.user_id == user_id)
     spend: dict[uuid.UUID | None, int] = {
         project_id: _spend(total)
@@ -174,7 +174,7 @@ def user_usage(db: Session, month: date) -> list[UserMeterSpend]:
 
 
 def first_usage_month(db: Session, *, user_id: uuid.UUID | None = None) -> date | None:
-    """The first of the month holding the earliest usage row."""
+    """Return the first of the month holding the earliest usage row."""
     query = select(func.min(LedgerEntry.created_at)).where(_USAGE)
     if user_id is not None:
         query = query.where(LedgerEntry.user_id == user_id)
@@ -185,7 +185,7 @@ def first_usage_month(db: Session, *, user_id: uuid.UUID | None = None) -> date 
 def balances(
     db: Session, user_ids: Collection[uuid.UUID] | None = None
 ) -> dict[uuid.UUID, int]:
-    """The signed ledger sum per user, all kinds. Never creates a wallet."""
+    """Return the signed ledger sum per user, all kinds. Never creates a wallet."""
     query = select(LedgerEntry.user_id, func.sum(LedgerEntry.amount)).group_by(
         LedgerEntry.user_id
     )

@@ -34,7 +34,7 @@ class ExecProject(BaseModel):
     networks: list[ProjectNetworkInfo] = Field(default_factory=list)
 
     def policy(self, *, workdir_readonly: bool) -> MountPolicy:
-        """The mount policy for a call, record paths joined onto the workdir."""
+        """Return the mount policy for a call, record paths joined onto the workdir."""
         return MountPolicy(
             readonly_paths=tuple(
                 posixpath.join(self.workdir, n.path) for n in self.networks

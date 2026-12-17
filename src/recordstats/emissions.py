@@ -32,7 +32,10 @@ _PATHS: WeakKeyDictionary[RecordReader, tuple[Path, str | None]] = WeakKeyDictio
 
 
 def _path(reader: RecordReader) -> tuple[Path, str | None]:
-    """The path this record's emissions take, and the atmosphere carrier if any."""
+    """Return the path this record's emissions take.
+
+    It also returns the atmosphere carrier if any.
+    """
     if reader not in _PATHS:
         _PATHS[reader] = _resolve_path(reader)
     return _PATHS[reader]
@@ -48,12 +51,12 @@ def _resolve_path(reader: RecordReader) -> tuple[Path, str | None]:
 
 
 def emissions_unit(_ctx: Computation) -> str:
-    """The unit of every path."""
+    """Return the unit of every path."""
     return "t_co2"
 
 
 def emissions_notes(ctx: Computation) -> tuple[str, ...]:
-    """The note naming the path `ctx`'s record took."""
+    """Return the note naming the path `ctx`'s record took."""
     path, carrier = _path(ctx.reader)
     if path == "atmosphere":
         return (f"emissions: CO₂ balance of bus carrier '{carrier}'",)
@@ -63,7 +66,7 @@ def emissions_notes(ctx: Computation) -> tuple[str, ...]:
 
 
 def emissions(ctx: Computation) -> pd.DataFrame:
-    """The emissions of one record, by whichever path it has."""
+    """Return the emissions of one record, by whichever path it has."""
     path, carrier = _path(ctx.reader)
     if path == "atmosphere":
         return _atmosphere_balance(ctx, str(carrier))
@@ -73,7 +76,7 @@ def emissions(ctx: Computation) -> pd.DataFrame:
 
 
 def _atmosphere_balance(ctx: Computation, carrier: str) -> pd.DataFrame:
-    """The bus carrier's balance without the stores, in a context of its own."""
+    """Return the bus carrier's balance without the stores, in a context of its own."""
     filters = ctx.query.filters.model_copy(update={"bus_carrier": carrier})
     query = ctx.query.model_copy(update={"filters": filters})
     components = [c for c in ctx.components if c not in _STORED]

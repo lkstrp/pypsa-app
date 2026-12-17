@@ -57,7 +57,7 @@ class _Object:
 
 
 def _last_use(tier_root: Path, digest: str, st: os.stat_result) -> float:
-    """The later of the use record's mtime and the object's ctime.
+    """Return the later of the use record's mtime and the object's ctime.
 
     A missing record counts as never used. Any other `OSError` propagates, since a
     record that cannot be read may name a recent use.
@@ -140,8 +140,11 @@ def _evict(
     cap_bytes: int | None,
     delete: Callable[[_Object], bool],
 ) -> tuple[list[_Object], int]:
-    """Run `delete` over the idle objects, then the least recently used until under
-    the cap. Returns the objects it deleted and the bytes left."""
+    """Run `delete` over the idle objects, then the least recently used.
+
+    The latter go until under the cap. Returns the objects it deleted and the bytes
+    left.
+    """
     gone: list[_Object] = []
     survivors: list[_Object] = []
     for obj in candidates:
@@ -212,7 +215,7 @@ def sweep(
 
 
 def _link_digest(target: str) -> str | None:
-    """The digest a tier-object symlink target names, else None."""
+    """Return the digest a tier-object symlink target names, else None."""
     path = Path(target)
     digest = path.name
     if (
@@ -244,8 +247,10 @@ def _raise(error: OSError) -> None:
 
 
 def live_digests(workdirs: Iterable[Path], control_dirs: Iterable[Path]) -> set[str]:
-    """Digests the sweep must keep: tier objects linked from `workdirs`, and every
-    hash an undelivered `proposal.json` in `control_dirs` names.
+    """Collect the digests the sweep must keep.
+
+    These are the tier objects linked from `workdirs`, and every hash an
+    undelivered `proposal.json` in `control_dirs` names.
 
     Raises `ValueError` on a proposal file that cannot be parsed and `OSError` on a
     directory or link that cannot be read, and the caller skips the sweep then.
@@ -294,8 +299,10 @@ def prune_envs(
     idle_days: float,
     now: float | None = None,
 ) -> list[str]:
-    """Remove `<envs_dir>/<digest>` not in `keep` whose ready file is idle past
-    `idle_days`, skipping an env whose install lock is held. Returns the digests.
+    """Remove `<envs_dir>/<digest>` not in `keep` whose ready file is idle.
+
+    Idle means past `idle_days`. An env whose install lock is held is skipped. Returns
+    the digests.
 
     Under the install lock the ready file is read again and the env is renamed to
     `<envs_dir>/.gone-<digest>` before `rmtree`, so a failed removal never leaves a
@@ -369,7 +376,7 @@ def _workdir_stats(
 
 
 def _controls_now(path: Path) -> frozenset[Path] | None:
-    """The workdir's run control dirs, `None` when they cannot be listed."""
+    """Return the workdir's run control dirs, `None` when they cannot be listed."""
     try:
         return frozenset(control_dirs(path))
     except OSError:
@@ -410,9 +417,10 @@ def prune_workdirs(
     *,
     candidates: Iterable[Path] | None = None,
 ) -> list[str]:
-    """Remove materialised workdirs for a compute site, never a `live` one, one
-    holding it or one below it: first those idle past `idle_days`, then the least
-    recently used until the rest fit `cap_bytes`.
+    """Remove materialised workdirs for a compute site.
+
+    Never a `live` one, one holding it or one below it. First those idle past
+    `idle_days` go, then the least recently used until the rest fit `cap_bytes`.
 
     By default the candidates are the children of `root`. With `candidates`, only
     those paths, anywhere under `root`, are considered and nothing else is touched.
@@ -495,7 +503,7 @@ def _remove_tree(path: Path) -> bool:
 
 
 def control_dirs(workdir: Path) -> list[Path]:
-    """The run control directories under `workdir`, none when it has no runs.
+    """Return the run control directories under `workdir`, none when it has no runs.
 
     Raises `OSError` when the listing fails for any other reason, since a run may
     sit behind it.
@@ -507,7 +515,7 @@ def control_dirs(workdir: Path) -> list[Path]:
 
 
 def undelivered(controls: Iterable[Path]) -> list[Path]:
-    """The control directories whose proposal has not been delivered."""
+    """Return the control directories whose proposal has not been delivered."""
     return [c for c in controls if not (c / DELIVERED_FILE).exists()]
 
 
@@ -530,8 +538,10 @@ def has_undelivered_proposal(workdir: Path) -> bool:
 
 
 def hub_owned(directory: Path) -> bool:
-    """Whether the hub marked `directory` as its own, so a sweep on another host that
-    shares the volume leaves it to the hub sweep."""
+    """Say whether the hub marked `directory` as its own.
+
+    A sweep on another host that shares the volume then leaves it to the hub sweep.
+    """
     return (directory / HUB_OWNED_MARKER).exists()
 
 
@@ -542,8 +552,11 @@ def mark_hub_owned(directory: Path) -> None:
 
 
 def has_live_run(workdir: Path) -> bool:
-    """Whether a run in `workdir` has no exit file yet. A run that died without
-    writing one counts as live, so the sweep errs on keeping its workdir."""
+    """Say whether a run in `workdir` has no exit file yet.
+
+    A run that died without writing one counts as live, so the sweep errs on
+    keeping its workdir.
+    """
     try:
         controls = control_dirs(workdir)
     except OSError:

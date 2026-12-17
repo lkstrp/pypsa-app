@@ -41,7 +41,7 @@ def instance_settings() -> InstanceSettingsResponse:
 
 
 def field_state(name: str) -> SettingField:
-    """The state of one in-scope field, else the write service's refusal."""
+    """Return the state of one in-scope field, else the write service's refusal."""
     for view in runtime_settings.describe():
         if view.name == name:
             return _to_field(view)

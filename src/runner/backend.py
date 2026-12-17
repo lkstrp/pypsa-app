@@ -80,7 +80,7 @@ def _utf8_boundary(raw: bytes) -> bytes:
 
 
 def cut_chunk(raw: bytes, *, exited: bool, filled: bool, stream: Stream) -> bytes:
-    """The part of a read chunk `tail` may emit.
+    """Return the part of a read chunk `tail` may emit.
 
     A running job's chunk ends at its last newline, because the events
     parser drops a partial line for good. A full console chunk without a
@@ -118,18 +118,20 @@ def _parse_git(text: str) -> tuple[str | None, bool | None, bool]:
 
 
 def _token_digest(token: str | None) -> str | None:
-    """The store's digest of a run token, the form its row keeps."""
+    """Return the store's digest of a run token, the form its row keeps."""
     return hashlib.sha256(token.encode()).hexdigest() if token else None
 
 
 def _dump_git(sha: str, *, dirty: bool) -> str:
-    """The git.json body `_parse_git` reads back."""
+    """Serialise the git.json body `_parse_git` reads back."""
     return json.dumps({"sha": sha, "dirty": dirty})
 
 
 def _read_app_file(workdir: str, rel: str, limit: int) -> bytes:
-    """`rel` under `workdir`, read without following a symlink anywhere below
-    `workdir`, refused when missing, not a regular file or over `limit` bytes."""
+    """Read `rel` under `workdir` without following a symlink anywhere below `workdir`.
+
+    It is refused when missing, not a regular file or over `limit` bytes.
+    """
     not_found = LaunchError(f"configfile not found: {rel}")
     path = Path(workdir)
     for part in PurePosixPath(rel).parts:
@@ -177,7 +179,7 @@ class ShellBackend:
         self._envs = envs
 
     async def ensure_env(self, workdir: str) -> EnvRef | None:
-        """The shared env for `workdir`'s lock, `None` without a store."""
+        """Return the shared env for `workdir`'s lock, `None` without a store."""
         if self._envs is None:
             return None
         return await self._envs.ensure_env(workdir)
@@ -190,8 +192,9 @@ class ShellBackend:
         return data.decode("utf-8", errors="replace")
 
     def _marker(self, workdir: str, job_id: str) -> str:
-        """`run.sh`'s path, written last among `create`'s files, so its
-        presence is this backend's proof that a job with this id exists.
+        """Return `run.sh`'s path, written last among `create`'s files.
+
+        Its presence is this backend's proof that a job with this id exists.
         `create` keeps that proof honest: a launch that fails before its
         spawn removes the whole control dir.
         """
@@ -375,8 +378,9 @@ class ShellBackend:
     async def _stage_configfile(
         self, workdir: str, job_id: str, configfile: str | None
     ) -> str | None:
-        """The configfile the run reads, copied into its control dir when it
-        lives under `.pypsa-app`.
+        """Return the configfile path the run reads, staged into its control dir.
+
+        It is copied there only when it lives under `.pypsa-app`.
 
         A microvm run shadows `.pypsa-app` and binds back only its own control
         dir, so a configfile anywhere else under it (a bundle run's session
@@ -461,7 +465,7 @@ class ShellBackend:
         return verdict
 
     async def status(self, job_id: str, workdir: str) -> JobStatusResponse:
-        """This run's current state, derived fresh from its control directory."""
+        """Return this run's current state, derived fresh from its control directory."""
         if await self._transport.file_size(self._marker(workdir, job_id)) is None:
             raise JobNotFoundError(job_id)
 
@@ -485,7 +489,7 @@ class ShellBackend:
     async def _read_git(
         self, job_id: str, workdir: str
     ) -> tuple[str | None, bool | None]:
-        """The run's recorded git sha and dirty flag, None where unknown."""
+        """Return the run's recorded git sha and dirty flag, None where unknown."""
         git_text = await self._read_text(
             str(control.control_file(workdir, job_id, control.GIT_FILE))
         )
@@ -555,7 +559,7 @@ class ShellBackend:
     async def usage(
         self, job_id: str, workdir: str, *, final: bool = False
     ) -> list[UsageSample]:
-        """What this run has consumed so far, as its transport meters it."""
+        """Return what this run has consumed so far, as its transport meters it."""
         return await self._transport.usage(job_id, workdir, final=final)
 
     async def cancel(self, job_id: str, workdir: str) -> JobStatusResponse:
@@ -601,8 +605,9 @@ class ShellBackend:
         return await self.status(job_id, workdir)
 
     async def delete(self, job_id: str, workdir: str) -> None:
-        """Cancel, then remove the control directory. Nothing else in
-        `workdir` is ever touched.
+        """Cancel, then remove the control directory.
+
+        Nothing else in `workdir` is ever touched.
 
         `cancel` also confirms an exited run's stop, so a raise keeps the
         control directory and the scheduler names it records for a retry.
@@ -627,7 +632,7 @@ class ShellBackend:
         return report.image_digest if report else None
 
     async def health(self) -> HealthResponse:
-        """This backend's transport reachability plus its configured runtime."""
+        """Return this backend's transport reachability plus its configured runtime."""
         detail = await self._transport.probe()
         transport_ok = detail is None
         report = self._transport.vm_health()

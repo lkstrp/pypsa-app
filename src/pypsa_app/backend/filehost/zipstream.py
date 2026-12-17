@@ -78,7 +78,7 @@ def _name(entry: ZipEntry) -> bytes:
 
 
 def zip_layout(entries: list[ZipEntry]) -> list[Segment]:
-    """The archive as segments, in order. The total size is `sum(s.size ...)`."""
+    """Return the archive as segments, in order. The total size is `sum(s.size ...)`."""
     segments: list[Segment] = []
     offset = 0
     for i, entry in enumerate(entries):
@@ -211,7 +211,10 @@ def _read_entry(entry: ZipEntry, start: int, end: int) -> Generator[bytes]:
 
 
 def _crc_of(entry: ZipEntry) -> int:
-    """The entry's CRC-32, read once and cached. Blocking: runs in a worker thread."""
+    """Return the entry's CRC-32, read once and cached.
+
+    Blocking: runs in a worker thread.
+    """
     key = _crc_key(entry)
     cached = cache_get(key)
     if isinstance(cached, int):

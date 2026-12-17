@@ -206,7 +206,7 @@ class Settings(BaseSettings):
 
     @property
     def data_dir_path(self) -> Path:
-        """Computed absolute path to data directory"""
+        """Computed absolute path to data directory."""
         return Path(self.app.data_dir).resolve()
 
     @property
@@ -235,9 +235,12 @@ class Settings(BaseSettings):
 
     @property
     def registered_runs_path(self) -> Path | None:
-        """Folder of the solved files of registered runs, one folder per model id
-        laid out as the model checkout, from which a project takes its clones.
-        None in server mode, where the store holds a run's files."""
+        """Folder of the solved files of registered runs.
+
+        One folder per model id laid out as the model checkout, from which a
+        project takes its clones. None in server mode, where the store holds a
+        run's files.
+        """
         return self.data_dir_path / "registered-runs" if self.is_local else None
 
     @property

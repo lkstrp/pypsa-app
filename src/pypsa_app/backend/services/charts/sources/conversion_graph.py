@@ -185,7 +185,7 @@ def _links(
 
 
 def topology(record: Path) -> tuple[Topology, list[str]]:
-    """The carrier-level topology of `record`, and its notes."""
+    """Return the carrier-level topology of `record`, and its notes."""
     rec = _read(record)
     buses = rec.buses
     if buses is None or buses.empty or "carrier" not in buses.columns:
@@ -265,7 +265,7 @@ def _edges(topology: Topology) -> list[Edge]:
 
 
 def _names(keys: list[Key]) -> dict[Key, str]:
-    """The carrier, qualified by kind where two kinds share it.
+    """Return the carrier, qualified by kind where two kinds share it.
 
     A workflow's store often carries its bus's name; the bus keeps the plain
     name and the others say what they are, so every node name is unique.
@@ -310,7 +310,7 @@ def _positions(keys: list[Key], edges: list[Edge]) -> dict[Key, tuple[float, flo
 
 
 def _capped(keys: list[Key], edges: list[Edge]) -> tuple[list[Key], list[Edge]]:
-    """The first `MAX_NODES` nodes (hubs first) and the edges between them."""
+    """Return the first `MAX_NODES` nodes (hubs first) and the edges between them."""
     if len(keys) <= MAX_NODES:
         return keys, edges
     kept = keys[:MAX_NODES]
@@ -319,8 +319,11 @@ def _capped(keys: list[Key], edges: list[Edge]) -> tuple[list[Key], list[Edge]]:
 
 
 def _sectors_of(keys: list[Key], topology: Topology) -> dict[Key, str]:
-    """The sector of every node: a hub by its bus carrier, the rest by their own
-    carrier, then the bus carrier they attach to or first feed."""
+    """Return the sector of every node.
+
+    A hub goes by its bus carrier, the rest by their own carrier, then the bus carrier
+    they attach to or first feed.
+    """
     bus_of = {("generator", c): b for c, b in topology.generators}
     bus_of |= {("storage", c): b for c, b in topology.storage}
     bus_of |= {("link", link.carrier): link.outputs[0] for link in topology.links}
@@ -333,7 +336,7 @@ def _sectors_of(keys: list[Key], topology: Topology) -> dict[Key, str]:
 
 
 def graph_data(topology: Topology) -> tuple[GraphData, list[str]]:
-    """The laid-out graph of `topology`, and the notes for what it left out.
+    """Return the laid-out graph of `topology`, and the notes for what it left out.
 
     A graph past `MAX_NODES` keeps every hub it can, then links, generators and
     storage in that order, and says how many nodes it dropped. A hub is
@@ -411,7 +414,7 @@ class ConversionGraphSource:
         )
 
     def title(self, definition: ConversionGraphChart) -> str:
-        """The generic subject and form title."""
+        """Return the generic subject and form title."""
         return default_title(definition)
 
     def lint(
@@ -419,7 +422,7 @@ class ConversionGraphSource:
         definition: ConversionGraphChart,  # noqa: ARG002
         payload: ChartPayload,
     ) -> ChartLint:
-        """What the payload draws, counted as its kind."""
+        """Return what the payload draws, counted as its kind."""
         return graph_lint(payload)
 
     def check(self, definition: ConversionGraphChart) -> None:

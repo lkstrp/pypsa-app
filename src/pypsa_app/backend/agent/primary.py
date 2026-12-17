@@ -118,7 +118,7 @@ INSTRUCTIONS: list[Callable[[RunContext[TurnDeps]], str | None]] = [
 def gate(
     available: Gate,
 ) -> Callable[[RunContext[TurnDeps], ToolDefinition], bool]:
-    """A toolset filter showing the tools while `available` holds for the turn."""
+    """Build a toolset filter showing the tools while `available` holds for the turn."""
 
     def visible(ctx: RunContext[TurnDeps], tool_def: ToolDefinition) -> bool:
         del tool_def
@@ -128,7 +128,7 @@ def gate(
 
 
 def not_halted(ctx: RunContext[TurnDeps], tool_def: ToolDefinition) -> bool:
-    """False once a tool has halted the turn, which strips every tool."""
+    """Return False once a tool has halted the turn, which strips every tool."""
     del tool_def
     return ctx.deps.halt is None
 

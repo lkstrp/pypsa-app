@@ -51,7 +51,7 @@ _RUN_PREFIX = "run-"
 
 
 def vm_name(job_id: str) -> str:
-    """The VM a job runs in, prefixed so a listing can pick out runs."""
+    """Return the VM a job runs in, prefixed so a listing can pick out runs."""
     return f"{_RUN_PREFIX}{job_id}"
 
 
@@ -70,8 +70,10 @@ def _launch_failed(
 
 
 def _make_run_bind_dirs(shadow_root: Path, config: RunnerConfig) -> None:
-    """Create the `.pypsa-app` shadow scratch and the site tier root, which a bind
-    needs before boot."""
+    """Create the `.pypsa-app` shadow scratch and the site tier root.
+
+    A bind needs them before boot.
+    """
     make_app_dir_shadow(shadow_root)
     if config.site_tier is not None:
         Path(config.site_tier).mkdir(parents=True, exist_ok=True)
@@ -88,8 +90,10 @@ class MicroVMTransport(LocalFiles):
         self._cancelled_during_launch: set[str] = set()
 
     async def start(self) -> None:
-        """Reconcile every VM this backend already owns, an error propagating as the
-        boot refusal."""
+        """Reconcile every VM this backend already owns.
+
+        An error propagates as the boot refusal.
+        """
         for vm in await self._host.attached(KIND_RUN):
             await self._reconcile(vm)
 
@@ -104,8 +108,10 @@ class MicroVMTransport(LocalFiles):
         return job_id, workdir
 
     async def _reconcile(self, vm: Vm) -> None:
-        """Destroy a dead VM and an orphan missing its `run.sh` marker, leave the rest
-        running."""
+        """Destroy a dead VM and an orphan missing its `run.sh` marker.
+
+        The rest are left running.
+        """
         if not vm.live:
             await vm.destroy(force=True)
             return
@@ -123,7 +129,7 @@ class MicroVMTransport(LocalFiles):
         )
 
     async def stop(self) -> None:
-        """A no-op, detached VMs outlive the runner."""
+        """Do nothing: detached VMs outlive the runner."""
 
     def vm_health(self) -> VmHealth:
         return self._host.health()
@@ -183,8 +189,10 @@ class MicroVMTransport(LocalFiles):
         max_duration: float | None,
         shadow_root: Path,
     ) -> Vm | None:
-        """Handle `SandboxAlreadyExistsError`, `None` for a relaunch of a live
-        duplicate, else a fresh VM."""
+        """Handle `SandboxAlreadyExistsError`.
+
+        The result is `None` for a relaunch of a live duplicate, else a fresh VM.
+        """
         try:
             existing = await self._host.get(name)
             if existing is not None and existing.live:

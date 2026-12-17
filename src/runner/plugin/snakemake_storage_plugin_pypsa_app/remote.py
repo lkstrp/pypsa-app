@@ -298,8 +298,10 @@ class StoreClient:
         size: int,
         body: bytes | BinaryIO | io.BufferedIOBase,
     ) -> None:
-        """PUT `body` to a presigned URL, which refuses a body not hashing to
-        `digest`."""
+        """PUT `body` to a presigned URL.
+
+        The URL refuses a body not hashing to `digest`.
+        """
         checksum = base64.b64encode(bytes.fromhex(digest)).decode()
         headers = {
             "Content-Length": str(size),

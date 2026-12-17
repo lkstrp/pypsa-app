@@ -1,8 +1,8 @@
-"""The report directive grammar: attributes, leaf lines and inline refs.
+r"""The report directive grammar: attributes, leaf lines and inline refs.
 
 One attribute syntax, `key="v"` (also `'v'` or a bare word), backs the leaf line
 `::name{...}` (`::chart{...}`) and the inline entity ref `:run{id="..."}`. Quoted
-values backslash-escape the quote, `\\` and newline (`\\n`).
+values backslash-escape the quote, `\` and newline (`\n`).
 """
 
 from __future__ import annotations
@@ -60,7 +60,7 @@ def _quote(value: str) -> str:
 
 
 def parse_attrs(src: str) -> dict[str, str]:
-    """The `key=value` pairs of `src`, values unescaped (last repeat wins)."""
+    """Return the `key=value` pairs of `src`, values unescaped (last repeat wins)."""
     attrs: dict[str, str] = {}
     for m in _ATTR_RE.finditer(src):
         double, single, bare = m.group(2), m.group(3), m.group(4)
@@ -175,7 +175,7 @@ def definition_payload(
 def chart_directive(
     definition: ChartDefinition, frame: Mapping[str, str] | None = None
 ) -> str:
-    """The canonical directive line that draws `definition` in a report.
+    """Return the canonical directive line that draws `definition` in a report.
 
     A directive carries the whole definition, so a report needs no stored chart.
     `networks` (`files` on a file-bound variant), `query`, `marks`, `style` and
@@ -219,7 +219,10 @@ def parse_chart_directives(body: str) -> list[ParsedLeaf]:
 
 
 def directive_networks(attrs: Mapping[str, str]) -> list[str]:
-    """The network paths a directive names, `[]` for missing or malformed JSON."""
+    """Return the network paths a directive names.
+
+    `[]` for missing or malformed JSON.
+    """
     try:
         value = json.loads(attrs.get("networks", ""))
     except ValueError:
@@ -243,7 +246,7 @@ def _json_attr(attrs: Mapping[str, str], name: str) -> Any:
 def definition_from_attrs(
     attrs: Mapping[str, str],
 ) -> tuple[ChartDefinition, dict[str, str]]:
-    """The definition a `::chart` directive carries and its frame attrs.
+    """Return the definition a `::chart` directive carries and its frame attrs.
 
     The inverse of `chart_directive`. Malformed JSON or an invalid definition
     raises `UnprocessableError` naming the attribute or field.

@@ -66,7 +66,7 @@ def _with_branch(state: SessionState, branch: Branch) -> SessionState:
 
 
 def _created(branch: Branch) -> int:
-    """The branch's place in creation order, from its counter-issued id.
+    """Return the branch's place in creation order, from its counter-issued id.
 
     Order never comes from the mapping, as a store may reorder JSON object keys.
     """
@@ -74,7 +74,7 @@ def _created(branch: Branch) -> int:
 
 
 def _open_blocking_children(state: SessionState, step_id: str) -> list[Branch]:
-    """The open blocking branches spawned by the step, oldest first."""
+    """Return the open blocking branches spawned by the step, oldest first."""
     children = (
         b
         for b in state.branches.values()
@@ -84,7 +84,7 @@ def _open_blocking_children(state: SessionState, step_id: str) -> list[Branch]:
 
 
 def _open_children(state: SessionState, branch_id: str) -> list[Branch]:
-    """The open branches under the branch, oldest first."""
+    """Return the open branches under the branch, oldest first."""
     children = (
         b
         for b in state.branches.values()
@@ -122,7 +122,7 @@ def _close_step(state: SessionState, step_id: str) -> SessionState:
 
 
 def _deliver_report(state: SessionState, branch: Branch) -> str:
-    """The id of the open step a branch's report lands on."""
+    """Return the id of the open step a branch's report lands on."""
     if branch.blocking:
         assert branch.spawning_step_id is not None  # noqa: S101 - only main has none
         return branch.spawning_step_id
@@ -148,7 +148,7 @@ def close_branch(
 
 
 def _open_subtree_post_order(state: SessionState, branch_id: str) -> list[str]:
-    """The branch and its open descendants, each after its own descendants.
+    """Return the branch and its open descendants, each after its own descendants.
 
     An explicit stack, as the tree may be deeper than the recursion limit.
     """
@@ -246,11 +246,11 @@ class Session:
         return self._store.load(self._id)
 
     def step(self, step_id: str) -> Step:
-        """The step, or `KeyError` for an unknown id."""
+        """Return the step, or `KeyError` for an unknown id."""
         return self.state.steps[step_id]
 
     def branch(self, branch_id: str) -> Branch:
-        """The branch, or `KeyError` for an unknown id."""
+        """Return the branch, or `KeyError` for an unknown id."""
         return self.state.branches[branch_id]
 
     def _change[T](self, change: Callable[[SessionState], tuple[SessionState, T]]) -> T:
@@ -301,7 +301,7 @@ class Session:
         raise Refused(Refusal.NOT_AN_EDGE, f"{node_id} has no such edge: {target}")
 
     def available(self, step_id: str) -> Available:
-        """The edges the step may take now and whether it may report."""
+        """Return the edges the step may take now and whether it may report."""
         state = self.state
         step = state.steps[step_id]
         node = self._node(state, step_id)
@@ -548,7 +548,10 @@ class Session:
         self._change(change)
 
     def holder(self) -> str:
-        """The id of the deepest interactive step on the blocking chain from main."""
+        """Return the id of the deepest interactive step on the blocking chain.
+
+        The chain is followed from main.
+        """
         state = self.state
         step = _current_step(state, state.branches[MAIN])
         held = step.id
@@ -608,6 +611,6 @@ class Engine:
         return Session(self._graph, self._store, state.session_id, self._facts)
 
     def open(self, session_id: str) -> Session:
-        """A handle on a stored session, or `KeyError` for an unknown id."""
+        """Return a handle on a stored session, or `KeyError` for an unknown id."""
         self._store.load(session_id)
         return Session(self._graph, self._store, session_id, self._facts)

@@ -1,4 +1,4 @@
-"""FastAPI dependencies"""
+"""FastAPI dependencies."""
 
 from pypsa_app.backend.api.deps.access import (
     Authorized,

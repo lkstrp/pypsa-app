@@ -86,7 +86,7 @@ class Classification:
 
 
 def _frameless_cause(lines: list[str]) -> str | None:
-    """The last `XError:` block head, its message inline or on the next line."""
+    """Return the last `XError:` block head, its message inline or on the next line."""
     for index in range(len(lines) - 1, -1, -1):
         head = _FRAMELESS_HEAD.fullmatch(lines[index].strip())
         if head is None:
@@ -102,8 +102,10 @@ def _frameless_cause(lines: list[str]) -> str | None:
 
 
 def cause_line(text: str) -> str | None:
-    """The last exception line after the final traceback, else a slurm kill
-    line, else the last frameless `XError:` block."""
+    """Return the last exception line after the final traceback.
+
+    Else a slurm kill line, else the last frameless `XError:` block.
+    """
     lines = text.splitlines()
     for index in range(len(lines) - 1, -1, -1):
         if lines[index].startswith(_TRACEBACK_MARKER):
@@ -154,7 +156,7 @@ def classify(
     tails: Sequence[str],
     verdict: SchedulerVerdict | None,
 ) -> Classification:
-    """The cause line and class of one failed job."""
+    """Return the cause line and class of one failed job."""
     cause = exception or next(
         (line for tail in tails if (line := cause_line(tail))), None
     )

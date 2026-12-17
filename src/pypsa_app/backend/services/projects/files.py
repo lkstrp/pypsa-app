@@ -87,7 +87,7 @@ def normalize(path: str) -> str:
 
 
 def _lookup(project: Project, path: str) -> Path | None:
-    """The hub target of `path` without fetching, None when there is none."""
+    """Return the hub target of `path` without fetching, None when there is none."""
     try:
         return resolve_visible(project, path, must_exist=True, fetch=False)
     except (NotFoundError, ForbiddenError):
@@ -102,7 +102,7 @@ def _states(
     fetch: bool,
     walk_entries: WalkEntries | None = None,
 ) -> list[FileState]:
-    """The `present` states of a path, the file or each file under a directory.
+    """Return the `present` states of a path, the file or each file under a directory.
 
     With `fetch` a lazy link is brought to the hub tier first, and the fetch's
     `BlobGoneError` or `UnavailableError` passes through. With `file_only` a
@@ -138,7 +138,10 @@ def _present(
 
 
 def _all_live(states: list[FileState], run_id: str) -> list[FileState]:
-    """The states with every path not on the hub turned into `live`, once each."""
+    """Return the states with every path not on the hub turned into `live`.
+
+    Each path is turned once.
+    """
     out: list[FileState] = []
     seen: set[str] = set()
     for state in states:
@@ -153,7 +156,7 @@ def _all_live(states: list[FileState], run_id: str) -> list[FileState]:
 def _stamped(
     project: Project, state: FileState, walk_entries: WalkEntries | None = None
 ) -> FileState:
-    """A `present` state with the hub file's mtime."""
+    """Return a `present` state with the hub file's mtime."""
     if state.state != "present":
         return state
     hub = _lookup(project, state.path)
@@ -195,7 +198,7 @@ def peek_on_disk(
 
 
 def peek(db: Session, project: Project, paths: list[str]) -> list[FileState]:
-    """A state per path without fetching.
+    """Return a state per path without fetching.
 
     Each path is a single file. A hub file, a lazy link included, is `present` (with
     size and `mtime_ns`); under a live run every other path is `live`; anything else
@@ -217,7 +220,7 @@ def _materialize(
 async def materialize(
     db: Session, project: Project, paths: list[str], *, file_only: bool = False
 ) -> list[FileState]:
-    """A state per requested path, each lazy link fetched into the hub tier.
+    """Return a state per requested path, each lazy link fetched into the hub tier.
 
     A directory path expands to a state per file beneath it. While a run is live
     nothing is fetched and every path not on the hub is `live`. A tier blob gone
@@ -233,7 +236,7 @@ async def materialize(
 
 
 async def materialize_file(db: Session, project: Project, path: str) -> FileState:
-    """The state of one file, `missing` for a directory or no file."""
+    """Return the state of one file, `missing` for a directory or no file."""
     wanted = normalize(path)
     states = await materialize(db, project, [wanted], file_only=True)
     return next((s for s in states if s.path == wanted), FileState(wanted, "missing"))

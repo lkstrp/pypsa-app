@@ -19,7 +19,7 @@ def _bound(digits: str) -> int:
 def parse_range(  # noqa: PLR0911
     header: str | None, size: int
 ) -> tuple[int, int] | Literal["unsatisfiable"] | None:
-    """The inclusive byte range to serve, None for the full body.
+    """Return the inclusive byte range to serve, None for the full body.
 
     Multi-range and malformed headers are ignored, as the spec allows.
     """

@@ -36,8 +36,9 @@ logger = logging.getLogger(__name__)
 
 
 def _convert_outputs(spec: RunSpec) -> None:
-    """Convert the network files the run left in the hub workdir before it settles,
-    logging a failure and settling regardless.
+    """Convert the network files the run left in the hub workdir before it settles.
+
+    A failure is logged and settling goes on regardless.
     """
     try:
         # Detached before converting: no connection is held for minutes.
@@ -57,8 +58,9 @@ def _convert_outputs(spec: RunSpec) -> None:
 
 
 def _workdir_evidence(spec: RunSpec) -> Evidence | None:
-    """The verify evidence of a study run that wrote into the hub workdir, None for
-    a run that is not a study run or when reading the workdir fails.
+    """Return the verify evidence of a study run that wrote into the hub workdir.
+
+    None for a run that is not a study run or when reading the workdir fails.
 
     Taken while the run job still holds the project, so no later run's files stand
     in for this one's.
@@ -199,8 +201,9 @@ async def _epilogue(
     outcome: _Outcome,
     timing: Timing,
 ) -> RunStatus | None:
-    """Carry out an ending by stopping the job if needed, settling outputs and writing
-    the terminal.
+    """Carry out an ending: stop the job, settle outputs and write the terminal.
+
+    The job is stopped only if needed.
 
     The stop runs before outputs settle since `ComputeBackend.cancel` blocks until the
     job is terminal.

@@ -168,7 +168,7 @@ def render_turn(turn: TurnRecord) -> str:
 
 
 def render_agenda(persona: Persona) -> str:
-    """The opinionated user's agenda, as the fidelity judge's prompt shows it."""
+    """Render the opinionated user's agenda, as the fidelity judge's prompt shows it."""
 
     def _one(text: str | None) -> str:
         return " ".join((text or "").split()) or "(none)"

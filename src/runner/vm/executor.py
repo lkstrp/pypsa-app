@@ -57,10 +57,10 @@ class MicroVMRuntime:
         self._surface: CallSurface | None = None
 
     async def start(self) -> None:
-        """A no-op, the host owns the image and was started first."""
+        """Do nothing: the host owns the image and was started first."""
 
     async def stop(self) -> None:
-        """A no-op, every call VM destroys itself at the end of its call."""
+        """Do nothing: every call VM destroys itself at the end of its call."""
 
     def health(self) -> RuntimeHealth:
         health = self.host.health()
@@ -71,7 +71,10 @@ class MicroVMRuntime:
         )
 
     def surface(self) -> CallSurface:
-        """The call executor and shared env store over this host and its locks."""
+        """Return the call executor and shared env store.
+
+        They are over this host and its locks.
+        """
         if self._surface is None:
             self._surface = CallSurface(
                 executor=MicroVMExecutor(self.host, self._locks),
@@ -111,7 +114,7 @@ class _VmSpan:
 
 
 def _start_failed(error: MicrosandboxError) -> ExecResult:
-    """The result reported when the VM booted but its command would not start."""
+    """Return the result reported when the VM booted but its command would not start."""
     return ExecResult(
         stdout="",
         stderr=f"The command could not be started in the VM: {type(error).__name__}",
@@ -145,12 +148,12 @@ class MicroVMExecutor:
         name: str,
         stdin: str | None,
     ) -> AsyncIterator[tuple[Vm, _VmSpan]]:
-        """Boot the call's VM and destroy it on exit, a boot failure being a
-        `VmStartError`.
+        """Boot the call's VM and destroy it on exit.
 
-        The slot and the shadow scratch belong to the `Vm`, so `destroy` releases both.
-        The span's `seconds` is set once the VM is destroyed, from the slot reservation
-        (boot start) on, so the wait for a slot is not counted.
+        A boot failure is a `VmStartError`. The slot and the shadow scratch belong to
+        the `Vm`, so `destroy` releases both. The span's `seconds` is set once the VM
+        is destroyed, from the slot reservation (boot start) on, so the wait for a
+        slot is not counted.
         """
         host = self._host
         span = _VmSpan(

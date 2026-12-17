@@ -122,7 +122,7 @@ def _claimable(
 
 
 def _known_origin(db: Session, project: Project, rel: str) -> SourceOrigin:
-    """The origin of the source's record, or the one its failure verdict kept."""
+    """Return the origin of the source's record, or the one its failure verdict kept."""
     verdict = read_verdicts(db, project).get(rel)
     if verdict is not None and verdict.origin is SourceOrigin.UPLOAD:
         return SourceOrigin.UPLOAD
@@ -403,7 +403,7 @@ class _Watchdog:
                 return
 
     def trace(self, event: str, info: dict[str, Any]) -> None:
-        """httpx `trace` extension hook collecting each new socket.
+        """Collect each new socket as the httpx `trace` extension hook.
 
         TLS wraps detach the plain socket, so the wrapped one is collected too.
         """
@@ -672,8 +672,10 @@ def reconcile(
 
 
 def settle_run_version(run_id: uuid.UUID, *, started_only: bool = False) -> bool:
-    """Bring the hub's workdir to the version a delivered proposal wrote and convert
-    the run's networks, so the hub's view and records show the run's files.
+    """Bring the hub's workdir to the version a delivered proposal wrote.
+
+    The run's networks are converted too, so the hub's view and records show the
+    run's files.
 
     Returns False when the sync is held, by another live run or a pending publish,
     and the workdir still lags the snapshot; the networks are then left unconverted.

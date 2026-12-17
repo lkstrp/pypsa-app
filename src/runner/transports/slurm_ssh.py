@@ -200,7 +200,7 @@ def _refuse(what: str) -> NoReturn:
 
 
 def _entries(document: dict[str, Any], key: str) -> list[dict[str, Any]]:
-    """The `key` list of the proposal, refused unless it is a list of objects."""
+    """Return the `key` list of the proposal, refused unless it is a list of objects."""
     entries = document.get(key)
     if not isinstance(entries, list):
         _refuse(f"`{key}` is not a list")
@@ -228,7 +228,7 @@ def _require_shape(document: Any) -> None:
 
 
 def pull_plan(document: Any, roots: Sequence[str]) -> PullPlan:
-    """The pull of a cluster proposal, `TransportError` when it is malformed.
+    """Plan the pull of a cluster proposal, `TransportError` when it is malformed.
 
     `roots` are the cluster-owned roots: a file row under one stays on the cluster.
     """
@@ -256,7 +256,7 @@ def pull_plan(document: Any, roots: Sequence[str]) -> PullPlan:
 
 
 def _object_list(hub_tier: Path, digests: Iterable[str], *, push: bool) -> Path | None:
-    """A `--files-from` list of the objects to move, None when there are none.
+    """Build a `--files-from` list of the objects to move, None when there are none.
 
     A push lists only what the hub tier holds, a pull only what it lacks. Creates
     `hub_tier` for a pull.
@@ -295,7 +295,7 @@ def _install_verified(staging: Path, hub_tier: Path, digests: Iterable[str]) -> 
 
 
 def _missing_objects(hub_tier: Path, digests: Iterable[str]) -> list[str]:
-    """The digests the hub tier holds no regular file for."""
+    """Return the digests the hub tier holds no regular file for."""
     return sorted(
         d
         for d in digests
@@ -338,7 +338,7 @@ class SlurmSshTransport(Transport):
         return self._session
 
     async def resolve_home(self) -> str:
-        """The login node's `$HOME`, fetched once."""
+        """Return the login node's `$HOME`, fetched once."""
         if self._home is None:
             result = await self._session.run('printf %s "$HOME"', check=False)
             home = result.stdout.strip() if result.exit_status == 0 else ""
@@ -352,13 +352,13 @@ class SlurmSshTransport(Transport):
         return self._home
 
     async def remote_root(self) -> str:
-        """The configured `remote_root`, its `~` resolved on the login node."""
+        """Return the configured `remote_root`, its `~` resolved on the login node."""
         if not self._configured_root.startswith("~"):
             return self._configured_root
         return f"{await self.resolve_home()}{self._configured_root[1:]}"
 
     async def mirror(self, workdir: str) -> str:
-        """The mirrored copy of `workdir` on the login node."""
+        """Return the mirrored copy of `workdir` on the login node."""
         workdir = str(PurePosixPath(workdir))
         digest = hashlib.sha256(workdir.encode()).hexdigest()[:8]
         return f"{await self.remote_root()}/{PurePosixPath(workdir).name}-{digest}"
@@ -592,7 +592,7 @@ class SlurmSshTransport(Transport):
     async def usage(
         self, job_id: str, workdir: str, *, final: bool = False
     ) -> list[UsageSample]:
-        """The run's allocations from `sacct`, by the job names it recorded.
+        """Return the run's allocations from `sacct`, by the job names it recorded.
 
         A failed `sacct` raises `TransportError`, so it never reads as no usage.
         """
@@ -627,17 +627,20 @@ class SlurmSshTransport(Transport):
         return samples
 
     def _user(self) -> str:
-        """The Slurm user as a shell word, the login's own when the target has none."""
+        """Return the Slurm user as a shell word.
+
+        It is the login's own when the target has none.
+        """
         spec_user = self._session.target.user
         return '"$USER"' if spec_user is None else shlex.quote(spec_user)
 
     async def _slurm_runs(self, workdir: str, job_id: str) -> str:
-        """The quoted remote path of the run's recorded Slurm job names."""
+        """Return the quoted remote path of the run's recorded Slurm job names."""
         path = control.control_file(workdir, job_id, control.SLURM_RUNS_FILE)
         return shlex.quote(await self._remote(str(path)))
 
     async def release(self, job_id: str, workdir: str) -> None:
-        """A login-node run holds nothing to release."""
+        """Do nothing: a login-node run holds nothing to release."""
 
     async def remove_tree(self, path: str) -> None:
         await self._session.run(f"rm -rf {shlex.quote(await self._remote(path))}")
@@ -843,7 +846,7 @@ class SlurmSshTransport(Transport):
         return found.exit_status == 0
 
     async def _retrieved_roots(self, workdir: str) -> tuple[str, ...]:
-        """The cluster-owned roots, from `roots`."""
+        """Return the cluster-owned roots, from `roots`."""
         if self._roots is None:
             return ()
         return await asyncio.to_thread(self._roots, workdir)
@@ -919,7 +922,7 @@ class SlurmSshTransport(Transport):
     async def read_workdir_tail(
         self, workdir: str, path: str, limit: int
     ) -> str | None:
-        """The last `limit` bytes of a regular file under the workdir's mirror."""
+        """Read the last `limit` bytes of a regular file under the workdir's mirror."""
         resolved = control.contained_path(await self.mirror(workdir), path)
         if resolved is None:
             return None

@@ -47,7 +47,7 @@ def format_number(value: float) -> str:
 
 
 def display_unit(unit: str) -> str:
-    """A unit as it is lettered: `t_co2` reads `t CO₂`."""
+    """Return a unit as it is lettered: `t_co2` reads `t CO₂`."""
     return _CO2.sub(" CO₂", unit)
 
 

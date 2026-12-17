@@ -38,7 +38,7 @@ def _one_fail(code: str, msg: str) -> Verdict:
 
 
 def _failed(db: Session, run: Run) -> _Settled:
-    """The verdict of a FAILED run from its earliest failed job's cause class."""
+    """Return the verdict of a FAILED run from its earliest failed job's cause class."""
     verdict = Verdict(checker=_CHECKER)
     job = earliest_failed_job(db, run.id)
     if job is None or job.cause_class is None:
@@ -58,8 +58,11 @@ def _failed(db: Session, run: Run) -> _Settled:
 
 
 def _completed(study_run: StudyRun) -> _Settled:
-    """The verdict of a COMPLETED run: its evidence must hold every declared verify
-    network, and a run with none recorded is an infra error."""
+    """Return the verdict of a COMPLETED run.
+
+    Its evidence must hold every declared verify network, and a run with none
+    recorded is an infra error.
+    """
     verdict = Verdict(checker=_CHECKER)
     entries = study_run.verify or []
     if not entries:
@@ -135,8 +138,9 @@ def _write(
 
 
 def settle_study_run(db: Session, run: Run) -> StudyRun:
-    """Write the verdict columns of the run's `StudyRun` row and flush. The caller
-    commits.
+    """Write the verdict columns of the run's `StudyRun` row and flush.
+
+    The caller commits.
 
     Total: any internal error settles `infra-error` with the `settlement-error`
     finding instead of raising. A run without its row gets one with an empty bundle

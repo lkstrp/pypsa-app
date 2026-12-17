@@ -64,9 +64,11 @@ def place_batch(
     *,
     numbered: bool = True,
 ) -> AskPart:
-    """Validate a batch and give each question its id and, for a required key, its
-    place among the profile's required keys. Outside a study (`numbered` false) no
-    question gets a place."""
+    """Validate a batch and give each question its id.
+
+    For a required key, a question also gets its place among the profile's required
+    keys. Outside a study (`numbered` false) no question gets a place.
+    """
     if not drafts:
         msg = "ask at least one question"
         raise BatchError(msg)
@@ -101,7 +103,10 @@ def place_batch(
 
 
 def open_batch(session: AgentSession, reply: AgentMessage | None) -> AskPart | None:
-    """The batch `reply`, the session's last reply, asked while it waits for answers."""
+    """Return the batch `reply`, the session's last reply.
+
+    Asked while it waits for answers.
+    """
     if reply is None or reply.status != MessageStatus.COMPLETE:
         return None
     if any(m.status in OPEN_STATUSES for m in session.messages):

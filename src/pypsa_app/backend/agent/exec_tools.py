@@ -43,7 +43,7 @@ toolset: FunctionToolset[TurnDeps] = FunctionToolset(id="exec")
 
 
 def available(deps: TurnDeps) -> bool:
-    """The exec tools show only on a turn with code execution."""
+    """Show the exec tools only on a turn with code execution."""
     return deps.exec is not None
 
 
@@ -51,7 +51,10 @@ instructions = family.instructions(toolset, available)
 
 
 async def _require_project_dir(deps: TurnDeps) -> tuple[Exec, Path]:
-    """The exec surface and project directory, or a retryable error for the model."""
+    """Return the exec surface and project directory.
+
+    Or a retryable error for the model.
+    """
     if deps.exec is None:  # pragma: no cover, the family is hidden without exec
         msg = "Code execution is disabled."
         raise ModelRetry(msg)
@@ -64,7 +67,10 @@ async def _require_project_dir(deps: TurnDeps) -> tuple[Exec, Path]:
 
 
 async def _live_run(deps: TurnDeps) -> str | None:
-    """The project's live run id, or None when idle, `CallError` on a failed lookup."""
+    """Return the project's live run id, or None when idle.
+
+    `CallError` on a failed lookup.
+    """
     live = await calls.call(
         deps,
         lambda db, _access: turn_actions.session_live_run(
@@ -213,7 +219,10 @@ _DRY_RUN_FLAGS = frozenset(
 
 
 def _is_dry_run_flag(token: str) -> bool:
-    """True for a dry-run-class flag, with `=value` or as a value-less short cluster."""
+    """Return True for a dry-run-class flag.
+
+    It may come with `=value` or as a value-less short cluster.
+    """
     flag = token.split("=", 1)[0]
     if flag in _DRY_RUN_FLAGS or flag.startswith("--list"):
         return True
@@ -225,7 +234,7 @@ def _is_dry_run_flag(token: str) -> bool:
 
 
 def _is_reader(words: list[str]) -> bool:
-    """True when the command only reads or prints, `rg` only without `--pre`."""
+    """Return True when the command only reads or prints, `rg` only without `--pre`."""
     name = PurePosixPath(words[0]).name
     if name not in _TEXT_READERS:
         return False
@@ -235,8 +244,11 @@ def _is_reader(words: list[str]) -> bool:
 
 
 def _plain_dry_run(line: str) -> bool:
-    """True for `[pixi run | timeout N] snakemake <plain words>` with a dry-run-class
-    option, `2>&1` or `> file` redirects, and at most one `| grep/head/tail` pipe."""
+    """Return True for a dry-run snakemake command line.
+
+    That is `[pixi run | timeout N] snakemake <plain words>` with a dry-run-class
+    option, `2>&1` or `> file` redirects, and at most one `| grep/head/tail` pipe.
+    """
     command, _, pipe = line.partition(" | ")
     if pipe:
         words = pipe.split(" ")
@@ -277,7 +289,7 @@ def _plain_dry_run(line: str) -> bool:
 
 
 def _is_foreground_snakemake(command: str) -> bool:
-    """True when the line names snakemake and is no plain dry run or reader."""
+    """Return True when the line names snakemake and is no plain dry run or reader."""
     if not _MENTION.search(command):
         return False
     if "\n" in command.strip() or "\r" in command:
@@ -303,7 +315,10 @@ async def run_shell_impl(deps: TurnDeps, command: str) -> dict[str, Any]:
 
 
 async def _read(deps: TurnDeps, path: str, limit: int) -> bytes:
-    """A visible project file's first `limit` bytes, a refusal as a `ModelRetry`."""
+    """Return a visible project file's first `limit` bytes.
+
+    A refusal is a `ModelRetry`.
+    """
     try:
         return await calls.acall(
             deps,
@@ -319,7 +334,7 @@ async def _read(deps: TurnDeps, path: str, limit: int) -> bytes:
 
 
 def _live_run_error(e: CallRefusal) -> str | None:
-    """A live run's refusal of a workdir write with what to do, else None."""
+    """Return a live run's refusal of a workdir write with what to do, else None."""
     run_id = e.body.get("run_id")
     if run_id is None:
         return None
@@ -396,7 +411,8 @@ async def run_python(ctx: RunContext[TurnDeps], script: str) -> dict[str, Any]:
     """Run a Python script in the project dir. Returns stdout, stderr and exit code.
 
     Run outputs and data files in the project are read-only links into the store, so
-    code that changes one must write a new file instead of editing in place."""
+    code that changes one must write a new file instead of editing in place.
+    """
     surface, root = await _require_project_dir(ctx.deps)
     return await _run_exec(
         ctx.deps, surface, [surface.config.python, "-"], root, stdin=script
@@ -408,7 +424,8 @@ async def run_shell(ctx: RunContext[TurnDeps], command: str) -> dict[str, Any]:
     """Run a shell command in the project dir. Returns stdout, stderr and exit code.
 
     Run outputs and data files in the project are read-only links into the store, so
-    code that changes one must write a new file instead of editing in place."""
+    code that changes one must write a new file instead of editing in place.
+    """
     return await run_shell_impl(ctx.deps, command)
 
 
@@ -461,7 +478,9 @@ async def edit_file(
 def _recipes_for(
     knowledge: Knowledge, asked: list[str], implied: tuple[str, ...]
 ) -> tuple[list[Quantity], list[Recipe], list[str]]:
-    """The quantities to extract with their recipes, and the implied ones without.
+    """Return the quantities to extract with their recipes.
+
+    The implied ones come without.
 
     `asked` ids must each have the model's recipe; `implied` ones (a script's own
     list) are skipped when they have none. A recipe's `requires` come along.
@@ -589,7 +608,10 @@ _PLACEHOLDER = re.compile(r"\{[a-z_]+\}")
 
 
 def _input_patterns(knowledge: Knowledge, run: str) -> list[str]:
-    """The model's input files worth drawing as globs for one run, in card order."""
+    """Return the model's input files worth drawing as globs for one run.
+
+    They come in card order.
+    """
     patterns: list[str] = []
     for file in knowledge.input_files():
         window = file.query.get("window")

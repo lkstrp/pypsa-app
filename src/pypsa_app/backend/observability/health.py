@@ -85,7 +85,9 @@ async def check_health(
     version: str,
     mode: Literal["local", "server"],
 ) -> HealthReport:
-    """The report `/health` publishes, one status per probe plus an overall status.
+    """Return the report `/health` publishes.
+
+    It holds one status per probe plus an overall status.
 
     `unhealthy` when the database is down, `degraded` when only some other check failed,
     `healthy` otherwise. `unconfined` is informational and never degrades the aggregate.

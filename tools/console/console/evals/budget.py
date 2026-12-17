@@ -87,7 +87,7 @@ class Budget:
         return state
 
     def spend(self) -> Spend:
-        """The totals as last refreshed; no request."""
+        """Return the totals as last refreshed; no request."""
         runs = list(self._runs.values())
         return Spend(
             cap_eur=self._cap,
@@ -106,9 +106,11 @@ class Budget:
 
 
 class BudgetWatch:
-    """What an interview passes as `wait_for_resume`'s `on_poll`: refreshes
-    the ledger every `interval` seconds and, once the cap is reached, cancels
-    the runs it is waiting on and raises `BudgetExhausted`."""
+    """What an interview passes as `wait_for_resume`'s `on_poll`.
+
+    It refreshes the ledger every `interval` seconds and, once the cap is
+    reached, cancels the runs it is waiting on and raises `BudgetExhausted`.
+    """
 
     def __init__(
         self, budget: Budget, run_ids: list[UUID], *, interval: float = 60.0

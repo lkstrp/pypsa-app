@@ -185,13 +185,18 @@ _ANY: TypeAdapter[Any] = TypeAdapter(Any)
 
 
 def dump_output(output: object) -> Any:
-    """A subagent's typed output as JSON-ready data, whichever union member it is."""
+    """Return a subagent's typed output as JSON-ready data.
+
+    Whichever union member it is.
+    """
     return _ANY.dump_python(output, mode="json")
 
 
 def _child_model(name: str, parent: AbstractModel, config: ModelConfig) -> Model:
-    """The model `name` runs on: its configured id on the turn's connection, else
-    the parent's."""
+    """Return the model `name` runs on.
+
+    That is its configured id on the turn's connection, else the parent's.
+    """
     if model_id := settings.agent.subagent_models.get(name):
         return model_seam.build_model(config.model_copy(update={"model": model_id}))
     if isinstance(parent, Model):
@@ -203,7 +208,7 @@ def _child_model(name: str, parent: AbstractModel, config: ModelConfig) -> Model
 def _review_write(
     result: Delegated[Any] | None, brief: Brief
 ) -> StudyReviewWrite | None:
-    """The write for a complete `BundleReview`, none for any other result."""
+    """Return the write for a complete `BundleReview`, none for any other result."""
     if (
         result is None
         or result.partial

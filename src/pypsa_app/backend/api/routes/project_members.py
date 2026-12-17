@@ -1,7 +1,8 @@
-"""Project-membership routes: list, add, change role, remove, and search for
-a user to add. Mounted alongside `projects.router`, so the guard ladder and
-404-before-403 semantics come from the same `require_project` dependency;
-the owner gate sits in each service.
+"""Project-membership routes.
+
+List, add, change role, remove, and search for a user to add. Mounted alongside
+`projects.router`, so the guard ladder and 404-before-403 semantics come from the same
+`require_project` dependency; the owner gate sits in each service.
 """
 
 from typing import Annotated
@@ -56,8 +57,11 @@ def update_project_member_role(
     auth: Annotated[Authorized[Project], Depends(require_project)],
     db: Annotated[Session, Depends(get_db)],
 ) -> ProjectMemberResponse:
-    """Change a member's role. Owner (or admin) only; an owner may change
-    their own role too, subject to the last-owner rule."""
+    """Change a member's role.
+
+    Owner (or admin) only; an owner may change their own role too, subject to the
+    last-owner rule.
+    """
     return change_role(db, auth.access, user_id=user_id, role=body.role)
 
 
@@ -67,8 +71,11 @@ def remove_project_member(
     auth: Annotated[Authorized[Project], Depends(require_project)],
     db: Annotated[Session, Depends(get_db)],
 ) -> None:
-    """Remove a member from a project. Owner (or admin) only; an owner may
-    remove themselves too, subject to the last-owner rule."""
+    """Remove a member from a project.
+
+    Owner (or admin) only; an owner may remove themselves too, subject to the last-owner
+    rule.
+    """
     remove_member(db, auth.access, user_id=user_id)
 
 

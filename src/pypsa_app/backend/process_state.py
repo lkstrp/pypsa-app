@@ -25,7 +25,7 @@ class Holder[T]:
         _holders.append(self)
 
     def current(self) -> T:
-        """The held value, built on first use."""
+        """Return the held value, built on first use."""
         if not self._built:
             self._value = self._build()
             self._built = True

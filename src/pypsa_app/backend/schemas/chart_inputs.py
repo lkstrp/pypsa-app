@@ -1,5 +1,6 @@
-"""Schemas of the file-bound chart sources: the queries over a run's input
-files and the grid and geometry payloads they draw.
+"""Schemas of the file-bound chart sources.
+
+The queries over a run's input files and the grid and geometry payloads they draw.
 """
 
 from pathlib import PurePosixPath
@@ -64,7 +65,7 @@ ProjectPath = Annotated[str, Field(min_length=1), AfterValidator(_project_relati
 
 
 def refuse_duplicate_files(files: list[str]) -> list[str]:
-    """The `files` of a chart, refused when two name one file."""
+    """Return the `files` of a chart, refused when two name one file."""
     normalized = [normalized_path(p) for p in files]
     if len(set(normalized)) != len(normalized):
         msg = "duplicate file in the chart's files"
@@ -73,8 +74,9 @@ def refuse_duplicate_files(files: list[str]) -> list[str]:
 
 
 class FileWindow(BaseModel):
-    """A project-relative geometry file framing the figure, optionally the
-    features whose `property` is in `values`.
+    """A project-relative geometry file framing the figure.
+
+    Optionally the features whose `property` is in `values`.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -277,8 +279,10 @@ class MapPlace(BaseModel):
 
 
 class MapContext(BaseModel):
-    """What a map stands on, read from OpenStreetMap vector tiles for `bbox`:
-    water and land cover, rivers, roads, rail, the coast, borders and towns."""
+    """What a map stands on, read from OpenStreetMap vector tiles for `bbox`.
+
+    Water and land cover, rivers, roads, rail, the coast, borders and towns.
+    """
 
     bbox: Bbox
     zoom: int = Field(description="The tile zoom it was read at; sets line weights.")
@@ -300,8 +304,9 @@ class GridCategory(BaseModel):
 
 
 class GridData(BaseModel):
-    """Cell values on a regular grid, rows y ascending: `values[j][i]` is the
-    cell at `y[j]`, `x[i]`.
+    """Cell values on a regular grid, rows y ascending.
+
+    `values[j][i]` is the cell at `y[j]`, `x[i]`.
     """
 
     kind: Literal["grid"] = "grid"

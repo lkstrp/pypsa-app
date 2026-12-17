@@ -74,7 +74,10 @@ _STAGING_DIR = "staging"
 
 
 def record_rel_for(source_rel: str) -> str:
-    """The record path a source file converts to: its suffix swapped for `.record`."""
+    """Return the record path a source file converts to.
+
+    Its suffix is swapped for `.record`.
+    """
     return PurePosixPath(source_rel).with_suffix(RECORD_SUFFIX).as_posix()
 
 
@@ -159,7 +162,7 @@ def scan_networks(project: Project) -> NetworkScan:
 
 
 def network_record_dir(project: Project, rel: str) -> Path:
-    """The record directory at project path `rel`, or `NotFoundError`."""
+    """Return the record directory at project path `rel`, or `NotFoundError`."""
     try:
         path = resolve_visible(project, rel, must_exist=True, fetch=False)
     except (NotFoundError, ForbiddenError, OSError) as exc:
@@ -203,8 +206,10 @@ def discard_record(project: Project, source_rel: str) -> None:
 
 
 def discard_orphan_record(project: Project, record_rel: str) -> None:
-    """Remove the record at `record_rel` as a delete does, unless its source has
-    reappeared."""
+    """Remove the record at `record_rel` as a delete does.
+
+    It is kept if its source has reappeared.
+    """
     try:
         stamp = read_stamp(network_record_dir(project, record_rel))
         if (
@@ -236,5 +241,5 @@ def exclude_records(project: Project) -> None:
 
 
 def upload_listing_rel(filename: str) -> str:
-    """The workdir path a file named `filename` has in the uploads folder."""
+    """Return the workdir path a file named `filename` has in the uploads folder."""
     return f"{UPLOADS_DIR}/{filename}"

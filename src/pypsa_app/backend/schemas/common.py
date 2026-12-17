@@ -1,4 +1,4 @@
-"""Common response schemas shared across routes"""
+"""Common response schemas shared across routes."""
 
 from typing import Literal
 

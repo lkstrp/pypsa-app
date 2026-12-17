@@ -179,7 +179,10 @@ class SshSession:
         )
 
     async def file_size(self, path: str) -> int | None:
-        """The remote regular file's size in bytes, `None` if absent or not a file."""
+        """Return the remote regular file's size in bytes.
+
+        The result is `None` if absent or not a file.
+        """
         quoted = shlex.quote(path)
         result = await self.run(f"[ -f {quoted} ] && stat -c %s {quoted}", check=False)
         if result.exit_status != 0:

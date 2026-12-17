@@ -50,12 +50,12 @@ _NETWORK = "record"
 
 
 def statistic_ref(metric: str) -> str:
-    """The `map/values` source string of statistic `metric`."""
+    """Return the `map/values` source string of statistic `metric`."""
     return f"s:{metric}"
 
 
 def attribute_ref(component: str, name: str) -> str:
-    """The `map/values` source string of attribute `name` of `component`."""
+    """Return the `map/values` source string of attribute `name` of `component`."""
     return f"a:{component}.{name}"
 
 
@@ -81,7 +81,7 @@ EXCLUDED_METRICS: frozenset[str] = frozenset(
 
 
 def metric_targets(metric: str) -> frozenset[MapTarget]:
-    """The map targets `metric` reaches, from the component types it scopes."""
+    """Return the map targets `metric` reaches, from the component types it scopes."""
     scope = METRICS[metric].components(
         StatisticsQuery(metric=metric, networks=[_NETWORK])
     )
@@ -103,7 +103,7 @@ def statistic_query(
     end: datetime | None = None,
     is_datetime: bool,
 ) -> StatisticsQuery:
-    """The engine query of `metric` on `target` for bus carrier `resolved`."""
+    """Return the engine query of `metric` on `target` for bus carrier `resolved`."""
     filters = StatisticsFilters(
         bus_carrier=resolved,
         **(
@@ -137,7 +137,10 @@ def statistic_listed(reader: RecordReader, metric: str, target: MapTarget) -> bo
 def statistic_entries(
     reader: RecordReader, target: MapTarget, resolved: str
 ) -> list[SourceEntry]:
-    """The statistic sources of `target`, one per listed metric, in `METRICS` order."""
+    """Return the statistic sources of `target`.
+
+    There is one per listed metric, in `METRICS` order.
+    """
     entries = []
     for metric, spec in METRICS.items():
         if not statistic_listed(reader, metric, target):
@@ -211,7 +214,7 @@ def _component_attributes(reader: RecordReader, component: str) -> list[SourceEn
 def network_map_sources(
     record_path: Path, bus_carrier: str | None
 ) -> MapSourcesResponse:
-    """The map source catalog for the record at `record_path`.
+    """Return the map source catalog for the record at `record_path`.
 
     Statistics are the `METRICS` each target reaches for the resolved bus
     carrier, empty for a record with no bus carrier. Attributes list one key per

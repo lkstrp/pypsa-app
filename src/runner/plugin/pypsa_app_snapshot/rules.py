@@ -38,8 +38,10 @@ def is_excluded(path: str) -> bool:
 
 
 def holds_excluded(path: str) -> bool:
-    """Whether an excluded path lies below the directory `path`, as `.pypsa-app` holds
-    the walk state."""
+    """Say whether an excluded path lies below the directory `path`.
+
+    That is the case for `.pypsa-app`, which holds the walk state.
+    """
     return any(ex.startswith(f"{path}/") for ex in EXCLUDED)
 
 
@@ -63,8 +65,11 @@ def is_copied(path: str, tracked: set[str]) -> bool:
 
 
 def climbs_after_name(target: str) -> bool:
-    """Whether `target` has a `..` after a named segment, which the kernel resolves
-    against wherever that segment's link points rather than lexically."""
+    """Say whether `target` has a `..` after a named segment.
+
+    The kernel resolves it against wherever that segment's link points rather than
+    lexically.
+    """
     named = False
     for part in target.split("/"):
         if part == "..":
@@ -76,9 +81,11 @@ def climbs_after_name(target: str) -> bool:
 
 
 def link_destination(path: str, target: str) -> str | None:
-    """The project path the link `path` resolves to, or None when `target` is not a
-    relative text, climbs after a named segment, leaves the project, names the root
-    or lies on an excluded path."""
+    """Return the project path the link `path` resolves to.
+
+    The result is None when `target` is not a relative text, climbs after a named
+    segment, leaves the project, names the root or lies on an excluded path.
+    """
     if not target or target.startswith("/") or "\\" in target or "\0" in target:
         return None
     if climbs_after_name(target):

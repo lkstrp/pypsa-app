@@ -17,7 +17,10 @@ BUILD_COMMAND = "cd frontend/app && npm install && npm run build"
 
 
 def missing_build_response() -> HTMLResponse:
-    """What a source checkout that never built the frontend gets instead of the app."""
+    """Return what a source checkout that never built the frontend gets.
+
+    It is served instead of the app.
+    """
     return HTMLResponse(
         "<!doctype html>\n"
         "<html><head><title>PyPSA App - frontend not built</title></head>\n"

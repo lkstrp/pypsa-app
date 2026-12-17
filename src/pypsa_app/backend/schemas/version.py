@@ -1,4 +1,4 @@
-"""Version response schemas"""
+"""Version response schemas."""
 
 from typing import Literal
 

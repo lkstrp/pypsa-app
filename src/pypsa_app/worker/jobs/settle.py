@@ -35,7 +35,10 @@ def execute_settle(run_id: uuid.UUID) -> None:
 
 
 def entry(run_id: uuid.UUID) -> int:
-    """The `settle` child: close a missing run, give up past the cap, else settle."""
+    """Run the `settle` child.
+
+    Close a missing run, give up past the cap, else settle.
+    """
     with new_session() as db:
         if db.get(Run, run_id) is None:
             queue.mark_done(db, "settle", run_id)

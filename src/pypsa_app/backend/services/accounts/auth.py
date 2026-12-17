@@ -369,8 +369,9 @@ def _register_direct(db: Session, body: RegisterRequest) -> RegisterOutcome:
 
 
 def confirm_signup(db: Session, token: str, password: str) -> Registration:
-    """Turn a pending signup into a user, 422 on a bad token or another password,
-    409 on a taken name.
+    """Turn a pending signup into a user.
+
+    Raises 422 on a bad token or another password, 409 on a taken name.
 
     The password binds the link to the credentials: a later submission for the
     same address replaces them, and the mailbox owner must not activate those.
@@ -468,7 +469,10 @@ def record_login(db: Session, user: User) -> None:
 
 
 def require_active(user: User | None) -> User:
-    """The user when active. 401 with no identity, 403 when pending or disabled."""
+    """Return the user when active.
+
+    401 with no identity, 403 when pending or disabled.
+    """
     if user is None:
         msg = "Authentication required"
         raise UnauthenticatedError(msg)

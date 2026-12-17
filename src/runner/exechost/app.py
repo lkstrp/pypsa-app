@@ -65,8 +65,11 @@ class ClientGoneError(Exception):
 def build_surfaces(
     settings: ExecHostSettings,
 ) -> tuple[JobSurface, ExecRuntime | None, VmHost | None]:
-    """The shell, runtime and `VmHost` for `settings`, sharing one `VmCap` under
-    `microvm`. The runtime is `None` under `disabled`, which serves no calls."""
+    """Build the shell, runtime and `VmHost` for `settings`.
+
+    They share one `VmCap` under `microvm`. The runtime is `None` under
+    `disabled`, which serves no calls.
+    """
     vm = VmSettings()
     config = settings.runner_config(vm)
     if settings.runtime == "disabled":
@@ -326,7 +329,6 @@ def create_app(
     runtime: ExecRuntime | None = None,
 ) -> FastAPI:
     """Build the exec-host app, `shell` and `runtime` defaulting to built ones."""
-
     projects_root = Path(settings.projects_root).resolve()
 
     @contextlib.asynccontextmanager

@@ -19,7 +19,10 @@ def _words(value: str) -> str:
 
 
 def default_title(definition: ChartDefinition, *, suffix: str | None = None) -> str:
-    """The subject, the form's suffix and the facet, `suffix` replacing the form's."""
+    """Return the subject, the form's suffix and the facet.
+
+    `suffix` replaces the form's.
+    """
     query = definition.query
     subject = (
         getattr(query, "metric", None)

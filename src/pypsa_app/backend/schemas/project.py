@@ -1,4 +1,4 @@
-"""Project request and response schemas"""
+"""Project request and response schemas."""
 
 from datetime import datetime
 from typing import Literal
@@ -148,15 +148,19 @@ class WorkflowStatusResponse(BaseModel):
 
 
 class ProjectOpenFileRequest(BaseModel):
-    """Open the network file at ``path`` as a new project. Synchronous, the
-    file must be an existing `.nc`, `.h5` or `.xlsx`."""
+    """Open the network file at ``path`` as a new project.
+
+    Synchronous, the file must be an existing `.nc`, `.h5` or `.xlsx`.
+    """
 
     path: str = Field(min_length=1)
 
 
 class ProjectRegisterRequest(BaseModel):
-    """Adopt the checkout at ``path`` as a project. Synchronous, the
-    directory must already be a git checkout."""
+    """Adopt the checkout at ``path`` as a project.
+
+    Synchronous, the directory must already be a git checkout.
+    """
 
     path: str = Field(min_length=1)
 

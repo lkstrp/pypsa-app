@@ -127,9 +127,10 @@ def _is_time(values: pd.Series) -> bool:
 
 
 def _facet_axes(frame: pd.DataFrame, facet: str) -> Literal["shared", "own"]:
-    """One value axis for all panels unless their sizes are too far apart to
-    read on it: panels of different measures, or of one large and one small
-    member.
+    """Return one value axis for all panels, unless their sizes are too far apart.
+
+    That is, too far apart to read on it: panels of different measures, or of one large
+    and one small member.
     """
     sizes = frame[VALUE].abs().groupby(frame[facet], dropna=False, sort=False).max()
     sizes = sizes[sizes > 0]
@@ -208,11 +209,11 @@ class TableSource:
         )
 
     def title(self, definition: TableChart) -> str:
-        """The generic subject and form title."""
+        """Return the generic subject and form title."""
         return default_title(definition)
 
     def lint(self, definition: TableChart, payload: ChartPayload) -> ChartLint:
-        """What the payload draws, counted as its kind."""
+        """Return what the payload draws, counted as its kind."""
         return table_lint(payload, definition.facet, named=definition.form != "heatmap")
 
     def check(self, definition: TableChart) -> None:

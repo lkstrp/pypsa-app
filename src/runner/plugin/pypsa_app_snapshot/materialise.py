@@ -85,8 +85,11 @@ def _fetch_missing(
     optional: set[str],
     paths: dict[str, str],
 ) -> int:
-    """Fetch the blobs the tier lacks. A blob in `optional` may be missing from the
-    store, any other miss raises `BlobMissing` naming its path."""
+    """Fetch the blobs the tier lacks.
+
+    A blob in `optional` may be missing from the store, any other miss raises
+    `BlobMissing` naming its path.
+    """
     missing = {d: n for d, n in blobs.items() if not tier_object(tier, d).exists()}
     done = 0
     if progress:
@@ -119,11 +122,14 @@ def fetch_lazy(
     optional: Callable[[str], bool] | None = None,
     jobs: int = 8,
 ) -> int:
-    """Fetch the missing blobs of the walk state's links into the tier, never
-    touching `workdir`, and return how many landed. A regular file at a link's path
-    holding its bytes joins the tier instead of being fetched. A blob the store lacks
-    raises `BlobMissing`, unless every link to it is a path `optional` accepts: a
-    retrieved row the cluster never delivered may stay a dangling link."""
+    """Fetch the missing blobs of the walk state's links into the tier.
+
+    It never touches `workdir`, and returns how many landed. A regular file at a
+    link's path holding its bytes joins the tier instead of being fetched. A blob
+    the store lacks raises `BlobMissing`, unless every link to it is a path
+    `optional` accepts: a retrieved row the cluster never delivered may stay a
+    dangling link.
+    """
     _written, entries = load_state(workdir)
     links = {
         path: entry
@@ -389,8 +395,10 @@ def _parent_is_plain(workdir: Path, path: str) -> bool:
 
 
 def _is_special(path: Path) -> bool:
-    """Whether `path` holds something other than a link, a file or a folder, such as
-    a FIFO, which is not ours to delete."""
+    """Say whether `path` holds something other than a link, a file or a folder.
+
+    Such a thing, for example a FIFO, is not ours to delete.
+    """
     try:
         mode = path.lstat().st_mode
     except (FileNotFoundError, NotADirectoryError):
@@ -436,8 +444,9 @@ def _place_entry(entry: EntryRow, workdir: Path, tier: Path) -> bool:
 def _place_entries(
     rows: list[EntryRow], workdir: Path, tier: Path
 ) -> tuple[dict[str, list[Any]], list[str]]:
-    """Place every folder, then every link, and return the walk-state rows and the
-    refused paths, sorted.
+    """Place every folder, then every link.
+
+    Return the walk-state rows and the refused paths, sorted.
 
     A refused entry is retried until a full pass places nothing new, as a later
     entry can make its path placeable.
@@ -471,9 +480,11 @@ def _ensure_bundle(store: SnapshotStore, tier: Path, digest: str) -> int:
 def _restore_git(
     header: Header, workdir: Path, tier: Path, store: SnapshotStore
 ) -> tuple[set[str], dict[str, str], int]:
-    """Restore the git state from the header's bundle, fetching it when the tier lacks
-    it. Returns the tracked paths, the tracked symlinks that stay inside the workdir,
-    and the blobs fetched."""
+    """Restore the git state from the header's bundle.
+
+    It fetches the bundle when the tier lacks it. Returns the tracked paths, the tracked
+    symlinks that stay inside the workdir, and the blobs fetched.
+    """
     if not header.bundle_hash:
         return set(), {}, 0
     bundle = tier_object(tier, header.bundle_hash)
@@ -496,8 +507,10 @@ def _link_inside(path: str, target: str) -> bool:
 
 
 def _place_links(workdir: Path, links: dict[str, str], rows: set[str]) -> None:
-    """Create the tracked symlinks the walk leaves out of the snapshot. A row, or a
-    file or directory already at the path, wins over the link."""
+    """Create the tracked symlinks the walk leaves out of the snapshot.
+
+    A row, or a file or directory already at the path, wins over the link.
+    """
     root = workdir.resolve()
     for path, target in links.items():
         dest = workdir / path
@@ -521,7 +534,7 @@ def _absent(
     tier: Path,
     lazy: Callable[[FileRow], bool] | None,
 ) -> set[str]:
-    """The paths whose blob was optional, not fetched and not placed dangling."""
+    """Return the paths whose blob was optional, not fetched and not placed dangling."""
     return {
         row.path
         for row, copy, kept in plan
@@ -539,8 +552,10 @@ def _place_plan(
     workdir: Path,
     tier: Path,
 ) -> tuple[int, int, int, dict[str, list[Any]]]:
-    """Place the rows that are not kept. Returns the linked, copied and kept counts and
-    the walk state entries."""
+    """Place the rows that are not kept.
+
+    Returns the linked, copied and kept counts and the walk state entries.
+    """
     linked = copied = nkept = 0
     entries: dict[str, list[Any]] = {p: known[p] for p in edited if p in known}
     for row, copy, kept in plan:
@@ -574,17 +589,16 @@ def materialise(  # noqa: PLR0913
     prune: Literal["all", "known", "none"] = "all",
     keep_local: bool = False,
 ) -> Materialised:
-    """Make `workdir` hold the snapshot's files and git state, touching only the rows
-    that differ.
+    """Make `workdir` hold the snapshot's files and git state.
 
-    A placed row stays, a file on disk with the row's bytes joins the tier instead of
-    being fetched, a linked row `lazy` selects is placed dangling, and a row `copy_if`
-    selects is a copy instead of a link. A row `optional` selects whose blob the store
-    lacks is left absent. A symlink the git state tracks is recreated when its
-    relative target stays inside `workdir`. `prune` is `all`
-    for every path outside the snapshot, `known` for those the walk state knows, `none`
-    for no path. `keep_local` leaves a path edited since the last walk, or one the walk
-    never saw that holds other bytes, in place and counts it as skipped.
+    Only the rows that differ are touched. A placed row stays, a file on disk with the
+    row's bytes joins the tier instead of being fetched, a linked row `lazy` selects is
+    placed dangling, and a row `copy_if` selects is a copy instead of a link. A row
+    `optional` selects whose blob the store lacks is left absent. A symlink the git
+    state tracks is recreated when its relative target stays inside `workdir`. `prune`
+    is `all` for every path outside the snapshot, `known` for those the walk state
+    knows, `none` for no path. `keep_local` leaves a path edited since the last walk, or
+    one the walk never saw that holds other bytes, in place and counts it as skipped.
     """
     workdir.mkdir(parents=True, exist_ok=True)
     started = fs_now_ns(workdir)

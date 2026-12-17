@@ -132,8 +132,10 @@ def _insert_run(
     config_snapshot: str | None,
     keep: list[str],
 ) -> Run:
-    """Blocking insert of the QUEUED row and its job, refusing while unpublished under
-    the project row lock."""
+    """Insert the QUEUED row and its job, blocking.
+
+    It refuses while unpublished under the project row lock.
+    """
     db.scalar(select(Project.id).where(Project.id == project.id).with_for_update())
     try:
         refuse_unpublished(db, project)

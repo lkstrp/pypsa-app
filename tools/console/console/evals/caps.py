@@ -34,7 +34,7 @@ class BatchCaps:
         self._eur += cost.total() or 0.0
 
     def crossed(self) -> Literal["token", "EUR"] | None:
-        """The cap the spend has reached, token first, or None."""
+        """Return the cap the spend has reached, token first, or None."""
         if self.token_cap is not None and self._tokens >= self.token_cap:
             return "token"
         if self.eur_cap is not None and self._eur >= self.eur_cap:

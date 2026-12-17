@@ -26,8 +26,10 @@ toolset: FunctionToolset[TurnDeps] = FunctionToolset(id="stage")
 
 
 def available(deps: TurnDeps) -> bool:
-    """The stage tools show when the browser sent its stage, even an empty one,
-    and left control on."""
+    """Show the stage tools when the browser sent its stage and left control on.
+
+    An empty stage counts as sent.
+    """
     return deps.arrange
 
 
@@ -41,7 +43,7 @@ def _plan(deps: TurnDeps) -> StagePlan:
 
 
 def _result(plan: StagePlan) -> dict[str, Any]:
-    """The plan so far, which `ref_parts` turns into the one layout part."""
+    """Return the plan so far, which `ref_parts` turns into the one layout part."""
     part: LayoutPart = plan.part()
     return part.model_dump(mode="json", exclude={"type"})
 

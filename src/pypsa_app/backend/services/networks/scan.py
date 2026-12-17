@@ -139,7 +139,7 @@ def is_due(verdict: NetworkSourceVerdict | None, now: datetime) -> bool:
 
 
 def upload_failure(verdict: NetworkSourceVerdict | None) -> NetworkSourceVerdict | None:
-    """The verdict when it is a failure an upload left, else None."""
+    """Return the verdict when it is a failure an upload left, else None."""
     if (
         verdict is not None
         and verdict.kind is VerdictKind.FAILED
@@ -152,7 +152,7 @@ def upload_failure(verdict: NetworkSourceVerdict | None) -> NetworkSourceVerdict
 def _upload_verdict(
     verdicts: dict[str, NetworkSourceVerdict], listing_rel: str
 ) -> NetworkSourceVerdict | None:
-    """The failure an upload left at its listing path, matched by path."""
+    """Return the failure an upload left at its listing path, matched by path."""
     return upload_failure(verdicts.get(listing_rel))
 
 
@@ -161,7 +161,10 @@ def _scan_sources(
     verdicts: dict[str, NetworkSourceVerdict],
     now: datetime,
 ) -> tuple[list[NetworkEntry], list[ScannedSource], set[str]]:
-    """The unconverted entries, the due sources and the records they supersede."""
+    """Return the unconverted entries.
+
+    Also the due sources and the records they supersede.
+    """
     records = {record.path: record for record in found.records}
     pending: list[NetworkEntry] = []
     due_sources: list[ScannedSource] = []
@@ -208,7 +211,7 @@ def _scan_uploads(
     sources: set[str],
     now: datetime,
 ) -> tuple[list[NetworkEntry], list[StagedUpload], list[str]]:
-    """The upload entries, the due uploads and the staging ids to drop."""
+    """Return the upload entries, the due uploads and the staging ids to drop."""
     # Ids first, so an upload finishing in between is held, never stale.
     staging_ids = workdir_uploads.list_staging_ids(project)
     staged = workdir_uploads.list_staged_uploads(project)
@@ -301,7 +304,7 @@ def enqueue_reconcile(db: Session, project_id: UUID) -> bool:
 
 
 def list_networks(db: Session, project: Project) -> ProjectNetworkListResponse:
-    """The project's networks, opening a reconcile job when work is due."""
+    """Return the project's networks, opening a reconcile job when work is due."""
     listing = scan(db, project, live=live_run(db, project) is not None)
     if listing.due:
         enqueue_reconcile(db, project.id)
@@ -309,13 +312,15 @@ def list_networks(db: Session, project: Project) -> ProjectNetworkListResponse:
 
 
 def queue_record_conversion(db: Session, project: Project) -> None:
-    """Scan the project and open a reconcile job when a conversion is due. Commits
-    only when it opens one."""
+    """Scan the project and open a reconcile job when a conversion is due.
+
+    Commits only when it opens one.
+    """
     list_networks(db, project)
 
 
 def ready_networks(db: Session, project: Project) -> list[NetworkEntry]:
-    """The `ready` entries of `list_networks`."""
+    """Return the `ready` entries of `list_networks`."""
     return [
         entry for entry in list_networks(db, project).data if entry.state == "ready"
     ]

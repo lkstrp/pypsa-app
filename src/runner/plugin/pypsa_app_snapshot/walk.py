@@ -73,7 +73,7 @@ def tier_object(tier: Path, digest: str) -> Path:
 
 
 def load_state(workdir: Path) -> tuple[int, dict[str, list[Any]]]:
-    """The saved `(written_ns, entries)`, empty when absent or unreadable."""
+    """Load the saved `(written_ns, entries)`, empty when absent or unreadable."""
     try:
         state = json.loads((workdir / WALK_STATE).read_text())
         return int(state["written_ns"]), dict(state["entries"])
@@ -82,8 +82,10 @@ def load_state(workdir: Path) -> tuple[int, dict[str, list[Any]]]:
 
 
 def load_other(workdir: Path) -> dict[str, list[Any]]:
-    """The saved folder and link rows, `{path: ["dir"] | ["link", target]}`, empty when
-    absent or unreadable."""
+    """Load the saved folder and link rows, `{path: ["dir"] | ["link", target]}`.
+
+    The result is empty when absent or unreadable.
+    """
     try:
         return dict(json.loads((workdir / WALK_STATE).read_text())["other"])
     except (OSError, ValueError, KeyError, TypeError):
@@ -105,8 +107,10 @@ def save_state(
 
 
 def fs_now_ns(workdir: Path) -> int:
-    """The filesystem's clock, the mtime of a file written just now, as the racy cutoff
-    needs its granularity."""
+    """Return the filesystem's clock, the mtime of a file written just now.
+
+    The racy cutoff needs its granularity.
+    """
     state = workdir / STATE_DIR
     state.mkdir(parents=True, exist_ok=True)
     fd, name = tempfile.mkstemp(dir=state, prefix=".clock-")
@@ -118,7 +122,7 @@ def fs_now_ns(workdir: Path) -> int:
 
 
 def _tier_digest(target: Path, objects: Path) -> str | None:
-    """The hash a target `<tier>/objects/<aa>/<hash>` names, else None."""
+    """Return the hash a target `<tier>/objects/<aa>/<hash>` names, else None."""
     if target.parent.parent != objects or target.parent.name != target.name[:2]:
         return None
     return target.name
@@ -131,9 +135,12 @@ def walk(
     hasher: Callable[[Path], str] | None = None,
     exclude: Sequence[str] = (),
 ) -> WalkResult:
-    """Every file, empty folder and in-project link of `workdir` outside the excludes,
-    sorted by path, rehashing only what changed since the saved state. What the
-    snapshot cannot hold is listed as skipped."""
+    """Walk every file, empty folder and in-project link of `workdir`.
+
+    Only those outside the excludes count. The result is sorted by path, rehashing only
+    what changed since the saved state. What the snapshot cannot hold is listed as
+    skipped.
+    """
     hasher = hasher or hash_file
     started = fs_now_ns(workdir)
     written_ns, known = load_state(workdir)
@@ -217,7 +224,10 @@ def _under(path: str, root: str) -> str | None:
 
 
 def _link_text(path: Path) -> str | None:
-    """The target text of the real or guest pseudo-symlink at `path`, else None."""
+    """Return the target text of the real or guest pseudo-symlink at `path`.
+
+    Otherwise the result is None.
+    """
     try:
         if path.is_symlink():
             return str(path.readlink())
@@ -230,10 +240,12 @@ def _link_text(path: Path) -> str | None:
 
 
 def _resolve(start: Path, links: list[Path] | None = None) -> Path | None:
-    """The real path `start` names, following each link component like the OS does
-    (a `..` after a link climbs from the link's destination). None on a cycle, after
-    `_MAX_HOPS` links or when a component is missing. Each link followed, under its
-    real folder, is appended to `links`."""
+    """Return the real path `start` names.
+
+    It follows each link component like the OS does. A `..` after a link climbs from the
+    link's destination. None on a cycle, after `_MAX_HOPS` links or when a component is
+    missing. Each link followed, under its real folder, is appended to `links`.
+    """
     current = Path(start.anchor or "/")
     pending = list(reversed(start.parts[1:] if start.anchor else start.parts))
     hops = 0
@@ -265,8 +277,11 @@ def _resolve(start: Path, links: list[Path] | None = None) -> Path | None:
 def _link_outcome(
     link: Path, raw_target: str, rel: str, roots: tuple[str, str], objects: Path
 ) -> EntryRow | Skipped:
-    """The row of a link that resolves to an existing path inside the project, else
-    why it is skipped. A target that is a blob link into the tier counts as inside."""
+    """Return the row of a link that resolves to an existing path inside the project.
+
+    Otherwise it returns why the link is skipped. A target that is a blob link
+    into the tier counts as inside.
+    """
     parent = link.absolute().parent
     mtime = link.lstat().st_mtime_ns
     followed: list[Path] = []
@@ -292,9 +307,11 @@ def _link_outcome(
 def _project_destination(
     final: Path, followed: list[Path], root: str, objects: Path
 ) -> Path | None:
-    """The project path a link resolving to `final` through `followed` names, None
-    when it leaves the project. A tier blob lies outside it, so the project file
-    linking into the tier stands in for it."""
+    """Return the project path a link resolving to `final` through `followed` names.
+
+    The result is None when the link leaves the project. A tier blob lies outside
+    it, so the project file linking into the tier stands in for it.
+    """
     real_objects = Path(os.path.realpath(objects))
     if _under(str(final), str(real_objects)) is not None and final.is_file():
         # `followed` holds real paths, so a relative tier link among them names the
@@ -322,16 +339,22 @@ def _is_tier_link(path: Path, root: str, objects: Path) -> bool:
 
 
 def _stored_target(raw_target: str, final: Path, real_parent: str) -> str:
-    """The raw relative text when the OS reads it as the lexical path, else the
-    relative path of the destination from the link's real folder."""
+    """Return the raw relative text when the OS reads it as the lexical path.
+
+    Otherwise it returns the relative path of the destination from the link's
+    real folder.
+    """
     if raw_target.startswith("/") or climbs_after_name(raw_target):
         return os.path.relpath(final, real_parent)
     return os.path.normpath(raw_target)
 
 
 def _ends_in_tier(path: Path, objects: Path) -> bool:
-    """Whether the chain of real or guest pseudo-symlinks from `path` ends at a tier
-    object, giving up on a cycle or after `_MAX_HOPS` links."""
+    """Say whether the symlink chain from `path` ends at a tier object.
+
+    The chain is of real or guest pseudo-symlinks. It gives up on a cycle or after
+    `_MAX_HOPS` links.
+    """
     seen: set[Path] = set()
     for _ in range(_MAX_HOPS):
         text = None if path in seen else _link_text(path)
@@ -354,8 +377,10 @@ def _file_row(
     written_ns: int,
     hasher: Callable[[Path], str],
 ) -> tuple[Walked, list[Any]]:
-    """The row of a regular file and its walk state entry, rehashing only when it
-    changed since the last walk."""
+    """Return the row of a regular file and its walk state entry.
+
+    It rehashes only when the file changed since the last walk.
+    """
     st = entry.stat(follow_symlinks=False)
     if (
         cached is not None
@@ -377,9 +402,9 @@ def _file_row(
 
 
 def _raw_link_target(entry: os.DirEntry[str]) -> str | None:
-    """The target text of a symlink or a microvm guest's pseudo-symlink, else None.
+    """Return the target text of a symlink or a microvm guest's pseudo-symlink.
 
-    Takes the entry's cached `lstat`, which `_file_row` reuses.
+    Otherwise None. Takes the entry's cached `lstat`, which `_file_row` reuses.
     """
     return raw_link_target(Path(entry.path), entry.stat(follow_symlinks=False))
 
@@ -387,8 +412,11 @@ def _raw_link_target(entry: os.DirEntry[str]) -> str | None:
 def _link_row(
     link: Path, raw_target: str, rel: str, objects: Path, known: list[Any] | None
 ) -> Walked | None:
-    """The row of a tier link, taking size and mode from its walk state entry `known`
-    when the blob cannot show them."""
+    """Return the row of a tier link.
+
+    It takes size and mode from its walk state entry `known` when the blob cannot
+    show them.
+    """
     target = _lexical_target(link, raw_target)
     digest = _tier_digest(target, objects)
     if digest is None:

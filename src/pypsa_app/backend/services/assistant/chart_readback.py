@@ -49,7 +49,7 @@ def _result(
 
 
 def _chat_chart(db: Session, session_id: uuid.UUID, chart_id: str) -> ChartPart:
-    """The newest chart part with `chart_id` in the session's active messages."""
+    """Return the newest chart part with `chart_id` in the session's active messages."""
     rows = db.scalars(
         select(AgentMessage)
         .where(AgentMessage.session_id == session_id, AgentMessage.active.is_(True))
@@ -122,7 +122,7 @@ def read_chart_action(
     focused_report_id: uuid.UUID | None,
     ref: ChartRef,
 ) -> dict[str, Any]:
-    """The definition, frame and directive of the chart `ref` names."""
+    """Return the definition, frame and directive of the chart `ref` names."""
     if isinstance(ref, ChatChartRef):
         return _read_chat(db, session_id, ref)
     if isinstance(ref, BoardChartRef):

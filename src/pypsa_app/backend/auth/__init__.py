@@ -1,1 +1,1 @@
-"""Authentication module"""
+"""Authentication module."""

@@ -167,7 +167,7 @@ class RecordReader:
         return compute_on_reader(query, self)
 
     def statistics_unit(self, query: StatisticsQuery) -> str | None:
-        """The unit `statistics(query)` reports, without building its frame."""
+        """Return the unit `statistics(query)` reports, without building its frame."""
         from recordstats.engine import metric_unit  # noqa: PLC0415
 
         return metric_unit(query, self)
@@ -231,7 +231,7 @@ class RecordReader:
         return attributes.members(self, component)
 
     def carriers(self) -> list[str]:
-        """The distinct non-null carriers of the buses, sorted."""
+        """Return the distinct non-null carriers of the buses, sorted."""
         if "Bus" not in self.components or "carrier" not in self.static_columns("Bus"):
             return []
         frame = self.query(
@@ -247,31 +247,34 @@ class RecordReader:
     def asset_carriers(
         self, component: str, *, energy_only: bool = False
     ) -> tuple[str, ...]:
-        """The sorted carriers of `component`; `energy_only` drops mass-bus assets."""
+        """Return the sorted carriers of `component`.
+
+        `energy_only` drops mass-bus assets.
+        """
         return composition.asset_carriers(self, component, energy_only=energy_only)
 
     def snapshot_summary(self) -> SnapshotSummary:
-        """The snapshot count, span, inferred step and weighted hours."""
+        """Return the snapshot count, span, inferred step and weighted hours."""
         return composition.snapshot_summary(self)
 
     def component_counts(self) -> dict[str, int]:
-        """The member count of each component the record holds."""
+        """Return the member count of each component the record holds."""
         return composition.component_counts(self)
 
     def countries(self) -> tuple[str, ...]:
-        """The sorted bus countries, empty when Bus has no `country` column."""
+        """Return the sorted bus countries, empty when Bus has no `country` column."""
         return composition.countries(self)
 
     def emission_factors(self) -> dict[str, float]:
-        """The non-zero `Carrier.co2_emissions` values by carrier."""
+        """Return the non-zero `Carrier.co2_emissions` values by carrier."""
         return composition.emission_factors(self)
 
     def co2_limit(self) -> float | None:
-        """The tightest global CO2 cap below 1e12, None without one."""
+        """Return the tightest global CO2 cap below 1e12, None without one."""
         return composition.co2_limit(self)
 
     def metadata(self) -> dict[str, Any]:
-        """The network's `meta`, each top-level value decoded from JSON."""
+        """Return the network's `meta`, each top-level value decoded from JSON."""
         frame = self.query(
             f"SELECT key, CAST(value AS VARCHAR) AS value FROM {self.network_metadata}"  # noqa: S608
         )
@@ -281,14 +284,17 @@ class RecordReader:
         }
 
     def snapshots(self) -> pd.Index:
-        """The distinct snapshots ascending, a `DatetimeIndex` on a timestamp axis."""
+        """Return the distinct snapshots ascending.
+
+        It is a `DatetimeIndex` on a timestamp axis.
+        """
         values = axis.axis(self)["snapshot"]
         if self.snapshot_is_timestamp:
             return pd.DatetimeIndex(values)
         return pd.Index(values)
 
     def horizon(self) -> Horizon | None:
-        """The whole axis' start, end and count, `None` when it is empty."""
+        """Return the whole axis' start, end and count, `None` when it is empty."""
         return axis.horizon(axis.axis(self), is_datetime=self.snapshot_is_timestamp)
 
     def effective_step(self, step: Step | None) -> Step:
@@ -301,7 +307,10 @@ class RecordReader:
         start: datetime | None = None,
         end: datetime | None = None,
     ) -> StepAxis:
-        """The buckets `step` cuts the (windowed) axis into, effective step applied."""
+        """Return the buckets `step` cuts the (windowed) axis into.
+
+        The effective step is applied.
+        """
         return axis.bucket(self, step, start, end)[1]
 
     def weightings(self) -> pd.DataFrame:
@@ -312,7 +321,10 @@ class RecordReader:
         )
 
     def output_specs(self, component: str) -> dict[str, SourceSpec]:
-        """The numeric registry Output attributes of `component` the record holds."""
+        """Return the numeric registry Output attributes of `component`.
+
+        Only those the record holds are returned.
+        """
         return attributes.output_specs(self, component)
 
     def resolve_attribute(self, component: str, attribute: str) -> ResolvedAttribute:
@@ -416,7 +428,7 @@ class RecordReader:
         )
 
     def varying_members(self, component: str, attribute: str) -> frozenset[str]:
-        """The `component` names with a per-snapshot row for `attribute`.
+        """Return the `component` names with a per-snapshot row for `attribute`.
 
         The long attribute view has no component column, so a name shared across
         components also matches when another component varies it.

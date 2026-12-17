@@ -1,5 +1,7 @@
-"""The LLM provider the sim user falls back on: `CONSOLE_ASSISTANT_*`, or the
-connection an app data dir holds."""
+"""The LLM provider the sim user falls back on.
+
+It is `CONSOLE_ASSISTANT_*`, or the connection an app data dir holds.
+"""
 
 from __future__ import annotations
 
@@ -51,9 +53,10 @@ def _decode(raw: object) -> object:
 
 
 def read_assistant_settings(data_dir: Path) -> AssistantSettings | None:
-    """The assistant connection another app data dir holds, read from its
-    SQLite file read-only (it may be served by a running instance), or None
-    when there is no such file or no connection in it.
+    """Return the assistant connection another app data dir holds.
+
+    It is read from its SQLite file read-only (it may be served by a running
+    instance). Returns None when there is no such file or no connection in it.
 
     An instance-wide `runtime_settings` row wins over the system user's own
     `user_settings` row. Its value is JSON-encoded, so a string setting reads
@@ -109,8 +112,11 @@ def read_assistant_settings(data_dir: Path) -> AssistantSettings | None:
 
 
 def assistant_settings(config: ConsoleConfig) -> AssistantSettings | None:
-    """The provider connection the sim falls back on: `CONSOLE_ASSISTANT_*` when
-    set, else the connection the app's own data dir holds."""
+    """Return the provider connection the sim falls back on.
+
+    That is `CONSOLE_ASSISTANT_*` when set, else the connection the app's own
+    data dir holds.
+    """
     if config.assistant_base_url and config.assistant_model_list:
         return AssistantSettings(
             base_url=config.assistant_base_url,
@@ -121,9 +127,12 @@ def assistant_settings(config: ConsoleConfig) -> AssistantSettings | None:
 
 
 def sim_config(config: ConsoleConfig) -> ConsoleConfig:
-    """The config the sim user is built from: `CONSOLE_SIM_*` when a key is
-    set, else the assistant's own provider (and its default model, unless
-    `CONSOLE_SIM_MODEL` names one), so one configured endpoint serves both."""
+    """Return the config the sim user is built from.
+
+    That is `CONSOLE_SIM_*` when a key is set, else the assistant's own provider
+    (and its default model, unless `CONSOLE_SIM_MODEL` names one), so one
+    configured endpoint serves both.
+    """
     if config.sim_api_key is not None:
         return config
     assistant = assistant_settings(config)
