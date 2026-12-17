@@ -10,7 +10,7 @@ from pypsa_app.worker.jobs import Runtime, runners
 from pypsa_app.worker.loop import Worker
 
 if TYPE_CHECKING:
-    from pypsa_app.backend.jobs_nudge import JobNudge
+    from pypsa_app.backend.jobs.nudge import JobNudge
 
 WorkerFactory = Callable[..., Worker]
 """Builds a `Worker` from its keyword arguments, `Worker` itself by default."""

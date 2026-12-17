@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from knowledge import Registry
-from pypsa_app.backend import jobs
+from pypsa_app.backend.jobs import queue
 from pypsa_app.backend.database import new_session
 from pypsa_app.backend.errors import ConflictError, UnprocessableError
 from pypsa_app.backend.models import Project
@@ -349,7 +349,7 @@ async def test_workflow_status_branch_is_none_for_a_detached_checkout(
 
 
 def _open_clone(db: Session, project: Project) -> None:
-    jobs.enqueue(db, "clone", project.id, group_key=f"project:{project.id}")
+    queue.enqueue(db, "clone", project.id, group_key=f"project:{project.id}")
     db.commit()
 
 

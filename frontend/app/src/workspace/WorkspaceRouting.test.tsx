@@ -5,6 +5,7 @@
  * keys.
  */
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
+import { useLayoutEffect } from "react"
 import {
   Route,
   Routes,
@@ -152,9 +153,12 @@ function renderAt(path: string, settle = true, withAppShell = false): RouterProb
     probe.navigate = useNavigate()
     const location = useLocation()
     const type = useNavigationType()
-    probe.state = { location, type }
-    const href = location.pathname + location.search + location.hash
-    if (probe.seen[probe.seen.length - 1] !== href) probe.seen.push(href)
+    // A navigation renders as a transition that can stay pending or be dropped, so only committed locations count.
+    useLayoutEffect(() => {
+      probe.state = { location, type }
+      const href = location.pathname + location.search + location.hash
+      if (probe.seen[probe.seen.length - 1] !== href) probe.seen.push(href)
+    })
     return null
   }
   const element = settle ? (
@@ -424,7 +428,7 @@ describe("workspace page routing", () => {
     const link = await screen.findByRole("link", { name: "Go to projects" })
     expect(link.className).toContain("underline")
     await waitFor(() => expect(useLayoutStore.getState().projects.Z).toBeUndefined())
-    expect(screen.getByRole("navigation", { name: /breadcrumb/i })).toBeInTheDocument()
+    expect(screen.getByRole("navigation", { name: "Rail" })).toBeInTheDocument()
   })
 
   it("resets the workspace boundary when the project changes", async () => {

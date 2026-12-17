@@ -1,6 +1,7 @@
 /**
  * The one tabbed surface of the app, mounted under a project. The stage of
- * panes on the left, the assistant column on the right.
+ * panes on the left, the assistant column on the right. The project's items
+ * live in the Library flyout. Everything else in the app is an ordinary routed page.
  */
 import { useState, type ReactNode } from "react"
 import { useParams } from "react-router"

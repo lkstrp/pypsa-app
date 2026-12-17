@@ -186,6 +186,39 @@ describe("a refused or failed save", () => {
     expect(toasts().map((t) => t.message)).toContain("You need the editor role on this project.")
   })
 
+  it("puts the saved name back when a rename is refused", async () => {
+    const { result } = await ready()
+    http.route("/api/v1/maps/m1", { detail: "too long" }, 422)
+    act(() => result.current.rename("y".repeat(400)))
+    await advance(700)
+    await waitFor(() => expect(puts()).toHaveLength(1))
+    await waitFor(() => expect(useMapDocStore.getState().drafts.m1!.saving).toBe(false))
+    expect(useMapDocStore.getState().drafts.m1!.name).toBe("Map")
+    expect(useMapDocStore.getState().drafts.m1!.dirty).toBe(false)
+  })
+
+  it("keeps a name typed while the refused rename was in flight", async () => {
+    const { result } = await ready()
+    let answer!: () => void
+    const answered = new Promise<void>((resolve) => (answer = resolve))
+    http.route(
+      "/api/v1/maps/m1",
+      async () => {
+        await answered
+        return { detail: "too long" }
+      },
+      422,
+    )
+    act(() => result.current.rename("y".repeat(400)))
+    await advance(700)
+    await waitFor(() => expect(puts()).toHaveLength(1))
+    act(() => result.current.rename("B"))
+    answer()
+    await waitFor(() => expect(useMapDocStore.getState().drafts.m1!.saving).toBe(false))
+    expect(useMapDocStore.getState().drafts.m1!.name).toBe("B")
+    expect(useMapDocStore.getState().drafts.m1!.dirty).toBe(true)
+  })
+
   it("retries the dirty draft without a further edit", async () => {
     const { result } = await ready()
     act(() => result.current.update((s) => addLayer(s, layer("a"))))

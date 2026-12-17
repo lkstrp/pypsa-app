@@ -28,7 +28,7 @@ from pypsa_app.backend.database import (
     new_session,
     try_advisory_xact_lock,
 )
-from pypsa_app.backend.liveness import live_worker_exists
+from pypsa_app.backend.jobs.liveness import live_worker_exists
 from pypsa_app.backend.models import Job, Run, RunStatus
 from pypsa_app.backend.services.runs.control import stop_job
 from pypsa_app.backend.services.runs.status import (

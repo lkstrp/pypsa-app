@@ -9,22 +9,24 @@ download kept here.
 from __future__ import annotations
 
 import asyncio
-import json
 import time
 from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
-import yaml
-
 from console.client import AppError, TokenTotals, TurnInProgress
-from console.evals.outcome import Outcome, StudySnapshot, TurnRecord
+from console.evals.outcome import (
+    ChartEvidence,
+    Evidence,
+    Outcome,
+    StudySnapshot,
+    TurnRecord,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Callable
-    from pathlib import Path
 
     from console.client import AppClient, AppCost, TurnResult
-    from console.config import BenchConfig
+    from console.config import ConsoleConfig
     from console.evals.personas import Persona
     from console.evals.sim import Dialog, SimReply, SimUser
 
@@ -60,7 +62,7 @@ class BaseInterview:
         persona: Persona,
         client: AppClient,
         sim: SimUser,
-        config: BenchConfig,
+        config: ConsoleConfig,
         *,
         batch: str,
         project_id: UUID | None = None,
@@ -236,15 +238,15 @@ class BaseInterview:
 
     # evidence
 
-    async def save_evidence(self, dir: Path) -> None:  # noqa: A002 - interface-fixed name
-        """Write the interview's reports, figures and study artifacts, best-effort."""
+    async def collect_evidence(self) -> Evidence:
+        """The interview's reports and charts, fetched best-effort."""
         if self._session_id is None:
-            return
-        await self._save_reports(dir)
-        await self._save_charts(dir)
-        await self._save_study(dir, self._session_id)
+            return Evidence()
+        return Evidence(
+            report=await self._collect_reports(), charts=await self._collect_charts()
+        )
 
-    async def _save_reports(self, dir: Path) -> None:  # noqa: A002 - interface-fixed name
+    async def _collect_reports(self) -> str | None:
         sections: list[str] = []
         for report_id in dict.fromkeys(self._report_ids):
             try:
@@ -254,19 +256,15 @@ class BaseInterview:
                 continue
             sections.append(f"## {report['name']}\n\n{report.get('markdown') or ''}")
         if not sections:
-            return
-        dir.mkdir(parents=True, exist_ok=True)  # noqa: ASYNC240 - one small evidence file, like the rest of the writer
-        (dir / "project_report.md").write_text("\n\n".join(sections).rstrip() + "\n")
+            return None
+        return "\n\n".join(sections).rstrip() + "\n"
 
-    async def _save_charts(self, dir: Path) -> None:  # noqa: A002 - interface-fixed name
+    async def _collect_charts(self) -> list[ChartEvidence]:
         boards: dict[tuple[str, str, str], dict[str, Any] | None] = {}
-        for position, part in enumerate(self._charts):
+        charts: list[ChartEvidence] = []
+        for part in self._charts:
             if part.get("type") == "chart":
-                name, definition, title = (
-                    f"chart-{position}",
-                    part["definition"],
-                    part["title"],
-                )
+                definition, title = part["definition"], part["title"]
             else:
                 key = (str(part["project_id"]), part["scope_kind"], part["scope_id"])
                 if key not in boards:
@@ -282,16 +280,9 @@ class BaseInterview:
                 if found is None:
                     self.log(f"could not resolve chart-ref {part['entry_id']}")
                     continue
-                name, definition, title = (
-                    part["entry_id"],
-                    found["definition"],
-                    found["title"],
-                )
-            dest = dir / "figures" / name
-            dest.mkdir(parents=True, exist_ok=True)
-            (dest / "figure.json").write_text(json.dumps(definition, indent=2) + "\n")
-            meta = {"kind": definition["source"], "title": title}
-            (dest / "meta.json").write_text(json.dumps(meta, indent=2) + "\n")
+                definition, title = found["definition"], found["title"]
+            charts.append(ChartEvidence(kind=definition["source"], title=title))
+        return charts
 
     async def _read_board(
         self, project_id: str, scope_kind: str, scope_id: str
@@ -301,22 +292,6 @@ class BaseInterview:
         except AppError as exc:
             self.log(f"could not fetch the {scope_kind} board {scope_id}: {exc}")
             return None
-
-    async def _save_study(self, dir: Path, session_id: UUID) -> None:  # noqa: A002 - interface-fixed name
-        try:
-            study = await self.client.study(session_id)
-        except AppError as exc:
-            self.log(f"could not fetch the study: {exc}")
-            return
-        if study is None:
-            return
-        files = {"specs.yaml": study.get("specs"), "bundle.yaml": study.get("bundle")}
-        for name, content in files.items():
-            if not content:
-                continue
-            artifacts_dir = dir / "artifacts"
-            artifacts_dir.mkdir(parents=True, exist_ok=True)
-            (artifacts_dir / name).write_text(yaml.safe_dump(content, sort_keys=False))
 
 
 def elapsed(start: float) -> float:

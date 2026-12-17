@@ -24,7 +24,7 @@ if TYPE_CHECKING:
 
     from pydantic_ai.usage import RunUsage
 
-    from console.config import BenchConfig
+    from console.config import ConsoleConfig
 
 _OPEN_STATUSES = frozenset({"queued", "streaming"})
 _TURN_POLL_INTERVAL = 1.0
@@ -195,7 +195,7 @@ def _raise_for_status(response: httpx.Response) -> None:
 def text_of(parts: list[dict[str, Any]]) -> str:
     """Text parts joined with a newline, in order.
 
-    Shared with `console.acting`, which extracts the same parts list from a raw
+    Shared with `console.api.acting`, which extracts the same parts list from a raw
     message row before calling this.
     """
     return "\n".join(str(p.get("text", "")) for p in parts if p.get("type") == "text")
@@ -324,7 +324,10 @@ class AppClient:
     """Drives one pypsa-app instance over its public HTTP API."""
 
     def __init__(
-        self, config: BenchConfig, *, transport: httpx.AsyncBaseTransport | None = None
+        self,
+        config: ConsoleConfig,
+        *,
+        transport: httpx.AsyncBaseTransport | None = None,
     ) -> None:
         self._config = config
         self._client = httpx.AsyncClient(

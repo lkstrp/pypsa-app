@@ -12,13 +12,13 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select, update
 
 import pypsa_app.backend.settings as settings_module
-from pypsa_app.backend import jobs, liveness
 from pypsa_app.backend.database import (
     SweepLock,
     db_now,
     new_session,
     try_advisory_xact_lock,
 )
+from pypsa_app.backend.jobs import liveness, queue
 from pypsa_app.backend.main import create_app
 from pypsa_app.backend.models import (
     AgentMessage,
@@ -73,7 +73,7 @@ def _open_job(
     db: Session, kind: str, ref_id: uuid.UUID, group_key: str, lease_left: timedelta
 ) -> None:
     """An open job whose lease has ``lease_left`` to run."""
-    job = jobs.enqueue(db, kind, ref_id, group_key=group_key)  # type: ignore[arg-type]
+    job = queue.enqueue(db, kind, ref_id, group_key=group_key)  # type: ignore[arg-type]
     job.lease_until = db_now(lease_left)
 
 
@@ -235,7 +235,7 @@ def test_a_queued_turn_no_worker_claimed_is_interrupted_past_the_backstop(
     )
     engine_db.add(message)
     engine_db.flush()
-    jobs.enqueue(engine_db, "turn", message.id, group_key=f"session:{session.id}")
+    queue.enqueue(engine_db, "turn", message.id, group_key=f"session:{session.id}")
     engine_db.commit()
 
     assert reaper.reap().turns == 1
@@ -257,7 +257,7 @@ def test_a_queued_turn_inside_the_backstop_is_left_for_its_worker(
     )
     engine_db.add(message)
     engine_db.flush()
-    jobs.enqueue(engine_db, "turn", message.id, group_key=f"session:{session.id}")
+    queue.enqueue(engine_db, "turn", message.id, group_key=f"session:{session.id}")
     engine_db.commit()
 
     assert reaper.reap().turns == 0
@@ -394,7 +394,7 @@ def test_the_result_has_no_claims_field() -> None:
 
 
 def test_the_pass_prunes_jobs_and_tasks_past_retention(engine_db: Session) -> None:
-    old = db_now(-jobs.JOB_RETENTION - timedelta(hours=1))
+    old = db_now(-queue.JOB_RETENTION - timedelta(hours=1))
     done_old, done_new, open_job = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
     engine_db.add_all(
         [

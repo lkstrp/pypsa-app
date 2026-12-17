@@ -19,10 +19,11 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 
 import pypsa_app.backend.settings as settings_module
-from pypsa_app.backend import boot, jobs
+from pypsa_app.backend import boot
 from pypsa_app.backend import cache as cache_module
 from pypsa_app.backend.database import db_now, new_session
 from pypsa_app.backend.errors import UnavailableError
+from pypsa_app.backend.jobs import queue
 from pypsa_app.backend.main import create_app
 from pypsa_app.backend.models import (
     BackendType,
@@ -116,7 +117,7 @@ def _run(
     if started_age is not None:
         run.started_at = db_now(-timedelta(seconds=started_age))
     if job:
-        row = jobs.enqueue(db, "run", run.id, group_key=None)
+        row = queue.enqueue(db, "run", run.id, group_key=None)
         if claimed:
             row.claimed_by = uuid.uuid4()
             row.lease_until = db_now(timedelta(seconds=-60 if lapsed else 60))

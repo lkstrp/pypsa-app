@@ -21,7 +21,7 @@ from pypsa_app.backend.agent.compaction import (
 )
 from pypsa_app.backend.agent.loop import to_history, turn_deps, turn_events
 from pypsa_app.backend.agent.title import title_turn
-from pypsa_app.backend.inloop import JobSignals
+from pypsa_app.backend.jobs.inloop import JobSignals
 from pypsa_app.backend.schemas.agent import MessageFailure
 from pypsa_app.backend.schemas.turn import Outcome, SummaryEntry
 from pypsa_app.backend.services.assistant.announce import (

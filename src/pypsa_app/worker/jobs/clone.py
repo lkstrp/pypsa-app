@@ -5,9 +5,9 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING
 
-from pypsa_app.backend import jobs
 from pypsa_app.backend.database import new_session
-from pypsa_app.backend.jobs import TASK_ATTEMPTS_CAP
+from pypsa_app.backend.jobs import queue
+from pypsa_app.backend.jobs.queue import TASK_ATTEMPTS_CAP
 from pypsa_app.backend.models import Project
 from pypsa_app.backend.services.projects.workflow import clone_workflow
 from pypsa_app.backend.utils.errors import sanitize_error
@@ -25,7 +25,7 @@ def _fail(project_id: uuid.UUID, error: str) -> None:
         project = db.get(Project, project_id)
         if project is not None:
             project.workflow_error = error
-        jobs.mark_done(db, "clone", project_id)
+        queue.mark_done(db, "clone", project_id)
         db.commit()
 
 
@@ -33,7 +33,7 @@ def entry(project_id: uuid.UUID) -> int:
     """Clone the project's workflow and close the job, 0 meaning it is settled."""
     with new_session() as db:
         if db.get(Project, project_id) is None:
-            jobs.mark_done(db, "clone", project_id)
+            queue.mark_done(db, "clone", project_id)
             db.commit()
             return 0
     attempts = open_attempts("clone", project_id)
@@ -54,6 +54,6 @@ def entry(project_id: uuid.UUID) -> int:
         _fail(project_id, sanitize_error(exc))
         return 0
     with new_session() as db:
-        jobs.mark_done(db, "clone", project_id)
+        queue.mark_done(db, "clone", project_id)
         db.commit()
     return 0

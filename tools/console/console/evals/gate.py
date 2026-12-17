@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 from pydantic import BaseModel, Field
 
 if TYPE_CHECKING:
-    from console.batches import TrialRow
+    from console.evals.records import TrialRow
 
 _UNCOUNTED = ("infra", "sim-error")
 

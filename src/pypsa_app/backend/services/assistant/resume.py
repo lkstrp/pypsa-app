@@ -26,9 +26,9 @@ if TYPE_CHECKING:
 
     from pypsa_app.backend.schemas.agent import MonitorOutcomeStatus
 
-from pypsa_app.backend import jobs
 from pypsa_app.backend.database import new_session
 from pypsa_app.backend.errors import ConflictError, DomainError
+from pypsa_app.backend.jobs import queue
 from pypsa_app.backend.models import (
     AgentMessage,
     AgentMonitor,
@@ -225,7 +225,7 @@ def deliver(session_id: uuid.UUID) -> Delivery:
     with new_session() as db:
 
         def close(*, monitors_dropped: bool = False) -> Delivery:
-            jobs.mark_done(db, "delivery", session_id)
+            queue.mark_done(db, "delivery", session_id)
             db.commit()
             return Delivery([], monitors_dropped)
 
@@ -275,7 +275,7 @@ def deliver(session_id: uuid.UUID) -> Delivery:
         parts: list[dict[str, Any]] = [{"type": "text", "text": "\n\n".join(notes)}]
         parts += [_ref_part(monitor) for monitor in won_settled]
         event_row.parts = {"version": 1, "parts": parts}
-        jobs.mark_done(db, "delivery", session_id)
+        queue.mark_done(db, "delivery", session_id)
         db.commit()
         return Delivery([event_row.id, reply_id])
 

@@ -12,6 +12,7 @@ from tests.structure.walker import (
     imports_of,
     parse,
     py_files,
+    resolve,
     where,
 )
 
@@ -40,6 +41,15 @@ def test_bindings_resolve_aliases_and_from_imports(tmp_path: Path) -> None:
         )
     )
     assert bindings(tree) == {"c": "a.b", "x": "x", "b": "a.b"}
+
+
+def test_resolve_maps_a_dotted_name_through_its_import() -> None:
+    bound = {"th": "threading", "Thread": "threading.Thread"}
+    assert resolve("th.Thread", bound) == "threading.Thread"
+    assert resolve("Thread", bound) == "threading.Thread"
+    assert resolve("local.Thread", bound) is None
+    assert resolve(None, bound) is None
+    assert resolve("", bound) is None
 
 
 def test_calls_named_matches_attribute_and_bare_calls(tmp_path: Path) -> None:

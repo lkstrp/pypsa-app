@@ -1,13 +1,12 @@
 """Grade an interview against its persona's `expect` block. Pure.
 
-`observe` reads the evidence the interview saved from the app's API;
+`observe` reads the evidence the interview fetched from the app's API;
 `grade` compares it with the expectations and says pass, fail, skipped
 (unreachable under `--until bundle`) or unknown (no data to tell).
 """
 
 from __future__ import annotations
 
-import json
 import re
 from typing import TYPE_CHECKING, Literal
 
@@ -16,11 +15,9 @@ from pydantic import BaseModel, Field
 from console.evals.outcome import ExpectationResult
 
 if TYPE_CHECKING:
-    from pathlib import Path
-
     from console.evals.fidelity import Fidelity
     from console.evals.interview import Until
-    from console.evals.outcome import Outcome
+    from console.evals.outcome import Evidence, Outcome
     from console.evals.personas import Expect
 
 Stage = Literal["scoping", "bundle", "run", "results"]
@@ -53,26 +50,8 @@ def _stage(outcome: Outcome) -> Stage:
     return "bundle" if outcome.bundle_produced else "scoping"
 
 
-def _load(path: Path) -> dict[str, object]:
-    data = json.loads(path.read_text())
-    return data if isinstance(data, dict) else {}
-
-
-def _kinds(interview_dir: Path, report: str) -> list[str]:
-    kinds: set[str] = set()
-    for meta_path in interview_dir.glob("figures/*/meta.json"):
-        meta = _load(meta_path)
-        kinds.update(
-            str(meta[key]) for key in ("kind", "form") if isinstance(meta.get(key), str)
-        )
-    for digest_path in interview_dir.glob("figures/*/digest.json"):
-        series = _load(digest_path).get("series")
-        if isinstance(series, list):
-            kinds.update(
-                str(entry["type"])
-                for entry in series
-                if isinstance(entry, dict) and entry.get("type")
-            )
+def _kinds(evidence: Evidence, report: str) -> list[str]:
+    kinds = {chart.kind for chart in evidence.charts}
     for attrs in _CHART_DIRECTIVE.findall(report):
         match = _KIND_ATTR.search(attrs)
         if match:
@@ -81,17 +60,15 @@ def _kinds(interview_dir: Path, report: str) -> list[str]:
 
 
 def observe(
-    outcome: Outcome, interview_dir: Path, fidelity: Fidelity | None
+    outcome: Outcome, evidence: Evidence, fidelity: Fidelity | None
 ) -> Observed:
-    """Read the evidence the interview fetched from the API."""
-    report_path = interview_dir / "project_report.md"
-    report = report_path.read_text() if report_path.is_file() else ""
+    """What the interview's evidence shows."""
+    report = evidence.report or ""
     return Observed(
         stage=_stage(outcome),
         report=bool(report.strip()),
-        chart_kinds=_kinds(interview_dir, report),
-        charts=len(_CHART_DIRECTIVE.findall(report))
-        + len(list(interview_dir.glob("figures/*/meta.json"))),
+        chart_kinds=_kinds(evidence, report),
+        charts=len(_CHART_DIRECTIVE.findall(report)) + len(evidence.charts),
         bundle_verdict=outcome.runs[-1].verdict if outcome.runs else None,
         run_submitted=bool(outcome.runs) or outcome.run_dispatched,
         hidden_asked=(None if fidelity is None else fidelity.hidden.count("asked")),

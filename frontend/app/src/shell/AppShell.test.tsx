@@ -1,7 +1,4 @@
-/**
- * The shell header breadcrumbs. The root crumb derives from the pathname and
- * the active project's name is the one trailing crumb.
- */
+/** The shell frame: the rail or mobile menu, the title bar and the routed page. */
 import { screen } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { Route, Routes } from "react-router"
@@ -14,79 +11,13 @@ import {
 } from "@/test/query-harness"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { useLayoutStore } from "@/workspace"
+import { useDialogStore } from "@/stores/dialogs"
 import { useShellStore } from "./store"
-import { AppShell, ShellBreadcrumbs } from "./AppShell"
+import { AppShell } from "./AppShell"
 
 beforeEach(() => {
   useLayoutStore.setState({ activeProjectId: null })
   useShellStore.setState(useShellStore.getInitialState())
-})
-
-const PROJECT = { ...BASE_PROJECT, id: "A", name: "Acme" }
-
-function renderCrumbs(path: string, stub = stubFetch()) {
-  return renderApp(<ShellBreadcrumbs />, { route: path, stub })
-}
-
-describe("ShellBreadcrumbs", () => {
-  it("renders the root crumb from the first pathname segment", () => {
-    renderCrumbs("/projects/p1")
-    const root = screen.getByRole("link", { name: "Projects" })
-    expect(root).toHaveAttribute("href", "/projects")
-  })
-
-  it("falls back to Home for unknown sections", () => {
-    renderCrumbs("/whatever")
-    expect(screen.getByRole("link", { name: "Home" })).toHaveAttribute("href", "/")
-  })
-
-  it("renders no breadcrumb root for the withdrawn /reports route", () => {
-    renderCrumbs("/reports")
-    expect(screen.queryByRole("link", { name: "Reports" })).not.toBeInTheDocument()
-    expect(screen.getByRole("link", { name: "Home" })).toHaveAttribute("href", "/")
-  })
-
-  it("renders no breadcrumb root for the withdrawn /workspace route", () => {
-    renderCrumbs("/workspace")
-    expect(screen.queryByRole("link", { name: "Workspace" })).not.toBeInTheDocument()
-    expect(screen.getByRole("link", { name: "Home" })).toHaveAttribute("href", "/")
-  })
-
-  it("shows the project name as the current page once it resolves, absent before", async () => {
-    useLayoutStore.setState({ activeProjectId: "A" })
-    const http = stubFetch()
-    http.route("/api/v1/projects/A", PROJECT)
-    renderCrumbs("/projects/A", http)
-    expect(screen.queryByText("Acme")).not.toBeInTheDocument()
-    const page = await screen.findByText("Acme")
-    expect(page).toHaveAttribute("aria-current", "page")
-    expect(page.closest("a")).toBeNull()
-  })
-
-  it("lets the nav and list shrink below their content width", () => {
-    renderCrumbs("/projects/p1")
-    const nav = screen.getByRole("navigation", { name: "breadcrumb" })
-    expect(nav.className).toContain("min-w-0")
-    expect(nav.className).toContain("flex-1")
-    const list = nav.querySelector("ol")
-    expect(list?.className).toContain("min-w-0")
-  })
-
-  it("lets the project crumb shrink and truncate while the root keeps its width", async () => {
-    useLayoutStore.setState({ activeProjectId: "A" })
-    const http = stubFetch()
-    http.route("/api/v1/projects/A", {
-      ...PROJECT,
-      name: "A very long project name that would overflow",
-    })
-    renderCrumbs("/projects/A", http)
-    const item = (await screen.findByText(/very long project name/)).closest("li")
-    expect(item?.className).toContain("min-w-0")
-    expect(item?.className).not.toContain("grow")
-    expect(screen.getByRole("link", { name: "Projects" }).closest("li")?.className).toContain(
-      "shrink-0",
-    )
-  })
 })
 
 describe("AppShell chat toggle", () => {
@@ -107,6 +38,19 @@ describe("AppShell chat toggle", () => {
     )
   }
 
+  const renderGlobal = () => {
+    const stub = stubFetch()
+    stub.route("/api/v1/projects/", { data: [], meta: { ...LIST_META, count: 0, total: 0 } })
+    return renderApp(
+      <Routes>
+        <Route element={<AppShell />}>
+          <Route path="admin" element={null} />
+        </Route>
+      </Routes>,
+      { route: "/admin", stub },
+    )
+  }
+
   it("shows no chat toggle on a project route whose workspace never mounted (404)", () => {
     useLayoutStore.setState({ activeProjectId: null })
     renderShell()
@@ -119,41 +63,44 @@ describe("AppShell chat toggle", () => {
     expect(await screen.findByPlaceholderText(/search commands/i)).toBeInTheDocument()
   })
 
-  it('names the sidebar trigger "Toggle sidebar"', () => {
+  it("shows the rail beside the page and no sidebar", () => {
     renderShell()
-    expect(screen.getByRole("button", { name: "Toggle sidebar" })).toBeInTheDocument()
+    expect(screen.getByRole("navigation", { name: "Rail" })).toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: "Toggle sidebar" })).not.toBeInTheDocument()
+    expect(document.querySelector('[data-slot="sidebar"]')).toBeNull()
   })
 
-  it("drives the sidebar from desktopExpanded", () => {
-    useShellStore.setState({ desktopExpanded: false })
+  it("shows the title bar with the project switcher on a desktop workspace, and no chat toggle", async () => {
+    useLayoutStore.setState({ activeProjectId: "p1" })
     renderShell()
-    expect(document.querySelector('[data-slot="sidebar"]')).toHaveAttribute(
-      "data-state",
-      "collapsed",
-    )
+    expect(await screen.findByRole("button", { name: "Switch project" })).toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: /chat/i })).not.toBeInTheDocument()
   })
 
-  it("renders the header row with breadcrumbs outside a workspace", () => {
+  it("names a global page in the title bar", () => {
+    renderGlobal()
+    expect(screen.getByRole("heading", { name: "Admin" })).toBeInTheDocument()
+  })
+
+  it("closes an open flyout on a global page", () => {
+    useShellStore.setState({ flyout: "library" })
+    useLayoutStore.setState({ activeProjectId: null })
     const stub = stubFetch()
-    stub.route("/api/v1/projects/", {
-      data: [BASE_PROJECT],
-      meta: { ...LIST_META, count: 1, total: 1 },
-    })
+    stub.route("/api/v1/projects/", { data: [], meta: { ...LIST_META, count: 0, total: 0 } })
     renderApp(
       <Routes>
         <Route element={<AppShell />}>
-          <Route path="networks" element={null} />
+          <Route path="projects" element={null} />
         </Route>
       </Routes>,
-      { route: "/networks", stub },
+      { route: "/projects", stub },
     )
-    expect(screen.getByRole("navigation", { name: "breadcrumb" })).toBeInTheDocument()
+    expect(useShellStore.getState().flyout).toBeNull()
   })
 
-  it("renders no header row on a desktop workspace", () => {
+  it("renders no stage/assistant toggle on a desktop workspace", () => {
     useLayoutStore.setState({ activeProjectId: "p1" })
     renderShell()
-    expect(screen.queryByRole("navigation", { name: "breadcrumb" })).not.toBeInTheDocument()
     expect(
       screen.queryByRole("button", { name: /show (assistant|stage)/i }),
     ).not.toBeInTheDocument()
@@ -168,11 +115,27 @@ describe("AppShell chat toggle", () => {
       window.innerWidth = width
     })
 
-    it("keeps the header row with breadcrumbs and the assistant toggle on a workspace", () => {
+    it("keeps the assistant toggle in the title bar on a workspace", () => {
       useLayoutStore.setState({ activeProjectId: "p1" })
       renderShell()
-      expect(screen.getByRole("navigation", { name: "breadcrumb" })).toBeInTheDocument()
       expect(screen.getByRole("button", { name: "Show assistant" })).toBeInTheDocument()
+    })
+
+    it("reaches the project switcher and Project settings beside the menu button", async () => {
+      useLayoutStore.setState({ activeProjectId: "p1" })
+      useDialogStore.setState({ open: null })
+      renderShell()
+      expect(screen.getByRole("button", { name: "Menu" })).toBeInTheDocument()
+
+      await userEvent.click(await screen.findByRole("button", { name: "Switch project" }))
+      await userEvent.click(await screen.findByRole("button", { name: "Project settings" }))
+      expect(useDialogStore.getState().open).toEqual({ kind: "edit-project", projectId: "p1" })
+    })
+
+    it("swaps the rail for the menu button", () => {
+      renderShell()
+      expect(screen.queryByRole("navigation", { name: "Rail" })).not.toBeInTheDocument()
+      expect(screen.getByRole("button", { name: "Menu" })).toBeInTheDocument()
     })
   })
 })

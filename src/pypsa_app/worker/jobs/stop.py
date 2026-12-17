@@ -13,8 +13,8 @@ import asyncio
 import logging
 from typing import TYPE_CHECKING
 
-from pypsa_app.backend import jobs
 from pypsa_app.backend.database import new_session
+from pypsa_app.backend.jobs import queue
 from pypsa_app.backend.models import Run
 from pypsa_app.backend.services.runs.budget import SoftWarning
 from pypsa_app.worker.jobs.run import (
@@ -60,7 +60,7 @@ async def _attempt(spec: RunSpec) -> bool:
                 # Ahead of closing the job, so a failed enforcement is retried.
                 await _enforce_wallet(db, run, SoftWarning())
             if done:
-                jobs.mark_done(db, "stop", spec.run_id)
+                queue.mark_done(db, "stop", spec.run_id)
                 db.commit()
     finally:
         await backend.stop()
@@ -69,9 +69,9 @@ async def _attempt(spec: RunSpec) -> bool:
 
 def _close(run_id: uuid.UUID) -> int:
     with new_session() as db:
-        jobs.mark_done(db, "stop", run_id)
+        queue.mark_done(db, "stop", run_id)
         db.commit()
-    return jobs.Outcome.SETTLED
+    return queue.Outcome.SETTLED
 
 
 def _outcome(run_id: uuid.UUID) -> int:
@@ -88,7 +88,7 @@ def _outcome(run_id: uuid.UUID) -> int:
             extra={"run_id": str(run_id)},
         )
         return _close(run_id)
-    return jobs.Outcome.SETTLED if stopped else jobs.Outcome.FAILED
+    return queue.Outcome.SETTLED if stopped else queue.Outcome.FAILED
 
 
 def entry(run_id: uuid.UUID) -> int:
@@ -101,4 +101,4 @@ def entry(run_id: uuid.UUID) -> int:
             "Stopping the run's job failed, the worker retries after its backoff",
             extra={"run_id": str(run_id)},
         )
-        return jobs.Outcome.FAILED
+        return queue.Outcome.FAILED

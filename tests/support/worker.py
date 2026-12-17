@@ -7,8 +7,8 @@ import contextlib
 from dataclasses import replace
 from typing import TYPE_CHECKING
 
-from pypsa_app.backend import jobs_nudge
-from pypsa_app.backend.jobs_nudge import MemoryJobNudge
+from pypsa_app.backend.jobs import nudge
+from pypsa_app.backend.jobs.nudge import MemoryJobNudge
 from pypsa_app.worker.jobs import Runtime, runners
 from pypsa_app.worker.loop import Worker
 from pypsa_app.worker.timing import REAL, Timing
@@ -17,7 +17,7 @@ from tests.support.waiting import async_wait_for
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Mapping
 
-    from pypsa_app.backend.inloop import InLoopRunner
+    from pypsa_app.backend.jobs.inloop import InLoopRunner
     from pypsa_app.backend.services.assistant.session_log import SessionLog
     from pypsa_app.backend.settings import JobKind
     from runner.calls.runtime import CallSurface
@@ -81,10 +81,10 @@ async def serving_worker(
 
 async def worker_idle(timeout: float = 5.0) -> None:  # noqa: ASYNC109 poll deadline
     """Wait until a worker finished its pass and parked on the in-memory nudge."""
-    nudge = jobs_nudge.current()
-    assert isinstance(nudge, MemoryJobNudge)
+    job_nudge = nudge.current()
+    assert isinstance(job_nudge, MemoryJobNudge)
     await async_wait_for(
-        lambda: True if nudge._waiter is not None else None,
+        lambda: True if job_nudge._waiter is not None else None,
         timeout=timeout,
         interval=0.01,
         message="the worker never parked on the nudge",

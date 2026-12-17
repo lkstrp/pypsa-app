@@ -9,7 +9,7 @@ and a runner that raises leaves its job row to the reaper.
 A renewal that returns None means the job is done (the child is left to exit), the
 lease lapsed on a row still this instance's (re-acquired), or another instance
 re-claimed it (child terminated). A child that exits with its job open is settled by
-its exit code (``jobs.Outcome``): failed, or any code but the others, frees the claim
+its exit code (``queue.Outcome``): failed, or any code but the others, frees the claim
 and holds the job back by its backoff, snooze holds it one lease length and gives the
 attempt back, settled releases the lease. A failed spawn leaves the lease to expire.
 
@@ -32,11 +32,12 @@ from dataclasses import dataclass
 from functools import partial
 from typing import TYPE_CHECKING, Literal, Protocol, cast
 
-from pypsa_app.backend import jobs, jobs_nudge
 from pypsa_app.backend.database import new_session
-from pypsa_app.backend.inloop import InLoopRunner, JobSignals
-from pypsa_app.backend.jobs import claim_job
-from pypsa_app.backend.liveness import current_instance_id
+from pypsa_app.backend.jobs import queue
+from pypsa_app.backend.jobs.inloop import InLoopRunner, JobSignals
+from pypsa_app.backend.jobs.liveness import current_instance_id
+from pypsa_app.backend.jobs.nudge import current as current_nudge
+from pypsa_app.backend.jobs.queue import claim_job
 from pypsa_app.backend.models import Job
 from pypsa_app.backend.process.command import spawn_service
 from pypsa_app.worker.jobs import CARRIER, INLOOP_KINDS
@@ -53,7 +54,7 @@ if TYPE_CHECKING:
     import uuid
     from datetime import timedelta
 
-    from pypsa_app.backend.jobs_nudge import JobNudge
+    from pypsa_app.backend.jobs.nudge import JobNudge
     from pypsa_app.backend.services.assistant.session_log import SessionLog
     from pypsa_app.backend.settings import Capacity, JobKind
 
@@ -151,7 +152,7 @@ class Worker:
         self._claim_interval = claim_interval
         self._timing = timing
         self._phases = phases
-        self._nudge = nudge or jobs_nudge.current()
+        self._nudge = nudge or current_nudge()
         self._held: dict[uuid.UUID, _Held | _TaskHeld] = {}
         self._stopping = asyncio.Event()
         self._background: set[asyncio.Task[object]] = set()
@@ -307,36 +308,36 @@ class Worker:
     @staticmethod
     def _release(job_ids: list[uuid.UUID], *, handover: bool = False) -> int:
         with new_session() as db:
-            return jobs.release(db, job_ids, current_instance_id(), handover=handover)
+            return queue.release(db, job_ids, current_instance_id(), handover=handover)
 
     @staticmethod
     def _step_aside(job_id: uuid.UUID, *, snooze: bool) -> bool:
         with new_session() as db:
-            apply = jobs.snooze if snooze else jobs.fail
+            apply = queue.snooze if snooze else queue.fail
             return apply(db, job_id, current_instance_id())
 
     @staticmethod
     def _renew(job_id: uuid.UUID, lease: timedelta) -> bool | None:
         with new_session() as db:
-            return jobs.renew(db, job_id, current_instance_id(), lease)
+            return queue.renew(db, job_id, current_instance_id(), lease)
 
     @staticmethod
     def _reclaim(job_id: uuid.UUID, lease: timedelta) -> bool:
         with new_session() as db:
-            return jobs.reclaim(db, job_id, current_instance_id(), lease)
+            return queue.reclaim(db, job_id, current_instance_id(), lease)
 
     @staticmethod
     def _holds_open(held: _Held | _TaskHeld) -> bool:
         """Whether the job row is still open and ours."""
         with new_session() as db:
-            job = jobs.open_job(db, held.kind, held.ref_id)
+            job = queue.open_job(db, held.kind, held.ref_id)
             return job is not None and job.claimed_by == current_instance_id()
 
     @staticmethod
     def _open_job(held: _Held | _TaskHeld) -> Job | None:
         """The open job row, detached, or None when the job is done."""
         with new_session() as db:
-            job = jobs.open_job(db, held.kind, held.ref_id)
+            job = queue.open_job(db, held.kind, held.ref_id)
             if job is not None:
                 db.expunge(job)
             return job
@@ -356,7 +357,7 @@ class Worker:
 
     async def _renew_state(self, held: _Held | _TaskHeld) -> LeaseState:
         """Renew the lease; a lapsed own lease is re-acquired."""
-        lease = jobs.LEASE[held.kind]
+        lease = queue.LEASE[held.kind]
         cancel = await asyncio.to_thread(self._renew, held.job_id, lease)
         if cancel is not None:
             return "cancel" if cancel else "ok"
@@ -467,14 +468,14 @@ class Worker:
                             "exit_code": code,
                         },
                     )
-                    if code == jobs.Outcome.SETTLED:
+                    if code == queue.Outcome.SETTLED:
                         await asyncio.to_thread(self._release, [held.job_id])
                     else:
                         await asyncio.to_thread(
                             partial(
                                 self._step_aside,
                                 held.job_id,
-                                snooze=code == jobs.Outcome.SNOOZE,
+                                snooze=code == queue.Outcome.SNOOZE,
                             )
                         )
             except Exception:

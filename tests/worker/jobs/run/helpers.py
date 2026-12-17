@@ -5,8 +5,8 @@ from __future__ import annotations
 import uuid
 from typing import TYPE_CHECKING
 
-from pypsa_app.backend import jobs
 from pypsa_app.backend.database import new_session
+from pypsa_app.backend.jobs import queue
 from pypsa_app.backend.models import (
     BackendType,
     ComputeBackendRow,
@@ -69,7 +69,7 @@ def _queued_run(
         **kwargs,
     )
     db.add(run)
-    jobs.enqueue(db, "run", run.id, group_key=f"project:{project.id}")
+    queue.enqueue(db, "run", run.id, group_key=f"project:{project.id}")
     db.commit()
     return run
 
@@ -137,7 +137,7 @@ def _row_at_proposal(run_id: uuid.UUID, seen: list[dict[str, object]]) -> None:
             {
                 "status": row.status,
                 "completed_at": row.completed_at,
-                "job_open": jobs.open_job(peek, "run", run_id) is not None,
+                "job_open": queue.open_job(peek, "run", run_id) is not None,
             }
         )
 
@@ -155,7 +155,7 @@ def _running_run(
         **kwargs,
     )
     db.add(run)
-    jobs.enqueue(db, "run", run.id, group_key=f"project:{project.id}")
+    queue.enqueue(db, "run", run.id, group_key=f"project:{project.id}")
     db.commit()
     return run
 

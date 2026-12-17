@@ -10,7 +10,7 @@ from uuid import UUID
 
 from sqlalchemy.exc import IntegrityError
 
-from pypsa_app.backend import jobs
+from pypsa_app.backend.jobs import queue
 from pypsa_app.backend.models import SourceOrigin, VerdictKind
 from pypsa_app.backend.schemas.network import NetworkEntry, ProjectNetworkListResponse
 from pypsa_app.backend.services.networks.verdicts import db_clock, read_verdicts
@@ -289,9 +289,9 @@ def scan(db: Session, project: Project, *, live: bool) -> NetworkListing:
 
 def enqueue_reconcile(db: Session, project_id: UUID) -> bool:
     """Open a `reconcile` job unless one is open, true when it did. Commits."""
-    if jobs.open_job(db, "reconcile", project_id) is not None:
+    if queue.open_job(db, "reconcile", project_id) is not None:
         return False
-    jobs.enqueue(db, "reconcile", project_id, group_key=None)
+    queue.enqueue(db, "reconcile", project_id, group_key=None)
     try:
         db.commit()
     except IntegrityError:

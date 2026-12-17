@@ -1,39 +1,29 @@
 from collections.abc import Mapping
 
-from contextgraph import Fields, Interactive, Next, Spawn
+from _conditions import MAX_ATTEMPTS, specs_settled, specs_unsettled
 
-REQUIRED = ("horizon", "region", "scenario")
-MAX_ATTEMPTS = 2
+from contextgraph import Facts, Fields, Interactive, Next, Spawn
 
 
 class Resubmit(Fields):
     prior_run_id: str | None = None
 
 
-def specs_settled(scope: Mapping[str, object]) -> bool:
-    specs = scope.get("specs")
-    return isinstance(specs, dict) and all(key in specs for key in REQUIRED)
-
-
-def specs_unsettled(scope: Mapping[str, object]) -> bool:
-    return not specs_settled(scope)
-
-
-def has_verdict(scope: Mapping[str, object]) -> bool:
+def has_verdict(scope: Mapping[str, object], facts: Facts) -> bool:
     return scope.get("verdict") is not None
 
 
-def has_bundle(scope: Mapping[str, object]) -> bool:
-    return scope.get("bundle_hash") is not None
+def has_bundle(scope: Mapping[str, object], facts: Facts) -> bool:
+    return facts["bundle_hash"] is not None
 
 
-def submit_ready(scope: Mapping[str, object]) -> bool:
+def submit_ready(scope: Mapping[str, object], facts: Facts) -> bool:
     attempts = scope.get("attempts", 0)
     return (
-        specs_settled(scope)
-        and has_bundle(scope)
-        and scope.get("review_hash") == scope.get("bundle_hash")
-        and scope.get("review_passed") is True
+        specs_settled(scope, facts)
+        and scope.get("review_hash") == facts["bundle_hash"]
+        and scope.get("review_findings") == 0
+        and scope.get("submit_answer") == "submit"
         and isinstance(attempts, int)
         and attempts < MAX_ATTEMPTS
     )
@@ -48,26 +38,42 @@ def check_study(run_id: str) -> None: ...
 def drop_spec(key: str) -> None: ...
 
 
+def ask_submit(answer: str) -> str:
+    """Ask the user to Submit or Not yet, and write the answer into `submit_answer`."""
+    return answer
+
+
 node = Interactive(
     id="bundle",
     accepts=Resubmit,
-    reads=("specs",),
+    facts=("bundle_hash",),
+    reads=("specs", "review_hash", "review_findings"),
     writes=(
         "specs",
-        "bundle_hash",
-        "review_hash",
-        "review_passed",
+        "attempts",
+        "submit_answer",
         "verdict",
         "run_id",
-        "attempts",
+        "review_hash",
+        "review_findings",
     ),
-    tools=(write_bundle, check_study, drop_spec),
+    tools=(write_bundle, check_study, drop_spec, ask_submit),
     next=(
         Next("scoping", when=specs_unsettled),
         Next("findings", when=has_verdict),
     ),
     spawn=(
-        Spawn("bundle_review", blocking=True, when=has_bundle),
-        Spawn("study_run", blocking=True, when=submit_ready),
+        Spawn(
+            "bundle_review",
+            blocking=True,
+            when=has_bundle,
+            into={"bundle_hash": "review_hash", "blocking_findings": "review_findings"},
+        ),
+        Spawn(
+            "study_run",
+            blocking=True,
+            when=submit_ready,
+            into={"run_id": "run_id", "verdict": "verdict"},
+        ),
     ),
 )

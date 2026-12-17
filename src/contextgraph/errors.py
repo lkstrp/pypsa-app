@@ -17,6 +17,7 @@ class Rule(StrEnum):
     BLOCKING_SPAWN = "blocking-spawn"
     SCOPE_KEY = "scope-key"
     PROSE_FILE = "prose-file"
+    REPORT_MAPPING = "report-mapping"
 
 
 class Violation(BaseModel):
@@ -60,6 +61,8 @@ class Refusal(StrEnum):
     NOT_WAITING = "not-waiting"
     NOT_WAITING_FOR_EVENT = "not-waiting-for-event"
     NON_FINITE = "non-finite"
+    FACT_UNDECLARED = "fact-undeclared"
+    NO_FACT_PROVIDER = "no-fact-provider"
 
 
 class Refused(Exception):  # noqa: N818 - the name is part of the interface

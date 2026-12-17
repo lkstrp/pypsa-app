@@ -12,7 +12,7 @@ FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "contextgraph"
 
 MAIN = ("chat", "scoping", "bundle", "findings")
 SUBAGENTS = ("bundle_review", "diagnosis")
-JOBS = ("study_run", "adhoc_run", "workflow_clone")
+JOBS = ("study_run", "adhoc_run", "workflow_clone", "close")
 
 
 @pytest.fixture(scope="module")
@@ -24,8 +24,34 @@ def test_the_graph_has_every_node(today: Graph) -> None:
     assert today.ids == {*MAIN, *SUBAGENTS, *JOBS}
 
 
-def test_entries_are_free_chat_and_scoping(today: Graph) -> None:
-    assert today.entries == ("chat", "scoping")
+def test_chat_is_the_only_entry(today: Graph) -> None:
+    assert today.entries == ("chat",)
+
+
+def test_the_shared_helper_module_is_not_a_node(today: Graph) -> None:
+    assert "_conditions" not in today.ids
+
+
+def test_the_edges(today: Graph) -> None:
+    def edges(node_id: str) -> dict[str, tuple[str, ...]]:
+        return {
+            "next": tuple(e.target for e in today.next_edges(node_id)),
+            "spawn": tuple(e.target for e in today.spawn_edges(node_id)),
+        }
+
+    assert edges("chat") == {
+        "next": ("chat",),
+        "spawn": ("scoping", "adhoc_run", "workflow_clone", "diagnosis"),
+    }
+    assert edges("scoping") == {"next": ("bundle",), "spawn": ("workflow_clone",)}
+    assert edges("bundle") == {
+        "next": ("scoping", "findings"),
+        "spawn": ("bundle_review", "study_run"),
+    }
+    assert edges("findings") == {
+        "next": ("bundle", "close"),
+        "spawn": ("diagnosis",),
+    }
 
 
 def test_node_kinds(today: Graph) -> None:

@@ -16,12 +16,12 @@ from pydantic_ai.models.test import TestModel
 from pydantic_ai.usage import RunUsage
 from sqlalchemy import select
 
-from pypsa_app.backend import jobs
 from pypsa_app.backend.agent import model as model_module
 from pypsa_app.backend.agent import primary
 from pypsa_app.backend.agent.deps import Exec, TurnDeps
 from pypsa_app.backend.agent.loop import turn_deps, turn_events
 from pypsa_app.backend.database import new_session
+from pypsa_app.backend.jobs import queue
 from pypsa_app.backend.models import (
     DEFAULT_SESSION_NAME,
     AgentMessage,
@@ -347,7 +347,7 @@ def enqueue_turn(
 ) -> AgentMessage:
     """`queue_turn`, plus the open `turn` job a worker claims it through."""
     reply = queue_turn(db, session, prompt)
-    jobs.enqueue(db, "turn", reply.id, group_key=f"session:{session.id}")
+    queue.enqueue(db, "turn", reply.id, group_key=f"session:{session.id}")
     db.commit()
     return reply
 

@@ -16,11 +16,11 @@ from pydantic_core import to_jsonable_python
 from sqlalchemy import inspect
 from sqlalchemy.orm import Session
 
-from pypsa_app.backend import jobs_nudge
 from pypsa_app.backend import settings as settings_module
 from pypsa_app.backend.database import new_session
 from pypsa_app.backend.errors import UnprocessableError
-from pypsa_app.backend.jobs_nudge import JobNudge
+from pypsa_app.backend.jobs import nudge
+from pypsa_app.backend.jobs.nudge import JobNudge
 from pypsa_app.backend.models import RuntimeSetting
 from pypsa_app.backend.services.access import audit
 from pypsa_app.backend.services.llm import catalogue
@@ -217,7 +217,7 @@ def unset(db: Session, name: str, *, actor: str) -> WriteReport:
 
 def _publish_change() -> None:
     """Nudge the other processes to reload, over the jobs nudge transport."""
-    jobs_nudge.current().publish_settings()
+    nudge.current().publish_settings()
 
 
 def _reload_fresh() -> None:

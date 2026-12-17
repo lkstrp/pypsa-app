@@ -13,10 +13,10 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 import pypsa_app.backend.settings as settings_module
-from pypsa_app.backend import jobs
 from pypsa_app.backend.database import new_session
 from pypsa_app.backend.errors import NotFoundError, UnavailableError
-from pypsa_app.backend.jobs import claim_job
+from pypsa_app.backend.jobs import queue
+from pypsa_app.backend.jobs.queue import claim_job
 from pypsa_app.backend.models import (
     BackendType,
     BoardEntry,
@@ -57,7 +57,7 @@ def _local_run(db: Session, status: RunStatus = RunStatus.RUNNING) -> Run:
         status=status,
     )
     db.add(run)
-    jobs.enqueue(db, "run", run.id, group_key=f"project:{project.id}")
+    queue.enqueue(db, "run", run.id, group_key=f"project:{project.id}")
     db.commit()
     db.refresh(run)
     return run
@@ -103,7 +103,7 @@ async def test_cancel_running_settles_the_row_and_stops_the_job_only(
     await control.stop_job(run.id)
 
     assert fake.cancelled == [str(run.id)]
-    assert jobs.open_job(db, "run", run.id) is None
+    assert queue.open_job(db, "run", run.id) is None
 
 
 def test_cancel_queued_leaves_started_at_null(
@@ -233,11 +233,11 @@ async def test_delete_run_keeps_the_row_when_the_backend_delete_fails(
     run.callback_url = "https://example.invalid/hook"
     db.commit()
     run_id = run.id
-    queue = TaskQueue()
+    tasks = TaskQueue()
 
     with pytest.raises(UnavailableError):
         await control.delete_run(
-            db, editor_access(run.project), run, add_task=queue.add_task
+            db, editor_access(run.project), run, add_task=tasks.add_task
         )
 
     assert _load(run_id).status == RunStatus.CANCELLED
@@ -247,9 +247,9 @@ async def test_delete_run_keeps_the_row_when_the_backend_delete_fails(
 
     fake.error = None
     await control.delete_run(
-        db, editor_access(run.project), run, add_task=queue.add_task
+        db, editor_access(run.project), run, add_task=tasks.add_task
     )
-    await queue.run()
+    await tasks.run()
 
     assert fake.deleted == [str(run_id)]
     assert db.get(Run, run_id) is None
@@ -293,7 +293,7 @@ async def test_delete_run_settles_an_active_run_cancelled_and_closes_its_job(
     )
 
     assert db.get(Run, run_id) is None
-    assert jobs.open_job(db, "run", run_id) is None
+    assert queue.open_job(db, "run", run_id) is None
 
 
 async def test_release_run_settles_an_active_run_and_leaves_the_row(
@@ -320,12 +320,12 @@ async def test_delete_run_sends_the_cancelled_callback_of_an_active_run(
     run.callback_url = "https://example.invalid/hook"
     db.commit()
     run_id = run.id
-    queue = TaskQueue()
+    tasks = TaskQueue()
 
     await control.delete_run(
-        db, editor_access(run.project), run, add_task=queue.add_task
+        db, editor_access(run.project), run, add_task=tasks.add_task
     )
-    await queue.run()
+    await tasks.run()
 
     assert [pending.payload for pending in recorder.sent] == [
         {"run_id": str(run_id), "status": "CANCELLED"}
@@ -338,7 +338,7 @@ async def test_release_run_leaves_a_terminal_run_as_it_was(
     install_fake_backend(FakeComputeBackend())
     run = _local_run(db, RunStatus.FAILED)
     run.status_reason = "boom"
-    assert jobs.mark_done(db, "run", run.id)
+    assert queue.mark_done(db, "run", run.id)
     db.commit()
 
     await control.release_run(db, run, add_task=lambda *_a, **_k: None)
@@ -374,14 +374,14 @@ async def test_delete_of_a_terminal_run_sends_no_callback(
     recorder = record_callbacks()
     run = _local_run(db, RunStatus.COMPLETED)
     run.callback_url = "https://example.invalid/hook"
-    assert jobs.mark_done(db, "run", run.id)
+    assert queue.mark_done(db, "run", run.id)
     db.commit()
-    queue = TaskQueue()
+    tasks = TaskQueue()
 
     await control.delete_run(
-        db, editor_access(run.project), run, add_task=queue.add_task
+        db, editor_access(run.project), run, add_task=tasks.add_task
     )
-    await queue.run()
+    await tasks.run()
 
     assert recorder.sent == []
 
@@ -399,12 +399,12 @@ async def test_delete_that_loses_the_settle_race_sends_no_callback(
         assert row is not None
         row.status = RunStatus.FAILED
         other.commit()
-    queue = TaskQueue()
+    tasks = TaskQueue()
 
     await control.delete_run(
-        db, editor_access(run.project), run, add_task=queue.add_task
+        db, editor_access(run.project), run, add_task=tasks.add_task
     )
-    await queue.run()
+    await tasks.run()
 
     assert recorder.sent == []
 
@@ -473,7 +473,7 @@ def test_cancel_of_an_unclaimed_queued_run_settles_it_and_schedules_the_stop(
 
     assert response.message == "Run cancelled"
     assert _load(run.id).status == RunStatus.CANCELLED
-    assert jobs.open_job(db, "run", run.id) is None
+    assert queue.open_job(db, "run", run.id) is None
     assert [task[0] for task in scheduled] == [
         control.stop_job,
         control.send_pending,
@@ -501,7 +501,7 @@ def test_cancel_of_a_held_run_only_flags_the_job(
     assert scheduled == []
     assert fake.cancelled == []
     assert _load(run.id).status == RunStatus.RUNNING
-    job = jobs.open_job(db, "run", run.id)
+    job = queue.open_job(db, "run", run.id)
     assert job is not None
     assert job.cancel_requested is True
     outcome = control.cancel_run(db, editor_access(run.project), run)
@@ -514,7 +514,7 @@ def test_cancel_of_a_run_with_an_expired_lease_settles_it(
     install_fake_backend(FakeComputeBackend())
     run = _local_run(db)
     _hold(db, run)
-    job = jobs.open_job(db, "run", run.id)
+    job = queue.open_job(db, "run", run.id)
     assert job is not None
     job.lease_until = job.created_at
     db.commit()
@@ -531,7 +531,7 @@ def test_cancel_of_a_terminal_run_is_a_no_op(
 ) -> None:
     fake = install_fake_backend(FakeComputeBackend())
     run = _local_run(db, RunStatus.COMPLETED)
-    assert jobs.mark_done(db, "run", run.id)
+    assert queue.mark_done(db, "run", run.id)
     db.commit()
     scheduled: list[tuple[object, ...]] = []
 

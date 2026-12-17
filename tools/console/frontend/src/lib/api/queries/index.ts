@@ -6,6 +6,6 @@
 export * from "./keys"
 export * from "./session"
 export * from "./sessions"
-export * from "./triggers"
+export * from "./schedules"
 export * from "./inbox"
 export * from "./batches"

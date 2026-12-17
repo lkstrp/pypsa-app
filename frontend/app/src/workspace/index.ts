@@ -32,7 +32,6 @@ export type {
   ExplorerList,
   ExplorerRowSpec,
   FieldDef,
-  LinkRef,
   RowMenuItem,
   ScratchDef,
   SectionDef,
@@ -78,18 +77,31 @@ export {
   useTabEntry,
   useTabField,
 } from "./hooks"
-export { FocusedTabProvider, TabProvider } from "./TabProvider"
+export { TabProvider } from "./TabProvider"
 export {
   LAYOUT_STORAGE_KEY,
   activeSlice,
+  canRedo,
+  canUndo,
   descOf,
   focusedPane,
   focusedRef,
   isStageEmpty,
   refOf,
   useLayoutStore,
+  useRecentSurfaces,
 } from "./layout/store"
-export { Stage } from "./stage"
+export {
+  ENTRY_DRAG,
+  Stage,
+  beginPicking,
+  stageDropOp,
+  useEntryDrag,
+  usePickingLit,
+  type DragSource,
+  type DropOp,
+  type DropTarget,
+} from "./stage"
 export { clearDirty, isDirtyKey, markDirty, removeProject } from "./close"
 export { UrlSync } from "./UrlSync"
 export { TabPage } from "./TabPage"
