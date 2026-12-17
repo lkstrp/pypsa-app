@@ -543,7 +543,7 @@ def test_the_redirect_refuses_a_bad_at(local) -> None:
 
 
 async def _mint(db, project, now, path="a.txt", as_="download"):
-    auth = Authorized(model=project, user=None, access=None)  # type: ignore[arg-type]
+    auth = Authorized(model=project, user=None, access=None)
     return await mint_url(db, auth, path, at="", as_=as_, origin=ORIGIN, now=now)
 
 

@@ -44,7 +44,7 @@ def mint(
 ) -> str:
     claims = Claims(
         ref_for(path, digest=digest),
-        as_,  # type: ignore[arg-type]
+        as_,
         name or path.name,
         exp or int(time.time()) + 300,
     )

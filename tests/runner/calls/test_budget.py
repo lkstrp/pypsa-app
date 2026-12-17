@@ -45,7 +45,7 @@ def _call(job: str = "tool", timeout: int = 60, output_cap: int = 5000) -> Call:
         cwd=Path("/tmp"),
         timeout=timeout,
         output_cap=output_cap,
-        job=job,  # type: ignore[arg-type]
+        job=job,
     )
 
 
@@ -132,8 +132,8 @@ async def test_for_turn_surfaces_count_independently() -> None:
     assert a is not surface
     assert isinstance(a.executor, BudgetedExecutor)
     for s in (a, b):
-        await _drain(s.executor, _call())  # type: ignore[arg-type]
-        await _drain(s.executor, _call())  # type: ignore[arg-type]
+        await _drain(s.executor, _call())
+        await _drain(s.executor, _call())
     assert len(inner.calls) == 4
 
 

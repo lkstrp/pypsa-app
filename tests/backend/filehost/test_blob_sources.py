@@ -75,7 +75,7 @@ def publish(bucket: Bucket, data: bytes, *, as_digest: str | None = None) -> str
 def url(digest: str, size: int, as_: str = "download") -> str:
     claims = Claims(
         BlobSource(digest, size),
-        as_,  # type: ignore[arg-type]
+        as_,
         "blob.bin",
         int(time.time()) + 300,
     )
@@ -167,7 +167,7 @@ def test_busy_claim_streams_without_a_tier_write(
         assert r.content == DATA
         assert not tiered.holds(DIGEST)
     finally:
-        holder.close()  # type: ignore[union-attr]
+        holder.close()
 
 
 def test_chunked_blob_is_assembled(tiered: TieredStore, bucket: Bucket) -> None:

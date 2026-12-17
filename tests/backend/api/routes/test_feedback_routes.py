@@ -220,6 +220,19 @@ def test_bearer_is_sent_when_configured(
     assert second.headers["authorization"] == "Bearer receiver-token"
 
 
+def test_otlp_bearer_is_not_sent_to_the_sink(
+    client: TestClient,
+    stub_sink: StubSink,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv(
+        "OTEL_EXPORTER_OTLP_HEADERS", "Authorization=Bearer%20collector-secret"
+    )
+    client.post(PATH, json=REPORT)
+
+    assert "authorization" not in stub_sink.requests[0].headers
+
+
 def test_console_429_passes_through_with_retry_after(
     client: TestClient,
     stub_sink: StubSink,

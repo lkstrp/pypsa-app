@@ -151,14 +151,20 @@ def _symlink_stamped(target: Path, link: Path) -> None:
     os.utime(link, None, follow_symlinks=False)
 
 
+def _token(settings: StorageProviderSettingsBase | None) -> str | None:
+    """The run bearer token of the plugin's own settings, None without any."""
+    return settings.token if isinstance(settings, StorageProviderSettings) else None
+
+
 class StorageProvider(StorageProviderBase):
     """Claims `pypsa-app:///<key><ext>` queries, served from the local tier."""
 
     def __post_init__(self) -> None:
-        if not self.settings or not self.settings.root:
+        settings = self.settings
+        if not isinstance(settings, StorageProviderSettings) or not settings.root:
             msg = "the pypsa-app storage plugin needs --storage-pypsa-app-root"
             raise ValueError(msg)
-        self.root = Path(self.settings.root)
+        self.root = Path(settings.root)
         # The first link attempt is the per-run probe, a failure ends link mode.
         self.copy_mode = False
         self.client: StoreClient | None = None
@@ -170,7 +176,7 @@ class StorageProvider(StorageProviderBase):
         if not host or self.offline:
             return None
         if self.client is None or self.client.host != host:
-            token = self.settings.token if self.settings else None
+            token = _token(self.settings)
             self.client = StoreClient(host, token)
         return self.client
 
@@ -294,7 +300,7 @@ class StorageProvider(StorageProviderBase):
 class StorageObject(StorageObjectRead, StorageObjectWrite):
     """One cache entry, `index/<key><ext>` of the local tier."""
 
-    provider: StorageProvider
+    provider: StorageProvider  # ty: ignore[incompatible-mutable-override]
 
     def _name(self) -> str:
         return urlparse(self.query).path.removeprefix("/")
@@ -409,7 +415,7 @@ class StorageObject(StorageObjectRead, StorageObjectWrite):
     def _publish(self) -> None:
         """Upload the blobs of the stored entry and write its remote pointer."""
         provider = self.provider
-        token = provider.settings.token if provider.settings else None
+        token = _token(provider.settings)
         client = provider.online_client(self._host())
         if client is None or not token:
             return

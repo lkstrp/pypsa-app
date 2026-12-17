@@ -57,7 +57,7 @@ class EnvRig:
         pixi = write_fake_pixi(
             self.tmp,
             argv_log=self.argv_log,
-            **kwargs,  # type: ignore[arg-type]
+            **kwargs,
         )
         dest = self.remote_root / ".pixi" / "bin"
         dest.mkdir(parents=True, exist_ok=True)

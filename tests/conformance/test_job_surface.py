@@ -135,7 +135,7 @@ def make_rig(
         elif kind == "slurm":
             pixi_dir = tmp_path / "remote" / ".pixi" / "bin"
             pixi_dir.mkdir(parents=True)
-            write_fake_pixi(pixi_dir, lines=LINES, **pixi_kwargs)  # type: ignore[arg-type]
+            write_fake_pixi(pixi_dir, lines=LINES, **pixi_kwargs)
             slurm, spec = build_slurm_transport(tmp_path, monkeypatch)
             _seed_mirror(workdir, tmp_path / "remote")
             from runner import SlurmSpec, build_job_surface
@@ -154,7 +154,7 @@ def make_rig(
         else:
             pixi_dir = tmp_path / "pixi_home"
             pixi_dir.mkdir()
-            pixi = write_fake_pixi(pixi_dir, lines=LINES, **pixi_kwargs)  # type: ignore[arg-type]
+            pixi = write_fake_pixi(pixi_dir, lines=LINES, **pixi_kwargs)
             config = RunnerConfig(
                 local_runtime="unsafe-process",
                 pixi_path=str(pixi),

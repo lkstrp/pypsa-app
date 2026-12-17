@@ -59,6 +59,7 @@ __all__ = [
     "CostTreemapChart",
     "CostTreemapQuery",
     "DispatchChart",
+    "DispatchForm",
     "DispatchQuery",
     "Encoding",
     "FormRule",
@@ -79,6 +80,7 @@ __all__ = [
     "SankeyQuery",
     "Sector",
     "StatisticsChart",
+    "StatisticsForm",
     "TableChart",
     "TableData",
     "TreeData",
@@ -193,6 +195,12 @@ class SankeyQuery(BaseModel):
     )
 
 
+StatisticsForm = Literal[
+    "bar", "stacked_bar", "line", "area", "duration_curve", "heatmap"
+]
+DispatchForm = Literal["storage", "generator"]
+
+
 class FormRule(BaseModel, frozen=True):
     """One drawable form: what it is, whether it needs a time axis and facets."""
 
@@ -271,9 +279,7 @@ class StatisticsChart(Presentation):
     }
 
     source: Literal["statistics"]
-    form: Literal["bar", "stacked_bar", "line", "area", "duration_curve", "heatmap"] = (
-        "bar"
-    )
+    form: StatisticsForm = "bar"
     query: StatisticsParams
     networks: list[str] = Field(min_length=1, max_length=MAX_NETWORKS)
     facet: str | None = Field(
@@ -486,7 +492,7 @@ class DispatchChart(Presentation):
     }
 
     source: Literal["dispatch"]
-    form: Literal["storage", "generator"] = "storage"
+    form: DispatchForm = "storage"
     query: DispatchQuery
     networks: list[str] = Field(min_length=1, max_length=1)
 

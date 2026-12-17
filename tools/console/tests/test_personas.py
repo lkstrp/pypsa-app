@@ -153,11 +153,9 @@ def test_pick_unknown_only_or_kind_raises_naming_it() -> None:
 def test_load_personas_from_a_directory_defaults_kind_from_the_filename(
     tmp_path: pytest.TempPathFactory,
 ) -> None:
-    root = tmp_path  # type: ignore[assignment]
-    (root / "app.yaml").write_text(  # type: ignore[operator]
-        "- slug: hello\n  situation: s\n  opener: o\n"
-    )
-    [persona] = load_personas(root)  # type: ignore[arg-type]
+    root = tmp_path
+    (root / "app.yaml").write_text("- slug: hello\n  situation: s\n  opener: o\n")
+    [persona] = load_personas(root)
     assert persona.kind == "app"
     assert persona.name == "app-hello"
 

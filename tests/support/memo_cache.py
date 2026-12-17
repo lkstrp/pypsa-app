@@ -27,7 +27,7 @@ class MemoCache:
 def installed_memo_cache() -> Iterator[MemoCache]:
     """Install a fresh `MemoCache` as the cache service, reset it on exit."""
     memo = MemoCache()
-    cache_module.service.install(memo)  # type: ignore[arg-type]
+    cache_module.service.install(memo)
     try:
         yield memo
     finally:

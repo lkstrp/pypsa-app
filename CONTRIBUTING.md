@@ -8,7 +8,7 @@ and the frontend, so you can edit and look at the result right away.
 Before you push, run `make check`. It runs lint, type checks, the backend and
 frontend unit suites and the compose check, while CI adds the integration, e2e
 and KVM suites described in [docs/dev/testing.md](docs/dev/testing.md). Install the git hooks once with
-`pre-commit install`, and run `pre-commit run --all-files` to apply them to the
+`prek install`, and run `prek run --all-files` to apply them to the
 whole tree. Commit subjects follow Conventional Commits, for example
 `fix(runs): keep the workdir on cancel`.
 

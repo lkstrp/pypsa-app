@@ -47,7 +47,7 @@ from console.evals.results import cache_stats
 from console.evals.sim import SimUser
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncGenerator, AsyncIterator
+    from collections.abc import AsyncGenerator
 
     from console.config import ConsoleConfig
     from console.store.spans import SpanStore
@@ -113,7 +113,7 @@ def _get_prompt_document(
 
 
 @asynccontextmanager
-async def _proxy_errors() -> AsyncIterator[None]:
+async def _proxy_errors() -> AsyncGenerator[None]:
     """Map a proxied app call's failure to the matching HTTPException.
 
     `AppError` becomes an `HTTPException` with the same status and detail;
