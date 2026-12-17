@@ -499,6 +499,7 @@
          "chart-ref": "#/components/schemas/ChartRefPart",
          "clone-ref": "#/components/schemas/CloneRefPart",
          "compaction": "#/components/schemas/CompactionPart",
+         "layout": "#/components/schemas/LayoutPart",
          "report-ref": "#/components/schemas/ReportRefPart",
          "run-ref": "#/components/schemas/RunRefPart",
          "text": "#/components/schemas/TextPart",
@@ -533,6 +534,9 @@
         },
         {
          "$ref": "#/components/schemas/CompactionPart"
+        },
+        {
+         "$ref": "#/components/schemas/LayoutPart"
         },
         {
          "$ref": "#/components/schemas/AskPart"
@@ -5836,6 +5840,200 @@
      }
     ]
    },
+   "LayoutAdd": {
+    "description": "A surface the turn opened in a new pane beside or below an anchor.",
+    "properties": {
+     "anchor": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/StageSurface"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "edge": {
+      "enum": [
+       "right",
+       "bottom"
+      ],
+      "title": "Edge",
+      "type": "string"
+     },
+     "surface": {
+      "$ref": "#/components/schemas/StageSurface"
+     }
+    },
+    "required": [
+     "surface",
+     "edge"
+    ],
+    "title": "LayoutAdd",
+    "type": "object"
+   },
+   "LayoutChild": {
+    "properties": {
+     "node": {
+      "discriminator": {
+       "mapping": {
+        "pane": "#/components/schemas/LayoutPane",
+        "split": "#/components/schemas/LayoutSplit"
+       },
+       "propertyName": "type"
+      },
+      "oneOf": [
+       {
+        "$ref": "#/components/schemas/LayoutPane"
+       },
+       {
+        "$ref": "#/components/schemas/LayoutSplit"
+       }
+      ],
+      "title": "Node"
+     },
+     "size": {
+      "maximum": 100.0,
+      "minimum": 1.0,
+      "title": "Size",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "node",
+     "size"
+    ],
+    "title": "LayoutChild",
+    "type": "object"
+   },
+   "LayoutPane": {
+    "properties": {
+     "active": {
+      "minimum": 0.0,
+      "title": "Active",
+      "type": "integer"
+     },
+     "continues": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/StageSurface"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "tabs": {
+      "items": {
+       "$ref": "#/components/schemas/StageSurface"
+      },
+      "minItems": 1,
+      "title": "Tabs",
+      "type": "array"
+     },
+     "type": {
+      "const": "pane",
+      "title": "Type",
+      "type": "string"
+     }
+    },
+    "required": [
+     "type",
+     "tabs",
+     "active"
+    ],
+    "title": "LayoutPane",
+    "type": "object"
+   },
+   "LayoutPart": {
+    "description": "The stage the assistant wants. `adds` is set while the turn only opened\npanes, so the browser can apply them without touching the user's layout.",
+    "properties": {
+     "adds": {
+      "anyOf": [
+       {
+        "items": {
+         "$ref": "#/components/schemas/LayoutAdd"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Adds"
+     },
+     "layout": {
+      "discriminator": {
+       "mapping": {
+        "pane": "#/components/schemas/LayoutPane",
+        "split": "#/components/schemas/LayoutSplit"
+       },
+       "propertyName": "type"
+      },
+      "oneOf": [
+       {
+        "$ref": "#/components/schemas/LayoutPane"
+       },
+       {
+        "$ref": "#/components/schemas/LayoutSplit"
+       }
+      ],
+      "title": "Layout"
+     },
+     "lines": {
+      "items": {
+       "type": "string"
+      },
+      "title": "Lines",
+      "type": "array"
+     },
+     "type": {
+      "const": "layout",
+      "title": "Type",
+      "type": "string"
+     }
+    },
+    "required": [
+     "type",
+     "layout",
+     "lines"
+    ],
+    "title": "LayoutPart",
+    "type": "object"
+   },
+   "LayoutSplit": {
+    "properties": {
+     "children": {
+      "items": {
+       "$ref": "#/components/schemas/LayoutChild"
+      },
+      "maxItems": 4,
+      "minItems": 2,
+      "title": "Children",
+      "type": "array"
+     },
+     "dir": {
+      "enum": [
+       "h",
+       "v"
+      ],
+      "title": "Dir",
+      "type": "string"
+     },
+     "type": {
+      "const": "split",
+      "title": "Type",
+      "type": "string"
+     }
+    },
+    "required": [
+     "type",
+     "dir",
+     "children"
+    ],
+    "title": "LayoutSplit",
+    "type": "object"
+   },
    "LineRole": {
     "enum": [
      "river",
@@ -7142,25 +7340,49 @@
     "type": "object"
    },
    "MessageContext": {
-    "description": "What the user had on screen when sending a message.",
+    "description": "The stage the user had on screen when sending a message.",
     "properties": {
+     "arrange": {
+      "default": true,
+      "title": "Arrange",
+      "type": "boolean"
+     },
      "focused": {
       "anyOf": [
        {
-        "$ref": "#/components/schemas/TabRef"
+        "minimum": 1.0,
+        "type": "integer"
        },
        {
         "type": "null"
        }
-      ]
+      ],
+      "title": "Focused"
      },
-     "open": {
-      "items": {
-       "$ref": "#/components/schemas/TabRef"
-      },
-      "maxItems": 50,
-      "title": "Open",
-      "type": "array"
+     "stage": {
+      "anyOf": [
+       {
+        "discriminator": {
+         "mapping": {
+          "pane": "#/components/schemas/StagePane",
+          "split": "#/components/schemas/StageSplit"
+         },
+         "propertyName": "type"
+        },
+        "oneOf": [
+         {
+          "$ref": "#/components/schemas/StagePane"
+         },
+         {
+          "$ref": "#/components/schemas/StageSplit"
+         }
+        ]
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Stage"
      }
     },
     "title": "MessageContext",
@@ -7999,6 +8221,7 @@
         "chart-ref": "#/components/schemas/ChartRefPart",
         "clone-ref": "#/components/schemas/CloneRefPart",
         "compaction": "#/components/schemas/CompactionPart",
+        "layout": "#/components/schemas/LayoutPart",
         "report-ref": "#/components/schemas/ReportRefPart",
         "run-ref": "#/components/schemas/RunRefPart",
         "text": "#/components/schemas/TextPart",
@@ -8033,6 +8256,9 @@
        },
        {
         "$ref": "#/components/schemas/CompactionPart"
+       },
+       {
+        "$ref": "#/components/schemas/LayoutPart"
        },
        {
         "$ref": "#/components/schemas/AskPart"
@@ -12025,6 +12251,153 @@
     "title": "SourceValuesResponse",
     "type": "object"
    },
+   "StageChild": {
+    "properties": {
+     "node": {
+      "discriminator": {
+       "mapping": {
+        "pane": "#/components/schemas/StagePane",
+        "split": "#/components/schemas/StageSplit"
+       },
+       "propertyName": "type"
+      },
+      "oneOf": [
+       {
+        "$ref": "#/components/schemas/StagePane"
+       },
+       {
+        "$ref": "#/components/schemas/StageSplit"
+       }
+      ],
+      "title": "Node"
+     },
+     "size": {
+      "maximum": 100.0,
+      "minimum": 1.0,
+      "title": "Size",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "node",
+     "size"
+    ],
+    "title": "StageChild",
+    "type": "object"
+   },
+   "StagePane": {
+    "properties": {
+     "active": {
+      "minimum": 0.0,
+      "title": "Active",
+      "type": "integer"
+     },
+     "tabs": {
+      "items": {
+       "$ref": "#/components/schemas/StageTab"
+      },
+      "maxItems": 50,
+      "minItems": 1,
+      "title": "Tabs",
+      "type": "array"
+     },
+     "type": {
+      "const": "pane",
+      "title": "Type",
+      "type": "string"
+     }
+    },
+    "required": [
+     "type",
+     "tabs",
+     "active"
+    ],
+    "title": "StagePane",
+    "type": "object"
+   },
+   "StageSplit": {
+    "properties": {
+     "children": {
+      "items": {
+       "$ref": "#/components/schemas/StageChild"
+      },
+      "maxItems": 4,
+      "minItems": 2,
+      "title": "Children",
+      "type": "array"
+     },
+     "dir": {
+      "enum": [
+       "h",
+       "v"
+      ],
+      "title": "Dir",
+      "type": "string"
+     },
+     "type": {
+      "const": "split",
+      "title": "Type",
+      "type": "string"
+     }
+    },
+    "required": [
+     "type",
+     "dir",
+     "children"
+    ],
+    "title": "StageSplit",
+    "type": "object"
+   },
+   "StageSurface": {
+    "properties": {
+     "id": {
+      "maxLength": 1024,
+      "title": "Id",
+      "type": "string"
+     },
+     "kind": {
+      "pattern": "^[a-z][a-z-]{0,31}$",
+      "title": "Kind",
+      "type": "string"
+     }
+    },
+    "required": [
+     "kind",
+     "id"
+    ],
+    "title": "StageSurface",
+    "type": "object"
+   },
+   "StageTab": {
+    "properties": {
+     "by_assistant": {
+      "default": false,
+      "title": "By Assistant",
+      "type": "boolean"
+     },
+     "id": {
+      "maxLength": 1024,
+      "title": "Id",
+      "type": "string"
+     },
+     "kind": {
+      "pattern": "^[a-z][a-z-]{0,31}$",
+      "title": "Kind",
+      "type": "string"
+     },
+     "pinned": {
+      "default": false,
+      "title": "Pinned",
+      "type": "boolean"
+     }
+    },
+    "required": [
+     "kind",
+     "id"
+    ],
+    "title": "StageTab",
+    "type": "object"
+   },
    "StatisticsChart": {
     "additionalProperties": false,
     "description": "Any statistic, drawn as one of six cartesian forms over up to eight networks.",
@@ -12523,31 +12896,6 @@
      "value"
     ],
     "title": "StyleLine",
-    "type": "object"
-   },
-   "TabRef": {
-    "properties": {
-     "id": {
-      "maxLength": 1024,
-      "title": "Id",
-      "type": "string"
-     },
-     "kind": {
-      "enum": [
-       "network",
-       "report",
-       "run",
-       "inputs"
-      ],
-      "title": "Kind",
-      "type": "string"
-     }
-    },
-    "required": [
-     "kind",
-     "id"
-    ],
-    "title": "TabRef",
     "type": "object"
    },
    "TableChart": {

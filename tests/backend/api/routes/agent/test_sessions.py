@@ -931,55 +931,86 @@ def _add_report(db: Session, project: Project, name: str, slug: str) -> Report:
     return report
 
 
+def _pane(*tabs: dict, active: int = 0) -> dict:
+    return {"type": "pane", "tabs": list(tabs), "active": active}
+
+
+def _split(*panes: dict, dir_: str = "h") -> dict:
+    return {
+        "type": "split",
+        "dir": dir_,
+        "children": [{"node": p, "size": 100 // len(panes)} for p in panes],
+    }
+
+
 def test_a_message_posted_with_context_stores_it_on_the_prompt_row(
     agent_client, db: Session
 ) -> None:
     project = _add_project(db, _caller(db))
     session_id = _create_session(agent_client, str(project.id))
     context = {
-        "focused": {"kind": "report", "id": str(uuid.uuid4())},
-        "open": [{"kind": "network", "id": "results/base.nc"}],
+        "stage": _pane({"kind": "network", "id": "results/base.nc"}),
+        "focused": 1,
+        "arrange": True,
     }
     message_id = _post_with_context(agent_client, session_id, context)
 
     db.expire_all()
     reply = db.get(AgentMessage, message_id)
     prompt = db.get(AgentMessage, reply.prompt_id)
-    assert prompt.context == context
+    assert prompt.context["stage"]["tabs"][0]["id"] == "results/base.nc"
+    assert prompt.context["focused"] == 1
 
 
-async def test_the_turn_names_the_focused_report_and_lists_open_tabs(
+async def test_the_turn_renders_the_stage_with_positions_and_every_kind(
     agent_client, db: Session
 ) -> None:
     project = _add_project(db, _caller(db))
     focused = _add_report(db, project, "Scenario notes", "scenario-notes")
-    other = _add_report(db, project, "Costs", "costs")
     session_id = _create_session(agent_client, str(project.id))
     message_id = _post_with_context(
         agent_client,
         session_id,
         {
-            "focused": {"kind": "report", "id": str(focused.id)},
-            "open": [
-                {"kind": "report", "id": str(focused.id)},
-                {"kind": "report", "id": str(other.id)},
-                {"kind": "network", "id": "results/base.nc"},
-                {"kind": "network", "id": "results/base.nc"},
-            ],
+            "stage": _split(
+                _pane({"kind": "map", "id": "main"}, {"kind": "library", "id": "l"}),
+                _split(
+                    _pane({"kind": "report", "id": str(focused.id)}),
+                    _pane(
+                        {"kind": "activity", "id": "feed"},
+                        {"kind": "home", "id": "start"},
+                        {"kind": "network", "id": "results/base.nc"},
+                    ),
+                    dir_="v",
+                ),
+            ),
+            "focused": 2,
         },
     )
 
     turn = _turn_for(db, message_id)
     assert turn.view.focused_report_id == focused.id
-    assert turn.view.line == (
-        "On screen: focused report Scenario notes (scenario-notes); "
-        "also open: report Costs (costs), network results/base.nc."
-    )
+    assert turn.view.focused_pane == 2
     text = await instructions_text(turn_deps(turn, None))
-    assert turn.view.line in text
+    for expected in (
+        "pane 1 (left, 50%):",
+        "pane 2 (top right, 50%), last used:",
+        "pane 3 (bottom right, 50%):",
+        'report "Scenario notes", address report:scenario-notes (shown)',
+        "map:main",
+        "library:l",
+        "activity:feed",
+        "home:start",
+        "network:results/base.nc",
+    ):
+        assert expected in text
+    deps = turn_deps(turn, None)
+    assert deps.stage == turn.view.stage
+    assert deps.focused_pane == 2
+    assert deps.arrange is True
 
 
-async def test_a_focused_report_of_another_project_is_dropped(
+async def test_a_report_of_another_project_is_dropped(
     agent_client, db: Session
 ) -> None:
     caller = _caller(db)
@@ -989,16 +1020,15 @@ async def test_a_focused_report_of_another_project_is_dropped(
     message_id = _post_with_context(
         agent_client,
         session_id,
-        {"focused": {"kind": "report", "id": str(foreign.id)}, "open": []},
+        {"stage": _pane({"kind": "report", "id": str(foreign.id)}), "focused": 1},
     )
 
     turn = _turn_for(db, message_id)
     assert turn.view.focused_report_id is None
-    assert turn.view.line is None
     assert "Elsewhere" not in await instructions_text(turn_deps(turn, None))
 
 
-async def test_a_message_without_context_renders_no_line(
+async def test_a_message_without_context_renders_no_stage_block(
     agent_client, db: Session
 ) -> None:
     project = _add_project(db, _caller(db))
@@ -1007,21 +1037,32 @@ async def test_a_message_without_context_renders_no_line(
 
     turn = _turn_for(db, message_id)
     assert turn.view.line is None
-    assert "On screen" not in await instructions_text(turn_deps(turn, None))
+    assert turn.view.arrange is False
+    assert "The user's stage" not in await instructions_text(turn_deps(turn, None))
 
 
-def test_a_report_tab_with_a_malformed_id_is_rejected(
-    agent_client, db: Session
-) -> None:
+def _tab(i: int) -> dict:
+    return {"kind": "map", "id": str(i)}
+
+
+@pytest.mark.parametrize(
+    "stage",
+    [
+        _split(*[_pane(_tab(i)) for i in range(5)]),
+        _split(
+            _pane(*[_tab(i) for i in range(26)]), _pane(*[_tab(i) for i in range(25)])
+        ),
+        _pane({"kind": "report", "id": "not-a-uuid"}),
+    ],
+    ids=["five panes", "fifty-one tabs", "report id not a uuid"],
+)
+def test_an_invalid_stage_is_rejected(agent_client, db: Session, stage: dict) -> None:
     project = _add_project(db, _caller(db))
     session_id = _create_session(agent_client, str(project.id))
 
     r = agent_client.post(
         f"{AGENT_PREFIX}/sessions/{session_id}/messages",
-        json={
-            "content": "hello",
-            "context": {"focused": {"kind": "report", "id": "not-a-uuid"}},
-        },
+        json={"content": "hello", "context": {"stage": stage}},
     )
 
     assert r.status_code == 422

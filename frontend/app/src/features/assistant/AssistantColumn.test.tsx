@@ -10,7 +10,8 @@ import { Route, Routes } from "react-router"
 import { beforeEach, afterEach, describe, expect, it, vi } from "vitest"
 import { QueryBoundary } from "@/components/QueryBoundary"
 import { AppDialogs } from "@/shell"
-import { useDialogStore } from "@/stores/dialogs"
+import { openSettings, useDialogStore } from "@/stores/dialogs"
+import { useAssistantPrefs } from "@/workspace"
 import {
   DEFAULT_FRAME,
   focusedRef,
@@ -255,6 +256,36 @@ const openRowMenu = async (name: string) =>
   userEvent.click(await screen.findByRole("button", { name: `Actions for ${name}` }))
 
 describe("AssistantColumn", () => {
+  it("toggles stage arranging from the header, in step with the Settings switch", async () => {
+    useAssistantPrefs.setState({ arrange: true })
+    localStorage.clear()
+    routes({ sessions: [session("s1", "Grid capacity", ALPHA)] })
+    http.route("/api/v1/settings/instance", { categories: [], fields: [] })
+    http.route("/api/v1/settings/agent-models", {
+      error: null,
+      bootstrap_refusal: null,
+      models: [],
+    })
+    renderUi(<AssistantColumn projectId={ALPHA} />)
+    const toggle = await screen.findByRole("button", {
+      name: "Let the assistant arrange the stage",
+    })
+    expect(toggle).toHaveAttribute("aria-pressed", "true")
+    await userEvent.click(toggle)
+    expect(toggle).toHaveAttribute("aria-pressed", "false")
+    expect(useAssistantPrefs.getState().arrange).toBe(false)
+    expect(localStorage.getItem("pypsa-assistant-prefs")).toContain('"arrange":false')
+
+    act(() => openSettings("assistant"))
+    const dialog = await screen.findByRole("dialog", { name: "Settings" })
+    const sw = within(dialog).getByRole("switch", {
+      name: "Let the assistant arrange the stage",
+    })
+    expect(sw).not.toBeChecked()
+    await userEvent.click(sw)
+    expect(toggle).toHaveAttribute("aria-pressed", "true")
+  })
+
   it("throws a failing session view to the boundary with the server's detail, and retry refetches it", async () => {
     routes({ sessions: [session("s1", "Grid capacity", ALPHA)] })
     http.route(viewPath("s1"), { detail: "Session store is down" }, 500)
@@ -340,7 +371,7 @@ describe("AssistantColumn", () => {
         )?.body,
       ).toEqual({
         content: "Into the new one",
-        context: { focused: null, open: [] },
+        context: { focused: null, stage: null, arrange: true },
       }),
     )
     expect(
@@ -760,6 +791,13 @@ describe("AssistantColumn", () => {
 
   it("renders the unconfigured gate through Empty for a local-mode user with no sessions, opening Settings", async () => {
     routes({ agent: "unconfigured", modelManagement: "settings_dialog" })
+    // Opening the dialog mounts its panel, which reads these.
+    http.route("/api/v1/settings/instance", { categories: [], fields: [] })
+    http.route("/api/v1/settings/agent-models", {
+      error: null,
+      bootstrap_refusal: null,
+      models: [],
+    })
     renderUi(<AssistantColumn projectId={ALPHA} />)
 
     expect(await screen.findByText("No model connected")).toBeInTheDocument()

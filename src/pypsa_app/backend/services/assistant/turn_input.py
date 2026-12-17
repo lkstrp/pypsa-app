@@ -5,21 +5,22 @@
 
 from __future__ import annotations
 
-import uuid
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from pydantic import TypeAdapter
-from sqlalchemy import select
+from pydantic import TypeAdapter, ValidationError
 
 from knowledge import Knowledge, Policy, registry_root
-from pypsa_app.backend.errors import NotFoundError, UnavailableError
-from pypsa_app.backend.models import AgentMessage, AgentSession, Project, Report
+from pypsa_app.backend.errors import (
+    NotFoundError,
+    UnavailableError,
+    UnprocessableError,
+)
+from pypsa_app.backend.models import AgentMessage, AgentSession, Project
 from pypsa_app.backend.schemas.agent import (
     AgentMessageParts,
     MessageContext,
     MessagePart,
-    TabRef,
 )
 from pypsa_app.backend.schemas.exec import ExecConfig
 from pypsa_app.backend.schemas.turn import (
@@ -36,6 +37,7 @@ from pypsa_app.backend.services.assistant.exec_view import (
 )
 from pypsa_app.backend.services.assistant.history import build_history
 from pypsa_app.backend.services.assistant.resume import monitor_context
+from pypsa_app.backend.services.assistant.stage import TurnView, describe_stage
 from pypsa_app.backend.services.assistant.titles import title_plan
 from pypsa_app.backend.services.assistant.versions import prompt_text
 from pypsa_app.backend.services.llm import (
@@ -50,15 +52,9 @@ from pypsa_app.backend.workdir.paths import has_workflow, project_dir
 from pypsa_app.backend.workflows.profile import knowledge_for, profile_for_project
 
 if TYPE_CHECKING:
+    import uuid
+
     from sqlalchemy.orm import Session
-
-
-@dataclass(frozen=True)
-class TurnView:
-    """What the user had on screen when sending the prompt."""
-
-    focused_report_id: uuid.UUID | None = None
-    line: str | None = None
 
 
 @dataclass(frozen=True)
@@ -106,68 +102,19 @@ def _model_config(model: str | None, db: Session) -> ModelConfig:
     )
 
 
-def _report_id(ref: TabRef) -> uuid.UUID | None:
-    if ref.kind != "report":
-        return None
-    return uuid.UUID(ref.id)
-
-
 def _view(
     db: Session, project_id: uuid.UUID, prompt_row: AgentMessage | None
 ) -> TurnView:
-    """The prompt's stored context as the focused report and the line for the model.
-
-    Report ids resolve against ``project_id`` in one query; an id that is not a
-    report of the project is dropped.
-    """
+    """The prompt's stored context as the turn's view of the stage."""
     if prompt_row is None or not prompt_row.context:
         return TurnView()
-    context = MessageContext.model_validate(prompt_row.context)
-    wanted = {
-        rid
-        for ref in [context.focused, *context.open]
-        if ref and (rid := _report_id(ref))
-    }
-    reports = (
-        {
-            r.id: r
-            for r in db.scalars(
-                select(Report).where(
-                    Report.project_id == project_id, Report.id.in_(wanted)
-                )
-            )
-        }
-        if wanted
-        else {}
-    )
-
-    def describe(ref: TabRef) -> str | None:
-        rid = _report_id(ref)
-        if rid is None:
-            return f"{ref.kind} {ref.id}"
-        report = reports.get(rid)
-        return f"report {report.name} ({report.slug})" if report is not None else None
-
-    focused = describe(context.focused) if context.focused is not None else None
-    focused_report = (
-        _report_id(context.focused) if focused and context.focused is not None else None
-    )
-    also: list[str] = []
-    for ref in context.open:
-        text = describe(ref)
-        if text is not None and text != focused and text not in also:
-            also.append(text)
-    if focused is None and not also:
-        return TurnView()
-    parts = []
-    if focused is not None:
-        parts.append(f"focused {focused}")
-    if also:
-        parts.append(f"also open: {', '.join(also)}")
-    return TurnView(
-        focused_report_id=focused_report,
-        line=f"On screen: {'; '.join(parts)}.",
-    )
+    try:
+        context = MessageContext.model_validate(prompt_row.context)
+    except ValidationError as e:
+        # A prompt saved before the stage context took its current shape.
+        msg = "This prompt's stage context is out of date. Send it again."
+        raise UnprocessableError(msg) from e
+    return describe_stage(db, project_id, context)
 
 
 _HISTORY = TypeAdapter(list[HistoryEntry])

@@ -7,10 +7,15 @@ from typing import Any, get_args
 from pydantic_ai.tools import ToolDefinition, ToolPrepareFunc
 from pydantic_ai.toolsets import FunctionToolset
 
-from pypsa_app.backend.schemas.agent import ChartPart, ChartRefPart, ReportRefPart
+from pypsa_app.backend.schemas.agent import (
+    ChartPart,
+    ChartRefPart,
+    LayoutPart,
+    ReportRefPart,
+)
 from pypsa_app.backend.schemas.session_events import Resource
 
-type Part = type[ChartPart | ChartRefPart | ReportRefPart]
+type Part = type[ChartPart | ChartRefPart | LayoutPart | ReportRefPart]
 
 
 def _kind(model: Part) -> str:
@@ -19,7 +24,7 @@ def _kind(model: Part) -> str:
 
 
 _PARTS: dict[str, Part] = {
-    _kind(m): m for m in (ChartPart, ChartRefPart, ReportRefPart)
+    _kind(m): m for m in (ChartPart, ChartRefPart, LayoutPart, ReportRefPart)
 }
 
 
@@ -38,12 +43,16 @@ def tool[F: Callable[..., Any]](
     part: Part | None = None,
     name: str | None = None,
     prepare: ToolPrepareFunc[Any] | None = None,
+    sequential: bool = False,
 ) -> Callable[[F], F]:
     """Register a function on `toolset`, declaring its effects into tool metadata.
 
     A per-tool `prepare` serves a stage inside a family or a per-turn description;
     family-wide visibility is the family's `available(deps)`. A subagent-only tool may
     gate itself with `prepare` (the bundle reviewer's knowledge reads).
+
+    `sequential` makes the tool a barrier that runs alone, so its result lands
+    after those of the calls before it and before those after it.
     """
 
     def register(fn: F) -> F:
@@ -55,6 +64,7 @@ def tool[F: Callable[..., Any]](
         toolset.add_function(
             fn,
             **kwargs,
+            sequential=sequential,
             metadata={
                 "touches": sorted(touches),
                 "part": None if part is None else _kind(part),

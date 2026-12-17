@@ -1,57 +1,32 @@
-import type { MessageContext, TabRef } from "@/lib/api/types"
-import type { TabDescriptor } from "./kinds"
+import type { MessageContext } from "@/lib/api/types"
+import { useAssistantPrefs } from "./assistant-layout/prefs"
+import { toWireStage } from "./assistant-layout/wire"
 import { listPanes } from "./layout/model"
-import { descOf, focusedRef, useLayoutStore } from "./layout/store"
-
-/** The API accepts at most this many open tabs. */
-const MAX_OPEN = 50
-
-/** The map, library, activity and home tabs name no artifact, so the assistant is not told about them. */
-const refOf = (desc: TabDescriptor): TabRef | null => {
-  switch (desc.kind) {
-    case "map":
-    case "library":
-    case "activity":
-    case "home":
-      return null
-    case "report":
-      return { kind: "report", id: desc.reportId }
-    case "network":
-      return { kind: "network", id: desc.path }
-    case "run":
-      return { kind: "run", id: desc.runId }
-    case "inputs":
-      return { kind: "inputs", id: desc.run }
-  }
-}
+import { descOf, focusedPane, useLayoutStore } from "./layout/store"
 
 /**
- * What the project's workspace shows right now: the focused pane's active
- * tab, and every other tab of the project (panes in layout order, then tab
- * order, deduplicated). Surfaces that do not resolve are left out. Read at
- * send time, so it is not a hook.
+ * What the project's workspace shows right now: the whole layout tree, the
+ * focused pane's 1-based position, and whether the assistant may arrange.
+ * Surfaces that do not resolve are left out. Read at send time, so it is not a hook.
  */
 export function viewContext(projectId: string): MessageContext {
   const state = useLayoutStore.getState()
+  const arrange = useAssistantPrefs.getState().arrange
   const slice = state.projects[projectId]
-  if (!slice) return { focused: null, open: [] }
-  const focusedDesc = (() => {
-    const ref = focusedRef({ projects: state.projects, activeProjectId: projectId })
-    return ref ? descOf(ref, projectId) : null
-  })()
-  const focused = focusedDesc ? refOf(focusedDesc) : null
-  const seen = new Set<string>(focused ? [`${focused.kind}:${focused.id}`] : [])
-  const open: TabRef[] = []
-  for (const pane of listPanes(slice.history.present))
-    for (const tab of pane.tabs) {
-      if (open.length >= MAX_OPEN) return { focused, open }
+  if (!slice) return { stage: null, focused: null, arrange }
+  const focus = focusedPane({ projects: state.projects, activeProjectId: projectId })
+  const { stage, focused } = toWireStage(slice.history.present, projectId, focus?.id)
+  return { stage, focused, arrange }
+}
+
+/** Ids of the project's report tabs in layout order (panes, then tabs). */
+export function openReportIds(projectId: string): string[] {
+  const slice = useLayoutStore.getState().projects[projectId]
+  if (!slice) return []
+  return listPanes(slice.history.present).flatMap((pane) =>
+    pane.tabs.flatMap((tab) => {
       const desc = descOf(tab.ref, projectId)
-      const ref = desc && refOf(desc)
-      if (!ref) continue
-      const key = `${ref.kind}:${ref.id}`
-      if (seen.has(key)) continue
-      seen.add(key)
-      open.push(ref)
-    }
-  return { focused, open }
+      return desc?.kind === "report" ? [desc.reportId] : []
+    }),
+  )
 }

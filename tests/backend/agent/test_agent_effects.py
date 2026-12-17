@@ -81,3 +81,24 @@ def test_the_report_listing_and_creating_tools_declare_their_effects() -> None:
     creating = effects.of(toolset.tools["create_report"].tool_def)
     assert set(creating.touches) == {"reports", "project-contents"}
     assert creating.part is ReportRefPart
+
+
+def test_the_stage_tools_declare_the_layout_part() -> None:
+    from pypsa_app.backend.agent.stage_tools import toolset
+    from pypsa_app.backend.schemas.agent import LayoutPart
+
+    for name in ("show_on_stage", "arrange_stage"):
+        assert effects.of(toolset.tools[name].tool_def) == Effects((), LayoutPart)
+
+
+def test_the_stage_tools_run_as_sequential_barriers() -> None:
+    # Both share one plan and return snapshots of it; parallel calls can deliver
+    # an older snapshot last and overwrite the turn's one layout part.
+    from pypsa_app.backend.agent.stage_tools import toolset
+
+    for name in ("show_on_stage", "arrange_stage"):
+        assert toolset.tools[name].tool_def.sequential
+
+
+def test_tools_are_not_sequential_by_default() -> None:
+    assert not _probe_toolset().tools["probe"].tool_def.sequential
