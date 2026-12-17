@@ -143,7 +143,7 @@ production `compose.yaml` still refuses to start without an operator bucket. The
 
 ## Execution flow
 
-Client → FastAPI → the run job (`worker/jobs/run.py`) → `ComputeBackend`. Every run, local or HPC,
+Client → FastAPI → the run job (`worker/jobs/run/`) → `ComputeBackend`. Every run, local or HPC,
 is one claimed `run` job. The worker spawns a child process (`python -m pypsa_app.worker.child`)
 for it, which loads the run row by id and executes four steps (prepare, launch, monitor,
 finalize) over an async `ComputeBackend` protocol (`services/runs/compute/`) whose vocabulary is

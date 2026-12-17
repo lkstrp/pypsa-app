@@ -24,7 +24,9 @@ from pypsa_app.backend.services.runs.status import (
     REASON_WORKDIR_UNAVAILABLE,
     transition,
 )
+from pypsa_app.worker.jobs import _stopping
 from pypsa_app.worker.jobs import run as run_job
+from pypsa_app.worker.jobs.run import _supervise
 from runner.models import JobStatusResponse
 from tests.support.callbacks import record_callbacks
 from tests.support.fakes.compute import (
@@ -378,7 +380,7 @@ async def test_worker_stopping_mid_monitor_writes_nothing_and_leaves_the_job_liv
 
 
 async def _cancel_with_stop_set() -> None:
-    run_job._gate.stopping = True
+    _stopping._gate.stopping = True
     task = asyncio.current_task()
     assert task is not None
     task.cancel()
@@ -406,7 +408,7 @@ async def test_a_stop_cancel_mid_monitor_becomes_worker_stopping_with_no_epilogu
         await _execute(run)
 
     assert isinstance(info.value.__cause__, asyncio.CancelledError)
-    assert not run_job._gate.stopping
+    assert not _stopping._gate.stopping
     _assert_untouched_after_worker_stopping(
         db, run, fake, sender.sent, RunStatus.RUNNING
     )
@@ -436,7 +438,7 @@ async def test_a_stop_cancel_during_the_epilogue_proposal_becomes_worker_stoppin
     with pytest.raises(run_job.WorkerStopping):
         await _execute(run)
 
-    assert not run_job._gate.stopping
+    assert not _stopping._gate.stopping
     assert fake.cancelled == []
     assert sender.sent == []
     db.expire_all()
@@ -508,7 +510,7 @@ def test_a_workdir_that_cannot_be_restored_fails_the_run_at_entry(
 ) -> None:
     project = _project(db)
     run = _queued_run(db, project, _backend(db))
-    monkeypatch.setattr(run_job, "ensure_current", lambda *_a, **_k: 1 / 0)
+    monkeypatch.setattr(_supervise, "ensure_current", lambda *_a, **_k: 1 / 0)
 
     assert run_job.entry(run.id) == 0
 
