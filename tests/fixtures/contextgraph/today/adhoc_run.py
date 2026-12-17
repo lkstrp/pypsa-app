@@ -13,4 +13,4 @@ class Report(Fields):
 def dispatch_adhoc_run(configfile: str) -> None: ...
 
 
-node = Job(id="adhoc_run", accepts=Accepts, report=Report, tools=(dispatch_adhoc_run,))
+node = Job(id="adhoc_run", accepts=Accepts, report=Report, run=dispatch_adhoc_run)

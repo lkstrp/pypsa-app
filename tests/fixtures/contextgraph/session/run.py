@@ -1,13 +1,13 @@
 from collections.abc import Mapping
 
-from contextgraph import Job, Next, Spawn
+from contextgraph import Facts, Job, Next, Spawn
 
 
-def failed(scope: Mapping[str, object]) -> bool:
+def failed(scope: Mapping[str, object], facts: Facts) -> bool:
     return scope.get("result") == "failed"
 
 
-def ok(scope: Mapping[str, object]) -> bool:
+def ok(scope: Mapping[str, object], facts: Facts) -> bool:
     return scope.get("result") == "ok"
 
 
