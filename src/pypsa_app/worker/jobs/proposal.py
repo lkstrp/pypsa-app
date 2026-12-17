@@ -14,9 +14,9 @@ import asyncio
 import logging
 from typing import TYPE_CHECKING
 
-from pypsa_app.backend import jobs
 from pypsa_app.backend.database import new_session
-from pypsa_app.backend.jobs import TASK_ATTEMPTS_CAP
+from pypsa_app.backend.jobs import queue
+from pypsa_app.backend.jobs.queue import TASK_ATTEMPTS_CAP
 from pypsa_app.backend.models import Run
 from pypsa_app.backend.services.networks.reconcile import settle_run_version
 from pypsa_app.backend.services.study.settle import settle_undelivered
@@ -49,7 +49,7 @@ def _settle(run_id: uuid.UUID) -> int:
     one from starting, so waiting on it would block both.
     """
     if not settle_run_version(run_id, started_only=True):
-        return jobs.Outcome.FAILED
+        return queue.Outcome.FAILED
     return _close(run_id)
 
 
@@ -57,20 +57,20 @@ def _close(run_id: uuid.UUID) -> int:
     """Close the job and queue the study settlement `finalize` left to it."""
     with new_session() as db:
         run = db.get(Run, run_id)
-        jobs.mark_done(db, "proposal", run_id)
+        queue.mark_done(db, "proposal", run_id)
         if run is not None and run.study_id is not None:
-            jobs.enqueue(db, "settle", run_id, group_key=f"run:{run_id}", wake=True)
+            queue.enqueue(db, "settle", run_id, group_key=f"run:{run_id}", wake=True)
         db.commit()
-    return jobs.Outcome.SETTLED
+    return queue.Outcome.SETTLED
 
 
 def _outcome(run_id: uuid.UUID) -> int:
     with new_session() as db:
         run = db.get(Run, run_id)
         if run is None:
-            jobs.mark_done(db, "proposal", run_id)
+            queue.mark_done(db, "proposal", run_id)
             db.commit()
-            return jobs.Outcome.SETTLED
+            return queue.Outcome.SETTLED
         published = run.published
         if published is False:
             if run.backend_id is None or run.project is None:
@@ -83,7 +83,7 @@ def _outcome(run_id: uuid.UUID) -> int:
     if published is False:
         state = asyncio.run(_deliver(run_id, backend_id, workdir))
         if state == "pending":
-            return jobs.Outcome.FAILED
+            return queue.Outcome.FAILED
         if state == "delivered":
             published = True
         else:
@@ -119,4 +119,4 @@ def entry(run_id: uuid.UUID) -> int:
             "Delivering the proposal failed, the worker retries after its backoff",
             extra={"run_id": str(run_id)},
         )
-        return jobs.Outcome.FAILED
+        return queue.Outcome.FAILED

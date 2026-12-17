@@ -2,20 +2,24 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from pathlib import Path
 
-from console.evals.report import BatchManifest, now, write_manifest
+from console.evals.records import start_batch
+from console.evals.report import BatchManifest, now
+from console.store.batches import BatchStore
+from console.store.db import open_db
 
-if TYPE_CHECKING:
-    from pathlib import Path
 
-
-def test_manifest_round_trips(tmp_path: Path) -> None:
+def test_manifest_round_trips_through_the_batch_row() -> None:
     manifest = BatchManifest(
         batch="b",
         started_at=now(),
         kinds=["concept"],
     )
-    write_manifest(tmp_path, manifest)
-    loaded = BatchManifest.model_validate_json((tmp_path / "manifest.json").read_text())
-    assert loaded == manifest
+    db = open_db(Path(":memory:"))
+    store = BatchStore(db)
+    start_batch(store, manifest)
+    row = store.batch_row("b")
+    db.close()
+    assert row is not None
+    assert BatchManifest.model_validate_json(row.manifest) == manifest

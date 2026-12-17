@@ -9,9 +9,13 @@ from collections.abc import AsyncIterator
 import pytest
 from sqlalchemy.orm import Session
 
-from pypsa_app.backend import jobs_nudge
 from pypsa_app.backend.database import new_session
-from pypsa_app.backend.jobs_nudge import JobNudge, MemoryJobNudge, RedisJobNudge
+from pypsa_app.backend.jobs.nudge import (
+    JobNudge,
+    MemoryJobNudge,
+    RedisJobNudge,
+    install,
+)
 from pypsa_app.backend.main import create_app
 from pypsa_app.backend.models import RuntimeSetting
 from pypsa_app.backend.services import runtime_settings
@@ -138,7 +142,7 @@ def test_write_publishes_the_settings_nudge(db: Session) -> None:
             super().publish_settings()
 
     recorder = Recorder()
-    jobs_nudge.install(recorder)
+    install(recorder)
 
     runtime_settings.write(db, {"store.lazy_min_bytes": 55}, actor="t")
 

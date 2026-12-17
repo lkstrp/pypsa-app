@@ -11,12 +11,11 @@ from pydantic_ai.messages import ModelResponse, TextPart
 from pydantic_ai.models.function import FunctionModel
 
 import console.evals.base as base_module
-import console.networks as networks_module
+import console.evals.networks as networks_module
 from console.client import AppClient
-from console.config import BenchConfig
+from console.config import ConsoleConfig
 from console.evals.chat import ChatInterview
 from console.evals.metrics import compute_metrics
-from console.evals.outcome import read_turns, write_turns
 from console.evals.personas import Persona
 from console.evals.sim import SimUser
 from tests.fake_app import FakeApp, FakeTurn, chart_ref_part
@@ -46,7 +45,7 @@ def _persona(**overrides: Any) -> Persona:
     return Persona.model_validate(defaults)
 
 
-def _config(**overrides: Any) -> BenchConfig:
+def _config(**overrides: Any) -> ConsoleConfig:
     defaults: dict[str, Any] = {
         "app_url": "http://test",
         "poll_interval": 0.01,
@@ -56,10 +55,10 @@ def _config(**overrides: Any) -> BenchConfig:
         "token_cap": 1_000_000,
     }
     defaults.update(overrides)
-    return BenchConfig(**defaults)
+    return ConsoleConfig(**defaults)
 
 
-def _scripted_sim(config: BenchConfig, replies: list[str]) -> SimUser:
+def _scripted_sim(config: ConsoleConfig, replies: list[str]) -> SimUser:
     it = iter(replies)
 
     def function(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
@@ -72,7 +71,7 @@ def _interview(
     persona: Persona,
     fake: FakeApp,
     replies: list[str],
-    config: BenchConfig,
+    config: ConsoleConfig,
     *,
     network_root: Path | None = None,
 ) -> ChatInterview:
@@ -319,28 +318,6 @@ async def test_metrics_count_tools_figures_and_must_not_rule_hits() -> None:
     assert metrics.must_not_hits == ["tool:load_skill:study"]
     assert metrics.done is True
     assert metrics.max_turns_hit is False
-
-
-def test_turn_records_round_trip_through_dialog_jsonl(tmp_path: Path) -> None:
-    from console.client import TokenTotals, ToolCall
-    from console.evals.outcome import TurnRecord
-
-    turns = [
-        TurnRecord(
-            index=0,
-            user="hi",
-            text="hello",
-            status="complete",
-            tool_calls=[
-                ToolCall(id="c1", name="plot_network", agent="network_analyst")
-            ],
-            tokens=TokenTotals(input=3, output=4),
-            seconds=1.5,
-        )
-    ]
-    write_turns(tmp_path, turns)
-    assert read_turns(tmp_path) == turns
-    assert read_turns(tmp_path / "missing") == []
 
 
 def _pin_file(root: Path, sha256: str) -> None:

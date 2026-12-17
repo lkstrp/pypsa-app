@@ -10,8 +10,8 @@ from typing import TYPE_CHECKING, Any, Literal, assert_never
 
 from sqlalchemy import select
 
-from pypsa_app.backend import jobs
 from pypsa_app.backend.database import begin_write, new_session
+from pypsa_app.backend.jobs import queue
 from pypsa_app.backend.models import (
     OPEN_STATUSES,
     AgentMessage,
@@ -539,7 +539,7 @@ class TurnSink:
             if row is None or row.status not in OPEN_STATUSES:
                 # Gone or settled elsewhere: the turn is over, its job still closes.
                 db.rollback()
-                jobs.mark_done(db, "turn", self._message_id)
+                queue.mark_done(db, "turn", self._message_id)
                 db.commit()
                 return None
             landed = _Landed()
@@ -554,14 +554,14 @@ class TurnSink:
                 status = FINALS[outcome]
                 if not finalize_row(db, row, status, parts, self._failure):
                     db.rollback()
-                    jobs.mark_done(db, "turn", self._message_id)
+                    queue.mark_done(db, "turn", self._message_id)
                     db.commit()
                     return None
                 if status is MessageStatus.COMPLETE and record_loads(
                     db, row.session_id, _dump(parts)["parts"], row.created_at
                 ):
                     landed.session = True
-                jobs.mark_done(db, "turn", row.id)
+                queue.mark_done(db, "turn", row.id)
             db.commit()
 
             frames: list[WireFrame] = []
@@ -619,5 +619,5 @@ def interrupt_turn(db: Session, message_id: uuid.UUID) -> bool:
     True when this call won the row. Never commits.
     """
     won = settle_message(db, message_id, MessageStatus.INTERRUPTED)
-    jobs.mark_done(db, "turn", message_id)
+    queue.mark_done(db, "turn", message_id)
     return won

@@ -10,6 +10,7 @@ import { useDescriptor, useTabEntry, useTabField } from "@/workspace"
 import { useMapDoc } from "./doc"
 import { AddLayerPicker } from "./AddLayerPicker"
 import { EmptyMap } from "./EmptyMap"
+import { LayersDrawer } from "./LayersDrawer"
 import { LayerSheet } from "./LayerSheet"
 import { LegendCard } from "./LegendCard"
 import { MapStage } from "./MapStage"
@@ -28,7 +29,7 @@ export default function MapTab() {
   const { projectId, mapId } = useDescriptor("map")
   const { error, isPending, refetch } = useMap(mapId, { throwOnError: isNotFound })
   const { spec, editable, update } = useMapDoc(mapId)
-  const { openPicker, sheet, legend, setSheet, setLegend } = useMapUi(mapId)
+  const { openPicker, sheet, drawer, legend, setSheet, setDrawer, setLegend } = useMapUi(mapId)
   const hasLayersView = useHasLayersView(mapId)
   const { paneId: groupId } = useTabEntry()
   useRegisterTabHost(mapId, groupId)
@@ -101,6 +102,15 @@ export default function MapTab() {
   return (
     <PickerHostContext.Provider value={groupId}>
       <div className="@container absolute inset-0 flex">
+        {/* Beside the map from @3xl, narrower it floats over the map's left edge. */}
+        {drawer && (
+          <div
+            data-slot="layers-drawer"
+            className="absolute top-2 bottom-20 left-2 z-sticky flex w-72 max-w-full flex-col overflow-hidden bg-popover @3xl:static @3xl:z-auto @3xl:m-2 @3xl:mr-0 @3xl:shrink-0"
+          >
+            <LayersDrawer />
+          </div>
+        )}
         <div className="relative min-w-0 flex-1">
           <MapStage
             map={map}
@@ -112,6 +122,8 @@ export default function MapTab() {
               if (path) showInTables(projectId, path, component, row)
             }}
             onShowSheet={selectedRow && !sheetOpen ? () => setSheet(true) : undefined}
+            drawer={drawer}
+            onToggleDrawer={() => setDrawer(!drawer)}
             legendCard={legendCard}
             emptyState={
               <EmptyMap
@@ -138,7 +150,7 @@ export default function MapTab() {
           </div>
         )}
       </div>
-      {/* The Layers view hosts the picker when it is mounted; with the sidebar collapsed the tab does. */}
+      {/* The picker lives in the Layers drawer while open, else in the tab. */}
       {editable && !hasLayersView && hostsPicker && (
         <AddLayerPicker projectId={projectId} mapId={mapId} anchor={addButton} />
       )}

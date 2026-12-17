@@ -13,8 +13,8 @@ from typing import TYPE_CHECKING
 
 from sqlalchemy import func, select
 
-from pypsa_app.backend import jobs
 from pypsa_app.backend.database import new_session
+from pypsa_app.backend.jobs import queue
 from pypsa_app.backend.models import Project, StorePublishRequest
 from pypsa_app.backend.services.projects.publish import (
     publish_project,
@@ -39,7 +39,7 @@ def _settled(project_id: uuid.UUID) -> bool:
         if left:
             db.rollback()
             return False
-        jobs.mark_done(db, "publish", project_id)
+        queue.mark_done(db, "publish", project_id)
         db.commit()
         return True
 
@@ -91,5 +91,5 @@ def entry(project_id: uuid.UUID) -> int:
             "Publishing failed, the worker retries after its backoff",
             extra={"project_id": str(project_id)},
         )
-        return jobs.Outcome.FAILED
-    return jobs.Outcome.SETTLED if settled else jobs.Outcome.SNOOZE
+        return queue.Outcome.FAILED
+    return queue.Outcome.SETTLED if settled else queue.Outcome.SNOOZE

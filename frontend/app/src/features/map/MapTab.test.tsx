@@ -64,9 +64,14 @@ const stored = () => ({ state: tabStateOf(DESC) })
 
 function Harness() {
   return (
-    <TabProvider paneId="g1" desc={DESC}>
-      <MapTab />
-    </TabProvider>
+    <>
+      <button type="button">Outside the pane</button>
+      <div data-pane="g1">
+        <TabProvider paneId="g1" desc={DESC}>
+          <MapTab />
+        </TabProvider>
+      </div>
+    </>
   )
 }
 
@@ -118,6 +123,34 @@ beforeEach(() => {
 })
 
 describe("MapTab", () => {
+  it("opens the layers drawer from the palette toggle and closes it with Escape", async () => {
+    setup({ layers: [layer("grid.cells", { name: "Wind" })] })
+    expect(screen.queryByRole("region", { name: "Layers" })).not.toBeInTheDocument()
+    await userEvent.click(await screen.findByRole("button", { name: "Layers" }))
+    expect(await screen.findByRole("region", { name: "Layers" })).toBeInTheDocument()
+    expect(await screen.findByText("Wind")).toBeInTheDocument()
+    await userEvent.keyboard("{Escape}")
+    expect(screen.queryByRole("region", { name: "Layers" })).not.toBeInTheDocument()
+  })
+
+  it("leaves the drawer open on an Escape from outside its pane", async () => {
+    setup({ layers: [] })
+    await userEvent.click(await screen.findByRole("button", { name: "Layers" }))
+    await screen.findByRole("region", { name: "Layers" })
+    await userEvent.click(screen.getByRole("button", { name: "Outside the pane" }))
+    await userEvent.keyboard("{Escape}")
+    expect(screen.getByRole("region", { name: "Layers" })).toBeInTheDocument()
+  })
+
+  it("closes the open drawer with its toggle", async () => {
+    setup({ layers: [] })
+    const toggle = await screen.findByRole("button", { name: "Layers" })
+    await userEvent.click(toggle)
+    await screen.findByRole("region", { name: "Layers" })
+    await userEvent.click(screen.getByRole("button", { name: "Layers" }))
+    expect(screen.queryByRole("region", { name: "Layers" })).not.toBeInTheDocument()
+  })
+
   it("opens the add-layer picker from the empty map when no Layers view is mounted", async () => {
     http.route("/api/v1/maps/sources", {
       networks: [{ name: "base", path: "networks/base.nc" }],

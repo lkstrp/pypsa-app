@@ -3,7 +3,15 @@ import "../kinds"
 import type { TabDescriptor } from "../kinds"
 import { findTabPane, listPanes, refKey, reid, type SurfaceRef } from "./model"
 import { DEFAULT_FRAME, parseFrame } from "./persistence"
-import { LAYOUT_STORAGE_KEY, LEGACY_STORAGE_KEY, parseStored, refOf, useLayoutStore } from "./store"
+import {
+  LAYOUT_STORAGE_KEY,
+  LEGACY_STORAGE_KEY,
+  canRedo,
+  canUndo,
+  parseStored,
+  refOf,
+  useLayoutStore,
+} from "./store"
 
 const P = "p1"
 const net = (path: string): TabDescriptor => ({ kind: "network", path, projectId: P })
@@ -393,5 +401,111 @@ describe("open target", () => {
     s().touchPane(panes()[0].id)
     s().open(run("d"))
     expect(keys(0)).toContain(refKey(refOf(run("d"))))
+  })
+})
+
+describe("place", () => {
+  const ref = (d: TabDescriptor) => refOf(d)
+  it("an open-split drop is one undo step", () => {
+    s().open(A)
+    s().open(B)
+    const past = slice().history.past.length
+    s().place(C, {
+      op: "openSplit",
+      ref: ref(C),
+      paneId: panes()[0].id,
+      edge: "right",
+    })
+    expect(panes()).toHaveLength(2)
+    expect(keys(1)).toEqual([refKey(ref(C))])
+    expect(slice().history.past).toHaveLength(past + 1)
+    s().undo()
+    expect(panes()).toHaveLength(1)
+    expect(keys(0)).toEqual([refKey(ref(A)), refKey(ref(B))])
+  })
+  it("an open drop inserts at the index", () => {
+    s().open(A)
+    s().open(B)
+    s().place(C, { op: "open", ref: ref(C), paneId: panes()[0].id, index: 1 })
+    expect(keys(0)).toEqual([refKey(ref(A)), refKey(ref(C)), refKey(ref(B))])
+  })
+  it("opens the first tab on an empty stage", () => {
+    s().place(A, { op: "open", ref: ref(A), paneId: null, index: 0 })
+    expect(keys(0)).toEqual([refKey(ref(A))])
+  })
+  it("an open-gap drop adds a pane at the gap", () => {
+    s().open(A)
+    s().openBeside(B)
+    const split = (layout().root as { id: string }).id
+    s().place(C, { op: "openGap", ref: ref(C), splitId: split, index: 1 })
+    expect(panes().map((p) => p.tabs[0].ref.id)).toEqual([ref(A).id, ref(C).id, ref(B).id])
+  })
+})
+
+describe("openBeside", () => {
+  it("opens an empty stage", () => {
+    s().openBeside(A)
+    expect(keys(0)).toEqual([refKey(refOf(A))])
+  })
+  it("creates a pane to the right of the target", () => {
+    s().open(A)
+    s().openBeside(B)
+    expect(panes()).toHaveLength(2)
+    expect(keys(0)).toEqual([refKey(refOf(A))])
+    expect(keys(1)).toEqual([refKey(refOf(B))])
+  })
+  it("activates a surface that is already open", () => {
+    s().open(A)
+    s().open(B)
+    s().openBeside(A)
+    expect(panes()).toHaveLength(1)
+    expect(panes()[0].active).toBe(0)
+  })
+  it("opens a tab in the target pane at four panes", () => {
+    for (const p of ["1", "2", "3", "4"]) s().openBeside(net(p))
+    expect(panes()).toHaveLength(4)
+    s().openBeside(net("5"))
+    expect(panes()).toHaveLength(4)
+    expect(panes().flatMap((p) => p.tabs)).toHaveLength(5)
+    expect(keys(3)).toContain(refKey(refOf(net("5"))))
+  })
+})
+
+describe("recent", () => {
+  const recent = () => slice().recent.map((r) => r.id)
+  it("orders newest first and deduplicates", () => {
+    s().open(A)
+    s().open(B)
+    s().open(A)
+    expect(recent()).toEqual([refOf(A).id, refOf(B).id])
+    s().activate(refOf(B))
+    expect(recent()[0]).toBe(refOf(B).id)
+  })
+  it("leaves the store as is when the surface already heads the recents", () => {
+    s().open(A)
+    const before = useLayoutStore.getState().projects
+    s().activate(refOf(A))
+    expect(useLayoutStore.getState().projects).toBe(before)
+  })
+  it("caps at eight", () => {
+    for (let i = 0; i < 12; i++) s().open(net(`n${i}`))
+    expect(slice().recent).toHaveLength(8)
+    expect(recent()[0]).toBe(refOf(net("n11")).id)
+  })
+  it("persists", () => {
+    s().open(A)
+    const stored = JSON.parse(localStorage.getItem(LAYOUT_STORAGE_KEY)!).state
+    expect(parseStored(stored).projects[P].recent).toEqual([refOf(A)])
+  })
+})
+
+describe("canUndo and canRedo", () => {
+  it("follow the history", () => {
+    expect(canUndo(useLayoutStore.getState())).toBe(false)
+    s().open(A)
+    expect(canUndo(useLayoutStore.getState())).toBe(true)
+    expect(canRedo(useLayoutStore.getState())).toBe(false)
+    s().undo()
+    expect(canRedo(useLayoutStore.getState())).toBe(true)
   })
 })

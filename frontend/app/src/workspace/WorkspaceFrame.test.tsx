@@ -190,6 +190,14 @@ const openSecondTab = () => openTabDoor({ kind: "network", path: "n2", projectId
 const closeTab = () => useLayoutStore.getState().close({ kind: "network", id: "n1" })
 
 describe("WorkspaceFrame on desktop", () => {
+  it("shows the empty-stage content in its own card", async () => {
+    renderFrame()
+
+    const home = await screen.findByTestId("home")
+    expect(home).toBeVisible()
+    expect(home.closest("[data-empty-stage]")).toBeInTheDocument()
+  })
+
   it("shows the column beside the empty stage's Home, with no handle collapsing it", async () => {
     renderFrame()
 

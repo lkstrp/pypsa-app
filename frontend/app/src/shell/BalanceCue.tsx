@@ -1,28 +1,16 @@
-import { useQuery } from "@tanstack/react-query"
 import { Wallet } from "lucide-react"
-import { SidebarMenuButton, SidebarMenuItem } from "@/components/ui/sidebar"
-import { BALANCE_TONE_CLASS, balanceTone } from "@/features/usage"
-import { meWalletQuery } from "@/lib/api/queries"
+import { IconButton } from "@/components/icon-button"
 import { cn } from "@/lib/utils"
-import { useAuth, useMoney } from "@/stores/auth"
 import { openSettings } from "@/stores/dialogs"
+import { useBalanceCue } from "./use-balance-cue"
 
-/** The wallet balance in the sidebar footer, shown only when billing gates runs. */
+/** The balance as a rail icon, toned by how much credit is left. */
 export function BalanceCue() {
-  const billing = useAuth().version?.billing === true
-  const money = useMoney()
-  const { data } = useQuery({ ...meWalletQuery(), enabled: billing, retry: false })
-  if (!billing || !data || !data.gating || data.balance == null) return null
-
-  const tone = BALANCE_TONE_CLASS[balanceTone(data.balance, data.monthly_credit ?? null)]
-  const amount = money(data.balance)
-  const label = data.balance <= 0 ? "Out of credit" : `Balance · ${amount}`
+  const cue = useBalanceCue()
+  if (!cue) return null
   return (
-    <SidebarMenuItem>
-      <SidebarMenuButton tooltip={label} onClick={() => openSettings("usage")}>
-        <Wallet className={cn("size-4", tone)} />
-        <span className={cn("tabular-nums", tone)}>{label}</span>
-      </SidebarMenuButton>
-    </SidebarMenuItem>
+    <IconButton label={cue.label} side="right" onClick={() => openSettings("usage")}>
+      <Wallet className={cn("size-4", cue.tone)} />
+    </IconButton>
   )
 }

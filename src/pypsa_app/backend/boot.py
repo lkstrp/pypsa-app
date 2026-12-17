@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING
 from fastapi import FastAPI
 from sqlalchemy import text
 
-from pypsa_app.backend import jobs_nudge, liveness, spa
+from pypsa_app.backend import spa
 from pypsa_app.backend.__version__ import __version__
 from pypsa_app.backend.auth import session
 from pypsa_app.backend.auth.authenticate import ensure_system_user
@@ -19,7 +19,8 @@ from pypsa_app.backend.cache import CacheProbe, get_cache_service
 from pypsa_app.backend.database import DatabaseProbe, get_engine, new_session
 from pypsa_app.backend.filehost.listener import start_file_host
 from pypsa_app.backend.infrastructure import check_server_infrastructure
-from pypsa_app.backend.jobs_nudge import build_job_nudge
+from pypsa_app.backend.jobs import liveness, nudge
+from pypsa_app.backend.jobs.nudge import build_job_nudge
 from pypsa_app.backend.migrations import prepare_database
 from pypsa_app.backend.observability.health import (
     Check,
@@ -353,9 +354,9 @@ def make_lifespan() -> Callable[[FastAPI], AbstractAsyncContextManager[None]]:
         mark_hub_dirs()
         _start_auth()
         # Local mode hands this same nudge to its in-process worker.
-        nudge = build_job_nudge(settings.infra)
-        jobs_nudge.install(nudge)
-        app.state.job_nudge = nudge
+        job_nudge = build_job_nudge(settings.infra)
+        nudge.install(job_nudge)
+        app.state.job_nudge = job_nudge
 
         # A limiter that cannot count does not limit, so refuse to serve.
         if app.state.rate_limiter is not None and not (
@@ -368,7 +369,9 @@ def make_lifespan() -> Callable[[FastAPI], AbstractAsyncContextManager[None]]:
         worker = build_worker(app)
         app.state.worker = worker
         heartbeat_task = _start_liveness(sorted(worker.capped) if worker else ())
-        app.state.settings_watch = asyncio.create_task(runtime_settings.watch(nudge))
+        app.state.settings_watch = asyncio.create_task(
+            runtime_settings.watch(job_nudge)
+        )
         try:
             await _sync_backends()
             await _sync_agent_models()

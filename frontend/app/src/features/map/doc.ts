@@ -141,7 +141,19 @@ async function sendDraft(qc: QueryClient, mapId: string): Promise<void> {
           ...(unacked.get(mapId) ?? []),
           { name: current.name, spec: current.spec },
         ])
-      setDraft(mapId, { saving: false })
+      const saved = isTransient(error)
+        ? undefined
+        : qc.getQueryData<MapResponse>(mapKeys.detail(mapId))
+      const latest = useMapDocStore.getState().drafts[mapId]
+      if (saved && latest && current.name !== saved.name) {
+        // The server will never take the refused name, so show the saved one unless a newer one was typed.
+        const retyped = latest.name !== current.name
+        setDraft(mapId, {
+          saving: false,
+          name: retyped ? latest.name : saved.name,
+          dirty: retyped || !sameContent(latest.spec, saved.spec),
+        })
+      } else setDraft(mapId, { saving: false })
       showApiError(error)
       const tried = attempts.get(mapId) ?? 0
       if (isTransient(error) && tried < RETRY_BACKOFF_MS.length) {

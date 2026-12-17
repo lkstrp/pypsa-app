@@ -4,7 +4,7 @@ import { BatchPage } from "@/features/batches"
 import { InboxDetailPage, InboxPage } from "@/features/inbox"
 import { SessionPage } from "@/features/session"
 import { SessionsPage } from "@/features/sessions"
-import { TriggersPage } from "@/features/triggers"
+import { SchedulesPage } from "@/features/schedules"
 
 /** The route table, exported for tests. */
 export function AppRoutes() {
@@ -15,7 +15,7 @@ export function AppRoutes() {
       <Route path="/inbox" element={<InboxPage />} />
       <Route path="/inbox/:id" element={<InboxDetailPage />} />
       <Route path="/batches/:batch" element={<BatchPage />} />
-      <Route path="/triggers" element={<TriggersPage />} />
+      <Route path="/schedules" element={<SchedulesPage />} />
     </Routes>
   )
 }

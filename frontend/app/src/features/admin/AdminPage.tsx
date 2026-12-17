@@ -3,10 +3,9 @@ import { QueryBoundary } from "@/components/QueryBoundary"
 import { PageSkeleton } from "@/components/skeletons"
 import { Card } from "@/components/ui/card"
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty"
-import { SectionBar } from "@/workspace"
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { useDocumentTitle } from "@/lib/document-title"
 import { useAuth } from "@/stores/auth"
-import { useEffect, useRef } from "react"
 import { useNavigate, useParams } from "react-router"
 import { UsersTab } from "./tabs/UsersTab"
 import { ProjectsTab } from "./tabs/ProjectsTab"
@@ -29,7 +28,7 @@ const RESOURCES = [
 ] as const
 type Resource = (typeof RESOURCES)[number]
 
-/** Display label for a resource, on its tab trigger and in the document title. */
+/** Display label for a resource, on its pill and in the document title. */
 const resourceLabel = (r: Resource): string => r[0].toUpperCase() + r.slice(1)
 
 export default function AdminPage() {
@@ -44,13 +43,6 @@ export default function AdminPage() {
   // Nothing to name for someone who is being turned away. The shell's Admin
   // baseline stands over the access-denied state.
   useDocumentTitle(canAdminister ? `Admin · ${resourceLabel(active)}` : undefined)
-
-  // On a narrow screen the strip scrolls sideways; keep the active tab visible.
-  const barRef = useRef<HTMLDivElement>(null)
-  useEffect(() => {
-    const tab = barRef.current?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')
-    tab?.scrollIntoView?.({ block: "nearest", inline: "nearest" })
-  }, [active, mode, canAdminister])
 
   if (mode === "loading") return <PageSkeleton />
   if (!canAdminister)
@@ -77,14 +69,21 @@ export default function AdminPage() {
         </div>
 
         <div className="flex flex-col gap-3">
-          <div ref={barRef}>
-            <SectionBar
-              sections={resources.map((r) => ({ id: r, label: resourceLabel(r) }))}
-              value={active}
-              onChange={(r) => navigate(`/admin/${r}`)}
-              label="Resources"
-            />
-          </div>
+          <ToggleGroup
+            aria-label="Resources"
+            variant="outline"
+            spacing={1}
+            value={[active]}
+            // Pressing the active pill again would clear the value.
+            onValueChange={(v) => v[0] && navigate(`/admin/${v[0]}`)}
+            className="flex-wrap"
+          >
+            {resources.map((r) => (
+              <ToggleGroupItem key={r} value={r} shape="pill">
+                {resourceLabel(r)}
+              </ToggleGroupItem>
+            ))}
+          </ToggleGroup>
           <QueryBoundary resetKey={active}>
             {active === "users" && (
               <Card className="gap-0 py-0">

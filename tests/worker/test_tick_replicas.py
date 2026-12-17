@@ -17,14 +17,14 @@ from typing import TYPE_CHECKING, Any
 import pytest
 from sqlalchemy import select
 
-from pypsa_app.backend import jobs
 from pypsa_app.backend.database import (
     SweepLock,
     db_now,
     new_session,
     try_advisory_xact_lock,
 )
-from pypsa_app.backend.liveness import STALE_AFTER, as_instance
+from pypsa_app.backend.jobs import queue
+from pypsa_app.backend.jobs.liveness import STALE_AFTER, as_instance
 from pypsa_app.backend.models import (
     AgentMessage,
     AgentMonitor,
@@ -239,11 +239,11 @@ def test_a_stopped_instances_turn_is_reaped_and_a_live_ones_stays(
         )
         engine_db.add(message)
         engine_db.flush()
-        job = jobs.enqueue(
+        job = queue.enqueue(
             engine_db, "turn", message.id, group_key=f"session:{session.id}"
         )
         job.claimed_by = owner
-        job.lease_until = db_now(jobs.LEASE["turn"])
+        job.lease_until = db_now(queue.LEASE["turn"])
         engine_db.commit()
         return message.id
 
@@ -325,14 +325,14 @@ def test_a_held_monitors_lock_makes_the_evaluate_pass_a_no_op(
             await evaluate_monitors(MemorySessionLog())
             engine_db.expire_all()
             assert engine_db.get(AgentMonitor, monitor_id).state == MonitorState.ARMED
-            assert jobs.open_job(engine_db, "delivery", session_id) is None
+            assert queue.open_job(engine_db, "delivery", session_id) is None
         await evaluate_monitors(MemorySessionLog())
 
     asyncio.run(_passes())
 
     engine_db.expire_all()
     assert engine_db.get(AgentMonitor, monitor_id).state == MonitorState.FIRED
-    assert jobs.open_job(engine_db, "delivery", session_id) is not None
+    assert queue.open_job(engine_db, "delivery", session_id) is not None
 
 
 def test_two_replicas_topping_up_write_one_row_per_wallet(engine_db: Session) -> None:

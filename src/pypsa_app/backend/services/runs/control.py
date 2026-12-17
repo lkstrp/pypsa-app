@@ -13,9 +13,9 @@ from typing import TYPE_CHECKING, NamedTuple
 
 from starlette.concurrency import run_in_threadpool
 
-from pypsa_app.backend import jobs
 from pypsa_app.backend.database import new_session
 from pypsa_app.backend.errors import ForbiddenError, NotFoundError, UnavailableError
+from pypsa_app.backend.jobs import queue
 from pypsa_app.backend.models import (
     BackendType,
     ComputeBackendRow,
@@ -129,7 +129,7 @@ def cancel_run(db: Session, access: Access, run: Run) -> CancelOutcome | None:
     any other run is settled CANCELLED here.
     """
     require(access, ProjectRole.EDITOR)
-    target = jobs.request_cancel(db, "run", run.id)
+    target = queue.request_cancel(db, "run", run.id)
     if target.held:
         db.commit()
         return CancelOutcome(None, settled=False)

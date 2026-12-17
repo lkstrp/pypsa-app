@@ -1,7 +1,6 @@
 /**
- * The layer pipeline a map's tab and its sidebar view share, on the map engine: instances, load
- * states, the clock, the one selection, resolved layers and rows. Runs inside the map tab's
- * context, which the sidebar view gets through `FocusedTabProvider`.
+ * The layer pipeline a map's tab and its Layers drawer share, with instances, load states, the
+ * clock, the one selection, resolved layers and rows. Runs inside the map tab's context.
  */
 import { useCallback, useEffect, useMemo, useRef } from "react"
 import type { Bounds } from "@/components/map"

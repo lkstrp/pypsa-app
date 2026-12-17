@@ -7,8 +7,8 @@ from typing import Any
 
 
 class FakeProcess:
-    def __init__(self, argv: list[str]) -> None:
-        self.argv = argv
+    def __init__(self, batch: str) -> None:
+        self.batch = batch
         self.tail = ""
         self.terminated = False
         self._exit: asyncio.Future[int] = asyncio.get_running_loop().create_future()
@@ -34,8 +34,8 @@ class FakeStarter:
         self.processes: list[FakeProcess] = []
         self.started = asyncio.Event()
 
-    async def start(self, argv: list[str]) -> FakeProcess:
-        process = FakeProcess(argv)
+    async def start(self, batch: str) -> FakeProcess:
+        process = FakeProcess(batch)
         self.processes.append(process)
         self.started.set()
         return process

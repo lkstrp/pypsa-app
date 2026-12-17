@@ -11,8 +11,8 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from pypsa_app.backend import jobs
 from pypsa_app.backend.database import new_session
+from pypsa_app.backend.jobs import queue
 from pypsa_app.backend.models import Job, Project, Run, RunStatus
 from pypsa_app.backend.services.runs.status import (
     TERMINAL_STATUSES,
@@ -247,7 +247,7 @@ def test_exited_report_never_writes_a_terminal(db: Session) -> None:
 
 
 def _queue_job(db: Session, run: Run) -> None:
-    jobs.enqueue(db, "run", run.id, group_key=f"project:{run.project_id}")
+    queue.enqueue(db, "run", run.id, group_key=f"project:{run.project_id}")
     db.commit()
 
 
@@ -266,7 +266,7 @@ def test_terminal_transition_marks_the_open_job_done(
     db.commit()
 
     assert won is not None
-    assert jobs.open_job(db, "run", run.id) is None
+    assert queue.open_job(db, "run", run.id) is None
 
 
 def test_running_transition_leaves_the_job_open(db: Session) -> None:
@@ -276,7 +276,7 @@ def test_running_transition_leaves_the_job_open(db: Session) -> None:
     transition(db, run.id, RunStatus.RUNNING)
     db.commit()
 
-    assert jobs.open_job(db, "run", run.id) is not None
+    assert queue.open_job(db, "run", run.id) is not None
 
 
 def test_losing_terminal_transition_leaves_the_job_alone(db: Session) -> None:
@@ -287,7 +287,7 @@ def test_losing_terminal_transition_leaves_the_job_alone(db: Session) -> None:
     db.commit()
 
     assert lost is None
-    assert jobs.open_job(db, "run", run.id) is not None
+    assert queue.open_job(db, "run", run.id) is not None
 
 
 def _settle_jobs(db: Session, run_id: uuid.UUID) -> list[Job]:

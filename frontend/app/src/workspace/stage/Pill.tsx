@@ -19,6 +19,7 @@ import { finishRename, useRenameStore } from "../rename"
 import type { TabKind } from "../types"
 import { useEdgeDraggable } from "@/lib/use-edge-drag"
 import type { DragSource } from "./resolve-drop"
+import { isDragSource } from "./use-stage-drop"
 import type { ResolvedSurface } from "./surface"
 
 /** A resolved tab's icon, name and trailing status; the kind never changes, so the name hook is stable. */
@@ -95,7 +96,7 @@ export function Pill({
     dragData: { type: "pill", ref: tab.ref } satisfies DragSource,
     dropData: { type: "pill", paneId, index },
     allowedEdges: ["left", "right"],
-    canDrop: (source) => source.type === "pill",
+    canDrop: isDragSource,
     isSelf: (source) => refKey((source as DragSource).ref) === key,
     enabled: !hidden,
   })

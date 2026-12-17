@@ -9,8 +9,8 @@ from typing import TYPE_CHECKING
 import pytest
 import sqlalchemy as sa
 
-from pypsa_app.backend import jobs
-from pypsa_app.backend.jobs import TASK_ATTEMPTS_CAP, Outcome
+from pypsa_app.backend.jobs import queue
+from pypsa_app.backend.jobs.queue import TASK_ATTEMPTS_CAP, Outcome
 from pypsa_app.backend.models import Job, Project, Run, RunStatus, StudyRun
 from pypsa_app.backend.services.networks.reconcile import settle_run_version
 from pypsa_app.backend.services.projects import publish as hub
@@ -138,7 +138,7 @@ def test_settle_run_version_brings_the_workdir_to_the_new_version(world) -> None
 
 
 def _open_proposal(db: Session, run: Run, attempts: int) -> None:
-    jobs.enqueue(db, "proposal", run.id, group_key=f"project:{run.project_id}")
+    queue.enqueue(db, "proposal", run.id, group_key=f"project:{run.project_id}")
     db.flush()
     db.execute(
         sa.update(Job)
@@ -243,7 +243,7 @@ def _behind_a_queued_run(db: Session, project: Project, **kwargs: object):
     hub._write_marker(workdir, 1)
     fake, run = _unpublished(db, project, "delivered", **kwargs)
     run.status = RunStatus.COMPLETED
-    jobs.mark_done(db, "run", run.id)
+    queue.mark_done(db, "run", run.id)
     db.commit()
     other = _queued_run(db, project, _backend(db))
     return fake, run, other, workdir
@@ -252,7 +252,7 @@ def _behind_a_queued_run(db: Session, project: Project, **kwargs: object):
 def _held_by_a_queued_run(db: Session, project: Project, **kwargs: object):
     """As `_behind_a_queued_run`, the queued run's job claimed, so it holds the sync."""
     fake, run, other, workdir = _behind_a_queued_run(db, project, **kwargs)
-    claimed = jobs.claim_job(db, kinds=["run"], claimed_by=uuid.uuid4())
+    claimed = queue.claim_job(db, kinds=["run"], claimed_by=uuid.uuid4())
     assert claimed is not None
     assert claimed.ref_id == other.id
     return fake, run, other, workdir
@@ -412,14 +412,14 @@ def test_an_unclaimed_queued_run_does_not_hold_the_sync(world) -> None:
     db, project, _bkt = world
     _fake, run, other, workdir = _behind_a_queued_run(db, project)
     run.published = True
-    jobs.enqueue(db, "proposal", run.id, group_key=f"project:{project.id}")
+    queue.enqueue(db, "proposal", run.id, group_key=f"project:{project.id}")
     db.commit()
 
     assert job.entry(run.id) == Outcome.SETTLED
     assert hub._marker_version(workdir) == 2
     db.expire_all()
     db.commit()
-    claimed = jobs.claim_job(db, kinds=["run"], claimed_by=uuid.uuid4())
+    claimed = queue.claim_job(db, kinds=["run"], claimed_by=uuid.uuid4())
     assert claimed is not None
     assert claimed.ref_id == other.id
 
@@ -430,7 +430,7 @@ def test_a_pending_edit_does_not_deadlock_a_delivered_proposal(world) -> None:
     db, project, _bkt = world
     _fake, run, _other, _workdir = _behind_a_queued_run(db, project)
     run.published = True
-    jobs.enqueue(db, "proposal", run.id, group_key=f"project:{project.id}")
+    queue.enqueue(db, "proposal", run.id, group_key=f"project:{project.id}")
     hub.request_publish(db, project.id, cause="write")
     db.commit()
 
@@ -438,7 +438,7 @@ def test_a_pending_edit_does_not_deadlock_a_delivered_proposal(world) -> None:
     snoozed = publish_job._waiting_for_live_run(project.id)
     db.expire_all()
     db.commit()
-    claimed = jobs.claim_job(db, kinds=["run"], claimed_by=uuid.uuid4())
+    claimed = queue.claim_job(db, kinds=["run"], claimed_by=uuid.uuid4())
     # Some job of the three must make progress.
     assert proposal == Outcome.SETTLED or not snoozed or claimed is not None, (
         f"proposal={proposal} publish snoozed={snoozed} run claimed={claimed}"

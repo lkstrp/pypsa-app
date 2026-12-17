@@ -9,7 +9,7 @@ import pytest
 from pydantic_ai.messages import ModelResponse, TextPart, UserPromptPart
 from pydantic_ai.models.function import FunctionModel
 
-from console.config import BenchConfig
+from console.config import ConsoleConfig
 from console.evals.personas import Persona
 from console.evals.sim import (
     Closure,
@@ -39,8 +39,8 @@ def _cand(**overrides: object) -> Persona:
     return Persona.model_validate(defaults)
 
 
-def _config() -> BenchConfig:
-    return BenchConfig(sim_api_key="test-key")
+def _config() -> ConsoleConfig:
+    return ConsoleConfig(sim_api_key="test-key")
 
 
 # ── build_persona ────────────────────────────────────────────────────────────

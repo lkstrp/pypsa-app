@@ -2,7 +2,7 @@
 
 Runs an actual ``pydantic_ai.Agent`` on a ``FunctionModel`` under a fresh
 ``TracerProvider``, so the spans exercised here are the same shape the real
-app emits: one ``turn`` span (the receiver's ingest contract in ``store.py``)
+app emits: one ``turn`` span (the receiver's ingest contract in ``store/spans.py``)
 wrapping the pydantic-ai instrumentation spans for one tool-calling round trip.
 """
 
@@ -19,7 +19,7 @@ from pydantic_ai.agent import InstrumentationSettings
 from pydantic_ai.messages import ModelResponse, TextPart, ToolCallPart, ToolReturnPart
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 
-from console.store import ATTR_MESSAGE_ID, ATTR_SESSION_ID, TURN_SPAN_NAME
+from console.store.spans import ATTR_MESSAGE_ID, ATTR_SESSION_ID, TURN_SPAN_NAME
 
 if TYPE_CHECKING:
     from collections.abc import Callable

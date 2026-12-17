@@ -77,9 +77,12 @@ export function useMapSelection(
   )
 
   // Surface-scoped rather than a window listener, so an Escape aimed elsewhere does not clear the selection.
+  // An Escape that clears something is claimed, so the Layers drawer stays open for the next one.
   const onSurfaceKeyDown = useCallback(
     (e: React.KeyboardEvent<HTMLDivElement>) => {
-      if (e.key === "Escape") onValue(clearSelection(value))
+      if (e.key !== "Escape" || value.keys.length === 0) return
+      e.preventDefault()
+      onValue(clearSelection(value))
     },
     [value, onValue],
   )

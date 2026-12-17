@@ -1,13 +1,17 @@
-import { useEffect, useRef, useState, type ReactNode, type Ref } from "react"
+import { Suspense, useEffect, useRef, useState, type ReactNode, type Ref } from "react"
 import { dropTargetForElements } from "@atlaskit/pragmatic-drag-and-drop/element/adapter"
 import { useGroupRef } from "react-resizable-panels"
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable"
+import { Spinner } from "@/components/ui/spinner"
 import { cn } from "@/lib/utils"
+import { useIsMobile } from "@/hooks/use-mobile"
+import { findPane } from "../layout/model"
 import type { Node, Pane as PaneModel, Split } from "../layout/model"
-import { activeSlice, isStageEmpty, useLayoutStore } from "../layout/store"
+import { activeSlice, focusedPane, isStageEmpty, useLayoutStore } from "../layout/store"
 import { roundedSizes } from "./fit"
 import { Pane } from "./Pane"
-import { useStageDropMonitor } from "./use-stage-drop"
+import { usePicking } from "./picking"
+import { isDragSource, useStageDropMonitor } from "./use-stage-drop"
 
 /** A gap between siblings: the resize handle, and a drop target that inserts a new pane there. */
 function GapHandle({ splitId, index }: { splitId: string; index: number }) {
@@ -18,7 +22,7 @@ function GapHandle({ splitId, index }: { splitId: string; index: number }) {
     if (!el) return
     return dropTargetForElements({
       element: el,
-      canDrop: ({ source }) => source.data.type === "pill",
+      canDrop: ({ source }) => isDragSource(source.data),
       getData: () => ({ type: "gap", splitId, index }),
       onDragEnter: () => setOver(true),
       onDragLeave: () => setOver(false),
@@ -29,7 +33,10 @@ function GapHandle({ splitId, index }: { splitId: string; index: number }) {
     <ResizableHandle
       elementRef={ref as Ref<HTMLDivElement | null>}
       data-gap={`${splitId}:${index}`}
-      className={cn(over && "bg-primary")}
+      className={cn(
+        "w-(--stage-gap) bg-transparent hover:bg-transparent after:left-1/2 after:w-0.5 after:rounded-full hover:after:bg-primary data-[separator=active]:after:bg-primary aria-[orientation=horizontal]:h-(--stage-gap) aria-[orientation=horizontal]:after:h-0.5",
+        over && "after:bg-primary",
+      )}
     />
   )
 }
@@ -97,13 +104,35 @@ const EMPTY_PANE: PaneModel = { type: "pane", id: "p1", tabs: [], active: 0 }
  *
  * `onSettled` fires two animation frames after the layout last changed, once the panel groups have measured.
  */
-export function Stage({ onSettled, empty }: { onSettled?: () => void; empty?: ReactNode }) {
+export function Stage({
+  onSettled,
+  empty,
+}: {
+  onSettled?: () => void
+  /** Filled into one card while the stage holds no tab. */
+  empty?: ReactNode
+}) {
   useStageDropMonitor()
   const projectId = useLayoutStore((s) => s.activeProjectId)
   const layout = useLayoutStore((s) => activeSlice(s)?.history.present)
-  const stageEmpty = useLayoutStore(isStageEmpty)
+  const isEmpty = useLayoutStore(isStageEmpty)
+  const isMobile = useIsMobile()
+  const targetPaneId = useLayoutStore((s) => focusedPane(s)?.id)
+  const picking = usePicking()
+  const stageRef = useRef<HTMLDivElement>(null)
   const settled = useRef(onSettled)
   settled.current = onSettled
+
+  // The empty stage takes a dropped library entry as its first tab.
+  useEffect(() => {
+    const el = stageRef.current
+    if (!el) return
+    return dropTargetForElements({
+      element: el,
+      canDrop: ({ source }) => isDragSource(source.data),
+      getData: () => ({ type: "stage" }),
+    })
+  }, [projectId])
 
   useEffect(() => {
     let second = 0
@@ -117,13 +146,27 @@ export function Stage({ onSettled, empty }: { onSettled?: () => void; empty?: Re
   }, [layout])
 
   if (!projectId) return null
+  const full = layout?.root ?? EMPTY_PANE
+  // A small screen shows only the default target pane.
+  const root = (isMobile && layout && targetPaneId && findPane(layout, targetPaneId)) || full
   return (
-    <div data-stage className="h-full min-h-0 min-w-0">
-      {/* An empty stage shows the caller's `empty` content, else one empty pane. */}
-      {stageEmpty && empty ? (
-        empty
+    <div ref={stageRef} data-stage className="h-full min-h-0 min-w-0 bg-ground">
+      {isEmpty && empty ? (
+        <div
+          data-empty-stage
+          data-target={picking ? "" : undefined}
+          className={cn(
+            "flex h-full flex-col overflow-hidden rounded-(--stage-radius) bg-editor",
+            picking && "ring-2 ring-inset ring-primary/50",
+          )}
+        >
+          <div className="min-h-0 flex-1">
+            {/* Home suspends, so it sits below the panels to keep them mounted. */}
+            <Suspense fallback={<Spinner />}>{empty}</Suspense>
+          </div>
+        </div>
       ) : (
-        <NodeView node={layout?.root ?? EMPTY_PANE} projectId={projectId} />
+        <NodeView node={root} projectId={projectId} />
       )}
     </div>
   )

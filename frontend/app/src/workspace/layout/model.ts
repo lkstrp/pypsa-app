@@ -1,4 +1,6 @@
 export const MAX_PANES = 4
+/** How many recently opened surfaces a project remembers. */
+export const RECENT_CAP = 8
 
 export interface SurfaceRef {
   kind: string

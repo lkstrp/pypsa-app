@@ -62,6 +62,13 @@ const versionWith = (auth: Record<string, boolean> | null) => ({
   ...(auth ? { auth } : {}),
 })
 
+// jsdom has no PageTransitionEvent constructor, so `persisted` is set by hand.
+const pageshow = (persisted: boolean) => {
+  const ev = new Event("pageshow")
+  Object.defineProperty(ev, "persisted", { value: persisted })
+  return ev
+}
+
 let http: FetchStub
 
 beforeEach(() => {
@@ -168,6 +175,36 @@ describe("AuthProvider mode", () => {
       expect(http.requests.filter((r) => r.path === "/api/v1/version/").length).toBeGreaterThan(1),
     )
     expect(screen.getByTestId("mode").textContent).toBe("authenticated:false:false")
+  })
+
+  it("re-reads the session when the page is restored from the back-forward cache", async () => {
+    http.route(
+      "/api/v1/version/",
+      versionWith({ enabled: true, registration_enabled: false, setup_required: false }),
+      200,
+    )
+    const mode = renderAuth()
+    await waitFor(() => expect(mode()).toBe("authenticated:false:false"))
+
+    http.route("/api/v1/auth/me", { detail: "unauthorized" }, 401)
+    window.dispatchEvent(pageshow(true))
+    await waitFor(() => expect(mode()).toBe("anonymous:false:false"))
+  })
+
+  it("does not re-read the session on a fresh page show", async () => {
+    http.route(
+      "/api/v1/version/",
+      versionWith({ enabled: true, registration_enabled: false, setup_required: false }),
+      200,
+    )
+    const mode = renderAuth()
+    await waitFor(() => expect(mode()).toBe("authenticated:false:false"))
+    const meReads = () => http.requests.filter((r) => r.path === "/api/v1/auth/me").length
+    const before = meReads()
+
+    window.dispatchEvent(pageshow(false))
+    await new Promise((r) => setTimeout(r, 50))
+    expect(meReads()).toBe(before)
   })
 
   it("exposes the assistant state from the version payload", async () => {

@@ -10,10 +10,10 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 
-from pypsa_app.backend import jobs
 from pypsa_app.backend.agent import turn_job
 from pypsa_app.backend.database import new_session
-from pypsa_app.backend.inloop import JobSignals
+from pypsa_app.backend.jobs import queue
+from pypsa_app.backend.jobs.inloop import JobSignals
 from pypsa_app.backend.models import (
     AgentMessage,
     AgentSession,
@@ -213,7 +213,7 @@ async def test_cancel_stops_a_streaming_turn_and_keeps_its_parts(
     async with _worker(log):
         await _streaming_text(log, reply)
         with new_session() as db:
-            jobs.request_cancel(db, "turn", reply.id)
+            queue.request_cancel(db, "turn", reply.id)
             db.commit()
         row = await _settled(reply.id)
 
@@ -298,7 +298,7 @@ async def test_a_cancel_during_the_extras_keeps_the_turn_complete(
     async with _worker(log):
         await asyncio.wait_for(titling.wait(), WAIT)
         with new_session() as db:
-            jobs.request_cancel(db, "turn", reply.id)
+            queue.request_cancel(db, "turn", reply.id)
             db.commit()
         row = await _settled(reply.id)
 
@@ -458,7 +458,7 @@ async def test_a_cancelled_turn_proposes_no_title(
     async with _worker(log):
         await _streaming_text(log, reply)
         with new_session() as db:
-            jobs.request_cancel(db, "turn", reply.id)
+            queue.request_cancel(db, "turn", reply.id)
             db.commit()
         await _settled(reply.id)
 

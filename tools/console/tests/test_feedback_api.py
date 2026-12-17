@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING, Any
 import pytest
 from pydantic import SecretStr
 
-from console.feedback_routes import RateLimiter
+from console.ingest.feedback_routes import RateLimiter
 
 if TYPE_CHECKING:
     from pathlib import Path

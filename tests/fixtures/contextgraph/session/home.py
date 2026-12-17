@@ -1,9 +1,9 @@
 from collections.abc import Mapping
 
-from contextgraph import Interactive, Next, Spawn
+from contextgraph import Facts, Interactive, Next, Spawn
 
 
-def has_study(scope: Mapping[str, object]) -> bool:
+def has_study(scope: Mapping[str, object], facts: Facts) -> bool:
     return "study_type" in scope
 
 

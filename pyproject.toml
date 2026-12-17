@@ -238,9 +238,9 @@ layers = [
     "pypsa_app.backend.api : pypsa_app.backend.agent",
     "pypsa_app.backend.services",
     "pypsa_app.backend.workdir : pypsa_app.backend.schemas : pypsa_app.backend.auth : pypsa_app.backend.workflows : pypsa_app.backend.listing",
-    "pypsa_app.backend.jobs : pypsa_app.backend.liveness : pypsa_app.backend.inloop",
+    "pypsa_app.backend.jobs.queue : pypsa_app.backend.jobs.liveness : pypsa_app.backend.jobs.inloop",
     "pypsa_app.backend.database | pypsa_app.backend.models",
-    "pypsa_app.backend.observability : pypsa_app.backend.process : pypsa_app.backend.utils : pypsa_app.backend.jobs_nudge : pypsa_app.backend.bucket",
+    "pypsa_app.backend.observability : pypsa_app.backend.process : pypsa_app.backend.utils : pypsa_app.backend.jobs.nudge : pypsa_app.backend.bucket",
     "pypsa_app.backend.errors : pypsa_app.backend.process_state",
 ]
 
@@ -270,7 +270,7 @@ forbidden_modules = ["pypsa_app.backend.*"]
 name = "schemas-are-pure"
 type = "forbidden"
 source_modules = ["pypsa_app.backend.schemas"]
-# `:` siblings may import each other, `database`, `jobs` and `liveness` sit below
+# `:` siblings may import each other, `database` and the `jobs` package sit below
 # `schemas`, and `settings` is outside the layers, so the layers imply none of those halves.
 forbidden_modules = [
     "pypsa_app.backend.workdir",
@@ -278,7 +278,6 @@ forbidden_modules = [
     "pypsa_app.backend.settings",
     "pypsa_app.backend.database",
     "pypsa_app.backend.jobs",
-    "pypsa_app.backend.liveness",
     "fastapi",
 ]
 # models is a leaf; the enum import is the declared edge.

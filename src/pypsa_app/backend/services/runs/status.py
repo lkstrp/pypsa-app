@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING, NamedTuple
 from sqlalchemy import and_, func, update
 from sqlalchemy.orm import Session
 
-from pypsa_app.backend import jobs
+from pypsa_app.backend.jobs import queue
 from pypsa_app.backend.models import Run, RunStatus, utcnow
 from pypsa_app.backend.services.runs.callback import (
     PendingCallback,
@@ -125,9 +125,9 @@ def transition(  # noqa: PLR0913 every terminal writer shares this one guarded w
     if row is None:
         return None
     if to in TERMINAL_STATUSES:
-        jobs.mark_done(db, "run", run_id)
+        queue.mark_done(db, "run", run_id)
         if settle and row[1] is not None:
-            jobs.enqueue(db, "settle", run_id, group_key=f"run:{run_id}")
+            queue.enqueue(db, "settle", run_id, group_key=f"run:{run_id}")
     return Transitioned(pending_callback(run_id, to, row[0]))
 
 

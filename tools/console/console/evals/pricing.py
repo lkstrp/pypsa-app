@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING
 from pydantic import BaseModel, Field
 
 from console.evals.outcome import run_cost_eur
+from console.store.schedules import ModelPrice
 
 if TYPE_CHECKING:
     from console.client import TokenTotals
@@ -14,15 +15,6 @@ if TYPE_CHECKING:
     from console.evals.pins import Pins
 
 _PER = 1_000_000
-
-
-class ModelPrice(BaseModel):
-    """EUR per million tokens of each kind."""
-
-    input: float
-    output: float
-    cache_read: float
-    cache_write: float
 
 
 # Keyed by model name as the app reports it.

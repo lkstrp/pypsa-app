@@ -16,7 +16,14 @@ import sys
 from collections import Counter
 from typing import TYPE_CHECKING
 
-from tests.structure.walker import TESTS_ROOT, bindings, dotted, parse, py_files
+from tests.structure.walker import (
+    TESTS_ROOT,
+    bindings,
+    dotted,
+    parse,
+    py_files,
+    resolve,
+)
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -63,12 +70,12 @@ GRANDFATHERED: dict[tuple[str, str], int] = {
     ("pypsa_app.backend.auth.authenticate", "ensure_system_user"): 1,
     ("pypsa_app.backend.boot", "_prepare_database"): 1,
     ("pypsa_app.backend.database", "new_session"): 2,
-    ("pypsa_app.backend.jobs", "LEASE"): 1,
-    ("pypsa_app.backend.jobs", "enqueue"): 1,
-    ("pypsa_app.backend.jobs", "reclaim"): 1,
-    ("pypsa_app.backend.jobs", "release"): 1,
-    ("pypsa_app.backend.jobs", "renew"): 2,
-    ("pypsa_app.backend.liveness", "deregister"): 1,
+    ("pypsa_app.backend.jobs.liveness", "deregister"): 1,
+    ("pypsa_app.backend.jobs.queue", "LEASE"): 1,
+    ("pypsa_app.backend.jobs.queue", "enqueue"): 1,
+    ("pypsa_app.backend.jobs.queue", "reclaim"): 1,
+    ("pypsa_app.backend.jobs.queue", "release"): 1,
+    ("pypsa_app.backend.jobs.queue", "renew"): 2,
     ("pypsa_app.backend.migrations", "run_migrations"): 1,
     ("pypsa_app.backend.migrations", "verify_schema"): 1,
     ("pypsa_app.backend.observability.health", "PROBE_TIMEOUT"): 1,
@@ -197,13 +204,6 @@ GRANDFATHERED: dict[tuple[str, str], int] = {
 }
 
 
-def _resolve(base: str, bound: dict[str, str]) -> str | None:
-    head, _, rest = base.partition(".")
-    if head not in bound:
-        return None
-    return f"{bound[head]}.{rest}" if rest else bound[head]
-
-
 def _target(call: ast.Call, bound: dict[str, str]) -> tuple[str, str] | None:
     func = call.func
     if not isinstance(func, ast.Attribute):
@@ -217,7 +217,7 @@ def _target(call: ast.Call, bound: dict[str, str]) -> tuple[str, str] | None:
         if isinstance(first, ast.Constant) and isinstance(first.value, str):
             return _split(first.value)
         base = dotted(first)
-        resolved = _resolve(base, bound) if base else None
+        resolved = resolve(base, bound)
         return _split(resolved) if resolved else None
     if func.attr in ("setattr", "delattr") or dotted_func.endswith("patch.object"):
         if not args:
@@ -235,7 +235,7 @@ def _target(call: ast.Call, bound: dict[str, str]) -> tuple[str, str] | None:
         if not (isinstance(attr, ast.Constant) and isinstance(attr.value, str)):
             return None
         base = dotted(first)
-        resolved = _resolve(base, bound) if base else None
+        resolved = resolve(base, bound)
         return (resolved, attr.value) if resolved else None
     if dotted_func.endswith("mock.patch") or dotted_func == "patch":
         if (

@@ -17,9 +17,10 @@ from typing import TYPE_CHECKING, Any
 import httpx
 import pytest
 
+from console.api.live import SpanBroker, live_stream_response
 from console.client import iter_sse
-from console.live import SpanBroker, live_stream_response
-from console.otlp import SpanRecord, decode_traces
+from console.ingest.otlp import decode_traces
+from console.store.spans import SpanRecord
 from tests.helpers.otlp import turn_payload, turn_payload_split
 
 if TYPE_CHECKING:

@@ -106,6 +106,14 @@ def dotted(node: ast.AST) -> str | None:
     return None
 
 
+def resolve(name: str | None, bound: dict[str, str]) -> str | None:
+    """`name` with its head rewritten to the import `bound` maps it to, else None."""
+    head, _, rest = (name or "").partition(".")
+    if head not in bound:
+        return None
+    return f"{bound[head]}.{rest}" if rest else bound[head]
+
+
 def calls_named(tree: ast.AST, name: str) -> list[ast.Call]:
     """Every call of `name`, as a bare name or as any object's attribute."""
     return [
