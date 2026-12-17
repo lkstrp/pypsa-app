@@ -20,6 +20,10 @@ from pypsa_app.backend.services.assistant.stage import (
 
 toolset: FunctionToolset[TurnDeps] = FunctionToolset(id="stage")
 
+# Both tools edit one plan and return a snapshot of it, and the turn keeps the
+# last snapshot delivered as its layout. Running them as barriers delivers the
+# snapshots in call order, so an older one never lands last.
+
 
 def available(deps: TurnDeps) -> bool:
     """The stage tools show when the browser sent its stage, even an empty one,
@@ -53,7 +57,7 @@ async def _resolve(
     )
 
 
-@effects.tool(toolset, touches=frozenset(), part=LayoutPart)
+@effects.tool(toolset, touches=frozenset(), part=LayoutPart, sequential=True)
 async def show_on_stage(
     ctx: RunContext[TurnDeps],
     surface: str,
@@ -88,7 +92,7 @@ async def show_on_stage(
     return _result(plan)
 
 
-@effects.tool(toolset, touches=frozenset(), part=LayoutPart)
+@effects.tool(toolset, touches=frozenset(), part=LayoutPart, sequential=True)
 async def arrange_stage(
     ctx: RunContext[TurnDeps], layout: PaneSpec | SplitSpec
 ) -> dict[str, Any]:

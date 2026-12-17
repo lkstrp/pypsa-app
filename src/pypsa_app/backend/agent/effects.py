@@ -43,8 +43,13 @@ def tool[F: Callable[..., Any]](
     part: Part | None = None,
     name: str | None = None,
     prepare: ToolPrepareFunc[Any] | None = None,
+    sequential: bool = False,
 ) -> Callable[[F], F]:
-    """Register a function on `toolset`, declaring its effects into tool metadata."""
+    """Register a function on `toolset`, declaring its effects into tool metadata.
+
+    `sequential` makes the tool a barrier that runs alone, so its result lands
+    after those of the calls before it and before those after it.
+    """
 
     def register(fn: F) -> F:
         kwargs: dict[str, Any] = {}
@@ -55,6 +60,7 @@ def tool[F: Callable[..., Any]](
         toolset.add_function(
             fn,
             **kwargs,
+            sequential=sequential,
             metadata={
                 "touches": sorted(touches),
                 "part": None if part is None else _kind(part),
