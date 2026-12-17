@@ -17,6 +17,7 @@ from pypsa_app.backend.agent import (
     reports_tools,
     runs_tools,
     skills_tools,
+    stage_tools,
     study_tools,
     subagents,
 )
@@ -34,7 +35,7 @@ from pypsa_app.backend.agent.knowledge_tools import card_index
 from pypsa_app.backend.agent.primary import FAMILIES
 from pypsa_app.backend.agent.subagents import REGISTRY, toolset_tool_names
 from pypsa_app.backend.agent.tree import TREE
-from pypsa_app.backend.schemas.agent import LOAD_TOOL_NAME
+from pypsa_app.backend.schemas.agent import LOAD_TOOL_NAME, StagePane, StageTab
 from pypsa_app.backend.schemas.exec import ExecConfig
 from pypsa_app.backend.schemas.turn import (
     ArmedMonitor,
@@ -43,6 +44,7 @@ from pypsa_app.backend.schemas.turn import (
     MonitorContext,
     ProjectDirInfo,
 )
+from pypsa_app.backend.services.assistant.stage import TurnView
 from pypsa_app.backend.services.assistant.turn_input import TurnInput
 from pypsa_app.backend.services.charts.presets import presets_prose
 from tests.support.agent import (
@@ -101,6 +103,9 @@ ALWAYS_ON_TOOLS = {
 }
 
 
+_ONE_PANE = StagePane(type="pane", tabs=[StageTab(kind="home", id="home")], active=0)
+
+
 @pytest.fixture
 def project() -> ProjectDirInfo:
     return ProjectDirInfo(
@@ -131,6 +136,7 @@ def _full_request(skills: list[str] | None = None) -> TurnInput:
         ),
         knowledge=fixture_knowledge(),
         policy=fixture_policy(),
+        view=TurnView(stage=_ONE_PANE, arrange=True),
     )
 
 
@@ -184,6 +190,7 @@ _FAMILY_FILES = {
     "knowledge": knowledge_tools,
     "policy": policy_tools,
     "backends": backends_tools,
+    "stage": stage_tools,
     "study": study_tools,
     "subagents": subagents,
 }
@@ -198,6 +205,8 @@ def _on_deps(family: str, project: ProjectDirInfo) -> TurnDeps:
         policy=fixture_policy() if family == "policy" else None,
         skills={"study"} if family == "study" else set(),
         local_mode=family == "backends",
+        stage=_ONE_PANE if family == "stage" else None,
+        arrange=family == "stage",
     )
 
 
@@ -215,7 +224,7 @@ def test_family_instructions_return_the_file_text_while_the_gate_holds(
 
 
 @pytest.mark.parametrize(
-    "family", ["knowledge", "policy", "study", "backends", "subagents"]
+    "family", ["knowledge", "policy", "study", "backends", "subagents", "stage"]
 )
 def test_family_instructions_are_none_while_the_gate_is_shut(
     family: str, project: ProjectDirInfo
@@ -459,6 +468,9 @@ async def test_registered_tool_names_are_pinned(
         "settle_spec",
         "submit_bundle",
         "write_bundle",
+        # stage
+        "show_on_stage",
+        "arrange_stage",
         # skills
         LOAD_TOOL_NAME,
         # subagents
@@ -958,3 +970,18 @@ async def test_instructions_with_exec_config_keep_exec_lines(tmp_path: Path) -> 
     assert str(tmp_path) in text
     assert "git diff" in text
     assert "promote" not in text
+
+
+STAGE_TOOLS = {"show_on_stage", "arrange_stage"}
+
+
+async def test_the_stage_tools_show_with_control_on_even_on_an_empty_stage() -> None:
+    assert STAGE_TOOLS <= await tool_names(bare_deps(stage=_ONE_PANE, arrange=True))
+    assert STAGE_TOOLS <= await tool_names(bare_deps(arrange=True))
+
+
+async def test_the_stage_tools_are_gone_when_control_is_off_or_no_browser_sent() -> (
+    None
+):
+    assert not STAGE_TOOLS & await tool_names(bare_deps())
+    assert not STAGE_TOOLS & await tool_names(bare_deps(stage=_ONE_PANE, arrange=False))

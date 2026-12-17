@@ -1,8 +1,9 @@
 """Cancel and delete for a run.
 
 ``cancel_run`` flags a held run or settles the row, so the response never waits on a
-cluster. ``stop_job`` is the best-effort follow-up scheduled after the
-response.
+cluster. A settled cancel enqueues a durable ``stop`` job in the same transaction, which
+the worker retries until the backend confirms. ``stop_job`` is the inline best-effort
+stop that boot, reconcile and the worker's run job await.
 """
 
 from __future__ import annotations
@@ -47,6 +48,8 @@ logger = logging.getLogger(__name__)
 async def stop_job(run_id: uuid.UUID, *, retired: bool = False) -> None:
     """Ask the run's compute backend to cancel and stop its job, best-effort and never
     raising, a no-op when the row, project or backend row is gone or unusable.
+
+    Callers await it inline. A cancelled run's durable stop is the ``stop`` job.
 
     ``retired`` reaches a run on an inactive row, which `resolve_backend` refuses
     otherwise: the backend may still hold its job.
@@ -119,7 +122,8 @@ def cancel_run(db: Session, access: Access, run: Run) -> CancelOutcome | None:
     """Cancel a run, None when the row was already terminal.
 
     A run whose job a worker holds only gets the cancel flag and the worker settles it,
-    any other run is settled CANCELLED here.
+    any other run is settled CANCELLED here and its backend stop enqueued as a ``stop``
+    job in the same commit, as the worker's hand-over does.
     """
     require(access, ProjectRole.EDITOR)
     target = queue.request_cancel(db, "run", run.id)
@@ -127,22 +131,13 @@ def cancel_run(db: Session, access: Access, run: Run) -> CancelOutcome | None:
         db.commit()
         return CancelOutcome(None, settled=False)
     won = transition(db, run.id, RunStatus.CANCELLED)
+    if won is not None:
+        # ``wake`` reuses an open stop job, so a repeated cancel adds none.
+        queue.enqueue(db, "stop", run.id, group_key=f"run:{run.id}", wake=True)
     db.commit()
     if won is None:
         return None
     return CancelOutcome(won.callback, settled=True)
-
-
-def schedule_cancel_followup(
-    add_task: Callable[..., object], run_id: uuid.UUID, outcome: CancelOutcome
-) -> None:
-    """Queue the job stop and the completion callback behind a settled cancel,
-    ``add_task`` being a ``BackgroundTasks.add_task``.
-    """
-    if not outcome.settled:
-        return
-    add_task(stop_job, run_id)
-    schedule_callback(add_task, outcome.callback)
 
 
 def schedule_callback(
@@ -156,13 +151,13 @@ def schedule_callback(
 def cancel_and_follow_up(
     db: Session, access: Access, run: Run, *, add_task: Callable[..., object]
 ) -> MessageResponse:
-    """Cancel the run and queue the job stop and callback once it is settled."""
+    """Cancel the run and queue its callback once it is settled."""
     outcome = cancel_run(db, access, run)
     if outcome is None:
         return MessageResponse(message="Run already finished")
-    schedule_cancel_followup(add_task, run.id, outcome)
     if not outcome.settled:
         return MessageResponse(message="Run cancellation requested")
+    schedule_callback(add_task, outcome.callback)
     return MessageResponse(message="Run cancelled")
 
 

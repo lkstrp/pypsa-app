@@ -11,7 +11,7 @@ import {
 } from "@/components/ui/dropdown-menu"
 import { Wallet } from "lucide-react"
 import { cn } from "@/lib/utils"
-import { openSettings } from "@/stores/dialogs"
+import { openSettings } from "@/lib/stores/dialogs"
 import { AccountMenuItems } from "./AccountMenu"
 import { useBalanceCue } from "./use-balance-cue"
 import { useRailEntries, type RailEntry } from "./rail-entries"

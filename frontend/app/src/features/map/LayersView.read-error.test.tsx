@@ -6,7 +6,7 @@ import { PROJECT, renderApp, stubFetch, testQueryClient } from "@/test/query-har
 import { useMapDocStore } from "./doc"
 import { useMapUiStore } from "./ui"
 import LayersView from "./LayersView"
-import { InMapTab, seedMapTab } from "./tab-fixture"
+import { InMapTab, seedMapTab } from "@/test/fixtures/map/tab-fixture"
 
 beforeEach(() => {
   useMapDocStore.setState(useMapDocStore.getInitialState())

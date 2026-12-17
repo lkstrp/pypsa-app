@@ -3,7 +3,7 @@
  */
 import type { EChartsOption, MarkLineComponentOption, TooltipComponentOption } from "echarts"
 import type { ChartTheme } from "@/lib/registry/chart-tokens"
-import { MARK_STROKE_PX } from "../geo-style"
+import { MARK_STROKE_PX } from "@/lib/chart-style"
 
 /** The chart face, single-quoted because the SSR gallery writes it into a double-quoted SVG attribute. */
 export const CHART_FONT = "'IBM Plex Sans', 'Helvetica Neue', Helvetica, Arial, sans-serif"

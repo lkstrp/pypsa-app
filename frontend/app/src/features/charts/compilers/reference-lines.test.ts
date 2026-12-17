@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import { compileChart } from "./index"
-import { compileOptions, seriesOf, tableFixture } from "./test-fixtures"
+import { compileOptions, seriesOf, tableFixture } from "@/test/fixtures/charts/test-fixtures"
 import type { ReferenceLine, TablePayload } from "./types"
 
 interface Mark {

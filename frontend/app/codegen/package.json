@@ -1,0 +1,10 @@
+{
+  "name": "app-codegen",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Pinned openapi-typescript for `make api-types`. It needs TypeScript 5, so it cannot share the app's TypeScript 7.",
+  "devDependencies": {
+    "openapi-typescript": "7.13.0",
+    "typescript": "5.9.3"
+  }
+}

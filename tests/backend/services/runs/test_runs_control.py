@@ -20,12 +20,14 @@ from pypsa_app.backend.jobs.queue import claim_job
 from pypsa_app.backend.models import (
     BoardEntry,
     ComputeBackendRow,
+    Job,
     Project,
     Run,
     RunStatus,
 )
 from pypsa_app.backend.services.runs import control, tokens
 from pypsa_app.backend.services.runs.compute import resolve
+from pypsa_app.worker.jobs import CARRIER
 from tests.support.callbacks import TaskQueue, record_callbacks
 from tests.support.fakes.compute import FakeComputeBackend, install_fake_backend
 from tests.support.settings import settings_override
@@ -68,6 +70,26 @@ def _load(run_id: uuid.UUID) -> Run:
         assert row is not None
         fresh.expunge(row)
         return row
+
+
+def _open_stops(run_id: uuid.UUID) -> list[Job]:
+    """The committed open `stop` jobs of the run."""
+    with new_session() as fresh:
+        jobs = list(
+            fresh.scalars(
+                select(Job).where(
+                    Job.kind == "stop", Job.ref_id == run_id, Job.done_at.is_(None)
+                )
+            )
+        )
+        fresh.expunge_all()
+        return jobs
+
+
+def _assert_one_open_stop(run_id: uuid.UUID) -> None:
+    (stop,) = _open_stops(run_id)
+    assert stop.group_key == f"run:{run_id}"
+    assert CARRIER["stop"] == "io"
 
 
 def _hold(db: Session, run: Run) -> None:
@@ -157,9 +179,10 @@ def test_cancel_and_follow_up_schedules_nothing_when_the_transition_is_lost(
 
     assert response.message == "Run already finished"
     assert scheduled == []
+    assert _open_stops(run.id) == []
 
 
-def test_cancel_and_follow_up_schedules_the_stop_after_a_won_cancel(
+def test_cancel_and_follow_up_enqueues_the_stop_after_a_won_cancel(
     db: Session, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     install_fake_backend(FakeComputeBackend())
@@ -173,7 +196,29 @@ def test_cancel_and_follow_up_schedules_the_stop_after_a_won_cancel(
         add_task=lambda *args, **kwargs: scheduled.append(args),
     )
 
-    assert scheduled == [(control.stop_job, run.id)]
+    assert _load(run.id).status == RunStatus.CANCELLED
+    _assert_one_open_stop(run.id)
+    assert scheduled == []
+
+
+def test_a_repeated_cancel_keeps_one_open_stop(
+    db: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    install_fake_backend(FakeComputeBackend())
+    run = _local_run(db)
+    access = editor_access(run.project)
+    assert control.cancel_run(db, access, run) is not None
+    with new_session() as other:
+        row = other.get(Run, run.id)
+        assert row is not None
+        row.status = RunStatus.RUNNING
+        other.commit()
+    db.expire_all()
+
+    assert control.cancel_run(db, access, run) is not None
+    assert control.cancel_run(db, access, run) is None
+
+    _assert_one_open_stop(run.id)
 
 
 def test_cancel_loses_to_a_terminal_write_from_another_session(
@@ -194,6 +239,7 @@ def test_cancel_loses_to_a_terminal_write_from_another_session(
     assert row.status == RunStatus.FAILED
     assert row.status_reason == "boom"
     assert fake.cancelled == []
+    assert _open_stops(run.id) == []
 
 
 async def test_delete_run_in_local_mode_fires_the_backend_delete(
@@ -454,7 +500,7 @@ async def test_stop_job_on_a_vanished_job_returns_quietly(
     assert not [r for r in caplog.records if r.levelno >= logging.WARNING]
 
 
-def test_cancel_of_an_unclaimed_queued_run_settles_it_and_schedules_the_stop(
+def test_cancel_of_an_unclaimed_queued_run_settles_it_and_enqueues_the_stop(
     db: Session, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     install_fake_backend(FakeComputeBackend())
@@ -473,10 +519,8 @@ def test_cancel_of_an_unclaimed_queued_run_settles_it_and_schedules_the_stop(
     assert response.message == "Run cancelled"
     assert _load(run.id).status == RunStatus.CANCELLED
     assert queue.open_job(db, "run", run.id) is None
-    assert [task[0] for task in scheduled] == [
-        control.stop_job,
-        control.send_pending,
-    ]
+    _assert_one_open_stop(run.id)
+    assert [task[0] for task in scheduled] == [control.send_pending]
 
 
 def test_cancel_of_a_held_run_only_flags_the_job(
@@ -503,6 +547,7 @@ def test_cancel_of_a_held_run_only_flags_the_job(
     job = queue.open_job(db, "run", run.id)
     assert job is not None
     assert job.cancel_requested is True
+    assert _open_stops(run.id) == []
     outcome = control.cancel_run(db, editor_access(run.project), run)
     assert outcome == control.CancelOutcome(None, settled=False)
 

@@ -1,26 +1,35 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
+import { QueryClientProvider } from "@tanstack/react-query"
 import { BrowserRouter, Route, Routes } from "react-router"
-import { BatchPage } from "@/features/batches"
+import { NotFound } from "@/components/states"
+import { BatchesPage, BatchPage, CasePanel, SchedulesPage } from "@/features/evals"
 import { InboxDetailPage, InboxPage } from "@/features/inbox"
+import { OverviewPage } from "@/features/overview"
 import { SessionPage } from "@/features/session"
 import { SessionsPage } from "@/features/sessions"
-import { SchedulesPage } from "@/features/schedules"
+import { SettingsPage } from "@/features/settings"
+import { createQueryClient } from "@/lib/queryClient"
 
 /** The route table, exported for tests. */
 export function AppRoutes() {
   return (
     <Routes>
-      <Route path="/" element={<SessionsPage />} />
+      <Route path="/" element={<OverviewPage />} />
+      <Route path="/evals/batches" element={<BatchesPage />} />
+      <Route path="/evals/batches/:batch" element={<BatchPage />}>
+        <Route path="cases/:caseKey" element={<CasePanel />} />
+      </Route>
+      <Route path="/evals/schedules" element={<SchedulesPage />} />
+      <Route path="/sessions" element={<SessionsPage />} />
       <Route path="/sessions/:sessionId" element={<SessionPage />} />
       <Route path="/inbox" element={<InboxPage />} />
       <Route path="/inbox/:id" element={<InboxDetailPage />} />
-      <Route path="/batches/:batch" element={<BatchPage />} />
-      <Route path="/schedules" element={<SchedulesPage />} />
+      <Route path="/settings" element={<SettingsPage />} />
+      <Route path="*" element={<NotFound />} />
     </Routes>
   )
 }
 
-const queryClient = new QueryClient()
+const queryClient = createQueryClient()
 
 export default function App() {
   return (

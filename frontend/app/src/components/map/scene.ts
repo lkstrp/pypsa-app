@@ -1,6 +1,6 @@
 /** The engine's domain-free input contract: a `Scene` of points, lines, rasters and shapes. */
 
-export type Rgb = readonly [number, number, number]
+import type { Rgb } from "@/lib/chart-style"
 
 export type LngLat = readonly [number, number]
 

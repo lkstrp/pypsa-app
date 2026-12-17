@@ -1,7 +1,7 @@
 /** Table to series plumbing shared by the cartesian compilers: x labels, series groups, alignment and pairs over a frame in row order. */
 import type { Encoding, TableData } from "./types"
 
-export type { Encoding, TableData }
+export type { Encoding }
 
 export type Row = TableData["rows"][number]
 export type Cell = Row[number]

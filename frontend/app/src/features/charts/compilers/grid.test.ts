@@ -1,10 +1,9 @@
 import type { PiecewiseVisualMapComponentOption } from "echarts"
 import { describe, expect, it } from "vitest"
-import { colorRamp } from "@/components/map"
+import { colorRamp } from "@/lib/chart-style"
 import { chartTheme } from "@/lib/registry/chart-tokens"
 import { compileChart } from "./index"
-import { categoryColors } from "../geo-style"
-import { compileOptions, fixture, one, seriesOf } from "./test-fixtures"
+import { compileOptions, fixture, one, seriesOf } from "@/test/fixtures/charts/test-fixtures"
 import type { ChartRenderResponse } from "@/lib/api/types"
 
 type Query = Record<string, unknown>
@@ -171,17 +170,6 @@ describe("colorRamp", () => {
 
 describe("classed grid", () => {
   const classed = () => fixture("grid.cells.classes")
-
-  it("falls back to the palette by class index and wraps past its end", () => {
-    const theme = chartTheme(false)
-    const colors = categoryColors([{ color: "#111111" }, { color: null }, {}], theme)
-    expect(colors).toEqual(["#111111", theme.categorical[1], theme.categorical[2]])
-    const many = categoryColors(
-      Array.from({ length: theme.categorical.length + 1 }, () => ({ color: null })),
-      theme,
-    )
-    expect(many[theme.categorical.length]).toBe(theme.categorical[0])
-  })
 
   it("draws a piecewise visualMap with a swatch piece per class instead of a scale", () => {
     const payload = classed()

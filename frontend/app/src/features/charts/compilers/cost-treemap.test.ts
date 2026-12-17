@@ -4,7 +4,7 @@ import { carrierColor } from "@/lib/registry/carriers"
 import { chartTheme } from "@/lib/registry/chart-tokens"
 import { inkOn, mix } from "@/lib/registry/colour"
 import { compileChart } from "./index"
-import { compileOptions, fixture, seriesOf, titlesOf } from "./test-fixtures"
+import { compileOptions, fixture, seriesOf, titlesOf } from "@/test/fixtures/charts/test-fixtures"
 
 function withRevenue(): ChartRenderResponse {
   const payload = fixture("cost_treemap.cost_treemap")

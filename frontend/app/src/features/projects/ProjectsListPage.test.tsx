@@ -8,7 +8,7 @@ import userEvent from "@testing-library/user-event"
 import { Route, Routes, useLocation } from "react-router"
 import { beforeEach, describe, expect, it } from "vitest"
 import { AppDialogs } from "@/shell"
-import { useDialogStore } from "@/stores/dialogs"
+import { useDialogStore } from "@/lib/stores/dialogs"
 import { useActiveSessions } from "@/features/assistant"
 import type { components } from "@/lib/api/schema"
 import {

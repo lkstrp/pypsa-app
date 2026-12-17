@@ -410,12 +410,12 @@ def test_a_server_boots_without_any_agent_service_field() -> None:
 
 
 def test_worker_settings_are_both_modes() -> None:
-    for name in ("worker_kinds", "worker_runs", "worker_tasks"):
+    for name in ("worker_kinds", "worker_runs", "worker_tasks", "worker_io"):
         assert f"runs.{name}" not in out_of_scope_fields("local")
-    s = Settings(runs={"worker_kinds": "task", "worker_runs": 0, "worker_tasks": 3})
+    s = Settings(runs={"worker_kinds": "task,io", "worker_runs": 0, "worker_tasks": 3})
     assert s.mode == "local"
-    assert s.worker_kind_set == {"task"}
-    assert s.worker_caps == {"run": 0, "task": 3, "turn": 4}
+    assert s.worker_kind_set == {"task", "io"}
+    assert s.worker_caps == {"run": 0, "task": 3, "turn": 4, "io": 8}
 
 
 BUCKET = {

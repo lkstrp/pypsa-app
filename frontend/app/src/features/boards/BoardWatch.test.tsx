@@ -4,7 +4,7 @@
  */
 import { act, waitFor } from "@testing-library/react"
 import { beforeEach, describe, expect, it } from "vitest"
-import { fixture } from "@/features/charts/compilers/test-fixtures"
+import { fixture } from "@/test/fixtures/charts/test-fixtures"
 import { boardKeys, networkKeys } from "@/lib/api/queries"
 import { resetAttention, useAttention } from "@/workspace/attention"
 import { resetLayoutStore, seedTabs } from "@/workspace/layout/test-support"

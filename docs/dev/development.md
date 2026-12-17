@@ -93,7 +93,7 @@ own: the view layer is a candidate for datarecord's named views, the engine is n
 ## Frontend gates
 
 **Design lint.** The design system is enforced by `@shadcn/lint`, an AST-based gate folded into
-`npm run lint` (`oxlint --deny-warnings`, run by `make lint`). Its rules and contracts live in
+`npm run lint` (`oxlint --deny-warnings && knip`, run by `make lint`). Its rules and contracts live in
 `frontend/app/.oxlintrc.json`, and the local `design/banned-classes` rule
 (`frontend/app/lint/banned-classes.ts`) keeps the typographic opinions it cannot express, with
 overrides in the same file. Its errors name the offending class and the token or variant to use
@@ -105,9 +105,9 @@ barrel rule (curated named re-exports, no `export *`; intra-feature imports stay
 `import()` keeps deep paths for code splitting), with overrides for tests and the files that
 legitimately lazy-import deep feature paths.
 
-**API types.** Regenerate after backend route or schema changes with `uv run --no-sync pre-commit run dump-openapi --all-files; uv run --no-sync pre-commit run generate-schema-types --all-files`, both enforced by pre-commit. `tools/dump_openapi.py` merges server and local mode into repo-root
+**API types.** Regenerate after backend route or schema changes with `make api-types`, enforced by pre-commit and CI. The generator is pinned in `frontend/app/codegen`, its own package because it needs TypeScript 5. `tools/dump_openapi.py` merges server and local mode into repo-root
 `openapi.json` (auth and admin mount when `auth_enabled`, OIDC when `auth_enabled` and
-`oidc_enabled`, `projects.local_router` when `is_local`, runs when `runs_enabled`, the agent and settings always); the `generate-schema-types` hook then regenerates `schema.d.ts` from it.
+`oidc_enabled`, `projects.local_router` when `is_local`, runs when `runs_enabled`, the agent and settings always); `npm run api-types` in `frontend/app` then regenerates `schema.d.ts` from it.
 
 **Typecheck.** Use `npx tsc -b`: a bare `tsc --noEmit` fails on the TS5101 deprecation of `baseUrl` in
 the root `tsconfig.json`, which also has `"files": []` and so checks nothing.

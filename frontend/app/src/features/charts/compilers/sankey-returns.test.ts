@@ -1,8 +1,8 @@
 import * as echarts from "echarts"
 import { describe, expect, it, vi } from "vitest"
 import { chartTheme } from "@/lib/registry/chart-tokens"
-import { chartPalette } from "../palette"
-import { fixture } from "./test-fixtures"
+import { chartPalette } from "@/lib/chart-style"
+import { fixture } from "@/test/fixtures/charts/test-fixtures"
 import { pipePoints, returnLanes, SANKEY_RETURNS_ID, sankeyReturnsHook } from "./sankey-returns"
 
 // Renders with the real library through the SVG/SSR renderer, which needs no canvas.

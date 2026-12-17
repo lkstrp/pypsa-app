@@ -4,8 +4,8 @@ import type { ChartRenderResponse } from "@/lib/api/types"
 import { carrierColor } from "@/lib/registry/carriers"
 import { chartTheme } from "@/lib/registry/chart-tokens"
 import { barLayout, compileBar } from "./bar"
-import { houseViolations } from "../gallery/invariants"
-import { BASE, stackedPayload } from "./compare-fixtures"
+import { houseViolations } from "@chart-gallery/invariants"
+import { BASE, stackedPayload } from "@/test/fixtures/charts/compare-fixtures"
 import { compileChart } from "./index"
 import { groundStrip } from "./theme"
 import {
@@ -18,7 +18,7 @@ import {
   one,
   seriesOf,
   tableFixture,
-} from "./test-fixtures"
+} from "@/test/fixtures/charts/test-fixtures"
 import type { TablePayload } from "./types"
 
 /** `statistics.bar` over the scigrid carriers: enough categories to flip the chart horizontal. */

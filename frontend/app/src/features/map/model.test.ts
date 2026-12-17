@@ -1,13 +1,13 @@
 import { describe, expect, it, vi } from "vitest"
-import type { MapPayload } from "@/features/charts"
-import { layerSpecOf } from "./layer-fixture"
+import type { MapPayload } from "@/lib/geo-core"
+import { layerSpecOf } from "@/test/fixtures/map/layer-fixture"
 import type { ChartRenderResponse, MapLayerSpec, MapSpec } from "@/lib/api/types"
 import type { LayerState } from "./layers/contract"
 import { capacityMapType, geometryType, gridType, LAYER_TYPES } from "./layers/registry"
 import { resolveLayers, routeHover } from "./layers/resolve"
 import { layerRows, specInstances } from "./model"
 
-const modules = import.meta.glob<ChartRenderResponse>("@/features/charts/gallery/fixtures/*.json", {
+const modules = import.meta.glob<ChartRenderResponse>("@gallery-fixtures/*.json", {
   eager: true,
   import: "default",
 })

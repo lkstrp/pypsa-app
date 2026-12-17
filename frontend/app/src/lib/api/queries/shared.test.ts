@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
 import { clickToastAction, toasts } from "@/test/query-harness"
 import { ApiError } from "@/lib/api/errors"
-import { useDialogStore } from "@/stores/dialogs"
+import { useDialogStore } from "@/lib/stores/dialogs"
 import { buildFilterQ, gated, showApiError } from "./shared"
 
 const parse = (q: string | undefined) => (q === undefined ? undefined : JSON.parse(q))

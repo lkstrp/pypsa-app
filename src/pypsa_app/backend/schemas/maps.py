@@ -4,9 +4,10 @@ from datetime import datetime
 from typing import Annotated, Any, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, RootModel
+from pydantic import BaseModel, ConfigDict, Field, RootModel, field_validator
 
 from pypsa_app.backend.schemas.charts import ChartRenderResponse
+from pypsa_app.backend.schemas.common import name_not_blank
 
 
 class _Strict(BaseModel):
@@ -56,6 +57,8 @@ class MapCreate(_Strict):
     name: str = Field(default="Untitled map", min_length=1, max_length=255)
     spec: MapSpec | None = None
 
+    _name_not_blank = field_validator("name")(name_not_blank)
+
 
 class MapUpdate(_Strict):
     """A whole-document save, carrying the updated_at it was based on."""
@@ -63,6 +66,8 @@ class MapUpdate(_Strict):
     updated_at: datetime
     name: str | None = Field(default=None, min_length=1, max_length=255)
     spec: MapSpec | None = None
+
+    _name_not_blank = field_validator("name")(name_not_blank)
 
 
 class MapListItem(BaseModel):

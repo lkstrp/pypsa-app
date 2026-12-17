@@ -7,7 +7,7 @@ import userEvent from "@testing-library/user-event"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { MessagePart, ReportResponse } from "@/lib/api/types"
 import { useLayoutStore } from "@/workspace"
-import { useDialogStore } from "@/stores/dialogs"
+import { useDialogStore } from "@/lib/stores/dialogs"
 import {
   LIST_META,
   RUN,
@@ -83,6 +83,22 @@ describe("ChatMessage parts", () => {
     renderTurn(assistantTurn([{ type: "mystery" } as unknown as MessagePart]))
 
     expect(screen.queryByRole("link")).not.toBeInTheDocument()
+  })
+
+  it("renders a layout part as its lines", () => {
+    renderTurn(
+      assistantTurn([
+        {
+          type: "layout",
+          layout: { type: "pane", tabs: [], active: 0 },
+          adds: null,
+          lines: ["Opened the run beside the map", "Moved the report below"],
+        } as MessagePart,
+      ]),
+    )
+
+    expect(screen.getByText("Opened the run beside the map")).toBeInTheDocument()
+    expect(screen.getByText("Moved the report below")).toBeInTheDocument()
   })
 
   it("renders a change-card part with file rows and no link", () => {

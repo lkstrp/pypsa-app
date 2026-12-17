@@ -7,7 +7,7 @@ import { describe, expect, it } from "vitest"
 const SRC = join(dirname(fileURLToPath(import.meta.url)), "..", "..")
 
 /** The only file that may read the deployment mode: it turns the mode into capabilities. */
-const EXEMPT = "stores/auth-provider.tsx"
+const EXEMPT = "lib/stores/auth-provider.tsx"
 
 const MODE = String.raw`["'](?:local|server)["']`
 const RULES: [string, RegExp][] = [

@@ -1,7 +1,7 @@
 /** Reference lines on a duration curve: a dashed mean per series, and a labelled line per threshold. */
 import type { LineSeriesOption } from "echarts"
-import type { ChartPalette } from "../palette"
-import { formatNumber, formatQuantity } from "../format"
+import type { ChartPalette } from "@/lib/chart-style"
+import { formatNumber, formatQuantity } from "@/lib/chart-style"
 import { FONT, INK, textStyle } from "./theme"
 import type { ReferenceLine } from "./types"
 
@@ -11,7 +11,7 @@ export interface MarkCurve {
   values: number[]
 }
 
-export interface ThresholdLabel {
+interface ThresholdLabel {
   name: string
   /** The share of snapshots above (or below) the threshold, in percent. */
   share: number
@@ -20,7 +20,7 @@ export interface ThresholdLabel {
   text: string
 }
 
-export interface Threshold {
+interface Threshold {
   kind: "above" | "below" | null
   value: number
   /** Whether the line is inside the curves' y range; outside, no line is drawn. */

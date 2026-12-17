@@ -5,6 +5,7 @@
 import { useMemo, useState } from "react"
 import { useNavigate } from "react-router"
 import { Header } from "@/components/shell/Header"
+import { ErrorState, LoadingState } from "@/components/states"
 import { Badge } from "@/components/ui/badge"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { useInbox, type InboxFilters } from "@/lib/api/queries"
@@ -31,7 +32,7 @@ export function InboxPage() {
 
   // The unfiltered list backs the service options, so choosing a filter never shrinks them.
   const { data: all } = useInbox()
-  const { data: reports, isPending } = useInbox(filters)
+  const { data: reports, isPending, isError, error, refetch } = useInbox(filters)
 
   const serviceItems = useMemo(() => {
     const names = Array.from(new Set((all ?? []).map((r) => r.service_name))).sort()
@@ -97,8 +98,10 @@ export function InboxPage() {
         </Badge>
       </div>
       <div className="flex-1 overflow-auto">
-        {isPending ? (
-          <p className="p-4 text-sm text-muted-foreground">Loading reports…</p>
+        {isError && !reports ? (
+          <ErrorState error={error} refetch={refetch} />
+        ) : isPending ? (
+          <LoadingState label="Loading reports…" />
         ) : reports && reports.length > 0 ? (
           <table className="w-full text-sm">
             <thead className="sticky top-0 bg-canvas text-xs text-muted-foreground">
@@ -116,7 +119,7 @@ export function InboxPage() {
                 <tr
                   key={report.id}
                   className="cursor-pointer border-b border-border last:border-0 hover:bg-muted/50"
-                  onClick={() => navigate(`/inbox/${report.id}`)}
+                  onClick={() => navigate(`/inbox/${encodeURIComponent(report.id)}`)}
                 >
                   <td className="px-3 py-2 align-top">{!report.seen && <Badge>new</Badge>}</td>
                   <td className="px-3 py-2 align-top">

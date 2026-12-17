@@ -1,7 +1,7 @@
 import { TopicTiles, useStartChat } from "@/features/assistant"
 import { useAgentTopics, useProject } from "@/lib/api/queries"
 import { canEdit } from "@/lib/roles"
-import { useAuth } from "@/stores/auth"
+import { useAuth } from "@/lib/stores/auth"
 
 /** Study-topic tiles that start an assistant session. Renders nothing without topics. */
 export function TopicStarters({ projectId }: { projectId: string }) {

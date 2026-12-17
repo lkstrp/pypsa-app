@@ -30,14 +30,14 @@ import { useIsDark } from "@/lib/theme"
 import { compileChart } from "./compilers"
 import { downloadCsv, downloadEChartPng } from "./export"
 import { useBoxSize } from "./slot-size"
-import { chartPalette } from "./palette"
+import { chartPalette } from "@/lib/chart-style"
 import type { WidthClass } from "./width"
 
 const ROW_WIDTHS: readonly WidthClass[] = ["1/3", "1/2", "2/3"]
 
 /** The pill's root classes, shared with mounts that hold their own buttons
  * instead of this component (the code cell's run pill). */
-export const CHART_PILL_ROOT_CLASSES =
+const CHART_PILL_ROOT_CLASSES =
   "absolute -top-9 right-0 z-raised flex items-center gap-0.5 rounded-full border border-border bg-popover p-1 text-popover-foreground shadow-sm ring-1 ring-foreground/10"
 
 /** Hides a view-only pill until hover, focus or a coarse pointer reveals it, and pins it to

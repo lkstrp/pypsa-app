@@ -10,7 +10,7 @@ import {
   titlesOf,
   xAxesOf,
   yAxesOf,
-} from "./test-fixtures"
+} from "@/test/fixtures/charts/test-fixtures"
 import type { Encoding, TablePayload } from "./types"
 
 describe("facets", () => {

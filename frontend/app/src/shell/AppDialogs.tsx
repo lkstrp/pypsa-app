@@ -10,8 +10,8 @@
 import { lazy, Suspense, type ReactNode } from "react"
 import { QueryBoundary } from "@/components/QueryBoundary"
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
-import { useAuth } from "@/stores/auth"
-import { useDialogStore } from "@/stores/dialogs"
+import { useAuth } from "@/lib/stores/auth"
+import { useDialogStore } from "@/lib/stores/dialogs"
 
 const UploadNetworkDialog = lazy(() =>
   import("@/features/networks/dialogs").then((m) => ({ default: m.UploadNetworkDialog })),

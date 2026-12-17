@@ -130,7 +130,7 @@ describe("useAgentSessions", () => {
   })
 })
 
-const NO_CONTEXT: MessageContext = { focused: null, open: [] }
+const NO_CONTEXT: MessageContext = { stage: null, focused: null, arrange: true }
 
 describe("useSendAgentMessage", () => {
   it("posts the content and invalidates nothing, the stream announces the new rows", async () => {
@@ -224,7 +224,15 @@ describe("useDeleteAgentSession", () => {
 describe("sendAgentMessage", () => {
   it("posts content and context to the session's messages path", async () => {
     http.route("/api/v1/agent/sessions/s1/messages", { turn_id: "t1" }, 200)
-    const context: MessageContext = { focused: { kind: "report", id: "r1" }, open: [] }
+    const context: MessageContext = {
+      stage: {
+        type: "pane",
+        active: 0,
+        tabs: [{ kind: "report", id: "r1", pinned: false, by_assistant: false }],
+      },
+      focused: 1,
+      arrange: true,
+    }
     await sendAgentMessage("s1", { content: "hi", context })
     expect(http.requests.at(-1)).toMatchObject({
       method: "POST",

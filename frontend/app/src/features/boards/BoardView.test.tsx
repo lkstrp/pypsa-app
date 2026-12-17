@@ -5,7 +5,7 @@
 import { act, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import { fixture, networkDefinition } from "@/features/charts/compilers/test-fixtures"
+import { fixture, networkDefinition } from "@/test/fixtures/charts/test-fixtures"
 import type { Board, BoardFigure } from "@/lib/api/types"
 import {
   PROJECT,
@@ -19,7 +19,7 @@ import { useLayoutStore } from "@/workspace"
 import { BoardView, boardScopeKey, requestBoardFocus } from "./index"
 
 const mobile = vi.hoisted(() => ({ value: false }))
-vi.mock("@/hooks/use-mobile", () => ({
+vi.mock("@/lib/hooks/use-mobile", () => ({
   useIsMobile: () => mobile.value,
   isMobileViewport: () => mobile.value,
 }))

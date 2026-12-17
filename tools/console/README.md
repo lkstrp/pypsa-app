@@ -69,8 +69,8 @@ Auth (`app_user`/`app_email`/`app_password`) is all-or-nothing: a partial set ra
 The app's ledger supplies the assistant's and the run's compute cost; the console reads
 those amounts from the session view and the run status and prices none of it itself. Set the
 assistant model prices and the backend core-hour rate in the app's billing settings
-(`PYPSA_APP_BILLING_*`). You set the sim and judge token rates on the console's Schedules page
-(Settings): one row per configured sim and judge model (one row when they are the same model),
+(`PYPSA_APP_BILLING_*`). You set the sim and judge token rates on the console's Settings page
+(`/settings`): one row per configured sim and judge model (one row when they are the same model),
 four rates each, in EUR per million tokens. The batch records what was charged on its
 manifest, so there is no what-if override.
 
@@ -135,8 +135,8 @@ refuses to start while `CONSOLE_RETENTION_DAYS`, `CONSOLE_APP_SERVICE_NAME`, `CO
 or `CONSOLE_INSTANCE_DATA_DIR` is set.
 
 **Image.** Pull `ghcr.io/lukas-develops/pypsa-app-console` (tagged per branch, sha and release like
-the app image), or build from `tools/console` (the root `.dockerignore` excludes `tools/`):
-`docker build -t console tools/console`. Run it with a volume on `/data`. The image holds
+the app image), or build from the repo root, which the console image needs for the app's UI primitives:
+`docker build -f tools/console/Dockerfile -t console .`. Run it with a volume on `/data`. The image holds
 only the console and its Python environment. It sets `CONSOLE_DATA_DIR=/data`
 and `CONSOLE_HOST=0.0.0.0`, and serves on port 4318.
 
@@ -415,8 +415,10 @@ its own root.
 
 ### Console walkthrough
 
-- **Sessions** (`/`) - the merged session list (`GET /api/sessions`), with a batch filter and a
-  "New session" dialog. The dialog picks a project and model, then an opener: type text
+- **Overview** (`/`) - the home page: a tile per tier, the running batch, reviews, reports and
+  receiver health.
+- **Sessions** (`/sessions`) - the merged session list (`GET /api/sessions`), with a batch filter and a
+  "Start session" dialog. The dialog picks a project and model, then an opener: type text
   directly, or pick a packaged persona whose `opener` line seeds the conversation.
 - **Session** (`/sessions/{id}`) - the header (live chip, model, batch), the turn timeline down
   the left rail, and a tab strip: **Trace** (the turn's span tree and one span's full detail -
@@ -434,7 +436,7 @@ its own root.
   sim reply's drafted text appears in the (disabled) textarea while its turn streams, and the
   turn/messages/artifacts/runs/figures queries are invalidated once the stream ends.
 
-**The opener flow**: "New session" never sends the opener to `POST /api/sessions` - it rides
+**The opener flow**: "Start session" never sends the opener to `POST /api/sessions` - it rides
 along as router state on the navigation to `/sessions/{id}` (`{ kind: "text", text }` or
 `{ kind: "persona", key }`). The session page hands that state to the composer, which
 auto-sends it exactly once on mount (typed text composes, a persona hands off to the sim) and
@@ -445,6 +447,9 @@ A sim hand-off (both the composer's "Let the sim answer" and a persona opener) n
 variable.
 
 ### Regenerating the API types
+
+This covers the console's own types. The app's `frontend/app/src/lib/api/schema.d.ts` comes
+from `make api-types` at the repo root.
 
 `frontend/src/lib/api/schema.d.ts` is generated from console's OpenAPI schema and committed.
 Regenerate it after any route or schema change in `console/app.py`, `console/api/` or `console/ingest/`:

@@ -16,10 +16,10 @@ import {
 import { TabProvider, type TabDescriptor } from "@/workspace"
 import { resetLayoutStore, seedTabs, tabStateOf } from "@/workspace/layout/test-support"
 import { useMapDocStore } from "./doc"
-import { layerSpecOf } from "./layer-fixture"
+import { layerSpecOf } from "@/test/fixtures/map/layer-fixture"
 import { useMapUiStore } from "./ui"
 import MapTab from "./MapTab"
-import { activeLayer } from "./tab-fixture"
+import { activeLayer } from "@/test/fixtures/map/tab-fixture"
 
 const canvas = vi.hoisted(() => ({ props: null as MapCanvasProps | null }))
 
@@ -34,7 +34,7 @@ vi.mock("@/components/map", async (importOriginal) => {
   }
 })
 
-const modules = import.meta.glob<ChartRenderResponse>("@/features/charts/gallery/fixtures/*.json", {
+const modules = import.meta.glob<ChartRenderResponse>("@gallery-fixtures/*.json", {
   eager: true,
   import: "default",
 })

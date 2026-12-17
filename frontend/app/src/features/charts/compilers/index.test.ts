@@ -9,7 +9,7 @@ import {
   legendOf,
   legendLabels,
   stringsIn,
-} from "./test-fixtures"
+} from "@/test/fixtures/charts/test-fixtures"
 
 const cases = Object.keys(FIXTURES).sort()
 /** ECharts' built-in theme name, which no compiled option may carry. */

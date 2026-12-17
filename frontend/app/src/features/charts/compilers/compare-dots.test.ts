@@ -1,13 +1,13 @@
 import { describe, expect, it } from "vitest"
 import type { EChartsOption, ScatterSeriesOption } from "echarts"
 import { chartTheme } from "@/lib/registry/chart-tokens"
-import { houseViolations } from "../gallery/invariants"
+import { houseViolations } from "@chart-gallery/invariants"
 import type { CompareKnobs } from "./compare"
-import { BASE, dotsPayload } from "./compare-fixtures"
+import { BASE, dotsPayload } from "@/test/fixtures/charts/compare-fixtures"
 import { compileCompareDots } from "./compare-dots"
 import type { Row } from "./series"
 import type { Encoding, TablePayload } from "./types"
-import { compileOptions, seriesOf } from "./test-fixtures"
+import { compileOptions, seriesOf } from "@/test/fixtures/charts/test-fixtures"
 
 const ABSOLUTE: CompareKnobs = {
   metric: "system_cost",

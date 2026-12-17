@@ -1,5 +1,5 @@
 /** The glyph ladder's size references, in a cell sized by `maxRadiusPx` so the legend keeps its size as zoom steps the values. */
-import type { LegendReferences } from "./glyphs"
+import type { LegendReferences } from "@/lib/chart-style"
 
 /** Stroke padding around the reference cell, so a 1px circle stroke never clips. */
 const PAD = 1
