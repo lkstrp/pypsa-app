@@ -8,10 +8,14 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from pydantic import TypeAdapter
+from pydantic import TypeAdapter, ValidationError
 
 from knowledge import Knowledge, Policy, registry_root
-from pypsa_app.backend.errors import NotFoundError, UnavailableError
+from pypsa_app.backend.errors import (
+    NotFoundError,
+    UnavailableError,
+    UnprocessableError,
+)
 from pypsa_app.backend.models import AgentMessage, AgentSession, Project
 from pypsa_app.backend.schemas.agent import (
     AgentMessageParts,
@@ -104,9 +108,13 @@ def _view(
     """The prompt's stored context as the turn's view of the stage."""
     if prompt_row is None or not prompt_row.context:
         return TurnView()
-    return describe_stage(
-        db, project_id, MessageContext.model_validate(prompt_row.context)
-    )
+    try:
+        context = MessageContext.model_validate(prompt_row.context)
+    except ValidationError as e:
+        # A prompt saved before the stage context took its current shape.
+        msg = "This prompt's stage context is out of date. Send it again."
+        raise UnprocessableError(msg) from e
+    return describe_stage(db, project_id, context)
 
 
 _HISTORY = TypeAdapter(list[HistoryEntry])
