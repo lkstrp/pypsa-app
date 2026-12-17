@@ -123,7 +123,7 @@ async def _run_study(
         db,
         editor_access(project, user),
         session,
-        backend=add_backend(db, "cluster", local=False).name,
+        backend=add_backend(db, "cluster", kind="slurm-ssh").name,
         require_review=False,
     )
     verify = [network.path for network in submitted.spec.verify]

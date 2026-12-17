@@ -19,7 +19,11 @@ from pypsa_app.backend.models import RunJob, RunJobCauseClass, RunJobStatus
 from pypsa_app.backend.observability.correlation import bound
 from pypsa_app.backend.observability.logging import ContextFilter
 from pypsa_app.backend.services.runs import job_logs
-from pypsa_app.backend.services.runs.cause import cause_line, classify
+from pypsa_app.backend.services.runs.cause import (
+    SchedulerVerdict,
+    cause_line,
+    classify,
+)
 from pypsa_app.backend.services.runs.job_logs import (
     MAX_LOG_FILES,
     TAIL_BYTES,
@@ -87,7 +91,7 @@ async def test_sections_land_in_traceback_with_relative_headers() -> None:
     files = _Files({"logs/solve.log": "line a\nline b"})
     failure = _failure("logs/solve.log")
 
-    await enrich_failed_jobs(files, WORKDIR, [failure])  # type: ignore[arg-type]
+    await enrich_failed_jobs(files, WORKDIR, [failure], "slurm-ssh")  # type: ignore[arg-type]
 
     assert failure.job.traceback == (
         f"== tail of logs/solve.log (last {TAIL_BYTES} bytes) ==\nline a\nline b"
@@ -99,7 +103,7 @@ async def test_absolute_path_inside_the_workdir_is_relativized() -> None:
     files = _Files({"logs/solve.log": "boom"})
     failure = _failure(f"{WORKDIR}/logs/solve.log")
 
-    await enrich_failed_jobs(files, WORKDIR, [failure])  # type: ignore[arg-type]
+    await enrich_failed_jobs(files, WORKDIR, [failure], "slurm-ssh")  # type: ignore[arg-type]
 
     assert failure.job.traceback.startswith("== tail of logs/solve.log ")
 
@@ -108,7 +112,7 @@ async def test_cluster_mirror_path_never_reaches_the_stored_text() -> None:
     files = _Files({"logs/solve.log": "boom"})
     failure = _failure("/scratch/me/pypsa-app/p1-0123abcd/logs/solve.log")
 
-    await enrich_failed_jobs(files, WORKDIR, [failure])  # type: ignore[arg-type]
+    await enrich_failed_jobs(files, WORKDIR, [failure], "slurm-ssh")  # type: ignore[arg-type]
 
     assert failure.job.traceback.startswith("== tail of logs/solve.log ")
     assert "/scratch" not in failure.job.traceback
@@ -122,7 +126,9 @@ async def test_python_traceback_cause_leads_the_error_message() -> None:
     )
     failure = _failure("logs/solve.log")
 
-    await enrich_failed_jobs(_Files({"logs/solve.log": log}), WORKDIR, [failure])  # type: ignore[arg-type]
+    await enrich_failed_jobs(
+        _Files({"logs/solve.log": log}), WORKDIR, [failure], "slurm-ssh"
+    )  # type: ignore[arg-type]
 
     assert failure.job.error_message == f"ValueError: infeasible model\n{GENERIC}"
 
@@ -136,7 +142,7 @@ async def test_slurm_oom_line_is_found_in_a_second_section() -> None:
     )
     failure = _failure("logs/solve.log", "logs/slurm.out")
 
-    await enrich_failed_jobs(files, WORKDIR, [failure])  # type: ignore[arg-type]
+    await enrich_failed_jobs(files, WORKDIR, [failure], "slurm-ssh")  # type: ignore[arg-type]
 
     assert failure.job.error_message == (
         f"slurmstepd: error: Detected 1 oom_kill event\n{GENERIC}"
@@ -148,7 +154,7 @@ async def test_unreadable_file_is_skipped_and_the_rest_kept() -> None:
     files = _Files({"logs/b.log": "kept"})
     failure = _failure("logs/a.log", "logs/b.log")
 
-    await enrich_failed_jobs(files, WORKDIR, [failure])  # type: ignore[arg-type]
+    await enrich_failed_jobs(files, WORKDIR, [failure], "slurm-ssh")  # type: ignore[arg-type]
 
     assert "logs/a.log" not in failure.job.traceback
     assert failure.job.traceback.endswith("kept")
@@ -157,7 +163,7 @@ async def test_unreadable_file_is_skipped_and_the_rest_kept() -> None:
 async def test_nothing_readable_leaves_traceback_none() -> None:
     failure = _failure("logs/a.log")
 
-    await enrich_failed_jobs(_Files({}), WORKDIR, [failure])  # type: ignore[arg-type]
+    await enrich_failed_jobs(_Files({}), WORKDIR, [failure], "slurm-ssh")  # type: ignore[arg-type]
 
     assert failure.job.traceback is None
     assert failure.job.error_message == GENERIC
@@ -166,7 +172,7 @@ async def test_nothing_readable_leaves_traceback_none() -> None:
 async def test_no_log_paths_means_no_fetch() -> None:
     files = _Files({})
 
-    await enrich_failed_jobs(files, WORKDIR, [_failure()])  # type: ignore[arg-type]
+    await enrich_failed_jobs(files, WORKDIR, [_failure()], "slurm-ssh")  # type: ignore[arg-type]
 
     assert files.calls == []
 
@@ -175,7 +181,7 @@ async def test_traceback_already_set_is_not_refetched() -> None:
     files = _Files({"logs/a.log": "x"})
     failure = _failure("logs/a.log", traceback="kept")
 
-    await enrich_failed_jobs(files, WORKDIR, [failure])  # type: ignore[arg-type]
+    await enrich_failed_jobs(files, WORKDIR, [failure], "slurm-ssh")  # type: ignore[arg-type]
 
     assert files.calls == []
     assert failure.job.traceback == "kept"
@@ -188,7 +194,7 @@ async def test_compute_error_logs_a_warning_and_stops_the_batch(
     first, second = _failure("logs/a.log"), _failure("logs/b.log")
 
     with caplog.at_level(logging.WARNING), bound(run_id=first.job.run_id):
-        await enrich_failed_jobs(files, WORKDIR, [first, second])  # type: ignore[arg-type]
+        await enrich_failed_jobs(files, WORKDIR, [first, second], "slurm-ssh")  # type: ignore[arg-type]
 
     assert first.job.traceback is None
     assert second.job.traceback is None
@@ -205,7 +211,7 @@ async def test_rows_enriched_before_a_compute_error_keep_their_values() -> None:
     files = _Files({"logs/a.log": "ok", "logs/b.log": UnavailableError("down")})
     first, second = _failure("logs/a.log"), _failure("logs/b.log")
 
-    await enrich_failed_jobs(files, WORKDIR, [first, second])  # type: ignore[arg-type]
+    await enrich_failed_jobs(files, WORKDIR, [first, second], "slurm-ssh")  # type: ignore[arg-type]
 
     assert first.job.traceback is not None
     assert second.job.traceback is None
@@ -216,7 +222,7 @@ async def test_more_than_the_cap_keeps_the_first_two_and_the_last() -> None:
     files = _Files({n: n for n in names})
     failure = _failure(*names)
 
-    await enrich_failed_jobs(files, WORKDIR, [failure])  # type: ignore[arg-type]
+    await enrich_failed_jobs(files, WORKDIR, [failure], "slurm-ssh")  # type: ignore[arg-type]
 
     assert MAX_LOG_FILES == 3
     assert [c[1] for c in files.calls] == [names[0], names[1], names[4]]
@@ -233,7 +239,7 @@ async def test_budget_exceeded_stops_the_batch_and_warns(
         job_logs, "time", SimpleNamespace(monotonic=lambda: next(clock))
     )
     with caplog.at_level(logging.WARNING), bound(run_id=failures[1].job.run_id):
-        await enrich_failed_jobs(files, WORKDIR, failures)  # type: ignore[arg-type]
+        await enrich_failed_jobs(files, WORKDIR, failures, "slurm-ssh")  # type: ignore[arg-type]
 
     assert failures[0].job.traceback is not None
     assert failures[1].job.traceback is None
@@ -273,7 +279,15 @@ class TestCauseLine:
         ],
     )
     def test_slurm_kill_patterns(self, line: str) -> None:
-        assert cause_line(f"start\n{line}\nend") == line
+        result = classify(
+            exception=None,
+            traceback=None,
+            tails=[f"start\n{line}\nend"],
+            verdict=None,
+            kind="slurm-ssh",
+        )
+        assert result.cause == line
+        assert cause_line(f"start\n{line}\nend") is None
 
     def test_nothing_recognisable(self) -> None:
         assert cause_line("all fine\nstill fine") is None
@@ -286,7 +300,7 @@ async def test_os_error_logs_a_warning_and_stops_the_batch(
     first, second = _failure("logs/a.log"), _failure("logs/b.log")
 
     with caplog.at_level(logging.WARNING), bound(run_id=first.job.run_id):
-        await enrich_failed_jobs(files, WORKDIR, [first, second])  # type: ignore[arg-type]
+        await enrich_failed_jobs(files, WORKDIR, [first, second], "slurm-ssh")  # type: ignore[arg-type]
 
     assert first.job.traceback is None
     assert second.job.traceback is None
@@ -310,7 +324,9 @@ async def test_budget_exceeded_mid_job_stops_before_the_next_file(
         job_logs, "time", SimpleNamespace(monotonic=lambda: next(clock))
     )
     with caplog.at_level(logging.WARNING), bound(run_id=failure.job.run_id):
-        await enrich_failed_jobs(files, WORKDIR, [failure, _failure("logs/b.log")])  # type: ignore[arg-type]
+        await enrich_failed_jobs(
+            files, WORKDIR, [failure, _failure("logs/b.log")], "slurm-ssh"
+        )  # type: ignore[arg-type]
 
     assert [c[1] for c in files.calls] == ["logs/a.log"]
     assert failure.job.traceback is not None
@@ -347,7 +363,9 @@ def test_recovered_retry_line_does_not_hide_a_solver_failure() -> None:
         "Downloading https://zenodo.org/records/512 done\n"
         + evidence.RULE_LOG_SOLVER_INFEASIBLE
     )
-    result = classify(exception=None, traceback=None, tails=[tail], verdict=None)
+    result = classify(
+        exception=None, traceback=None, tails=[tail], verdict=None, kind="slurm-ssh"
+    )
 
     assert result.cause_class == RunJobCauseClass.SOLVER
 
@@ -359,6 +377,7 @@ def test_transient_rule_tests_only_the_cause_line_when_there_is_one() -> None:
         traceback=None,
         tails=[tail],
         verdict=None,
+        kind="slurm-ssh",
     )
 
     assert result.cause_class == RunJobCauseClass.SOLVER
@@ -370,6 +389,7 @@ def test_zenodo_cause_line_is_external_transient() -> None:
         traceback=None,
         tails=[evidence.SCHEDULER_LOG_ZENODO_504],
         verdict=None,
+        kind="slurm-ssh",
     )
 
     assert result.cause_class == RunJobCauseClass.EXTERNAL_TRANSIENT
@@ -379,7 +399,7 @@ async def test_scraped_oom_tail_sets_the_cause_class() -> None:
     files = _Files({"logs/slurm.out": evidence.RULE_LOG_OOM})
     failure = _failure("logs/slurm.out")
 
-    await enrich_failed_jobs(files, WORKDIR, [failure])  # type: ignore[arg-type]
+    await enrich_failed_jobs(files, WORKDIR, [failure], "slurm-ssh")  # type: ignore[arg-type]
 
     assert failure.job.cause_class == RunJobCauseClass.RESOURCE_KILL
 
@@ -387,6 +407,49 @@ async def test_scraped_oom_tail_sets_the_cause_class() -> None:
 async def test_nothing_readable_leaves_cause_class_unset() -> None:
     failure = _failure("logs/missing.log")
 
-    await enrich_failed_jobs(_Files({}), WORKDIR, [failure])  # type: ignore[arg-type]
+    await enrich_failed_jobs(_Files({}), WORKDIR, [failure], "slurm-ssh")  # type: ignore[arg-type]
 
     assert failure.job.cause_class is None
+
+
+def _classify(tail: str, kind: str | None, **extra: object):
+    return classify(
+        exception=None, traceback=None, tails=[tail], verdict=None, kind=kind, **extra
+    )
+
+
+def test_slurm_kind_reads_an_oom_log_as_a_resource_kill() -> None:
+    result = _classify(evidence.RULE_LOG_OOM, "slurm-ssh")
+
+    assert result.cause_class == RunJobCauseClass.RESOURCE_KILL
+    assert result.cause
+
+
+@pytest.mark.parametrize("kind", ["local", None])
+def test_the_same_oom_log_is_not_a_kill_on_other_kinds(kind: str | None) -> None:
+    assert _classify(evidence.RULE_LOG_OOM, kind).cause_class != (
+        RunJobCauseClass.RESOURCE_KILL
+    )
+
+
+@pytest.mark.parametrize("kind", ["local", "slurm-ssh", None])
+def test_generic_patterns_apply_to_every_kind(kind: str | None) -> None:
+    solver = _classify(evidence.RULE_LOG_SOLVER_INFEASIBLE, kind)
+    transient = _classify(evidence.SCHEDULER_LOG_ZENODO_504, kind)
+
+    assert solver.cause_class == RunJobCauseClass.SOLVER
+    assert transient.cause_class == RunJobCauseClass.EXTERNAL_TRANSIENT
+
+
+def test_the_scheduler_verdict_only_counts_for_the_slurm_kind() -> None:
+    verdict = SchedulerVerdict(job_id="7", state="TIMEOUT", exit_code=None, reason=None)
+
+    def run(kind: str | None):
+        return classify(
+            exception=None, traceback=None, tails=[], verdict=verdict, kind=kind
+        )
+
+    assert run("slurm-ssh").cause == "Slurm job 7 ended TIMEOUT"
+    assert run("slurm-ssh").cause_class == RunJobCauseClass.RESOURCE_KILL
+    assert run("local").cause is None
+    assert run("local").cause_class == RunJobCauseClass.UNKNOWN

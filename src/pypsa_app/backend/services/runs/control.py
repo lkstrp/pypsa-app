@@ -17,7 +17,6 @@ from pypsa_app.backend.database import new_session
 from pypsa_app.backend.errors import ForbiddenError, NotFoundError, UnavailableError
 from pypsa_app.backend.jobs import queue
 from pypsa_app.backend.models import (
-    BackendType,
     ComputeBackendRow,
     ProjectRole,
     Run,
@@ -45,25 +44,19 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
-async def stop_job(run_id: uuid.UUID, *, retired_local: bool = False) -> None:
+async def stop_job(run_id: uuid.UUID, *, retired: bool = False) -> None:
     """Ask the run's compute backend to cancel and stop its job, best-effort and never
     raising, a no-op when the row, project or backend row is gone or unusable.
 
-    ``retired_local`` reaches a run on the inactive local sentinel, which
-    `resolve_backend` refuses: the exec host may still hold its job.
+    ``retired`` reaches a run on an inactive row, which `resolve_backend` refuses
+    otherwise: the backend may still hold its job.
     """
     try:
         with new_session() as db:
             run = db.get(Run, run_id)
             if run is None or run.project is None or run.backend is None:
                 return
-            row = run.backend
-            if retired_local and row.type == BackendType.LOCAL:
-                # A transient active view of the row, never added to the session.
-                row = ComputeBackendRow(
-                    name=row.name, type=BackendType.LOCAL, is_active=True
-                )
-            backend = resolve_backend(row)
+            backend = resolve_backend(run.backend, include_inactive=retired)
             workdir = str(project_dir(run.project))
         try:
             await backend.cancel(str(run_id), workdir)

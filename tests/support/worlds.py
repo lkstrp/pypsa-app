@@ -399,7 +399,7 @@ def door(
 ) -> tuple[Session, Project, FakeComputeBackend]:
     """A project on a hub with a store, and a cluster backend named `slurm`."""
     db, _user, project = store_env
-    add_backend(db, "slurm", local=False)
+    add_backend(db, "slurm", kind="slurm-ssh")
     fake = install_fake_backend(FakeComputeBackend(shares_storage=False))
     return db, project, fake
 

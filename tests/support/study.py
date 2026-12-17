@@ -12,7 +12,6 @@ from sqlalchemy import select
 
 from pypsa_app.backend.models import (
     AgentSession,
-    BackendType,
     ComputeBackendRow,
     Project,
     ProjectMember,
@@ -154,14 +153,10 @@ def settle_all(
 
 
 def add_backend(
-    db: Session, name: str = "local", *, local: bool = True
+    db: Session, name: str = "local", *, kind: str = "local"
 ) -> ComputeBackendRow:
-    """A committed active compute backend, local or a cluster."""
-    backend = ComputeBackendRow(
-        name=name,
-        type=BackendType.LOCAL if local else BackendType.SLURM_SSH,
-        is_active=True,
-    )
+    """A committed active compute backend of the kind named `kind`."""
+    backend = ComputeBackendRow(name=name, type=kind, is_active=True)
     db.add(backend)
     db.commit()
     return backend

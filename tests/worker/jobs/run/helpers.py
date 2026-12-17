@@ -8,7 +8,6 @@ from typing import TYPE_CHECKING
 from pypsa_app.backend.database import new_session
 from pypsa_app.backend.jobs import queue
 from pypsa_app.backend.models import (
-    BackendType,
     ComputeBackendRow,
     Project,
     Run,
@@ -49,7 +48,7 @@ def _make_clone_dir(project: Project) -> None:
 def _backend(db: Session) -> ComputeBackendRow:
     backend = ComputeBackendRow(
         name=f"b-{uuid.uuid4().hex[:6]}",
-        type=BackendType.SLURM_SSH,
+        type="slurm-ssh",
         is_active=True,
     )
     db.add(backend)

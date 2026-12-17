@@ -26,7 +26,6 @@ from sqlalchemy.orm import object_session
 from pypsa_app.backend.api.routes.runs import router as runs_router
 from pypsa_app.backend.database import new_session
 from pypsa_app.backend.models import (
-    BackendType,
     ComputeBackendRow,
     Project,
     Run,
@@ -102,11 +101,11 @@ def _materialize_clone(project: Project, origin: Path) -> None:
 
 def add_local_backend(app: FastAPI, db: Session) -> ComputeBackendRow:
     existing = db.scalar(
-        select(ComputeBackendRow).where(ComputeBackendRow.type == BackendType.LOCAL)
+        select(ComputeBackendRow).where(ComputeBackendRow.type == "local")
     )
     if existing:
         return existing
-    backend = ComputeBackendRow(name="local", type=BackendType.LOCAL, is_active=True)
+    backend = ComputeBackendRow(name="local", type="local", is_active=True)
     db.add(backend)
     db.commit()
     return backend

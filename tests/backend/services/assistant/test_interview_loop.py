@@ -23,7 +23,6 @@ from sqlalchemy.orm import Session
 from pypsa_app.backend.agent import policy_tools, study_tools
 from pypsa_app.backend.models import (
     AgentSession,
-    BackendType,
     ComputeBackendRow,
     MonitorKind,
     Project,
@@ -131,7 +130,7 @@ def pixi(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def _add_backend(db: Session) -> ComputeBackendRow:
-    backend = ComputeBackendRow(name="local", type=BackendType.LOCAL, is_active=True)
+    backend = ComputeBackendRow(name="local", type="local", is_active=True)
     db.add(backend)
     db.commit()
     return backend

@@ -13,7 +13,9 @@ if TYPE_CHECKING:
 
     import pytest
 
-    from pypsa_app.backend.services.runs.backends_file import SlurmSshBackendSpec
+    from pypsa_app.backend.services.runs.compute.kinds.slurm_ssh import (
+        SlurmSshBackendSpec,
+    )
     from runner.models import JobStatusResponse
     from runner.protocols import JobSurface
     from runner.transports.slurm_ssh import SlurmSshTransport
@@ -63,8 +65,10 @@ def build_slurm_transport(
     The remote root is `tmp_path / "remote"`, so a fake `pixi` goes in
     `tmp_path / "remote" / ".pixi" / "bin"`.
     """
-    from pypsa_app.backend.services.runs.backends_file import SlurmSshBackendSpec
     from pypsa_app.backend.services.runs.compute import slurm_transport
+    from pypsa_app.backend.services.runs.compute.kinds.slurm_ssh import (
+        SlurmSshBackendSpec,
+    )
 
     shim_dir = write_slurm_shims(tmp_path / "shims")
     monkeypatch.setenv("PATH", f"{shim_dir}:{os.environ['PATH']}")

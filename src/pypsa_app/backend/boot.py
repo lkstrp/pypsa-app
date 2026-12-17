@@ -33,7 +33,7 @@ from pypsa_app.backend.services import runtime_settings
 from pypsa_app.backend.services.llm import allowed_models, sync_on_boot
 from pypsa_app.backend.services.runs.backend_sync import (
     OrphanedRuns,
-    fail_orphaned_local_runs,
+    fail_orphaned_runs,
     load_configured_backends,
 )
 from pypsa_app.backend.services.runs.callback import send_async
@@ -99,7 +99,7 @@ async def _sync_backends() -> None:
     try:
         any_active = any(row.is_active for row in load_configured_backends(db))
         try:
-            orphaned = fail_orphaned_local_runs(db)
+            orphaned = fail_orphaned_runs(db)
         except Exception:
             db.rollback()
             logger.warning(
@@ -119,7 +119,7 @@ async def _sync_backends() -> None:
             len(orphaned.stop_ids),
         )
     elif orphaned.stop_ids:
-        sends += [stop_job(run_id, retired_local=True) for run_id in orphaned.stop_ids]
+        sends += [stop_job(run_id, retired=True) for run_id in orphaned.stop_ids]
     await asyncio.gather(*sends)
     if not any_active:
         logger.info("No compute backends configured")

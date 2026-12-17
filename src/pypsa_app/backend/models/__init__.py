@@ -45,7 +45,6 @@ from pypsa_app.backend.models.reports import (
     Report,
 )
 from pypsa_app.backend.models.runs import (
-    BackendType,
     ComputeBackendRow,
     Run,
     RunJob,
@@ -81,7 +80,6 @@ __all__ = [
     "AgentMonitor",
     "AgentRun",
     "AgentSession",
-    "BackendType",
     "Base",
     "BoardEntry",
     "ComputeBackendRow",

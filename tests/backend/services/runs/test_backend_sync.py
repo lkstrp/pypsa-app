@@ -17,12 +17,11 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from pypsa_app.backend.errors import ForbiddenError, UnavailableError
-from pypsa_app.backend.models import BackendType, ComputeBackendRow, Run, RunStatus
+from pypsa_app.backend.models import ComputeBackendRow, Run, RunStatus
 from pypsa_app.backend.services import runtime_settings
 from pypsa_app.backend.services.runs.backend_sync import (
     LOCAL_BACKEND_NAME,
-    fail_orphaned_local_runs,
-    is_local_backend,
+    fail_orphaned_runs,
     load_configured_backends,
     sync_backends,
 )
@@ -31,12 +30,13 @@ from pypsa_app.backend.services.runs.backends import (
     get_user_backends,
     select_backend,
 )
-from pypsa_app.backend.services.runs.backends_file import (
-    LocalBackendSpec,
-    SlurmSshBackendSpec,
-)
 from pypsa_app.backend.services.runs.compute.adapter import ComputeAdapter
-from pypsa_app.backend.services.runs.compute.resolve import compute_backend_for
+from pypsa_app.backend.services.runs.compute.kinds.local import LocalBackendSpec
+from pypsa_app.backend.services.runs.compute.kinds.slurm_ssh import SlurmSshBackendSpec
+from pypsa_app.backend.services.runs.compute.resolve import (
+    compute_backend_for,
+    resolve_backend,
+)
 from pypsa_app.backend.services.runs.status import REASON_LOCAL_BACKEND_OFF
 from pypsa_app.backend.settings import settings
 from tests.support.settings import settings_override
@@ -53,7 +53,7 @@ def add_backend(
     db: Session,
     name: str,
     *,
-    type_: BackendType = BackendType.LOCAL,
+    type_: str = "local",
     is_active: bool = True,
 ) -> ComputeBackendRow:
     backend = ComputeBackendRow(name=name, type=type_, is_active=is_active)
@@ -92,8 +92,8 @@ def test_sync_backends_carries_the_default_flag_both_ways(db: Session) -> None:
 
 def test_default_backend_prefers_the_flagged_row_over_the_sentinel(db: Session) -> None:
     local = add_backend(db, LOCAL_BACKEND_NAME)
-    a = add_backend(db, "a", type_=BackendType.SLURM_SSH)
-    b = add_backend(db, "b", type_=BackendType.SLURM_SSH)
+    a = add_backend(db, "a", type_="slurm-ssh")
+    b = add_backend(db, "b", type_="slurm-ssh")
 
     assert default_backend([local, a, b]) is local
     b.is_default = True
@@ -103,11 +103,19 @@ def test_default_backend_prefers_the_flagged_row_over_the_sentinel(db: Session) 
     assert default_backend([a]) is a
 
 
+def test_sync_backends_refuses_an_unregistered_kind(db: Session) -> None:
+    spec = slurm_spec()
+    spec.type = "z3"
+
+    with pytest.raises(UnavailableError, match="z3"):
+        sync_backends(db, [spec])
+
+
 def test_sync_backends_inserts_the_local_spec(db: Session) -> None:
     rows = sync_backends(db, [LocalBackendSpec()])
 
     assert [r.name for r in rows] == [LOCAL_BACKEND_NAME]
-    assert rows[0].type == BackendType.LOCAL
+    assert rows[0].type == "local"
     assert rows[0].is_active is True
 
 
@@ -115,7 +123,7 @@ def test_sync_backends_inserts_a_slurm_ssh_spec(db: Session) -> None:
     rows = sync_backends(db, [slurm_spec()])
 
     assert [r.name for r in rows] == ["cluster"]
-    assert rows[0].type == BackendType.SLURM_SSH
+    assert rows[0].type == "slurm-ssh"
     assert rows[0].is_active is True
 
 
@@ -135,7 +143,7 @@ def test_sync_backends_reactivates_a_row_configured_again(db: Session) -> None:
     rows = sync_backends(db, [slurm_spec("cluster")])
 
     assert rows[0].is_active is True
-    assert rows[0].type == BackendType.SLURM_SSH
+    assert rows[0].type == "slurm-ssh"
 
 
 def test_sync_backends_commits(db: Session) -> None:
@@ -154,32 +162,20 @@ def test_sync_backends_second_sync_of_local_spec_reuses_the_row(db: Session) -> 
     assert len(rows) == 1
 
 
-# --- is_local_backend ----------------------------------------------------------
-
-
-def test_is_local_backend_true_only_for_the_local_type(db: Session) -> None:
-    local = add_backend(db, "local", type_=BackendType.LOCAL)
-    slurm = add_backend(db, "slurm", type_=BackendType.SLURM_SSH)
-
-    assert is_local_backend(local) is True
-    assert is_local_backend(slurm) is False
-    assert is_local_backend(None) is False
-
-
 # --- compute_backend_for ---------------------------------------------------------
 
 
 def test_compute_backend_for_local_returns_the_local_adapter() -> None:
-    row = ComputeBackendRow(name="local", type=BackendType.LOCAL, is_active=True)
+    row = ComputeBackendRow(name="local", type="local", is_active=True)
 
     assert isinstance(compute_backend_for(row), ComputeAdapter)
 
 
-def test_compute_backend_for_refuses_an_inactive_row_with_503() -> None:
-    row = ComputeBackendRow(name="local", type=BackendType.LOCAL, is_active=False)
+def test_resolve_backend_refuses_an_inactive_row_with_503() -> None:
+    row = ComputeBackendRow(name="local", type="local", is_active=False)
 
     with pytest.raises(UnavailableError, match="inactive") as exc_info:
-        compute_backend_for(row)
+        resolve_backend(row)
 
     assert exc_info.value.status_code == 503
 
@@ -191,7 +187,7 @@ def test_compute_backend_for_slurm_ssh_raises_unavailable_when_not_declared(
     `tmp_path`, so no `backends.yaml` exists and the row's name matches
     nothing.
     """
-    row = ComputeBackendRow(name="cluster", type=BackendType.SLURM_SSH, is_active=True)
+    row = ComputeBackendRow(name="cluster", type="slurm-ssh", is_active=True)
 
     with pytest.raises(UnavailableError) as exc_info:
         compute_backend_for(row)
@@ -212,7 +208,7 @@ backends:
     known_hosts: /keys/known_hosts
     remote_root: /scratch/pypsa-app
 """)
-    row = ComputeBackendRow(name="cluster", type=BackendType.SLURM_SSH, is_active=True)
+    row = ComputeBackendRow(name="cluster", type="slurm-ssh", is_active=True)
 
     backend = compute_backend_for(row)
 
@@ -234,8 +230,8 @@ def test_load_configured_backends_syncs_the_sentinel_and_the_file_in_local_mode(
     by_name = {r.name: r for r in rows}
     assert set(by_name) == {LOCAL_BACKEND_NAME, "cluster"}
     assert all(r.is_active for r in rows)
-    assert by_name["cluster"].type == BackendType.SLURM_SSH
-    assert by_name[LOCAL_BACKEND_NAME].type == BackendType.LOCAL
+    assert by_name["cluster"].type == "slurm-ssh"
+    assert by_name[LOCAL_BACKEND_NAME].type == "local"
 
 
 def test_load_configured_backends_retires_an_entry_removed_from_the_file(
@@ -250,7 +246,7 @@ def test_load_configured_backends_retires_an_entry_removed_from_the_file(
     cluster = next(r for r in rows if r.name == "cluster")
     assert cluster.is_active is False
     with pytest.raises(UnavailableError, match="inactive"):
-        compute_backend_for(cluster)
+        resolve_backend(cluster)
 
 
 def test_load_configured_backends_has_no_sentinel_without_an_exec_runtime(
@@ -370,7 +366,7 @@ def _local_run(db: Session, backend: ComputeBackendRow, status: RunStatus) -> Ru
     return run
 
 
-def test_fail_orphaned_local_runs_fails_only_active_runs_on_an_inactive_local_row(
+def test_fail_orphaned_runs_fails_only_active_runs_on_an_inactive_local_row(
     db: Session,
 ) -> None:
     retired = add_backend(db, LOCAL_BACKEND_NAME, is_active=False)
@@ -379,7 +375,7 @@ def test_fail_orphaned_local_runs_fails_only_active_runs_on_an_inactive_local_ro
     finished = _local_run(db, retired, RunStatus.COMPLETED)
     elsewhere = _local_run(db, live, RunStatus.QUEUED)
 
-    fail_orphaned_local_runs(db)
+    fail_orphaned_runs(db)
 
     db.expire_all()
     assert orphan.status is RunStatus.FAILED
@@ -404,13 +400,37 @@ def test_a_run_on_local_is_refused_and_the_default_is_the_file_backend_with_loca
     assert select_backend(available).name == "cluster"
 
 
-def test_fail_orphaned_local_runs_stops_a_queued_run_whose_job_may_exist(
+def test_fail_orphaned_runs_stops_a_queued_run_whose_job_may_exist(
     db: Session,
 ) -> None:
     """A worker can die after `create` and before it records RUNNING."""
     retired = add_backend(db, LOCAL_BACKEND_NAME, is_active=False)
     queued = _local_run(db, retired, RunStatus.QUEUED)
 
-    outcome = fail_orphaned_local_runs(db)
+    outcome = fail_orphaned_runs(db)
 
     assert queued.id in outcome.stop_ids
+
+
+def test_fail_orphaned_runs_leaves_a_run_on_an_inactive_slurm_row(
+    db: Session,
+) -> None:
+    retired = add_backend(db, "cluster", type_="slurm-ssh", is_active=False)
+    run = _local_run(db, retired, RunStatus.RUNNING)
+
+    outcome = fail_orphaned_runs(db)
+
+    db.expire_all()
+    assert run.status is RunStatus.RUNNING
+    assert outcome.stop_ids == []
+
+
+def test_fail_orphaned_runs_skips_an_unregistered_kind(db: Session) -> None:
+    retired = add_backend(db, "gone", type_="removed-kind", is_active=False)
+    run = _local_run(db, retired, RunStatus.RUNNING)
+
+    outcome = fail_orphaned_runs(db)
+
+    db.expire_all()
+    assert run.status is RunStatus.RUNNING
+    assert outcome.stop_ids == []

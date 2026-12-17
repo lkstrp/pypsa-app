@@ -12,7 +12,6 @@ from pypsa_app.backend.errors import (
     NotFoundError,
 )
 from pypsa_app.backend.models import (
-    BackendType,
     Run,
     RunJobStatus,
     RunStatus,
@@ -229,7 +228,7 @@ async def test_adoption_of_a_cancelled_local_run_in_server_mode_stops_the_job_on
     project = _project(db)
     _make_clone_dir(project)
     backend_row = _backend(db)
-    backend_row.type = BackendType.LOCAL
+    backend_row.type = "local"
     db.commit()
     run = _running_run(db, project, backend_row)
     fake = _CancelsThenReports(

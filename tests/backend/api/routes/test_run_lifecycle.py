@@ -18,7 +18,6 @@ from pypsa_app.backend.database import new_session
 from pypsa_app.backend.errors import ConflictError
 from pypsa_app.backend.jobs import queue
 from pypsa_app.backend.models import (
-    BackendType,
     ComputeBackendRow,
     Project,
     Run,
@@ -38,7 +37,7 @@ def routers() -> tuple[tuple[APIRouter, str], ...]:
 
 
 def add_backend(
-    db: Session, name: str = "local", *, type_: BackendType = BackendType.SLURM_SSH
+    db: Session, name: str = "local", *, type_: str = "slurm-ssh"
 ) -> ComputeBackendRow:
     b = ComputeBackendRow(name=name, type=type_)
     db.add(b)
@@ -121,7 +120,7 @@ def test_create_submits_through_the_mocked_client(
     """The route only inserts the QUEUED row and its job, and the backend is reached
     once a worker executes the job.
     """
-    backend = add_backend(db, type_=BackendType.LOCAL)
+    backend = add_backend(db, type_="local")
     project = add_pinned_project(db, "https://github.com/PyPSA/pypsa-eur")
     client = FakeComputeBackend(
         [JobStatusResponse(job_id="ignored", state="exited", exit_code=0)]

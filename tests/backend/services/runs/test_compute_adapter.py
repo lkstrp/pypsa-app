@@ -20,7 +20,7 @@ from pypsa_app.backend.errors import (
     UnavailableError,
     UnprocessableError,
 )
-from pypsa_app.backend.models import BackendType, ComputeBackendRow
+from pypsa_app.backend.models import ComputeBackendRow
 from pypsa_app.backend.services.runs.compute import (
     BackendBusyError,
     ProposalState,
@@ -31,7 +31,7 @@ from pypsa_app.backend.services.runs.compute.adapter import (
     runner_config_from_settings,
 )
 from pypsa_app.backend.services.runs.compute.mirror import HubMirror
-from pypsa_app.backend.services.runs.compute.resolve import compute_backend_for
+from pypsa_app.backend.services.runs.compute.resolve import resolve_backend
 from pypsa_app.backend.settings import Settings
 from pypsa_app.backend.workdir.paths import store_dir
 from runner.backend import ShellBackend
@@ -210,11 +210,11 @@ async def test_a_failed_start_is_retried_by_the_next_call() -> None:
     assert transport.start_calls == 2
 
 
-def test_compute_backend_for_refuses_an_inactive_local_row() -> None:
-    row = ComputeBackendRow(name="local", type=BackendType.LOCAL, is_active=False)
+def test_resolve_backend_refuses_an_inactive_local_row() -> None:
+    row = ComputeBackendRow(name="local", type="local", is_active=False)
 
     with pytest.raises(UnavailableError) as exc:
-        compute_backend_for(row)
+        resolve_backend(row)
 
     assert exc.value.status_code == 503
     assert exc.value.detail == "backend local is inactive"
@@ -223,7 +223,7 @@ def test_compute_backend_for_refuses_an_inactive_local_row() -> None:
 def test_runner_config_from_settings_maps_the_local_fields() -> None:
     settings = Settings(runs={"pixi_path": "/usr/bin/pixi"})
 
-    config = runner_config_from_settings(settings.runs)
+    config = runner_config_from_settings(settings.runs, "unsafe-process")
 
     assert config.local_runtime == "unsafe-process"
     assert config.pixi_path == "/usr/bin/pixi"
@@ -233,7 +233,7 @@ def test_runner_config_from_settings_maps_the_local_fields() -> None:
 
 
 def test_from_settings_builds_in_process_without_an_exec_host_url() -> None:
-    backend = ComputeAdapter.from_settings()
+    backend = ComputeAdapter.from_settings(local_runtime="unsafe-process")
 
     assert isinstance(backend._shell, ShellBackend)
 
@@ -248,7 +248,7 @@ def test_from_settings_picks_the_client_when_the_exec_host_url_is_set() -> None:
             "exec_host_secret": "s" * 16,
         },
     )
-    backend = ComputeAdapter.from_settings()
+    backend = ComputeAdapter.from_settings(local_runtime="unsafe-process")
 
     assert isinstance(backend._shell, ExecHostClient)
 
@@ -264,7 +264,7 @@ def test_from_settings_hands_the_client_the_configured_runtime() -> None:
         },
     )
 
-    backend = ComputeAdapter.from_settings()
+    backend = ComputeAdapter.from_settings(local_runtime="unsafe-process")
 
     assert isinstance(backend._shell, ExecHostClient)
     assert backend._shell._expected_runtime == "microvm"

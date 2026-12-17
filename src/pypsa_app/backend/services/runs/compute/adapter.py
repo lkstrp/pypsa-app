@@ -62,11 +62,13 @@ from runner.transports.slurm_envs import RemoteEnvStore
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
-    from pypsa_app.backend.services.runs.backends_file import SlurmSshBackendSpec
     from pypsa_app.backend.services.runs.compute import (
         ComputeBackend,
         Mirror,
         ProposalState,
+    )
+    from pypsa_app.backend.services.runs.compute.kinds.slurm_ssh import (
+        SlurmSshBackendSpec,
     )
     from pypsa_app.backend.settings import RunsSettings
     from runner.control import Stream
@@ -74,6 +76,7 @@ if TYPE_CHECKING:
     from runner.models import (
         JobCreate,
         JobStatusResponse,
+        Runtime,
         TailResponse,
         UsageSample,
     )
@@ -90,10 +93,12 @@ __all__ = [
 logger = logging.getLogger(__name__)
 
 
-def runner_config_from_settings(runs: RunsSettings) -> RunnerConfig:
-    """Build runner's own config for local mode, which only runs `unsafe-process`."""
+def runner_config_from_settings(
+    runs: RunsSettings, local_runtime: Runtime
+) -> RunnerConfig:
+    """Build runner's own config for a backend run in process, on `local_runtime`."""
     return RunnerConfig(
-        local_runtime="unsafe-process",
+        local_runtime=local_runtime,
         pixi_path=runs.pixi_path,
         # Client args come after these, so an explicit --cores wins.
         default_snakemake_args=DEFAULT_SNAKEMAKE_ARGS,
@@ -102,10 +107,12 @@ def runner_config_from_settings(runs: RunsSettings) -> RunnerConfig:
     )
 
 
-def slurm_runner_config(spec: SlurmSshBackendSpec) -> RunnerConfig:
+def slurm_runner_config(
+    spec: SlurmSshBackendSpec, local_runtime: Runtime
+) -> RunnerConfig:
     """Runner's config for a `slurm-ssh` backend, its state under the remote root."""
     return RunnerConfig(
-        local_runtime="slurm",
+        local_runtime=local_runtime,
         pixi_path=f"{spec.remote_root}/.pixi/bin/pixi",
         site_tier=f"{spec.remote_root}/.cache",
         # Client args come after these, so an explicit --cores wins.
@@ -114,11 +121,11 @@ def slurm_runner_config(spec: SlurmSshBackendSpec) -> RunnerConfig:
 
 
 def slurm_backend(
-    transport: SlurmSshTransport, spec: SlurmSshBackendSpec
+    transport: SlurmSshTransport, spec: SlurmSshBackendSpec, local_runtime: Runtime
 ) -> ComputeBackend:
     """The `ComputeBackend` for a `slurm-ssh` spec, the transport also its `Mirror`."""
     envs = RemoteEnvStore(transport, pixi_cache_dir=spec.pixi_cache_dir)
-    shell = ShellBackend(transport, slurm_runner_config(spec), envs=envs)
+    shell = ShellBackend(transport, slurm_runner_config(spec, local_runtime), envs=envs)
     return ComputeAdapter(shell, mirror=transport)
 
 
@@ -205,7 +212,7 @@ class ComputeAdapter:
         self._started = False
 
     @classmethod
-    def from_settings(cls) -> ComputeAdapter:
+    def from_settings(cls, *, local_runtime: Runtime) -> ComputeAdapter:
         """Build over the exec host if `runs.exec_host_url` is set, else in process."""
         if settings.runs.exec_host_url:
             secret = settings.runs.exec_host_secret
@@ -219,7 +226,7 @@ class ComputeAdapter:
             )
         return cls(
             build_backend(
-                runner_config_from_settings(settings.runs),
+                runner_config_from_settings(settings.runs, local_runtime),
                 local=build_local_exec(settings),
             )
         )

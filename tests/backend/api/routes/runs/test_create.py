@@ -13,7 +13,6 @@ from sqlalchemy.orm import Session
 from pypsa_app.backend.bucket.client import BucketUnavailableError
 from pypsa_app.backend.database import new_session
 from pypsa_app.backend.models import (
-    BackendType,
     ComputeBackendRow,
     Job,
     Project,
@@ -167,7 +166,7 @@ def test_create_with_two_non_local_backends_and_no_pick_is_422(
 def test_inactive_backend_stays_hidden_regardless_of_allowlist(
     app: FastAPI, db: Session
 ) -> None:
-    backend = ComputeBackendRow(name="off", type=BackendType.SLURM_SSH, is_active=False)
+    backend = ComputeBackendRow(name="off", type="slurm-ssh", is_active=False)
     db.add(backend)
     db.commit()
     member = add_user(db)
@@ -516,7 +515,7 @@ def add_slurm_ssh_backend(db: Session) -> ComputeBackendRow:
     """An active row added straight to the DB, bypassing ``sync_backends``: no
     backends file declares it, so ``compute_backend_for`` cannot build it.
     """
-    b = ComputeBackendRow(name="cluster", type=BackendType.SLURM_SSH, is_active=True)
+    b = ComputeBackendRow(name="cluster", type="slurm-ssh", is_active=True)
     db.add(b)
     db.commit()
     return b

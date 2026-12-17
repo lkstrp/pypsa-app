@@ -106,7 +106,7 @@ def _build_slurm_backend(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> ComputeBackend:
     transport, spec = build_slurm_transport(tmp_path, monkeypatch)
-    return slurm_backend(transport, spec)
+    return slurm_backend(transport, spec, "slurm")
 
 
 async def _microvm_shell(tmp_path: Path, pixi: Path, guest_image: str) -> ShellBackend:

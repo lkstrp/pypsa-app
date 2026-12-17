@@ -113,8 +113,8 @@ class TestFailedJobsBlock:
     def test_enriched_rows_sharing_a_cause_group(self, tmp_path: Path) -> None:
         cause = "slurmstepd: error: Detected 1 oom_kill event"
         jobs = [
-            _job(1, "rule_a", traceback=_enriched(cause)),
-            _job(2, "rule_b", traceback=_enriched(cause)),
+            _job(1, "rule_a", traceback=_enriched(cause), cause=cause),
+            _job(2, "rule_b", traceback=_enriched(cause), cause=cause),
         ]
         block = failed_jobs_block(_project(tmp_path), jobs)
         assert block == (

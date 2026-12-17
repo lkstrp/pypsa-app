@@ -5,7 +5,7 @@ import uuid
 import pytest
 from sqlalchemy.orm import Session
 
-from pypsa_app.backend.models import BackendType, ComputeBackendRow
+from pypsa_app.backend.models import ComputeBackendRow
 from pypsa_app.backend.services.assistant.exec_view import (
     backends_payload,
     exec_payload,
@@ -52,10 +52,8 @@ def test_exec_payload_carries_the_five_settings_fields() -> None:
 def test_backends_payload_flags_the_default_backend(db: Session) -> None:
     db.add_all(
         [
-            ComputeBackendRow(name="a-local", type=BackendType.LOCAL),
-            ComputeBackendRow(
-                name="b-cluster", type=BackendType.SLURM_SSH, is_default=True
-            ),
+            ComputeBackendRow(name="a-local", type="local"),
+            ComputeBackendRow(name="b-cluster", type="slurm-ssh", is_default=True),
         ]
     )
     db.commit()
@@ -69,6 +67,6 @@ def test_backends_payload_flags_the_default_backend(db: Session) -> None:
 
 
 def test_backends_payload_is_empty_for_an_unknown_user(db: Session) -> None:
-    db.add(ComputeBackendRow(name="a-local", type=BackendType.LOCAL))
+    db.add(ComputeBackendRow(name="a-local", type="local"))
     db.commit()
     assert backends_payload(db, uuid.uuid4()) == []

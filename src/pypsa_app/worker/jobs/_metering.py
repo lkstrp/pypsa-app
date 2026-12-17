@@ -8,10 +8,10 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from pypsa_app.backend.jobs import queue
-from pypsa_app.backend.models import Meter, Run
-from pypsa_app.backend.services.metering.compute import record_run_samples, run_meter
+from pypsa_app.backend.services.metering.compute import meter_spec, record_run_samples
 from pypsa_app.backend.services.runs.budget import SoftWarning, enforce_wallet
 from pypsa_app.backend.services.runs.callback import send_pending
+from pypsa_app.backend.services.runs.compute.kinds.base import UsageSource
 from pypsa_app.backend.services.runs.control import stop_job
 from pypsa_app.backend.settings import settings
 from pypsa_app.worker.jobs._stopping import _stamp_stop
@@ -23,6 +23,7 @@ if TYPE_CHECKING:
 
     from sqlalchemy.orm import Session
 
+    from pypsa_app.backend.models import Run
     from pypsa_app.backend.services.runs.compute import ComputeBackend
     from pypsa_app.worker.jobs._runspec import RunSpec
     from pypsa_app.worker.timing import Timing
@@ -31,9 +32,9 @@ logger = logging.getLogger(__name__)
 
 
 def _usage_interval(run: Run, timing: Timing) -> float:
-    """Slurm's `sacct` is memoised for 120 s, so it is polled less often."""
-    if run_meter(run.backend) is Meter.COMPUTE:
-        return timing.slurm_usage_interval
+    """A kind with slow usage (Slurm's `sacct` is memoised) is polled less often."""
+    if meter_spec(run.backend).slow_usage:
+        return timing.slow_usage_interval
     return timing.usage_interval
 
 
@@ -110,7 +111,7 @@ async def _record_usage(
     """Meter the job's cumulative usage into `db`, False when the backend could not
     report it, the error logged.
     """
-    if run_meter(run.backend) is Meter.COMPUTE:
+    if meter_spec(run.backend).usage_source is UsageSource.BACKEND:
         try:
             samples = await backend.usage(
                 str(spec.run_id), str(spec.workdir), final=final

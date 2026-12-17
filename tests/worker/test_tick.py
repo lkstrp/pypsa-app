@@ -22,7 +22,6 @@ from pypsa_app.backend.main import create_app
 from pypsa_app.backend.models import (
     AgentMonitor,
     AgentSession,
-    BackendType,
     ComputeBackendRow,
     LedgerEntry,
     MonitorKind,
@@ -454,7 +453,7 @@ class TestLifespanInLocalMode:
             )
         assert local_row is not None
         assert local_row.is_active is True
-        assert local_row.type == BackendType.LOCAL
+        assert local_row.type == "local"
 
 
 # --- ReconcileProbe ----------------------------------------------------------

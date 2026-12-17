@@ -19,6 +19,7 @@ import pytest
 from pypsa_app.backend.agent.diagnostician import Diagnosis
 from pypsa_app.backend.database import new_session
 from pypsa_app.backend.models import (
+    ComputeBackendRow,
     Project,
     Run,
     RunJob,
@@ -78,10 +79,15 @@ T5 = TS + timedelta(minutes=5)
 T6 = TS + timedelta(minutes=6)
 
 
-def _run(db: Session, **kwargs: object) -> Run:
+def _run(db: Session, kind: str | None = "slurm-ssh", **kwargs: object) -> Run:
     project = Project(name="p")
     db.add(project)
     db.flush()
+    if kind is not None:
+        backend = ComputeBackendRow(name=f"b-{uuid.uuid4().hex[:6]}", type=kind)
+        db.add(backend)
+        db.flush()
+        kwargs["backend_id"] = backend.id
     run = Run(
         id=uuid.uuid4(),
         project_id=project.id,

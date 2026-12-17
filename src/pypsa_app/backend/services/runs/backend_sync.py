@@ -11,23 +11,22 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from pypsa_app.backend.errors import UnavailableError
-from pypsa_app.backend.models import BackendType, ComputeBackendRow, Run, RunStatus
-from pypsa_app.backend.services.runs.backends_file import (
-    BackendSpec,
-    LocalBackendSpec,
-    load_backends_file,
-)
+from pypsa_app.backend.models import ComputeBackendRow, Run, RunStatus
+from pypsa_app.backend.services.runs.backends_file import load_backends_file
 from pypsa_app.backend.services.runs.callback import PendingCallback
-from pypsa_app.backend.services.runs.status import (
-    REASON_LOCAL_BACKEND_OFF,
-    transition,
+from pypsa_app.backend.services.runs.compute.kinds.base import BackendSpec
+from pypsa_app.backend.services.runs.compute.kinds.local import RESERVED_LOCAL_NAME
+from pypsa_app.backend.services.runs.compute.kinds.registry import (
+    kind_for,
+    kinds,
+    require_kind,
 )
 from pypsa_app.backend.settings import settings
 
 logger = logging.getLogger(__name__)
 
-# Local mode's single backend row, built in-process by `compute_backend_for`.
-LOCAL_BACKEND_NAME = "local"
+# The reserved name of the local sentinel backend.
+LOCAL_BACKEND_NAME = RESERVED_LOCAL_NAME
 
 
 def sync_backends(db: Session, specs: Sequence[BackendSpec]) -> list[ComputeBackendRow]:
@@ -43,7 +42,7 @@ def sync_backends(db: Session, specs: Sequence[BackendSpec]) -> list[ComputeBack
         if spec is None:
             backend.is_active = False
             continue
-        backend.type = BackendType(spec.type)
+        backend.type = require_kind(spec.type).name
         backend.is_active = True
         backend.is_default = getattr(spec, "default", False)
 
@@ -51,7 +50,7 @@ def sync_backends(db: Session, specs: Sequence[BackendSpec]) -> list[ComputeBack
         db.add(
             ComputeBackendRow(
                 name=spec.name,
-                type=BackendType(spec.type),
+                type=require_kind(spec.type).name,
                 is_active=True,
                 is_default=getattr(spec, "default", False),
             )
@@ -73,63 +72,62 @@ def load_configured_backends(db: Session) -> list[ComputeBackendRow]:
         )
         raise UnavailableError(msg)
     specs: list[BackendSpec] = list(load_backends_file(settings.backends_file_path))
-    if settings.local_backend_enabled:
-        specs.insert(0, LocalBackendSpec())
+    builtin = (kind.builtin_spec() for kind in kinds.current().values())
+    specs = [spec for spec in builtin if spec is not None] + specs
     return sync_backends(db, specs)
 
 
 class OrphanedRuns(NamedTuple):
-    """What `fail_orphaned_local_runs` leaves for the caller to send after commit."""
+    """What `fail_orphaned_runs` leaves for the caller to send after commit."""
 
     callbacks: list[PendingCallback]
-    # Every failed run: a QUEUED one may have a job too, its worker died between
-    # creating the job and recording RUNNING.
+    # Every settled run, a QUEUED one may have a job if its worker died early.
     stop_ids: list[uuid.UUID]
 
 
-def fail_orphaned_local_runs(db: Session) -> OrphanedRuns:
-    """Fail QUEUED and RUNNING runs on an inactive local backend row. Commits.
+def fail_orphaned_runs(db: Session) -> OrphanedRuns:
+    """Hand QUEUED and RUNNING runs on an inactive row to its kind's `on_orphan`.
 
-    Such a run was left behind when PYPSA_APP_RUNS_LOCAL_ENABLED went off, and no worker
-    will settle it.
+    Commits. A row of an unregistered kind is skipped.
     """
     orphans = db.execute(
-        select(Run.id)
+        select(Run.id, ComputeBackendRow.type, ComputeBackendRow.name)
         .join(ComputeBackendRow, Run.backend_id == ComputeBackendRow.id)
         .where(
-            ComputeBackendRow.type == BackendType.LOCAL,
             ComputeBackendRow.is_active.is_(False),
             Run.status.in_((RunStatus.QUEUED, RunStatus.RUNNING)),
         )
     ).all()
     outcome = OrphanedRuns(callbacks=[], stop_ids=[])
-    for (run_id,) in orphans:
-        won = transition(db, run_id, RunStatus.FAILED, reason=REASON_LOCAL_BACKEND_OFF)
+    for run_id, kind_name, backend_name in orphans:
+        kind = kind_for(kind_name)
+        if kind is None:
+            logger.warning(
+                "Run %s is left on backend %s of unregistered kind %s",
+                run_id,
+                backend_name,
+                kind_name,
+            )
+            continue
+        run = db.get(Run, run_id)
+        won = kind.on_orphan(db, run) if run is not None else None
         if won is None:
             continue
         if won.callback is not None:
             outcome.callbacks.append(won.callback)
         outcome.stop_ids.append(run_id)
     db.commit()
-    if orphans:
+    if outcome.stop_ids:
         logger.info(
-            "Failed %d run(s) left on the turned-off local backend", len(orphans)
+            "Settled %d run(s) left on a turned-off backend", len(outcome.stop_ids)
         )
     return outcome
-
-
-def is_local_backend(backend: ComputeBackendRow | None) -> bool:
-    """True when ``backend`` is the local sentinel backend, never for a None backend
-    (its row was deleted, SET NULL).
-    """
-    return backend is not None and backend.type == BackendType.LOCAL
 
 
 __all__ = [
     "LOCAL_BACKEND_NAME",
     "OrphanedRuns",
-    "fail_orphaned_local_runs",
-    "is_local_backend",
+    "fail_orphaned_runs",
     "load_configured_backends",
     "sync_backends",
 ]

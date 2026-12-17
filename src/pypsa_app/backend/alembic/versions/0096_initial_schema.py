@@ -52,13 +52,7 @@ def upgrade() -> None:
         "compute_backends",
         sa.Column("id", sa.Uuid(), nullable=False),
         sa.Column("name", sa.String(length=255), nullable=False),
-        sa.Column(
-            "type",
-            sa.Enum(
-                "local", "slurm-ssh", name="backendtype", native_enum=False, length=32
-            ),
-            nullable=False,
-        ),
+        sa.Column("type", sa.String(length=32), nullable=False),
         sa.Column("is_active", sa.Boolean(), nullable=False),
         sa.Column("is_default", sa.Boolean(), nullable=False),
         sa.Column(

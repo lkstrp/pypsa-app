@@ -145,7 +145,7 @@ def make_rig(
 
             transport = slurm
             backend = ShellBackend(
-                slurm, slurm_runner_config(spec), envs=RemoteEnvStore(slurm)
+                slurm, slurm_runner_config(spec, "slurm"), envs=RemoteEnvStore(slurm)
             )
         else:
             pixi_dir = tmp_path / "pixi_home"
