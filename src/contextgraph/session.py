@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING
 from pydantic import BaseModel, ConfigDict, JsonValue, ValidationError
 
 from contextgraph.errors import Refusal, Refused
+from contextgraph.facts import Facts
 from contextgraph.nodes import NodeKind
 from contextgraph.state import (
     Branch,
@@ -31,6 +32,7 @@ from contextgraph.state import (
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
 
+    from contextgraph.facts import FactProvider
     from contextgraph.graph import Graph
     from contextgraph.nodes import Fields, Next, Node, Spawn
     from contextgraph.store import SessionStore
@@ -223,10 +225,17 @@ def _check_fields(
 class Session:
     """A handle on one stored session."""
 
-    def __init__(self, graph: Graph, store: SessionStore, session_id: str) -> None:
+    def __init__(
+        self,
+        graph: Graph,
+        store: SessionStore,
+        session_id: str,
+        facts: FactProvider | None = None,
+    ) -> None:
         self._graph = graph
         self._store = store
         self._id = session_id
+        self._facts = facts
 
     @property
     def id(self) -> str:
@@ -270,8 +279,14 @@ class Session:
             msg = f"step {step_id} has an open blocking branch"
             raise Refused(Refusal.BLOCKED_BY_SIDE_BRANCH, msg)
 
+    def _holds(self, state: SessionState, step_id: str, edge: Next | Spawn) -> bool:
+        if edge.when is None:
+            return True
+        facts = Facts(self._node(state, step_id).facts, self._facts, self._id)
+        return edge.when(self._scope(state, step_id), facts)
+
     def _usable(self, state: SessionState, step_id: str, edge: Next | Spawn) -> None:
-        if edge.when is not None and not edge.when(self._scope(state, step_id)):
+        if not self._holds(state, step_id, edge):
             msg = f"the condition of the edge to {edge.target} is false"
             raise Refused(Refusal.CONDITION_FALSE, msg)
 
@@ -292,15 +307,12 @@ class Session:
         node = self._node(state, step_id)
         if step.status is not StepStatus.ACTIVE:
             return Available(next=(), spawn=(), can_report=False)
-        scope = self._scope(state, step_id)
         blocked = bool(_open_blocking_children(state, step_id))
         return Available(
             next=()
             if blocked
-            else tuple(e.target for e in node.next if e.when is None or e.when(scope)),
-            spawn=tuple(
-                e.target for e in node.spawn if e.when is None or e.when(scope)
-            ),
+            else tuple(e.target for e in node.next if self._holds(state, step_id, e)),
+            spawn=tuple(e.target for e in node.spawn if self._holds(state, step_id, e)),
             can_report=(
                 node.report is not None and step.branch_id != MAIN and not blocked
             ),
@@ -375,6 +387,22 @@ class Session:
 
         self._change(change)
 
+    def unset(self, step_id: str, key: str) -> None:
+        """Remove a scope key the node declares from the step's own branch."""
+
+        def change(state: SessionState) -> tuple[SessionState, None]:
+            step = state.steps[step_id]
+            if step.status is StepStatus.CLOSED:
+                raise Refused(Refusal.STEP_CLOSED, f"step {step_id} is closed")
+            if key not in self._node(state, step_id).writes:
+                msg = f"{step.node_id} does not declare {key!r} in `writes`"
+                raise Refused(Refusal.SCOPE_KEY_UNDECLARED, msg)
+            branch = state.branches[step.branch_id]
+            scope = {k: v for k, v in branch.scope.items() if k != key}
+            return _with_branch(state, branch.model_copy(update={"scope": scope})), None
+
+        self._change(change)
+
     def append(self, step_id: str, entry: JsonValue) -> None:
         """Append an entry to the step's thread."""
 
@@ -406,9 +434,34 @@ class Session:
                 raise Refused(Refusal.NOT_REPORTABLE, msg)
             self._require_unblocked(state, step_id)
             checked = _check_fields(model, fields, f"{step.node_id} report")
-            return close_branch(state, step.branch_id, Outcome.DONE, checked, note)
+            state, landed = close_branch(
+                state, step.branch_id, Outcome.DONE, checked, note
+            )
+            return self._copy_report(state, step.branch_id, checked), landed
 
         return self._change(change)
+
+    def _copy_report(
+        self, state: SessionState, branch_id: str, fields: dict[str, JsonValue]
+    ) -> SessionState:
+        """Copy the mapped fields of a done report into the parent branch's scope.
+
+        A mapped field the report lacks removes its key, so no stale value stays.
+        """
+        branch = state.branches[branch_id]
+        assert branch.spawning_step_id is not None  # noqa: S101 - only main has none
+        assert branch.parent_id is not None  # noqa: S101 - only main has none
+        spawner = state.steps[branch.spawning_step_id].node_id
+        first = state.steps[branch.step_ids[0]].node_id
+        edge = next(e for e in self._graph.node(spawner).spawn if e.target == first)
+        parent = state.branches[branch.parent_id]
+        scope = {**parent.scope}
+        for field, key in edge.into.items():
+            if field in fields:
+                scope[key] = fields[field]
+            else:
+                scope.pop(key, None)
+        return _with_branch(state, parent.model_copy(update={"scope": scope}))
 
     def _open_branch(self, state: SessionState, branch_id: str) -> Branch:
         branch = state.branches[branch_id]
@@ -509,9 +562,15 @@ class Session:
 class Engine:
     """Starts sessions and reopens stored ones, over one graph and one store."""
 
-    def __init__(self, graph: Graph, store: SessionStore) -> None:
+    def __init__(
+        self,
+        graph: Graph,
+        store: SessionStore,
+        facts: FactProvider | None = None,
+    ) -> None:
         self._graph = graph
         self._store = store
+        self._facts = facts
 
     def start(
         self,
@@ -546,9 +605,9 @@ class Engine:
         received = Received(via=Via.START, fields=handover, note=note)
         state, _ = _open_step(state, branch_id, entry, received)
         self._store.create(state)
-        return Session(self._graph, self._store, state.session_id)
+        return Session(self._graph, self._store, state.session_id, self._facts)
 
     def open(self, session_id: str) -> Session:
         """A handle on a stored session, or `KeyError` for an unknown id."""
         self._store.load(session_id)
-        return Session(self._graph, self._store, session_id)
+        return Session(self._graph, self._store, session_id, self._facts)

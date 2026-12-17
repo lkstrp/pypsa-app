@@ -96,7 +96,7 @@ async function launchRun(
 
 /**
  * The active strip tab's status glyph (RunStatusDot), the run pane's only
- * status indicator. Scoped to the tab strip: the sidebar explorer lists the
+ * status indicator. Scoped to the tab strip: the Library flyout, when open, lists the
  * same run with its own glyph.
  */
 function runStatusGlyph(page: Page): Locator {
@@ -124,7 +124,7 @@ test("a run launched from a new project reaches completed", async ({ page }) => 
   // beside it (the overview page is gone), so the run page is reached by its
   // own URL.
   await page.goto(`/projects/${projectId}`)
-  await expect(page.getByText(/Open a network, map or report with/)).toBeVisible()
+  await expect(page.locator("[data-empty-stage]")).toBeVisible()
   await expect(page.getByTestId("assistant-header")).toBeVisible()
 
   await page.goto(`/projects/${projectId}/runs/${runId}`)
@@ -162,9 +162,7 @@ test("a failing run names the failing rule on the Overview", async ({ page }) =>
   await page.goto(`/projects/${projectId}/runs/${runId}`)
   await page.getByRole("tab", { name: "Overview" }).click()
 
-  // The routed page, not the whole shell. The app nests a <main> for the routed
-  // outlet (components/shell/AppShell.tsx) inside the sidebar's own
-  // (components/ui/sidebar.tsx), and the inner one is the run's page.
+  // The shell's one <main> (shell/AppShell.tsx) holds the stage and the run's page.
   const runPage = page.getByRole("main").last()
   const status = runStatusGlyph(page)
 

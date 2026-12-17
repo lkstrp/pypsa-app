@@ -18,11 +18,12 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 import pypsa_app.backend.settings as settings_module
-from pypsa_app.backend import boot, jobs_nudge, liveness, spa
+from pypsa_app.backend import boot, spa
 from pypsa_app.backend import cache as cache_module
 from pypsa_app.backend.api.no_store import NO_STORE
 from pypsa_app.backend.database import new_session
-from pypsa_app.backend.jobs_nudge import MemoryJobNudge
+from pypsa_app.backend.jobs import liveness, nudge
+from pypsa_app.backend.jobs.nudge import MemoryJobNudge
 from pypsa_app.backend.main import create_app
 from pypsa_app.backend.migrations import run_migrations
 from pypsa_app.backend.models import Instance, User, UserRole, UserStatus
@@ -455,10 +456,10 @@ def test_local_lifespan_installs_a_memory_nudge_and_hands_it_to_the_worker(
     app = create_app()
 
     with TestClient(app):
-        nudge = app.state.job_nudge
-        assert isinstance(nudge, MemoryJobNudge)
-        assert jobs_nudge.current() is nudge
-        assert app.state.worker._nudge is nudge
+        job_nudge = app.state.job_nudge
+        assert isinstance(job_nudge, MemoryJobNudge)
+        assert nudge.current() is job_nudge
+        assert app.state.worker._nudge is job_nudge
 
 
 def test_server_mode_api_import_leaves_agent_and_worker_loop_unloaded(

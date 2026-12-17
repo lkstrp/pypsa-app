@@ -152,7 +152,12 @@ def _blocking_spawn(collected: Collected) -> list[Violation]:
 
 
 def _scope_keys(collected: Collected) -> list[Violation]:
-    written = {key for _, node in collected.nodes for key in node.writes}
+    written = {key for _, node in collected.nodes for key in node.writes} | {
+        key
+        for _, node in collected.nodes
+        for edge in node.spawn
+        for key in edge.into.values()
+    }
     return [
         Violation(
             rule=Rule.SCOPE_KEY,
@@ -163,6 +168,31 @@ def _scope_keys(collected: Collected) -> list[Violation]:
         for key in node.reads
         if key not in written
     ]
+
+
+def _report_mapping(collected: Collected) -> list[Violation]:
+    by_id = collected.by_id
+    violations: list[Violation] = []
+    for node_id, node in by_id.items():
+        for edge in node.spawn:
+            if not edge.into or edge.target not in by_id:
+                continue
+            reported: set[str] = set()
+            for reached in _reach(by_id, [edge.target], spawn=False):
+                model = by_id[reached].report
+                if model is not None:
+                    reported.update(model.model_fields)
+            violations.extend(
+                Violation(
+                    rule=Rule.REPORT_MAPPING,
+                    node=node_id,
+                    detail=f"maps field {field!r}, which no report reachable "
+                    f"from {edge.target!r} through `next` has",
+                )
+                for field in edge.into
+                if field not in reported
+            )
+    return violations
 
 
 def _prose_files(collected: Collected) -> list[Violation]:
@@ -196,6 +226,7 @@ _CHECKS: tuple[Callable[[Collected], list[Violation]], ...] = (
     _reaches_report,
     _blocking_spawn,
     _scope_keys,
+    _report_mapping,
     _prose_files,
 )
 

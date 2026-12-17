@@ -7,10 +7,10 @@ from typing import TYPE_CHECKING
 
 from sqlalchemy import select
 
-from pypsa_app.backend import jobs
 from pypsa_app.backend.database import new_session
 from pypsa_app.backend.errors import NotFoundError, UnavailableError
-from pypsa_app.backend.jobs import Outcome
+from pypsa_app.backend.jobs import queue
+from pypsa_app.backend.jobs.queue import Outcome
 from pypsa_app.backend.models import LedgerEntry, Run, RunStatus
 from pypsa_app.worker.jobs import stop as job
 from runner.models import JobStatusResponse, UsageSample
@@ -39,8 +39,8 @@ def _handed_over(db: Session) -> Run:
     user = add_user(db)
     run = _queued_run(db, project, _backend(db), user_id=user.id)
     run.status = RunStatus.CANCELLED
-    jobs.mark_done(db, "run", run.id)
-    jobs.enqueue(db, "stop", run.id, group_key=f"run:{run.id}")
+    queue.mark_done(db, "run", run.id)
+    queue.enqueue(db, "stop", run.id, group_key=f"run:{run.id}")
     db.commit()
     return run
 
@@ -55,7 +55,7 @@ def _failing(fake: FakeComputeBackend, exc: Exception) -> None:
 
 def _open(run: Run) -> bool:
     with new_session() as peek:
-        return jobs.open_job(peek, "stop", run.id) is not None
+        return queue.open_job(peek, "stop", run.id) is not None
 
 
 def _billed(db: Session) -> Decimal:

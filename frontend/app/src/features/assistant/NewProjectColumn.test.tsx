@@ -22,7 +22,6 @@ import { AppRoutes } from "@/App"
 import "@/features/projects/ProjectsListPage"
 import "@/workspace/WorkspaceShell"
 import "@/features/assistant/AssistantColumn"
-import "@/features/projects/ProjectHome"
 import "@/features/admin/AdminPage"
 import "@/test/jsdom-shims"
 

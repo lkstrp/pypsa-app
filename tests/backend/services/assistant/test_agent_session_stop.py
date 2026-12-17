@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING
 
 from sqlalchemy import select
 
-from pypsa_app.backend import jobs
+from pypsa_app.backend.jobs import queue
 from pypsa_app.backend.models import (
     AgentMessage,
     AgentSession,
@@ -52,7 +52,7 @@ def _turn(
     db.flush()
     job_id = None
     if job:
-        row = jobs.enqueue(db, "turn", message.id, group_key=None)
+        row = queue.enqueue(db, "turn", message.id, group_key=None)
         if held:
             row.claimed_by = uuid.uuid4()
             row.lease_until = utcnow() + dt.timedelta(hours=1)
@@ -124,7 +124,7 @@ def test_delete_without_an_open_turn_removes_the_session_and_its_messages(
     session = _session(db, add_user(db))
     session_id = session.id
     message_id, job_id = _turn(db, session, MessageStatus.COMPLETE)
-    jobs.mark_done(db, "turn", message_id)
+    queue.mark_done(db, "turn", message_id)
     db.commit()
 
     session_service.delete_agent_session(session, db)

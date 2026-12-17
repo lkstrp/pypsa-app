@@ -14,8 +14,8 @@ import pytest
 import respx
 from sqlalchemy import select
 
-from pypsa_app.backend import jobs
 from pypsa_app.backend.errors import UnavailableError, UnprocessableError
+from pypsa_app.backend.jobs import queue
 from pypsa_app.backend.models import (
     Job,
     NetworkSourceVerdict,
@@ -450,7 +450,7 @@ def test_entry_rescans_for_an_upload_staged_during_the_pass(
 ) -> None:
     db, project, root = env
     write_nc(root / "study.nc")
-    jobs.enqueue(db, "reconcile", project.id, group_key=None)
+    queue.enqueue(db, "reconcile", project.id, group_key=None)
     db.commit()
     real = reconcile_module.reconcile
 
@@ -464,7 +464,7 @@ def test_entry_rescans_for_an_upload_staged_during_the_pass(
 
     assert entry(project.id) == 0
 
-    assert jobs.open_job(db, "reconcile", project.id) is not None
+    assert queue.open_job(db, "reconcile", project.id) is not None
 
 
 def test_entry_opens_no_follow_up_for_work_the_pass_saw(
@@ -472,14 +472,14 @@ def test_entry_opens_no_follow_up_for_work_the_pass_saw(
 ) -> None:
     db, project, _root = env
     stage_file(project, write_nc(tmp_path / "grid.nc"))
-    jobs.enqueue(db, "reconcile", project.id, group_key=None)
+    queue.enqueue(db, "reconcile", project.id, group_key=None)
     db.commit()
 
     with monkeypatch.context() as mp:
         raising(mp, UnavailableError("disk full"))
         assert entry(project.id, retry_delays=(0.0, 0.0)) == 0
 
-    assert jobs.open_job(db, "reconcile", project.id) is None
+    assert queue.open_job(db, "reconcile", project.id) is None
 
 
 def test_a_run_stamps_the_records_of_sources_written_after_it_started(env) -> None:
@@ -501,24 +501,24 @@ def test_a_run_stamps_the_records_of_sources_written_after_it_started(env) -> No
 def test_entry_closes_the_job_and_reconciles(env) -> None:
     db, project, root = env
     write_nc(root / "study.nc")
-    jobs.enqueue(db, "reconcile", project.id, group_key=None)
+    queue.enqueue(db, "reconcile", project.id, group_key=None)
     db.commit()
 
     assert entry(project.id) == 0
 
     assert (root / "study.record").is_dir()
-    assert jobs.open_job(db, "reconcile", project.id) is None
+    assert queue.open_job(db, "reconcile", project.id) is None
 
 
 def test_entry_closes_the_job_of_a_missing_project(env) -> None:
     db, _project, _root = env
     ghost = uuid.uuid4()
-    jobs.enqueue(db, "reconcile", ghost, group_key=None)
+    queue.enqueue(db, "reconcile", ghost, group_key=None)
     db.commit()
 
     assert entry(ghost) == 0
 
-    assert jobs.open_job(db, "reconcile", ghost) is None
+    assert queue.open_job(db, "reconcile", ghost) is None
 
 
 def test_entry_gives_up_past_the_attempts_cap(
@@ -526,15 +526,15 @@ def test_entry_gives_up_past_the_attempts_cap(
 ) -> None:
     db, project, root = env
     write_nc(root / "study.nc")
-    job = jobs.enqueue(db, "reconcile", project.id, group_key=None)
-    job.attempts = jobs.TASK_ATTEMPTS_CAP + 1
+    job = queue.enqueue(db, "reconcile", project.id, group_key=None)
+    job.attempts = queue.TASK_ATTEMPTS_CAP + 1
     db.commit()
 
     with caplog.at_level("WARNING"):
         assert entry(project.id) == 0
 
     assert (
-        f"Reconcile gave up after {jobs.TASK_ATTEMPTS_CAP + 1} attempts" in caplog.text
+        f"Reconcile gave up after {queue.TASK_ATTEMPTS_CAP + 1} attempts" in caplog.text
     )
     assert not (root / "study.record").exists()
     db.expire_all()

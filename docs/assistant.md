@@ -133,11 +133,11 @@ To send traces to a receiver that requires a bearer token (the console's
 
 #### Feedback
 
-**Send feedback** in the sidebar relays a report (kind, comment, optional contact, up to three
+**Send feedback** on the rail (and in the account menu on small screens) relays a report (kind, comment, optional contact, up to three
 screenshots) through the app to the console route named by `PYPSA_APP_INFRA_FEEDBACK_SINK`. Nothing leaves the
 machine until the user presses Send. Local mode defaults `PYPSA_APP_INFRA_FEEDBACK_SINK` to the public feedback
 endpoint at `https://feedback.pypsa.org/api/feedback`. Server mode has no default and sends nothing until an
-operator sets it. An empty value turns feedback off in either mode and hides the sidebar item.
+operator sets it. An empty value turns feedback off in either mode and hides the rail item.
 
 The relay sends `PYPSA_APP_INFRA_FEEDBACK_SINK_TOKEN` as the bearer token, or the `Authorization` entry of
 `OTEL_EXPORTER_OTLP_HEADERS` when no token is set and `PYPSA_APP_INFRA_FEEDBACK_SINK` is set explicitly; the default

@@ -15,7 +15,7 @@ if TYPE_CHECKING:
     import uuid
     from collections.abc import Callable
 
-    from pypsa_app.backend.inloop import InLoopRunner
+    from pypsa_app.backend.jobs.inloop import InLoopRunner
     from pypsa_app.backend.services.assistant.session_log import SessionLog
     from runner.calls.runtime import CallSurface
 

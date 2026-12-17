@@ -8,10 +8,10 @@ from typing import TYPE_CHECKING
 
 from sqlalchemy import select
 
-from pypsa_app.backend import jobs
 from pypsa_app.backend.database import new_session
 from pypsa_app.backend.errors import UnavailableError
-from pypsa_app.backend.jobs import METER_ATTEMPTS_CAP, Outcome
+from pypsa_app.backend.jobs import queue
+from pypsa_app.backend.jobs.queue import METER_ATTEMPTS_CAP, Outcome
 from pypsa_app.backend.models import BackendType, LedgerEntry, Run, RunStatus
 from pypsa_app.worker.jobs import meter as job
 from runner.models import UsageSample
@@ -43,15 +43,15 @@ def _handed_over(db: Session) -> Run:
     user = add_user(db)
     run = _queued_run(db, project, backend, user_id=user.id)
     run.status = RunStatus.COMPLETED
-    jobs.mark_done(db, "run", run.id)
-    jobs.enqueue(db, "meter", run.id, group_key=f"run:{run.id}")
+    queue.mark_done(db, "run", run.id)
+    queue.enqueue(db, "meter", run.id, group_key=f"run:{run.id}")
     db.commit()
     return run
 
 
 def _open(run: Run) -> bool:
     with new_session() as peek:
-        return jobs.open_job(peek, "meter", run.id) is not None
+        return queue.open_job(peek, "meter", run.id) is not None
 
 
 def _billed(db: Session) -> Decimal:
@@ -93,7 +93,7 @@ def test_past_the_attempts_cap_the_job_gives_up(
 ) -> None:
     run = _handed_over(db)
     fake = install_fake_backend(FakeComputeBackend())
-    job_row = jobs.open_job(db, "meter", run.id)
+    job_row = queue.open_job(db, "meter", run.id)
     assert job_row is not None
     job_row.attempts = METER_ATTEMPTS_CAP + 1
     db.commit()

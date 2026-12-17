@@ -5,13 +5,13 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
-from console.batches import TrialRow
 from console.evals import digest
 from console.evals import digest as digest_module
 from console.evals.branching import BranchNode
 from console.evals.digest import aa_split, interval
 from console.evals.gate import GateResult, regression_gate
 from console.evals.outcome import ExpectationResult
+from console.evals.records import TrialRow
 from console.evals.report import BatchManifest, CommitDrift
 
 if TYPE_CHECKING:

@@ -7,10 +7,12 @@ from uuid import uuid4
 
 import pytest
 
-from console.feedback import FeedbackStore
-from console.schemas import FeedbackImage, FeedbackIn
+from console.store.db import open_db
+from console.store.feedback import FeedbackStore
+from console.store.reports import FeedbackImage, FeedbackIn
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
     from pathlib import Path
 
 PNG = b"\x89PNG-bytes"
@@ -47,8 +49,10 @@ def _report(
 
 
 @pytest.fixture
-def store(tmp_path: Path) -> FeedbackStore:
-    return FeedbackStore(tmp_path / "db.sqlite", tmp_path / "feedback")
+def store(tmp_path: Path) -> Iterator[FeedbackStore]:
+    db = open_db(tmp_path / "db.sqlite")
+    yield FeedbackStore(db, tmp_path / "feedback")
+    db.close()
 
 
 def test_add_then_get_round_trips(store: FeedbackStore) -> None:

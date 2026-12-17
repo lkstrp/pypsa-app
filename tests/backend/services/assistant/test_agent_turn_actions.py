@@ -10,9 +10,9 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 
-from pypsa_app.backend import jobs
 from pypsa_app.backend.database import db_now
 from pypsa_app.backend.errors import ForbiddenError, NotFoundError, UnprocessableError
+from pypsa_app.backend.jobs import queue
 from pypsa_app.backend.models import (
     AgentMonitor,
     AgentSession,
@@ -200,10 +200,12 @@ async def test_cancel_only_flags_a_run_a_worker_holds(
     engine_db: Session, turn: _Turn, followups: list[str]
 ) -> None:
     run = _own_run(engine_db, turn, RunStatus.RUNNING)
-    job = jobs.enqueue(engine_db, "run", run.id, group_key=f"project:{turn.project.id}")
+    job = queue.enqueue(
+        engine_db, "run", run.id, group_key=f"project:{turn.project.id}"
+    )
     engine_db.commit()
     engine_db.query(Job).filter_by(id=job.id).update(
-        {"claimed_by": uuid.uuid4(), "lease_until": db_now(jobs.LEASE["run"])}
+        {"claimed_by": uuid.uuid4(), "lease_until": db_now(queue.LEASE["run"])}
     )
     engine_db.commit()
 

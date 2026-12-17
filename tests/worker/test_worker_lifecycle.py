@@ -14,13 +14,17 @@ import pytest
 from fastapi import FastAPI
 from sqlalchemy import select
 
-from pypsa_app.backend import jobs
 from pypsa_app.backend.api.error_handlers import install_exception_handlers
 from pypsa_app.backend.api.routes.agent import router as agent_router
 from pypsa_app.backend.database import db_now, new_session
-from pypsa_app.backend.liveness import as_instance
+from pypsa_app.backend.jobs import queue
+from pypsa_app.backend.jobs.liveness import as_instance
 from pypsa_app.backend.models import OPEN_STATUSES, AgentMessage, Job, MessageStatus
-from pypsa_app.backend.services.assistant.session_log import ZERO_ID, MemorySessionLog
+from pypsa_app.backend.services.assistant.session_log import (
+    ZERO_ID,
+    MemorySessionLog,
+    log_order,
+)
 from pypsa_app.backend.services.assistant.status import reap_stale_turns
 from pypsa_app.backend.services.assistant.turn_sink import TurnSink
 from pypsa_app.worker.loop import Worker
@@ -183,7 +187,7 @@ async def test_a_drain_interrupts_a_long_turn_after_the_grace_keeping_its_parts(
 async def test_a_killed_worker_leaves_a_turn_the_reaper_interrupts_with_parts_kept(
     replicas: tuple[FastAPI, FastAPI], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setitem(jobs.LEASE, "turn", timedelta(seconds=1))
+    monkeypatch.setitem(queue.LEASE, "turn", timedelta(seconds=1))
     a, _ = replicas
     session_id = new_chat_session()
     worker = Worker(
@@ -260,15 +264,20 @@ async def test_an_api_restart_leaves_the_turn_running_and_the_new_api_resumes(
             await asyncio.gather(tail._task, return_exceptions=True)
         assert status_of(message_id) == MessageStatus.STREAMING
 
-        view = (await client_b.get(f"{AGENT_PREFIX}/sessions/{session_id}")).json()
+        # The new api follows the stream contract: attach, then read the view.
         resumed = Tail(client_b, session_id)
         await resumed.started()
+        view = (await client_b.get(f"{AGENT_PREFIX}/sessions/{session_id}")).json()
         frames = await resumed.settled()
         row = await _settled(message_id)
 
     # Every logged frame after the view's seq, once and in order: no gap, no repeat.
     logged = await a.state.session_log.read_after(session_id, view["seq"])
-    after = [seq for seq, _event, _data in frames]
+    after = [
+        seq
+        for seq, _event, _data in frames
+        if seq is not None and log_order(seq) > log_order(view["seq"])
+    ]
     assert after == [f.id for f in logged]
     assert row.status == MessageStatus.COMPLETE
     assert _text(row) == "held"
@@ -304,7 +313,7 @@ async def test_a_turn_only_worker_runs_a_turn_and_leaves_a_run_job_unclaimed(
     a, _ = replicas
     run_ref = uuid.uuid4()
     with new_session() as db:
-        jobs.enqueue(db, "run", run_ref, group_key=None)
+        queue.enqueue(db, "run", run_ref, group_key=None)
         db.commit()
     session_id = new_chat_session()
     async with _turn_worker(a), viewer(a) as client:

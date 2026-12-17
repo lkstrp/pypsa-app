@@ -12,8 +12,8 @@ import httpx
 import pytest
 from sqlalchemy import event, select
 
-from pypsa_app.backend import jobs
 from pypsa_app.backend.database import get_engine
+from pypsa_app.backend.jobs import queue
 from pypsa_app.backend.models import (
     AgentMessage,
     AgentRun,
@@ -158,7 +158,7 @@ class _Turn:
         )
         db.add(row)
         db.flush()
-        jobs.enqueue(db, "turn", row.id, group_key=f"session:{self.session.id}")
+        queue.enqueue(db, "turn", row.id, group_key=f"session:{self.session.id}")
         db.commit()
         self.prompt_id = prompt.id
         self.id = row.id

@@ -207,7 +207,7 @@ describe("useUploadNetwork", () => {
       {
         kind: "success",
         message: "Import started",
-        description: "grid is converting; it appears in the sidebar when ready.",
+        description: "grid is converting; it appears in the Library when ready.",
       },
     ])
     expect(toasts()[0]).not.toHaveProperty("action")
@@ -227,7 +227,7 @@ describe("useUploadNetwork", () => {
         {
           kind: "success",
           message: "Import started",
-          description: "grid is converting; it appears in the sidebar when ready.",
+          description: "grid is converting; it appears in the Library when ready.",
         },
       ]),
     )

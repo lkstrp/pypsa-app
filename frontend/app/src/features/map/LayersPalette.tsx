@@ -1,11 +1,13 @@
 /** The bottom-centre pill: fit, pan and lasso, search, the properties opener and the basemap. */
-import { SlidersHorizontal, Maximize } from "lucide-react"
+import { Layers, SlidersHorizontal, Maximize } from "lucide-react"
 import { IconButton } from "@/components/icon-button"
 import { BasemapMenu, PaletteShell } from "@/components/map"
 import { MapTools, type MapSearch } from "./MapTools"
 import type { MapMode } from "./selection/use-map-selection"
 
 export function LayersPalette({
+  drawer = false,
+  onToggleDrawer,
   onShowSheet,
   onFit,
   mode,
@@ -13,6 +15,10 @@ export function LayersPalette({
   lasso = false,
   search = null,
 }: {
+  /** Whether the Layers drawer is open. */
+  drawer?: boolean
+  /** Toggles the Layers drawer; the button shows only while this is given. */
+  onToggleDrawer?(): void
   /** Opens the properties sheet; the button shows only while this is given. */
   onShowSheet?(): void
   /** Absent on an empty map, where there is nothing to fit. */
@@ -26,6 +32,19 @@ export function LayersPalette({
 }) {
   return (
     <PaletteShell>
+      {onToggleDrawer && (
+        <IconButton
+          label="Layers"
+          variant="ghost"
+          size="icon-sm"
+          shape="pill"
+          aria-pressed={drawer}
+          className="max-md:size-11"
+          onClick={onToggleDrawer}
+        >
+          <Layers />
+        </IconButton>
+      )}
       {onFit && (
         <IconButton
           label="Fit"

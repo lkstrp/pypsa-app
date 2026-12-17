@@ -6,7 +6,7 @@ Where the assistant runs, where its instructions and knowledge come from, and ho
 
 The assistant runs inside the worker, in both deployment modes: local mode's in-process worker
 loop and the server-mode `worker` service claim `turn` jobs and run
-each as an asyncio task: `backend/inloop.py` (`drive`) is the one driver for turns, called
+each as an asyncio task: `backend/jobs/inloop.py` (`drive`) is the one driver for turns, called
 from `backend/agent/turn_job.py`. The agent calls services directly with the turn's own `Access`; there is no
 HTTP between it and the api.
 

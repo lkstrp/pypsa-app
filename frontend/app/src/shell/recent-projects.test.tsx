@@ -1,5 +1,5 @@
 /**
- * useRecentProjects: the switcher's menu and the off-project sidebar body
+ * useRecentProjects: the switcher's menu and the off-project switcher
  * share this resolution. Exercised through the real useProjects query and
  * the layout store (the shared harness's strict stubFetch), not a
  * wholesale @/lib/api/queries mock, so RECENTS_CAP truncation is pinned

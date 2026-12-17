@@ -163,13 +163,12 @@ describe("view.map and view.tables commands", () => {
   const mapCmd = commands.find((c) => c.id === "view.map")!
   const tablesCmd = commands.find((c) => c.id === "view.tables")!
   const navigate = () => {}
-  const toggleSidebar = () => {}
   const selectSession = () => {}
   const queryClient = new QueryClient()
 
   it("are hidden with no focused network", () => {
-    expect(mapCmd.enabled?.({ navigate, toggleSidebar, selectSession, queryClient })).toBe(false)
-    expect(tablesCmd.enabled?.({ navigate, toggleSidebar, selectSession, queryClient })).toBe(false)
+    expect(mapCmd.enabled?.({ navigate, selectSession, queryClient })).toBe(false)
+    expect(tablesCmd.enabled?.({ navigate, selectSession, queryClient })).toBe(false)
   })
 
   it("are offered once a network tab is focused", () => {
@@ -177,7 +176,6 @@ describe("view.map and view.tables commands", () => {
       mapCmd.enabled?.({
         networkPath: NETWORK_ID,
         navigate,
-        toggleSidebar,
         selectSession,
         queryClient,
       }),
@@ -186,7 +184,6 @@ describe("view.map and view.tables commands", () => {
       tablesCmd.enabled?.({
         networkPath: NETWORK_ID,
         navigate,
-        toggleSidebar,
         selectSession,
         queryClient,
       }),
@@ -195,10 +192,10 @@ describe("view.map and view.tables commands", () => {
 
   it("write their section into the focused tab", () => {
     setup()
-    tablesCmd.run({ networkPath: NETWORK_ID, navigate, toggleSidebar, selectSession, queryClient })
+    tablesCmd.run({ networkPath: NETWORK_ID, navigate, selectSession, queryClient })
     expect(entryOf()?.state.fields.section).toBe("tables")
 
-    mapCmd.run({ networkPath: NETWORK_ID, navigate, toggleSidebar, selectSession, queryClient })
+    mapCmd.run({ networkPath: NETWORK_ID, navigate, selectSession, queryClient })
     expect(entryOf()?.state.fields.section).toBe("map")
   })
 })

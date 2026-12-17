@@ -4,20 +4,18 @@ on:
   push:
     branches: [main]
   pull_request:
-    types: [opened, synchronize, reopened, labeled]
+    types: [opened, synchronize, reopened]
   merge_group:
 
 concurrency:
-  # A push to main gets a per-SHA group so a later merge never cancels the
-  # run before it publishes that commit's image.
+  # Per-SHA on push, so a later merge never cancels an image publish.
   group: ${{ github.workflow }}-${{ github.event_name == 'push' && github.sha || github.ref }}
-  cancel-in-progress: ${{ github.event.action != 'labeled' }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
 
-# Every uv sync/run fails on a uv.lock that disagrees with pyproject.toml
-# instead of re-resolving, so CI tests exactly what the image ships.
+# Fail on a stale uv.lock instead of re-resolving.
 env:
   UV_LOCKED: "1"
 
@@ -41,7 +39,7 @@ jobs:
         path: ~/.cache/pre-commit
         key: pre-commit-${{ hashFiles('.pre-commit-config.yaml') }}
 
-    # All extras, so pre-commit's local hooks run here too.
+    # All extras for pre-commit's local hooks.
     - run: make sync
 
     # Regenerates openapi.json and schema.d.ts; a diff or an untracked output means a stale commit.
@@ -86,12 +84,9 @@ jobs:
 
     - uses: ./.github/actions/setup
 
-    # Coverage tests and the build.
     - run: make test-frontend
 
-    # v8 writes paths as `src/...`, but codecov.yml's `frontend` flag matches
-    # `frontend/app/src...`, so rebase here rather than trust Codecov's path fixer.
-    # `if` matches the upload's, so a leg with no report is skipped, not failed.
+    # codecov.yml's `frontend` flag matches `frontend/app/src...`, v8 writes `src/...`.
     - name: Rebase coverage paths on the repo root
       if: ${{ !cancelled() }}
       working-directory: frontend/app
@@ -99,8 +94,7 @@ jobs:
         [ -f coverage/lcov.info ] || exit 0
         sed 's|^SF:src/|SF:frontend/app/src/|' coverage/lcov.info > coverage/lcov.repo.info
         mv coverage/lcov.repo.info coverage/lcov.info
-        # `|| echo`: no SF: records is a truncated report, not a reason to fail
-        # the job, and `run:` blocks exit with their last command's status.
+        # A report without SF: records is truncated, not a failure.
         grep -m1 '^SF:' coverage/lcov.info || echo "no SF: records in lcov.info"
 
     - name: Upload coverage to Codecov
@@ -111,8 +105,7 @@ jobs:
         files: frontend/app/coverage/lcov.info
         flags: frontend
 
-  # tools/console is its own uv project, so its gates run apart from the app's.
-  # The check keeps its old name: the merge ruleset requires `Testbench`.
+  # Named `Testbench` because the ruleset requires that name.
   console:
     name: Testbench
     if: github.event_name != 'push'
@@ -165,19 +158,20 @@ jobs:
 
     - uses: ./.github/actions/setup
 
-    # Builds the frontend + wheel here (no cross-job artifact) and verifies the
-    # wheel bundles the SPA and knowledge base.
+    - uses: ./.github/actions/docker-mirror
+      with:
+        buildx: false
+
+    # Verifies the wheel bundles the SPA and knowledge base.
     - uses: ./.github/actions/build-package
 
-    # --no-deps: the locked env is already synced, so the wheel installs
-    # without re-resolving.
+    # --no-deps, the locked env is already synced.
     - name: Install dependencies and built wheel
       run: |
         uv sync --extra dev --extra server --extra policy --no-install-project
         uv pip install --no-deps dist/*.whl
 
-    # The recipe's --dist loadgroup keeps each xdist_group on one worker.
-    # -n 4 matches the runner's --cpus=4. -n auto counts every host core.
+    # -n 4 matches the runner's 4 CPUs, -n auto would count every host core.
     - name: Run pytest
       run: make test PYTEST_ARGS="-n 4 -v --durations=25 --cov --cov-report=xml --junitxml=junit.xml -o junit_family=legacy"
 
@@ -230,14 +224,11 @@ jobs:
 
     - run: make sync
 
-    # The wheel bundles its own runtime; a leftover one on the runner image
-    # would shadow it, so the real boots here must start from none.
+    # A preinstalled runtime would shadow the wheel's own.
     - name: Remove any preinstalled microsandbox runtime
       run: rm -rf ~/.microsandbox
 
-    # The one guest image, both the agent's tool-call VM and the
-    # dry-run/run-VM runner boot it.
-    - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069  # v4.4.1
+    - uses: ./.github/actions/docker-mirror
 
     - name: Cache the guest image layers
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
@@ -258,28 +249,24 @@ jobs:
         rm -rf /tmp/buildx-guest
         mv /tmp/buildx-guest-new /tmp/buildx-guest
 
-    # REQUIRE_KVM_TESTS=1 turns a would-be skip (missing device or image) into
-    # a failure, and pytest exits 5 when a marker collects nothing, so this
-    # job cannot pass by silently running zero microvm tests.
-    # `-n 0` keeps microVM boots serial.
+    # REQUIRE_KVM_TESTS=1 fails a skip, pytest exits 5 on zero tests. -n 0 keeps boots serial.
     - name: Run kvm-marked tests
       env:
         REQUIRE_KVM_TESTS: "1"
-        # The kvm marker needs no database server.
         PYPSA_APP_TEST_BACKENDS: sqlite
         GUEST_TEST_IMAGE: ${{ github.workspace }}/data-exec/guest-image/guest.tar
       run: make test PYTEST_ARGS="-n 0 -m kvm -v"
 
   integration:
     name: Integration (${{ matrix.stack }})
-    # Legs per event: main runs kvm, slurm and slurm-local, `ci:full` all four, else fakellm.
+    # The merge queue runs all four legs, a PR runs fakellm.
+    if: github.event_name != 'push'
     runs-on: ubuntu-latest
-    # Covers a cold image build, the kvm guest image, both suites and one Playwright retry.
     timeout-minutes: 75
     strategy:
       fail-fast: false
       matrix:
-        stack: ${{ github.event_name == 'push' && fromJSON('["kvm","slurm","slurm-local"]') || contains(github.event.pull_request.labels.*.name, 'ci:full') && fromJSON('["fakellm","kvm","slurm","slurm-local"]') || fromJSON('["fakellm"]') }}
+        stack: ${{ github.event_name == 'merge_group' && fromJSON('["fakellm","kvm","slurm","slurm-local"]') || fromJSON('["fakellm"]') }}
     steps:
     - name: Checkout repository
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -296,12 +283,10 @@ jobs:
           frontend/app/package-lock.json
           e2e/package-lock.json
 
-    # The shared tests/conftest.py imports the server-mode OIDC module
-    # (authlib), so the integration suite needs the server extra to collect.
+    # tests/conftest.py imports authlib from the server extra.
     - run: make sync
 
-    # Persists the Chromium download across runs, keyed on the Playwright
-    # version so a bump busts it. The OS libraries below install even on a hit.
+    # Keyed on the Playwright version. The OS libraries below install even on a hit.
     - name: Cache Playwright browsers
       if: matrix.stack == 'fakellm'
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
@@ -316,9 +301,6 @@ jobs:
       working-directory: e2e
       run: npm ci && npx playwright install-deps chromium
 
-    # Persists pixi/rattler's package cache (under VM_PIXI_DIR)
-    # across runs, so the fixture workflow's conda env installs from a warm
-    # cache instead of downloading packages every time.
     - name: Cache pixi packages
       if: matrix.stack != 'slurm' && matrix.stack != 'slurm-local'
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
@@ -346,8 +328,9 @@ jobs:
         sudo docker image prune --all --force || true
         df -h /
 
-    - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069  # v4.4.1
-      if: matrix.stack == 'kvm'
+    - uses: ./.github/actions/docker-mirror
+      with:
+        buildx: ${{ matrix.stack == 'kvm' }}
 
     - name: Cache the guest image layers
       if: matrix.stack == 'kvm'
@@ -380,12 +363,7 @@ jobs:
       if: matrix.stack == 'slurm' || matrix.stack == 'slurm-local'
       run: echo "STACK=${{ matrix.stack }}" >> "$GITHUB_ENV"
 
-    # The image runs as appuser (uid 1000) from its first process and the
-    # hosted runner is uid 1001, so hand the bind sources the containers write
-    # (the restored pixi cache included) to uid 1000 once, the job the old
-    # entrypoint's chown did at every boot. data-exec/guest-image is a
-    # read-only bind and stays as is. The slurm leg's client key is bound into
-    # api and worker read-only, so it needs the same owner.
+    # The containers run as uid 1000, the runner as uid 1001.
     - name: Own the bind sources as the image's appuser
       run: |
         mkdir -p data/projects data-exec/runner
@@ -414,7 +392,6 @@ jobs:
       env:
         PYPSA_APP_TEST_REQUIRE_SANDBOX: ${{ matrix.stack == 'kvm' && '1' || '0' }}
         PYPSA_APP_TEST_REQUIRE_SLURM: ${{ (matrix.stack == 'slurm' || matrix.stack == 'slurm-local') && '1' || '0' }}
-        # These tests talk to the compose stack, not to session containers.
         PYPSA_APP_TEST_BACKENDS: sqlite
       run: make test-integration
 
@@ -422,7 +399,7 @@ jobs:
       if: failure()
       run: make test-stack-logs
 
-    # The dump above keeps the last 300 lines per service, so keep the whole stack log too.
+    # The dump above stops at 300 lines per service.
     - name: Save the full stack logs
       if: failure()
       run: make test-stack-logs LOG_TAIL=all > stack-logs.txt 2>&1 || true
@@ -438,7 +415,6 @@ jobs:
   push-images:
     name: Push images
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: integration
     runs-on: ubuntu-latest
     timeout-minutes: 60
     permissions:
@@ -450,8 +426,7 @@ jobs:
       with:
         fetch-depth: 0   # Needed for setuptools_scm
 
-    # A push run waits for integration, so an older run can finish after a newer one.
-    # Only the current tip moves `main`; every run still pushes its `sha-<short sha>` tag.
+    # Runs can finish out of order, so only the tip moves `main`.
     - name: Check this commit is still the tip of main
       id: tip
       run: |
@@ -463,8 +438,7 @@ jobs:
           echo "::notice::A newer commit was pushed to main, so the main tag stays where it is."
         fi
 
-    - name: Set up Docker Buildx
-      uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069  # v4.4.1
+    - uses: ./.github/actions/docker-mirror
 
     - name: Log in to GitHub Container Registry
       uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f  # v4.6.0

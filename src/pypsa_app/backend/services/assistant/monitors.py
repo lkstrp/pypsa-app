@@ -29,7 +29,6 @@ if TYPE_CHECKING:
 
     from pypsa_app.backend.schemas.network import NetworkEntry
 
-from pypsa_app.backend import jobs
 from pypsa_app.backend.database import (
     SweepLock,
     for_update_skip_locked,
@@ -37,6 +36,7 @@ from pypsa_app.backend.database import (
     try_advisory_xact_lock,
 )
 from pypsa_app.backend.errors import DomainError, NotFoundError
+from pypsa_app.backend.jobs import queue
 from pypsa_app.backend.models import (
     AgentMonitor,
     AgentSession,
@@ -620,7 +620,7 @@ def _enqueue_deliveries(db: Session) -> None:
         )
     ).all()
     for session_id in session_ids:
-        jobs.enqueue(db, "delivery", session_id, group_key=f"session:{session_id}")
+        queue.enqueue(db, "delivery", session_id, group_key=f"session:{session_id}")
 
 
 def live_entries(db: Session, project: Project) -> list[NetworkEntry]:

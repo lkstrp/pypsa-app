@@ -38,7 +38,7 @@ export function WorkspaceFrame({
       <TabWatchers />
       <ResizablePanelGroup
         orientation="horizontal"
-        className="min-h-0 flex-1 bg-ground"
+        className="min-h-0 flex-1 bg-ground p-(--stage-gap)"
         defaultLayout={layout}
         onLayoutChanged={(l) => {
           // A lone panel's 100% layout must not overwrite the saved split.
@@ -50,7 +50,12 @@ export function WorkspaceFrame({
             {children}
           </ResizablePanel>
         </Activity>
-        {assistant && !isMobile && <ResizableHandle key="handle" />}
+        {assistant && !isMobile && (
+          <ResizableHandle
+            key="handle"
+            className="w-(--stage-gap) bg-transparent hover:bg-transparent hover:after:bg-primary after:w-0.5"
+          />
+        )}
         {assistant && (
           <Activity key="assistant" mode={chatShowing ? "visible" : "hidden"}>
             {/* The column brings its own scroller, so the panel's wrapper must not scroll.
@@ -60,7 +65,7 @@ export function WorkspaceFrame({
               defaultSize="28%"
               minSize="300px"
               maxSize="45%"
-              className="overflow-hidden!"
+              className="overflow-hidden! bg-ground"
             >
               <Suspense fallback={<Spinner />}>{assistant}</Suspense>
             </ResizablePanel>

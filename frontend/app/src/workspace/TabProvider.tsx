@@ -1,6 +1,6 @@
 import { useCallback, useMemo, type ReactNode } from "react"
 import { tabKey, type FieldPatch } from "./codec"
-import { TabContext, useFocusedDescriptor, type TabContextValue } from "./hooks"
+import { TabContext, type TabContextValue } from "./hooks"
 import type { ScratchSection, TabDescriptor } from "./kinds"
 import { refKey } from "./layout/model"
 import { refOf, useLayoutStore } from "./layout/store"
@@ -44,23 +44,4 @@ export function TabProvider({
     [paneId, desc, state, setFields, setScratch],
   )
   return <TabContext.Provider value={value}>{children}</TabContext.Provider>
-}
-
-/**
- * The focused tab (active tab of the default target pane) as the tab context,
- * for a panel outside the stage that acts on that tab (a kind's sidebar `View`).
- * Renders nothing while no tab is open.
- */
-export function FocusedTabProvider({ children }: { children: ReactNode }) {
-  const paneId = useLayoutStore((s) => {
-    const slice = s.activeProjectId ? s.projects[s.activeProjectId] : undefined
-    return slice?.lastPaneId ?? ""
-  })
-  const desc = useFocusedDescriptor()
-  if (!desc) return null
-  return (
-    <TabProvider paneId={paneId} desc={desc}>
-      {children}
-    </TabProvider>
-  )
 }

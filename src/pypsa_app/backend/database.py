@@ -18,7 +18,7 @@ from sqlalchemy.sql.expression import FunctionElement
 from sqlalchemy.sql.type_api import TypeEngine
 from sqlalchemy.sql.visitors import InternalTraversal
 
-from pypsa_app.backend import jobs_nudge
+from pypsa_app.backend.jobs import nudge
 from pypsa_app.backend.observability.health import Check, healthy, unhealthy
 from pypsa_app.backend.process_state import Holder
 from pypsa_app.backend.settings import (
@@ -66,13 +66,13 @@ def get_engine() -> Engine:
 
 def _publish_pending(session: Session) -> None:
     """Nudge the workers about the job kinds this commit enqueued."""
-    for kind in sorted(session.info.pop(jobs_nudge.PENDING_KEY, ())):
-        jobs_nudge.current().publish(kind)
+    for kind in sorted(session.info.pop(nudge.PENDING_KEY, ())):
+        nudge.current().publish(kind)
 
 
 def _drop_pending(session: Session, _previous_transaction: object) -> None:
     """A rolled-back enqueue nudges nobody."""
-    session.info.pop(jobs_nudge.PENDING_KEY, None)
+    session.info.pop(nudge.PENDING_KEY, None)
 
 
 def _build_session_factory() -> sessionmaker[Session]:

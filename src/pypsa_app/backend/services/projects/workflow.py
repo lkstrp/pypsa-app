@@ -14,9 +14,9 @@ from typing import TYPE_CHECKING, Literal
 from sqlalchemy.exc import IntegrityError
 from starlette.concurrency import run_in_threadpool
 
-from pypsa_app.backend import jobs
 from pypsa_app.backend.database import new_session
 from pypsa_app.backend.errors import ConflictError, ErrorCode, UnprocessableError
+from pypsa_app.backend.jobs import queue
 from pypsa_app.backend.models import Project, ProjectRole
 from pypsa_app.backend.schemas.project import WorkflowStatusResponse
 from pypsa_app.backend.services.access.policy import require
@@ -128,7 +128,7 @@ def clone_state(db: Session, project: Project) -> tuple[CloneState, str | None]:
     """
     if workdir_paths.has_workflow(project):
         return "ready", None
-    if jobs.open_job(db, "clone", project.id) is not None:
+    if queue.open_job(db, "clone", project.id) is not None:
         return "cloning", None
     if project.workflow_error is not None:
         return "failed", project.workflow_error
@@ -185,7 +185,7 @@ async def clone_project_workflow(
         project.workflow_url = url
         project.workflow_ref = target.ref
         project.workflow_error = None
-        jobs.enqueue(db, "clone", project.id, group_key=f"project:{project.id}")
+        queue.enqueue(db, "clone", project.id, group_key=f"project:{project.id}")
         try:
             db.commit()
         except IntegrityError:

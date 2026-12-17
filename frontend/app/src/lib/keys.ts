@@ -2,8 +2,8 @@ export const isMac =
   typeof navigator !== "undefined" && navigator.platform.toUpperCase().includes("MAC")
 
 export const KEYS = isMac
-  ? { palette: "⌘K", sidebar: "⌘B" }
-  : { palette: "Ctrl+K", sidebar: "Ctrl+B" }
+  ? { palette: "⌘K", undo: "⌘Z", redo: "⇧⌘Z" }
+  : { palette: "Ctrl+K", undo: "Ctrl+Z", redo: "Ctrl+Shift+Z" }
 
 /** Whether a keydown's target is already taking text input, so a single-key
  *  shortcut (palette's `/`, the explorer filter's `/`) does not steal it. */

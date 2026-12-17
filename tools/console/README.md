@@ -5,7 +5,7 @@ evals harness. A standalone `uv` project, no dependency on pypsa-app itself: the
 talks to a running pypsa-app instance over its public HTTP API, and the console receives the
 app's OTLP/HTTP spans into its own SQLite file.
 
-The `console.evals` package (exposed as `python -m console evals`) drives the assistant through simulated
+The `console.evals` package (run by the console as a batch worker) drives the assistant through simulated
 users: personas of four kinds (someone who wants a concept explained, someone asking how the
 app works, someone who brought their own network, someone who wants a study run) play an
 interview each against a real session, in parallel, and every interview's dialog, figures,
@@ -25,7 +25,7 @@ Python >=3.13, pinned in `.python-version`.
 
 ## Configuration
 
-All settings are environment variables with the `CONSOLE_` prefix, loaded by `console.config.BenchConfig`.
+All settings are environment variables with the `CONSOLE_` prefix, loaded by `console.config.ConsoleConfig`.
 
 | Variable | Default | Notes |
 |---|---|---|
@@ -44,7 +44,6 @@ All settings are environment variables with the `CONSOLE_` prefix, loaded by `co
 | `CONSOLE_SIM_BASE_URL` | `https://api.anthropic.com/v1/` | OpenAI-compatible endpoint for the sim model |
 | `CONSOLE_SIM_API_KEY` | unset | API key for the sim endpoint; unset, the batch drives the sim (and the judge) from the assistant's own provider and default model |
 | `CONSOLE_JUDGE_MODEL` | unset | The fidelity judge's model on the sim endpoint; unset, the sim model |
-| `CONSOLE_RESULTS_DIR` | `<console project>/results` | Where batch outcomes are written (`tools/console/results`, whatever the cwd) - gitignored, never committed |
 | `CONSOLE_TURN_TIMEOUT` | `900` | Seconds to wait for one assistant turn |
 | `CONSOLE_RUN_TIMEOUT` | `14400` | Seconds to wait for a submitted run to finish |
 | `CONSOLE_SIM_TIMEOUT` | `240` | Seconds to wait for one sim-user reply |
@@ -57,10 +56,9 @@ All settings are environment variables with the `CONSOLE_` prefix, loaded by `co
 | `CONSOLE_HOST` | `127.0.0.1` | Host the receiver/console binds to |
 | `CONSOLE_PORT` | `4318` | Port the receiver/console binds to |
 | `CONSOLE_RECEIVER_TOKEN` | unset | Set, `POST /v1/traces` requires `Authorization: Bearer <token>`; unset, the receiver is open (the localhost default) |
+| `CONSOLE_BEHIND_PROXY` | `false` | Must be `true` to bind a non-loopback `CONSOLE_HOST`, as a statement that a proxy guards the address; otherwise `python -m console` refuses to start |
 | `CONSOLE_FORWARDED_ALLOW_IPS` | `127.0.0.1` | Comma-separated proxy addresses uvicorn trusts `X-Forwarded-*` headers from |
-| `CONSOLE_RETENTION_DAYS` | unset | The sweep deletes spans older than this many days; unset keeps everything |
 | `CONSOLE_SWEEP_INTERVAL_S` | `3600` | Seconds between sweeps (the first runs at startup) |
-| `CONSOLE_APP_SERVICE_NAME` | unset | The app's OTEL `service.name`; set, the sweep deletes that service's sessions the admin list no longer holds |
 | `CONSOLE_APP_REPO` | the repo root | The pypsa-app checkout the console reads network pins and landing tiles from |
 | `CONSOLE_APP_BOOT_TIMEOUT` | `180` | Seconds a network upload retries while the app's task backend is still starting |
 
@@ -71,7 +69,7 @@ Auth (`app_user`/`app_email`/`app_password`) is all-or-nothing: a partial set ra
 The app's ledger supplies the assistant's and the run's compute cost; the console reads
 those amounts from the session view and the run status and prices none of it itself. Set the
 assistant model prices and the backend core-hour rate in the app's billing settings
-(`PYPSA_APP_BILLING_*`). You set the sim and judge token rates on the console's Triggers page
+(`PYPSA_APP_BILLING_*`). You set the sim and judge token rates on the console's Schedules page
 (Settings): one row per configured sim and judge model (one row when they are the same model),
 four rates each, in EUR per million tokens. The batch records what was charged on its
 manifest, so there is no what-if override.
@@ -98,7 +96,7 @@ The proxy bypass is exactly this one route; inbox reads and writes live under `/
   - `comment`: 1 to 4000 characters.
   - `contact`: optional, up to 128 characters.
   - `context`: `service_name`, `mode` (`local` or `server`), `app_version`, `route`, `user_agent`, `session_id` (UUID or null), `user_hash` (32 hex characters or null).
-  - `diagnostics`: optional object with `client_errors` and `client_warnings` (each a list of `{at, kind, message}`, at most 50), `environment` (null or `{viewport, webgl, theme, project_id, network_id, map, recent_routes}`, see `ClientEnvironment` in `console/schemas.py`), `api_failures` (list of `{at, method, path, status, request_id}`, at most 50) and `snapshot` (the conversation object the app builds, or null).
+  - `diagnostics`: optional object with `client_errors` and `client_warnings` (each a list of `{at, kind, message}`, at most 50), `environment` (null or `{viewport, webgl, theme, project_id, network_id, map, recent_routes}`, see `ClientEnvironment` in `console/store/reports.py`), `api_failures` (list of `{at, method, path, status, request_id}`, at most 50) and `snapshot` (the conversation object the app builds, or null).
   - `images`: 0 to 3 entries of `{name, media_type, data}`; `media_type` is `image/png` or `image/jpeg`, `data` is base64, each decoded image at most 2 MB, and the bytes must match the media type.
 - **Responses:**
   - `201 {"id": "<uuid4 hex>"}`.
@@ -114,25 +112,32 @@ The proxy bypass is exactly this one route; inbox reads and writes live under `/
 
 ## Deployment
 
-`python -m console serve` can run as a shared console (for example the console at `console.pypsalabs.org`)
+`python -m console` can run as a shared console (for example the console at `console.pypsalabs.org`)
 next to a pypsa-app instance.
 
 **Environment.** Set `CONSOLE_HOST`/`CONSOLE_PORT` to the address the proxy reaches,
 `CONSOLE_APP_URL` to the app, `CONSOLE_DATA_DIR` to persistent storage, and
 `CONSOLE_RECEIVER_TOKEN` (below). The settings table lists the rest.
 
+**Fail closed.** The console has no login of its own, so it refuses to bind any host but
+`localhost` or a loopback IP unless `CONSOLE_BEHIND_PROXY=true` says a proxy guards the address.
+Otherwise `python -m console` prints `refusing to bind <host>: set CONSOLE_BEHIND_PROXY=true when a
+proxy guards this address` and exits 2 before serving. The image binds `0.0.0.0` but does not set
+the flag; the deployment does.
+
 **Upgrading from the testbench.** The `TESTBENCH_*` variables are now `CONSOLE_*` with the same
 suffix (`TESTBENCH_RECEIVER_TOKEN` becomes `CONSOLE_RECEIVER_TOKEN`). The console refuses to start
 while any `TESTBENCH_*` variable is set and names the replacement for each. The default
-locations moved too: the data dir from `~/.testbench` to `~/.console` and the results from
-`tools/testbench/results` to `tools/console/results`. Nothing is migrated, so move both before the
-first `python -m console serve` to keep the past spans, triggers, settings, feedback and batches:
-`mv ~/.testbench ~/.console` and `mv tools/testbench/results tools/console/results`.
+data dir moved from `~/.testbench` to `~/.console`. The console does not read a store file from
+before its numbered migrations (see "Store"): start it on an empty data dir. Retention moved to
+the Settings page: set the retention days again there, or the sweep keeps every span. The console
+refuses to start while `CONSOLE_RETENTION_DAYS`, `CONSOLE_APP_SERVICE_NAME`, `CONSOLE_RESULTS_DIR`
+or `CONSOLE_INSTANCE_DATA_DIR` is set.
 
 **Image.** Pull `ghcr.io/lukas-develops/pypsa-app-console` (tagged per branch, sha and release like
 the app image), or build from `tools/console` (the root `.dockerignore` excludes `tools/`):
 `docker build -t console tools/console`. Run it with a volume on `/data`. The image holds
-only the console and its Python environment. It sets `CONSOLE_DATA_DIR=/data`, `CONSOLE_RESULTS_DIR=/data/results`
+only the console and its Python environment. It sets `CONSOLE_DATA_DIR=/data`
 and `CONSOLE_HOST=0.0.0.0`, and serves on port 4318.
 
 **Reverse proxy.** The console has no login of its own, so serve it under two hostnames. A public
@@ -153,47 +158,36 @@ with span-derived rows, so a real user's session shows with its hashed owner and
 messages stay only in spans. Without admin rights the console falls back to the account's own
 sessions.
 
-**Retention and the deletion sweep.** A sweep runs at startup and every `CONSOLE_SWEEP_INTERVAL_S`.
-With `CONSOLE_RETENTION_DAYS` set it deletes spans older than that many days. Batch and interview
-evidence is kept, as eval data. With `CONSOLE_APP_SERVICE_NAME` set it also deletes the sessions
-of that OTEL `service.name` that are no longer in the app's admin list, so a session deleted in the
-app disappears from the console on the next sweep. It never touches sessions from other service
-names, and deletes nothing when the admin list is unavailable (no admin rights, or the app is
-down). Unset, no session is deleted for being gone from the app.
+**Retention and the deletion sweep.** A sweep runs at startup and every `CONSOLE_SWEEP_INTERVAL_S`
+and reads the retention days from the Settings page each pass (empty keeps everything). After the retention days set in Settings, the sweep deletes spans and, when the app account has admin rights, the eval sessions and projects on the app (without them it logs a warning and deletes nothing there); batch, trial and outcome rows are never swept.
 
 **App-side settings.** On the app instance set `PYPSA_APP_INFRA_TELEMETRY_LEVEL` (`off` by default; `metadata` or
 `content`), `PYPSA_APP_INFRA_TELEMETRY_SALT` (required for either, a distinct secret per instance),
 `OTEL_EXPORTER_OTLP_ENDPOINT` to the public hostname,
 `OTEL_EXPORTER_OTLP_HEADERS=Authorization=Bearer%20<token>` and `PYPSA_APP_INFRA_FEEDBACK_SINK` to the public
-hostname's `/api/feedback` URL. Set `OTEL_SERVICE_NAME` to the value
-of `CONSOLE_APP_SERVICE_NAME`. `content` is for an instance whose users have been told; what each
+hostname's `/api/feedback` URL. `content` is for an instance whose users have been told; what each
 level sends is in `docs/assistant.md`.
 
 ## What the target instance needs
 
 - An assistant model configured (server mode: env-level model config; local mode: instance default).
 - The assistant's knowledge base reachable (fetched in place on first tool use).
-- `pixi` available in the snakedispatch/local-run container, so a run can execute `--until results`.
+- `pixi` available in the snakedispatch/local-run container, so a batch with `until results` can run.
 - Auth on (server mode) or off (local mode) - the harness works against either, unchanged.
 
 The harness never touches the target's filesystem or database: HTTP only, cookie login in
-server mode, no auth header in local mode. Sessions and projects it creates are evidence and
-are never deleted by the harness.
+server mode, no auth header in local mode. Sessions and projects it creates are kept until the
+sweep deletes them after the retention days, which needs an app account with admin rights.
 
 ## CLI
 
 ```bash
-uv run python -m console evals list [--kind K,...]             # one line per packaged persona
-uv run python -m console evals run [--kind K,...] [--only KEY,...] [--n N] [--until bundle|results]
-                        [--workers 4] [--study-workers 1] [--base-url URL]
-                        [--project-id UUID]
-                        [--seed SEED] [--batch ID] [--results DIR]
-uv run python -m console serve [--host HOST] [--port PORT]      # run the console alone
+uv run python -m console [--host HOST] [--port PORT]      # run the console
 ```
 
 ### Console
 
-`python -m console serve` starts the console alone: an OTLP/HTTP receiver plus its read API, listening on
+`python -m console` starts the console alone: an OTLP/HTTP receiver plus its read API, listening on
 `CONSOLE_HOST`/`CONSOLE_PORT` (default `127.0.0.1:4318`). Point an already-running app at it with
 `OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318` (or the flagged host/port).
 
@@ -202,6 +196,7 @@ uv run python -m console serve [--host HOST] [--port PORT]      # run the consol
 | `CONSOLE_DATA_DIR` | `~/.console` | Where the console keeps its SQLite file |
 | `CONSOLE_HOST` | `127.0.0.1` | Host the receiver/console binds to |
 | `CONSOLE_PORT` | `4318` | Port the receiver/console binds to |
+| `CONSOLE_BEHIND_PROXY` | `false` | Required `true` for a non-loopback host |
 
 ### API routes
 
@@ -225,16 +220,15 @@ All routes sit under the console's own base URL:
 - `GET /api/spans/{span_id}` - one span's detail.
 - `GET /api/prompt-diff?a=&b=` - the diff between two `<session_id>/<message_id>` refs' prompts.
 - `GET /api/projects`, `GET /api/models`, `GET /api/personas` - the app's projects and models, and the packaged personas.
-- `GET /api/triggers`, `POST /api/triggers`, `PUT /api/triggers/{trigger_id}`, `DELETE /api/triggers/{trigger_id}`, `POST /api/triggers/{trigger_id}/run` - schedules.
-- `GET /api/batches`, `GET /api/batches/{batch}/branches`, `POST /api/batches/{batch}/cancel` - batches.
+- `GET /api/schedules`, `POST /api/schedules`, `PUT /api/schedules/{schedule_id}`, `DELETE /api/schedules/{schedule_id}`, `POST /api/schedules/{schedule_id}/run` - schedules.
+- `GET /api/batches`, `GET /api/batches/{batch}/branches`, `GET /api/batches/{batch}/digest`
+  (markdown), `POST /api/batches/{batch}/cancel` - batches.
 - `GET /api/settings`, `PUT /api/settings` - the console's settings.
 - `POST /api/feedback` - user reports (public); `GET /api/inbox`, `GET|PATCH|DELETE /api/inbox/{feedback_id}`, `GET /api/inbox/{feedback_id}/images/{index}` - the inbox.
 
 ### Evals
 
-`python -m console evals list` prints the packaged persona pool, one line per persona: `kind`, `key`,
-`topic`, `country` (`-` when a kind has none), and `scripted` (a followup-authored late stage)
-or `-`. `--kind` narrows it.
+The packaged persona pool is listed by `GET /api/personas`: `kind`, `key`, `topic`, `country` and whether a late stage is scripted.
 
 #### Personas
 
@@ -261,7 +255,7 @@ A persona also carries `tier: regression | capability` (default `capability`; pr
 is a one-line edit) and an `expect` block of outcomes read back through the app's API after the
 interview: `stage` (`scoping`, `bundle`, `run`, `results`), `report`, `charts`, `max_charts`,
 `bundle_verdict`, `run_submitted` and `hidden_asked`, plus the `must_not` rules above. A case
-passes when every expectation holds; an expectation `--until bundle` makes unreachable is
+passes when every expectation holds; an expectation a batch's `until bundle` makes unreachable is
 `skipped`, and `hidden_asked` without fidelity data is `unknown`, which fails the case.
 
 #### Branches
@@ -296,68 +290,41 @@ and a leaf that would start after a batch cap is crossed ends as `budget`.
 
 A leaf's interview is named `<interview name>+<answer ids>` and its case `<key>+<answer ids>`.
 
-#### `python -m console evals run`
+#### Batches
 
-Drives a batch of simulated interviews, chat kinds and studies alike:
+A batch is started by a schedule (its cron time) or by run-now on the Schedules page. Starting
+one writes a `batches` row that freezes the request (tier, personas, trials, until, reuse), so
+editing the schedule later does not change a queued batch; deleting it fails the batch
+(`schedule deleted`) before it starts. The console then runs the worker for
+that row, `python -m console.evals.worker <batch>`, an internal subprocess with no flags of its
+own. The worker draws the persona variants with the batch id as seed, runs the interviews (four
+chat workers, one study worker), records each outcome and exits `1` when a regression-tier trial
+failed, `0` otherwise, `2` on a config error. Reuse skips a trial recorded under the same key
+(persona, pins, trial index) within `CONSOLE_REUSE_WINDOW_DAYS` (7), unless it was `infra`; the
+interview is recorded as reused.
 
-- `--kind` restricts to a comma-separated list of kinds; `--only` to persona keys, names
-  (`concept-merit-order`) or topics; an unknown entry is a config error (exit 2). `--n` caps
-  the count, in file order.
-- `--until bundle` (the default) stops each study once its bundle is submitted, without
-  waiting for a run verdict; `--until results` runs it through to the verdict and the open
-  stage (a pypsa-eur run per study, ~45 minutes each on a laptop).
-- `--workers` bounds the concurrent chat interviews, `--study-workers` the concurrent
-  studies; every interview shares one `AppClient` and one `SimUser`.
-- `--project-id` points every interview at one existing project, skipping per-interview
-  project and workflow creation (used for a workflow cloned out of band).
-- `--batch` names the batch (and its results directory); default `%Y%m%d-%H%M%S` (UTC).
-- `--seed` overrides the batch id in the per-interview seed string only - the results
-  directory still uses `--batch` (or the timestamp), so a replay under a fresh batch id can
-  still draw the same study closures as an earlier one. Default: the batch id itself,
-  matching zygon's convention (see "Porting notes" below).
-- `--trials N` runs each persona N times; the trial index is part of the trial key, so repeats
-  stay separate trials and give pass^k.
-- `--reuse` skips a trial already recorded under the same key (persona, pins, trial
-  index) within `--reuse-days` (default `CONSOLE_REUSE_WINDOW_DAYS`, 7), unless it was
-  `infra`; the interview is recorded as reused.
-- `--results` overrides `CONSOLE_RESULTS_DIR` for this invocation.
+### Store
 
-Exit code: `0` when no regression-tier trial failed its expectations (`passed is False`; so
-`0` until a persona is promoted), `1` otherwise, `2` on a config
-error (bad `--only` entry, invalid `BenchConfig` env).
+The console keeps everything in one SQLite file, `spans.sqlite` under `CONSOLE_DATA_DIR`: spans,
+schedules, settings, batches, trials, outcomes, branch trees and feedback. Numbered migrations
+create the schema (`console/store/migrations.py`); the console opens a file at the current
+version and migrates an older numbered one forward. A file that holds tables but no
+`schema_migrations` table was made by an earlier console version: the console refuses it and
+exits 2, naming the file. Point `CONSOLE_DATA_DIR` at an empty directory instead; nothing is
+imported from the old file. The console and the batch worker are two processes on the one file,
+coordinated through WAL and a busy timeout.
 
-### Results layout
-
-The directory holds evidence files only. Which interviews belong to a batch, and their
-status, expectation results and judge verdicts, live in the SQLite store (`config.db_path`).
-
-```
-results/<batch>/
-├── manifest.json     # the batch: args, kinds, the pinned app commit and models
-├── summary.json      # the batch roll-up, see below
-├── digest.md         # per-tier pass rates (90% bootstrap interval), pass^k, sim-error and
-│                     # infra counts, cost per pass, a per-case table, under a character budget
-└── <name>/
-    ├── outcome.json  # this interview's Outcome, metrics included, see below
-    ├── dialog.txt    # the full user/consultant dialog, plain text
-    ├── dialog.jsonl  # one TurnRecord per assistant turn: user text, reply, tool calls
-    │                 # (with agent and parent), chart count, tokens, seconds
-    ├── driver.log    # timestamped driver log lines for this interview
-    ├── project_report.md  # every report the session's messages link, one `## <name>`
-    │                      # section each; absent when none was linked
-    ├── artifacts/    # specs.yaml, bundle.yaml - the study's, whichever are set
-    ├── figures/      # one <entry>/{figure,meta}.json per chart part (chart-<n>)
-    │                 # and per resolved chart-ref board figure; meta is {kind, title}
-    ├── persona.json  # the persona as it ran
-```
+There are no evidence files. A batch's request is frozen on its `batches` row when it is
+enqueued, each interview's full `Outcome` is one `outcomes` row (keyed by batch and interview
+name), and the batch digest (`GET /api/batches/{batch}/digest`) is computed from those rows.
 
 `<name>` is `<batch>-<persona name>`: `<kind>-<key>` for a chat kind,
 `<key>-<country, lowercase>` for a study - the same name the interview's session and its
 `eval-<name>` project are created under, so the app's project list reads as the batch index.
 
-### Outcome schema (`outcome.json`)
+### Outcome fields
 
-One `console.evals.outcome.Outcome` per interview:
+One `console.evals.outcome.Outcome` per interview, stored as one `outcomes` row:
 
 | Field | Meaning |
 |---|---|
@@ -377,9 +344,9 @@ One `console.evals.outcome.Outcome` per interview:
 | `tokens`, `sim_tokens` | Consultant and sim token totals |
 | `metrics` | `Metrics`: turns to DONE, whether the cap was hit, tool calls by name and by agent, tool errors, errored turns, charts, chart lines in the Project report, `must_not` tool-rule hits, reply length, tokens - everything countable without a model |
 
-### Summary schema (`summary.json`)
+### Summary fields
 
-One `console.evals.outcome.Summary` per batch:
+One `console.evals.outcome.Summary` per batch, computed from the batch's `outcomes` rows:
 
 | Field | Meaning |
 |---|---|
@@ -394,7 +361,7 @@ One `console.evals.outcome.Summary` per batch:
 
 | Status | Meaning |
 |---|---|
-| `complete` | The interview reached its terminal sentinel: the sim said DONE (a study: after results were presented, or at `--until bundle` once a bundle was submitted) |
+| `complete` | The interview reached its terminal sentinel: the sim said DONE (a study: after results were presented, or at `until bundle` once a bundle was submitted) |
 | `stalled` | Study: the oracle attempt cap was exceeded, or a post-oracle gate never resolved |
 | `budget` | The consultant+sim token cap (`CONSOLE_TOKEN_CAP`) was exceeded |
 | `max-turns` | The kind's turn cap (`CONSOLE_MAX_TURNS` for a study) was reached with no terminal sentinel seen |
@@ -429,7 +396,7 @@ metered subprocess), and `user_data` candidates (no chat-file hand-off exists).
 ## Frontend
 
 A Vite + React + TypeScript console, in `frontend/`, that builds to `console/static/` and is
-served by `python -m console serve` (the app's static mount picks it up once `index.html` exists there).
+served by `python -m console` (the app's static mount picks it up once `index.html` exists there).
 Ported conventions and dependency majors from pypsa-app's own frontend - React 19, Vite 8,
 Tailwind 4, `@base-ui/react`, TanStack Query 5, react-router 8, openapi-fetch, oxlint - but a
 separate `npm` project, no dependency on pypsa-app's frontend package.
@@ -443,7 +410,7 @@ npm run lint                  # oxlint --deny-warnings
 npm run test                  # vitest only
 ```
 
-Run `python -m console serve` pointed at the built `console/static/` to see the console at
+Run `python -m console` pointed at the built `console/static/` to see the console at
 its own root.
 
 ### Console walkthrough
@@ -483,7 +450,7 @@ This covers the console's own types. The app's `frontend/app/src/lib/api/schema.
 from `make api-types` at the repo root.
 
 `frontend/src/lib/api/schema.d.ts` is generated from console's OpenAPI schema and committed.
-Regenerate it after any route or schema change in `console/api.py` / `console/schemas.py`:
+Regenerate it after any route or schema change in `console/app.py`, `console/api/` or `console/ingest/`:
 
 ```bash
 uv run python scripts/dump_openapi.py   # writes repo-root openapi.json

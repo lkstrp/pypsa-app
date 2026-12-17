@@ -12,9 +12,9 @@ from typing import TYPE_CHECKING
 import pytest
 from sqlalchemy import select
 
-from pypsa_app.backend import jobs
 from pypsa_app.backend.database import new_session
 from pypsa_app.backend.errors import UnavailableError
+from pypsa_app.backend.jobs import queue
 from pypsa_app.backend.models import (
     BackendType,
     LedgerEntry,
@@ -229,7 +229,7 @@ async def test_a_usage_error_leaves_the_run_succeeding(
 
 def _meter_job_open(run: Run) -> bool:
     with new_session() as peek:
-        return jobs.open_job(peek, "meter", run.id) is not None
+        return queue.open_job(peek, "meter", run.id) is not None
 
 
 async def test_a_failed_final_sample_hands_the_run_to_a_meter_job(
@@ -677,7 +677,7 @@ async def test_an_unconfirmed_cancel_hands_the_job_to_a_stop_job(db: Session) ->
     # The monitor's cancel and the epilogue's retry both failed.
     assert fake.cancelled == [str(run.id)] * 2
     with new_session() as peek:
-        assert jobs.open_job(peek, "stop", run.id) is not None
+        assert queue.open_job(peek, "stop", run.id) is not None
 
 
 async def test_the_stop_job_opens_with_the_final_sample_not_before(
@@ -701,7 +701,9 @@ async def test_the_stop_job_opens_with_the_final_sample_not_before(
     ) -> list[UsageSample]:
         if final:
             with new_session() as peek:
-                visible_at_final.append(jobs.open_job(peek, "stop", run.id) is not None)
+                visible_at_final.append(
+                    queue.open_job(peek, "stop", run.id) is not None
+                )
         return await sampled(job_id, workdir, final=final)
 
     fake.usage = peeking_usage
@@ -712,7 +714,7 @@ async def test_the_stop_job_opens_with_the_final_sample_not_before(
     # A stop worker could otherwise sample concurrently with the final one.
     assert visible_at_final == [False]
     with new_session() as peek:
-        assert jobs.open_job(peek, "stop", run.id) is not None
+        assert queue.open_job(peek, "stop", run.id) is not None
 
 
 async def test_a_confirmed_cancel_opens_no_stop_job(db: Session) -> None:
@@ -725,7 +727,7 @@ async def test_a_confirmed_cancel_opens_no_stop_job(db: Session) -> None:
 
     assert fake.cancelled == [str(run.id)]
     with new_session() as peek:
-        assert jobs.open_job(peek, "stop", run.id) is None
+        assert queue.open_job(peek, "stop", run.id) is None
 
 
 async def test_a_stop_during_the_final_sample_keeps_the_handover(db: Session) -> None:
@@ -759,7 +761,7 @@ async def test_a_stop_during_the_final_sample_keeps_the_handover(db: Session) ->
         await _execute(run, fast_timing(clock, monitor_interval=10.0))
 
     with new_session() as peek:
-        assert jobs.open_job(peek, "stop", run.id) is not None
+        assert queue.open_job(peek, "stop", run.id) is not None
 
 
 async def test_a_direct_worker_stopping_in_the_final_sample_keeps_the_handover(
@@ -794,7 +796,7 @@ async def test_a_direct_worker_stopping_in_the_final_sample_keeps_the_handover(
         await _execute(run, fast_timing(clock, monitor_interval=10.0))
 
     with new_session() as peek:
-        assert jobs.open_job(peek, "stop", run.id) is not None
+        assert queue.open_job(peek, "stop", run.id) is not None
 
 
 async def test_a_timed_out_create_bills_its_request_time_and_the_retry_sleep(

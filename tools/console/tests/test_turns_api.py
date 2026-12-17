@@ -7,7 +7,7 @@ from uuid import UUID, uuid4
 
 import httpx
 
-from console.otlp import decode_traces
+from console.ingest.otlp import decode_traces
 from tests.fake_app import FakeTurn
 from tests.helpers.otlp import turn_payload
 

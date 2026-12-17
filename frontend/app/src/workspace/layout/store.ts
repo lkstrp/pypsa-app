@@ -2,6 +2,7 @@
  * The workspace stage's state: per project a layout with undo history, the pane
  * last interacted with, and per-surface view state. Every action acts on the active project.
  */
+import { useMemo } from "react"
 import { create } from "zustand"
 import { persist } from "zustand/middleware"
 import { persisted } from "@/lib/persisted"
@@ -12,6 +13,7 @@ import { rendererOf } from "../registry"
 import type { ScratchPatch, TabState } from "../types"
 import * as H from "./history"
 import * as M from "./model"
+import type { PlaceOp } from "../stage/resolve-drop"
 import {
   DEFAULT_FRAME,
   parseStoredWorkspace,
@@ -31,6 +33,8 @@ export interface ProjectSlice {
   viewState: Record<string, TabState>
   /** Surfaces holding work that exists only in memory, by surface key. Not persisted. */
   dirty: Record<string, true>
+  /** Recently opened or activated surfaces, newest first, at most `RECENT_CAP`. */
+  recent: M.SurfaceRef[]
 }
 
 interface LayoutStore {
@@ -49,6 +53,10 @@ interface LayoutStore {
     desc: TabDescriptor,
     opts?: { paneId?: string; fields?: FieldPatch; background?: boolean },
   ) => void
+  /** Apply a resolved drop of a library entry as one undo step. */
+  place: (desc: TabDescriptor, op: PlaceOp) => void
+  /** Show a surface beside the default target pane, activating it where it is. */
+  openBeside: (desc: TabDescriptor) => void
   close: (ref: M.SurfaceRef) => void
   /** Close the other unpinned tabs of the surface's pane. */
   closeOthers: (ref: M.SurfaceRef) => void
@@ -79,6 +87,8 @@ interface LayoutStore {
   /** Flip the mobile view between stage and assistant. The desktop column is always there. */
   toggleChat: () => void
   showChat: () => void
+  /** Bring the editor back over the full-frame chat below md. */
+  showEditor: () => void
   setSizes: (surface: string, layout: unknown) => void
 }
 
@@ -97,12 +107,14 @@ const emptySlice = (): ProjectSlice => ({
   lastPaneId: null,
   viewState: {},
   dirty: {},
+  recent: [],
 })
 
 const sliceOf = (stored: StoredProject): ProjectSlice => ({
   ...emptySlice(),
   history: H.createHistory(stored.layout),
   viewState: stored.viewState,
+  recent: stored.recent,
   lastPaneId: M.listPanes(stored.layout)[0]?.id ?? null,
 })
 
@@ -167,7 +179,7 @@ const persistOptions = persisted<LayoutStore, Stored>(
         const viewState = Object.fromEntries(
           Object.entries(p.viewState).filter(([k]) => open.has(k)),
         )
-        return [id, { layout, viewState }]
+        return [id, { layout, viewState, recent: p.recent }]
       }),
     ),
     frame: { sizes: s.frame.sizes },
@@ -226,6 +238,21 @@ export const useLayoutStore = create<LayoutStore>()(
         )
       })
 
+    /** Move a surface that is on the stage to the head of the recents. */
+    const remember = (ref: M.SurfaceRef) =>
+      onActive((slice) => {
+        if (!M.findTabPane(slice.history.present, ref)) return slice
+        const key = M.refKey(ref)
+        if (slice.recent[0] && M.refKey(slice.recent[0]) === key) return slice
+        const recent = [ref, ...slice.recent.filter((r) => M.refKey(r) !== key)]
+        return { ...slice, recent: recent.slice(0, M.RECENT_CAP) }
+      })
+    /** A surface opened behind the mobile full-frame chat must not stay hidden. */
+    const showEditor = () =>
+      set((s) =>
+        s.frame.mobileView === "editor" ? s : { frame: { ...s.frame, mobileView: "editor" } },
+      )
+
     const paneOf = (ref: M.SurfaceRef) => (l: M.Layout) => setPaneOf(l, ref)
 
     return {
@@ -276,9 +303,8 @@ export const useLayoutStore = create<LayoutStore>()(
         )
         // A surface opened behind the mobile assistant must not stay hidden.
         if (!opts?.background) {
-          set((s) =>
-            s.frame.mobileView === "editor" ? s : { frame: { ...s.frame, mobileView: "editor" } },
-          )
+          showEditor()
+          remember(ref)
         }
         if (opts?.fields) {
           onActive((slice) => {
@@ -288,6 +314,51 @@ export const useLayoutStore = create<LayoutStore>()(
             return { ...slice, viewState: { ...slice.viewState, [key]: { ...state, fields } } }
           })
         }
+      },
+      place: (desc, op) => {
+        const id = useLayoutStore.getState().activeProjectId
+        if (!id || desc.projectId !== id) return
+        const ref = refOf(desc)
+        run(
+          (l) => {
+            switch (op.op) {
+              case "open": {
+                const opened = M.open(l, ref, op.paneId ?? undefined)
+                const pane = M.findTabPane(opened, ref)
+                return pane && op.paneId ? M.moveTab(opened, ref, pane.id, op.index) : opened
+              }
+              case "openSplit":
+                return M.splitAt(l, ref, op.paneId, op.edge)
+              case "openGap":
+                return M.insertAtGap(l, ref, op.splitId, op.index)
+            }
+          },
+          { target: paneOf(ref) },
+        )
+        showEditor()
+        remember(ref)
+      },
+      openBeside: (desc) => {
+        const state = useLayoutStore.getState()
+        const id = state.activeProjectId
+        if (!id || desc.projectId !== id) return
+        const ref = refOf(desc)
+        const present = activeSlice(state)?.history.present ?? M.EMPTY_LAYOUT
+        if (M.findTabPane(present, ref)) {
+          state.activate(ref)
+          showEditor()
+          return
+        }
+        const target = focusedPane(state)
+        run(
+          (l) =>
+            !target || M.listPanes(l).length >= M.MAX_PANES
+              ? M.open(l, ref, target?.id)
+              : M.splitAt(l, ref, target.id, "right"),
+          { target: paneOf(ref) },
+        )
+        showEditor()
+        remember(ref)
       },
       close: (ref) => run((l) => M.close(l, ref)),
       closeOthers: (ref) =>
@@ -304,7 +375,10 @@ export const useLayoutStore = create<LayoutStore>()(
           },
           { target: paneOf(ref) },
         ),
-      activate: (ref) => run((l) => M.activate(l, ref), { undoable: false, target: paneOf(ref) }),
+      activate: (ref) => {
+        run((l) => M.activate(l, ref), { undoable: false, target: paneOf(ref) })
+        remember(ref)
+      },
       move: (ref, paneId, index) =>
         run((l) => M.moveTab(l, ref, paneId, index), { target: () => paneId }),
       split: (ref, paneId, edge) =>
@@ -371,6 +445,7 @@ export const useLayoutStore = create<LayoutStore>()(
           frame: { ...s.frame, mobileView: s.frame.mobileView === "chat" ? "editor" : "chat" },
         })),
       showChat: () => set((s) => ({ frame: { ...s.frame, mobileView: "chat" } })),
+      showEditor,
       setSizes: (surface, layout) =>
         set((s) => ({ frame: { ...s.frame, sizes: { ...s.frame.sizes, [surface]: layout } } })),
     }
@@ -403,4 +478,32 @@ export function focusedRef(s: Roots): M.SurfaceRef | undefined {
 export function isStageEmpty(s: Roots): boolean {
   const slice = activeSlice(s)
   return !slice || M.listPanes(slice.history.present).every((p) => p.tabs.length === 0)
+}
+
+export const canUndo = (s: Roots): boolean => {
+  const slice = activeSlice(s)
+  return !!slice && H.canUndo(slice.history)
+}
+
+export const canRedo = (s: Roots): boolean => {
+  const slice = activeSlice(s)
+  return !!slice && H.canRedo(slice.history)
+}
+
+const NO_RECENT: M.SurfaceRef[] = []
+
+/** The active project's recently opened surfaces, newest first, skipping refs that no longer decode. */
+export function useRecentSurfaces(): TabDescriptor[] {
+  const projectId = useLayoutStore((s) => s.activeProjectId)
+  const recent = useLayoutStore((s) => activeSlice(s)?.recent ?? NO_RECENT)
+  return useMemo(
+    () =>
+      projectId
+        ? recent.flatMap((ref) => {
+            const desc = descOf(ref, projectId)
+            return desc ? [desc] : []
+          })
+        : [],
+    [projectId, recent],
+  )
 }

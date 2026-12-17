@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, NamedTuple
 
 from sqlalchemy import select
 
-from pypsa_app.backend import jobs
+from pypsa_app.backend.jobs import queue
 from pypsa_app.backend.models import Run, RunStatus
 from pypsa_app.backend.services.metering import overdraft
 from pypsa_app.backend.services.runs.status import (
@@ -53,7 +53,7 @@ def cancel_for_budget(db: Session, user_id: uuid.UUID) -> list[Settled]:
     ).all()
     settled: list[Settled] = []
     for run_id in run_ids:
-        target = jobs.request_cancel(db, "run", run_id, reason=REASON_BUDGET)
+        target = queue.request_cancel(db, "run", run_id, reason=REASON_BUDGET)
         if target.held:
             continue
         won = transition(db, run_id, RunStatus.CANCELLED, reason=REASON_BUDGET)

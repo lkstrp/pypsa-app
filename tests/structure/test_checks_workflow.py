@@ -30,8 +30,19 @@ REQUIRED = {
     "kvm": "Sandbox (KVM)",
     "integration": "Integration (fakellm)",
 }
+# The legs beyond fakellm, required too and run by the merge queue alone.
+QUEUE_STACKS = ["kvm", "slurm", "slurm-local"]
 # Jobs that skip a push to main, because the merge queue ran them on that SHA.
-PR_TIER = {"lint", "compose", "frontend", "console", "pytest", "pytest-shard", "kvm"}
+PR_TIER = {
+    "lint",
+    "compose",
+    "frontend",
+    "console",
+    "pytest",
+    "pytest-shard",
+    "kvm",
+    "integration",
+}
 
 
 def _load(path: Any) -> dict[Any, Any]:
@@ -89,9 +100,16 @@ def test_pytest_fans_in_over_the_shards(workflow: dict[Any, Any]) -> None:
     assert shard["timeout-minutes"] == 30
 
 
-def test_push_images_follow_integration(workflow: dict[Any, Any]) -> None:
+def test_the_merge_queue_runs_every_integration_leg(workflow: dict[Any, Any]) -> None:
+    stacks = workflow["jobs"]["integration"]["strategy"]["matrix"]["stack"]
+    queue_legs = stacks.split("merge_group")[1].split("fromJSON('")[1]
+    for stack in ["fakellm", *QUEUE_STACKS]:
+        assert f'"{stack}"' in queue_legs
+
+
+def test_push_images_publish_on_main(workflow: dict[Any, Any]) -> None:
     job = workflow["jobs"]["push-images"]
-    assert _needs(job) == {"integration"}
+    assert _needs(job) == set()
     assert "github.event_name == 'push'" in job["if"]
     assert job["permissions"] == {"contents": "read", "packages": "write"}
 
@@ -109,7 +127,7 @@ def test_push_images_publish_attestations(workflow: dict[Any, Any]) -> None:
 
 
 def test_only_the_tip_of_main_moves_the_main_tag(workflow: dict[Any, Any]) -> None:
-    # An older push run can finish integration after a newer one and must not move
+    # An older push run can finish after a newer one and must not move
     # `main` back.
     steps = workflow["jobs"]["push-images"]["steps"]
     ids = [s.get("id") for s in steps]

@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
-from console.batches import TrialRow
 from console.evals.gate import regression_gate
+from console.evals.records import TrialRow
 
 
 def _row(

@@ -74,7 +74,6 @@ export const INPUTS_KIND = {
       desc: { kind: "inputs", run: row.run, projectId },
       label: row.run,
       icon: createElement(FolderInput, { className: "size-3.5 shrink-0 text-muted-foreground" }),
-      links: [],
     }),
     actions: () => [],
     categoryActions: () => [],

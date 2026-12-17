@@ -8,8 +8,8 @@ from typing import TYPE_CHECKING
 import pytest
 from sqlalchemy import select
 
-from pypsa_app.backend import jobs
 from pypsa_app.backend.errors import ForbiddenError, NotFoundError, UnprocessableError
+from pypsa_app.backend.jobs import queue
 from pypsa_app.backend.models import ProjectRole, RunStatus, User
 from pypsa_app.backend.services.networks.scan import scan
 from pypsa_app.backend.services.projects.attach import (
@@ -152,7 +152,7 @@ def test_a_network_without_a_record_is_reported_unconverted(
 
     assert out.unconverted == [other]
     assert (project_dir(project) / other).is_file()
-    assert jobs.open_job(db, "reconcile", project.id) is not None
+    assert queue.open_job(db, "reconcile", project.id) is not None
 
 
 def test_a_retry_reports_the_record_already_placed_as_a_network(

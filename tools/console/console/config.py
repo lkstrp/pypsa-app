@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ipaddress
 import os
 from pathlib import Path
 
@@ -9,7 +10,33 @@ from pydantic import SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
-class BenchConfig(BaseSettings):
+def bind_allowed(host: str, behind_proxy: bool) -> bool:  # noqa: FBT001 - the planned signature
+    """Whether the console may bind `host`: loopback, or a proxy guards it."""
+    if behind_proxy or host == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
+# Settings the console no longer reads from the environment, and where they went.
+_REMOVED = {
+    "RETENTION_DAYS": "set the retention days on the Settings page",
+    "APP_SERVICE_NAME": "no longer used",
+    "RESULTS_DIR": "no longer used, results live in the store",
+    "INSTANCE_DATA_DIR": "no longer used",
+}
+
+
+def _replacement(suffix: str, key: str) -> str:
+    """`key` and what replaces it: its `CONSOLE_` name or a removal note."""
+    if suffix in _REMOVED:
+        return f"{key} ({_REMOVED[suffix]})"
+    return f"{key} -> CONSOLE_{suffix}"
+
+
+class ConsoleConfig(BaseSettings):
     """Settings for console - target instance, sim, budgets, receiver, CLI."""
 
     model_config = SettingsConfigDict(env_prefix="CONSOLE_")
@@ -40,10 +67,7 @@ class BenchConfig(BaseSettings):
     budget_eur: float | None = None
     # The fidelity judge's model; unset, the sim model on the sim endpoint.
     judge_model: str | None = None
-    # Under the console project itself (`tools/console/results`), whatever the
-    # cwd, so a run from the repo root and one from here find the same files.
-    results_dir: Path = Path(__file__).resolve().parents[1] / "results"
-    # `evals run --reuse` skips a trial recorded within this many days.
+    # A batch with reuse on skips a trial recorded within this many days.
     reuse_window_days: int = 7
     turn_timeout: float = 900
     run_timeout: float = 14400
@@ -57,22 +81,15 @@ class BenchConfig(BaseSettings):
     # A study with a few referee rounds and a resume turn passes 4M input tokens.
     token_cap: int = 8_000_000
     data_dir: Path = Path.home() / ".console"
-    # The data dir of the instance under test, when it runs on this machine:
-    # lets the evidence include app-owned files the API hides (the folded
-    # config a bundle run executed, for the judge).
-    instance_data_dir: Path | None = None
     host: str = "127.0.0.1"
     port: int = 4318
     # Set, `POST /v1/traces` requires `Authorization: Bearer <token>`; unset, the
     # receiver is open (the localhost default).
     receiver_token: SecretStr | None = None
-    # Spans older than this many days are deleted by the sweep; unset keeps all.
-    retention_days: int | None = None
     # Seconds between sweeps (the first runs at startup).
     sweep_interval_s: float = 3600
-    # The app's OTEL `service.name`. Set, the sweep deletes sessions of that
-    # service that the admin list no longer holds; unset, it never does.
-    app_service_name: str | None = None
+    # Unset, the console refuses to bind a non-loopback `host`.
+    behind_proxy: bool = False
     # Proxy addresses uvicorn trusts `X-Forwarded-*` headers from (comma-separated).
     forwarded_allow_ips: str = "127.0.0.1"
     # The pypsa-app checkout; default: the repo this project lives in.
@@ -80,20 +97,31 @@ class BenchConfig(BaseSettings):
     app_boot_timeout: float = 180
 
     @model_validator(mode="after")
-    def _no_legacy_testbench_env(self) -> BenchConfig:
+    def _no_legacy_testbench_env(self) -> ConsoleConfig:
         # The console was the testbench: an old `TESTBENCH_*` variable would be
         # ignored silently, leaving e.g. the receiver open without its token.
         legacy = sorted(k for k in os.environ if k.startswith("TESTBENCH_"))
         if legacy:
-            renames = ", ".join(
-                f"{k} -> CONSOLE_{k[len('TESTBENCH_') :]}" for k in legacy
-            )
+            renames = ", ".join(_replacement(k[len("TESTBENCH_") :], k) for k in legacy)
             msg = f"rename the legacy testbench variables: {renames}"
             raise ValueError(msg)
         return self
 
     @model_validator(mode="after")
-    def _auth_credentials_are_all_or_none(self) -> BenchConfig:
+    def _no_removed_console_env(self) -> ConsoleConfig:
+        # pydantic-settings ignores a variable that matches no field, so an unset
+        # retention would keep every span forever without a word.
+        removed = sorted(
+            k for k in os.environ if k.startswith("CONSOLE_") and k[8:] in _REMOVED
+        )
+        if removed:
+            hints = ", ".join(_replacement(k[8:], k) for k in removed)
+            msg = f"remove the dropped console variables: {hints}"
+            raise ValueError(msg)
+        return self
+
+    @model_validator(mode="after")
+    def _auth_credentials_are_all_or_none(self) -> ConsoleConfig:
         creds = (self.app_user, self.app_email, self.app_password)
         if any(creds) and not all(creds):
             msg = "app_user, app_email and app_password must all be set or all unset"

@@ -13,25 +13,31 @@ uses it yet.
   one of three:
   - **interactive**: a model together with the user;
   - **autonomous**: a model alone;
-  - **job**: code or compute, no model.
+  - **job**: code or compute, no model. It may carry `run`, an opaque reference to its
+    code that the engine stores and never calls.
 
-  A node declares the fields it **accepts**, the scope keys it **reads** and **writes**, its
+  A node declares the fields it **accepts**, the scope keys it **reads** and **writes**, the
+  project **facts** its conditions may read, its
   **tools** (opaque to the package), its edges, and whether it may **report** and with which
   fields. A model node (interactive or autonomous) has its prose in a markdown file beside
   it.
 - **Entry**: a mark on a node. A session starts at an entry node named by the caller.
 - **Edge**: declared on the source node with the target's id, because the graph has cycles.
   - **`next`** hands the work over to the target.
-  - **`spawn`** starts a side branch at the target. A spawn edge is **blocking** or not.
-  - Any edge can carry a **condition**: a Python function over the branch scope, referenced
-    directly. The edge is available only while it holds.
+  - **`spawn`** starts a side branch at the target. A spawn edge is **blocking** or not, and
+    may map report fields **into** scope keys of the spawning branch.
+  - Any edge can carry a **condition**: a Python function `(scope, facts) -> bool` over the
+    branch scope and the node's declared facts, referenced directly. The edge is available only
+    while it holds.
 - **Step**: a node plus the session context passed to it, with its own thread and a status of
   active, waiting or closed. The same node can get several steps in one session.
 - **Branch**: a chain of steps joined by `next`. The main branch never ends and only visits
   interactive nodes. A side branch is started by a spawn edge and ends with exactly one
   report.
 - **Scope**: each branch has a keyed scope that only its own steps write. The session scope is
-  the main branch's scope. There is no project scope: project facts are looked up with tools.
+  the main branch's scope. Project facts are not scope: the engine
+  reads a declared fact fresh from a caller-supplied provider on every condition check and
+  stores none.
 - **Handover**: what crosses a `next` edge.
 - **Brief**: what crosses a `spawn` edge.
 - **Report**: what a side branch returns, with an outcome of done, failed or cancelled.
@@ -67,11 +73,14 @@ Handover, brief and report carry declared fields plus an optional free note.
 
 ## Node files
 
-A graph is a folder. Each `*.py` file directly in it, except `__init__.py`, defines exactly
-one module-level `node`. The loader imports each file by path and does not recurse, so
-shared conditions or field models live in an importable module, not in a helper file in the
-folder. A model node's prose is the markdown file with the same stem as its node file;
-the id is free and need not match the stem.
+A graph is a folder. Each `*.py` file directly in it whose stem does not start with `_`
+defines exactly one module-level `node`. The loader imports each file by path and does not
+recurse. A `_*.py` file (including `__init__.py`) is a helper, not a node, and needs no
+markdown. Helpers import first, and while the node files import each is also importable by
+its bare stem (`from _conditions import specs_settled`); the previous entry of that name is
+restored afterwards, so two folders can each have a `_conditions.py`. A helper that fails to
+import is a `node-file` violation named by its stem. A model node's prose is the markdown
+file with the same stem as its node file; the id is free and need not match the stem.
 
 ```python
 # plan.py, beside plan.md
@@ -98,16 +107,18 @@ node = Interactive(
 
 Every definition is a frozen, strict Pydantic model that forbids unknown fields. A misspelled
 argument, a list where a tuple belongs, a `when` that is not callable, an `accepts` or
-`report` that does not subclass `Fields`, a duplicate edge target within `next` or within
+`report` that does not subclass `Fields`, a fact name that is not lowercase snake case or is
+duplicated, a duplicate edge target within `next` or within
 `spawn`, or a duplicate scope key fails when the file is imported. `Spawn` has no default for
-`blocking`. A `report` of None means the node may not end a side branch.
+`blocking`. `into` maps a report field to a scope key, and two fields mapped to one key fail.
+A `report` of None means the node may not end a side branch.
 
 ## Boot checks
 
 `load_graph(folder)` returns a `Graph` or raises one `GraphError` listing every violation,
 one line each as `<node>: [<rule>] <detail>`. A node file that fails to import, defines no
 `node` or defines something that is not a `Node` is a `node-file` violation, named by its file
-stem. These stop the load before the checks run. The seven checks then all run together:
+stem. These stop the load before the checks run. The eight checks then all run together:
 
 | # | `Rule` | The graph must hold |
 |---|---|---|
@@ -116,8 +127,9 @@ stem. These stop the load before the checks run. The seven checks then all run t
 | 3 | `main-branch` | Every node reachable from an entry through `next` edges is interactive and has a `next` edge. |
 | 4 | `reaches-report` | Every spawn target reaches, through `next` edges, itself included, a node that may report. |
 | 5 | `blocking-spawn` | A spawn edge whose branch can reach an interactive node, through `next` or `spawn`, is blocking. |
-| 6 | `scope-key` | Every scope key a node reads is written by some node. |
+| 6 | `scope-key` | Every scope key a node reads is written by some node. A key a spawn edge maps `into` counts as written. |
 | 7 | `prose-file` | A model node has its markdown file, a job node has none, and every markdown file has a node file. |
+| 8 | `report-mapping` | Every field a spawn edge maps `into` is a field of the report of some node that may report and is reachable from the spawn target through `next`, itself included. Named by the spawning node. |
 
 Rule 3 guarantees a declared way out, not an available one. If every condition on a node's
 `next` edges is false, the step stays where it is.
@@ -131,7 +143,9 @@ lookups stay distinct.
 
 ## Session engine
 
-`Engine(graph, store)` starts and reopens sessions. `start(entry, fields=None, note=None,
+`Engine(graph, store, facts=None)` starts and reopens sessions. `facts` is a `FactProvider`,
+`(session_id, name) -> JsonValue`, passed to every session it starts or opens. A condition
+reads `facts[name]`: the provider is called on each access and the value is a deep copy. `start(entry, fields=None, note=None,
 session_id=None)` opens a session at an entry node, with a fresh uuid unless an id is given.
 `open(session_id)` returns a handle on a stored session, or raises `KeyError`. A handle is
 a `Session`. Ids are strings: the main branch is `main`, other branches and steps are
@@ -145,6 +159,7 @@ carrying a `Refusal` and saves nothing.
 | `take_next(step, target, fields, note)` | Closes the step and opens one at `target` on the same branch, with the handover. |
 | `spawn(step, target, fields, note)` | Starts a side branch at `target` with the brief. The step stays open. Returns the branch id. |
 | `write(step, key, value)` | Writes a declared scope key on the step's own branch. |
+| `unset(step, key)` | Removes a declared scope key from the step's own branch, under the rules of `write`. An absent key is no error. |
 | `append(step, entry)` | Adds an entry to the step's thread. |
 | `report(step, fields, note)` | Ends the step's side branch with a done report. Returns the step it landed on. |
 | `cancel(branch, by=None)` | Ends a side branch and everything under it with cancelled reports. `by` is the step that asks, or None for the user. |
@@ -163,6 +178,8 @@ the step may report. `step(id)`, `branch(id)`, `state` and `holder()` read.
 | `not-entry` | `start` names a node that is unknown or not an entry. |
 | `not-an-edge` | The target is not a `next` or `spawn` edge of the step's node. |
 | `condition-false` | The edge's condition does not hold on the branch scope. |
+| `fact-undeclared` | A condition, run by `available`, `next` or `spawn`, reads a fact its node did not declare. |
+| `no-fact-provider` | A condition reads a declared fact and the engine has no provider. |
 | `fields-mismatch` | Handover, brief, report or start fields do not fit the declared fields. |
 | `step-closed` | The step is closed. |
 | `step-waiting` | The step is waiting, or asked to wait while it already is. |
@@ -191,6 +208,12 @@ report lands on it.
 `cancel` closes forwards and depth first. It ends every open branch under the target, deepest
 first, then the target, each with a cancelled report that lands as above. A branch that has
 already reported is left alone, and so are branches elsewhere in the tree.
+
+A `done` report copies the fields its spawn edge maps `into` the parent branch's scope, under
+the mapped keys and bypassing `writes`, after the branch closes. It does so for a blocking and
+a non-blocking branch alike, so it holds after the spawning step has moved on. Failed and
+cancelled reports, including the cascade's, copy nothing. The engine reads the mapping from
+the graph at report time and never stores it on the branch.
 
 ### Holder
 
@@ -227,48 +250,63 @@ calls them. `tests/contextgraph/test_today_graph.py` loads it and
 
 | From | Edge | To | Condition |
 |---|---|---|---|
-| `chat` | start study, `next` | `scoping` | none |
+| `chat` | stay, `next` | `chat` | none |
+| `chat` | study, blocking spawn | `scoping` | none; maps `verdict` and `run_id` into `study_verdict` and `study_run_id` |
+| `chat` | ad hoc run, side branch | `adhoc_run` | none; maps `status` into `run_status` |
+| `chat`, `scoping` | clone, side branch | `workflow_clone` | none; maps `path` into `checkout` |
+| `chat`, `findings` | diagnose, blocking spawn | `diagnosis` | run status `failed`, or verdict `fail` |
 | `scoping` | specs settled, `next` | `bundle` | every required spec is set |
 | `bundle` | spec dropped, `next` | `scoping` | a required spec is missing |
-| `bundle` | review, blocking spawn | `bundle_review` | a bundle hash is set |
-| `bundle` | submit, blocking spawn | `study_run` | specs settled, review fresh and passed, fewer than 2 attempts |
+| `bundle` | review, blocking spawn | `bundle_review` | the `bundle_hash` fact is set; maps the review into `review_hash`, `review_findings` |
+| `bundle` | submit, blocking spawn | `study_run` | specs settled, review hash equals the fact, no blocking findings, answer Submit, fewer than 2 attempts; maps `run_id` and `verdict` |
 | `bundle` | verdict, `next` | `findings` | a verdict is set |
 | `findings` | resubmit, `next` | `bundle` | verdict `fail` and fewer than 2 attempts |
-| `findings` | close study, `next` | `chat` | verdict `pass` |
-| `findings`, `chat` | diagnose, blocking spawn | `diagnosis` | verdict `fail`, or run status `failed` |
-| `chat` | ad hoc run, side branch | `adhoc_run` | none |
-| `chat`, `scoping` | clone, side branch | `workflow_clone` | none |
+| `findings` | close study, `next` | `close` | verdict `pass` and the `verify_network_ready` fact is true |
 
-`chat` and `scoping` are the entries, `scoping` taking the topic as data. The main branch
-visits only the four interactive nodes, so the runs are job side branches.
+`chat` is the only entry and the whole main branch. A study is a blocking side branch
+that starts at `scoping` with the topic and ends when `close`, a job, reports `verdict`
+and `run_id` back to `chat`. Its scope dies with it, so the next study starts empty.
+`_conditions.py` holds the specs condition and the attempt cap that `scoping`, `bundle`
+and `findings` share, and the runs and `close` carry `run=` stubs.
 
 ### Findings
 
 Clean:
 
-- The stage gates are conditions over the branch scope, with no stored stage.
-- A dropped spec flips the same condition that settled it, so `bundle` falls back to `scoping`.
-- The bundle review and the diagnosis are blocking spawns with typed reports.
-- The ad hoc run and the clone are job side branches whose report lands on the current step.
-- The two-attempt cap, prose-only today, becomes a condition on submit and resubmit,
-  though it counts per session, not per study (see Awkward).
+- Facts: submit compares the review hash with the `bundle_hash` fact, and close reads
+  `verify_network_ready`, with no code copying them into scope.
+- The per-study scope: a second study starts with no specs, verdict, review or attempts,
+  so a capped or closed study cannot lock submit.
+- Leaving and closing: `cancel` on the study branch returns to `chat` with no verdict,
+  and `close` reports the result onto `chat`.
+- Mappings: reports reach conditions by `into`, with no copying code.
+- `unset`: a resubmit deletes the stale verdict and review keys.
+- Helpers: the specs condition and the cap live once in `_conditions.py`.
+- `run`: a job's code has its own slot, apart from `tools`.
+- The stage gates, the blocking reviews and the job side branches stay conditions and
+  typed reports, as before.
 
 Awkward:
 
+- `chat` needs `Next("chat")`, a self-edge that rule 3 requires, to keep the main branch alive.
+- A report has no condition, so close is gated through a `close` job that `findings` reaches.
+- `scoping` and `bundle` both write `specs`, since a spec is dropped from `bundle`.
+- Starting at a topic takes two calls: spawn `scoping` with the topic, then write `specs`.
+- `bundle` declares the mapped keys in `writes` only so that it can `unset` them.
 - Submit is a spawn of `study_run`, not a `next`, and the verdict moves the step on.
-- A report reaches a condition only after code copies its fields into scope.
-- Scope keys cannot be deleted, so a resubmit clears the stale verdict by writing None.
-- `scoping` and `bundle` each carry a copy of the specs condition: the folder has no shared module.
-- A job's code has no slot except `tools`.
-- The main scope outlives a study, so the next study starts with the old specs settled,
-  the old verdict and review set, and the attempts counted, which can lock submit for good.
-- `bundle` also writes `specs`, since a spec is dropped from there, so two nodes write one key.
-- No edge leads from `scoping` back to `chat`, so leaving a study means walking it to close.
 
 Cannot:
 
-- Conditions over project facts, such as the bundle's content hash or the ready verify
-  network that close checks: there is no project scope, only values code writes.
-- Tools that appear mid-session when a skill loads: `tools` is fixed per node.
-- A clone that blocks only the tools needing the checkout: a spawn blocks the whole step.
-- A gate on the user's Submit or Not yet answer, unless code writes it to scope.
+- Tools that change within a step, such as ones that appear when a skill loads: `tools` is fixed per node.
+- Per-tool blocking, such as a clone that blocks only the tools needing the checkout. The
+  tool handles it, as `run_config` refuses until `checkout` is in scope.
+- A gate on the user's Submit or Not yet answer, unless a tool writes it to scope
+  (`submit_answer`).
+
+### Known deviations
+
+- `Node.tools` and `Job.run` accept arbitrary objects.
+- The state models are frozen but hold mutable dicts that only the engine mutates.
+- `Spawn.into` is a dict.
+
+The team revisits all three when state gets tables.

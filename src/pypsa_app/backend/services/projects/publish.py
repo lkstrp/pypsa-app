@@ -19,10 +19,10 @@ from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import and_, or_, select, text, true, update
 
-from pypsa_app.backend import jobs
 from pypsa_app.backend.bucket import bucket
 from pypsa_app.backend.database import get_engine, new_session
 from pypsa_app.backend.errors import BlobCorruptError, NotFoundError, UnavailableError
+from pypsa_app.backend.jobs import queue
 from pypsa_app.backend.models import (
     Job,
     Project,
@@ -299,7 +299,7 @@ def request_publish(
     if run_id is not None:
         db.execute(update(Run).where(Run.id == run_id).values(published=False))
     db.flush()
-    jobs.enqueue(
+    queue.enqueue(
         db, "publish", project_id, group_key=f"project:{project_id}", wake=True
     )
 
