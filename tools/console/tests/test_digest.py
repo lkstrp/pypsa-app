@@ -263,7 +263,7 @@ def _node(
     return BranchNode(
         point="plan",
         answer=answer,
-        state=state,  # type: ignore[arg-type]
+        state=state,
         name=name,
         reason=reason,
         children=children or [],

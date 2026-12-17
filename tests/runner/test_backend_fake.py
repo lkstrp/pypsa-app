@@ -64,7 +64,7 @@ def _config(**overrides: object) -> RunnerConfig:
     # need runs enabled; `TestLocalRunsDisabled` overrides `local_runtime`
     # back to the real default to exercise the refusal itself.
     overrides.setdefault("local_runtime", "unsafe-process")
-    return RunnerConfig(**overrides)  # type: ignore[arg-type]
+    return RunnerConfig(**overrides)
 
 
 def _marker(job_id: str = JOB_ID, *, workdir: str = WORKDIR) -> str:
@@ -1552,7 +1552,7 @@ class TestCancel:
             return True
 
         monkeypatch.setattr("runner._backend.asyncio.sleep", _sleep)
-        transport.terminate = terminate  # type: ignore[method-assign]
+        transport.terminate = terminate
         backend = ShellBackend(transport, _config())
 
         result = await backend.cancel(JOB_ID, WORKDIR)

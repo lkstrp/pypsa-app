@@ -246,7 +246,7 @@ async def test_a_turn_in_progress_is_waited_out_then_the_send_retried() -> None:
         fake.settle_hung(sid, FakeTurn(text="answer one, late"))
         return live
 
-    client.live_message_id = settle_then_read  # type: ignore[method-assign, assignment]
+    client.live_message_id = settle_then_read
 
     outcome = await interview.run()
 
@@ -274,7 +274,7 @@ async def test_turn_in_progress_retry_path_sends_again_after_the_live_turn() -> 
         fake.settle_hung(sid, FakeTurn(text="late answer"))
         return live
 
-    client.live_message_id = settle_then_read  # type: ignore[method-assign, assignment]
+    client.live_message_id = settle_then_read
     turn = await interview._send_retrying(session_id, "hello")
 
     assert turn.text == "now answered"

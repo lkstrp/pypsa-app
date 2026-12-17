@@ -84,7 +84,7 @@ def place_batch(
         _check_draft(draft)
         position = required.index(draft.key) + 1 if draft.key in required else None
         total = len(required) if position is not None else None
-        fields = {
+        fields: dict[str, Any] = {
             **draft.model_dump(),
             "id": str(uuid4()),
             "position": position,

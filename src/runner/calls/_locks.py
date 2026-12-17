@@ -3,7 +3,7 @@
 import asyncio
 import contextlib
 import threading
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator
 from pathlib import Path
 
 
@@ -67,7 +67,7 @@ class WorkdirLeases:
                 del self._calls[cwd]
 
     @contextlib.asynccontextmanager
-    async def call(self, cwd: Path) -> AsyncIterator[None]:
+    async def call(self, cwd: Path) -> AsyncGenerator[None]:
         """Hold a lease on `cwd` (resolved) for a call, waiting out a removal."""
         # Polled: the sweep releases from a worker thread, which an Event cannot signal.
         while not self._try_enter(cwd):  # noqa: ASYNC110

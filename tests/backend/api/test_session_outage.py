@@ -37,7 +37,7 @@ def test_store_outage_is_503(exc: Exception) -> None:
     session_module.store.install(BrokenStore(exc))
 
     with pytest.raises(UnavailableError) as raised:
-        authenticate.resolve_current_user(None, "some-session-id")  # type: ignore[arg-type]
+        authenticate.resolve_current_user(None, "some-session-id")
 
     assert raised.value.status_code == 503
 
@@ -58,7 +58,7 @@ def test_expired_session_is_not_an_outage() -> None:
     settings_override(mode="server")
     session_module.store.install(EmptyStore())
 
-    assert authenticate.resolve_current_user(None, "expired") is None  # type: ignore[arg-type]
+    assert authenticate.resolve_current_user(None, "expired") is None
 
 
 def test_fake_session_store_is_what_the_app_resolves(fake_session_store) -> None:

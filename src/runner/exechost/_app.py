@@ -7,7 +7,7 @@ import asyncio
 import contextlib
 import json
 import logging
-from collections.abc import AsyncGenerator, AsyncIterator, Awaitable
+from collections.abc import AsyncGenerator, Awaitable
 from pathlib import Path
 from typing import Annotated
 
@@ -335,7 +335,7 @@ def create_app(
     projects_root = Path(settings.projects_root).resolve()
 
     @contextlib.asynccontextmanager
-    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
         active_shell, active_runtime = shell, runtime
         host: VmHost | None = None
         if active_shell is None or active_runtime is None:

@@ -98,7 +98,7 @@ class StreamingASGITransport(httpx.AsyncBaseTransport):
 
         async def run() -> None:
             try:
-                await self._app(scope, receive, send)  # type: ignore[arg-type]
+                await self._app(scope, receive, send)
             except BaseException as exc:
                 if not started.done():
                     started.set_exception(exc)

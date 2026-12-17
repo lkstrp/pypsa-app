@@ -60,4 +60,4 @@ def fast_timing(clock: FakeClock | None = None, **overrides: object) -> Timing:
     }
     values.update(monotonic=clock.monotonic, sleep=clock.sleep, now=clock.wall_now)
     values.update(overrides)
-    return Timing(**values)  # type: ignore[arg-type]
+    return Timing(**values)

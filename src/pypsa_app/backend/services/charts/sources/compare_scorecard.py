@@ -201,7 +201,7 @@ def _rows(
     )
     divisor, shown = scale_for(max(abs(v) for v in values.values()), unit)
     base = values.get(reference)
-    out = []
+    out: list[dict[str, object]] = []
     for member, value in values.items():
         change = (
             None

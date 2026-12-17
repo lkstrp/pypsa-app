@@ -56,7 +56,7 @@ async def _drain(request: TurnInput) -> list[tuple[str, dict]]:
 
 
 def _finished(exporter: InMemorySpanExporter) -> list[ReadableSpan]:
-    telemetry.configure().force_flush()  # type: ignore[union-attr]
+    telemetry.configure().force_flush()
     return list(exporter.get_finished_spans())
 
 
@@ -222,7 +222,7 @@ async def test_reset_then_reconfigure_routes_spans_to_the_new_exporter(
         monkeypatch, FunctionModel(_text_reply, stream_function=_text_stream)
     )
     await _drain(_request())
-    telemetry.configure().force_flush()  # type: ignore[union-attr]
+    telemetry.configure().force_flush()
     assert not first.get_finished_spans()
     assert any(s.name == telemetry.TURN_SPAN_NAME for s in second.get_finished_spans())
 
@@ -270,7 +270,7 @@ async def _marked_turn(
 ) -> tuple[list[ReadableSpan], TurnInput]:
     install_overrides(infra={"telemetry_level": level, "telemetry_salt": salt})
     exporter = InMemorySpanExporter()
-    telemetry.configure(exporter=exporter, level=level)  # type: ignore[arg-type]
+    telemetry.configure(exporter=exporter, level=level)
     patch_build_model(
         monkeypatch,
         FunctionModel(_tool_then_reply, stream_function=_tool_then_reply_stream),

@@ -89,7 +89,7 @@ def test_draw_appends_the_levers_sentences_and_keeps_the_rest() -> None:
     drawn = draw_variant(_template(), random.Random("seed"))
     assert drawn.variant is not None
     lever = drawn.variant["lever"]
-    expected = TEMPLATE["variants"]["levers"][lever][0]  # type: ignore[index]
+    expected = TEMPLATE["variants"]["levers"][lever][0]
     assert expected in drawn.hidden_details
     assert len(drawn.hidden_details) == 3
 
@@ -122,7 +122,7 @@ def test_draw_without_agenda_slots_is_a_compliant_customer() -> None:
 
 
 def test_draw_with_agenda_fills_and_records_deliverable_stance_and_pushes() -> None:
-    template = _template(variants={**TEMPLATE["variants"], **AGENDA})  # type: ignore[dict-item]
+    template = _template(variants={**TEMPLATE["variants"], **AGENDA})
     drawn = draw_variant(template, random.Random("seed"))
 
     assert drawn.has_agenda
@@ -134,19 +134,19 @@ def test_draw_with_agenda_fills_and_records_deliverable_stance_and_pushes() -> N
     assert set(draw["pushes"]) <= {"storage", "cap", "imports"}
     assert len(set(draw["pushes"])) == len(draw["pushes"])
     assert draw["tenacity"] in TENACITY_NAMES
-    assert drawn.deliverable == AGENDA["deliverable"][draw["deliverable"]].format(  # type: ignore[index]
+    assert drawn.deliverable == AGENDA["deliverable"][draw["deliverable"]].format(
         country_name=drawn.variant
         and {"DE": "Germany", "NL": "the Netherlands"}[draw["country"]],
         year=draw["year"],
     )
-    assert drawn.stance == AGENDA["stance"][draw["stance"]]  # type: ignore[index]
+    assert drawn.stance == AGENDA["stance"][draw["stance"]]
     assert len(drawn.pushes) == len(draw["pushes"])
     assert "{" not in " ".join(drawn.pushes) + str(drawn.deliverable)
     assert drawn.tenacity == draw["tenacity"]
 
 
 def test_agenda_draws_differ_across_seeds_and_replay_per_seed() -> None:
-    template = _template(variants={**TEMPLATE["variants"], **AGENDA})  # type: ignore[dict-item]
+    template = _template(variants={**TEMPLATE["variants"], **AGENDA})
     draws = [draw_variant(template, random.Random(f"s{i}")) for i in range(12)]
     assert len({tuple(d.pushes) for d in draws}) > 1
     assert len({d.stance for d in draws}) > 1
@@ -202,15 +202,15 @@ def test_variants_validate_the_agenda_slots() -> None:
         "levers": {"a": ["x"]},
     }
     with pytest.raises(ValidationError, match="needs a sentence"):
-        Variants(**base, pushes={"p": "  "})  # type: ignore[arg-type]
+        Variants(**base, pushes={"p": "  "})
     with pytest.raises(ValidationError, match="never draws one"):
-        Variants(**base, pushes={"p": "x"}, n_pushes=(0, 0))  # type: ignore[arg-type]
+        Variants(**base, pushes={"p": "x"}, n_pushes=(0, 0))
     with pytest.raises(ValidationError, match="n_pushes must be a band"):
-        Variants(**base, pushes={"p": "x"}, n_pushes=(3, 1))  # type: ignore[arg-type]
+        Variants(**base, pushes={"p": "x"}, n_pushes=(3, 1))
     with pytest.raises(ValidationError, match="tenacity must be one of"):
-        Variants(**base, tenacity=["loud"])  # type: ignore[arg-type]
+        Variants(**base, tenacity=["loud"])
     # A band wider than the pool draws the whole pool at most.
-    spec = Variants(**base, pushes={"p": "x"}, n_pushes=(3, 3))  # type: ignore[arg-type]
+    spec = Variants(**base, pushes={"p": "x"}, n_pushes=(3, 3))
     drawn = draw_variant(_template(variants=spec), random.Random(1))
     assert drawn.pushes == ["x"]
 

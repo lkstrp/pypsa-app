@@ -7,7 +7,7 @@ flight.
 import logging
 import time
 import uuid
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager
 from contextvars import ContextVar
 
@@ -48,7 +48,7 @@ def current_context() -> dict[str, str]:
 
 
 @contextmanager
-def bound(*, run_id: uuid.UUID | str | None = None) -> Iterator[None]:
+def bound(*, run_id: uuid.UUID | str | None = None) -> Generator[None]:
     """Bind the given correlation ids for the duration of the block."""
     run_token = run_id_var.set(str(run_id)) if run_id is not None else None
     try:

@@ -18,7 +18,7 @@ uv sync --extra dev
 uv run pytest
 uv run ruff check .
 uv run ruff format --check .
-uv run mypy console
+uv run ty check
 ```
 
 Python >=3.13, pinned in `.python-version`.

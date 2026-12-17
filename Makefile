@@ -108,10 +108,10 @@ api-types:
 
 lint:
 	cd frontend/app && { [ -d node_modules ] || npm ci; }
-	uv run --no-sync pre-commit run --all-files --show-diff-on-failure
+	uv run --no-sync prek run --all-files --show-diff-on-failure
 
 typecheck:
-	uv run --no-sync mypy
+	uv run --no-sync ty check --error-on-warning
 	cd frontend/app && { [ -d node_modules ] || npm ci; } && npx tsc -b
 
 # Later flags win, so `PYTEST_ARGS="-n 0"` runs in-process.

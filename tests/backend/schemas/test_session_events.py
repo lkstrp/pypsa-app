@@ -49,7 +49,7 @@ def _message(**fields: object) -> AgentMessageResponse:
         "parts_seq": "1700000000000-3",
         "active": True,
     }
-    return AgentMessageResponse(**{**base, **fields})  # type: ignore[arg-type]
+    return AgentMessageResponse(**{**base, **fields})
 
 
 def _monitor() -> MonitorResponse:
@@ -125,7 +125,7 @@ def test_session_view_drops_a_skill_the_tree_no_longer_carries() -> None:
         name="s",
         model=None,
         project_id=uuid.UUID(int=4),
-        skills=["study", "retired"],  # type: ignore[list-item]
+        skills=["study", "retired"],
         created_at=_NOW,
         updated_at=_NOW,
         monitors=[_monitor()],

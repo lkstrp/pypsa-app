@@ -124,7 +124,7 @@ async def test_check_health_other_unhealthy_is_degraded() -> None:
 async def test_check_health_skipped_and_unconfined_do_not_degrade() -> None:
     report = await _report(
         FakeProbe("database"),
-        SkippedProbe("worker"),  # type: ignore[arg-type]
+        SkippedProbe("worker"),
         FakeProbe("exec_host", unconfined("unsafe-process")),
     )
 
