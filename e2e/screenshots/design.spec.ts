@@ -19,6 +19,7 @@ import {
   submitFixtureRun,
   waitForRunSettled,
 } from "../helpers/api"
+import { stubAssistantReply } from "../helpers/assistant"
 
 const OUTPUT_DIR = path.join(__dirname, "..", "..", "frontend", "screenshots")
 
@@ -103,102 +104,47 @@ test("capture design reference screenshots", async ({ page, request }) => {
   expect(report.status(), await report.text()).toBe(201)
   const { id: reportId } = (await report.json()) as { id: string }
 
-  const sessionId = randomUUID()
-  const now = new Date().toISOString()
-  const session = {
-    id: sessionId,
-    name: "Design screenshots",
-    model: null,
-    project_id: projectId,
-    created_at: now,
-    updated_at: now,
-  }
-  const user = {
-    id: randomUUID(),
-    role: "user",
-    parts: {
-      version: 1,
-      parts: [{ type: "text", text: "Open the report, the run, the map and the network" }],
-    },
-    parts_seq: "0",
-    active: true,
-    status: "complete",
-    created_at: now,
-    input_tokens: null,
-    output_tokens: null,
-    cache_read_tokens: null,
-    cache_write_tokens: null,
-  }
   const pane = (tabs: { kind: string; id: string }[]) => ({ type: "pane", active: 0, tabs })
-  const reply = {
-    ...user,
-    id: randomUUID(),
-    role: "assistant",
-    parts: {
-      version: 1,
-      parts: [
-        {
-          type: "text",
-          text: "I put the report beside the run, with the map above the network on the right.",
-        },
-        {
-          type: "layout",
-          layout: {
-            type: "split",
-            dir: "h",
-            children: [
-              {
-                size: 1,
-                node: pane([
-                  { kind: "report", id: reportId },
-                  { kind: "run", id: runId },
-                ]),
+  // Held until Home is captured, since the reply's layout replaces the empty stage.
+  const release = await stubAssistantReply(page, {
+    projectId,
+    name: "Design screenshots",
+    prompt: "Open the report, the run, the map and the network",
+    parts: [
+      {
+        type: "text",
+        text: "I put the report beside the run, with the map above the network on the right.",
+      },
+      {
+        type: "layout",
+        layout: {
+          type: "split",
+          dir: "h",
+          children: [
+            {
+              size: 1,
+              node: pane([
+                { kind: "report", id: reportId },
+                { kind: "run", id: runId },
+              ]),
+            },
+            {
+              size: 1,
+              node: {
+                type: "split",
+                dir: "v",
+                children: [
+                  { size: 1, node: pane([{ kind: "map", id: mapId }]) },
+                  { size: 1, node: pane([{ kind: "network", id: network.path }]) },
+                ],
               },
-              {
-                size: 1,
-                node: {
-                  type: "split",
-                  dir: "v",
-                  children: [
-                    { size: 1, node: pane([{ kind: "map", id: mapId }]) },
-                    { size: 1, node: pane([{ kind: "network", id: network.path }]) },
-                  ],
-                },
-              },
-            ],
-          },
-          adds: null,
-          lines: [CHANGE_LINE],
+            },
+          ],
         },
-      ],
-    },
-  }
-  const frame = (name: string, id: string, data: object) =>
-    `id: ${id}\nevent: ${name}\ndata: ${JSON.stringify(data)}\n\n`
-
-  // The panel only asks for sessions once the version endpoint says the agent is ready.
-  await page.route(/\/api\/v1\/version\/$/, async (route) => {
-    const response = await route.fetch()
-    const body = (await response.json()) as Record<string, unknown>
-    await route.fulfill({ response, json: { ...body, agent: "ready" } })
-  })
-  await page.route(/\/api\/v1\/agent\/sessions\/(\?.*)?$/, (route) =>
-    route.fulfill({ json: [session] }),
-  )
-  await page.route(new RegExp(`/api/v1/agent/sessions/${sessionId}$`), (route) =>
-    route.fulfill({ json: { ...session, messages: [user], monitors: [], seq: "1-0" } }),
-  )
-  // Held until Home is captured, since the reply's layout replaces the empty stage. A long
-  // retry keeps the browser from reconnecting when the finite body ends.
-  let release!: () => void
-  const homeCaptured = new Promise<void>((resolve) => (release = resolve))
-  await page.route(new RegExp(`/api/v1/agent/sessions/${sessionId}/stream`), async (route) => {
-    await homeCaptured
-    await route.fulfill({
-      status: 200,
-      headers: { "content-type": "text/event-stream", "cache-control": "no-cache" },
-      body: `retry: 600000\n\n${frame("message", "2-0", { event: "message", message: reply })}`,
-    })
+        adds: null,
+        lines: [CHANGE_LINE],
+      },
+    ],
   })
 
   const rail = page.getByRole("navigation", { name: "Rail" })
