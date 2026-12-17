@@ -1,0 +1,16 @@
+{
+  "definition-list.md": { "refs": [], "charts": 0 },
+  "directives.md": {
+    "refs": [
+      ["run", "0b9f4a52-6d5e-4a53-9f43-0a1c2d3e4f50"],
+      ["network", "results/a.record"],
+      ["report", "7c1e2d3f-0000-4000-8000-000000000001"]
+    ],
+    "charts": 3
+  },
+  "fallback.md": { "refs": [], "charts": 0 },
+  "highlight.md": { "refs": [], "charts": 0 },
+  "inline-html.md": { "refs": [], "charts": 0 },
+  "math.md": { "refs": [], "charts": 0 },
+  "prose.md": { "refs": [], "charts": 0 }
+}
