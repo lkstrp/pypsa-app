@@ -34,7 +34,7 @@ from pypsa_app.backend.services.runs.dispatch import (
 from pypsa_app.backend.services.store.snapshots import current_files, read_snapshot
 from pypsa_app.backend.workdir.paths import project_dir
 from pypsa_app.worker.jobs import publish as job
-from runner.models import JobStatusResponse
+from runner._models import JobStatusResponse
 from tests.support.fakes.compute import FakeComputeBackend, install_fake_backend
 from tests.support.hubstore import hub_bucket
 from tests.support.users import editor_access

@@ -16,9 +16,9 @@ if TYPE_CHECKING:
     from pypsa_app.backend.services.runs.compute.kinds.slurm_ssh import (
         SlurmSshBackendSpec,
     )
-    from runner.models import JobStatusResponse
-    from runner.protocols import JobSurface
-    from runner.transports.slurm_ssh import SlurmSshTransport
+    from runner._models import JobStatusResponse
+    from runner._protocols import JobSurface
+    from runner._transports.slurm_ssh import SlurmSshTransport
 
 
 async def wait_for_state(

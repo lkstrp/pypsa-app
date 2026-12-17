@@ -4,11 +4,11 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-from runner import control
-from runner.transport import CommandResult, Transport, VmHealth
+from runner import _control as control
+from runner._transport import CommandResult, Transport, VmHealth
 
 if TYPE_CHECKING:
-    from runner.models import JobCreate, UsageSample
+    from runner._models import JobCreate, UsageSample
 
 
 def make_vm_health(**overrides: Any) -> VmHealth:

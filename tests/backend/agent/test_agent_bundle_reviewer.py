@@ -21,7 +21,7 @@ from pypsa_app.backend.models import AgentSession, User
 from pypsa_app.backend.schemas.turn import ProjectDirInfo
 from pypsa_app.backend.services.study.review import bundle_hash
 from pypsa_app.backend.workdir.paths import study_review_configfile
-from runner.calls.runtime import CallSurface  # noqa: F401
+from runner.calls._runtime import CallSurface  # noqa: F401
 from tests.support.agent import deps_for, local_exec, run_context
 from tests.support.fakes.envs import FakeEnvs
 from tests.support.fakes.executor import RecordingExecutor

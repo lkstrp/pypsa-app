@@ -5,7 +5,7 @@ The protocol's vocabulary is runner's own pydantic models
 so a caller (the run flow, later phases) speaks one language regardless of
 which backend answers. `services/runs/compute/adapter.py`'s `ComputeAdapter` is
 the one implementation. It wraps three surfaces: a `JobSurface` (the in-process
-`runner.backend.ShellBackend`, or the exec-host client), a `Mirror` for the
+`runner.build_job_surface`, or the exec-host client), a `Mirror` for the
 workdir's path and output verbs (`compute/mirror.py`'s `HubMirror` for the
 `local` sentinel backend, or the `SlurmSshTransport` for a `slurm-ssh` one), and
 the transport underneath the shell. `resolve.compute_backend_for` is the one place
@@ -32,19 +32,19 @@ from pypsa_app.backend.services.store import read_snapshot
 from pypsa_app.backend.settings import settings
 from pypsa_app.backend.workdir.paths import local_store, read_project_identity
 from pypsa_app.backend.workflows.profile import retrieved_rows
-from runner.control import contained_path
-from runner.control import validate_job_id as _validate_job_id_format
-from runner.errors import TransportError
-from runner.plugin.pypsa_app_snapshot.walk import tier_object
-from runner.protocols import JobSurface
-from runner.transports.slurm_ssh import (
+from runner import (
+    JobSurface,
     ProfileError,
     ProfileResources,
     ProposalState,
     PulledProposal,
     SlurmSshTransport,
+    TransportError,
+    contained_path,
+    open_slurm_site,
 )
-from runner.transports.ssh import SshSession, SshTarget, ssh_control_root
+from runner import validate_job_id as _validate_job_id_format
+from runner.plugin.pypsa_app_snapshot import tier_object
 
 if TYPE_CHECKING:
     from pypsa_app.backend.services.runs.compute.kinds.slurm_ssh import (
@@ -156,7 +156,7 @@ def require_valid_workdir(workdir: str) -> None:
 
 
 def require_valid_job_id(job_id: str) -> None:
-    """`runner.control.validate_job_id`, mapped to `UnprocessableError(...)`.
+    """`runner.validate_job_id`, mapped to `UnprocessableError(...)`.
 
     Shared by every adapter for the same reason as `require_valid_workdir`.
     """
@@ -203,26 +203,22 @@ def slurm_transport(spec: SlurmSshBackendSpec) -> SlurmSshTransport:
     Sockets sit under `ssh_control_root()`, as a shared `/data` can refuse `link()`.
     A refused control root is an `UnavailableError`.
     """
-    target = SshTarget(
-        name=spec.name,
-        host=spec.host,
-        user=spec.user,
-        key_path=spec.key_path,
-        known_hosts=spec.known_hosts,
-    )
     try:
-        control_root = ssh_control_root()
+        return open_slurm_site(
+            name=spec.name,
+            host=spec.host,
+            user=spec.user,
+            key_path=spec.key_path,
+            known_hosts=spec.known_hosts,
+            remote_root=spec.remote_root,
+            profile=spec.profile,
+            roots=retrieved_roots,
+            hub_tier=local_store().root,
+            site_tier=f"{spec.remote_root}/.cache",
+            current_rows=current_rows,
+        )
     except TransportError as exc:
         raise UnavailableError(str(exc)) from exc
-    return SlurmSshTransport(
-        SshSession(target, control_root),
-        remote_root=spec.remote_root,
-        profile=spec.profile,
-        roots=retrieved_roots,
-        hub_tier=local_store().root,
-        site_tier=f"{spec.remote_root}/.cache",
-        current_rows=current_rows,
-    )
 
 
 async def _fetch_from_each(digest: str) -> tuple[bool, bool]:

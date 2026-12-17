@@ -1,7 +1,7 @@
 import asyncio
 from pathlib import Path
 
-from runner.calls.locks import WorkdirLeases, WorkdirLocks
+from runner.calls._locks import WorkdirLeases, WorkdirLocks
 
 
 async def test_the_same_path_gives_the_same_lock(tmp_path: Path) -> None:

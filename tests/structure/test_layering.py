@@ -45,15 +45,16 @@ _WORKDIR_ROOT_ALLOWED_FILES = frozenset(
         "pypsa_app/backend/settings/app.py",
         "pypsa_app/backend/settings/model.py",
         "pypsa_app/backend/workdir/paths.py",
-        "runner/exechost/settings.py",
-        "runner/exechost/app.py",
-        "runner/exechost/sweep.py",
+        "runner/exechost/_settings.py",
+        "runner/exechost/_app.py",
+        "runner/exechost/_sweep.py",
     }
 )
 
 
 _LAYOUT_LITERALS = (".pypsa-app", ".record", "project.json", "manifest.json")
-_APP_DIR_IMPORT = "runner.control.APP_DIR"
+# The door spelling app code uses, and the private one `runner-doors` rejects.
+_APP_DIR_IMPORTS = frozenset({"runner.APP_DIR", "runner._control.APP_DIR"})
 _APP_DIR_IMPORT_ALLOWED = "pypsa_app/backend/services/runs/compute/"
 
 
@@ -92,7 +93,7 @@ def _layout_literals(path: Path) -> set[str]:
 
 def _imports_app_dir(path: Path) -> bool:
     """Whether `path` imports `APP_DIR` or reads it as any module's attribute."""
-    if _APP_DIR_IMPORT in imports_of(path):
+    if _APP_DIR_IMPORTS & imports_of(path):
         return True
     return any(
         isinstance(node, ast.Attribute) and node.attr == "APP_DIR"
@@ -125,8 +126,9 @@ def test_app_layout_is_named_only_by_workdir() -> None:
 def test_app_layout_scanner_reports_planted_violations(tmp_path: Path) -> None:
     root = tmp_path / "pypsa_app"
     (root / "backend" / "services").mkdir(parents=True)
-    (root / "backend" / "services" / "a.py").write_text(
-        "from runner.control import APP_DIR\n"
+    (root / "backend" / "services" / "a.py").write_text("from runner import APP_DIR\n")
+    (root / "backend" / "services" / "i.py").write_text(
+        "from runner._control import APP_DIR\n"
     )
     (root / "backend" / "services" / "b.py").write_text('X = "x/.pypsa-app/y"\n')
     (root / "backend" / "services" / "h.py").write_text(
@@ -137,22 +139,23 @@ def test_app_layout_scanner_reports_planted_violations(tmp_path: Path) -> None:
         'def f() -> None:\n    """Also .record here."""\n'
     )
     (root / "backend" / "services" / "d.py").write_text(
-        "from runner import control\nX = control.APP_DIR\n"
+        "from runner import _control as control\nX = control.APP_DIR\n"
     )
     (root / "backend" / "services" / "g.py").write_text(
-        "import runner.control as rc\nX = rc.APP_DIR\n"
+        "import runner._control as rc\nX = rc.APP_DIR\n"
     )
     (root / "backend" / "workdir").mkdir()
     (root / "backend" / "workdir" / "e.py").write_text('X = ".record"\n')
     compute = root / "backend" / "services" / "runs" / "compute"
     compute.mkdir(parents=True)
-    (compute / "f.py").write_text("from runner.control import APP_DIR\n")
+    (compute / "f.py").write_text("from runner import APP_DIR\n")
     assert app_layout_offenders(root) == {
         "pypsa_app/backend/services/a.py": {"APP_DIR"},
         "pypsa_app/backend/services/b.py": {"x/.pypsa-app/y"},
         "pypsa_app/backend/services/d.py": {"APP_DIR"},
         "pypsa_app/backend/services/g.py": {"APP_DIR"},
         "pypsa_app/backend/services/h.py": {"project.json"},
+        "pypsa_app/backend/services/i.py": {"APP_DIR"},
     }
 
 

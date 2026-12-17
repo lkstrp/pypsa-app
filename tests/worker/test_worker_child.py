@@ -30,7 +30,7 @@ from pypsa_app.worker import child
 from pypsa_app.worker.jobs import _stopping
 from pypsa_app.worker.jobs import run as run_job
 from pypsa_app.worker.jobs import settle as settle_job
-from runner.models import JobStatusResponse
+from runner._models import JobStatusResponse
 from tests.support.callbacks import RecordingSender
 from tests.support.fakes.compute import FakeComputeBackend, install_fake_backend
 from tests.support.git import mark_checkout

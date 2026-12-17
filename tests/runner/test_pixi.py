@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from runner.errors import EnvInstallError
+from runner._errors import EnvInstallError
 from runner.pixi import (
     LOCK_FILES,
     PIXI_RELEASE_BASE,

@@ -23,10 +23,10 @@ from pypsa_app.backend.services.assistant import turn_actions
 from pypsa_app.backend.services.assistant.results import AgentWorkflowClonedResponse
 from pypsa_app.backend.services.assistant.turn_input import TurnInput
 from pypsa_app.backend.services.assistant.turn_sink import Failed
-from runner.calls.executor import LocalExecutor
-from runner.calls.locks import WorkdirLocks
-from runner.calls.runtime import CallSurface
-from runner.envstore import DisabledEnvs
+from runner.calls._envstore import DisabledEnvs
+from runner.calls._executor import LocalExecutor
+from runner.calls._locks import WorkdirLocks
+from runner.calls._runtime import CallSurface
 from tests.backend.agent.loop.helpers import (
     MONITOR_ID,
     ToolDef,

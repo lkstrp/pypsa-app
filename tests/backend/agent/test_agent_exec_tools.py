@@ -37,8 +37,8 @@ from pypsa_app.backend.services.projects import publish as hub
 from pypsa_app.backend.services.runs.compute.local import build_local_exec
 from pypsa_app.backend.workdir import tree
 from pypsa_app.backend.workdir.paths import project_dir
-from runner.calls.call import ExecResult
-from runner.errors import EnvInstallError, RuntimeUnavailableError, TransportError
+from runner._errors import EnvInstallError, RuntimeUnavailableError, TransportError
+from runner.calls._call import ExecResult
 from tests.support.agent import (
     EXEC_TOOLS,
     deps_for,

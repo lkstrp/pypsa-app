@@ -17,17 +17,15 @@ from pypsa_app.backend.services.runs.compute import slurm_transport
 from pypsa_app.backend.services.runs.compute.adapter import (
     ComputeAdapter,
     slurm_backend,
-    slurm_runner_config,
 )
 from pypsa_app.backend.services.runs.compute.kinds.slurm_ssh import SlurmSshBackendSpec
 from pypsa_app.backend.services.runs.compute.resolve import compute_backend_for
 from pypsa_app.backend.settings import settings
-from runner import control
-from runner.backend import ShellBackend
-from runner.errors import TransportError
-from runner.models import JobCreate, SiteStore
-from runner.transports.slurm_envs import RemoteEnvStore
-from runner.transports.slurm_ssh import (
+from runner import _control as control
+from runner._backend import ShellBackend
+from runner._models import JobCreate, SiteStore
+from runner._transports.slurm_envs import RemoteEnvStore
+from runner._transports.slurm_ssh import (
     REASON_PROFILE_MISSING,
     SlurmSshTransport,
 )
@@ -136,11 +134,12 @@ backends:
     assert config.site_tier == "/scratch/pypsa-app/.cache"
 
 
-def test_slurm_runner_config_names_the_profile_first(tmp_path: Path) -> None:
-    config = slurm_runner_config(
-        _spec(tmp_path, snakemake_args=["--cores", "2"]), "slurm"
-    )
+def test_slurm_backend_names_the_profile_first(tmp_path: Path) -> None:
+    spec = _spec(tmp_path, snakemake_args=["--cores", "2"])
 
+    backend = slurm_backend(slurm_transport(spec), spec, "slurm")
+
+    config = backend._shell._config
     assert config.default_snakemake_args == ["--profile", "slurm", "--cores", "2"]
     assert config.pixi_path == f"{tmp_path}/remote/.pixi/bin/pixi"
 
@@ -160,11 +159,8 @@ def test_the_control_dir_sits_under_ssh_control_root_not_the_data_dir(
 def test_slurm_transport_maps_a_refused_control_root_to_unavailable(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    def _refused() -> Path:
-        msg = "refusing ssh control root /tmp/x: not a directory"
-        raise TransportError(msg)
-
-    monkeypatch.setattr(compute, "ssh_control_root", _refused)
+    monkeypatch.setattr(tempfile, "gettempdir", lambda: str(tmp_path))
+    (tmp_path / f"pypsa-app-ssh-{os.getuid()}").write_text("planted")
 
     with pytest.raises(UnavailableError, match="refusing ssh control root"):
         slurm_transport(_spec(tmp_path))
@@ -205,7 +201,7 @@ async def test_the_slurm_backend_installs_with_the_specs_site_tier(
 
 
 def test_compute_reexports_the_transports_profile_error() -> None:
-    from runner.transports.slurm_ssh import ProfileError
+    from runner._transports.slurm_ssh import ProfileError
 
     assert compute.ProfileError is ProfileError
 

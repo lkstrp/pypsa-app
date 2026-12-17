@@ -22,7 +22,7 @@ from pypsa_app.backend.models import (
 )
 from pypsa_app.backend.services.runs.job_logs import TAIL_BYTES, enrich_failed_jobs
 from pypsa_app.backend.services.runs.record import apply_events
-from runner.events import JobError, RunEvent, Sacct, Section
+from runner._events import JobError, RunEvent, Sacct, Section
 from tests.support import evidence
 from tests.support.events import TS, job_info, job_started
 from tests.support.study import add_backend

@@ -22,15 +22,14 @@ from pypsa_app.worker.jobs._metering import _meter_tick, _MeterState
 from pypsa_app.worker.jobs._runspec import RunNotFoundError, RunSpec
 from pypsa_app.worker.jobs._stopping import _cancel_and_stamp, _commit_stop
 from pypsa_app.worker.jobs.run._outcome import _BackendUnreachableError
-from runner.events import SCHEMA_VERSION, parse_events
+from runner import SCHEMA_VERSION, parse_events
 
 if TYPE_CHECKING:
     from sqlalchemy.orm import Session
 
     from pypsa_app.backend.services.runs.compute import ComputeBackend
     from pypsa_app.worker.timing import Timing
-    from runner.control import Stream
-    from runner.models import JobStatusResponse
+    from runner import JobStatusResponse, Stream
 
 logger = logging.getLogger(__name__)
 

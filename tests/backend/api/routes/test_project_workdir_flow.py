@@ -37,7 +37,7 @@ from pypsa_app.backend.services.runs.live import RunInProgressError
 from pypsa_app.backend.workdir import git as workdir_git
 from pypsa_app.backend.workdir.paths import project_dir
 from pypsa_app.worker.jobs.run import _finalize
-from runner.models import JobStatusResponse
+from runner._models import JobStatusResponse
 from tests.support.app import LOCAL_BASE_URL
 from tests.support.fakes.compute import (
     FakeComputeBackend,

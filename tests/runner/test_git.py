@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from runner.git import GIT_HARDENING, hardened_env, hardened_prefix
+from runner._git import GIT_HARDENING, hardened_env, hardened_prefix
 
 
 def test_hardened_env_appends_after_the_callers_entries() -> None:

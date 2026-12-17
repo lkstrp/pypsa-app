@@ -28,15 +28,13 @@ from pypsa_app.backend.services.runs.compute import (
 )
 from pypsa_app.backend.services.runs.compute.adapter import (
     ComputeAdapter,
-    runner_config_from_settings,
 )
 from pypsa_app.backend.services.runs.compute.mirror import HubMirror
 from pypsa_app.backend.services.runs.compute.resolve import resolve_backend
-from pypsa_app.backend.settings import Settings
 from pypsa_app.backend.workdir.paths import store_dir
-from runner.backend import ShellBackend
-from runner.config import DEFAULT_SNAKEMAKE_ARGS, RunnerConfig
-from runner.errors import (
+from runner._backend import ShellBackend
+from runner._config import DEFAULT_SNAKEMAKE_ARGS, RunnerConfig
+from runner._errors import (
     EnvBusyError,
     EnvInstallError,
     NoLockfileError,
@@ -45,11 +43,11 @@ from runner.errors import (
     VmHostError,
     VmImageError,
 )
+from runner._models import JobCreate
+from runner._transport import CommandResult
+from runner._transports.slurm_ssh import ProfileError
+from runner.exechost._wire import ErrorBody
 from runner.exechost.client import ExecHostClient
-from runner.exechost.wire import ErrorBody
-from runner.models import JobCreate
-from runner.transport import CommandResult
-from runner.transports.slurm_ssh import ProfileError
 from tests.support.fakes.transport import FakeTransport
 from tests.support.settings import settings_override
 
@@ -220,10 +218,10 @@ def test_resolve_backend_refuses_an_inactive_local_row() -> None:
     assert exc.value.detail == "backend local is inactive"
 
 
-def test_runner_config_from_settings_maps_the_local_fields() -> None:
-    settings = Settings(runs={"pixi_path": "/usr/bin/pixi"})
+def test_from_settings_maps_the_local_fields() -> None:
+    settings_override(runs={"pixi_path": "/usr/bin/pixi"})
 
-    config = runner_config_from_settings(settings.runs, "unsafe-process")
+    config = ComputeAdapter.from_settings(local_runtime="unsafe-process")._shell._config
 
     assert config.local_runtime == "unsafe-process"
     assert config.pixi_path == "/usr/bin/pixi"

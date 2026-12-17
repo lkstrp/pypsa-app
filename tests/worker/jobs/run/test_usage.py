@@ -34,8 +34,8 @@ from pypsa_app.worker.jobs.run import (
     execute_run,
     request_stop,
 )
-from runner import control
-from runner.models import JobStatusResponse, UsageSample
+from runner import _control as control
+from runner._models import JobStatusResponse, UsageSample
 from tests.support.fakes.compute import FakeComputeBackend, install_fake_backend
 from tests.support.settings import settings_override
 from tests.support.timing import FakeClock, fast_timing

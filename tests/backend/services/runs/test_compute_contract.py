@@ -29,19 +29,18 @@ from pypsa_app.backend.services.runs.compute.adapter import (
     ComputeAdapter,
     slurm_backend,
 )
-from runner.backend import ShellBackend
-from runner.calls.executor import LocalExecutor
-from runner.calls.locks import WorkdirLocks
-from runner.calls.runtime import ProcessRuntime
-from runner.config import RunnerConfig
-from runner.envstore import EnvStore
-from runner.events import parse_events
-from runner.exechost.settings import VmSettings
-from runner.models import JobCreate, SiteStore
+from runner._backend import ShellBackend
+from runner._config import RunnerConfig
+from runner._events import parse_events
+from runner._models import JobCreate, SiteStore
+from runner._transports.process import ProcessTransport
+from runner._transports.slurm_ssh import SlurmSshTransport
+from runner._vm import MicroVMTransport, VmCap, VmHost, VmSettings
+from runner.calls._envstore import EnvStore
+from runner.calls._executor import LocalExecutor
+from runner.calls._locks import WorkdirLocks
+from runner.calls._runtime import ProcessRuntime
 from runner.pixi import PixiLayout
-from runner.transports.process import ProcessTransport
-from runner.transports.slurm_ssh import SlurmSshTransport
-from runner.vm import MicroVMTransport, VmCap, VmHost
 from tests.support.events import progress
 from tests.support.fakes.exec_host import exec_host_over_asgi, exec_host_settings
 from tests.support.git import git

@@ -21,15 +21,14 @@ import asyncio
 import os
 import sys
 
-from runner.backend import ShellBackend
-from runner.calls.executor import LocalExecutor
-from runner.calls.locks import WorkdirLocks
-from runner.config import RunnerConfig
-from runner.envstore import EnvStore
-from runner.exechost.settings import VmSettings
-from runner.models import JobCreate
+from runner._backend import ShellBackend
+from runner._config import RunnerConfig
+from runner._models import JobCreate
+from runner._vm import MicroVMTransport, VmCap, VmHost, VmSettings
+from runner.calls._envstore import EnvStore
+from runner.calls._executor import LocalExecutor
+from runner.calls._locks import WorkdirLocks
 from runner.pixi import PixiLayout
-from runner.vm import MicroVMTransport, VmCap, VmHost
 
 
 def _parse_args() -> argparse.Namespace:

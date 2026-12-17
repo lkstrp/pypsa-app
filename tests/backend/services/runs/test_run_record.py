@@ -1,7 +1,7 @@
 """Unit tests for ``services/runs/record.py``'s event projection.
 
 ``apply_events`` is exercised directly with typed events (the dataclasses
-``runner.events.parse_events`` returns) and a plain DB session, with no backend
+``runner._events.parse_events`` returns) and a plain DB session, with no backend
 involved.
 """
 
@@ -42,7 +42,7 @@ from pypsa_app.backend.services.runs.record import (
     upstream_edges,
 )
 from pypsa_app.backend.services.study.settle import settle_study_run
-from runner.events import (
+from runner._events import (
     JobError,
     Rulegraph,
     RunEvent,

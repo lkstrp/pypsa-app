@@ -243,6 +243,7 @@ layers = [
     "pypsa_app.backend.observability : pypsa_app.backend.process : pypsa_app.backend.utils : pypsa_app.backend.jobs.nudge : pypsa_app.backend.bucket",
     "pypsa_app.backend.errors : pypsa_app.backend.process_state",
 ]
+unmatched_ignore_imports_alerting = "error"
 
 [[tool.importlinter.contracts]]
 name = "lower-layers-never-see-fastapi"
@@ -257,6 +258,7 @@ source_modules = [
 ]
 # The `api` half belongs to `backend-layers` now that every source sits below `api`.
 forbidden_modules = ["fastapi"]
+unmatched_ignore_imports_alerting = "error"
 
 [[tool.importlinter.contracts]]
 name = "settings-is-a-leaf"
@@ -265,6 +267,7 @@ source_modules = ["pypsa_app.backend.settings"]
 # The wildcard is load-bearing: it matches submodules only, so naming the
 # `pypsa_app.backend` package itself never flags.
 forbidden_modules = ["pypsa_app.backend.*"]
+unmatched_ignore_imports_alerting = "error"
 
 [[tool.importlinter.contracts]]
 name = "schemas-are-pure"
@@ -282,6 +285,7 @@ forbidden_modules = [
 ]
 # models is a leaf; the enum import is the declared edge.
 allow_indirect_imports = true
+unmatched_ignore_imports_alerting = "error"
 
 [[tool.importlinter.contracts]]
 name = "routes-stay-thin"
@@ -297,6 +301,7 @@ forbidden_modules = [
 # Direct imports only: a route reaches the workdir package, settings and the filesystem
 # through a service.
 allow_indirect_imports = true
+unmatched_ignore_imports_alerting = "error"
 
 [[tool.importlinter.contracts]]
 name = "record-doors"
@@ -306,7 +311,7 @@ forbidden_modules = ["datarecord"]
 # Direct imports only: recordstats owns the read-side door, and consumers reach it.
 allow_indirect_imports = true
 ignore_imports = ["pypsa_app.backend.workdir.record -> datarecord"]
-
+unmatched_ignore_imports_alerting = "error"
 
 [[tool.importlinter.contracts]]
 name = "recordstats-door"
@@ -315,12 +320,14 @@ source_modules = ["pypsa_app", "runner", "knowledge"]
 forbidden_modules = ["recordstats.*"]
 # Outside `recordstats`, code uses only `from recordstats import ...`, direct imports only.
 allow_indirect_imports = true
+unmatched_ignore_imports_alerting = "error"
 
 [[tool.importlinter.contracts]]
 name = "routes-are-independent"
 type = "independence"
 # A route delegates to a service or an `api/` helper, never to another route module.
 modules = ["pypsa_app.backend.api.routes.*"]
+unmatched_ignore_imports_alerting = "error"
 
 [[tool.importlinter.contracts]]
 name = "route-subpackages-are-independent"
@@ -329,6 +336,7 @@ type = "independence"
 # subpackage's `__init__.py` is the package itself, outside its own `*`, so the
 # aggregators need no ignore.
 modules = ["pypsa_app.backend.api.routes.*.*"]
+unmatched_ignore_imports_alerting = "error"
 
 [[tool.importlinter.contracts]]
 name = "models-is-a-leaf"
@@ -336,6 +344,7 @@ type = "forbidden"
 source_modules = ["pypsa_app.backend.models"]
 # The wildcard matches submodules only, so the bare package never overlaps the source.
 forbidden_modules = ["pypsa_app.backend.*", "pypsa_app.worker", "pypsa_app.cli"]
+unmatched_ignore_imports_alerting = "error"
 
 [[tool.importlinter.contracts]]
 name = "recordstats-standalone"
@@ -350,6 +359,7 @@ forbidden_modules = [
     "httpx",
     "pydantic_ai",
 ]
+unmatched_ignore_imports_alerting = "error"
 
 [[tool.importlinter.contracts]]
 name = "knowledge-standalone"
@@ -363,6 +373,7 @@ forbidden_modules = [
     "sqlalchemy",
     "fastapi",
 ]
+unmatched_ignore_imports_alerting = "error"
 
 [[tool.importlinter.contracts]]
 name = "contextgraph-standalone"
@@ -377,6 +388,7 @@ forbidden_modules = [
     "sqlalchemy",
     "fastapi",
 ]
+unmatched_ignore_imports_alerting = "error"
 
 [[tool.importlinter.contracts]]
 name = "only-bucket-imports-boto3"
@@ -386,49 +398,24 @@ forbidden_modules = ["boto3", "botocore"]
 # Direct imports only: the bucket package reaches boto3, consumers reach the bucket.
 allow_indirect_imports = true
 ignore_imports = ["pypsa_app.backend.bucket.** -> boto3", "pypsa_app.backend.bucket.** -> botocore"]
+unmatched_ignore_imports_alerting = "error"
 
 [[tool.importlinter.contracts]]
 name = "only-runner-vm-imports-microsandbox"
 type = "forbidden"
 source_modules = ["pypsa_app", "runner", "recordstats"]
 forbidden_modules = ["microsandbox"]
-# Direct imports only: runner.vm reaches the SDK, and consumers reach runner.vm.
+# Direct imports only: runner._vm reaches the SDK, and consumers reach runner._vm.
 allow_indirect_imports = true
-ignore_imports = ["runner.vm.** -> microsandbox"]
+ignore_imports = ["runner._vm.** -> microsandbox"]
+unmatched_ignore_imports_alerting = "error"
 
 [[tool.importlinter.contracts]]
 name = "runner-standalone"
 type = "forbidden"
 source_modules = ["runner"]
 forbidden_modules = ["pypsa_app", "knowledge"]
-
-[[tool.importlinter.contracts]]
-name = "runner-toolkit"
-type = "forbidden"
-source_modules = ["pypsa_app"]
-forbidden_modules = [
-    "runner.backend",
-    "runner.transport",
-    "runner.transports",
-    "runner.config",
-    "runner.vm",
-    "runner.exechost.app",
-    "runner.exechost.settings",
-    "runner.exechost.__main__",
-]
-# Direct imports only, the public exec-host client reaches `runner.vm` and the server modules
-# indirectly. `runner.calls` is open to the app.
-# Only the compute adapter and the slurm-ssh wiring in `compute` may import them.
-allow_indirect_imports = true
-ignore_imports = [
-    "pypsa_app.backend.services.runs.compute -> runner.transports.slurm_ssh",
-    "pypsa_app.backend.services.runs.compute -> runner.transports.ssh",
-    "pypsa_app.backend.services.runs.compute.adapter -> runner.backend",
-    "pypsa_app.backend.services.runs.compute.adapter -> runner.config",
-    "pypsa_app.backend.services.runs.compute.adapter -> runner.transports.slurm_ssh",
-    "pypsa_app.backend.services.runs.compute.adapter -> runner.transports.slurm_envs",
-]
-
+unmatched_ignore_imports_alerting = "error"
 
 [[tool.importlinter.contracts]]
 name = "agent-above-services"
@@ -442,12 +429,14 @@ forbidden_modules = [
     "pypsa_app.backend.process",
 ]
 allow_indirect_imports = true
+unmatched_ignore_imports_alerting = "error"
 
 [[tool.importlinter.contracts]]
 name = "worker-above-backend"
 type = "forbidden"
 source_modules = ["pypsa_app.worker"]
 forbidden_modules = ["fastapi", "pypsa_app.backend.api"]
+unmatched_ignore_imports_alerting = "error"
 
 [[tool.importlinter.contracts]]
 name = "backend-never-imports-worker"
@@ -458,8 +447,7 @@ forbidden_modules = ["pypsa_app.worker"]
 ignore_imports = [
     "pypsa_app.backend.boot -> pypsa_app.worker.*",
 ]
-
-
+unmatched_ignore_imports_alerting = "error"
 
 [[tool.importlinter.contracts]]
 name = "service-domains"
@@ -477,12 +465,21 @@ ignore_imports = [
     "pypsa_app.backend.services.networks.records -> pypsa_app.backend.services.projects.publish",
     "pypsa_app.backend.services.runs.dispatch -> pypsa_app.backend.services.projects.publish",
 ]
+unmatched_ignore_imports_alerting = "error"
 
 [[tool.importlinter.contracts]]
 name = "worker-private-modules"
 # A `_module` is imported only from inside its parent package.
 type = "private_modules"
 packages_with_private_modules = ["pypsa_app.worker"]
+unmatched_ignore_imports_alerting = "error"
+
+[[tool.importlinter.contracts]]
+name = "runner-doors"
+# Doors: runner, runner.calls, runner.contentstore, runner.plugin.pypsa_app_snapshot,
+# runner.sitetier, runner.snakemake_args, runner.pixi, runner.exechost.client.
+type = "private_modules"
+packages_with_private_modules = ["runner"]
 unmatched_ignore_imports_alerting = "error"
 
 [tool.ruff]

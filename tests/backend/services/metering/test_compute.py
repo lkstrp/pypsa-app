@@ -19,7 +19,7 @@ from pypsa_app.backend.services.metering.compute import meter_spec, record_run_s
 from pypsa_app.backend.services.runs.compute.kinds.base import MeterSpec, UsageSource
 from pypsa_app.backend.services.runs.compute.kinds.local import LocalKind
 from pypsa_app.backend.services.runs.compute.kinds.registry import KINDS, kinds
-from runner.models import UsageSample
+from runner import UsageSample
 from tests.support.settings import settings_override
 from tests.support.study import add_backend
 from tests.support.users import add_user

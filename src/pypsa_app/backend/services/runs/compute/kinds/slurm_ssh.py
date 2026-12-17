@@ -25,7 +25,7 @@ if TYPE_CHECKING:
 
     from pypsa_app.backend.models import ComputeBackendRow
     from pypsa_app.backend.services.runs.compute import ComputeBackend
-    from runner.models import Runtime
+    from runner import Runtime
 
 # Resolved against the login node's home at first use.
 DEFAULT_REMOTE_ROOT = "~/pypsa-app"

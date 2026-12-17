@@ -1,6 +1,6 @@
-"""Behavioral tests for `runner.vm.executor.MicroVMExecutor`, against a real libkrun VM.
+"""Behavioral tests for `runner._vm.executor.MicroVMExecutor`, against a real libkrun VM.
 
-They mirror `LocalExecutor`'s `Executor` seam coverage plus the microVM isolation guarantees, and skip without a usable `/dev/kvm` and guest image.
+They skip without a usable `/dev/kvm` and guest image.
 """
 
 import asyncio
@@ -11,11 +11,11 @@ from typing import Any
 
 import pytest
 
-from runner.calls.call import Call, ExecResult, collect
-from runner.calls.policy import MountPolicy
-from runner.control import APP_DIR
-from runner.errors import VmBusyError
-from runner.vm import VmCap
+from runner._control import APP_DIR
+from runner._errors import VmBusyError
+from runner._vm import VmCap
+from runner.calls._call import Call, ExecResult, collect
+from runner.calls._policy import MountPolicy
 from tests.support.vm_env import NO_NESTED_EGRESS
 from tests.support.waiting import async_wait_for
 

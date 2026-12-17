@@ -10,7 +10,7 @@ from pypsa_app.backend.services.metering import prices
 from pypsa_app.backend.services.metering.ledger import record_sample
 from pypsa_app.backend.services.runs.compute.kinds.base import MeterSpec, UsageSource
 from pypsa_app.backend.services.runs.compute.kinds.registry import kind_for
-from runner.models import UsageSample
+from runner import UsageSample
 
 logger = logging.getLogger(__name__)
 
