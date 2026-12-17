@@ -19,8 +19,8 @@ from pypsa_app.backend.services.projects import files
 from pypsa_app.backend.services.projects import publish as hub
 from pypsa_app.backend.services.store.tier import durable_tier
 from pypsa_app.backend.workdir.paths import local_store, project_dir, store_dir
-from runner.plugin.pypsa_app_snapshot.materialise import BlobMissing
-from runner.plugin.pypsa_app_snapshot.walk import WALK_STATE, tier_object
+from runner.plugin.pypsa_app_snapshot._materialise import BlobMissing
+from runner.plugin.pypsa_app_snapshot._walk import WALK_STATE, tier_object
 from runner.sitetier import tier_root
 from tests.support.git import git
 from tests.support.hubstore import hub_bucket

@@ -46,7 +46,7 @@ from pypsa_app.backend.settings.renamed import renamed_env_problem
 from pypsa_app.backend.settings.runs import RunsSettings
 from pypsa_app.backend.settings.store import StoreSettings
 from pypsa_app.ports import MAX_PORT
-from runner.models import is_store_host
+from runner import is_store_host
 
 logger = logging.getLogger(__name__)
 

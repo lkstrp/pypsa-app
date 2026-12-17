@@ -6,7 +6,7 @@ import shlex
 from pathlib import PurePosixPath
 from typing import TYPE_CHECKING
 
-from runner.events import serialize
+from runner._events import serialize
 
 if TYPE_CHECKING:
     from collections.abc import Sequence

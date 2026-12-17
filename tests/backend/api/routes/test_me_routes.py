@@ -156,6 +156,35 @@ def test_usage_rejects_a_malformed_month(app: FastAPI, db: Session) -> None:
     assert TestClient(app).get("/me/usage?month=2026-13").status_code == 422
 
 
+@pytest.mark.parametrize(
+    "month",
+    [
+        "0000-01",
+        "9999-12",
+        "\u0660\u0660\u0660\u0660-01",
+        "\uff19\uff19\uff19\uff19-12",
+    ],
+)
+def test_usage_rejects_a_month_at_the_calendar_edge(
+    app: FastAPI, db: Session, month: str
+) -> None:
+    settings_override(mode="server")
+    authenticate_as(app, add_user(db))
+    client = TestClient(app, raise_server_exceptions=False)
+
+    assert client.get("/me/usage", params={"month": month}).status_code == 422
+
+
+@pytest.mark.parametrize("month", ["0001-01", "9999-01", "9999-11"])
+def test_usage_answers_the_outermost_representable_months(
+    app: FastAPI, db: Session, month: str
+) -> None:
+    settings_override(mode="server")
+    authenticate_as(app, add_user(db))
+
+    assert TestClient(app).get("/me/usage", params={"month": month}).status_code == 200
+
+
 def test_usage_of_a_future_month_is_empty(app: FastAPI, db: Session) -> None:
     settings_override(mode="server")
     authenticate_as(app, add_user(db))

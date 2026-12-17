@@ -14,10 +14,10 @@ from pypsa_app.backend.services.assistant.results import (
 from pypsa_app.backend.services.assistant.turn_sink import (
     MonitorsChanged,
 )
-from runner.calls.executor import LocalExecutor
-from runner.calls.locks import WorkdirLocks
-from runner.calls.runtime import CallSurface
-from runner.envstore import DisabledEnvs
+from runner.calls._envstore import DisabledEnvs
+from runner.calls._executor import LocalExecutor
+from runner.calls._locks import WorkdirLocks
+from runner.calls._runtime import CallSurface
 from tests.backend.agent.loop.helpers import MONITOR_ID, _created, _exec_request
 from tests.support.agent import EXEC_CONFIG, collect_events, make_turn, of
 from tests.support.agent_llm import patch_build_model

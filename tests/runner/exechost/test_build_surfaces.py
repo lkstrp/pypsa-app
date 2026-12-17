@@ -7,13 +7,13 @@ from typing import TYPE_CHECKING
 import httpx
 import pytest
 
-from runner.backend import ShellBackend
-from runner.calls.runtime import ProcessRuntime
-from runner.envstore import DisabledEnvs
-from runner.exechost.app import build_surfaces, create_app
-from runner.exechost.settings import ExecHostSettings
-from runner.transports.process import ProcessTransport
-from runner.vm import MicroVMRuntime, MicroVMTransport, VmCap, VmHost
+from runner._backend import ShellBackend
+from runner._transports.process import ProcessTransport
+from runner._vm import MicroVMRuntime, MicroVMTransport, VmCap, VmHost
+from runner.calls._envstore import DisabledEnvs
+from runner.calls._runtime import ProcessRuntime
+from runner.exechost._app import build_surfaces, create_app
+from runner.exechost._settings import ExecHostSettings
 from tests.support.fakes.sdk import install_fake_sdk
 
 if TYPE_CHECKING:
@@ -151,7 +151,7 @@ def _lifespan(
     }
     host = parts["host"] if with_host else None
     monkeypatch.setattr(
-        "runner.exechost.app.build_surfaces",
+        "runner.exechost._app.build_surfaces",
         lambda settings: (parts["shell"], parts["runtime"], host),
     )
     app = create_app(_settings("unsafe-process", tmp_path, monkeypatch))
@@ -229,7 +229,7 @@ async def test_a_supplied_shell_and_runtime_build_no_host(
     def _unexpected(settings: ExecHostSettings) -> None:
         raise AssertionError
 
-    monkeypatch.setattr("runner.exechost.app.build_surfaces", _unexpected)
+    monkeypatch.setattr("runner.exechost._app.build_surfaces", _unexpected)
     log: list[str] = []
     app = create_app(
         _settings("unsafe-process", tmp_path, monkeypatch),

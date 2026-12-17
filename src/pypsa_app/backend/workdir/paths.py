@@ -18,8 +18,8 @@ from pypsa_app.backend.workdir.record import (
     SUPPORTED_SOURCE_SUFFIXES,
     is_record_dir,
 )
+from runner import APP_DIR
 from runner.contentstore import DirectoryStore, Store
-from runner.control import APP_DIR
 from runner.sitetier import tier_root
 
 if TYPE_CHECKING:

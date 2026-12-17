@@ -154,8 +154,8 @@ async def test_add_backend_maps_a_profile_probe_transport_failure_to_unavailable
     shim_dir: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from runner.errors import TransportError
-    from runner.transports.slurm_ssh import SlurmSshTransport
+    from runner._errors import TransportError
+    from runner._transports.slurm_ssh import SlurmSshTransport
 
     async def _broken(self: SlurmSshTransport) -> None:
         msg = "profile probe failed"

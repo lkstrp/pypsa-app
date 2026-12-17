@@ -32,7 +32,7 @@ from pypsa_app.backend.workdir.tree import (
     resolve_visible,
     visible_stat,
 )
-from runner.plugin.pypsa_app_snapshot.walk import load_state
+from runner.plugin.pypsa_app_snapshot import load_state
 
 if TYPE_CHECKING:
     from pypsa_app.backend.models import Project

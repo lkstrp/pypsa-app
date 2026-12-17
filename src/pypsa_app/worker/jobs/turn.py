@@ -17,7 +17,7 @@ if TYPE_CHECKING:
     from pypsa_app.backend.services.assistant.session_log import SessionLog
     from pypsa_app.backend.services.assistant.turn_input import TurnInput
     from pypsa_app.worker.jobs import Runtime
-    from runner.calls.runtime import CallSurface
+    from runner.calls import CallSurface
 
 
 async def run_turn(

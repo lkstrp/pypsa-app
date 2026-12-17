@@ -36,11 +36,11 @@ from pypsa_app.backend.services.runs.status import (
 from pypsa_app.backend.workdir.paths import project_dir
 from pypsa_app.worker.jobs import run as run_job
 from pypsa_app.worker.jobs.run import _launch, _monitor
-from runner import control
-from runner.backend import ShellBackend
-from runner.config import RunnerConfig
-from runner.events import SCHEMA_VERSION, JobError, parse_events
-from runner.models import JobStatusResponse, TailResponse
+from runner import _control as control
+from runner._backend import ShellBackend
+from runner._config import RunnerConfig
+from runner._events import SCHEMA_VERSION, JobError, parse_events
+from runner._models import JobStatusResponse, TailResponse
 from tests.support.events import (
     TS,
     job_finished,

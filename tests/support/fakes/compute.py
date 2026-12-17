@@ -18,17 +18,17 @@ from pypsa_app.backend.services.runs.compute import (
 from pypsa_app.backend.services.runs.compute.adapter import ComputeAdapter
 from pypsa_app.backend.services.runs.compute.mirror import HubMirror
 from pypsa_app.backend.services.runs.compute.resolve import resolver
-from runner.backend import ShellBackend
-from runner.config import RunnerConfig
-from runner.errors import TransportError
-from runner.models import HealthResponse, JobStatusResponse, TailResponse
+from runner._backend import ShellBackend
+from runner._config import RunnerConfig
+from runner._errors import TransportError
+from runner._models import HealthResponse, JobStatusResponse, TailResponse
 from tests.support.fakes.transport import FakeTransport
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from runner.control import Stream
-    from runner.models import JobCreate, UsageSample
+    from runner._control import Stream
+    from runner._models import JobCreate, UsageSample
 
 __all__ = [
     "FakeComputeBackend",

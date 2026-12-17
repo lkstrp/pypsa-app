@@ -61,7 +61,7 @@ EVIDENCE_TIMEOUT_SECONDS = 15.0
 SCHEDULER_LOG_DIRS = ("logs/slurm", ".snakemake/slurm_logs")
 
 # Beside the events file, one Slurm executor run id per line: the job name of
-# every allocation that Snakemake invocation submits. Mirrors `runner.control`.
+# every allocation that Snakemake invocation submits. Mirrors `runner._control`.
 SLURM_RUNS_FILE = "slurm-runs"
 # The Slurm executor's one log line per invocation naming that run id.
 _SLURM_RUN_ID = re.compile(

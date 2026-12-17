@@ -12,24 +12,24 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from runner import sitesweep
-from runner.calls.call import Call, ExecResult
-from runner.calls.executor import LocalExecutor
-from runner.calls.locks import WorkdirLocks
-from runner.config import RunnerConfig
+from runner import _sitesweep as sitesweep
+from runner._config import RunnerConfig
+from runner._sitesweep import HUB_OWNED_MARKER
+from runner.calls._call import Call, ExecResult
+from runner.calls._executor import LocalExecutor
+from runner.calls._locks import WorkdirLocks
 from runner.contentstore import DirectoryStore
-from runner.exechost import sweep as host_sweep
-from runner.exechost.sweep import sweep_host
+from runner.exechost import _sweep as host_sweep
+from runner.exechost._sweep import sweep_host
 from runner.pixi import ENV_READY_FILE, PixiLayout
-from runner.plugin.pypsa_app_snapshot.uses import touch_use
-from runner.sitesweep import HUB_OWNED_MARKER
+from runner.plugin.pypsa_app_snapshot._uses import touch_use
 from tests.support.fakes.exec_host import exec_host_settings
 from tests.support.sweep import age, workdir
 
 if TYPE_CHECKING:
     from pathlib import Path
 
-    from runner.exechost.settings import ExecHostSettings
+    from runner.exechost._settings import ExecHostSettings
 
 DAY = 86400
 # ctime cannot be backdated, so the sweep is run a month on.

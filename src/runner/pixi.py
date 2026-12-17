@@ -20,10 +20,22 @@ from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel, ConfigDict
 
-from runner.errors import EnvInstallError
+from runner._errors import EnvInstallError
 
 if TYPE_CHECKING:
     from collections.abc import Collection
+
+__all__ = [
+    "ENV_READY_FILE",
+    "LOCK_FILES",
+    "PIXI_RELEASE_BASE",
+    "PIXI_VERSION",
+    "REASON_NO_LOCKFILE",
+    "EnvSnapshot",
+    "PixiLayout",
+    "lock_hash",
+    "read_env",
+]
 
 PIXI_VERSION = "0.84.2"
 PIXI_RELEASE_BASE = "https://github.com/prefix-dev/pixi/releases/download"

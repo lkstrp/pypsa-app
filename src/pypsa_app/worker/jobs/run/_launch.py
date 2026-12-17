@@ -29,14 +29,14 @@ from pypsa_app.worker.jobs.run._outcome import (
     _SettledElsewhereError,
 )
 from pypsa_app.worker.timing import REAL, Timing
-from runner.models import JobCreate, SiteStore
+from runner import JobCreate, SiteStore
 
 if TYPE_CHECKING:
     import uuid
     from datetime import datetime
 
     from pypsa_app.backend.services.runs.compute import ComputeBackend
-    from runner.models import JobStatusResponse
+    from runner import JobStatusResponse
 
 logger = logging.getLogger(__name__)
 

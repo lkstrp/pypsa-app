@@ -1,4 +1,4 @@
-"""Unit tests for `runner.vm.mounts`, over real SDK types and temp directories."""
+"""Unit tests for `runner._vm.mounts`, over real SDK types and temp directories."""
 
 from __future__ import annotations
 
@@ -8,19 +8,19 @@ from typing import TYPE_CHECKING
 import pytest
 from microsandbox import HostPermissions, MountKind
 
-from runner import control
-from runner.calls.policy import MountPolicy
-from runner.control import APP_DIR
-from runner.errors import ExecutorError
+from runner import _control as control
+from runner._control import APP_DIR
+from runner._errors import ExecutorError
+from runner._vm import mounts
+from runner.calls._policy import MountPolicy
 from runner.sitetier import objects_path, tier_root
-from runner.vm import mounts
 from tests.support.git import mark_checkout
 
 if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
-    from runner.exechost.settings import VmSettings
+    from runner._vm import VmSettings
 
 WORKDIR = "/work/project"
 JOB_ID = "job-1"

@@ -1,10 +1,10 @@
-"""The one fake microsandbox SDK for the `runner.vm` suites.
+"""The one fake microsandbox SDK for the `runner._vm` suites.
 
 `FakeSandbox` stands in for the SDK's `Sandbox`, with exec, fs and detach but
 no `status` or `config()`. `FakeSandboxHandle` stands in for its `SandboxHandle`,
 with `status` and `config()` but no exec, fs or detach. Both are views of one VM
 state held on the `FakeSandbox`. `test_fake_fidelity.py` holds the fake to the
-real SDK. `install_fake_sdk` binds the fakes to the names `runner.vm` imports
+real SDK. `install_fake_sdk` binds the fakes to the names `runner._vm` imports
 from `microsandbox`, real SDK types staying real.
 """
 
@@ -22,7 +22,7 @@ from microsandbox import (
     SandboxStatus,
 )
 
-from runner.vm.image import PreparedImage
+from runner._vm.image import PreparedImage
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator
@@ -380,7 +380,7 @@ class FakeImageHandle:
 
 
 class FakeImage:
-    """Stand-in for `microsandbox.Image`, the statics `runner.vm` uses."""
+    """Stand-in for `microsandbox.Image`, the statics `runner._vm` uses."""
 
     def __init__(
         self,
@@ -443,13 +443,13 @@ def install_fake_sdk(
     sdk: FakeSandboxSDK | None = None,
     image: FakeImage | None = None,
 ) -> FakeSandboxSDK:
-    """Bind the fakes to every SDK name `runner.vm` imports and silence the host check."""
+    """Bind the fakes to every SDK name `runner._vm` imports and silence the host check."""
     sdk = sdk or FakeSandboxSDK()
     image = image or FakeImage()
     sdk.image = image
-    monkeypatch.setattr("runner.vm.host.Sandbox", sdk)
-    monkeypatch.setattr("runner.vm.image.Sandbox", sdk)
-    monkeypatch.setattr("runner.vm.host.Image", image)
-    monkeypatch.setattr("runner.vm.image.Image", image)
-    monkeypatch.setattr("runner.vm.host.check_vm_host", lambda: None)
+    monkeypatch.setattr("runner._vm.host.Sandbox", sdk)
+    monkeypatch.setattr("runner._vm.image.Sandbox", sdk)
+    monkeypatch.setattr("runner._vm.host.Image", image)
+    monkeypatch.setattr("runner._vm.image.Image", image)
+    monkeypatch.setattr("runner._vm.host.check_vm_host", lambda: None)
     return sdk

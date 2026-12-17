@@ -17,7 +17,7 @@ from pypsa_app.backend.services.store.snapshots import current_files
 from pypsa_app.backend.settings import settings
 from pypsa_app.backend.workdir.paths import project_dir
 from pypsa_app.worker.jobs import run as run_job
-from runner.models import JobStatusResponse
+from runner._models import JobStatusResponse
 from tests.support import s3
 from tests.support.fakes.compute import FakeComputeBackend, install_fake_backend
 from tests.support.hubstore import hub_bucket

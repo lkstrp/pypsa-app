@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 from pypsa_app.backend.models import BackendType, ComputeBackendRow, Meter, Run
 from pypsa_app.backend.services.metering import prices
 from pypsa_app.backend.services.metering.ledger import record_sample
-from runner.models import UsageSample
+from runner import UsageSample
 
 logger = logging.getLogger(__name__)
 

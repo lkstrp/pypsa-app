@@ -15,7 +15,7 @@ from pypsa_app.backend.services.runs.callback import send_pending
 from pypsa_app.backend.services.runs.control import stop_job
 from pypsa_app.backend.settings import settings
 from pypsa_app.worker.jobs._stopping import _stamp_stop
-from runner.models import UsageSample
+from runner import UsageSample
 
 if TYPE_CHECKING:
     import uuid

@@ -357,6 +357,24 @@
         }
       }
     },
+    "/api/settings/connections": {
+      "get": {
+        "summary": "Get Connections",
+        "operationId": "get_connections_api_settings_connections_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Connections"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/batches": {
       "get": {
         "summary": "List Batches",
@@ -3112,6 +3130,81 @@
         "title": "ComposeRequest",
         "description": "One message to post as the acting user."
       },
+      "Connections": {
+        "properties": {
+          "app_url": {
+            "type": "string",
+            "title": "App Url"
+          },
+          "app_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "App Version"
+          },
+          "admin": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Admin"
+          },
+          "app_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "App Error"
+          },
+          "telemetry": {
+            "items": {
+              "$ref": "#/components/schemas/SourceTelemetry"
+            },
+            "type": "array",
+            "title": "Telemetry"
+          },
+          "sim_key_set": {
+            "type": "boolean",
+            "title": "Sim Key Set"
+          },
+          "judge_key_set": {
+            "type": "boolean",
+            "title": "Judge Key Set"
+          },
+          "receiver_token_set": {
+            "type": "boolean",
+            "title": "Receiver Token Set"
+          },
+          "untrusted_senders_week": {
+            "type": "integer",
+            "title": "Untrusted Senders Week"
+          }
+        },
+        "type": "object",
+        "required": [
+          "app_url",
+          "telemetry",
+          "sim_key_set",
+          "judge_key_set",
+          "receiver_token_set",
+          "untrusted_senders_week"
+        ],
+        "title": "Connections",
+        "description": "`app_version` and `admin` are None when the app could not answer, with\nthe reason in `app_error`."
+      },
       "CostParts": {
         "properties": {
           "assistant": {
@@ -3463,16 +3556,16 @@
             "title": "Seen",
             "default": false
           },
+          "has_spans": {
+            "type": "boolean",
+            "title": "Has Spans",
+            "default": false
+          },
           "context": {
             "$ref": "#/components/schemas/FeedbackContext"
           },
           "diagnostics": {
             "$ref": "#/components/schemas/FeedbackDiagnostics"
-          },
-          "has_spans": {
-            "type": "boolean",
-            "title": "Has Spans",
-            "default": false
           },
           "image_urls": {
             "items": {
@@ -3494,7 +3587,7 @@
           "diagnostics"
         ],
         "title": "FeedbackDetail",
-        "description": "A full report; `has_spans` says whether the session link resolves."
+        "description": "A full report."
       },
       "FeedbackDiagnostics": {
         "properties": {
@@ -3609,6 +3702,11 @@
           "seen": {
             "type": "boolean",
             "title": "Seen",
+            "default": false
+          },
+          "has_spans": {
+            "type": "boolean",
+            "title": "Has Spans",
             "default": false
           }
         },
@@ -3740,6 +3838,70 @@
         },
         "type": "object",
         "title": "HTTPValidationError"
+      },
+      "LastAA": {
+        "properties": {
+          "batch": {
+            "type": "string",
+            "title": "Batch"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "rate_a": {
+            "type": "number",
+            "title": "Rate A"
+          },
+          "rate_b": {
+            "type": "number",
+            "title": "Rate B"
+          },
+          "diff": {
+            "type": "number",
+            "title": "Diff"
+          },
+          "interval": {
+            "anyOf": [
+              {
+                "prefixItems": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "number"
+                  }
+                ],
+                "type": "array",
+                "maxItems": 2,
+                "minItems": 2
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Interval"
+          }
+        },
+        "type": "object",
+        "required": [
+          "batch",
+          "finished_at",
+          "rate_a",
+          "rate_b",
+          "diff",
+          "interval"
+        ],
+        "title": "LastAA",
+        "description": "The newest finished A/A batch's split, shown beside the gate."
       },
       "MapLayer": {
         "properties": {
@@ -4841,11 +5003,21 @@
             },
             "type": "object",
             "title": "Price Roles"
+          },
+          "last_aa": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LastAA"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "type": "object",
         "title": "SettingsOut",
-        "description": "`Settings` as the console reads it, with the roles each priced model plays."
+        "description": "`Settings` as the console reads it, with the roles each priced model plays\nand the last A/A result."
       },
       "SimReplyRequest": {
         "properties": {
@@ -4879,6 +5051,34 @@
           "last_span_at"
         ],
         "title": "SourceHealth"
+      },
+      "SourceTelemetry": {
+        "properties": {
+          "source": {
+            "type": "string",
+            "title": "Source"
+          },
+          "level": {
+            "type": "string",
+            "enum": [
+              "content",
+              "metadata"
+            ],
+            "title": "Level"
+          },
+          "last_seen": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Last Seen"
+          }
+        },
+        "type": "object",
+        "required": [
+          "source",
+          "level",
+          "last_seen"
+        ],
+        "title": "SourceTelemetry"
       },
       "SpanDetail": {
         "properties": {

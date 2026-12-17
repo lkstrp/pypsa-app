@@ -8,8 +8,8 @@ from typing import TYPE_CHECKING
 from pypsa_app.backend.observability.health import Check, unconfined
 from pypsa_app.backend.settings import ENV_PREFIX
 from pypsa_app.backend.workdir.paths import pixi_store_dir
-from runner.calls.budget import TurnBudget
-from runner.local import LocalExec, subprocess_env
+from runner import LocalExec, subprocess_env
+from runner.calls import TurnBudget
 from runner.pixi import PixiLayout
 
 if TYPE_CHECKING:

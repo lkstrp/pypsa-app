@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, Literal
 
-from runner.events import (
+from runner._events import (
     SCHEMA_VERSION,
     Benchmark,
     Error,
@@ -18,7 +18,7 @@ from runner.events import (
 )
 
 if TYPE_CHECKING:
-    from runner.events import RunEvent
+    from runner._events import RunEvent
 
 TS = datetime(2025, 1, 1, 10, 0, tzinfo=UTC)
 

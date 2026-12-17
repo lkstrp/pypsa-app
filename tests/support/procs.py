@@ -12,7 +12,7 @@ import os
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from runner import control
+from runner import _control as control
 from tests.support.waiting import wait_for
 
 if TYPE_CHECKING:

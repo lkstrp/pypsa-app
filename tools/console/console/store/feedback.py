@@ -37,14 +37,15 @@ class FeedbackRow(BaseModel):
     session_id: str | None = None
     image_count: int = 0
     seen: bool = False
+    # Whether the session has spans to link to, filled in by the route.
+    has_spans: bool = False
 
 
 class FeedbackDetail(FeedbackRow):
-    """A full report; `has_spans` says whether the session link resolves."""
+    """A full report."""
 
     context: FeedbackContext
     diagnostics: FeedbackDiagnostics
-    has_spans: bool = False
     image_urls: list[str] = Field(default_factory=list)
 
 
@@ -164,6 +165,16 @@ class FeedbackStore:
                 params,
             ).fetchall()
         return [FeedbackRow(**_summary(raw)) for raw in raws]
+
+    def untrusted_senders_since(self, cutoff: datetime) -> int:
+        """Distinct sources of untrusted reports received at or after `cutoff`."""
+        with self._lock:
+            raw = self._conn.execute(
+                "SELECT COUNT(DISTINCT service_name) FROM feedback "
+                "WHERE trusted = 0 AND received_at >= ?",
+                (cutoff.isoformat(),),
+            ).fetchone()
+        return int(raw[0])
 
     def _raw(self, feedback_id: str) -> sqlite3.Row | None:
         with self._lock:

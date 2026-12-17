@@ -69,7 +69,7 @@ from pypsa_app.backend.workdir.tree import (
     resolve_workdir_file,
     walk_visible,
 )
-from runner.plugin.pypsa_app_snapshot.walk import load_state
+from runner.plugin.pypsa_app_snapshot import load_state
 
 if TYPE_CHECKING:
     import os

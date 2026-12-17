@@ -3,14 +3,15 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from typing import TYPE_CHECKING
 
 from fastapi import APIRouter, HTTPException, Request, Response
 from fastapi.responses import PlainTextResponse
 
 from console.api.branch_view import branch_view
 from console.api.cron import next_fire, parse_cron
-from console.api.results_routes import manifest_of, record_of
-from console.api.schedules import SettingsOut, price_roles
+from console.api.results_routes import _numbers, _rows, manifest_of, record_of
+from console.api.schedules import LastAA, SettingsOut, price_roles
 from console.api.schemas import BatchBranches, BatchRow, batch_row
 from console.evals.digest import build as build_digest
 from console.evals.gate import regression_gate
@@ -25,6 +26,10 @@ from console.store.schedules import (  # noqa: TC001 - FastAPI reads annotations
     ScheduleIn,
     Settings,
 )
+
+if TYPE_CHECKING:
+    from console.evals.digest import AASplit
+    from console.store.batches import BatchRecord
 
 _NOT_FOUND = 404
 _CONFLICT = 409
@@ -122,10 +127,38 @@ async def cancel_batch(request: Request, batch: str) -> BatchRow:
     return batch_row(request.app.state.batches.batch_row(batch))
 
 
+def _last_aa(request: Request) -> LastAA | None:
+    """Return the newest finished A/A batch with a split.
+
+    One without a counted trial in both halves is skipped.
+    """
+    for record in request.app.state.batches.finished_aa():
+        # Read through the batch-numbers cache: a finished batch never changes.
+        split = _numbers(request, record, _rows(request, record)).aa
+        if split is not None:
+            return _to_last_aa(record, split)
+    return None
+
+
+def _to_last_aa(record: BatchRecord, split: AASplit) -> LastAA:
+    return LastAA(
+        batch=record.batch,
+        finished_at=record.finished_at,
+        rate_a=split.rate_a,
+        rate_b=split.rate_b,
+        diff=split.diff,
+        interval=split.interval,
+    )
+
+
 def _settings_out(request: Request) -> SettingsOut:
     config = request.app.state.config
     settings = request.app.state.schedules.settings(config.priced_models())
-    return SettingsOut(**settings.model_dump(), price_roles=price_roles(config))
+    return SettingsOut(
+        **settings.model_dump(),
+        price_roles=price_roles(config),
+        last_aa=_last_aa(request),
+    )
 
 
 @router.get("/api/settings")

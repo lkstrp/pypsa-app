@@ -29,7 +29,7 @@ if TYPE_CHECKING:
     from sqlalchemy.orm import Session
 
     from pypsa_app.worker.timing import Timing
-    from runner.models import JobStatusResponse
+    from runner._models import JobStatusResponse
 
 WORKFLOW_URL = "https://example.invalid/workflow.git"
 

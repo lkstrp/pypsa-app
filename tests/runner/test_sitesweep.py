@@ -14,18 +14,8 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from runner import sitesweep
-from runner.calls.locks import LEASES
-from runner.contentstore import DirectoryStore
-from runner.envstore import EnvStore
-from runner.plugin.pypsa_app_snapshot import guest_stat
-from runner.plugin.pypsa_app_snapshot.guest_stat import GuestStat, guest_symlink_target
-from runner.plugin.pypsa_app_snapshot.uses import (
-    TOUCH_INTERVAL_S,
-    touch_use,
-    use_record,
-)
-from runner.sitesweep import (
+from runner import _sitesweep as sitesweep
+from runner._sitesweep import (
     control_dirs,
     has_live_run,
     has_undelivered_proposal,
@@ -33,6 +23,16 @@ from runner.sitesweep import (
     prune_envs,
     prune_workdirs,
     sweep,
+)
+from runner.calls._envstore import EnvStore
+from runner.calls._locks import LEASES
+from runner.contentstore import DirectoryStore
+from runner.plugin.pypsa_app_snapshot import _guest_stat as guest_stat
+from runner.plugin.pypsa_app_snapshot._guest_stat import GuestStat, guest_symlink_target
+from runner.plugin.pypsa_app_snapshot._uses import (
+    TOUCH_INTERVAL_S,
+    touch_use,
+    use_record,
 )
 from tests.support import sweep as sweep_support
 from tests.support.waiting import fs_clock_past
@@ -423,7 +423,7 @@ def test_failed_env_removal_leaves_no_ready_file(tmp_path, monkeypatch):
     def boom(*_a, **_k):
         raise OSError("nope")
 
-    monkeypatch.setattr("runner.sitesweep.shutil.rmtree", boom)
+    monkeypatch.setattr("runner._sitesweep.shutil.rmtree", boom)
 
     assert prune_envs(envs, set(), 30, NOW) == []
     assert not (envs / idle / "ready").exists()
@@ -572,8 +572,8 @@ def test_prune_workdirs_cap_drops_lru_not_live(tmp_path):
 
 
 def test_fetch_blob_and_place_record_a_use(tmp_path):
-    from runner.plugin.pypsa_app_snapshot.client import FileRow
-    from runner.plugin.pypsa_app_snapshot.materialise import _place, fetch_blob
+    from runner.plugin.pypsa_app_snapshot._client import FileRow
+    from runner.plugin.pypsa_app_snapshot._materialise import _place, fetch_blob
 
     data = b"blob"
     d = hashlib.sha256(data).hexdigest()

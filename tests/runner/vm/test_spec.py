@@ -1,4 +1,4 @@
-"""Unit tests for `runner.vm.spec.vm_spec`, the one sizing table."""
+"""Unit tests for `runner._vm.spec.vm_spec`, the one sizing table."""
 
 from __future__ import annotations
 
@@ -7,15 +7,15 @@ from typing import TYPE_CHECKING
 import pytest
 from microsandbox import Action, DestGroup, Destination, Network
 
-from runner.models import vm_headroom_mib
-from runner.vm.mounts import guest_env, run_env, tool_env
-from runner.vm.spec import public_network, vm_spec
+from runner._models import vm_headroom_mib
+from runner._vm.mounts import guest_env, run_env, tool_env
+from runner._vm.spec import public_network, vm_spec
 from tests.support.fakes.sdk import fake_prepared_image
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from runner.exechost.settings import VmSettings
+    from runner._vm import VmSettings
 
 PUBLIC = public_network()
 
@@ -94,8 +94,8 @@ def test_run_memory_resolves_from_max_vms_when_unset(
     vm_settings: Callable[..., VmSettings],
     max_vms: int,
 ) -> None:
-    monkeypatch.setattr("runner.exechost.settings.host_memory_mib", lambda: 65536)
-    monkeypatch.setattr("runner.exechost.settings.host_cpu_count", lambda: 8)
+    monkeypatch.setattr("runner._vm.settings.host_memory_mib", lambda: 65536)
+    monkeypatch.setattr("runner._vm.settings.host_cpu_count", lambda: 8)
     settings = vm_settings(run_cpus=None, run_memory_mib=None)
 
     spec = vm_spec(settings, "run", fake_prepared_image(), max_vms=max_vms)

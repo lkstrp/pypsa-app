@@ -1,17 +1,34 @@
-"""`runner.errors` is a leaf: importing it loads no other runner module."""
+"""`runner._errors` is a leaf: its source imports nothing from `runner`."""
 
-import json
-import subprocess
-import sys
+import ast
+from pathlib import Path
+
+import runner._errors
+
+
+def _runner_imports(source: str) -> list[str]:
+    found = []
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Import):
+            names = [alias.name for alias in node.names]
+        elif isinstance(node, ast.ImportFrom):
+            names = [node.module or ""] if node.level == 0 else ["." * node.level]
+        else:
+            continue
+        found += [n for n in names if n.startswith(".") or n.split(".")[0] == "runner"]
+    return found
 
 
 def test_errors_imports_nothing_from_runner() -> None:
-    code = (
-        "import json, sys, runner.errors;"
-        "print(json.dumps(sorted(m for m in sys.modules"
-        " if m == 'runner' or m.startswith('runner.'))))"
-    )
-    out = subprocess.run(
-        [sys.executable, "-c", code], capture_output=True, text=True, check=True
-    )
-    assert json.loads(out.stdout) == ["runner", "runner.errors"]
+    source = Path(runner._errors.__file__).read_text()
+    assert _runner_imports(source) == []
+
+
+def test_runner_imports_catches_runner_import() -> None:
+    assert _runner_imports(
+        "from runner._models import X\nimport runner\nfrom . import y"
+    ) == [
+        "runner._models",
+        "runner",
+        ".",
+    ]

@@ -20,7 +20,7 @@ if TYPE_CHECKING:
     from pypsa_app.backend.jobs.inloop import InLoopRunner
     from pypsa_app.backend.services.assistant.session_log import SessionLog
     from pypsa_app.backend.settings import JobKind
-    from runner.calls.runtime import CallSurface
+    from runner.calls._runtime import CallSurface
 
 CLAIM_INTERVAL = 0.05
 INLOOP_HEARTBEAT = 0.1

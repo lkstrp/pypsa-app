@@ -4,7 +4,7 @@ import posixpath
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from runner.calls.policy import MountPolicy
+from runner.calls import MountPolicy
 
 
 class ExecConfig(BaseModel):

@@ -7,24 +7,25 @@ from typing import Any
 import httpx
 from pydantic import ValidationError
 
-from runner.calls.call import Call, ExecResult
-from runner.control import Stream
-from runner.envstore import EnvRef
-from runner.errors import RuntimeUnavailableError, TransportError
-from runner.exechost.wire import (
-    RUNTIME_HEADER,
-    STREAM_NO_RESULT,
-    EnsureEnvRequest,
-    ErrorBody,
-    exception_for,
-)
-from runner.models import (
+from runner._control import Stream
+from runner._errors import RuntimeUnavailableError, TransportError
+from runner._models import (
     HealthResponse,
     JobCreate,
     JobStatusResponse,
     TailResponse,
     UsageSample,
 )
+from runner.calls import Call, EnvRef, ExecResult
+from runner.exechost._wire import (
+    RUNTIME_HEADER,
+    STREAM_NO_RESULT,
+    EnsureEnvRequest,
+    ErrorBody,
+    exception_for,
+)
+
+__all__ = ["ExecHostClient"]
 
 # Job-surface calls answer at once; a stalled host must not wedge their callers.
 _JOB_TIMEOUT = httpx.Timeout(10.0, read=30.0)

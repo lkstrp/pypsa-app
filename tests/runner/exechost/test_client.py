@@ -10,12 +10,10 @@ from typing import TYPE_CHECKING, Any
 import httpx
 import pytest
 
-from runner import control
-from runner.backend import ShellBackend
-from runner.calls.call import Call, ExecResult
-from runner.calls.runtime import ProcessRuntime
-from runner.config import RunnerConfig
-from runner.errors import (
+from runner import _control as control
+from runner._backend import ShellBackend
+from runner._config import RunnerConfig
+from runner._errors import (
     EnvInstallError,
     JobNotFoundError,
     RunnerBusyError,
@@ -24,10 +22,12 @@ from runner.errors import (
     VmBusyError,
     WorkdirBusyError,
 )
-from runner.exechost.app import create_app
+from runner._models import JobCreate, UsageSample
+from runner._transport import CommandResult
+from runner.calls._call import Call, ExecResult
+from runner.calls._runtime import ProcessRuntime
+from runner.exechost._app import create_app
 from runner.exechost.client import ExecHostClient
-from runner.models import JobCreate, UsageSample
-from runner.transport import CommandResult
 from tests.runner.exechost.helpers import (
     SECRET,
     backend,
@@ -43,8 +43,8 @@ from tests.support.fakes.transport import FakeTransport, make_vm_health
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, AsyncIterator
 
-    from runner.calls.executor import Executor
-    from runner.protocols import JobSurface
+    from runner._protocols import JobSurface
+    from runner.calls._executor import Executor
 
 
 def _git_ready(transport: FakeTransport) -> None:

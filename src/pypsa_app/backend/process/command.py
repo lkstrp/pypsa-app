@@ -20,7 +20,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from pypsa_app.backend.errors import UnavailableError, UnprocessableError
-from runner.git import hardened_env
+from runner import hardened_env
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence

@@ -18,8 +18,8 @@ from pypsa_app.backend.observability.health import (
     unhealthy,
 )
 from pypsa_app.backend.settings import RunsSettings, Settings, current
+from runner import HealthResponse
 from runner.exechost.client import ExecHostClient
-from runner.models import HealthResponse
 
 logger = logging.getLogger(__name__)
 

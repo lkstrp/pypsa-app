@@ -7,7 +7,7 @@ import typing
 
 import pytest
 
-from runner.events import (
+from runner._events import (
     Benchmark,
     Error,
     JobError,
@@ -116,7 +116,7 @@ class TestParseEvents:
     )
     def test_invalid_line_warns_with_its_number_and_is_skipped(self, caplog, line):
         text = f"{serialize(progress(1, 2))}\n{line}\n{serialize(progress(2, 2))}\n"
-        with caplog.at_level(logging.WARNING, logger="runner.events"):
+        with caplog.at_level(logging.WARNING, logger="runner._events"):
             events = parse_events(text)
         assert events == [progress(1, 2), progress(2, 2)]
         assert "Skipping invalid event on line 2" in caplog.text

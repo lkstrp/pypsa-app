@@ -42,7 +42,7 @@ from pypsa_app.backend.services.assistant.turn_sink import (
     TurnSignal,
 )
 from pypsa_app.backend.settings import settings
-from runner.calls.runtime import CallSurface
+from runner.calls import CallSurface
 
 logger = logging.getLogger(__name__)
 

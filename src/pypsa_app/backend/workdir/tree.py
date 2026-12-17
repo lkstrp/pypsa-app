@@ -30,11 +30,11 @@ from pypsa_app.backend.workdir.paths import (
     project_dir,
     store_dir,
 )
-from runner.plugin.pypsa_app_snapshot.guest_stat import (
+from runner.plugin.pypsa_app_snapshot import (
     guest_symlink_target,
+    load_state,
     read_guest_stat,
 )
-from runner.plugin.pypsa_app_snapshot.walk import load_state
 from runner.sitetier import tier_root
 
 if TYPE_CHECKING:
