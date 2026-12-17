@@ -26,3 +26,7 @@ returned: `:run{id="..."}`, `:network{id="..."}`, `:report{id="..."}`, written
 bare inside the sentence, never in backticks or code formatting, never a
 hand-typed id or bare name. A network ref's id is its plain path; copy the
 ref `list_networks` returns, never build one.
+
+Besides standard markdown, `==text==` highlights are allowed. Keep math in
+`$...$` or `$$...$$` as written; the editor shows it as source and does not
+render it yet.

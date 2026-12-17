@@ -20,8 +20,50 @@ describe("opaque block", () => {
     ["a div block", "<div>\nhello\n</div>"],
     ["a script block", "<script>window.__pwned = true</script>"],
     ["a block between prose", "Before.\n\n<!-- note -->\n\nAfter."],
+    ["a display math block", "$$\nx_i\n$$"],
+    [
+      "a multi-line aligned display math block",
+      "$$\n\\begin{aligned}\na_i &= b_j \\\\\nc &= \\frac{x_1}{y_2}\n\\end{aligned}\n$$",
+    ],
+    ["a display math block between prose", "Before.\n\n$$\nx_i\n$$\n\nAfter."],
   ])("round trips %s byte-identical", (_label, md) => {
     expect(roundtrip(md)).toBe(md)
+  })
+
+  it("types display math blocks as opaqueBlock", () => {
+    for (const md of ["$$\nx_i\n$$", "Before.\n\n$$\nx_i\n$$\n\nAfter."]) {
+      const editor = newReportEditor({ content: md, editable: true })
+      const types = editor.getJSON().content?.map((n) => n.type)
+      expect(types).toContain(OPAQUE_NAME)
+      editor.destroy()
+    }
+  })
+
+  it("lets a $$ block interrupt a paragraph", () => {
+    const editor = newReportEditor({ content: "Before.\n$$\nx_i\n$$", editable: true })
+    expect(editor.getJSON().content?.map((n) => n.type)).toEqual(["paragraph", OPAQUE_NAME])
+    editor.destroy()
+  })
+
+  it("does not claim an unclosed $$ line", () => {
+    const md = "$$\nx_i\n\nA later paragraph.\n\n- item"
+    const editor = newReportEditor({ content: md, editable: true })
+    const types = editor.getJSON().content?.map((n) => n.type)
+    expect(types).not.toContain(OPAQUE_NAME)
+    expect(types).toContain("bulletList")
+    editor.destroy()
+  })
+
+  it("does not run a $$ block across a blank line to a later $$", () => {
+    const md = "$$\nx_i\n\nSome text.\n\n$$\ny\n$$"
+    const editor = newReportEditor({ content: md, editable: true })
+    const blocks = editor.getJSON().content ?? []
+    editor.destroy()
+    const raws = blocks.filter((n) => n.type === OPAQUE_NAME).map((n) => n.attrs?.raw)
+    expect(raws).toEqual(["$$\ny\n$$"])
+    expect(
+      blocks.some((n) => n.type === "paragraph" && JSON.stringify(n).includes("Some text.")),
+    ).toBe(true)
   })
 
   it("types the blocks as opaqueBlock and renders no script element", () => {

@@ -8,6 +8,9 @@ import { OpaqueBlockView } from "../OpaqueBlockView"
 
 export const OPAQUE_NAME = "opaqueBlock"
 
+/** A `$$` line, a body with no blank line, and the next `$$` line. An unclosed `$$` does not match. */
+const DISPLAY_MATH = /^\$\$[ \t]*\n(?:(?!\n[ \t]*\n)[\s\S])*?\n\$\$[ \t]*(?:\n|$)/
+
 const HTML_COMMENT = /^<!--[\s\S]*?-->[ \t]*(?:\n|$)/
 
 /** The opaque token for source `raw`, trailing newlines kept off the node's `raw` attr. */
@@ -20,13 +23,19 @@ export const opaqueBlockTokenizer: MarkdownTokenizer = {
   level: "block",
 
   start(src: string) {
-    const match = /^(?:::[A-Za-z]|<)/m.exec(src.slice(1))
-    return match ? match.index + 1 : -1
+    // marked already passes `src.slice(1)`, so a line start is a `<` after a newline.
+    const match = /(?<=\n)(?:::[A-Za-z]|<|\$\$)/.exec(src)
+    return match ? match.index : -1
   },
 
   tokenize(src: string): MarkdownToken | undefined {
     const leaf = LEAF_LINE.exec(src)
     if (leaf) return leaf[1] === "chart" ? undefined : opaqueToken(leaf[0])
+
+    if (src.startsWith("$$")) {
+      const math = DISPLAY_MATH.exec(src)
+      return math ? opaqueToken(math[0]) : undefined
+    }
 
     if (!src.startsWith("<")) return undefined
     const comment = HTML_COMMENT.exec(src)

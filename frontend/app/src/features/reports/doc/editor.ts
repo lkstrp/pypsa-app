@@ -7,6 +7,7 @@
 import { Editor } from "@tiptap/core"
 import type { AtPickerOptions } from "../at-items"
 import { reportExtensions } from "./extensions"
+import { serializeForSave } from "./save-prep"
 
 export function newReportEditor(opts: {
   content: string
@@ -76,5 +77,6 @@ export function editorMarkdown(editor: Editor): string {
   // gap around it by one blank line per save. Collapsing runs of 3+ newlines outside fenced
   // code keeps a save idempotent, and trim drops the stray blank line the serializer leaves
   // at the document's own start/end.
-  return collapseBlankLines(editor.getMarkdown()).trim()
+  const markdown = serializeForSave(editor.getJSON(), (doc) => editor.markdown!.serialize(doc))
+  return collapseBlankLines(markdown).trim()
 }
