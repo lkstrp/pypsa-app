@@ -65,7 +65,7 @@ def _run(db: Session, status: RunStatus, **fields: object) -> Run:
 
 
 def _set_attempts(db: Session, kind: str, ref_id: uuid.UUID, attempts: int) -> None:
-    job = queue.open_job(db, kind, ref_id)  # type: ignore[arg-type]
+    job = queue.open_job(db, kind, ref_id)
     assert job is not None
     job.attempts = attempts
     db.commit()

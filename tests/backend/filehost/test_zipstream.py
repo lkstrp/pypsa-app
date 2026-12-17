@@ -55,7 +55,7 @@ class FakeCache:
 @pytest.fixture
 def cache() -> FakeCache:
     fake = FakeCache()
-    cache_module.service.install(fake)  # type: ignore[arg-type]
+    cache_module.service.install(fake)
     return fake
 
 
@@ -229,7 +229,7 @@ def test_the_crc_is_cached_by_digest(
 
 def test_an_unregistered_source_type_fails_loudly() -> None:
     with pytest.raises(NotImplementedError):
-        sources.open_source(object())  # type: ignore[arg-type]
+        sources.open_source(object())
 
 
 def test_a_stream_is_closed_in_a_worker_thread_even_when_abandoned() -> None:
@@ -255,7 +255,7 @@ def test_a_stream_is_closed_in_a_worker_thread_even_when_abandoned() -> None:
             closed_in.append(threading.current_thread())
 
     async def run() -> None:
-        stream = _stream(pieces(), Fake())  # type: ignore[arg-type]
+        stream = _stream(pieces(), Fake())
         assert await anext(stream) == b"a"
         await stream.aclose()
 

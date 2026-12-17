@@ -14,7 +14,7 @@ import contextlib
 import logging
 import shlex
 import tempfile
-from collections.abc import AsyncGenerator, AsyncIterator
+from collections.abc import AsyncGenerator
 from dataclasses import dataclass
 from pathlib import Path
 from uuid import uuid4
@@ -151,7 +151,7 @@ class MicroVMExecutor:
         timeout: int,  # noqa: ASYNC109 asyncio, not trio/anyio
         name: str,
         stdin: str | None,
-    ) -> AsyncIterator[tuple[Vm, _VmSpan]]:
+    ) -> AsyncGenerator[tuple[Vm, _VmSpan]]:
         """Boot the call's VM and destroy it on exit, a boot failure being a
         `VmStartError`.
 

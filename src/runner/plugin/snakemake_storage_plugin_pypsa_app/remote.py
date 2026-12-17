@@ -161,8 +161,8 @@ class StoreClient:
                 or (isinstance(data, io.BufferedIOBase) and start is None)
             ):
                 break
-            if start is not None:
-                data.seek(start)  # type: ignore[union-attr]
+            if start is not None and isinstance(data, io.BufferedIOBase):
+                data.seek(start)
             time.sleep(_retry_after(hdrs))
         if status == HTTPStatus.UNPROCESSABLE_ENTITY and status not in expected:
             msg = f"{method} {url}: refused with status {status}"

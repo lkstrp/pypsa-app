@@ -39,5 +39,5 @@ def test_scale_for(row: dict[str, Any]) -> None:
 def test_numpy_scalars_format_like_floats() -> None:
     import numpy as np
 
-    assert format_number(np.float64(1.5)) == "1.5"  # type: ignore[arg-type]
-    assert format_quantity(np.float64(1234.5), "MW") == format_quantity(1234.5, "MW")  # type: ignore[arg-type]
+    assert format_number(np.float64(1.5)) == "1.5"
+    assert format_quantity(np.float64(1234.5), "MW") == format_quantity(1234.5, "MW")

@@ -513,7 +513,7 @@ async def test_finish_settles_the_row_and_its_job_in_one_commit(
             seen.append((turn.row(engine_db).status, turn.job_done(engine_db)))
         return await real_append(session_id, frames)
 
-    log.append = _append  # type: ignore[method-assign]
+    log.append = _append
 
     assert await sink.finish("complete") is True
 

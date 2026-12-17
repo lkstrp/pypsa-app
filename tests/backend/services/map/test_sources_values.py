@@ -465,7 +465,7 @@ def _values(record_path: Path, target: str, source: str) -> Any:
     return network_source_values(
         record_path,
         None,
-        target,  # type: ignore[arg-type]
+        target,
         source,
         step=None,
         start=None,

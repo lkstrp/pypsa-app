@@ -145,7 +145,7 @@ def _worker(
         _PASSES[worker] += 1
         await real_sleep()
 
-    worker._sleep = counted  # type: ignore[method-assign]
+    worker._sleep = counted
     return worker
 
 
@@ -324,7 +324,7 @@ class FakeRunner:
             self.cancelled += 1
             raise
         with new_session() as db:
-            queue.mark_done(db, job.kind, job.ref_id)  # type: ignore[arg-type]
+            queue.mark_done(db, job.kind, job.ref_id)
             db.commit()
 
 

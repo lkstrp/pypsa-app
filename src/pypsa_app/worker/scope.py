@@ -1,7 +1,7 @@
 """The scope every job entry point runs inside."""
 
 import uuid
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager
 
 from pypsa_app.backend.observability.bootstrap import bootstrap
@@ -10,7 +10,7 @@ from pypsa_app.backend.settings import settings
 
 
 @contextmanager
-def job_scope(*, run_id: uuid.UUID | str | None = None) -> Iterator[None]:
+def job_scope(*, run_id: uuid.UUID | str | None = None) -> Generator[None]:
     """Bind the correlation ids and bootstrap the process for one job, each job running
     in a fresh subprocess.
     """

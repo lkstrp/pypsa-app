@@ -26,7 +26,7 @@ from runner._sitesweep import (
 from runner.pixi import lock_hash
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncIterator
+    from collections.abc import AsyncGenerator
 
     from runner._config import RunnerConfig
     from runner.exechost._settings import ExecHostSettings
@@ -186,7 +186,7 @@ async def sweep_loop(
 @contextlib.asynccontextmanager
 async def running_sweep(
     settings: ExecHostSettings, config: RunnerConfig
-) -> AsyncIterator[None]:
+) -> AsyncGenerator[None]:
     """Run `sweep_loop` for the body's duration."""
     task = asyncio.create_task(sweep_loop(settings, config))
     try:

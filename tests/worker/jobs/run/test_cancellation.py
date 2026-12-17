@@ -285,7 +285,7 @@ class _SettlesDuringCreate(FakeComputeBackend):
         self._run_id = run_id
 
     async def create(self, job_id: str, spec: object) -> tuple[JobStatusResponse, bool]:
-        result = await super().create(job_id, spec)  # type: ignore[arg-type]
+        result = await super().create(job_id, spec)
         with new_session() as other:
             row = other.get(Run, self._run_id)
             row.status = RunStatus.CANCELLED

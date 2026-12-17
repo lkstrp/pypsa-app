@@ -11,6 +11,7 @@ import hashlib
 import json
 import logging
 import math
+import os
 import posixpath
 import re
 import shlex
@@ -749,7 +750,7 @@ class SlurmSshTransport(Transport):
                 )
             finally:
                 await asyncio.to_thread(
-                    _install_verified, Path(staging), hub_tier, digests
+                    _install_verified, Path(os.fsdecode(staging)), hub_tier, digests
                 )
         finally:
             await asyncio.to_thread(listing.unlink, missing_ok=True)
@@ -779,7 +780,7 @@ class SlurmSshTransport(Transport):
         )
         answer = state.stdout.strip()
         if answer in ("none", "delivered"):
-            return answer  # type: ignore[return-value]
+            return answer
         if answer == "read":
             return await self._pull_proposal(workdir, proposal)
         await self._session.run(f"bash {script}", check=False, timeout=_DELIVER_TIMEOUT)

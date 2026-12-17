@@ -96,7 +96,7 @@ def test_an_unreadable_run_registry_fails_the_folder_check() -> None:
 
     verdict = check_reference(
         None, runs=Broken(), workflow_sha=None, in_project=bool, run_dir="mine/"
-    )  # type: ignore[arg-type]
+    )
     assert fail_codes(verdict) == ["run-registry-unreadable"]
 
 

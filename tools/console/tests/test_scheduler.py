@@ -28,7 +28,7 @@ def schedule(**kw: object) -> Schedule:
         "created_at": "2026-03-01T00:00:00+00:00",
         "updated_at": "2026-03-01T00:00:00+00:00",
     }
-    return Schedule(**{**base, **kw})  # type: ignore[arg-type]
+    return Schedule(**{**base, **kw})
 
 
 def test_nightly_that_ran_yesterday_is_due_after_two() -> None:
@@ -77,7 +77,7 @@ def manifest(**kw: object) -> BatchManifest:
         "sim_model": "s",
         "judge_model": "j",
     }
-    return BatchManifest(**{**base, **kw})  # type: ignore[arg-type]
+    return BatchManifest(**{**base, **kw})
 
 
 def test_unchanged_needs_all_four_fields_equal() -> None:

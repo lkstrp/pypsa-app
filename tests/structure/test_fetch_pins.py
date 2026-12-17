@@ -175,7 +175,7 @@ def test_token_travels_in_the_env_not_argv(
     real = subprocess.run
 
     def spy(cmd: list[str], **kw: object) -> subprocess.CompletedProcess[str]:
-        calls.append((cmd, dict(kw["env"])))  # type: ignore[arg-type]
+        calls.append((cmd, dict(kw["env"])))
         return real(cmd, **kw)
 
     monkeypatch.setattr(fetch_pins.subprocess, "run", spy)

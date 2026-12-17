@@ -227,7 +227,7 @@ def field_default(name: str, mode: str) -> Any:
 @cache
 def _adapter(name: str) -> TypeAdapter[Any]:
     info = FIELDS[name].info
-    return TypeAdapter(Annotated[info.annotation, info])
+    return TypeAdapter(Annotated[info.annotation, info])  # ty: ignore[invalid-type-form]
 
 
 def field_value_problem(name: str, value: Any) -> str | None:

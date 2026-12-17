@@ -4,7 +4,7 @@ A leaf module: it imports nothing from the app, so any layer may hold one.
 """
 
 from collections.abc import Callable
-from typing import Any
+from typing import Any, cast
 
 _holders: list["Holder[Any]"] = []
 
@@ -29,7 +29,7 @@ class Holder[T]:
         if not self._built:
             self._value = self._build()
             self._built = True
-        return self._value  # type: ignore[return-value]
+        return cast("T", self._value)
 
     def install(self, value: T) -> None:
         """Replace the held value."""
@@ -39,7 +39,7 @@ class Holder[T]:
     def reset(self) -> None:
         """Run ``on_reset`` on a built value, then forget it."""
         if self._built and self._on_reset is not None:
-            self._on_reset(self._value)  # type: ignore[arg-type]
+            self._on_reset(cast("T", self._value))
         self._value = None
         self._built = False
 
