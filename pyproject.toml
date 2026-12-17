@@ -164,9 +164,8 @@ exclude-newer = "3 days"
 # microsandbox 0.7.11 (uploaded 2026-10-24T23:30Z) is newer than the 3-day
 # cutoff; drop this line after 2026-10-28.
 # datarecord 0.1.0a4 is newer than the cutoff, drop its entry after 2026-12-18.
-exclude-newer-package = { microsandbox = "2026-10-25T00:00:00Z", datarecord = "2026-12-15T00:00:00Z" }
 # ty 1.5.0 is newer than the 3-day cutoff, drop the ty entry after 2026-12-20.
-exclude-newer-package = { microsandbox = "2026-10-25T00:00:00Z", ty = "2026-12-17T10:21:00Z" }
+exclude-newer-package = { microsandbox = "2026-10-25T00:00:00Z", datarecord = "2026-12-15T00:00:00Z", ty = "2026-12-17T10:21:00Z" }
 
 [tool.check-wheel-contents]
 # W002: the general and model card trees repeat file names on purpose.
