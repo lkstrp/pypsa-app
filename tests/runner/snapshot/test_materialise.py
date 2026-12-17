@@ -22,15 +22,15 @@ from runner.plugin.pypsa_app_snapshot import (
     Snapshot,
     StoreError,
     fetch_blob,
-    gitbundle,
     materialise,
     publish,
     walk,
 )
-from runner.plugin.pypsa_app_snapshot.materialise import _adopt, _place_entries
-from runner.plugin.pypsa_app_snapshot.publish import Producer
-from runner.plugin.pypsa_app_snapshot.uses import touch_use, use_record
-from runner.plugin.pypsa_app_snapshot.walk import (
+from runner.plugin.pypsa_app_snapshot import _gitbundle as gitbundle
+from runner.plugin.pypsa_app_snapshot._materialise import _adopt, _place_entries
+from runner.plugin.pypsa_app_snapshot._publish import Producer
+from runner.plugin.pypsa_app_snapshot._uses import touch_use, use_record
+from runner.plugin.pypsa_app_snapshot._walk import (
     hash_file,
     load_state,
     save_state,
@@ -371,7 +371,7 @@ def test_adoption_leaves_the_users_file_alone_and_the_blob_immutable(
     src = work / "results/net.nc"
     src.chmod(0o640)
     row = next(r for r in snap.files if r.path == "results/net.nc")
-    from runner.plugin.pypsa_app_snapshot.materialise import _adopt
+    from runner.plugin.pypsa_app_snapshot._materialise import _adopt
 
     assert _adopt(row, work, tier)
     assert stat.S_IMODE(src.stat().st_mode) == 0o640

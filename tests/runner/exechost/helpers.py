@@ -4,11 +4,11 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from runner.backend import ShellBackend
-from runner.calls.executor import LocalExecutor
-from runner.calls.locks import WorkdirLocks
-from runner.config import RunnerConfig
-from runner.envstore import EnvStore
+from runner._backend import ShellBackend
+from runner._config import RunnerConfig
+from runner.calls._envstore import EnvStore
+from runner.calls._executor import LocalExecutor
+from runner.calls._locks import WorkdirLocks
 from runner.pixi import PixiLayout
 from tests.support.fakes.exec_host import (
     DEFAULT_AUTH,
@@ -21,7 +21,7 @@ from tests.support.pixi import write_fake_pixi
 if TYPE_CHECKING:
     from pathlib import Path
 
-    from runner.exechost.settings import ExecHostSettings
+    from runner.exechost._settings import ExecHostSettings
 
 SECRET = DEFAULT_SECRET
 AUTH = DEFAULT_AUTH

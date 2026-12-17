@@ -14,7 +14,7 @@ from pypsa_app.backend.api.routes.projects import router as projects_router
 from pypsa_app.backend.api.routes.runs import router as runs_router
 from pypsa_app.backend.models import RunStatus
 from pypsa_app.backend.workdir.paths import project_dir
-from runner.plugin.pypsa_app_snapshot.walk import save_state
+from runner.plugin.pypsa_app_snapshot._walk import save_state
 from tests.support.file_links import add_snapshot, file_host_client, follow, get_link
 from tests.support.settings import settings_override
 from tests.support.users import (
@@ -72,7 +72,7 @@ def test_a_listing_carries_size_type_and_digests_without_hashing(
         raise AssertionError("a listing must not hash")
 
     monkeypatch.setattr(
-        sys.modules["runner.plugin.pypsa_app_snapshot.walk"], "hash_file", boom
+        sys.modules["runner.plugin.pypsa_app_snapshot._walk"], "hash_file", boom
     )
     monkeypatch.setattr("runner.contentstore.stream_digest", boom)
 

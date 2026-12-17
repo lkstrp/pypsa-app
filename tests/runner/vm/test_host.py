@@ -1,4 +1,4 @@
-"""Unit tests for `runner.vm.host`, over the fake SDK."""
+"""Unit tests for `runner._vm.host`, over the fake SDK."""
 
 from __future__ import annotations
 
@@ -19,9 +19,9 @@ from microsandbox import (
     SecurityProfile,
 )
 
-from runner.errors import RunnerBusyError, VmBusyError, VmHostError, VmImageError
-from runner.vm import host
-from runner.vm.host import (
+from runner._errors import RunnerBusyError, VmBusyError, VmHostError, VmImageError
+from runner._vm import host
+from runner._vm.host import (
     GUEST_LOADED_TAG,
     KERNEL_FLOOR,
     KIND_CALL,
@@ -36,14 +36,14 @@ from runner.vm.host import (
     kernel_version,
     kvm_available,
 )
-from runner.vm.image import PROBE_CPUS, PROBE_MEMORY_MIB
+from runner._vm.image import PROBE_CPUS, PROBE_MEMORY_MIB
 from tests.support.waiting import async_wait_for
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Callable
     from pathlib import Path
 
-    from runner.exechost.settings import VmSettings
+    from runner._vm import VmSettings
     from tests.support.fakes.sdk import FakeImage, FakeSandboxSDK
 
 
@@ -72,7 +72,7 @@ def test_kvm_unavailable_for_a_path_that_cannot_be_opened_read_write(
     def refuse(path: object, flags: int, *args: object) -> int:
         raise PermissionError(path)
 
-    monkeypatch.setattr("runner.vm.host.os.open", refuse)
+    monkeypatch.setattr("runner._vm.host.os.open", refuse)
 
     assert kvm_available(device) is False
 
@@ -107,7 +107,7 @@ def test_check_vm_host_raises_kernel_message_for_old_kernel(
     device.write_text("")
     device.chmod(stat.S_IRUSR | stat.S_IWUSR)
     monkeypatch.setattr(
-        "runner.vm.host.kernel_version", lambda: kernel_version("5.4.0")
+        "runner._vm.host.kernel_version", lambda: kernel_version("5.4.0")
     )
 
     with pytest.raises(VmHostError, match=r"^kernel 5\.4 is older than 5\.6$"):
@@ -118,7 +118,7 @@ def test_host_memory_mib_parses_mem_total_from_meminfo(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     fixture = "MemTotal:       65536000 kB\nMemFree:         1234000 kB\n"
-    monkeypatch.setattr("runner.vm.host._read_meminfo", lambda: fixture)
+    monkeypatch.setattr("runner._vm.host._read_meminfo", lambda: fixture)
 
     assert host_memory_mib() == 64000
 

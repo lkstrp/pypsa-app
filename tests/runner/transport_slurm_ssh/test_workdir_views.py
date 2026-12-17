@@ -11,7 +11,7 @@ import pytest
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from runner.transports.slurm_ssh import SlurmSshTransport
+    from runner._transports.slurm_ssh import SlurmSshTransport
 
 pytestmark = pytest.mark.skipif(
     shutil.which("rsync") is None, reason="rsync is not installed"

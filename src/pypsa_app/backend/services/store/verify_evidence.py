@@ -22,7 +22,7 @@ from pypsa_app.backend.workdir.tree import (
     is_lazy_link,
     resolve_workdir_file,
 )
-from runner.plugin.pypsa_app_snapshot.rules import link_destination, path_problem
+from runner.plugin.pypsa_app_snapshot import link_destination, path_problem
 
 Evidence = list[dict[str, Any]]
 # Links followed to resolve one verify path, as the snapshot walk bounds them.

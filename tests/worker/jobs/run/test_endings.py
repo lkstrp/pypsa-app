@@ -35,7 +35,7 @@ from pypsa_app.worker.jobs.run._outcome import (
     _Phase,
     _SettledElsewhereError,
 )
-from runner.models import JobStatusResponse
+from runner._models import JobStatusResponse
 
 SETTLE = _Ending.SETTLE
 SKIP_RELEASED = _Ending.SKIP_RELEASED

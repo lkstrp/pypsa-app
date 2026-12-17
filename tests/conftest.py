@@ -37,7 +37,7 @@ def _app_loaded() -> bool:
 
 def _kvm_skip_reason() -> str | None:
     """Why a `kvm`-marked test can't run here, or None when it can."""
-    from runner.vm.host import kvm_available
+    from runner._vm.host import kvm_available
 
     if not kvm_available():
         return "KVM device /dev/kvm is missing or not accessible"

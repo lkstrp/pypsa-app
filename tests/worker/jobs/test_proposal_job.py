@@ -298,7 +298,7 @@ def test_a_held_sync_defers_the_study_settlement_until_it_frees(world) -> None:
 
 def _pulled(db: Session, project: Project, *, mark_fails: bool = False):
     """A run whose cluster holds a one-file proposal, its blob in the hub tier."""
-    from runner.plugin.pypsa_app_snapshot.walk import tier_object
+    from runner.plugin.pypsa_app_snapshot._walk import tier_object
     from tests.support.fakes.compute import FakePullMirror
 
     data = b"1,2\n"

@@ -13,20 +13,20 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from runner.errors import (
+from runner._errors import (
     EnvBusyError,
     EnvInstallError,
     NoLockfileError,
     TransportError,
 )
-from runner.pixi import PIXI_VERSION, lock_hash, read_env
-from runner.transports import slurm_envs
-from runner.transports.slurm_envs import (
+from runner._transports import slurm_envs
+from runner._transports.slurm_envs import (
     REASON_PIXI_BOOTSTRAP_FAILED,
     RemoteEnvStore,
     install_srun_args,
 )
-from runner.transports.slurm_ssh import ProfileError, ProfileResources
+from runner._transports.slurm_ssh import ProfileError, ProfileResources
+from runner.pixi import PIXI_VERSION, lock_hash, read_env
 from tests.support.slurm_shim import write_slurm_profile
 from tests.support.waiting import async_wait_for
 
@@ -34,7 +34,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
-    from runner.transports.slurm_ssh import SlurmSshTransport
+    from runner._transports.slurm_ssh import SlurmSshTransport
     from tests.runner.transport_slurm_ssh.helpers import EnvRig
 
 pytestmark = pytest.mark.skipif(
@@ -231,7 +231,7 @@ async def test_ensure_env_waits_for_another_writers_ready(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     rig.place_pixi()
-    monkeypatch.setattr("runner.transports.slurm_envs.POLL_INTERVAL", 0.1)
+    monkeypatch.setattr("runner._transports.slurm_envs.POLL_INTERVAL", 0.1)
     lock = rig.remote_root / "envs" / f"{rig.hash}.lock"
     lock.mkdir(parents=True)
 
@@ -288,8 +288,8 @@ async def test_ensure_env_reclaims_a_lock_older_than_the_deadline(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     rig.place_pixi()
-    monkeypatch.setattr("runner.transports.slurm_envs.POLL_INTERVAL", 0.1)
-    monkeypatch.setattr("runner.transports.slurm_envs.DEADLINE_GRACE", 0)
+    monkeypatch.setattr("runner._transports.slurm_envs.POLL_INTERVAL", 0.1)
+    monkeypatch.setattr("runner._transports.slurm_envs.DEADLINE_GRACE", 0)
     lock = rig.remote_root / "envs" / f"{rig.hash}.lock"
     lock.mkdir(parents=True)
     os.utime(lock, (1, 1))
@@ -307,8 +307,8 @@ async def test_ensure_env_a_held_lock_past_the_deadline_raises(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     rig.place_pixi()
-    monkeypatch.setattr("runner.transports.slurm_envs.POLL_INTERVAL", 0.05)
-    monkeypatch.setattr("runner.transports.slurm_envs.DEADLINE_GRACE", 0.3)
+    monkeypatch.setattr("runner._transports.slurm_envs.POLL_INTERVAL", 0.05)
+    monkeypatch.setattr("runner._transports.slurm_envs.DEADLINE_GRACE", 0.3)
     (rig.remote_root / "envs" / f"{rig.hash}.lock").mkdir(parents=True)
     envs = make_envs(install_timeout=0)
 
@@ -521,8 +521,8 @@ async def test_ensure_env_stale_reclaim_is_one_atomic_command(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     rig.place_pixi()
-    monkeypatch.setattr("runner.transports.slurm_envs.POLL_INTERVAL", 0.1)
-    monkeypatch.setattr("runner.transports.slurm_envs.DEADLINE_GRACE", 0)
+    monkeypatch.setattr("runner._transports.slurm_envs.POLL_INTERVAL", 0.1)
+    monkeypatch.setattr("runner._transports.slurm_envs.DEADLINE_GRACE", 0)
     lock = rig.remote_root / "envs" / f"{rig.hash}.lock"
     lock.mkdir(parents=True)
     os.utime(lock, (1, 1))

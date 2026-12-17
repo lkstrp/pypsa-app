@@ -6,11 +6,11 @@ from pathlib import Path
 
 import pytest
 
-from runner.calls.budget import TurnBudget
-from runner.calls.call import Call, collect
-from runner.calls.policy import MountPolicy
-from runner.errors import ExecBudgetError, WorkdirReadonlyError
-from runner.local import DENIED_SUFFIXES, LocalExec, subprocess_env
+from runner._errors import ExecBudgetError, WorkdirReadonlyError
+from runner._local import DENIED_SUFFIXES, LocalExec, subprocess_env
+from runner.calls._budget import TurnBudget
+from runner.calls._call import Call, collect
+from runner.calls._policy import MountPolicy
 from tests.support.waiting import async_wait_for
 
 JOB_ID = "job-1"
@@ -155,7 +155,7 @@ class TestRun:
         _assert_filtered(_parse_env(text))
 
     async def test_max_duration_ends_the_run(self, tmp_path: Path) -> None:
-        from runner import control
+        from runner import _control as control
 
         workdir = tmp_path / "work"
         workdir.mkdir()

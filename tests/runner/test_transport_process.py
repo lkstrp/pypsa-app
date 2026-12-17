@@ -14,10 +14,10 @@ from pathlib import Path
 
 import pytest
 
-from runner import control
-from runner.errors import TransportError
-from runner.transports.local_files import LocalFiles
-from runner.transports.process import ProcessTransport
+from runner import _control as control
+from runner._errors import TransportError
+from runner._transports.local_files import LocalFiles
+from runner._transports.process import ProcessTransport
 from tests.support.procs import group_alive
 from tests.support.waiting import async_wait_for
 

@@ -173,7 +173,7 @@ def test_put_copy_stores_same_bytes_and_digest(
 
 
 def test_begin_records_use_only_for_a_present_object(store, tmp_path):
-    from runner.plugin.pypsa_app_snapshot.uses import use_record
+    from runner.plugin.pypsa_app_snapshot._uses import use_record
 
     with store.begin(HELLO):
         assert not use_record(store.root, HELLO).exists()

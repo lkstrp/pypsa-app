@@ -7,16 +7,16 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from runner import control
-from runner.errors import TransportError
-from runner.models import UsageSample
-from runner.transports import slurm_ssh
-from runner.transports.sacct import parse_sacct
+from runner import _control as control
+from runner._errors import TransportError
+from runner._models import UsageSample
+from runner._transports import slurm_ssh
+from runner._transports.sacct import parse_sacct
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from runner.transports.slurm_ssh import SlurmSshTransport
+    from runner._transports.slurm_ssh import SlurmSshTransport
 
 WORKDIR = "/beegfs/scratch/run-ab12cd34"
 RUN_UUID = "0f8e2a4c-1b3d-4e5f-8a9b-0c1d2e3f4a5b"

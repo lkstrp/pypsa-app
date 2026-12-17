@@ -25,7 +25,7 @@ from pypsa_app.backend.models import (
 )
 from pypsa_app.backend.services.metering import record_usage
 from pypsa_app.backend.services.runs import logs, storage
-from runner.models import JobStatusResponse
+from runner._models import JobStatusResponse
 from tests.backend.api.routes.runs.helpers import (
     _add_hpc_backend,
     add_local_backend,

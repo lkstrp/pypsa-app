@@ -50,7 +50,7 @@ from pypsa_app.backend.services.assistant.turn_sink import (
     ToolResult,
     TurnSignal,
 )
-from runner.calls.runtime import CallSurface
+from runner.calls._runtime import CallSurface
 from tests.support.agent import (
     EXEC_CONFIG,
     bare_deps,
