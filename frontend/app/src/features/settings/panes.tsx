@@ -2,7 +2,8 @@
 import { useState, type FormEvent } from "react"
 import { Loader2, Monitor, Moon, Sun } from "lucide-react"
 import { Button } from "@/components/ui/button"
-import { Field, FieldError, FieldLabel } from "@/components/ui/field"
+import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field"
+import { Switch } from "@/components/ui/switch"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { PasswordField, PasswordInput } from "@/components/password-input"
 import { isValidPassword } from "@/components/password-rule"
@@ -10,6 +11,7 @@ import { useChangePassword } from "@/lib/api/queries"
 import { humanize } from "@/lib/format"
 import { useAuth } from "@/stores/auth"
 import { useThemeStore, type Theme } from "@/lib/theme"
+import { useAssistantPrefs } from "@/workspace"
 
 export function GeneralSection() {
   const { theme, setTheme } = useThemeStore()
@@ -34,6 +36,22 @@ export function GeneralSection() {
         System
       </ToggleGroupItem>
     </ToggleGroup>
+  )
+}
+
+export function AssistantSection() {
+  const arrange = useAssistantPrefs((s) => s.arrange)
+  const setArrange = useAssistantPrefs((s) => s.setArrange)
+  return (
+    <Field orientation="horizontal" className="max-w-md">
+      <div className="flex flex-1 flex-col gap-1">
+        <FieldLabel htmlFor="assistant-arrange">Let the assistant arrange the stage</FieldLabel>
+        <FieldDescription>
+          Off, the assistant only shares reference cards and leaves the stage as it is.
+        </FieldDescription>
+      </div>
+      <Switch id="assistant-arrange" checked={arrange} onCheckedChange={setArrange} />
+    </Field>
   )
 }
 

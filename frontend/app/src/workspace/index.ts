@@ -61,7 +61,22 @@ export {
   useUnseen,
   useUnseenMap,
 } from "./attention"
-export { viewContext } from "./view-context"
+export { openReportIds, viewContext } from "./view-context"
+export { useAssistantPrefs } from "./assistant-layout/prefs"
+export {
+  LAYOUT_APPLIED_KEY,
+  applyPending,
+  dismissPending,
+  layoutCallbacks,
+  receiveLayout,
+} from "./assistant-layout/controller"
+export { usePendingLayout } from "./assistant-layout/pending"
+export {
+  focusedReportId,
+  fromWireLayout,
+  fromWireSurface,
+  toWireSurface,
+} from "./assistant-layout/wire"
 export { openTab, showChat, toggleChat } from "./actions"
 export { DEFAULT_FRAME, type FrameState } from "./layout/persistence"
 export type { ScratchPatch, TabEntry, TabState } from "./types"

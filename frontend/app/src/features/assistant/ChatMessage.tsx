@@ -25,6 +25,7 @@ import type { CostBlock, MessagePart, TokenUsage } from "@/lib/api/types"
 import { copyToClipboard } from "@/lib/clipboard"
 import { compactTokens, parseServerDate } from "@/lib/format"
 import { ChangeCard } from "./ChangeCard"
+import { LayoutLines } from "./LayoutLines"
 import { useMoney } from "@/stores/auth"
 import { openSettings } from "@/stores/dialogs"
 import { RunChip } from "@/features/runs"
@@ -402,6 +403,8 @@ function PartView({
       return <ChatChart part={part} />
     case "chart-ref":
       return <ChartRefCard part={part} />
+    case "layout":
+      return <LayoutLines part={part} />
     case "compaction":
       // Rendered once after all other parts, see ChatMessage.
       return null

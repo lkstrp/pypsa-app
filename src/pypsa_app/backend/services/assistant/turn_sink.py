@@ -26,6 +26,7 @@ from pypsa_app.backend.schemas.agent import (
     ChangedFileEntry,
     ChartPart,
     CompactionPart,
+    LayoutPart,
     MessageFailure,
     MessagePart,
     ReportRefPart,
@@ -180,17 +181,24 @@ type _LiveFrame = TextDeltaFrame | PartFrame | ToolResultFrame
 
 
 def place(parts: Sequence[MessagePart], part: MessagePart) -> int:
-    """The index ``part`` takes, its identity twin's or else the end."""
+    """The index ``part`` takes, its identity twin's or else the end.
+
+    A turn's layout part carries the whole plan so far, so a message keeps one.
+    """
     for i, existing in enumerate(parts):
         if (
-            isinstance(part, ChartPart)
-            and isinstance(existing, ChartPart)
-            and existing.definition.model_dump(mode="json")
-            == part.definition.model_dump(mode="json")
-        ) or (
-            isinstance(part, ReportRefPart)
-            and isinstance(existing, ReportRefPart)
-            and existing.report_id == part.report_id
+            (isinstance(part, LayoutPart) and isinstance(existing, LayoutPart))
+            or (
+                isinstance(part, ChartPart)
+                and isinstance(existing, ChartPart)
+                and existing.definition.model_dump(mode="json")
+                == part.definition.model_dump(mode="json")
+            )
+            or (
+                isinstance(part, ReportRefPart)
+                and isinstance(existing, ReportRefPart)
+                and existing.report_id == part.report_id
+            )
         ):
             return i
     return len(parts)
