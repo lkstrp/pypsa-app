@@ -235,8 +235,9 @@ class FakeApp:
         # Per session or run: the `cost` block its body carries.
         self.session_costs: dict[UUID, dict[str, Any]] = {}
         self.run_costs: dict[UUID, dict[str, Any]] = {}
-        # Popped per version read: a str or None is served, an int is a failure status.
-        self.version_queue: list[str | int | None] = []
+        # Popped per version read: a str or None is served, an int is a failure
+        # status, a Response is returned as is.
+        self.version_queue: list[str | int | httpx.Response | None] = []
         # When set, every session reports this model whatever was asked.
         self.session_model: str | None = None
         self.workflow_requested: set[UUID] = set()
@@ -513,6 +514,8 @@ class FakeApp:
         version = self.app_version
         if self.version_queue:
             queued = self.version_queue.pop(0)
+            if isinstance(queued, httpx.Response):
+                return queued
             if isinstance(queued, int):
                 return httpx.Response(queued, json={"detail": "version failed"})
             version = queued

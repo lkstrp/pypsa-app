@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from pathlib import Path
 
-mat = importlib.import_module("runner.plugin.pypsa_app_snapshot.materialise")
+mat = importlib.import_module("runner.plugin.pypsa_app_snapshot._materialise")
 
 
 def test_copy_source_does_not_block_on_a_fifo(tmp_path: Path) -> None:

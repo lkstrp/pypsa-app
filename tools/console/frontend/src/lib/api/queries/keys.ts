@@ -39,6 +39,7 @@ export const keys = {
   compare: (batch: string, against: string) => ["batches", "detail", batch, "compare", against],
   case: (key: string) => ["case", key],
   settings: () => ["settings"],
+  connections: () => ["settings", "connections"],
   inbox: (filters: InboxFilters = {}) => ["inbox", filters],
   inboxReport: (id: string) => ["inbox", "report", id],
 }

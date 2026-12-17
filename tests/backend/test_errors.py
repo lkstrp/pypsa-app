@@ -1,4 +1,4 @@
-"""DomainError, the two handlers install_exception_handlers registers, and the
+"""DomainError, the handlers install_exception_handlers registers, and the
 task-error sanitizer built on top of it.
 """
 
@@ -12,6 +12,7 @@ from types import SimpleNamespace
 import pytest
 from fastapi import APIRouter, FastAPI, HTTPException
 from fastapi.testclient import TestClient
+from pydantic import BaseModel, Field
 
 from pypsa_app.backend.auth.federation import (
     EmailConflictError,
@@ -83,6 +84,18 @@ def _http() -> None:
     raise HTTPException(status_code=404, detail="not here")
 
 
+class _Named(BaseModel):
+    # A plain str accepts a lone surrogate; a length constraint makes pydantic
+    # reject it as invalid unicode, as the project name field does.
+    name: str = Field(max_length=255)
+    size: int = 0
+
+
+@router.post("/named")
+def _named(body: _Named) -> None:
+    del body
+
+
 @pytest.fixture
 def routers() -> tuple[tuple[APIRouter, str], ...]:
     return ((router, ""),)
@@ -104,6 +117,25 @@ def test_an_http_exception_passes_through_untouched(app: FastAPI) -> None:
 
     assert response.status_code == 404
     assert response.json() == {"detail": "not here"}
+
+
+def test_a_lone_surrogate_escape_answers_422(app: FastAPI) -> None:
+    client = TestClient(app, raise_server_exceptions=False)
+    response = client.post(
+        "/named",
+        content=b'{"name": "bad\\ud800name"}',
+        headers={"content-type": "application/json"},
+    )
+
+    assert response.status_code == 422
+    assert response.json()["detail"][0]["loc"] == ["body", "name"]
+
+
+def test_a_non_ascii_input_in_a_422_stays_raw_utf8(app: FastAPI) -> None:
+    response = TestClient(app).post("/named", json={"name": "x", "size": "ü"})
+
+    assert response.status_code == 422
+    assert '"input":"ü"'.encode() in response.content
 
 
 def test_str_of_a_domain_error_is_its_detail() -> None:

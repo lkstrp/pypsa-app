@@ -39,3 +39,14 @@ def test_last_span_by_source_groups_and_falls_back_to_unknown() -> None:
     assert set(found) == {"app", "unknown"}
     assert set(found.values()) == {store.last_received_ns()}
     db.close()
+
+
+def test_sessions_with_spans_takes_more_ids_than_sqlite_variables() -> None:
+    db = open_db(Path(":memory:"))
+    store = SpanStore(db)
+    store.ingest([_span("a", {})])
+    db.conn.execute("UPDATE spans SET session_id = 's-1'")
+    ids = [f"s-{n}" for n in range(40_000)]
+
+    assert store.sessions_with_spans(ids) == {"s-1"}
+    db.close()

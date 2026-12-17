@@ -1,6 +1,6 @@
 """The standalone logger plugin's source files, as package data.
 
-`runner.events` imports the package's `events.py`, which runs the handler `__init__`,
+`runner._events` imports the package's `events.py`, which runs the handler `__init__`,
 so `snakemake-interface-logger-plugins` is a core dependency. Snakemake itself loads
 the deployed copy under the workflow's pixi environment, as a package because
 `snakemake_interface_common` skips flat modules on `PYTHONPATH`.

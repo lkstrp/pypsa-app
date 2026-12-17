@@ -1,6 +1,6 @@
 """Projects the backend's event stream onto ``run_jobs`` rows.
 
-``apply_events`` turns the JSONL events ``runner.events.parse_events`` returns into
+``apply_events`` turns the JSONL events ``runner.parse_events`` returns into
 ``RunJob`` row mutations on every drain of a run's events tail. Every field write is a
 plain assignment, so replaying a chunk the offset-based tail re-delivered leaves the
 rows as a single application would.
@@ -33,7 +33,7 @@ from pypsa_app.backend.services.runs.evidence import (
     starts_with_tail,
     write_failure,
 )
-from runner.events import (
+from runner import (
     SCHEMA_VERSION,
     Benchmark,
     Error,
@@ -52,7 +52,7 @@ if TYPE_CHECKING:
 
     from sqlalchemy.orm import Session
 
-    from runner.events import RunEvent
+    from runner import RunEvent
 
 # A timestamp that never wins a "latest" comparison, for a job with no
 # `finished_at` yet (should not happen for a FAILED job, but never raise

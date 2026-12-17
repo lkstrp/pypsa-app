@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-from runner.calls.call import Call, ExecResult, collect
+from runner.calls._call import Call, ExecResult, collect
 
 
 def _call(output_cap: int = 1024) -> Call:

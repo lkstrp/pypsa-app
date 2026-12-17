@@ -25,7 +25,7 @@ from pypsa_app.backend.services.runs.status import (
     REASON_NONZERO_EXIT,
 )
 from pypsa_app.worker.jobs import run as run_job
-from runner.models import JobStatusResponse
+from runner._models import JobStatusResponse
 from tests.support.callbacks import record_callbacks
 from tests.support.events import (
     TS,
@@ -102,7 +102,7 @@ async def test_adoption_replaying_already_applied_events_leaves_no_duplicate_job
     db: Session, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from pypsa_app.backend.services.runs.record import apply_events
-    from runner.events import parse_events
+    from runner._events import parse_events
 
     project = _project(db)
     _make_clone_dir(project)

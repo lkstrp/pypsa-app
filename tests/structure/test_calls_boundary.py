@@ -20,9 +20,14 @@ AGENT = SRC / "pypsa_app" / "backend" / "agent"
 SKIPPED_PARTS = ("pypsa_app.egg-info", "__pycache__")
 
 SEAM_FILES = (
-    *sorted((RUNNER / "calls").rglob("*.py")),
+    *sorted(
+        path
+        for path in (RUNNER / "calls").rglob("*.py")
+        if path.name
+        != "_envstore.py"  # the env store writes its lockfile and ready marker
+    ),
     *sorted((RUNNER / "exechost").rglob("*.py")),
-    RUNNER / "vm" / "executor.py",
+    RUNNER / "_vm" / "executor.py",
 )
 STAGE_WORD = re.compile(r"(?:^|_)stage(?:_|$)|^stage[A-Z]")
 SEAM_FORBIDDEN_DEFS = frozenset({"write_text", "run"})
@@ -110,9 +115,9 @@ def test_agent_reads_networks_by_name_not_subscript():
 
 
 def test_exechost_serves_only_calls_stream():
-    text = (RUNNER / "exechost" / "app.py").read_text()
+    text = (RUNNER / "exechost" / "_app.py").read_text()
     offenders = [
-        f"src/runner/exechost/app.py:{n}: {line.strip()}"
+        f"src/runner/exechost/_app.py:{n}: {line.strip()}"
         for n, line in enumerate(text.splitlines(), 1)
         if "/calls/run" in line or "/calls/write-text" in line
     ]

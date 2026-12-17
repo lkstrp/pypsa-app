@@ -20,7 +20,7 @@ from pypsa_app.backend.services.projects.publish import publish_project
 from pypsa_app.backend.services.study.submit import submit_bundle
 from pypsa_app.backend.settings import settings
 from pypsa_app.backend.workdir.paths import project_dir
-from runner import control
+from runner import _control as control
 from tests.support.git import git
 from tests.support.jobs import drain_jobs, terminal_run
 from tests.support.knowledge import FIXTURE_TREE

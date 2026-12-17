@@ -30,7 +30,7 @@ if importlib.util.find_spec("snakemake") is None:
     sys.modules.setdefault("snakemake", _smk)
     sys.modules.setdefault("snakemake.logging", _smk_logging)
 
-from runner.plugin.pypsa_app_snapshot.uses import use_record
+from runner.plugin.pypsa_app_snapshot._uses import use_record
 from runner.plugin.snakemake_storage_plugin_pypsa_app import (
     StorageProvider,
     StorageProviderSettings,

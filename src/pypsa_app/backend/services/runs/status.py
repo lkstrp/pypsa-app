@@ -20,7 +20,7 @@ from pypsa_app.backend.services.runs.callback import (
     PendingCallback,
     pending_callback,
 )
-from runner.models import JobStatusResponse
+from runner import JobStatusResponse
 
 if TYPE_CHECKING:
     from sqlalchemy.sql.elements import ColumnElement

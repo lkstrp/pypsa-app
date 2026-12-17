@@ -13,10 +13,10 @@ from typing import TYPE_CHECKING, Any
 import pytest
 import pytest_asyncio
 
-from runner.calls.call import Call, ExecResult, collect
-from runner.calls.policy import MountPolicy
-from runner.calls.runtime import ProcessRuntime
-from runner.errors import VmBusyError, WorkdirReadonlyError
+from runner._errors import VmBusyError, WorkdirReadonlyError
+from runner.calls._call import Call, ExecResult, collect
+from runner.calls._policy import MountPolicy
+from runner.calls._runtime import ProcessRuntime
 from tests.support.fakes.exec_host import (
     ExecutorRuntime,
     exec_host_over_asgi,
@@ -31,7 +31,7 @@ if TYPE_CHECKING:
     from collections.abc import AsyncIterator
     from pathlib import Path
 
-    from runner.calls.executor import Executor
+    from runner.calls._executor import Executor
 
 # Runtimes that enforce `workdir_readonly` by refusing the call.
 REFUSING = ("unsafe-process", "http")

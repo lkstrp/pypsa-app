@@ -4,7 +4,7 @@ from pathlib import PurePosixPath
 
 import pytest
 
-from runner.control import (
+from runner._control import (
     APP_DIR,
     RUNS_DIR,
     contained_path,

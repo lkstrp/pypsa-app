@@ -1,10 +1,14 @@
 """The exception handlers every deployment answers errors through."""
 
+import json
 import logging
 from http import HTTPStatus
 
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import JSONResponse
+from fastapi.encoders import jsonable_encoder
+from fastapi.exception_handlers import request_validation_exception_handler
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse, Response
 
 from pypsa_app.backend.errors import DomainError, recordstats_status
 from pypsa_app.backend.observability.correlation import (
@@ -18,7 +22,25 @@ logger = logging.getLogger(__name__)
 
 
 def install_exception_handlers(app: FastAPI) -> None:
-    """Register the DomainError, RecordStatsError and catch-all handlers."""
+    """Register the DomainError, RecordStatsError, validation and catch-all
+    handlers.
+    """
+
+    @app.exception_handler(RequestValidationError)
+    async def validation_error_handler(
+        request: Request, exc: RequestValidationError
+    ) -> Response:
+        try:
+            return await request_validation_exception_handler(request, exc)
+        except UnicodeEncodeError:
+            # The default body echoes the input as raw UTF-8, which a lone
+            # surrogate such as "\ud800" cannot be; escape it to ASCII instead.
+            body = json.dumps({"detail": jsonable_encoder(exc.errors())})
+            return Response(
+                body,
+                status_code=HTTPStatus.UNPROCESSABLE_ENTITY,
+                media_type="application/json",
+            )
 
     @app.exception_handler(DomainError)
     async def domain_error_handler(

@@ -9,7 +9,7 @@ from __future__ import annotations
 import stat
 from typing import TYPE_CHECKING
 
-from runner.events import JobError, Sacct, Section
+from runner._events import JobError, Sacct, Section
 from tests.support.events import TS
 
 if TYPE_CHECKING:

@@ -9,8 +9,8 @@ from pathlib import Path
 
 import pytest
 
-from runner.models import SiteStore
-from runner.wrapper import (
+from runner._models import SiteStore
+from runner._wrapper import (
     ENV_LINE,
     PLUGIN_MODULE,
     PLUGIN_NAME,

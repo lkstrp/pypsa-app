@@ -37,13 +37,13 @@ from pypsa_app.backend.workdir.paths import (
 )
 from pypsa_app.backend.workdir.tree import open_workdir_file
 from pypsa_app.worker import site_sweep
+from runner._errors import TransportError
+from runner._sitesweep import DAY_S
+from runner._transports.site_sweep import SweepReport
 from runner.contentstore import DirectoryStore
-from runner.errors import TransportError
 from runner.pixi import ENV_READY_FILE, PixiLayout, lock_hash
-from runner.plugin.pypsa_app_snapshot.uses import touch_use
-from runner.sitesweep import DAY_S
+from runner.plugin.pypsa_app_snapshot._uses import touch_use
 from runner.sitetier import tier_root
-from runner.transports.site_sweep import SweepReport
 from tests.support.hubstore import hub_bucket
 from tests.support.settings import settings_override
 from tests.support.workdir import add_live_run, link_cached_output
@@ -120,7 +120,7 @@ def test_an_idle_object_is_demoted_and_its_link_fetches_again(hub_world) -> None
 
 
 def test_the_hub_marks_its_shared_dirs(hub_world) -> None:
-    from runner.sitesweep import HUB_OWNED_MARKER
+    from runner._sitesweep import HUB_OWNED_MARKER
 
     _hub_sweep()
 

@@ -11,6 +11,7 @@ export const TERMS = {
   "stops at": "The stage a trial runs to: bundle stops once the run is dispatched, results waits for the run's results.",
   reuse: "Reuse the results of cases whose code and inputs have not changed since an earlier batch, instead of running them again.",
   k: "The number of trials run for each case.",
+  threshold: "The share of regression cases, from 0 to 1, that must pass all k trials for the regression gate to pass.",
   interval: "The range the true pass rate probably falls in, given how many trials ran. A wider range means less certainty.",
 } as const
 

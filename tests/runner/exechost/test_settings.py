@@ -5,7 +5,8 @@ from __future__ import annotations
 import pytest
 from pydantic import ValidationError
 
-from runner.exechost.settings import ExecHostSettings, VmSettings
+from runner._vm import VmSettings
+from runner.exechost._settings import ExecHostSettings
 from runner.pixi import PixiLayout
 
 SECRET = "s3cret-s3cret-s3cret"

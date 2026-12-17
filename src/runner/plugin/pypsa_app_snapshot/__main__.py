@@ -6,9 +6,9 @@ import argparse
 import sys
 from pathlib import Path
 
-from .client import HttpStore, RowsFileStore, SnapshotStore, StoreError
-from .gitbundle import GitError
-from .site import deliver, materialise_site, propose
+from ._client import HttpStore, RowsFileStore, SnapshotStore, StoreError
+from ._gitbundle import GitError
+from ._site import deliver, materialise_site, propose
 
 
 def _parser() -> argparse.ArgumentParser:

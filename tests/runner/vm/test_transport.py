@@ -19,21 +19,21 @@ from microsandbox import (
     StopTimeoutError,
 )
 
-from runner import control
-from runner.config import RunnerConfig
-from runner.errors import LaunchError, RunnerBusyError
-from runner.transports import LocalFiles, ProcessTransport
-from runner.vm import MicroVMTransport, VmCap, VmHost
-from runner.vm import host as host_module
-from runner.vm import transport as transport_module
-from runner.vm.host import LABEL_JOB, LABEL_KIND, LABEL_WORKDIR
-from runner.vm.transport import vm_name
+from runner import _control as control
+from runner._config import RunnerConfig
+from runner._errors import LaunchError, RunnerBusyError
+from runner._transports import LocalFiles, ProcessTransport
+from runner._vm import MicroVMTransport, VmCap, VmHost
+from runner._vm import host as host_module
+from runner._vm import transport as transport_module
+from runner._vm.host import LABEL_JOB, LABEL_KIND, LABEL_WORKDIR
+from runner._vm.transport import vm_name
 from tests.support.fakes.sdk import FakeImage, FakeSandbox, FakeSandboxSDK
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from runner.exechost.settings import VmSettings
+    from runner._vm import VmSettings
 
 WORKDIR = "/work/project"
 JOB_ID = "job-1"
@@ -1034,7 +1034,7 @@ class TestHostSeam:
         self, make_transport: MakeTransport, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         monkeypatch.setattr(
-            "runner.vm.host._read_meminfo", lambda: "MemTotal: 65536000 kB\n"
+            "runner._vm.host._read_meminfo", lambda: "MemTotal: 65536000 kB\n"
         )
         transport = await make_transport(max_vms=3)
 
