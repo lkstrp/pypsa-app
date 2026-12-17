@@ -58,7 +58,7 @@ afterEach(() => {
 })
 
 it("keeps a layout pending when the deferred write finds the project switched", () => {
-  localStorage.setItem(LAYOUT_APPLIED_KEY, JSON.stringify({ s1: "" }))
+  localStorage.setItem(LAYOUT_APPLIED_KEY, JSON.stringify({ s1: [] }))
   let deferred: (() => void) | null = null
   Object.assign(document, {
     startViewTransition: (cb: () => void) => {

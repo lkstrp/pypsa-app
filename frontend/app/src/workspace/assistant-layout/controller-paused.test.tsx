@@ -57,7 +57,7 @@ afterEach(() => {
 })
 
 it("drops a held layout once a newer turn settles while paused", () => {
-  localStorage.setItem(LAYOUT_APPLIED_KEY, JSON.stringify({ s1: "" }))
+  localStorage.setItem(LAYOUT_APPLIED_KEY, JSON.stringify({ s1: [] }))
   vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] })
   markInteraction("p1", "p1")
   const cb = layoutCallbacks("p1", "s1")
@@ -68,5 +68,5 @@ it("drops a held layout once a newer turn settles while paused", () => {
   useAssistantPrefs.setState({ arrange: true })
   vi.advanceTimersByTime(5000)
   expect(shown()).toEqual(["network:c"])
-  expect(JSON.parse(localStorage.getItem(LAYOUT_APPLIED_KEY)!).s1).toBe("k2:0")
+  expect(JSON.parse(localStorage.getItem(LAYOUT_APPLIED_KEY)!).s1).toContain("k2:0")
 })

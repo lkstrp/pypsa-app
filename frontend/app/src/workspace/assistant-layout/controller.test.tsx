@@ -158,7 +158,7 @@ beforeEach(() => {
   // Interaction marks outlive a test, so the previous one's touch must not hold this one.
   markInteraction(PROJECT, "p1", 0)
   // A session this browser already watched, so the open seeds nothing.
-  localStorage.setItem(LAYOUT_APPLIED_KEY, JSON.stringify({ [SESSION]: "" }))
+  localStorage.setItem(LAYOUT_APPLIED_KEY, JSON.stringify({ [SESSION]: [] }))
 })
 
 afterEach(() => {
@@ -192,7 +192,7 @@ describe("a turn's layout part", () => {
     expect(shown()[0].split(",")).toContain("network:c")
     expect(shown()[0]).not.toContain("network:b")
     expect(undoSteps()).toBe(before + 1)
-    expect(recorded()[SESSION]).toBe("m1:1")
+    expect(recorded()[SESSION]).toContain("m1:1")
   })
 
   it.each(["error", "cancelled", "interrupted"])(
@@ -201,7 +201,7 @@ describe("a turn's layout part", () => {
       await mounted(view([row("m1", [], "streaming")]))
       await settle("m1", [replace("b")], status)
       expect(shown()).toEqual(["network:a"])
-      expect(recorded()[SESSION]).toBe("m1:0")
+      expect(recorded()[SESSION]).toContain("m1:0")
     },
   )
 
@@ -214,7 +214,7 @@ describe("a turn's layout part", () => {
   })
 
   it("applies nothing when a version switch republishes settled rows", async () => {
-    localStorage.setItem(LAYOUT_APPLIED_KEY, JSON.stringify({ [SESSION]: "m1:0" }))
+    localStorage.setItem(LAYOUT_APPLIED_KEY, JSON.stringify({ [SESSION]: ["m1:0"] }))
     await mounted(
       view([row("m1", [replace("b")]), { ...row("m2", [replace("c")]), active: false }]),
     )
@@ -244,7 +244,7 @@ describe("a turn's layout part", () => {
     await mounted(view([row("m1", [], "streaming")]))
     await settle("m1", [replace("b")])
     expect(shown()).toEqual(["network:a"])
-    expect(recorded()[SESSION]).toBe("m1:0")
+    expect(recorded()[SESSION]).toContain("m1:0")
   })
 
   it("keeps a pinned tab where it is and opens the replacement beside it", async () => {
@@ -331,7 +331,7 @@ describe("a held layout", () => {
     expect(shown()).toEqual(["network:a"])
     act(() => vi.advanceTimersByTime(1500))
     expect(shown()[0]).toContain("network:b")
-    expect(recorded()[SESSION]).toBe("m1:0")
+    expect(recorded()[SESSION]).toContain("m1:0")
   })
 
   it("does not apply on its own once arranging is paused", async () => {
@@ -381,19 +381,19 @@ describe("a held layout", () => {
 
 describe("reconnect bookkeeping", () => {
   it("applies only the newest unapplied part from a snapshot", async () => {
-    localStorage.setItem(LAYOUT_APPLIED_KEY, JSON.stringify({ [SESSION]: "m0:0" }))
+    localStorage.setItem(LAYOUT_APPLIED_KEY, JSON.stringify({ [SESSION]: ["m0:0"] }))
     await mounted(view([row("m0", [replace("b")]), row("m1", [replace("c")])]))
     expect(shown()[0]).toContain("network:c")
     expect(shown()[0]).not.toContain("network:b")
     expect(undoSteps()).toBe(1)
-    expect(recorded()[SESSION]).toBe("m1:0")
+    expect(recorded()[SESSION]).toContain("m1:0")
   })
 
   it("does not let replayed frames of older messages undo the snapshot's newest layout", async () => {
-    localStorage.setItem(LAYOUT_APPLIED_KEY, JSON.stringify({ [SESSION]: "m0:0" }))
+    localStorage.setItem(LAYOUT_APPLIED_KEY, JSON.stringify({ [SESSION]: ["m0:0"] }))
     await mounted(view([row("m1", [replace("b")]), row("m2", [replace("c", "b")])], "100-0"))
     expect(shown()[0]).toContain("network:c")
-    expect(recorded()[SESSION]).toBe("m2:0")
+    expect(recorded()[SESSION]).toContain("m2:0")
     act(() => {
       source().emit({ event: "message", message: row("m1", [replace("b")]) }, "50-0")
       source().emit({ event: "message", message: row("m2", [replace("c", "b")]) }, "60-0")
@@ -401,21 +401,21 @@ describe("reconnect bookkeeping", () => {
     await flush()
     expect(shown()[0]).toContain("network:c")
     expect(shown()[0]).not.toContain("network:b")
-    expect(recorded()[SESSION]).toBe("m2:0")
+    expect(recorded()[SESSION]).toContain("m2:0")
   })
 
   it("applies nothing for a session it never watched, and seeds the record", async () => {
     localStorage.clear()
     await mounted(view([row("m1", [replace("b")])]))
     expect(shown()).toEqual(["network:a"])
-    expect(recorded()[SESSION]).toBe("m1:0")
+    expect(recorded()[SESSION]).toContain("m1:0")
   })
 
   it("leaves the stage alone when the snapshot's newest layout is of a failed turn", async () => {
     await mounted(view([row("m1", [], "streaming")]))
     await settle("m1", [replace("b")])
     await settle("m2", [replace("c", "b")], "error")
-    expect(recorded()[SESSION]).toBe("m2:0")
+    expect(recorded()[SESSION]).toContain("m2:0")
     act(() => useLayoutStore.getState().open({ kind: "network", path: "u", projectId: PROJECT }))
     const before = shown()
     const steps = undoSteps()
@@ -431,7 +431,7 @@ describe("reconnect bookkeeping", () => {
     expect(http.requests.filter((r) => r.path === VIEW_PATH).length).toBeGreaterThan(2)
     expect(shown()).toEqual(before)
     expect(undoSteps()).toBe(steps)
-    expect(recorded()[SESSION]).toBe("m2:0")
+    expect(recorded()[SESSION]).toContain("m2:0")
     expect(Object.keys(usePendingStore.getState().entries)).toEqual([])
   })
 
@@ -440,13 +440,13 @@ describe("reconnect bookkeeping", () => {
     await mounted(view([row("m1", [replace("b")]), row("m2", [replace("c", "b")], "error")]))
     expect(shown()).toEqual(["network:a"])
     expect(undoSteps()).toBe(0)
-    expect(recorded()[SESSION]).toBe("m2:0")
+    expect(recorded()[SESSION]).toContain("m2:0")
     expect(Object.keys(usePendingStore.getState().entries)).toEqual([])
   })
 
   it("marks a session with no layout part as seen", async () => {
     localStorage.clear()
     await mounted(view([row("m1", [])]))
-    expect(recorded()[SESSION]).toBe("")
+    expect(recorded()[SESSION]).toEqual([])
   })
 })

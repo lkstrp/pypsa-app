@@ -13,20 +13,29 @@ import { clearPending, getPending, setPending, usePendingStore, type PendingEntr
 import { useAssistantPrefs } from "./prefs"
 import { fromWireLayout, fromWireSurface } from "./wire"
 
-/** Session id to the key of the last applied part; `""` means seen with none. */
+/** Session id to the keys of the parts handled there; `[]` means seen with none. */
 export const LAYOUT_APPLIED_KEY = "pypsa-assistant-layout"
+/** Handled keys kept per session, newest last. */
+const KEYS_PER_SESSION = 50
 /** How often a held layout is checked against the user's interaction. */
 const RECHECK_MS = 500
 
-const isRecordOfStrings = (v: unknown): v is Record<string, string> =>
-  isRecord(v) && Object.values(v).every((s) => typeof s === "string")
+const isRecordOfKeys = (v: unknown): v is Record<string, string[]> =>
+  isRecord(v) &&
+  Object.values(v).every((keys) => Array.isArray(keys) && keys.every((k) => typeof k === "string"))
 
-const readRecord = (): Record<string, string> =>
-  readJson(LAYOUT_APPLIED_KEY, isRecordOfStrings) ?? {}
+const readRecord = (): Record<string, string[]> =>
+  readJson(LAYOUT_APPLIED_KEY, isRecordOfKeys) ?? {}
 
-function record(sessionId: string, key: string) {
-  writeJson(LAYOUT_APPLIED_KEY, { ...readRecord(), [sessionId]: key })
+/** Marks the session seen and, given one, the key handled. */
+function record(sessionId: string, key: string | null) {
+  const all = readRecord()
+  const keys = all[sessionId] ?? []
+  const next = key && !keys.includes(key) ? [...keys, key].slice(-KEYS_PER_SESSION) : keys
+  writeJson(LAYOUT_APPLIED_KEY, { ...all, [sessionId]: next })
 }
+
+const handled = (sessionId: string, key: string) => !!readRecord()[sessionId]?.includes(key)
 
 /** A view transition for the change, unless the browser has none or the user wants less motion. */
 function animated(change: () => void) {
@@ -157,7 +166,8 @@ function receive(projectId: string, entry: PendingEntry) {
 
 /** A turn's final layout part, as its message settles. */
 export function receiveLayout(projectId: string, sessionId: string, part: LayoutPart, key: string) {
-  if (readRecord()[sessionId] === key) return
+  // Every handled key, so a version switch cannot bring back an older version's layout.
+  if (handled(sessionId, key)) return
   receive(projectId, { key, sessionId, part })
 }
 
@@ -175,14 +185,13 @@ function receiveSnapshot(
   sessionId: string,
   newest: { part: LayoutPart; key: string; complete: boolean } | null,
 ) {
-  const seen = readRecord()[sessionId]
-  if (seen === undefined) {
-    record(sessionId, newest?.key ?? "")
+  if (readRecord()[sessionId] === undefined) {
+    record(sessionId, newest?.key ?? null)
     return
   }
   if (!newest) return
   if (newest.complete) receiveLayout(projectId, sessionId, newest.part, newest.key)
-  else if (seen !== newest.key) skipLayout(sessionId, newest.key)
+  else skipLayout(sessionId, newest.key)
 }
 
 /** The `useSessionView` options that feed one session's stream into the controller. */

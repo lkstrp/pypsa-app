@@ -57,7 +57,7 @@ afterEach(() => {
 })
 
 it("does not write a deferred layout once arranging was paused", () => {
-  localStorage.setItem(LAYOUT_APPLIED_KEY, JSON.stringify({ s1: "" }))
+  localStorage.setItem(LAYOUT_APPLIED_KEY, JSON.stringify({ s1: [] }))
   let deferred: (() => void) | null = null
   Object.assign(document, {
     startViewTransition: (cb: () => void) => {
@@ -71,7 +71,7 @@ it("does not write a deferred layout once arranging was paused", () => {
 })
 
 it("schedules one write for a held layout while its transition is in flight", () => {
-  localStorage.setItem(LAYOUT_APPLIED_KEY, JSON.stringify({ s1: "" }))
+  localStorage.setItem(LAYOUT_APPLIED_KEY, JSON.stringify({ s1: [] }))
   vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] })
   markInteraction("p1", "p1")
   const deferred: (() => void)[] = []
