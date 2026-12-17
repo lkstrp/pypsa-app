@@ -6,8 +6,8 @@ import pytest
 from sqlalchemy import event
 from sqlalchemy.orm import Session
 
-from pypsa_app.backend import jobs
 from pypsa_app.backend.database import get_engine
+from pypsa_app.backend.jobs import queue
 from pypsa_app.backend.models import (
     AgentMessage,
     Job,
@@ -37,7 +37,7 @@ def _ready(db: Session) -> None:
 def _queued(db: Session, **kwargs: object) -> AgentMessage:
     """A queued turn with its open job row, the shape the api leaves behind."""
     message = seed_turn(db, **kwargs)  # type: ignore[arg-type]
-    jobs.enqueue(db, "turn", message.id, group_key=f"session:{message.session_id}")
+    queue.enqueue(db, "turn", message.id, group_key=f"session:{message.session_id}")
     db.commit()
     return message
 
@@ -186,7 +186,7 @@ def test_a_turn_over_an_unjudged_non_network_file_begins_and_queues_the_verdict(
     turn = begin_turn(message.id)
 
     assert isinstance(turn, TurnInput)
-    assert jobs.open_job(engine_db, "reconcile", project.id) is not None
+    assert queue.open_job(engine_db, "reconcile", project.id) is not None
     assert drain_jobs(kinds=("reconcile",)) == 1
     verdicts = read_verdicts(engine_db, project)
     assert verdicts["notes.nc"].kind == "not_network"

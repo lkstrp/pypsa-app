@@ -15,13 +15,13 @@ from typing import TYPE_CHECKING
 from sqlalchemy import select
 from starlette.concurrency import run_in_threadpool
 
-from pypsa_app.backend import jobs
 from pypsa_app.backend.errors import (
     ConflictError,
     PublishPendingError,
     UnavailableError,
     UnprocessableError,
 )
+from pypsa_app.backend.jobs import queue
 from pypsa_app.backend.models import (
     ComputeBackendRow,
     Project,
@@ -158,7 +158,7 @@ def _insert_run(
     db.add(run)
     if params.study_run is not None:
         db.add(params.study_run)
-    jobs.enqueue(db, "run", run.id, group_key=f"project:{project.id}")
+    queue.enqueue(db, "run", run.id, group_key=f"project:{project.id}")
     db.commit()
     db.refresh(run, ["backend", "agent_session"])
     return run

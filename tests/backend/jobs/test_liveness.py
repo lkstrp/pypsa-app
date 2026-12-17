@@ -5,8 +5,8 @@ from datetime import timedelta
 
 from sqlalchemy import update
 
-from pypsa_app.backend import liveness
 from pypsa_app.backend.database import db_now, new_session
+from pypsa_app.backend.jobs import liveness
 from pypsa_app.backend.models import Instance
 
 

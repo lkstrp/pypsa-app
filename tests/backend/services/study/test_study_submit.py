@@ -12,7 +12,6 @@ import pytest
 import yaml
 from sqlalchemy import select
 
-import pypsa_app.backend.jobs as jobs_module
 from pypsa_app.backend.database import new_session
 from pypsa_app.backend.errors import (
     ConflictError,
@@ -20,6 +19,7 @@ from pypsa_app.backend.errors import (
     PublishPendingError,
     UnprocessableError,
 )
+from pypsa_app.backend.jobs import queue
 from pypsa_app.backend.models import (
     AgentMonitor,
     AgentSession,
@@ -666,7 +666,7 @@ async def test_a_failed_dispatch_leaves_neither_the_run_nor_its_row(
     def boom(*_args: object, **_kwargs: object) -> None:
         raise RuntimeError("enqueue failed")
 
-    monkeypatch.setattr(jobs_module, "enqueue", boom)
+    monkeypatch.setattr(queue, "enqueue", boom)
 
     with pytest.raises(RuntimeError, match="enqueue failed"):
         await dispatch_run(

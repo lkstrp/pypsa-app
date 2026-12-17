@@ -14,9 +14,9 @@ from fastapi import APIRouter, FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
-from pypsa_app.backend import jobs
 from pypsa_app.backend.api.routes.runs import router as runs_router
 from pypsa_app.backend.database import new_session
+from pypsa_app.backend.jobs import queue
 from pypsa_app.backend.models import (
     BackendType,
     ComputeBackendRow,
@@ -153,7 +153,7 @@ def test_hpc_run_creation_returns_queued_and_a_worker_launches_it(
         assert row is not None
         assert row.status == RunStatus.QUEUED
         assert row.git_sha is None
-        job = jobs.open_job(session, "run", run_id)
+        job = queue.open_job(session, "run", run_id)
         assert job is not None
         assert job.group_key == f"project:{project.id}"
 

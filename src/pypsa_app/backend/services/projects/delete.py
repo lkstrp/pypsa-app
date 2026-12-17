@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 from sqlalchemy import select
 from starlette.concurrency import run_in_threadpool
 
-from pypsa_app.backend import jobs
+from pypsa_app.backend.jobs import queue
 from pypsa_app.backend.models import (
     OPEN_STATUSES,
     AgentMessage,
@@ -46,8 +46,8 @@ def _flag_live_jobs(db: Session, project: Project) -> None:
     ]
     for kind, ref_ids in targets:
         for ref_id in ref_ids:
-            if not jobs.request_cancel(db, kind, ref_id).held:
-                jobs.mark_done(db, kind, ref_id)
+            if not queue.request_cancel(db, kind, ref_id).held:
+                queue.mark_done(db, kind, ref_id)
     db.commit()
 
 

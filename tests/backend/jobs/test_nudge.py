@@ -11,13 +11,15 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from pypsa_app.backend import jobs, jobs_nudge
 from pypsa_app.backend.database import new_session
-from pypsa_app.backend.jobs_nudge import (
+from pypsa_app.backend.jobs import queue
+from pypsa_app.backend.jobs.nudge import (
     JobNudge,
     MemoryJobNudge,
     RedisJobNudge,
     build_job_nudge,
+    current,
+    install,
 )
 from pypsa_app.backend.models import Job
 from pypsa_app.backend.settings import JOB_KINDS, JobKind
@@ -167,7 +169,7 @@ async def test_an_unreachable_redis_logs_once_per_outage_and_falls_back_to_the_p
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     nudge = RedisJobNudge("redis://127.0.0.1:1/0")
-    caplog.set_level(logging.WARNING, logger=jobs_nudge.__name__)
+    caplog.set_level(logging.WARNING, logger="pypsa_app.backend.jobs.nudge")
     try:
         nudge.publish("run")
         nudge.publish("run")
@@ -191,7 +193,7 @@ async def test_each_channel_keeps_its_own_publish_failure_state(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     nudge = RedisJobNudge("redis://127.0.0.1:1/0")
-    caplog.set_level(logging.INFO, logger=jobs_nudge.__name__)
+    caplog.set_level(logging.INFO, logger="pypsa_app.backend.jobs.nudge")
     try:
         nudge.publish_settings()
         nudge.publish_settings()
@@ -210,7 +212,7 @@ async def test_a_restored_subscription_logs_once_and_rearms_the_warning(
 ) -> None:
     nudge = RedisJobNudge(redis_url)
     nudge._listen_failing = True
-    caplog.set_level(logging.INFO, logger=jobs_nudge.__name__)
+    caplog.set_level(logging.INFO, logger="pypsa_app.backend.jobs.nudge")
     try:
         await nudge.wait(0.3, JOB_KINDS)
 
@@ -242,9 +244,9 @@ async def test_build_picks_redis_in_server_mode_and_memory_in_local() -> None:
 def test_install_then_current_returns_the_installed_nudge() -> None:
     nudge = MemoryJobNudge()
 
-    jobs_nudge.install(nudge)
+    install(nudge)
 
-    assert jobs_nudge.current() is nudge
+    assert current() is nudge
 
 
 class _RecordingNudge(MemoryJobNudge):
@@ -267,14 +269,14 @@ class _RecordingNudge(MemoryJobNudge):
 @pytest.fixture
 def recorder() -> _RecordingNudge:
     nudge = _RecordingNudge()
-    jobs_nudge.install(nudge)
+    install(nudge)
     return nudge
 
 
 def test_a_committed_enqueue_publishes_its_kind_once(
     engine_db: Session, recorder: _RecordingNudge
 ) -> None:
-    jobs.enqueue(engine_db, "turn", uuid.uuid4(), group_key=None)
+    queue.enqueue(engine_db, "turn", uuid.uuid4(), group_key=None)
     assert recorder.published == []
 
     engine_db.commit()
@@ -285,9 +287,9 @@ def test_a_committed_enqueue_publishes_its_kind_once(
 def test_one_commit_publishes_each_kind_once(
     engine_db: Session, recorder: _RecordingNudge
 ) -> None:
-    jobs.enqueue(engine_db, "run", uuid.uuid4(), group_key=None)
-    jobs.enqueue(engine_db, "run", uuid.uuid4(), group_key=None)
-    jobs.enqueue(engine_db, "task", uuid.uuid4(), group_key=None)
+    queue.enqueue(engine_db, "run", uuid.uuid4(), group_key=None)
+    queue.enqueue(engine_db, "run", uuid.uuid4(), group_key=None)
+    queue.enqueue(engine_db, "task", uuid.uuid4(), group_key=None)
 
     engine_db.commit()
 
@@ -297,7 +299,7 @@ def test_one_commit_publishes_each_kind_once(
 def test_a_rolled_back_enqueue_publishes_nothing(
     engine_db: Session, recorder: _RecordingNudge
 ) -> None:
-    jobs.enqueue(engine_db, "run", uuid.uuid4(), group_key=None)
+    queue.enqueue(engine_db, "run", uuid.uuid4(), group_key=None)
     engine_db.rollback()
     engine_db.commit()
 
@@ -307,7 +309,7 @@ def test_a_rolled_back_enqueue_publishes_nothing(
 def test_the_publish_happens_after_the_commit(
     engine_db: Session, recorder: _RecordingNudge
 ) -> None:
-    jobs.enqueue(engine_db, "turn", uuid.uuid4(), group_key=None)
+    queue.enqueue(engine_db, "turn", uuid.uuid4(), group_key=None)
 
     engine_db.commit()
 

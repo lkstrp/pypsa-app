@@ -8,9 +8,9 @@ from typing import TYPE_CHECKING
 import pytest
 from sqlalchemy import select
 
-from pypsa_app.backend import jobs
 from pypsa_app.backend.errors import ErrorCode, UnprocessableError
-from pypsa_app.backend.jobs import TASK_ATTEMPTS_CAP
+from pypsa_app.backend.jobs import queue
+from pypsa_app.backend.jobs.queue import TASK_ATTEMPTS_CAP
 from pypsa_app.backend.models import (
     AgentMonitor,
     Job,
@@ -190,7 +190,7 @@ async def test_a_retry_after_a_failure_clears_the_error_and_lands_ready(
 
 def test_entry_on_a_deleted_project_marks_the_job_done(db: Session) -> None:
     project_id = add_project(db, add_user(db)).id
-    jobs.enqueue(db, "clone", project_id, group_key=f"project:{project_id}")
+    queue.enqueue(db, "clone", project_id, group_key=f"project:{project_id}")
     db.commit()
     project = db.get(Project, project_id)
     db.delete(project)

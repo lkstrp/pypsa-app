@@ -9,8 +9,8 @@ from typing import TYPE_CHECKING
 from sqlalchemy import select
 from sqlalchemy.orm import joinedload
 
-from pypsa_app.backend import jobs
 from pypsa_app.backend.errors import NotFoundError, UnprocessableError
+from pypsa_app.backend.jobs import queue
 from pypsa_app.backend.listing import (
     FieldMap,
     FieldSpec,
@@ -70,10 +70,10 @@ def _stop_open_turns(
     found = False
     closed: list[uuid.UUID] = []
     for message_id in open_ids:
-        target = jobs.request_cancel(db, "turn", message_id)
+        target = queue.request_cancel(db, "turn", message_id)
         found = found or target.found
         if target.found and not target.held:
-            jobs.mark_done(db, "turn", message_id)
+            queue.mark_done(db, "turn", message_id)
             closed.append(message_id)
     return found, closed
 

@@ -15,8 +15,8 @@ from typing import TYPE_CHECKING, Any
 
 from sqlalchemy.exc import IntegrityError
 
-from pypsa_app.backend import jobs
 from pypsa_app.backend.errors import ConflictError, UnprocessableError
+from pypsa_app.backend.jobs import queue
 from pypsa_app.backend.models import (
     DEFAULT_SESSION_NAME,
     OPEN_STATUSES,
@@ -64,7 +64,7 @@ def _queue_reply(
         status=MessageStatus.QUEUED,
     )
     db.add(reply)
-    jobs.enqueue(db, "turn", message_id, group_key=f"session:{session.id}")
+    queue.enqueue(db, "turn", message_id, group_key=f"session:{session.id}")
     return reply
 
 

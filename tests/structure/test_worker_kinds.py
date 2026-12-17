@@ -10,8 +10,8 @@ import uuid
 
 import pytest
 
-from pypsa_app.backend import jobs
-from pypsa_app.backend.jobs_nudge import MemoryJobNudge
+from pypsa_app.backend.jobs import queue
+from pypsa_app.backend.jobs.nudge import MemoryJobNudge
 from pypsa_app.backend.services.assistant.session_log import MemorySessionLog
 from pypsa_app.backend.settings import JOB_KINDS, WORKER_KIND_NAMES, settings
 from pypsa_app.worker import child, host
@@ -29,7 +29,7 @@ from tests.support.settings import settings_override
 
 
 def test_kinds_cover_the_job_kinds_and_leases() -> None:
-    assert set(KINDS) == set(JOB_KINDS) == set(jobs.LEASE)
+    assert set(KINDS) == set(JOB_KINDS) == set(queue.LEASE)
 
 
 def test_the_registry_has_no_cell_run_kind() -> None:

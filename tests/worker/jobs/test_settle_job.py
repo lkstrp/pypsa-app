@@ -15,7 +15,7 @@ from tests.support.users import add_project, add_user
 if TYPE_CHECKING:
     from sqlalchemy.orm import Session
 
-from pypsa_app.backend import jobs
+from pypsa_app.backend.jobs import queue
 from pypsa_app.backend.models import Project, RunStatus
 from pypsa_app.backend.workdir.paths import project_dir
 
@@ -33,7 +33,7 @@ def _settle(db: Session, status: RunStatus) -> Project:
     )
     add_study_run(db, session, run)
     write_nc(project_dir(project) / "study.nc")
-    jobs.enqueue(db, "settle", run.id, group_key=None)
+    queue.enqueue(db, "settle", run.id, group_key=None)
     db.commit()
     assert drain_jobs(kinds=("settle",)) == 1
     db.expire_all()
@@ -52,4 +52,4 @@ def test_only_a_pass_settle_queues_a_reconcile_job(
 ) -> None:
     project = _settle(db, status)
 
-    assert (jobs.open_job(db, "reconcile", project.id) is not None) is queued
+    assert (queue.open_job(db, "reconcile", project.id) is not None) is queued

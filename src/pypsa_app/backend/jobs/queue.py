@@ -18,7 +18,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, aliased
 
 from pypsa_app.backend.database import begin_write, db_now, for_update_skip_locked
-from pypsa_app.backend.jobs_nudge import PENDING_KEY
+from pypsa_app.backend.jobs.nudge import PENDING_KEY
 from pypsa_app.backend.models import Job
 from pypsa_app.backend.settings import JobKind
 

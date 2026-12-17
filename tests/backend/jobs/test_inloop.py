@@ -9,7 +9,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from pypsa_app.backend.inloop import JobSignals, Outcomes, drive
+from pypsa_app.backend.jobs.inloop import JobSignals, Outcomes, drive
 
 WAIT = 5.0
 
@@ -93,7 +93,7 @@ async def test_raising_run_settles_error_and_logs(
     async def run(_b, _s, _sig) -> str:
         raise RuntimeError("boom")
 
-    with caplog.at_level(logging.ERROR, logger="pypsa_app.backend.inloop"):
+    with caplog.at_level(logging.ERROR, logger="pypsa_app.backend.jobs.inloop"):
         await _drive(sink, run)
     assert sink.finished == ["error"]
     assert sink.closed == 1
@@ -163,7 +163,7 @@ async def test_run_ending_cancelled_settles_error_without_exc_info(
     async def run(_b, _s, _sig) -> str:
         raise asyncio.CancelledError
 
-    with caplog.at_level(logging.ERROR, logger="pypsa_app.backend.inloop"):
+    with caplog.at_level(logging.ERROR, logger="pypsa_app.backend.jobs.inloop"):
         await _drive(sink, run)
     assert sink.finished == ["error"]
     assert sink.closed == 1

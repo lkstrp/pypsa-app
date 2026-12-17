@@ -11,10 +11,10 @@ import logging
 import signal
 import sys
 
-from pypsa_app.backend import jobs_nudge, liveness
 from pypsa_app.backend.database import get_engine, new_session
 from pypsa_app.backend.infrastructure import check_server_infrastructure
-from pypsa_app.backend.jobs_nudge import build_job_nudge
+from pypsa_app.backend.jobs import liveness, nudge
+from pypsa_app.backend.jobs.nudge import build_job_nudge
 from pypsa_app.backend.migrations import verify_schema
 from pypsa_app.backend.observability.bootstrap import bootstrap
 from pypsa_app.backend.services import runtime_settings
@@ -66,13 +66,13 @@ async def _exec_surface() -> tuple[ExecHostClient | None, CallSurface | None]:
 async def serve() -> None:
     """Register, run the worker loop to a stop, then deregister."""
     log = build_session_log(settings)
-    nudge = build_job_nudge(settings.infra)
-    jobs_nudge.install(nudge)
+    job_nudge = build_job_nudge(settings.infra)
+    nudge.install(job_nudge)
     mark_hub_dirs()
     client, surface = await _exec_surface()
     await asyncio.to_thread(_sync_backends)
     await asyncio.to_thread(materialise_all)
-    worker = build_worker(Runtime(log, surface), nudge=nudge)
+    worker = build_worker(Runtime(log, surface), nudge=job_nudge)
     liveness.register(sorted(worker.capped))
     heartbeat = asyncio.create_task(liveness.run_heartbeat_loop())
     loop = asyncio.get_running_loop()
@@ -83,7 +83,7 @@ async def serve() -> None:
         ",".join(sorted(worker.capped)),
         settings.worker_caps,
     )
-    watch = asyncio.create_task(runtime_settings.watch(nudge))
+    watch = asyncio.create_task(runtime_settings.watch(job_nudge))
     try:
         await worker.run()
     finally:
@@ -102,7 +102,7 @@ async def serve() -> None:
             )
         if client is not None:
             await client.stop()
-        await nudge.aclose()
+        await job_nudge.aclose()
         await log.aclose()
         get_engine().dispose()
         logger.info("Worker stopped")

@@ -10,9 +10,9 @@ from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from pypsa_app.backend import jobs
 from pypsa_app.backend.database import db_now, new_session
-from pypsa_app.backend.jobs import claim_job
+from pypsa_app.backend.jobs import queue
+from pypsa_app.backend.jobs.queue import claim_job
 from pypsa_app.backend.models import (
     AgentMessage,
     AgentSession,
@@ -27,13 +27,13 @@ from tests.support.users import add_project, add_user
 
 WORKER = uuid.uuid4()
 OTHER = uuid.uuid4()
-LEASE = jobs.LEASE["run"]
+LEASE = queue.LEASE["run"]
 
 
 def _enqueue(
     db: Session, kind: JobKind = "run", group: str | None = None, age: int = 0
 ) -> Job:
-    job = jobs.enqueue(db, kind, uuid.uuid4(), group_key=group)
+    job = queue.enqueue(db, kind, uuid.uuid4(), group_key=group)
     db.flush()
     db.execute(
         update(Job)
@@ -75,7 +75,7 @@ def test_claim_takes_oldest_due_row_of_listed_kind(engine_db) -> None:
 
 
 def test_the_lease_table_covers_every_job_kind() -> None:
-    assert set(jobs.LEASE) == set(JOB_KINDS)
+    assert set(queue.LEASE) == set(JOB_KINDS)
 
 
 @pytest.mark.parametrize(
@@ -119,7 +119,7 @@ def test_held_group_excludes_siblings_until_done(engine_db) -> None:
     assert _claim(engine_db).id == first.id
     assert _claim(engine_db).id == free.id
     assert _claim(engine_db) is None
-    assert jobs.mark_done(engine_db, "run", first.ref_id)
+    assert queue.mark_done(engine_db, "run", first.ref_id)
     engine_db.commit()
     assert _claim(engine_db).id == sibling.id
 
@@ -142,33 +142,33 @@ def test_release_makes_row_claimable_at_once(engine_db) -> None:
     job = _enqueue(engine_db)
     assert _claim(engine_db).id == job.id
     assert _claim(engine_db, OTHER) is None
-    assert jobs.release(engine_db, [job.id], OTHER) == 0
-    assert jobs.release(engine_db, [job.id], WORKER) == 1
+    assert queue.release(engine_db, [job.id], OTHER) == 0
+    assert queue.release(engine_db, [job.id], WORKER) == 1
     assert _claim(engine_db, OTHER).id == job.id
 
 
 def test_a_handover_release_gives_the_attempt_back(engine_db) -> None:
     job = _enqueue(engine_db)
     assert _claim(engine_db).attempts == 1
-    assert jobs.release(engine_db, [job.id], WORKER, handover=True) == 1
+    assert queue.release(engine_db, [job.id], WORKER, handover=True) == 1
     assert _claim(engine_db, OTHER).attempts == 1
 
 
 def test_a_plain_release_keeps_the_attempt_counted(engine_db) -> None:
     job = _enqueue(engine_db)
     assert _claim(engine_db).attempts == 1
-    assert jobs.release(engine_db, [job.id], WORKER) == 1
+    assert queue.release(engine_db, [job.id], WORKER) == 1
     assert _claim(engine_db, OTHER).attempts == 2
 
 
 def test_a_handover_release_never_takes_attempts_below_zero(engine_db) -> None:
     job = _enqueue(engine_db)
-    assert jobs.release(engine_db, [job.id], WORKER, handover=True) == 0
+    assert queue.release(engine_db, [job.id], WORKER, handover=True) == 0
     engine_db.execute(
         update(Job).where(Job.id == job.id).values(claimed_by=WORKER, attempts=0)
     )
     engine_db.commit()
-    assert jobs.release(engine_db, [job.id], WORKER, handover=True) == 1
+    assert queue.release(engine_db, [job.id], WORKER, handover=True) == 1
     assert engine_db.scalar(select(Job.attempts).where(Job.id == job.id)) == 0
 
 
@@ -193,72 +193,72 @@ def test_the_claimed_row_reads_without_beginning_a_transaction(engine_db) -> Non
 def test_renew_returns_cancel_flag_and_none_when_lost(engine_db) -> None:
     job = _enqueue(engine_db)
     _claim(engine_db)
-    assert jobs.renew(engine_db, job.id, WORKER, LEASE) is False
-    jobs.request_cancel(engine_db, "run", job.ref_id)
+    assert queue.renew(engine_db, job.id, WORKER, LEASE) is False
+    queue.request_cancel(engine_db, "run", job.ref_id)
     engine_db.commit()
-    assert jobs.renew(engine_db, job.id, WORKER, LEASE) is True
-    assert jobs.renew(engine_db, job.id, OTHER, LEASE) is None
+    assert queue.renew(engine_db, job.id, WORKER, LEASE) is True
+    assert queue.renew(engine_db, job.id, OTHER, LEASE) is None
     _expire(engine_db, job.id)
-    assert jobs.renew(engine_db, job.id, WORKER, LEASE) is None
+    assert queue.renew(engine_db, job.id, WORKER, LEASE) is None
     assert _claim(engine_db, OTHER).id == job.id
-    assert jobs.renew(engine_db, job.id, WORKER, LEASE) is None
-    jobs.mark_done(engine_db, "run", job.ref_id)
+    assert queue.renew(engine_db, job.id, WORKER, LEASE) is None
+    queue.mark_done(engine_db, "run", job.ref_id)
     engine_db.commit()
-    assert jobs.renew(engine_db, job.id, OTHER, LEASE) is None
+    assert queue.renew(engine_db, job.id, OTHER, LEASE) is None
 
 
 def test_reclaim_reacquires_a_lapsed_lease_only_for_its_holder(engine_db) -> None:
     job = _enqueue(engine_db)
     _claim(engine_db)
     _expire(engine_db, job.id)
-    assert jobs.renew(engine_db, job.id, WORKER, LEASE) is None
-    assert jobs.reclaim(engine_db, job.id, OTHER, LEASE) is False
-    assert jobs.reclaim(engine_db, job.id, WORKER, LEASE) is True
-    assert jobs.renew(engine_db, job.id, WORKER, LEASE) is False
+    assert queue.renew(engine_db, job.id, WORKER, LEASE) is None
+    assert queue.reclaim(engine_db, job.id, OTHER, LEASE) is False
+    assert queue.reclaim(engine_db, job.id, WORKER, LEASE) is True
+    assert queue.renew(engine_db, job.id, WORKER, LEASE) is False
     assert _claim(engine_db, OTHER) is None
     _expire(engine_db, job.id)
     assert _claim(engine_db, OTHER).id == job.id
-    assert jobs.reclaim(engine_db, job.id, WORKER, LEASE) is False
-    jobs.mark_done(engine_db, "run", job.ref_id)
+    assert queue.reclaim(engine_db, job.id, WORKER, LEASE) is False
+    queue.mark_done(engine_db, "run", job.ref_id)
     engine_db.commit()
-    assert jobs.reclaim(engine_db, job.id, OTHER, LEASE) is False
+    assert queue.reclaim(engine_db, job.id, OTHER, LEASE) is False
 
 
 def test_request_cancel_reports_held_only_for_live_lease(engine_db) -> None:
-    assert jobs.request_cancel(engine_db, "run", uuid.uuid4()) == (False, False)
+    assert queue.request_cancel(engine_db, "run", uuid.uuid4()) == (False, False)
     job = _enqueue(engine_db)
-    assert jobs.request_cancel(engine_db, "run", job.ref_id) == (True, False)
+    assert queue.request_cancel(engine_db, "run", job.ref_id) == (True, False)
     engine_db.commit()
     _claim(engine_db)
-    assert jobs.request_cancel(engine_db, "run", job.ref_id) == (True, True)
+    assert queue.request_cancel(engine_db, "run", job.ref_id) == (True, True)
     engine_db.commit()
     _expire(engine_db, job.id)
-    assert jobs.request_cancel(engine_db, "run", job.ref_id) == (True, False)
+    assert queue.request_cancel(engine_db, "run", job.ref_id) == (True, False)
     engine_db.commit()
-    assert jobs.open_job(engine_db, "run", job.ref_id).cancel_requested is True
-    jobs.mark_done(engine_db, "run", job.ref_id)
+    assert queue.open_job(engine_db, "run", job.ref_id).cancel_requested is True
+    queue.mark_done(engine_db, "run", job.ref_id)
     engine_db.commit()
-    assert jobs.open_job(engine_db, "run", job.ref_id) is None
-    assert jobs.request_cancel(engine_db, "run", job.ref_id) == (False, False)
+    assert queue.open_job(engine_db, "run", job.ref_id) is None
+    assert queue.request_cancel(engine_db, "run", job.ref_id) == (False, False)
 
 
 def test_request_cancel_stores_the_reason(engine_db) -> None:
     job = _enqueue(engine_db)
-    jobs.request_cancel(engine_db, "run", job.ref_id, reason="budget")
+    queue.request_cancel(engine_db, "run", job.ref_id, reason="budget")
     engine_db.commit()
-    assert jobs.open_job(engine_db, "run", job.ref_id).cancel_reason == "budget"
+    assert queue.open_job(engine_db, "run", job.ref_id).cancel_reason == "budget"
 
 
 def test_one_open_row_per_kind_and_ref(engine_db) -> None:
     job = _enqueue(engine_db)
-    jobs.enqueue(engine_db, "run", job.ref_id, group_key=None)
+    queue.enqueue(engine_db, "run", job.ref_id, group_key=None)
     with pytest.raises(IntegrityError):
         engine_db.commit()
     engine_db.rollback()
-    jobs.enqueue(engine_db, "clone", job.ref_id, group_key=None)
+    queue.enqueue(engine_db, "clone", job.ref_id, group_key=None)
     engine_db.commit()
-    jobs.mark_done(engine_db, "run", job.ref_id)
-    jobs.enqueue(engine_db, "run", job.ref_id, group_key=None)
+    queue.mark_done(engine_db, "run", job.ref_id)
+    queue.enqueue(engine_db, "run", job.ref_id, group_key=None)
     engine_db.commit()
 
 
@@ -267,13 +267,13 @@ def test_prune_drops_old_done_jobs(engine_db) -> None:
     fresh_done = _enqueue(engine_db)
     open_job = _enqueue(engine_db)
     for job in (old_done, fresh_done):
-        jobs.mark_done(engine_db, "run", job.ref_id)
+        queue.mark_done(engine_db, "run", job.ref_id)
     engine_db.execute(
         update(Job)
         .where(Job.id == old_done.id)
         .values(done_at=db_now(-timedelta(days=2)))
     )
-    assert jobs.prune(engine_db) == 1
+    assert queue.prune(engine_db) == 1
     engine_db.commit()
     assert set(engine_db.scalars(select(Job.id))) == {fresh_done.id, open_job.id}
 
@@ -337,7 +337,7 @@ def _turn_row(db: Session, status: MessageStatus, *, session=None) -> AgentMessa
     )
     db.add(row)
     db.flush()
-    jobs.enqueue(db, "turn", row.id, group_key=f"session:{session.id}")
+    queue.enqueue(db, "turn", row.id, group_key=f"session:{session.id}")
     db.commit()
     return row
 
@@ -411,7 +411,7 @@ def test_a_rider_kind_waits_for_its_group_and_is_claimable_after(
     rider = _enqueue(engine_db, kind, group=group, age=5)
     if held is not None:
         assert _claim(engine_db, OTHER, kinds=(kind,)) is None
-        assert jobs.mark_done(engine_db, sibling, held.ref_id)
+        assert queue.mark_done(engine_db, sibling, held.ref_id)
         engine_db.commit()
     claimed = _claim(engine_db, OTHER, kinds=(kind,))
     assert claimed is not None
@@ -436,9 +436,9 @@ def test_an_expired_rider_lease_is_reclaimed_by_another_instance(
 def test_one_open_delivery_per_session(engine_db) -> None:
     session_id = uuid.uuid4()
     group = f"session:{session_id}"
-    jobs.enqueue(engine_db, "delivery", session_id, group_key=group)
+    queue.enqueue(engine_db, "delivery", session_id, group_key=group)
     engine_db.commit()
-    jobs.enqueue(engine_db, "delivery", session_id, group_key=group)
+    queue.enqueue(engine_db, "delivery", session_id, group_key=group)
     with pytest.raises(IntegrityError):
         engine_db.commit()
     engine_db.rollback()
@@ -481,7 +481,7 @@ def test_a_job_with_a_future_run_after_is_not_claimable_until_it_passes(
 def test_backoff_doubles_from_thirty_seconds_and_caps_at_ten_minutes(kind) -> None:
     for attempts, base in [(1, 30), (2, 60), (3, 120), (5, 480), (6, 600), (12, 600)]:
         for _ in range(50):
-            wait = jobs.backoff(kind, attempts).total_seconds()
+            wait = queue.backoff(kind, attempts).total_seconds()
             assert base * 0.9 <= wait <= base * 1.1
 
 
@@ -489,7 +489,7 @@ def test_fail_frees_the_claim_and_holds_the_job_back_by_its_backoff(engine_db) -
     _enqueue(engine_db)
     claimed = _claim(engine_db)
 
-    assert jobs.fail(engine_db, claimed.id, WORKER)
+    assert queue.fail(engine_db, claimed.id, WORKER)
 
     row = _row(engine_db, claimed.id)
     assert (row.claimed_by, row.attempts, row.done_at) == (None, 1, None)
@@ -501,7 +501,7 @@ def test_fail_by_another_instance_changes_nothing(engine_db) -> None:
     _enqueue(engine_db)
     claimed = _claim(engine_db)
 
-    assert not jobs.fail(engine_db, claimed.id, OTHER)
+    assert not queue.fail(engine_db, claimed.id, OTHER)
 
     row = _row(engine_db, claimed.id)
     assert (row.claimed_by, row.run_after) == (WORKER, None)
@@ -511,7 +511,7 @@ def test_snooze_waits_one_lease_and_gives_the_attempt_back(engine_db) -> None:
     _enqueue(engine_db)
     claimed = _claim(engine_db)
 
-    assert jobs.snooze(engine_db, claimed.id, WORKER)
+    assert queue.snooze(engine_db, claimed.id, WORKER)
 
     row = _row(engine_db, claimed.id)
     assert (row.claimed_by, row.attempts) == (None, 0)
@@ -525,10 +525,10 @@ def test_enqueue_of_an_open_unclaimed_job_wakes_it_instead_of_inserting(
 ) -> None:
     job = _enqueue(engine_db)
     _claim(engine_db)
-    jobs.fail(engine_db, job.id, WORKER)
+    queue.fail(engine_db, job.id, WORKER)
     assert _in(engine_db, _row(engine_db, job.id).run_after) > 20
 
-    again = jobs.enqueue(engine_db, "run", job.ref_id, group_key=None, wake=True)
+    again = queue.enqueue(engine_db, "run", job.ref_id, group_key=None, wake=True)
     engine_db.commit()
 
     assert again.id == job.id
@@ -544,11 +544,11 @@ def test_wake_of_a_claimed_open_job_is_kept_when_the_claim_steps_aside(
     job = _enqueue(engine_db)
     claimed = _claim(engine_db)
 
-    jobs.enqueue(engine_db, "run", job.ref_id, group_key=None, wake=True)
+    queue.enqueue(engine_db, "run", job.ref_id, group_key=None, wake=True)
     engine_db.commit()
     assert _in(engine_db, _row(engine_db, job.id).run_after) <= 0
 
-    assert jobs.snooze(engine_db, claimed.id, WORKER)
+    assert queue.snooze(engine_db, claimed.id, WORKER)
     assert _in(engine_db, _row(engine_db, job.id).run_after) <= 0
     assert _claim(engine_db, OTHER) is not None
     assert _row(engine_db, job.id).run_after is None
@@ -556,8 +556,8 @@ def test_wake_of_a_claimed_open_job_is_kept_when_the_claim_steps_aside(
 
 @pytest.mark.parametrize("failed_claims", [43, 10_000])
 def test_backoff_stays_capped_after_many_failed_claims(failed_claims: int) -> None:
-    wait = jobs.backoff("stop", failed_claims)
-    assert wait <= jobs.BACKOFF_CAP * (1 + jobs.BACKOFF_JITTER)
+    wait = queue.backoff("stop", failed_claims)
+    assert wait <= queue.BACKOFF_CAP * (1 + queue.BACKOFF_JITTER)
 
 
 def test_a_run_waits_behind_an_open_proposal_of_its_group(engine_db) -> None:
@@ -594,7 +594,7 @@ def test_a_run_of_another_group_or_none_ignores_a_proposal(engine_db) -> None:
 def test_a_run_is_claimed_once_its_groups_proposal_is_done(engine_db) -> None:
     run = _enqueue(engine_db, "run", group="g", age=10)
     proposal = _enqueue(engine_db, "proposal", group="g", age=1)
-    assert jobs.mark_done(engine_db, "proposal", proposal.ref_id)
+    assert queue.mark_done(engine_db, "proposal", proposal.ref_id)
     engine_db.commit()
     claimed = _claim(engine_db)
     assert claimed is not None

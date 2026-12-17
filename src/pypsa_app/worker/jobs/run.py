@@ -35,10 +35,10 @@ from typing import TYPE_CHECKING, Literal
 
 from sqlalchemy import func, select, update
 
-from pypsa_app.backend import jobs
 from pypsa_app.backend.database import new_session
 from pypsa_app.backend.errors import DomainError, NotFoundError, UnavailableError
-from pypsa_app.backend.jobs import RUN_ATTEMPTS_CAP
+from pypsa_app.backend.jobs import queue
+from pypsa_app.backend.jobs.queue import RUN_ATTEMPTS_CAP
 from pypsa_app.backend.models import (
     ComputeBackendRow,
     Meter,
@@ -259,7 +259,7 @@ def _load_spec(run_id: uuid.UUID) -> RunSpec:
         run = db.get(Run, run_id)
         if run is not None:
             return _spec_from(run)
-        jobs.mark_done(db, "run", run_id)
+        queue.mark_done(db, "run", run_id)
         db.commit()
     msg = f"no run row for job {run_id}"
     raise RunNotFoundError(msg)
@@ -571,7 +571,7 @@ async def monitor(
                 raise RunNotFoundError(msg)
             # Only `finalize` writes a terminal, so one here was settled elsewhere.
             settled_elsewhere = run.status in TERMINAL_STATUSES
-            job = jobs.open_job(db, "run", spec.run_id)
+            job = queue.open_job(db, "run", spec.run_id)
             cancel_requested = cancel_requested or (
                 job is not None and job.cancel_requested
             )
@@ -736,7 +736,7 @@ def _hand_over_meter(db: Session, run_id: uuid.UUID) -> None:
     """Open a `meter` job that retries the final sample until the backend reports it,
     since the run settles terminal and nothing else meters it then. The caller commits.
     """
-    jobs.enqueue(db, "meter", run_id, group_key=f"run:{run_id}", wake=True)
+    queue.enqueue(db, "meter", run_id, group_key=f"run:{run_id}", wake=True)
     logger.warning("Run %s settles with its final usage sample missing", run_id)
 
 
@@ -747,7 +747,7 @@ def _stop_requested(run_id: uuid.UUID) -> RuntimeError | None:
     try:
         with new_session() as db:
             status = db.scalar(select(Run.status).where(Run.id == run_id))
-            job = jobs.open_job(db, "run", run_id)
+            job = queue.open_job(db, "run", run_id)
     except Exception:
         logger.warning("Could not read the state of run %s", run_id, exc_info=True)
         return None
@@ -783,7 +783,7 @@ def _hand_over_stop(db: Session, run_id: uuid.UUID) -> None:
     commits, in the transaction of the final sample, so no stop attempt samples
     against a total that sample has yet to raise.
     """
-    jobs.enqueue(db, "stop", run_id, group_key=f"run:{run_id}", wake=True)
+    queue.enqueue(db, "stop", run_id, group_key=f"run:{run_id}", wake=True)
     logger.warning("Run %s settles with its job unconfirmed stopped", run_id)
 
 
@@ -1056,7 +1056,7 @@ async def finalize(
             elif proposal in ("pending", "held"):
                 if proposal == "pending":
                     run.published = False
-                jobs.enqueue(
+                queue.enqueue(
                     db,
                     "proposal",
                     spec.run_id,
@@ -1132,7 +1132,7 @@ async def _epilogue(
             _hand_over_meter(db, spec.run_id)
         db.commit()
         if outcome.status is RunStatus.CANCELLED and outcome.reason is None:
-            job = jobs.open_job(db, "run", spec.run_id)
+            job = queue.open_job(db, "run", spec.run_id)
             if job is not None and job.cancel_reason is not None:
                 outcome = replace(outcome, reason=job.cancel_reason)
     return await finalize(spec, backend, outcome)
@@ -1295,7 +1295,7 @@ def _restore_workdir(run_id: uuid.UUID, *, eager: bool, store_mode: bool) -> boo
                 won = transition(
                     db, run_id, RunStatus.FAILED, reason=REASON_WORKDIR_UNAVAILABLE
                 )
-                jobs.mark_done(db, "run", run_id)
+                queue.mark_done(db, "run", run_id)
                 db.commit()
                 pending = won.callback if won else None
             send_pending(pending)
@@ -1330,7 +1330,7 @@ def entry(run_id: uuid.UUID) -> int:
         run = db.get(Run, run_id)
         status = None if run is None else run.status
         if status is None or status in TERMINAL_STATUSES:
-            jobs.mark_done(db, "run", run_id)
+            queue.mark_done(db, "run", run_id)
             db.commit()
             return 0
     attempts = open_attempts("run", run_id)
@@ -1341,7 +1341,7 @@ def entry(run_id: uuid.UUID) -> int:
                 won = transition(
                     db, run_id, RunStatus.CRASHED, reason=REASON_WORKER_LOST
                 )
-                jobs.mark_done(db, "run", run_id)
+                queue.mark_done(db, "run", run_id)
                 db.commit()
                 pending = won.callback if won else None
             send_pending(pending)

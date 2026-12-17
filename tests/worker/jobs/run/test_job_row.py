@@ -8,11 +8,11 @@ from typing import TYPE_CHECKING
 import pytest
 from sqlalchemy import select
 
-from pypsa_app.backend import jobs
 from pypsa_app.backend.database import new_session
 from pypsa_app.backend.errors import (
     UnavailableError,
 )
+from pypsa_app.backend.jobs import queue
 from pypsa_app.backend.models import (
     Job,
     Run,
@@ -52,7 +52,7 @@ from tests.worker.jobs.run.helpers import (
 
 def _flag_cancel(run_id: uuid.UUID) -> None:
     with new_session() as other:
-        jobs.request_cancel(other, "run", run_id)
+        queue.request_cancel(other, "run", run_id)
         other.commit()
 
 
@@ -70,7 +70,7 @@ async def test_terminal_write_marks_the_job_done(
     await _execute(run)
 
     db.expire_all()
-    assert jobs.open_job(db, "run", run.id) is None
+    assert queue.open_job(db, "run", run.id) is None
     job = db.scalar(select(Job).where(Job.kind == "run", Job.ref_id == run.id))
     assert job is not None
     assert job.done_at is not None
@@ -86,7 +86,7 @@ def test_terminal_write_by_transition_closes_the_job_in_the_same_session(
     db.commit()
 
     assert won is not None
-    assert jobs.open_job(db, "run", run.id) is None
+    assert queue.open_job(db, "run", run.id) is None
 
 
 class _StoppingFake(FakeComputeBackend):
@@ -160,7 +160,7 @@ async def test_cancel_flag_mid_monitor_stops_the_job_pulls_and_settles_cancelled
     assert row.status is RunStatus.CANCELLED
     assert row.exit_code is None
     assert row.telemetry_missing is None
-    assert jobs.open_job(db, "run", run.id) is None
+    assert queue.open_job(db, "run", run.id) is None
 
 
 async def test_cancel_flag_during_the_busy_poll_settles_cancelled_without_stop_or_pull(
@@ -186,7 +186,7 @@ async def test_cancel_flag_during_the_busy_poll_settles_cancelled_without_stop_o
     assert fake.proposals == []
     db.expire_all()
     assert db.get(Run, run.id).status is RunStatus.CANCELLED
-    assert jobs.open_job(db, "run", run.id) is None
+    assert queue.open_job(db, "run", run.id) is None
 
 
 async def test_cancel_flag_between_claim_and_launch_settles_cancelled_creating_nothing(
@@ -213,7 +213,7 @@ async def test_cancel_flag_between_claim_and_launch_settles_cancelled_creating_n
     assert fake.proposals == []
     db.expire_all()
     assert db.get(Run, run.id).status is RunStatus.CANCELLED
-    assert jobs.open_job(db, "run", run.id) is None
+    assert queue.open_job(db, "run", run.id) is None
 
 
 def _assert_untouched_after_worker_stopping(
@@ -230,7 +230,7 @@ def _assert_untouched_after_worker_stopping(
     row = db.get(Run, run.id)
     assert row.status is status
     assert row.completed_at is None
-    job = jobs.open_job(db, "run", run.id)
+    job = queue.open_job(db, "run", run.id)
     assert job is not None
     assert job.cancel_requested is False
 
@@ -313,7 +313,7 @@ async def test_worker_stopping_during_the_proposal_leaves_the_run_running_and_jo
     row = db.get(Run, run.id)
     assert row.status is RunStatus.RUNNING
     assert row.completed_at is None
-    assert jobs.open_job(db, "run", run.id) is not None
+    assert queue.open_job(db, "run", run.id) is not None
 
 
 async def test_keyboard_interrupt_mid_monitor_settles_cancelled_cancelling_before_pull(
@@ -347,7 +347,7 @@ async def test_keyboard_interrupt_mid_monitor_settles_cancelled_cancelling_befor
     assert order == ["cancel", "proposal"]
     db.expire_all()
     assert db.get(Run, run.id).status is RunStatus.CANCELLED
-    assert jobs.open_job(db, "run", run.id) is None
+    assert queue.open_job(db, "run", run.id) is None
 
 
 async def test_worker_stopping_mid_monitor_writes_nothing_and_leaves_the_job_live(
@@ -372,7 +372,7 @@ async def test_worker_stopping_mid_monitor_writes_nothing_and_leaves_the_job_liv
     row = db.get(Run, run.id)
     assert row.status is RunStatus.RUNNING
     assert row.completed_at is None
-    job = jobs.open_job(db, "run", run.id)
+    job = queue.open_job(db, "run", run.id)
     assert job is not None
     assert job.cancel_requested is False
 
@@ -441,7 +441,7 @@ async def test_a_stop_cancel_during_the_epilogue_proposal_becomes_worker_stoppin
     assert sender.sent == []
     db.expire_all()
     assert db.get(Run, run.id).status is RunStatus.RUNNING
-    assert jobs.open_job(db, "run", run.id) is not None
+    assert queue.open_job(db, "run", run.id) is not None
 
 
 async def test_cancelled_error_without_a_stop_request_settles_cancelled(
@@ -462,7 +462,7 @@ async def test_cancelled_error_without_a_stop_request_settles_cancelled(
 
     db.expire_all()
     assert db.get(Run, run.id).status is RunStatus.CANCELLED
-    assert jobs.open_job(db, "run", run.id) is None
+    assert queue.open_job(db, "run", run.id) is None
 
 
 async def test_a_fourth_transient_launch_failure_settles_failed_submit_failed(
@@ -482,7 +482,7 @@ async def test_a_fourth_transient_launch_failure_settles_failed_submit_failed(
     row = db.get(Run, run.id)
     assert row.status is RunStatus.FAILED
     assert row.status_reason == REASON_SUBMIT_FAILED
-    assert jobs.open_job(db, "run", run.id) is None
+    assert queue.open_job(db, "run", run.id) is None
 
 
 def test_drain_jobs_runs_a_queued_run_job_to_completion(
@@ -516,4 +516,4 @@ def test_a_workdir_that_cannot_be_restored_fails_the_run_at_entry(
     row = db.get(Run, run.id)
     assert row.status is RunStatus.FAILED
     assert row.status_reason == REASON_WORKDIR_UNAVAILABLE
-    assert jobs.open_job(db, "run", run.id) is None
+    assert queue.open_job(db, "run", run.id) is None

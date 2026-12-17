@@ -13,8 +13,8 @@ import sqlalchemy as sa
 from pypsa_app.backend.bucket.client import BucketUnavailableError
 from pypsa_app.backend.database import db_now, new_session
 from pypsa_app.backend.errors import NotFoundError, PublishPendingError
-from pypsa_app.backend.jobs import Outcome, claim_job, fail, snooze
-from pypsa_app.backend.liveness import current_instance_id
+from pypsa_app.backend.jobs.liveness import current_instance_id
+from pypsa_app.backend.jobs.queue import Outcome, claim_job, fail, snooze
 from pypsa_app.backend.models import (
     Job,
     ProjectRole,
