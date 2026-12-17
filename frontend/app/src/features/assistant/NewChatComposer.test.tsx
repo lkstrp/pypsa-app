@@ -22,7 +22,7 @@ import {
 import { useDialogStore } from "@/lib/stores/dialogs"
 import { peekChatDraft, sessionDraftKey } from "./drafts"
 import { useActiveSessions } from "./sessions"
-import { useLayoutStore } from "@/workspace"
+import { focusedReportId, useLayoutStore } from "@/workspace"
 import { seedTabs } from "@/workspace/layout/test-support"
 import { NewChatComposer } from "./NewChatComposer"
 
@@ -206,7 +206,7 @@ describe("NewChatComposer", () => {
     expect(projectCreates()).toHaveLength(0)
     expect(http.requests.indexOf(creates()[0])).toBeLessThan(http.requests.indexOf(posts()[0]))
     expect(posts().map((r) => r.body)).toEqual([
-      { content: "First question", context: { focused: null, open: [] } },
+      { content: "First question", context: { stage: null, focused: null, arrange: true } },
     ])
     expect(onStarted).toHaveReturnedWith(1)
     expect(useActiveSessions.getState().activeSessions[PROJECT]).toBe("s9")
@@ -270,10 +270,32 @@ describe("NewChatComposer", () => {
     expect(posts()[0].body).toMatchObject({
       content: expect.stringContaining("Hello"),
       context: {
-        focused: { kind: "report", id: REPORT_ID },
-        open: [{ kind: "network", id: "a.nc" }],
+        focused: 2,
+        arrange: true,
+        stage: {
+          type: "split",
+          children: [
+            {
+              size: 50,
+              node: {
+                type: "pane",
+                active: 0,
+                tabs: [expect.objectContaining({ kind: "network", id: "a.nc" })],
+              },
+            },
+            {
+              size: 50,
+              node: {
+                type: "pane",
+                active: 0,
+                tabs: [expect.objectContaining({ kind: "report", id: REPORT_ID })],
+              },
+            },
+          ],
+        },
       },
     })
+    expect(focusedReportId(PROJECT)).toBe(REPORT_ID)
   })
 
   it("shows the Manage models… footer only when models can be managed", async () => {

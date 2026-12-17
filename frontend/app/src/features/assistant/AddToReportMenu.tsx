@@ -21,11 +21,10 @@ import {
 } from "@/lib/api/queries"
 import type { ProjectReportRef } from "@/lib/api/types"
 import { canEdit } from "@/lib/roles"
-import { tabHref, viewContext } from "@/workspace"
+import { focusedReportId, openReportIds, tabHref } from "@/workspace"
 
 /** Focused report tab, then open report tabs in tab order, then the rest newest first. */
 function orderReports(reports: ProjectReportRef[], projectId: string): ProjectReportRef[] {
-  const { focused, open } = viewContext(projectId)
   const byId = new Map(reports.map((r) => [r.id, r]))
   const ordered: ProjectReportRef[] = []
   const take = (id: string) => {
@@ -34,7 +33,9 @@ function orderReports(reports: ProjectReportRef[], projectId: string): ProjectRe
     byId.delete(id)
     ordered.push(report)
   }
-  for (const ref of [focused, ...(open ?? [])]) if (ref?.kind === "report") take(ref.id)
+  const focused = focusedReportId(projectId)
+  if (focused) take(focused)
+  for (const id of openReportIds(projectId)) take(id)
   const rest = [...byId.values()].sort((a, b) => b.updated_at.localeCompare(a.updated_at))
   return [...ordered, ...rest]
 }

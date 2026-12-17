@@ -9,6 +9,7 @@ import { findPane } from "../layout/model"
 import type { Node, Pane as PaneModel, Split } from "../layout/model"
 import { activeSlice, focusedPane, isStageEmpty, useLayoutStore } from "../layout/store"
 import { roundedSizes } from "./fit"
+import { LayoutReadyChip } from "./LayoutReadyChip"
 import { Pane } from "./Pane"
 import { usePicking } from "./picking"
 import { isDragSource, useStageDropMonitor } from "./use-stage-drop"
@@ -150,7 +151,8 @@ export function Stage({
   // A small screen shows only the default target pane.
   const root = (isMobile && layout && targetPaneId && findPane(layout, targetPaneId)) || full
   return (
-    <div ref={stageRef} data-stage className="h-full min-h-0 min-w-0 bg-ground">
+    <div ref={stageRef} data-stage className="relative h-full min-h-0 min-w-0 bg-ground">
+      <LayoutReadyChip projectId={projectId} />
       {isEmpty && empty ? (
         <div
           data-empty-stage

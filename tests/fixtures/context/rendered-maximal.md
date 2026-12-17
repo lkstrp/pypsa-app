@@ -54,9 +54,10 @@ a solved network needs no import step: `list_networks` shows it by its
 project-relative path once its state is ready.
 
 Reports and charts. A project holds many reports, markdown with no `# `
-title line, since the app names each. The report argument is a slug from
-the on-screen line or `list_reports`; leave it out for the focused report
-only. With none focused or named, ask the user, never guess. Call
+title line, since the app names each. The report argument is a slug: the
+part after `report:` of an address in the stage block, or one from
+`list_reports`. Leave it out for the focused report only. With none focused
+or named, ask the user, never guess. Call
 `create_report` when the user asks for a new report or agrees to one.
 
 The report belongs to the user: leave their prose alone, change what they
@@ -526,4 +527,9 @@ Armed monitors, already waking this session, never re-arm one (a listed live run
 Since your last turn:
 - monitor mon-0 on run run-0 was cleared
 
-On screen: focused report Scenario notes (scenario-notes); also open: report Costs (costs), network results/base.nc.
+The user's stage has 2 panes. The last-used pane is pane 1.
+pane 1 (left, 50%), last used:
+- report "Scenario notes", address report:scenario-notes (shown)
+- network "base.nc", address network:results/base.nc
+pane 2 (right, 50%):
+- map "main", address map:main (shown, placed by the assistant)
