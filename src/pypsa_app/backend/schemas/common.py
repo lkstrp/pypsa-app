@@ -5,6 +5,14 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 
+def name_not_blank(value: str | None) -> str | None:
+    # Rejects a name of only whitespace, but keeps a real name as given.
+    if value is not None and not value.strip():
+        msg = "name must not be blank"
+        raise ValueError(msg)
+    return value
+
+
 class ListMeta(BaseModel):
     """List endpoint metadata: pagination offsets and counts."""
 

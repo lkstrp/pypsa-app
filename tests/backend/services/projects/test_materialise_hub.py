@@ -14,7 +14,7 @@ import pytest
 
 from pypsa_app.backend.database import new_session
 from pypsa_app.backend.errors import BlobCorruptError
-from pypsa_app.backend.models import Project, Run, RunStatus
+from pypsa_app.backend.models import Job, Project, Run, RunStatus
 from pypsa_app.backend.services.projects import files
 from pypsa_app.backend.services.projects import publish as hub
 from pypsa_app.backend.services.store.tier import durable_tier
@@ -517,3 +517,178 @@ def test_a_refused_entry_advances_the_marker_and_survives_the_next_publish(
     assert v3 > v2
     assert _rows(project) == {"a.txt", "b.txt", "slot"}
     assert hub._marker_version(root) == v3
+
+
+def _below_snapshot(db: Session, project: Project) -> tuple[Path, int]:
+    """A published `a.txt`, edited in a workdir whose marker sits below the snapshot."""
+    root = project_dir(project)
+    put_file(project, "a.txt", b"a")
+    v = _publish(db, project)
+    put_file(project, "a.txt", b"edited")
+    hub._write_marker(root, v - 1)
+    return root, v
+
+
+def test_a_live_run_below_the_snapshot_holds_without_eager(world) -> None:
+    db, project = world
+    root, v = _below_snapshot(db, project)
+    _live_run(db, project)
+
+    assert hub.sync_to_snapshot(project.id) == (None, True)
+
+    assert (root / "a.txt").read_bytes() == b"edited"
+    assert hub._marker_version(root) == v - 1
+
+
+def test_a_live_run_below_the_snapshot_holds_and_eager_fills_only_the_tier(
+    world, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db, _p = world
+    project, root, v = _lazy_world(world, monkeypatch)
+    hub.ensure_current(project.id)
+    hub._write_marker(root, v - 1)
+    _live_run(db, project)
+    before = _tree_state(root)
+
+    done, held = hub.sync_to_snapshot(project.id, eager=True)
+
+    assert held is True
+    assert done is not None
+    assert done.fetched == 1
+    assert (root / "big.nc").read_bytes() == b"b" * 500
+    assert _tree_state(root) == before
+    assert hub._marker_version(root) == v - 1
+
+
+def test_a_live_run_on_a_current_tree_with_eager_is_not_held(
+    world, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db, _p = world
+    project, root, v = _lazy_world(world, monkeypatch)
+    hub.ensure_current(project.id)
+    _live_run(db, project)
+
+    done, held = hub.sync_to_snapshot(project.id, eager=True)
+
+    assert held is False
+    assert done is not None
+    assert done.fetched == 1
+    assert hub._marker_version(root) == v
+
+
+def test_a_pending_publish_does_not_hold_a_missing_workdir(world) -> None:
+    db, project = world
+    root = project_dir(project)
+    put_file(project, "a.txt", b"a")
+    v = _publish(db, project)
+    shutil.rmtree(root)
+    hub.request_publish(db, project.id, cause="write")
+    db.commit()
+
+    done, held = hub.sync_to_snapshot(project.id)
+
+    assert held is False
+    assert done is not None
+    assert (root / "a.txt").read_bytes() == b"a"
+    assert hub._marker_version(root) == v
+
+
+def test_a_pending_publish_holds_a_workdir_below_the_snapshot(world) -> None:
+    db, project = world
+    root, _v = _below_snapshot(db, project)
+    hub.request_publish(db, project.id, cause="write")
+    db.commit()
+
+    assert hub.sync_to_snapshot(project.id) == (None, True)
+
+    assert (root / "a.txt").read_bytes() == b"edited"
+
+
+def test_started_only_holds_for_a_queued_run_once_its_job_is_claimed(world) -> None:
+    db, project = world
+    root, v = _below_snapshot(db, project)
+    run = Run(
+        id=uuid.uuid4(), project_id=project.id, workflow="w", status=RunStatus.QUEUED
+    )
+    job = Job(kind="run", ref_id=run.id)
+    db.add_all([run, job])
+    db.commit()
+
+    done, held = hub.sync_to_snapshot(project.id, started_only=True)
+
+    assert held is False
+    assert done is not None
+    assert (root / "a.txt").read_bytes() == b"a"
+
+    (root / "a.txt").unlink()
+    put_file(project, "a.txt", b"edited")
+    hub._write_marker(root, v - 1)
+    job.claimed_by = uuid.uuid4()
+    db.commit()
+
+    assert hub.sync_to_snapshot(project.id, started_only=True) == (None, True)
+    assert (root / "a.txt").read_bytes() == b"edited"
+
+
+@pytest.mark.parametrize("started_only", [False, True])
+def test_a_running_run_holds_with_or_without_started_only(
+    world, *, started_only: bool
+) -> None:
+    db, project = world
+    root, _v = _below_snapshot(db, project)
+    _live_run(db, project)
+
+    assert hub.sync_to_snapshot(project.id, started_only=started_only) == (None, True)
+    assert (root / "a.txt").read_bytes() == b"edited"
+
+
+def test_a_registered_project_with_a_bucket_gets_copies_and_keeps_local_files(
+    registered_env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db, _user, project = registered_env
+    for _ in hub_bucket(monkeypatch):
+        settings_override(store={"lazy_min_bytes": 100})
+        root = project_dir(project)
+        put_file(project, "big.nc", b"b" * 500)
+        _publish(db, project)
+        (root / "big.nc").unlink()
+        put_file(project, "mine.txt", b"local only")
+        hub._write_marker(root, 0)
+
+        done, held = hub.sync_to_snapshot(project.id)
+
+        assert held is False
+        assert done is not None
+        assert not (root / "big.nc").is_symlink()
+        assert (root / "big.nc").read_bytes() == b"b" * 500
+        assert (root / "mine.txt").read_bytes() == b"local only"
+
+
+@pytest.mark.parametrize("settings_overrides", [{"mode": "local"}])
+def test_local_eager_on_a_current_tree_leaves_a_dangling_retrieved_link(
+    store_env,
+) -> None:
+    db, _user, project = store_env
+    settings_override(store={"lazy_min_bytes": 100})
+    project.model_id = "pypsa-eur"
+    db.commit()
+    root = project_dir(project)
+    put_file(project, "cutouts/c.nc", b"c" * 500)
+    v = _publish(db, project)
+    digest = hashlib.sha256(b"c" * 500).hexdigest()
+    local_store().local_path(digest).unlink()
+    tier_object(Path(tier_root(str(store_dir()))), digest).unlink(missing_ok=True)
+    shutil.rmtree(root)
+    hub.ensure_current(project.id)
+    link = root / "cutouts" / "c.nc"
+    assert link.is_symlink()
+    assert not link.exists()
+    before = _tree_state(root)
+
+    done, held = hub.sync_to_snapshot(project.id, eager=True)
+
+    assert (done, held) == (None, False)
+    assert link.is_symlink()
+    assert not link.exists()
+    assert _tree_state(root) == before
+    assert hub._marker_version(root) == v

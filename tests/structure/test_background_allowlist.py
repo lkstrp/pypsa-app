@@ -57,11 +57,11 @@ BACKGROUND_TASKS = frozenset(
 GRANDFATHERED: dict[str, int] = {
     "pypsa_app.backend.agent.loop": 1,  # structural: turn pump
     "pypsa_app.backend.agent.turn_job": 2,  # structural: turn extras and stop watch
-    "pypsa_app.backend.api.routes.admin.runs": 1,  # lossy, #1320: stop-job
+    "pypsa_app.backend.api.routes.admin.runs": 1,  # lossy, #1320: callback
     "pypsa_app.backend.api.routes.admin.users": 2,  # lossy, #1320: email send
     "pypsa_app.backend.api.routes.auth": 6,  # lossy, #1320: email sends
-    "pypsa_app.backend.api.routes.projects": 1,  # lossy, #1320: stop-job
-    "pypsa_app.backend.api.routes.runs": 2,  # lossy, #1320: stop-job and callback
+    "pypsa_app.backend.api.routes.projects": 1,  # lossy, #1320: callback
+    "pypsa_app.backend.api.routes.runs": 2,  # lossy, #1320: callback
     "pypsa_app.backend.boot": 3,  # structural: heartbeat, settings watch, worker loop
     "pypsa_app.backend.bucket.tiered": 1,  # structural: blob fill thread
     "pypsa_app.backend.filehost.listener": 1,  # structural: filehost server
@@ -76,7 +76,7 @@ GRANDFATHERED: dict[str, int] = {
     "pypsa_app.backend.services.projects.file_links": 1,
     "pypsa_app.backend.services.runs.compute": 1,  # structural: site fetch thread
     "pypsa_app.backend.services.runs.compute.adapter": 1,  # structural: shell start
-    "pypsa_app.backend.services.runs.control": 2,  # lossy, #1320: stop-job, callback
+    "pypsa_app.backend.services.runs.control": 1,  # lossy, #1320: callback
     "pypsa_app.cli": 1,  # structural: browser opener
     "pypsa_app.worker.__main__": 2,  # structural: heartbeat, settings watch
     "pypsa_app.worker.loop": 6,  # structural: worker loop

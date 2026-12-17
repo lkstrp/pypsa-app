@@ -154,3 +154,14 @@ def test_a_stop_retry_that_overdraws_a_hard_wallet_cancels_the_users_runs(
     row = db.get(Run, sibling.id)
     assert row.status is RunStatus.CANCELLED
     assert row.status_reason == REASON_BUDGET
+
+
+def test_an_inactive_backend_closes_the_job(db: Session) -> None:
+    run = _handed_over(db)
+    fake = install_fake_backend(FakeComputeBackend())
+    run.backend.is_active = False
+    db.commit()
+
+    assert job.entry(run.id) == Outcome.SETTLED
+    assert not _open(run)
+    assert fake.cancelled == []

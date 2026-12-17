@@ -6,6 +6,7 @@ from uuid import UUID
 from pydantic import BaseModel, Field, field_validator
 
 from pypsa_app.backend.models import ProjectRole
+from pypsa_app.backend.schemas.common import name_not_blank
 
 REPORT_TEXT_MAX = 200_000
 
@@ -32,6 +33,8 @@ class ReportCreate(BaseModel):
     project_id: UUID
     markdown: str = Field(default="", max_length=REPORT_TEXT_MAX)
 
+    _name_not_blank = field_validator("name")(name_not_blank)
+
 
 class ReportUpdate(BaseModel):
     """A save, carrying the updated_at it was based on as a concurrency token.
@@ -43,6 +46,8 @@ class ReportUpdate(BaseModel):
     updated_at: datetime
     name: str | None = Field(default=None, min_length=1, max_length=255)
     markdown: str | None = Field(default=None, max_length=REPORT_TEXT_MAX)
+
+    _name_not_blank = field_validator("name")(name_not_blank)
 
 
 class ReportAppend(BaseModel):
