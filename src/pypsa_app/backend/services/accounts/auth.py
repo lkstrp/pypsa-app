@@ -40,6 +40,7 @@ from pypsa_app.backend.schemas.common import MessageResponse
 from pypsa_app.backend.services.accounts.email_outbox import (
     queue_admin_notice,
     queue_email,
+    queue_verification,
 )
 from pypsa_app.backend.services.accounts.tokens import (
     VERIFICATION_TTL,
@@ -271,7 +272,7 @@ def _register_unverified(db: Session, body: RegisterRequest) -> RegisterOutcome:
     pending.expires_at = utcnow() + VERIFICATION_TTL
     try:
         db.flush()
-        queue_email(db, EmailTemplate.VERIFICATION, ref_id=pending.id)
+        queue_verification(db, pending.id)
         db.commit()
     except IntegrityError:
         # A concurrent signup won the insert and queued the mail, so this is a success.
@@ -366,7 +367,7 @@ def confirm_signup(db: Session, token: str, password: str) -> Registration:
 
 
 def resend_verification(db: Session, email: str) -> ResendOutcome:
-    """Queue a fresh verification email for a live pending signup, none if absent."""
+    """Send a fresh verification link for a live pending signup, none if absent."""
     _delete_expired_signups(db)
     pending = db.scalar(
         select(PendingSignup).where(PendingSignup.email == email.lower())
@@ -374,7 +375,7 @@ def resend_verification(db: Session, email: str) -> ResendOutcome:
     if pending is None:
         db.commit()
         return ResendOutcome()
-    queue_email(db, EmailTemplate.VERIFICATION, ref_id=pending.id)
+    queue_verification(db, pending.id)
     db.commit()
     return ResendOutcome()
 

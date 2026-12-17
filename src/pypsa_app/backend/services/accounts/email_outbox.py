@@ -4,15 +4,16 @@ import logging
 import secrets
 import uuid
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
-from pypsa_app.backend.database import new_session
+from pypsa_app.backend.database import db_now, new_session
 from pypsa_app.backend.jobs import queue
 from pypsa_app.backend.jobs.queue import EMAIL_ATTEMPTS_CAP
 from pypsa_app.backend.models import (
     Email,
     EmailTemplate,
+    Job,
     PendingSignup,
     User,
     UserRole,
@@ -56,6 +57,31 @@ def queue_email(
     db.flush()
     queue.enqueue(db, "email", row.id, group_key=None)
     return row
+
+
+def queue_verification(db: Session, pending_id: uuid.UUID) -> None:
+    """Wake the signup's verification mail waiting out a backoff, else queue one.
+
+    Each attempt mints a new token, so a second row would kill whichever link
+    went out first, possibly hours later. A mail mid-send gets a new row behind it.
+    The caller commits.
+    """
+    waiting = db.scalar(
+        select(Email.id)
+        .join(Job, Job.ref_id == Email.id)
+        .where(
+            Email.template == EmailTemplate.VERIFICATION,
+            Email.ref_id == pending_id,
+            Job.kind == "email",
+            Job.done_at.is_(None),
+            or_(Job.lease_until.is_(None), Job.lease_until <= db_now()),
+        )
+        .limit(1)
+    )
+    if waiting is None:
+        queue_email(db, EmailTemplate.VERIFICATION, ref_id=pending_id)
+        return
+    queue.enqueue(db, "email", waiting, group_key=None, wake=True)
 
 
 def admin_addresses(db: Session) -> list[str]:

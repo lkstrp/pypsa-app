@@ -595,6 +595,53 @@ def test_resend_queues_one_more_verification_and_the_newest_link_wins(
     assert auth_service.confirm_signup(db, new, GOOD_PASSWORD).user.username == "newbie"
 
 
+def _back_off(db: Session) -> None:
+    """Put every open email job where a failed send leaves it: unleased, due later."""
+    for job in outbox(db)[1]:
+        job.run_after = utcnow() + timedelta(hours=5)
+    db.commit()
+
+
+def test_resend_while_the_first_mail_backs_off_wakes_it_instead_of_stacking(
+    db: Session, smtp: FakeSmtp
+) -> None:
+    _verifying()
+    _signup(db)
+    _back_off(db)
+    (first,), (job,) = outbox(db)
+
+    auth_service.resend_verification(db, "n@example.com")
+
+    emails, jobs = outbox(db)
+    assert [e.id for e in emails] == [first.id]
+    assert [j.id for j in jobs] == [job.id]
+    token = smtp.deliver_token()
+    assert len(smtp.sent) == 1
+    assert smtp.drain() == 0
+    assert auth_service.confirm_signup(db, token, GOOD_PASSWORD).user.username == (
+        "newbie"
+    )
+
+
+def test_resignup_while_the_first_mail_backs_off_reuses_it(
+    db: Session, smtp: FakeSmtp
+) -> None:
+    _verifying()
+    _signup(db, username="first")
+    _back_off(db)
+
+    _signup(db, username="second")
+
+    emails, jobs = outbox(db)
+    assert len(emails) == 1
+    assert len(jobs) == 1
+    token = smtp.deliver_token()
+    assert smtp.drain() == 0
+    assert auth_service.confirm_signup(db, token, GOOD_PASSWORD).user.username == (
+        "second"
+    )
+
+
 def test_resend_for_an_unknown_email_writes_nothing(db: Session) -> None:
     _verifying()
 
