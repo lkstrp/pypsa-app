@@ -11,8 +11,9 @@ npm run format  # oxfmt
 npm run lint    # oxlint, incl. @shadcn/lint and design/banned-classes
 ```
 
-Regenerate `src/lib/api/schema.d.ts` from the repo root with
-`uv run --no-sync pre-commit run dump-openapi --all-files; uv run --no-sync pre-commit run generate-schema-types --all-files`, both enforced by pre-commit.
+Regenerate `src/lib/api/schema.d.ts` with `make api-types` from the repo root, enforced by
+pre-commit and CI. The generator is pinned in `codegen/`, its own package because it needs
+TypeScript 5.
 
 ## The shape of the app
 

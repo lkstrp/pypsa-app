@@ -42,6 +42,13 @@ jobs:
     # All extras for pre-commit's local hooks.
     - run: make sync
 
+    # Regenerates openapi.json and schema.d.ts; a diff or an untracked output means a stale commit.
+    - name: API types are current
+      run: |
+        make api-types
+        git ls-files --error-unmatch openapi.json frontend/app/src/lib/api/schema.d.ts
+        git diff --exit-code -- openapi.json frontend/app/src/lib/api/schema.d.ts
+
     - run: make lint
 
     - run: make typecheck

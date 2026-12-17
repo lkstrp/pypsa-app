@@ -446,6 +446,9 @@ variable.
 
 ### Regenerating the API types
 
+This covers the console's own types. The app's `frontend/app/src/lib/api/schema.d.ts` comes
+from `make api-types` at the repo root.
+
 `frontend/src/lib/api/schema.d.ts` is generated from console's OpenAPI schema and committed.
 Regenerate it after any route or schema change in `console/app.py`, `console/api/` or `console/ingest/`:
 
