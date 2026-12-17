@@ -226,7 +226,9 @@ def test_workflow_controls_pass_both_checks(argv: list[str]) -> None:
     assert list(parse_client_args(argv).tail) == argv
 
 
-@pytest.mark.parametrize("argv", [["--config", "k=v"], ["-Ck=v"]])
+@pytest.mark.parametrize(
+    "argv", [["--config", "k=v"], ["-Ck=v"], ["-pC", "k=v"], ["-pCk=v"]]
+)
 def test_config_stays_sticky_at_the_client_boundary(argv: list[str]) -> None:
     assert parse_client_args(argv).sticky["--config"] == {"k": "v"}
 
@@ -255,6 +257,80 @@ def test_fused_short_config_parses_as_config() -> None:
     assert parsed.sticky["--config"] == {"k": "v", "a": "1", "b": "2"}
     assert parsed.tail == ()
     assert render(parsed) == ["--config", "k=v", "a=1", "b=2"]
+
+
+def test_separate_switch_and_short_config_merge_over_a_default() -> None:
+    merged = merge(parse(["--config", "b=2"]), parse_client_args(["-p", "-C", "a=1"]))
+    assert render(merged) == ["-p", "--config", "b=2", "a=1"]
+
+
+@pytest.mark.parametrize("argv", [["-jC"], ["-jC", "a=1"]])
+def test_c_as_the_value_of_a_value_taking_short_flag_stays_in_the_tail(
+    argv: list[str],
+) -> None:
+    parsed = parse(argv)
+    assert parsed.sticky == {}
+    assert render(parsed) == argv
+
+
+@pytest.mark.parametrize("request_args", [["-pC", "a=1"], ["-pCa=1"]])
+def test_clustered_short_config_merges_over_a_default(request_args: list[str]) -> None:
+    default = parse(["--config", "b=2"])
+    rendered = render(merge(default, parse_client_args(request_args)))
+    assert rendered == ["-p", "--config", "b=2", "a=1"]
+    assert rendered == render(merge(default, parse_client_args(["-p", "-C", "a=1"])))
+
+
+def test_clustered_short_config_takes_every_value() -> None:
+    parsed = parse(["-pC", "a=1", "b=2"])
+    assert parsed.sticky == {"--config": {"a": "1", "b": "2"}}
+    assert parsed.tail == ("-p",)
+
+
+def test_multi_switch_cluster_keeps_its_switches() -> None:
+    parsed = parse(["-pkC", "a=1"])
+    assert parsed.sticky == {"--config": {"a": "1"}}
+    assert parsed.tail == ("-pk",)
+
+
+def test_clustered_short_config_switches_keep_their_position() -> None:
+    parsed = parse(["--cores", "1", "-pC", "a=1", "--keep-going"])
+    assert render(parsed) == ["--cores", "1", "-p", "--keep-going", "--config", "a=1"]
+
+
+def test_clustered_short_config_with_equals_takes_one_value() -> None:
+    parsed = parse(["-pC=a=1"])
+    assert parsed.sticky == {"--config": {"a": "1"}}
+    assert parsed.tail == ("-p",)
+
+
+def test_clustered_short_config_with_a_denied_switch_is_refused() -> None:
+    with pytest.raises(DeniedFlagError) as exc:
+        parse(["-npC", "a=1"])
+    assert exc.value.flag == "--dry-run"
+
+
+def test_clustered_short_config_in_the_default_layer_merges() -> None:
+    merged = merge(parse(["-pC", "b=2"]), parse_client_args(["-C", "b=3", "a=1"]))
+    assert render(merged) == ["-p", "--config", "b=3", "a=1"]
+
+
+@pytest.mark.parametrize(
+    ("argv", "message"),
+    [
+        (["-pC"], "--config needs at least one key=value"),
+        (["-pC", "notapair"], "--config value 'notapair' is not key=value"),
+    ],
+)
+def test_clustered_short_config_errors_match_the_short_flag(
+    argv: list[str], message: str
+) -> None:
+    with pytest.raises(SnakemakeArgsError) as exc:
+        parse(argv)
+    assert str(exc.value) == message
+    with pytest.raises(SnakemakeArgsError) as standalone:
+        parse(["-C", *argv[1:]])
+    assert str(standalone.value) == message
 
 
 def test_configfile_is_not_config() -> None:
@@ -352,6 +428,8 @@ def test_denied_flags_raise(argv: list[str], flag: str) -> None:
         (["--set-resources", "foo"], "--set-resources"),
         (["--config=foo"], "--config"),
         (["-C"], "--config"),
+        (["-pC"], "--config"),
+        (["-pC", "notapair"], "--config"),
         (["--set-thr", "foo"], "--set-threads"),
     ],
 )
