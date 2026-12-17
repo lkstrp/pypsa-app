@@ -106,7 +106,7 @@ async def test_summarize_returns_the_stripped_answer(
     )
 
     assert out == "the summary"
-    assert "hello there" in str(seen[0][-1].parts[-1].content)  # type: ignore[union-attr]
+    assert "hello there" in str(seen[0][-1].parts[-1].content)
 
 
 async def test_summarize_swallows_a_model_error(

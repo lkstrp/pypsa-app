@@ -72,7 +72,7 @@ class FieldView:
     source: Literal["default", "env", "override"]
     default: Any
     editable: Editable
-    scope: str
+    scope: settings_module.Scope
     pinned: bool
     pending_restart: bool
     label: str

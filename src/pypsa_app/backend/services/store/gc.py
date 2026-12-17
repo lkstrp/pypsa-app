@@ -96,8 +96,8 @@ def apply_retention(db: Session, now: datetime) -> RetentionResult:
         ).order_by(StoreSnapshot.project_id, StoreSnapshot.version.desc())
     ).all()
     # Rows before heads, as a publish writes both in one transaction.
-    current: dict[uuid.UUID, int | None] = dict(
-        db.execute(select(Project.id, Project.snapshot_version)).all()  # type: ignore[arg-type]
+    current: dict[uuid.UUID, int | None] = dict(  # ty: ignore[no-matching-overload]
+        db.execute(select(Project.id, Project.snapshot_version)).all()
     )
     anchors = _live_run_anchors(db, now)
     run_seen: dict[uuid.UUID, int] = {}

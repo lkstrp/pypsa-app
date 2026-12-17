@@ -4,7 +4,6 @@ Mode becomes policy only here, as derived values and properties on `Settings`.
 """
 
 import logging
-import os
 import urllib.parse
 from collections.abc import Mapping
 from pathlib import Path
@@ -341,24 +340,9 @@ class Settings(BaseSettings):
 
     @property
     def feedback_sink_bearer(self) -> str | None:
-        """Bearer for the sink: the token, else the OTLP Authorization header.
-
-        The OTLP fallback needs an explicitly set sink, so the default public
-        console never receives a bearer meant for the user's own collector.
-        """
-        if self.infra.feedback_sink_token is not None:
-            token = self.infra.feedback_sink_token.get_secret_value()
-            if token:
-                return token
-        if "feedback_sink" not in self.infra.model_fields_set:
-            return None
-        for entry in os.environ.get("OTEL_EXPORTER_OTLP_HEADERS", "").split(","):
-            name, _, value = entry.partition("=")
-            if name.strip().lower() == "authorization":
-                scheme, _, token = urllib.parse.unquote(value.strip()).partition(" ")
-                if scheme.lower() == "bearer" and token.strip():
-                    return token.strip()
-        return None
+        """Bearer for the feedback sink: the sink token, None without one."""
+        token = self.infra.feedback_sink_token
+        return (token.get_secret_value() or None) if token is not None else None
 
     @property
     def oidc_enabled(self) -> bool:

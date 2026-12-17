@@ -15,7 +15,7 @@ import uvicorn
 from pypsa_app.backend.filehost.app import create_file_host_app
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable, Iterator
+    from collections.abc import Awaitable, Callable, Generator
 
     from pypsa_app.backend.settings import Settings
 
@@ -34,7 +34,7 @@ class _EmbeddedServer(uvicorn.Server):
     """A uvicorn server that leaves signals to the api's own server."""
 
     @contextlib.contextmanager
-    def capture_signals(self) -> Iterator[None]:
+    def capture_signals(self) -> Generator[None]:
         yield
 
 

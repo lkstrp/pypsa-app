@@ -128,7 +128,7 @@ async def test_unexpected_exit_calls_the_callback() -> None:
         on_unexpected_exit=exited.set,
     )
     # The loop reads this on its next tick, so serving dies mid-flight.
-    _running_server().server_state = None  # type: ignore[assignment]
+    _running_server().server_state = None
     try:
         await asyncio.wait_for(exited.wait(), 5)
     finally:

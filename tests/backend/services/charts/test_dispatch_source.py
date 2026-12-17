@@ -42,7 +42,7 @@ class Drawn:
                 self.by_series[str(series)] = []
             if not self.snapshots or self.snapshots[-1] != stamp:
                 self.snapshots.append(str(stamp))
-            self.by_series[str(series)].append(value)  # type: ignore[arg-type]
+            self.by_series[str(series)].append(value)
 
     def line(self, series: str) -> ReferenceLine:
         return next(
@@ -157,7 +157,7 @@ def generation(
     assert (data.encoding.x, data.encoding.series) == ("snapshot", "carrier")
     bands: dict[str, dict[str, float]] = {}
     for stamp, carrier, value in data.data.rows:
-        bands.setdefault(str(carrier), {})[str(stamp)] = float(value)  # type: ignore[arg-type]
+        bands.setdefault(str(carrier), {})[str(stamp)] = float(value)
     return bands, notes
 
 

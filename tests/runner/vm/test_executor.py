@@ -47,7 +47,7 @@ def created(fake_sdk: FakeSandboxSDK) -> list[FakeSandbox]:
         sandboxes.append(sandbox)
         return sandbox
 
-    fake_sdk.create = _create  # type: ignore[method-assign]
+    fake_sdk.create = _create
     return sandboxes
 
 
@@ -128,8 +128,8 @@ async def test_surface_is_cached_and_installs_through_an_executor_over_the_same_
     assert runtime.surface() is surface
     assert isinstance(surface.executor, MicroVMExecutor)
     assert surface.executor._host is started_host
-    assert envs._executor._host is started_host  # type: ignore[attr-defined]
-    assert envs._executor._locks is surface.executor._locks  # type: ignore[attr-defined]
+    assert envs._executor._host is started_host
+    assert envs._executor._locks is surface.executor._locks
 
     layout = started_host.pixi
     env_dir = layout.envs_dir
@@ -433,7 +433,7 @@ async def test_a_destroy_failure_is_swallowed_and_still_frees_the_slot(
         sandbox.destroy_error = MicrosandboxError("stuck")
         return sandbox
 
-    fake_sdk.create = _create  # type: ignore[method-assign]
+    fake_sdk.create = _create
 
     result = await collect(
         runtime.surface().executor,
@@ -448,7 +448,7 @@ def test_each_runtime_has_its_own_lock_table(started_host: VmHost) -> None:
     first = MicroVMRuntime(started_host).surface().executor
     second = MicroVMRuntime(started_host).surface().executor
 
-    assert first._locks is not second._locks  # type: ignore[attr-defined]
+    assert first._locks is not second._locks
 
 
 @pytest.fixture
@@ -469,10 +469,10 @@ def stdin_at_exec(
             seen.append((cmd, args, stdin.read_text() if stdin.exists() else ""))
             return await real_exec(cmd, args, **kw)
 
-        sandbox.exec_stream = exec_stream  # type: ignore[method-assign]
+        sandbox.exec_stream = exec_stream
         return sandbox
 
-    fake_sdk.create = _create  # type: ignore[method-assign]
+    fake_sdk.create = _create
     return seen
 
 

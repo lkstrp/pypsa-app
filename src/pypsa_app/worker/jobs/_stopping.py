@@ -17,7 +17,7 @@ from pypsa_app.worker.jobs._runspec import RunNotFoundError
 
 if TYPE_CHECKING:
     import uuid
-    from collections.abc import Iterator
+    from collections.abc import Generator
 
     from sqlalchemy.orm import Session
 
@@ -48,7 +48,7 @@ _gate = _StopGate()
 
 
 @contextmanager
-def stop_deferred() -> Iterator[None]:
+def stop_deferred() -> Generator[None]:
     """Hold off ``WorkerStopping`` across a write that must reach its callback.
 
     A stop arriving inside is dropped.
@@ -83,7 +83,9 @@ def _convert_stop(exc: BaseException) -> BaseException:
     """Turn a `request_stop` cancellation into `WorkerStopping`, pass others through."""
     if not (isinstance(exc, asyncio.CancelledError) and _gate.stopping):
         return exc
-    asyncio.current_task().uncancel()  # type: ignore[union-attr]
+    task = asyncio.current_task()
+    assert task is not None  # noqa: S101 a stop is converted inside its task
+    task.uncancel()
     _gate.stopping = False
     stopping = WorkerStopping()
     stopping.__cause__ = exc

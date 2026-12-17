@@ -18,7 +18,7 @@ uv sync --extra dev
 uv run pytest
 uv run ruff check .
 uv run ruff format --check .
-uv run mypy console
+uv run ty check
 ```
 
 Python >=3.13, pinned in `.python-version`.
@@ -149,8 +149,8 @@ feedback route instead. The console hostname (for example `console.pypsalabs.org
 `CONSOLE_FORWARDED_ALLOW_IPS` so `X-Forwarded-*` headers are trusted.
 
 **Receiver token.** Set `CONSOLE_RECEIVER_TOKEN` to a long random value and give the app the
-same value through the standard OTLP header (see the app-side settings below). Without a token the
-receiver accepts any POST.
+same value twice: through the standard OTLP header and through `PYPSA_APP_INFRA_FEEDBACK_SINK_TOKEN`
+(see the app-side settings below). Without a token the receiver accepts any POST.
 
 **App account.** Set `CONSOLE_APP_USER`, `CONSOLE_APP_EMAIL` and `CONSOLE_APP_PASSWORD` to an
 admin service account. The session list then merges the app's admin list (every user's sessions)
@@ -164,8 +164,9 @@ and reads the retention days from the Settings page each pass (empty keeps every
 **App-side settings.** On the app instance set `PYPSA_APP_INFRA_TELEMETRY_LEVEL` (`off` by default; `metadata` or
 `content`), `PYPSA_APP_INFRA_TELEMETRY_SALT` (required for either, a distinct secret per instance),
 `OTEL_EXPORTER_OTLP_ENDPOINT` to the public hostname,
-`OTEL_EXPORTER_OTLP_HEADERS=Authorization=Bearer%20<token>` and `PYPSA_APP_INFRA_FEEDBACK_SINK` to the public
-hostname's `/api/feedback` URL. `content` is for an instance whose users have been told; what each
+`OTEL_EXPORTER_OTLP_HEADERS=Authorization=Bearer%20<token>`, `PYPSA_APP_INFRA_FEEDBACK_SINK_TOKEN=<token>` and
+`PYPSA_APP_INFRA_FEEDBACK_SINK` to the public hostname's `/api/feedback` URL. Without the sink token the console
+stores the app's feedback as untrusted and rate-limits it. `content` is for an instance whose users have been told; what each
 level sends is in `docs/assistant.md`.
 
 ## What the target instance needs

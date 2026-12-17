@@ -14,7 +14,7 @@ from pypsa_app.backend.services.access.resolve import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Generator
     from uuid import UUID
 
     from sqlalchemy.orm import Session
@@ -29,7 +29,7 @@ type TurnSession = AgentSession
 @contextmanager
 def turn_scope(
     user_id: UUID, project_id: UUID, *, action: str, write: bool = True
-) -> Iterator[tuple[Session, Access]]:
+) -> Generator[tuple[Session, Access]]:
     """Return a fresh session and the turn user's ``Access`` resolved on it right now.
 
     The one door the agent opens a session through, so each of its calls

@@ -1,9 +1,15 @@
-"""Server-mode infrastructure: the stack check and the Redis clients."""
+"""Server-mode infrastructure: the boot checks and the Redis clients."""
+
+import logging
+import os
+import urllib.parse
 
 import redis
 import redis.asyncio as aioredis
 
 from pypsa_app.backend.settings import Settings, env_var
+
+logger = logging.getLogger(__name__)
 
 
 def redis_client(url: str) -> redis.Redis:
@@ -44,3 +50,30 @@ def check_server_infrastructure(settings: Settings) -> None:
             f"{env_var('runs.exec_host_url')} is set"
         )
         raise RuntimeError(msg)
+
+
+# Remove one release after the OTLP bearer fallback was dropped.
+def warn_dropped_feedback_bearer_fallback(settings: Settings) -> None:
+    """Warn when an explicit sink without a token used to get the OTLP bearer."""
+    if (
+        not settings.feedback_enabled
+        or "feedback_sink" not in settings.infra.model_fields_set
+    ):
+        return
+    if settings.feedback_sink_bearer is not None or not _otlp_has_bearer():
+        return
+    logger.warning(
+        "OTEL_EXPORTER_OTLP_HEADERS carries a bearer, which is no longer sent to "
+        "the feedback sink; set %s to keep feedback authenticated",
+        env_var("infra.feedback_sink_token"),
+    )
+
+
+def _otlp_has_bearer() -> bool:
+    for entry in os.environ.get("OTEL_EXPORTER_OTLP_HEADERS", "").split(","):
+        name, _, value = entry.partition("=")
+        if name.strip().lower() == "authorization":
+            scheme, _, token = urllib.parse.unquote(value.strip()).partition(" ")
+            if scheme.lower() == "bearer" and token.strip():
+                return True
+    return False

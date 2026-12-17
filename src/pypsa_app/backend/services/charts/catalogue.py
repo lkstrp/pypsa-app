@@ -16,10 +16,12 @@ from pypsa_app.backend.schemas.charts import (
     CapacityMapQuery,
     CostTreemapChart,
     DispatchChart,
+    DispatchForm,
     DispatchQuery,
     DurationMarks,
     SankeyChart,
     StatisticsChart,
+    StatisticsForm,
 )
 from pypsa_app.backend.services.charts.sectors import sector_of
 from recordstats import SnapshotWindow, StatisticsFilters, StatisticsParams
@@ -82,7 +84,7 @@ def sector_bus_carriers(profile: RecordProfile) -> dict[str, list[str]]:
 
 def _statistics(
     network: str,
-    form: str,
+    form: StatisticsForm,
     facet: str | None = None,
     fold: int | None = None,
     marks: DurationMarks | None = None,
@@ -117,7 +119,7 @@ def _daily_or_finer(profile: RecordProfile) -> bool:
 def _balance(
     profile: RecordProfile,
     network: str,
-    form: str,
+    form: StatisticsForm,
     **query: Any,
 ) -> ChartDefinition | SkipReason:
     """Return an energy balance by carrier.
@@ -318,7 +320,7 @@ def _capacity_map(profile: RecordProfile, network: str) -> ChartDefinition | Ski
 
 
 def _dispatch(
-    profile: RecordProfile, network: str, form: str
+    profile: RecordProfile, network: str, form: DispatchForm
 ) -> ChartDefinition | SkipReason:
     """Storage or generator dispatch over one flat, timestamped, solved record."""
     if not profile.solved:
@@ -428,14 +430,24 @@ def catalogue(profile: RecordProfile, network: str) -> list[CatalogueEntry]:
     entries = []
     for entry in ENTRIES:
         built = entry.build(profile, network)
-        head = {
-            "slug": entry.slug,
-            "title": entry.title,
-            "role": entry.role,
-            "first_look": entry.first_look,
-        }
         if isinstance(built, str):
-            entries.append(CatalogueEntry(**head, skipped=built))
+            entries.append(
+                CatalogueEntry(
+                    slug=entry.slug,
+                    title=entry.title,
+                    role=entry.role,
+                    first_look=entry.first_look,
+                    skipped=built,
+                )
+            )
         else:
-            entries.append(CatalogueEntry(**head, definition=built))
+            entries.append(
+                CatalogueEntry(
+                    slug=entry.slug,
+                    title=entry.title,
+                    role=entry.role,
+                    first_look=entry.first_look,
+                    definition=built,
+                )
+            )
     return entries

@@ -5,7 +5,7 @@ from __future__ import annotations
 import dataclasses
 import itertools
 import math
-from typing import TYPE_CHECKING, Final, Literal
+from typing import TYPE_CHECKING, Any, Final, Literal
 
 import pandas as pd
 
@@ -50,6 +50,7 @@ OPERATIONAL: Final = "operational"
 SECTOR: Final = "sector"
 _HORIZONS: Final = "planning_horizons"
 Time = Literal["total", "snapshot", "month"]
+Direction = Literal["supply", "withdrawal", "both"]
 
 
 @dataclasses.dataclass(frozen=True)
@@ -174,7 +175,7 @@ def measure(  # noqa: PLR0913 one engine call's knobs, all keyword-only
     bus_carrier: str | list[str] | None = None,
     components: Sequence[str] | None = None,
     sector: Sequence[str] | None = None,
-    direction: str | None = None,
+    direction: Direction | None = None,
     storage: bool = False,
     window: SnapshotWindow | None = None,
     cost_type: bool = False,
@@ -247,13 +248,13 @@ def _call(
     metric: Metric,
     filters: StatisticsFilters,
     *,
-    direction: str | None,
+    direction: Direction | None,
     storage: bool,
     window: SnapshotWindow | None,
     time: Time,
 ) -> tuple[pd.DataFrame, str | None, list[str]]:
     """Return the engine's frame for one member, summed over components."""
-    options: dict[str, object] = {}
+    options: dict[str, Any] = {}
     if time == "snapshot":
         options["groupby_time"] = "none"
     if time == "month":

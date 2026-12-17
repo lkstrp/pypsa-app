@@ -317,7 +317,7 @@ class DiskTileStore:
             return None
         data = b"".join(chunks)
         try:
-            vector_tile.tile().ParseFromString(data)
+            vector_tile.tile().ParseFromString(data)  # ty: ignore[missing-attribute]
         except DecodeError:
             log.warning("tile does not decode", extra={"url": url})
             return None

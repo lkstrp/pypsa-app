@@ -48,7 +48,7 @@ def _matched(run: Run, candidates: list[_Candidate]) -> list[_Candidate]:
         return []
     matched = []
     for cand in candidates:
-        found = cand.source and pattern.fullmatch(cand.source)
+        found = pattern.fullmatch(cand.source) if cand.source else None
         if not found:
             continue
         segments = [s for s in found.groupdict().get("run_dir", "").split("/") if s]

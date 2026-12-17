@@ -47,7 +47,7 @@ def vm_settings(tmp_path: Path) -> Callable[..., VmSettings]:
             "tool_memory_mib": 512,
         }
         fields.update(overrides)
-        return VmSettings(**fields)  # type: ignore[arg-type]
+        return VmSettings(**fields)
 
     return _make
 

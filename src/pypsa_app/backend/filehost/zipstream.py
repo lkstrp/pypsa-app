@@ -29,7 +29,7 @@ from pypsa_app.backend.filehost.sources import (
     StreamCutError,
     open_source,
 )
-from pypsa_app.backend.filehost.tokens import ZipSource
+from pypsa_app.backend.filehost.tokens import WorkdirRef, ZipSource
 
 if TYPE_CHECKING:
     from collections.abc import Generator
@@ -180,8 +180,11 @@ def _crc_key(entry: ZipEntry) -> str:
     source = entry.source
     if source.digest:
         return CRC_PREFIX + source.digest
+    if not isinstance(source, WorkdirRef):
+        msg = "a blob source carries a digest"
+        raise TypeError(msg)
     material = json.dumps(
-        [source.path, source.ino, source.size, source.mtime_ns],  # type: ignore[union-attr]
+        [source.path, source.ino, source.size, source.mtime_ns],
         separators=(",", ":"),
     )
     return CRC_PREFIX + "w" + hashlib.sha256(material.encode()).hexdigest()[:32]

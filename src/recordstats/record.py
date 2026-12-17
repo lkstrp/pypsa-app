@@ -26,7 +26,7 @@ from pypsa.components.types import all_components
 from recordstats.errors import CorruptRecordError
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Generator
     from pathlib import Path
 
 # A column such as `p1` or `efficiency2`: a per-port stem and its port.
@@ -36,7 +36,7 @@ _ONE_PORT = frozenset({"controllable_one_port", "passive_one_port"})
 
 
 @contextmanager
-def corrupt(fact: str) -> Iterator[None]:
+def corrupt(fact: str) -> Generator[None]:
     """Translate a DuckDB failure on a malformed record into `CorruptRecordError`.
 
     `fact` names the record fact that could not be read; the DuckDB message

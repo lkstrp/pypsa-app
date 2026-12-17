@@ -52,7 +52,7 @@ def world(local_world) -> tuple[Session, Project, Bucket]:
 
 def _cluster(db: Session, project: Project, state: object = "none", **run: object):
     fake = install_fake_backend(FakeComputeBackend([EXITED], shares_storage=False))
-    fake.proposal_state = state  # type: ignore[assignment]
+    fake.proposal_state = state
     return fake, _queued_run(db, project, _backend(db), **run)
 
 
@@ -170,7 +170,7 @@ def test_pending_hub_requests_are_published_before_launch(world) -> None:
         published_at_create.append("uploads/in.csv" in current_files(db, project.id))
         return await real_create(job_id, spec)
 
-    fake.create = create  # type: ignore[method-assign]
+    fake.create = create
 
     run_job.entry(run.id)
 
@@ -229,7 +229,7 @@ def test_a_local_run_publishes_before_launch(local_hub) -> None:
         published_at_create.append("uploads/in.csv" in current_files(db, project.id))
         return await real_create(job_id, spec)
 
-    fake.create = create  # type: ignore[method-assign]
+    fake.create = create
 
     run_job.entry(run.id)
 

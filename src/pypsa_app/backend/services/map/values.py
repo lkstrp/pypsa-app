@@ -5,7 +5,7 @@ An attribute source is spelled `a:<Component>.<attribute>`.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 import pandas as pd
 
@@ -18,6 +18,7 @@ from pypsa_app.backend.services.map.carriers import (
 from pypsa_app.backend.services.map.catalog import (
     BRANCH_COMPONENTS,
     attribute_signed,
+    is_metric,
     statistic_listed,
     statistic_query,
 )
@@ -92,7 +93,7 @@ def _statistic(
     start: datetime | None,
     end: datetime | None,
 ) -> SourceValuesResponse:
-    if metric not in METRICS or not statistic_listed(reader, metric, target):
+    if not is_metric(metric) or not statistic_listed(reader, metric, target):
         msg = f"statistic '{metric}' is not a map source"
         raise NotFoundError(msg)
     time_varying = metric not in STATIC_METRICS
@@ -227,7 +228,7 @@ def _static_row(
     return [clean_float(column.get(row)) for row in rows]
 
 
-def _label_key(value: object) -> object:
+def _label_key(value: Any) -> object:
     return pd.Timestamp(value) if not isinstance(value, int | float) else int(value)
 
 

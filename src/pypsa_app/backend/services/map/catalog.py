@@ -11,7 +11,7 @@ attribute, or a numeric output attribute the record holds.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Any, Literal, TypeIs
 
 import pandas as pd
 
@@ -25,6 +25,7 @@ from pypsa_app.backend.utils.serializers import clean_float
 from recordstats import (
     METRICS,
     STATIC_METRICS,
+    Metric,
     SnapshotWindow,
     StatisticsFilters,
     StatisticsQuery,
@@ -80,7 +81,7 @@ EXCLUDED_METRICS: frozenset[str] = frozenset(
 )
 
 
-def metric_targets(metric: str) -> frozenset[MapTarget]:
+def metric_targets(metric: Metric) -> frozenset[MapTarget]:
     """Return the map targets `metric` reaches, from the component types it scopes."""
     scope = METRICS[metric].components(
         StatisticsQuery(metric=metric, networks=[_NETWORK])
@@ -94,7 +95,7 @@ def metric_targets(metric: str) -> frozenset[MapTarget]:
 
 
 def statistic_query(
-    metric: str,
+    metric: Metric,
     target: MapTarget,
     resolved: str,
     *,
@@ -104,14 +105,12 @@ def statistic_query(
     is_datetime: bool,
 ) -> StatisticsQuery:
     """Return the engine query of `metric` on `target` for bus carrier `resolved`."""
-    filters = StatisticsFilters(
-        bus_carrier=resolved,
-        **(
-            {"components": list(BRANCH_COMPONENTS), "at_port": 0}
-            if target == "branch"
-            else {}
-        ),
-    )
+    if target == "branch":
+        filters = StatisticsFilters(
+            bus_carrier=resolved, components=list(BRANCH_COMPONENTS), at_port=0
+        )
+    else:
+        filters = StatisticsFilters(bus_carrier=resolved)
     static = metric in STATIC_METRICS
     window = None
     if not static and (start is not None or end is not None) and is_datetime:
@@ -127,7 +126,12 @@ def statistic_query(
     )
 
 
-def statistic_listed(reader: RecordReader, metric: str, target: MapTarget) -> bool:
+def is_metric(name: str) -> TypeIs[Metric]:
+    """Whether `name` is an engine metric."""
+    return name in METRICS
+
+
+def statistic_listed(reader: RecordReader, metric: Metric, target: MapTarget) -> bool:
     """Whether the catalog lists `metric` on `target` for this record."""
     if metric in EXCLUDED_METRICS or target not in metric_targets(metric):
         return False
@@ -143,7 +147,7 @@ def statistic_entries(
     """
     entries = []
     for metric, spec in METRICS.items():
-        if not statistic_listed(reader, metric, target):
+        if not is_metric(metric) or not statistic_listed(reader, metric, target):
             continue
         static = metric in STATIC_METRICS
         query = statistic_query(

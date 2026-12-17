@@ -301,7 +301,7 @@ def _section(
     return CarrierSection(
         out_of_box={},
         levers=[Lever(key=k) for k in levers],
-        boundary=[BoundaryRung(variant="v", rung=r) for r in rungs],  # type: ignore[arg-type]
+        boundary=[BoundaryRung(variant="v", rung=r) for r in rungs],
     )
 
 
@@ -415,7 +415,7 @@ def test_a_key_named_in_a_ladder_entry_config_passes(entry_key: str) -> None:
         BoundaryRung(
             variant="route",
             rung="L3",
-            edit=[{"file": "data/x.csv"}],  # type: ignore[list-item]
+            edit=[{"file": "data/x.csv"}],
             config={entry_key: True},
         )
     )

@@ -96,14 +96,9 @@ def test_the_variants_are_the_eleven_sources_in_registry_order() -> None:
 
 @pytest.mark.parametrize("variant", CHART_VARIANTS, ids=source_of)
 def test_the_forms_table_pins_the_form_literal(variant: type[BaseModel]) -> None:
-    assert set(variant.FORMS) == set(  # type: ignore[attr-defined]
-        get_args(variant.model_fields["form"].annotation)
-    )
-    assert all(
-        isinstance(rule, FormRule)
-        for rule in variant.FORMS.values()  # type: ignore[attr-defined]
-    )
-    assert variant.DESCRIPTION  # type: ignore[attr-defined]
+    assert set(variant.FORMS) == set(get_args(variant.model_fields["form"].annotation))
+    assert all(isinstance(rule, FormRule) for rule in variant.FORMS.values())
+    assert variant.DESCRIPTION
 
 
 def test_a_missing_form_defaults_per_variant() -> None:
@@ -531,7 +526,7 @@ def test_marks_are_accepted_on_the_duration_curve() -> None:
         "marks": _MARKS,
     }
     definition = parse_definition(raw)
-    assert definition.marks.model_dump() == _MARKS  # type: ignore[union-attr]
+    assert definition.marks.model_dump() == _MARKS
 
 
 def test_more_than_four_thresholds_are_refused() -> None:

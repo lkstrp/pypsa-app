@@ -11,7 +11,7 @@ never resets, it only verifies.
 """
 
 import logging
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
@@ -203,7 +203,7 @@ def prepare_database() -> None:
 
 
 @contextmanager
-def _preparation_lock(engine: Engine) -> Iterator[None]:
+def _preparation_lock(engine: Engine) -> Generator[None]:
     """Hold the ``PREPARE`` advisory lock on Postgres, a no-op on SQLite.
 
     A session lock on a connection of its own, as the migration and the reset

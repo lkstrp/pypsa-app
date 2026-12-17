@@ -15,7 +15,7 @@ import shutil
 import uuid
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Any, Literal, get_args
 
 from sqlalchemy import and_, or_, select, text, true, update
 
@@ -32,6 +32,7 @@ from pypsa_app.backend.models import (
     StorePublishRequest,
 )
 from pypsa_app.backend.schemas.store import (
+    SnapshotCauseName,
     SnapshotEntry,
     SnapshotFile,
     SnapshotPublish,
@@ -81,7 +82,7 @@ from runner.plugin.pypsa_app_snapshot import (
 from runner.sitetier import tier_root
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator, Sequence
+    from collections.abc import Callable, Generator, Sequence
     from contextlib import AbstractContextManager
 
     from sqlalchemy.orm import Session
@@ -90,6 +91,10 @@ logger = logging.getLogger(__name__)
 
 _LOG_CLAIM_TRIES = 3  # uploads of the run log before giving up on the collector
 _LINK_ENTRY = 5  # a walk state entry of a link: inode 0, size, mtime, hash, mode
+
+
+# Narrows the runner plugin's plain-str cause, raising KeyError on an unknown one.
+_CAUSES: dict[str, SnapshotCauseName] = {c: c for c in get_args(SnapshotCauseName)}
 
 
 def _under(path: str, prefixes: Sequence[str]) -> bool:
@@ -189,7 +194,7 @@ class HubStore:
             message_id=None
             if header.message_id is None
             else uuid.UUID(header.message_id),
-            cause=header.cause,
+            cause=_CAUSES[header.cause],
             files=[
                 SnapshotFile(
                     path=f.path,
@@ -433,7 +438,7 @@ _LOCK_NAMESPACE = 0x70797073  # "pyps", the first key of the two-int advisory lo
 
 
 @contextlib.contextmanager
-def workdir_lock(project_id: uuid.UUID) -> Iterator[None]:
+def workdir_lock(project_id: uuid.UUID) -> Generator[None]:
     """Serialise the walks and rewrites of one project's workdir across processes."""
     engine = get_engine()
     if engine.dialect.name != "postgresql":

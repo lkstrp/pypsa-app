@@ -105,10 +105,9 @@ policy = ["policy-registry @ git+https://github.com/lkstrp/policy-registry@v0.1.
 
 dev = [
     "snakemake-interface-storage-plugins>=4.4,<5",
-    # The one ruff pin, shared by `make check` and the pre-commit hooks.
+    # The one ruff and ty pin, shared by `make check`, the hooks and CI.
     "ruff==0.17.7",
-    "mypy>=1.19,<3",
-    "types-PyYAML>=6",
+    "ty==1.5.0",
     "moto[s3]>=5,<6",
     "pytest>=9.1.1,<10",
     "pytest-asyncio>=1.4.0,<2",
@@ -118,7 +117,7 @@ dev = [
     # Real Postgres and redis per test session, see tests/support/backends.py.
     "testcontainers[postgres,redis]>=4.13,<5",
     "coverage>=7.14.1,<8",
-    "pre-commit>=4.6.0",
+    "prek>=0.6.1",
     "respx>=0.22,<0.24",
     # Enforces the import-direction rules in [tool.importlinter] below, run as a
     # pre-commit hook.
@@ -165,7 +164,8 @@ version_scheme = "no-guess-dev"
 exclude-newer = "3 days"
 # microsandbox 0.7.11 (uploaded 2026-10-24T23:30Z) is newer than the 3-day
 # cutoff; drop this line after 2026-10-28.
-exclude-newer-package = { microsandbox = "2026-10-25T00:00:00Z" }
+# ty 1.5.0 is newer than the 3-day cutoff, drop the ty entry after 2026-12-20.
+exclude-newer-package = { microsandbox = "2026-10-25T00:00:00Z", ty = "2026-12-17T10:21:00Z" }
 
 [tool.check-wheel-contents]
 # W002: the general and model card trees repeat file names on purpose.
@@ -173,29 +173,29 @@ exclude-newer-package = { microsandbox = "2026-10-25T00:00:00Z" }
 # W009: agent and runner are vendored top-level packages.
 ignore = "W002,W004,W009"
 
-[tool.mypy]
-python_version = "3.13"
+[tool.ty.environment]
+python-version = "3.13"
 # The app only ever runs in Linux containers (Docker stack, run/tool
 # microVMs). Pinning this keeps typeshed's platform-conditional stubs (e.g.
 # os.sched_getaffinity) resolved the same way on every contributor's machine
-# and in CI, regardless of what OS mypy itself happens to run on.
-platform = "linux"
-files = [
+# and in CI, regardless of what OS ty itself happens to run on.
+python-platform = "linux"
+
+[tool.ty.src]
+include = [
     "src/pypsa_app",
     "src/knowledge",
     "src/runner",
     "src/recordstats",
     "src/contextgraph",
 ]
-strict = true
-ignore_missing_imports = true
-plugins = ["pydantic.mypy"]
 
-# snakemake-interface-storage-plugins ships no py.typed, so its base classes
-# resolve to Any and strict mode rejects subclassing them.
-[[tool.mypy.overrides]]
-module = "runner.plugin.snakemake_storage_plugin_pypsa_app"
-disallow_subclassing_any = false
+[tool.ty.rules]
+unused-ignore-comment = "error"
+
+[tool.ty.analysis]
+# Only `# ty: ignore[rule]` suppresses a diagnostic.
+respect-type-ignore-comments = false
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

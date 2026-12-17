@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import sys
 from collections.abc import Callable
+from typing import Any
 
 import uvicorn
 from pydantic import ValidationError
@@ -36,13 +37,13 @@ def _load_config(args: argparse.Namespace) -> ConsoleConfig | None:
 
     `--host`/`--port` override CONSOLE_HOST/CONSOLE_PORT when given.
     """
-    update: dict[str, object] = {}
+    update: dict[str, Any] = {}
     if args.host is not None:
         update["host"] = args.host
     if args.port is not None:
         update["port"] = args.port
     try:
-        return ConsoleConfig(**update)  # type: ignore[arg-type]
+        return ConsoleConfig(**update)
     except ValidationError as exc:
         print(f"config error: {exc}", file=sys.stderr)  # noqa: T201 - reported to the operator
         return None

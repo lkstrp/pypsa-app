@@ -20,6 +20,7 @@ env:
   UV_LOCKED: "1"
 
 jobs:
+  # Named `Pre-commit + Mypy` because the ruleset requires that name.
   lint:
     name: Pre-commit + Mypy
     if: github.event_name != 'push'
@@ -33,13 +34,7 @@ jobs:
 
     - uses: ./.github/actions/setup
 
-    - name: Cache pre-commit environments
-      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
-      with:
-        path: ~/.cache/pre-commit
-        key: pre-commit-${{ hashFiles('.pre-commit-config.yaml') }}
-
-    # All extras for pre-commit's local hooks.
+    # All extras for prek's local hooks.
     - run: make sync
 
     # Regenerates openapi.json and schema.d.ts; a diff or an untracked output means a stale commit.
@@ -49,7 +44,14 @@ jobs:
         git ls-files --error-unmatch openapi.json frontend/app/src/lib/api/schema.d.ts
         git diff --exit-code -- openapi.json frontend/app/src/lib/api/schema.d.ts
 
-    - run: make lint
+    # The oxlint and oxfmt hooks need node_modules.
+    - run: npm ci
+      working-directory: frontend/app
+
+    - uses: j178/prek-action@ffc18817213fd6a7359ef0c4a8f3bcbc1590bee2  # v3.1.2
+      with:
+        prek-version: 0.6.1  # Keep in sync with uv.lock.
+        extra-args: --all-files  # The action adds --show-diff-on-failure itself.
 
     - run: make typecheck
 
@@ -125,7 +127,7 @@ jobs:
     - run: uv sync --extra dev
     - run: uv run ruff check .
     - run: uv run ruff format --check .
-    - run: uv run mypy console
+    - run: uv run ty check --error-on-warning
     - run: uv run pytest
     - run: npm ci && npm run lint && npm run build
       working-directory: tools/console/frontend

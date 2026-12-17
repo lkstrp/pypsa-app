@@ -8,7 +8,7 @@ weighting over its snapshots, the weighting every bucket mean divides by.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, TypedDict
+from typing import TYPE_CHECKING, Any, TypedDict, cast
 
 import pandas as pd
 
@@ -110,7 +110,7 @@ def horizon_weight(reader: RecordReader) -> float:
 
 def _native(value: object, *, is_datetime: bool) -> object:
     if is_datetime:
-        return pd.Timestamp(value)
+        return pd.Timestamp(cast("Any", value))
     item = getattr(value, "item", None)
     return item() if callable(item) else value
 

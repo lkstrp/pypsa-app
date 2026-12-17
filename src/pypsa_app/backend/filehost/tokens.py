@@ -139,22 +139,29 @@ def _source_to_json(source: Source) -> dict[str, object]:
     }
 
 
+def _as_int(value: object) -> int:
+    """`int(value)` for the JSON scalars that `int` accepts, else `TypeError`."""
+    if isinstance(value, (str, int, float)):
+        return int(value)
+    raise TypeError(MALFORMED)
+
+
 def _source_from_json(data: dict[str, object]) -> Source:
     kind = data["k"]
     if kind == "b":
-        return BlobSource(digest=str(data["d"]), size=int(data["n"]))  # type: ignore[call-overload]
+        return BlobSource(digest=str(data["d"]), size=_as_int(data["n"]))
     if kind == "z":
         return ZipSource(
             manifest_digest=str(data["d"]),
-            size=int(data["n"]),  # type: ignore[call-overload]
+            size=_as_int(data["n"]),
         )
     if kind == "w":
         digest = data["d"]
         return WorkdirRef(
             path=str(data["p"]),
-            ino=int(data["i"]),  # type: ignore[call-overload]
-            size=int(data["n"]),  # type: ignore[call-overload]
-            mtime_ns=int(data["m"]),  # type: ignore[call-overload]
+            ino=_as_int(data["i"]),
+            size=_as_int(data["n"]),
+            mtime_ns=_as_int(data["m"]),
             digest=None if digest is None else str(digest),
         )
     raise TokenError(MALFORMED)
@@ -205,7 +212,7 @@ def verify(token: str, keys: list[FileHostKey], now: float) -> Claims:
             source=_source_from_json(data["s"]),
             as_=data["a"],
             filename=str(data["f"]),
-            exp=int(data["e"]),
+            exp=_as_int(data["e"]),
         )
     except (KeyError, TypeError, ValueError) as e:
         raise TokenError(MALFORMED) from e

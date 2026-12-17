@@ -114,13 +114,13 @@ class FakeComputeBackend:
 
     def __init__(
         self,
-        statuses: list[JobStatusResponse | Exception] = (),  # type: ignore[assignment]
-        console: list[str | Exception] = (),  # type: ignore[assignment]
-        events: list[str | Exception] = (),  # type: ignore[assignment]
+        statuses: list[JobStatusResponse | Exception] = (),
+        console: list[str | Exception] = (),
+        events: list[str | Exception] = (),
         health_response: HealthResponse | None = _DEFAULT_HEALTH,
         *,
         shares_storage: bool = True,
-        usage_samples: list[list[UsageSample] | Exception] = (),  # type: ignore[assignment]
+        usage_samples: list[list[UsageSample] | Exception] = (),
     ) -> None:
         self._shares_storage = shares_storage
         self.usage_samples = list(usage_samples)

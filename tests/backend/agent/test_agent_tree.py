@@ -72,11 +72,11 @@ def test_tree_mappings_are_read_only() -> None:
     cannot mutate the shared tree through them."""
     tree = load_tree(FIXTURES / "valid")
     with pytest.raises(TypeError):
-        tree.fragments["halt"] = "x"  # type: ignore[index]
+        tree.fragments["halt"] = "x"
     with pytest.raises(TypeError):
-        tree.families["demo"] = "x"  # type: ignore[index]
+        tree.families["demo"] = "x"
     with pytest.raises(TypeError):
-        tree.subagent_specs["helper"] = tree.subagent("helper")  # type: ignore[index]
+        tree.subagent_specs["helper"] = tree.subagent("helper")
 
 
 def test_skill_lookup() -> None:

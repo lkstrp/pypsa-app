@@ -74,7 +74,7 @@ def test_database_engine_is_disposed_on_reset():
             self.disposed += 1
 
     spy = SpyEngine()
-    database.engine.install(spy)  # type: ignore[arg-type]
+    database.engine.install(spy)
 
     database.engine.reset()
 

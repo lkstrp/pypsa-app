@@ -37,7 +37,7 @@ def _axis_info(idx: pd.Index) -> dict[str, Any]:
     return info
 
 
-def _plain(value: object) -> object:
+def _plain(value: Any) -> object:
     """Return a numpy scalar as its Python value."""
     return value.item() if hasattr(value, "item") else value
 

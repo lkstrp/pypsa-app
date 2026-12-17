@@ -1,5 +1,7 @@
 """The exec host's wire models and its one exception-to-status table."""
 
+from typing import cast
+
 from pydantic import BaseModel
 
 from runner._errors import (
@@ -64,7 +66,7 @@ def error_class(exc: Exception) -> type[Exception] | None:
     """Return the table entry nearest `exc` in its MRO, or `None` when unmapped."""
     for cls in type(exc).__mro__:
         if cls in ERROR_STATUS:
-            return cls
+            return cast("type[Exception]", cls)
     return None
 
 

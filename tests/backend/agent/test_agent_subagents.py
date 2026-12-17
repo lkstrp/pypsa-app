@@ -109,6 +109,6 @@ def test_define_keeps_the_brief_builder(tree: Tree) -> None:
     async def build(ctx: object, prose: str) -> Brief:
         return Brief(prose)
 
-    spec = define(tree, "helper", output_type=_Out, toolsets=[], brief=build)  # type: ignore[arg-type]
+    spec = define(tree, "helper", output_type=_Out, toolsets=[], brief=build)
     assert spec.brief is build
     assert _helper(tree).brief is None

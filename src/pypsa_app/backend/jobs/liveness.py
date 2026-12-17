@@ -10,14 +10,18 @@ import logging
 import os
 import socket
 import uuid
-from collections.abc import Iterator, Sequence
+from collections.abc import Generator, Sequence
 from datetime import timedelta
+from typing import TYPE_CHECKING, Any, cast
 
 from sqlalchemy import Select, delete, exists, select, update
 from sqlalchemy.orm import Session
 
 from pypsa_app.backend.database import db_now, new_session
 from pypsa_app.backend.models import Instance
+
+if TYPE_CHECKING:
+    from sqlalchemy.engine import CursorResult
 
 logger = logging.getLogger(__name__)
 
@@ -37,7 +41,7 @@ def current_instance_id() -> uuid.UUID:
 
 
 @contextlib.contextmanager
-def as_instance(instance_id: uuid.UUID) -> Iterator[None]:
+def as_instance(instance_id: uuid.UUID) -> Generator[None]:
     """Act as another instance, to simulate a second api process in one test."""
     token = _override.set(instance_id)
     try:
@@ -85,7 +89,7 @@ def heartbeat() -> None:
             .values(heartbeat_at=db_now())
         )
         db.commit()
-        if result.rowcount:  # type: ignore[attr-defined]
+        if cast("CursorResult[Any]", result).rowcount:
             return
     logger.warning(
         "Instance row was gone, re-registering", extra={"instance_id": str(instance_id)}

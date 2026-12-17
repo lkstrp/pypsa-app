@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 import numpy as np
 from rasterio.enums import Resampling
@@ -146,7 +146,7 @@ def _vector(local: Path, shown: str) -> VectorDescription:
 
 def _csv(local: Path, shown: str) -> CsvDescription:
     frame = read_frame(local, shown)
-    sample = json.loads(frame.head(SAMPLE_ROWS).to_json(orient="records"))
+    sample = json.loads(cast("str", frame.head(SAMPLE_ROWS).to_json(orient="records")))
     return CsvDescription(
         columns=[
             CsvColumn(name=str(name), dtype=_DTYPES.get(dtype.kind, "str"))

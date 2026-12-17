@@ -31,7 +31,7 @@ class AgentReportResponse(BaseModel):
             updated_at=report.updated_at,
         )
 
-    @computed_field  # type: ignore[prop-decorator]
+    @computed_field
     @property
     def ref(self) -> str:
         return report_ref(self.report_id)
@@ -65,7 +65,7 @@ class AgentReportSaved(BaseModel):
             updated_at=report.updated_at,
         )
 
-    @computed_field  # type: ignore[prop-decorator]
+    @computed_field
     @property
     def ref(self) -> str:
         return report_ref(self.report_id)
@@ -77,7 +77,7 @@ class AgentRunCreatedResponse(BaseModel):
     name: str
     monitor_id: UUID
 
-    @computed_field  # type: ignore[prop-decorator]
+    @computed_field
     @property
     def ref(self) -> str:
         return run_ref(self.run_id)
@@ -136,7 +136,7 @@ class AgentRunStatusResponse(BaseModel):
     # False for a UI-started run or one another session dispatched.
     dispatched_by_session: bool
 
-    @computed_field  # type: ignore[prop-decorator]
+    @computed_field
     @property
     def ref(self) -> str:
         return run_ref(self.run_id)
@@ -175,7 +175,7 @@ class AgentBundleSubmitResponse(BaseModel):
     targets: list[str]
     monitor_id: UUID
 
-    @computed_field  # type: ignore[prop-decorator]
+    @computed_field
     @property
     def ref(self) -> str:
         return run_ref(self.run_id)

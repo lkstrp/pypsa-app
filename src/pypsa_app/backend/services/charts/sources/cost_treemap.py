@@ -16,7 +16,7 @@ members and groups under `FOLD_SHARE` of their side are summed as `Other`.
 from __future__ import annotations
 
 import math
-from typing import TYPE_CHECKING, Final
+from typing import TYPE_CHECKING, Any, Final
 
 from pypsa_app.backend.errors import UnprocessableError
 from pypsa_app.backend.schemas.charts import (
@@ -50,10 +50,10 @@ REVENUE_SHARE = 0.01
 Row = tuple[str, str, float]
 
 
-def _signed(value: object) -> float | None:
+def _signed(value: Any) -> float | None:
     """`value` as a float, None when it is missing, non-finite or zero."""
     try:
-        number = float(value)  # type: ignore[arg-type]
+        number = float(value)
     except (TypeError, ValueError):
         return None
     return number if math.isfinite(number) and number != 0 else None

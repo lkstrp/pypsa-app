@@ -270,5 +270,6 @@ New screens must match one of these (routes in `src/App.tsx`):
 - run tab, inside a project workspace (`/projects/:projectId/*`, `workspace/kinds.ts`): `features/runs/RunPage.tsx`
 - settings dialog: `features/settings/SettingsDialog.tsx`, opened only through `openSettings` (the rail's Settings button); `/settings` renders NotFound
 
-The repo-root `e2e/screenshots/design.spec.ts` captures these screens on demand into `frontend/screenshots/`
-and commits nothing.
+The repo-root `e2e/screenshots/design.spec.ts` captures these screens, plus the shell, flyouts and On stage,
+on the e2e test stack via `make screenshots`, at 1280 and 1920 wide, light and dark, into the gitignored
+`frontend/screenshots/`. It commits nothing.

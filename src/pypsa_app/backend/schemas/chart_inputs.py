@@ -22,6 +22,7 @@ __all__ = [
     "FileDescription",
     "FileWindow",
     "GeometryData",
+    "GeometryKind",
     "GeometryQuery",
     "GridData",
     "GridQuery",
@@ -41,6 +42,7 @@ __all__ = [
 ]
 
 Bbox = tuple[float, float, float, float]  # west, south, east, north
+GeometryKind = Literal["polygon", "point", "line"]
 # An int is a position, any other str a label, and the literals name the reductions.
 Reduction = Literal["mean", "sum", "first"] | int | str  # noqa: PYI051
 Aggregate = Literal["sum", "mean", "first"]
@@ -328,7 +330,7 @@ class GeometryData(BaseModel):
     """GeoJSON features in lon/lat with their properties."""
 
     kind: Literal["geometry"] = "geometry"
-    geometry: Literal["polygon", "point", "line"]
+    geometry: GeometryKind
     features: list[dict[str, Any]]
     value: str | None = None
     category: str | None = None

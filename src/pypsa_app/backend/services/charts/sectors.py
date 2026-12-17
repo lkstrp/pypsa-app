@@ -6,11 +6,14 @@ is the bin for what no rule places and is drawn last.
 
 from __future__ import annotations
 
-from typing import Final
+from typing import TYPE_CHECKING, Final
+
+if TYPE_CHECKING:
+    from pypsa_app.backend.schemas.charts import Sector
 
 __all__ = ["OTHER", "SECTORS", "member_sector", "sector_of"]
 
-SECTORS: Final[tuple[str, ...]] = (
+SECTORS: Final[tuple[Sector, ...]] = (
     "Power",
     "Heat",
     "Transport",
@@ -19,7 +22,7 @@ SECTORS: Final[tuple[str, ...]] = (
     "Fuels",
     "Carbon",
 )
-OTHER: Final = "Other"
+OTHER: Final[Sector] = "Other"
 
 _EXACT: Final[dict[str, str]] = {
     "ac": "Power",

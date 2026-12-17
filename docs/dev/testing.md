@@ -206,6 +206,14 @@ made on an arm64 Mac matches the x86 CI runner. `make test-e2e` runs the `chromi
 Regenerate against a running stack with `make test-e2e-maps MAPS_ARGS=--update-snapshots` and commit
 the PNGs.
 
+**Design screenshots.** `make screenshots` brings up the test stack and runs the `screenshots`
+Playwright project (`e2e/screenshots/design.spec.ts`). It seeds a fresh project with the fixture
+network, the fixture workflow and one settled run, a map and a report, then stubs an assistant reply
+that opens them on the stage. It writes the shell, flyouts, On stage, run, projects, settings and
+admin screens as `<stem>-<width>-<scheme>.png` (1280 and 1920 wide, light and dark) into
+`frontend/screenshots/`, which is gitignored. CI does not run it. The stack stays up for warm reruns,
+so `make test-stack-down` afterwards. A visual check runs this exact command.
+
 The integration suite runs in two shapes:
 
 - **unsafe-process**, on a host without `/dev/kvm`: tool calls and workflow runs execute directly

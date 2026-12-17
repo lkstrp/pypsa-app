@@ -58,7 +58,7 @@ from runner.pixi import PixiLayout
 from runner.sitetier import tier_root
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Generator
 
     from pypsa_app.backend.services.runs.backends_file import SlurmSshBackendSpec
     from pypsa_app.backend.services.runs.compute import (
@@ -141,7 +141,7 @@ def _commit_pulled(job_id: str, pulled: PulledProposal) -> None:
 
 
 @contextmanager
-def _map_errors() -> Iterator[None]:
+def _map_errors() -> Generator[None]:
     """Translate runner's own exceptions to the error kinds.
 
     A `ValueError` here is a runner-side failure such as a corrupt control file.

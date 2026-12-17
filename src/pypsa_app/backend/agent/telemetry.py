@@ -25,7 +25,7 @@ id denormalized onto it, with the user and project hashes alongside.
 import contextlib
 import os
 import uuid
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import AbstractContextManager
 from typing import Literal
 
@@ -154,7 +154,7 @@ def turn_span(
 
 
 @contextlib.contextmanager
-def role_span(role: str) -> Iterator[Span]:
+def role_span(role: str) -> Generator[Span]:
     """Return a span for one non-turn model call tagged with its role, or a no-op.
 
     The no-op applies when tracing is off (same shape as `turn_span`). A failure

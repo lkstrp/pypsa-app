@@ -17,9 +17,12 @@ from console.evals.outcome import (
     Outcome,
     RunRecord,
     Stage,
+    Status,
     StudySnapshot,
 )
+from console.evals.personas import Kind, Tier
 from console.evals.pricing import CostParts
+from console.evals.sim import Closure
 from console.store.batches import OutcomeRecord
 
 if TYPE_CHECKING:
@@ -32,6 +35,10 @@ _EXPECTATIONS = TypeAdapter(list[ExpectationResult])
 _RUNS = TypeAdapter(list[RunRecord])
 _CHECKS = TypeAdapter(dict[Stage, StudySnapshot | None])
 _REPORT_IDS = TypeAdapter(list[str])
+_KIND = TypeAdapter(Kind)
+_TIER = TypeAdapter(Tier)
+_STATUS = TypeAdapter(Status)
+_CLOSURE = TypeAdapter(Closure)
 
 
 def _dump[T](adapter: TypeAdapter[T], value: T) -> str:
@@ -174,8 +181,8 @@ def record_to_outcome(record: TrialRecord) -> Outcome:
     return Outcome(
         name=record.interview,
         batch=record.batch,
-        kind=record.kind,
-        tier=record.tier,
+        kind=_KIND.validate_python(record.kind),
+        tier=_TIER.validate_python(record.tier),
         trial_key=record.trial_key,
         trial_index=record.trial_index,
         key=record.key,
@@ -186,7 +193,7 @@ def record_to_outcome(record: TrialRecord) -> Outcome:
         session_id=UUID(record.session_id) if record.session_id else None,
         project_id=UUID(record.project_id) if record.project_id else None,
         report_ids=_REPORT_IDS.validate_json(record.report_ids),
-        status=record.status,
+        status=_STATUS.validate_python(record.status),
         passed=record.passed,
         expectations=_EXPECTATIONS.validate_json(record.expectations),
         error=record.error,
@@ -196,7 +203,7 @@ def record_to_outcome(record: TrialRecord) -> Outcome:
         run_dispatched=record.run_dispatched,
         charts=record.charts,
         checks=_CHECKS.validate_json(record.checks),
-        closure=record.closure,
+        closure=_CLOSURE.validate_python(record.closure),
         post_result_turns=record.post_result_turns,
         wall_seconds=record.wall_seconds,
         tokens=TokenTotals.model_validate_json(record.tokens),

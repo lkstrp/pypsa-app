@@ -15,7 +15,7 @@ from __future__ import annotations
 import re
 from collections import defaultdict
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Final
+from typing import TYPE_CHECKING, Final, Literal
 
 from pypsa_app.backend.errors import UnprocessableError
 from pypsa_app.backend.schemas.charts import (
@@ -63,7 +63,7 @@ _ENERGY = re.compile(r"([kMGTP]?)Wh(?:_(?:el|th|LHV|HHV))?")
 _LISTED = 6
 
 Row = tuple[str, str, float]
-NodeKey = tuple[str, str]
+NodeKey = tuple[Literal["carrier", "bus_carrier"], str]
 
 
 @dataclass(frozen=True)

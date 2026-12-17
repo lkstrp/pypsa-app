@@ -17,7 +17,9 @@ from pypsa_app.backend.schemas.charts import GraphSector
 from pypsa_app.backend.services.charts.sectors import OTHER, SECTORS
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Mapping
+    from collections.abc import Iterable, Mapping, Sequence
+
+    from pypsa_app.backend.schemas.charts import Sector
 
 Key = tuple[str, str]
 Point = tuple[float, float]
@@ -58,7 +60,7 @@ def _round(value: float) -> float:
     return round(value, _DECIMALS) + 0.0
 
 
-def sector_order(sectors: Iterable[str]) -> list[str]:
+def sector_order(sectors: Iterable[str]) -> list[Sector]:
     """`SECTORS` order, then any other name sorted, `Other` last."""
     present = set(sectors)
     return [s for s in (*SECTORS, OTHER) if s in present]
@@ -207,7 +209,7 @@ def _radius_along(rx: float, ry: float, dx: float, dy: float) -> float:
 
 
 def _centres(
-    order: list[str],
+    order: Sequence[str],
     radii: dict[str, tuple[float, float]],
     between: dict[frozenset[str], int],
 ) -> dict[str, Point]:
@@ -233,7 +235,7 @@ def _centres(
 
 
 def _settled(
-    order: list[str], dist: dict[str, dict[str, float]], start: list[Point]
+    order: Sequence[str], dist: dict[str, dict[str, float]], start: list[Point]
 ) -> dict[str, Point]:
     """`start` run to the Kamada-Kawai minimum, then turned to a fixed pose.
 
@@ -322,7 +324,7 @@ def _need(
 
 
 def _packed(
-    order: list[str],
+    order: Sequence[str],
     radii: dict[str, tuple[float, float]],
     between: dict[frozenset[str], int],
     centres: dict[str, Point],
@@ -360,7 +362,7 @@ def _packed(
 
 
 def _aspect(
-    order: list[str],
+    order: Sequence[str],
     radii: dict[str, tuple[float, float]],
     points: dict[str, list[float]],
 ) -> float:
@@ -375,7 +377,7 @@ def _aspect(
 
 
 def _part(
-    order: list[str],
+    order: Sequence[str],
     radii: dict[str, tuple[float, float]],
     between: dict[frozenset[str], int],
     points: dict[str, list[float]],

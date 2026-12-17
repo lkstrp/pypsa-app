@@ -4,10 +4,10 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from pypsa_app.backend.schemas.catalogue import CatalogueEntry
-from pypsa_app.backend.schemas.charts import CompareChart, CompareQuery
+from pypsa_app.backend.schemas.charts import CompareChart, CompareForm, CompareQuery
 from pypsa_app.backend.services.charts.catalogue import loaded_carriers
 
 if TYPE_CHECKING:
@@ -64,10 +64,10 @@ def _ordered(members: Sequence[ComparedMember]) -> list[ComparedMember]:
 
 def _chart(
     members: Sequence[ComparedMember],
-    form: str,
+    form: CompareForm,
     *,
     facets: bool = False,
-    **query: object,
+    **query: Any,
 ) -> CompareChart:
     ordered = _ordered(members)
     return CompareChart(
@@ -235,9 +235,19 @@ def compare_catalogue(members: Sequence[ComparedMember]) -> list[CatalogueEntry]
     entries = []
     for entry in COMPARE_ENTRIES:
         built = whole or entry.build(members)
-        head = {"slug": entry.slug, "title": entry.title, "role": entry.role}
         if isinstance(built, str):
-            entries.append(CatalogueEntry(**head, skipped=built))
+            entries.append(
+                CatalogueEntry(
+                    slug=entry.slug, title=entry.title, role=entry.role, skipped=built
+                )
+            )
         else:
-            entries.append(CatalogueEntry(**head, definition=built))
+            entries.append(
+                CatalogueEntry(
+                    slug=entry.slug,
+                    title=entry.title,
+                    role=entry.role,
+                    definition=built,
+                )
+            )
     return entries

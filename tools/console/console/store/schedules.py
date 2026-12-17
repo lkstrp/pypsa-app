@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Literal, Self
 from pydantic import BaseModel, Field, TypeAdapter, model_validator
 
 if TYPE_CHECKING:
+    import builtins
     import sqlite3
 
     from console.store.db import Database
@@ -128,11 +129,11 @@ class ScheduleStore:
         self._lock = db.lock
         self._conn = db.conn
 
-    def _values(self, data: ScheduleIn) -> list[object]:
+    def _values(self, data: ScheduleIn) -> builtins.list[object]:
         dumped = data.model_dump()
         return [int(dumped[f]) if f in _BOOLS else dumped[f] for f in _FIELDS]
 
-    def list(self) -> list[Schedule]:
+    def list(self) -> builtins.list[Schedule]:
         with self._lock:
             raws = self._conn.execute("SELECT * FROM schedules ORDER BY id").fetchall()
         return [_to_schedule(raw) for raw in raws]

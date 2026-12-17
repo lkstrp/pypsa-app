@@ -77,9 +77,9 @@ def test_malformed_node_raises(kwargs: dict[str, Any]) -> None:
 
 def test_when_must_be_callable() -> None:
     with pytest.raises(ValidationError):
-        Next("x", when="always")  # type: ignore[arg-type]
+        Next("x", when="always")
     with pytest.raises(ValidationError):
-        Spawn("x", blocking=True, when=1)  # type: ignore[arg-type]
+        Spawn("x", blocking=True, when=1)
 
 
 def test_node_itself_cannot_be_built() -> None:
@@ -89,7 +89,7 @@ def test_node_itself_cannot_be_built() -> None:
 
 def test_spawn_needs_blocking() -> None:
     with pytest.raises(TypeError):
-        Spawn("x")  # type: ignore[call-arg]
+        Spawn("x")
 
 
 def test_next_takes_its_target_positionally() -> None:

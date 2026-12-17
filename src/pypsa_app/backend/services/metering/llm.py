@@ -9,11 +9,11 @@ import contextlib
 import json
 import logging
 import uuid
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncIterator, Generator
 from contextvars import ContextVar
 from dataclasses import dataclass
 from decimal import Decimal
-from typing import Any
+from typing import Any, cast
 
 import httpx
 from pydantic_ai.usage import RequestUsage
@@ -43,7 +43,7 @@ _context: ContextVar[UsageContext | None] = ContextVar("usage_context", default=
 
 
 @contextlib.contextmanager
-def usage_context(ctx: UsageContext) -> Iterator[None]:
+def usage_context(ctx: UsageContext) -> Generator[None]:
     token = _context.set(ctx)
     try:
         yield
@@ -281,15 +281,17 @@ class MeteringTransport(httpx.AsyncBaseTransport):
         response = await self._inner.handle_async_request(request)
         if response.status_code >= httpx.codes.BAD_REQUEST:
             return response
+        # An async transport hands back an async stream.
+        stream = cast("httpx.AsyncByteStream", response.stream)
         if streaming:
             return httpx.Response(
                 response.status_code,
                 headers=response.headers,
-                stream=_TeeStream(response.stream, ctx, request, request_model),  # type: ignore[arg-type]
+                stream=_TeeStream(stream, ctx, request, request_model),
                 extensions=response.extensions,
             )
-        raw = b"".join([chunk async for chunk in response.stream])  # type: ignore[union-attr]
-        await response.stream.aclose()  # type: ignore[union-attr]
+        raw = b"".join([chunk async for chunk in stream])
+        await stream.aclose()
         data = None
         with contextlib.suppress(ValueError):
             data = httpx.Response(
