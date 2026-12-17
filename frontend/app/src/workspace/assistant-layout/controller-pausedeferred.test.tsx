@@ -69,3 +69,17 @@ it("does not write a deferred layout once arranging was paused", () => {
   deferred!()
   expect(shown()).toEqual(["network:c"])
 })
+
+it("schedules one write for a held layout while its transition is in flight", () => {
+  localStorage.setItem(LAYOUT_APPLIED_KEY, JSON.stringify({ s1: "" }))
+  vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] })
+  markInteraction("p1", "p1")
+  const deferred: (() => void)[] = []
+  Object.assign(document, { startViewTransition: (cb: () => void) => void deferred.push(cb) })
+  layoutCallbacks("p1", "s1").onLayout(replace("b", "c"), "k1:0")
+  expect(deferred).toHaveLength(0)
+  vi.advanceTimersByTime(5000)
+  expect(deferred).toHaveLength(1)
+  for (const cb of deferred) cb()
+  expect(shown()).toEqual(["network:b"])
+})

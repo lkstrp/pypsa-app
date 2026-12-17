@@ -50,6 +50,12 @@ function addsOf(part: LayoutPart, projectId: string): Adds | null {
 
 type Attempt = "scheduled" | "held" | "inactive"
 
+const timers = new Map<string, ReturnType<typeof setInterval>>()
+/** The key of the latest layout each project received. */
+const newest = new Map<string, string>()
+/** Projects with a write waiting on its view transition. */
+const writing = new Set<string>()
+
 /** The stage after the entry, from the store's current state, or `held` when the guard holds it. */
 function compute(
   projectId: string,
@@ -78,7 +84,11 @@ function attempt(projectId: string, entry: PendingEntry, ignoreInUse: boolean): 
   const first = compute(projectId, entry, ignoreInUse)
   if (first === "held" || first === "inactive") return first
   // A view transition runs its change later, so decide on the stage and prefs as they are by then.
-  animated(() => commit(projectId, entry, ignoreInUse))
+  writing.add(projectId)
+  animated(() => {
+    writing.delete(projectId)
+    commit(projectId, entry, ignoreInUse)
+  })
   return "scheduled"
 }
 
@@ -102,10 +112,6 @@ function commit(projectId: string, entry: PendingEntry, ignoreInUse: boolean) {
   watch(projectId)
 }
 
-const timers = new Map<string, ReturnType<typeof setInterval>>()
-/** The key of the latest layout each project received. */
-const newest = new Map<string, string>()
-
 function stopWatching(projectId: string) {
   const timer = timers.get(projectId)
   if (timer !== undefined) clearInterval(timer)
@@ -120,7 +126,8 @@ function watch(projectId: string) {
     setInterval(() => {
       const entry = getPending(projectId)
       // Paused arranging leaves the layout held, for the chip's Apply only.
-      if (entry && useAssistantPrefs.getState().arrange) attempt(projectId, entry, false)
+      const due = entry && useAssistantPrefs.getState().arrange && !writing.has(projectId)
+      if (due) attempt(projectId, entry, false)
       if (!getPending(projectId)) stopWatching(projectId)
     }, RECHECK_MS),
   )
@@ -191,7 +198,7 @@ export function layoutCallbacks(projectId: string, sessionId: string) {
 /** Applies the held layout for the chip, whether or not its surfaces are in use. */
 export function applyPending(projectId: string) {
   const entry = getPending(projectId)
-  if (entry) attempt(projectId, entry, true)
+  if (entry && !writing.has(projectId)) attempt(projectId, entry, true)
 }
 
 /** Drops the held layout for the chip, so it is not offered again. */
@@ -207,5 +214,6 @@ export function dismissPending(projectId: string) {
 export function resetController() {
   for (const id of [...timers.keys()]) stopWatching(id)
   newest.clear()
+  writing.clear()
   usePendingStore.setState({ entries: {} })
 }
