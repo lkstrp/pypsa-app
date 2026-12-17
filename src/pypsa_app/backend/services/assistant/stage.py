@@ -283,6 +283,14 @@ def _seed(node: StageNode) -> LayoutNode:
     )
 
 
+def _unique(tabs: list[StageSurface]) -> list[StageSurface]:
+    out: list[StageSurface] = []
+    for tab in tabs:
+        if tab not in out:
+            out.append(tab)
+    return out
+
+
 def _with_shown(
     tabs: list[StageSurface], show: StageSurface | None, active: int
 ) -> tuple[list[StageSurface], int]:
@@ -341,15 +349,15 @@ class StagePlan:
         return next(i for i, p in enumerate(self.panes(), 1) if p is pane)
 
     def _parent(
-        self, pane: LayoutPane, node: LayoutNode | None = None
+        self, target: LayoutNode, node: LayoutNode | None = None
     ) -> tuple[LayoutSplit, int] | None:
         node = node or self.root
         if node is None or node.type == "pane":
             return None
         for i, child in enumerate(node.children):
-            if child.node is pane:
+            if child.node is target:
                 return node, i
-            if found := self._parent(pane, child.node):
+            if found := self._parent(target, child.node):
                 return found
         return None
 
@@ -371,6 +379,16 @@ class StagePlan:
             )
             raise StageError(msg)
         anchor = self.pane_at(of)
+        anchor_tab = anchor.tabs[anchor.active]
+        # A surface sits in one pane, so one already on the stage moves, as the
+        # browser replays it.
+        if home := self.pane_showing(surface):
+            if home is anchor and len(home.tabs) == 1:
+                msg = (
+                    f"{_short(surface)} is already alone in pane {self.position(home)}."
+                )
+                raise StageError(msg)
+            self._take_out(home, surface)
         n = self.position(anchor)
         assert self.root is not None  # noqa: S101 - pane_at raised on an empty stage
         where = placement(self.root)[n - 1]
@@ -401,12 +419,32 @@ class StagePlan:
             else:
                 self.root = wrapper
         if self.adds is not None:
-            self.adds.append(
-                LayoutAdd(surface=surface, edge=edge, anchor=anchor.tabs[anchor.active])
-            )
+            self.adds.append(LayoutAdd(surface=surface, edge=edge, anchor=anchor_tab))
         word = "beside" if edge == "right" else "below"
         spot = "" if where == "whole stage" else f" ({where})"
         self.lines.append(f"Opened {label or _short(surface)} {word} pane {n}{spot}.")
+
+    def _take_out(self, pane: LayoutPane, surface: StageSurface) -> None:
+        """Remove ``surface`` from ``pane``, dropping the pane if that empties it."""
+        i = pane.tabs.index(surface)
+        pane.tabs.pop(i)
+        if pane.tabs:
+            active = pane.active - 1 if i < pane.active else pane.active
+            pane.active = min(active, len(pane.tabs) - 1)
+            return
+        found = self._parent(pane)
+        assert found is not None  # noqa: S101 - the anchor pane is never emptied
+        split, j = found
+        gone = split.children.pop(j)
+        split.children[max(j - 1, 0)].size += gone.size
+        if len(split.children) == 1:
+            only = split.children[0].node
+            if (outer := self._parent(split)) is None:
+                self.root = only
+            else:
+                outer[0].children[outer[1]].node = only
+        if self.focus is pane:
+            self.focus = None
 
     def show_in(
         self, surface: StageSurface, of: int | None = None, label: str | None = None
@@ -470,10 +508,19 @@ class StagePlan:
             )
 
         root = build(spec)
-        count = len(pane_positions(root))
+        placed = pane_positions(root)
+        count = len(placed)
         if count > MAX_STAGE_PANES:
             msg = f"A stage has at most {MAX_STAGE_PANES} panes, this has {count}."
             raise StageError(msg)
+        for i, pane in enumerate(placed, 1):
+            for j, other in enumerate(placed[i:], i + 1):
+                if twice := next((t for t in pane.tabs if t in other.tabs), None):
+                    msg = (
+                        f"{_short(twice)} is in panes {i} and {j}; a surface sits "
+                        "in one pane, so list the other pane's tabs without it."
+                    )
+                    raise StageError(msg)
         self.focus = kept.get(id(self.focus))
         self.root = root
         self.adds = None
@@ -493,7 +540,9 @@ class StagePlan:
             if not spec.tabs and show is None:
                 msg = "A new pane needs tabs or a surface to show."
                 raise StageError(msg)
-            tabs, active = _with_shown([surfaces[t] for t in spec.tabs], show, 0)
+            tabs, active = _with_shown(
+                _unique([surfaces[t] for t in spec.tabs]), show, 0
+            )
             return LayoutPane(type="pane", tabs=tabs, active=active)
         if not 1 <= spec.pane <= len(old):
             msg = f"There is no pane {spec.pane}; the stage has {len(old)}."
@@ -504,7 +553,7 @@ class StagePlan:
             raise StageError(msg)
         # A new tab list starts at its first tab; the old index means nothing there.
         if spec.tabs:
-            tabs, active = [surfaces[t] for t in spec.tabs], 0
+            tabs, active = _unique([surfaces[t] for t in spec.tabs]), 0
         else:
             tabs, active = list(source.tabs), source.active
         tabs, active = _with_shown(tabs, show, active)
