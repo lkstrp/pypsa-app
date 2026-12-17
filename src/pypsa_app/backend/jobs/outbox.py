@@ -1,6 +1,7 @@
 """Retention of outbox rows, shared by every table that carries ``DeliveryState``."""
 
 from datetime import timedelta
+from typing import TYPE_CHECKING, Any, cast
 
 from sqlalchemy import Delete, and_, delete, exists, or_
 from sqlalchemy.orm import Session
@@ -8,6 +9,9 @@ from sqlalchemy.orm import Session
 from pypsa_app.backend.database import db_now
 from pypsa_app.backend.models import DeliveryState, Job
 from pypsa_app.backend.settings import JobKind
+
+if TYPE_CHECKING:
+    from sqlalchemy.engine import CursorResult
 
 SENT_RETENTION = timedelta(days=1)
 FAILED_RETENTION = timedelta(days=14)
@@ -28,4 +32,4 @@ def prune_outbox(db: Session, model: type[DeliveryState], kind: JobKind) -> int:
         ),
     )
     result = db.execute(stmt.execution_options(synchronize_session=False))
-    return int(result.rowcount)  # type: ignore[attr-defined]
+    return int(cast("CursorResult[Any]", result).rowcount)
