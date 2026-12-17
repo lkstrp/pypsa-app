@@ -47,7 +47,7 @@ The app's own settings are `PYPSA_APP_<DOMAIN>_<FIELD>`, plus `PYPSA_APP_MODE`. 
 | `PYPSA_APP_INFRA_TELEMETRY_LEVEL` | What assistant tracing exports. off exports nothing, whatever the OTEL endpoint says. metadata exports span names, timings, token counts, tool names and salted user and project hashes, no prompt, tool argument, tool result or message content. content also exports that content, for an instance whose users have been told. Any level other than off needs PYPSA_APP_INFRA_TELEMETRY_SALT. | `off` | both | boot |
 | `PYPSA_APP_INFRA_TELEMETRY_SALT` | Per-instance secret that keys the user and project id hashes in exported traces. Required when PYPSA_APP_INFRA_TELEMETRY_LEVEL is not off. | - | both | boot |
 | `PYPSA_APP_INFRA_FEEDBACK_SINK` | URL of the console feedback route the Send feedback dialog relays to. Local mode defaults to the public feedback endpoint; server mode has no default. Empty turns feedback off. | `https://feedback.pypsa.org/api/feedback` (local), `None` (server) | both | boot |
-| `PYPSA_APP_INFRA_FEEDBACK_SINK_TOKEN` | Bearer token sent to the feedback sink. Falls back to the Authorization entry of OTEL_EXPORTER_OTLP_HEADERS when PYPSA_APP_INFRA_FEEDBACK_SINK is set explicitly. | - | both | boot |
+| `PYPSA_APP_INFRA_FEEDBACK_SINK_TOKEN` | Bearer token sent to the feedback sink, its only source. Without it the sink gets no bearer. | - | both | boot |
 
 ## Database
 

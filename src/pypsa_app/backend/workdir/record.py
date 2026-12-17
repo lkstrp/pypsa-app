@@ -33,7 +33,7 @@ from pypsa_app.backend.errors import UnavailableError, UnprocessableError
 from pypsa_app.backend.utils.hdf5 import HDF5_LOCK
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Generator
 
 logger = logging.getLogger(__name__)
 
@@ -73,7 +73,7 @@ def load_source_network(
 
 
 @contextmanager
-def _dispatchable(path: Path) -> Iterator[Path]:
+def _dispatchable(path: Path) -> Generator[Path]:
     """`path`, behind a lowercased-suffix symlink when its real one is uppercased, since
     pypsa reads by suffix."""
     suffix = path.suffix.lower()
@@ -311,7 +311,7 @@ def _has_network_attribute(path: Path) -> bool:
         return any(name.startswith("network_") for name in ds.ncattrs())
 
 
-def _has_network_node(path: Path) -> bool:
+def _has_network_node(path: Path) -> bool:  # ty: ignore[invalid-implicit-return]
     with HDF5_LOCK, tables.open_file(str(path), "r") as store:
         return "/network" in store
 

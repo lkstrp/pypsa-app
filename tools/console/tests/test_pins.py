@@ -53,7 +53,7 @@ def test_commit_from_version() -> None:
 def _config(**over: object) -> ConsoleConfig:
     return ConsoleConfig(
         sim_model="sim", judge_model=None, assistant_model=None, **over
-    )  # type: ignore[arg-type]
+    )
 
 
 _VERSION = {"version": "1.0+gdead", "agent_models": ["m0", "m1"]}

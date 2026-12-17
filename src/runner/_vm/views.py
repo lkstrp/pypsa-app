@@ -19,7 +19,7 @@ from runner._control import APP_DIR
 from runner._models import ViewRootStatus
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Generator, Iterator
 
 VIEWS_DIRNAME = ".views"
 
@@ -110,7 +110,7 @@ def _sync(view: Path, wanted: dict[Path, Path]) -> None:
 
 
 @contextlib.contextmanager
-def _view_lock(path: Path) -> Iterator[None]:
+def _view_lock(path: Path) -> Generator[None]:
     with path.open("a") as fh:
         fcntl.flock(fh, fcntl.LOCK_EX)
         try:

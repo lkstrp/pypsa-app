@@ -101,7 +101,7 @@ async def _backend(
         image=guest_image,
         pixi_dir=str(pixi_dir),
         store_dir=str(tmp_path / "store"),
-        **vm_overrides,  # type: ignore[arg-type]
+        **vm_overrides,
     )
     config = RunnerConfig(
         local_runtime="microvm",

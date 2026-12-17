@@ -18,7 +18,7 @@ from pydantic import BaseModel
 from console.app_routes import ROUTES, route
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncIterator, Awaitable, Callable
+    from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable
     from pathlib import Path
     from types import TracebackType
 
@@ -571,7 +571,7 @@ class AppClient:
     @asynccontextmanager
     async def stream_session(
         self, session_id: UUID
-    ) -> AsyncIterator[AsyncIterator[tuple[str, dict[str, Any]]]]:
+    ) -> AsyncGenerator[AsyncIterator[tuple[str, dict[str, Any]]]]:
         """The session's `WireFrame` SSE as `(event, data)` frames.
 
         The stream starts at the log head, so a post right after loses no frames.

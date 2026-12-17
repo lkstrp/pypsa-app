@@ -495,7 +495,7 @@ async def test_a_failed_spawn_leaves_the_lease_to_expire(engine_db) -> None:
         attempts.append(job.attempts)
         raise OSError("no fork")
 
-    worker = _worker(failing, caps={"run": 1, "task": 0})  # type: ignore[arg-type]
+    worker = _worker(failing, caps={"run": 1, "task": 0})
     async with _running(worker):
         await async_wait_for(
             lambda: attempts or None,

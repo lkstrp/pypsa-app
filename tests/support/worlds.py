@@ -307,7 +307,7 @@ def fake_session_store(redis_client: redis.Redis | FakeRedis) -> FakeSessionStor
     Its `redis_client` is the `redis_client` fixture.
     """
     store = FakeSessionStore(redis_client=redis_client)
-    session_module.store.install(store)  # type: ignore[arg-type]
+    session_module.store.install(store)
     return store
 
 
@@ -364,7 +364,7 @@ def fakellm_endpoint() -> Iterator[FakeEndpoint]:
     """A fakellm server on a free port and its scriptable endpoint."""
     server = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
     endpoint = FakeEndpoint(url=f"http://127.0.0.1:{server.server_port}/v1")
-    server.endpoint = endpoint  # type: ignore[attr-defined]
+    server.endpoint = endpoint
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:

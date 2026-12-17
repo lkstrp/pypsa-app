@@ -1455,7 +1455,7 @@ def test_every_event_kind_through_the_plugin_into_rows(
 
     def record(event: str, **attrs: object) -> logging.LogRecord:
         log_record = logging.LogRecord("snakemake", logging.INFO, "", 0, "", (), None)
-        log_record.event = event  # type: ignore[attr-defined]
+        log_record.event = event
         log_record.created = TS.timestamp()
         log_record.thread = 1
         for key, value in attrs.items():
@@ -1465,7 +1465,7 @@ def test_every_event_kind_through_the_plugin_into_rows(
     events_path = tmp_path / "events.jsonl"
 
     handler = LogHandler(
-        common_settings=object(),  # type: ignore[arg-type]
+        common_settings=object(),
         settings=LogHandlerSettings(
             events=str(events_path), cache_root=str(cache_root)
         ),
@@ -1489,7 +1489,7 @@ def test_every_event_kind_through_the_plugin_into_rows(
         record("job_error", msg="Error in rule prepare:", jobid=2, log=[]),
         record("progress", done=1, total=2),
     ]:
-        if log_record.event == "job_started":  # type: ignore[attr-defined]
+        if log_record.event == "job_started":
             # ctime cannot be backdated, so touch events until mtime passes it.
             fs_clock_past(cached.stat().st_ctime_ns, events_path)
         handler.emit(log_record)
@@ -1537,16 +1537,16 @@ def test_plugin_to_bundle_verdict_chain(
 
     events_path = tmp_path / "events.jsonl"
     handler = LogHandler(
-        common_settings=object(),  # type: ignore[arg-type]
+        common_settings=object(),
         settings=LogHandlerSettings(events=str(events_path)),
     )
     log_record = logging.LogRecord("snakemake", logging.ERROR, "", 0, "", (), None)
-    log_record.event = "job_error"  # type: ignore[attr-defined]
+    log_record.event = "job_error"
     log_record.msg = "Error in rule build_gas_input_locations:"
-    log_record.jobid = 3  # type: ignore[attr-defined]
-    log_record.rule_name = "build_gas_input_locations"  # type: ignore[attr-defined]
-    log_record.log = ["logs/solve.log"]  # type: ignore[attr-defined]
-    log_record.aux = {"external_jobid": 5346061}  # type: ignore[attr-defined]
+    log_record.jobid = 3
+    log_record.rule_name = "build_gas_input_locations"
+    log_record.log = ["logs/solve.log"]
+    log_record.aux = {"external_jobid": 5346061}
     log_record.thread = 1
     handler.emit(log_record)
     handler.close()

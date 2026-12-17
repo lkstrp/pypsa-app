@@ -92,8 +92,8 @@ def test_an_admin_read_of_a_closed_project_is_audited_once(
 
     assert access.via_admin
     [record] = _overrides(caplog)
-    assert record.action == "GET /p"  # type: ignore[attr-defined]
-    assert record.actor_id == str(admin.id)  # type: ignore[attr-defined]
+    assert record.action == "GET /p"
+    assert record.actor_id == str(admin.id)
 
 
 @pytest.mark.parametrize(

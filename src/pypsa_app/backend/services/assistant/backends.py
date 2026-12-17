@@ -83,7 +83,7 @@ async def add_backend(
     try:
         spec = kind.spec(
             name=name,
-            type=kind.name,
+            type="slurm-ssh",
             host=alias,
             remote_root=remote_root or DEFAULT_REMOTE_ROOT,
         )

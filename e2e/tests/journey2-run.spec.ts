@@ -13,7 +13,7 @@
  */
 import { expect, type Locator, type Page, test } from "@playwright/test"
 
-import { cloneFixtureWorkflow } from "../helpers/api"
+import { cloneFixtureWorkflow, submitFixtureRun } from "../helpers/api"
 
 /** The fixture workflow's happy-path config. `config/fail.yaml` is the other one. */
 const CONFIGFILE = "config/config.yaml"
@@ -68,28 +68,7 @@ async function launchRun(
   // into it on request now, so there is no manual run form to drive from the
   // browser. Clone and submit through the API, then watch the run in the browser.
   await cloneFixtureWorkflow(page.request, projectId!)
-  const json = { Accept: "application/json", "Content-Type": "application/json" }
-
-  // The app registers its own `local` backend sentinel regardless of what
-  // compose/backends.yaml declares. Resolve its id so the run names the
-  // backend the way the API expects.
-  const backendsRes = await page.request.get("/api/v1/runs/backends")
-  expect(backendsRes.ok(), await backendsRes.text()).toBeTruthy()
-  const backends = (await backendsRes.json()) as { id: string; name: string }[]
-  const localBackend = backends.find((b) => b.name === "local")
-  expect(
-    localBackend,
-    `no 'local' backend among ${backends.map((b) => b.name).join(", ")}`,
-  ).toBeTruthy()
-
-  // The project already has its workflow, so the run needs only its config and backend.
-  const runRes = await page.request.post("/api/v1/runs/", {
-    headers: json,
-    data: { project_id: projectId, configfile, backend_id: localBackend!.id },
-  })
-  expect(runRes.ok(), await runRes.text()).toBeTruthy()
-  const runId = (await runRes.json()).id as string
-  expect(runId).toBeTruthy()
+  const runId = await submitFixtureRun(page.request, projectId!, configfile)
 
   return { projectId: projectId!, runId }
 }

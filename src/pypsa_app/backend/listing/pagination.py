@@ -29,7 +29,7 @@ def list_meta(total: int, params: PaginationParams, count: int) -> dict[str, int
 
 def apply_pagination(  # noqa: PLR0913
     query: Select[Any],
-    model: type,
+    model: type[Any],
     params: PaginationParams,
     session: Session,
     allowed_sort_fields: set[str],
@@ -59,7 +59,7 @@ def apply_pagination(  # noqa: PLR0913
     direction = params.sort_dir or ("asc" if params.sort_by else default_sort_dir)
     # The id tiebreaker keeps tied rows in one order across page queries;
     # Postgres otherwise returns them in any order, repeating and skipping rows.
-    tiebreak = model.id  # type: ignore[attr-defined]
+    tiebreak = model.id
     if direction == "desc":
         query = query.order_by(sort_col.desc(), tiebreak.desc())
     else:

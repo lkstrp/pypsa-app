@@ -16,7 +16,7 @@ import json
 import logging
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
-from typing import TYPE_CHECKING, Any, NamedTuple, cast
+from typing import TYPE_CHECKING, Any, NamedTuple, cast, get_args
 
 from sqlalchemy import and_, distinct, exists, or_, select, update
 
@@ -52,7 +52,11 @@ from pypsa_app.backend.models import (
     StudyRun,
     utcnow,
 )
-from pypsa_app.backend.schemas.agent import MonitorResponse
+from pypsa_app.backend.schemas.agent import (
+    MonitorKindName,
+    MonitorResponse,
+    MonitorStateName,
+)
 from pypsa_app.backend.schemas.session_events import MonitorsFrame
 from pypsa_app.backend.services.access.policy import require
 from pypsa_app.backend.services.networks.scan import scan
@@ -188,15 +192,21 @@ def monitor_run_status(db: Session, monitor: AgentMonitor) -> RunStatus | None:
     return run.status if run is not None else None
 
 
+# Keyed by the value set of the alias, so an unknown value raises KeyError.
+_KIND_NAMES: dict[str, MonitorKindName] = {k: k for k in get_args(MonitorKindName)}
+_STATE_NAMES: dict[str, MonitorStateName] = {k: k for k in get_args(MonitorStateName)}
+
+
 def to_response(monitor: AgentMonitor, run_status: RunStatus | None) -> MonitorResponse:
     """One monitor row as the client-facing shape, ``run_status`` supplied by
     the caller so every caller shares the one run join."""
     return MonitorResponse(
         id=monitor.id,
-        kind=monitor.kind,
+        # Columns not yet refreshed hold the plain string, so no `.value`.
+        kind=_KIND_NAMES[str(monitor.kind)],
         subject_id=monitor.subject_id,
         name=monitor.name,
-        state=monitor.state,
+        state=_STATE_NAMES[str(monitor.state)],
         started_at=monitor.created_at,
         settled_at=monitor.settled_at,
         run_status=run_status,

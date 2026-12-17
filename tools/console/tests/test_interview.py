@@ -110,7 +110,7 @@ def _interview(
         config,
         batch="batch",
         rng=random.Random(seed),
-        until=until,  # type: ignore[arg-type]
+        until=until,
         project_id=project_id,
         log=lambda _msg: None,
     )

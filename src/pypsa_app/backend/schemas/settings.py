@@ -7,7 +7,8 @@ from pydantic import BaseModel
 
 from pypsa_app.backend.schemas.json_value import JsonValue
 
-# Mirrors `settings.Control`, which schemas may not import. mypy checks the match.
+# Mirrors `settings.Control`, which schemas may not import.
+# The type checker checks the match.
 Control = Literal[
     "boolean", "integer", "number", "string", "enumeration", "list", "json", "secret"
 ]

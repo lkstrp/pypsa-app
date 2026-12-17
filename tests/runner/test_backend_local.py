@@ -54,7 +54,7 @@ def _control_dir(workdir: Path) -> Path:
 
 def _backend(pixi_path: Path, **overrides: object) -> ShellBackend:
     overrides.setdefault("local_runtime", "unsafe-process")
-    config = RunnerConfig(pixi_path=str(pixi_path), launch_timeout=5.0, **overrides)  # type: ignore[arg-type]
+    config = RunnerConfig(pixi_path=str(pixi_path), launch_timeout=5.0, **overrides)
     return ShellBackend(ProcessTransport(10.0), config)
 
 

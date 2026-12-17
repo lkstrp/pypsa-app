@@ -153,7 +153,7 @@ def _default_transport(spec: SlurmSshBackendSpec) -> Any:
 
 class SlurmSshKind(BackendKind):
     name: ClassVar[str] = "slurm-ssh"
-    spec: ClassVar[type[SlurmSshBackendSpec]] = SlurmSshBackendSpec
+    spec: ClassVar[type[SlurmSshBackendSpec]] = SlurmSshBackendSpec  # ty: ignore[incompatible-mutable-override]
     caps: ClassVar[Caps] = Caps(remote_cache=True, file_configured=True)
     runtime: ClassVar[Runtime] = "slurm"
 

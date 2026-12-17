@@ -760,7 +760,7 @@ class RecordViews:
     def _read(self, sql: str) -> pd.DataFrame:
         """`sql` on the shared connection, for the facts the views themselves need."""
         try:
-            return cast("pd.DataFrame", self.con.execute(sql).fetchdf())
+            return self.con.execute(sql).fetchdf()
         except Exception as exc:
             msg = "the record could not be queried"
             raise RecordReadError(msg) from exc

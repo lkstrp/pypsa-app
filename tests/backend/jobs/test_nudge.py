@@ -60,7 +60,7 @@ async def _timed_wait(nudge: JobNudge, limit: float, kinds=JOB_KINDS) -> float:
 
 def _memory(nudge: JobNudge) -> MemoryJobNudge:
     """The in-memory nudge a Redis one feeds from its listener."""
-    return nudge if isinstance(nudge, MemoryJobNudge) else nudge._inner  # type: ignore[attr-defined]
+    return nudge if isinstance(nudge, MemoryJobNudge) else nudge._inner
 
 
 async def _until_waiting(nudge: JobNudge) -> None:

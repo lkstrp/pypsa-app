@@ -109,7 +109,7 @@ async def _stored(
     backend = _Files(case.files)
     for batch in case.batches:
         applied = apply_events(db, run, batch)
-        await enrich_failed_jobs(backend, WORKDIR, applied.failures, kind)  # type: ignore[arg-type]
+        await enrich_failed_jobs(backend, WORKDIR, applied.failures, kind)
         db.commit()
     db.expire_all()
     (job,) = db.get(Run, run.id).jobs

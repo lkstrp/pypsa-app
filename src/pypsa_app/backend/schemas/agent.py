@@ -262,14 +262,18 @@ class AgentMessageParts(BaseModel):
 MessageRole = Literal["user", "assistant", "event"]
 
 
+MonitorKindName = Literal["run", "clone"]
+MonitorStateName = Literal["armed", "fired", "expired", "cleared"]
+
+
 class MonitorResponse(BaseModel):
     """One armed or settled watch over a run or workflow clone."""
 
     id: UUID
-    kind: Literal["run", "clone"]
+    kind: MonitorKindName
     subject_id: UUID
     name: str
-    state: Literal["armed", "fired", "expired", "cleared"]
+    state: MonitorStateName
     started_at: datetime
     # Null while armed, stamped once fired/expired/cleared. The client's own
     # one-minute polling backoff for a pending (settled, undelivered) monitor

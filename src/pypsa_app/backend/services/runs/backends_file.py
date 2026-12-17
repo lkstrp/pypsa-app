@@ -6,6 +6,7 @@ by the settings model of the kind its `type` names.
 
 import logging
 from pathlib import Path
+from typing import cast
 
 import yaml
 from pydantic import ValidationError
@@ -32,7 +33,7 @@ def _parse_entry(path: Path, index: int, raw: object) -> SlurmSshBackendSpec:
         raise UnavailableError(msg)
 
     try:
-        return model.model_validate(raw)  # type: ignore[return-value]
+        return cast("SlurmSshBackendSpec", model.model_validate(raw))
     except ValidationError as exc:
         msg = f"{path}: entry {index} ({raw.get('name', '?')!r}) is invalid: {exc}"
         raise UnavailableError(msg) from exc
