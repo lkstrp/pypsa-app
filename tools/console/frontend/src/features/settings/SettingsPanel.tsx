@@ -1,5 +1,6 @@
 /** The pass^k settings and the sim and judge token rates. */
 import { useState, type FormEvent } from "react"
+import { ErrorState, LoadingState } from "@/components/states"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { ApiError, type ModelPrice, type SettingsOut } from "@/lib/api/client"
@@ -14,8 +15,8 @@ const PRICE_FIELDS = [
 ] as const
 
 export function SettingsPanel() {
-  const { data, error } = useSettings()
-  if (!data) return <p className="p-4 text-sm text-muted-foreground">{error ? "Settings unavailable." : "Loading settings…"}</p>
+  const { data, error, isError, refetch } = useSettings()
+  if (!data) return isError ? <ErrorState error={error} refetch={refetch} /> : <LoadingState label="Loading settings…" />
   return <SettingsForm settings={data} />
 }
 

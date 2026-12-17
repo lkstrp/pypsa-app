@@ -1,20 +1,13 @@
-/** The create/edit dialog for one schedule. */
-import { useState, type FormEvent } from "react"
-import { Loader2 } from "lucide-react"
+/** The create/edit dialog for one schedule, with delete behind a confirm. */
+import { useId, useState, type FormEvent, type ReactNode } from "react"
+import { Term } from "@/components/Term"
 import { Button } from "@/components/ui/button"
-import {
-  Dialog,
-  DialogClose,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog"
+import { Checkbox } from "@/components/ui/checkbox"
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { ApiError, type Schedule, type ScheduleIn } from "@/lib/api/client"
-import { useCreateSchedule, useUpdateSchedule } from "@/lib/api/queries"
+import { useCreateSchedule, useDeleteSchedule, useUpdateSchedule } from "@/lib/api/queries"
+import { errorText } from "@/lib/format"
 import { numberOrNull } from "@/lib/utils"
 
 interface ScheduleDialogProps {
@@ -24,17 +17,12 @@ interface ScheduleDialogProps {
   schedule: Schedule | null
 }
 
-const UNTIL_ITEMS = [
-  { value: "bundle", label: "bundle" },
-  { value: "results", label: "results" },
-]
-
 export function ScheduleDialog({ open, onOpenChange, schedule }: ScheduleDialogProps) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-lg">
         <DialogHeader>
-          <DialogTitle>{schedule ? "Edit schedule" : "New schedule"}</DialogTitle>
+          <DialogTitle>{schedule ? "Edit schedule" : "Create schedule"}</DialogTitle>
           <DialogDescription>
             A batch of evals against dev, on a schedule. Leave a filter empty to run everything.
           </DialogDescription>
@@ -45,7 +33,7 @@ export function ScheduleDialog({ open, onOpenChange, schedule }: ScheduleDialogP
   )
 }
 
-function Field({ label, htmlFor, children }: { label: string; htmlFor?: string; children: React.ReactNode }) {
+function Field({ label, htmlFor, children }: { label: ReactNode; htmlFor?: string; children: ReactNode }) {
   return (
     <div className="flex flex-col gap-1.5">
       <label className="text-sm font-medium" htmlFor={htmlFor}>
@@ -56,13 +44,24 @@ function Field({ label, htmlFor, children }: { label: string; htmlFor?: string; 
   )
 }
 
+function Check({ label, checked, onChange }: { label: ReactNode; checked: boolean; onChange: (v: boolean) => void }) {
+  return (
+    <label className="flex items-center gap-1.5">
+      <Checkbox checked={checked} onCheckedChange={onChange} />
+      {label}
+    </label>
+  )
+}
+
 /** Empty text means unset. */
 const orNull = (text: string) => text.trim() || null
 
 function ScheduleForm({ schedule, onOpenChange }: { schedule: Schedule | null; onOpenChange: (open: boolean) => void }) {
   const create = useCreateSchedule()
   const update = useUpdateSchedule()
+  const remove = useDeleteSchedule()
   const mutation = schedule ? update : create
+  const cronErrorId = useId()
 
   const [name, setName] = useState(schedule?.name ?? "")
   const [cron, setCron] = useState(schedule?.schedule ?? "")
@@ -76,6 +75,7 @@ function ScheduleForm({ schedule, onOpenChange }: { schedule: Schedule | null; o
   const [tokenCap, setTokenCap] = useState(schedule?.token_cap?.toString() ?? "")
   const [eurCap, setEurCap] = useState(schedule?.eur_cap?.toString() ?? "")
   const [enabled, setEnabled] = useState(schedule?.enabled ?? false)
+  const [confirming, setConfirming] = useState(false)
 
   const submit = (e: FormEvent) => {
     e.preventDefault()
@@ -99,6 +99,10 @@ function ScheduleForm({ schedule, onOpenChange }: { schedule: Schedule | null; o
     else create.mutate(body, done)
   }
 
+  // A 422 is the API refusing the cron text, the only field it validates.
+  const cronError = mutation.error instanceof ApiError && mutation.error.status === 422 ? mutation.error.message : null
+  const otherError = (cronError ? null : mutation.error) ?? remove.error
+
   return (
     <form onSubmit={submit} className="flex flex-col gap-3">
       <Field label="Name" htmlFor="schedule-name">
@@ -108,13 +112,21 @@ function ScheduleForm({ schedule, onOpenChange }: { schedule: Schedule | null; o
         <Field label="Schedule (cron)" htmlFor="schedule-schedule">
           <Input
             id="schedule-schedule"
+            required
             className="font-mono"
             placeholder="0 2 * * *"
             value={cron}
+            aria-invalid={cronError ? true : undefined}
+            aria-describedby={cronError ? cronErrorId : undefined}
             onChange={(e) => setCron(e.target.value)}
           />
+          {cronError && (
+            <p id={cronErrorId} className="text-xs text-destructive">
+              {cronError}
+            </p>
+          )}
         </Field>
-        <Field label="Tier" htmlFor="schedule-tier">
+        <Field label={<Term term="tier">Tier</Term>} htmlFor="schedule-tier">
           <Input id="schedule-tier" placeholder="regression" value={tier} onChange={(e) => setTier(e.target.value)} />
         </Field>
       </div>
@@ -126,29 +138,20 @@ function ScheduleForm({ schedule, onOpenChange }: { schedule: Schedule | null; o
       </Field>
       <div className="grid grid-cols-2 gap-3">
         <Field label="Trials (empty: k)" htmlFor="schedule-trials">
-          <Input
-            id="schedule-trials"
-            type="number"
-            min={1}
-            value={trials}
-            onChange={(e) => setTrials(e.target.value)}
-          />
+          <Input id="schedule-trials" type="number" min={1} value={trials} onChange={(e) => setTrials(e.target.value)} />
         </Field>
-        <Field label="Until">
-          <Select value={until} onValueChange={(v) => v && setUntil(v as ScheduleIn["until"])} items={UNTIL_ITEMS}>
-            <SelectTrigger aria-label="Until" className="w-full">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {UNTIL_ITEMS.map((item) => (
-                <SelectItem key={item.value} value={item.value}>
-                  {item.label}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+        <Field label={<Term term="stops at">Until</Term>} htmlFor="schedule-until">
+          <select
+            id="schedule-until"
+            className="h-8 rounded-md border border-input bg-background px-2 text-sm"
+            value={until}
+            onChange={(e) => setUntil(e.target.value as ScheduleIn["until"])}
+          >
+            <option value="bundle">bundle</option>
+            <option value="results">results</option>
+          </select>
         </Field>
-        <Field label="Token cap" htmlFor="schedule-token-cap">
+        <Field label={<Term term="caps">Token cap</Term>} htmlFor="schedule-token-cap">
           <Input
             id="schedule-token-cap"
             type="number"
@@ -157,7 +160,7 @@ function ScheduleForm({ schedule, onOpenChange }: { schedule: Schedule | null; o
             onChange={(e) => setTokenCap(e.target.value)}
           />
         </Field>
-        <Field label="EUR cap" htmlFor="schedule-eur-cap">
+        <Field label={<Term term="caps">EUR cap</Term>} htmlFor="schedule-eur-cap">
           <Input
             id="schedule-eur-cap"
             type="number"
@@ -169,30 +172,47 @@ function ScheduleForm({ schedule, onOpenChange }: { schedule: Schedule | null; o
         </Field>
       </div>
       <div className="flex gap-4 text-sm">
-        <label className="flex items-center gap-1.5">
-          <input type="checkbox" checked={reuse} onChange={(e) => setReuse(e.target.checked)} />
-          Reuse
-        </label>
-        <label className="flex items-center gap-1.5">
-          <input type="checkbox" checked={aa} onChange={(e) => setAa(e.target.checked)} />
-          A/A
-        </label>
-        <label className="flex items-center gap-1.5">
-          <input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} />
-          Enabled
-        </label>
+        <Check label={<Term term="reuse">Reuse</Term>} checked={reuse} onChange={setReuse} />
+        <Check label={<Term term="A/A" />} checked={aa} onChange={setAa} />
+        <Check label="Enabled" checked={enabled} onChange={setEnabled} />
       </div>
-      {mutation.error && (
+      {otherError && (
         <p role="alert" className="text-sm text-destructive">
-          {mutation.error instanceof ApiError ? mutation.error.message : "Something went wrong."}
+          {errorText(otherError)}
         </p>
       )}
-      <DialogFooter>
-        <DialogClose render={<Button variant="outline" type="button" />}>Cancel</DialogClose>
-        <Button type="submit" disabled={!name.trim() || !cron.trim() || mutation.isPending}>
-          {mutation.isPending && <Loader2 className="animate-spin" />}
-          Save
-        </Button>
+      <DialogFooter className="sm:justify-between">
+        <div>
+          {schedule && !confirming && (
+            <Button type="button" variant="destructive" onClick={() => setConfirming(true)}>
+              Delete
+            </Button>
+          )}
+          {schedule && confirming && (
+            <span className="flex items-center gap-2 text-sm">
+              Delete this schedule?
+              <Button
+                type="button"
+                variant="destructive"
+                disabled={remove.isPending}
+                onClick={() => remove.mutate(schedule.id, { onSuccess: () => onOpenChange(false) })}
+              >
+                Confirm delete
+              </Button>
+              <Button type="button" variant="outline" onClick={() => setConfirming(false)}>
+                Keep
+              </Button>
+            </span>
+          )}
+        </div>
+        <div className="flex gap-2">
+          <Button variant="outline" type="button" onClick={() => onOpenChange(false)}>
+            Cancel
+          </Button>
+          <Button type="submit" disabled={!name.trim() || !cron.trim() || mutation.isPending}>
+            Save
+          </Button>
+        </div>
       </DialogFooter>
     </form>
   )

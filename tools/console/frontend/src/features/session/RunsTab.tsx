@@ -4,6 +4,7 @@
  * shared `selectedTurn` state) and the charts they placed as a title-and-source grid.
  */
 import { Badge } from "@/components/ui/badge"
+import { ErrorState } from "@/components/states"
 import type { SessionFigure, SessionRun } from "@/lib/api/client"
 import { useFigures, useRuns } from "@/lib/api/queries"
 
@@ -40,8 +41,10 @@ function FigureTile({ figure }: { figure: SessionFigure }) {
 }
 
 export function RunsTab({ sessionId, onSelectTurn }: RunsTabProps) {
-  const { data: runs } = useRuns(sessionId)
-  const { data: figures } = useFigures(sessionId)
+  const { data: runs, error: runsError, refetch: refetchRuns } = useRuns(sessionId)
+  const { data: figures, error: figuresError, refetch: refetchFigures } = useFigures(sessionId)
+
+  if (runsError && !runs) return <ErrorState error={runsError} refetch={refetchRuns} />
 
   return (
     <div className="flex h-full min-h-0 flex-col gap-4 overflow-auto p-4">
@@ -77,7 +80,9 @@ export function RunsTab({ sessionId, onSelectTurn }: RunsTabProps) {
           </tbody>
         </table>
       )}
-      {!figures || figures.length === 0 ? (
+      {figuresError && !figures ? (
+        <ErrorState error={figuresError} refetch={refetchFigures} />
+      ) : !figures || figures.length === 0 ? (
         <p className="text-sm text-muted-foreground">No charts yet.</p>
       ) : (
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">

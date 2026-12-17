@@ -512,11 +512,12 @@ jobs:
         provenance: mode=max
         sbom: true
 
-    # tools/console is its own build context (the root .dockerignore excludes tools/).
+    # The console builds from the repo root for the app's UI primitives.
     - name: Build and push console image
       uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc  # v7.4.0
       with:
-        context: tools/console
+        context: .
+        file: tools/console/Dockerfile
         push: true
         tags: ${{ steps.meta-console.outputs.tags }}
         labels: ${{ steps.meta-console.outputs.labels }}

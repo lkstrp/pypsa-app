@@ -9,7 +9,16 @@
     "skipLibCheck": true,
     "strict": true,
     "paths": {
-      "@/*": ["./src/*"]
+      "@/components/ui/*": ["../../../frontend/app/src/components/ui/*"],
+      "@app/tokens.css": ["../../../frontend/app/src/tokens.css"],
+      "@/*": ["./src/*"],
+      "react": ["./node_modules/@types/react"],
+      "react/jsx-runtime": ["./node_modules/@types/react/jsx-runtime"],
+      "@base-ui/react/*": ["./node_modules/@base-ui/react/*"],
+      "class-variance-authority": ["./node_modules/class-variance-authority"],
+      "lucide-react": ["./node_modules/lucide-react"],
+      "clsx": ["./node_modules/clsx"],
+      "tailwind-merge": ["./node_modules/tailwind-merge"]
     },
 
     /* Bundler mode */

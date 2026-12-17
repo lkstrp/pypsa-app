@@ -4,7 +4,7 @@ import userEvent from "@testing-library/user-event"
 import { beforeEach, describe, expect, it } from "vitest"
 import { AppRoutes } from "@/App"
 import type { components } from "@/lib/api/schema"
-import { stubFetch, testQueryClient, wrapper, type FetchStub, type RecordedRequest } from "@/test/query-harness"
+import { refetchAll, stubFetch, testQueryClient, wrapper, type FetchStub, type RecordedRequest } from "@/test/query-harness"
 
 type Row = components["schemas"]["FeedbackRow"]
 type Detail = components["schemas"]["FeedbackDetail"]
@@ -69,8 +69,8 @@ beforeEach(() => {
   http.route("/api/inbox/f1", DETAIL)
 })
 
-function renderAt(path: string) {
-  const Wrapper = wrapper(testQueryClient(), [path])
+function renderAt(path: string, client = testQueryClient()) {
+  const Wrapper = wrapper(client, [path])
   render(
     <Wrapper>
       <AppRoutes />
@@ -79,6 +79,16 @@ function renderAt(path: string) {
 }
 
 describe("Inbox list", () => {
+  it("keeps the loaded list when a refetch fails", async () => {
+    const client = testQueryClient()
+    renderAt("/inbox", client)
+    await screen.findByText("The map does not load after login")
+    http.route("/api/inbox", { detail: "boom" }, 500)
+    await refetchAll(client)
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument()
+    expect(screen.getByText("The map does not load after login")).toBeInTheDocument()
+  })
+
   it("lists reports with new badge, kind, service and comment start", async () => {
     renderAt("/inbox")
     const first = (await screen.findByText("The map does not load after login")).closest("tr")!

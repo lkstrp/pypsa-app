@@ -1,11 +1,13 @@
 /**
  * The Sessions page, the console's session list, filterable by batch and
- * status through URL search params, with the New session entry point.
+ * status through URL search params, with the Start session entry point.
  */
 import { useMemo, useState } from "react"
 import { Plus } from "lucide-react"
 import { useNavigate, useSearchParams } from "react-router"
 import { Header } from "@/components/shell/Header"
+import { PageHeader } from "@/components/shell/PageHeader"
+import { ErrorState, LoadingState } from "@/components/states"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
@@ -67,7 +69,7 @@ export function SessionsPage() {
   // The unfiltered list backs the filter Selects' option lists, so choosing one
   // filter never shrinks what the other offers.
   const { data: allSessions } = useSessions()
-  const { data: sessions, isPending } = useSessions({ batch, status })
+  const { data: sessions, isPending, isError, error, refetch } = useSessions({ batch, status })
 
   const batchOptions = useMemo(() => distinctValues(allSessions, "batch"), [allSessions])
   const statusOptions = useMemo(() => distinctValues(allSessions, "status"), [allSessions])
@@ -89,12 +91,13 @@ export function SessionsPage() {
 
   return (
     <div className="flex h-full flex-col">
-      <Header breadcrumb="Sessions">
+      <Header />
+      <PageHeader title="Sessions">
         <Button size="sm" onClick={() => setNewSessionOpen(true)}>
           <Plus className="size-4" />
-          New session
+          Start session
         </Button>
-      </Header>
+      </PageHeader>
       <div className="flex items-center gap-2 border-b border-border px-3 py-2">
         <Select value={batch ?? ALL} onValueChange={(v) => v && setFilter("batch", v)} items={batchItems}>
           <SelectTrigger aria-label="Batch" size="sm">
@@ -125,8 +128,10 @@ export function SessionsPage() {
         </Badge>
       </div>
       <div className="flex-1 overflow-auto">
-        {isPending ? (
-          <p className="p-4 text-sm text-muted-foreground">Loading sessions…</p>
+        {isError && !sessions ? (
+          <ErrorState error={error} refetch={refetch} />
+        ) : isPending ? (
+          <LoadingState label="Loading sessions…" />
         ) : sessions && sessions.length > 0 ? (
           <table className="w-full text-sm whitespace-nowrap">
             <thead className="sticky top-0 bg-canvas text-xs text-muted-foreground">
@@ -146,7 +151,7 @@ export function SessionsPage() {
                 <tr
                   key={session.id}
                   className="cursor-pointer border-b border-border last:border-0 hover:bg-muted/50"
-                  onClick={() => navigate(`/sessions/${session.id}`)}
+                  onClick={() => navigate(`/sessions/${encodeURIComponent(session.id)}`)}
                 >
                   <td className="px-3 py-2">
                     {session.name ?? <span className="font-mono text-xs">{session.id}</span>}
