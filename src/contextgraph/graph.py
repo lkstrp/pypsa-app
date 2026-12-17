@@ -17,6 +17,7 @@ from contextgraph.nodes import Node
 if TYPE_CHECKING:
     from collections.abc import Mapping
     from pathlib import Path
+    from types import ModuleType
 
     from contextgraph.nodes import Next, NodeKind, Spawn
 
@@ -73,21 +74,36 @@ def _one_line(exc: Exception) -> str:
     return f"{type(exc).__name__}: {' '.join(str(exc).split())}"
 
 
-def _import_node(folder_key: str, path: Path) -> Node | Violation:
+def _import_module(
+    folder_key: str, path: Path
+) -> tuple[ModuleType | None, Violation | None]:
     name = f"_contextgraph_{folder_key}_{path.stem}"
     spec = importlib.util.spec_from_file_location(name, path)
     if spec is None or spec.loader is None:
-        return Violation(rule=Rule.NODE_FILE, node=path.stem, detail="not importable")
+        violation = Violation(
+            rule=Rule.NODE_FILE, node=path.stem, detail="not importable"
+        )
+        return None, violation
     module = importlib.util.module_from_spec(spec)
     sys.modules[name] = module
     try:
         spec.loader.exec_module(module)
-    except Exception as exc:  # noqa: BLE001 - a broken node file becomes a violation
+    except Exception as exc:  # noqa: BLE001 - a broken file becomes a violation
         del sys.modules[name]
-        return Violation(
+        violation = Violation(
             rule=Rule.NODE_FILE,
             node=path.stem,
             detail=f"import failed: {_one_line(exc)}",
+        )
+        return None, violation
+    return module, None
+
+
+def _import_node(folder_key: str, path: Path) -> Node | Violation:
+    module, violation = _import_module(folder_key, path)
+    if violation is not None or module is None:
+        return violation or Violation(
+            rule=Rule.NODE_FILE, node=path.stem, detail="not importable"
         )
     node = getattr(module, "node", None)
     if node is None:
@@ -99,22 +115,51 @@ def _import_node(folder_key: str, path: Path) -> Node | Violation:
     return Violation(rule=Rule.NODE_FILE, node=path.stem, detail=detail)
 
 
+def _import_helpers(
+    folder_key: str, files: list[Path]
+) -> tuple[dict[str, ModuleType], list[Violation]]:
+    helpers: dict[str, ModuleType] = {}
+    broken: list[Violation] = []
+    for path in files:
+        if not path.stem.startswith("_"):
+            continue
+        module, violation = _import_module(folder_key, path)
+        if violation is not None:
+            broken.append(violation)
+        elif module is not None:
+            helpers[path.stem] = module
+    return helpers, broken
+
+
 def collect(folder: Path) -> Collected:
-    """Import every node file in `folder` and read its markdown, without recursing.
+    """Import the helpers and node files in `folder`, and read its markdown.
+
+    A `_*.py` file is a helper: it imports first and is importable by its bare stem
+    while the node files import. Nothing recurses.
 
     Raises `GraphError` when a node file fails to import or defines no `node`.
     """
     folder_key = hashlib.sha256(str(folder.resolve()).encode()).hexdigest()[:12]
     nodes: list[tuple[str, Node]] = []
-    broken: list[Violation] = []
-    for path in sorted(folder.glob("*.py")):
-        if path.name == "__init__.py":
-            continue
-        found = _import_node(folder_key, path)
-        if isinstance(found, Violation):
-            broken.append(found)
-        else:
-            nodes.append((path.stem, found))
+    files = sorted(folder.glob("*.py"))
+    helpers, broken = _import_helpers(folder_key, files)
+    saved = {stem: sys.modules.get(stem) for stem in helpers}
+    sys.modules.update(helpers)
+    try:
+        for path in files:
+            if path.stem.startswith("_"):
+                continue
+            found = _import_node(folder_key, path)
+            if isinstance(found, Violation):
+                broken.append(found)
+            else:
+                nodes.append((path.stem, found))
+    finally:
+        for stem, previous in saved.items():
+            if previous is None:
+                sys.modules.pop(stem, None)
+            else:
+                sys.modules[stem] = previous
     if broken:
         raise GraphError(tuple(broken))
     markdown: Mapping[str, str] = {

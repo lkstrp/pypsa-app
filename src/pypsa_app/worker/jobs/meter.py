@@ -17,19 +17,19 @@ from pypsa_app.backend.database import new_session
 from pypsa_app.backend.jobs import queue
 from pypsa_app.backend.jobs.queue import METER_ATTEMPTS_CAP
 from pypsa_app.backend.models import Run
-from pypsa_app.worker.jobs.attempts import open_attempts
-from pypsa_app.worker.jobs.run import (
+from pypsa_app.worker.jobs._metering import _record_usage
+from pypsa_app.worker.jobs._runspec import (
     RunNotFoundError,
-    _record_usage,
     _resolve_backend,
     _spec_from,
 )
+from pypsa_app.worker.jobs.attempts import open_attempts
 from pypsa_app.worker.timing import Timing
 
 if TYPE_CHECKING:
     import uuid
 
-    from pypsa_app.worker.jobs.run import RunSpec
+    from pypsa_app.worker.jobs._runspec import RunSpec
 
 logger = logging.getLogger(__name__)
 

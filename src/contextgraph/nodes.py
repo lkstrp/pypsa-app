@@ -6,6 +6,7 @@ with a typo, a list where a tuple belongs or a wrong type fails when it is impor
 
 from __future__ import annotations
 
+import re
 from collections import Counter
 from collections.abc import Callable, Mapping
 from enum import StrEnum
@@ -13,12 +14,14 @@ from typing import Any, ClassVar
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from contextgraph.facts import Facts
+
 _CONFIG = ConfigDict(
     frozen=True, extra="forbid", strict=True, arbitrary_types_allowed=True
 )
 
-Condition = Callable[[Mapping[str, object]], bool]
-"""An edge condition, a function over the branch scope."""
+Condition = Callable[[Mapping[str, object], Facts], bool]
+"""An edge condition, a function over the branch scope and the node's declared facts."""
 
 
 class Fields(BaseModel):
@@ -46,18 +49,35 @@ class Next(BaseModel):
 
 
 class Spawn(BaseModel):
-    """A side-branch edge to `target`, a blocking one holds the spawner's `next`."""
+    """A side-branch edge to `target`, a blocking one holds the spawner's `next`.
+
+    `into` maps a report field to a scope key of the spawning branch, which a `done`
+    report fills.
+    """
 
     model_config = _CONFIG
 
     target: str
     blocking: bool
     when: Condition | None = None
+    into: dict[str, str] = {}
 
     def __init__(
-        self, target: str, /, *, blocking: bool, when: Condition | None = None
+        self,
+        target: str,
+        /,
+        *,
+        blocking: bool,
+        when: Condition | None = None,
+        into: dict[str, str] | None = None,
     ) -> None:
-        super().__init__(target=target, blocking=blocking, when=when)
+        super().__init__(target=target, blocking=blocking, when=when, into=into or {})
+
+    @field_validator("into")
+    @classmethod
+    def _distinct_keys(cls, into: dict[str, str]) -> dict[str, str]:
+        _unique(tuple(into.values()), "mapped scope key")
+        return into
 
 
 def _unique(values: tuple[str, ...], what: str) -> tuple[str, ...]:
@@ -82,6 +102,7 @@ class Node(BaseModel):
     entry: bool = False
     accepts: type[Fields] | None = None
     reads: tuple[str, ...] = ()
+    facts: tuple[str, ...] = ()
     writes: tuple[str, ...] = ()
     tools: tuple[Any, ...] = ()
     next: tuple[Next, ...] = ()
@@ -100,6 +121,15 @@ class Node(BaseModel):
     @classmethod
     def _unique_keys(cls, keys: tuple[str, ...]) -> tuple[str, ...]:
         return _unique(keys, "scope key")
+
+    @field_validator("facts")
+    @classmethod
+    def _fact_names(cls, names: tuple[str, ...]) -> tuple[str, ...]:
+        for name in names:
+            if not re.fullmatch(r"[a-z][a-z0-9_]*", name):
+                msg = f"fact name {name!r} must match [a-z][a-z0-9_]*"
+                raise ValueError(msg)
+        return _unique(names, "fact")
 
     @field_validator("next", "spawn")
     @classmethod
@@ -124,3 +154,5 @@ class Job(Node):
     """Code or compute, no model."""
 
     kind: ClassVar[NodeKind] = NodeKind.JOB
+    run: Any = None
+    """An opaque reference to the job's code, stored by the engine and never called."""

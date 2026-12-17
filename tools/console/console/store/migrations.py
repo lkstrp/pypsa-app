@@ -54,7 +54,8 @@ CREATE TABLE batches (
   cap_tokens_spent INTEGER, cap_eur_spent REAL, commit_drift TEXT,
   kinds TEXT, tier TEXT, only_names TEXT, trials INTEGER NOT NULL DEFAULT 1,
   until TEXT NOT NULL DEFAULT 'bundle', reuse INTEGER NOT NULL DEFAULT 0,
-  token_cap INTEGER, eur_cap REAL);
+  token_cap INTEGER, eur_cap REAL,
+  trigger TEXT NOT NULL CHECK(trigger IN ('schedule','manual')));
 CREATE TABLE trials (
   trial_id TEXT PRIMARY KEY, trial_key TEXT, case_name TEXT NOT NULL,
   kind TEXT NOT NULL, tier TEXT NOT NULL, trial_index INTEGER NOT NULL,

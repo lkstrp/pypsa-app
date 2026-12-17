@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from recordstats.errors import StatisticsQueryError
+from recordstats.groupers import GROUPERS
 from recordstats.query import StatisticsQuery
 from recordstats.vocabulary import StatisticsFilters
 from tests.recordstats.cases import PROFILES, Case, case_params
@@ -14,7 +15,7 @@ from tests.recordstats.divergences import registered
 from tests.recordstats.oracle import parity_failure, pypsa_statistics
 
 if TYPE_CHECKING:
-    from tests.recordstats.fixtures import FixtureStore
+    from tests.recordstats.fixtures import Fixture, FixtureStore
 
 
 @pytest.mark.parametrize("case", case_params())
@@ -45,7 +46,15 @@ def test_parity(case: Case, stats_fixtures: FixtureStore) -> None:
             pypsa_statistics(raw, fixture)
         return
     if extension:
-        # No pypsa answer to compare: the case holds when the engine runs it.
+        # No pypsa answer to compare: the case holds when the engine runs it,
+        # or refuses a grouping the network's buses carry no column for.
+        missing = _missing_bus_column(query, fixture, stats_fixtures)
+        if missing is not None:
+            with pytest.raises(
+                StatisticsQueryError, match=f"buses carry no '{missing}' column"
+            ):
+                stats_fixtures.compute(query, fixture)
+            return
         stats_fixtures.compute(query, fixture)
         return
     try:
@@ -57,3 +66,20 @@ def test_parity(case: Case, stats_fixtures: FixtureStore) -> None:
     ours = stats_fixtures.compute(query, fixture)
     failure = parity_failure(ours, expected)
     assert failure is None, failure
+
+
+def _missing_bus_column(
+    query: StatisticsQuery, fixture: Fixture, stats_fixtures: FixtureStore
+) -> str | None:
+    """The bus column `query.groupby` needs and the fixture lacks, if any.
+
+    The engine's `check_bus_columns` refuses such a grouping by design.
+    """
+    if not query.groupby:
+        return None
+    columns = stats_fixtures.reader(fixture.members[0]).static_columns("Bus")
+    for name in query.groupby:
+        needed = GROUPERS[name].bus_column
+        if needed is not None and needed not in columns:
+            return needed
+    return None

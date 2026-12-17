@@ -1,7 +1,7 @@
 """A scripted `ComputeBackend` double for the run body's lifecycle tests.
 
 `FakeComputeBackend` walks a fixed sequence of backend responses, shared
-because one run body (`worker/jobs/run.py`) drives local and HPC runs alike.
+because one run body (`worker/jobs/run/`) drives local and HPC runs alike.
 """
 
 from __future__ import annotations

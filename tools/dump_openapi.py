@@ -2,8 +2,8 @@
 
 No single mode mounts every router, so the spec merges a server app with a local one.
 
-Run after changing backend routes or schemas, then regenerate the frontend types
-from the file with `pre-commit run generate-schema-types --all-files`.
+Run after changing backend routes or schemas through `make api-types`, which also
+regenerates the frontend types from the file.
 """
 
 import json

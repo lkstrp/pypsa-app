@@ -21,8 +21,8 @@ from pypsa_app.backend.models import Run
 from pypsa_app.backend.services.networks.reconcile import settle_run_version
 from pypsa_app.backend.services.study.settle import settle_undelivered
 from pypsa_app.backend.workdir.paths import project_dir
+from pypsa_app.worker.jobs._runspec import _resolve_backend
 from pypsa_app.worker.jobs.attempts import open_attempts
-from pypsa_app.worker.jobs.run import _resolve_backend
 
 if TYPE_CHECKING:
     import uuid

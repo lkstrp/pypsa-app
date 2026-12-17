@@ -125,3 +125,13 @@ def test_delete_removes_row_and_files(store: FeedbackStore) -> None:
     assert store.get(new_id) is None
     assert not path.exists()
     assert store.delete(new_id) is False
+
+
+def test_unseen_count_ignores_seen_reports(store: FeedbackStore) -> None:
+    first = store.add(_report(), trusted=False, decoded_images=[])
+    store.add(_report(), trusted=False, decoded_images=[])
+    assert store.unseen_count() == 2
+
+    store.set_seen(first, seen=True)
+
+    assert store.unseen_count() == 1

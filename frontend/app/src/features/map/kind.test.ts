@@ -1,4 +1,7 @@
-import { describe, expect, it } from "vitest"
+import { waitFor } from "@testing-library/react"
+import { describe, expect, it, vi } from "vitest"
+import { mapKeys } from "@/lib/api/queries/maps"
+import { stubFetch, testQueryClient, toasts } from "@/test/query-harness"
 import { resolveTab, tabHref } from "@/workspace/codec"
 import { MAP_KIND } from "./kind"
 
@@ -66,5 +69,35 @@ describe("MAP_KIND", () => {
     const viewer = { ...ctx, canEdit: false }
     expect(explorer.actions(map, viewer)).toEqual([])
     expect(explorer.categoryActions(viewer)).toEqual([])
+  })
+
+  it("duplicates a map from its row action and caches the copy", async () => {
+    const http = stubFetch()
+    const copy = {
+      id: "m2",
+      name: "Plan (copy)",
+      project_id: "p",
+      spec: { version: 1 as const, layers: [] },
+      created_at: "t",
+      updated_at: "t",
+    }
+    http.route("/api/v1/maps/m1/duplicate", copy)
+    const queryClient = testQueryClient()
+    const seed = vi.spyOn(queryClient, "setQueryData")
+    const ctx = {
+      projectId: "p",
+      canEdit: true,
+      open: () => {},
+      startRename: () => {},
+      queryClient,
+    }
+    const map = { id: "m1", name: "Plan" } as never
+    const duplicate = MAP_KIND.explorer.actions(map, ctx).find((a) => a.label === "Duplicate")
+    duplicate?.onSelect()
+    await waitFor(() => expect(toasts()).toEqual([{ kind: "success", message: "Map duplicated" }]))
+    expect(seed).toHaveBeenCalledWith(mapKeys.detail("m2"), copy)
+    expect(http.requests.map((r) => [r.method, r.path])).toEqual([
+      ["POST", "/api/v1/maps/m1/duplicate"],
+    ])
   })
 })

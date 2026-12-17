@@ -140,16 +140,25 @@ class TestWrite:
     @pytest.mark.parametrize(
         ("name", "value"),
         [
-            ("agent.turn_timeout", 0),
+            ("networks.max_upload_size_mb", -1),
+            ("networks.max_upload_size_mb", 0),
             ("runs.max_duration", -1),
-            ("runs.max_duration", 0),
+            ("runs.max_queue_age", 0),
+            ("auth.smtp_port", 70000),
+            ("auth.smtp_port", -1),
             ("infra.chart_cache_ttl", -1),
             ("infra.chart_cache_ttl", 0),
+            ("agent.exec_timeout", -1),
+            ("auth.session_ttl", -1),
+            ("auth.session_ttl", 10**30),
+            ("agent.turn_timeout", 0),
+            ("agent.exec_output_cap", -1),
+            ("runs.sync_interval", 0),
+            ("runs.max_duration", 0),
             ("auth.smtp_port", 0),
-            ("auth.smtp_port", 70000),
         ],
     )
-    def test_out_of_range_value_is_refused(
+    def test_out_of_range_number_is_refused(
         self, client: TestClient, name: str, value: int
     ) -> None:
         res = client.put(f"{URL}/{name}", json={"value": value})
@@ -160,18 +169,25 @@ class TestWrite:
     @pytest.mark.parametrize(
         ("name", "value"),
         [
-            ("agent.turn_timeout", 1),
-            ("runs.max_duration", 60),
-            ("infra.chart_cache_ttl", 1),
             ("auth.smtp_port", 465),
+            ("auth.session_ttl", 3600),
+            ("runs.max_queue_age", 60),
+            ("runs.max_duration", 60),
+            ("infra.chart_cache_ttl", 60),
+            ("networks.max_upload_size_mb", 1),
+            ("agent.exec_timeout", 1),
+            ("agent.turn_timeout", 1),
+            ("agent.exec_output_cap", 1),
+            ("runs.sync_interval", 0.5),
+            ("infra.chart_cache_ttl", 1),
         ],
     )
-    def test_in_range_value_is_accepted(
+    def test_in_range_number_is_stored(
         self, client: TestClient, name: str, value: int
     ) -> None:
         res = client.put(f"{URL}/{name}", json={"value": value})
 
-        assert res.status_code == 200
+        assert res.status_code == 200, res.text
         assert res.json()["value"] == value
 
     def test_default_monthly_credit_over_the_cap_is_refused(

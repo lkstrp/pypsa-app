@@ -1,6 +1,6 @@
 /** `:run{id="…"}` / `:network{…}` / `:report{…}`, an inline atom referencing another project entity. */
 import { Node } from "@tiptap/core"
-import type { MarkdownToken, MarkdownTokenizer } from "@tiptap/core"
+import type { Editor, MarkdownToken, MarkdownTokenizer } from "@tiptap/core"
 import { ReactNodeViewRenderer } from "@tiptap/react"
 import { EntityRefNodeView } from "../EntityRefNodeView"
 import { REF_KINDS } from "@/workspace/references/kinds"
@@ -25,6 +25,19 @@ const entityRefTokenizer: MarkdownTokenizer = {
       ? { type: ENTITY_REF_NAME, raw: ref.raw, attributes: { kind: ref.kind, id: ref.id } }
       : undefined
   },
+}
+
+/** The base keymap cannot delete an inline atom before the cursor, so Backspace right after the chip would be a no-op. */
+export function deleteAtomBefore(editor: Editor, name: string): boolean {
+  const { selection } = editor.state
+  const { $from } = selection
+  if (!selection.empty || $from.nodeBefore?.type.name !== name) {
+    return false
+  }
+  return editor.commands.deleteRange({
+    from: $from.pos - $from.nodeBefore.nodeSize,
+    to: $from.pos,
+  })
 }
 
 export const EntityRefNode = Node.create({
@@ -54,22 +67,9 @@ export const EntityRefNode = Node.create({
     return ReactNodeViewRenderer(EntityRefNodeView, { as: "span" })
   },
 
-  // ProseMirror's base keymap only deletes an inline atom before the cursor through native
-  // contenteditable text mutation, which never fires for an atom node - without this, Backspace
-  // right after the chip is a no-op instead of removing it as one unit.
   addKeyboardShortcuts() {
     return {
-      Backspace: () => {
-        const { selection } = this.editor.state
-        const { $from } = selection
-        if (!selection.empty || $from.nodeBefore?.type.name !== ENTITY_REF_NAME) {
-          return false
-        }
-        return this.editor.commands.deleteRange({
-          from: $from.pos - $from.nodeBefore.nodeSize,
-          to: $from.pos,
-        })
-      },
+      Backspace: () => deleteAtomBefore(this.editor, ENTITY_REF_NAME),
     }
   },
 

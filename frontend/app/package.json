@@ -11,6 +11,7 @@
     "test": "vitest run",
     "test:coverage": "vitest run --coverage",
     "preview": "vite preview",
+    "api-types": "{ [ -d codegen/node_modules ] || npm ci --prefix codegen --no-audit --no-fund; } && codegen/node_modules/.bin/openapi-typescript ../../openapi.json -o src/lib/api/schema.d.ts",
     "gallery": "GALLERY_OUT=${GALLERY_OUT:-../../data/chart-gallery} vitest run --config vitest.gallery.config.ts"
   },
   "dependencies": {
@@ -31,6 +32,7 @@
     "@tiptap/extension-code-block": "^3.31.3",
     "@tiptap/extension-drag-handle-react": "^3.31.4",
     "@tiptap/extension-image": "^3.31.4",
+    "@tiptap/extension-list": "^3.31.4",
     "@tiptap/extension-table": "^3.31.4",
     "@tiptap/extensions": "^3.31.3",
     "@tiptap/markdown": "^3.31.4",

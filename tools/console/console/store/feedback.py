@@ -176,6 +176,13 @@ class FeedbackStore:
         raw = self._raw(feedback_id)
         return None if raw is None else _detail(raw)
 
+    def unseen_count(self) -> int:
+        with self._lock:
+            raw = self._conn.execute(
+                "SELECT COUNT(*) FROM feedback WHERE seen = 0"
+            ).fetchone()
+        return int(raw[0])
+
     def set_seen(self, feedback_id: str, *, seen: bool) -> bool:
         with self._lock, self._conn:
             cur = self._conn.execute(

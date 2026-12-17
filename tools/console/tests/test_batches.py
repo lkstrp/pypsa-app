@@ -23,7 +23,7 @@ from console.evals.records import (
     trial_rows,
 )
 from console.evals.report import BatchManifest
-from console.store.batches import BatchStore
+from console.store.batches import BatchRequest, BatchState, BatchStore
 from console.store.db import open_db
 
 if TYPE_CHECKING:
@@ -361,3 +361,157 @@ def test_an_outcome_error_round_trips_through_rows(store: BatchStore) -> None:
 
     assert rows["b1-case"].error == "boom"
     assert rows["b1-ok"].error is None
+
+
+def _batch(
+    store: BatchStore,
+    name: str,
+    hours: int,
+    state: BatchState = "finished",
+    *,
+    schedule_id: int | None = None,
+    tier: str | None = None,
+) -> None:
+    at = T0 + timedelta(hours=hours)
+    store.enqueue(name, BatchRequest(schedule_id=schedule_id, tier=tier), at, "{}")
+    store.set_state(name, state)
+
+
+def test_enqueue_writes_the_trigger_and_a_skip_is_a_schedule(
+    store: BatchStore,
+) -> None:
+    store.enqueue("a", BatchRequest(trigger="manual"), T0, "{}")
+    store.enqueue("b", BatchRequest(), T0, "{}")
+    store.record_skipped("c", None, "unchanged", T0, "{}")
+
+    triggers = {r.batch: r.trigger for r in store.batch_rows()}
+
+    assert triggers == {"a": "manual", "b": "schedule", "c": "schedule"}
+
+
+def test_previous_batch_follows_the_schedule_and_skips_failures(
+    store: BatchStore,
+) -> None:
+    _batch(store, "s1-old", 1, schedule_id=1, tier="x")
+    _batch(store, "s2-other", 2, schedule_id=2, tier="x")
+    _batch(store, "s1-failed", 3, "failed", schedule_id=1)
+    _batch(store, "s1-cancelled", 4, "cancelled", schedule_id=1)
+    _batch(store, "s1-head", 5, "running", schedule_id=1)
+    _batch(store, "s1-later", 6, schedule_id=1)
+
+    previous = store.previous_batch("s1-head")
+
+    assert previous is not None
+    assert previous.batch == "s1-old"
+    assert store.previous_batch("s1-old") is None
+
+
+def test_previous_batch_falls_back_to_the_tier(store: BatchStore) -> None:
+    _batch(store, "t-old", 1, tier="regression")
+    _batch(store, "t-other", 2, tier="capability")
+    _batch(store, "t-head", 3, tier="regression")
+
+    previous = store.previous_batch("t-head")
+
+    assert previous is not None
+    assert previous.batch == "t-old"
+
+
+def test_previous_batch_is_none_for_skipped_and_queued_sources(
+    store: BatchStore,
+) -> None:
+    _batch(store, "old", 1, schedule_id=1)
+    _batch(store, "queued", 2, "queued", schedule_id=1)
+    _batch(store, "skipped", 3, "skipped", schedule_id=1)
+
+    assert store.previous_batch("queued") is None
+    assert store.previous_batch("skipped") is None
+    assert store.previous_batch("missing") is None
+
+
+def test_previous_batch_of_a_failed_or_cancelled_source_is_found(
+    store: BatchStore,
+) -> None:
+    _batch(store, "old", 1, schedule_id=1)
+    _batch(store, "failed", 2, "failed", schedule_id=1)
+    _batch(store, "cancelled", 3, "cancelled", schedule_id=1)
+
+    for name in ("failed", "cancelled"):
+        previous = store.previous_batch(name)
+        assert previous is not None
+        assert previous.batch == "old"
+
+
+def test_active_lists_running_then_queued_in_order(store: BatchStore) -> None:
+    _batch(store, "q2", 2, "queued")
+    _batch(store, "done", 0)
+    _batch(store, "q1", 1, "queued")
+    _batch(store, "run", 3, "running")
+
+    assert [r.batch for r in store.active()] == ["run", "q1", "q2"]
+
+
+def test_recorded_count_counts_interviews(store: BatchStore) -> None:
+    record(store, "b1", _outcome(name="b1-a", key="a"), "k", 0)
+    record(store, "b1", _outcome(name="b1-b", key="b"), "k2", 0)
+
+    assert store.recorded_count("b1") == 2
+    assert store.recorded_count("nope") == 0
+
+
+def test_last_finished_with_tier(store: BatchStore) -> None:
+    _batch(store, "old", 1)
+    _batch(store, "new", 2)
+    _batch(store, "running", 3, "running")
+    record(store, "old", _outcome(name="old-a", batch="old", tier="capability"), "k", 0)
+    record(store, "new", _outcome(name="new-a", batch="new", tier="capability"), "k", 0)
+    record(
+        store,
+        "running",
+        _outcome(name="r-a", batch="running", tier="capability"),
+        "k",
+        0,
+    )
+
+    found = store.last_finished_with_tier("capability")
+
+    assert found is not None
+    assert found.batch == "new"
+    assert store.last_finished_with_tier("regression") is None
+
+
+def test_case_rows_keep_leaves_and_drop_lookalikes_newest_first(
+    store: BatchStore,
+) -> None:
+    _batch(store, "b1", 1)
+    _batch(store, "b2", 2)
+    for batch, name, key in [
+        ("b1", "foo", "foo"),
+        ("b1", "foo+a", "foo+a"),
+        ("b1", "foo_bar", "foo_bar"),
+        ("b2", "foo", "foo"),
+    ]:
+        record(store, batch, _outcome(name=f"{batch}-{name}", key=key), "k", 0)
+
+    rows = store.case_rows("foo")
+
+    assert [(r.batch, r.case_name) for r in rows] == [
+        ("b2", "foo"),
+        ("b1", "foo"),
+        ("b1", "foo+a"),
+    ]
+    assert [(r.batch, r.case_name) for r in store.case_rows("foo", batches=1)] == [
+        ("b2", "foo")
+    ]
+    assert [r.batch for r in store.case_rows("foo", batches=2)] == ["b2", "b1", "b1"]
+
+
+def test_latest_trees_takes_the_newest_batch(store: BatchStore) -> None:
+    _batch(store, "b1", 1)
+    _batch(store, "b2", 2)
+    store.record_tree("b1", "case", 0, "t-old")
+    store.record_tree("b2", "case", 1, "t1")
+    store.record_tree("b2", "case", 0, "t0")
+
+    assert store.latest_trees("case") == ("b2", [(0, "t0"), (1, "t1")])
+    assert store.latest_trees("nope") is None

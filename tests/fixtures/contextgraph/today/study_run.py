@@ -13,4 +13,4 @@ class Report(Fields):
 def dispatch_study_run(bundle_hash: str) -> None: ...
 
 
-node = Job(id="study_run", accepts=Accepts, report=Report, tools=(dispatch_study_run,))
+node = Job(id="study_run", accepts=Accepts, report=Report, run=dispatch_study_run)

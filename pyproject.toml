@@ -122,7 +122,7 @@ dev = [
     "respx>=0.22,<0.24",
     # Enforces the import-direction rules in [tool.importlinter] below, run as a
     # pre-commit hook.
-    "import-linter>=2.3,<3",
+    "import-linter>=2.17,<3",
 ]
 
 [project.scripts]
@@ -477,6 +477,13 @@ ignore_imports = [
     "pypsa_app.backend.services.networks.records -> pypsa_app.backend.services.projects.publish",
     "pypsa_app.backend.services.runs.dispatch -> pypsa_app.backend.services.projects.publish",
 ]
+
+[[tool.importlinter.contracts]]
+name = "worker-private-modules"
+# A `_module` is imported only from inside its parent package.
+type = "private_modules"
+packages_with_private_modules = ["pypsa_app.worker"]
+unmatched_ignore_imports_alerting = "error"
 
 [tool.ruff]
 # the pinned workflow fork lints itself

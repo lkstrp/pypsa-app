@@ -8,7 +8,6 @@ import {
 } from "@tanstack/react-query"
 import { api, unwrapSchema } from "../client"
 import type { Board, ScopeKind } from "../types"
-
 import { useRecordVersion } from "./networks"
 import { gated, showApiError, type ReadOptions } from "./shared"
 
