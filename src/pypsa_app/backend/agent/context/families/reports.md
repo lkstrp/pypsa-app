@@ -25,8 +25,4 @@ with its updated_at. A plain file attach is a static picture in chat only. Cite 
 returned: `:run{id="..."}`, `:network{id="..."}`, `:report{id="..."}`, written
 bare inside the sentence, never in backticks or code formatting, never a
 hand-typed id or bare name. A network ref's id is its plain path; copy the
-ref `list_networks` returns, never build one.
-
-Besides standard markdown, `==text==` highlights are allowed. Keep math in
-`$...$` or `$$...$$` as written; the editor shows it as source and does not
-render it yet.
+ref `list_networks` returns, never build one. Besides standard markdown, `==text==` highlights are allowed; keep `$...$` and `$$...$$` math as written, which the editor shows as source.
