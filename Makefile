@@ -54,7 +54,7 @@ FOLLOW = nohup $(COMPOSE) logs -f > .compose.log 2>&1 & echo "logs -> .compose.l
 # after one `make dev` frontend edits are live (hard-refresh); backend uses --reload.
 WATCH = cd frontend/app && nohup npx vite build --watch > ../../.vite.log 2>&1 & echo "frontend watch -> .vite.log"
 
-.PHONY: sync lint typecheck test test-slow test-scale test-frontend test-e2e test-e2e-maps test-stack-up test-stack-down test-stack-logs test-integration dev local deps check check-compose compose-config migration down logs guest-image slurm-fixture chart-gallery bench
+.PHONY: sync api-types lint typecheck test test-slow test-scale test-frontend test-e2e test-e2e-maps test-stack-up test-stack-down test-stack-logs test-integration dev local deps check check-compose compose-config migration down logs guest-image slurm-fixture chart-gallery bench
 
 .NOTPARALLEL:
 
@@ -100,6 +100,11 @@ VITEST_ARGS ?=
 
 sync:
 	uv sync --locked --extra dev --extra server --extra policy
+
+# Regenerates openapi.json and the frontend types from it with the pinned generator.
+api-types:
+	uv run --no-sync python tools/dump_openapi.py
+	cd frontend/app && npm run api-types
 
 lint:
 	cd frontend/app && { [ -d node_modules ] || npm ci; }

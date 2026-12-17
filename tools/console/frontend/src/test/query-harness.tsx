@@ -64,6 +64,7 @@ export const SESSION_ROW: components["schemas"]["SessionRow"] = {
   turns: 1,
   input_tokens: 100,
   output_tokens: 50,
+  cache_read_tokens: 0,
   last_span_at: "2026-01-01T00:00:00Z",
   last_activity: "2026-01-01T00:00:00Z",
   batch: null,

@@ -60,8 +60,6 @@ const KIND_LABEL: Record<FileKind, string> = {
   other: "File",
 }
 
-export const kindLabel = (kind: FileKind) => KIND_LABEL[kind]
-
 function stateOf(
   entry: WorkdirEntry | undefined,
   producer: RunJob | undefined,

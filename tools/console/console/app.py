@@ -16,8 +16,12 @@ from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from console.api.app import build_router
+from console.api.case_routes import router as case_router
 from console.api.inbox_routes import router as inbox_router
 from console.api.live import SpanBroker
+from console.api.overview_routes import router as overview_router
+from console.api.results_cache import ResultsCache
+from console.api.results_routes import router as results_router
 from console.api.runner import BatchRunner, Starter, SubprocessStarter
 from console.api.schedule_routes import router as schedule_router
 from console.api.sweep import sweep_forever
@@ -168,7 +172,11 @@ def create_app(  # noqa: PLR0913, PLR0915 - one route per resource
     _seed_owned_state(app, store, client, sim, batches, schedules, feedback)
     if batches is not None and schedules is not None and client is not None:
         app.state.runner = _make_runner(app, config, starter)
+    app.state.results = ResultsCache()
     app.include_router(schedule_router)
+    app.include_router(results_router)
+    app.include_router(case_router)
+    app.include_router(overview_router)
     app.include_router(feedback_router)
     app.include_router(inbox_router)
     app.include_router(receiver_router)

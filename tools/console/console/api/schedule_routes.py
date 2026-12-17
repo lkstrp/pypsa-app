@@ -7,20 +7,19 @@ from datetime import UTC, datetime
 from fastapi import APIRouter, HTTPException, Request, Response
 from fastapi.responses import PlainTextResponse
 
+from console.api.branch_view import branch_view
 from console.api.cron import next_fire, parse_cron
+from console.api.results_routes import manifest_of, record_of
 from console.api.schedules import SettingsOut, price_roles
-from console.api.schemas import BatchBranches, BatchRow, BranchView, batch_row
-from console.evals.branching import BranchNode  # noqa: TC001 - used at runtime
+from console.api.schemas import BatchBranches, BatchRow, batch_row
 from console.evals.digest import build as build_digest
 from console.evals.gate import regression_gate
 from console.evals.records import (
-    TrialRow,
     stored_trees,
     tree_from_json,
     trial_row,
     trial_rows,
 )
-from console.evals.report import BatchManifest, CommitDrift
 from console.store.schedules import (  # noqa: TC001 - FastAPI reads annotations
     Schedule,
     ScheduleIn,
@@ -87,29 +86,6 @@ async def run_schedule(request: Request, schedule_id: int) -> BatchRow:
     return batch_row(record)
 
 
-@router.get("/api/batches")
-async def list_batches(
-    request: Request, schedule_id: int | None = None
-) -> list[BatchRow]:
-    return [batch_row(r) for r in request.app.state.batches.batch_rows(schedule_id)]
-
-
-def _view(node: BranchNode, rows: dict[str, TrialRow]) -> BranchView:
-    row = rows.get(node.name) if node.name else None
-    return BranchView(
-        point=node.point,
-        answer=node.answer,
-        state=node.state,
-        name=node.name,
-        reason=node.reason,
-        status=row.status if row else None,
-        passed=row.passed if row else None,
-        error=row.error if row else None,
-        session_id=row.session_id if row else None,
-        children=[_view(child, rows) for child in node.children],
-    )
-
-
 @router.get("/api/batches/{batch}/branches")
 async def batch_branches(request: Request, batch: str) -> list[BatchBranches]:
     store = request.app.state.batches
@@ -118,7 +94,9 @@ async def batch_branches(request: Request, batch: str) -> list[BatchBranches]:
     rows = {r.interview: r for r in map(trial_row, store.rows(batch))}
     return [
         BatchBranches(
-            case_name=case, trial_index=index, tree=_view(tree_from_json(tree), rows)
+            case_name=case,
+            trial_index=index,
+            tree=branch_view(tree_from_json(tree), rows),
         )
         for case, index, tree in store.trees(batch)
     ]
@@ -128,12 +106,7 @@ async def batch_branches(request: Request, batch: str) -> list[BatchBranches]:
 async def batch_digest(request: Request, batch: str) -> PlainTextResponse:
     """The batch's markdown digest, built from its stored rows."""
     store = request.app.state.batches
-    row = store.batch_row(batch)
-    if row is None:
-        raise HTTPException(_NOT_FOUND, "unknown batch")
-    manifest = BatchManifest.model_validate_json(row.manifest)
-    if row.commit_drift:
-        manifest.commit_drift = CommitDrift.model_validate_json(row.commit_drift)
+    manifest = manifest_of(record_of(request, batch))
     rows = trial_rows(store, batch)
     gate = regression_gate(rows, manifest.gate_k, manifest.gate_threshold)
     text = build_digest(manifest, rows, gate, stored_trees(store, batch))

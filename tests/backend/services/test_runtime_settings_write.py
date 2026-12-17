@@ -346,3 +346,25 @@ def test_a_live_write_is_not_pending(db: Session) -> None:
 def test_bucket_client_settings_need_a_restart(field: str) -> None:
     # The bucket client and the store router are built once per process.
     assert settings_module.FIELD_EDITABLE[field] == "restart"
+
+
+def test_an_out_of_range_row_is_skipped_and_the_rest_apply(db: Session, caplog) -> None:
+    db.add(RuntimeSetting(key="runs.max_queue_age", value="30"))
+    db.add(RuntimeSetting(key="store.lazy_min_bytes", value="99"))
+    db.commit()
+
+    with caplog.at_level(logging.WARNING):
+        runtime_settings.reload(db, at_boot=True)
+
+    assert "runs.max_queue_age" in caplog.text
+    assert settings.store.lazy_min_bytes == 99
+    assert settings.runs.max_queue_age != 30
+
+
+def test_an_out_of_range_row_does_not_block_other_edits(db: Session) -> None:
+    db.add(RuntimeSetting(key="auth.smtp_port", value="70000"))
+    db.commit()
+
+    runtime_settings.write(db, {"store.lazy_min_bytes": 99}, actor=ACTOR)
+
+    assert settings.store.lazy_min_bytes == 99

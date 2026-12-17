@@ -12,12 +12,6 @@ import { isTerminalRun, useActiveRunSummaries, toast } from "@/lib/api/queries"
 import { RUN_STATUS_LABEL } from "@/lib/run-status"
 import { tabHref } from "@/workspace"
 
-/** Ask once, at the moment a user launches something worth being told about. */
-export function requestRunNotifications() {
-  if (typeof Notification === "undefined") return
-  if (Notification.permission === "default") void Notification.requestPermission()
-}
-
 function notify(title: string, body: string, onClick: () => void) {
   // Only when the app is out of sight; an OS banner over the page the user is
   // already looking at is noise on top of the toast.

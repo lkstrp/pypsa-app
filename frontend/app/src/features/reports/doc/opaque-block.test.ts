@@ -20,8 +20,47 @@ describe("opaque block", () => {
     ["a div block", "<div>\nhello\n</div>"],
     ["a script block", "<script>window.__pwned = true</script>"],
     ["a block between prose", "Before.\n\n<!-- note -->\n\nAfter."],
+    ["a footnote definition", "[^1]: The source."],
+    ["a footnote definition with a lazy continuation", "[^1]: The source\ncontinues here."],
+    ["a footnote definition with an indented paragraph", "[^1]: The source.\n\n    More detail."],
+    ["a footnote definition between prose", "Before.\n\n[^1]: The source.\n\nAfter."],
+    ["two definitions back to back", "[^1]: First.\n[^2]: Second."],
   ])("round trips %s byte-identical", (_label, md) => {
     expect(roundtrip(md)).toBe(md)
+  })
+
+  // The serializer joins top-level nodes with a blank line, so this case cannot round trip byte-identical.
+  it("settles a definition under a paragraph line on a blank line, then holds", () => {
+    const out = roundtrip("Some text.\n[^1]: The source.")
+    expect(out).toBe("Some text.\n\n[^1]: The source.")
+    expect(roundtrip(out)).toBe(out)
+  })
+
+  it.each([
+    ["a heading", "# Next", "heading"],
+    ["a task item", "- [ ] todo", "taskList"],
+    ["a bullet item", "- item", "bulletList"],
+    ["a blockquote", "> quoted", "blockquote"],
+    ["a fence", "```\ncode\n```", "codeBlock"],
+  ])("ends a footnote definition at %s on the next line", (_label, next, type) => {
+    const editor = newReportEditor({ content: `[^1]: Note\n${next}`, editable: true })
+    const content = editor.getJSON().content ?? []
+    expect(content.map((node) => node.type)).toEqual([OPAQUE_NAME, type])
+    expect(content[0]?.attrs?.raw).toBe("[^1]: Note")
+    editor.destroy()
+  })
+
+  it.each([
+    ["a heading", "# Next", "heading"],
+    ["a task item", "- [ ] todo", "taskList"],
+    ["a fence", "```\ncode\n```", "codeBlock"],
+  ])("ends a footnote's indented paragraph at %s on the next line", (_label, next, type) => {
+    const def = "[^1]: Note\n\n    More."
+    const editor = newReportEditor({ content: `${def}\n${next}`, editable: true })
+    const content = editor.getJSON().content ?? []
+    expect(content.map((node) => node.type)).toEqual([OPAQUE_NAME, type])
+    expect(content[0]?.attrs?.raw).toBe(def)
+    editor.destroy()
   })
 
   it("types the blocks as opaqueBlock and renders no script element", () => {
@@ -30,6 +69,15 @@ describe("opaque block", () => {
     expect(editor.getJSON().content?.[0]?.type).toBe(OPAQUE_NAME)
     expect(editor.view.dom.querySelector("script")).toBeNull()
     editor.destroy()
+  })
+
+  it("types a footnote definition as opaqueBlock but not a mid-sentence reference", () => {
+    const def = newReportEditor({ content: "[^1]: The source.", editable: true })
+    expect(def.getJSON().content?.[0]?.type).toBe(OPAQUE_NAME)
+    def.destroy()
+    const ref = newReportEditor({ content: "A claim[^1] here.", editable: true })
+    expect(ref.getJSON().content?.[0]?.type).toBe("paragraph")
+    ref.destroy()
   })
 
   it("leaves a ::chart line to the chart node, inside a row too", () => {

@@ -10,6 +10,8 @@ class AuthSettings(BaseModel):
 
     session_ttl: int = Field(
         default=604800,
+        ge=60,
+        le=10**9,
         description="Session time-to-live in seconds (default: 7 days)",
         json_schema_extra={
             "scope": "server",

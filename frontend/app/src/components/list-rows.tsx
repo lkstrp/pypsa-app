@@ -1,4 +1,4 @@
-import { MoreHorizontal, type LucideIcon } from "lucide-react"
+import { MoreHorizontal } from "lucide-react"
 import { IconButton } from "@/components/icon-button"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
@@ -8,7 +8,6 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { Item, ItemActions, ItemContent, ItemMedia } from "@/components/ui/item"
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { cn } from "@/lib/utils"
 
 /** Narrow-list building blocks shared by the workspace's side panels. */
@@ -206,36 +205,5 @@ export function InfoRow({ label, value }: { label: string; value: string }) {
         {value}
       </span>
     </Item>
-  )
-}
-
-/** Icon button for a panel header's action slot. */
-export function TitleAction({
-  label,
-  icon: Icon,
-  onClick,
-  disabled,
-}: {
-  label: string
-  icon: LucideIcon
-  onClick: () => void
-  disabled?: boolean
-}) {
-  return (
-    <Tooltip>
-      <TooltipTrigger
-        render={
-          <button
-            aria-label={label}
-            onClick={onClick}
-            disabled={disabled}
-            className="flex size-6 items-center justify-center rounded-sm text-muted-foreground hover:bg-list-item-hover hover:text-foreground disabled:pointer-events-none disabled:opacity-40"
-          />
-        }
-      >
-        <Icon className="size-4" />
-      </TooltipTrigger>
-      <TooltipContent side="bottom">{label}</TooltipContent>
-    </Tooltip>
   )
 }

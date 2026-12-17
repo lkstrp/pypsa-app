@@ -75,6 +75,7 @@ class RunsSettings(BaseModel):
 
     sync_interval: float = Field(
         default=10.0,
+        gt=0,
         description=(
             "Interval in seconds between background run-reconciliation cycles "
             "(the crash net that catches a run whose flow never got to report "
@@ -99,6 +100,7 @@ class RunsSettings(BaseModel):
 
     max_queue_age: int = Field(
         default=1800,
+        ge=60,
         description=(
             "Maximum seconds a run may stay QUEUED before the reconcile loop "
             "fails the run with a 'no worker' reason"
@@ -108,7 +110,7 @@ class RunsSettings(BaseModel):
 
     max_duration: int = Field(
         default=259200,
-        ge=1,
+        ge=60,
         description=(
             "Maximum seconds a run may stay RUNNING before it is stopped and "
             "failed: the run's own supervisor stops it locally, the reconcile "

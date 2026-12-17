@@ -35,6 +35,7 @@ from pypsa_app.backend.services.runs.status import (
 )
 from pypsa_app.backend.workdir.paths import project_dir
 from pypsa_app.worker.jobs import run as run_job
+from pypsa_app.worker.jobs.run import _launch, _monitor
 from runner import control
 from runner.backend import ShellBackend
 from runner.config import RunnerConfig
@@ -347,7 +348,7 @@ async def test_schema_mismatch_stops_telemetry_and_marks_the_run_missing(
     *,
     adopt: bool,
 ) -> None:
-    caplog.set_level("WARNING", logger=run_job.logger.name)
+    caplog.set_level("WARNING", logger=_monitor.logger.name)
     row, fake = await _run_with_events(
         db,
         [jsonl(workflow_started(SCHEMA_VERSION + 1), job_info(1)), jsonl(job_info(2))],
@@ -682,7 +683,7 @@ async def test_launch_db_write_failing_after_create_still_cancels_the_live_job(
         msg = "db write blew up"
         raise RuntimeError(msg)
 
-    monkeypatch.setattr(run_job, "apply_backend_status", _boom)
+    monkeypatch.setattr(_launch, "apply_backend_status", _boom)
 
     with pytest.raises(RuntimeError, match="db write blew up"):
         await _execute(run)
@@ -854,7 +855,7 @@ async def test_drain_measures_consumed_bytes_not_characters() -> None:
         keep=[],
     )
 
-    text, offset = await run_job._drain(backend, spec, "console", 0)
+    text, offset = await _monitor._drain(backend, spec, "console", 0)
 
     assert text == first + second
     assert backend.calls == 2
@@ -886,7 +887,7 @@ async def test_drain_applies_an_event_line_over_the_tail_limit() -> None:
         keep=[],
     )
 
-    text, offset = await run_job._drain(backend, spec, "events", 0)
+    text, offset = await _monitor._drain(backend, spec, "events", 0)
 
     assert parse_events(text) == [big, job_started(1)]
     assert offset == len(content.encode())
@@ -921,7 +922,7 @@ async def _drain_console(console: bytes, *, running: bool) -> tuple[str, int]:
         snakemake_args=None,
         keep=[],
     )
-    return await run_job._drain(
+    return await _monitor._drain(
         ShellBackend(transport, RunnerConfig()), spec, "console", 0
     )
 
@@ -938,8 +939,8 @@ async def test_drain_reads_an_exited_console_past_a_utf8_boundary_cut() -> None:
 
 async def test_drain_of_a_running_console_stops_after_its_chunk_budget() -> None:
     """Steady newline-free output yields the monitor after one bounded drain."""
-    console = b"a" * (run_job.TAIL_LIMIT * (run_job._LIVE_DRAIN_CHUNKS + 4))
+    console = b"a" * (run_job.TAIL_LIMIT * (_monitor._LIVE_DRAIN_CHUNKS + 4))
 
     _, offset = await _drain_console(console, running=True)
 
-    assert offset == run_job.TAIL_LIMIT * run_job._LIVE_DRAIN_CHUNKS
+    assert offset == run_job.TAIL_LIMIT * _monitor._LIVE_DRAIN_CHUNKS

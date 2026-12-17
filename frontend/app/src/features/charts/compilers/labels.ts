@@ -1,5 +1,5 @@
 /** Label factories, so the gallery can tell a house formatter from a bespoke one. */
-import { formatNumber, formatQuantity, formatShare, type AxisScale } from "../format"
+import { formatNumber, formatQuantity, type AxisScale } from "../format"
 
 const HOUSE = Symbol("house formatter")
 
@@ -55,22 +55,6 @@ export function scaleLabel<P = number>(
 const amountOf = (p: { value?: unknown }): number => {
   const value = Array.isArray(p.value) ? p.value[0] : p.value
   return typeof value === "number" ? value : Number.NaN
-}
-
-/** A name and its `{amount|}` rich part, with a `{share|}` part when `total` is given. */
-export function nameAmountLabel(
-  nameOf: (name: string) => string,
-  unit: string | null | undefined,
-  opts: { total?: number; clip?: (name: string) => string } = {},
-): (p: { name: string; value?: unknown }) => string {
-  return house((p) => {
-    const name = (opts.clip ?? ((n: string) => n))(nameOf(p.name))
-    const value = amountOf(p)
-    const amount = `{amount|${formatQuantity(value, unit)}}`
-    if (opts.total === undefined) return `${name} ${amount}`
-    const share = opts.total > 0 ? formatShare((100 * value) / opts.total) : ""
-    return `${name}  ${amount} {share|${share}}`
-  })
 }
 
 /** The width of `text` at `size` px, estimated from its length: the house font averages about half an em a glyph. */

@@ -107,6 +107,7 @@ describe("useDataFiles", () => {
       "missing",
     ])
     expect(result.current[3].producer).toBe(2)
+    expect(result.current[0].gist).toBe("Table")
     const listed = http.requests.filter((r) => r.path.endsWith("/files"))
     expect(listed.map((r) => new URL(r.url, "http://x").searchParams.get("at"))).toEqual([
       "run:r1",

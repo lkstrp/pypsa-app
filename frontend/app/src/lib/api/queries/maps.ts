@@ -162,14 +162,6 @@ export async function duplicateMap(qc: QueryClient, id: string): Promise<MapResp
   return map
 }
 
-export function useDuplicateMap() {
-  const qc = useQueryClient()
-  return useMutation({
-    mutationFn: (id: string) => duplicateMap(qc, id),
-    onError: showApiError,
-  })
-}
-
 export function useDeleteMap() {
   const qc = useQueryClient()
   return useMutation({

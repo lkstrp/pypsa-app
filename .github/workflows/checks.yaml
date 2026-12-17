@@ -42,6 +42,13 @@ jobs:
     # All extras for pre-commit's local hooks.
     - run: make sync
 
+    # Regenerates openapi.json and schema.d.ts; a diff or an untracked output means a stale commit.
+    - name: API types are current
+      run: |
+        make api-types
+        git ls-files --error-unmatch openapi.json frontend/app/src/lib/api/schema.d.ts
+        git diff --exit-code -- openapi.json frontend/app/src/lib/api/schema.d.ts
+
     - run: make lint
 
     - run: make typecheck
@@ -289,10 +296,13 @@ jobs:
         restore-keys: playwright-
 
     # Needs sudo, so `make test-e2e` leaves it out.
+    # The runner's preinstalled Microsoft apt source has answered 403 twice; Chromium doesn't need it.
     - name: Install Chromium OS libraries
       if: matrix.stack == 'fakellm'
       working-directory: e2e
-      run: npm ci && npx playwright install-deps chromium
+      run: |
+        sudo grep -rl packages.microsoft.com /etc/apt/sources.list.d | xargs -r sudo rm -f
+        npm ci && npx playwright install-deps chromium
 
     - name: Cache pixi packages
       if: matrix.stack != 'slurm' && matrix.stack != 'slurm-local'

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
 from console.evals import digest
@@ -10,26 +9,13 @@ from console.evals import digest as digest_module
 from console.evals.branching import BranchNode
 from console.evals.digest import aa_split, interval
 from console.evals.gate import GateResult, regression_gate
-from console.evals.outcome import ExpectationResult
-from console.evals.records import TrialRow
 from console.evals.report import BatchManifest, CommitDrift
+from tests.helpers.trial_rows import batch_manifest, trial_row
 
 if TYPE_CHECKING:
     import pytest
 
-_T0 = datetime(2026, 1, 1, tzinfo=UTC)
-
-
-def _manifest() -> BatchManifest:
-    return BatchManifest(
-        batch="b1",
-        started_at=_T0,
-        app_commit="abc123",
-        assistant_model="asst-1",
-        sim_model="sim-1",
-        judge_model="judge-1",
-        console_version="tb-1",
-    )
+    from console.evals.records import TrialRow
 
 
 def build(
@@ -40,41 +26,6 @@ def build(
 ) -> str:
     return digest_module.build(
         manifest, rows, gate or regression_gate(rows, None, None), trees or ()
-    )
-
-
-def _row(
-    case: str,
-    index: int = 0,
-    *,
-    passed: bool | None = True,
-    status: str = "complete",
-    tier: str = "capability",
-    failed: tuple[str, ...] = (),
-    cost: float | None = None,
-    reused: bool = False,
-    error: str | None = None,
-) -> TrialRow:
-    return TrialRow(
-        batch="b1",
-        interview=f"{case}-{index}",
-        case_name=case,
-        kind="study",
-        tier=tier,
-        trial_index=index,
-        trial_id=f"{case}-{index}",
-        trial_key=None,
-        origin_batch="b1",
-        recorded_at=_T0,
-        status=status,
-        passed=passed,
-        expectations=[
-            ExpectationResult(name=n, expected="x", observed="y", result="fail")
-            for n in failed
-        ],
-        reused=reused,
-        cost_eur=cost,
-        error=error,
     )
 
 
@@ -96,9 +47,9 @@ def test_interval_of_no_groups_is_none() -> None:
 
 
 def test_build_is_deterministic_and_has_header_tiers_and_table() -> None:
-    rows = [_row("a"), _row("b", passed=False, failed=("charts",))]
-    text = build(_manifest(), rows)
-    assert text == build(_manifest(), rows)
+    rows = [trial_row("a"), trial_row("b", passed=False, failed=("charts",))]
+    text = build(batch_manifest(), rows)
+    assert text == build(batch_manifest(), rows)
     assert "app_commit=abc123" in text
     assert "assistant_model=asst-1" in text
     assert "trials: 2" in text
@@ -109,13 +60,13 @@ def test_build_is_deterministic_and_has_header_tiers_and_table() -> None:
 
 def test_pass_k_counts_cases_whose_trials_all_passed() -> None:
     rows = [
-        _row("a", 0),
-        _row("a", 1),
-        _row("b", 0),
-        _row("b", 1, passed=False),
-        _row("c", 0),
+        trial_row("a", 0),
+        trial_row("a", 1),
+        trial_row("b", 0),
+        trial_row("b", 1, passed=False),
+        trial_row("c", 0),
     ]
-    text = build(_manifest(), rows)
+    text = build(batch_manifest(), rows)
     assert "pass^k: 50% of 2 cases with more than one trial" in text
     assert "- a: pass^2 yes" in text
     assert "- b: pass^2 no" in text
@@ -124,35 +75,37 @@ def test_pass_k_counts_cases_whose_trials_all_passed() -> None:
 
 def test_sim_error_and_infra_are_counted_apart_and_excluded_from_rates() -> None:
     rows = [
-        _row("a"),
-        _row("b", passed=None, status="sim-error"),
-        _row("c", passed=None, status="infra"),
-        _row("d", passed=None, status="infra"),
+        trial_row("a"),
+        trial_row("b", passed=None, status="sim-error"),
+        trial_row("c", passed=None, status="infra"),
+        trial_row("d", passed=None, status="infra"),
     ]
-    text = build(_manifest(), rows)
+    text = build(batch_manifest(), rows)
     assert "pass rate: 100% [100%-100%] (1/1 counted)" in text
     assert "sim-error: 1" in text
     assert "infra: 2" in text
 
 
 def test_cost_per_pass_sums_known_costs_or_is_na() -> None:
-    priced = build(_manifest(), [_row("a", cost=1.0), _row("b", cost=2.0)])
+    priced = build(
+        batch_manifest(), [trial_row("a", cost=1.0), trial_row("b", cost=2.0)]
+    )
     assert "cost per pass: 1.50 EUR" in priced
-    assert "cost per pass: n/a" in build(_manifest(), [_row("a")])
+    assert "cost per pass: n/a" in build(batch_manifest(), [trial_row("a")])
 
 
 def test_tiers_are_reported_apart() -> None:
-    rows = [_row("a", tier="regression"), _row("b", passed=False)]
-    text = build(_manifest(), rows)
+    rows = [trial_row("a", tier="regression"), trial_row("b", passed=False)]
+    text = build(batch_manifest(), rows)
     regression = text.split("## regression")[1].split("## capability")[0]
     assert "pass rate: 100%" in regression
     assert "pass rate: 0%" in text.split("## capability")[1]
 
 
 def _many() -> list[TrialRow]:
-    rows = [_row(f"pass-{i:02d}") for i in range(20)]
+    rows = [trial_row(f"pass-{i:02d}") for i in range(20)]
     rows += [
-        _row(f"fail-{i:02d}", passed=False, failed=("charts", "report"))
+        trial_row(f"fail-{i:02d}", passed=False, failed=("charts", "report"))
         for i in range(10)
     ]
     return rows
@@ -161,10 +114,10 @@ def _many() -> list[TrialRow]:
 def test_shrink_step_one_turns_failed_names_into_counts(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    full = build(_manifest(), _many())
+    full = build(batch_manifest(), _many())
     assert "charts, report" in full
     monkeypatch.setattr(digest, "BUDGET", len(full) - 1)
-    text = build(_manifest(), _many())
+    text = build(batch_manifest(), _many())
     assert "charts, report" not in text
     assert "| fail-00 | capability | 1 | 0 | 2 failed |" in text
     assert "pass-00" in text
@@ -174,14 +127,14 @@ def test_shrink_step_two_drops_passing_cases(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(digest, "BUDGET", 1)
-    probe = build(_manifest(), _many())
+    probe = build(batch_manifest(), _many())
     assert "pass-00" not in probe
     # find a budget where only step 1 is not enough but step 2 is
     monkeypatch.setattr(digest, "BUDGET", 10_000)
     sizes = []
     for budget in range(600, 3000, 25):
         monkeypatch.setattr(digest, "BUDGET", budget)
-        text = build(_manifest(), _many())
+        text = build(batch_manifest(), _many())
         sizes.append(("pass-00" in text, "fail-09" in text, "more case" in text))
     assert (False, True, False) in sizes
 
@@ -190,7 +143,7 @@ def test_shrink_step_three_cuts_the_table_with_a_marker_and_keeps_totals(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(digest, "BUDGET", 700)
-    text = build(_manifest(), _many())
+    text = build(batch_manifest(), _many())
     assert "more cases cut" in text
     assert "pass-00" not in text
     assert "app_commit=abc123" in text
@@ -200,36 +153,36 @@ def test_shrink_step_three_cuts_the_table_with_a_marker_and_keeps_totals(
 
 
 def test_reused_rows_are_marked() -> None:
-    text = build(_manifest(), [_row("a", reused=True)])
+    text = build(batch_manifest(), [trial_row("a", reused=True)])
     assert "| a | capability | 1 | 1 |  | reused |" in text
 
 
 def test_head_names_the_unpriced_models_or_says_none() -> None:
     from console.evals.pricing import ModelPrice
 
-    manifest = _manifest()
-    assert "unpriced: judge-1, sim-1" in build(manifest, [_row("a")])
+    manifest = batch_manifest()
+    assert "unpriced: judge-1, sim-1" in build(manifest, [trial_row("a")])
 
     price = ModelPrice(input=1, output=1, cache_read=1, cache_write=1)
     manifest.prices = {"sim-1": price}
-    assert "unpriced: judge-1" in build(manifest, [_row("a")])
+    assert "unpriced: judge-1" in build(manifest, [trial_row("a")])
 
     manifest.prices["judge-1"] = price
-    assert "unpriced: none" in build(manifest, [_row("a")])
+    assert "unpriced: none" in build(manifest, [trial_row("a")])
 
 
 def test_unpriced_line_unions_app_reported_names_and_a_missing_judge_rate() -> None:
     from console.evals.pricing import CostParts, ModelPrice
 
     price = ModelPrice(input=1, output=1, cache_read=1, cache_write=1)
-    manifest = _manifest()
+    manifest = batch_manifest()
     manifest.prices = {"sim-1": price}
     rows = [
-        _row("a").model_copy(update={"cost_parts": CostParts(unpriced=["gpt-x"])}),
-        _row("b", reused=True).model_copy(
+        trial_row("a").model_copy(update={"cost_parts": CostParts(unpriced=["gpt-x"])}),
+        trial_row("b", reused=True).model_copy(
             update={"cost_parts": CostParts(unpriced=["backend-a", "gpt-x"])}
         ),
-        _row("c"),
+        trial_row("c"),
     ]
     assert "unpriced: backend-a, gpt-x, judge-1" in build(manifest, rows)
 
@@ -237,15 +190,15 @@ def test_unpriced_line_unions_app_reported_names_and_a_missing_judge_rate() -> N
 def _aa_rows() -> list[TrialRow]:
     # Odd trial indexes (half A) all pass, even ones (half B) split.
     return [
-        _row("a", 0, passed=False),
-        _row("a", 1),
-        _row("a", 2),
-        _row("a", 3),
-        _row("b", 0, passed=False),
-        _row("b", 1),
-        _row("b", 2, passed=False),
-        _row("b", 3),
-        _row("b", 4, status="infra", passed=None),
+        trial_row("a", 0, passed=False),
+        trial_row("a", 1),
+        trial_row("a", 2),
+        trial_row("a", 3),
+        trial_row("b", 0, passed=False),
+        trial_row("b", 1),
+        trial_row("b", 2, passed=False),
+        trial_row("b", 3),
+        trial_row("b", 4, status="infra", passed=None),
     ]
 
 
@@ -269,11 +222,11 @@ def test_aa_split_interval_is_deterministic_for_a_seed() -> None:
 
 
 def test_aa_split_is_none_without_counted_trials_in_both_halves() -> None:
-    assert aa_split([_row("a", 0)], seed=1) is None
+    assert aa_split([trial_row("a", 0)], seed=1) is None
 
 
 def test_build_adds_the_aa_section_only_for_an_aa_manifest() -> None:
-    manifest = _manifest()
+    manifest = batch_manifest()
     assert "## A/A" not in build(manifest, _aa_rows())
     manifest.aa = True
     text = build(manifest, _aa_rows())
@@ -284,19 +237,19 @@ def test_build_adds_the_aa_section_only_for_an_aa_manifest() -> None:
 
 def test_gate_head_line_is_inert_or_names_the_share() -> None:
     rows = [
-        _row("a", 0, tier="regression"),
-        _row("b", 0, tier="regression", passed=False),
+        trial_row("a", 0, tier="regression"),
+        trial_row("b", 0, tier="regression", passed=False),
     ]
-    assert "gate: inert (k or threshold unset)" in build(_manifest(), rows)
-    text = build(_manifest(), rows, regression_gate(rows, 1, 0.8))
+    assert "gate: inert (k or threshold unset)" in build(batch_manifest(), rows)
+    text = build(batch_manifest(), rows, regression_gate(rows, 1, 0.8))
     assert "gate: 1/2 cases pass^1 (50%) below threshold 80%: failed" in text
 
 
 def test_drift_head_line_names_both_commits() -> None:
-    manifest = _manifest()
-    assert "commit drift" not in build(manifest, [_row("a", 0)])
+    manifest = batch_manifest()
+    assert "commit drift" not in build(manifest, [trial_row("a", 0)])
     manifest.commit_drift = CommitDrift(pinned="abc123", seen="def456")
-    assert "commit drift: abc123 -> def456" in build(manifest, [_row("a", 0)])
+    assert "commit drift: abc123 -> def456" in build(manifest, [trial_row("a", 0)])
 
 
 def _node(
@@ -323,11 +276,11 @@ def _tree(*children: BranchNode) -> BranchNode:
 
 def _branched() -> tuple[list[TrialRow], list[tuple[str, int, BranchNode]]]:
     rows = [
-        _row("p+a", 1, passed=True),
-        _row("p+a", 2, passed=True),
-        _row("p+b+x", 1, passed=False),
-        _row("p+b+x", 2, passed=True),
-        _row("p+b+y", 1, passed=False, status="infra"),
+        trial_row("p+a", 1, passed=True),
+        trial_row("p+a", 2, passed=True),
+        trial_row("p+b+x", 1, passed=False),
+        trial_row("p+b+x", 2, passed=True),
+        trial_row("p+b+y", 1, passed=False, status="infra"),
     ]
     tree = _tree(
         _node("a", name="p+a"),
@@ -346,7 +299,7 @@ def _branched() -> tuple[list[TrialRow], list[tuple[str, int, BranchNode]]]:
 
 def test_branches_block_follows_pass_k_with_counts_and_leaf_lines() -> None:
     rows, trees = _branched()
-    text = build(_manifest(), rows, trees=trees)
+    text = build(batch_manifest(), rows, trees=trees)
     block = text.split("branches:\n")[1].split("\n\n")[0].splitlines()
     assert block[0] == "- p: 3 leaves run, 1 infra, 1 cut"
     assert block[1:] == [
@@ -359,11 +312,11 @@ def test_branches_block_follows_pass_k_with_counts_and_leaf_lines() -> None:
 
 def test_a_leaf_node_whose_row_ended_infra_shows_the_row_error() -> None:
     rows = [
-        _row("p+y", 1, passed=None, status="infra", error="model pin mismatch"),
-        _row("p+z", 1, passed=None, status="sim-error", error="fidelity hit"),
+        trial_row("p+y", 1, passed=None, status="infra", error="model pin mismatch"),
+        trial_row("p+z", 1, passed=None, status="sim-error", error="fidelity hit"),
     ]
     tree = _tree(_node("y", name="p+y"), _node("z", name="p+z"))
-    text = build(_manifest(), rows, trees=[("p", 1, tree)])
+    text = build(batch_manifest(), rows, trees=[("p", 1, tree)])
     assert "- p: 2 leaves run, 2 infra, 0 cut" in text
     assert "  - y: infra: model pin mismatch" in text
     assert "  - z: infra: sim-error: fidelity hit" in text
@@ -378,8 +331,8 @@ def test_trunk_that_never_forks_is_its_own_leaf_with_its_reason() -> None:
         name="p",
         reason="decision point plan never reached",
     )
-    rows = [_row("p", 1, passed=False, status="infra")]
-    text = build(_manifest(), rows, trees=[("p", 1, tree)])
+    rows = [trial_row("p", 1, passed=False, status="infra")]
+    text = build(batch_manifest(), rows, trees=[("p", 1, tree)])
     block = text.split("branches:\n")[1].split("\n\n")[0].splitlines()
     assert block == [
         "- p: 1 leaves run, 1 infra, 0 cut",
@@ -390,10 +343,10 @@ def test_trunk_that_never_forks_is_its_own_leaf_with_its_reason() -> None:
 def test_leaf_infra_in_one_trial_does_not_hide_the_counted_trial() -> None:
     infra = _tree(_node("a", "infra", name="p+a", reason="fork refused"))
     ran = _tree(_node("a", name="p+a"))
-    rows = [_row("p+a", 2, passed=True)]
+    rows = [trial_row("p+a", 2, passed=True)]
     for order in ([infra, ran], [ran, infra]):
         trees = [("p", i + 1, t) for i, t in enumerate(order)]
-        text = build(_manifest(), rows, trees=trees)
+        text = build(batch_manifest(), rows, trees=trees)
         block = text.split("branches:\n")[1].split("\n\n")[0].splitlines()
         assert block == [
             "- p: 1 leaves run, 1 infra, 0 cut",
@@ -403,14 +356,14 @@ def test_leaf_infra_in_one_trial_does_not_hide_the_counted_trial() -> None:
 
 
 def test_no_trees_no_branches_block() -> None:
-    assert "branches:" not in build(_manifest(), [_row("a")])
+    assert "branches:" not in build(batch_manifest(), [trial_row("a")])
 
 
 def test_branches_block_shrinks_inside_budget(monkeypatch: pytest.MonkeyPatch) -> None:
     rows, trees = _branched()
-    plain = build(_manifest(), rows)
+    plain = build(batch_manifest(), rows)
     monkeypatch.setattr(digest_module, "BUDGET", len(plain) + 60)
-    text = build(_manifest(), rows, trees=trees)
+    text = build(batch_manifest(), rows, trees=trees)
     assert len(text) <= len(plain) + 60
     assert "- p: 3 leaves run, 1 infra, 1 cut" in text
     assert "  - b+x" not in text

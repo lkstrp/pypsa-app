@@ -38,12 +38,14 @@ class AgentSettings(BaseModel):
 
     exec_timeout: int = Field(
         default=120,
+        ge=1,
         description="Wall clock limit in seconds for one execution tool call.",
         json_schema_extra={"scope": "both", "editable": "live", "category": "Agent"},
     )
 
     exec_output_cap: int = Field(
         default=32768,
+        ge=1,
         description="Max bytes of combined stdout/stderr kept per execution call.",
         json_schema_extra={"scope": "both", "editable": "live", "category": "Agent"},
     )

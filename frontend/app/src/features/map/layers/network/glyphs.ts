@@ -48,16 +48,6 @@ export interface MapGlyphs {
   carriers: string[]
 }
 
-/** The glyph stage's output before any payload arrives. */
-export const EMPTY_GLYPHS: MapGlyphs = {
-  buses: [],
-  branchValues: null,
-  flowValues: null,
-  busColorValues: null,
-  branchColorValues: null,
-  carriers: [],
-}
-
 /** The glyph stage over one geo payload and the channel tables. */
 export function buildGlyphs(
   geo: MapGeoResponse,
