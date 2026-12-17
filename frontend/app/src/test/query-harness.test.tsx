@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest"
 import { screen, waitFor } from "@testing-library/react"
 import { toast } from "@/lib/api/queries"
-import { useAuth } from "@/stores/auth"
+import { useAuth } from "@/lib/stores/auth"
 import {
   VERSION,
   assertNoUnroutedRequests,

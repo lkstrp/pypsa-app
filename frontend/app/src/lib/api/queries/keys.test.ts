@@ -269,7 +269,7 @@ function elementsOf(body: string): string[] {
   return out
 }
 
-/** Every `export const <x>Keys = { name: (...) => [...] }` factory in the given sources. */
+/** Every `[export ]const <x>Keys = { name: (...) => [...] }` factory in the given sources. */
 export function parseFactories(sources: Record<string, string>): Factory[] {
   const raw: {
     id: string
@@ -279,7 +279,7 @@ export function parseFactories(sources: Record<string, string>): Factory[] {
   }[] = []
   for (const [file, text] of Object.entries(sources)) {
     const src = stripComments(text)
-    for (const obj of src.matchAll(/export const (\w+Keys) = \{\n([\s\S]*?)\n\}/g)) {
+    for (const obj of src.matchAll(/(?:export )?const (\w+Keys) = \{\n([\s\S]*?)\n\}/g)) {
       const bodyStart = obj.index! + obj[0].indexOf("{\n") + 2
       const heads = [...obj[2].matchAll(/^ {2}(\w+): /gm)]
       heads.forEach((h, i) => {

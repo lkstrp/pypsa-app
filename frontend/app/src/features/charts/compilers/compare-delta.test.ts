@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest"
 import { chartTheme } from "@/lib/registry/chart-tokens"
-import { houseViolations } from "../gallery/invariants"
+import { houseViolations } from "@chart-gallery/invariants"
 import { compileCompareDelta, crossesZero, waterfallSteps } from "./compare-delta"
-import { BASE, deltaPayload, MEMBERS } from "./compare-fixtures"
+import { BASE, deltaPayload, MEMBERS } from "@/test/fixtures/charts/compare-fixtures"
 import type { CompareKnobs } from "./compare"
-import { compileOptions, seriesOf } from "./test-fixtures"
+import { compileOptions, seriesOf } from "@/test/fixtures/charts/test-fixtures"
 import type { Row } from "./series"
 
 const COLUMNS = ["network", "sector", "value", "change"]

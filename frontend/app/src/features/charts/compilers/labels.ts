@@ -1,5 +1,5 @@
 /** Label factories, so the gallery can tell a house formatter from a bespoke one. */
-import { formatNumber, formatQuantity, type AxisScale } from "../format"
+import { formatNumber, formatQuantity, type AxisScale } from "@/lib/chart-style"
 
 const HOUSE = Symbol("house formatter")
 
@@ -58,7 +58,7 @@ const amountOf = (p: { value?: unknown }): number => {
 }
 
 /** The width of `text` at `size` px, estimated from its length: the house font averages about half an em a glyph. */
-export const textWidth = (text: string, size: number): number => text.length * size * 0.55
+const textWidth = (text: string, size: number): number => text.length * size * 0.55
 
 /**
  * `name` on at most `lines` lines of `room` px: as many words as fit on each, the last line cut

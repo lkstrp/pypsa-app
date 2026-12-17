@@ -9,7 +9,7 @@ import { useEffect, useState } from "react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { QueryClient } from "@tanstack/react-query"
 import type { components } from "@/lib/api/schema"
-import { useAuth } from "@/stores/auth"
+import { useAuth } from "@/lib/stores/auth"
 import {
   ME,
   PROJECT as PROJECT_FIXTURE,
@@ -19,7 +19,7 @@ import {
   toasts,
   type FetchStub,
 } from "@/test/query-harness"
-import { useDialogStore } from "@/stores/dialogs"
+import { useDialogStore } from "@/lib/stores/dialogs"
 import { peekChatDraft, sessionDraftKey } from "./drafts"
 import { useActiveSessions } from "./sessions"
 import { focusedReportId, useLayoutStore } from "@/workspace"

@@ -1,8 +1,9 @@
 /** Pies on a map: one pie of capacity by carrier at every located bus, over the basemap its bounds pick. */
 import type { PieSeriesOption } from "echarts"
 import { clampHeight } from "./axes"
-import { formatShare } from "../format"
-import { pieBbox, pieExtent, pieRadius } from "../geo-style"
+import { formatShare } from "@/lib/chart-style"
+import { pieExtent } from "@/lib/chart-style"
+import { encodeCapacityMap } from "@/lib/geo-core"
 import { houseLegend } from "./legend"
 import { frameMap, geoComponent, Z_MARK } from "./maps"
 import { applyTheme, INK } from "./theme"
@@ -14,12 +15,8 @@ const HEIGHT = 480
 export function compileCapacityMap(payload: PayloadOf<"geo">, options: CompileOptions): Compiled {
   const { data, unit } = payload
   const { palette, width } = options
-  const totals = data.pies.map((pie) => pie.slices.reduce((sum, slice) => sum + slice.value, 0))
-  const largest = Math.max(...totals)
+  const { largest, radii, carriers, bbox: busBbox } = encodeCapacityMap(data.pies)
   if (!(largest > 0)) throw new Error("every bus has zero capacity; nothing to draw")
-  const carriers = [
-    ...new Set(data.pies.flatMap((pie) => pie.slices.map((slice) => slice.carrier))),
-  ]
   const legend = houseLegend(
     carriers,
     (carrier) => palette.nameFor(carrier, "carrier"),
@@ -31,7 +28,7 @@ export function compileCapacityMap(payload: PayloadOf<"geo">, options: CompileOp
     name: pie.bus,
     coordinateSystem: "geo",
     center: [pie.lon, pie.lat],
-    radius: pieRadius(totals[i]!, largest),
+    radius: radii[i]!,
     label: { show: false },
     labelLine: { show: false },
     emphasis: { scale: false },
@@ -46,7 +43,7 @@ export function compileCapacityMap(payload: PayloadOf<"geo">, options: CompileOp
       },
     })),
   }))
-  const bbox = payload.ground?.bbox ?? pieBbox(data.pies)
+  const bbox = payload.ground?.bbox ?? busBbox
   const frame = frameMap(
     { bbox, extent: pieExtent(data.pies), ground: payload.ground },
     palette.theme,

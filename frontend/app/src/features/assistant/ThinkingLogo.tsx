@@ -1,5 +1,5 @@
 import { useState } from "react"
-import { useReducedMotion } from "@/hooks/use-reduced-motion"
+import { useReducedMotion } from "@/lib/hooks/use-reduced-motion"
 import { cn } from "@/lib/utils"
 import { Logo, StillLogo } from "./Logo"
 import { DOTS, DOT_R } from "./logo-shapes"

@@ -114,7 +114,7 @@ function OwnerCheck({
   return projectId && projectId !== desc.projectId ? placeholder : children
 }
 
-export function EmptyPane() {
+function EmptyPane() {
   return (
     <Empty className="h-full border-0 bg-editor">
       <EmptyHeader>

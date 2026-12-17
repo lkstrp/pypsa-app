@@ -6,7 +6,7 @@ import {
   type SceneGroup,
   type ScenePick,
 } from "@/components/map"
-import type { Axis } from "@/features/map/clock/axis"
+import type { Axis } from "../clock/axis"
 import type {
   BuildContext,
   BuiltLayer,

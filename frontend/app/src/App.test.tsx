@@ -7,7 +7,7 @@ import { screen, waitFor, within } from "@testing-library/react"
 import { useLocation, useNavigationType } from "react-router"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { useLastSettingsSection } from "@/features/settings"
-import { useDialogStore } from "@/stores/dialogs"
+import { useDialogStore } from "@/lib/stores/dialogs"
 import { DEFAULT_FRAME, useLayoutStore } from "@/workspace"
 import { seedTabs } from "@/workspace/layout/test-support"
 import {

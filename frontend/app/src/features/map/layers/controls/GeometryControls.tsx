@@ -7,7 +7,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
-import type { GeometryPayload } from "@/features/charts/geo-style"
+import type { GeometryPayload } from "@/lib/chart-style"
 import { geometryParams, type GeometryParams } from "../geometry"
 import { Field, Section } from "./parts"
 import { writeParams } from "./params"

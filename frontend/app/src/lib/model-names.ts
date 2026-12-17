@@ -3,7 +3,7 @@
  * (e.g. `openai/gpt-4o`), used by the models panel's grouping and the chat
  * picker's disambiguation.
  */
-import type { ModelManagement } from "@/stores/auth"
+import type { ModelManagement } from "@/lib/stores/auth"
 
 /** Everything before the last "/", "" when the id carries no provider prefix. */
 export function splitModelId(id: string): { prefix: string; name: string } {

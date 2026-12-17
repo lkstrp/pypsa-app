@@ -31,7 +31,7 @@ import {
   useUpdateWallet,
 } from "@/lib/api/queries"
 import type { WalletResponse } from "@/lib/api/types"
-import type { DialogProps } from "@/stores/dialogs"
+import type { DialogProps } from "@/lib/stores/dialogs"
 import { fromMicros, toMicros } from "./amount"
 
 export function CreateUserDialog({ onOpenChange }: DialogProps<"create-user">) {

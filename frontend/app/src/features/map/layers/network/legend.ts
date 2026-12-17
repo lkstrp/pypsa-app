@@ -5,11 +5,11 @@ import {
   MAX_RADIUS_PX,
   MAX_WIDTH_PX,
   type LegendReferences,
-} from "@/components/map"
+} from "@/lib/chart-style"
 import { channelLabel, channelUnit } from "./model"
 import { colorScales, sizeDomain, type SceneInput } from "./scene"
 
-export interface LegendEntry {
+interface LegendEntry {
   carrier: string
   name: string
   /** The carrier's CSS colour, for the swatch. */
@@ -17,7 +17,7 @@ export interface LegendEntry {
   hidden: boolean
 }
 
-export interface LegendColorbar {
+interface LegendColorbar {
   label: string
   unit: string
   min: number

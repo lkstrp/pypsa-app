@@ -8,7 +8,7 @@ import { act, screen, waitFor } from "@testing-library/react"
 import { EditorContent } from "@tiptap/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { useActiveSessions } from "@/features/assistant"
-import { fixture } from "@/features/charts/compilers/test-fixtures"
+import { fixture } from "@/test/fixtures/charts/test-fixtures"
 import type { ChartRenderResponse } from "@/lib/api/types"
 import {
   PROJECT as PROJECT_RECORD,

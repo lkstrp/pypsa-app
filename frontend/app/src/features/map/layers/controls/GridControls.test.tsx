@@ -1,7 +1,7 @@
 import { render, screen } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { describe, expect, it, vi } from "vitest"
-import type { GridPayload } from "@/features/charts/geo-style"
+import type { GridPayload } from "@/lib/chart-style"
 import { gridParams } from "../grid"
 import { GridControls } from "./GridControls"
 

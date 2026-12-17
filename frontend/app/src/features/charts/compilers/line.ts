@@ -2,7 +2,7 @@
 import type { DataZoomComponentOption, LineSeriesOption } from "echarts"
 import type { ChartTheme } from "@/lib/registry/chart-tokens"
 import { mix, parseColor } from "@/lib/registry/colour"
-import type { ChartPalette } from "../palette"
+import type { ChartPalette } from "@/lib/chart-style"
 import {
   categoryAxis,
   clampHeight,
@@ -19,7 +19,7 @@ import {
   valueAxis,
   widened,
 } from "./axes"
-import { axisScale } from "../format"
+import { axisScale } from "@/lib/chart-style"
 import { houseLegendFor } from "./legend"
 import {
   align,
@@ -70,7 +70,7 @@ export interface LinePanelSpec {
 }
 
 /** The stack an area half joins: supply above zero, withdrawal below. */
-export const STACKS = { supply: "supply", withdrawal: "withdrawal" } as const
+const STACKS = { supply: "supply", withdrawal: "withdrawal" } as const
 /** A value this small against the panel's largest is float noise, drawn as 0. */
 const NOISE = 1e-9
 

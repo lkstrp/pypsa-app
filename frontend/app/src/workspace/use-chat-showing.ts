@@ -1,5 +1,5 @@
 /** Whether the assistant is showing, always above `md` and by the mobile view below. */
-import { useIsMobile } from "@/hooks/use-mobile"
+import { useIsMobile } from "@/lib/hooks/use-mobile"
 import { useLayoutStore } from "./layout/store"
 
 export function useChatShowing(): boolean {

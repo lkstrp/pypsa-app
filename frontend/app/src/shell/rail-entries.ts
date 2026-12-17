@@ -1,8 +1,8 @@
 import type { ComponentType } from "react"
 import { Activity, House, Library, MessageSquare, Settings } from "lucide-react"
 import { openHome } from "@/features/home"
-import { useAuth } from "@/stores/auth"
-import { openSettings, showDialog } from "@/stores/dialogs"
+import { useAuth } from "@/lib/stores/auth"
+import { openSettings, showDialog } from "@/lib/stores/dialogs"
 import { usePageScope } from "./scope"
 import { useShellStore } from "./store"
 

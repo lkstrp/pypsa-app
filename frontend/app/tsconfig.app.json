@@ -12,6 +12,8 @@
     "paths": {
       "@/*": ["./src/*"],
       "@fixtures/*": ["../../tests/fixtures/*"],
+      "@gallery-fixtures/*": ["./tools/chart-gallery/fixtures/*"],
+      "@chart-gallery/*": ["./tools/chart-gallery/*"],
       "@backend-schemas/*": ["../../src/pypsa_app/backend/schemas/*"]
     },
 
@@ -29,5 +31,5 @@
     "erasableSyntaxOnly": true,
     "noFallthroughCasesInSwitch": true
   },
-  "include": ["src"]
+  "include": ["src", "tools"]
 }

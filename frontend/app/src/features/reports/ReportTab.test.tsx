@@ -12,7 +12,7 @@ import { fireEvent, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import type { Editor } from "@tiptap/core"
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
-import { useDialogStore } from "@/stores/dialogs"
+import { useDialogStore } from "@/lib/stores/dialogs"
 import { clearStash, peekStash, stashDraft } from "./drafts"
 import { QueryBoundary } from "@/components/QueryBoundary"
 import {

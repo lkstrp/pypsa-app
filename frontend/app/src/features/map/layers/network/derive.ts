@@ -13,7 +13,7 @@ export const BUS_PREFIX = "bus:"
 export const BRANCH_PREFIX = "branch:"
 
 /** What `build` derives and hands its components through `built.detail`. */
-export interface NetworkDetail {
+export interface NetworkLayerDetail {
   encoding: NetworkEncoding
   glyphs: MapGlyphs
   legend: Legend

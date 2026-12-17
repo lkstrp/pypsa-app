@@ -7,7 +7,7 @@ import { screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { chartDirective } from "@/features/charts/attrs"
-import { fixture, networkDefinition } from "@/features/charts/compilers/test-fixtures"
+import { fixture, networkDefinition } from "@/test/fixtures/charts/test-fixtures"
 import type { ChartPart, ChartRenderResponse } from "@/lib/api/types"
 import {
   EMPTY_CONTENTS,

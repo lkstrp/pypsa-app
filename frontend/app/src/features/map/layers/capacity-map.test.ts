@@ -1,16 +1,20 @@
 import { describe, expect, expectTypeOf, it } from "vitest"
 import type { z } from "zod"
-import type { MapPayload } from "@/features/charts"
-import type { PayloadOf } from "@/features/charts/compilers/types"
-import { compileOptions } from "@/features/charts/compilers/test-fixtures"
+import type { MapPayload } from "@/lib/geo-core"
 import { parseColor } from "@/lib/registry/colour"
-import { PIE_MAX_RADIUS_PX, formatLonLat, pieBbox } from "@/features/charts/geo-style"
+import {
+  PIE_MAX_RADIUS_PX,
+  chartPalette,
+  formatLonLat,
+  pieBbox,
+  type GeoPayload,
+} from "@/lib/chart-style"
 import type { Schemas } from "@/lib/api/types"
 import { withOpacity } from "./opacity"
 import { capacityMapQuery, capacityMapType } from "./capacity-map"
-import { payloadOf, payloadOfKind } from "@/features/charts/compilers/map-payloads"
+import { payloadOf, payloadOfKind } from "@/test/fixtures/charts/map-payloads"
 
-const paletteFor = (payload: MapPayload) => compileOptions(payload, false).palette
+const paletteFor = (payload: MapPayload) => chartPalette(payload, false)
 const ctx = { isDark: false, time: null, selection: [], viewBounds: null, frames: [] }
 
 describe("capacity map layer", () => {
@@ -106,7 +110,7 @@ describe("capacity map layer type", () => {
 
   it("refuses a payload of another kind", () => {
     // Deliberately the wrong kind: build must refuse it.
-    const other = payloadOf("grid.cells") as PayloadOf<"geo">
+    const other = payloadOf("grid.cells") as GeoPayload
     expect(() => capacityMapType.build(other, capacityMapType.params.parse({}), ctx)).toThrow(
       /capacity map layer got a grid payload/,
     )

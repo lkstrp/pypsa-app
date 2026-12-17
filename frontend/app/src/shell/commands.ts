@@ -24,7 +24,7 @@ import type { QueryClient } from "@tanstack/react-query"
 import type { ComponentType } from "react"
 import { createProjectReport } from "@/lib/api/queries"
 import { openHome } from "@/features/home"
-import { openSettings, showDialog } from "@/stores/dialogs"
+import { openSettings, showDialog } from "@/lib/stores/dialogs"
 import {
   descOf,
   kindOf,

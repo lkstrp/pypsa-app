@@ -2,7 +2,7 @@
 import { fireEvent, screen, waitFor } from "@testing-library/react"
 import { useState } from "react"
 import { describe, expect, it, vi } from "vitest"
-import { fixture } from "@/features/charts/compilers/test-fixtures"
+import { fixture } from "@/test/fixtures/charts/test-fixtures"
 import { boardKeys } from "@/lib/api/queries"
 import {
   recordInvalidations,

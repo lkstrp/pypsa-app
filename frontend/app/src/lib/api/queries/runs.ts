@@ -41,7 +41,7 @@ export const invalidateRunLists = (qc: QueryClient) => {
 
 const NON_TERMINAL = new Set(["QUEUED", "RUNNING"])
 
-export const runsQuery = (params: RunListParams) =>
+const runsQuery = (params: RunListParams) =>
   queryOptions({
     queryKey: runKeys.list(params),
     queryFn: async ({ signal }) =>
@@ -51,7 +51,7 @@ export const runsQuery = (params: RunListParams) =>
     staleTime: 5000,
   })
 
-export function useRuns(params: RunListParams, opts?: ReadOptions & { keepPrevious?: boolean }) {
+function useRuns(params: RunListParams, opts?: ReadOptions & { keepPrevious?: boolean }) {
   const { keepPrevious = true, ...read } = opts ?? {}
   return useQuery({
     ...runsQuery(params),
@@ -85,7 +85,7 @@ export function useProjectRuns(projectId: string | undefined, opts?: ReadOptions
   )
 }
 
-export const runQuery = (id: string | undefined) =>
+const runQuery = (id: string | undefined) =>
   queryOptions({
     queryKey: runKeys.detail(id),
     queryFn: async ({ signal }) =>
@@ -149,7 +149,7 @@ export function useResolvedRun(
  * hook refetches once, so the rows a finalize step writes last (the terminal
  * job, the failure detail) land without waiting for a remount.
  */
-export const runJobsQuery = (id: string | undefined) =>
+const runJobsQuery = (id: string | undefined) =>
   queryOptions({
     queryKey: runKeys.jobs(id),
     queryFn: async ({ signal }) =>
@@ -182,7 +182,7 @@ export function useRunJobs(id: string | undefined, live: boolean, opts?: ReadOpt
 }
 
 /** A finished run's whole console as server-tagged lines, dropped from the cache on close because it can be large. */
-export const runConsoleLinesQuery = (id: string | undefined) =>
+const runConsoleLinesQuery = (id: string | undefined) =>
   queryOptions({
     queryKey: runKeys.consoleLines(id),
     queryFn: async ({ signal }) =>
@@ -207,7 +207,7 @@ export function useRunConsoleLines(id: string | undefined, enabled: boolean) {
  * it is cached forever, and a run predating snapshots answers 404, which is a
  * definitive "none" rather than a transient error and so is not retried.
  */
-export const runConfigQuery = (id: string | undefined) =>
+const runConfigQuery = (id: string | undefined) =>
   queryOptions({
     queryKey: runKeys.config(id),
     queryFn: async ({ signal }) =>
@@ -233,7 +233,7 @@ export function useRunConfig(id: string | undefined, opts?: ReadOptions) {
  * and a run with no snapshot, pin, or default config answers 404, a definitive
  * "none" that is not retried.
  */
-export const runConfigDeviationsQuery = (id: string | undefined) =>
+const runConfigDeviationsQuery = (id: string | undefined) =>
   queryOptions({
     queryKey: runKeys.configDeviations(id),
     queryFn: async ({ signal }) => {

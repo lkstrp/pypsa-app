@@ -1,23 +1,26 @@
 import { describe, expect, expectTypeOf, it } from "vitest"
 import type { z } from "zod"
-import { radiusFor } from "@/components/map"
-import type { MapPayload } from "@/features/charts"
-import { valueScale } from "@/features/charts/compilers/maps"
-import { INK } from "@/features/charts/compilers/theme"
-import type { PayloadOf } from "@/features/charts/compilers/types"
-import { compileOptions } from "@/features/charts/compilers/test-fixtures"
-import { POINT_MIN_RADIUS_PX, lineWidths } from "@/features/charts/geo-style"
+import type { MapPayload } from "@/lib/geo-core"
+import {
+  MARK_STROKE_PX,
+  POINT_MIN_RADIUS_PX,
+  chartPalette,
+  geoScale,
+  lineWidths,
+  type GeometryPayload,
+  radiusFor,
+} from "@/lib/chart-style"
 import { parseColor } from "@/lib/registry/colour"
 import type { Schemas } from "@/lib/api/types"
 import { geometryQuery, geometryType } from "./geometry"
-import { payloadOf, payloadOfKind } from "@/features/charts/compilers/map-payloads"
+import { payloadOf, payloadOfKind } from "@/test/fixtures/charts/map-payloads"
 
-const paletteFor = (payload: MapPayload) => compileOptions(payload, false).palette
+const paletteFor = (payload: MapPayload) => chartPalette(payload, false)
 const ctx = { isDark: false, time: null, selection: [], viewBounds: null, frames: [] }
 
-type GeometryData = PayloadOf<"geometry">["data"]
+type GeometryData = GeometryPayload["data"]
 
-function build(payload: PayloadOf<"geometry">) {
+function build(payload: GeometryPayload) {
   return geometryType.build(
     payload,
     geometryType.params.parse({ query: payload.definition.query }),
@@ -36,7 +39,7 @@ describe("geometry layer", () => {
     const { payload, layer } = geometry("geometry.choropleth")
     const theme = paletteFor(payload).theme
     const values = payload.data.features.map((f) => (f.properties as { mw: number }).mw)
-    const scale = valueScale({ values, unit: payload.unit, theme })
+    const scale = geoScale({ values, unit: payload.unit })
     layer.scene.shapes.forEach((shape, i) => {
       expect(shape.fill).toEqual(parseColor(scale.colorOf(values[i]!)!))
       expect(shape.stroke).toEqual(parseColor(theme.landBorder))
@@ -49,7 +52,7 @@ describe("geometry layer", () => {
     expect(bare.layer.scene.shapes[0]).toMatchObject({
       fill: null,
       stroke: parseColor(theme.ink),
-      widthPx: INK.mark,
+      widthPx: MARK_STROKE_PX,
     })
   })
 
@@ -140,7 +143,7 @@ describe("geometry layer type", () => {
 
   it("refuses a payload of another kind", () => {
     // Deliberately the wrong kind: build must refuse it.
-    const other = payloadOf("grid.cells") as PayloadOf<"geometry">
+    const other = payloadOf("grid.cells") as GeometryPayload
     expect(() => geometryType.build(other, geometryType.params.parse({}), ctx)).toThrow(
       /geometry layer got a grid payload/,
     )

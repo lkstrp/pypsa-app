@@ -11,7 +11,7 @@ export const MAX_ROW_DEPTH = 4
 
 let rowDepth = 0
 
-export const containerDirectiveTokenizer: MarkdownTokenizer = {
+const containerDirectiveTokenizer: MarkdownTokenizer = {
   name: "containerDirective",
   level: "block",
 

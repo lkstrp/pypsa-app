@@ -9,7 +9,7 @@ import { act, screen, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { Stage } from "./stage"
-import { useAuth } from "@/stores/auth"
+import { useAuth } from "@/lib/stores/auth"
 import {
   editorTabStrip,
   EMPTY_MAP_GEO,
@@ -48,7 +48,7 @@ const mobileFlag = vi.hoisted(() => {
   }
 })
 
-vi.mock("@/hooks/use-mobile", async () => {
+vi.mock("@/lib/hooks/use-mobile", async () => {
   const { useSyncExternalStore } = await import("react")
   return {
     useIsMobile: () => useSyncExternalStore(mobileFlag.subscribe, mobileFlag.get),

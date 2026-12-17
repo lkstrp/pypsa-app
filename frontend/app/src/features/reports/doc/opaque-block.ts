@@ -25,7 +25,7 @@ export function opaqueToken(raw: string): MarkdownToken {
   return { type: OPAQUE_NAME, raw, attributes: { raw: raw.replace(/\n+$/, "") } }
 }
 
-export const opaqueBlockTokenizer: MarkdownTokenizer = {
+const opaqueBlockTokenizer: MarkdownTokenizer = {
   name: OPAQUE_NAME,
   level: "block",
 

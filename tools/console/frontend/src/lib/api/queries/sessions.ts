@@ -73,7 +73,7 @@ export function useCreateSession() {
     },
     onSuccess: ({ row, opener }) => {
       qc.invalidateQueries({ queryKey: keys.sessions() })
-      navigate(`/sessions/${row.id}`, { state: { opener } })
+      navigate(`/sessions/${encodeURIComponent(row.id)}`, { state: { opener } })
     },
   })
 }
