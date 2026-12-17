@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Any, BinaryIO, Literal, NamedTuple
 
 from pypsa_app.backend.errors import (
     BlobGoneError,
+    ConflictError,
     ForbiddenError,
     NotFoundError,
     UnavailableError,
@@ -406,10 +407,15 @@ def write_workdir_file(
     it into the cache or into a sibling sharing its inode.
     """
     root = project_dir(project)
+    if "\x00" in rel_path:
+        msg = "Path must not contain a NUL character"
+        raise UnprocessableError(msg)
     # Key first, so an escape is refused as one whether or not a clone exists.
     resolve_visible(project, rel_path, must_exist=False)
     if not has_workflow(project):
         raise WorkflowNotReadyError
+    # After the readiness guard, since `pathconf` needs the root to exist.
+    _check_writable_key(root, rel_path)
     rel = Path(rel_path)
     path = root.resolve() / rel
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -430,6 +436,33 @@ def write_workdir_file(
         path.unlink(missing_ok=True)
         raise
     return WorkdirEntry(path.name, rel.as_posix(), "file", size)
+
+
+# Leaves room for the `.{name}.{uuid}.lnk` temp link that `_write_into_tier` and
+# the runner's storage plugin create next to the key, within the 255-byte name limit.
+_TEMP_LINK_EXTRA_BYTES = len("." + "." + "0" * 32 + ".lnk")
+_MAX_NAME_BYTES = 255 - _TEMP_LINK_EXTRA_BYTES
+
+
+def _check_writable_key(root: Path, rel_path: str) -> None:
+    """Refuse a key that names no file or one the filesystem cannot create."""
+    rel = Path(rel_path)
+    if rel == Path():
+        msg = "Path must name a file"
+        raise UnprocessableError(msg)
+    if any(len(part.encode()) > _MAX_NAME_BYTES for part in rel.parts):
+        msg = f"Each path segment must be at most {_MAX_NAME_BYTES} bytes"
+        raise UnprocessableError(msg)
+    path = root.resolve() / rel
+    # PATH_MAX counts the trailing NUL; the temp link's name outgrows the key's.
+    if len(os.fsencode(path)) + _TEMP_LINK_EXTRA_BYTES >= os.pathconf(
+        root, "PC_PATH_MAX"
+    ):
+        msg = "Path is too long"
+        raise UnprocessableError(msg)
+    if path.is_dir() and not path.is_symlink():
+        msg = f"{rel.as_posix()} is a directory"
+        raise ConflictError(msg)
 
 
 def _is_shared_inode(path: Path) -> bool:

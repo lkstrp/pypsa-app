@@ -98,6 +98,48 @@ def test_upload_over_the_limit_is_a_413(app: FastAPI, db: Session) -> None:
     assert not (project_dir(project) / "big.bin").exists()
 
 
+@pytest.mark.parametrize("tiered", [False, True])
+@pytest.mark.parametrize(
+    ("path", "status"),
+    [
+        ("adir", 409),
+        (".", 422),
+        ("x" * 300, 422),
+        ("/".join(["a" * 200] * 25), 422),
+        ("a\x00b", 422),
+    ],
+    ids=["existing-dir", "dot", "overlong-name", "overlong-path", "nul"],
+)
+def test_upload_to_an_unwritable_path_is_a_4xx(
+    app: FastAPI,
+    db: Session,
+    monkeypatch: pytest.MonkeyPatch,
+    path: str,
+    status: int,
+    *,
+    tiered: bool,
+) -> None:
+    if tiered:
+        monkeypatch.setattr(
+            "pypsa_app.backend.services.projects.workdir.bucket", lambda: object()
+        )
+    owner = admin_user(db)
+    project = add_project(db, owner)
+    project.workflow_sha = "a" * 40
+    db.commit()
+    mark_checkout(project_dir(project))
+    (project_dir(project) / "adir").mkdir()
+
+    res = TestClient(app, raise_server_exceptions=False).post(
+        f"/projects/{project.id}/workdir/files",
+        data={"path": path},
+        files={"file": ("f.txt", b"x", "application/octet-stream")},
+    )
+
+    assert res.status_code == status, res.text
+    assert (project_dir(project) / "adir").is_dir()
+
+
 def _clone_jobs(db: Session, project: Project) -> list[Job]:
     db.expire_all()
     return list(

@@ -49,6 +49,7 @@ BOUNDARY: frozenset[tuple[str, str]] = frozenset(
         # The process-cached S3 client, swapped for a moto-backed one.
         ("pypsa_app.backend.services.projects.publish", "bucket"),
         ("pypsa_app.backend.services.projects.file_links", "bucket"),
+        ("pypsa_app.backend.services.projects.workdir", "bucket"),
         ("pypsa_app.backend.workdir.paths", "bucket"),
         # The content hash, stubbed to fail where a listing or mint must never hash.
         ("runner.contentstore", "stream_digest"),
