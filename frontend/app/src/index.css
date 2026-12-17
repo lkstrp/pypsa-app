@@ -789,7 +789,10 @@ html:not(.dark) [data-slot="input-group"] [data-slot="input-group-control"] {
 .report-doc .ProseMirror li[data-type="taskItem"] > label {
   position: relative;
 }
+/* Above the label's hit-target overlay, so a click on the box lands on the box itself. */
 .report-doc .ProseMirror li[data-type="taskItem"] > label input[type="checkbox"] {
+  position: relative;
+  z-index: 1;
   accent-color: var(--primary);
 }
 /* Grow the hit target to 44px wide without moving the row. The overlay ends at
