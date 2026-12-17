@@ -241,9 +241,9 @@ def test_admin_delete_emits_the_audit_event(
 
     assert res.status_code == 200
     [record] = _overrides(caplog)
-    assert record.actor_id == str(admin.id)  # type: ignore[attr-defined]
-    assert record.project_id == str(project.id)  # type: ignore[attr-defined]
-    assert record.action == f"DELETE /admin/runs/{run.id}"  # type: ignore[attr-defined]
+    assert record.actor_id == str(admin.id)
+    assert record.project_id == str(project.id)
+    assert record.action == f"DELETE /admin/runs/{run.id}"
 
 
 @pytest.mark.parametrize(

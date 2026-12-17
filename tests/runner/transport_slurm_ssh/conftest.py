@@ -59,13 +59,13 @@ def make_transport(
         target = overrides.pop("target", None) or SshTarget(
             name="cluster", host="cluster", user="u"
         )
-        session = SshSession(target, tmp_path / "ssh")  # type: ignore[arg-type]
+        session = SshSession(target, tmp_path / "ssh")
         kwargs: dict[str, object] = {
             "remote_root": str(remote_root),
             "profile": "slurm",
         }
         kwargs.update(overrides)
-        return SlurmSshTransport(session, **kwargs)  # type: ignore[arg-type]
+        return SlurmSshTransport(session, **kwargs)
 
     return _make
 

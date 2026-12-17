@@ -130,7 +130,10 @@ class FidelityJudge:
         except Exception as exc:  # noqa: BLE001 - any model failure leaves the verdicts unknown
             unknown = Finding(verdict="unknown", why=f"the judge failed: {exc!r}")
             return Fidelity(
-                **dict.fromkeys(MODES, unknown),
+                leaked_unprompted=unknown,
+                quit_early=unknown,
+                contradicted=unknown,
+                answered_as_assistant=unknown,
                 hidden=["unknown"] * count,
                 judge_model=self.model_name,
                 interview=interview,

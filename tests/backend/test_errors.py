@@ -246,7 +246,7 @@ def test_the_base_refuses_to_be_raised() -> None:
 
 def test_a_kind_takes_no_status_code_keyword() -> None:
     with pytest.raises(TypeError):
-        UnprocessableError("x", status_code=1)  # type: ignore[call-arg]
+        UnprocessableError("x", status_code=1)
 
 
 def _all_subclasses(cls: type) -> set[type]:

@@ -29,7 +29,7 @@ async def test_build_runtime_returns_process_runtime_for_unsafe_process() -> Non
 @pytest.mark.parametrize("name", ["disabled", "microvm"])
 async def test_build_runtime_has_no_in_process_arm_for(name: str) -> None:
     with pytest.raises(RuntimeUnavailableError, match="no in-process runtime"):
-        build_runtime(name)  # type: ignore[arg-type]
+        build_runtime(name)
 
 
 async def test_process_runtime_lifecycle_is_a_no_op() -> None:
@@ -55,7 +55,7 @@ def test_the_two_executors_of_a_runtime_share_its_locks() -> None:
     surface = runtime.surface()
     assert isinstance(surface.executor, LocalExecutor)
     assert isinstance(surface.envs, EnvStore)
-    installer = surface.envs._executor  # type: ignore[attr-defined]
+    installer = surface.envs._executor
     assert installer._locks is surface.executor._locks
     assert installer._locks is runtime._locks
 
@@ -107,4 +107,4 @@ def test_build_runtime_forwards_the_install_timeout() -> None:
         pixi=PixiLayout.from_root("/p"),
         install_timeout=123,
     )
-    assert runtime.surface().envs._install_timeout == 123  # type: ignore[attr-defined]
+    assert runtime.surface().envs._install_timeout == 123

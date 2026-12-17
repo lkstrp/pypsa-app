@@ -247,4 +247,4 @@ def _fold_openapi_pairs(app: FastAPI) -> None:
             app.openapi_schema = fold_mode_pairs(build())
         return app.openapi_schema
 
-    app.openapi = openapi  # type: ignore[method-assign]
+    app.openapi = openapi

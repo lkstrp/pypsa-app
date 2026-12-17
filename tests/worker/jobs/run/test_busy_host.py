@@ -80,7 +80,7 @@ async def test_launch_busy_poll_aborts_when_the_row_settles(
     run = _queued_run(db, project, backend_row)
 
     class _SettlingBusyBackend(FakeComputeBackend):
-        async def create(self, job_id, spec):  # type: ignore[no-untyped-def]
+        async def create(self, job_id, spec):
             with new_session() as session:
                 row = session.get(Run, run.id)
                 row.status = RunStatus.CANCELLED

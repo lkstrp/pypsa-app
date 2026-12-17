@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from typing import TYPE_CHECKING, Any, Final
+from typing import TYPE_CHECKING, Any, Final, cast
 
 import geopandas as gpd
 import numpy as np
@@ -29,14 +29,14 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
     from pathlib import Path
 
-    from pypsa_app.backend.schemas.chart_inputs import Bbox, Join
+    from pypsa_app.backend.schemas.chart_inputs import Bbox, GeometryKind, Join
 
 MAX_VERTICES = 100_000
 _PIXELS = 1000
 _DECIMALS = 5
 _MAX_DOUBLINGS = 8
 
-_KINDS: Final = {
+_KINDS: Final[dict[str, GeometryKind]] = {
     "Polygon": "polygon",
     "MultiPolygon": "polygon",
     "Point": "point",
@@ -44,8 +44,17 @@ _KINDS: Final = {
     "LineString": "line",
     "MultiLineString": "line",
 }
-_FORM_OF = {"polygon": "choropleth", "point": "points", "line": "lines"}
-_KIND_OF = {form: kind for kind, form in _FORM_OF.items()}
+_FORM_OF: dict[GeometryKind, str] = {
+    "polygon": "choropleth",
+    "point": "points",
+    "line": "lines",
+}
+_KIND_OF: dict[str, GeometryKind] = {form: kind for kind, form in _FORM_OF.items()}
+
+
+def _geo(frame: pd.DataFrame | None) -> gpd.GeoDataFrame:
+    """`frame` as the `GeoDataFrame` the geopandas stubs fail to infer."""
+    return cast("gpd.GeoDataFrame", frame)
 
 
 def _check_columns(frame: pd.DataFrame, *names: str | None) -> None:
@@ -115,7 +124,7 @@ def _joined(
     grouped = table.groupby("_key")["_value"].agg(join.aggregate)
     matched = _key_strings(features[join.on]).map(grouped)
     unmatched = int(matched.isna().sum())
-    features = features.drop(columns=[join.value], errors="ignore")
+    features = _geo(features.drop(columns=[join.value], errors="ignore"))
     features[join.value] = matched.to_numpy()
     return features, join.value, unmatched
 
@@ -145,9 +154,13 @@ def _clip(
     else:
         clipped = shapely.intersection(shapely.make_valid(geoms), mask)
     clipped = np.array([_parts(g, kind) for g in clipped], dtype=object)
-    return features.set_geometry(
-        gpd.GeoSeries(clipped, index=features.index, crs=features.crs)
-    )[~shapely.is_empty(clipped)]
+    return _geo(
+        _geo(
+            features.set_geometry(
+                gpd.GeoSeries(clipped, index=features.index, crs=features.crs)
+            )
+        )[~shapely.is_empty(clipped)]
+    )
 
 
 def _round(geoms: np.ndarray) -> np.ndarray:
@@ -167,8 +180,10 @@ def _simplify(
     tolerance = pixel / 4
     simple = features
     for step in range(_MAX_DOUBLINGS + 1):
-        simple = features.set_geometry(
-            features.geometry.simplify(tolerance, preserve_topology=True)
+        simple = _geo(
+            features.set_geometry(
+                features.geometry.simplify(tolerance, preserve_topology=True)
+            )
         )
         if _vertices(simple) <= MAX_VERTICES or step == _MAX_DOUBLINGS:
             break
@@ -183,12 +198,14 @@ def _cap_points(
     if kind != "point" or len(features) <= MAX_VERTICES:
         return features
     if value is not None:
-        features = features.sort_values(value, ascending=False, na_position="last")
+        features = _geo(
+            features.sort_values(value, ascending=False, na_position="last")
+        )
     if value is None:
         notes.append(f"kept the first {MAX_VERTICES} points")
     else:
         notes.append(f"kept the {MAX_VERTICES} points with the largest {value}")
-    return features.iloc[:MAX_VERTICES]
+    return _geo(features.iloc[:MAX_VERTICES])
 
 
 def _scalar(value: Any) -> Any:
@@ -236,8 +253,10 @@ class GeometrySource:
         features = read_vector(
             path, lon=query.lon, lat=query.lat, wkt=query.wkt, name=shown
         )
-        features = features[~features.geometry.is_empty & features.geometry.notna()]
-        features = apply_filters(features, query.filters)
+        features = _geo(
+            features[~features.geometry.is_empty & features.geometry.notna()]
+        )
+        features = _geo(apply_filters(features, query.filters))
         if features.empty:
             msg = f"no features of {shown} remain after filtering"
             raise UnprocessableError(msg)
@@ -262,7 +281,8 @@ class GeometrySource:
             _numeric(features[value], value)
         numeric = _numeric_columns(features)
 
-        default: Bbox = tuple(float(v) for v in features.total_bounds)  # type: ignore[assignment]
+        west_, south_, east_, north_ = (float(v) for v in features.total_bounds)
+        default: Bbox = (west_, south_, east_, north_)
         frame = resolve_window(query.window, resolved, default)
         if query.window is not None:
             features = _clip(features, kind, frame.bbox, frame.mask)
@@ -273,7 +293,7 @@ class GeometrySource:
             diagonal = np.hypot(
                 bounds[:, 2] - bounds[:, 0], bounds[:, 3] - bounds[:, 1]
             )
-            features = features[diagonal >= pixel]
+            features = _geo(features[diagonal >= pixel])
         if features.empty:
             msg = "the window holds no features"
             raise UnprocessableError(msg)
@@ -282,7 +302,7 @@ class GeometrySource:
         features, tolerance = _simplify(features, pixel)
         if tolerance is not None:
             notes.append(f"simplified with tolerance {tolerance:g}°")
-        features = features.set_geometry(_round(features.geometry.to_numpy()))
+        features = _geo(features.set_geometry(_round(features.geometry.to_numpy())))
 
         out = _feature_json(features, [value, query.category, "name"])
         key = hashlib.sha256(json.dumps(out, sort_keys=True).encode()).hexdigest()[:16]

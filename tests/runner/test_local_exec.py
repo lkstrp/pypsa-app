@@ -37,7 +37,7 @@ def _seam(budget: TurnBudget = BUDGET) -> LocalExec:
 
 
 def _call(argv: list[str], cwd: Path, **kw: object) -> Call:
-    return Call(argv=argv, cwd=cwd, timeout=30, output_cap=10_000, **kw)  # type: ignore[arg-type]
+    return Call(argv=argv, cwd=cwd, timeout=30, output_cap=10_000, **kw)
 
 
 def _assert_filtered(lines: dict[str, str]) -> None:
@@ -73,7 +73,7 @@ def test_denied_prefixes_and_suffixes_ignore_case() -> None:
 def test_env_is_a_read_only_copy() -> None:
     seam = _seam()
     with pytest.raises(TypeError):
-        seam.env["NEW"] = "x"  # type: ignore[index]
+        seam.env["NEW"] = "x"
     assert seam.confinement == "none"
 
 

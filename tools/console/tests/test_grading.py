@@ -70,7 +70,7 @@ def _fidelity(hidden: list[str]) -> Fidelity:
         quit_early=no,
         contradicted=no,
         answered_as_assistant=no,
-        hidden=hidden,  # type: ignore[arg-type]
+        hidden=hidden,
         judge_model="m",
         interview="b-x",
     )

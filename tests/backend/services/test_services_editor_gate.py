@@ -619,7 +619,7 @@ class WriteTrace:
 async def _call(call: Call, setup: Setup, access: Access) -> object:
     result = call(setup, access)
     if inspect.isawaitable(result):
-        return await result  # type: ignore[no-any-return]
+        return await result
     return result
 
 

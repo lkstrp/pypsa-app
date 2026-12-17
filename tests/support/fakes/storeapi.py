@@ -141,7 +141,7 @@ class FakeStoreApi(urllib.request.BaseHandler):
             msg[key] = value
         msg["Content-Length"] = str(len(payload))
         resp = addinfourl(io.BytesIO(payload), msg, req.full_url, status)
-        resp.msg = "fake"  # type: ignore[attr-defined]
+        resp.msg = "fake"
         return resp
 
     def _s3(

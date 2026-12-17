@@ -474,7 +474,7 @@ async def test_a_subagent_whose_gate_fails_is_refused_without_running(
         exec=None, project=ProjectDirInfo(project_id="p1", workdir=str(tmp_path))
     )
     assert not REGISTRY["diagnostician"].available(deps)
-    result = await delegate(SimpleNamespace(deps=deps), "diagnostician", BRIEF)  # type: ignore[arg-type]
+    result = await delegate(SimpleNamespace(deps=deps), "diagnostician", BRIEF)
     assert result == {"error": "unknown agent diagnostician; known: "}
 
 

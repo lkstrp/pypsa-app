@@ -514,7 +514,7 @@ class OpenedTurns(Sequence[OpenedTurn]):
     def __eq__(self, other: object) -> bool:
         return isinstance(other, list) and self._all() == other
 
-    __hash__ = None  # type: ignore[assignment]
+    __hash__ = None
 
 
 def capture_opened_turns(monkeypatch: pytest.MonkeyPatch) -> OpenedTurns:

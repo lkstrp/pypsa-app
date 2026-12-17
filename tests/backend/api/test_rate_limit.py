@@ -72,7 +72,7 @@ def _fake_request(
     client = SimpleNamespace(host=client_host) if client_host else None
     # Cast to Request for the typechecker; the functions only touch the
     # attributes set here.
-    return SimpleNamespace(headers=headers, state=state, client=client)  # type: ignore[return-value]
+    return SimpleNamespace(headers=headers, state=state, client=client)
 
 
 @pytest.mark.parametrize(

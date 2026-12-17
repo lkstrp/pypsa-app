@@ -173,7 +173,7 @@ async def test_cancel_flag_during_the_busy_poll_settles_cancelled_without_stop_o
     run = _queued_run(db, project, _backend(db))
 
     class _FlagsOnBusy(FakeComputeBackend):
-        async def create(self, job_id, spec):  # type: ignore[no-untyped-def]
+        async def create(self, job_id, spec):
             _flag_cancel(run.id)
             return await super().create(job_id, spec)
 
@@ -247,7 +247,7 @@ async def test_worker_stopping_during_create_leaves_the_row_and_job_untouched(
     )
 
     class _StopsOnCreate(FakeComputeBackend):
-        async def create(self, job_id, spec):  # type: ignore[no-untyped-def]
+        async def create(self, job_id, spec):
             raise run_job.WorkerStopping
 
     fake = _StopsOnCreate()
@@ -327,17 +327,17 @@ async def test_keyboard_interrupt_mid_monitor_settles_cancelled_cancelling_befor
     order: list[str] = []
 
     class _Interrupted(_StoppingFake):
-        async def status(self, job_id, workdir):  # type: ignore[no-untyped-def]
+        async def status(self, job_id, workdir):
             try:
                 return await super().status(job_id, workdir)
             except run_job.WorkerStopping:
                 raise KeyboardInterrupt from None
 
-        async def cancel(self, job_id, workdir):  # type: ignore[no-untyped-def]
+        async def cancel(self, job_id, workdir):
             order.append("cancel")
             return await super().cancel(job_id, workdir)
 
-        async def deliver_proposal(self, job_id, workdir):  # type: ignore[no-untyped-def]
+        async def deliver_proposal(self, job_id, workdir):
             order.append("proposal")
             return await super().deliver_proposal(job_id, workdir)
 
@@ -397,7 +397,7 @@ async def test_a_stop_cancel_mid_monitor_becomes_worker_stopping_with_no_epilogu
     )
 
     class _Cancelled(FakeComputeBackend):
-        async def status(self, job_id, workdir):  # type: ignore[no-untyped-def]
+        async def status(self, job_id, workdir):
             await _cancel_with_stop_set()
 
     fake = _Cancelled([JobStatusResponse(job_id="x", state="running")])
@@ -424,7 +424,7 @@ async def test_a_stop_cancel_during_the_epilogue_proposal_becomes_worker_stoppin
     )
 
     class _CancelledInProposal(FakeComputeBackend):
-        async def deliver_proposal(self, job_id, workdir):  # type: ignore[no-untyped-def]
+        async def deliver_proposal(self, job_id, workdir):
             self.proposals.append((job_id, workdir))
             await _cancel_with_stop_set()
 
@@ -454,7 +454,7 @@ async def test_cancelled_error_without_a_stop_request_settles_cancelled(
     run = _queued_run(db, project, _backend(db))
 
     class _Cancelled(FakeComputeBackend):
-        async def status(self, job_id, workdir):  # type: ignore[no-untyped-def]
+        async def status(self, job_id, workdir):
             raise asyncio.CancelledError
 
     install_fake_backend(_Cancelled([JobStatusResponse(job_id="x", state="running")]))

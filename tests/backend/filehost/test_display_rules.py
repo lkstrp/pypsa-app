@@ -47,7 +47,7 @@ def test_detect_svg_after_doctype() -> None:
 @pytest.mark.parametrize("as_", ["download", "inline", "text", "zip"])
 @pytest.mark.parametrize("kind", SAMPLES)
 def test_display_matrix(kind: str, as_: str) -> None:
-    rules = decide(kind, as_, "iframe", 100)  # type: ignore[arg-type]
+    rules = decide(kind, as_, "iframe", 100)
     if as_ == "text":
         assert rules.content_type == "text/plain; charset=utf-8"
         assert rules.csp == "sandbox"

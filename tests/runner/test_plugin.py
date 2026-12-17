@@ -53,7 +53,7 @@ def _record(event: str | None, **extra: object) -> logging.LogRecord:
     )
     record.created = TS.timestamp()
     if event is not None:
-        record.event = event  # type: ignore[attr-defined]
+        record.event = event
     for key, value in extra.items():
         setattr(record, key, value)
     return record
@@ -63,7 +63,7 @@ def _handler(path, cache_root: Path | None = None) -> LogHandler:
     settings = LogHandlerSettings(
         events=str(path), cache_root=str(cache_root) if cache_root else None
     )
-    return LogHandler(common_settings=object(), settings=settings)  # type: ignore[arg-type]
+    return LogHandler(common_settings=object(), settings=settings)
 
 
 def _lines(path):

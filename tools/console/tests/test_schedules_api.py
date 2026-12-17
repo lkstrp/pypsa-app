@@ -50,7 +50,7 @@ async def h(tmp_path: Path) -> AsyncIterator[Harness]:
         config,
         batches=batches,
         schedules=schedules,
-        client=client,  # type: ignore[arg-type]
+        client=client,
         starter=starter,
     )
     worker = asyncio.create_task(app.state.runner.work_forever())
@@ -189,7 +189,7 @@ async def test_retention_defaults_to_keeping_everything_and_rejects_zero(
 
 
 async def test_branches_join_each_leaf_to_its_row(h: Harness) -> None:
-    store: BatchStore = h.http._transport.app.state.batches  # type: ignore[attr-defined]
+    store: BatchStore = h.http._transport.app.state.batches
     start_batch(store, BatchManifest(batch="b1", started_at=datetime.now(UTC)))
     step = BranchStep(point="ask:q", answer=BranchAnswer(value="eu", id="eu"))
     record(
@@ -241,7 +241,7 @@ async def test_branches_join_each_leaf_to_its_row(h: Harness) -> None:
 
 
 async def test_branches_return_a_leaf_rows_error(h: Harness) -> None:
-    store: BatchStore = h.http._transport.app.state.batches  # type: ignore[attr-defined]
+    store: BatchStore = h.http._transport.app.state.batches
     start_batch(store, BatchManifest(batch="b1", started_at=datetime.now(UTC)))
     record(
         store,
@@ -289,7 +289,7 @@ async def test_branches_of_an_unknown_batch_is_404(h: Harness) -> None:
 
 
 async def test_the_digest_is_built_from_the_stored_rows(h: Harness) -> None:
-    store: BatchStore = h.http._transport.app.state.batches  # type: ignore[attr-defined]
+    store: BatchStore = h.http._transport.app.state.batches
     start_batch(store, BatchManifest(batch="b1", started_at=datetime.now(UTC)))
     record(
         store,
@@ -328,7 +328,7 @@ async def test_the_digest_is_built_from_the_stored_rows(h: Harness) -> None:
 async def test_the_digest_judges_by_the_gate_frozen_at_batch_start(
     h: Harness,
 ) -> None:
-    app = h.http._transport.app  # type: ignore[attr-defined]
+    app = h.http._transport.app
     start_batch(
         app.state.batches,
         BatchManifest(batch="b1", started_at=datetime.now(UTC)),

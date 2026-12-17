@@ -36,7 +36,16 @@ import copy
 from dataclasses import dataclass
 from importlib import resources
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, ClassVar, Literal, Self, get_args, overload
+from typing import (
+    TYPE_CHECKING,
+    Any,
+    ClassVar,
+    Literal,
+    Self,
+    cast,
+    get_args,
+    overload,
+)
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
@@ -868,14 +877,13 @@ class Knowledge:
             raise KnowledgeError(msg)
         return path
 
-    def _entry[E: _Card](self, cls: type[E], kind: str, path: Path) -> E:
+    def _entry[E: ConfigEntry | RunEntry](
+        self, cls: type[E], kind: str, path: Path
+    ) -> E:
         label = f"{kind}/{path.stem}"
         entry = _parse(cls, _read(path, kind, path.stem), label)
-        if entry.id != path.stem:  # type: ignore[attr-defined]
-            msg = (
-                f"The knowledge card '{label}' has id "
-                f"'{entry.id}', not '{path.stem}'"  # type: ignore[attr-defined]
-            )
+        if entry.id != path.stem:
+            msg = f"The knowledge card '{label}' has id '{entry.id}', not '{path.stem}'"
             raise KnowledgeError(msg)
         return entry
 
@@ -942,12 +950,15 @@ class Knowledge:
         label = f"{cls.kind}/{path.stem}"
         text = _text(path, label)
         head, lines = _split(text, label)
-        frontmatter: type[_Card] = cls.__bases__[0]
+        frontmatter = cast(
+            "type[TopicFrontmatter | CarrierFrontmatter | MethodFrontmatter]",
+            cls.__bases__[0],
+        )
         general_fields = _parse(frontmatter, head, label)
-        if general_fields.id != path.stem:  # type: ignore[attr-defined]
+        if general_fields.id != path.stem:
             msg = (
                 f"The knowledge card '{label}' has id "
-                f"'{general_fields.id}', not '{path.stem}'"  # type: ignore[attr-defined]
+                f"'{general_fields.id}', not '{path.stem}'"
             )
             raise KnowledgeError(msg)
         concept = _concept(lines, label)

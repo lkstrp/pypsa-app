@@ -48,7 +48,7 @@ class ExecutorRuntime(ProcessRuntime):
 
     def __init__(self, executor: object) -> None:
         self._surface = CallSurface(
-            executor=executor,  # type: ignore[arg-type]
+            executor=executor,
             envs=DisabledEnvs(),
         )
 

@@ -178,7 +178,7 @@ async def test_ensure_env_retries_a_bootstrap_after_a_transport_failure(
             failed.append(command)
             msg = "ssh timed out after 600s"
             raise TransportError(msg)
-        return await real(command, **kwargs)  # type: ignore[arg-type]
+        return await real(command, **kwargs)
 
     monkeypatch.setattr(transport._session, "run", run)
 
@@ -245,7 +245,7 @@ async def test_ensure_env_waits_for_another_writers_ready(
             refused.append(lock_path)
         return taken
 
-    envs._take_lock = spy  # type: ignore[method-assign]
+    envs._take_lock = spy
 
     async def finish_elsewhere() -> None:
         await async_wait_for(lambda: refused or None, timeout=10.0, interval=0.05)
@@ -273,7 +273,7 @@ async def test_ensure_env_ships_the_bytes_it_hashed_when_the_lock_changes(
         (rig.workdir / "pixi.lock").write_text("version: 99\n")
         return await take_lock(lock_path, token)
 
-    envs._take_lock = rewriting  # type: ignore[method-assign]
+    envs._take_lock = rewriting
 
     ref = await envs.ensure_env(str(rig.workdir))
 
@@ -675,7 +675,7 @@ async def test_ensure_env_a_bootstrap_transport_failure_propagates_as_transport_
         if "WANT_VERSION" in command:
             msg = "ssh timed out after 600s"
             raise TransportError(msg)
-        return await real(command, **kwargs)  # type: ignore[arg-type]
+        return await real(command, **kwargs)
 
     monkeypatch.setattr(transport._session, "run", run)
 

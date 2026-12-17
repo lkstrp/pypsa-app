@@ -40,7 +40,7 @@ class Rig:
         self.runner = BatchRunner(
             self.batches,
             self.schedules,
-            self.client,  # type: ignore[arg-type]
+            self.client,
             self.config,
             self.starter,
             flush_seconds=0.001,
@@ -93,12 +93,12 @@ async def test_run_moves_through_running_to_finished(rig: Rig) -> None:
     assert rig.starter.processes[0].batch == row.batch
     rig.stamp_finished(row.batch)
     rig.starter.processes[0].exit(1, "gate failed")
-    await settle(lambda: rig.schedules.get(rig.schedule.id).last_state == "finished")  # type: ignore[union-attr]
+    await settle(lambda: rig.schedules.get(rig.schedule.id).last_state == "finished")
     done = rig.batches.batch_row(row.batch)
     assert done is not None
     assert done.state == "finished"
     assert (done.exit_code, done.stderr_tail) == (1, "gate failed")
-    assert rig.schedules.get(rig.schedule.id).last_state == "finished"  # type: ignore[union-attr]
+    assert rig.schedules.get(rig.schedule.id).last_state == "finished"
 
 
 async def test_exit_without_finished_at_fails_with_tail(rig: Rig) -> None:
@@ -172,7 +172,7 @@ async def test_cancel_running_batch_terminates(rig: Rig) -> None:
     assert await rig.runner.cancel(row.batch)
     assert rig.starter.processes[0].terminated
     await settle(lambda: rig.state(row.batch) == "cancelled")
-    assert rig.schedules.get(rig.schedule.id).last_state == "cancelled"  # type: ignore[union-attr]
+    assert rig.schedules.get(rig.schedule.id).last_state == "cancelled"
 
 
 async def test_tick_skips_unchanged_target(rig: Rig) -> None:
@@ -184,7 +184,7 @@ async def test_tick_skips_unchanged_target(rig: Rig) -> None:
     rows = [r for r in rig.batches.batch_rows(rig.schedule.id) if r.batch != "old"]
     assert [(r.state, r.reason) for r in rows] == [("skipped", "nothing changed")]
     assert not rig.starter.processes
-    assert rig.schedules.get(rig.schedule.id).last_state == "skipped"  # type: ignore[union-attr]
+    assert rig.schedules.get(rig.schedule.id).last_state == "skipped"
 
 
 async def test_run_now_skips_the_unchanged_check(rig: Rig) -> None:

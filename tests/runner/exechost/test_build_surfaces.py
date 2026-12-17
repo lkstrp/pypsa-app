@@ -233,8 +233,8 @@ async def test_a_supplied_shell_and_runtime_build_no_host(
     log: list[str] = []
     app = create_app(
         _settings("unsafe-process", tmp_path, monkeypatch),
-        shell=_Recorder("shell", log),  # type: ignore[arg-type]
-        runtime=_Recorder("runtime", log),  # type: ignore[arg-type]
+        shell=_Recorder("shell", log),
+        runtime=_Recorder("runtime", log),
     )
 
     async with app.router.lifespan_context(app):

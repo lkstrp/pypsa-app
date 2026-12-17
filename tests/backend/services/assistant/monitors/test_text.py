@@ -242,14 +242,14 @@ def test_run_outcome_text_leads_with_the_plugins_paired_exception(
 
     def _record(event: str, msg: str, **extra: object) -> logging.LogRecord:
         record = logging.LogRecord("snakemake", logging.ERROR, "", 0, msg, (), None)
-        record.event = event  # type: ignore[attr-defined]
+        record.event = event
         for key, value in extra.items():
             setattr(record, key, value)
         return record
 
     events_path = tmp_path / "events.jsonl"
     handler = LogHandler(
-        common_settings=object(),  # type: ignore[arg-type]
+        common_settings=object(),
         settings=LogHandlerSettings(events=str(events_path)),
     )
     handler.emit(_record("job_info", "", jobid=4, rule_name="base_network"))

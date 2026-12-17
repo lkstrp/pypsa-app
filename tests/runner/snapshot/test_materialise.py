@@ -183,7 +183,7 @@ def test_an_existing_bundle_gets_its_use_recorded(
     monkeypatch.setattr(gitbundle, "restore", restore)
 
     snap = Snapshot(Header(version=1, base_version=0, bundle_hash=digest), [])
-    materialise(snap, tmp_path / "wd", tier, store=None)  # type: ignore[arg-type]
+    materialise(snap, tmp_path / "wd", tier, store=None)
 
     assert use_record(tier, digest).stat().st_mtime > old + 86400
 
@@ -297,7 +297,7 @@ def test_a_second_materialise_places_and_fetches_nothing(
     snap, work, tier = _first(published, tmp_path, store)
     counting = CountingStore(store)
     before = {p: (work / p).lstat().st_ino for p in ("results/net.nc", "config.yaml")}
-    result = materialise(snap, work, tier, counting)  # type: ignore[arg-type]
+    result = materialise(snap, work, tier, counting)
     assert counting.fetches == []
     assert (result.linked, result.copied, result.fetched) == (0, 0, 0)
     assert result.kept == len(snap.files)
@@ -314,7 +314,7 @@ def test_a_changed_row_is_replaced_alone(
     net.unlink()
     net.write_bytes(b"local edit")
     counting = CountingStore(store)
-    result = materialise(snap, work, tier, counting)  # type: ignore[arg-type]
+    result = materialise(snap, work, tier, counting)
     assert net.is_symlink()
     assert net.read_bytes() == b"network bytes"
     assert (result.linked, result.copied) == (1, 0)
@@ -348,7 +348,7 @@ def test_a_matching_file_on_disk_is_adopted_without_a_fetch(
     put(work, "results/net.nc", b"network bytes", 1_500_000_000)
     inode = (work / "results/net.nc").stat().st_ino
     counting = CountingStore(store)
-    result = materialise(snap, work, tier, counting)  # type: ignore[arg-type]
+    result = materialise(snap, work, tier, counting)
     digest = sha(b"network bytes")
     assert digest not in counting.fetches
     assert result.adopted == 1
@@ -393,7 +393,7 @@ def test_a_lazy_row_is_a_dangling_link_that_walk_carries_forward(
         snap,
         work,
         tier,
-        counting,  # type: ignore[arg-type]
+        counting,
         lazy=lambda row: row.path == "results/net.nc",
     )
     digest = sha(b"network bytes")

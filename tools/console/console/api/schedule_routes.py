@@ -23,6 +23,7 @@ from console.evals.records import (
 from console.store.schedules import (  # noqa: TC001 - FastAPI reads annotations
     Schedule,
     ScheduleIn,
+    ScheduleStore,
     Settings,
 )
 
@@ -40,23 +41,29 @@ def _validate(data: ScheduleIn) -> None:
         raise HTTPException(_UNPROCESSABLE, f"bad cron: {exc}") from exc
 
 
+def _store(request: Request) -> ScheduleStore:
+    store: ScheduleStore = request.app.state.schedules
+    return store
+
+
 def _schedule(request: Request, schedule_id: int) -> Schedule:
-    found = request.app.state.schedules.get(schedule_id)
+    found = _store(request).get(schedule_id)
     if found is None:
         raise HTTPException(_NOT_FOUND, "unknown schedule")
-    return found  # type: ignore[no-any-return]
+    return found
 
 
 @router.get("/api/schedules")
 async def list_schedules(request: Request) -> list[Schedule]:
-    request.app.state.schedules.seed_defaults()
-    return request.app.state.schedules.list()  # type: ignore[no-any-return]
+    store = _store(request)
+    store.seed_defaults()
+    return store.list()
 
 
 @router.post("/api/schedules", status_code=201)
 async def create_schedule(request: Request, data: ScheduleIn) -> Schedule:
     _validate(data)
-    return request.app.state.schedules.create(data)  # type: ignore[no-any-return]
+    return _store(request).create(data)
 
 
 @router.put("/api/schedules/{schedule_id}")
@@ -64,10 +71,10 @@ async def update_schedule(
     request: Request, schedule_id: int, data: ScheduleIn
 ) -> Schedule:
     _validate(data)
-    updated = request.app.state.schedules.update(schedule_id, data)
+    updated = _store(request).update(schedule_id, data)
     if updated is None:
         raise HTTPException(_NOT_FOUND, "unknown schedule")
-    return updated  # type: ignore[no-any-return]
+    return updated
 
 
 @router.delete("/api/schedules/{schedule_id}", status_code=204)

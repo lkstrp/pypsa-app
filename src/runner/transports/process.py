@@ -7,7 +7,7 @@ import math
 import os
 import signal
 import subprocess
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from runner.transports.local_files import LocalFiles
 
@@ -64,7 +64,7 @@ class ProcessTransport(LocalFiles):
         # Detached runs we spawned, kept so we can reap them. An unreaped
         # child lingers as a zombie whose group leader still answers
         # `killpg(.., 0)`, masking a killed run as alive (see `_signal`).
-        self._spawned: dict[int, subprocess.Popen[bytes]] = {}
+        self._spawned: dict[int, subprocess.Popen[Any]] = {}
 
     async def spawn_detached(
         self,

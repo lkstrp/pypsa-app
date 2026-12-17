@@ -15,7 +15,7 @@ def test_missing_secret_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("EXEC_HOST_SECRET", raising=False)
 
     with pytest.raises(ValidationError):
-        ExecHostSettings(projects_root="/work")  # type: ignore[call-arg]
+        ExecHostSettings(projects_root="/work")
 
 
 def test_short_secret_is_refused() -> None:
@@ -37,7 +37,7 @@ def test_runtime_reads_exec_runtime(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("EXEC_HOST_SECRET", SECRET)
     monkeypatch.setenv("EXEC_HOST_PROJECTS_ROOT", "/work")
 
-    assert ExecHostSettings().runtime == "unsafe-process"  # type: ignore[call-arg]
+    assert ExecHostSettings().runtime == "unsafe-process"
 
 
 def test_runtime_defaults_to_disabled(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -51,7 +51,7 @@ def test_runtime_refuses_unknown_values() -> None:
         ExecHostSettings(
             secret=SECRET,
             projects_root="/work",
-            EXEC_RUNTIME="exec-host",  # type: ignore[arg-type]
+            EXEC_RUNTIME="exec-host",
         )
 
 

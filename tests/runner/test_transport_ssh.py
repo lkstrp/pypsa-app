@@ -35,7 +35,7 @@ def make_target(**overrides: object) -> SshTarget:
         "known_hosts": "/keys/known_hosts",
     }
     defaults.update(overrides)
-    return SshTarget(**defaults)  # type: ignore[arg-type]
+    return SshTarget(**defaults)
 
 
 def alias_target() -> SshTarget:

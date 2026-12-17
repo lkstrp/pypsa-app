@@ -36,7 +36,7 @@ from console.store.schedules import ScheduleStore
 from console.store.spans import SpanStore
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncIterator
+    from collections.abc import AsyncGenerator
 
     from starlette.responses import Response as StarletteResponse
     from starlette.types import Scope
@@ -120,7 +120,7 @@ def create_app(  # noqa: PLR0913, PLR0915 - one route per resource
     needs_db = owns_store or owns_batches or owns_schedules or owns_feedback
 
     @asynccontextmanager
-    async def lifespan(app: FastAPI) -> AsyncIterator[None]:  # noqa: PLR0912
+    async def lifespan(app: FastAPI) -> AsyncGenerator[None]:  # noqa: PLR0912
         shared = db
         opened: Database | None = None
         if shared is None and needs_db:
@@ -187,7 +187,7 @@ def create_app(  # noqa: PLR0913, PLR0915 - one route per resource
             app.openapi_schema = with_feedback_schemas(FastAPI.openapi(app))
         return app.openapi_schema
 
-    app.openapi = _openapi  # type: ignore[method-assign]
+    app.openapi = _openapi
 
     @app.get("/healthz", include_in_schema=False)
     async def healthz(request: Request) -> Response:

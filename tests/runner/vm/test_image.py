@@ -157,7 +157,7 @@ async def test_boot_probe_destroys_with_force_and_the_stop_timeout(
         seen.append(handle.destroy_kwargs)
         return handle
 
-    fake_sdk.create = create  # type: ignore[method-assign]
+    fake_sdk.create = create
 
     await boot_probe(fake_prepared_image(), rootfs_mib=4096)
 

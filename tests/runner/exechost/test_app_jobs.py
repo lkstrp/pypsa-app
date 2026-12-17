@@ -113,7 +113,7 @@ async def test_runner_busy_is_503(tmp_path: Path) -> None:
         async def start(self) -> None: ...
         async def stop(self) -> None: ...
 
-    async with exec_host_http(Busy(), projects_root=tmp_path) as http:  # type: ignore[arg-type]
+    async with exec_host_http(Busy(), projects_root=tmp_path) as http:
         response = await http.put("/jobs/job-1", json={"workdir_path": wd})
 
     assert response.status_code == 503

@@ -228,7 +228,7 @@ async def test_teardown_failure_after_disconnect_is_logged(
         caplog.at_level(logging.WARNING, logger="runner.exechost.app"),
         pytest.raises(ClientGoneError),
     ):
-        await _until_disconnect(_Gone(), fails_on_cancel())  # type: ignore[arg-type]
+        await _until_disconnect(_Gone(), fails_on_cancel())
 
     assert any("teardown" in r.getMessage() for r in caplog.records)
 

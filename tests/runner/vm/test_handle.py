@@ -120,7 +120,7 @@ async def test_destroy_logs_a_shadow_root_removal_failure_and_does_not_retry(
     assert vm.shadow_root is None
     [record] = [r for r in caplog.records if r.levelno == logging.WARNING]
     assert record.exc_info is not None
-    assert record.vm == "call-a"  # type: ignore[attr-defined]
+    assert record.vm == "call-a"
 
 
 async def test_a_looked_up_vm_refuses_exec_shell_fs_and_detach(

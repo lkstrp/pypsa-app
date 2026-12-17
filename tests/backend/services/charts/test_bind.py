@@ -279,7 +279,7 @@ def test_a_write_landing_after_the_hash_re_keys_on_materialize(store_env) -> Non
                 put_file(project, "a.csv", b"two!")
             return super().set(key, value, ttl)
 
-    cache_module.service.install(WriteAfterHash())  # type: ignore[arg-type]
+    cache_module.service.install(WriteAfterHash())
     try:
         bound = bind(db, project, _grid("a.csv"))
         done = asyncio.run(materialize(db, project, bound))

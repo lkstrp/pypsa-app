@@ -521,7 +521,7 @@ def test_empty_feedback_sink_in_dotenv_turns_feedback_off(
     monkeypatch.delenv("PYPSA_APP_INFRA_FEEDBACK_SINK", raising=False)
     env_file = tmp_path / ".env"
     env_file.write_text("PYPSA_APP_INFRA_FEEDBACK_SINK=\n")
-    s = Settings(mode="local", _env_file=env_file)  # type: ignore[call-arg]
+    s = Settings(mode="local", _env_file=env_file)
     assert s.feedback_enabled is False
 
 
@@ -533,10 +533,10 @@ def test_feedback_sink_env_overrides_dotenv(
         "PYPSA_APP_INFRA_FEEDBACK_SINK=https://console.example/api/feedback\n"
     )
     monkeypatch.setenv("PYPSA_APP_INFRA_FEEDBACK_SINK", "")
-    s = Settings(mode="local", _env_file=env_file)  # type: ignore[call-arg]
+    s = Settings(mode="local", _env_file=env_file)
     assert s.feedback_enabled is False
     monkeypatch.delenv("PYPSA_APP_INFRA_FEEDBACK_SINK")
-    s = Settings(mode="local", _env_file=env_file)  # type: ignore[call-arg]
+    s = Settings(mode="local", _env_file=env_file)
     assert s.infra.feedback_sink == "https://console.example/api/feedback"
 
 

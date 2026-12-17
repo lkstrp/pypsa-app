@@ -403,7 +403,7 @@ async def test_profile_error_surfaces_as_unprocessable_with_its_prose() -> None:
     async def _raise(workdir: str) -> None:
         raise ProfileError("profile 'x' not found")
 
-    backend._shell.ensure_env = _raise  # type: ignore[method-assign]
+    backend._shell.ensure_env = _raise
 
     with pytest.raises(UnprocessableError) as exc:
         await backend.ensure_env(WORKDIR)
@@ -436,7 +436,7 @@ async def test_env_failures_surface_as_unprocessable_with_their_detail(
         calls += 1
         raise error
 
-    backend._shell.ensure_env = _raise  # type: ignore[method-assign]
+    backend._shell.ensure_env = _raise
 
     with pytest.raises(UnprocessableError) as created:
         await backend.create(JOB_ID, JobCreate(workdir_path=WORKDIR))
@@ -459,7 +459,7 @@ async def test_env_busy_surfaces_as_unavailable_so_launch_retries() -> None:
         msg = "another install of this environment did not finish in time"
         raise EnvBusyError(msg)
 
-    backend._shell.ensure_env = _raise  # type: ignore[method-assign]
+    backend._shell.ensure_env = _raise
 
     with pytest.raises(UnavailableError):
         await backend.ensure_env(WORKDIR)

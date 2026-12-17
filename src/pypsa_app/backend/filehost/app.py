@@ -52,6 +52,10 @@ SECURITY_HEADERS = {
 }
 
 
+def _next_chunk(pieces: Generator[bytes]) -> bytes | None:
+    return next(pieces, None)
+
+
 async def _stream(pieces: Generator[bytes], opened: Opened) -> AsyncIterator[bytes]:
     """Drive a blocking iterator in worker threads, closing it there too.
 
@@ -59,7 +63,7 @@ async def _stream(pieces: Generator[bytes], opened: Opened) -> AsyncIterator[byt
     """
     try:
         while True:
-            chunk = await run_in_threadpool(next, pieces, None)
+            chunk = await run_in_threadpool(_next_chunk, pieces)
             if chunk is None:
                 return
             yield chunk

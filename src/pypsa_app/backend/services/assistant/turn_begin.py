@@ -23,7 +23,7 @@ from pypsa_app.backend.models import (
     ProjectRole,
     User,
 )
-from pypsa_app.backend.schemas.agent import MessageFailure
+from pypsa_app.backend.schemas.agent import FailureKind, MessageFailure
 from pypsa_app.backend.services.access.policy import require
 from pypsa_app.backend.services.access.resolve import (
     load_project_for_access,
@@ -57,7 +57,7 @@ def _refuse(
     message_id: uuid.UUID,
     session_id: uuid.UUID,
     detail: str,
-    kind: str = "refused",
+    kind: FailureKind = "refused",
 ) -> TurnRefused:
     settle_message(
         db,

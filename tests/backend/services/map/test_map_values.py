@@ -85,7 +85,7 @@ def _engine(
             metric,
             target,
             "AC",
-            step=step,  # type: ignore[arg-type]
+            step=step,
             start=start,
             end=end,
             is_datetime=reader.snapshot_is_timestamp,
@@ -252,7 +252,7 @@ def test_stepped_statistics_equal_the_engine(
         f"s:{metric}",
         step=step,
         start=start,
-        end=end,  # type: ignore[arg-type]
+        end=end,
     )
     assert body.time_varying is True
     assert body.steps is not None
@@ -364,7 +364,7 @@ def test_an_attribute_of_the_wrong_target_is_a_component_error(tmp_path: Path) -
                 source,
                 step=None,
                 start=None,
-                end=None,  # type: ignore[arg-type]
+                end=None,
             )
     assert "Line" in BRANCH_COMPONENTS
 

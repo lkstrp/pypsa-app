@@ -15,7 +15,7 @@ class _Exec(VmExec):
 
     def __init__(self) -> None:
         self.fake = FakeExecHandle([])
-        super().__init__(self.fake)  # type: ignore[arg-type]
+        super().__init__(self.fake)
 
     @property
     def kill_calls(self) -> int:
