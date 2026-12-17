@@ -48,7 +48,7 @@ function addsOf(part: LayoutPart, projectId: string): Adds | null {
   })
 }
 
-type Attempt = "applied" | "held" | "inactive"
+type Attempt = "scheduled" | "held" | "inactive"
 
 /** The stage after the entry, from the store's current state, or `held` when the guard holds it. */
 function compute(
@@ -73,22 +73,38 @@ function compute(
   return "layout" in result ? { layout: result.layout } : "held"
 }
 
-/** Applies the entry when nothing holds it. `ignoreInUse` is the user's own Apply. */
+/** Schedules the entry's write when nothing holds it. `ignoreInUse` is the user's own Apply. */
 function attempt(projectId: string, entry: PendingEntry, ignoreInUse: boolean): Attempt {
   const first = compute(projectId, entry, ignoreInUse)
   if (first === "held" || first === "inactive") return first
-  record(entry.sessionId, entry.key)
-  clearPending(projectId)
   // A view transition runs its change later, so decide on the stage and prefs as they are by then.
-  animated(() => {
-    if (!ignoreInUse && !useAssistantPrefs.getState().arrange) return
-    const now = compute(projectId, entry, ignoreInUse)
-    if (typeof now === "object") useLayoutStore.getState().applyAssistant(now.layout)
-  })
-  return "applied"
+  animated(() => commit(projectId, entry, ignoreInUse))
+  return "scheduled"
+}
+
+/** Writes the entry, or keeps it pending when the stage or prefs no longer allow it. */
+function commit(projectId: string, entry: PendingEntry, ignoreInUse: boolean) {
+  // A newer turn's layout arrived while this write waited, and replaces it.
+  const latest = newest.get(projectId)
+  if (latest !== undefined && latest !== entry.key) return
+  const paused = !ignoreInUse && !useAssistantPrefs.getState().arrange
+  const now = paused ? "held" : compute(projectId, entry, ignoreInUse)
+  if (typeof now === "object") {
+    useLayoutStore.getState().applyAssistant(now.layout)
+    record(entry.sessionId, entry.key)
+    if (getPending(projectId)?.key === entry.key) {
+      clearPending(projectId)
+      stopWatching(projectId)
+    }
+    return
+  }
+  setPending(projectId, entry)
+  watch(projectId)
 }
 
 const timers = new Map<string, ReturnType<typeof setInterval>>()
+/** The key of the latest layout each project received. */
+const newest = new Map<string, string>()
 
 function stopWatching(projectId: string) {
   const timer = timers.get(projectId)
@@ -111,6 +127,7 @@ function watch(projectId: string) {
 }
 
 function receive(projectId: string, entry: PendingEntry) {
+  newest.set(projectId, entry.key)
   if (!useAssistantPrefs.getState().arrange) {
     // Paused, the newer turn is only marked seen, and an older held layout goes with it.
     record(entry.sessionId, entry.key)
@@ -118,7 +135,14 @@ function receive(projectId: string, entry: PendingEntry) {
     stopWatching(projectId)
     return
   }
-  if (attempt(projectId, entry, false) === "applied") return
+  if (attempt(projectId, entry, false) === "scheduled") {
+    // The newer layout supersedes an older held one, written or not.
+    if (getPending(projectId)?.key !== entry.key) {
+      clearPending(projectId)
+      stopWatching(projectId)
+    }
+    return
+  }
   // Held, or the project is not on screen yet, so wait, replacing any older one.
   setPending(projectId, entry)
   watch(projectId)
@@ -182,5 +206,6 @@ export function dismissPending(projectId: string) {
 /** Drops all held layouts and timers, for tests. */
 export function resetController() {
   for (const id of [...timers.keys()]) stopWatching(id)
+  newest.clear()
   usePendingStore.setState({ entries: {} })
 }
