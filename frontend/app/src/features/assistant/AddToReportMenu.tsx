@@ -19,20 +19,15 @@ import {
   useProject,
   useProjectContents,
 } from "@/lib/api/queries"
+import type { ProjectReportRef } from "@/lib/api/types"
 import { canEdit } from "@/lib/roles"
 import { tabHref, viewContext } from "@/workspace"
 
-interface ReportRef {
-  id: string
-  name: string
-  updated_at: string
-}
-
 /** Focused report tab, then open report tabs in tab order, then the rest newest first. */
-function orderReports(reports: ReportRef[], projectId: string): ReportRef[] {
+function orderReports(reports: ProjectReportRef[], projectId: string): ProjectReportRef[] {
   const { focused, open } = viewContext(projectId)
   const byId = new Map(reports.map((r) => [r.id, r]))
-  const ordered: ReportRef[] = []
+  const ordered: ProjectReportRef[] = []
   const take = (id: string) => {
     const report = byId.get(id)
     if (!report) return
@@ -52,7 +47,7 @@ function ReportItems({
   onNew,
 }: {
   projectId: string
-  reports: ReportRef[]
+  reports: ProjectReportRef[]
   onPick: (reportId: string) => void
   onNew: () => void
 }) {

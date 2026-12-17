@@ -14,7 +14,7 @@ export const GRAPH_SERIES_ID = "graph"
 /** Above this many nodes the component labels hide at rest. */
 export const DENSE_NODES = 60
 /** A dense graph's component labels show from this roam zoom on. */
-export const LABEL_ZOOM = 1.5
+const LABEL_ZOOM = 1.5
 
 const FILL_OPACITY = 0.09
 const STROKE_OPACITY = 0.45

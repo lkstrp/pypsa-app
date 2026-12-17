@@ -2,7 +2,7 @@ import { Navigate, useLocation } from "react-router"
 import { CloudOff } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
-import { useAuth } from "@/stores/auth"
+import { useAuth } from "@/lib/stores/auth"
 import { AppShell } from "./AppShell"
 
 function Unreachable() {

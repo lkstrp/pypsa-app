@@ -1,24 +1,16 @@
 /** The geometry layer type: a vector input file as choropleth polygons, points or lines. */
 import { z } from "zod"
-import {
-  radiusFor,
-  type Bounds,
-  type GeoJsonGeometry,
-  type Rgb,
-  type SceneShape,
-} from "@/components/map"
+import type { Bounds, GeoJsonGeometry, SceneShape } from "@/components/map"
 import {
   MARK_STROKE_PX,
-  POINT_MIN_RADIUS_PX,
   geoScale,
   lineWidths,
-  nameOf,
-  numberProp,
-  visibleUnit,
   type Feature,
   type GeometryPayload,
-} from "@/features/charts/geo-style"
-import { chartPalette, type ChartPalette } from "@/features/charts/palette"
+  type Rgb,
+} from "@/lib/chart-style"
+import { TOTAL, categoriesOf, categoryKey, encodeGeometry, pointSizing } from "@/lib/geo-core"
+import { chartPalette, type ChartPalette } from "@/lib/chart-style"
 import { parseColor } from "@/lib/registry/colour"
 import { layerLoad } from "./chart-query"
 import { GeometryControls } from "./controls/GeometryControls"
@@ -33,7 +25,6 @@ const POINT_RADIUS_PX = 4
 const POINT_MAX_RADIUS_PX = 16
 const CHOROPLETH_BORDER_PX = 0.5
 const WHITE: Rgb = [255, 255, 255]
-const TOTAL = "total"
 
 const filters = z.record(
   z.string(),
@@ -81,15 +72,12 @@ function buildGeometry(
   palette: ChartPalette,
 ): BuiltLayer {
   const { data } = payload
-  const unit = visibleUnit(payload.unit)
-  const features = data.features as Feature[]
-  const values = features.map((feature) => numberProp(feature, data.value))
-  const present = values.filter((v): v is number => v !== null)
+  const { unit, features, names, values, scale: scaleSpec } = encodeGeometry(payload, query)
   const [west, south, east, north] = data.bbox
   const bounds: Bounds = { west, south, east, north }
   const dimension = data.category ?? TOTAL
   const categoryOf = (feature: Feature): string | null =>
-    data.category ? String(feature.properties?.[data.category] ?? "") : null
+    data.category ? categoryKey(feature, data.category) : null
   const item = (category: string): LegendItem => ({
     color: palette.colorFor(category, dimension),
     label: palette.nameFor(category, dimension),
@@ -105,13 +93,8 @@ function buildGeometry(
 
   if (data.geometry === "polygon") {
     defaultOpacity = POLYGON_OPACITY
-    if (data.value) {
-      const scale = geoScale({
-        values: present,
-        unit,
-        bands: query.bands,
-        range: query.range,
-      })
+    if (scaleSpec) {
+      const scale = geoScale(scaleSpec)
       const colorOf = scale.colorOf
       const fillOf = (value: number | null) => {
         const color = value === null ? null : colorOf(value)
@@ -135,22 +118,19 @@ function buildGeometry(
       })
     }
   } else if (data.geometry === "point") {
-    const largest = values.reduce<number>((m, v) => Math.max(m, Math.abs(v ?? 0)), 0)
-    const sized = Boolean(data.value) && largest > 0
+    const sizing = pointSizing(values, {
+      hasValue: Boolean(data.value),
+      maxRadiusPx: POINT_MAX_RADIUS_PX,
+      fallbackRadiusPx: POINT_RADIUS_PX,
+    })
     if (data.category) {
-      const seen = [...new Set(features.map((f) => categoryOf(f)!))]
-      legendItems = { kind: "categories", items: seen.map(item) }
+      legendItems = { kind: "categories", items: categoriesOf(features, data.category).map(item) }
     }
     shapeOf = (feature, value) => ({
       fill: parseColor(palette.colorFor(categoryOf(feature) ?? TOTAL, dimension)),
       stroke: WHITE,
       widthPx: 1,
-      radiusPx: sized
-        ? Math.max(
-            POINT_MIN_RADIUS_PX,
-            radiusFor(Math.abs(value ?? 0), largest, POINT_MAX_RADIUS_PX),
-          )
-        : POINT_RADIUS_PX,
+      radiusPx: sizing.radiusOf(value),
     })
   } else {
     const width = lineWidths(values)
@@ -190,7 +170,7 @@ function buildGeometry(
       const value = values[i] ?? null
       return {
         kind: "feature",
-        name: nameOf(feature, i),
+        name: names[i]!,
         category: category === null ? null : item(category),
         value: data.value ? hoverValue(value, unit) : null,
       }

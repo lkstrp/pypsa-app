@@ -1,7 +1,7 @@
 /** Bars: one bar per x category, one series per series value; many or long categories flip the chart horizontal. */
 import type { BarSeriesOption, ScatterSeriesOption } from "echarts"
 import type { ChartTheme } from "@/lib/registry/chart-tokens"
-import { isCarrierDimension, type ChartPalette } from "../palette"
+import { isCarrierDimension, type ChartPalette } from "@/lib/chart-style"
 import {
   BAR_MAX_WIDTH,
   categoryAxis,
@@ -15,7 +15,7 @@ import {
   valueAxis,
   widened,
 } from "./axes"
-import { axisScale, type AxisScale } from "../format"
+import { axisScale, type AxisScale } from "@/lib/chart-style"
 import { quantityLabel, scaleLabel } from "./labels"
 import { applyReferenceLines, isValueLine } from "./reference-lines"
 import { houseLegendFor } from "./legend"
@@ -270,7 +270,7 @@ export function barPanel(
 }
 
 /** The natural height: a fixed slot for vertical bars, one that grows per category (and per series, unstacked) for horizontal ones. */
-export function barHeight(layout: BarLayout, seriesCount: number, stacked: boolean): number {
+function barHeight(layout: BarLayout, seriesCount: number, stacked: boolean): number {
   if (!layout.horizontal) return DEFAULT_HEIGHT
   return clampHeight(80 + layout.categories.length * (10 + 9 * (stacked ? 1 : seriesCount)))
 }

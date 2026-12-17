@@ -10,7 +10,7 @@ import { useSubmit } from "@/components/use-submit"
 import { AuthLayout } from "./AuthLayout"
 import { useSetup } from "@/lib/api/queries"
 import { useDocumentTitle } from "@/lib/document-title"
-import { useAuth } from "@/stores/auth"
+import { useAuth } from "@/lib/stores/auth"
 
 export default function SetupPage() {
   const { setupRequired } = useAuth()

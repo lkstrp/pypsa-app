@@ -48,7 +48,7 @@ export const setRestoreClipboard = (restore: () => void) => {
   restoreClipboard = restore
 }
 
-export const VIEW_PATH = "/api/v1/agent/sessions/s1"
+const VIEW_PATH = "/api/v1/agent/sessions/s1"
 /** Where a send posts; the pane never reads this path. */
 export const MESSAGES_PATH = `${VIEW_PATH}/messages`
 
@@ -67,7 +67,7 @@ export const toolCall = (
 
 export const isSend = (r: RecordedRequest) => r.method === "POST" && r.path === MESSAGES_PATH
 
-export const viewGets = () =>
+const viewGets = () =>
   http.requests.filter((r) => r.method === "GET" && r.path === VIEW_PATH).length
 
 export const source = () => ScriptedEventSource.instances.at(-1)!
@@ -96,7 +96,7 @@ export const holdBack = (path: string, ms = 150, method?: string) => {
   })
 }
 
-export type AgentMessage = components["schemas"]["AgentMessageResponse"]
+type AgentMessage = components["schemas"]["AgentMessageResponse"]
 export type AgentSession = components["schemas"]["AgentSessionView"]
 export type TestMessage = AgentMessage
 

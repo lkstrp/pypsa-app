@@ -1,8 +1,8 @@
 /** Duration curves: each series sorted descending and sampled onto one shared grid of shares of snapshots. */
 import type { LineSeriesOption } from "echarts"
-import type { ChartPalette } from "../palette"
+import type { ChartPalette } from "@/lib/chart-style"
 import { DEFAULT_HEIGHT, grid, valueAxis } from "./axes"
-import { axisScale, formatNumber } from "../format"
+import { axisScale, formatNumber } from "@/lib/chart-style"
 import { applyMarks } from "./duration-marks"
 import { applyReferenceLines } from "./reference-lines"
 import { houseLegendFor } from "./legend"
@@ -18,7 +18,7 @@ import { applyTheme } from "./theme"
 import { tableTooltip } from "./tooltip"
 import type { Compiled, CompileOptions, Panel, ReferenceLine, TablePayload } from "./types"
 
-export const MAX_POINTS = 500
+const MAX_POINTS = 500
 const MIN_GRID = 2
 const SHARE_AXIS = "Share of snapshots (%)"
 

@@ -3,14 +3,14 @@ import { Node } from "@tiptap/core"
 import type { MarkdownToken, MarkdownTokenizer } from "@tiptap/core"
 import { ReactNodeViewRenderer } from "@tiptap/react"
 import { EntityRefNodeView } from "../EntityRefNodeView"
-import { REF_KINDS } from "@/components/references/kinds"
+import { REF_KINDS } from "@/workspace/references/kinds"
 import { entityRefPattern, formatEntityRef, parseEntityRef } from "@/lib/directive"
 
 export const ENTITY_REF_NAME = "entityRef"
 
 const ENTITY_REF_START = entityRefPattern(REF_KINDS)
 
-export const entityRefTokenizer: MarkdownTokenizer = {
+const entityRefTokenizer: MarkdownTokenizer = {
   name: ENTITY_REF_NAME,
   level: "inline",
 

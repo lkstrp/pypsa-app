@@ -14,7 +14,7 @@ import { changeLine, escapeHtml, formatValue, itemTooltip } from "./tooltip"
 import type { Compiled, CompileOptions, TablePayload } from "./types"
 
 /** The change in percent at which the ramp saturates. */
-export const CLAMP = 20
+const CLAMP = 20
 const ROW_PX = 30
 const CHROME_PX = 120
 const GLYPH_PX = 7

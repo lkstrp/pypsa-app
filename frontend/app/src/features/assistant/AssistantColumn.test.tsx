@@ -10,7 +10,7 @@ import { Route, Routes } from "react-router"
 import { beforeEach, afterEach, describe, expect, it, vi } from "vitest"
 import { QueryBoundary } from "@/components/QueryBoundary"
 import { AppDialogs } from "@/shell"
-import { useDialogStore } from "@/stores/dialogs"
+import { useDialogStore } from "@/lib/stores/dialogs"
 import {
   DEFAULT_FRAME,
   focusedRef,

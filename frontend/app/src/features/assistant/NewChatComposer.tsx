@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react"
 import { PromptInput } from "./PromptInput"
 import type { OutgoingMessage } from "@/lib/api/queries"
-import { useAuth } from "@/stores/auth"
+import { useAuth } from "@/lib/stores/auth"
 import { clearChatDraft, newChatDraftKey, peekChatDraft, stashChatDraft } from "./drafts"
 import { ModelPicker } from "./ModelPicker"
 import { ModelSettingsHint } from "./ModelSettingsHint"

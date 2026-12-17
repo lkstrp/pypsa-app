@@ -1,12 +1,12 @@
 import { describe, expect, it } from "vitest"
 import { carrierColor, carrierName } from "@/lib/registry/carriers"
 import { chartTheme } from "@/lib/registry/chart-tokens"
-import { formatQuantity } from "../format"
+import { formatQuantity } from "@/lib/chart-style"
 import { compileChart } from "./index"
 import type { ChartRenderResponse } from "@/lib/api/types"
 import { wrapLabel } from "./labels"
 import { sankeyColumns } from "./sankey"
-import { compileOptions, fixture, one, seriesOf, WIDTH } from "./test-fixtures"
+import { compileOptions, fixture, one, seriesOf, WIDTH } from "@/test/fixtures/charts/test-fixtures"
 
 describe("compileSankey", () => {
   const payload = fixture("sankey.sankey")

@@ -5,7 +5,7 @@ export interface ComponentSpec {
 
 const UNKNOWN_SPEC: ComponentSpec = { fieldGroups: {} }
 
-export const COMPONENT_REGISTRY: Record<string, ComponentSpec> = {
+const COMPONENT_REGISTRY: Record<string, ComponentSpec> = {
   Bus: {
     fieldGroups: {
       Identity: ["carrier", "type", "unit"],

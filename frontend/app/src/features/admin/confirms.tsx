@@ -1,6 +1,6 @@
 import { ConfirmDialog } from "@/components/ConfirmDialog"
 import { useAdminDeleteSession, useDeleteAgentSession, useDeleteUser } from "@/lib/api/queries"
-import type { DialogRequest } from "@/stores/dialogs"
+import type { DialogRequest } from "@/lib/stores/dialogs"
 
 type DeleteRequest = Extract<DialogRequest, { kind: "delete-user" }>
 

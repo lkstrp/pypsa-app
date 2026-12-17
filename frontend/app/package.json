@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vitest run && vite build",
-    "lint": "oxlint --deny-warnings",
+    "lint": "oxlint --deny-warnings && knip",
     "format": "oxfmt",
     "test": "vitest run",
     "test:coverage": "vitest run --coverage",
@@ -75,6 +75,7 @@
     "@vitejs/plugin-react": "^6.1.1",
     "@vitest/coverage-v8": "^5.0.3",
     "jsdom": "^30.0.1",
+    "knip": "^6.56.2",
     "openapi-typescript-helpers": "^0.1.0",
     "oxfmt": "0.77.0",
     "oxlint": "^1.86.0",

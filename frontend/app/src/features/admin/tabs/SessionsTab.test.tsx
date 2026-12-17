@@ -3,7 +3,7 @@ import { screen } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { beforeEach, describe, expect, it } from "vitest"
 import { apiRequests, renderApp, stubFetch, type FetchStub } from "@/test/query-harness"
-import { useDialogStore } from "@/stores/dialogs"
+import { useDialogStore } from "@/lib/stores/dialogs"
 import { SessionsTab } from "./SessionsTab"
 
 let http: FetchStub

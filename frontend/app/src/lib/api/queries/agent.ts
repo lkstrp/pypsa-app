@@ -56,7 +56,7 @@ export interface ToolEffectContext {
 export type QueryKeys = readonly (readonly unknown[])[]
 
 /** The query keys each touched resource stales, given the turn's session and project. */
-const resourceKeys = {
+const resourceStales = {
   runs: () => [runKeys.lists(), adminKeys.runs()],
   session: (ctx) => [agentKeys.session(ctx.sessionId)],
   "project-contents": (ctx) => (ctx.projectId ? [projectKeys.contents(ctx.projectId)] : []),
@@ -76,7 +76,7 @@ export function effectKeys(touched: readonly Resource[], ctx: ToolEffectContext)
   const seen = new Set<string>()
   const out: (readonly unknown[])[] = []
   for (const resource of touched) {
-    for (const key of resourceKeys[resource](ctx)) {
+    for (const key of resourceStales[resource](ctx)) {
       const id = JSON.stringify(key)
       if (seen.has(id)) continue
       seen.add(id)
@@ -104,7 +104,7 @@ export function useSessionStudy(sessionId: string | undefined, enabled: boolean)
 }
 
 /** The session list, optionally narrowed by a filter AST (the project facet). */
-export const agentSessionsQuery = (filterQ?: string) =>
+const agentSessionsQuery = (filterQ?: string) =>
   queryOptions({
     queryKey: agentKeys.sessionList(filterQ),
     queryFn: async ({ signal }) =>
@@ -484,7 +484,7 @@ export function useCancelAgentSession(sessionId: string) {
 /**
  * Fold the stream's `session` frame into the session lists without a refetch.
  */
-export function applySessionTitle(qc: QueryClient, sessionId: string, sessionTitle: string): void {
+function applySessionTitle(qc: QueryClient, sessionId: string, sessionTitle: string): void {
   if (!sessionTitle) return
   qc.setQueriesData<AgentSessionSummary[]>({ queryKey: agentKeys.sessions() }, (old) =>
     old?.map((s) => (s.id === sessionId ? { ...s, name: sessionTitle } : s)),
@@ -495,7 +495,7 @@ export function applySessionTitle(qc: QueryClient, sessionId: string, sessionTit
  * Fold the turn stream's `project` frame into the caches directly, so the project row and
  * lists (the sidebar switcher and the projects page read the latter) update without a refetch.
  */
-export function applyProjectName(qc: QueryClient, projectId: string, projectName: string): void {
+function applyProjectName(qc: QueryClient, projectId: string, projectName: string): void {
   if (!projectName || !projectId) return
   qc.setQueryData<ProjectResponse>(projectKeys.detail(projectId), (old) =>
     old ? { ...old, name: projectName, name_is_default: false } : old,

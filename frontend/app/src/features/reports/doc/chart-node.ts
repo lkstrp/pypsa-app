@@ -89,7 +89,7 @@ export function chartLineAttrs(attrs: Record<string, unknown>): Record<string, s
 const PASTE_CHART = /^::chart\{.*\}$/
 
 /** Block tokenizer for `::chart{...}` lines; every other `::name` line is the opaque block's. */
-export const chartTokenizer: MarkdownTokenizer = {
+const chartTokenizer: MarkdownTokenizer = {
   name: CHART_NAME,
   level: "block",
 

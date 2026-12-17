@@ -19,7 +19,7 @@ export const authKeys = {
   me: () => ["auth", "me"],
 }
 
-export const versionQuery = () =>
+const versionQuery = () =>
   queryOptions({
     queryKey: authKeys.version(),
     queryFn: async () => unwrap(await api.GET("/api/v1/version/")),
@@ -35,7 +35,7 @@ export function useVersion(opts?: ReadOptions) {
  * (signed out) or 403 (the account is no longer active); both refusals mean no
  * session, so this is the one read that looks at a status.
  */
-export const meQuery = () =>
+const meQuery = () =>
   queryOptions({
     queryKey: authKeys.me(),
     queryFn: async ({ signal }): Promise<UserResponse | null> => {

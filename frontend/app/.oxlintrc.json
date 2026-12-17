@@ -122,6 +122,116 @@
       }
     },
     {
+      // Layering: lib and workspace sit below features.
+      "files": ["**/lib/**", "**/workspace/**"],
+      "rules": {
+        "eslint/no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": ["@/features/*/**"],
+                "message": "import from the feature barrel @/features/<domain>"
+              },
+              {
+                "group": [
+                  "@/lib/api/client",
+                  "@/lib/api/stream",
+                  "@/lib/api/query-client",
+                  "@/lib/api/queries/*"
+                ],
+                "message": "hooks from @/lib/api/queries, errors from @/lib/api/errors, types from @/lib/api/types"
+              },
+              {
+                "group": ["sonner"],
+                "message": "toast through @/lib/api/queries"
+              },
+              {
+                "group": ["@/features", "@/features/*"],
+                "message": "lib and workspace sit below features"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      // Layering: components sit below features and the workspace.
+      "files": ["**/components/**"],
+      "rules": {
+        "eslint/no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": ["@/features/*/**"],
+                "message": "import from the feature barrel @/features/<domain>"
+              },
+              {
+                "group": [
+                  "@/lib/api/client",
+                  "@/lib/api/stream",
+                  "@/lib/api/query-client",
+                  "@/lib/api/queries/*"
+                ],
+                "message": "hooks from @/lib/api/queries, errors from @/lib/api/errors, types from @/lib/api/types"
+              },
+              {
+                "group": ["sonner"],
+                "message": "toast through @/lib/api/queries"
+              },
+              {
+                "group": ["@/features", "@/features/*"],
+                "message": "components sit below features"
+              },
+              {
+                "group": ["@/workspace", "@/workspace/*"],
+                "message": "components sit below the workspace"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      // The data layer owns the client, the stream, the query client and sonner.
+      "files": ["**/lib/api/**"],
+      "rules": {
+        "eslint/no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": ["@/features", "@/features/*"],
+                "message": "lib and workspace sit below features"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      // The sonner wrapper imports sonner.
+      "files": ["**/components/ui/sonner.tsx"],
+      "rules": {
+        "eslint/no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": ["@/features", "@/features/*"],
+                "message": "components sit below features"
+              },
+              {
+                "group": ["@/workspace", "@/workspace/*"],
+                "message": "components sit below the workspace"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
       "files": ["**/*.test.ts", "**/*.test.tsx"],
       "rules": {
         "typescript/consistent-type-imports": "off",
@@ -132,19 +242,15 @@
       }
     },
     {
-      // The data layer owns the client, the stream, the query client and sonner;
-      // everyone else reaches them through the barrel. src/App.tsx is off in the
-      // override below and so holds the one query-client import. The test harness builds its
-      // client from the same options, so it is the one other file off.
-      "files": ["src/lib/api/**", "src/components/ui/sonner.tsx", "src/test/query-harness.tsx"],
+      // Test fixtures and the gallery tooling may reach into feature internals.
+      "files": ["src/test/fixtures/**", "tools/**"],
       "rules": {
         "eslint/no-restricted-imports": "off"
       }
     },
     {
-      // The layer types read the charts style modules directly: the charts barrel pulls in the
-      // compilers, which the layers must not depend on (src/test/structure/layers.test.ts).
-      "files": ["src/features/map/layers/**"],
+      // The test harness builds its query client from the same options as App.tsx.
+      "files": ["src/test/query-harness.tsx"],
       "rules": {
         "eslint/no-restricted-imports": "off"
       }
@@ -159,6 +265,7 @@
     },
     {
       // no-restricted-imports also flags the dynamic import() calls these files use to lazy-load feature code for code-splitting.
+      // workspace/kinds.ts is the one registry edge below features (dynamic feature `kind` imports, mirrored by isRegistryEdge in layers.test.ts).
       "files": [
         "src/App.tsx",
         "src/shell/AppDialogs.tsx",

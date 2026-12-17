@@ -4,7 +4,7 @@
  * when nothing would be lost, raise a confirm when something would.
  */
 import { beforeEach, describe, expect, it } from "vitest"
-import { useDialogStore } from "@/stores/dialogs"
+import { useDialogStore } from "@/lib/stores/dialogs"
 import { clearDirty, markDirty, isDirtyKey, removeProject } from "./close"
 import type { TabDescriptor } from "./kinds"
 import { refKey } from "./layout/model"

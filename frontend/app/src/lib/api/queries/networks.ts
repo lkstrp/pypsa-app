@@ -70,7 +70,7 @@ export const networkKeys = {
 /** How often the listing refetches while any network is still converting. */
 const CONVERTING_POLL_MS = 2000
 
-export const projectNetworksQuery = (projectId: string | undefined) =>
+const projectNetworksQuery = (projectId: string | undefined) =>
   queryOptions({
     queryKey: networkKeys.list(projectId),
     queryFn: async ({ signal }): Promise<ProjectNetworkListResponse> =>
@@ -336,16 +336,6 @@ export const mapSnapshotsQuery = (
     enabled: !!projectId && !!path,
     staleTime: Infinity,
   })
-
-export function useMapSnapshots(
-  projectId: string | undefined,
-  path: string | undefined,
-  opts?: ReadOptions,
-) {
-  const { ready, version } = useRecordVersion(projectId, path, opts)
-  const query = mapSnapshotsQuery(projectId, path, version)
-  return useQuery({ ...query, ...gated(query, opts, ready) })
-}
 
 type ValuesQuery = NonNullable<
   paths["/api/v1/projects/{project_id}/networks/map/values"]["get"]["parameters"]["query"]

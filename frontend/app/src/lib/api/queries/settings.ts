@@ -33,7 +33,7 @@ export function useTestAgentConnection() {
  * refresh, so the first settings-page open and the refresh button
  * fetch the endpoint and bootstrap an empty table; plain reads never do.
  */
-export const agentModelsQuery = () =>
+const agentModelsQuery = () =>
   queryOptions({
     queryKey: settingsKeys.agentModels(),
     queryFn: async ({ signal }) =>
@@ -65,7 +65,7 @@ export function useUpdateAgentModel() {
 }
 
 /** Every instance setting in scope, with its categories in schema order. */
-export const instanceSettingsQuery = () =>
+const instanceSettingsQuery = () =>
   queryOptions({
     queryKey: settingsKeys.instance(),
     queryFn: async ({ signal }) =>

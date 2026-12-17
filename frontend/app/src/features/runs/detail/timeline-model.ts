@@ -185,9 +185,9 @@ export function assignLanes(
 
 /** Height (px) of one lane, one per parallel job, the same in every row. */
 export const LANE_PX = 8
-export const MIN_ROW_PX = 24
+const MIN_ROW_PX = 24
 /** Vertical padding (px) of a row, split above and below its lanes. */
-export const ROW_PAD_PX = 8
+const ROW_PAD_PX = 8
 
 export interface RowLayout {
   top: number

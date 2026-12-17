@@ -1,11 +1,9 @@
 import { createElement, lazy } from "react"
 import { FileText, Plus, Trash2 } from "lucide-react"
-import type { ProjectContentsResponse } from "@/lib/api/types"
+import type { ProjectReportRef } from "@/lib/api/types"
 import { createProjectReport, useProjectContents, useReport } from "@/lib/api/queries"
-import { showDialog } from "@/stores/dialogs"
+import { showDialog } from "@/lib/stores/dialogs"
 import type { RowMenuItem, TabKind } from "@/workspace"
-
-type ReportRef = ProjectContentsResponse["reports"][number]
 
 export type ReportDescriptor = { kind: "report"; reportId: string; projectId: string }
 
@@ -92,4 +90,4 @@ export const REPORT_KIND = {
           ]
         : [],
   },
-} as const satisfies TabKind<ReportDescriptor, string, ReportRef>
+} as const satisfies TabKind<ReportDescriptor, string, ProjectReportRef>

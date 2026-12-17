@@ -11,12 +11,12 @@ import {
   type FetchStub,
 } from "@/test/query-harness"
 import { useMapDocStore } from "./doc"
-import { layerSpecOf } from "./layer-fixture"
+import { layerSpecOf } from "@/test/fixtures/map/layer-fixture"
 import { useMapUiStore } from "./ui"
 import LayersView from "./LayersView"
-import { InMapTab, activeLayer, seedMapTab } from "./tab-fixture"
+import { InMapTab, activeLayer, seedMapTab } from "@/test/fixtures/map/tab-fixture"
 
-const modules = import.meta.glob<ChartRenderResponse>("@/features/charts/gallery/fixtures/*.json", {
+const modules = import.meta.glob<ChartRenderResponse>("@gallery-fixtures/*.json", {
   eager: true,
   import: "default",
 })

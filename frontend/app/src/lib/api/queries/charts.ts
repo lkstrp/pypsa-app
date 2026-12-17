@@ -30,7 +30,7 @@ export const chartKeys = {
 /**
  * One definition rendered against a project's current records; a 404 or 422 is definitive and not retried.
  */
-export const chartRenderQuery = (
+const chartRenderQuery = (
   projectId: string | undefined,
   definition: ChartDefinition | null,
   version?: string,

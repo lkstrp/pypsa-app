@@ -13,7 +13,7 @@ import type { RunJob, WorkdirEntry } from "@/lib/api/types"
 
 export type FileKind = "network" | "grid" | "geometry" | "table" | "figure" | "log" | "other"
 /** `gone`: the server no longer keeps the run's version of the files, only the current ones. */
-export type CardState = "ready" | "not_produced" | "pending" | "missing" | "gone"
+type CardState = "ready" | "not_produced" | "pending" | "missing" | "gone"
 
 export interface DataFile {
   path: string
@@ -59,8 +59,6 @@ const KIND_LABEL: Record<FileKind, string> = {
   log: "Log",
   other: "File",
 }
-
-export const kindLabel = (kind: FileKind) => KIND_LABEL[kind]
 
 function stateOf(
   entry: WorkdirEntry | undefined,

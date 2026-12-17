@@ -2,8 +2,8 @@ import { Link } from "react-router"
 import { buttonVariants } from "@/components/ui/button-variants"
 import { cn } from "@/lib/utils"
 import { modelsTarget } from "@/lib/model-names"
-import { useAuth } from "@/stores/auth"
-import { openSettings } from "@/stores/dialogs"
+import { useAuth } from "@/lib/stores/auth"
+import { openSettings } from "@/lib/stores/dialogs"
 
 /**
  * Points a user who may change the model settings at them, else tells them

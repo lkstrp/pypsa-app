@@ -8,19 +8,18 @@ import type {
   ScatterSeriesOption,
   SeriesOption,
 } from "echarts"
-import type { Colormap } from "@/components/map"
+import type { GeoJson } from "@/components/map"
 import type { Schemas } from "@/lib/api/types"
 import type { ChartTheme, MapTokens } from "@/lib/registry/chart-tokens"
-import type { GeoJson } from "../basemaps"
-import { formatQuantity } from "../format"
-import { geoScale, type Bbox, type BandPiece, type ScaleLegend } from "../geo-style"
+import { formatQuantity, type Colormap } from "@/lib/chart-style"
+import { geoScale, type Bbox, type BandPiece, type ScaleLegend } from "@/lib/chart-style"
 import { quantityLabel } from "./labels"
 import { CHART_FONT, FONT, landStyle, textStyle } from "./theme"
 import type { Compiled } from "./types"
 
-export const INSET = 8
+const INSET = 8
 /** Room under the plot for the value scale. */
-export const SCALE_PX = 40
+const SCALE_PX = 40
 const BAR_PX = 140
 const BAR_GAP_PX = 10
 const PIECE_PX = 10

@@ -8,7 +8,7 @@ import { PasswordField, PasswordInput } from "@/components/password-input"
 import { isValidPassword } from "@/components/password-rule"
 import { useChangePassword } from "@/lib/api/queries"
 import { humanize } from "@/lib/format"
-import { useAuth } from "@/stores/auth"
+import { useAuth } from "@/lib/stores/auth"
 import { useThemeStore, type Theme } from "@/lib/theme"
 
 export function GeneralSection() {

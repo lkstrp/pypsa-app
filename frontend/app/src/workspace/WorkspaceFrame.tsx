@@ -7,7 +7,7 @@ import {
   type Layout,
 } from "@/components/ui/resizable"
 import { Spinner } from "@/components/ui/spinner"
-import { useIsMobile } from "@/hooks/use-mobile"
+import { useIsMobile } from "@/lib/hooks/use-mobile"
 import { useLayoutStore } from "./layout/store"
 import { TabWatchers } from "./TabWatchers"
 import { useChatShowing } from "./use-chat-showing"

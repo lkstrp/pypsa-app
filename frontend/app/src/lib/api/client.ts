@@ -5,7 +5,7 @@ import { ApiError } from "./errors"
 import type { paths } from "./schema"
 
 /** Send an expired session to the login page, back to where it was. */
-export function redirectOnUnauthorized(response: Response, url: string) {
+function redirectOnUnauthorized(response: Response, url: string) {
   if (
     response.status === 401 &&
     !url.includes("/auth/") &&

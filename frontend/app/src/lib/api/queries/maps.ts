@@ -7,7 +7,7 @@ import {
   type QueryClient,
 } from "@tanstack/react-query"
 import { api, unwrap, unwrapSchema, unwrapVoid } from "../client"
-import type { LayerInstance } from "@/features/map/layers/contract"
+import type { LayerInstance } from "@/lib/map-layer"
 import type { MapLayerRender, MapLayerSpec, MapResponse, MapSpec } from "../types"
 import { gated, showApiError, toast, type ReadOptions } from "./shared"
 
@@ -54,7 +54,7 @@ export const mapLayerQuery = (
       ),
   })
 
-export const mapsQuery = (projectId: string | undefined) =>
+const mapsQuery = (projectId: string | undefined) =>
   queryOptions({
     queryKey: mapKeys.list(projectId),
     queryFn: async ({ signal }) =>
@@ -73,7 +73,7 @@ export function useMaps(projectId: string | undefined, opts?: ReadOptions) {
   return useQuery({ ...query, ...gated(query, opts) })
 }
 
-export const mapQuery = (id: string | undefined) =>
+const mapQuery = (id: string | undefined) =>
   queryOptions({
     queryKey: mapKeys.detail(id),
     queryFn: async ({ signal }) =>
@@ -92,7 +92,7 @@ export function useMap(id: string | undefined, opts?: ReadOptions) {
   return useQuery({ ...query, ...gated(query, opts) })
 }
 
-export const mapSourcesQuery = (projectId: string | undefined) =>
+const mapSourcesQuery = (projectId: string | undefined) =>
   queryOptions({
     queryKey: mapKeys.sources(projectId),
     queryFn: async ({ signal }) =>
@@ -160,14 +160,6 @@ export async function duplicateMap(qc: QueryClient, id: string): Promise<MapResp
   qc.invalidateQueries({ queryKey: mapKeys.lists() })
   toast.success("Map duplicated")
   return map
-}
-
-export function useDuplicateMap() {
-  const qc = useQueryClient()
-  return useMutation({
-    mutationFn: (id: string) => duplicateMap(qc, id),
-    onError: showApiError,
-  })
 }
 
 export function useDeleteMap() {

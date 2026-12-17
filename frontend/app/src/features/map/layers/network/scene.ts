@@ -1,6 +1,15 @@
 /** The layer stage's scene half, the only place a carrier's CSS colour is parsed. */
 
 import {
+  themeForeground,
+  type Bounds,
+  type LngLat,
+  type Scene,
+  type SceneLine,
+  type ScenePoint,
+  type SceneWedge,
+} from "@/components/map"
+import {
   branchWidth,
   colorScale,
   MAX_ARROW_PX,
@@ -8,17 +17,10 @@ import {
   MAX_WIDTH_PX,
   maxVisibleTotal,
   radiusFor,
-  themeForeground,
-  type Bounds,
   type ColorScale,
   type Colormap,
-  type LngLat,
   type Rgb,
-  type Scene,
-  type SceneLine,
-  type ScenePoint,
-  type SceneWedge,
-} from "@/components/map"
+} from "@/lib/chart-style"
 import type { MapGeoResponse } from "@/lib/api/types"
 import { parseColor } from "@/lib/registry/colour"
 import type { Channel, ChannelResolution } from "./model"
