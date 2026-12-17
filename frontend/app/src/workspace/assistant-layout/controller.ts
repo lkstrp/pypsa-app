@@ -79,9 +79,10 @@ function attempt(projectId: string, entry: PendingEntry, ignoreInUse: boolean): 
   if (first === "held" || first === "inactive") return first
   record(entry.sessionId, entry.key)
   clearPending(projectId)
-  // A view transition runs its change later, so build on the stage as it is by then.
+  // A view transition runs its change later, so decide on the stage and prefs as they are by then.
   animated(() => {
-    const now = compute(projectId, entry, true)
+    if (!ignoreInUse && !useAssistantPrefs.getState().arrange) return
+    const now = compute(projectId, entry, ignoreInUse)
     if (typeof now === "object") useLayoutStore.getState().applyAssistant(now.layout)
   })
   return "applied"
