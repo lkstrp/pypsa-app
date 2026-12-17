@@ -79,16 +79,6 @@ class CacheService:
         )
         return True
 
-    def _clear_by_pattern(self, pattern: str) -> int:
-        """Delete all keys matching a pattern and return the count."""
-        deleted = 0
-        for key in self.redis_client.scan_iter(match=pattern):
-            self.redis_client.delete(key)
-            deleted += 1
-        if deleted > 0:
-            logger.info("Cleared %d cache entries matching '%s'", deleted, pattern)
-        return deleted
-
     def clear_all_cache(self) -> int:
         """Clear cached data, except zip manifests that live links still redeem."""
         deleted = 0
