@@ -270,7 +270,7 @@ export function clampX(x: number, floatingWidth: number, viewportWidth: number):
 
 /** Keeps the `@` popup on screen when `@` is typed mid-line on a narrow viewport: `flip`
  *  only picks the vertical side, and this runs after it. */
-export const clampToViewport: FloatingUiMiddleware = {
+const clampToViewport: FloatingUiMiddleware = {
   name: "clampToViewport",
   fn: ({ x, rects }) => ({
     x: clampX(x, rects.floating.width, document.documentElement.clientWidth),

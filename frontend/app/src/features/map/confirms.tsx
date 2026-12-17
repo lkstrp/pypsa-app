@@ -1,6 +1,6 @@
 import { ConfirmDialog } from "@/components/ConfirmDialog"
 import { useDeleteMap } from "@/lib/api/queries"
-import type { DialogRequest } from "@/stores/dialogs"
+import type { DialogRequest } from "@/lib/stores/dialogs"
 import { discardDraft } from "./doc"
 import { useLayoutStore } from "@/workspace"
 import { listPanes } from "@/workspace/layout/model"

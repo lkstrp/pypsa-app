@@ -263,16 +263,15 @@ async def cancel_session_run_action(
     """Cancel a run this session dispatched, a 403 for any other run.
 
     A run a worker holds only gets the cancel flag and answers ``cancelling``.
-    A cancel that settles the row stops the backend job and sends the callback inline.
+    A cancel that settles the row sends the callback inline, the ``stop`` job it
+    enqueued stops the backend job.
     """
     require(access, ProjectRole.EDITOR)
     run = get_project_run(db, access.project, run_id)
     outcome = control.cancel_session_run(db, access, run, session.id)
     if outcome is not None:
-        if outcome.settled:
-            await control.stop_job(run.id)
-            if outcome.callback is not None:
-                await send_async(outcome.callback)
+        if outcome.settled and outcome.callback is not None:
+            await send_async(outcome.callback)
         message = (
             "Agent run cancelled"
             if outcome.settled

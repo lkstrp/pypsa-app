@@ -17,7 +17,7 @@ import {
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { useLogout } from "@/lib/api/queries"
 import { useThemeStore, type Theme } from "@/lib/theme"
-import { useAuth } from "@/stores/auth"
+import { useAuth } from "@/lib/stores/auth"
 
 const THEMES = [
   { value: "light", label: "Light", icon: Sun },

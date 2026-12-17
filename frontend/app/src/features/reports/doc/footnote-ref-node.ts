@@ -3,11 +3,11 @@ import { Node } from "@tiptap/core"
 import type { MarkdownToken, MarkdownTokenizer } from "@tiptap/core"
 import { deleteAtomBefore } from "./entity-ref-node"
 
-export const FOOTNOTE_REF_NAME = "footnoteRef"
+const FOOTNOTE_REF_NAME = "footnoteRef"
 
 const FOOTNOTE_REF = /^\[\^([^\]\s]+)\]/
 
-export const footnoteRefTokenizer: MarkdownTokenizer = {
+const footnoteRefTokenizer: MarkdownTokenizer = {
   name: FOOTNOTE_REF_NAME,
   level: "inline",
 

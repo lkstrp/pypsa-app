@@ -1,14 +1,9 @@
 /** The capacity-map layer type: one network's capacity as a pie per bus. */
 import { z } from "zod"
-import type { Rgb, ScenePoint } from "@/components/map"
-import {
-  formatLonLat,
-  pieBbox,
-  pieRadius,
-  visibleUnit,
-  type GeoPayload,
-} from "@/features/charts/geo-style"
-import { chartPalette, type ChartPalette } from "@/features/charts/palette"
+import type { ScenePoint } from "@/components/map"
+import { formatLonLat, visibleUnit, type GeoPayload, type Rgb } from "@/lib/chart-style"
+import { encodeCapacityMap } from "@/lib/geo-core"
+import { chartPalette, type ChartPalette } from "@/lib/chart-style"
 import { parseColor } from "@/lib/registry/colour"
 import { layerLoad } from "./chart-query"
 import { CapacityMapControls } from "./controls/CapacityMapControls"
@@ -36,8 +31,7 @@ export type CapacityMapParams = z.output<typeof capacityMapParams>
 function buildCapacityMap(payload: GeoPayload, palette: ChartPalette): BuiltLayer {
   const { data } = payload
   const unit = visibleUnit(payload.unit)
-  const totals = data.pies.map((pie) => pie.slices.reduce((sum, slice) => sum + slice.value, 0))
-  const largest = Math.max(...totals)
+  const { totals, radii, carriers, bbox } = encodeCapacityMap(data.pies)
   const rgb = (color: string): Rgb => parseColor(color) ?? WHITE
   const surface = rgb(palette.theme.surface)
   const item = (carrier: string): LegendItem => ({
@@ -47,7 +41,7 @@ function buildCapacityMap(payload: GeoPayload, palette: ChartPalette): BuiltLaye
   const points: ScenePoint[] = data.pies.map((pie, i) => ({
     id: pie.bus,
     position: [pie.lon, pie.lat],
-    radiusPx: pieRadius(totals[i]!, largest),
+    radiusPx: radii[i]!,
     fill: surface,
     wedges: pie.slices.map((slice) => ({
       value: slice.value,
@@ -56,8 +50,7 @@ function buildCapacityMap(payload: GeoPayload, palette: ChartPalette): BuiltLaye
     alpha: 1,
     ring: false,
   }))
-  const carriers = [...new Set(data.pies.flatMap((pie) => pie.slices.map((s) => s.carrier)))]
-  const [west, south, east, north] = pieBbox(data.pies)
+  const [west, south, east, north] = bbox
   return {
     scene: { ...emptyScene(), points },
     bounds: { west, south, east, north },

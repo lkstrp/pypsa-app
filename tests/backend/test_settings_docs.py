@@ -114,6 +114,7 @@ def test_generated_output_carries_the_worker_section() -> None:
         "PYPSA_APP_RUNS_WORKER_RUNS",
         "PYPSA_APP_RUNS_WORKER_TASKS",
         "PYPSA_APP_RUNS_WORKER_TURNS",
+        "PYPSA_APP_RUNS_WORKER_IO",
     ):
         assert f"{key}=" in env_text
         assert f"`{key}`" in docs_text

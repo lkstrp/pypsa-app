@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
 import type { Schemas } from "@/lib/api/types"
 import { seriesGroups, xLabels } from "../compilers/series"
-import { tableFixture } from "../compilers/test-fixtures"
+import { tableFixture } from "@/test/fixtures/charts/test-fixtures"
 import type { ChartPayload, TablePayload } from "../compilers/types"
 import { orderPayload } from "./order"
 

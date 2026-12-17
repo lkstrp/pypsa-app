@@ -476,6 +476,7 @@ class Settings(BaseSettings):
             "run": self.runs.worker_runs,
             "task": self.runs.worker_tasks,
             "turn": self.runs.worker_turns,
+            "io": self.runs.worker_io,
         }
 
     # Cross-domain validators, the renamed env names and the mode matrix first

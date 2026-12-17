@@ -1,5 +1,5 @@
 """Every gallery case renders to its committed payload fixture, the input of the
-frontend gallery (`frontend/app/src/features/charts/gallery/fixtures/`).
+frontend gallery (`frontend/app/tools/chart-gallery/fixtures/`).
 
 A diff against the committed file fails; `UPDATE_GALLERY=1` rewrites it, which
 `make chart-gallery` sets.
@@ -46,8 +46,7 @@ if TYPE_CHECKING:
     from tests.recordstats.fixtures import Fixture, FixtureStore
 
 FIXTURES = (
-    Path(__file__).resolve().parents[4]
-    / "frontend/app/src/features/charts/gallery/fixtures"
+    Path(__file__).resolve().parents[4] / "frontend/app/tools/chart-gallery/fixtures"
 )
 UPDATE_HINT = (
     "run UPDATE_GALLERY=1 uv run pytest tests/backend/services/charts/test_gallery.py "

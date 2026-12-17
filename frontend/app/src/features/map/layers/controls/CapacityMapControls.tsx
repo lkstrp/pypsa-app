@@ -9,7 +9,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
-import type { GeoPayload } from "@/features/charts/geo-style"
+import type { GeoPayload } from "@/lib/chart-style"
 import { capacityMapParams, type CapacityMapParams } from "../capacity-map"
 import { Field, Section } from "./parts"
 import { writeParams } from "./params"

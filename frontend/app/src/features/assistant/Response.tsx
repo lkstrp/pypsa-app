@@ -5,9 +5,9 @@ import { defaultRemarkPlugins, Streamdown, type ExtraProps } from "streamdown"
 import { visit } from "unist-util-visit"
 import { fileImageSrc } from "@/lib/api/project-files"
 import { cn } from "@/lib/utils"
-import { ReferenceChip } from "@/components/references/ReferenceChip"
-import { isRefKind } from "@/components/references/kinds"
-import { remarkEntityRefs } from "@/components/references/remark-entity-refs"
+import { ReferenceChip } from "@/workspace/references/ReferenceChip"
+import { isRefKind } from "@/workspace/references/kinds"
+import { remarkEntityRefs } from "@/workspace/references/remark-entity-refs"
 import { ChatProjectContext } from "./chat-project"
 
 // Shiki lives behind streamdown's code plugin since v2. Its default pair is

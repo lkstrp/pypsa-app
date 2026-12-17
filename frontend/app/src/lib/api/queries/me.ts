@@ -21,7 +21,7 @@ export function useMeWallet(opts?: ReadOptions) {
 }
 
 /** One calendar month (`YYYY-MM`, UTC); null reads the current month. */
-export const meUsageQuery = (month: string | null) =>
+const meUsageQuery = (month: string | null) =>
   queryOptions({
     queryKey: meKeys.usage(month),
     queryFn: async ({ signal }): Promise<MeUsageResponse> =>

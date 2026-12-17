@@ -11,7 +11,7 @@ import {
   useMap,
   useMaps,
 } from "@/lib/api/queries"
-import { showDialog } from "@/stores/dialogs"
+import { showDialog } from "@/lib/stores/dialogs"
 import type { ExplorerCtx, RowMenuItem, TabKind } from "@/workspace"
 import { hasDraft, renameDraft, useMapDoc, useMapDocStore } from "./doc"
 import { MAP_TAB_FIELDS, MAP_TAB_SCRATCH } from "./fields"

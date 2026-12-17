@@ -1,0 +1,22 @@
+# Allowlist for the console image, which builds from the repo root.
+*
+!tools/console/
+!frontend/app/src/components/ui/
+!frontend/app/src/tokens.css
+
+tools/console/results/
+tools/console/.venv/
+**/node_modules
+tools/console/console/static/
+tools/console/frontend/coverage/
+**/__pycache__/
+**/*.pyc
+**/.mypy_cache/
+**/.ruff_cache/
+**/.pytest_cache/
+**/*.egg-info/
+**/*.tsbuildinfo
+# Local data dir.
+tools/console/.console/
+tools/console/data/
+tools/console/tests/

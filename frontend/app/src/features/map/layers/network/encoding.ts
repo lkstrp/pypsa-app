@@ -1,5 +1,5 @@
 /** The encoding a network layer's params resolve to against the source catalog. */
-import { parseColormap, type Colormap } from "@/components/map"
+import { parseColormap, type Colormap } from "@/lib/chart-style"
 import type { MapSourcesResponse } from "@/lib/api/types"
 import {
   anyTimeVarying,

@@ -276,13 +276,34 @@ def test_local_mode_ignores_the_verification_guard() -> None:
 
 def test_worker_defaults() -> None:
     s = Settings()
-    assert s.worker_kind_set == {"run", "task", "turn"}
-    assert s.worker_caps == {"run": 2, "task": 2, "turn": 4}
+    assert s.worker_kind_set == {"run", "task", "turn", "io"}
+    assert s.worker_caps == {"run": 2, "task": 2, "turn": 4, "io": 8}
 
 
 def test_worker_kinds_parse_a_subset() -> None:
-    s = Settings(runs={"worker_kinds": " task "})
-    assert s.worker_kind_set == {"task"}
+    s = Settings(runs={"worker_kinds": " task , io "})
+    assert s.worker_kind_set == {"task", "io"}
+
+
+@pytest.mark.parametrize("kinds", ["run", "task", "run,task,turn"])
+def test_worker_kinds_with_backend_access_must_include_io(kinds: str) -> None:
+    with pytest.raises(ValidationError, match=r"PYPSA_APP_RUNS_WORKER_KINDS.*io"):
+        Settings(runs={"worker_kinds": kinds})
+
+
+def test_worker_io_zero_is_rejected_with_backend_access() -> None:
+    with pytest.raises(ValidationError, match="PYPSA_APP_RUNS_WORKER_IO"):
+        Settings(runs={"worker_io": 0})
+
+
+def test_worker_io_zero_is_accepted_on_a_turns_only_worker() -> None:
+    s = Settings(runs={"worker_kinds": "turn,io", "worker_io": 0})
+    assert s.worker_caps["io"] == 0
+
+
+def test_turns_only_worker_needs_no_io() -> None:
+    s = Settings(runs={"worker_kinds": "turn"})
+    assert s.worker_kind_set == {"turn"}
 
 
 @pytest.mark.parametrize("kinds", ["bogus", "run,bogus", "", "settle", "delivery"])
@@ -293,7 +314,7 @@ def test_worker_kinds_reject_unknown_or_empty(kinds: str) -> None:
 
 def test_worker_runs_zero_is_accepted() -> None:
     s = Settings(runs={"worker_runs": 0})
-    assert s.worker_caps == {"run": 0, "task": 2, "turn": 4}
+    assert s.worker_caps == {"run": 0, "task": 2, "turn": 4, "io": 8}
 
 
 def test_worker_caps_reject_negative_and_non_integer() -> None:
@@ -438,14 +459,14 @@ def test_oidc_fields_are_server_only() -> None:
 
 
 def test_worker_kinds_accept_the_in_loop_kinds() -> None:
-    s = Settings(runs={"worker_kinds": "turn,task", "worker_turns": 0})
-    assert s.worker_kind_set == {"turn", "task"}
+    s = Settings(runs={"worker_kinds": "turn,task,io", "worker_turns": 0})
+    assert s.worker_kind_set == {"turn", "task", "io"}
     assert s.worker_caps["turn"] == 0
 
 
 def test_worker_kinds_reject_the_retired_cell_run_kind() -> None:
     with pytest.raises(ValidationError):
-        Settings(runs={"worker_kinds": "run,cell_run"})
+        Settings(runs={"worker_kinds": "run,cell_run,io"})
 
 
 @pytest.mark.parametrize(

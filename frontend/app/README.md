@@ -8,7 +8,7 @@ API container serves it. `npm run dev` serves the app with hot reload during dev
 npm run build   # tsc -b && vitest run && vite build
 npm test        # vitest only
 npm run format  # oxfmt
-npm run lint    # oxlint, incl. @shadcn/lint and design/banned-classes
+npm run lint    # oxlint, incl. @shadcn/lint and design/banned-classes, then knip (unused files and exports)
 ```
 
 Regenerate `src/lib/api/schema.d.ts` with `make api-types` from the repo root, enforced by
@@ -65,7 +65,7 @@ explain most of the shell.
 | `src/shell/` | App chrome: `RootLayout`, rail, title bar, flyouts, project switcher, command bar, On stage, dialog host, shell store |
 | `src/components/` (root) | Widgets shared across features — list controls and rows, confirm dialog, error boundary |
 | `src/features/<domain>/` | One domain each: its pages, its panels, its dialogs |
-| `src/stores/` | Zustand stores and the hooks that read them. `auth.ts` is the session and capability source of truth |
+| `src/lib/stores/` | Zustand stores and the hooks that read them. `auth.ts` is the session and capability source of truth |
 | `src/lib/` (root) | Leaf utilities — formatting, keys, small hooks. Imports nothing from the app |
 | `src/lib/api/` | `client.ts` is the HTTP boundary, `queries/` the cached reads and writes (barrel `index.ts`, one file per domain, each `lib/api/queries/<domain>.ts` exports its own key factory, `shared.ts`) |
 | `src/lib/registry/` | Static PyPSA knowledge: component specs, carrier colours |
@@ -108,7 +108,7 @@ saved first.
 
 - Every backend call that wants caching goes through `lib/api/queries/`; its barrel's header names
   the few deliberate exceptions.
-- `lib/` root and `lib/registry/` are leaves: they import nothing from `stores/` or `features/`.
+- `lib/` root and `lib/registry/` are leaves: they import nothing from `lib/stores/` or `features/`.
   `lib/api/` is the one exception and it is deliberate — it is an orchestration layer, so a delete
   can close the tab that pointed at the deleted thing and a background task can report progress.
 - `lib/api/schema.d.ts` is generated from the backend's OpenAPI document. Never edit it, and
@@ -118,7 +118,7 @@ saved first.
 - Cross-feature dialogs are requested through `stores/dialogs.ts` and hosted once in
   `shell/AppDialogs.tsx`, so a feature never imports another feature's dialog.
 - Imports go downward only, checked by `src/test/structure/layers.test.ts`: `lib`/`hooks` < `components`
-  root, `ui`, `chart` < `components/map` and `stores` < `workspace` < `components/references` < `features` < `shell` <
+  root, `ui`, `chart` < `components/map` and `stores` < `workspace` (with `workspace/references`) < `features` < `shell` <
   `App`/`main`. Deep feature paths (`@/features/<domain>/...`) appear in four files only: `App.tsx`,
   `shell/AppDialogs.tsx`, `workspace/kinds.ts` and `features/networks/sections.tsx`. `workspace/kinds.ts` is the one upward
   edge, to `features/<kind>/kind.ts`.

@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest"
 import "../kinds"
-import { useDialogStore } from "@/stores/dialogs"
+import { useDialogStore } from "@/lib/stores/dialogs"
 import { markDirty } from "../close"
 import { isInUse, markInteraction } from "../stage/in-use"
 import { PANE_TAB_CAP, reconcile, replayAdds, trimAssistantTabs, type Desired } from "./assistant"

@@ -1,6 +1,6 @@
 import { useRef } from "react"
 import { useQueries } from "@tanstack/react-query"
-import { fileStateText } from "@/features/charts/fileState"
+import { fileStateText } from "@/lib/chart-style"
 import { fileState } from "@/lib/api/queries"
 import { POLL_MS, READY_REFETCH_MS } from "./chart-query"
 import type {

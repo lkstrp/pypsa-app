@@ -4,7 +4,8 @@ The run settles terminal all the same, so no monitor watches the job any more. E
 attempt asks the backend to cancel again and meters the usage so far, then enforces
 the user's wallet as a monitor's metering tick does. An unconfirmed cancel exits
 failed and the worker retries after its backoff, until the backend confirms the stop
-or knows no such job, when a recorded final sample closes the job.
+or knows no such job, when a recorded final sample closes the job. A gone run, project
+or backend, or an inactive backend, closes the job unstopped.
 """
 
 from __future__ import annotations
@@ -79,6 +80,13 @@ def _outcome(run_id: uuid.UUID) -> int:
         with new_session() as db:
             run = db.get(Run, run_id)
             if run is None:
+                return _close(run_id)
+            if run.backend is not None and not run.backend.is_active:
+                # An inactive backend refuses every retry, so the job would never close.
+                logger.warning(
+                    "The run's backend is inactive, its job is left unstopped",
+                    extra={"run_id": str(run_id)},
+                )
                 return _close(run_id)
             spec = _spec_from(run)
         stopped = asyncio.run(_attempt(spec))

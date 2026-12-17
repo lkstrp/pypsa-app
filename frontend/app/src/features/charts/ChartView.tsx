@@ -8,12 +8,12 @@ import { fileState, useChartRender } from "@/lib/api/queries"
 import type { DoorErrorBody } from "@/lib/api/queries"
 import { cn } from "@/lib/utils"
 import { useIsDark } from "@/lib/theme"
-import { ensureBasemap } from "./basemaps"
+import { ensureBasemap } from "@/components/map"
 import { ChartNotes } from "./ChartNotes"
 import { compileChart, type Compiled } from "./compilers"
 import { useSlotWidth } from "./slot-size"
-import { fileStateText } from "./fileState"
-import { chartPalette } from "./palette"
+import { fileStateText } from "@/lib/chart-style"
+import { chartPalette } from "@/lib/chart-style"
 
 /** The slot's height while nothing has been compiled yet. */
 const PENDING_HEIGHT = 360

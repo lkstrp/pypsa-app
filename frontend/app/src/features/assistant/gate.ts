@@ -2,13 +2,13 @@
  * When the project assistant panel shows its setup gate in place of the chat.
  * Existing chats stay readable, so the gate waits for the chat list to load.
  */
-import type { AgentState, ModelManagement } from "@/stores/auth"
+import type { AgentState, ModelManagement } from "@/lib/stores/auth"
 
 /** The project's chat list, loading or loaded empty or not. A failed load throws to the boundary. */
 export type ChatListState = "pending" | "empty" | "some"
 
 /** The model half of the gate, with `action` the button label or null for no button. */
-export interface ModelGate {
+interface ModelGate {
   title: string
   description: string
   action: string | null

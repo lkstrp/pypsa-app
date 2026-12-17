@@ -2,16 +2,9 @@
 export { MonthNavigator } from "./MonthNavigator"
 export { currentUtcMonth } from "./month"
 export { DailyUsageChart } from "./DailyUsageChart"
-export { dailyUsageOption } from "./daily-option"
-export {
-  METERS,
-  meterColor,
-  meterLabel,
-  formatQuantity,
-  totalsFromDaily,
-  type MeterTotal,
-} from "./meters"
+
+export { METERS, meterLabel, formatQuantity, totalsFromDaily } from "./meters"
 export { UsageLegend } from "./UsageLegend"
-export { balanceTone, BALANCE_TONE_CLASS, type BalanceTone } from "./tone"
+export { balanceTone, BALANCE_TONE_CLASS } from "./tone"
 export { UsageSection } from "./UsageSection"
 export { NoPrices } from "./NoPrices"

@@ -172,14 +172,14 @@ function receive(projectId: string, entry: PendingEntry) {
 }
 
 /** A turn's final layout part, as its message settles. */
-export function receiveLayout(projectId: string, sessionId: string, part: LayoutPart, key: string) {
+function receiveLayout(projectId: string, sessionId: string, part: LayoutPart, key: string) {
   // Every handled key, so a version switch cannot bring back an older version's layout.
   if (handled(sessionId, key)) return
   receive(projectId, { key, sessionId, part })
 }
 
 /** A turn that ended without completing has its layout part marked seen, never applied. */
-export function skipLayout(sessionId: string, key: string) {
+function skipLayout(sessionId: string, key: string) {
   record(sessionId, key)
 }
 

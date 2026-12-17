@@ -58,9 +58,10 @@ JOB_KINDS: tuple[JobKind, ...] = (
     "meter",
 )
 # The lanes an operator names in PYPSA_APP_RUNS_WORKER_KINDS and caps, each job
-# kind counts under one.
-Capacity = Literal["run", "task", "turn"]
-WORKER_KIND_NAMES: tuple[Capacity, ...] = ("run", "task", "turn")
+# kind counts under one. `io` is the lane for short outbound I/O, so a stop does
+# not wait behind long `task` children.
+Capacity = Literal["run", "task", "turn", "io"]
+WORKER_KIND_NAMES: tuple[Capacity, ...] = ("run", "task", "turn", "io")
 
 # Database pool settings (PostgreSQL only)
 DB_POOL_SIZE = 20

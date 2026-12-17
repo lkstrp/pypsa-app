@@ -12,7 +12,7 @@ import {
 } from "@/test/query-harness"
 import { useMapDocStore } from "./doc"
 import LayersView from "./LayersView"
-import { InMapTab, activeLayer, seedMapTab } from "./tab-fixture"
+import { InMapTab, activeLayer, seedMapTab } from "@/test/fixtures/map/tab-fixture"
 import { useMapUiStore } from "./ui"
 
 const SOURCES: MapSources = {

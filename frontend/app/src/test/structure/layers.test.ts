@@ -16,12 +16,11 @@ export function layerOf(path: string): number | null {
   if (p === "App" || p === "main") return 7
   if (under(p, "shell")) return 6
   if (under(p, "features")) return 5
-  if (under(p, "components/references")) return 4
   if (under(p, "workspace")) return 3
-  if (under(p, "components/map") || under(p, "stores")) return 2
+  if (under(p, "components/map") || under(p, "lib/stores")) return 2
   if (under(p, "components/ui") || under(p, "components/chart") || /^components\/[^/]+$/.test(p))
     return 1
-  if (under(p, "lib") || under(p, "hooks")) return 0
+  if (under(p, "lib")) return 0
   return null
 }
 
@@ -139,7 +138,7 @@ const ALLOWED_THROW_OPT_OUT = [
   "features/reports/kind.ts",
   "features/runs/RunStatusGlyph.tsx",
   "features/runs/RunChip.tsx",
-  "components/references/kinds.tsx",
+  "workspace/references/kinds.tsx",
   // Overlays and partial-failure surfaces that render their own inline state beside the working part.
   "features/networks/map/NetworkPreview.tsx",
   "features/charts/ChartView.tsx",
@@ -149,11 +148,11 @@ const ALLOWED_THROW_OPT_OUT = [
   "features/map/LayersView.tsx", // a map that fails to load shows its error in the layer list
   "features/reports/at-items.ts",
   // The session bootstrap decides the app's mode, so it reads the error itself.
-  "stores/auth-provider.tsx",
+  "lib/stores/auth-provider.tsx",
   // Decorative observers: a failed read there must not take the page down.
   "features/assistant/MonitorCard.tsx", // run status on a monitor card
   "shell/ProjectSwitcher.tsx", // the project name on the trigger
-  "components/references/cards.tsx", // source-run and network cards inside a reference
+  "workspace/references/cards.tsx", // source-run and network cards inside a reference
   "features/networks/BoardWatch.tsx", // attention watcher, renders nothing
   "features/inputs/BoardWatch.tsx", // attention watcher, renders nothing
   "features/runs/BoardWatch.tsx", // attention watcher, renders nothing
@@ -204,7 +203,7 @@ export function hookErrorReads(rel: string, text: string, allowed: string[]): st
 
 const TEST_MOCKS = [
   /vi\.mock\(\s*["']@\/lib\/api/,
-  /vi\.mock\(\s*["']@\/stores\/auth/,
+  /vi\.mock\(\s*["']@\/lib\/stores\/auth/,
   /vi\.mock\(\s*["']sonner["']/,
 ]
 
@@ -224,7 +223,8 @@ const valueEdges = edges.filter((e) => !e.typeOnly)
 describe("layerOf", () => {
   it.each([
     ["lib/api/client.ts", 0],
-    ["hooks/use-x.ts", 0],
+    ["lib/hooks/use-x.ts", 0],
+    ["lib/stores/auth.ts", 2],
     ["components/ui/button.tsx", 1],
     ["components/NotFound", 1],
     ["components/use-list-state.ts", 1],
@@ -233,7 +233,7 @@ describe("layerOf", () => {
     ["components/map/scene.ts", 2],
     ["components/map/MapCanvas.tsx", 2],
     ["workspace", 3],
-    ["components/references/X.tsx", 4],
+    ["workspace/references/X.tsx", 3],
     ["components/palette-swatch.tsx", 1],
     ["features/networks", 5],
     ["shell/Rail.tsx", 6],
@@ -248,17 +248,20 @@ describe("layerOf", () => {
 
 describe("parseEdges", () => {
   it("keeps a value re-export after an export type line", () => {
-    const e = parseEdges("lib/a.ts", 'export type Id = number\nexport { b } from "@/stores/x"\n')
+    const e = parseEdges(
+      "lib/a.ts",
+      'export type Id = number\nexport { b } from "@/lib/stores/x"\n',
+    )
     expect(e.map((x) => x.typeOnly)).toEqual([false])
   })
 
   it("keeps a value import after a comment mentioning import type", () => {
-    const e = parseEdges("lib/a.ts", '// import type helpers\nimport { b } from "@/stores/x"\n')
+    const e = parseEdges("lib/a.ts", '// import type helpers\nimport { b } from "@/lib/stores/x"\n')
     expect(e.map((x) => x.typeOnly)).toEqual([false])
   })
 
   it("marks import type as type-only", () => {
-    const e = parseEdges("lib/a.ts", 'import type { B } from "@/stores/x"\n')
+    const e = parseEdges("lib/a.ts", 'import type { B } from "@/lib/stores/x"\n')
     expect(e.map((x) => x.typeOnly)).toEqual([true])
   })
 })
@@ -309,10 +312,9 @@ describe("compilerReaches", () => {
     expect(reach('export { a } from "../charts"\n')).toHaveLength(1)
   })
 
-  it("allows the style, geo-style and format modules", () => {
-    expect(reach('import { a } from "@/features/charts/geo-style"\n')).toEqual([])
-    expect(reach('import { a } from "@/features/charts/format"\n')).toEqual([])
-    expect(reach('import { a } from "../charts/palette"\n')).toEqual([])
+  it("allows the chart-style module", () => {
+    expect(reach('import { a } from "@/lib/chart-style"\n')).toEqual([])
+    expect(reach('import { a } from "../../lib/chart-style"\n')).toEqual([])
   })
 })
 
@@ -348,8 +350,8 @@ describe("frontend layers", () => {
     expect(stale, "debt lines matching no edge").toEqual([])
   })
 
-  it("keeps stores/ to the allowlist plus listed debt", () => {
-    const files = readdirSync(join(SRC, "stores"))
+  it("keeps lib/stores/ to the allowlist plus listed debt", () => {
+    const files = readdirSync(join(SRC, "lib/stores"))
       .filter((f) => /\.tsx?$/.test(f) && !/\.test\./.test(f))
       .map((f) => f.replace(/\.tsx?$/, ""))
     const allowed = new Set([...STORES_ALLOWED, ...Object.keys(STORES_DEBT)])
@@ -469,14 +471,14 @@ describe("data-layer rules", () => {
       expect(
         hookErrorReads("features/x/A.tsx", "const { error } = useQuery(fn)", list),
       ).toHaveLength(1)
-      expect(hookErrorReads("stores/a.tsx", "const { error } = useRun(id)", list)).toEqual([])
+      expect(hookErrorReads("lib/stores/a.tsx", "const { error } = useRun(id)", list)).toEqual([])
     })
 
     it("flags a mock of the data layer, the session or sonner, except in setup", () => {
       // Built from parts so this file does not trip the rule it tests.
       const mock = (mod: string) => `vi.${"mock"}("${mod}", () => ({}))`
       expect(forbiddenMocks("a.test.tsx", mock("@/lib/api/client"))).toHaveLength(1)
-      expect(forbiddenMocks("a.test.tsx", mock("@/stores/auth"))).toHaveLength(1)
+      expect(forbiddenMocks("a.test.tsx", mock("@/lib/stores/auth"))).toHaveLength(1)
       expect(forbiddenMocks("a.test.fixtures.ts", mock("sonner"))).toHaveLength(1)
       expect(forbiddenMocks("test/setup.ts", mock("sonner"))).toEqual([])
     })

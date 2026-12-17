@@ -38,12 +38,12 @@ import { buildScene } from "./scene"
 import { NetworkControls } from "./Controls"
 import { NetworkHover, NetworkInspector, NetworkLegend } from "./views"
 import { branchKeyOf, click, parseBranch, resolvePick, searchHits } from "./selection"
-import { BRANCH_PREFIX, BUS_PREFIX, selectionOf, tablesOf, type NetworkDetail } from "./derive"
+import { BRANCH_PREFIX, BUS_PREFIX, selectionOf, tablesOf, type NetworkLayerDetail } from "./derive"
 
-export { networkParams, type NetworkParams }
+export { type NetworkParams }
 
 /** What `frames` needs to address the network's values endpoints. */
-export interface NetworkQuery {
+interface NetworkQuery {
   projectId: string
   path: string
   /** The record version the geometry was read from, so values never pair with another version's geometry. */
@@ -167,7 +167,7 @@ function build(data: NetworkData, params: NetworkParams, ctx: BuildContext): Bui
     bounds,
     legend: legendOf(legend),
     defaultOpacity: 1,
-    detail: { encoding: enc, glyphs, legend, tables } satisfies NetworkDetail,
+    detail: { encoding: enc, glyphs, legend, tables } satisfies NetworkLayerDetail,
     hover(pick) {
       const hit = resolvePick(pick, glyphs, geo)
       if (!hit) return null

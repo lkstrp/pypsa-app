@@ -5,7 +5,7 @@
 import { screen } from "@testing-library/react"
 import { afterEach, beforeAll, beforeEach, vi } from "vitest"
 import { QueryBoundary } from "@/components/QueryBoundary"
-import { useDialogStore } from "@/stores/dialogs"
+import { useDialogStore } from "@/lib/stores/dialogs"
 import { useActiveSessions } from "@/features/assistant"
 import {
   DEFAULT_FRAME,
@@ -132,7 +132,7 @@ export function routeConfig(id: string, snapshot: Snapshot) {
   else http.route(`/api/v1/runs/${id}/config`, { detail: snapshot.detail }, snapshot.status)
 }
 
-export function routeDeviations(
+function routeDeviations(
   id: string,
   deviations: ConfigDeviationsResponse | { status: number; detail: string },
 ) {

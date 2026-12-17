@@ -20,7 +20,7 @@ import type { ProjectResponse, ReportResponse } from "@/lib/api/types"
 import { useProject } from "@/lib/api/queries"
 import { formatRelative } from "@/lib/format"
 import { canEdit } from "@/lib/roles"
-import { showDialog } from "@/stores/dialogs"
+import { showDialog } from "@/lib/stores/dialogs"
 import { Toc } from "./Toc"
 import { useReportDoc, type ReportDoc, type SaveState } from "./use-report-doc"
 

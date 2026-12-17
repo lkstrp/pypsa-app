@@ -46,4 +46,3 @@ function TaskItem({ className, children }: { className?: string; children: React
 }
 
 export { Task, TaskItem }
-export type { TaskStatus }

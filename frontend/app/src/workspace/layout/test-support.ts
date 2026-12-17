@@ -34,7 +34,7 @@ export function stageKeys(projectId = useLayoutStore.getState().activeProjectId)
 }
 
 /** Write a surface's view state directly, as a stored blob would hold it. */
-export function seedState(desc: TabDescriptor, state: Partial<TabState>) {
+function seedState(desc: TabDescriptor, state: Partial<TabState>) {
   const key = refKey(refOf(desc))
   useLayoutStore.setState((s) => {
     const slice = s.projects[desc.projectId]

@@ -7,7 +7,7 @@
 import { render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { fixture } from "./compilers/test-fixtures"
+import { fixture } from "@/test/fixtures/charts/test-fixtures"
 import { ChartPill, type ChartPillActions } from "./ChartPill"
 
 const setOption = vi.fn()

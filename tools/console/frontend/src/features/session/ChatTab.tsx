@@ -2,6 +2,7 @@
  * The session page's Chat tab, rendering the conversation from `useMessages`
  * through the shared `MessageList`.
  */
+import { ErrorState } from "@/components/states"
 import { useMessages } from "@/lib/api/queries"
 import { MessageList } from "./MessageList"
 
@@ -10,8 +11,9 @@ interface ChatTabProps {
 }
 
 export function ChatTab({ sessionId }: ChatTabProps) {
-  const { data: messages, isPending } = useMessages(sessionId)
+  const { data: messages, isPending, error, refetch } = useMessages(sessionId)
 
+  if (error && !messages) return <ErrorState error={error} refetch={refetch} />
   if (isPending) {
     return <p className="p-4 text-sm text-muted-foreground">Loading chat…</p>
   }

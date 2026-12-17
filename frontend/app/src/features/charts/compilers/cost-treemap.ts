@@ -1,7 +1,7 @@
 /** Cost treemaps: sectors with their carriers inside, sized by value; revenues (negative values) get a panel of their own below. */
 import type { TitleComponentOption, TreemapSeriesOption } from "echarts"
 import { inkOn, mix } from "@/lib/registry/colour"
-import type { ChartPalette } from "../palette"
+import type { ChartPalette } from "@/lib/chart-style"
 import { clampHeight, GRID_LEFT } from "./axes"
 import { cellLabel, headerLabel } from "./labels"
 import { applyTheme, CHART_FONT, FONT, groundStyle, textStyle, titleStyle } from "./theme"

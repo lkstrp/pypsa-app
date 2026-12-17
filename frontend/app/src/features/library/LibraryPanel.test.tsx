@@ -1,7 +1,7 @@
 import { screen, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import { useDialogStore } from "@/stores/dialogs"
+import { useDialogStore } from "@/lib/stores/dialogs"
 import { decodeLayout, encodeLayout } from "@/workspace/layout/codec"
 import { resetLayoutStore, stageKeys } from "@/workspace/layout/test-support"
 import { openTab, useLayoutStore, type TabDescriptor } from "@/workspace"

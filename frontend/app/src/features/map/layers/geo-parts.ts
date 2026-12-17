@@ -1,8 +1,8 @@
 /** Pieces the grid, geometry and capacity-map layer types share. */
 import { z } from "zod"
 import type { Scene } from "@/components/map"
-import type { GeoScale } from "@/features/charts/geo-style"
-import { formatQuantity, quantityParts } from "@/features/charts/format"
+import type { GeoScale } from "@/lib/chart-style"
+import { formatQuantity, quantityParts } from "@/lib/chart-style"
 import type { HoverValue, LayerLegend } from "./presentation"
 
 export const hoverValue = (value: number | null, unit: string | null | undefined): HoverValue =>

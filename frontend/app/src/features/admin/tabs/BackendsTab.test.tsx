@@ -4,7 +4,7 @@ import userEvent from "@testing-library/user-event"
 import { beforeEach, describe, expect, it } from "vitest"
 import type { BackendResponse } from "@/lib/api/types"
 import { renderApp, stubFetch, type FetchStub } from "@/test/query-harness"
-import { useDialogStore } from "@/stores/dialogs"
+import { useDialogStore } from "@/lib/stores/dialogs"
 import { BackendsTab } from "./BackendsTab"
 
 let http: FetchStub
