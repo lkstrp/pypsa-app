@@ -21,12 +21,14 @@ from contextgraph import (
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
+    from contextgraph import Facts
+
 
 class Accepts(Fields):
     study_type: str
 
 
-def _unplanned(scope: Mapping[str, object]) -> bool:
+def _unplanned(scope: Mapping[str, object], facts: Facts) -> bool:
     return "plan" not in scope
 
 
@@ -63,6 +65,9 @@ def test_a_well_formed_node_builds() -> None:
         pytest.param({"reads": ("k", "k")}, id="duplicate-read"),
         pytest.param({"writes": ("k", "k")}, id="duplicate-write"),
         pytest.param({"id": "Plan"}, id="id-pattern"),
+        pytest.param({"facts": ("Bundle-Hash",)}, id="fact-pattern"),
+        pytest.param({"facts": ("ready", "ready")}, id="duplicate-fact"),
+        pytest.param({"facts": ["ready"]}, id="list-for-facts"),
     ],
 )
 def test_malformed_node_raises(kwargs: dict[str, Any]) -> None:
@@ -118,3 +123,15 @@ def test_kind_per_subclass(cls: type[Node], kind: NodeKind) -> None:
 def test_tools_pass_through_untouched() -> None:
     tool = object()
     assert Job(id="n", tools=(tool,)).tools[0] is tool
+
+
+def test_job_keeps_its_run_reference() -> None:
+    def code() -> None: ...
+
+    assert Job(id="n", run=code).run is code
+    assert Job(id="n").run is None
+
+
+def test_a_model_node_has_no_run_slot() -> None:
+    with pytest.raises(ValidationError):
+        Autonomous(id="n", run=print)
