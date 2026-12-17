@@ -2,7 +2,7 @@
 import { screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { useAuth } from "@/stores/auth"
+import { useAuth } from "@/lib/stores/auth"
 import {
   ME,
   VERSION,

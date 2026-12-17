@@ -28,8 +28,8 @@ import { DateTime } from "@/components/date-time"
 import { humanize } from "@/lib/format"
 import { BALANCE_TONE_CLASS, balanceTone } from "@/features/usage"
 import { cn } from "@/lib/utils"
-import { useAuth, useMoney } from "@/stores/auth"
-import { showDialog } from "@/stores/dialogs"
+import { useAuth, useMoney } from "@/lib/stores/auth"
+import { showDialog } from "@/lib/stores/dialogs"
 import type { UserResponse } from "@/lib/api/types"
 import {
   type UserStatus,

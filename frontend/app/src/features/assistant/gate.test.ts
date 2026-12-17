@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import type { AgentState, ModelManagement } from "@/stores/auth"
+import type { AgentState, ModelManagement } from "@/lib/stores/auth"
 import { assistantGate, type AssistantGate, type ChatListState } from "./gate"
 
 const agents: AgentState[] = ["ready", "unconfigured"]

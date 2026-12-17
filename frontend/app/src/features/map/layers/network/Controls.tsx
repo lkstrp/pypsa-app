@@ -5,7 +5,7 @@
  */
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { type ReactNode, useEffect, useId, useState } from "react"
-import { COLORMAPS, type Colormap } from "@/components/map"
+import { COLORMAPS, type Colormap } from "@/lib/chart-style"
 import { Button } from "@/components/ui/button"
 import { FieldLabel } from "@/components/ui/field"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"

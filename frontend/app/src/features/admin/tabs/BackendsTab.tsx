@@ -12,7 +12,7 @@ import { IconButton } from "@/components/icon-button"
 import { DateTime } from "@/components/date-time"
 import type { BackendResponse } from "@/lib/api/types"
 import { useAdminBackends } from "@/lib/api/queries"
-import { showDialog } from "@/stores/dialogs"
+import { showDialog } from "@/lib/stores/dialogs"
 
 const BACKEND_COLUMNS: ListColumn<BackendResponse>[] = [
   {

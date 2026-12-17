@@ -7,7 +7,7 @@
 import { screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { beforeEach, describe, expect, it } from "vitest"
-import { useAuth } from "@/stores/auth"
+import { useAuth } from "@/lib/stores/auth"
 import { VERSION, apiRequests, renderApp, stubFetch, type FetchStub } from "@/test/query-harness"
 import RegisterPage from "./RegisterPage"
 

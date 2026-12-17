@@ -61,7 +61,7 @@ function parseNode(raw: unknown): Node | null {
 }
 
 /** A stored layout, or the empty one when it is malformed or holds more than four panes. */
-export function parseStoredLayout(raw: unknown): Layout {
+function parseStoredLayout(raw: unknown): Layout {
   const node = isRecord(raw) ? parseNode(raw.root) : null
   if (!node) return EMPTY_LAYOUT
   const layout = normalize({ root: node })

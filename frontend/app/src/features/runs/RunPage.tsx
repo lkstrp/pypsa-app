@@ -1,5 +1,5 @@
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty"
-import { useAuth } from "@/stores/auth"
+import { useAuth } from "@/lib/stores/auth"
 import { useRun } from "@/lib/api/queries"
 import { DetailSkeleton } from "@/components/skeletons"
 import { KINDS, TabPage, useDescriptor } from "@/workspace"

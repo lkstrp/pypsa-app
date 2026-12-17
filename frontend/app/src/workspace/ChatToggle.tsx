@@ -1,6 +1,6 @@
 import { PanelRight } from "lucide-react"
 import { IconButton } from "@/components/icon-button"
-import { useIsMobile } from "@/hooks/use-mobile"
+import { useIsMobile } from "@/lib/hooks/use-mobile"
 import { toggleChat } from "./actions"
 import { useChatShowing } from "./use-chat-showing"
 

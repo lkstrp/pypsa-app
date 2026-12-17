@@ -19,7 +19,7 @@ import {
 } from "@/components/ui/dialog"
 import { Button } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
-import type { DialogProps } from "@/stores/dialogs"
+import type { DialogProps } from "@/lib/stores/dialogs"
 import { useAdminBackends, useAdminUsers, useSetBackendAllowlist } from "@/lib/api/queries"
 
 export function BackendAllowlistDialog({

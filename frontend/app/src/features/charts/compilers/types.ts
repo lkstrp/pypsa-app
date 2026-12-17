@@ -1,9 +1,9 @@
 /** What every compiler takes and returns, and the payload narrowed per data kind. */
 import type { BarSeriesOption, ECharts, EChartsOption, LineSeriesOption } from "echarts"
 import type { Schemas } from "@/lib/api/types"
-import type { GeoJson } from "../basemaps"
-import type { ChartPayload } from "../geo-style"
-import type { ChartPalette } from "../palette"
+import type { GeoJson } from "@/components/map"
+import type { ChartPayload } from "@/lib/chart-style"
+import type { ChartPalette } from "@/lib/chart-style"
 import type { CartesianAxis } from "./axes"
 
 export interface CompileOptions {
@@ -32,7 +32,7 @@ export interface Compiled {
 
 export type { ChartPayload }
 
-export type ChartData = Schemas["ChartData"]
+type ChartData = Schemas["ChartData"]
 export type TableData = Schemas["TableData"]
 /** The wire encoding, plus the series order the style pre-pass computes for `seriesGroups` (it may also set `x_order`). */
 export type Encoding = Schemas["Encoding"] & { series_order?: string[] }
@@ -43,7 +43,6 @@ export type PayloadOf<K extends ChartData["kind"]> = Omit<ChartPayload, "data"> 
   data: Extract<ChartData, { kind: K }>
 }
 export type GridData = Schemas["GridData"]
-export type GeometryData = Schemas["GeometryData"]
 export type TablePayload = PayloadOf<"table">
 
 export type Compiler<K extends ChartData["kind"]> = (

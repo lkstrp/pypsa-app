@@ -23,7 +23,7 @@ import type { components } from "@/lib/api/schema"
 import { AppShell } from "./AppShell"
 
 const mobile = vi.hoisted(() => ({ value: false }))
-vi.mock("@/hooks/use-mobile", () => ({
+vi.mock("@/lib/hooks/use-mobile", () => ({
   useIsMobile: () => mobile.value,
   isMobileViewport: () => mobile.value,
 }))

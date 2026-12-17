@@ -1,7 +1,7 @@
 import { Wallet } from "lucide-react"
 import { IconButton } from "@/components/icon-button"
 import { cn } from "@/lib/utils"
-import { openSettings } from "@/stores/dialogs"
+import { openSettings } from "@/lib/stores/dialogs"
 import { useBalanceCue } from "./use-balance-cue"
 
 /** The balance as a rail icon, toned by how much credit is left. */

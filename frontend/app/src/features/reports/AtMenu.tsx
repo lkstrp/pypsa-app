@@ -2,7 +2,7 @@
  * The `@`-triggered reference picker's popup, grouped by kind in the same
  * order `useAtItems` returns them. Plugin wiring lives in `doc/extensions.ts`.
  */
-import { KINDS, type RefKind } from "@/components/references/kinds"
+import { KINDS, type RefKind } from "@/workspace/references/kinds"
 import { RunStatusDot } from "@/components/run-status"
 import { cn } from "@/lib/utils"
 import type { AtItem } from "./at-items"

@@ -8,7 +8,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { useNewProject } from "@/features/projects"
 import { PROJECT_NAME_LOOKUP, buildFilterQ, useProject, useProjects } from "@/lib/api/queries"
 import { useDebounced } from "@/lib/use-debounced"
-import { showDialog } from "@/stores/dialogs"
+import { showDialog } from "@/lib/stores/dialogs"
 import { useRecentProjects } from "./recent-projects"
 
 const ROW =

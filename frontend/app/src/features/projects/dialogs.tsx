@@ -35,8 +35,8 @@ import {
   useUpdateProject,
 } from "@/lib/api/queries"
 import { canOwn } from "@/lib/roles"
-import type { DialogProps } from "@/stores/dialogs"
-import { useAuth } from "@/stores/auth"
+import type { DialogProps } from "@/lib/stores/dialogs"
+import { useAuth } from "@/lib/stores/auth"
 import { removeProject } from "@/workspace"
 import { MembersPanel } from "./MembersPanel"
 

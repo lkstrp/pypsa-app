@@ -6,7 +6,7 @@ import { useLayoutStore } from "./layout/store"
 import { useChatShowing } from "./use-chat-showing"
 
 const mobile = vi.hoisted(() => ({ value: false }))
-vi.mock("@/hooks/use-mobile", () => ({ useIsMobile: () => mobile.value }))
+vi.mock("@/lib/hooks/use-mobile", () => ({ useIsMobile: () => mobile.value }))
 
 const setView = (mobileView: "editor" | "chat") =>
   useLayoutStore.setState((s) => ({ frame: { ...s.frame, mobileView } }))

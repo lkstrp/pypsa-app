@@ -3,11 +3,11 @@ import { queryOptions, useQuery } from "@tanstack/react-query"
 import { api, unwrap } from "../client"
 import type { ReadOptions } from "./shared"
 
-export const modelKeys = {
+const modelKeys = {
   list: () => ["models"],
 }
 
-export const modelsQuery = () =>
+const modelsQuery = () =>
   queryOptions({
     queryKey: modelKeys.list(),
     queryFn: async ({ signal }) => unwrap(await api.GET("/api/v1/models/", { signal })),

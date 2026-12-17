@@ -5,8 +5,8 @@ import { chartTheme } from "@/lib/registry/chart-tokens"
 import { useThemeStore } from "@/lib/theme"
 import { renderApp, stubFetch, type FetchStub } from "@/test/query-harness"
 import { compileChart } from "./compilers"
-import { chartPalette } from "./palette"
-import { fixture, networkDefinition, stringsIn } from "./compilers/test-fixtures"
+import { chartPalette } from "@/lib/chart-style"
+import { fixture, networkDefinition, stringsIn } from "@/test/fixtures/charts/test-fixtures"
 import { ChartView } from "./ChartView"
 
 const setOption = vi.fn()
@@ -21,7 +21,10 @@ const init = vi.fn(() => ({
 }))
 vi.mock("echarts", () => ({ init, registerMap }))
 const ensureBasemap = vi.hoisted(() => vi.fn((_id: string) => Promise.resolve()))
-vi.mock("./basemaps", () => ({ ensureBasemap }))
+vi.mock("@/components/map", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/components/map")>()),
+  ensureBasemap,
+}))
 
 afterEach(() => {
   vi.clearAllMocks()

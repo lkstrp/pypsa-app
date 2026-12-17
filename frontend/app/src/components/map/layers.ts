@@ -9,7 +9,8 @@ import {
   ScatterplotLayer,
   SolidPolygonLayer,
 } from "@deck.gl/layers"
-import type { LngLat, Rgb, Scene, SceneLine, SceneRaster, SceneShape, SceneWedge } from "./scene"
+import type { Rgb } from "@/lib/chart-style"
+import type { LngLat, Scene, SceneLine, SceneRaster, SceneShape, SceneWedge } from "./scene"
 
 type Rgba = [number, number, number, number]
 
@@ -135,10 +136,9 @@ interface RingRow {
 const visibleLines = (scene: Scene): SceneLine[] =>
   scene.lines.filter((l) => !scene.hidden.has(l.layer))
 
-export const RASTER_LAYER_PREFIX = "raster:"
-export const SHAPES_LAYER_ID = "shapes"
+const RASTER_LAYER_PREFIX = "raster:"
 
-export type LayerKind = "raster" | "shapes" | "edges" | "dots" | "flows" | "pies" | "selected"
+type LayerKind = "raster" | "shapes" | "edges" | "dots" | "flows" | "pies" | "selected"
 
 /** What a deck layer id stands for, so picks resolve through the index, not the id. */
 export interface LayerTarget {

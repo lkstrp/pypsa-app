@@ -67,7 +67,7 @@ export function ListShell({
  * The pageSize every list surface pages at, pinned here since `ListBody`
  * owns the footer's `Pager` and no caller needs a different one.
  */
-export const PAGE_SIZE = 25
+const PAGE_SIZE = 25
 
 function ListBody<N extends string>({
   list,

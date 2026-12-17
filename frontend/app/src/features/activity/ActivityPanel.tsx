@@ -6,7 +6,7 @@ import { DateTime } from "@/components/date-time"
 import { isTerminalRun, useProjectRuns, useRunJobs } from "@/lib/api/queries"
 import type { RunListResponse } from "@/lib/api/types"
 import { runLabel } from "@/lib/run-label"
-import { useAuth } from "@/stores/auth"
+import { useAuth } from "@/lib/stores/auth"
 import { useEntryDrag, type TabDescriptor } from "@/workspace"
 
 type RunItem = RunListResponse["data"][number]

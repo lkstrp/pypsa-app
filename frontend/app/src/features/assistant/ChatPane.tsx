@@ -19,7 +19,7 @@ import {
   useUpdateAgentSession,
   type OutgoingMessage,
 } from "@/lib/api/queries"
-import { useAuth } from "@/stores/auth"
+import { useAuth } from "@/lib/stores/auth"
 import { viewContext } from "@/workspace"
 import { ChatProjectContext } from "./chat-project"
 import {

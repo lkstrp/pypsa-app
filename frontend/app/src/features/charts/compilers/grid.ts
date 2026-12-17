@@ -1,6 +1,7 @@
 /** Gridded input files: one rectangle per cell on a map frame, coloured by value through the scale. */
 import type { CustomSeriesOption, CustomSeriesRenderItem, VisualMapComponentOption } from "echarts"
-import { categoryColors, cellStep, formatLonLat, visibleUnit } from "../geo-style"
+import { formatLonLat } from "@/lib/chart-style"
+import { encodeGrid } from "@/lib/geo-core"
 import { clampHeight } from "./axes"
 import { frameMap, geoComponent, pieceScale, valueScale } from "./maps"
 import { applyTheme } from "./theme"
@@ -12,44 +13,39 @@ const HEIGHT = 480
 export const compileGrid: Compiler<"grid"> = (payload, options) => {
   const { data, definition } = payload
   const { palette } = options
-  const unit = visibleUnit(payload.unit)
   const query = definition.source === "grid" ? definition.query : null
-  const cells: [number, number, number][] = []
-  data.values.forEach((row, j) =>
-    row.forEach((value, i) => {
-      if (value !== null && Number.isFinite(value)) cells.push([data.x[i]!, data.y[j]!, value])
-    }),
-  )
+  const {
+    unit,
+    cells,
+    halfX,
+    halfY,
+    edges,
+    classes,
+    scale: scaleSpec,
+  } = encodeGrid(payload, {
+    query,
+    colormap: definition.style?.colormap,
+    theme: palette.theme,
+  })
   const [west, south, east, north] = data.bbox
-  const halfX = Math.abs(cellStep(data.x, east - west)) / 2
-  const halfY = Math.abs(cellStep(data.y, north - south)) / 2
   // Fit the view to the cell edges: a raster's cells can reach past its window bbox.
   const fit: GridData = {
     ...data,
     bbox: [
-      Math.min(west, Math.min(...data.x) - halfX),
-      Math.min(south, Math.min(...data.y) - halfY),
-      Math.max(east, Math.max(...data.x) + halfX),
-      Math.max(north, Math.max(...data.y) + halfY),
+      Math.min(west, edges.west),
+      Math.min(south, edges.south),
+      Math.max(east, edges.east),
+      Math.max(north, edges.north),
     ],
   }
   const categories = data.categories ?? null
-  const colors = categories ? categoryColors(categories, palette.theme) : []
-  const scale: { visualMap: VisualMapComponentOption; reserve: number } = categories
+  const scale: { visualMap: VisualMapComponentOption; reserve: number } = classes
     ? pieceScale(
-        categories.map((category, i) => ({ value: i, label: category.label, color: colors[i]! })),
+        classes.map(({ label, color }, i) => ({ value: i, label, color })),
         palette.theme,
         2,
       )
-    : valueScale({
-        values: cells.map((cell) => cell[2]),
-        unit,
-        bands: query?.bands,
-        range: query?.range,
-        colormap: definition.style?.colormap,
-        theme: palette.theme,
-        dimension: 2,
-      })
+    : valueScale({ ...scaleSpec!, theme: palette.theme, dimension: 2 })
   const renderItem: CustomSeriesRenderItem = (_params, api) => {
     const x = api.value(0) as number
     const y = api.value(1) as number

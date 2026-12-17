@@ -1,7 +1,7 @@
 import { render, screen } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { describe, expect, it, vi } from "vitest"
-import type { GeometryPayload } from "@/features/charts/geo-style"
+import type { GeometryPayload } from "@/lib/chart-style"
 import { geometryParams } from "../geometry"
 import { GeometryControls } from "./GeometryControls"
 

@@ -12,7 +12,7 @@ import { Input } from "@/components/ui/input"
 import type { UserPublicResponse } from "@/lib/api/types"
 import { lookupMember, showApiError, useMemberLookup, toast } from "@/lib/api/queries"
 import { cn } from "@/lib/utils"
-import { useAuth } from "@/stores/auth"
+import { useAuth } from "@/lib/stores/auth"
 
 export interface MemberPickerProps {
   projectId: string

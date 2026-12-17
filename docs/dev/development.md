@@ -93,7 +93,7 @@ own: the view layer is a candidate for datarecord's named views, the engine is n
 ## Frontend gates
 
 **Design lint.** The design system is enforced by `@shadcn/lint`, an AST-based gate folded into
-`npm run lint` (`oxlint --deny-warnings`, run by `make lint`). Its rules and contracts live in
+`npm run lint` (`oxlint --deny-warnings && knip`, run by `make lint`). Its rules and contracts live in
 `frontend/app/.oxlintrc.json`, and the local `design/banned-classes` rule
 (`frontend/app/lint/banned-classes.ts`) keeps the typographic opinions it cannot express, with
 overrides in the same file. Its errors name the offending class and the token or variant to use

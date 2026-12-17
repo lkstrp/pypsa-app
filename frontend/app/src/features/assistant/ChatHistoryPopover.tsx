@@ -14,7 +14,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { useUpdateAgentSession } from "@/lib/api/queries"
 import { dayGroupLabel } from "@/lib/format"
 import { cn } from "@/lib/utils"
-import { showDialog } from "@/stores/dialogs"
+import { showDialog } from "@/lib/stores/dialogs"
 
 export interface ChatHistorySession {
   id: string

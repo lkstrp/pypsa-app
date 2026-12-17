@@ -17,8 +17,8 @@ import { Input } from "@/components/ui/input"
 import { Separator } from "@/components/ui/separator"
 import { useCreateProject, useUploadNetwork } from "@/lib/api/queries"
 import { stemOf } from "@/lib/stem"
-import { useAuth } from "@/stores/auth"
-import type { DialogProps } from "@/stores/dialogs"
+import { useAuth } from "@/lib/stores/auth"
+import type { DialogProps } from "@/lib/stores/dialogs"
 
 /** A file or URL's stem, the last path segment stemmed the same way the
  *  backend names a single-file registration's project. `undefined` when

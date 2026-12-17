@@ -19,12 +19,12 @@ import {
   type LucideIcon,
 } from "lucide-react"
 import { requestNewChat } from "@/features/assistant"
-import { showDialog } from "@/stores/dialogs"
+import { showDialog } from "@/lib/stores/dialogs"
 import { CALLOUT_NAME } from "./doc/callout"
 import { ROW_NAME } from "./doc/row-node"
 
 /** What the editor knows that a slash item may need, from the extension options. */
-export interface SlashContext {
+interface SlashContext {
   projectId?: string
 }
 

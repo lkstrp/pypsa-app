@@ -1,7 +1,7 @@
 import { QueryClient } from "@tanstack/react-query"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { NetworkEntry, RunListResponse, RunResponse } from "@/lib/api/types"
-import { useDialogStore } from "@/stores/dialogs"
+import { useDialogStore } from "@/lib/stores/dialogs"
 import { EMPTY_CONTENTS, stubFetch } from "@/test/query-harness"
 import { pushFields, resolveLocation, resolveTab, tabHref, tabKey } from "./codec"
 import { parseStoredProject } from "./layout/persistence"
@@ -9,7 +9,7 @@ import { refKey } from "./layout/model"
 import { refOf } from "./layout/store"
 import { renderers } from "./registry"
 import { allFields, KINDS, kindOf, type FieldName, type TabDescriptor } from "./kinds"
-import { nonDefault } from "./field-probe"
+import { nonDefault } from "@/test/fixtures/field-probe"
 import type { ExplorerCtx, ExplorerKind, SectionDef, TabKind, TabState } from "./types"
 
 const run = (status: RunResponse["status"]): RunResponse => ({

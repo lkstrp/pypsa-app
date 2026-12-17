@@ -6,7 +6,7 @@ import { Spinner } from "@/components/ui/spinner"
 import { MAP_FIELDS, MAP_SCRATCH } from "./map/fields"
 import { TABLES_SCRATCH } from "./tables/scratch"
 import { NETWORK_FIELDS } from "./fields"
-import type { NetworkEntry, RunListResponse } from "@/lib/api/types"
+import type { NetworkEntry, RunSummary } from "@/lib/api/types"
 import {
   useNetworkDetail,
   useProjectNetwork,
@@ -16,17 +16,15 @@ import {
 import { runLabel } from "@/lib/run-label"
 import { networkFileName, networkFolder } from "@/lib/network-path"
 import { encodeUrlPath } from "@/lib/url-path"
-import { useAuth } from "@/stores/auth"
-import { showDialog } from "@/stores/dialogs"
+import { useAuth } from "@/lib/stores/auth"
+import { showDialog } from "@/lib/stores/dialogs"
 import type { ExplorerCtx, ExplorerGroupSpec, RowMenuItem, TabKind } from "@/workspace"
-
-type RunListItem = RunListResponse["data"][number]
 
 /** The runs list the run groups are built from; `runs` stays undefined while `pending` or after a failed fetch. */
 export type NetworkGroupSource = {
   enabled: boolean
   pending: boolean
-  runs: readonly RunListItem[] | undefined
+  runs: readonly RunSummary[] | undefined
 }
 
 export type NetworkDescriptor = { kind: "network"; path: string; projectId: string }

@@ -1,7 +1,13 @@
 import { describe, expect, it } from "vitest"
 import { chartTheme } from "@/lib/registry/chart-tokens"
 import { compileChart } from "./index"
-import { compileOptions, fixture, one, seriesOf, tableFixture } from "./test-fixtures"
+import {
+  compileOptions,
+  fixture,
+  one,
+  seriesOf,
+  tableFixture,
+} from "@/test/fixtures/charts/test-fixtures"
 import type { Encoding, TablePayload } from "./types"
 
 describe("compileHeatmap", () => {

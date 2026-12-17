@@ -1,9 +1,4 @@
 import { z } from "zod"
-
-export type LayerSource =
-  | { kind: "file"; path: string; hash?: string }
-  | { kind: "network"; path: string; hash?: string }
-
 export const fileSource = z.strictObject({
   kind: z.literal("file"),
   path: z.string(),

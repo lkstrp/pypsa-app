@@ -11,7 +11,7 @@ import type { MarkdownToken, MarkdownTokenizer } from "@tiptap/core"
 export const CALLOUT_NAME = "calloutNode"
 
 export const CALLOUT_KINDS = ["note", "tip", "important", "warning", "caution"] as const
-export type CalloutKind = (typeof CALLOUT_KINDS)[number]
+type CalloutKind = (typeof CALLOUT_KINDS)[number]
 
 /** GitHub alert labels shown above the body, colored per kind in `index.css`. */
 const CALLOUT_LABELS: Record<CalloutKind, string> = {

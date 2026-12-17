@@ -35,7 +35,7 @@ export interface SectionDef<
 }
 
 /** Which project an artifact belongs to, as its own endpoint says. A 404 throws to the tab boundary. */
-export interface Owner {
+interface Owner {
   projectId: string | undefined
 }
 
@@ -58,7 +58,7 @@ export interface ExplorerCtx {
 }
 
 /** One kind's list for the active project. `unavailable` hides the category (runs off). */
-export interface ExplorerList<T, S = undefined> {
+interface ExplorerList<T, S = undefined> {
   items?: readonly T[]
   unavailable?: boolean
   /** Extra data `groupsOf` builds its groups from. */
@@ -122,16 +122,16 @@ export interface ExplorerKind<T, S = undefined> {
  * Who owns a surface. Reserved: nothing reads it yet. A descriptor without
  * `owner` is an entity surface.
  */
-export type SurfaceOwner = { type: "entity" } | { type: "conversation"; sessionId: string }
+type SurfaceOwner = { type: "entity" } | { type: "conversation"; sessionId: string }
 
 /** A named spot inside a surface that a link can point at. Reserved: nothing reads it yet. */
-export interface SurfaceAnchor {
+interface SurfaceAnchor {
   id: string
   label?: string
 }
 
 /** The descriptor shape the renderer contract expects. */
-export interface SurfaceDescriptor {
+interface SurfaceDescriptor {
   kind: string
   owner?: SurfaceOwner
 }

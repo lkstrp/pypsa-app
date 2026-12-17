@@ -20,8 +20,8 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { commandScore } from "@/lib/command-score"
 import { modelsTarget, shortNames, splitModelId } from "@/lib/model-names"
 import { cn } from "@/lib/utils"
-import { useAuth } from "@/stores/auth"
-import { openSettings } from "@/stores/dialogs"
+import { useAuth } from "@/lib/stores/auth"
+import { openSettings } from "@/lib/stores/dialogs"
 
 const footerClass =
   "block w-full border-t px-3 py-2 text-left text-xs text-muted-foreground hover:bg-list-item-hover hover:text-foreground"

@@ -12,7 +12,7 @@ import {
   tableFixture,
   yAxesOf,
   xAxesOf,
-} from "../compilers/test-fixtures"
+} from "@/test/fixtures/charts/test-fixtures"
 import type { ChartPayload, Compiled, TablePayload } from "../compilers/types"
 
 type Style = Schemas["ChartStyle"]

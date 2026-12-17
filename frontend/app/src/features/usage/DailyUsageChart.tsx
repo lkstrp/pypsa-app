@@ -1,6 +1,6 @@
 import { useMemo } from "react"
 import { EChart } from "@/components/chart"
-import { chartPalette } from "@/features/charts"
+import { chartPalette } from "@/lib/chart-style"
 import type { DailyUsage } from "@/lib/api/types"
 import { useIsDark } from "@/lib/theme"
 import { dailyUsageOption } from "./daily-option"

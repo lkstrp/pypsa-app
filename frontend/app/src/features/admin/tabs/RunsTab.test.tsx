@@ -11,7 +11,7 @@ import {
   type FetchStub,
 } from "@/test/query-harness"
 import type { RunSummary } from "@/lib/api/types"
-import { useDialogStore } from "@/stores/dialogs"
+import { useDialogStore } from "@/lib/stores/dialogs"
 import { RunsTab } from "./RunsTab"
 
 let http: FetchStub

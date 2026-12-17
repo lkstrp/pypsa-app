@@ -16,7 +16,7 @@ import {
 } from "@/lib/api/queries"
 import { canEdit } from "@/lib/roles"
 
-export const SAVE_DEBOUNCE_MS = 600
+const SAVE_DEBOUNCE_MS = 600
 export const CONFLICT_MESSAGE = "Someone else changed this map; your last change was not saved"
 
 interface Draft {
@@ -51,7 +51,7 @@ const timers = new Map<string, ReturnType<typeof setTimeout>>()
 /** Consecutive failed attempts per map, for the retry backoff. */
 const attempts = new Map<string, number>()
 /** Waits before the first, second and third retry of a failed save. */
-export const RETRY_BACKOFF_MS = [2000, 5000, 15000]
+const RETRY_BACKOFF_MS = [2000, 5000, 15000]
 /** Content sent with the current token whose PUT may have committed without a response, per map. */
 const unacked = new Map<string, { name: string; spec: MapSpec }[]>()
 /** Bumped by `discardDraft`, so a save started before the discard drops its result. */

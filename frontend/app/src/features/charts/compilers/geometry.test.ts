@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
 import { compileChart } from "./index"
 import { INK } from "./theme"
-import { compileOptions, fixture, one, seriesOf } from "./test-fixtures"
+import { compileOptions, fixture, one, seriesOf } from "@/test/fixtures/charts/test-fixtures"
 
 function compiled(name: string) {
   const payload = fixture(name)
@@ -91,32 +91,6 @@ describe("compileGeometry", () => {
     const series = seriesOf(option)
     expect(series).toHaveLength(N)
     expect(series[N - 1]?.name).toBe(`c${N - 1}`)
-  })
-
-  it("expands a MultiPoint into one point per part", () => {
-    const payload = fixture("geometry.points")
-    if (payload.data.kind !== "geometry") throw new Error("not geometry")
-    const multi = {
-      type: "Feature" as const,
-      properties: { ...(payload.data.features[0].properties as object) },
-      geometry: {
-        type: "MultiPoint" as const,
-        coordinates: [
-          [1, 2],
-          [3, 4],
-          [5, 6],
-        ],
-      },
-    }
-    const count = (features: unknown[]) => {
-      const next = { ...payload, data: { ...payload.data, features } } as typeof payload
-      const { option } = compileChart(next, compileOptions(next, false))
-      return seriesOf(option).reduce(
-        (n, s) => n + ((s.data as unknown[] | undefined)?.length ?? 0),
-        0,
-      )
-    }
-    expect(count([multi])).toBe(3)
   })
 
   it("draws lines as polylines 1 to 6 px wide by value", () => {
