@@ -14,7 +14,7 @@ import { OpaqueInlineView } from "../OpaqueInlineView"
 export const OPAQUE_INLINE_NAME = "opaqueInline"
 
 /** Returns the raw prefix of `src` it claims, or undefined. */
-export type InlineClaim = (src: string) => string | undefined
+type InlineClaim = (src: string) => string | undefined
 
 // Pandoc's rule for inline math.
 const MATH_BODY = String.raw`(?:\\.|[^\\\n$])+`
@@ -98,7 +98,7 @@ export function opensEquals(src: string): boolean {
 }
 
 /** Ordered, first claim wins. */
-export const INLINE_CLAIMS: InlineClaim[] = [
+const INLINE_CLAIMS: InlineClaim[] = [
   claimMatch(DISPLAY_MATH),
   claimMatch(INLINE_MATH),
   claimHtml,
