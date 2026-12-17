@@ -92,7 +92,6 @@ GRANDFATHERED: dict[tuple[str, str], int] = {
     ("pypsa_app.backend.services.assistant.turn_actions", "resolve_run_target"): 2,
     ("pypsa_app.backend.services.assistant.turn_actions", "session_run_view"): 1,
     ("pypsa_app.backend.services.assistant.turn_actions", "submit_bundle"): 1,
-    ("pypsa_app.backend.services.assistant.turn_actions.control", "stop_job"): 1,
     ("pypsa_app.backend.services.assistant.turn_sink", "snapshot_turn"): 1,
     ("pypsa_app.backend.services.assistant.turn_sink.TurnSink", "finish"): 1,
     ("pypsa_app.backend.services.charts.aggregate", "compute_statistics"): 3,

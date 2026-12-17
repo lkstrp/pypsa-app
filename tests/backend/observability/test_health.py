@@ -209,7 +209,7 @@ def test_local_build_assembles_probes() -> None:
     assert isinstance(probes["exec_host"], SkippedProbe)
     assert isinstance(probes["local_executor"], LocalExecutorProbe)
     assert isinstance(probes["reconcile"], ReconcileProbe)
-    assert probes["worker"]._kinds == ("run", "task", "turn")
+    assert probes["worker"]._kinds == ("run", "task", "turn", "io")
 
 
 def test_server_build_skips_exec_host_local_executor_and_reconcile() -> None:
@@ -218,7 +218,7 @@ def test_server_build_skips_exec_host_local_executor_and_reconcile() -> None:
     probes = {probe.name: probe for probe in app.state.health_probes}
     assert _probe_names(app) == PROBE_NAMES
     assert isinstance(probes["worker"], WorkerProbe)
-    assert probes["worker"]._kinds == ("task", "turn")
+    assert probes["worker"]._kinds == ("task", "turn", "io")
     for name in ("exec_host", "local_executor", "reconcile"):
         assert isinstance(probes[name], SkippedProbe)
     assert app.state.worker is None
@@ -229,7 +229,7 @@ def test_server_build_with_backends_probes_worker(tmp_path: Path) -> None:
 
     probes = {probe.name: probe for probe in app.state.health_probes}
     assert isinstance(probes["worker"], WorkerProbe)
-    assert probes["worker"]._kinds == ("run", "task", "turn")
+    assert probes["worker"]._kinds == ("run", "task", "turn", "io")
     assert isinstance(probes["reconcile"], SkippedProbe)
 
 
@@ -244,19 +244,27 @@ def test_server_build_with_an_exec_host_probes_it() -> None:
 
     probes = {probe.name: probe for probe in app.state.health_probes}
     assert isinstance(probes["exec_host"], ExecHostHealthProbe)
-    assert probes["worker"]._kinds == ("run", "task", "turn")
+    assert probes["worker"]._kinds == ("run", "task", "turn", "io")
 
 
 def test_a_disabled_kind_is_not_demanded_of_the_workers() -> None:
-    app = build_authenticated(runs={"worker_turns": 0, "worker_kinds": "run,task,turn"})
+    app = build_authenticated(
+        runs={"worker_turns": 0, "worker_kinds": "run,task,turn,io"}
+    )
 
-    assert {p.name: p for p in app.state.health_probes}["worker"]._kinds == ("task",)
+    assert {p.name: p for p in app.state.health_probes}["worker"]._kinds == (
+        "task",
+        "io",
+    )
 
 
 def test_a_kind_outside_worker_kinds_is_not_demanded() -> None:
-    app = build_authenticated(runs={"worker_kinds": "task"})
+    app = build_authenticated(runs={"worker_kinds": "task,io"})
 
-    assert {p.name: p for p in app.state.health_probes}["worker"]._kinds == ("task",)
+    assert {p.name: p for p in app.state.health_probes}["worker"]._kinds == (
+        "task",
+        "io",
+    )
 
 
 # --- real probes, local smoke ---------------------------------------------------

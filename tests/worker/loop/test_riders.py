@@ -1,4 +1,4 @@
-"""The worker loop's riders: settle under task and delivery under turn."""
+"""The worker loop's riders: settle under task, stop under io, delivery under turn."""
 
 from __future__ import annotations
 
@@ -87,6 +87,45 @@ async def test_a_settle_job_counts_against_the_task_cap(engine_db) -> None:
         await _passes(worker)
         assert len(spawner.children) == 1
         assert worker.held == {"task": 1}
+
+
+async def test_a_stop_job_is_claimed_while_the_task_cap_is_full(engine_db) -> None:
+    spawner = FakeSpawner()
+    worker = _worker(
+        spawner, kinds=frozenset({"task", "io"}), caps={"task": 1, "io": 1}
+    )
+    _enqueue("settle")
+
+    async with _running(worker):
+        await async_wait_for(
+            lambda: spawner.children or None,
+            timeout=5.0,
+            interval=0.02,
+            message="the settle is claimed",
+        )
+        stop_ref = _enqueue("stop")
+        await async_wait_for(
+            lambda: len(spawner.children) == 2 or None,
+            timeout=5.0,
+            interval=0.02,
+            message="the stop is claimed",
+        )
+        assert spawner.children[1].kind == "stop"
+        assert spawner.children[1].ref_id == stop_ref
+        assert worker.held == {"task": 1, "io": 1}
+
+
+async def test_a_stop_job_is_not_claimed_by_a_worker_without_io(engine_db) -> None:
+    spawner = FakeSpawner()
+    worker = _worker(spawner, kinds=frozenset({"task"}), caps={"task": 2, "io": 2})
+    ref = _enqueue("stop")
+
+    async with _running(worker):
+        await _passes(worker)
+
+    assert spawner.children == []
+    assert _job(ref, "stop").claimed_by is None
+    assert "stop" not in worker.kinds
 
 
 async def test_delivery_is_served_only_with_a_runner(engine_db) -> None:

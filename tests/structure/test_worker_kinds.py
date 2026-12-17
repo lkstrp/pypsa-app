@@ -90,8 +90,8 @@ def test_only_the_host_builds_a_worker(module_name: str) -> None:
     assert _imports_build_worker_from_host(tree)
 
 
-def test_build_worker_serves_the_task_capacity_kinds() -> None:
-    settings_override(runs={"worker_kinds": "task"})
+def test_build_worker_serves_the_task_and_io_capacity_kinds() -> None:
+    settings_override(runs={"worker_kinds": "task,io"})
     worker = host.build_worker(
         Runtime(log=MemorySessionLog(), exec=None), nudge=MemoryJobNudge()
     )
@@ -104,7 +104,7 @@ def test_build_worker_serves_the_task_capacity_kinds() -> None:
         "stop",
         "meter",
     }
-    assert worker.capped == {"task"}
+    assert worker.capped == {"task", "io"}
 
 
 @pytest.mark.parametrize("kind", sorted(KINDS))
@@ -131,7 +131,7 @@ def test_importing_the_child_leaves_the_agent_stack_unloaded() -> None:
 
 
 def test_build_worker_hands_its_factory_its_configuration() -> None:
-    settings_override(runs={"worker_kinds": "task"})
+    settings_override(runs={"worker_kinds": "task,io"})
     nudge = MemoryJobNudge()
     seen: list[dict[str, object]] = []
 
@@ -144,7 +144,7 @@ def test_build_worker_hands_its_factory_its_configuration() -> None:
     )
 
     (kwargs,) = seen
-    assert kwargs["kinds"] == frozenset({"task"})
+    assert kwargs["kinds"] == frozenset({"task", "io"})
     assert kwargs["caps"] == settings.worker_caps
     assert kwargs["tick_interval"] == settings.runs.sync_interval
     assert kwargs["reconcile"] == settings.runs_enabled
