@@ -27,7 +27,7 @@ from pypsa_app.backend.services.runs.status import (
 from pypsa_app.worker.jobs import _stopping
 from pypsa_app.worker.jobs import run as run_job
 from pypsa_app.worker.jobs.run import _supervise
-from runner.models import JobStatusResponse
+from runner._models import JobStatusResponse
 from tests.support.callbacks import open_callback_jobs, outbox_for
 from tests.support.fakes.compute import (
     FakeComputeBackend,

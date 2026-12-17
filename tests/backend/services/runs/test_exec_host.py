@@ -14,7 +14,7 @@ from pypsa_app.backend.services.runs.exec_host import (
     verify_exec_host_runtime,
 )
 from pypsa_app.backend.settings import Settings
-from runner.models import HealthResponse
+from runner._models import HealthResponse
 from tests.support.pixi import write_fake_pixi
 from tests.support.settings import BUCKET_SETTINGS, merged, settings_override
 

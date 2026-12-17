@@ -17,7 +17,7 @@ from sqlalchemy.orm import Session
 from pypsa_app.backend.jobs import queue
 from pypsa_app.backend.models import Run, RunStatus, utcnow
 from pypsa_app.backend.services.runs.callback import record_callback
-from runner.models import JobStatusResponse
+from runner import JobStatusResponse
 
 if TYPE_CHECKING:
     from sqlalchemy.sql.elements import ColumnElement

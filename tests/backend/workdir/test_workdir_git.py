@@ -26,7 +26,7 @@ from pypsa_app.backend.workdir.git import (
     snapshot_tree,
 )
 from pypsa_app.backend.workdir.paths import app_dir, has_workflow, project_dir
-from runner.control import APP_DIR
+from runner._control import APP_DIR
 from tests.support.git import git
 from tests.support.settings import settings_override
 

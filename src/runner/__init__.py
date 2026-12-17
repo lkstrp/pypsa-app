@@ -1,6 +1,209 @@
 """runner - a toolkit for running workflow jobs in processes and microVMs.
 
-VM host checks, guest image resolution, the batch wrapper script, the logger
-plugin, the control-file layout, and the process and microVM runtimes a
-compute backend builds `ShellBackend` from.
+The public door of the run path: job types, events, errors, the `JobSurface`
+protocol, the app-directory helpers and the site sweep. The modules behind it
+are private (leading underscore). The independent toolkits (`runner.calls`,
+`runner.contentstore`, `runner.plugin.pypsa_app_snapshot`, `runner.sitetier`,
+`runner.snakemake_args`, `runner.pixi`, `runner.exechost.client`) are their own
+doors.
+
+This package runs on every `runner.*` import, so the top level loads only the
+light type modules. Events, local exec, the slurm types and the site sweep load on
+first access (PEP 562).
 """
+
+from __future__ import annotations
+
+import importlib
+from typing import TYPE_CHECKING
+
+from runner._control import APP_DIR, Stream, contained_path, validate_job_id
+from runner._errors import (
+    EnvBusyError,
+    EnvInstallError,
+    ExecutorError,
+    JobNotFoundError,
+    LaunchError,
+    LocalRunsDisabledError,
+    NoLockfileError,
+    RunnerBusyError,
+    RuntimeUnavailableError,
+    TransportError,
+    VmBusyError,
+    VmHostError,
+    VmImageError,
+    WorkdirBusyError,
+)
+from runner._git import hardened_env
+from runner._models import (
+    HealthResponse,
+    JobCreate,
+    JobStatusResponse,
+    SiteStore,
+    TailResponse,
+    UsageSample,
+    is_store_host,
+    vm_headroom_mib,
+)
+from runner._protocols import JobSurface
+
+if TYPE_CHECKING:
+    from runner._events import (
+        SCHEMA_VERSION,
+        Benchmark,
+        Error,
+        JobError,
+        JobFinished,
+        JobInfo,
+        JobStarted,
+        Progress,
+        Rulegraph,
+        RunEvent,
+        WorkflowStarted,
+        parse_events,
+    )
+    from runner._factory import (
+        LocalSpec,
+        SlurmSpec,
+        build_job_surface,
+        open_slurm_site,
+    )
+    from runner._local import LocalExec, subprocess_env
+    from runner._sitesweep import (
+        control_dirs,
+        live_digests,
+        mark_hub_owned,
+        pending_proposal_digests,
+        prune_envs,
+        sweep,
+        undelivered,
+    )
+    from runner._transports.slurm_envs import RemoteEnvStore
+    from runner._transports.slurm_ssh import (
+        ProfileError,
+        ProfileResources,
+        ProposalState,
+        PulledProposal,
+        SlurmSshTransport,
+    )
+
+_LAZY: dict[str, str] = {
+    **dict.fromkeys(
+        (
+            "SCHEMA_VERSION",
+            "RunEvent",
+            "parse_events",
+            "Benchmark",
+            "Error",
+            "JobError",
+            "JobFinished",
+            "JobInfo",
+            "JobStarted",
+            "Progress",
+            "Rulegraph",
+            "WorkflowStarted",
+        ),
+        "runner._events",
+    ),
+    **dict.fromkeys(("LocalExec", "subprocess_env"), "runner._local"),
+    **dict.fromkeys(
+        ("LocalSpec", "SlurmSpec", "build_job_surface", "open_slurm_site"),
+        "runner._factory",
+    ),
+    **dict.fromkeys(
+        (
+            "SlurmSshTransport",
+            "ProfileError",
+            "ProfileResources",
+            "ProposalState",
+            "PulledProposal",
+        ),
+        "runner._transports.slurm_ssh",
+    ),
+    "RemoteEnvStore": "runner._transports.slurm_envs",
+    **dict.fromkeys(
+        (
+            "control_dirs",
+            "live_digests",
+            "mark_hub_owned",
+            "pending_proposal_digests",
+            "prune_envs",
+            "sweep",
+            "undelivered",
+        ),
+        "runner._sitesweep",
+    ),
+}
+
+
+def __getattr__(name: str) -> object:
+    module = _LAZY.get(name)
+    if module is None:
+        msg = f"module {__name__!r} has no attribute {name!r}"
+        raise AttributeError(msg)
+    value = getattr(importlib.import_module(module), name)
+    globals()[name] = value
+    return value
+
+
+__all__ = [
+    "APP_DIR",
+    "SCHEMA_VERSION",
+    "Benchmark",
+    "EnvBusyError",
+    "EnvInstallError",
+    "Error",
+    "ExecutorError",
+    "HealthResponse",
+    "JobCreate",
+    "JobError",
+    "JobFinished",
+    "JobInfo",
+    "JobNotFoundError",
+    "JobStarted",
+    "JobStatusResponse",
+    "JobSurface",
+    "LaunchError",
+    "LocalExec",
+    "LocalRunsDisabledError",
+    "LocalSpec",
+    "NoLockfileError",
+    "ProfileError",
+    "ProfileResources",
+    "Progress",
+    "ProposalState",
+    "PulledProposal",
+    "RemoteEnvStore",
+    "Rulegraph",
+    "RunEvent",
+    "RunnerBusyError",
+    "RuntimeUnavailableError",
+    "SiteStore",
+    "SlurmSpec",
+    "SlurmSshTransport",
+    "Stream",
+    "TailResponse",
+    "TransportError",
+    "UsageSample",
+    "VmBusyError",
+    "VmHostError",
+    "VmImageError",
+    "WorkdirBusyError",
+    "WorkflowStarted",
+    "build_job_surface",
+    "contained_path",
+    "control_dirs",
+    "hardened_env",
+    "is_store_host",
+    "live_digests",
+    "mark_hub_owned",
+    "open_slurm_site",
+    "parse_events",
+    "pending_proposal_digests",
+    "prune_envs",
+    "subprocess_env",
+    "sweep",
+    "undelivered",
+    "validate_job_id",
+    "vm_headroom_mib",
+]

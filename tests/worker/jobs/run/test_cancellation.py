@@ -27,7 +27,7 @@ from pypsa_app.backend.workdir.record import read_stamp
 from pypsa_app.worker.jobs import run as run_job
 from pypsa_app.worker.jobs.run import _finalize, _launch
 from pypsa_app.worker.timing import REAL
-from runner.models import JobStatusResponse
+from runner._models import JobStatusResponse
 from tests.support.callbacks import open_callback_jobs, outbox_for
 from tests.support.fakes.compute import (
     FakeComputeBackend,

@@ -18,7 +18,8 @@ from pypsa_app.backend.settings import (
     FIELDS,
     Settings,
 )
-from runner.exechost.settings import ExecHostSettings, VmSettings
+from runner._vm import VmSettings
+from runner.exechost._settings import ExecHostSettings
 from tools.generate_settings_docs import generate_docs, generate_env
 
 _ENV_VAR_RE = re.compile(r"^(?:# )?([A-Z_][A-Z0-9_]*)=", re.MULTILINE)

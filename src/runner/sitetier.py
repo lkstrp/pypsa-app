@@ -11,6 +11,17 @@ from __future__ import annotations
 
 from pathlib import PurePosixPath
 
+__all__ = [
+    "INDEX_SUBDIR",
+    "OUTPUT_CACHE_ENV",
+    "STORAGE_SUBDIR",
+    "objects_path",
+    "output_cache_url",
+    "storage_prefix_path",
+    "tier_args",
+    "tier_root",
+]
+
 STORAGE_SUBDIR = "storage"
 OBJECTS_SUBDIR = "objects"
 INDEX_SUBDIR = "index"

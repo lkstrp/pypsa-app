@@ -38,10 +38,10 @@ from pypsa_app.backend.services.assistant.turn_sink import (
     ToolResult,
     TurnSignal,
 )
-from runner.calls.executor import LocalExecutor
-from runner.calls.locks import WorkdirLocks
-from runner.calls.runtime import CallSurface
-from runner.envstore import DisabledEnvs
+from runner.calls._envstore import DisabledEnvs
+from runner.calls._executor import LocalExecutor
+from runner.calls._locks import WorkdirLocks
+from runner.calls._runtime import CallSurface
 from tests.support.agent import make_turn, of, tool_calls
 from tests.support.agent_llm import patch_build_model
 from tests.support.settings import settings_override

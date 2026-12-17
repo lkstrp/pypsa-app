@@ -17,7 +17,7 @@ if TYPE_CHECKING:
 
     from pypsa_app.backend.jobs.inloop import InLoopRunner
     from pypsa_app.backend.services.assistant.session_log import SessionLog
-    from runner.calls.runtime import CallSurface
+    from runner.calls import CallSurface
 
 
 @dataclass(frozen=True)

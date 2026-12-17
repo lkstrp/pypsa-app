@@ -9,7 +9,7 @@ import pytest
 from pypsa_app.backend.models import AgentSession, StudyRun, utcnow
 from pypsa_app.backend.workdir.paths import project_dir
 from pypsa_app.worker.jobs.run import WorkflowFailedError
-from runner.models import JobStatusResponse
+from runner._models import JobStatusResponse
 from tests.support.fakes.compute import FakeComputeBackend, install_fake_backend
 from tests.support.study import study_for
 from tests.support.users import add_user

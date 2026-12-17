@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from runner.plugin.pypsa_app_snapshot.client import HttpStore
+from runner.plugin.pypsa_app_snapshot._client import HttpStore
 from tests.support.fakes.storeapi import PROJECT, TOKEN, FakeStoreApi
 
 if TYPE_CHECKING:

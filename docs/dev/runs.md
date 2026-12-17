@@ -31,7 +31,7 @@ already reflecting the current Dockerfile and pinned tool lock isn't rebuilt eve
 
 ## Pixi store details
 
-`VM_PIXI_DIR` is a `runner.exechost.settings.VmSettings` field, and `tools/check_compose.py` is
+`VM_PIXI_DIR` is a `runner._vm.VmSettings` field, and `tools/check_compose.py` is
 what `make check-compose` runs.
 
 The first dry run or run of a new lock installs its environment once, in the
@@ -43,8 +43,8 @@ ready the store deletes the project's own `.pixi`.
 
 ## Capacity and jobs
 
-`EXEC_HOST_MAX_VMS` (`runner.exechost.settings`, default 4) caps run and call VMs together on the
-exec host, through one `VmCap` (`runner/vm/host.py`; VMs carry the label `pypsa-app.kind`
+`EXEC_HOST_MAX_VMS` (`runner.exechost._settings`, default 4) caps run and call VMs together on the
+exec host, through one `VmCap` (`runner/_vm/host.py`; VMs carry the label `pypsa-app.kind`
 `run` or `call`). The job surface answers 503 at once, which surfaces as `BackendBusyError`,
 and the run job's `launch` retries `create` every `Timing.busy_poll_seconds` (10 s), so the run stays
 QUEUED.
@@ -254,7 +254,7 @@ Only the QUEUED insert in `dispatch.py` writes a status elsewhere.
 
 ### VM boundary
 
-`src/runner/vm/` is the microsandbox boundary: only it imports the SDK (`only-runner-vm-imports-microsandbox`).
+`src/runner/_vm/` is the microsandbox boundary: only it imports the SDK (`only-runner-vm-imports-microsandbox`).
 The exec host starts one `VmHost` per boot, and both consumers (the run transport, the call executor) drive a `Vm`
 handle from it, never a `Sandbox`. VM reuse across calls is a consumer change, not a substrate one.
 `tests/structure/test_vm_boundary.py` holds the package rule (which modules may name the SDK's handle types) and

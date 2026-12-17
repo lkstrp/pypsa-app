@@ -34,7 +34,7 @@ from pypsa_app.backend.workdir.paths import (
     study_run_configfile,
     write_project_identity,
 )
-from runner.plugin.pypsa_app_snapshot.rules import is_excluded
+from runner.plugin.pypsa_app_snapshot._rules import is_excluded
 from tests.support.git import mark_checkout
 from tests.support.settings import settings_override
 from tests.support.users import editor_access

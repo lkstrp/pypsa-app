@@ -20,6 +20,7 @@ from pypsa_app.backend.bucket import require_bucket
 from pypsa_app.backend.bucket.client import ChunkList
 from pypsa_app.backend.errors import ForbiddenError
 from pypsa_app.backend.schemas.store import (
+    MAX_VERSION,
     Digest,
     PointerResponse,
     PointerWrite,
@@ -161,7 +162,7 @@ def get_current_snapshot(
 @router.get("/projects/{project_id}/snapshots/{version}")
 def get_snapshot(
     project_id: UUID,
-    version: int,
+    version: Annotated[int, PathParam(ge=1, le=MAX_VERSION)],
     db: Annotated[Session, Depends(get_db)],
     caller: Annotated[StoreCaller, Depends(require_run_token_or_session)],  # noqa: ARG001 the gate
 ) -> SnapshotResponse:

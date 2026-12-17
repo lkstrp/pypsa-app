@@ -3,7 +3,7 @@ from __future__ import annotations
 import pytest
 from pydantic import ValidationError
 
-from runner.config import RunnerConfig
+from runner._config import RunnerConfig
 
 
 class TestLocalRuntime:

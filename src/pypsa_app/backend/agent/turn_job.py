@@ -41,7 +41,7 @@ from pypsa_app.backend.services.assistant.turn_sink import (
 from pypsa_app.backend.services.metering.llm import UsageContext, usage_context
 from pypsa_app.backend.services.projects.publish import ensure_current
 from pypsa_app.backend.services.runs.status import REASON_WORKDIR_UNAVAILABLE
-from runner.calls.runtime import CallSurface
+from runner.calls import CallSurface
 
 logger = logging.getLogger(__name__)
 

@@ -10,10 +10,10 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from runner import control
-from runner.backend import ShellBackend
-from runner.config import RunnerConfig
-from runner.models import JobCreate, SiteStore
+from runner import _control as control
+from runner._backend import ShellBackend
+from runner._config import RunnerConfig
+from runner._models import JobCreate, SiteStore
 from runner.plugin.pypsa_app_snapshot import HttpStore, Producer, publish
 from tests.runner.transport_slurm_ssh.helpers import JOB_ID, _rctl
 from tests.support.fakes.storestate import RefusableApi, launcher, load, save
@@ -23,7 +23,7 @@ from tests.support.runner import wait_for_state
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from runner.transports.slurm_ssh import SlurmSshTransport
+    from runner._transports.slurm_ssh import SlurmSshTransport
 
 pytestmark = pytest.mark.skipif(
     shutil.which("rsync") is None, reason="rsync is not installed"
@@ -124,7 +124,7 @@ async def test_the_run_materialises_before_snakemake_and_delivers_after_it(
     assert (ctl / control.EXIT_FILE).read_text().strip() == "0"
     assert (ctl / control.DELIVERED_FILE).exists()
     assert not (ctl / control.PROPOSAL_FILE).exists()
-    assert (ctl / control.SNAPSHOT_DIR / "pypsa_app_snapshot" / "site.py").is_file()
+    assert (ctl / control.SNAPSHOT_DIR / "pypsa_app_snapshot" / "_site.py").is_file()
     assert not (mirror / "Snakefile").exists()
 
 

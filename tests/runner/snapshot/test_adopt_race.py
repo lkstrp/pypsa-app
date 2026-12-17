@@ -13,8 +13,8 @@ import pytest
 if TYPE_CHECKING:
     from pathlib import Path
 
-mat = importlib.import_module("runner.plugin.pypsa_app_snapshot.materialise")
-from runner.plugin.pypsa_app_snapshot.walk import hash_file, tier_object  # noqa: E402
+mat = importlib.import_module("runner.plugin.pypsa_app_snapshot._materialise")
+from runner.plugin.pypsa_app_snapshot._walk import hash_file, tier_object  # noqa: E402
 
 
 def sha(data: bytes) -> str:

@@ -32,7 +32,7 @@ def hub_bucket(monkeypatch: pytest.MonkeyPatch) -> Iterator[Bucket]:
         if not s3.is_real():
             # Presigned URLs are PUT over urllib, which moto does not intercept.
             monkeypatch.setattr(
-                sys.modules["runner.plugin.pypsa_app_snapshot.publish"],
+                sys.modules["runner.plugin.pypsa_app_snapshot._publish"],
                 "put_part",
                 put_part_into(client),
             )

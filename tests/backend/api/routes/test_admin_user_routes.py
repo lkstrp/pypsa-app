@@ -686,6 +686,16 @@ def test_admin_usage_totals_daily_and_per_user_rows(app: FastAPI, db: Session) -
     assert rows["idle"]["by_meter"] == {}
 
 
+def test_admin_usage_rejects_a_month_past_the_calendar(
+    app: FastAPI, db: Session
+) -> None:
+    settings_override(mode="server")
+    authenticate_as(app, admin_user(db))
+    client = TestClient(app, raise_server_exceptions=False)
+
+    assert client.get("/admin/usage?month=9999-12").status_code == 422
+
+
 def test_users_list_carries_balances_when_gating_is_on(
     app: FastAPI, db: Session
 ) -> None:

@@ -19,7 +19,7 @@ from pypsa_app.backend.services.runs.compute import BackendBusyError
 from pypsa_app.backend.services.runs.record import job_rows
 from pypsa_app.worker.jobs import run as run_job
 from pypsa_app.worker.jobs.run import execute_run
-from runner.models import JobStatusResponse
+from runner._models import JobStatusResponse
 from tests.support import evidence
 from tests.support.events import (
     job_info,

@@ -11,9 +11,9 @@ import pytest
 
 from runner.plugin.pypsa_app_snapshot import Producer, StoreError, publish
 from runner.plugin.pypsa_app_snapshot.__main__ import main
-from runner.plugin.pypsa_app_snapshot.client import BlobMissing, RowsFileStore
-from runner.plugin.pypsa_app_snapshot.site import deliver, materialise_site, propose
-from runner.plugin.pypsa_app_snapshot.walk import tier_object
+from runner.plugin.pypsa_app_snapshot._client import BlobMissing, RowsFileStore
+from runner.plugin.pypsa_app_snapshot._site import deliver, materialise_site, propose
+from runner.plugin.pypsa_app_snapshot._walk import tier_object
 from tests.support.fakes.storeapi import PROJECT, TOKEN
 from tests.support.site_tier import stock
 

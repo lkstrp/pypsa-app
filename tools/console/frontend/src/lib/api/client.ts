@@ -41,6 +41,7 @@ export type BranchView = Schemas["BranchView"]
 export type Settings = Schemas["Settings"]
 export type SettingsOut = Schemas["SettingsOut"]
 export type ModelPrice = Schemas["ModelPrice"]
+export type Connections = Schemas["Connections"]
 export type FeedbackRow = Schemas["FeedbackRow"]
 export type FeedbackDetail = Schemas["FeedbackDetail"]
 

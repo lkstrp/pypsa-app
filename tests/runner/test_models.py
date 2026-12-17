@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 from pydantic import ValidationError
 
-from runner.models import (
+from runner._models import (
     RUN_VM_HEADROOM_BASE_MIB,
     RUN_VM_HEADROOM_PER_SLOT_MIB,
     HealthResponse,

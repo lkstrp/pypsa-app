@@ -117,7 +117,7 @@ _USE_TOUCH_INTERVAL_S = 3600
 def _touch_use(root: Path, digest: str) -> None:
     """Record a use of blob `digest` in its sidecar, at most once an hour.
 
-    Mirrors `pypsa_app_snapshot.uses.touch_use`; never touches the blob, whose
+    Mirrors `pypsa_app_snapshot._uses.touch_use`; never touches the blob, whose
     stamped times must not move. Never raises.
     """
     record = root / "uses" / digest[:2] / digest

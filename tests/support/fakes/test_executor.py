@@ -7,9 +7,9 @@ from pathlib import Path
 
 import pytest
 
-from runner.calls.call import Call, ExecResult
-from runner.calls.policy import MountPolicy
-from runner.errors import VmBusyError
+from runner._errors import VmBusyError
+from runner.calls._call import Call, ExecResult
+from runner.calls._policy import MountPolicy
 from tests.support.fakes.executor import (
     BusyExecutor,
     RaisingExecutor,

@@ -54,7 +54,7 @@ from pypsa_app.worker.jobs.run._outcome import (
 )
 from pypsa_app.worker.scope import job_scope
 from pypsa_app.worker.timing import REAL, Timing
-from runner.events import Progress
+from runner import Progress
 
 if TYPE_CHECKING:
     import uuid
