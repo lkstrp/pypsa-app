@@ -4,7 +4,7 @@
  */
 import { Route, Routes } from "react-router"
 import { screen, waitFor } from "@testing-library/react"
-import { describe, expect, it, vi } from "vitest"
+import { describe, expect, it } from "vitest"
 import userEvent from "@testing-library/user-event"
 import { LIST_META, ME, VERSION, renderApp, stubFetch, type FetchStub } from "@/test/query-harness"
 import AdminPage from "./AdminPage"
@@ -49,7 +49,7 @@ describe("AdminPage", () => {
       { stub: http, route: "/admin/users" },
     )
     await waitFor(() => expect(container.querySelector('[data-slot="skeleton"]')).not.toBeNull())
-    expect(screen.queryByRole("tab")).not.toBeInTheDocument()
+    expect(screen.queryByRole("group", { name: "Resources" })).not.toBeInTheDocument()
     expect(screen.queryByText(/admin access/i)).not.toBeInTheDocument()
   })
 
@@ -68,77 +68,50 @@ describe("AdminPage", () => {
   it("renders the Models tab at /admin/models", async () => {
     renderAt("/admin/models", routeModels)
     expect(await screen.findByLabelText("Base URL")).toBeInTheDocument()
-    expect(screen.getByRole("tab", { name: "Models" })).toHaveAttribute("aria-selected", "true")
+    expect(screen.getByRole("button", { name: "Models" })).toHaveAttribute("aria-pressed", "true")
   })
 
   it("shows the Settings tab for the admin_page capability", async () => {
     renderAt("/admin/settings", routeModels, { ...VERSION, instance_settings: "admin_page" })
-    expect(await screen.findByRole("tab", { name: "Settings" })).toHaveAttribute(
-      "aria-selected",
+    expect(await screen.findByRole("button", { name: "Settings" })).toHaveAttribute(
+      "aria-pressed",
       "true",
     )
   })
 
   it("hides the Settings tab without the capability and falls back to users", async () => {
     renderAt("/admin/settings", routeUsers)
-    await screen.findByRole("tab", { name: "Users" })
-    expect(screen.queryByRole("tab", { name: "Settings" })).not.toBeInTheDocument()
-    expect(screen.getByRole("tab", { name: "Users" })).toHaveAttribute("aria-selected", "true")
+    await screen.findByRole("button", { name: "Users" })
+    expect(screen.queryByRole("button", { name: "Settings" })).not.toBeInTheDocument()
+    expect(screen.getByRole("button", { name: "Users" })).toHaveAttribute("aria-pressed", "true")
   })
 
   it("lists the resource bar from Users through Usage and marks the routed one selected", async () => {
     renderAt("/admin/models", routeModels)
     await screen.findByLabelText("Base URL")
-    const tabs = screen.getAllByRole("tab").map((tab) => tab.textContent)
+    const tabs = screen
+      .getAllByRole("button", { name: /^(Users|Projects|Runs|Backends|Sessions|Models|Usage)$/ })
+      .map((tab) => tab.textContent)
     expect(tabs).toEqual(["Users", "Projects", "Runs", "Backends", "Sessions", "Models", "Usage"])
-    expect(screen.getByRole("tab", { name: "Models" })).toHaveAttribute("aria-selected", "true")
-  })
-
-  it("scrolls the active tab into view", async () => {
-    const scroll = vi.fn()
-    Element.prototype.scrollIntoView = scroll
-    try {
-      renderAt("/admin/usage", (http) =>
-        http.route("/api/v1/admin/usage", {
-          currency: "EUR",
-          month: "2026-01",
-          priced: true,
-          total: 0,
-          outstanding_credit: 0,
-          daily: [],
-          users: [],
-        }),
-      )
-      await screen.findByRole("tab", { name: "Usage" })
-      await waitFor(() =>
-        expect(scroll).toHaveBeenCalledWith({
-          block: "nearest",
-          inline: "nearest",
-        }),
-      )
-      expect(scroll.mock.contexts[0]).toBe(screen.getByRole("tab", { name: "Usage" }))
-    } finally {
-      // @ts-expect-error restoring the jsdom default
-      delete Element.prototype.scrollIntoView
-    }
+    expect(screen.getByRole("button", { name: "Models" })).toHaveAttribute("aria-pressed", "true")
   })
 
   it("falls back to Users on the withdrawn /admin/networks resource", async () => {
     renderAt("/admin/networks", routeUsers)
-    expect(await screen.findByRole("tab", { name: "Users" })).toHaveAttribute(
-      "aria-selected",
+    expect(await screen.findByRole("button", { name: "Users" })).toHaveAttribute(
+      "aria-pressed",
       "true",
     )
-    expect(screen.queryByRole("tab", { name: "Networks" })).not.toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: "Networks" })).not.toBeInTheDocument()
   })
 
   it("navigates to /admin/runs and renders the Runs tab when Runs is clicked", async () => {
     const http = renderAt("/admin/users", routeUsers)
     http.route("/api/v1/admin/runs", { data: [], meta: LIST_META })
     http.route("/api/v1/admin/backends", [])
-    await screen.findByRole("tab", { name: "Users" })
-    await userEvent.click(screen.getByRole("tab", { name: "Runs" }))
-    expect(screen.getByRole("tab", { name: "Runs" })).toHaveAttribute("aria-selected", "true")
+    await screen.findByRole("button", { name: "Users" })
+    await userEvent.click(screen.getByRole("button", { name: "Runs" }))
+    expect(screen.getByRole("button", { name: "Runs" })).toHaveAttribute("aria-pressed", "true")
     expect(await screen.findByRole("table")).toBeInTheDocument()
   })
 })

@@ -1,157 +1,140 @@
-/**
- * The sidebar header's project switcher: the name/trigger part of the row,
- * the logo living beside it in Sidebar.tsx. On a project route the name and
- * chevron form one trigger ("Switch project") that opens the menu; off one, a
- * single "Open a project" trigger opens the same menu. Collapsed, both
- * collapse into the initials tile alone. The menu lists the URL project plus
- * recents, up to five (recent-projects.ts). Each item navigates on click,
- * the URL one marked. On a project route the menu also gets a Project
- * settings item that opens the edit dialog on its
- * own default tab (EditProjectTabs' own General/Members split by role), then
- * an escape hatch to the full list and a way to start a new one.
- */
-import { Check, ChevronsUpDown, FolderPlus, Loader2 } from "lucide-react"
+/** The title bar's project switcher: the project name as a trigger opening a popover of projects and project actions. */
+import { useState } from "react"
+import { Check, FolderPlus, Loader2, Settings } from "lucide-react"
 import { useNavigate } from "react-router"
 import { Button } from "@/components/ui/button"
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu"
+import { Input } from "@/components/ui/input"
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { useNewProject } from "@/features/projects"
+import { PROJECT_NAME_LOOKUP, buildFilterQ, useProject, useProjects } from "@/lib/api/queries"
+import { useDebounced } from "@/lib/use-debounced"
 import { showDialog } from "@/stores/dialogs"
-import { useProjectId } from "@/workspace"
-import { initials, useRecentProjects } from "./recent-projects"
+import { useRecentProjects } from "./recent-projects"
 
-/** The logo/switcher divider, rendered only once the switcher has content beside it. */
-function Separator() {
-  return (
-    <span aria-hidden className="text-muted-foreground">
-      /
-    </span>
-  )
-}
+const ROW =
+  "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-accent focus-visible:bg-accent focus-visible:ring-2 focus-visible:ring-ring/50 disabled:opacity-50"
 
-/** The trigger's tile: initials on a project, an empty dashed square off one. */
-function Tile({ name }: { name?: string }) {
-  if (!name) {
-    return (
-      <div
-        aria-hidden
-        className="flex size-8 shrink-0 items-center justify-center rounded-lg border border-dashed border-muted-foreground/40"
-      />
-    )
-  }
-  return (
-    <div
-      aria-hidden
-      className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-sidebar-accent text-xs font-medium text-sidebar-accent-foreground"
-    >
-      {initials(name)}
-    </div>
-  )
-}
-
-export function ProjectSwitcher({ expanded }: { expanded: boolean }) {
+/** `projectId` comes from the URL, so the switcher names the project before the lazy workspace makes it active. */
+export function ProjectSwitcher({ projectId }: { projectId: string }) {
   const navigate = useNavigate()
-  const urlProjectId = useProjectId() ?? ""
-  const { projects: menuProjects, isPending } = useRecentProjects()
+  const [open, setOpen] = useState(false)
+  const [query, setQuery] = useState("")
+  const { projects: recents, isPending } = useRecentProjects()
+  const all = useProjects().data?.data
+  // The name lookup holds one page, so a search asks the server to reach every project.
+  const searchQ = buildFilterQ(useDebounced(query, 200), {})
+  const searched = useProjects(
+    { ...PROJECT_NAME_LOOKUP, filter_q: searchQ },
+    { enabled: searchQ !== undefined },
+  ).data?.data
+  // Decorative observer, a project 404 belongs to the workspace boundary.
+  const detail = useProject(projectId, { throwOnError: false }).data?.name
   const { start, starting } = useNewProject()
 
-  const current = menuProjects.find((p) => p.id === urlProjectId)
+  const current =
+    recents.find((p) => p.id === projectId)?.name ??
+    all?.find((p) => p.id === projectId)?.name ??
+    detail
 
-  // Gate on the unanswered state, not missing `data`, so an errored lookup still renders the menu.
-  if (isPending && !current && menuProjects.length === 0) return null
+  // Gate on the unanswered state, not missing `data`, so an errored lookup still renders the switcher.
+  if (isPending && current === undefined) return null
 
-  const label = current?.name ?? "Open a project"
+  const needle = query.trim().toLowerCase()
+  // Until the server answers the latest keystroke, the last answer is narrowed in the browser.
+  const pool = (searchQ !== undefined && searched) || all || []
+  const rows = needle ? pool.filter((p) => p.name.toLowerCase().includes(needle)) : recents
 
-  const menu = (
-    <DropdownMenuContent side="right" align="start" className="min-w-56">
-      {menuProjects.map((p) => (
-        <DropdownMenuItem
-          key={p.id}
-          aria-current={p.id === urlProjectId ? "true" : undefined}
-          onClick={() => navigate(`/projects/${p.id}`)}
-        >
-          {p.id === urlProjectId ? <Check className="size-4" /> : <span className="size-4" />}
-          <span className="truncate">{p.name}</span>
-        </DropdownMenuItem>
-      ))}
-      {menuProjects.length > 0 && <DropdownMenuSeparator />}
-      {urlProjectId && (
-        <DropdownMenuItem
-          onClick={() => showDialog({ kind: "edit-project", projectId: urlProjectId })}
-        >
-          Project settings…
-        </DropdownMenuItem>
-      )}
-      <DropdownMenuItem onClick={() => navigate("/projects")}>All projects</DropdownMenuItem>
-      <DropdownMenuItem disabled={starting} onClick={() => start()}>
-        {starting ? <Loader2 className="size-4 animate-spin" /> : <FolderPlus className="size-4" />}
-        Create project
-      </DropdownMenuItem>
-    </DropdownMenuContent>
-  )
-
-  // Collapsed: the tile alone is the sole trigger, on or off a project.
-  if (!expanded) {
-    return (
-      <DropdownMenu>
-        <DropdownMenuTrigger render={<Button variant="ghost" size="icon" aria-label={label} />}>
-          <Tile name={current?.name} />
-        </DropdownMenuTrigger>
-        {menu}
-      </DropdownMenu>
-    )
+  const close = () => {
+    setOpen(false)
+    setQuery("")
+  }
+  const go = (to: string) => {
+    close()
+    navigate(to)
   }
 
-  // Off a project: one trigger, "Open a project", opens the same menu.
-  if (!current) {
-    return (
-      <>
-        <Separator />
-        <DropdownMenu>
-          <DropdownMenuTrigger
-            render={
-              <Button
-                variant="ghost"
-                size="sm"
-                aria-label="Open a project"
-                className="min-w-0 shrink justify-start gap-1"
-              />
-            }
-          >
-            <span className="truncate">Open a project</span>
-            <ChevronsUpDown className="size-4 shrink-0" />
-          </DropdownMenuTrigger>
-          {menu}
-        </DropdownMenu>
-      </>
-    )
-  }
-
-  // On a project: the name and the chevron are one trigger for the menu.
   return (
-    <>
-      <Separator />
-      <DropdownMenu>
-        <DropdownMenuTrigger
-          render={
-            <Button
-              variant="ghost"
-              size="sm"
-              aria-label="Switch project"
-              className="min-w-0 shrink justify-start gap-1"
-            />
-          }
+    <Popover
+      open={open}
+      onOpenChange={(next) => {
+        setOpen(next)
+        if (!next) setQuery("")
+      }}
+    >
+      <PopoverTrigger
+        render={
+          <Button
+            variant="ghost"
+            size="sm"
+            aria-label="Switch project"
+            className="min-w-0 shrink justify-start"
+          />
+        }
+      >
+        <span className="truncate">{current ?? "Open a project"}</span>
+      </PopoverTrigger>
+      <PopoverContent align="start" className="w-64 gap-1 p-1.5">
+        <Input
+          type="search"
+          aria-label="Search projects"
+          placeholder="Search projects…"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          className="mb-1 h-8"
+        />
+        {!needle && rows.length > 0 && (
+          <div className="px-2 pt-1 text-xs text-muted-foreground">Recent</div>
+        )}
+        {rows.map((p) => (
+          <button
+            key={p.id}
+            type="button"
+            aria-current={p.id === projectId ? "true" : undefined}
+            className={ROW}
+            onClick={() => go(`/projects/${p.id}`)}
+          >
+            {p.id === projectId ? <Check className="size-4" /> : <span className="size-4" />}
+            <span className="truncate">{p.name}</span>
+          </button>
+        ))}
+        {needle && rows.length === 0 && (
+          <div className="px-2 py-1.5 text-muted-foreground">No projects match</div>
+        )}
+        <div className="my-1 h-px bg-border" />
+        <button type="button" className={ROW} onClick={() => go("/projects")}>
+          <span className="size-4" />
+          All projects
+        </button>
+        <button
+          type="button"
+          className={ROW}
+          disabled={starting}
+          onClick={() => {
+            close()
+            start()
+          }}
         >
-          <span className="truncate">{current.name}</span>
-          <ChevronsUpDown className="size-4 shrink-0" />
-        </DropdownMenuTrigger>
-        {menu}
-      </DropdownMenu>
-    </>
+          {starting ? (
+            <Loader2 className="size-4 animate-spin" />
+          ) : (
+            <FolderPlus className="size-4" />
+          )}
+          Create project
+        </button>
+        {projectId && (
+          <button
+            type="button"
+            className={ROW}
+            onClick={() => {
+              close()
+              showDialog({ kind: "edit-project", projectId })
+            }}
+          >
+            <Settings className="size-4" />
+            Project settings
+          </button>
+        )}
+      </PopoverContent>
+    </Popover>
   )
 }

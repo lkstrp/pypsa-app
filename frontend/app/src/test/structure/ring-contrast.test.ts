@@ -9,7 +9,7 @@ const CSS = readFileSync(
   join(dirname(fileURLToPath(import.meta.url)), "..", "..", "index.css"),
   "utf8",
 )
-const SURFACES = ["background", "card", "popover", "muted", "accent", "sidebar", "ground"]
+const SURFACES = ["background", "card", "popover", "muted", "accent", "sidebar", "ground", "chrome"]
 const SCHEMES = { ":root": /^:root\s*\{([^}]*)\}/m, ".dark": /^\.dark\s*\{([^}]*)\}/m }
 
 type Rgb = [number, number, number]

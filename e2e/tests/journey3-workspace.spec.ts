@@ -1,8 +1,8 @@
-/** Journey 3: panes, split by drag, URL write on drag end, link reopen in a second browser, undo, and legacy link normalising. */
+/** Journey 3: the Library flyout and its target light, an entry dragged onto a pane edge, a run opened beside from the command bar, On stage, resize, link reopen in a second browser, undo, and legacy link normalising. */
 import { randomUUID } from "node:crypto"
 import { expect, test, type Page } from "@playwright/test"
 
-import { importFixtureNetwork } from "../helpers/api"
+import { cloneFixtureWorkflow, importFixtureNetwork } from "../helpers/api"
 
 const hashOf = (page: Page) => new URL(page.url()).hash
 
@@ -33,31 +33,52 @@ test("panes: split, resize, share, undo and an old link", async ({ page, browser
   })
   expect(map.status(), await map.text()).toBeLessThan(300)
 
+  await cloneFixtureWorkflow(request, projectId)
+  const backends = await request.get("/api/v1/runs/backends")
+  const local = ((await backends.json()) as { id: string; name: string }[]).find(
+    (b) => b.name === "local",
+  )
+  expect(local).toBeTruthy()
+  const run = await request.post("/api/v1/runs/", {
+    headers: { Accept: "application/json", "Content-Type": "application/json" },
+    data: { project_id: projectId, configfile: "config/config.yaml", backend_id: local!.id },
+  })
+  expect(run.ok(), await run.text()).toBeTruthy()
+
   await page.goto(`/projects/${projectId}`)
-  const sidebar = page.locator('[data-slot="sidebar-inner"]')
 
   // maplibre swallows a 404 on its runtime-resolved worker, so a build missing it only shows as a blank basemap.
   const workerScript = page.waitForResponse(
     (response) => response.url().includes("maplibre-gl-worker") && response.ok(),
   )
 
+  // An empty stage shows Home. Opening the network from the Library flyout fills it.
+  await expect(page.locator("[data-empty-stage]")).toBeVisible()
+  await page
+    .getByRole("navigation", { name: "Rail" })
+    .getByRole("button", { name: "Library" })
+    .click()
+  const flyout = page.getByRole("complementary", { name: "Library flyout" })
+  await expect(flyout).toBeVisible()
   // Pills carry the kind id, not the URL token.
-  await sidebar.getByRole("button", { name: network.name }).click()
+  await flyout.getByRole("button", { name: network.name }).click()
   await expect(page.locator('[data-pill^="network:"]')).toBeVisible()
-  await sidebar.getByRole("button", { name: mapName }).click()
-  await expect(page.locator('[data-pill^="map:"]')).toBeVisible()
-  expect((await workerScript).headers()["content-type"]).toContain("text/javascript")
   await expect(page.locator("[data-pane]")).toHaveCount(1)
+  // While the flyout is open the pane that would take the next surface is lit.
+  await expect(page.locator("[data-pane][data-target]")).toBeVisible()
   await expect.poll(() => hashOf(page)).toMatch(/^#v1\//)
 
-  // Drag the map pill onto the right edge of the pane body to split it.
+  // Drag the map row from the flyout onto the right edge of the pane body: the flyout
+  // collapses to a strip for the drag and the pane splits on drop.
   // pragmatic-drag-and-drop needs real pointer input, so the drag is stepped by hand.
-  const pill = page.locator('[data-pill^="map:"]')
+  const row = flyout.getByRole("button", { name: mapName })
   const body = page.locator("[data-pane-drop]")
-  const from = (await pill.boundingBox())!
+  const from = (await row.boundingBox())!
   const to = (await body.boundingBox())!
   await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2)
   await page.mouse.down()
+  await page.mouse.move(from.x + from.width / 2 + 20, from.y + from.height / 2, { steps: 5 })
+  await expect(flyout).toHaveAttribute("data-collapsed", "true")
   await page.mouse.move(to.x + to.width / 2, to.y + to.height / 2, { steps: 10 })
   await page.mouse.move(to.x + to.width * 0.95, to.y + to.height / 2, { steps: 10 })
   await expect(page.locator('[data-drop-region="right"]')).toBeVisible()
@@ -66,10 +87,27 @@ test("panes: split, resize, share, undo and an old link", async ({ page, browser
   await expect(page.locator("[data-pane]")).toHaveCount(2)
   await expect.poll(async () => (await panes(page)).map((p) => p.length)).toEqual([1, 1])
   await expect.poll(() => hashOf(page)).toMatch(/^#v1\/h\(/)
+  await expect(flyout).toBeHidden()
+  await expect(page.locator('[data-pill^="map:"]')).toBeVisible()
+  expect((await workerScript).headers()["content-type"]).toContain("text/javascript")
+
+  // The command bar opens the run beside the target pane with Mod+Enter.
+  await page.getByRole("button", { name: "Find and open…" }).click()
+  await page.getByPlaceholder("Search commands…").fill("config.yaml")
+  await expect(page.getByRole("option", { name: /config\.yaml/ })).toBeVisible()
+  await page.keyboard.press("ControlOrMeta+Enter")
+  await expect(page.locator('[data-pill^="run:"]')).toBeVisible()
+  await expect(page.locator("[data-pane]")).toHaveCount(3)
+
+  // On stage lists the three open surfaces.
+  await page.getByRole("button", { name: "On stage" }).click()
+  const onStage = page.getByRole("dialog").or(page.locator('[data-slot="popover-content"]'))
+  await expect(onStage.getByRole("button", { name: /^Close / })).toHaveCount(3)
+  await page.keyboard.press("Escape")
   const split = hashOf(page)
 
   // Resize: the address holds still while the handle is held, and follows once released.
-  const handle = page.locator("[data-gap]")
+  const handle = page.locator("[data-gap]").first()
   const bar = (await handle.boundingBox())!
   const x = bar.x + bar.width / 2
   const y = bar.y + bar.height / 2

@@ -6,10 +6,13 @@ import { descOf, focusedRef, useLayoutStore } from "./layout/store"
 /** The API accepts at most this many open tabs. */
 const MAX_OPEN = 50
 
-/** The map tab names no artifact, so the assistant is not told about it. */
+/** The map, library, activity and home tabs name no artifact, so the assistant is not told about them. */
 const refOf = (desc: TabDescriptor): TabRef | null => {
   switch (desc.kind) {
     case "map":
+    case "library":
+    case "activity":
+    case "home":
       return null
     case "report":
       return { kind: "report", id: desc.reportId }

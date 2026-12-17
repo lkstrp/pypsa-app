@@ -1,4 +1,7 @@
+import { ACTIVITY_KIND, type ActivityDescriptor } from "@/features/activity/kind"
+import { HOME_KIND, type HomeDescriptor } from "@/features/home/kind"
 import { INPUTS_KIND, type InputsDescriptor } from "@/features/inputs/kind"
+import { LIBRARY_KIND, type LibraryDescriptor } from "@/features/library/kind"
 import { MAP_KIND, type MapDescriptor } from "@/features/map/kind"
 import { NETWORK_KIND, type NetworkDescriptor } from "@/features/networks/kind"
 import { REPORT_KIND, type ReportDescriptor } from "@/features/reports/kind"
@@ -7,9 +10,12 @@ import { registerRenderer, rendererOf, type Renderer } from "./registry"
 import type { FieldCodec } from "./field-codecs"
 import type { FieldDef, TabKind } from "./types"
 
-/** The five built-ins with their precise types, for static access (`KINDS.run.Icon`). Runtime lookups go through the registry. */
+/** The eight built-ins with their precise types, for static access (`KINDS.run.Icon`). Runtime lookups go through the registry. */
 export const KINDS = {
+  activity: { ...ACTIVITY_KIND, token: "act" },
+  home: { ...HOME_KIND, token: "home" },
   inputs: { ...INPUTS_KIND, token: "inputs" },
+  library: { ...LIBRARY_KIND, token: "lib" },
   map: { ...MAP_KIND, token: "map" },
   network: { ...NETWORK_KIND, token: "net" },
   report: { ...REPORT_KIND, token: "report" },
@@ -20,7 +26,10 @@ for (const renderer of Object.values(KINDS)) registerRenderer(renderer as unknow
 
 /** Named from the descriptor types, not derived from `KINDS`, which would be circular. */
 export type TabDescriptor =
+  | ActivityDescriptor
+  | HomeDescriptor
   | InputsDescriptor
+  | LibraryDescriptor
   | MapDescriptor
   | NetworkDescriptor
   | ReportDescriptor

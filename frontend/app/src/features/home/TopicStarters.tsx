@@ -1,12 +1,10 @@
 import { TopicTiles, useStartChat } from "@/features/assistant"
-import { Kbd } from "@/components/ui/kbd"
-import { KEYS } from "@/lib/keys"
-import { canEdit } from "@/lib/roles"
 import { useAgentTopics, useProject } from "@/lib/api/queries"
+import { canEdit } from "@/lib/roles"
 import { useAuth } from "@/stores/auth"
 
-/** What an empty stage shows: project name, palette hint and study-topic starters. */
-export default function ProjectHome({ projectId }: { projectId: string }) {
+/** Study-topic tiles that start an assistant session. Renders nothing without topics. */
+export function TopicStarters({ projectId }: { projectId: string }) {
   const { data: project } = useProject(projectId)
   const { data: topics = [] } = useAgentTopics()
   const { start, sending } = useStartChat(projectId)
@@ -14,14 +12,11 @@ export default function ProjectHome({ projectId }: { projectId: string }) {
   // A topic started with no model or pixi leaves a session that hides the setup gate.
   const assistantReady = mode === "loading" || (agent !== "unconfigured" && pixiAvailable)
 
+  if (topics.length === 0) return null
   return (
-    <div className="mx-auto flex h-full w-full max-w-2xl flex-col items-center justify-center gap-6 p-6 text-center">
-      <div className="flex flex-col items-center gap-2">
-        <h1 className="text-sm font-semibold">{project?.name}</h1>
-        <p className="text-sm text-muted-foreground">
-          Open a network, map or report with <Kbd>{KEYS.palette}</Kbd>, or ask the assistant.
-        </p>
-      </div>
+    // Below md the tiles widen to the card's padding, while the caption stays in line with the rows.
+    <section className="flex max-w-2xl flex-col gap-2 px-1 md:px-5">
+      <h2 className="px-4 text-xs font-medium text-muted-foreground md:px-0">Ask the assistant</h2>
       <TopicTiles
         topics={topics}
         picked={null}
@@ -30,6 +25,6 @@ export default function ProjectHome({ projectId }: { projectId: string }) {
           if (id) void start({ content: "" }, null, id)
         }}
       />
-    </div>
+    </section>
   )
 }

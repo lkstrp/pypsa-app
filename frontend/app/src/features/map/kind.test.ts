@@ -10,6 +10,10 @@ describe("MAP_KIND", () => {
     expect(MAP_KIND.isDescriptor({ kind: "map", projectId: "p" })).toBe(false)
   })
 
+  it("has no sidebar View", () => {
+    expect("View" in MAP_KIND).toBe(false)
+  })
+
   it("keys and encodes on the map id", () => {
     expect(MAP_KIND.key(desc)).toBe("m1")
     expect(MAP_KIND.encodeId(desc)).toBe("m1")
