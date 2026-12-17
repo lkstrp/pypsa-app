@@ -40,6 +40,17 @@ def parse_month(value: str | None, now: datetime) -> date:
     return date(int(year), int(month), 1)
 
 
+def check_month(value: str | None) -> str | None:
+    """Reject `YYYY-MM` months `parse_month` or `month_bounds` cannot represent."""
+    if value is None:
+        return value
+    year, month = (int(part) for part in value.split("-"))
+    if year == 0 or (year, month) == (9999, 12):
+        msg = "month out of range"
+        raise ValueError(msg)
+    return value
+
+
 def _label(month: date) -> str:
     return f"{month.year:04d}-{month.month:02d}"
 
