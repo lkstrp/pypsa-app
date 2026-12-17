@@ -9,14 +9,22 @@ from uuid import uuid4
 
 import pytest
 
-from console.batches import BatchStore
 from console.client import TokenTotals
 from console.evals.branching import BranchNode, BranchStep
 from console.evals.gate import regression_gate
 from console.evals.outcome import ExpectationResult, Outcome
 from console.evals.personas import BranchAnswer
 from console.evals.pricing import CostParts
+from console.evals.records import (
+    record,
+    record_tree,
+    start_batch,
+    stored_trees,
+    trial_rows,
+)
 from console.evals.report import BatchManifest
+from console.store.batches import BatchStore
+from console.store.db import open_db
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -26,9 +34,10 @@ T0 = datetime(2026, 1, 10, 12, 0, tzinfo=UTC)
 
 @pytest.fixture
 def store() -> Iterator[BatchStore]:
-    opened = BatchStore(Path(":memory:"))
+    db = open_db(Path(":memory:"))
+    opened = BatchStore(db)
     yield opened
-    opened.close()
+    db.close()
 
 
 def _outcome(**overrides: Any) -> Outcome:
@@ -59,7 +68,8 @@ def _outcome(**overrides: Any) -> Outcome:
 
 def test_record_round_trips_through_rows(store: BatchStore) -> None:
     outcome = _outcome(tier="regression")
-    store.record(
+    record(
+        store,
         "b1",
         outcome,
         "key-1",
@@ -69,7 +79,7 @@ def test_record_round_trips_through_rows(store: BatchStore) -> None:
         at=T0,
     )
 
-    [row] = store.rows("b1")
+    [row] = trial_rows(store, "b1")
 
     assert row.case_name == "case"
     assert row.kind == "concept"
@@ -89,25 +99,25 @@ def test_record_round_trips_through_rows(store: BatchStore) -> None:
 
 
 def test_a_none_passed_and_cost_stay_none(store: BatchStore) -> None:
-    store.record("b1", _outcome(status="infra", passed=None), "k", 0)
+    record(store, "b1", _outcome(status="infra", passed=None), "k", 0)
 
-    [row] = store.rows("b1")
+    [row] = trial_rows(store, "b1")
 
     assert row.passed is None
     assert row.cost_eur is None
 
 
 def test_rows_are_per_batch_and_recording_again_replaces(store: BatchStore) -> None:
-    store.record("b1", _outcome(), "k", 0)
-    store.record("b1", _outcome(status="stalled", passed=False), "k", 0)
-    store.record("b2", _outcome(name="b2-case", batch="b2"), "k", 0)
+    record(store, "b1", _outcome(), "k", 0)
+    record(store, "b1", _outcome(status="stalled", passed=False), "k", 0)
+    record(store, "b2", _outcome(name="b2-case", batch="b2"), "k", 0)
 
-    assert [r.status for r in store.rows("b1")] == ["stalled"]
-    assert len(store.rows("b2")) == 1
+    assert [r.status for r in trial_rows(store, "b1")] == ["stalled"]
+    assert len(trial_rows(store, "b2")) == 1
 
 
 def test_find_trial_window_edges(store: BatchStore) -> None:
-    store.record("b1", _outcome(), "k", 0, at=T0)
+    record(store, "b1", _outcome(), "k", 0, at=T0)
 
     assert store.find_trial("k", T0) is not None
     assert store.find_trial("k", T0 + timedelta(microseconds=1)) is None
@@ -116,11 +126,17 @@ def test_find_trial_window_edges(store: BatchStore) -> None:
 
 
 def test_find_trial_skips_infra_and_takes_the_newest(store: BatchStore) -> None:
-    store.record("b1", _outcome(name="old"), "k", 0, at=T0)
-    store.record(
-        "b2", _outcome(name="mid", status="stalled"), "k", 0, at=T0 + timedelta(1)
+    record(store, "b1", _outcome(name="old"), "k", 0, at=T0)
+    record(
+        store,
+        "b2",
+        _outcome(name="mid", status="stalled"),
+        "k",
+        0,
+        at=T0 + timedelta(1),
     )
-    store.record(
+    record(
+        store,
         "b3",
         _outcome(name="new", status="infra", passed=None),
         "k",
@@ -135,21 +151,26 @@ def test_find_trial_skips_infra_and_takes_the_newest(store: BatchStore) -> None:
 
 
 def test_find_trial_skips_cap_skipped_budget_trials(store: BatchStore) -> None:
-    store.record(
-        "b1", _outcome(status="budget", passed=None), "k", 0, at=T0 + timedelta(1)
+    record(
+        store,
+        "b1",
+        _outcome(status="budget", passed=None),
+        "k",
+        0,
+        at=T0 + timedelta(1),
     )
 
     assert store.find_trial("k", T0) is None
 
 
 def test_a_reused_interview_points_at_the_trial(store: BatchStore) -> None:
-    store.record("b1", _outcome(), "k", 0, at=T0)
+    record(store, "b1", _outcome(), "k", 0, at=T0)
     found = store.find_trial("k", T0)
     assert found is not None
 
     store.record_reused("b2", "b2-case", found)
 
-    [row] = store.rows("b2")
+    [row] = trial_rows(store, "b2")
     assert row.reused is True
     assert row.trial_id == found.trial_id
     assert row.interview == "b2-case"
@@ -164,13 +185,13 @@ def test_a_reused_interview_points_at_the_trial(store: BatchStore) -> None:
 def test_re_recording_a_batch_with_reuse_keeps_its_own_trial(
     store: BatchStore,
 ) -> None:
-    store.record("b1", _outcome(), "k", 0, at=T0)
+    record(store, "b1", _outcome(), "k", 0, at=T0)
     found = store.find_trial("k", T0)
     assert found is not None
 
     store.record_reused("b1", "b1-case", found)
 
-    [row] = store.rows("b1")
+    [row] = trial_rows(store, "b1")
     assert row.reused is False
     assert row.trial_id == found.trial_id
     assert row.status == "complete"
@@ -181,22 +202,22 @@ def test_re_recording_a_batch_with_reuse_keeps_its_own_trial(
 def test_re_running_a_batch_keeps_the_trial_another_batch_reused(
     store: BatchStore,
 ) -> None:
-    store.record("b1", _outcome(), "k", 0, at=T0)
+    record(store, "b1", _outcome(), "k", 0, at=T0)
     found = store.find_trial("k", T0)
     assert found is not None
     store.record_reused("b2", "b2-case", found)
 
-    store.record("b1", _outcome(status="stalled", passed=False), "k", 0, at=T0)
+    record(store, "b1", _outcome(status="stalled", passed=False), "k", 0, at=T0)
 
-    [reused] = store.rows("b2")
+    [reused] = trial_rows(store, "b2")
     assert reused.trial_id == found.trial_id
     assert reused.status == "complete"
-    assert [r.status for r in store.rows("b1")] == ["stalled"]
+    assert [r.status for r in trial_rows(store, "b1")] == ["stalled"]
 
 
 def test_membership_maps_sessions_and_skips_reuses(store: BatchStore) -> None:
     outcome = _outcome(status="stalled")
-    store.record("b1", outcome, "k", 0, at=T0)
+    record(store, "b1", outcome, "k", 0, at=T0)
     found = store.find_trial("k", T0)
     assert found is not None
     store.record_reused("b2", "b2-case", found)
@@ -214,7 +235,7 @@ def test_membership_maps_sessions_and_skips_reuses(store: BatchStore) -> None:
 
 def test_a_batch_is_started_and_finished(store: BatchStore) -> None:
     manifest = BatchManifest(batch="b1", started_at=T0)
-    store.start_batch(manifest)
+    start_batch(store, manifest)
     store.finish_batch("b1", T0 + timedelta(hours=1))
 
     row = store._conn.execute("SELECT * FROM batches").fetchone()
@@ -228,11 +249,11 @@ def test_expired_interviews_and_mark_deleted(store: BatchStore) -> None:
     fresh = _outcome(name="b1-fresh", key="fresh")
     gone = _outcome(name="b1-gone", key="gone")
     nothing = _outcome(name="b1-none", key="none", session_id=None, project_id=None)
-    store.record("b1", old, "k-old", 0, at=T0)
-    store.record("b1", fresh, "k-fresh", 0, at=T0 + timedelta(days=10))
-    store.record("b1", gone, "k-gone", 0, at=T0)
-    store.record("b1", nothing, "k-none", 0, at=T0)
-    [orig] = [r for r in store.rows("b1") if r.interview == "b1-old"]
+    record(store, "b1", old, "k-old", 0, at=T0)
+    record(store, "b1", fresh, "k-fresh", 0, at=T0 + timedelta(days=10))
+    record(store, "b1", gone, "k-gone", 0, at=T0)
+    record(store, "b1", nothing, "k-none", 0, at=T0)
+    [orig] = [r for r in trial_rows(store, "b1") if r.interview == "b1-old"]
     store.record_reused("b2", "b2-old", orig)
     store.mark_deleted("b1", "b1-gone", T0 + timedelta(days=1))
 
@@ -244,7 +265,8 @@ def test_expired_interviews_and_mark_deleted(store: BatchStore) -> None:
 def test_record_keeps_judge_tokens_and_cost_parts(store: BatchStore) -> None:
     outcome = _outcome()
     parts = CostParts(assistant=1.0, judge=0.5)
-    store.record(
+    record(
+        store,
         "b1",
         outcome,
         None,
@@ -253,7 +275,7 @@ def test_record_keeps_judge_tokens_and_cost_parts(store: BatchStore) -> None:
         cost_parts=parts,
         at=T0,
     )
-    [row] = store.rows("b1")
+    [row] = trial_rows(store, "b1")
     assert row.judge_tokens == TokenTotals(input=7, output=8)
     assert row.cost_parts == parts
 
@@ -267,15 +289,16 @@ def _path(*ids: str) -> list[BranchStep]:
 
 def test_a_leaf_row_carries_its_path_and_case_name(store: BatchStore) -> None:
     path = _path("eu", "a")
-    store.record(
+    record(
+        store,
         "b1",
         _outcome(name="b1-case+eu+a", branch_path=path, tier="regression"),
         "k",
         0,
     )
-    store.record("b1", _outcome(name="b1-plain", key="plain"), "k2", 0)
+    record(store, "b1", _outcome(name="b1-plain", key="plain"), "k2", 0)
 
-    rows = {row.interview: row for row in store.rows("b1")}
+    rows = {row.interview: row for row in trial_rows(store, "b1")}
 
     assert rows["b1-case+eu+a"].case_name == "case+eu+a"
     assert rows["b1-case+eu+a"].branch_path == path
@@ -295,22 +318,24 @@ def test_trees_round_trip(store: BatchStore) -> None:
             ),
         ],
     )
-    store.record_tree("b1", "case", 1, tree)
-    store.record_tree("b1", "case", 1, tree)
-    store.record_tree("b2", "case", 0, tree)
+    record_tree(store, "b1", "case", 1, tree)
+    record_tree(store, "b1", "case", 1, tree)
+    record_tree(store, "b2", "case", 0, tree)
 
-    assert store.trees("b1") == [("case", 1, tree)]
-    assert store.trees("nope") == []
+    assert stored_trees(store, "b1") == [("case", 1, tree)]
+    assert stored_trees(store, "nope") == []
 
 
 def test_the_gate_counts_per_leaf(store: BatchStore) -> None:
-    store.record(
+    record(
+        store,
         "b1",
         _outcome(name="b1-c+eu", branch_path=_path("eu"), tier="regression"),
         "k1",
         0,
     )
-    store.record(
+    record(
+        store,
         "b1",
         _outcome(
             name="b1-c+de",
@@ -322,17 +347,17 @@ def test_the_gate_counts_per_leaf(store: BatchStore) -> None:
         0,
     )
 
-    result = regression_gate(store.rows("b1"), 1, 1.0)
+    result = regression_gate(trial_rows(store, "b1"), 1, 1.0)
 
     assert (result.passing, result.cases) == (1, 2)
     assert result.failed
 
 
 def test_an_outcome_error_round_trips_through_rows(store: BatchStore) -> None:
-    store.record("b1", _outcome(status="infra", passed=None, error="boom"), "k", 0)
-    store.record("b1", _outcome(name="b1-ok", key="ok"), "k2", 0)
+    record(store, "b1", _outcome(status="infra", passed=None, error="boom"), "k", 0)
+    record(store, "b1", _outcome(name="b1-ok", key="ok"), "k2", 0)
 
-    rows = {row.interview: row for row in store.rows("b1")}
+    rows = {row.interview: row for row in trial_rows(store, "b1")}
 
     assert rows["b1-case"].error == "boom"
     assert rows["b1-ok"].error is None

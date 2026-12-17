@@ -23,7 +23,7 @@ from console.client import (
     _find_resume,
     cost_of,
 )
-from console.config import BenchConfig
+from console.config import ConsoleConfig
 from tests.fake_app import FakeApp, FakeTurn, chart_part, chart_ref_part
 
 if TYPE_CHECKING:
@@ -31,7 +31,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 
-def _config(**overrides: Any) -> BenchConfig:
+def _config(**overrides: Any) -> ConsoleConfig:
     defaults: dict[str, Any] = {
         "app_url": "http://test",
         "app_user": None,
@@ -43,7 +43,7 @@ def _config(**overrides: Any) -> BenchConfig:
         "workflow_timeout": 1.0,
     }
     defaults.update(overrides)
-    return BenchConfig(**defaults)
+    return ConsoleConfig(**defaults)
 
 
 async def test_login_is_a_noop_with_auth_off() -> None:
@@ -737,7 +737,7 @@ async def test_has_admin_probes_one_row_and_follows_the_account() -> None:
         assert await client.has_admin() is False
 
 
-def _auth_config(**overrides: Any) -> BenchConfig:
+def _auth_config(**overrides: Any) -> ConsoleConfig:
     return _config(
         app_user="alice",
         app_email="alice@example.com",

@@ -13,7 +13,7 @@ from pydantic_ai.models.function import FunctionModel
 
 import console.evals.base as base_module
 from console.client import AppClient, TokenTotals
-from console.config import BenchConfig
+from console.config import ConsoleConfig
 from console.evals.branching import BranchStep
 from console.evals.budget import Budget
 from console.evals.interview import Interview, PointWatch, Reached
@@ -23,8 +23,6 @@ from console.evals.sim import SimUser, build_persona
 from tests.fake_app import FakeApp, FakeTurn
 
 if TYPE_CHECKING:
-    from pathlib import Path
-
     from pydantic_ai.messages import ModelMessage
     from pydantic_ai.models.function import AgentInfo
 
@@ -48,7 +46,7 @@ def _cand(**overrides: Any) -> Persona:
     return Persona.model_validate(defaults)
 
 
-def _config(**overrides: Any) -> BenchConfig:
+def _config(**overrides: Any) -> ConsoleConfig:
     defaults: dict[str, Any] = {
         "app_url": "http://test",
         "app_user": None,
@@ -64,10 +62,10 @@ def _config(**overrides: Any) -> BenchConfig:
         "token_cap": 1_000_000,
     }
     defaults.update(overrides)
-    return BenchConfig(**defaults)
+    return ConsoleConfig(**defaults)
 
 
-def _scripted_sim(config: BenchConfig, replies: list[str]) -> SimUser:
+def _scripted_sim(config: ConsoleConfig, replies: list[str]) -> SimUser:
     """A SimUser over a FunctionModel that returns `replies` in call order."""
     it = iter(replies)
 
@@ -97,7 +95,7 @@ def _interview(
     cand: Persona,
     fake: FakeApp,
     replies: list[str],
-    config: BenchConfig,
+    config: ConsoleConfig,
     *,
     until: str = "results",
     seed: int = 0,
@@ -432,54 +430,6 @@ async def test_project_id_given_skips_project_creation_and_workflow_setup() -> N
     assert fake.workflow_requested == set()
 
 
-async def test_save_evidence_adds_the_newest_run_config_from_the_instance_data_dir(
-    tmp_path: Path,
-) -> None:
-    """A bundle run keeps no config snapshot, so the judge's copy of the folded
-    config comes off the instance's data dir: the session's newest run."""
-    fake = FakeApp()
-    instance = tmp_path / "instance"
-    config = _config(max_turns=1, instance_data_dir=instance)
-    session_id = uuid4()
-    fake.queue_session_id(session_id)
-    fake.script(session_id, [FakeTurn(text="Hi.")])
-
-    interview = _interview(_cand(), fake, ["hello"], config)
-    outcome = await interview.run()
-    runs = (
-        instance
-        / "projects"
-        / str(outcome.project_id)
-        / ".pypsa-app"
-        / "sessions"
-        / str(session_id)
-        / "runs"
-    )
-    for n, text in ((2, "industry: {DRI_fraction: 1.0}\n"), (10, "newest: true\n")):
-        (runs / str(n)).mkdir(parents=True)
-        (runs / str(n) / "config.yaml").write_text(text)
-    await interview.save_evidence(tmp_path / "evidence")
-
-    run_config = tmp_path / "evidence" / "artifacts" / "run-config.yaml"
-    assert run_config.read_text() == "newest: true\n"
-
-
-async def test_save_evidence_skips_the_run_config_without_a_source(
-    tmp_path: Path,
-) -> None:
-    fake = FakeApp()
-    config = _config(max_turns=1)
-    session_id = uuid4()
-    fake.queue_session_id(session_id)
-    fake.script(session_id, [FakeTurn(text="Hi.")])
-
-    interview = _interview(_cand(), fake, ["hello"], config)
-    await interview.run()
-    await interview.save_evidence(tmp_path)
-
-    assert not (tmp_path / "artifacts" / "run-config.yaml").exists()
-
-
 async def test_resume_over_budget_still_records_its_run_and_post_oracle_check() -> None:
     """A budget-tripping resume must still keep its RunRecord and post-oracle check."""
     fake = FakeApp()
@@ -609,7 +559,9 @@ _ASK = {
 }
 
 
-def _recording_sim(config: BenchConfig, replies: list[str], seen: list[str]) -> SimUser:
+def _recording_sim(
+    config: ConsoleConfig, replies: list[str], seen: list[str]
+) -> SimUser:
     """A scripted sim that keeps the instructions of each call in `seen`."""
     it = iter(replies)
 
@@ -633,7 +585,9 @@ async def _fork(
     )
 
 
-def _asking_trunk(fake: FakeApp, config: BenchConfig, replies: list[str]) -> Interview:
+def _asking_trunk(
+    fake: FakeApp, config: ConsoleConfig, replies: list[str]
+) -> Interview:
     return _interview(_cand(), fake, replies, config)
 
 
@@ -721,7 +675,7 @@ async def test_forked_ask_branch_answers_through_structured_answers() -> None:
 
 
 async def _plan_trunk(
-    fake: FakeApp, config: BenchConfig
+    fake: FakeApp, config: ConsoleConfig
 ) -> tuple[Interview, Any, Reached]:
     session_id = uuid4()
     fake.queue_session_id(session_id)
@@ -770,7 +724,7 @@ async def test_plan_branch_free_text_goes_out_verbatim() -> None:
 
 
 async def _closure_trunk(
-    fake: FakeApp, config: BenchConfig
+    fake: FakeApp, config: ConsoleConfig
 ) -> tuple[Any, Interview, Any]:
     session_id = uuid4()
     fake.queue_session_id(session_id)

@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
-from console.schemas import FeedbackIn
+from console.store.reports import FeedbackIn
 from tests.helpers.otlp import turn_payload
 
 if TYPE_CHECKING:

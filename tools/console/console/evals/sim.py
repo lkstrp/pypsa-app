@@ -23,7 +23,7 @@ if TYPE_CHECKING:
     import pydantic_ai.models
     from pydantic_ai.settings import ModelSettings
 
-    from console.config import BenchConfig
+    from console.config import ConsoleConfig
     from console.evals.personas import Persona
 
 Closure = Literal["satisfied", "explore", "rerun-replace", "rerun-compare", "scripted"]
@@ -396,7 +396,7 @@ class SimUser:
     """
 
     def __init__(
-        self, config: BenchConfig, *, model: pydantic_ai.models.Model | None = None
+        self, config: ConsoleConfig, *, model: pydantic_ai.models.Model | None = None
     ) -> None:
         self._config = config
         self._model = model or OpenAIChatModel(

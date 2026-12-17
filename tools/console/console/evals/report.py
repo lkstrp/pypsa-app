@@ -3,18 +3,13 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 from pydantic import BaseModel, Field
 
-from console.evals.pricing import (
+from console.store.schedules import (
     ModelPrice,  # noqa: TC001 - pydantic needs it for the field below
 )
-
-if TYPE_CHECKING:
-    from pathlib import Path
-
-_MANIFEST = "manifest.json"
 
 
 class CommitDrift(BaseModel):
@@ -46,11 +41,9 @@ class BatchManifest(BaseModel):
     console_version: str | None = None
     prices: dict[str, ModelPrice] = Field(default_factory=dict)
     commit_drift: CommitDrift | None = None
+    gate_k: int | None = None
+    gate_threshold: float | None = None
 
 
 def now() -> datetime:
     return datetime.now(UTC)
-
-
-def write_manifest(batch_dir: Path, manifest: BatchManifest) -> None:
-    (batch_dir / _MANIFEST).write_text(manifest.model_dump_json(indent=2) + "\n")

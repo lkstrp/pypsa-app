@@ -20,7 +20,7 @@ from console.client import TokenTotals
 if TYPE_CHECKING:
     import pydantic_ai.models
 
-    from console.config import BenchConfig
+    from console.config import ConsoleConfig
     from console.evals.outcome import TurnRecord
     from console.evals.personas import Persona
 
@@ -101,7 +101,7 @@ class FidelityJudge:
     """Judges one interview's simulated user, through pydantic-ai."""
 
     def __init__(
-        self, config: BenchConfig, *, model: pydantic_ai.models.Model | None = None
+        self, config: ConsoleConfig, *, model: pydantic_ai.models.Model | None = None
     ) -> None:
         self._config = config
         self.model_name = config.judge_model or config.sim_model

@@ -12,7 +12,7 @@ from pydantic import BaseModel
 if TYPE_CHECKING:
     from pathlib import Path
 
-    from console.config import BenchConfig
+    from console.config import ConsoleConfig
 
 _DB_FILE = "pypsa-app.db"
 
@@ -108,7 +108,7 @@ def read_assistant_settings(data_dir: Path) -> AssistantSettings | None:
     return AssistantSettings(base_url=base_url, api_key=api_key, models=models)
 
 
-def assistant_settings(config: BenchConfig) -> AssistantSettings | None:
+def assistant_settings(config: ConsoleConfig) -> AssistantSettings | None:
     """The provider connection the sim falls back on: `CONSOLE_ASSISTANT_*` when
     set, else the connection the app's own data dir holds."""
     if config.assistant_base_url and config.assistant_model_list:
@@ -120,7 +120,7 @@ def assistant_settings(config: BenchConfig) -> AssistantSettings | None:
     return read_assistant_settings(config.assistant_from_data_dir)
 
 
-def sim_config(config: BenchConfig) -> BenchConfig:
+def sim_config(config: ConsoleConfig) -> ConsoleConfig:
     """The config the sim user is built from: `CONSOLE_SIM_*` when a key is
     set, else the assistant's own provider (and its default model, unless
     `CONSOLE_SIM_MODEL` names one), so one configured endpoint serves both."""

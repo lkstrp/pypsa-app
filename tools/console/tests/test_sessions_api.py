@@ -9,12 +9,14 @@ from uuid import UUID, uuid4
 
 import httpx
 
-from console.batches import BatchStore
+from console.api.sessions import list_sessions, parse_app_datetime
 from console.client import TokenTotals
 from console.evals.outcome import Outcome, RunRecord, StudySnapshot
-from console.otlp import decode_traces
-from console.sessions import list_sessions, parse_app_datetime
-from console.store import SpanStore
+from console.evals.records import record as record_outcome
+from console.ingest.otlp import decode_traces
+from console.store.batches import BatchStore
+from console.store.db import open_db
+from console.store.spans import SpanStore
 from tests.helpers.otlp import turn_payload
 
 if TYPE_CHECKING:
@@ -67,7 +69,8 @@ def _write_membership(
     session_id: Any,
     status: str = "complete",
 ) -> None:
-    batches.record(
+    record_outcome(
+        batches,
         batch,
         _outcome(batch=batch, name=interview, session_id=session_id, status=status),
         None,
@@ -342,11 +345,12 @@ async def test_sessions_sorted_by_last_activity_descending_none_last(
 
 async def test_none_last_activity_sorts_after_every_dated_row() -> None:
     """`list_sessions` directly, against a stub client, for the `None`-last
-    sort rule an app session with no timestamps at all can trigger - real
+    sort rule an app session with no timestamps at all can schedule - real
     FakeApp sessions always carry a fixed `updated_at`, so this drives the
     seam below the ASGI app instead."""
-    store = SpanStore(Path(":memory:"))
-    batches = BatchStore(Path(":memory:"))
+    db = open_db(Path(":memory:"))
+    store = SpanStore(db)
+    batches = BatchStore(db)
     try:
         store.ingest(decode_traces(await turn_payload("dated", "m1")))
 
@@ -368,8 +372,7 @@ async def test_none_last_activity_sorts_after_every_dated_row() -> None:
 
         rows = await list_sessions(store, _StubClient(), batches)
     finally:
-        store.close()
-        batches.close()
+        db.close()
 
     ids = [row.id for row in rows]
     assert ids == ["dated", "undated"]

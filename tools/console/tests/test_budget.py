@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import random
 from typing import Any
 from uuid import uuid4
@@ -14,7 +13,6 @@ from console.evals.budget import (
     Budget,
     BudgetExhausted,
     BudgetWatch,
-    read_budget,
 )
 
 
@@ -51,7 +49,7 @@ async def test_refresh_sums_the_tracked_runs_amounts() -> None:
     assert budget.run_spend(run_b).eur == 0  # type: ignore[union-attr]
 
 
-async def test_cap_reached_marks_the_ledger_exhausted_and_stays(tmp_path) -> None:
+async def test_cap_reached_marks_the_ledger_exhausted_and_stays() -> None:
     run_id = uuid4()
     client = _Client({run_id: _cost(0.3)})
     budget = Budget(client, cap_eur=0.2)  # type: ignore[arg-type]
@@ -61,12 +59,9 @@ async def test_cap_reached_marks_the_ledger_exhausted_and_stays(tmp_path) -> Non
 
     assert budget.exhausted()
     assert spend.exhausted_at is not None
-    budget.write(tmp_path)
-    saved = read_budget(tmp_path)
-    assert saved is not None
-    assert saved.cap_eur == pytest.approx(0.2)
-    assert saved.runs[0].run_id == run_id
-    assert json.loads((tmp_path / "budget.json").read_text())["exhausted_at"]
+    assert spend.cap_eur == pytest.approx(0.2)
+    assert spend.runs[0].run_id == run_id
+    assert budget.spend().exhausted_at == spend.exhausted_at
 
 
 async def test_without_a_cap_the_ledger_never_exhausts() -> None:

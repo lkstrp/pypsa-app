@@ -6,7 +6,7 @@ from typing import Any
 from uuid import UUID, uuid4
 
 from console.client import BUNDLE_VERDICT_RE, AppClient, _find_resume
-from console.config import BenchConfig
+from console.config import ConsoleConfig
 from tests.fake_app import FakeApp, FakeTurn
 
 
@@ -55,7 +55,7 @@ def test_find_resume_waits_for_the_verdicts_turn_to_settle() -> None:
 
 async def test_wait_for_resume_calls_on_poll_and_skips_the_wake() -> None:
     fake = FakeApp()
-    config = BenchConfig(
+    config = ConsoleConfig(
         app_url="http://test", poll_interval=0.01, run_timeout=2.0, turn_timeout=5.0
     )
     polls = 0
