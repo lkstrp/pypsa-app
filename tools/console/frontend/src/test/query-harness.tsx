@@ -97,6 +97,21 @@ export const TURN: components["schemas"]["Turn"] = {
   error: false,
 }
 
+export const CONNECTIONS: components["schemas"]["Connections"] = {
+  app_url: "http://localhost:8000",
+  app_version: "1.4.2+gabc",
+  admin: true,
+  app_error: null,
+  telemetry: [
+    { source: "pypsa-app", level: "content", last_seen: "2026-02-01T09:00:00Z" },
+    { source: "staging", level: "metadata", last_seen: "2026-02-01T08:00:00Z" },
+  ],
+  sim_key_set: true,
+  judge_key_set: true,
+  receiver_token_set: false,
+  untrusted_senders_week: 4,
+}
+
 export const PERSONA: components["schemas"]["Persona"] = {
   key: "wind-farm-de",
   kind: "study",

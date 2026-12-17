@@ -73,6 +73,14 @@ _SELECT_TURNS_FOR_SESSION_SQL = (
     "WHERE name = ? AND session_id = ? ORDER BY start_ns"
 )
 
+_SOURCE_SQL = "COALESCE(json_extract(resource, '$.\"service.name\"'), 'unknown')"
+_SELECT_NEWEST_TURN_BY_SOURCE_SQL = (
+    f"SELECT {_COLUMNS}, source FROM ("  # noqa: S608
+    f"SELECT *, {_SOURCE_SQL} AS source, ROW_NUMBER() OVER ("
+    f"PARTITION BY {_SOURCE_SQL} ORDER BY start_ns DESC, span_id DESC) AS rank "
+    "FROM spans WHERE name = 'turn') WHERE rank = 1"
+)
+
 
 def _row_to_record(row: sqlite3.Row) -> SpanRecord:
     return SpanRecord(
@@ -258,6 +266,19 @@ class SpanStore:
             ).fetchone()
         return row is not None
 
+    def sessions_with_spans(self, session_ids: list[str]) -> set[str]:
+        """The ids among `session_ids` that have any stored span."""
+        if not session_ids:
+            return set()
+        # One JSON parameter, since a placeholder per id hits SQLite's variable cap.
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT DISTINCT session_id FROM spans "
+                "WHERE session_id IN (SELECT value FROM json_each(?))",
+                (json.dumps(session_ids),),
+            ).fetchall()
+        return {row["session_id"] for row in rows}
+
     def last_received_ns(self) -> int | None:
         with self._lock:
             row = self._conn.execute(
@@ -275,6 +296,12 @@ class SpanStore:
                 "FROM spans GROUP BY source"
             ).fetchall()
         return {raw["source"]: raw["last"] for raw in raws}
+
+    def newest_turn_by_source(self) -> dict[str, SpanRecord]:
+        """Each source's (`service.name`) newest `turn` span."""
+        with self._lock:
+            rows = self._conn.execute(_SELECT_NEWEST_TURN_BY_SOURCE_SQL).fetchall()
+        return {row["source"]: _row_to_record(row) for row in rows}
 
     def delete_older_than(self, cutoff_ns: int) -> list[str]:
         """Delete spans with `end_ns < cutoff_ns`; return the sessions they were in."""

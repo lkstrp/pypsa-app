@@ -651,6 +651,15 @@ class BatchStore:
             ).fetchone()
         return None if raw is None else _to_batch_record(raw)
 
+    def finished_aa(self) -> list[BatchRecord]:
+        """Finished A/A batches, newest first."""
+        with self._lock:
+            raws = self._conn.execute(
+                "SELECT * FROM batches WHERE state = 'finished' AND aa = 1 "
+                "ORDER BY started_at DESC, batch DESC"
+            ).fetchall()
+        return [_to_batch_record(raw) for raw in raws]
+
     def case_rows(self, case_key: str, batches: int = 50) -> list[TrialRecord]:
         """Interviews of a case and its branch leaves (`key+...`) in its newest
         `batches` batches, newest batch first. Limiting by batch keeps every

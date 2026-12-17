@@ -39,6 +39,14 @@ export function useSettings() {
   })
 }
 
+/** The connections card, its own query since probing the app can be slow or fail. */
+export function useConnections() {
+  return useQuery({
+    queryKey: keys.connections(),
+    queryFn: async () => unwrap(await api.GET("/api/settings/connections")),
+  })
+}
+
 export function useCreateSchedule() {
   const qc = useQueryClient()
   return useMutation({

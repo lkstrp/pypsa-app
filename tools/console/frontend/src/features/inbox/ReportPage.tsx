@@ -1,12 +1,18 @@
-/** One feedback report, linking to its session when it has spans, else showing the snapshot inline. */
-import { Trash2 } from "lucide-react"
+/**
+ * One feedback report: its facts, comment, diagnostics and images, the actions
+ * on it, and the local transcript snapshot when its session has no spans.
+ */
+import { Eye, EyeOff, MessageSquare, Trash2 } from "lucide-react"
 import { useState, type ReactNode } from "react"
 import { Link, useNavigate } from "react-router"
 import { Header } from "@/components/shell/Header"
+import { PageHeader } from "@/components/shell/PageHeader"
 import { ErrorState, LoadingState, NotFound } from "@/components/states"
 import { useSegmentParam } from "@/lib/segment"
+import { cn } from "@/lib/utils"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
+import { buttonVariants } from "@/components/ui/button-variants"
 import {
   Dialog,
   DialogClose,
@@ -16,7 +22,6 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog"
-import { Switch } from "@/components/ui/switch"
 import type { FeedbackDetail } from "@/lib/api/client"
 import { useDeleteReport, useReport, useSetSeen, type AgentMessage } from "@/lib/api/queries"
 import { MessageList } from "@/features/session"
@@ -162,11 +167,74 @@ function ClientMessages({ title, entries }: { title: string; entries: NonNullabl
   )
 }
 
-function Report({ report }: { report: FeedbackDetail }) {
-  const navigate = useNavigate()
-  const setSeen = useSetSeen(report.id)
-  const remove = useDeleteReport()
-  const [confirming, setConfirming] = useState(false)
+// Context keys the facts list already shows.
+const IN_FACTS = new Set(["service_name", "app_version", "user_hash"])
+
+function Fact({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className="contents">
+      <dt className="text-muted-foreground">{label}</dt>
+      <dd>{children}</dd>
+    </div>
+  )
+}
+
+function Facts({ report }: { report: FeedbackDetail }) {
+  return (
+    <dl aria-label="Facts" className="grid grid-cols-[max-content_1fr] items-center gap-x-4 gap-y-1.5 text-sm">
+      <Fact label="Kind">
+        <Badge variant="outline">{report.kind}</Badge>
+      </Fact>
+      <Fact label="Source">
+        <span className="font-mono text-xs">{report.service_name}</span>
+      </Fact>
+      <Fact label="Trust">
+        <Badge variant={report.trusted ? "secondary" : "outline"}>{report.trusted ? "trusted" : "untrusted"}</Badge>
+      </Fact>
+      <Fact label="Received">{formatTimestamp(report.received_at)}</Fact>
+      <Fact label="Version">
+        <span className="font-mono text-xs">{report.context.app_version}</span>
+      </Fact>
+      <Fact label="User">
+        <span className="font-mono text-xs">{report.context.user_hash ?? "–"}</span>
+      </Fact>
+    </dl>
+  )
+}
+
+function ApiFailures({ failures }: { failures: NonNullable<Diagnostics["api_failures"]> }) {
+  if (failures.length === 0) return null
+  return (
+    <Section title="API failures">
+      <div className="overflow-x-auto">
+        <table className="w-full text-sm">
+          <thead className="text-xs text-muted-foreground">
+            <tr className="border-b border-border">
+              <th className={TH}>At</th>
+              <th className={TH}>Method</th>
+              <th className={TH}>Path</th>
+              <th className={TH}>Status</th>
+              <th className={TH}>Request id</th>
+            </tr>
+          </thead>
+          <tbody>
+            {failures.map((f, i) => (
+              <tr key={i} className="border-b border-border last:border-0">
+                <td className={`${TD} whitespace-nowrap`}>{formatTimestamp(f.at)}</td>
+                <td className={`${TD} whitespace-nowrap`}>{f.method}</td>
+                <td className={`${TD} font-mono text-xs whitespace-nowrap`}>{f.path}</td>
+                <td className={`${TD} whitespace-nowrap`}>{f.status}</td>
+                <td className={`${TD} font-mono text-xs whitespace-nowrap`}>{f.request_id ?? "–"}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </Section>
+  )
+}
+
+function ReportBody({ report }: { report: FeedbackDetail }) {
   const {
     client_errors: clientErrors = [],
     client_warnings: clientWarnings = [],
@@ -174,126 +242,109 @@ function Report({ report }: { report: FeedbackDetail }) {
     environment,
     snapshot,
   } = report.diagnostics
-  const actionError = setSeen.error ?? remove.error
+  const images = report.image_urls ?? []
 
   return (
-    <div className="flex flex-col gap-4 p-4">
-      <div className="flex flex-wrap items-center gap-2">
-        <Badge variant="outline">{report.kind}</Badge>
-        <span className="font-mono text-xs">{report.service_name}</span>
-        <Badge variant={report.trusted ? "secondary" : "outline"}>{report.trusted ? "trusted" : "untrusted"}</Badge>
-        <span className="text-sm text-muted-foreground">{formatTimestamp(report.received_at)}</span>
-        <label className="ml-auto flex items-center gap-2 text-sm">
-          Seen
-          <Switch
-            checked={report.seen}
-            disabled={setSeen.isPending}
-            onCheckedChange={(seen) => setSeen.mutate(seen)}
-          />
-        </label>
-        <Button variant="outline" size="sm" onClick={() => setConfirming(true)}>
-          <Trash2 className="size-4" />
-          Delete
-        </Button>
-      </div>
-      {actionError && (
-        <p role="alert" className="text-sm text-destructive">
-          {errorText(actionError)}
-        </p>
-      )}
+    <div className="flex max-w-5xl flex-col gap-5">
+      <Facts report={report} />
       <Section title="Comment">
         <p className="text-sm whitespace-pre-wrap">{report.comment}</p>
-        {report.contact && <p className="text-sm text-muted-foreground">Contact: <span className="text-foreground">{report.contact}</span></p>}
       </Section>
-      {report.has_spans && report.session_id && (
-        <Link to={`/sessions/${encodeURIComponent(report.session_id)}`} className="w-fit text-sm underline">
-          Open session {report.session_id}
-        </Link>
-      )}
-      {(report.image_urls ?? []).length > 0 && (
+      <Section title="Contact">
+        <p className="text-sm">{report.contact ?? <span className="text-muted-foreground">–</span>}</p>
+      </Section>
+      <ClientMessages title="Client errors" entries={clientErrors} />
+      <ClientMessages title="Client warnings" entries={clientWarnings} />
+      <ApiFailures failures={apiFailures} />
+      {images.length > 0 && (
         <Section title="Images">
           <div className="flex flex-wrap gap-2">
-            {(report.image_urls ?? []).map((url, i) => (
-              <img
-                key={url}
-                src={url}
-                alt={`Attachment ${i + 1}`}
-                className="max-h-64 max-w-full rounded-md border border-border"
-              />
+            {images.map((url, i) => (
+              <a key={url} href={url} target="_blank" rel="noreferrer" className="block rounded-md border border-border">
+                <img src={url} alt={`Attachment ${i + 1}`} className="size-40 rounded-md object-contain" />
+              </a>
             ))}
           </div>
         </Section>
       )}
       <Section title="Context">
-        <Pairs rows={Object.entries(report.context)} />
+        <Pairs rows={Object.entries(report.context).filter(([key]) => !IN_FACTS.has(key))} />
       </Section>
       {environment && <Environment env={environment} />}
-      <ClientMessages title="Client errors" entries={clientErrors} />
-      <ClientMessages title="Client warnings" entries={clientWarnings} />
-      {apiFailures.length > 0 && (
-        <Section title="API failures">
-          <div className="overflow-x-auto">
-<table className="w-full text-sm">
-            <thead className="text-xs text-muted-foreground">
-              <tr className="border-b border-border">
-                <th className={TH}>At</th>
-                <th className={TH}>Method</th>
-                <th className={TH}>Path</th>
-                <th className={TH}>Status</th>
-                <th className={TH}>Request id</th>
-              </tr>
-            </thead>
-            <tbody>
-              {apiFailures.map((f, i) => (
-                <tr key={i} className="border-b border-border last:border-0">
-                  <td className={`${TD} whitespace-nowrap`}>{formatTimestamp(f.at)}</td>
-                  <td className={`${TD} whitespace-nowrap`}>{f.method}</td>
-                  <td className={`${TD} font-mono text-xs whitespace-nowrap`}>{f.path}</td>
-                  <td className={`${TD} whitespace-nowrap`}>{f.status}</td>
-                  <td className={`${TD} font-mono text-xs whitespace-nowrap`}>{f.request_id ?? "–"}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-          </div>
-        </Section>
-      )}
       {!report.has_spans && snapshot && <Snapshot snapshot={snapshot} />}
-      <Dialog open={confirming} onOpenChange={setConfirming}>
+    </div>
+  )
+}
+
+function ReportActions({ report, setSeen }: { report: FeedbackDetail; setSeen: ReturnType<typeof useSetSeen> }) {
+  const navigate = useNavigate()
+  const remove = useDeleteReport()
+  const [confirming, setConfirming] = useState(false)
+
+  return (
+    <>
+      <Button variant="outline" size="sm" disabled={setSeen.isPending} onClick={() => setSeen.mutate(!report.seen)}>
+        {report.seen ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
+        {report.seen ? "Mark unseen" : "Mark seen"}
+      </Button>
+      {report.has_spans && report.session_id && (
+        <Link
+          to={`/sessions/${encodeURIComponent(report.session_id)}`}
+          className={cn(buttonVariants({ variant: "outline", size: "sm" }))}
+        >
+          <MessageSquare className="size-4" />
+          Open session
+        </Link>
+      )}
+      <Button variant="outline" size="sm" onClick={() => setConfirming(true)}>
+        <Trash2 className="size-4" />
+        Delete
+      </Button>
+      <Dialog
+        open={confirming}
+        onOpenChange={(open) => {
+          // Closing mid-delete would reset the mutation and drop its navigate.
+          if (!open && remove.isPending) return
+          setConfirming(open)
+          if (!open) remove.reset()
+        }}
+      >
         <DialogContent>
           <DialogHeader>
             <DialogTitle>Delete report?</DialogTitle>
             <DialogDescription>This removes the report and its images for good.</DialogDescription>
           </DialogHeader>
+          {remove.error && (
+            <p role="alert" className="text-sm text-destructive">
+              {errorText(remove.error)}
+            </p>
+          )}
           <DialogFooter>
-            <DialogClose render={<Button variant="outline" />}>Cancel</DialogClose>
+            <DialogClose render={<Button variant="outline" disabled={remove.isPending} />}>Cancel</DialogClose>
             <Button
               variant="destructive"
               disabled={remove.isPending}
-              onClick={() =>
-                remove.mutate(report.id, {
-                  onSuccess: () => navigate("/inbox"),
-                  onSettled: () => setConfirming(false),
-                })
-              }
+              onClick={() => remove.mutate(report.id, { onSuccess: () => navigate("/inbox") })}
             >
               Delete
             </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
-    </div>
+    </>
   )
 }
 
-export function InboxDetailPage() {
+export function ReportPage() {
   const id = useSegmentParam("id")
   if (id === null) return <NotFound />
-  return <InboxDetail id={id} />
+  return <Report id={id} />
 }
 
-function InboxDetail({ id }: { id: string }) {
+function Report({ id }: { id: string }) {
   const { data: report, error, isError, refetch } = useReport(id)
+  // Owned here so its error shows in the page body: the header row does not wrap.
+  const setSeen = useSetSeen(id)
 
   return (
     <div className="flex h-full flex-col">
@@ -308,15 +359,21 @@ function InboxDetail({ id }: { id: string }) {
           </>
         }
       />
-      <div className="flex-1 overflow-auto">
+      <PageHeader title="Report">{report && <ReportActions report={report} setSeen={setSeen} />}</PageHeader>
+      <main className="min-h-0 flex-1 overflow-auto p-4">
+        {setSeen.error && (
+          <p role="alert" className="mb-3 text-sm text-destructive">
+            {errorText(setSeen.error)}
+          </p>
+        )}
         {report ? (
-          <Report report={report} />
+          <ReportBody report={report} />
         ) : isError ? (
           <ErrorState error={error} refetch={refetch} />
         ) : (
           <LoadingState label="Loading report…" />
         )}
-      </div>
+      </main>
     </div>
   )
 }

@@ -11,6 +11,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from opentelemetry.exporter.otlp.proto.common.trace_encoder import encode_spans
+from opentelemetry.sdk.resources import Resource
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
@@ -55,13 +56,20 @@ async def _run_turn(
     prompt: str,
     reply: str,
     extra_attributes: dict[str, str] | None = None,
+    service_name: str | None = None,
+    include_content: bool = True,
 ) -> list[ReadableSpan]:
     """Run one instrumented agent turn, returning its finished spans in export order."""
-    provider = TracerProvider()
+    resource = Resource.create({"service.name": service_name} if service_name else {})
+    provider = TracerProvider(resource=resource)
     exporter = InMemorySpanExporter()
     provider.add_span_processor(SimpleSpanProcessor(exporter))
 
-    Agent.instrument_all(InstrumentationSettings(tracer_provider=provider))
+    Agent.instrument_all(
+        InstrumentationSettings(
+            tracer_provider=provider, include_content=include_content
+        )
+    )
     try:
         agent: Agent[None, str] = Agent(
             FunctionModel(_model_fn(tool_name, reply)),
@@ -98,8 +106,11 @@ async def turn_payload(
     prompt: str = "add 1 and 2",
     reply: str = "three",
     extra_attributes: dict[str, str] | None = None,
+    service_name: str | None = None,
+    include_content: bool = True,
 ) -> bytes:
-    """One turn's spans, encoded as a single OTLP/HTTP protobuf export body."""
+    """One turn's spans as one OTLP/HTTP protobuf export body, without the
+    conversation when `include_content` is off."""
     spans = await _run_turn(
         session_id,
         message_id,
@@ -108,6 +119,8 @@ async def turn_payload(
         prompt=prompt,
         reply=reply,
         extra_attributes=extra_attributes,
+        service_name=service_name,
+        include_content=include_content,
     )
     return encode_spans(spans).SerializeToString()
 

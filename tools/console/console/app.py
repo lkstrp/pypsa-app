@@ -17,6 +17,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from console.api.app import build_router
 from console.api.case_routes import router as case_router
+from console.api.connections import router as connections_router
 from console.api.inbox_routes import router as inbox_router
 from console.api.live import SpanBroker
 from console.api.overview_routes import router as overview_router
@@ -174,6 +175,7 @@ def create_app(  # noqa: PLR0913, PLR0915 - one route per resource
         app.state.runner = _make_runner(app, config, starter)
     app.state.results = ResultsCache()
     app.include_router(schedule_router)
+    app.include_router(connections_router)
     app.include_router(results_router)
     app.include_router(case_router)
     app.include_router(overview_router)

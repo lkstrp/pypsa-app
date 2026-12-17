@@ -98,6 +98,19 @@ async def test_has_spans_only_for_session_with_spans(console_app: Harness) -> No
     assert flags == {"a": True, "b": False, "c": False}
 
 
+async def test_list_rows_flag_has_spans_only_for_session_with_spans(
+    console_app: Harness,
+) -> None:
+    app, http, _ = console_app
+    ids = await _seed(app, http)
+
+    rows = (await http.get("/api/inbox")).json()
+
+    by_id = {r["id"]: r["has_spans"] for r in rows}
+    flags = {name: by_id[fid] for name, fid in ids.items()}
+    assert flags == {"a": True, "b": False, "c": False}
+
+
 async def test_detail_shape_and_unknown_id(console_app: Harness) -> None:
     app, http, _ = console_app
     ids = await _seed(app, http)
