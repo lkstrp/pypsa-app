@@ -59,9 +59,16 @@ export default defineConfig({
       },
     },
     {
+      // Design reference screenshots, run only through `make screenshots`.
       name: "screenshots",
       testMatch: /screenshots\/.*\.spec\.ts$/,
-      use: { ...devices["Desktop Chrome"], viewport: { width: 1440, height: 900 } },
+      dependencies: ["setup"],
+      use: {
+        ...devices["Desktop Chrome"],
+        storageState: STORAGE_STATE,
+        viewport: { width: 1280, height: 800 },
+        reducedMotion: "reduce",
+      },
     },
   ],
 })
