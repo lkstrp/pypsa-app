@@ -223,7 +223,8 @@ All routes sit under the console's own base URL:
 - `GET /api/schedules`, `POST /api/schedules`, `PUT /api/schedules/{schedule_id}`, `DELETE /api/schedules/{schedule_id}`, `POST /api/schedules/{schedule_id}/run` - schedules.
 - `GET /api/batches`, `GET /api/batches/{batch}/branches`, `GET /api/batches/{batch}/digest`
   (markdown), `POST /api/batches/{batch}/cancel` - batches.
-- `GET /api/settings`, `PUT /api/settings` - the console's settings.
+- `GET /api/settings`, `PUT /api/settings` - the console's settings, with the last finished A/A batch's split.
+- `GET /api/settings/connections` - the read-only connections card: app URL, version and admin rights, the telemetry level per source, which keys are set and the untrusted senders this week.
 - `POST /api/feedback` - user reports (public); `GET /api/inbox`, `GET|PATCH|DELETE /api/inbox/{feedback_id}`, `GET /api/inbox/{feedback_id}/images/{index}` - the inbox.
 
 ### Evals

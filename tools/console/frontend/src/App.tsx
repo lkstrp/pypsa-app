@@ -2,7 +2,7 @@ import { QueryClientProvider } from "@tanstack/react-query"
 import { BrowserRouter, Route, Routes } from "react-router"
 import { NotFound } from "@/components/states"
 import { BatchesPage, BatchPage, CasePanel, SchedulesPage } from "@/features/evals"
-import { InboxDetailPage, InboxPage } from "@/features/inbox"
+import { InboxPage, ReportPage } from "@/features/inbox"
 import { OverviewPage } from "@/features/overview"
 import { SessionPage } from "@/features/session"
 import { SessionsPage } from "@/features/sessions"
@@ -22,7 +22,7 @@ export function AppRoutes() {
       <Route path="/sessions" element={<SessionsPage />} />
       <Route path="/sessions/:sessionId" element={<SessionPage />} />
       <Route path="/inbox" element={<InboxPage />} />
-      <Route path="/inbox/:id" element={<InboxDetailPage />} />
+      <Route path="/inbox/:id" element={<ReportPage />} />
       <Route path="/settings" element={<SettingsPage />} />
       <Route path="*" element={<NotFound />} />
     </Routes>

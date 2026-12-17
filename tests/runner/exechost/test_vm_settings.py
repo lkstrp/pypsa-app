@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING
 import pytest
 from pydantic import ValidationError
 
-from runner.exechost.settings import VmSettings
+from runner._vm import VmSettings
 from runner.pixi import PixiLayout
 
 if TYPE_CHECKING:
@@ -125,7 +125,7 @@ class TestCapsBelowFloorFail:
 
 class TestResolvedRunCpus:
     def test_explicit_value_wins(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setattr("runner.exechost.settings.host_cpu_count", lambda: 16)
+        monkeypatch.setattr("runner._vm.settings.host_cpu_count", lambda: 16)
         vm = VmSettings(run_cpus=2)
 
         assert vm.resolved_run_cpus == 2
@@ -133,7 +133,7 @@ class TestResolvedRunCpus:
     def test_falls_back_to_host_minus_one(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        monkeypatch.setattr("runner.exechost.settings.host_cpu_count", lambda: 16)
+        monkeypatch.setattr("runner._vm.settings.host_cpu_count", lambda: 16)
         vm = VmSettings()
 
         assert vm.resolved_run_cpus == 15
@@ -141,7 +141,7 @@ class TestResolvedRunCpus:
     def test_never_goes_below_one_on_a_single_core_host(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        monkeypatch.setattr("runner.exechost.settings.host_cpu_count", lambda: 1)
+        monkeypatch.setattr("runner._vm.settings.host_cpu_count", lambda: 1)
         vm = VmSettings()
 
         assert vm.resolved_run_cpus == 1
@@ -149,7 +149,7 @@ class TestResolvedRunCpus:
 
 class TestResolvedRunMemoryMib:
     def test_explicit_value_wins(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setattr("runner.exechost.settings.host_memory_mib", lambda: 65536)
+        monkeypatch.setattr("runner._vm.settings.host_memory_mib", lambda: 65536)
         vm = VmSettings(run_memory_mib=4096)
 
         assert vm.resolved_run_memory_mib(max_vms=1) == 4096
@@ -157,7 +157,7 @@ class TestResolvedRunMemoryMib:
     def test_falls_back_to_host_minus_headroom(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        monkeypatch.setattr("runner.exechost.settings.host_memory_mib", lambda: 65536)
+        monkeypatch.setattr("runner._vm.settings.host_memory_mib", lambda: 65536)
         vm = VmSettings()
 
         assert vm.resolved_run_memory_mib(max_vms=2) == 65536 - 3072

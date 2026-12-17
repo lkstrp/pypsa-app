@@ -1,12 +1,12 @@
-"""Unit tests for the exec event pump in `runner.vm.stream`, with no VM."""
+"""Unit tests for the exec event pump in `runner._vm.stream`, with no VM."""
 
 import asyncio
 from collections.abc import AsyncIterator
 
 import pytest
 
-from runner.vm import stream as vmstream
-from runner.vm.handle import VmExec
+from runner._vm import stream as vmstream
+from runner._vm.handle import VmExec
 from tests.support.fakes.sdk import FakeExecHandle
 
 

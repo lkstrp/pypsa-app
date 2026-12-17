@@ -50,7 +50,7 @@ from pypsa_app.backend.services.networks import scan as scan_module
 from pypsa_app.backend.services.runs import storage
 from pypsa_app.backend.services.runs.record import apply_events
 from pypsa_app.backend.workdir.paths import project_dir
-from runner.events import parse_events
+from runner._events import parse_events
 from runner.plugin.snakemake_logger_plugin_pypsa_app import (
     LogHandler,
     LogHandlerSettings,

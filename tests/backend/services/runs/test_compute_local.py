@@ -7,12 +7,12 @@ from typing import TYPE_CHECKING
 from pypsa_app.backend.agent.loop import turn_deps
 from pypsa_app.backend.services.runs.compute.local import build_local_exec
 from pypsa_app.backend.settings import Settings, install_overrides
-from runner.calls.budget import BudgetedExecutor, TurnBudget
-from runner.calls.call import Call, collect
-from runner.calls.executor import LocalExecutor
-from runner.calls.locks import WorkdirLocks
-from runner.calls.runtime import CallSurface
-from runner.envstore import DisabledEnvs
+from runner.calls._budget import BudgetedExecutor, TurnBudget
+from runner.calls._call import Call, collect
+from runner.calls._envstore import DisabledEnvs
+from runner.calls._executor import LocalExecutor
+from runner.calls._locks import WorkdirLocks
+from runner.calls._runtime import CallSurface
 from tests.support.agent import EXEC_CONFIG, make_turn
 
 if TYPE_CHECKING:

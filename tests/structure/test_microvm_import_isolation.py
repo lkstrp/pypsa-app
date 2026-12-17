@@ -9,7 +9,7 @@ import sys
 
 import pytest
 
-FORBIDDEN = ("microsandbox", "runner.vm")
+FORBIDDEN = ("microsandbox", "runner._vm")
 
 
 @pytest.mark.parametrize(

@@ -10,9 +10,9 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 
-from runner.errors import VmBusyError
-from runner.exechost.app import ClientGoneError, _until_disconnect, create_app
-from runner.exechost.wire import STREAM_NO_RESULT
+from runner._errors import VmBusyError
+from runner.exechost._app import ClientGoneError, _until_disconnect, create_app
+from runner.exechost._wire import STREAM_NO_RESULT
 from runner.pixi import ENV_READY_FILE
 from tests.runner.exechost.helpers import (
     AUTH,
@@ -27,7 +27,7 @@ from tests.support.fakes.exec_host import ExecutorRuntime, exec_host_http
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
 
-    from runner.calls.call import ExecResult
+    from runner.calls._call import ExecResult
 
 
 @pytest.fixture
@@ -200,7 +200,7 @@ async def test_mapped_server_error_is_logged_at_warning(
     async with exec_host_http(
         runtime=ExecutorRuntime(_BusyExecutor()), projects_root=tmp_path
     ) as http:
-        with caplog.at_level(logging.WARNING, logger="runner.exechost.app"):
+        with caplog.at_level(logging.WARNING, logger="runner.exechost._app"):
             await http.post("/calls/stream", json=_body(project, ["true"]))
 
     assert any(
@@ -225,7 +225,7 @@ async def test_teardown_failure_after_disconnect_is_logged(
             raise RuntimeError(msg) from None
 
     with (
-        caplog.at_level(logging.WARNING, logger="runner.exechost.app"),
+        caplog.at_level(logging.WARNING, logger="runner.exechost._app"),
         pytest.raises(ClientGoneError),
     ):
         await _until_disconnect(_Gone(), fails_on_cancel())

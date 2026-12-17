@@ -35,8 +35,8 @@ from pypsa_app.backend.services.projects.attach import (
 from pypsa_app.backend.services.projects.workdir import write_workdir_file
 from pypsa_app.backend.utils.text_edit import Ambiguous, NotFound, replace_once
 from pypsa_app.backend.utils.uploads import max_upload_bytes
-from runner.calls.call import Call, ExecResult, JobClass, collect
-from runner.errors import ExecutorError, RuntimeUnavailableError, TransportError
+from runner import ExecutorError, RuntimeUnavailableError, TransportError
+from runner.calls import Call, ExecResult, JobClass, collect
 from runner.snakemake_args import SnakemakeArgsError, parse_client_args, render
 
 toolset: FunctionToolset[TurnDeps] = FunctionToolset(id="exec")

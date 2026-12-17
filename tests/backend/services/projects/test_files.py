@@ -16,7 +16,7 @@ from pypsa_app.backend.services.projects import publish as hub
 from pypsa_app.backend.services.projects.file_links import list_files
 from pypsa_app.backend.workdir import tree
 from pypsa_app.backend.workdir.paths import project_dir, store_dir
-from runner.plugin.pypsa_app_snapshot.walk import tier_object
+from runner.plugin.pypsa_app_snapshot._walk import tier_object
 from runner.sitetier import tier_root
 from tests.support.door import add_pypsa_eur_run
 from tests.support.hubstore import hub_bucket

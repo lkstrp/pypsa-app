@@ -40,8 +40,7 @@ async def microvm_runtime(
     otherwise tear down between tests while this session-scoped fixture (and
     the VMs/locks it holds) is still alive.
     """
-    from runner.exechost.settings import VmSettings
-    from runner.vm import MicroVMRuntime, VmCap, VmHost
+    from runner._vm import MicroVMRuntime, VmCap, VmHost, VmSettings
 
     pixi_dir = tmp_path_factory.mktemp("pixi")
     vm = VmSettings(

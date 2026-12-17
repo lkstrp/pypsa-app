@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from runner import control
+from runner import _control as control
 from runner.pixi import PIXI_VERSION, lock_hash
 from tests.support.pixi import write_fake_pixi
 

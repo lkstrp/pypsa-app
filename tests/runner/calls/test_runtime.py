@@ -4,12 +4,12 @@ from pathlib import Path
 
 import pytest
 
-from runner.calls.call import Call, collect
-from runner.calls.executor import LocalExecutor
-from runner.calls.locks import WorkdirLocks
-from runner.calls.runtime import ProcessRuntime, build_runtime
-from runner.envstore import DisabledEnvs, EnvStore
-from runner.errors import RuntimeUnavailableError
+from runner._errors import RuntimeUnavailableError
+from runner.calls._call import Call, collect
+from runner.calls._envstore import DisabledEnvs, EnvStore
+from runner.calls._executor import LocalExecutor
+from runner.calls._locks import WorkdirLocks
+from runner.calls._runtime import ProcessRuntime, build_runtime
 from runner.pixi import PixiLayout
 from tests.support.fakes.exec_host import (
     ExecutorRuntime,

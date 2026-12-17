@@ -14,13 +14,12 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from runner import control
-from runner.backend import ShellBackend
-from runner.config import RunnerConfig
-from runner.errors import JobNotFoundError, NoLockfileError, WorkdirBusyError
-from runner.models import JobCreate
-from runner.transports.process import ProcessTransport
-from runner.transports.slurm_envs import RemoteEnvStore
+from runner import _control as control
+from runner._backend import ShellBackend
+from runner._config import RunnerConfig
+from runner._errors import JobNotFoundError, NoLockfileError, WorkdirBusyError
+from runner._models import JobCreate
+from runner._transports.process import ProcessTransport
 from tests.support.fakes.transport import FakeTransport
 from tests.support.git import git
 from tests.support.pixi import write_fake_pixi
@@ -34,8 +33,8 @@ if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
-    from runner.protocols import JobSurface
-    from runner.transport import Transport
+    from runner._protocols import JobSurface
+    from runner._transport import Transport
 
 JOB_ID = "job-1"
 OTHER_ID = "job-2"
@@ -139,14 +138,19 @@ def make_rig(
             write_fake_pixi(pixi_dir, lines=LINES, **pixi_kwargs)
             slurm, spec = build_slurm_transport(tmp_path, monkeypatch)
             _seed_mirror(workdir, tmp_path / "remote")
-            from pypsa_app.backend.services.runs.compute.adapter import (
-                slurm_runner_config,
-            )
+            from runner import SlurmSpec, build_job_surface
 
             transport = slurm
-            backend = ShellBackend(
-                slurm, slurm_runner_config(spec), envs=RemoteEnvStore(slurm)
+            surface = build_job_surface(
+                SlurmSpec(
+                    transport=slurm,
+                    remote_root=spec.remote_root,
+                    profile=spec.profile,
+                    snakemake_args=tuple(spec.snakemake_args),
+                )
             )
+            assert isinstance(surface, ShellBackend)
+            backend = surface
         else:
             pixi_dir = tmp_path / "pixi_home"
             pixi_dir.mkdir()

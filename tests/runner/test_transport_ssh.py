@@ -11,8 +11,8 @@ from pathlib import Path
 
 import pytest
 
-from runner.errors import TransportError
-from runner.transports.ssh import SshSession, SshTarget, ssh_control_root
+from runner._errors import TransportError
+from runner._transports.ssh import SshSession, SshTarget, ssh_control_root
 from tests.support.slurm_shim import write_slurm_shims
 from tests.support.waiting import async_wait_for
 

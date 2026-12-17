@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from pypsa_app.backend.services.store.snapshots import _check_path
-from runner.plugin.pypsa_app_snapshot.walk import (
+from runner.plugin.pypsa_app_snapshot._walk import (
     hash_file,
     load_other,
     load_state,
@@ -23,7 +23,7 @@ from tests.support.xattr import plant_guest_stat
 if TYPE_CHECKING:
     import pytest
 
-walk_mod = importlib.import_module("runner.plugin.pypsa_app_snapshot.walk")
+walk_mod = importlib.import_module("runner.plugin.pypsa_app_snapshot._walk")
 
 
 def sha(data: bytes) -> str:

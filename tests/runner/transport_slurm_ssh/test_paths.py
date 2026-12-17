@@ -11,18 +11,18 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from runner import control
-from runner.errors import (
+from runner import _control as control
+from runner._errors import (
     TransportError,
 )
-from runner.transports.slurm_envs import RemoteEnvStore
+from runner._transports.slurm_envs import RemoteEnvStore
 from tests.runner.transport_slurm_ssh.helpers import JOB_ID, _rctl
 
 if TYPE_CHECKING:
     import subprocess
     from collections.abc import Callable
 
-    from runner.transports.slurm_ssh import (
+    from runner._transports.slurm_ssh import (
         SlurmSshTransport,
     )
 

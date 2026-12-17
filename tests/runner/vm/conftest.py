@@ -1,4 +1,4 @@
-"""Fixtures for the `runner.vm` suites."""
+"""Fixtures for the `runner._vm` suites."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from runner.exechost.settings import VmSettings
+from runner._vm import VmSettings
 from tests.support.fakes.sdk import FakeImage, FakeSandboxSDK, install_fake_sdk
 
 if TYPE_CHECKING:
@@ -17,7 +17,7 @@ if TYPE_CHECKING:
 
 @pytest.fixture
 def fake_sdk(monkeypatch: pytest.MonkeyPatch) -> FakeSandboxSDK:
-    """The fake `Sandbox` bound into `runner.vm.host` and `runner.vm.image`."""
+    """The fake `Sandbox` bound into `runner._vm.host` and `runner._vm.image`."""
     return install_fake_sdk(monkeypatch)
 
 

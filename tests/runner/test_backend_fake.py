@@ -17,8 +17,8 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from runner import control
-from runner.backend import (
+from runner import _control as control
+from runner._backend import (
     ShellBackend,
     _dump_git,
     _parse_git,
@@ -26,9 +26,8 @@ from runner.backend import (
     build_backend,
     cut_chunk,
 )
-from runner.config import RunnerConfig
-from runner.envstore import EnvRef
-from runner.errors import (
+from runner._config import RunnerConfig
+from runner._errors import (
     JobNotFoundError,
     LaunchError,
     LocalRunsDisabledError,
@@ -36,23 +35,24 @@ from runner.errors import (
     TransportError,
     WorkdirBusyError,
 )
-from runner.models import JobCreate
-from runner.pixi import PixiLayout
-from runner.plugin import LOGGER_PACKAGE, STORAGE_PACKAGE, plugin_files
-from runner.runstate import (
+from runner._models import JobCreate
+from runner._runstate import (
     HEARTBEAT_STALE,
     REASON_NEVER_STARTED,
     REASON_UNREADABLE_EXIT,
 )
+from runner._transport import CommandResult
+from runner.calls._envstore import EnvRef
+from runner.pixi import PixiLayout
+from runner.plugin import LOGGER_PACKAGE, STORAGE_PACKAGE, plugin_files
 from runner.sitetier import storage_prefix_path
-from runner.transport import CommandResult
 from tests.support.fakes.transport import FakeTransport, make_vm_health
 from tests.support.timing import FakeClock
 
 if TYPE_CHECKING:
     from pathlib import Path
 
-    from runner.control import Stream
+    from runner._control import Stream
 
 WORKDIR = "/work/project"
 JOB_ID = "job-1"
@@ -756,7 +756,7 @@ class TestCreate:
         backend = ShellBackend(transport, _config())
 
         with (
-            caplog.at_level(logging.WARNING, logger="runner.backend"),
+            caplog.at_level(logging.WARNING, logger="runner._backend"),
             pytest.raises(LaunchError, match="write boom"),
         ):
             await backend.create(JOB_ID, JobCreate(workdir_path=WORKDIR))
@@ -1139,7 +1139,7 @@ class TestStatus:
         transport.files[_exit_path()] = exit_bytes
         backend = ShellBackend(transport, _config())
 
-        with caplog.at_level("WARNING", logger="runner.backend"):
+        with caplog.at_level("WARNING", logger="runner._backend"):
             status = await backend.status(JOB_ID, WORKDIR)
 
         assert status.state == "exited"
@@ -1159,7 +1159,7 @@ class TestStatus:
         transport.files[_reason_path()] = b"oom\n"
         backend = ShellBackend(transport, _config())
 
-        with caplog.at_level("WARNING", logger="runner.backend"):
+        with caplog.at_level("WARNING", logger="runner._backend"):
             status = await backend.status(JOB_ID, WORKDIR)
 
         assert (status.state, status.exit_code, status.reason) == (
@@ -1179,7 +1179,7 @@ class TestStatus:
         transport.files[_git_path()] = git_bytes
         backend = ShellBackend(transport, _config())
 
-        with caplog.at_level("WARNING", logger="runner.backend"):
+        with caplog.at_level("WARNING", logger="runner._backend"):
             status = await backend.status(JOB_ID, WORKDIR)
 
         assert (status.state, status.exit_code) == ("exited", 0)
@@ -1207,7 +1207,7 @@ class TestStatus:
         transport.files[_git_path()] = git_bytes
         backend = ShellBackend(transport, _config())
 
-        with caplog.at_level("WARNING", logger="runner.backend"):
+        with caplog.at_level("WARNING", logger="runner._backend"):
             status = await backend.status(JOB_ID, WORKDIR)
 
         assert (status.state, status.exit_code) == ("exited", 0)
@@ -1465,7 +1465,7 @@ class TestCancel:
     async def test_sends_soft_then_forced_terminate_after_the_liveness_poll(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        FakeClock().install(monkeypatch, "runner.backend")
+        FakeClock().install(monkeypatch, "runner._backend")
         transport = _SlowToDieTransport()
         transport.files[_marker()] = b"#!/bin/bash\n"
         transport.files[_pid_path()] = b"999"
@@ -1481,7 +1481,7 @@ class TestCancel:
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         clock = FakeClock()
-        clock.install(monkeypatch, "runner.backend")
+        clock.install(monkeypatch, "runner._backend")
         transport = _CountingSlowToDieTransport(clock)
         transport.files[_marker()] = b"#!/bin/bash\n"
         transport.files[_pid_path()] = b"999"
@@ -1499,7 +1499,7 @@ class TestCancel:
         """Each probe costs an SSH round trip on slurm-ssh, so the budget is
         wall-clock time, not a count of polls."""
         clock = FakeClock()
-        clock.install(monkeypatch, "runner.backend")
+        clock.install(monkeypatch, "runner._backend")
         transport = _CountingSlowToDieTransport(clock, probe_cost=2.0)
         transport.files[_marker()] = b"#!/bin/bash\n"
         transport.files[_pid_path()] = b"999"
@@ -1551,7 +1551,7 @@ class TestCancel:
             transport.alive_jobs.discard(job_id)
             return True
 
-        monkeypatch.setattr("runner.backend.asyncio.sleep", _sleep)
+        monkeypatch.setattr("runner._backend.asyncio.sleep", _sleep)
         transport.terminate = terminate
         backend = ShellBackend(transport, _config())
 
@@ -1576,7 +1576,7 @@ class TestCancel:
     async def test_removes_the_storage_prefix_after_a_forced_kill(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        FakeClock().install(monkeypatch, "runner.backend")
+        FakeClock().install(monkeypatch, "runner._backend")
         transport = _SlowToDieTransport()
         transport.files[_marker()] = b"#!/bin/bash\n"
         transport.files[_pid_path()] = b"999"
@@ -1592,7 +1592,7 @@ class TestCancel:
     async def test_no_storage_prefix_removal_without_site_tier(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        FakeClock().install(monkeypatch, "runner.backend")
+        FakeClock().install(monkeypatch, "runner._backend")
         transport = _SlowToDieTransport()
         transport.files[_marker()] = b"#!/bin/bash\n"
         transport.files[_pid_path()] = b"999"

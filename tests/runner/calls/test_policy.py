@@ -3,7 +3,7 @@
 import pytest
 from pydantic import ValidationError
 
-from runner.calls.policy import MountPolicy
+from runner.calls._policy import MountPolicy
 
 
 @pytest.mark.parametrize("bad", ["rel/path", "/abs/../etc", "../x"])

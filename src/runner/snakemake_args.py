@@ -10,6 +10,20 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
 
+__all__ = [
+    "DENIED_FLAGS",
+    "RESERVED_FLAGS",
+    "STICKY_FLAGS",
+    "DeniedFlagError",
+    "ReservedFlagError",
+    "SnakemakeArgs",
+    "SnakemakeArgsError",
+    "merge",
+    "parse",
+    "parse_client_args",
+    "render",
+]
+
 # Each of these is argparse nargs="+" parsed into a dict. Snakemake 9.27
 # replaces the whole family on a later occurrence, so `render` emits one merged
 # flag per family.

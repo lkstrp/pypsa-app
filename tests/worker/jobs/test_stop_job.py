@@ -13,7 +13,7 @@ from pypsa_app.backend.jobs import queue
 from pypsa_app.backend.jobs.queue import Outcome
 from pypsa_app.backend.models import LedgerEntry, Run, RunStatus
 from pypsa_app.worker.jobs import stop as job
-from runner.models import JobStatusResponse, UsageSample
+from runner._models import JobStatusResponse, UsageSample
 from tests.support.fakes.compute import FakeComputeBackend, install_fake_backend
 from tests.support.users import add_user
 from tests.worker.jobs.run.helpers import (

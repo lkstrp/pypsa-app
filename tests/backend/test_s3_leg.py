@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from runner.plugin.pypsa_app_snapshot.client import StoreError, put_part
+from runner.plugin.pypsa_app_snapshot._client import StoreError, put_part
 from tests.support import s3
 from tests.support.hubstore import put_part_into
 

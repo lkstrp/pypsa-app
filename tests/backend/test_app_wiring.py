@@ -31,7 +31,7 @@ from pypsa_app.backend.services import runtime_settings
 from pypsa_app.backend.settings import API_V1_PREFIX, Settings
 from pypsa_app.backend.workdir.paths import projects_dir, store_dir
 from pypsa_app.worker.loop import Worker
-from runner.sitesweep import HUB_OWNED_MARKER
+from runner._sitesweep import HUB_OWNED_MARKER
 from tests.support.agent_llm import forbid_http, seed_agent_models
 from tests.support.app import (
     LOCAL_BASE_URL,

@@ -7,10 +7,10 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from runner.backend import ShellBackend
-from runner.config import RunnerConfig
-from runner.errors import WorkdirBusyError
-from runner.models import JobCreate, SiteStore
+from runner._backend import ShellBackend
+from runner._config import RunnerConfig
+from runner._errors import WorkdirBusyError
+from runner._models import JobCreate, SiteStore
 from tests.runner.transport_slurm_ssh.helpers import JOB_ID, _rctl
 from tests.support.pixi import write_fake_pixi
 from tests.support.runner import wait_for_state
@@ -19,7 +19,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
-    from runner.transports.slurm_ssh import SlurmSshTransport
+    from runner._transports.slurm_ssh import SlurmSshTransport
 
 pytestmark = pytest.mark.skipif(
     shutil.which("rsync") is None, reason="rsync is not installed"

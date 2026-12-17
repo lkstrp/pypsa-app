@@ -42,7 +42,7 @@ from pypsa_app.backend.services.store import index
 from pypsa_app.backend.services.store.pending import claim_digests, clear_pending
 from pypsa_app.backend.services.store.tier import BlobTier
 from pypsa_app.backend.services.store.verify_evidence import record_proposal_evidence
-from runner.plugin.pypsa_app_snapshot.rules import (
+from runner.plugin.pypsa_app_snapshot import (
     climbs_after_name,
     link_destination,
     path_problem,

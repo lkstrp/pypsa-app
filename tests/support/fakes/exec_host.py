@@ -11,14 +11,14 @@ from typing import TYPE_CHECKING, Any, Literal
 
 import httpx
 
-from runner.backend import ShellBackend
-from runner.calls.runtime import CallSurface, ProcessRuntime, Runtime, RuntimeHealth
-from runner.config import RunnerConfig
-from runner.envstore import DisabledEnvs
-from runner.exechost.app import create_app
+from runner._backend import ShellBackend
+from runner._config import RunnerConfig
+from runner._transports.process import ProcessTransport
+from runner.calls._envstore import DisabledEnvs
+from runner.calls._runtime import CallSurface, ProcessRuntime, Runtime, RuntimeHealth
+from runner.exechost._app import create_app
+from runner.exechost._settings import ExecHostSettings
 from runner.exechost.client import ExecHostClient
-from runner.exechost.settings import ExecHostSettings
-from runner.transports.process import ProcessTransport
 from tests.support.fakes.transport import FakeTransport
 
 if TYPE_CHECKING:
@@ -27,8 +27,8 @@ if TYPE_CHECKING:
 
     from fastapi import FastAPI
 
-    from runner.calls.runtime import ExecRuntime
-    from runner.protocols import JobSurface
+    from runner._protocols import JobSurface
+    from runner.calls._runtime import ExecRuntime
 
 DEFAULT_SECRET = "conformance-secret-0000"
 DEFAULT_AUTH = {"Authorization": f"Bearer {DEFAULT_SECRET}"}

@@ -15,20 +15,20 @@ from microsandbox import (
     Network,
 )
 
-from runner.calls.call import Call, ExecResult, collect
-from runner.calls.policy import MountPolicy
-from runner.control import APP_DIR
-from runner.errors import VmStartError
-from runner.vm import MicroVMRuntime, VmCap, VmHost, mounts
-from runner.vm.executor import MicroVMExecutor
-from runner.vm.host import KIND_CALL, LABEL_KIND
-from runner.vm.spec import public_network
+from runner._control import APP_DIR
+from runner._errors import VmStartError
+from runner._vm import MicroVMRuntime, VmCap, VmHost, mounts
+from runner._vm.executor import MicroVMExecutor
+from runner._vm.host import KIND_CALL, LABEL_KIND
+from runner._vm.spec import public_network
+from runner.calls._call import Call, ExecResult, collect
+from runner.calls._policy import MountPolicy
 from tests.support.fakes.sdk import FakeExecEvent, FakeSandbox, FakeSandboxSDK
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from runner.exechost.settings import VmSettings
+    from runner._vm import VmSettings
 
 OK_EVENTS = [
     FakeExecEvent(ExecEventType.STDOUT, data=b"ok\n"),
@@ -99,7 +99,7 @@ async def test_health_carries_the_hosts_digest(
     started_host: VmHost,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr("runner.vm.host.host_memory_mib", lambda: 16384)
+    monkeypatch.setattr("runner._vm.host.host_memory_mib", lambda: 16384)
     health = runtime.health()
 
     assert health.runtime == "microvm"
