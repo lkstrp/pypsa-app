@@ -111,7 +111,10 @@ function watch(projectId: string) {
 
 function receive(projectId: string, entry: PendingEntry) {
   if (!useAssistantPrefs.getState().arrange) {
+    // Paused, the newer turn is only marked seen, and an older held layout goes with it.
     record(entry.sessionId, entry.key)
+    clearPending(projectId)
+    stopWatching(projectId)
     return
   }
   if (attempt(projectId, entry, false) === "applied") return
