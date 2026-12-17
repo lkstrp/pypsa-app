@@ -6,6 +6,7 @@ import json
 from contextlib import suppress
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, Literal
+from urllib.parse import quote
 from uuid import uuid4
 
 from pydantic import BaseModel, Field
@@ -51,7 +52,7 @@ _EXTENSIONS = {"image/png": "png", "image/jpeg": "jpg"}
 
 
 def _image_url(feedback_id: str, index: int) -> str:
-    return f"/api/inbox/{feedback_id}/images/{index}"
+    return f"/api/inbox/{quote(feedback_id, safe='')}/images/{index}"
 
 
 def _summary(raw: sqlite3.Row) -> dict[str, Any]:

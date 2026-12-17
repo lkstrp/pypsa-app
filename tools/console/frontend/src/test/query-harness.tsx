@@ -7,6 +7,7 @@
 import type { ReactNode } from "react"
 import { MemoryRouter } from "react-router"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
+import { act } from "@testing-library/react"
 import { vi } from "vitest"
 import type { components, paths } from "@/lib/api/schema"
 
@@ -258,6 +259,14 @@ export function testQueryClient(): QueryClient {
       queries: { retry: false, gcTime: 0 },
       mutations: { retry: false },
     },
+  })
+}
+
+/** Refetches every query and lets the result render, for testing a failed background refetch. */
+export async function refetchAll(client: QueryClient): Promise<void> {
+  await act(async () => {
+    await client.refetchQueries()
+    await new Promise((resolve) => setTimeout(resolve, 50))
   })
 }
 

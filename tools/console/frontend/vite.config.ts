@@ -7,9 +7,28 @@ import tailwindcss from "@tailwindcss/vite"
 export default defineConfig({
   plugins: [react(), tailwindcss()],
   resolve: {
-    alias: {
-      "@": path.resolve(__dirname, "./src"),
-    },
+    // "@/components/ui" must precede "@" so the shared primitives resolve into frontend/app.
+    alias: [
+      {
+        find: "@/components/ui",
+        replacement: path.resolve(__dirname, "../../../frontend/app/src/components/ui"),
+      },
+      {
+        find: "@app/tokens.css",
+        replacement: path.resolve(__dirname, "../../../frontend/app/src/tokens.css"),
+      },
+      { find: "@", replacement: path.resolve(__dirname, "./src") },
+    ],
+    // Files under frontend/app have no node_modules, and a second React copy breaks hooks.
+    dedupe: [
+      "react",
+      "react-dom",
+      "@base-ui/react",
+      "class-variance-authority",
+      "lucide-react",
+      "clsx",
+      "tailwind-merge",
+    ],
   },
   server: {
     proxy: {

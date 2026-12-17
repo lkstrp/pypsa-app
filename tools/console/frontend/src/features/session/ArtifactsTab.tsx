@@ -3,7 +3,7 @@
  * bundle.yaml) as mono text, and the bundle review findings of each study
  * snapshot underneath.
  */
-import { ApiError } from "@/lib/api/client"
+import { ErrorState } from "@/components/states"
 import type { StudySnapshot } from "@/lib/api/client"
 import { useArtifacts } from "@/lib/api/queries"
 
@@ -18,12 +18,9 @@ function snapshotState(snapshot: StudySnapshot): string {
 }
 
 export function ArtifactsTab({ sessionId }: ArtifactsTabProps) {
-  const { data, error } = useArtifacts(sessionId)
+  const { data, error, refetch } = useArtifacts(sessionId)
 
-  if (error) {
-    const message = error instanceof ApiError ? error.message : "Failed to load artifacts."
-    return <p className="p-4 text-sm text-destructive">{message}</p>
-  }
+  if (error && !data) return <ErrorState error={error} refetch={refetch} />
 
   if (!data) {
     return <p className="p-4 text-sm text-muted-foreground">Loading artifacts…</p>
