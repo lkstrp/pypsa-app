@@ -105,7 +105,10 @@ function attempt(projectId: string, entry: PendingEntry, ignoreInUse: boolean): 
 function commit(projectId: string, entry: PendingEntry, ignoreInUse: boolean) {
   // A newer turn's layout arrived while this write waited, and replaces it.
   const latest = newest.get(projectId)
-  if (latest !== undefined && latest !== entry.key) return
+  if (latest !== undefined && latest !== entry.key) {
+    record(entry.sessionId, entry.key)
+    return
+  }
   const paused = !ignoreInUse && !useAssistantPrefs.getState().arrange
   const now = paused ? "held" : compute(projectId, entry, ignoreInUse)
   if (typeof now === "object") {
@@ -142,21 +145,25 @@ function watch(projectId: string) {
   )
 }
 
+/** Drops the held layout a newer one replaces, marked handled so no version switch revives it. */
+function supersede(projectId: string) {
+  const older = getPending(projectId)
+  if (older) record(older.sessionId, older.key)
+  clearPending(projectId)
+  stopWatching(projectId)
+}
+
 function receive(projectId: string, entry: PendingEntry) {
   newest.set(projectId, entry.key)
   if (!useAssistantPrefs.getState().arrange) {
     // Paused, the newer turn is only marked seen, and an older held layout goes with it.
     record(entry.sessionId, entry.key)
-    clearPending(projectId)
-    stopWatching(projectId)
+    supersede(projectId)
     return
   }
   if (attempt(projectId, entry, false) === "scheduled") {
     // The newer layout supersedes an older held one, written or not.
-    if (getPending(projectId)?.key !== entry.key) {
-      clearPending(projectId)
-      stopWatching(projectId)
-    }
+    if (getPending(projectId)?.key !== entry.key) supersede(projectId)
     return
   }
   // Held, or the project is not on screen yet, so wait, replacing any older one.
