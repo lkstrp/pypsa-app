@@ -18,15 +18,16 @@ import { ThinkingLogo } from "./ThinkingLogo"
 import { ToolsUsed, type ToolCallView, type ToolState } from "./ToolsUsed"
 import { Button } from "@/components/ui/button"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
-import { hideTrailingRef } from "@/components/references/remark-entity-refs"
+import { hideTrailingRef } from "@/workspace/references/remark-entity-refs"
 import { IconButton } from "@/components/icon-button"
-import { ReferenceChip } from "@/components/references/ReferenceChip"
+import { ReferenceChip } from "@/workspace/references/ReferenceChip"
 import type { CostBlock, MessagePart, TokenUsage } from "@/lib/api/types"
 import { copyToClipboard } from "@/lib/clipboard"
 import { compactTokens, parseServerDate } from "@/lib/format"
 import { ChangeCard } from "./ChangeCard"
-import { useMoney } from "@/stores/auth"
-import { openSettings } from "@/stores/dialogs"
+import { LayoutLines } from "./LayoutLines"
+import { useMoney } from "@/lib/stores/auth"
+import { openSettings } from "@/lib/stores/dialogs"
 import { RunChip } from "@/features/runs"
 import { ChartRefCard } from "./ChartRefCard"
 import { ChatChart } from "./ChatChart"
@@ -402,6 +403,8 @@ function PartView({
       return <ChatChart part={part} />
     case "chart-ref":
       return <ChartRefCard part={part} />
+    case "layout":
+      return <LayoutLines part={part} />
     case "compaction":
       // Rendered once after all other parts, see ChatMessage.
       return null

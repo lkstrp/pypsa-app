@@ -13,6 +13,7 @@ import pytest
 from console.app import create_app
 from console.client import TokenTotals
 from console.config import ConsoleConfig
+from console.evals import digest
 from console.evals.branching import BranchNode, BranchStep
 from console.evals.outcome import Outcome
 from console.evals.personas import BranchAnswer
@@ -50,7 +51,7 @@ async def h(tmp_path: Path) -> AsyncIterator[Harness]:
         config,
         batches=batches,
         schedules=schedules,
-        client=client,  # type: ignore[arg-type]
+        client=client,
         starter=starter,
     )
     worker = asyncio.create_task(app.state.runner.work_forever())
@@ -189,7 +190,7 @@ async def test_retention_defaults_to_keeping_everything_and_rejects_zero(
 
 
 async def test_branches_join_each_leaf_to_its_row(h: Harness) -> None:
-    store: BatchStore = h.http._transport.app.state.batches  # type: ignore[attr-defined]
+    store: BatchStore = h.http._transport.app.state.batches
     start_batch(store, BatchManifest(batch="b1", started_at=datetime.now(UTC)))
     step = BranchStep(point="ask:q", answer=BranchAnswer(value="eu", id="eu"))
     record(
@@ -241,7 +242,7 @@ async def test_branches_join_each_leaf_to_its_row(h: Harness) -> None:
 
 
 async def test_branches_return_a_leaf_rows_error(h: Harness) -> None:
-    store: BatchStore = h.http._transport.app.state.batches  # type: ignore[attr-defined]
+    store: BatchStore = h.http._transport.app.state.batches
     start_batch(store, BatchManifest(batch="b1", started_at=datetime.now(UTC)))
     record(
         store,
@@ -289,7 +290,7 @@ async def test_branches_of_an_unknown_batch_is_404(h: Harness) -> None:
 
 
 async def test_the_digest_is_built_from_the_stored_rows(h: Harness) -> None:
-    store: BatchStore = h.http._transport.app.state.batches  # type: ignore[attr-defined]
+    store: BatchStore = h.http._transport.app.state.batches
     start_batch(store, BatchManifest(batch="b1", started_at=datetime.now(UTC)))
     record(
         store,
@@ -328,7 +329,7 @@ async def test_the_digest_is_built_from_the_stored_rows(h: Harness) -> None:
 async def test_the_digest_judges_by_the_gate_frozen_at_batch_start(
     h: Harness,
 ) -> None:
-    app = h.http._transport.app  # type: ignore[attr-defined]
+    app = h.http._transport.app
     start_batch(
         app.state.batches,
         BatchManifest(batch="b1", started_at=datetime.now(UTC)),
@@ -344,3 +345,94 @@ async def test_the_digest_judges_by_the_gate_frozen_at_batch_start(
 
 async def test_the_digest_of_an_unknown_batch_is_404(h: Harness) -> None:
     assert (await h.http.get("/api/batches/nope/digest")).status_code == 404
+
+
+def _aa_outcome(index: int, *, passed: bool, batch: str = "aa") -> Outcome:
+    return Outcome.model_validate(
+        {
+            "name": f"{batch}-p-{index}",
+            "batch": batch,
+            "kind": "study",
+            "key": "p",
+            "assistant_model": "m",
+            "session_id": None,
+            "project_id": None,
+            "status": "complete",
+            "passed": passed,
+            "expectations": [],
+            "error": None,
+            "turns_used": 1,
+            "wall_seconds": 1.0,
+            "tokens": TokenTotals(),
+            "sim_tokens": TokenTotals(),
+        }
+    )
+
+
+async def test_settings_carry_no_last_aa_without_an_aa_batch(h: Harness) -> None:
+    assert (await h.http.get("/api/settings")).json()["last_aa"] is None
+
+
+async def test_settings_carry_the_last_finished_aa_split(h: Harness) -> None:
+    store: BatchStore = h.http._transport.app.state.batches  # type: ignore[attr-defined]
+    at = datetime.now(UTC)
+    start_batch(store, BatchManifest(batch="aa", started_at=at, aa=True))
+    record(store, "aa", _aa_outcome(1, passed=True), "k1", 1)
+    record(store, "aa", _aa_outcome(2, passed=False), "k2", 2)
+    store.finish_batch("aa", at)
+
+    got = (await h.http.get("/api/settings")).json()["last_aa"]
+    put = await h.http.put("/api/settings", json={"prices": {}})
+
+    assert got["batch"] == "aa"
+    assert got["finished_at"] is not None
+    assert (got["rate_a"], got["rate_b"], got["diff"]) == (1.0, 0.0, 1.0)
+    assert "interval" in got
+    assert put.json()["last_aa"] == got
+
+
+async def test_settings_skip_a_newer_aa_batch_without_a_split(h: Harness) -> None:
+    store: BatchStore = h.http._transport.app.state.batches  # type: ignore[attr-defined]
+    old = datetime(2026, 1, 1, tzinfo=UTC)
+    new = datetime(2026, 1, 2, tzinfo=UTC)
+    start_batch(store, BatchManifest(batch="aa", started_at=old, aa=True))
+    record(store, "aa", _aa_outcome(1, passed=True), "k1", 1)
+    record(store, "aa", _aa_outcome(2, passed=False), "k2", 2)
+    store.finish_batch("aa", old)
+    start_batch(store, BatchManifest(batch="aa2", started_at=new, aa=True))
+    record(store, "aa2", _aa_outcome(1, passed=True, batch="aa2"), "k1", 1)
+    store.finish_batch("aa2", new)
+
+    got = (await h.http.get("/api/settings")).json()["last_aa"]
+
+    assert got["batch"] == "aa"
+    assert (got["rate_a"], got["rate_b"], got["diff"]) == (1.0, 0.0, 1.0)
+
+
+async def test_settings_reuse_the_cached_aa_split(
+    h: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store: BatchStore = h.http._transport.app.state.batches  # type: ignore[attr-defined]
+    at = datetime.now(UTC)
+    start_batch(store, BatchManifest(batch="aa", started_at=at, aa=True))
+    record(store, "aa", _aa_outcome(1, passed=True), "k1", 1)
+    record(store, "aa", _aa_outcome(2, passed=False), "k2", 2)
+    store.finish_batch("aa", at)
+    calls: list[int] = []
+    split = digest.aa_split
+
+    def counted(*args: Any, **kwargs: Any) -> Any:
+        calls.append(1)
+        return split(*args, **kwargs)
+
+    monkeypatch.setattr(digest, "aa_split", counted)
+
+    first = (await h.http.get("/api/settings")).json()["last_aa"]
+    second = (await h.http.get("/api/settings")).json()["last_aa"]
+    put = (await h.http.put("/api/settings", json={"prices": {}})).json()["last_aa"]
+
+    assert len(calls) == 1
+    assert first is not None
+    assert (first["rate_a"], first["rate_b"], first["diff"]) == (1.0, 0.0, 1.0)
+    assert second == first
+    assert put == first

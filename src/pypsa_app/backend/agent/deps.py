@@ -12,6 +12,7 @@ from pypsa_app.backend.agent.events import (
     StreamEnd,
     TreeBudget,
 )
+from pypsa_app.backend.schemas.agent import StageNode
 from pypsa_app.backend.schemas.exec import ExecConfig
 from pypsa_app.backend.schemas.turn import (
     BackendInfo,
@@ -19,9 +20,9 @@ from pypsa_app.backend.schemas.turn import (
     MonitorContext,
     ProjectDirInfo,
 )
+from pypsa_app.backend.services.assistant.stage import StagePlan
 from pypsa_app.backend.services.assistant.turn_sink import TurnSignal
-from runner.calls.executor import Executor
-from runner.envstore import EnvSurface
+from runner.calls import EnvSurface, Executor
 
 
 @dataclass(frozen=True)
@@ -55,8 +56,15 @@ class TurnDeps:
     halt: str | None = None
     # The report open in the focused tab of the current message, if any.
     focused_report_id: uuid.UUID | None = None
-    # The one-line "on screen" context, rendered per turn.
+    # The rendered stage block, per turn.
     view_line: str | None = None
+    stage: StageNode | None = None
+    # 1-based position of the pane the user used last.
+    focused_pane: int | None = None
+    # True when the browser sent its stage, possibly empty, with control left on.
+    arrange: bool = False
+    # The layout the stage tools build over the turn, made on their first call.
+    stage_plan: StagePlan | None = None
     run_reads: set[str] = field(default_factory=set)
     events: asyncio.Queue[TurnSignal | StreamEnd] = field(default_factory=asyncio.Queue)
     budget: TreeBudget = field(default_factory=lambda: TreeBudget(TREE_REQUEST_BUDGET))

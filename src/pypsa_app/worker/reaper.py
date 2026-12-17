@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any, cast
 
 from sqlalchemy import delete
 
@@ -17,6 +18,9 @@ from pypsa_app.backend.jobs import queue
 from pypsa_app.backend.jobs.liveness import STALE_AFTER, current_instance_id
 from pypsa_app.backend.models import Instance
 from pypsa_app.backend.services.assistant.status import reap_stale_turns
+
+if TYPE_CHECKING:
+    from sqlalchemy.engine import CursorResult
 
 logger = logging.getLogger(__name__)
 
@@ -41,12 +45,13 @@ def reap() -> ReapResult:
             return ReapResult()
         turns = reap_stale_turns(db)
         # Owner columns carry no foreign key, so row order does not matter.
-        instances = db.execute(
+        deleted = db.execute(
             delete(Instance).where(
                 Instance.heartbeat_at < db_now(-STALE_AFTER),
                 Instance.id != current_instance_id(),
             )
-        ).rowcount  # type: ignore[attr-defined]
+        )
+        instances = cast("CursorResult[Any]", deleted).rowcount
         pruned = queue.prune(db)
         db.commit()
     result = ReapResult(turns, instances, pruned)

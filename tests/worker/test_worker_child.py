@@ -28,9 +28,10 @@ from pypsa_app.backend.services.runs import callback
 from pypsa_app.backend.services.runs.status import REASON_WORKER_LOST
 from pypsa_app.backend.workdir.paths import project_dir
 from pypsa_app.worker import child
+from pypsa_app.worker.jobs import _stopping
 from pypsa_app.worker.jobs import run as run_job
 from pypsa_app.worker.jobs import settle as settle_job
-from runner.models import JobStatusResponse
+from runner._models import JobStatusResponse
 from tests.support.callbacks import RecordingSender
 from tests.support.fakes.compute import FakeComputeBackend, install_fake_backend
 from tests.support.git import mark_checkout
@@ -67,7 +68,7 @@ def _run(db: Session, status: RunStatus, **fields: object) -> Run:
 
 
 def _set_attempts(db: Session, kind: str, ref_id: uuid.UUID, attempts: int) -> None:
-    job = queue.open_job(db, kind, ref_id)  # type: ignore[arg-type]
+    job = queue.open_job(db, kind, ref_id)
     assert job is not None
     job.attempts = attempts
     db.commit()
@@ -295,12 +296,12 @@ async def test_request_stop_ignores_a_settled_run() -> None:
 
     task = asyncio.ensure_future(pending())
     await asyncio.sleep(0)
-    run_job._gate.settled = True
+    _stopping._gate.settled = True
     run_job.request_stop(task)
     await asyncio.sleep(0)
 
     assert not task.cancelled()
-    assert not run_job._gate.stopping
+    assert not _stopping._gate.stopping
     task.cancel()
 
 
@@ -315,8 +316,8 @@ def test_stop_gate_raises_outside_and_is_deferred_inside() -> None:
 
 @pytest.fixture(autouse=True)
 def _reset_stop_gate() -> None:
-    run_job._gate.settled = False
-    run_job._gate.stopping = False
+    _stopping._gate.settled = False
+    _stopping._gate.stopping = False
 
 
 async def test_request_stop_cancels_a_pending_task_unless_deferred() -> None:
@@ -330,10 +331,10 @@ async def test_request_stop_cancels_a_pending_task_unless_deferred() -> None:
         run_job.request_stop(task)
     await asyncio.sleep(0)
     assert not task.cancelled()
-    assert not run_job._gate.stopping
+    assert not _stopping._gate.stopping
 
     run_job.request_stop(task)
-    run_job._gate.stopping = False
+    _stopping._gate.stopping = False
     with pytest.raises(asyncio.CancelledError):
         async with asyncio.timeout(10):
             await task
@@ -347,7 +348,7 @@ async def test_request_stop_ignores_a_finished_task() -> None:
     await task
     run_job.request_stop(task)
 
-    assert not run_job._gate.stopping
+    assert not _stopping._gate.stopping
 
 
 def test_a_removed_job_kind_is_a_usage_error() -> None:

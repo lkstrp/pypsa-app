@@ -8,6 +8,16 @@ import { OpaqueBlockView } from "../OpaqueBlockView"
 
 export const OPAQUE_NAME = "opaqueBlock"
 
+/** A line that ends a paragraph, so no lazy continuation: blank, ATX heading, list item, fence, blockquote, thematic break or HTML. */
+const INTERRUPT =
+  /[ \t]*\n| {0,3}(?:#{1,6}(?:[ \t]|\n|$)|[-+*][ \t]|1[.)][ \t]|`{3}|~{3}|>|(?:[-*_][ \t]*){3,}(?:\n|$)|<)/
+    .source
+
+const FOOTNOTE_DEF = new RegExp(
+  `^\\[\\^[^\\]\\s]+\\]:[^\\n]*(?:\\n(?!${INTERRUPT})[^\\n]*)*` +
+    `(?:\\n(?:[ \\t]*\\n)+(?: {4}|\\t)[^\\n]*(?:\\n(?!${INTERRUPT})[^\\n]*)*)*`,
+)
+
 const HTML_COMMENT = /^<!--[\s\S]*?-->[ \t]*(?:\n|$)/
 
 /** The opaque token for source `raw`, trailing newlines kept off the node's `raw` attr. */
@@ -15,18 +25,21 @@ export function opaqueToken(raw: string): MarkdownToken {
   return { type: OPAQUE_NAME, raw, attributes: { raw: raw.replace(/\n+$/, "") } }
 }
 
-export const opaqueBlockTokenizer: MarkdownTokenizer = {
+const opaqueBlockTokenizer: MarkdownTokenizer = {
   name: OPAQUE_NAME,
   level: "block",
 
   start(src: string) {
-    const match = /^(?:::[A-Za-z]|<)/m.exec(src.slice(1))
+    const match = /^(?:::[A-Za-z]|<|\[\^[^\]\s]+\]:)/m.exec(src.slice(1))
     return match ? match.index + 1 : -1
   },
 
   tokenize(src: string): MarkdownToken | undefined {
     const leaf = LEAF_LINE.exec(src)
     if (leaf) return leaf[1] === "chart" ? undefined : opaqueToken(leaf[0])
+
+    const footnote = FOOTNOTE_DEF.exec(src)
+    if (footnote) return opaqueToken(footnote[0])
 
     if (!src.startsWith("<")) return undefined
     const comment = HTML_COMMENT.exec(src)

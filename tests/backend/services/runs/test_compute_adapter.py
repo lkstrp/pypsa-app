@@ -28,15 +28,13 @@ from pypsa_app.backend.services.runs.compute import (
 )
 from pypsa_app.backend.services.runs.compute.adapter import (
     ComputeAdapter,
-    runner_config_from_settings,
 )
 from pypsa_app.backend.services.runs.compute.mirror import HubMirror
 from pypsa_app.backend.services.runs.compute.resolve import compute_backend_for
-from pypsa_app.backend.settings import Settings
 from pypsa_app.backend.workdir.paths import store_dir
-from runner.backend import ShellBackend
-from runner.config import DEFAULT_SNAKEMAKE_ARGS, RunnerConfig
-from runner.errors import (
+from runner._backend import ShellBackend
+from runner._config import DEFAULT_SNAKEMAKE_ARGS, RunnerConfig
+from runner._errors import (
     EnvBusyError,
     EnvInstallError,
     NoLockfileError,
@@ -45,11 +43,11 @@ from runner.errors import (
     VmHostError,
     VmImageError,
 )
+from runner._models import JobCreate
+from runner._transport import CommandResult
+from runner._transports.slurm_ssh import ProfileError
+from runner.exechost._wire import ErrorBody
 from runner.exechost.client import ExecHostClient
-from runner.exechost.wire import ErrorBody
-from runner.models import JobCreate
-from runner.transport import CommandResult
-from runner.transports.slurm_ssh import ProfileError
 from tests.support.fakes.transport import FakeTransport
 from tests.support.settings import settings_override
 
@@ -220,10 +218,10 @@ def test_compute_backend_for_refuses_an_inactive_local_row() -> None:
     assert exc.value.detail == "backend local is inactive"
 
 
-def test_runner_config_from_settings_maps_the_local_fields() -> None:
-    settings = Settings(runs={"pixi_path": "/usr/bin/pixi"})
+def test_from_settings_maps_the_local_fields() -> None:
+    settings_override(runs={"pixi_path": "/usr/bin/pixi"})
 
-    config = runner_config_from_settings(settings.runs)
+    config = ComputeAdapter.from_settings()._shell._config
 
     assert config.local_runtime == "unsafe-process"
     assert config.pixi_path == "/usr/bin/pixi"
@@ -403,7 +401,7 @@ async def test_profile_error_surfaces_as_unprocessable_with_its_prose() -> None:
     async def _raise(workdir: str) -> None:
         raise ProfileError("profile 'x' not found")
 
-    backend._shell.ensure_env = _raise  # type: ignore[method-assign]
+    backend._shell.ensure_env = _raise
 
     with pytest.raises(UnprocessableError) as exc:
         await backend.ensure_env(WORKDIR)
@@ -436,7 +434,7 @@ async def test_env_failures_surface_as_unprocessable_with_their_detail(
         calls += 1
         raise error
 
-    backend._shell.ensure_env = _raise  # type: ignore[method-assign]
+    backend._shell.ensure_env = _raise
 
     with pytest.raises(UnprocessableError) as created:
         await backend.create(JOB_ID, JobCreate(workdir_path=WORKDIR))
@@ -459,7 +457,7 @@ async def test_env_busy_surfaces_as_unavailable_so_launch_retries() -> None:
         msg = "another install of this environment did not finish in time"
         raise EnvBusyError(msg)
 
-    backend._shell.ensure_env = _raise  # type: ignore[method-assign]
+    backend._shell.ensure_env = _raise
 
     with pytest.raises(UnavailableError):
         await backend.ensure_env(WORKDIR)

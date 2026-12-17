@@ -32,8 +32,11 @@ from pypsa_app.backend.schemas.agent import (
     ChangeCardPart,
     ChartPart,
     CompactionPart,
+    LayoutPane,
+    LayoutPart,
     MessageFailure,
     ReportRefPart,
+    StageSurface,
     TextPart,
     ToolCallPart,
 )
@@ -339,6 +342,27 @@ async def test_a_second_report_ref_with_the_same_id_replaces_in_place(
     assert indexes == [0, 0]
 
 
+def _layout(*lines: str) -> LayoutPart:
+    tab = StageSurface(kind="map", id="europe")
+    pane = LayoutPane(type="pane", tabs=[tab], active=0)
+    return LayoutPart(type="layout", layout=pane, lines=list(lines))
+
+
+async def test_a_second_layout_part_replaces_the_first_in_place(
+    turn: _Turn, sink: TurnSink, log: MemorySessionLog, engine_db: Session
+) -> None:
+    sink.put(NewPart(_layout("one")))
+    sink.put(NewPart(TextPart(type="text", text="x")))
+    sink.put(NewPart(_layout("one", "two")))
+
+    await sink.finish("complete")
+
+    stored = _stored(turn.row(engine_db))
+    assert [p for p in stored if isinstance(p, LayoutPart)] == [_layout("one", "two")]
+    indexes = [f.index for f in await _wire(log, turn) if isinstance(f, PartFrame)]
+    assert indexes == [0, 1, 0]
+
+
 async def test_a_tool_call_appends_and_its_result_patches_the_summary_by_id(
     turn: _Turn, sink: TurnSink, log: MemorySessionLog, engine_db: Session
 ) -> None:
@@ -489,7 +513,7 @@ async def test_finish_settles_the_row_and_its_job_in_one_commit(
             seen.append((turn.row(engine_db).status, turn.job_done(engine_db)))
         return await real_append(session_id, frames)
 
-    log.append = _append  # type: ignore[method-assign]
+    log.append = _append
 
     assert await sink.finish("complete") is True
 

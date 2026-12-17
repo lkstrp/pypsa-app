@@ -10,8 +10,8 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from runner.plugin.pypsa_app_snapshot import guest_stat
-from runner.plugin.pypsa_app_snapshot.guest_stat import (
+from runner.plugin.pypsa_app_snapshot import _guest_stat as guest_stat
+from runner.plugin.pypsa_app_snapshot._guest_stat import (
     GuestStat,
     guest_symlink_target,
     raw_link_target,

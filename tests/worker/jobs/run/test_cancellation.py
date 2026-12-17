@@ -25,8 +25,9 @@ from pypsa_app.backend.services.runs.status import (
 from pypsa_app.backend.workdir.paths import project_dir
 from pypsa_app.backend.workdir.record import read_stamp
 from pypsa_app.worker.jobs import run as run_job
+from pypsa_app.worker.jobs.run import _finalize, _launch
 from pypsa_app.worker.timing import REAL
-from runner.models import JobStatusResponse
+from runner._models import JobStatusResponse
 from tests.support.callbacks import record_callbacks
 from tests.support.fakes.compute import (
     FakeComputeBackend,
@@ -290,7 +291,7 @@ class _SettlesDuringCreate(FakeComputeBackend):
         self._run_id = run_id
 
     async def create(self, job_id: str, spec: object) -> tuple[JobStatusResponse, bool]:
-        result = await super().create(job_id, spec)  # type: ignore[arg-type]
+        result = await super().create(job_id, spec)
         with new_session() as other:
             row = other.get(Run, self._run_id)
             row.status = RunStatus.CANCELLED
@@ -331,10 +332,10 @@ def test_stop_requested_reads_failing_count_as_not_requested(
         msg = "db blip"
         raise RuntimeError(msg)
 
-    monkeypatch.setattr(run_job, "new_session", _boom)
+    monkeypatch.setattr(_launch, "new_session", _boom)
     run_id = uuid.uuid4()
 
-    assert run_job._stop_requested(run_id) is None
+    assert _launch._stop_requested(run_id) is None
     assert any(
         r.levelname == "WARNING" and r.exc_info and str(run_id) in r.getMessage()
         for r in caplog.records
@@ -400,7 +401,7 @@ async def test_finalize_reconciles_the_outputs_while_running_and_before_the_term
     fake = _WritesOutputs([JobStatusResponse(job_id="x", state="exited", exit_code=0)])
     install_fake_backend(fake)
 
-    real = run_job.reconcile
+    real = _finalize.reconcile
     seen: list[dict[str, object]] = []
 
     def _probe(proj: Project, **kwargs: object) -> None:
@@ -418,7 +419,7 @@ async def test_finalize_reconciles_the_outputs_while_running_and_before_the_term
             }
         )
 
-    monkeypatch.setattr(run_job, "reconcile", _probe)
+    monkeypatch.setattr(_finalize, "reconcile", _probe)
 
     await _execute(run)
 

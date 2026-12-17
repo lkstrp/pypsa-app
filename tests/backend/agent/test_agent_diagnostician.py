@@ -50,7 +50,7 @@ from pypsa_app.backend.services.assistant.turn_sink import (
     ToolResult,
     TurnSignal,
 )
-from runner.calls.runtime import CallSurface
+from runner.calls._runtime import CallSurface
 from tests.support.agent import (
     EXEC_CONFIG,
     bare_deps,
@@ -474,7 +474,7 @@ async def test_a_subagent_whose_gate_fails_is_refused_without_running(
         exec=None, project=ProjectDirInfo(project_id="p1", workdir=str(tmp_path))
     )
     assert not REGISTRY["diagnostician"].available(deps)
-    result = await delegate(SimpleNamespace(deps=deps), "diagnostician", BRIEF)  # type: ignore[arg-type]
+    result = await delegate(SimpleNamespace(deps=deps), "diagnostician", BRIEF)
     assert result == {"error": "unknown agent diagnostician; known: "}
 
 

@@ -1,7 +1,7 @@
 """The shared builder of a family's `instructions` callable."""
 
 import string
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from typing import Any
 
@@ -43,7 +43,7 @@ def instructions(
 
 
 @contextmanager
-def model_facing() -> Iterator[None]:
+def model_facing() -> Generator[None]:
     """Turn a `KnowledgeError` into a `ModelRetry` carrying its model-facing message."""
     try:
         yield

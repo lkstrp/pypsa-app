@@ -21,8 +21,7 @@ dev = [
     "pytest>=9.1.1,<10",
     "pytest-asyncio>=1.4.0,<2",
     "ruff>=0.16.5,<1",
-    "mypy>=1.19,<3",
-    "types-PyYAML>=6",
+    "ty==1.5.0",
     "opentelemetry-sdk>=1.44,<2",
     "opentelemetry-exporter-otlp-proto-common>=1.44,<2",
 ]
@@ -38,17 +37,20 @@ include = ["console*"]
 "console.evals" = ["personas/*.yaml"]
 "console" = ["static/**"]
 
-[tool.mypy]
-python_version = "3.13"
-files = ["console"]
-strict = true
-plugins = ["pydantic.mypy"]
+[tool.ty.environment]
+python-version = "3.13"
 # tools/__init__.py would otherwise make this `tools.console.console`.
-explicit_package_bases = true
+root = ["."]
 
-[[tool.mypy.overrides]]
-module = ["google.protobuf.*", "opentelemetry.proto.*"]
-ignore_missing_imports = true
+[tool.ty.src]
+include = ["console"]
+
+[tool.ty.rules]
+unused-ignore-comment = "error"
+
+[tool.ty.analysis]
+# Only `# ty: ignore[rule]` suppresses a diagnostic.
+respect-type-ignore-comments = false
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

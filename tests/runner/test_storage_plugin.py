@@ -25,12 +25,12 @@ if importlib.util.find_spec("snakemake") is None:
     # environment has no Snakemake.
     _smk = types.ModuleType("snakemake")
     _smk_logging = types.ModuleType("snakemake.logging")
-    _smk_logging.logger = logging.getLogger("snakemake")  # type: ignore[attr-defined]
-    _smk.logging = _smk_logging  # type: ignore[attr-defined]
+    _smk_logging.logger = logging.getLogger("snakemake")
+    _smk.logging = _smk_logging
     sys.modules.setdefault("snakemake", _smk)
     sys.modules.setdefault("snakemake.logging", _smk_logging)
 
-from runner.plugin.pypsa_app_snapshot.uses import use_record
+from runner.plugin.pypsa_app_snapshot._uses import use_record
 from runner.plugin.snakemake_storage_plugin_pypsa_app import (
     StorageProvider,
     StorageProviderSettings,

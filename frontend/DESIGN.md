@@ -5,10 +5,10 @@ defines or exemplifies it.
 
 ## 1. Tokens
 
-- Fonts: `--font-sans` system stack, `--font-mono` JetBrains Mono Variable (`src/index.css`). No other font
-  in chrome; chart text is IBM Plex Sans (`features/charts/compilers/theme.ts`).
+- Fonts: `--font-sans` system stack, `--font-mono` JetBrains Mono Variable (`src/tokens.css` `@theme inline`).
+  No other font in chrome; chart text is IBM Plex Sans (`features/charts/compilers/theme.ts`).
 - Type scale, app chrome: 11 (`text-2xs`, panel caption), 12 (`text-xs`, caption), 13 (`text-panel`, panel body),
-  14 (`text-sm`, body), 24 (`text-2xl`, page title). 11 and 13 are named `--text-*` tokens in `src/index.css`,
+  14 (`text-sm`, body), 24 (`text-2xl`, page title). 11 and 13 are named `--text-*` tokens in `src/tokens.css`,
   never `text-[13px]` (`src/components/list-rows.tsx`). No `text-base`, `text-lg`, `text-xl` in chrome.
 - Type scale, report document only: 32px title, 20px H2, 16px H3, 15px body at 1.6 line-height,
   set directly in CSS rather than the Tailwind scale above (`.report-title`,
@@ -18,10 +18,10 @@ defines or exemplifies it.
 - Spacing: Tailwind 4px grid only. No arbitrary `[Npx]` sizes; `h-[22px]` is `h-6`, `[35px]` is `h-9`.
   Page container `px-6 py-10 gap-8` (`features/projects/ProjectsListPage.tsx`), sections `gap-8`, inside a
   block `gap-2` to `gap-4`, toolbars `px-3 py-1.5` (`workspace/Toolbar.tsx`).
-- Radius: tokens `--radius` and `--radius-*` in `src/index.css`. Nesting rule: outer = inner + padding.
+- Radius: tokens `--radius` and `--radius-*` in `src/tokens.css`. Nesting rule: outer = inner + padding.
   Sanctioned pairs: `p-1` + `rounded-sm` in `rounded-lg`, `p-2` + `rounded-sm` in `rounded-xl`, `p-4` +
   `rounded-md` in `rounded-2xl` (cards). Stock `ui/` internals are accepted as shipped.
-- Shadows: tokens `--shadow-*` in `src/index.css`. Only floating layers (popover, dropdown, dialog) cast
+- Shadows: tokens `--shadow-*` in `src/tokens.css`. Only floating layers (popover, dropdown, dialog) cast
   shadows, all of them `--shadow-overlay` over `--scrim` (see §3 Overlays). Cards use
   `ring-1 ring-foreground/10` (`ui/card.tsx`).
 - Tab strip rules are inset, casting nothing: `shadow-tab-active` (primary top rule) and `shadow-tab-unseen` (warning top rule plus inset glow, outranks the active rule; the flagged tab keeps its
@@ -42,7 +42,7 @@ defines or exemplifies it.
   A component using more than one named level puts `isolate` on its root, and the pane wrapper is isolated,
   so a level only competes with its siblings (`features/networks/tables/TablesView.tsx`,
   `workspace/stage/PaneBody.tsx`).
-- Palette: semantic tokens only, no primitive layer (`:root` and `.dark` in `src/index.css`). `primary` (brand
+- Palette: semantic tokens only, no primitive layer (`:root` and `.dark` in `src/tokens.css`). `primary` (brand
   green) is the one saturated UI colour; status colours are `success`, `info`, `warning`, `destructive`.
 - Run status maps onto Badge variants: QUEUED `secondary`, RUNNING `info`, COMPLETED `success`, FAILED
   and CRASHED `destructive`, CANCELLED `muted` (`components/run-status.tsx`).
@@ -232,7 +232,7 @@ defines or exemplifies it.
 - Every clickable row is keyboard-activatable (`list-controls.tsx`, `list-rows.tsx`).
 - Status is never color alone: distinct glyph + label, `aria-label` on dots (`components/run-status.tsx`).
 - Focus indicator is `--ring` at full strength, 3:1 or better against every surface token in both schemes (the ring contrast test), never `/50`. The default is the global `:focus-visible` outline in the base stylesheet (2px solid, 2px outside); the stock `ui/` primitives keep their 3px halo and take the same colour from the unlayered `[data-slot]` rule there, `aria-invalid` excepted. `outline-none` or `outline-hidden` only where a ring width (`focus-visible:ring-2`) or an outline style (`focus-visible:outline-solid`; in Tailwind v4 `outline-2` alone stays suppressed) on the same element replaces it (lint rule `focus-pairing`, `lint/focus-pairing.ts`); a justified exception carries a disable comment with its reason. A row, tab or tile inside a clipped container insets the indicator (`-outline-offset-2` or `ring-inset`). A control whose fill equals `--ring` (the `default` button) offsets its ring by 2px in `--background` so it does not merge with the fill.
-- Every text/background pair is a token pair that passes AA in both schemes (`src/index.css` header
+- Every text/background pair is a token pair that passes AA in both schemes (`src/tokens.css` header
   comment).
 - Below `md`, secondary columns hide (`hidden md:table-cell`) and side panels close.
 - `document.title` reflects the focused tab or page.
@@ -270,5 +270,6 @@ New screens must match one of these (routes in `src/App.tsx`):
 - run tab, inside a project workspace (`/projects/:projectId/*`, `workspace/kinds.ts`): `features/runs/RunPage.tsx`
 - settings dialog: `features/settings/SettingsDialog.tsx`, opened only through `openSettings` (the rail's Settings button); `/settings` renders NotFound
 
-The repo-root `e2e/screenshots/design.spec.ts` captures these screens on demand into `frontend/screenshots/`
-and commits nothing.
+The repo-root `e2e/screenshots/design.spec.ts` captures these screens, plus the shell, flyouts and On stage,
+on the e2e test stack via `make screenshots`, at 1280 and 1920 wide, light and dark, into the gitignored
+`frontend/screenshots/`. It commits nothing.

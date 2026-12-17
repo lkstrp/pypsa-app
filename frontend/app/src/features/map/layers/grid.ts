@@ -1,15 +1,14 @@
 /** The grid raster layer type: a gridded input file drawn as one coloured raster. */
 import { z } from "zod"
-import { COLORMAPS, type Bounds, type Colormap } from "@/components/map"
 import {
-  categoryColors,
-  cellStep,
   formatLonLat,
   geoScale,
-  visibleUnit,
   type GridPayload,
-} from "@/features/charts/geo-style"
-import { chartPalette, type ChartPalette } from "@/features/charts/palette"
+  COLORMAPS,
+  type Colormap,
+} from "@/lib/chart-style"
+import { encodeGrid } from "@/lib/geo-core"
+import { chartPalette, type ChartPalette } from "@/lib/chart-style"
 import { parseColor } from "@/lib/registry/colour"
 import { layerLoad } from "./chart-query"
 import { GridControls } from "./controls/GridControls"
@@ -77,16 +76,14 @@ function buildGrid(
   palette: ChartPalette,
 ): BuiltLayer {
   const { data } = payload
-  const unit = visibleUnit(payload.unit)
-  const [west, south, east, north] = data.bbox
-  const dx = cellStep(data.x, east - west)
-  const dy = cellStep(data.y, north - south)
-  const bounds: Bounds = {
-    west: Math.min(...data.x) - Math.abs(dx) / 2,
-    east: Math.max(...data.x) + Math.abs(dx) / 2,
-    south: Math.min(...data.y) - Math.abs(dy) / 2,
-    north: Math.max(...data.y) + Math.abs(dy) / 2,
-  }
+  const {
+    unit,
+    dx,
+    dy,
+    edges: bounds,
+    classes,
+    scale: scaleSpec,
+  } = encodeGrid(payload, { query, colormap, theme: palette.theme })
   // Pixel column i is the i-th westmost x, pixel row j the j-th northmost y.
   const columns = data.x.map((_, i) => i).sort((a, b) => data.x[a]! - data.x[b]!)
   const rows = data.y.map((_, j) => j).sort((a, b) => data.y[b]! - data.y[a]!)
@@ -96,27 +93,9 @@ function buildGrid(
   }
   const width = columns.length
   const height = rows.length
-  const values: number[] = []
-  for (let row = 0; row < height; row++)
-    for (let column = 0; column < width; column++) {
-      const value = valueAt(column, row)
-      if (value !== null) values.push(value)
-    }
   const categories = data.categories ?? null
-  const classColors = categories ? categoryColors(categories, palette.theme) : []
-  const items: LegendItem[] = (categories ?? []).map((category, i) => ({
-    color: classColors[i]!,
-    label: category.label,
-  }))
-  const scale = categories
-    ? null
-    : geoScale({
-        values,
-        unit,
-        bands: query.bands,
-        range: query.range,
-        colormap,
-      })
+  const items: LegendItem[] = classes ?? []
+  const scale = scaleSpec ? geoScale(scaleSpec) : null
   const categoryAt = (value: number): LegendItem => {
     const item = items[Math.round(value)]
     if (!item) throw new Error(`class index ${value} has no category`)

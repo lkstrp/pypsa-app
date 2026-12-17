@@ -30,7 +30,7 @@ export function useLiveSpans(sessionId: string): LiveStatus {
   }
 
   useEffect(() => {
-    const source = new EventSource(`/api/sessions/${sessionId}/live`)
+    const source = new EventSource(`/api/sessions/${encodeURIComponent(sessionId)}/live`)
 
     const handleOpen = () => setStatus("live")
     const handleError = () => setStatus("closed")

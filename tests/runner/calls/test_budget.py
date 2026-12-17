@@ -6,13 +6,13 @@ from pathlib import Path
 
 import pytest
 
-from runner.calls.budget import BudgetedExecutor, TurnBudget
-from runner.calls.call import Call, ExecResult
-from runner.calls.executor import LocalExecutor
-from runner.calls.locks import WorkdirLocks
-from runner.calls.runtime import CallSurface
-from runner.envstore import DisabledEnvs
-from runner.errors import ExecBudgetError, ExecutorError, WorkdirReadonlyError
+from runner._errors import ExecBudgetError, ExecutorError, WorkdirReadonlyError
+from runner.calls._budget import BudgetedExecutor, TurnBudget
+from runner.calls._call import Call, ExecResult
+from runner.calls._envstore import DisabledEnvs
+from runner.calls._executor import LocalExecutor
+from runner.calls._locks import WorkdirLocks
+from runner.calls._runtime import CallSurface
 
 OK = ExecResult(stdout="", stderr="", exit_code=0, truncated=False, timed_out=False)
 
@@ -45,7 +45,7 @@ def _call(job: str = "tool", timeout: int = 60, output_cap: int = 5000) -> Call:
         cwd=Path("/tmp"),
         timeout=timeout,
         output_cap=output_cap,
-        job=job,  # type: ignore[arg-type]
+        job=job,
     )
 
 
@@ -132,8 +132,8 @@ async def test_for_turn_surfaces_count_independently() -> None:
     assert a is not surface
     assert isinstance(a.executor, BudgetedExecutor)
     for s in (a, b):
-        await _drain(s.executor, _call())  # type: ignore[arg-type]
-        await _drain(s.executor, _call())  # type: ignore[arg-type]
+        await _drain(s.executor, _call())
+        await _drain(s.executor, _call())
     assert len(inner.calls) == 4
 
 

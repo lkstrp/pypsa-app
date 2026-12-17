@@ -2,7 +2,7 @@
 import { screen } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
-import { useDialogStore } from "@/stores/dialogs"
+import { useDialogStore } from "@/lib/stores/dialogs"
 import { ME, VERSION, renderApp, stubFetch, type FetchStub } from "@/test/query-harness"
 import { BalanceCue } from "./BalanceCue"
 

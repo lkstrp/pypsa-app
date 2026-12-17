@@ -195,8 +195,8 @@ def test_to_history_maps_a_summary_to_one_user_request() -> None:
     [part] = message.parts
     assert part.content == TREE.render(
         "compacted-history", summary="we chose the 2030 case"
-    )  # type: ignore[union-attr]
-    assert "we chose the 2030 case" in part.content  # type: ignore[union-attr]
+    )
+    assert "we chose the 2030 case" in part.content
 
 
 def _answered_session(text: str) -> AgentSession:

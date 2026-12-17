@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 from typing import TYPE_CHECKING
 
-from runner.plugin.pypsa_app_snapshot.walk import tier_object
+from runner.plugin.pypsa_app_snapshot._walk import tier_object
 
 if TYPE_CHECKING:
     from pathlib import Path

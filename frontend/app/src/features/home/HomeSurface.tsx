@@ -9,7 +9,7 @@ import { isTerminalRun, useProject, useProjectRuns } from "@/lib/api/queries"
 import { canEdit } from "@/lib/roles"
 import { runLabel } from "@/lib/run-label"
 import { runStatusLabel } from "@/lib/run-status"
-import { useAuth } from "@/stores/auth"
+import { useAuth } from "@/lib/stores/auth"
 import {
   kindOf,
   openTab,

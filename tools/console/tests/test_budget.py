@@ -37,7 +37,7 @@ class _Client:
 async def test_refresh_sums_the_tracked_runs_amounts() -> None:
     run_a, run_b = uuid4(), uuid4()
     client = _Client({run_a: _cost(0.25), run_b: None})
-    budget = Budget(client, cap_eur=10.0)  # type: ignore[arg-type]
+    budget = Budget(client, cap_eur=10.0)
     budget.track(run_a)
     budget.track(run_b)
 
@@ -45,14 +45,14 @@ async def test_refresh_sums_the_tracked_runs_amounts() -> None:
 
     assert spend.eur == pytest.approx(0.25)
     assert not budget.exhausted()
-    assert budget.run_spend(run_a).eur == pytest.approx(0.25)  # type: ignore[union-attr]
-    assert budget.run_spend(run_b).eur == 0  # type: ignore[union-attr]
+    assert budget.run_spend(run_a).eur == pytest.approx(0.25)
+    assert budget.run_spend(run_b).eur == 0
 
 
 async def test_cap_reached_marks_the_ledger_exhausted_and_stays() -> None:
     run_id = uuid4()
     client = _Client({run_id: _cost(0.3)})
-    budget = Budget(client, cap_eur=0.2)  # type: ignore[arg-type]
+    budget = Budget(client, cap_eur=0.2)
     budget.track(run_id)
 
     spend = await budget.refresh()
@@ -66,7 +66,7 @@ async def test_cap_reached_marks_the_ledger_exhausted_and_stays() -> None:
 
 async def test_without_a_cap_the_ledger_never_exhausts() -> None:
     run_id = uuid4()
-    budget = Budget(_Client({run_id: _cost(99.0)}), cap_eur=None)  # type: ignore[arg-type]
+    budget = Budget(_Client({run_id: _cost(99.0)}), cap_eur=None)
     budget.track(run_id)
     await budget.refresh()
     assert not budget.exhausted()
@@ -75,7 +75,7 @@ async def test_without_a_cap_the_ledger_never_exhausts() -> None:
 async def test_watch_cancels_the_run_and_raises_once_over_the_cap() -> None:
     run_id = uuid4()
     client = _Client({run_id: _cost(0.3)})
-    budget = Budget(client, cap_eur=0.1)  # type: ignore[arg-type]
+    budget = Budget(client, cap_eur=0.1)
     budget.track(run_id)
     watch = BudgetWatch(budget, [run_id], interval=0.0)
 
@@ -87,7 +87,7 @@ async def test_watch_cancels_the_run_and_raises_once_over_the_cap() -> None:
 async def test_watch_is_quiet_under_the_cap_and_rate_limited() -> None:
     run_id = uuid4()
     client = _Client({run_id: _cost(0.5)})
-    budget = Budget(client, cap_eur=100.0)  # type: ignore[arg-type]
+    budget = Budget(client, cap_eur=100.0)
     budget.track(run_id)
     watch = BudgetWatch(budget, [run_id], interval=3600.0)
 
@@ -103,5 +103,5 @@ def test_rng_is_not_needed_by_the_ledger() -> None:
     # A guard against the ledger ever consuming the persona rng.
     rng = random.Random(1)
     before = rng.random()
-    Budget(_Client({}), cap_eur=1.0)  # type: ignore[arg-type]
+    Budget(_Client({}), cap_eur=1.0)
     assert random.Random(1).random() == before

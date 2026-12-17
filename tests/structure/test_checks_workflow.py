@@ -175,3 +175,17 @@ def test_release_runs_on_tags_and_dispatch_only(release: dict[Any, Any]) -> None
     triggers = release.get("on", release.get(True))
     assert set(triggers) == {"push", "workflow_dispatch"}
     assert triggers["push"] == {"tags": ["v*"]}
+
+
+def test_lint_fails_on_stale_api_types(workflow: dict[Any, Any]) -> None:
+    runs = [str(step.get("run", "")) for step in workflow["jobs"]["lint"]["steps"]]
+    drift = [
+        run
+        for run in runs
+        if "make api-types" in run
+        and "git diff --exit-code" in run
+        and "git ls-files --error-unmatch" in run
+        and "openapi.json" in run
+        and "frontend/app/src/lib/api/schema.d.ts" in run
+    ]
+    assert drift

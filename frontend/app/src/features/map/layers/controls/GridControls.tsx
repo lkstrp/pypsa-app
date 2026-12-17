@@ -1,6 +1,6 @@
 /** The grid layer's controls: band, colormap and value range. */
 import { useState } from "react"
-import { COLORMAPS } from "@/components/map"
+import { COLORMAPS } from "@/lib/chart-style"
 import { FieldError } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import {
@@ -10,7 +10,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
-import type { GridPayload } from "@/features/charts/geo-style"
+import type { GridPayload } from "@/lib/chart-style"
 import { gridParams, type GridParams } from "../grid"
 import { Field, Section } from "./parts"
 import { toNumber, writeParams } from "./params"

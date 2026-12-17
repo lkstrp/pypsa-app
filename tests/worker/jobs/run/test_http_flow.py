@@ -28,7 +28,7 @@ from pypsa_app.backend.models import (
 )
 from pypsa_app.backend.services.runs.status import TERMINAL_STATUSES
 from pypsa_app.backend.workdir.paths import project_dir
-from runner.models import JobStatusResponse
+from runner._models import JobStatusResponse
 from tests.support.fakes.compute import FakeComputeBackend, install_fake_backend
 from tests.support.git import git, mark_checkout
 from tests.support.jobs import drain_jobs

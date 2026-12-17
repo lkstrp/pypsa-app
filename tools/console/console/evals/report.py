@@ -41,6 +41,8 @@ class BatchManifest(BaseModel):
     console_version: str | None = None
     prices: dict[str, ModelPrice] = Field(default_factory=dict)
     commit_drift: CommitDrift | None = None
+    # Trunk interviews only, so branch leaves can push the recorded count past it.
+    planned_trials: int | None = None
     gate_k: int | None = None
     gate_threshold: float | None = None
 

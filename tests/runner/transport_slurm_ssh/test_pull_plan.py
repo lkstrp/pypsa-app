@@ -6,8 +6,8 @@ from typing import Any
 
 import pytest
 
-from runner.errors import TransportError
-from runner.transports.slurm_ssh import pull_plan
+from runner._errors import TransportError
+from runner._transports.slurm_ssh import pull_plan
 
 A, B, C, D = ("a" * 64, "b" * 64, "c" * 64, "d" * 64)
 

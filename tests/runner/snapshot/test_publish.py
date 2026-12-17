@@ -7,13 +7,13 @@ import os
 import subprocess
 from typing import TYPE_CHECKING
 
-from runner.plugin.pypsa_app_snapshot.publish import Producer, publish
+from runner.plugin.pypsa_app_snapshot._publish import Producer, publish
 from tests.support.snapshot_tree import link_tree
 
 if TYPE_CHECKING:
     from pathlib import Path
 
-    from runner.plugin.pypsa_app_snapshot.client import HttpStore
+    from runner.plugin.pypsa_app_snapshot._client import HttpStore
     from tests.support.fakes.storeapi import FakeStoreApi
 
 PRODUCER = Producer(cause="write")

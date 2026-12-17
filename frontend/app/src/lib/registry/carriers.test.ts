@@ -131,13 +131,10 @@ describe("display names", () => {
 })
 
 describe("CARRIER_ALIASES", () => {
-  const fixtures = import.meta.glob<ChartRenderResponse>(
-    "@/features/charts/gallery/fixtures/*.json",
-    {
-      eager: true,
-      import: "default",
-    },
-  )
+  const fixtures = import.meta.glob<ChartRenderResponse>("@gallery-fixtures/*.json", {
+    eager: true,
+    import: "default",
+  })
 
   /** Every carrier id a fixture draws: the carrier-dimension column values, node ids, leaf names and pie slices. */
   function carrierIds(chart: ChartRenderResponse): string[] {

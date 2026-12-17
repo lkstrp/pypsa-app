@@ -96,9 +96,8 @@ class InfraSettings(BaseModel):
     feedback_sink_token: SecretStr | None = Field(
         default=None,
         description=(
-            "Bearer token sent to the feedback sink. Falls back to the "
-            "Authorization entry of OTEL_EXPORTER_OTLP_HEADERS when "
-            "PYPSA_APP_INFRA_FEEDBACK_SINK is set explicitly."
+            "Bearer token sent to the feedback sink, its only source. "
+            "Without it the sink gets no bearer."
         ),
         json_schema_extra={
             "secret": True,

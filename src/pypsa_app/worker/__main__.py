@@ -25,8 +25,8 @@ from pypsa_app.backend.settings import env_var, field_source, settings
 from pypsa_app.worker.host import build_worker
 from pypsa_app.worker.jobs import Runtime
 from pypsa_app.worker.site_sweep import mark_hub_dirs
-from runner.calls.runtime import CallSurface
-from runner.errors import RuntimeUnavailableError, TransportError
+from runner import RuntimeUnavailableError, TransportError
+from runner.calls import CallSurface
 from runner.exechost.client import ExecHostClient
 
 logger = logging.getLogger(__name__)

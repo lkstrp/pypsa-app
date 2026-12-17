@@ -1,7 +1,7 @@
 /** The network type's Legend, Hover and Inspector, over what its `build` left in `built.detail`. */
 import { useIsDark } from "@/lib/theme"
 import type { HoverProps, InspectorProps, LayerView } from "../contract"
-import { BUS_PREFIX, selectionOf, type NetworkDetail } from "./derive"
+import { BUS_PREFIX, selectionOf, type NetworkLayerDetail } from "./derive"
 import { BusCard, EdgeCard } from "./hover"
 import { MapInspector } from "./inspector"
 import { MapLegend } from "./legend-card"
@@ -12,7 +12,7 @@ import type { SourceValuesResponse } from "@/lib/api/types"
 
 type View = LayerView<NetworkParams, NetworkData, SourceValuesResponse>
 
-const detailOf = (view: { built: { detail?: unknown } }) => view.built.detail as NetworkDetail
+const detailOf = (view: { built: { detail?: unknown } }) => view.built.detail as NetworkLayerDetail
 
 /** The clock names a snapshot this layer has no data for; the layer shows its nearest. */
 const noteOf = (view: View) =>

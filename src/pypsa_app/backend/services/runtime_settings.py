@@ -69,7 +69,7 @@ class FieldView:
     source: Literal["default", "env", "override"]
     default: Any
     editable: Editable
-    scope: str
+    scope: settings_module.Scope
     pinned: bool
     pending_restart: bool
     label: str
@@ -86,7 +86,8 @@ def load_overrides(db: Session) -> dict[str, Any]:
     """The stored overrides by field name, leniently.
 
     A missing table gives `{}`, since `create_app` reads before migrating. Unknown
-    keys, `boot` keys and values that are not JSON are skipped with a warning.
+    keys, `boot` keys, values that are not JSON and values the field alone
+    refuses (wrong type, out of range) are skipped with a warning.
     """
     if not inspect(db.get_bind()).has_table(RuntimeSetting.__tablename__):
         return {}
@@ -98,9 +99,15 @@ def load_overrides(db: Session) -> dict[str, Any]:
             logger.warning("Skipping stored setting %s: a boot setting", row.key)
         else:
             try:
-                overrides[row.key] = json.loads(row.value)
+                value = json.loads(row.value)
             except ValueError:
                 logger.warning("Skipping stored setting %s: not JSON", row.key)
+                continue
+            problem = settings_module.field_value_problem(row.key, value)
+            if problem is not None:
+                logger.warning("Skipping stored setting %s: %s", row.key, problem)
+                continue
+            overrides[row.key] = value
     return overrides
 
 

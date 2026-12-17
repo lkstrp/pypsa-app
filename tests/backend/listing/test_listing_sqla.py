@@ -147,7 +147,7 @@ def test_not_node_treats_an_unknown_child_as_false() -> None:
 
 def test_a_non_ast_object_is_refused() -> None:
     with pytest.raises(UnprocessableError, match="Unknown AST node type"):
-        to_sqla(object(), FIELD_MAP)  # type: ignore[arg-type]
+        to_sqla(object(), FIELD_MAP)
 
 
 def test_resolve_none_means_unconstrained() -> None:

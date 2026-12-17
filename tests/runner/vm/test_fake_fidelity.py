@@ -14,9 +14,9 @@ from typing import TYPE_CHECKING
 import pytest
 from microsandbox import ExecEventType, MicrosandboxError
 
-from runner.errors import VmBusyError
-from runner.vm.host import LABEL_KIND, VmCap, VmHost
-from runner.vm.mounts import STOP_TIMEOUT
+from runner._errors import VmBusyError
+from runner._vm.host import LABEL_KIND, VmCap, VmHost
+from runner._vm.mounts import STOP_TIMEOUT
 from tests.support.fakes.sdk import install_fake_sdk
 
 if TYPE_CHECKING:
@@ -25,8 +25,8 @@ if TYPE_CHECKING:
 
     from microsandbox import ExecEvent
 
-    from runner.exechost.settings import VmSettings
-    from runner.vm.handle import Vm
+    from runner._vm import VmSettings
+    from runner._vm.handle import Vm
 
 KIND = "fidelity"
 GUEST_DIR = "/tmp"

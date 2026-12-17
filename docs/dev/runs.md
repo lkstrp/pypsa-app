@@ -31,7 +31,7 @@ already reflecting the current Dockerfile and pinned tool lock isn't rebuilt eve
 
 ## Pixi store details
 
-`VM_PIXI_DIR` is a `runner.exechost.settings.VmSettings` field, and `tools/check_compose.py` is
+`VM_PIXI_DIR` is a `runner._vm.VmSettings` field, and `tools/check_compose.py` is
 what `make check-compose` runs.
 
 The first dry run or run of a new lock installs its environment once, in the
@@ -43,8 +43,8 @@ ready the store deletes the project's own `.pixi`.
 
 ## Capacity and jobs
 
-`EXEC_HOST_MAX_VMS` (`runner.exechost.settings`, default 4) caps run and call VMs together on the
-exec host, through one `VmCap` (`runner/vm/host.py`; VMs carry the label `pypsa-app.kind`
+`EXEC_HOST_MAX_VMS` (`runner.exechost._settings`, default 4) caps run and call VMs together on the
+exec host, through one `VmCap` (`runner/_vm/host.py`; VMs carry the label `pypsa-app.kind`
 `run` or `call`). The job surface answers 503 at once, which surfaces as `BackendBusyError`,
 and the run job's `launch` retries `create` every `Timing.busy_poll_seconds` (10 s), so the run stays
 QUEUED.
@@ -70,7 +70,7 @@ channel `jobs` in server mode and an in-process event in local mode, so the next
 at once. The poll is the source of truth and the nudge a hint: a lost nudge costs at most one
 interval.
 
-The `jobs` table has seven kinds, each with a lease and a carrier (a worker child process, or an
+The `jobs` table has ten kinds, each with a lease and a carrier (a worker child process, or an
 in-loop task in the worker itself):
 
 | Kind | Lease | Carrier | Cap |
@@ -79,14 +79,23 @@ in-loop task in the worker itself):
 | `clone` | 60 s | child | rides under `task` |
 | `settle` | 60 s | child | rides under `task` |
 | `reconcile` | 60 s | child | rides under `task` |
+| `publish` | 60 s | child | rides under `task` |
+| `proposal` | 60 s | child | rides under `task` |
+| `meter` | 60 s | child | rides under `task` |
+| `stop` | 60 s | child | rides under `io` (`PYPSA_APP_RUNS_WORKER_IO`) |
 | `turn` | 30 s | in-loop | `PYPSA_APP_RUNS_WORKER_TURNS` |
 | `delivery` | 30 s | in-loop | rides under `turn` |
 
 `settle` is a worker child that a terminal `transition()` on a bundle run enqueues; it writes the
 verdict columns of the run's `StudyRun` row. `delivery` is an in-loop job beside `turn`, one per session with an
-undelivered monitor wake; its body opens one `event` message and queues the reply turn. Only
-`PYPSA_APP_RUNS_WORKER_KINDS` capacities (`run`, `task`, `turn`) are configurable; `task` is a
-capacity, not a job kind, and the kinds riding under a capacity are claimed whenever it is.
+undelivered monitor wake; its body opens one `event` message and queues the reply turn. `stop`
+retries a terminal run's backend cancel until the backend confirms it; a route-settled cancel
+enqueues it in the transaction of its `transition()`, as the worker's hand-over does. Only
+`PYPSA_APP_RUNS_WORKER_KINDS` capacities (`run`, `task`, `turn`, `io`) are configurable; `task`
+and `io` are capacities, not job kinds, and the kinds riding under a capacity are claimed whenever
+it is. `io` is the lane for short outbound I/O, so a stop never waits behind long `task` children;
+a worker claiming `run` or `task` must include it, while a turns-only
+worker holds no cluster keys and skips it.
 
 The periodic tick (`worker/tick.py`) runs three phases in order, each isolated so one failure never
 skips the next: reap (stale owners, finished jobs), reconcile (stuck runs) and evaluate (settle the
@@ -143,7 +152,7 @@ production `compose.yaml` still refuses to start without an operator bucket. The
 
 ## Execution flow
 
-Client → FastAPI → the run job (`worker/jobs/run.py`) → `ComputeBackend`. Every run, local or HPC,
+Client → FastAPI → the run job (`worker/jobs/run/`) → `ComputeBackend`. Every run, local or HPC,
 is one claimed `run` job. The worker spawns a child process (`python -m pypsa_app.worker.child`)
 for it, which loads the run row by id and executes four steps (prepare, launch, monitor,
 finalize) over an async `ComputeBackend` protocol (`services/runs/compute/`) whose vocabulary is
@@ -220,7 +229,7 @@ Only the QUEUED insert in `dispatch.py` writes a status elsewhere.
 
 ### VM boundary
 
-`src/runner/vm/` is the microsandbox boundary: only it imports the SDK (`only-runner-vm-imports-microsandbox`).
+`src/runner/_vm/` is the microsandbox boundary: only it imports the SDK (`only-runner-vm-imports-microsandbox`).
 The exec host starts one `VmHost` per boot, and both consumers (the run transport, the call executor) drive a `Vm`
 handle from it, never a `Sandbox`. VM reuse across calls is a consumer change, not a substrate one.
 `tests/structure/test_vm_boundary.py` holds the package rule (which modules may name the SDK's handle types) and

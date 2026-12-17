@@ -4,7 +4,7 @@ Standard library only, so it can ship beside the plugins. Do not import
 `pypsa_app` or `runner` here; modules import each other relatively.
 """
 
-from .client import (
+from ._client import (
     BlobMissing,
     EntryRow,
     FileRow,
@@ -17,14 +17,25 @@ from .client import (
     Upload,
     put_part,
 )
-from .materialise import Materialised, fetch_blob, fetch_lazy, materialise
-from .publish import Producer, PublishResult, publish
-from .rules import EXCLUDED, OLD_MTIME_NS, is_copied, matches_any
-from .walk import Skipped, Walked, WalkResult, walk
+from ._guest_stat import guest_symlink_target, raw_link_target, read_guest_stat
+from ._materialise import Materialised, fetch_blob, fetch_lazy, materialise
+from ._publish import Producer, PublishResult, publish, upload_blob
+from ._rules import (
+    EXCLUDED,
+    OLD_MTIME_NS,
+    climbs_after_name,
+    is_copied,
+    link_destination,
+    matches_any,
+    path_problem,
+)
+from ._uses import TOUCH_INTERVAL_S, touch_use, use_record
+from ._walk import Skipped, Walked, WalkResult, hash_file, load_state, tier_object, walk
 
 __all__ = [
     "EXCLUDED",
     "OLD_MTIME_NS",
+    "TOUCH_INTERVAL_S",
     "BlobMissing",
     "EntryRow",
     "FileRow",
@@ -41,12 +52,24 @@ __all__ = [
     "Upload",
     "WalkResult",
     "Walked",
+    "climbs_after_name",
     "fetch_blob",
     "fetch_lazy",
+    "guest_symlink_target",
+    "hash_file",
     "is_copied",
+    "link_destination",
+    "load_state",
     "matches_any",
     "materialise",
+    "path_problem",
     "publish",
     "put_part",
+    "raw_link_target",
+    "read_guest_stat",
+    "tier_object",
+    "touch_use",
+    "upload_blob",
+    "use_record",
     "walk",
 ]

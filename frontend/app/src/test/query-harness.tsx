@@ -18,7 +18,7 @@ import { afterEach, vi } from "vitest"
 import { QueryBoundary } from "@/components/QueryBoundary"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { queryClientOptions } from "@/lib/api/query-client"
-import { AuthProvider } from "@/stores/auth-provider"
+import { AuthProvider } from "@/lib/stores/auth-provider"
 import type {
   MapGeoResponse,
   MapSourcesResponse,
@@ -63,7 +63,7 @@ type BodyOfKey<K extends SchemaKey> = [SuccessBody<paths[K]["get"]>] extends [ne
   : SuccessBody<paths[K]["get"]>
 
 /** `S` when it resolves to at least one schema key, `never` otherwise. */
-export type ApiPath<S extends string> = [MatchKey<S>] extends [never] ? never : S
+type ApiPath<S extends string> = [MatchKey<S>] extends [never] ? never : S
 
 /** The schema-permitted response body for a concrete path, `never` for a typo. */
 export type RouteBody<S extends string> =

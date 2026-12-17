@@ -232,7 +232,7 @@ class PublishPendingError(ConflictError):
 
 # `recordstats` errors carry no HTTP status; the handler reads it from here.
 # Subclasses precede their base, since lookup walks the exception's MRO.
-RECORDSTATS_STATUS: dict[type[RecordStatsError], int] = {
+RECORDSTATS_STATUS: dict[type, int] = {
     StatisticsQueryError: 422,
     CorruptRecordError: 422,
     RecordReadError: 422,

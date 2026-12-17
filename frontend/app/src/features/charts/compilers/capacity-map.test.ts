@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
 import { carrierColor } from "@/lib/registry/carriers"
 import { chartTheme } from "@/lib/registry/chart-tokens"
-import { basemapViolations, colourViolations } from "../gallery/invariants"
+import { basemapViolations, colourViolations } from "@chart-gallery/invariants"
 import { compileChart } from "./index"
 import {
   compileOptions,
@@ -11,7 +11,7 @@ import {
   objectItems,
   one,
   seriesOf,
-} from "./test-fixtures"
+} from "@/test/fixtures/charts/test-fixtures"
 
 describe("compileCapacityMap", () => {
   it("draws a pie per bus on the named basemap, framed on the buses", () => {

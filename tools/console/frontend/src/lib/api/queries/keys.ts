@@ -31,9 +31,15 @@ export const keys = {
   models: () => ["models"],
   personas: () => ["personas"],
   schedules: () => ["schedules"],
-  batches: () => ["batches"],
-  batchBranches: (batch: string) => ["batches", batch, "branches"],
+  overview: () => ["overview"],
+  /** Without a limit, the prefix every batch-related key shares. */
+  batches: (limit?: number) => (limit === undefined ? ["batches"] : ["batches", "list", limit]),
+  batch: (batch: string) => ["batches", "detail", batch],
+  batchTrials: (batch: string) => ["batches", "detail", batch, "trials"],
+  compare: (batch: string, against: string) => ["batches", "detail", batch, "compare", against],
+  case: (key: string) => ["case", key],
   settings: () => ["settings"],
+  connections: () => ["settings", "connections"],
   inbox: (filters: InboxFilters = {}) => ["inbox", filters],
   inboxReport: (id: string) => ["inbox", "report", id],
 }

@@ -18,7 +18,8 @@ from pypsa_app.backend.settings import (
     FIELDS,
     Settings,
 )
-from runner.exechost.settings import ExecHostSettings, VmSettings
+from runner._vm import VmSettings
+from runner.exechost._settings import ExecHostSettings
 from tools.generate_settings_docs import generate_docs, generate_env
 
 _ENV_VAR_RE = re.compile(r"^(?:# )?([A-Z_][A-Z0-9_]*)=", re.MULTILINE)
@@ -114,6 +115,7 @@ def test_generated_output_carries_the_worker_section() -> None:
         "PYPSA_APP_RUNS_WORKER_RUNS",
         "PYPSA_APP_RUNS_WORKER_TASKS",
         "PYPSA_APP_RUNS_WORKER_TURNS",
+        "PYPSA_APP_RUNS_WORKER_IO",
     ):
         assert f"{key}=" in env_text
         assert f"`{key}`" in docs_text

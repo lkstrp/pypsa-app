@@ -1,10 +1,7 @@
-/**
- * The console's shared 44px header bar, a breadcrumb slot on the left, and
- * caller-supplied controls plus the theme toggle on the right.
- */
+/** The console's top bar, with the sections, the theme toggle and the Evals sub-tabs. */
 import { useEffect, useState, type ReactNode } from "react"
 import { Moon, Sun } from "lucide-react"
-import { NavLink } from "react-router"
+import { Link, NavLink, useLocation } from "react-router"
 import { Button } from "@/components/ui/button"
 
 const STORAGE_KEY = "console-theme"
@@ -48,47 +45,83 @@ function useTheme() {
 }
 
 const NAV = [
-  { to: "/", label: "Sessions", end: true },
+  { to: "/", label: "Overview", end: true },
+  { to: "/evals/batches", label: "Evals", end: false, match: "/evals" },
+  { to: "/sessions", label: "Sessions", end: false },
   { to: "/inbox", label: "Inbox", end: false },
-  { to: "/schedules", label: "Schedules", end: false },
+  { to: "/settings", label: "Settings", end: false },
 ]
 
+const EVALS_TABS = [
+  { to: "/evals/batches", label: "Batches" },
+  { to: "/evals/schedules", label: "Schedules" },
+]
+
+const linkClass = ({ isActive }: { isActive: boolean }) =>
+  isActive
+    ? "shrink-0 rounded-md bg-accent px-2 py-1 font-medium text-foreground"
+    : "shrink-0 rounded-md px-2 py-1 text-muted-foreground hover:text-foreground"
+
 interface HeaderProps {
-  breadcrumb: ReactNode
+  breadcrumb?: ReactNode
   children?: ReactNode
 }
 
 export function Header({ breadcrumb, children }: HeaderProps) {
   const { theme, toggle } = useTheme()
+  const { pathname } = useLocation()
+  const inEvals = pathname === "/evals" || pathname.startsWith("/evals/")
 
   return (
-    <header className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-border bg-chrome px-3">
-      <div className="flex min-w-0 items-center gap-2 truncate text-sm font-medium">{breadcrumb}</div>
-      <nav aria-label="Main" className="flex items-center gap-3 text-sm">
-        {NAV.map(({ to, label, end }) => (
-          <NavLink
-            key={to}
-            to={to}
-            end={end}
-            className={({ isActive }) =>
-              isActive ? "font-medium text-foreground" : "text-muted-foreground hover:text-foreground"
-            }
+    <header className="shrink-0 border-b border-border bg-chrome">
+      <div className="flex min-h-11 flex-wrap items-center justify-between gap-x-2 gap-y-1 px-3 py-1">
+        <div className="flex min-w-0 max-w-full items-center gap-4">
+          <span className="text-sm font-semibold">Console</span>
+          <nav aria-label="Main" className="flex min-w-0 items-center gap-1 overflow-x-auto text-sm whitespace-nowrap">
+            {NAV.map(({ to, label, end, match }) =>
+              match ? (
+                <Link
+                  key={to}
+                  to={to}
+                  className={linkClass({ isActive: inEvals })}
+                  aria-current={inEvals ? "page" : undefined}
+                >
+                  {label}
+                </Link>
+              ) : (
+                <NavLink key={to} to={to} end={end} className={linkClass}>
+                  {label}
+                </NavLink>
+              ),
+            )}
+          </nav>
+        </div>
+        <div className="flex items-center gap-2">
+          {children}
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            aria-label={theme === "dark" ? "Switch to light theme" : "Switch to dark theme"}
+            onClick={toggle}
           >
-            {label}
-          </NavLink>
-        ))}
-      </nav>
-      <div className="flex items-center gap-2">
-        {children}
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          aria-label={theme === "dark" ? "Switch to light theme" : "Switch to dark theme"}
-          onClick={toggle}
-        >
-          {theme === "dark" ? <Sun /> : <Moon />}
-        </Button>
+            {theme === "dark" ? <Sun /> : <Moon />}
+          </Button>
+        </div>
       </div>
+      {inEvals && (
+        <nav aria-label="Evals" className="flex items-center gap-1 border-t border-border px-3 py-1 text-sm">
+          {EVALS_TABS.map(({ to, label }) => (
+            <NavLink key={to} to={to} className={linkClass}>
+              {label}
+            </NavLink>
+          ))}
+        </nav>
+      )}
+      {breadcrumb && (
+        <div className="flex min-w-0 items-center gap-2 truncate border-t border-border px-3 py-1 text-sm font-medium">
+          {breadcrumb}
+        </div>
+      )}
     </header>
   )
 }

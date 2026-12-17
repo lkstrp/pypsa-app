@@ -1,0 +1,88 @@
+"""The run spec a job reads from its row, and the backend it resolves to."""
+
+from __future__ import annotations
+
+import dataclasses
+import uuid  # noqa: TC003 RunSpec is a dataclass, its hints resolve at runtime
+from dataclasses import dataclass
+from typing import TYPE_CHECKING
+
+from pypsa_app.backend.database import new_session
+from pypsa_app.backend.models import ComputeBackendRow, Run
+from pypsa_app.backend.services.runs.compute.resolve import resolve_backend
+from pypsa_app.backend.workdir.paths import project_dir
+from pypsa_app.backend.workflows.profile import retrieved_rows
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+    from pypsa_app.backend.services.runs.compute import ComputeBackend
+
+
+class RunNotFoundError(RuntimeError):
+    """There is no runnable row (or backend, or project) behind this job."""
+
+
+@dataclass(frozen=True)
+class RunSpec:
+    """Everything the run needs off the run row, read once so no session stays open for
+    the length of the run.
+    """
+
+    run_id: uuid.UUID
+    project_id: uuid.UUID
+    backend_id: uuid.UUID
+    backend_name: str
+    # The checkout the run executes in, and whether it is the user's own
+    # (registered) directory rather than an app-provisioned clone.
+    workdir: Path
+    in_place: bool
+    workflow_url: str
+    configfile: str | None
+    snakemake_args: list[str] | None
+    # Workflow-declared cache patterns the backend's push must not delete.
+    keep: list[str]
+    # The run's plaintext bearer token, None for a run without store writes.
+    store_token: str | None = None
+    # The site step proposes the snapshot, which the hub commits.
+    store_mode: bool = False
+    # The project's retrieved roots, handed to an ssh-courier run.
+    retrieved: list[str] = dataclasses.field(default_factory=list)
+
+
+def _spec_from(run: Run) -> RunSpec:
+    """Flatten a run and its project into the values the run works from."""
+    project = run.project
+    backend = run.backend
+    if (
+        run.backend_id is None
+        or run.project_id is None
+        or project is None
+        or backend is None
+    ):
+        msg = f"run {run.id} has no backend or project to execute in"
+        raise RunNotFoundError(msg)
+    in_place = project.path is not None
+    return RunSpec(
+        run_id=run.id,
+        project_id=project.id,
+        backend_id=run.backend_id,
+        backend_name=backend.name,
+        workdir=project_dir(project),
+        in_place=in_place,
+        workflow_url=run.workflow,
+        configfile=run.configfile,
+        snakemake_args=run.snakemake_args,
+        keep=run.keep or [],
+        retrieved=list(retrieved_rows(project)),
+    )
+
+
+def _resolve_backend(backend_id: uuid.UUID) -> ComputeBackend:
+    """The compute backend for a run's backend row, built from it directly."""
+    with new_session() as db:
+        backend = db.get(ComputeBackendRow, backend_id)
+    if backend is None:
+        msg = f"backend {backend_id} no longer exists"
+        raise RunNotFoundError(msg)
+    return resolve_backend(backend)

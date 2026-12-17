@@ -1,7 +1,7 @@
 /** Axes, grid margins, tick formatting and nice bounds shared by the cartesian compilers. */
 import type { GridComponentOption, XAXisComponentOption, YAXisComponentOption } from "echarts"
 import type { ChartTheme } from "@/lib/registry/chart-tokens"
-import type { AxisScale } from "../format"
+import type { AxisScale } from "@/lib/chart-style"
 import { house, nameLabel, scaleLabel } from "./labels"
 import { categoryAxisChrome, FONT, valueAxisChrome } from "./theme"
 
@@ -9,8 +9,8 @@ import { categoryAxisChrome, FONT, valueAxisChrome } from "./theme"
 export type CartesianAxis = XAXisComponentOption & YAXisComponentOption
 
 /** Past this many categories, or with a label this long, bars go horizontal. */
-export const HORIZONTAL_ABOVE = 6
-export const LONG_LABEL = 18
+const HORIZONTAL_ABOVE = 6
+const LONG_LABEL = 18
 export const BAR_MAX_WIDTH = 40
 /** `containLabel` reserves room for tick labels, not for an axis title below them. */
 const AXIS_NAME_MARGIN = 44

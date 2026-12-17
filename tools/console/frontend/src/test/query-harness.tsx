@@ -7,6 +7,7 @@
 import type { ReactNode } from "react"
 import { MemoryRouter } from "react-router"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
+import { act } from "@testing-library/react"
 import { vi } from "vitest"
 import type { components, paths } from "@/lib/api/schema"
 
@@ -64,6 +65,7 @@ export const SESSION_ROW: components["schemas"]["SessionRow"] = {
   turns: 1,
   input_tokens: 100,
   output_tokens: 50,
+  cache_read_tokens: 0,
   last_span_at: "2026-01-01T00:00:00Z",
   last_activity: "2026-01-01T00:00:00Z",
   batch: null,
@@ -93,6 +95,21 @@ export const TURN: components["schemas"]["Turn"] = {
   tool_names: [],
   bundle_submitted: false,
   error: false,
+}
+
+export const CONNECTIONS: components["schemas"]["Connections"] = {
+  app_url: "http://localhost:8000",
+  app_version: "1.4.2+gabc",
+  admin: true,
+  app_error: null,
+  telemetry: [
+    { source: "pypsa-app", level: "content", last_seen: "2026-02-01T09:00:00Z" },
+    { source: "staging", level: "metadata", last_seen: "2026-02-01T08:00:00Z" },
+  ],
+  sim_key_set: true,
+  judge_key_set: true,
+  receiver_token_set: false,
+  untrusted_senders_week: 4,
 }
 
 export const PERSONA: components["schemas"]["Persona"] = {
@@ -257,6 +274,14 @@ export function testQueryClient(): QueryClient {
       queries: { retry: false, gcTime: 0 },
       mutations: { retry: false },
     },
+  })
+}
+
+/** Refetches every query and lets the result render, for testing a failed background refetch. */
+export async function refetchAll(client: QueryClient): Promise<void> {
+  await act(async () => {
+    await client.refetchQueries()
+    await new Promise((resolve) => setTimeout(resolve, 50))
   })
 }
 

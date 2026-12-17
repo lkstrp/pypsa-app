@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest"
 import { chartTheme } from "@/lib/registry/chart-tokens"
-import { houseViolations } from "../gallery/invariants"
+import { houseViolations } from "@chart-gallery/invariants"
 import type { CompareKnobs } from "./compare"
-import { scorecardPayload } from "./compare-fixtures"
+import { scorecardPayload } from "@/test/fixtures/charts/compare-fixtures"
 import { compileCompareScorecard, rampAt, scoreOf, textOn } from "./compare-scorecard"
 import type { Row } from "./series"
-import { compileOptions, seriesOf } from "./test-fixtures"
+import { compileOptions, seriesOf } from "@/test/fixtures/charts/test-fixtures"
 
 const KNOBS: CompareKnobs = {
   metric: "system_cost",

@@ -3,7 +3,7 @@
  */
 import type { LegendComponentOption } from "echarts"
 import type { ChartTheme } from "@/lib/registry/chart-tokens"
-import type { ChartPalette } from "../palette"
+import type { ChartPalette } from "@/lib/chart-style"
 import { nameLabel } from "./labels"
 import { seriesDimension } from "./series"
 import { FONT, textStyle } from "./theme"

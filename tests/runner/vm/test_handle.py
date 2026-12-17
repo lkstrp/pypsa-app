@@ -1,4 +1,4 @@
-"""Unit tests for `runner.vm.handle`, built through `VmHost` over the fake SDK."""
+"""Unit tests for `runner._vm.handle`, built through `VmHost` over the fake SDK."""
 
 from __future__ import annotations
 
@@ -13,18 +13,18 @@ from microsandbox import (
     StopTimeoutError,
 )
 
-from runner.errors import VmBusyError
-from runner.vm.handle import VmExec
-from runner.vm.host import KIND_CALL, KIND_RUN, LABEL_KIND, VmCap, VmHost
-from runner.vm.mounts import STOP_TIMEOUT
+from runner._errors import VmBusyError
+from runner._vm.handle import VmExec
+from runner._vm.host import KIND_CALL, KIND_RUN, LABEL_KIND, VmCap, VmHost
+from runner._vm.mounts import STOP_TIMEOUT
 from tests.support.fakes.sdk import FakeExecEvent, FakeSandboxSDK
 
 if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
-    from runner.exechost.settings import VmSettings
-    from runner.vm.handle import Vm
+    from runner._vm import VmSettings
+    from runner._vm.handle import Vm
 
 
 @pytest.fixture
@@ -110,9 +110,9 @@ async def test_destroy_logs_a_shadow_root_removal_failure_and_does_not_retry(
         calls.append(path)
         raise PermissionError("denied")
 
-    monkeypatch.setattr("runner.vm.handle.shutil.rmtree", _refuse)
+    monkeypatch.setattr("runner._vm.handle.shutil.rmtree", _refuse)
 
-    with caplog.at_level(logging.WARNING, logger="runner.vm.handle"):
+    with caplog.at_level(logging.WARNING, logger="runner._vm.handle"):
         await vm.destroy(force=True)
         await vm.destroy(force=True)
 
@@ -120,7 +120,7 @@ async def test_destroy_logs_a_shadow_root_removal_failure_and_does_not_retry(
     assert vm.shadow_root is None
     [record] = [r for r in caplog.records if r.levelno == logging.WARNING]
     assert record.exc_info is not None
-    assert record.vm == "call-a"  # type: ignore[attr-defined]
+    assert record.vm == "call-a"
 
 
 async def test_a_looked_up_vm_refuses_exec_shell_fs_and_detach(

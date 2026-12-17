@@ -47,7 +47,7 @@ The app's own settings are `PYPSA_APP_<DOMAIN>_<FIELD>`, plus `PYPSA_APP_MODE`. 
 | `PYPSA_APP_INFRA_TELEMETRY_LEVEL` | What assistant tracing exports. off exports nothing, whatever the OTEL endpoint says. metadata exports span names, timings, token counts, tool names and salted user and project hashes, no prompt, tool argument, tool result or message content. content also exports that content, for an instance whose users have been told. Any level other than off needs PYPSA_APP_INFRA_TELEMETRY_SALT. | `off` | both | boot |
 | `PYPSA_APP_INFRA_TELEMETRY_SALT` | Per-instance secret that keys the user and project id hashes in exported traces. Required when PYPSA_APP_INFRA_TELEMETRY_LEVEL is not off. | - | both | boot |
 | `PYPSA_APP_INFRA_FEEDBACK_SINK` | URL of the console feedback route the Send feedback dialog relays to. Local mode defaults to the public feedback endpoint; server mode has no default. Empty turns feedback off. | `https://feedback.pypsa.org/api/feedback` (local), `None` (server) | both | boot |
-| `PYPSA_APP_INFRA_FEEDBACK_SINK_TOKEN` | Bearer token sent to the feedback sink. Falls back to the Authorization entry of OTEL_EXPORTER_OTLP_HEADERS when PYPSA_APP_INFRA_FEEDBACK_SINK is set explicitly. | - | both | boot |
+| `PYPSA_APP_INFRA_FEEDBACK_SINK_TOKEN` | Bearer token sent to the feedback sink, its only source. Without it the sink gets no bearer. | - | both | boot |
 
 ## Database
 
@@ -84,10 +84,11 @@ The app's own settings are `PYPSA_APP_<DOMAIN>_<FIELD>`, plus `PYPSA_APP_MODE`. 
 
 | Variable | Description | Default | Mode | Editable |
 |----------|-------------|---------|------|----------|
-| `PYPSA_APP_RUNS_WORKER_KINDS` | Comma-separated capacities this worker claims, a subset of 'run', 'task' and 'turn'. | `run,task,turn` | both | restart |
+| `PYPSA_APP_RUNS_WORKER_KINDS` | Comma-separated capacities this worker claims, a subset of 'run', 'task', 'turn' and 'io'. A worker claiming 'run' or 'task' must also claim 'io', the lane backend stops ride on. | `run,task,turn,io` | both | restart |
 | `PYPSA_APP_RUNS_WORKER_RUNS` | How many workflow runs one worker executes at once. Every run, local or HPC, only launches and polls a compute backend job, so a server worker can afford more than one. 0 never claims runs. | `2` | both | restart |
 | `PYPSA_APP_RUNS_WORKER_TASKS` | How many short tasks (workflow clones, network reconciles) one worker executes at once. 0 never claims tasks. | `2` | both | restart |
 | `PYPSA_APP_RUNS_WORKER_TURNS` | How many agent turns one worker executes at once. Turns run in the worker process and mostly wait on the model. 0 never claims turns. | `4` | both | restart |
+| `PYPSA_APP_RUNS_WORKER_IO` | How many short outbound I/O jobs (backend stops, later callbacks and emails) one worker executes at once. They are sized apart from tasks so a stop never waits behind a clone. Must be above 0 on a worker that claims 'run' or 'task'. | `8` | both | restart |
 
 ## Runs
 

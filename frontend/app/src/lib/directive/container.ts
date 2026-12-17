@@ -1,9 +1,9 @@
 /** The container `:::name ... :::`, nesting tracked line by line. */
 
-export const CONTAINER_OPEN = /^:::([A-Za-z][\w-]*)(\{[^\n]*\})?[ \t]*\n/
+const CONTAINER_OPEN = /^:::([A-Za-z][\w-]*)(\{[^\n]*\})?[ \t]*\n/
 // Markers are whole lines, so stray `:::` junk or a four-colon fence is skipped.
 const NESTED_OPEN = /^:::([A-Za-z][\w-]*)(?:\{[^\n]*\})?[ \t]*$/
-export const CONTAINER_CLOSE = /^:::[ \t]*$/
+const CONTAINER_CLOSE = /^:::[ \t]*$/
 const FENCE_LINE = /^(?:```|~~~)/
 
 /** The `:::name ... :::` construct at the start of `src`, ignoring markers inside fenced code. */

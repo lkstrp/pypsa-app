@@ -9,15 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from pypsa_app.backend.models import ProjectRole, RunStatus
 from pypsa_app.backend.schemas.agent import AgentSessionSummary
 from pypsa_app.backend.schemas.auth import UserPublicResponse
-from pypsa_app.backend.schemas.common import ListMeta
-
-
-def _name_not_blank(value: str | None) -> str | None:
-    # Rejects a name of only whitespace, but keeps a real name as given.
-    if value is not None and not value.strip():
-        msg = "name must not be blank"
-        raise ValueError(msg)
-    return value
+from pypsa_app.backend.schemas.common import ListMeta, name_not_blank
 
 
 class ProjectResponse(BaseModel):
@@ -64,7 +56,7 @@ class ProjectCreate(BaseModel):
     description: str | None = None
     model: str | None = None
 
-    _name_not_blank = field_validator("name")(_name_not_blank)
+    _name_not_blank = field_validator("name")(name_not_blank)
 
 
 class ProjectUpdate(BaseModel):
@@ -78,7 +70,7 @@ class ProjectUpdate(BaseModel):
     description: str | None = None
     instance_visible: bool | None = None
 
-    _name_not_blank = field_validator("name")(_name_not_blank)
+    _name_not_blank = field_validator("name")(name_not_blank)
 
 
 class ProjectRunRef(BaseModel):

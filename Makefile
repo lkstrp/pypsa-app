@@ -54,7 +54,7 @@ FOLLOW = nohup $(COMPOSE) logs -f > .compose.log 2>&1 & echo "logs -> .compose.l
 # after one `make dev` frontend edits are live (hard-refresh); backend uses --reload.
 WATCH = cd frontend/app && nohup npx vite build --watch > ../../.vite.log 2>&1 & echo "frontend watch -> .vite.log"
 
-.PHONY: sync lint typecheck test test-slow test-scale test-frontend test-e2e test-e2e-maps test-stack-up test-stack-down test-stack-logs test-integration dev local deps check check-compose compose-config migration down logs guest-image slurm-fixture chart-gallery bench
+.PHONY: sync api-types lint typecheck test test-slow test-scale test-frontend test-e2e test-e2e-maps screenshots test-stack-up test-stack-down test-stack-logs test-integration dev local deps check check-compose compose-config migration down logs guest-image slurm-fixture chart-gallery bench
 
 .NOTPARALLEL:
 
@@ -101,12 +101,17 @@ VITEST_ARGS ?=
 sync:
 	uv sync --locked --extra dev --extra server --extra policy
 
+# Regenerates openapi.json and the frontend types from it with the pinned generator.
+api-types:
+	uv run --no-sync python tools/dump_openapi.py
+	cd frontend/app && npm run api-types
+
 lint:
 	cd frontend/app && { [ -d node_modules ] || npm ci; }
-	uv run --no-sync pre-commit run --all-files --show-diff-on-failure
+	uv run --no-sync prek run --all-files --show-diff-on-failure
 
 typecheck:
-	uv run --no-sync mypy
+	uv run --no-sync ty check --error-on-warning
 	cd frontend/app && { [ -d node_modules ] || npm ci; } && npx tsc -b
 
 # Later flags win, so `PYTEST_ARGS="-n 0"` runs in-process.
@@ -201,6 +206,10 @@ test-integration:
 # No `--with-deps` (needs sudo), CI installs the OS libraries itself.
 test-e2e:
 	cd e2e && { [ -d node_modules ] || npm ci; } && npm run typecheck && npx playwright install chromium && npx playwright test --project=chromium
+
+# Design reference screenshots into frontend/screenshots/, seeded on the test stack. Leaves the stack up like test-stack-up.
+screenshots: test-stack-up
+	cd e2e && { [ -d node_modules ] || npm ci; } && npx playwright install chromium && npx playwright test --project=screenshots
 
 # Map pixel scenes in the pinned Playwright image, forced to amd64 so arm64 baselines match CI.
 # `npm ci` runs on a tmpfs so the host's e2e/node_modules keeps its own binaries.

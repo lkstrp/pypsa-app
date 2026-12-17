@@ -70,7 +70,7 @@ async def test_cache_probe_reports_redis_ping(*, ping: bool, expected: str) -> N
             "redis_url": "redis://localhost:6379/0",
         },
     )
-    cache_module.service.install(SimpleNamespace(ping=lambda: ping))  # type: ignore[arg-type]
+    cache_module.service.install(SimpleNamespace(ping=lambda: ping))
 
     assert await CacheProbe().check() == {"status": expected, "detail": "redis"}
 

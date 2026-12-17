@@ -51,7 +51,7 @@ export const projectKeys = {
   fsBrowse: (path: string | undefined) => ["fs-browse", path] as const,
 }
 
-export const invalidateProjectLists = (qc: QueryClient) => {
+const invalidateProjectLists = (qc: QueryClient) => {
   qc.invalidateQueries({ queryKey: projectKeys.lists() })
 }
 
@@ -113,7 +113,7 @@ export function useProject(id: string | undefined, opts?: ReadOptions) {
   return useQuery({ ...query, ...gated(query, opts) })
 }
 
-export const projectContentsQuery = (id: string | undefined) =>
+const projectContentsQuery = (id: string | undefined) =>
   queryOptions({
     queryKey: projectKeys.contents(id),
     queryFn: async ({ signal }) =>
@@ -183,7 +183,7 @@ export function useCreateProject() {
   })
 }
 
-export const browseDirectoryQuery = (path: string | undefined) =>
+const browseDirectoryQuery = (path: string | undefined) =>
   queryOptions({
     queryKey: projectKeys.fsBrowse(path),
     queryFn: async ({ signal }) =>
@@ -316,7 +316,7 @@ const invalidateMembership = (qc: ReturnType<typeof useQueryClient>, projectId: 
   qc.invalidateQueries({ queryKey: projectKeys.detail(projectId) })
 }
 
-export const projectMembersQuery = (projectId: string | undefined) =>
+const projectMembersQuery = (projectId: string | undefined) =>
   queryOptions({
     queryKey: projectKeys.members(projectId),
     queryFn: async ({ signal }): Promise<ProjectMemberListResponse> =>
@@ -402,7 +402,7 @@ async function lookupMemberResponse(projectId: string, q: string): Promise<Membe
   )
 }
 
-export const memberLookupQuery = (projectId: string | undefined, q: string) =>
+const memberLookupQuery = (projectId: string | undefined, q: string) =>
   queryOptions({
     queryKey: projectKeys.memberLookup(projectId, q),
     queryFn: async (): Promise<MemberLookupResponse> => lookupMemberResponse(projectId!, q),

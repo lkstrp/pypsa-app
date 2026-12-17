@@ -6,8 +6,8 @@
  * a known kind and a non-empty id.
  */
 import { NodeViewWrapper, type ReactNodeViewProps } from "@tiptap/react"
-import type { RefKind } from "@/components/references/kinds"
-import { ReferenceChip } from "@/components/references/ReferenceChip"
+import type { RefKind } from "@/workspace/references/kinds"
+import { ReferenceChip } from "@/workspace/references/ReferenceChip"
 
 interface EntityRefAttrs {
   kind: RefKind

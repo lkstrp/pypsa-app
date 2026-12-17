@@ -6,11 +6,11 @@ from pathlib import Path
 
 import pytest
 
-from runner.calls.budget import TurnBudget
-from runner.calls.call import Call, collect
-from runner.calls.policy import MountPolicy
-from runner.errors import ExecBudgetError, WorkdirReadonlyError
-from runner.local import DENIED_SUFFIXES, LocalExec, subprocess_env
+from runner._errors import ExecBudgetError, WorkdirReadonlyError
+from runner._local import DENIED_SUFFIXES, LocalExec, subprocess_env
+from runner.calls._budget import TurnBudget
+from runner.calls._call import Call, collect
+from runner.calls._policy import MountPolicy
 from tests.support.waiting import async_wait_for
 
 JOB_ID = "job-1"
@@ -37,7 +37,7 @@ def _seam(budget: TurnBudget = BUDGET) -> LocalExec:
 
 
 def _call(argv: list[str], cwd: Path, **kw: object) -> Call:
-    return Call(argv=argv, cwd=cwd, timeout=30, output_cap=10_000, **kw)  # type: ignore[arg-type]
+    return Call(argv=argv, cwd=cwd, timeout=30, output_cap=10_000, **kw)
 
 
 def _assert_filtered(lines: dict[str, str]) -> None:
@@ -73,7 +73,7 @@ def test_denied_prefixes_and_suffixes_ignore_case() -> None:
 def test_env_is_a_read_only_copy() -> None:
     seam = _seam()
     with pytest.raises(TypeError):
-        seam.env["NEW"] = "x"  # type: ignore[index]
+        seam.env["NEW"] = "x"
     assert seam.confinement == "none"
 
 
@@ -155,7 +155,7 @@ class TestRun:
         _assert_filtered(_parse_env(text))
 
     async def test_max_duration_ends_the_run(self, tmp_path: Path) -> None:
-        from runner import control
+        from runner import _control as control
 
         workdir = tmp_path / "work"
         workdir.mkdir()

@@ -5,7 +5,7 @@ import type { paths } from "./schema"
 type FileQuery = NonNullable<
   paths["/api/v1/projects/{project_id}/files/{path}"]["get"]["parameters"]["query"]
 >
-export type FileAs = NonNullable<FileQuery["as"]>
+type FileAs = NonNullable<FileQuery["as"]>
 
 /** `at` is "" for the current state, "v<N>" or "run:<id>". */
 export interface FileTarget {

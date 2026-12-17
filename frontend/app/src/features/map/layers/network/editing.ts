@@ -5,7 +5,7 @@ import type { NetworkParams } from "./params"
 import type { NetworkData } from "./type"
 
 /** What the editor reads of a layer's data: the carriers, and the source catalog once it has arrived. */
-export type ControlsData = Pick<NetworkData, "geo"> & Partial<Pick<NetworkData, "sources">>
+type ControlsData = Pick<NetworkData, "geo"> & Partial<Pick<NetworkData, "sources">>
 
 export interface ControlsProps {
   params: NetworkParams

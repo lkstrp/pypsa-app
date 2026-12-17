@@ -16,10 +16,11 @@ class RunsSettings(BaseModel):
     model_config = ConfigDict(frozen=True, extra="ignore")
 
     worker_kinds: str = Field(
-        default="run,task,turn",
+        default="run,task,turn,io",
         description=(
             "Comma-separated capacities this worker claims, a subset of "
-            "'run', 'task' and 'turn'."
+            "'run', 'task', 'turn' and 'io'. A worker claiming 'run' or "
+            "'task' must also claim 'io', the lane backend stops ride on."
         ),
         json_schema_extra={
             "control": "list",
@@ -73,8 +74,25 @@ class RunsSettings(BaseModel):
         },
     )
 
+    worker_io: int = Field(
+        default=8,
+        ge=0,
+        description=(
+            "How many short outbound I/O jobs (backend stops, later callbacks "
+            "and emails) one worker executes at once. They are sized apart "
+            "from tasks so a stop never waits behind a clone. Must be above 0 "
+            "on a worker that claims 'run' or 'task'."
+        ),
+        json_schema_extra={
+            "scope": "both",
+            "editable": "restart",
+            "category": "Worker",
+        },
+    )
+
     sync_interval: float = Field(
         default=10.0,
+        gt=0,
         description=(
             "Interval in seconds between background run-reconciliation cycles "
             "(the crash net that catches a run whose flow never got to report "
@@ -99,6 +117,7 @@ class RunsSettings(BaseModel):
 
     max_queue_age: int = Field(
         default=1800,
+        ge=60,
         description=(
             "Maximum seconds a run may stay QUEUED before the reconcile loop "
             "fails the run with a 'no worker' reason"
@@ -108,7 +127,7 @@ class RunsSettings(BaseModel):
 
     max_duration: int = Field(
         default=259200,
-        ge=1,
+        ge=60,
         description=(
             "Maximum seconds a run may stay RUNNING before it is stopped and "
             "failed: the run's own supervisor stops it locally, the reconcile "
@@ -218,6 +237,21 @@ class RunsSettings(BaseModel):
             msg = (
                 f"{env_var('runs.worker_kinds')} {self.worker_kinds!r} must name "
                 f"one or more of {', '.join(WORKER_KIND_NAMES)}"
+            )
+            raise ValueError(msg)
+        # A worker with backend access (run or task) must also carry the
+        # backend stops; a turns-only worker holds no cluster keys and skips io.
+        backend_kinds = {"run", "task"} & set(self.kinds())
+        if backend_kinds and "io" not in self.kinds():
+            msg = (
+                f"{env_var('runs.worker_kinds')} {self.worker_kinds!r} must "
+                "include io when it claims run or task: backend stops ride on it"
+            )
+            raise ValueError(msg)
+        if backend_kinds and self.worker_io == 0:
+            msg = (
+                f"{env_var('runs.worker_io')} must be above 0 on a worker that "
+                "claims run or task: backend stops ride on it"
             )
             raise ValueError(msg)
         return self

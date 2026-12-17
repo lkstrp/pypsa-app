@@ -72,7 +72,7 @@ class RecordProfile(BaseModel, frozen=True):
     emission_factors: dict[str, float]
     co2_limit: float | None
 
-    @computed_field  # type: ignore[prop-decorator]
+    @computed_field
     @property
     def electricity(self) -> str | None:
         """`AC` when present, else the non-mass bus carrier with the most buses."""

@@ -15,11 +15,13 @@ import { useEffect, useRef } from "react"
 import { toast } from "sonner"
 import { api, unwrap, unwrapSchema, unwrapVoid } from "../client"
 import type {
+  AgentMessageResponse,
   AgentSessionCreate,
   MessageContext,
   AgentSessionSummary,
   AgentSessionView,
   ChartRefPart,
+  LayoutPart,
   ProjectListResponse,
   ProjectResponse,
   QuestionAnswer,
@@ -27,7 +29,7 @@ import type {
   WireFrame,
 } from "../types"
 import type { paths } from "../schema"
-import { apply, merge } from "../session-view"
+import { apply, isAfter, merge } from "../session-view"
 import { openStream } from "../stream"
 import { adminKeys } from "./admin"
 import { boardKeys } from "./boards"
@@ -56,7 +58,7 @@ export interface ToolEffectContext {
 export type QueryKeys = readonly (readonly unknown[])[]
 
 /** The query keys each touched resource stales, given the turn's session and project. */
-const resourceKeys = {
+const resourceStales = {
   runs: () => [runKeys.lists(), adminKeys.runs()],
   session: (ctx) => [agentKeys.session(ctx.sessionId)],
   "project-contents": (ctx) => (ctx.projectId ? [projectKeys.contents(ctx.projectId)] : []),
@@ -76,7 +78,7 @@ export function effectKeys(touched: readonly Resource[], ctx: ToolEffectContext)
   const seen = new Set<string>()
   const out: (readonly unknown[])[] = []
   for (const resource of touched) {
-    for (const key of resourceKeys[resource](ctx)) {
+    for (const key of resourceStales[resource](ctx)) {
       const id = JSON.stringify(key)
       if (seen.has(id)) continue
       seen.add(id)
@@ -104,7 +106,7 @@ export function useSessionStudy(sessionId: string | undefined, enabled: boolean)
 }
 
 /** The session list, optionally narrowed by a filter AST (the project facet). */
-export const agentSessionsQuery = (filterQ?: string) =>
+const agentSessionsQuery = (filterQ?: string) =>
   queryOptions({
     queryKey: agentKeys.sessionList(filterQ),
     queryFn: async ({ signal }) =>
@@ -150,6 +152,34 @@ interface StampedFrame {
   frame: WireFrame
 }
 
+type KeyedLayout = { part: LayoutPart; key: string }
+/** The newest settled layout of a snapshot, `complete` unless its turn errored, was cancelled or interrupted. */
+type SnapshotLayout = KeyedLayout & { complete: boolean }
+
+/** The last layout part of a message, keyed `<messageId>:<index>`. */
+function lastLayout(message: AgentMessageResponse): KeyedLayout | null {
+  const parts = message.parts.parts ?? []
+  for (let index = parts.length - 1; index >= 0; index--) {
+    const part = parts[index]
+    if (part.type === "layout") return { part, key: `${message.id}:${index}` }
+  }
+  return null
+}
+
+const isOpen = (m: AgentMessageResponse) => m.status === "queued" || m.status === "streaming"
+
+/** The newest layout part among the settled, active assistant messages of a view, whatever their outcome. */
+function newestLayout(view: AgentSessionView | undefined): SnapshotLayout | null {
+  const messages = view?.messages ?? []
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const m = messages[i]
+    if (m.role !== "assistant" || isOpen(m) || !m.active) continue
+    const found = lastLayout(m)
+    if (found) return { ...found, complete: m.status === "complete" }
+  }
+  return null
+}
+
 /** The view query's options, which the open's fetch must reuse or `fetchQuery` drops `merge`. */
 export function sessionViewQuery(sessionId: string | undefined) {
   return {
@@ -177,6 +207,12 @@ export function useSessionView(
   projectId?: string,
   opts?: {
     onChartRef?(part: ChartRefPart): void
+    /** Fires once per key with the last layout part of a turn that settled `complete`. */
+    onLayout?(part: LayoutPart, key: string): void
+    /** Gets the key of the last layout part of a turn that ended `error`, `cancelled` or `interrupted`. */
+    onLayoutSkipped?(key: string): void
+    /** After each open's snapshot syncs: the newest layout part of a settled message, if any. */
+    onLayoutSnapshot?(newest: SnapshotLayout | null): void
     /** False for an optional read whose failure must not reach the error boundary. */
     throwOnError?: boolean
   },
@@ -185,6 +221,12 @@ export function useSessionView(
   // Held in a ref like the project, so a new callback never reopens the stream.
   const onChartRefRef = useRef(opts?.onChartRef)
   onChartRefRef.current = opts?.onChartRef
+  const onLayoutRef = useRef(opts?.onLayout)
+  onLayoutRef.current = opts?.onLayout
+  const onLayoutSkippedRef = useRef(opts?.onLayoutSkipped)
+  onLayoutSkippedRef.current = opts?.onLayoutSkipped
+  const onLayoutSnapshotRef = useRef(opts?.onLayoutSnapshot)
+  onLayoutSnapshotRef.current = opts?.onLayoutSnapshot
   // Read inside the stream effect without reopening the stream when the caller's project changes.
   const projectIdRef = useRef(projectId)
   projectIdRef.current = projectId
@@ -193,7 +235,9 @@ export function useSessionView(
     ...sessionViewQuery(sessionId),
     enabled: !!sessionId,
     // Spread only when set: an explicit undefined would mask the client's default.
-    ...(opts?.throwOnError !== undefined && { throwOnError: opts.throwOnError }),
+    ...(opts?.throwOnError !== undefined && {
+      throwOnError: opts.throwOnError,
+    }),
   })
 
   useEffect(() => {
@@ -212,14 +256,20 @@ export function useSessionView(
     const firedToolIds = new Set<string>()
     const firedChartRefs = new Set<string>()
     const firedReportRefs = new Set<string>()
+    const firedLayouts = new Set<string>()
 
     const deliver = (frames: StampedFrame[]) => {
       if (frames.length === 0) return
+      const before = qc.getQueryData<AgentSessionView>(queryKey)
       qc.setQueryData<AgentSessionView>(
         queryKey,
         (view) => view && frames.reduce((acc, { id, frame }) => apply(acc, frame, id), view),
       )
-      for (const { frame } of frames) {
+      // Mirrors the reducer, which drops a `message` frame not after the view's `seq`.
+      let seq = before?.seq
+      for (const { id, frame } of frames) {
+        const fresh = seq === undefined || isAfter(id, seq)
+        if (fresh) seq = id
         switch (frame.event) {
           case "tool-result":
             if (firedToolIds.has(frame.id)) break
@@ -236,13 +286,29 @@ export function useSessionView(
             if (part.type === "report-ref") {
               if (firedReportRefs.has(key)) break
               firedReportRefs.add(key)
-              void qc.invalidateQueries({ queryKey: reportKeys.detail(part.report_id) })
+              void qc.invalidateQueries({
+                queryKey: reportKeys.detail(part.report_id),
+              })
               break
             }
             if (part.type !== "chart-ref" || part.project_id !== projectIdRef.current) break
             if (firedChartRefs.has(key)) break
             firedChartRefs.add(key)
             onChartRefRef.current?.(part)
+            break
+          }
+          case "message": {
+            const { message } = frame
+            if (!fresh || message.role !== "assistant") break
+            if (isOpen(message) || !message.active) break
+            // Only a turn ending fires: a version switch republishes rows that were settled already.
+            const prior = before?.messages?.find((m) => m.id === message.id)
+            if (prior && !isOpen(prior)) break
+            const found = lastLayout(message)
+            if (!found || firedLayouts.has(found.key)) break
+            firedLayouts.add(found.key)
+            if (message.status === "complete") onLayoutRef.current?.(found.part, found.key)
+            else onLayoutSkippedRef.current?.(found.key)
             break
           }
           case "session":
@@ -292,6 +358,8 @@ export function useSessionView(
             if (disposed || generation !== opened) return
             synced = generation
             handle.markSynced()
+            // Runs before the buffer so a record is seeded before the frames over it apply.
+            onLayoutSnapshotRef.current?.(newestLayout(qc.getQueryData<AgentSessionView>(queryKey)))
             const frames = buffer
             buffer = []
             deliver(frames)
@@ -484,7 +552,7 @@ export function useCancelAgentSession(sessionId: string) {
 /**
  * Fold the stream's `session` frame into the session lists without a refetch.
  */
-export function applySessionTitle(qc: QueryClient, sessionId: string, sessionTitle: string): void {
+function applySessionTitle(qc: QueryClient, sessionId: string, sessionTitle: string): void {
   if (!sessionTitle) return
   qc.setQueriesData<AgentSessionSummary[]>({ queryKey: agentKeys.sessions() }, (old) =>
     old?.map((s) => (s.id === sessionId ? { ...s, name: sessionTitle } : s)),
@@ -495,7 +563,7 @@ export function applySessionTitle(qc: QueryClient, sessionId: string, sessionTit
  * Fold the turn stream's `project` frame into the caches directly, so the project row and
  * lists (the sidebar switcher and the projects page read the latter) update without a refetch.
  */
-export function applyProjectName(qc: QueryClient, projectId: string, projectName: string): void {
+function applyProjectName(qc: QueryClient, projectId: string, projectName: string): void {
   if (!projectName || !projectId) return
   qc.setQueryData<ProjectResponse>(projectKeys.detail(projectId), (old) =>
     old ? { ...old, name: projectName, name_is_default: false } : old,

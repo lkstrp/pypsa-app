@@ -1,7 +1,7 @@
 /** The network tab's Results section renders an input figure inline, with no map actions. */
 import { screen, waitFor } from "@testing-library/react"
 import { describe, expect, it, vi } from "vitest"
-import { fixture } from "@/features/charts/compilers/test-fixtures"
+import { fixture } from "@/test/fixtures/charts/test-fixtures"
 import { PROJECT, renderApp, routeProject, stubFetch } from "@/test/query-harness"
 import type { NetworkDescriptor } from "./kind"
 import { ResultsSection } from "./sections"

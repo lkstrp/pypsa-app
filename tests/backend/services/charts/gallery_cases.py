@@ -1,7 +1,7 @@
 """Named gallery cases: one chart each, `(source, form, parity fixture, query)`.
 
 A case is named `<source>.<form>[.<variant>]`, which is also its fixture file
-under `frontend/app/src/features/charts/gallery/fixtures/`.
+under `frontend/app/tools/chart-gallery/fixtures/`.
 """
 
 from __future__ import annotations

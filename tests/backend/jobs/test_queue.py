@@ -317,7 +317,7 @@ def test_claim_takes_all_three_kinds(engine_db) -> None:
     kinds: tuple[JobKind, ...] = ("run", "clone", "turn")
     for kind in kinds:
         _enqueue(engine_db, kind)
-    claimed = {_claim(engine_db, kinds=kinds).kind for _ in kinds}  # type: ignore[union-attr]
+    claimed = {_claim(engine_db, kinds=kinds).kind for _ in kinds}
     assert claimed == set(kinds)
     assert _claim(engine_db, kinds=kinds) is None
 

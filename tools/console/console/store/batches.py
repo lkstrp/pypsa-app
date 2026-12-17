@@ -67,6 +67,7 @@ class BatchRecord(BaseModel):
     reuse: bool = False
     token_cap: int | None = None
     eur_cap: float | None = None
+    trigger: Literal["schedule", "manual"]
 
 
 class BatchRequest(BaseModel):
@@ -86,6 +87,7 @@ class BatchRequest(BaseModel):
     aa: bool = False
     token_cap: int | None = None
     eur_cap: float | None = None
+    trigger: Literal["schedule", "manual"] = "schedule"
 
 
 class BatchTotals(BaseModel):
@@ -217,6 +219,7 @@ def _to_batch_record(raw: sqlite3.Row) -> BatchRecord:
         reuse=bool(raw["reuse"]),
         token_cap=raw["token_cap"],
         eur_cap=raw["eur_cap"],
+        trigger=raw["trigger"],
     )
 
 
@@ -276,11 +279,12 @@ class BatchStore:
     def start_batch(
         self, batch: str, manifest: str, started_at: datetime, *, aa: bool = False
     ) -> None:
-        """Record the batch with its manifest JSON (replacing an earlier start)."""
+        """Record the batch with its manifest JSON (replacing an earlier start).
+        A batch started without being enqueued first counts as manual."""
         with self._lock, self._conn:
             self._conn.execute(
-                "INSERT INTO batches (batch, manifest, started_at, aa) "
-                "VALUES (?, ?, ?, ?) "
+                "INSERT INTO batches (batch, manifest, started_at, aa, trigger) "
+                "VALUES (?, ?, ?, ?, 'manual') "
                 "ON CONFLICT(batch) DO UPDATE SET manifest = excluded.manifest, "
                 "started_at = excluded.started_at, finished_at = NULL, "
                 "aa = excluded.aa",
@@ -506,8 +510,8 @@ class BatchStore:
             self._conn.execute(
                 "INSERT INTO batches (batch, manifest, started_at, state, "
                 "schedule_id, aa, queued_at, kinds, tier, only_names, trials, "
-                "until, reuse, token_cap, eur_cap) "
-                "VALUES (?, ?, ?, 'queued', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "until, reuse, token_cap, eur_cap, trigger) "
+                "VALUES (?, ?, ?, 'queued', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     batch,
                     manifest,
@@ -523,6 +527,7 @@ class BatchStore:
                     int(request.reuse),
                     request.token_cap,
                     request.eur_cap,
+                    request.trigger,
                 ),
             )
 
@@ -537,8 +542,8 @@ class BatchStore:
         with self._lock, self._conn:
             self._conn.execute(
                 "INSERT INTO batches (batch, manifest, started_at, finished_at, "
-                "state, schedule_id, reason, queued_at) "
-                "VALUES (?, ?, ?, ?, 'skipped', ?, ?, ?)",
+                "state, schedule_id, reason, queued_at, trigger) "
+                "VALUES (?, ?, ?, ?, 'skipped', ?, ?, ?, 'schedule')",
                 (
                     batch,
                     manifest,
@@ -596,6 +601,103 @@ class BatchStore:
                 "SELECT * FROM batches WHERE batch = ?", (batch,)
             ).fetchone()
         return None if raw is None else _to_batch_record(raw)
+
+    def previous_batch(self, batch: str) -> BatchRecord | None:
+        """The newest finished batch that started before `batch`, of its
+        schedule or else its tier, None for a skipped or queued `batch`."""
+        source = self.batch_row(batch)
+        if source is None or source.state in ("queued", "skipped"):
+            return None
+        match, arg = (
+            ("schedule_id = ?", source.schedule_id)
+            if source.schedule_id is not None
+            else ("tier IS ?", source.tier)
+        )
+        with self._lock:
+            raw = self._conn.execute(
+                f"SELECT * FROM batches WHERE state = 'finished' AND {match} "  # noqa: S608
+                "AND started_at < ? AND batch != ? "
+                "ORDER BY started_at DESC, batch DESC LIMIT 1",
+                (arg, _stamp(source.started_at), batch),
+            ).fetchone()
+        return None if raw is None else _to_batch_record(raw)
+
+    def active(self) -> list[BatchRecord]:
+        """The running batch first, then the queued ones in queue order."""
+        with self._lock:
+            raws = self._conn.execute(
+                "SELECT * FROM batches WHERE state IN ('running', 'queued') "
+                "ORDER BY state = 'running' DESC, queued_at, batch"
+            ).fetchall()
+        return [_to_batch_record(raw) for raw in raws]
+
+    def recorded_count(self, batch: str) -> int:
+        """How many interviews `batch` has recorded so far."""
+        with self._lock:
+            raw = self._conn.execute(
+                "SELECT COUNT(*) FROM interviews WHERE batch = ?", (batch,)
+            ).fetchone()
+        return int(raw[0])
+
+    def last_finished_with_tier(self, tier: str) -> BatchRecord | None:
+        """The newest finished batch with an interview whose trial has `tier`."""
+        with self._lock:
+            raw = self._conn.execute(
+                "SELECT b.* FROM batches b WHERE b.state = 'finished' AND EXISTS ("
+                "SELECT 1 FROM interviews i JOIN trials t ON t.trial_id = i.trial_id "
+                "WHERE i.batch = b.batch AND t.tier = ?) "
+                "ORDER BY b.started_at DESC, b.batch DESC LIMIT 1",
+                (tier,),
+            ).fetchone()
+        return None if raw is None else _to_batch_record(raw)
+
+    def finished_aa(self) -> list[BatchRecord]:
+        """Finished A/A batches, newest first."""
+        with self._lock:
+            raws = self._conn.execute(
+                "SELECT * FROM batches WHERE state = 'finished' AND aa = 1 "
+                "ORDER BY started_at DESC, batch DESC"
+            ).fetchall()
+        return [_to_batch_record(raw) for raw in raws]
+
+    def case_rows(self, case_key: str, batches: int = 50) -> list[TrialRecord]:
+        """Interviews of a case and its branch leaves (`key+...`) in its newest
+        `batches` batches, newest batch first. Limiting by batch keeps every
+        returned batch whole."""
+        prefix = f"{case_key}+"
+        match = "(t.case_name = ? OR substr(t.case_name, 1, length(?)) = ?)"
+        with self._lock:
+            raws = self._conn.execute(
+                f"{_ROW_SQL} JOIN batches b ON b.batch = i.batch "  # noqa: S608
+                f"WHERE {match} AND i.batch IN ("
+                "SELECT nb.batch FROM batches nb WHERE EXISTS ("
+                "SELECT 1 FROM interviews i JOIN trials t ON t.trial_id = i.trial_id "
+                f"WHERE i.batch = nb.batch AND {match}) "
+                "ORDER BY nb.started_at DESC, nb.batch DESC LIMIT ?) "
+                "ORDER BY b.started_at DESC, i.batch DESC, t.case_name, "
+                "t.trial_index, i.name",
+                (case_key, prefix, prefix, case_key, prefix, prefix, batches),
+            ).fetchall()
+        return [_to_record(raw) for raw in raws]
+
+    def latest_trees(self, case_key: str) -> tuple[str, list[tuple[int, str]]] | None:
+        """The newest batch's branch trees of `case_key`, as
+        `(batch, [(trial_index, tree JSON)])`."""
+        with self._lock:
+            head = self._conn.execute(
+                "SELECT bt.batch FROM branch_trees bt "
+                "JOIN batches b ON b.batch = bt.batch WHERE bt.case_name = ? "
+                "ORDER BY b.started_at DESC, bt.batch DESC LIMIT 1",
+                (case_key,),
+            ).fetchone()
+            if head is None:
+                return None
+            raws = self._conn.execute(
+                "SELECT trial_index, tree FROM branch_trees "
+                "WHERE batch = ? AND case_name = ? ORDER BY trial_index",
+                (head[0], case_key),
+            ).fetchall()
+        return head[0], [(raw["trial_index"], raw["tree"]) for raw in raws]
 
     def last_finished_manifest(self, schedule_id: int) -> str | None:
         """The manifest JSON of the schedule's latest finished batch."""

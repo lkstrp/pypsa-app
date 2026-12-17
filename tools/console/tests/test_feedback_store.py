@@ -8,7 +8,7 @@ from uuid import uuid4
 import pytest
 
 from console.store.db import open_db
-from console.store.feedback import FeedbackStore
+from console.store.feedback import FeedbackStore, _image_url
 from console.store.reports import FeedbackImage, FeedbackIn
 
 if TYPE_CHECKING:
@@ -125,3 +125,17 @@ def test_delete_removes_row_and_files(store: FeedbackStore) -> None:
     assert store.get(new_id) is None
     assert not path.exists()
     assert store.delete(new_id) is False
+
+
+def test_unseen_count_ignores_seen_reports(store: FeedbackStore) -> None:
+    first = store.add(_report(), trusted=False, decoded_images=[])
+    store.add(_report(), trusted=False, decoded_images=[])
+    assert store.unseen_count() == 2
+
+    store.set_seen(first, seen=True)
+
+    assert store.unseen_count() == 1
+
+
+def test_image_url_quotes_the_id() -> None:
+    assert _image_url("a/b c", 2) == "/api/inbox/a%2Fb%20c/images/2"

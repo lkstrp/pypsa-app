@@ -4,7 +4,7 @@
 import { useLayoutEffect, useRef, useState } from "react"
 
 const WIDTH_BUCKET = 32
-export const DEFAULT_WIDTH = 720
+const DEFAULT_WIDTH = 720
 
 const bucket = (px: number) => Math.round(px / WIDTH_BUCKET) * WIDTH_BUCKET
 

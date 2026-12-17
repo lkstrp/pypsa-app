@@ -1,4 +1,4 @@
-"""Unit tests for `runner.vm.views`, over temp directories."""
+"""Unit tests for `runner._vm.views`, over temp directories."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from runner.vm.views import ViewRoot, build_views, check_view_roots, view_key
+from runner._vm.views import ViewRoot, build_views, check_view_roots, view_key
 
 if TYPE_CHECKING:
     from pathlib import Path

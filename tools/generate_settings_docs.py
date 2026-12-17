@@ -3,7 +3,7 @@
 Renders the app's own settings, walked from `settings.meta.FIELDS` and grouped
 by `CATEGORY_ORDER` (`PYPSA_APP_<DOMAIN>_<FIELD>` names), then the exec host's
 `VmSettings` (`VM_<FIELD>` names) and `ExecHostSettings` (`EXEC_HOST_<FIELD>`
-names, `EXEC_RUNTIME` for `runtime`), both from `runner.exechost.settings`.
+names, `EXEC_RUNTIME` for `runtime`), from `runner._vm` and `runner.exechost._settings`.
 The exec host's sections render commented, since compose's `environment:`
 blocks set them, not the app's dotenv file. The exceptions are the names in
 `COMPOSE_SETS`. Compose interpolates them from the dotenv file into the app's
@@ -27,7 +27,8 @@ from pypsa_app.backend.settings import (
     FieldSpec,
 )
 from pypsa_app.backend.settings.common import extra
-from runner.exechost.settings import ExecHostSettings, VmSettings
+from runner._vm import VmSettings
+from runner.exechost._settings import ExecHostSettings
 
 ROOT = Path(__file__).parent.parent
 logger = logging.getLogger(__name__)

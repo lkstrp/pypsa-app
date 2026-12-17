@@ -7,7 +7,7 @@
 import type { ReactNode } from "react"
 import { Redo2, Undo2 } from "lucide-react"
 import { IconButton } from "@/components/icon-button"
-import { useIsMobile } from "@/hooks/use-mobile"
+import { useIsMobile } from "@/lib/hooks/use-mobile"
 import { KEYS } from "@/lib/keys"
 import { ChatToggle, canRedo, canUndo, useLayoutStore } from "@/workspace"
 import { redoLayout, undoLayout } from "@/workspace/stage/close"

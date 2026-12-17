@@ -3,7 +3,12 @@ import { carrierColor } from "@/lib/registry/carriers"
 import { chartTheme } from "@/lib/registry/chart-tokens"
 import { mix } from "@/lib/registry/colour"
 import { compileChart } from "./index"
-import { compileOptions, fixture, objectItems, seriesOf } from "./test-fixtures"
+import {
+  compileOptions,
+  fixture,
+  objectItems,
+  seriesOf,
+} from "@/test/fixtures/charts/test-fixtures"
 
 describe("compileConversionGraph", () => {
   const recorded = fixture("conversion_graph.conversion_graph")

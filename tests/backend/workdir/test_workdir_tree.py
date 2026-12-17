@@ -30,8 +30,8 @@ from pypsa_app.backend.workdir.tree import (
     visible_stat,
     write_workdir_file,
 )
-from runner.plugin.pypsa_app_snapshot.guest_stat import guest_symlink_target
-from runner.plugin.pypsa_app_snapshot.walk import load_state, save_state
+from runner.plugin.pypsa_app_snapshot._guest_stat import guest_symlink_target
+from runner.plugin.pypsa_app_snapshot._walk import load_state, save_state
 from runner.sitetier import tier_root
 from tests.support.settings import settings_override
 from tests.support.workdir import (

@@ -18,7 +18,7 @@ uv sync --extra dev
 uv run pytest
 uv run ruff check .
 uv run ruff format --check .
-uv run mypy console
+uv run ty check
 ```
 
 Python >=3.13, pinned in `.python-version`.
@@ -69,8 +69,8 @@ Auth (`app_user`/`app_email`/`app_password`) is all-or-nothing: a partial set ra
 The app's ledger supplies the assistant's and the run's compute cost; the console reads
 those amounts from the session view and the run status and prices none of it itself. Set the
 assistant model prices and the backend core-hour rate in the app's billing settings
-(`PYPSA_APP_BILLING_*`). You set the sim and judge token rates on the console's Schedules page
-(Settings): one row per configured sim and judge model (one row when they are the same model),
+(`PYPSA_APP_BILLING_*`). You set the sim and judge token rates on the console's Settings page
+(`/settings`): one row per configured sim and judge model (one row when they are the same model),
 four rates each, in EUR per million tokens. The batch records what was charged on its
 manifest, so there is no what-if override.
 
@@ -135,8 +135,8 @@ refuses to start while `CONSOLE_RETENTION_DAYS`, `CONSOLE_APP_SERVICE_NAME`, `CO
 or `CONSOLE_INSTANCE_DATA_DIR` is set.
 
 **Image.** Pull `ghcr.io/lukas-develops/pypsa-app-console` (tagged per branch, sha and release like
-the app image), or build from `tools/console` (the root `.dockerignore` excludes `tools/`):
-`docker build -t console tools/console`. Run it with a volume on `/data`. The image holds
+the app image), or build from the repo root, which the console image needs for the app's UI primitives:
+`docker build -f tools/console/Dockerfile -t console .`. Run it with a volume on `/data`. The image holds
 only the console and its Python environment. It sets `CONSOLE_DATA_DIR=/data`
 and `CONSOLE_HOST=0.0.0.0`, and serves on port 4318.
 
@@ -149,8 +149,8 @@ feedback route instead. The console hostname (for example `console.pypsalabs.org
 `CONSOLE_FORWARDED_ALLOW_IPS` so `X-Forwarded-*` headers are trusted.
 
 **Receiver token.** Set `CONSOLE_RECEIVER_TOKEN` to a long random value and give the app the
-same value through the standard OTLP header (see the app-side settings below). Without a token the
-receiver accepts any POST.
+same value twice: through the standard OTLP header and through `PYPSA_APP_INFRA_FEEDBACK_SINK_TOKEN`
+(see the app-side settings below). Without a token the receiver accepts any POST.
 
 **App account.** Set `CONSOLE_APP_USER`, `CONSOLE_APP_EMAIL` and `CONSOLE_APP_PASSWORD` to an
 admin service account. The session list then merges the app's admin list (every user's sessions)
@@ -164,8 +164,9 @@ and reads the retention days from the Settings page each pass (empty keeps every
 **App-side settings.** On the app instance set `PYPSA_APP_INFRA_TELEMETRY_LEVEL` (`off` by default; `metadata` or
 `content`), `PYPSA_APP_INFRA_TELEMETRY_SALT` (required for either, a distinct secret per instance),
 `OTEL_EXPORTER_OTLP_ENDPOINT` to the public hostname,
-`OTEL_EXPORTER_OTLP_HEADERS=Authorization=Bearer%20<token>` and `PYPSA_APP_INFRA_FEEDBACK_SINK` to the public
-hostname's `/api/feedback` URL. `content` is for an instance whose users have been told; what each
+`OTEL_EXPORTER_OTLP_HEADERS=Authorization=Bearer%20<token>`, `PYPSA_APP_INFRA_FEEDBACK_SINK_TOKEN=<token>` and
+`PYPSA_APP_INFRA_FEEDBACK_SINK` to the public hostname's `/api/feedback` URL. Without the sink token the console
+stores the app's feedback as untrusted and rate-limits it. `content` is for an instance whose users have been told; what each
 level sends is in `docs/assistant.md`.
 
 ## What the target instance needs
@@ -223,7 +224,8 @@ All routes sit under the console's own base URL:
 - `GET /api/schedules`, `POST /api/schedules`, `PUT /api/schedules/{schedule_id}`, `DELETE /api/schedules/{schedule_id}`, `POST /api/schedules/{schedule_id}/run` - schedules.
 - `GET /api/batches`, `GET /api/batches/{batch}/branches`, `GET /api/batches/{batch}/digest`
   (markdown), `POST /api/batches/{batch}/cancel` - batches.
-- `GET /api/settings`, `PUT /api/settings` - the console's settings.
+- `GET /api/settings`, `PUT /api/settings` - the console's settings, with the last finished A/A batch's split.
+- `GET /api/settings/connections` - the read-only connections card: app URL, version and admin rights, the telemetry level per source, which keys are set and the untrusted senders this week.
 - `POST /api/feedback` - user reports (public); `GET /api/inbox`, `GET|PATCH|DELETE /api/inbox/{feedback_id}`, `GET /api/inbox/{feedback_id}/images/{index}` - the inbox.
 
 ### Evals
@@ -415,8 +417,10 @@ its own root.
 
 ### Console walkthrough
 
-- **Sessions** (`/`) - the merged session list (`GET /api/sessions`), with a batch filter and a
-  "New session" dialog. The dialog picks a project and model, then an opener: type text
+- **Overview** (`/`) - the home page: a tile per tier, the running batch, reviews, reports and
+  receiver health.
+- **Sessions** (`/sessions`) - the merged session list (`GET /api/sessions`), with a batch filter and a
+  "Start session" dialog. The dialog picks a project and model, then an opener: type text
   directly, or pick a packaged persona whose `opener` line seeds the conversation.
 - **Session** (`/sessions/{id}`) - the header (live chip, model, batch), the turn timeline down
   the left rail, and a tab strip: **Trace** (the turn's span tree and one span's full detail -
@@ -434,7 +438,7 @@ its own root.
   sim reply's drafted text appears in the (disabled) textarea while its turn streams, and the
   turn/messages/artifacts/runs/figures queries are invalidated once the stream ends.
 
-**The opener flow**: "New session" never sends the opener to `POST /api/sessions` - it rides
+**The opener flow**: "Start session" never sends the opener to `POST /api/sessions` - it rides
 along as router state on the navigation to `/sessions/{id}` (`{ kind: "text", text }` or
 `{ kind: "persona", key }`). The session page hands that state to the composer, which
 auto-sends it exactly once on mount (typed text composes, a persona hands off to the sim) and
@@ -445,6 +449,9 @@ A sim hand-off (both the composer's "Let the sim answer" and a persona opener) n
 variable.
 
 ### Regenerating the API types
+
+This covers the console's own types. The app's `frontend/app/src/lib/api/schema.d.ts` comes
+from `make api-types` at the repo root.
 
 `frontend/src/lib/api/schema.d.ts` is generated from console's OpenAPI schema and committed.
 Regenerate it after any route or schema change in `console/app.py`, `console/api/` or `console/ingest/`:

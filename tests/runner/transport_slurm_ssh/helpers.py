@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from runner import control
+from runner import _control as control
 from runner.pixi import PIXI_VERSION, lock_hash
 from tests.support.pixi import write_fake_pixi
 
@@ -57,7 +57,7 @@ class EnvRig:
         pixi = write_fake_pixi(
             self.tmp,
             argv_log=self.argv_log,
-            **kwargs,  # type: ignore[arg-type]
+            **kwargs,
         )
         dest = self.remote_root / ".pixi" / "bin"
         dest.mkdir(parents=True, exist_ok=True)

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import type { DailyUsage } from "@/lib/api/types"
-import { chartPalette } from "@/features/charts"
+import { chartPalette } from "@/lib/chart-style"
 import { dailyUsageOption } from "./daily-option"
 
 const palette = chartPalette({ carriers: {}, networks: [] }, false)

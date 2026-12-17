@@ -6,7 +6,7 @@ import { gridType } from "./grid"
 import { networkType } from "./network/type"
 import { createRegistry } from "./registry-core"
 
-export { capacityMapType, geometryType, gridType, networkType }
+export { capacityMapType, geometryType, gridType }
 
 export const LAYER_TYPES: LayerRegistry = createRegistry([
   gridType,

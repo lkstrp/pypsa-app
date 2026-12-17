@@ -36,7 +36,7 @@ def _ready(db: Session) -> None:
 
 def _queued(db: Session, **kwargs: object) -> AgentMessage:
     """A queued turn with its open job row, the shape the api leaves behind."""
-    message = seed_turn(db, **kwargs)  # type: ignore[arg-type]
+    message = seed_turn(db, **kwargs)
     queue.enqueue(db, "turn", message.id, group_key=f"session:{message.session_id}")
     db.commit()
     return message

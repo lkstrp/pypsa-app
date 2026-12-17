@@ -11,7 +11,7 @@ import {
 } from "@/test/query-harness"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { useLayoutStore } from "@/workspace"
-import { useDialogStore } from "@/stores/dialogs"
+import { useDialogStore } from "@/lib/stores/dialogs"
 import { useShellStore } from "./store"
 import { AppShell } from "./AppShell"
 

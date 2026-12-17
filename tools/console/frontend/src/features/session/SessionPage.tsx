@@ -5,9 +5,11 @@
  * derived, since they're view selection rather than server data.
  */
 import { useState } from "react"
-import { Link, useLocation, useParams } from "react-router"
+import { Link, useLocation } from "react-router"
 import { Badge } from "@/components/ui/badge"
 import { Header } from "@/components/shell/Header"
+import { ErrorState, NotFound } from "@/components/states"
+import { useSegmentParam } from "@/lib/segment"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { useArtifacts, useSession, useTurns, type SessionOpener } from "@/lib/api/queries"
 import { cn } from "@/lib/utils"
@@ -42,13 +44,17 @@ function LiveChip({ status }: { status: LiveStatus }) {
 }
 
 export function SessionPage() {
-  const { sessionId } = useParams<{ sessionId: string }>()
-  const id = sessionId ?? ""
+  const id = useSegmentParam("sessionId")
+  if (id === null) return <NotFound />
+  return <SessionView id={id} />
+}
+
+function SessionView({ id }: { id: string }) {
   const location = useLocation()
   const opener = (location.state as { opener?: SessionOpener } | null)?.opener
 
-  const { data: session } = useSession(id)
-  const { data: turns } = useTurns(id)
+  const { data: session, error: sessionError, refetch: refetchSession } = useSession(id)
+  const { data: turns, error: turnsError, refetch: refetchTurns } = useTurns(id)
   const { data: artifacts } = useArtifacts(id)
   const liveStatus = useLiveSpans(id)
 
@@ -81,7 +87,7 @@ export function SessionPage() {
       <Header
         breadcrumb={
           <>
-            <Link to="/" className="text-muted-foreground hover:text-foreground">
+            <Link to="/sessions" className="text-muted-foreground hover:text-foreground">
               Sessions
             </Link>
             <span className="text-muted-foreground">›</span>
@@ -97,6 +103,11 @@ export function SessionPage() {
         )}
         {session?.batch && <Badge variant="secondary">{session.batch}</Badge>}
       </Header>
+      {sessionError && !session ? (
+        <ErrorState error={sessionError} refetch={refetchSession} />
+      ) : turnsError && !turns ? (
+        <ErrorState error={turnsError} refetch={refetchTurns} />
+      ) : (
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden md:flex-row">
         <Timeline
           turns={turns ?? []}
@@ -137,6 +148,7 @@ export function SessionPage() {
           <Composer sessionId={id} opener={opener} selectedTurn={selectedTurn} />
         </div>
       </div>
+      )}
     </div>
   )
 }

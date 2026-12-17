@@ -54,7 +54,7 @@ export const adminRunsQuery = (params: RunListParams) =>
   })
 
 /** Every user, name-sorted: what pickers and the allowlist dialog read. */
-export const USER_LOOKUP: UserListParams = {
+const USER_LOOKUP: UserListParams = {
   limit: 200,
   sort_by: "username",
   sort_dir: "asc",
@@ -76,7 +76,7 @@ export function useAdminUsers(params: UserListParams = USER_LOOKUP, opts?: ReadO
   return useQuery({ ...adminUsersQuery(params), ...opts })
 }
 
-export const adminBackendsQuery = () =>
+const adminBackendsQuery = () =>
   queryOptions({
     queryKey: adminKeys.backends(),
     queryFn: async ({ signal }) => unwrap(await api.GET("/api/v1/admin/backends", { signal })),
@@ -100,7 +100,7 @@ export const adminProjectsQuery = (params: ProjectListParams) =>
   })
 
 /** Every user's spend for one calendar month (`YYYY-MM`, UTC); null reads the current month. */
-export const adminUsageQuery = (month: string | null) =>
+const adminUsageQuery = (month: string | null) =>
   queryOptions({
     queryKey: adminKeys.usage(month),
     queryFn: async ({ signal }): Promise<AdminUsageResponse> =>
@@ -155,7 +155,7 @@ const _everyRoleListed: _EveryRoleListed = true
 void _everyRoleListed
 
 /** `UserResponse.status` comes over the wire as a plain string with no enum in the schema, so this list is the one place the three lifecycle values are spelled out. */
-export const USER_STATUSES = ["pending", "active", "disabled"] as const
+const USER_STATUSES = ["pending", "active", "disabled"] as const
 export type UserStatus = (typeof USER_STATUSES)[number]
 
 const invalidateUsers = (qc: ReturnType<typeof useQueryClient>) =>
@@ -313,7 +313,7 @@ export function useAdminDeleteSession() {
   })
 }
 
-export const adminWalletQuery = (userId: string) =>
+const adminWalletQuery = (userId: string) =>
   queryOptions({
     queryKey: adminKeys.wallet(userId),
     queryFn: async ({ signal }): Promise<WalletResponse> =>

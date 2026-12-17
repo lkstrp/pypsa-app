@@ -6,6 +6,7 @@ import json
 from contextlib import suppress
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, Literal
+from urllib.parse import quote
 from uuid import uuid4
 
 from pydantic import BaseModel, Field
@@ -17,6 +18,7 @@ from console.store.reports import (
 )
 
 if TYPE_CHECKING:
+    import builtins
     import sqlite3
     from pathlib import Path
 
@@ -36,14 +38,15 @@ class FeedbackRow(BaseModel):
     session_id: str | None = None
     image_count: int = 0
     seen: bool = False
+    # Whether the session has spans to link to, filled in by the route.
+    has_spans: bool = False
 
 
 class FeedbackDetail(FeedbackRow):
-    """A full report; `has_spans` says whether the session link resolves."""
+    """A full report."""
 
     context: FeedbackContext
     diagnostics: FeedbackDiagnostics
-    has_spans: bool = False
     image_urls: list[str] = Field(default_factory=list)
 
 
@@ -51,7 +54,7 @@ _EXTENSIONS = {"image/png": "png", "image/jpeg": "jpg"}
 
 
 def _image_url(feedback_id: str, index: int) -> str:
-    return f"/api/inbox/{feedback_id}/images/{index}"
+    return f"/api/inbox/{quote(feedback_id, safe='')}/images/{index}"
 
 
 def _summary(raw: sqlite3.Row) -> dict[str, Any]:
@@ -92,7 +95,7 @@ class FeedbackStore:
         report: FeedbackIn,
         *,
         trusted: bool,
-        decoded_images: list[bytes],
+        decoded_images: builtins.list[bytes],
     ) -> str:
         """Store `report`; image `i` is written to `{id}-{i}.{png|jpg}` first."""
         feedback_id = uuid4().hex
@@ -133,7 +136,7 @@ class FeedbackStore:
             raise
         return feedback_id
 
-    def _unlink(self, names: list[str]) -> None:
+    def _unlink(self, names: builtins.list[str]) -> None:
         for name in names:
             with suppress(OSError):
                 (self._image_dir / name).unlink()
@@ -143,7 +146,7 @@ class FeedbackStore:
         kind: str | None = None,
         service_name: str | None = None,
         trusted: bool | None = None,  # noqa: FBT001 - a filter, as `kind` is
-    ) -> list[FeedbackRow]:
+    ) -> builtins.list[FeedbackRow]:
         """Reports newest first, narrowed by the filters given."""
         clauses: list[str] = []
         params: list[object] = []
@@ -164,6 +167,16 @@ class FeedbackStore:
             ).fetchall()
         return [FeedbackRow(**_summary(raw)) for raw in raws]
 
+    def untrusted_senders_since(self, cutoff: datetime) -> int:
+        """Distinct sources of untrusted reports received at or after `cutoff`."""
+        with self._lock:
+            raw = self._conn.execute(
+                "SELECT COUNT(DISTINCT service_name) FROM feedback "
+                "WHERE trusted = 0 AND received_at >= ?",
+                (cutoff.isoformat(),),
+            ).fetchone()
+        return int(raw[0])
+
     def _raw(self, feedback_id: str) -> sqlite3.Row | None:
         with self._lock:
             raw: sqlite3.Row | None = self._conn.execute(
@@ -175,6 +188,13 @@ class FeedbackStore:
         """The full report; `has_spans` is left False for the route to fill in."""
         raw = self._raw(feedback_id)
         return None if raw is None else _detail(raw)
+
+    def unseen_count(self) -> int:
+        with self._lock:
+            raw = self._conn.execute(
+                "SELECT COUNT(*) FROM feedback WHERE seen = 0"
+            ).fetchone()
+        return int(raw[0])
 
     def set_seen(self, feedback_id: str, *, seen: bool) -> bool:
         with self._lock, self._conn:

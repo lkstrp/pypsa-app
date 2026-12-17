@@ -4,7 +4,8 @@ The run settles terminal all the same, so no monitor watches the job any more. E
 attempt asks the backend to cancel again and meters the usage so far, then enforces
 the user's wallet as a monitor's metering tick does. An unconfirmed cancel exits
 failed and the worker retries after its backoff, until the backend confirms the stop
-or knows no such job, when a recorded final sample closes the job.
+or knows no such job, when a recorded final sample closes the job. A gone run, project
+or backend, or an inactive backend, closes the job unstopped.
 """
 
 from __future__ import annotations
@@ -17,21 +18,19 @@ from pypsa_app.backend.database import new_session
 from pypsa_app.backend.jobs import queue
 from pypsa_app.backend.models import Run
 from pypsa_app.backend.services.runs.budget import SoftWarning
-from pypsa_app.worker.jobs.run import (
+from pypsa_app.worker.jobs._metering import _enforce_wallet, _record_usage
+from pypsa_app.worker.jobs._runspec import (
     RunNotFoundError,
-    _best_effort_cancel,
-    _enforce_wallet,
-    _record_usage,
     _resolve_backend,
     _spec_from,
-    _stamp_stop,
 )
+from pypsa_app.worker.jobs._stopping import _best_effort_cancel, _stamp_stop
 from pypsa_app.worker.timing import REAL
 
 if TYPE_CHECKING:
     import uuid
 
-    from pypsa_app.worker.jobs.run import RunSpec
+    from pypsa_app.worker.jobs._runspec import RunSpec
 
 logger = logging.getLogger(__name__)
 
@@ -79,6 +78,13 @@ def _outcome(run_id: uuid.UUID) -> int:
         with new_session() as db:
             run = db.get(Run, run_id)
             if run is None:
+                return _close(run_id)
+            if run.backend is not None and not run.backend.is_active:
+                # An inactive backend refuses every retry, so the job would never close.
+                logger.warning(
+                    "The run's backend is inactive, its job is left unstopped",
+                    extra={"run_id": str(run_id)},
+                )
                 return _close(run_id)
             spec = _spec_from(run)
         stopped = asyncio.run(_attempt(spec))

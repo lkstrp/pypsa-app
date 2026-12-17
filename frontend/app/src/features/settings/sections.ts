@@ -2,11 +2,11 @@
 import type { ComponentType } from "react"
 import { create } from "zustand"
 import { SETTINGS_SECTION_IDS, type SettingsSectionId } from "@/lib/settings-sections"
-import type { AuthState } from "@/stores/auth"
+import type { AuthState } from "@/lib/stores/auth"
 import { AgentModelsPanel } from "@/features/admin"
 import { InstanceSettings } from "@/features/instance-settings"
 import { UsageSection } from "@/features/usage"
-import { AboutSection, AccountSection, GeneralSection } from "./panes"
+import { AboutSection, AccountSection, AssistantSection, GeneralSection } from "./panes"
 
 export interface SettingsSectionDef {
   id: SettingsSectionId
@@ -31,6 +31,12 @@ const DEFS: Record<SettingsSectionId, Omit<SettingsSectionDef, "id">> = {
     description: "Settings for this installation.",
     Component: InstanceSettings,
     available: ({ instanceSettings }) => instanceSettings === "settings_dialog",
+  },
+  assistant: {
+    label: "Assistant",
+    description: "How the assistant works with your workspace.",
+    Component: AssistantSection,
+    available: () => true,
   },
   "assistant-model": {
     label: "Assistant model",

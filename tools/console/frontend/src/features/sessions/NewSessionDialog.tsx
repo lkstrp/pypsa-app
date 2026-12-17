@@ -37,7 +37,7 @@ export function NewSessionDialog({ open, onOpenChange }: NewSessionDialogProps) 
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
-          <DialogTitle>New session</DialogTitle>
+          <DialogTitle>Start session</DialogTitle>
           <DialogDescription>Start a session as the user, with an opener to kick it off.</DialogDescription>
         </DialogHeader>
         {open && <NewSessionForm onOpenChange={onOpenChange} />}

@@ -2,8 +2,6 @@
 
 The jobs surface is the exec-host client, the in-process shell, or a shell over a
 mirroring transport.
-
-The only module under `pypsa_app` allowed to import runner's forbidden internals.
 """
 
 from __future__ import annotations
@@ -35,32 +33,32 @@ from pypsa_app.backend.services.store.snapshots import commit_proposal
 from pypsa_app.backend.services.store.tier import durable_tier
 from pypsa_app.backend.settings import settings
 from pypsa_app.backend.workdir.paths import pixi_store_dir, store_dir
-from runner.backend import ShellBackend, build_backend
-from runner.config import DEFAULT_SNAKEMAKE_ARGS, RunnerConfig
-from runner.errors import (
+from runner import (
     EnvBusyError,
     EnvInstallError,
     ExecutorError,
+    HealthResponse,
     LaunchError,
     LocalRunsDisabledError,
+    LocalSpec,
     NoLockfileError,
     RunnerBusyError,
     RuntimeUnavailableError,
+    SlurmSpec,
     TransportError,
     VmBusyError,
     VmHostError,
     VmImageError,
     WorkdirBusyError,
+    build_job_surface,
 )
-from runner.errors import JobNotFoundError as RunnerJobNotFoundError
+from runner import JobNotFoundError as RunnerJobNotFoundError
 from runner.exechost.client import ExecHostClient
-from runner.models import HealthResponse
 from runner.pixi import PixiLayout
 from runner.sitetier import tier_root
-from runner.transports.slurm_envs import RemoteEnvStore
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Generator
 
     from pypsa_app.backend.services.runs.backends_file import SlurmSshBackendSpec
     from pypsa_app.backend.services.runs.compute import (
@@ -68,58 +66,39 @@ if TYPE_CHECKING:
         Mirror,
         ProposalState,
     )
-    from pypsa_app.backend.settings import RunsSettings
-    from runner.control import Stream
-    from runner.envstore import EnvRef
-    from runner.models import (
+    from runner import (
         JobCreate,
         JobStatusResponse,
+        JobSurface,
+        SlurmSshTransport,
+        Stream,
         TailResponse,
         UsageSample,
     )
-    from runner.protocols import JobSurface
-    from runner.transports.slurm_ssh import SlurmSshTransport
+    from runner.calls import EnvRef
 
 __all__ = [
     "ComputeAdapter",
-    "runner_config_from_settings",
     "slurm_backend",
-    "slurm_runner_config",
 ]
 
 logger = logging.getLogger(__name__)
-
-
-def runner_config_from_settings(runs: RunsSettings) -> RunnerConfig:
-    """Build runner's own config for local mode, which only runs `unsafe-process`."""
-    return RunnerConfig(
-        local_runtime="unsafe-process",
-        pixi_path=runs.pixi_path,
-        # Client args come after these, so an explicit --cores wins.
-        default_snakemake_args=DEFAULT_SNAKEMAKE_ARGS,
-        site_tier=tier_root(str(store_dir())),
-        pixi=PixiLayout.from_root(str(pixi_store_dir())),
-    )
-
-
-def slurm_runner_config(spec: SlurmSshBackendSpec) -> RunnerConfig:
-    """Runner's config for a `slurm-ssh` backend, its state under the remote root."""
-    return RunnerConfig(
-        local_runtime="slurm",
-        pixi_path=f"{spec.remote_root}/.pixi/bin/pixi",
-        site_tier=f"{spec.remote_root}/.cache",
-        # Client args come after these, so an explicit --cores wins.
-        default_snakemake_args=["--profile", spec.profile, *spec.snakemake_args],
-    )
 
 
 def slurm_backend(
     transport: SlurmSshTransport, spec: SlurmSshBackendSpec
 ) -> ComputeBackend:
     """The `ComputeBackend` for a `slurm-ssh` spec, the transport also its `Mirror`."""
-    envs = RemoteEnvStore(transport, pixi_cache_dir=spec.pixi_cache_dir)
-    shell = ShellBackend(transport, slurm_runner_config(spec), envs=envs)
-    return ComputeAdapter(shell, mirror=transport)
+    surface = build_job_surface(
+        SlurmSpec(
+            transport=transport,
+            remote_root=spec.remote_root,
+            profile=spec.profile,
+            snakemake_args=tuple(spec.snakemake_args),
+            pixi_cache_dir=spec.pixi_cache_dir,
+        )
+    )
+    return ComputeAdapter(surface, mirror=transport)
 
 
 def _pulled_body(document: dict[str, Any]) -> SnapshotPublish:
@@ -156,7 +135,7 @@ def _commit_pulled(job_id: str, pulled: PulledProposal) -> None:
 
 
 @contextmanager
-def _map_errors() -> Iterator[None]:
+def _map_errors() -> Generator[None]:
     """Translate runner's own exceptions to the error kinds.
 
     A `ValueError` here is a runner-side failure such as a corrupt control file.
@@ -218,9 +197,13 @@ class ComputeAdapter:
                 )
             )
         return cls(
-            build_backend(
-                runner_config_from_settings(settings.runs),
-                local=build_local_exec(settings),
+            build_job_surface(
+                LocalSpec(
+                    pixi_path=settings.runs.pixi_path,
+                    site_tier=tier_root(str(store_dir())),
+                    pixi=PixiLayout.from_root(str(pixi_store_dir())),
+                    local=build_local_exec(settings),
+                )
             )
         )
 

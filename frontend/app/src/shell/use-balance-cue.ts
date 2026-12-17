@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query"
 import { BALANCE_TONE_CLASS, balanceTone } from "@/features/usage"
 import { meWalletQuery } from "@/lib/api/queries"
-import { useAuth, useMoney } from "@/stores/auth"
+import { useAuth, useMoney } from "@/lib/stores/auth"
 
 /** The wallet balance as a label and a tone class, null unless billing gates runs. */
 export function useBalanceCue(): { label: string; tone: string } | null {

@@ -13,7 +13,8 @@ from typing import TYPE_CHECKING, Any
 import httpx
 
 from console.api.schemas import SessionRow
-from console.client import AppError
+from console.client import AppError, TokenTotals
+from console.evals.results import cache_stats
 
 if TYPE_CHECKING:
     from console.client import AppClient
@@ -24,6 +25,12 @@ logger = logging.getLogger(__name__)
 
 _INPUT_TOKENS_ATTR = "gen_ai.usage.input_tokens"
 _OUTPUT_TOKENS_ATTR = "gen_ai.usage.output_tokens"
+_OPERATION_ATTR = "gen_ai.operation.name"
+_CHAT_OPERATION = "chat"
+_CACHE_READ_ATTRS = (
+    "gen_ai.usage.cache_read.input_tokens",
+    "gen_ai.usage.details.cache_read_tokens",
+)
 _USER_HASH_ATTR = "pypsa_app.user_hash"
 _PROJECT_HASH_ATTR = "pypsa_app.project_hash"
 
@@ -57,26 +64,41 @@ def _last_activity(
     return max(updated_at, last_span_at)
 
 
+def _cache_read(attributes: dict[str, Any]) -> int:
+    for key in _CACHE_READ_ATTRS:
+        if attributes.get(key) is not None:
+            return int(attributes[key])
+    return 0
+
+
 def _span_stats(
     store: SpanStore, session_id: str
-) -> tuple[int, int, int, datetime | None]:
-    """turns, input_tokens, output_tokens, last_span_at, from this session's spans.
+) -> tuple[int, int, int, TokenTotals, datetime | None]:
+    """Turns, input, output, chat-span cache totals and last span time of a session.
 
-    Tokens are summed over every span of every turn's trace (the plotter's
-    chat spans included), not just the `turn` row itself.
+    Input and output tokens are summed over every span of every turn's trace
+    (the plotter's chat spans included), not just the `turn` row itself. The
+    cache totals (`input` and `cache_read`) sum over the `chat` spans only,
+    one per model request, so the hit rate does not double count.
     """
     turn_rows = store.turn_spans(session_id)
     input_tokens = 0
     output_tokens = 0
+    chat_input = 0
+    cache_read = 0
     last_end_ns: int | None = None
     for turn in turn_rows:
         for span in store.spans_for_trace(turn.trace_id):
             input_tokens += int(span.attributes.get(_INPUT_TOKENS_ATTR) or 0)
             output_tokens += int(span.attributes.get(_OUTPUT_TOKENS_ATTR) or 0)
+            if span.attributes.get(_OPERATION_ATTR) == _CHAT_OPERATION:
+                chat_input += int(span.attributes.get(_INPUT_TOKENS_ATTR) or 0)
+                cache_read += _cache_read(span.attributes)
             if last_end_ns is None or span.end_ns > last_end_ns:
                 last_end_ns = span.end_ns
     last_span_at = None if last_end_ns is None else _ns_to_datetime(last_end_ns)
-    return len(turn_rows), input_tokens, output_tokens, last_span_at
+    cache = TokenTotals(input=chat_input, cache_read=cache_read)
+    return len(turn_rows), input_tokens, output_tokens, cache, last_span_at
 
 
 def _latest_hashes(store: SpanStore, session_id: str) -> tuple[str | None, str | None]:
@@ -153,9 +175,10 @@ async def list_sessions(
         if status is not None and (member is None or member.status != status):
             continue
 
-        turns, input_tokens, output_tokens, last_span_at = _span_stats(
+        turns, input_tokens, output_tokens, cache, last_span_at = _span_stats(
             store, session_id
         )
+        stats = cache_stats(cache, turns, None)
         owner_hash, project_hash = _latest_hashes(store, session_id)
         updated_at = parse_app_datetime(app_row["updated_at"]) if app_row else None
 
@@ -175,6 +198,8 @@ async def list_sessions(
                 turns=turns,
                 input_tokens=input_tokens,
                 output_tokens=output_tokens,
+                cache_read_tokens=stats.cache_read_tokens,
+                cache_hit_rate=stats.cache_hit_rate,
                 last_span_at=last_span_at,
                 last_activity=_last_activity(updated_at, last_span_at),
                 batch=member.batch if member else None,

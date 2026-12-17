@@ -14,17 +14,17 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from runner import control
-from runner.models import JobCreate
-from runner.transport import CommandResult
-from runner.transports.process import ProcessTransport
+from runner import _control as control
+from runner._models import JobCreate
+from runner._transport import CommandResult
+from runner._transports.process import ProcessTransport
 from tests.support.fakes.transport import FakeTransport
 
 if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
-    from runner.transport import Transport
+    from runner._transport import Transport
 
 JOB_ID = "job-1"
 

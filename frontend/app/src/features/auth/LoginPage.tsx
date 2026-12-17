@@ -9,7 +9,7 @@ import { useSubmit } from "@/components/use-submit"
 import { AuthLayout } from "./AuthLayout"
 import { useLogin, toast } from "@/lib/api/queries"
 import { useDocumentTitle } from "@/lib/document-title"
-import { useAuth } from "@/stores/auth"
+import { useAuth } from "@/lib/stores/auth"
 import type { paths } from "@/lib/api/schema"
 import { safeNext } from "./next"
 

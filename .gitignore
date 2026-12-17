@@ -118,6 +118,8 @@ frontend/app/dist/
 # Vite cache
 .vite/
 frontend/.vite/
+# Design screenshots from `make screenshots`, never committed
+frontend/screenshots/
 
 # Backend static files
 src/pypsa_app/backend/static/app/

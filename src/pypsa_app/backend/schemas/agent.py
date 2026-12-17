@@ -1,7 +1,7 @@
 """Agent chat schemas. Message parts are a discriminated union like report blocks."""
 
 from datetime import datetime
-from typing import Annotated, Any, Literal, Self, cast, get_args
+from typing import Annotated, Any, Literal, Self, cast, get_args, overload
 from uuid import UUID
 
 from pydantic import (
@@ -149,6 +149,91 @@ class CompactionPart(BaseModel):
     type: Literal["compaction"]
 
 
+class StageSurface(BaseModel):
+    # Open-ended, as the frontend may add kinds the backend has not seen.
+    kind: str = Field(pattern=r"^[a-z][a-z-]{0,31}$")
+    id: str = Field(max_length=1024)
+
+    @model_validator(mode="after")
+    def _report_id_is_uuid(self) -> Self:
+        if self.kind == "report":
+            UUID(self.id)
+        return self
+
+
+class StageTab(StageSurface):
+    pinned: bool = False
+    by_assistant: bool = False
+
+
+class StagePane(BaseModel):
+    type: Literal["pane"]
+    tabs: list[StageTab] = Field(min_length=1, max_length=50)
+    active: int = Field(ge=0)
+
+
+class StageChild(BaseModel):
+    node: "StageNode"
+    size: int = Field(ge=1, le=100)
+
+
+class StageSplit(BaseModel):
+    type: Literal["split"]
+    dir: Literal["h", "v"]
+    children: list[StageChild] = Field(min_length=2, max_length=4)
+
+
+StageNode = Annotated[StagePane | StageSplit, Discriminator("type")]
+
+StageChild.model_rebuild()
+StageSplit.model_rebuild()
+
+
+class LayoutPane(BaseModel):
+    type: Literal["pane"]
+    tabs: list[StageSurface] = Field(min_length=1)
+    active: int = Field(ge=0)
+    # The shown surface of the context pane this one carries on, so the browser
+    # finds that pane after its ids renumber. None for a pane the turn opened.
+    continues: StageSurface | None = None
+
+
+class LayoutChild(BaseModel):
+    node: "LayoutNode"
+    size: int = Field(ge=1, le=100)
+
+
+class LayoutSplit(BaseModel):
+    type: Literal["split"]
+    dir: Literal["h", "v"]
+    children: list[LayoutChild] = Field(min_length=2, max_length=4)
+
+
+LayoutNode = Annotated[LayoutPane | LayoutSplit, Discriminator("type")]
+
+LayoutChild.model_rebuild()
+LayoutSplit.model_rebuild()
+
+
+class LayoutAdd(BaseModel):
+    """A surface the turn opened in a new pane beside or below an anchor."""
+
+    surface: StageSurface
+    edge: Literal["right", "bottom"]
+    # The shown surface of the pane the new one sits next to.
+    anchor: StageSurface | None = None
+
+
+class LayoutPart(BaseModel):
+    """The stage the assistant wants. `adds` is set while the turn only opened
+    panes, so the browser can apply them without touching the user's layout."""
+
+    type: Literal["layout"]
+    layout: LayoutNode
+    adds: list[LayoutAdd] | None = None
+    lines: list[str]
+
+
 MessagePart = Annotated[
     TextPart
     | ToolCallPart
@@ -159,6 +244,7 @@ MessagePart = Annotated[
     | ReportRefPart
     | ChartRefPart
     | CompactionPart
+    | LayoutPart
     | AskPart
     | AnswerPart,
     Field(discriminator="type"),
@@ -176,14 +262,18 @@ class AgentMessageParts(BaseModel):
 MessageRole = Literal["user", "assistant", "event"]
 
 
+MonitorKindName = Literal["run", "clone"]
+MonitorStateName = Literal["armed", "fired", "expired", "cleared"]
+
+
 class MonitorResponse(BaseModel):
     """One armed or settled watch over a run or workflow clone."""
 
     id: UUID
-    kind: Literal["run", "clone"]
+    kind: MonitorKindName
     subject_id: UUID
     name: str
-    state: Literal["armed", "fired", "expired", "cleared"]
+    state: MonitorStateName
     started_at: datetime
     # Null while armed, stamped once fired/expired/cleared. The client's own
     # one-minute polling backoff for a pending (settled, undelivered) monitor
@@ -341,27 +431,49 @@ class SessionStudyResponse(BaseModel):
     study: StudyView | None
 
 
-TabKind = Literal["network", "report", "run", "inputs"]
+MAX_STAGE_PANES = 4
+MAX_STAGE_TABS = 50
 
 
-class TabRef(BaseModel):
-    kind: TabKind
-    # The tab's own id: a report uuid, a network record path, a run uuid or a
-    # run folder.
-    id: str = Field(max_length=1024)
+@overload
+def panes_of(node: StageNode) -> list[StagePane]: ...
+@overload
+def panes_of(node: LayoutNode) -> list[LayoutPane]: ...
+def panes_of(node: StageNode | LayoutNode) -> list[StagePane] | list[LayoutPane]:
+    """The panes in reading order: depth first, children in order.
 
-    @model_validator(mode="after")
-    def _report_id_is_uuid(self) -> Self:
-        if self.kind == "report":
-            UUID(self.id)
-        return self
+    Works on the context's stage and on the layout part alike.
+    """
+    if node.type == "pane":
+        return cast("list[StagePane] | list[LayoutPane]", [node])
+    children: list[StageChild] | list[LayoutChild] = node.children
+    return cast(
+        "list[StagePane] | list[LayoutPane]",
+        [p for child in children for p in panes_of(child.node)],
+    )
 
 
 class MessageContext(BaseModel):
-    """What the user had on screen when sending a message."""
+    """The stage the user had on screen when sending a message."""
 
-    focused: TabRef | None = None
-    open: list[TabRef] = Field(default_factory=list, max_length=50)
+    stage: StageNode | None = None
+    # 1-based position of the last-used pane, in reading order.
+    focused: int | None = Field(default=None, ge=1)
+    # False when the user switched the assistant's stage control off.
+    arrange: bool = True
+
+    @model_validator(mode="after")
+    def _stage_is_bounded(self) -> Self:
+        if self.stage is None:
+            return self
+        panes = panes_of(self.stage)
+        if len(panes) > MAX_STAGE_PANES:
+            msg = f"a stage has at most {MAX_STAGE_PANES} panes"
+            raise ValueError(msg)
+        if sum(len(p.tabs) for p in panes) > MAX_STAGE_TABS:
+            msg = f"a stage has at most {MAX_STAGE_TABS} tabs"
+            raise ValueError(msg)
+        return self
 
 
 class AgentMessageCreate(BaseModel):

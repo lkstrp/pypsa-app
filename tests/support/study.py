@@ -310,7 +310,7 @@ def make_change(
     return ConfigChange(
         key=key,
         value=value,
-        justified_by=Justification(book=book, card=card, rung=rung),  # type: ignore[arg-type]
+        justified_by=Justification(book=book, card=card, rung=rung),
     )
 
 

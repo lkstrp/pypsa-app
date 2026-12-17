@@ -113,7 +113,7 @@ async def test_an_invalid_model_argument_is_a_422_refusal(engine_db: Session) ->
     deps = deps_for(engine_db)
 
     def invalid(_db: Session, _access: Access) -> _Body:
-        return _Body(value="x")  # type: ignore[arg-type]
+        return _Body(value="x")
 
     with pytest.raises(CallRefusal) as refused:
         await calls.call(deps, invalid, action="probe")
@@ -248,8 +248,8 @@ async def test_an_admin_override_audits_each_call_on_a_closed_project(
     written = [r for r in caplog.records if r.name == AUDIT_LOGGER]
     assert len(written) == 2
     assert read.getMessage() == "admin.override"
-    assert read.action == "read"  # type: ignore[attr-defined]
-    assert written[1].action == "save_report"  # type: ignore[attr-defined]
+    assert read.action == "read"
+    assert written[1].action == "save_report"
 
 
 async def test_an_admin_read_of_an_instance_visible_project_is_not_audited(

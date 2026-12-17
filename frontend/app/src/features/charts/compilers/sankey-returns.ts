@@ -5,7 +5,7 @@
 import type { ECElementEvent, ECharts, GraphicComponentOption } from "echarts"
 import { mix } from "@/lib/registry/colour"
 import type { ChartTheme } from "@/lib/registry/chart-tokens"
-import type { ChartPalette } from "../palette"
+import type { ChartPalette } from "@/lib/chart-style"
 import { graphicGroup } from "./graphic-group"
 import { CHART_FONT, FONT } from "./theme"
 import type { AfterRender } from "./types"

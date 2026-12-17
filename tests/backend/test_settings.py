@@ -1,11 +1,13 @@
 """Settings validation: auth, workers, execution, OIDC, telemetry and feedback."""
 
+import logging
 from pathlib import Path
 from typing import Any
 
 import pytest
 from pydantic import ValidationError
 
+from pypsa_app.backend import infrastructure
 from pypsa_app.backend.boot import check_server_infrastructure
 from pypsa_app.backend.settings import (
     FEEDBACK_SINK_LOCAL_DEFAULT,
@@ -276,13 +278,34 @@ def test_local_mode_ignores_the_verification_guard() -> None:
 
 def test_worker_defaults() -> None:
     s = Settings()
-    assert s.worker_kind_set == {"run", "task", "turn"}
-    assert s.worker_caps == {"run": 2, "task": 2, "turn": 4}
+    assert s.worker_kind_set == {"run", "task", "turn", "io"}
+    assert s.worker_caps == {"run": 2, "task": 2, "turn": 4, "io": 8}
 
 
 def test_worker_kinds_parse_a_subset() -> None:
-    s = Settings(runs={"worker_kinds": " task "})
-    assert s.worker_kind_set == {"task"}
+    s = Settings(runs={"worker_kinds": " task , io "})
+    assert s.worker_kind_set == {"task", "io"}
+
+
+@pytest.mark.parametrize("kinds", ["run", "task", "run,task,turn"])
+def test_worker_kinds_with_backend_access_must_include_io(kinds: str) -> None:
+    with pytest.raises(ValidationError, match=r"PYPSA_APP_RUNS_WORKER_KINDS.*io"):
+        Settings(runs={"worker_kinds": kinds})
+
+
+def test_worker_io_zero_is_rejected_with_backend_access() -> None:
+    with pytest.raises(ValidationError, match="PYPSA_APP_RUNS_WORKER_IO"):
+        Settings(runs={"worker_io": 0})
+
+
+def test_worker_io_zero_is_accepted_on_a_turns_only_worker() -> None:
+    s = Settings(runs={"worker_kinds": "turn,io", "worker_io": 0})
+    assert s.worker_caps["io"] == 0
+
+
+def test_turns_only_worker_needs_no_io() -> None:
+    s = Settings(runs={"worker_kinds": "turn"})
+    assert s.worker_kind_set == {"turn"}
 
 
 @pytest.mark.parametrize("kinds", ["bogus", "run,bogus", "", "settle", "delivery"])
@@ -293,7 +316,7 @@ def test_worker_kinds_reject_unknown_or_empty(kinds: str) -> None:
 
 def test_worker_runs_zero_is_accepted() -> None:
     s = Settings(runs={"worker_runs": 0})
-    assert s.worker_caps == {"run": 0, "task": 2, "turn": 4}
+    assert s.worker_caps == {"run": 0, "task": 2, "turn": 4, "io": 8}
 
 
 def test_worker_caps_reject_negative_and_non_integer() -> None:
@@ -438,14 +461,14 @@ def test_oidc_fields_are_server_only() -> None:
 
 
 def test_worker_kinds_accept_the_in_loop_kinds() -> None:
-    s = Settings(runs={"worker_kinds": "turn,task", "worker_turns": 0})
-    assert s.worker_kind_set == {"turn", "task"}
+    s = Settings(runs={"worker_kinds": "turn,task,io", "worker_turns": 0})
+    assert s.worker_kind_set == {"turn", "task", "io"}
     assert s.worker_caps["turn"] == 0
 
 
 def test_worker_kinds_reject_the_retired_cell_run_kind() -> None:
     with pytest.raises(ValidationError):
-        Settings(runs={"worker_kinds": "run,cell_run"})
+        Settings(runs={"worker_kinds": "run,cell_run,io"})
 
 
 @pytest.mark.parametrize(
@@ -521,7 +544,7 @@ def test_empty_feedback_sink_in_dotenv_turns_feedback_off(
     monkeypatch.delenv("PYPSA_APP_INFRA_FEEDBACK_SINK", raising=False)
     env_file = tmp_path / ".env"
     env_file.write_text("PYPSA_APP_INFRA_FEEDBACK_SINK=\n")
-    s = Settings(mode="local", _env_file=env_file)  # type: ignore[call-arg]
+    s = Settings(mode="local", _env_file=env_file)
     assert s.feedback_enabled is False
 
 
@@ -533,10 +556,10 @@ def test_feedback_sink_env_overrides_dotenv(
         "PYPSA_APP_INFRA_FEEDBACK_SINK=https://console.example/api/feedback\n"
     )
     monkeypatch.setenv("PYPSA_APP_INFRA_FEEDBACK_SINK", "")
-    s = Settings(mode="local", _env_file=env_file)  # type: ignore[call-arg]
+    s = Settings(mode="local", _env_file=env_file)
     assert s.feedback_enabled is False
     monkeypatch.delenv("PYPSA_APP_INFRA_FEEDBACK_SINK")
-    s = Settings(mode="local", _env_file=env_file)  # type: ignore[call-arg]
+    s = Settings(mode="local", _env_file=env_file)
     assert s.infra.feedback_sink == "https://console.example/api/feedback"
 
 
@@ -552,16 +575,25 @@ def test_feedback_sink_bearer_is_none_without_token_or_header(
     assert Settings().feedback_sink_bearer is None
 
 
-def test_feedback_sink_bearer_parses_the_otlp_header(
+def test_explicit_sink_never_gets_the_otlp_header(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """The OTLP bearer is for the collector, whatever sink is configured."""
     monkeypatch.setenv(
         "OTEL_EXPORTER_OTLP_HEADERS", "X-Other=1,Authorization=Bearer%20abc123"
     )
     monkeypatch.setenv(
         "PYPSA_APP_INFRA_FEEDBACK_SINK", "https://console.example/api/feedback"
     )
-    assert Settings().feedback_sink_bearer == "abc123"
+    assert Settings().feedback_sink_bearer is None
+
+
+def test_feedback_sink_bearer_is_the_token(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("OTEL_EXPORTER_OTLP_HEADERS", raising=False)
+    s = Settings(infra={"feedback_sink_token": "tok"})
+    assert s.feedback_sink_bearer == "tok"
 
 
 def test_default_sink_never_gets_the_otlp_header(
@@ -581,3 +613,56 @@ def test_feedback_sink_token_wins_over_the_otlp_header(
     monkeypatch.setenv("OTEL_EXPORTER_OTLP_HEADERS", "Authorization=Bearer%20abc123")
     s = Settings(infra={"feedback_sink_token": "tok"})
     assert s.feedback_sink_bearer == "tok"
+
+
+SINK = "https://console.example/api/feedback"
+
+
+def _fallback_warnings(
+    caplog: pytest.LogCaptureFixture, settings: Settings
+) -> list[str]:
+    with caplog.at_level(logging.WARNING, logger=infrastructure.__name__):
+        infrastructure.warn_dropped_feedback_bearer_fallback(settings)
+    return [r.getMessage() for r in caplog.records]
+
+
+def test_dropped_fallback_warns_for_explicit_sink_with_otlp_bearer(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setenv(
+        "OTEL_EXPORTER_OTLP_HEADERS", "Authorization=Bearer%20collector-secret"
+    )
+    monkeypatch.setenv("PYPSA_APP_INFRA_FEEDBACK_SINK", SINK)
+    (message,) = _fallback_warnings(caplog, Settings(mode="local"))
+    assert "PYPSA_APP_INFRA_FEEDBACK_SINK_TOKEN" in message
+    assert "collector-secret" not in message
+
+
+@pytest.mark.parametrize(
+    ("header", "sink", "token"),
+    [
+        ("Authorization=Bearer%20collector-secret", SINK, "tok"),
+        ("Authorization=Bearer%20collector-secret", None, None),
+        (None, SINK, None),
+        ("Authorization=Basic%20abc", SINK, None),
+        ("Authorization=Bearer%20collector-secret", "", None),
+    ],
+    ids=["token-set", "default-sink", "no-header", "basic-auth", "feedback-off"],
+)
+def test_dropped_fallback_stays_quiet(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    header: str | None,
+    sink: str | None,
+    token: str | None,
+) -> None:
+    for name, value in (
+        ("OTEL_EXPORTER_OTLP_HEADERS", header),
+        ("PYPSA_APP_INFRA_FEEDBACK_SINK", sink),
+        ("PYPSA_APP_INFRA_FEEDBACK_SINK_TOKEN", token),
+    ):
+        if value is None:
+            monkeypatch.delenv(name, raising=False)
+        else:
+            monkeypatch.setenv(name, value)
+    assert _fallback_warnings(caplog, Settings(mode="local")) == []

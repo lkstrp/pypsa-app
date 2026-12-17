@@ -154,7 +154,7 @@ export function Composer({ sessionId, opener, selectedTurn }: ComposerProps) {
   const sendAsUser = useCallback(
     async (content: string): Promise<void> => {
       setText("")
-      const failure = await runStream("user", postJson(`/api/sessions/${sessionId}/compose`, { content }))
+      const failure = await runStream("user", postJson(`/api/sessions/${encodeURIComponent(sessionId)}/compose`, { content }))
       if (failure !== null) {
         if (failure.restore) setText(content)
         setError(failure.message)
@@ -165,7 +165,7 @@ export function Composer({ sessionId, opener, selectedTurn }: ComposerProps) {
 
   const letSimAnswer = useCallback(
     async (persona: string): Promise<void> => {
-      const failure = await runStream("sim", postJson(`/api/sessions/${sessionId}/sim-reply`, { persona }))
+      const failure = await runStream("sim", postJson(`/api/sessions/${encodeURIComponent(sessionId)}/sim-reply`, { persona }))
       if (failure !== null) setError(failure.message)
     },
     [runStream, sessionId],

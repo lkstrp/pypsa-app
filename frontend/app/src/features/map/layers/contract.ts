@@ -3,11 +3,11 @@ import type { ComponentType } from "react"
 import type { UseQueryOptions } from "@tanstack/react-query"
 import type { z } from "zod"
 import type { Bounds, LngLat, PickMode, Scene, ScenePick } from "@/components/map"
-import type { Axis, TimeRequest } from "@/features/map/clock/axis"
+import type { Axis, TimeRequest } from "../clock/axis"
 import type { LayerHover, LayerLegend } from "./presentation"
-import type { LayerSource } from "./source"
+import type { LayerInstance, LayerSource } from "@/lib/map-layer"
 
-export type { LayerSource }
+export type { LayerInstance, LayerSource }
 
 /** A `queryOptions(...)` result with an open key type. */
 // oxlint-disable-next-line typescript/no-explicit-any
@@ -18,16 +18,6 @@ export type QueryOptions<D> = UseQueryOptions<D, Error, D, any>
  * host carries a slot's previous frame to the next window only while the binding is unchanged.
  */
 export type FrameQuery<D> = QueryOptions<D> & { binding?: string }
-
-export interface LayerInstance<P = unknown> {
-  id: string
-  type: string
-  source: LayerSource
-  params: P
-  visible: boolean
-  opacity?: number
-  name?: string
-}
 
 /** What a layer load answers: the data with its source hash, or the path of a source that is gone. */
 export type LayerLoad<D> =

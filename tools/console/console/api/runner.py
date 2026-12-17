@@ -200,6 +200,7 @@ class BatchRunner:
                     aa=schedule.aa,
                     token_cap=schedule.token_cap,
                     eur_cap=schedule.eur_cap,
+                    trigger="manual" if force else "schedule",
                 ),
                 now,
                 _placeholder(batch, now, aa=schedule.aa),

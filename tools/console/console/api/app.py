@@ -41,12 +41,13 @@ from console.api.schemas import (
 )
 from console.api.sessions import get_session, list_sessions, parse_app_datetime
 from console.api.turns import build_tree, build_turns, span_detail
-from console.client import AppClient, AppError
+from console.client import AppClient, AppError, TokenTotals
 from console.evals.outcome import StudySnapshot
+from console.evals.results import cache_stats
 from console.evals.sim import SimUser
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncGenerator, AsyncIterator
+    from collections.abc import AsyncGenerator
 
     from console.config import ConsoleConfig
     from console.store.spans import SpanStore
@@ -112,7 +113,7 @@ def _get_prompt_document(
 
 
 @asynccontextmanager
-async def _proxy_errors() -> AsyncIterator[None]:
+async def _proxy_errors() -> AsyncGenerator[None]:
     """Map a proxied app call's failure to the matching HTTPException.
 
     `AppError` becomes an `HTTPException` with the same status and detail;
@@ -136,6 +137,28 @@ def _get_prompt_diff(store: SpanStore, a: str, b: str) -> PromptDiff:
     doc_a = _get_prompt_document(store, session_a, message_a)
     doc_b = _get_prompt_document(store, session_b, message_b)
     return prompt_diff(doc_a, doc_b)
+
+
+async def _ledger_cost(client: AppClient, session_id: str) -> float | None:
+    """The app's ledger cost of the session.
+
+    None for a non-UUID id, a session the app does not know (404) or an app
+    without a cost block. Any other failure is logged and leaves cost None.
+    """
+    try:
+        parsed = UUID(session_id)
+    except ValueError:
+        return None
+    try:
+        cost = await client.session_cost(parsed)
+    except AppError as exc:
+        if exc.status != _NOT_FOUND:
+            logger.warning("could not read the app's session cost", exc_info=True)
+        return None
+    except httpx.HTTPError:
+        logger.warning("could not read the app's session cost", exc_info=True)
+        return None
+    return None if cost is None else cost.eur
 
 
 def _new_session_row(app_row: dict[str, Any]) -> SessionRow:
@@ -287,7 +310,13 @@ def _add_proxy_routes(router: APIRouter) -> None:
         )
         if row is None:
             raise HTTPException(status_code=_NOT_FOUND, detail="unknown session")
-        return row
+        cost = await _ledger_cost(request.app.state.client, session_id)
+        if cost is None:
+            return row
+        stats = cache_stats(TokenTotals(), row.turns, cost)
+        return row.model_copy(
+            update={"cost_eur": cost, "cost_per_turn": stats.cost_per_turn}
+        )
 
     @router.get("/api/sessions/{session_id}/messages")
     async def get_session_messages(

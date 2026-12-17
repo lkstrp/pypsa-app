@@ -42,7 +42,7 @@ from pypsa_app.backend.services.assistant.turn_sink import (
     TurnSignal,
 )
 from pypsa_app.backend.settings import settings
-from runner.calls.runtime import CallSurface
+from runner.calls import CallSurface
 
 logger = logging.getLogger(__name__)
 
@@ -143,6 +143,9 @@ def turn_deps(
         local_mode=turn.local_mode,
         focused_report_id=turn.view.focused_report_id,
         view_line=turn.view.line,
+        stage=turn.view.stage,
+        focused_pane=turn.view.focused_pane,
+        arrange=turn.view.arrange,
     )
 
 

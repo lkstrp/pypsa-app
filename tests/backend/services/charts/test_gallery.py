@@ -1,5 +1,5 @@
 """Every gallery case renders to its committed payload fixture, the input of the
-frontend gallery (`frontend/app/src/features/charts/gallery/fixtures/`).
+frontend gallery (`frontend/app/tools/chart-gallery/fixtures/`).
 
 A diff against the committed file fails; `UPDATE_GALLERY=1` rewrites it, which
 `make chart-gallery` sets.
@@ -46,8 +46,7 @@ if TYPE_CHECKING:
     from tests.recordstats.fixtures import Fixture, FixtureStore
 
 FIXTURES = (
-    Path(__file__).resolve().parents[4]
-    / "frontend/app/src/features/charts/gallery/fixtures"
+    Path(__file__).resolve().parents[4] / "frontend/app/tools/chart-gallery/fixtures"
 )
 UPDATE_HINT = (
     "run UPDATE_GALLERY=1 uv run pytest tests/backend/services/charts/test_gallery.py "
@@ -162,7 +161,7 @@ def numbers(data: ChartData) -> list[float]:
     """Every number the data plots."""
     if isinstance(data, TableData):
         at = data.columns.index("value")
-        return [float(row[at]) for row in data.rows if row[at] is not None]  # type: ignore[arg-type]
+        return [float(row[at]) for row in data.rows if row[at] is not None]
     if isinstance(data, SankeyData):
         return [link.value for link in data.links]
     if isinstance(data, TreeData):
@@ -224,7 +223,7 @@ def test_every_source_and_form_has_a_case() -> None:
     assert {(c.source, c.form) for c in GALLERY_CASES} == {
         (source_of(variant), form)
         for variant in CHART_VARIANTS
-        for form in variant.FORMS  # type: ignore[attr-defined]
+        for form in variant.FORMS
     }
 
 

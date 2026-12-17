@@ -181,56 +181,6 @@
         }
       }
     },
-    "/api/batches": {
-      "get": {
-        "summary": "List Batches",
-        "operationId": "list_batches_api_batches_get",
-        "parameters": [
-          {
-            "name": "schedule_id",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "integer"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Schedule Id"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/BatchRow"
-                  },
-                  "title": "Response List Batches Api Batches Get"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/api/batches/{batch}/branches": {
       "get": {
         "summary": "Batch Branches",
@@ -400,6 +350,273 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/settings/connections": {
+      "get": {
+        "summary": "Get Connections",
+        "operationId": "get_connections_api_settings_connections_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Connections"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/batches": {
+      "get": {
+        "summary": "List Batches",
+        "operationId": "list_batches_api_batches_get",
+        "parameters": [
+          {
+            "name": "schedule_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Schedule Id"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 500,
+              "minimum": 1,
+              "default": 100,
+              "title": "Limit"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/BatchSummary"
+                  },
+                  "title": "Response List Batches Api Batches Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/batches/{batch}": {
+      "get": {
+        "summary": "Get Batch",
+        "operationId": "get_batch_api_batches__batch__get",
+        "parameters": [
+          {
+            "name": "batch",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Batch"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BatchDetail"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/batches/{batch}/trials": {
+      "get": {
+        "summary": "Batch Trials",
+        "operationId": "batch_trials_api_batches__batch__trials_get",
+        "parameters": [
+          {
+            "name": "batch",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Batch"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/TrialView"
+                  },
+                  "title": "Response Batch Trials Api Batches  Batch  Trials Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/batches/{batch}/compare": {
+      "get": {
+        "summary": "Compare Batches",
+        "operationId": "compare_batches_api_batches__batch__compare_get",
+        "parameters": [
+          {
+            "name": "batch",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Batch"
+            }
+          },
+          {
+            "name": "against",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Against"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BatchChange"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/cases/{key}": {
+      "get": {
+        "summary": "Get Case",
+        "operationId": "get_case_api_cases__key__get",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Key"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CaseView"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/overview": {
+      "get": {
+        "summary": "Get Overview",
+        "operationId": "get_overview_api_overview_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Overview"
                 }
               }
             }
@@ -1459,6 +1676,62 @@
   },
   "components": {
     "schemas": {
+      "AASplit": {
+        "properties": {
+          "rate_a": {
+            "type": "number",
+            "title": "Rate A"
+          },
+          "rate_b": {
+            "type": "number",
+            "title": "Rate B"
+          },
+          "n_a": {
+            "type": "integer",
+            "title": "N A"
+          },
+          "n_b": {
+            "type": "integer",
+            "title": "N B"
+          },
+          "diff": {
+            "type": "number",
+            "title": "Diff"
+          },
+          "interval": {
+            "anyOf": [
+              {
+                "prefixItems": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "number"
+                  }
+                ],
+                "type": "array",
+                "maxItems": 2,
+                "minItems": 2
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Interval"
+          }
+        },
+        "type": "object",
+        "required": [
+          "rate_a",
+          "rate_b",
+          "n_a",
+          "n_b",
+          "diff",
+          "interval"
+        ],
+        "title": "AASplit",
+        "description": "Pass rate per half of an A/A batch; `diff` is A minus B."
+      },
       "ApiFailure": {
         "properties": {
           "at": {
@@ -1545,6 +1818,251 @@
         ],
         "title": "BatchBranches",
         "description": "The branch tree of one persona's trial in a batch."
+      },
+      "BatchChange": {
+        "properties": {
+          "base": {
+            "type": "string",
+            "title": "Base"
+          },
+          "head": {
+            "type": "string",
+            "title": "Head"
+          },
+          "tiers": {
+            "items": {
+              "$ref": "#/components/schemas/TierDelta"
+            },
+            "type": "array",
+            "title": "Tiers"
+          },
+          "flips": {
+            "items": {
+              "$ref": "#/components/schemas/Flip"
+            },
+            "type": "array",
+            "title": "Flips"
+          }
+        },
+        "type": "object",
+        "required": [
+          "base",
+          "head",
+          "tiers",
+          "flips"
+        ],
+        "title": "BatchChange"
+      },
+      "BatchDetail": {
+        "properties": {
+          "batch": {
+            "type": "string",
+            "title": "Batch"
+          },
+          "schedule_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Schedule Id"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "queued",
+              "running",
+              "finished",
+              "failed",
+              "cancelled",
+              "skipped"
+            ],
+            "title": "State"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "exit_code": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Exit Code"
+          },
+          "stderr_tail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stderr Tail"
+          },
+          "aa": {
+            "type": "boolean",
+            "title": "Aa"
+          },
+          "queued_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Queued At"
+          },
+          "started_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Started At"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "manifest": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BatchManifest"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "trigger": {
+            "type": "string",
+            "enum": [
+              "schedule",
+              "manual"
+            ],
+            "title": "Trigger"
+          },
+          "schedule_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Schedule Name"
+          },
+          "app_commit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "App Commit"
+          },
+          "models": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "object",
+            "title": "Models"
+          },
+          "numbers": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BatchNumbers"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "change": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ChangeSummary"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "progress": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Progress"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "flips": {
+            "items": {
+              "$ref": "#/components/schemas/Flip"
+            },
+            "type": "array",
+            "title": "Flips"
+          }
+        },
+        "type": "object",
+        "required": [
+          "batch",
+          "schedule_id",
+          "state",
+          "reason",
+          "exit_code",
+          "stderr_tail",
+          "aa",
+          "queued_at",
+          "started_at",
+          "finished_at",
+          "manifest",
+          "trigger",
+          "schedule_name",
+          "app_commit",
+          "models",
+          "numbers",
+          "change",
+          "progress",
+          "flips"
+        ],
+        "title": "BatchDetail"
       },
       "BatchManifest": {
         "properties": {
@@ -1706,6 +2224,17 @@
               }
             ]
           },
+          "planned_trials": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Planned Trials"
+          },
           "gate_k": {
             "anyOf": [
               {
@@ -1736,6 +2265,41 @@
         ],
         "title": "BatchManifest",
         "description": "What a batch ran, against which build, with which models."
+      },
+      "BatchNumbers": {
+        "properties": {
+          "tiers": {
+            "items": {
+              "$ref": "#/components/schemas/TierNumbers"
+            },
+            "type": "array",
+            "title": "Tiers"
+          },
+          "gate": {
+            "$ref": "#/components/schemas/GateResult"
+          },
+          "aa": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AASplit"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "spend": {
+            "$ref": "#/components/schemas/Spend"
+          }
+        },
+        "type": "object",
+        "required": [
+          "tiers",
+          "gate",
+          "aa",
+          "spend"
+        ],
+        "title": "BatchNumbers"
       },
       "BatchRow": {
         "properties": {
@@ -1860,6 +2424,264 @@
         "title": "BatchRow",
         "description": "One batch with the console's state columns and its manifest."
       },
+      "BatchSummary": {
+        "properties": {
+          "batch": {
+            "type": "string",
+            "title": "Batch"
+          },
+          "schedule_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Schedule Id"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "queued",
+              "running",
+              "finished",
+              "failed",
+              "cancelled",
+              "skipped"
+            ],
+            "title": "State"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "exit_code": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Exit Code"
+          },
+          "stderr_tail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stderr Tail"
+          },
+          "aa": {
+            "type": "boolean",
+            "title": "Aa"
+          },
+          "queued_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Queued At"
+          },
+          "started_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Started At"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "manifest": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BatchManifest"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "trigger": {
+            "type": "string",
+            "enum": [
+              "schedule",
+              "manual"
+            ],
+            "title": "Trigger"
+          },
+          "schedule_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Schedule Name"
+          },
+          "app_commit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "App Commit"
+          },
+          "models": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "object",
+            "title": "Models"
+          },
+          "numbers": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BatchNumbers"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "change": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ChangeSummary"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "progress": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Progress"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "batch",
+          "schedule_id",
+          "state",
+          "reason",
+          "exit_code",
+          "stderr_tail",
+          "aa",
+          "queued_at",
+          "started_at",
+          "finished_at",
+          "manifest",
+          "trigger",
+          "schedule_name",
+          "app_commit",
+          "models",
+          "numbers",
+          "change",
+          "progress"
+        ],
+        "title": "BatchSummary"
+      },
+      "BranchAnswer": {
+        "properties": {
+          "value": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Value"
+          },
+          "id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Id"
+          },
+          "expect": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Expect"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "value"
+        ],
+        "title": "BranchAnswer",
+        "description": "One user answer a branch tries at its point."
+      },
+      "BranchStep": {
+        "properties": {
+          "point": {
+            "type": "string",
+            "title": "Point"
+          },
+          "answer": {
+            "$ref": "#/components/schemas/BranchAnswer"
+          }
+        },
+        "type": "object",
+        "required": [
+          "point",
+          "answer"
+        ],
+        "title": "BranchStep",
+        "description": "One answer taken at one point on a path."
+      },
       "BranchView": {
         "properties": {
           "point": {
@@ -1961,6 +2783,228 @@
         ],
         "title": "BranchView",
         "description": "One node of a persona's branch tree; a leaf carries its row's result."
+      },
+      "CacheStats": {
+        "properties": {
+          "input_tokens": {
+            "type": "integer",
+            "title": "Input Tokens"
+          },
+          "cache_read_tokens": {
+            "type": "integer",
+            "title": "Cache Read Tokens"
+          },
+          "cache_hit_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cache Hit Rate"
+          },
+          "cost_per_turn": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cost Per Turn"
+          }
+        },
+        "type": "object",
+        "required": [
+          "input_tokens",
+          "cache_read_tokens",
+          "cache_hit_rate",
+          "cost_per_turn"
+        ],
+        "title": "CacheStats"
+      },
+      "CaseBatch": {
+        "properties": {
+          "batch": {
+            "type": "string",
+            "title": "Batch"
+          },
+          "recorded_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Recorded At"
+          },
+          "passed": {
+            "type": "integer",
+            "title": "Passed"
+          },
+          "counted": {
+            "type": "integer",
+            "title": "Counted"
+          },
+          "trials": {
+            "items": {
+              "$ref": "#/components/schemas/TrialRow"
+            },
+            "type": "array",
+            "title": "Trials"
+          }
+        },
+        "type": "object",
+        "required": [
+          "batch",
+          "recorded_at",
+          "passed",
+          "counted"
+        ],
+        "title": "CaseBatch"
+      },
+      "CaseTree": {
+        "properties": {
+          "batch": {
+            "type": "string",
+            "title": "Batch"
+          },
+          "trees": {
+            "items": {
+              "$ref": "#/components/schemas/BatchBranches"
+            },
+            "type": "array",
+            "title": "Trees"
+          }
+        },
+        "type": "object",
+        "required": [
+          "batch",
+          "trees"
+        ],
+        "title": "CaseTree"
+      },
+      "CaseView": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "title": "Key"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kind"
+          },
+          "tier": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tier"
+          },
+          "opener": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Opener"
+          },
+          "expect": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Expect"
+          },
+          "must_not": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Must Not"
+          },
+          "history": {
+            "items": {
+              "$ref": "#/components/schemas/CaseBatch"
+            },
+            "type": "array",
+            "title": "History"
+          },
+          "tree": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CaseTree"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "key",
+          "name",
+          "kind",
+          "tier",
+          "opener",
+          "history",
+          "tree"
+        ],
+        "title": "CaseView"
+      },
+      "ChangeSummary": {
+        "properties": {
+          "against": {
+            "type": "string",
+            "title": "Against"
+          },
+          "tiers": {
+            "items": {
+              "$ref": "#/components/schemas/TierDelta"
+            },
+            "type": "array",
+            "title": "Tiers"
+          },
+          "recovered": {
+            "type": "integer",
+            "title": "Recovered"
+          },
+          "now_failing": {
+            "type": "integer",
+            "title": "Now Failing"
+          }
+        },
+        "type": "object",
+        "required": [
+          "against",
+          "tiers",
+          "recovered",
+          "now_failing"
+        ],
+        "title": "ChangeSummary"
       },
       "ClientEnvironment": {
         "properties": {
@@ -2085,6 +3129,307 @@
         ],
         "title": "ComposeRequest",
         "description": "One message to post as the acting user."
+      },
+      "Connections": {
+        "properties": {
+          "app_url": {
+            "type": "string",
+            "title": "App Url"
+          },
+          "app_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "App Version"
+          },
+          "admin": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Admin"
+          },
+          "app_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "App Error"
+          },
+          "telemetry": {
+            "items": {
+              "$ref": "#/components/schemas/SourceTelemetry"
+            },
+            "type": "array",
+            "title": "Telemetry"
+          },
+          "sim_key_set": {
+            "type": "boolean",
+            "title": "Sim Key Set"
+          },
+          "judge_key_set": {
+            "type": "boolean",
+            "title": "Judge Key Set"
+          },
+          "receiver_token_set": {
+            "type": "boolean",
+            "title": "Receiver Token Set"
+          },
+          "untrusted_senders_week": {
+            "type": "integer",
+            "title": "Untrusted Senders Week"
+          }
+        },
+        "type": "object",
+        "required": [
+          "app_url",
+          "telemetry",
+          "sim_key_set",
+          "judge_key_set",
+          "receiver_token_set",
+          "untrusted_senders_week"
+        ],
+        "title": "Connections",
+        "description": "`app_version` and `admin` are None when the app could not answer, with\nthe reason in `app_error`."
+      },
+      "CostParts": {
+        "properties": {
+          "assistant": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Assistant"
+          },
+          "sim": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sim"
+          },
+          "judge": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Judge"
+          },
+          "core_hours": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Core Hours"
+          },
+          "unpriced": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Unpriced"
+          }
+        },
+        "type": "object",
+        "title": "CostParts",
+        "description": "An interview's cost by source; None where the source had no price."
+      },
+      "Expect": {
+        "properties": {
+          "stage": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "scoping",
+                  "bundle",
+                  "run",
+                  "results"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stage"
+          },
+          "report": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Report"
+          },
+          "charts": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Charts"
+          },
+          "max_charts": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Charts"
+          },
+          "bundle_verdict": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "pass",
+                  "fail"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bundle Verdict"
+          },
+          "run_submitted": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Run Submitted"
+          },
+          "hidden_asked": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hidden Asked"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "Expect",
+        "description": "The checkable outcomes of one interview, read back through the app's API.\n\nA case passes when every expectation set here holds; an unset field\nexpects nothing. `stage` is the lowest stage the interview must reach."
+      },
+      "ExpectationResult": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "expected": {
+            "type": "string",
+            "title": "Expected"
+          },
+          "observed": {
+            "type": "string",
+            "title": "Observed"
+          },
+          "result": {
+            "type": "string",
+            "enum": [
+              "pass",
+              "fail",
+              "skipped",
+              "unknown"
+            ],
+            "title": "Result"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "expected",
+          "observed",
+          "result"
+        ],
+        "title": "ExpectationResult",
+        "description": "One graded expectation. `name` is stable (`stage`, `report`, `charts`,\n`max_charts`, `bundle_verdict`, `run_submitted`, `hidden_asked`, `must_not`)."
+      },
+      "ExpectationView": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "expected": {
+            "type": "string",
+            "title": "Expected"
+          },
+          "observed": {
+            "type": "string",
+            "title": "Observed"
+          },
+          "result": {
+            "type": "string",
+            "title": "Result"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "expected",
+          "observed",
+          "result",
+          "reason"
+        ],
+        "title": "ExpectationView"
       },
       "FeedbackContext": {
         "properties": {
@@ -2211,16 +3556,16 @@
             "title": "Seen",
             "default": false
           },
+          "has_spans": {
+            "type": "boolean",
+            "title": "Has Spans",
+            "default": false
+          },
           "context": {
             "$ref": "#/components/schemas/FeedbackContext"
           },
           "diagnostics": {
             "$ref": "#/components/schemas/FeedbackDiagnostics"
-          },
-          "has_spans": {
-            "type": "boolean",
-            "title": "Has Spans",
-            "default": false
           },
           "image_urls": {
             "items": {
@@ -2242,7 +3587,7 @@
           "diagnostics"
         ],
         "title": "FeedbackDetail",
-        "description": "A full report; `has_spans` says whether the session link resolves."
+        "description": "A full report."
       },
       "FeedbackDiagnostics": {
         "properties": {
@@ -2358,6 +3703,11 @@
             "type": "boolean",
             "title": "Seen",
             "default": false
+          },
+          "has_spans": {
+            "type": "boolean",
+            "title": "Has Spans",
+            "default": false
           }
         },
         "type": "object",
@@ -2372,6 +3722,110 @@
         "title": "FeedbackRow",
         "description": "A report as the inbox list shows it."
       },
+      "Flip": {
+        "properties": {
+          "case_name": {
+            "type": "string",
+            "title": "Case Name"
+          },
+          "tier": {
+            "type": "string",
+            "title": "Tier"
+          },
+          "change": {
+            "type": "string",
+            "enum": [
+              "recovered",
+              "now_failing"
+            ],
+            "title": "Change"
+          },
+          "before_passed": {
+            "type": "integer",
+            "title": "Before Passed"
+          },
+          "before_counted": {
+            "type": "integer",
+            "title": "Before Counted"
+          },
+          "after_passed": {
+            "type": "integer",
+            "title": "After Passed"
+          },
+          "after_counted": {
+            "type": "integer",
+            "title": "After Counted"
+          }
+        },
+        "type": "object",
+        "required": [
+          "case_name",
+          "tier",
+          "change",
+          "before_passed",
+          "before_counted",
+          "after_passed",
+          "after_counted"
+        ],
+        "title": "Flip"
+      },
+      "GateResult": {
+        "properties": {
+          "inert": {
+            "type": "boolean",
+            "title": "Inert"
+          },
+          "k": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "K"
+          },
+          "threshold": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Threshold"
+          },
+          "passing": {
+            "type": "integer",
+            "title": "Passing",
+            "default": 0
+          },
+          "cases": {
+            "type": "integer",
+            "title": "Cases",
+            "default": 0
+          },
+          "short": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Short"
+          },
+          "failed": {
+            "type": "boolean",
+            "title": "Failed",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "inert"
+        ],
+        "title": "GateResult"
+      },
       "HTTPValidationError": {
         "properties": {
           "detail": {
@@ -2384,6 +3838,70 @@
         },
         "type": "object",
         "title": "HTTPValidationError"
+      },
+      "LastAA": {
+        "properties": {
+          "batch": {
+            "type": "string",
+            "title": "Batch"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "rate_a": {
+            "type": "number",
+            "title": "Rate A"
+          },
+          "rate_b": {
+            "type": "number",
+            "title": "Rate B"
+          },
+          "diff": {
+            "type": "number",
+            "title": "Diff"
+          },
+          "interval": {
+            "anyOf": [
+              {
+                "prefixItems": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "number"
+                  }
+                ],
+                "type": "array",
+                "maxItems": 2,
+                "minItems": 2
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Interval"
+          }
+        },
+        "type": "object",
+        "required": [
+          "batch",
+          "finished_at",
+          "rate_a",
+          "rate_b",
+          "diff",
+          "interval"
+        ],
+        "title": "LastAA",
+        "description": "The newest finished A/A batch's split, shown beside the gate."
       },
       "MapLayer": {
         "properties": {
@@ -2553,6 +4071,55 @@
         "title": "NewSessionRequest",
         "description": "A console-initiated session, forwarded to the app almost verbatim."
       },
+      "Overview": {
+        "properties": {
+          "tiers": {
+            "items": {
+              "$ref": "#/components/schemas/TierLatest"
+            },
+            "type": "array",
+            "title": "Tiers"
+          },
+          "active": {
+            "items": {
+              "$ref": "#/components/schemas/BatchSummary"
+            },
+            "type": "array",
+            "title": "Active"
+          },
+          "new_reports": {
+            "type": "integer",
+            "title": "New Reports"
+          },
+          "unlabelled_reviews": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unlabelled Reviews"
+          },
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/SourceHealth"
+            },
+            "type": "array",
+            "title": "Sources"
+          }
+        },
+        "type": "object",
+        "required": [
+          "tiers",
+          "active",
+          "new_reports",
+          "unlabelled_reviews",
+          "sources"
+        ],
+        "title": "Overview"
+      },
       "Persona": {
         "properties": {
           "key": {
@@ -2622,6 +4189,31 @@
         ],
         "title": "Persona",
         "description": "One packaged persona, as offered to the console's act-as-user UI."
+      },
+      "Progress": {
+        "properties": {
+          "recorded": {
+            "type": "integer",
+            "title": "Recorded"
+          },
+          "planned": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Planned"
+          }
+        },
+        "type": "object",
+        "required": [
+          "recorded",
+          "planned"
+        ],
+        "title": "Progress"
       },
       "PromptDiff": {
         "properties": {
@@ -3134,6 +4726,44 @@
             "type": "integer",
             "title": "Output Tokens"
           },
+          "cache_read_tokens": {
+            "type": "integer",
+            "title": "Cache Read Tokens",
+            "default": 0
+          },
+          "cache_hit_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cache Hit Rate"
+          },
+          "cost_eur": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cost Eur"
+          },
+          "cost_per_turn": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cost Per Turn"
+          },
           "last_span_at": {
             "anyOf": [
               {
@@ -3373,11 +5003,21 @@
             },
             "type": "object",
             "title": "Price Roles"
+          },
+          "last_aa": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LastAA"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "type": "object",
         "title": "SettingsOut",
-        "description": "`Settings` as the console reads it, with the roles each priced model plays."
+        "description": "`Settings` as the console reads it, with the roles each priced model plays\nand the last A/A result."
       },
       "SimReplyRequest": {
         "properties": {
@@ -3392,6 +5032,53 @@
         ],
         "title": "SimReplyRequest",
         "description": "Which persona should draft the next user reply."
+      },
+      "SourceHealth": {
+        "properties": {
+          "source": {
+            "type": "string",
+            "title": "Source"
+          },
+          "last_span_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Last Span At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "source",
+          "last_span_at"
+        ],
+        "title": "SourceHealth"
+      },
+      "SourceTelemetry": {
+        "properties": {
+          "source": {
+            "type": "string",
+            "title": "Source"
+          },
+          "level": {
+            "type": "string",
+            "enum": [
+              "content",
+              "metadata"
+            ],
+            "title": "Level"
+          },
+          "last_seen": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Last Seen"
+          }
+        },
+        "type": "object",
+        "required": [
+          "source",
+          "level",
+          "last_seen"
+        ],
+        "title": "SourceTelemetry"
       },
       "SpanDetail": {
         "properties": {
@@ -3722,6 +5409,55 @@
         "title": "SpanNode",
         "description": "One span in a trace's tree, nested by `parent_span_id`."
       },
+      "Spend": {
+        "properties": {
+          "tokens": {
+            "$ref": "#/components/schemas/TokenTotals"
+          },
+          "sim_tokens": {
+            "$ref": "#/components/schemas/TokenTotals"
+          },
+          "judge_tokens": {
+            "$ref": "#/components/schemas/TokenTotals"
+          },
+          "cost_eur": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cost Eur"
+          },
+          "unpriced": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Unpriced"
+          },
+          "turns": {
+            "type": "integer",
+            "title": "Turns"
+          },
+          "cache": {
+            "$ref": "#/components/schemas/CacheStats"
+          }
+        },
+        "type": "object",
+        "required": [
+          "tokens",
+          "sim_tokens",
+          "judge_tokens",
+          "cost_eur",
+          "unpriced",
+          "turns",
+          "cache"
+        ],
+        "title": "Spend"
+      },
       "StudySnapshot": {
         "properties": {
           "stage": {
@@ -3758,6 +5494,454 @@
         ],
         "title": "StudySnapshot",
         "description": "The session's `StudyView` at one stage, boiled down to what a reader needs."
+      },
+      "TierDelta": {
+        "properties": {
+          "tier": {
+            "type": "string",
+            "title": "Tier"
+          },
+          "before": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Before"
+          },
+          "after": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "After"
+          },
+          "diff": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Diff"
+          }
+        },
+        "type": "object",
+        "required": [
+          "tier",
+          "before",
+          "after",
+          "diff"
+        ],
+        "title": "TierDelta"
+      },
+      "TierLatest": {
+        "properties": {
+          "tier": {
+            "type": "string",
+            "title": "Tier"
+          },
+          "batch": {
+            "$ref": "#/components/schemas/BatchSummary"
+          }
+        },
+        "type": "object",
+        "required": [
+          "tier",
+          "batch"
+        ],
+        "title": "TierLatest"
+      },
+      "TierNumbers": {
+        "properties": {
+          "tier": {
+            "type": "string",
+            "title": "Tier"
+          },
+          "trials": {
+            "type": "integer",
+            "title": "Trials"
+          },
+          "counted": {
+            "type": "integer",
+            "title": "Counted"
+          },
+          "passed": {
+            "type": "integer",
+            "title": "Passed"
+          },
+          "pass_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pass Rate"
+          },
+          "interval": {
+            "anyOf": [
+              {
+                "prefixItems": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "number"
+                  }
+                ],
+                "type": "array",
+                "maxItems": 2,
+                "minItems": 2
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Interval"
+          },
+          "pass_k": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pass K"
+          },
+          "pass_k_cases": {
+            "type": "integer",
+            "title": "Pass K Cases"
+          },
+          "uncounted": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "Uncounted"
+          }
+        },
+        "type": "object",
+        "required": [
+          "tier",
+          "trials",
+          "counted",
+          "passed",
+          "pass_rate",
+          "interval",
+          "pass_k",
+          "pass_k_cases",
+          "uncounted"
+        ],
+        "title": "TierNumbers"
+      },
+      "TokenTotals": {
+        "properties": {
+          "input": {
+            "type": "integer",
+            "title": "Input",
+            "default": 0
+          },
+          "output": {
+            "type": "integer",
+            "title": "Output",
+            "default": 0
+          },
+          "cache_read": {
+            "type": "integer",
+            "title": "Cache Read",
+            "default": 0
+          },
+          "cache_write": {
+            "type": "integer",
+            "title": "Cache Write",
+            "default": 0
+          }
+        },
+        "type": "object",
+        "title": "TokenTotals",
+        "description": "Token usage for one turn, or a running batch total.\n\n`input` already includes the `cache_read` and `cache_write` tokens (the\npydantic-ai and app span convention); pricing and caps rely on it."
+      },
+      "TrialRow": {
+        "properties": {
+          "batch": {
+            "type": "string",
+            "title": "Batch"
+          },
+          "interview": {
+            "type": "string",
+            "title": "Interview"
+          },
+          "case_name": {
+            "type": "string",
+            "title": "Case Name"
+          },
+          "kind": {
+            "type": "string",
+            "title": "Kind"
+          },
+          "tier": {
+            "type": "string",
+            "title": "Tier"
+          },
+          "trial_index": {
+            "type": "integer",
+            "title": "Trial Index"
+          },
+          "trial_id": {
+            "type": "string",
+            "title": "Trial Id"
+          },
+          "trial_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trial Key"
+          },
+          "origin_batch": {
+            "type": "string",
+            "title": "Origin Batch"
+          },
+          "recorded_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Recorded At"
+          },
+          "branch_path": {
+            "items": {
+              "$ref": "#/components/schemas/BranchStep"
+            },
+            "type": "array",
+            "title": "Branch Path"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "passed": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Passed"
+          },
+          "turns_used": {
+            "type": "integer",
+            "title": "Turns Used",
+            "default": 0
+          },
+          "expectations": {
+            "items": {
+              "$ref": "#/components/schemas/ExpectationResult"
+            },
+            "type": "array",
+            "title": "Expectations"
+          },
+          "reused": {
+            "type": "boolean",
+            "title": "Reused",
+            "default": false
+          },
+          "cost_eur": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cost Eur"
+          },
+          "tokens": {
+            "$ref": "#/components/schemas/TokenTotals"
+          },
+          "sim_tokens": {
+            "$ref": "#/components/schemas/TokenTotals"
+          },
+          "judge_tokens": {
+            "$ref": "#/components/schemas/TokenTotals"
+          },
+          "cost_parts": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CostParts"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "judges": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Judges"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "session_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Session Id"
+          },
+          "project_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "batch",
+          "interview",
+          "case_name",
+          "kind",
+          "tier",
+          "trial_index",
+          "trial_id",
+          "trial_key",
+          "origin_batch",
+          "recorded_at",
+          "status",
+          "passed"
+        ],
+        "title": "TrialRow",
+        "description": "One interview of a batch with the trial and outcome it points at.\n\nA reused interview carries the original trial's results and `reused=True`;\nits `interview` is its own name in this batch and `origin_batch` the batch\nthe trial was run in."
+      },
+      "TrialView": {
+        "properties": {
+          "interview": {
+            "type": "string",
+            "title": "Interview"
+          },
+          "case_name": {
+            "type": "string",
+            "title": "Case Name"
+          },
+          "kind": {
+            "type": "string",
+            "title": "Kind"
+          },
+          "tier": {
+            "type": "string",
+            "title": "Tier"
+          },
+          "trial_index": {
+            "type": "integer",
+            "title": "Trial Index"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "passed": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Passed"
+          },
+          "reused": {
+            "type": "boolean",
+            "title": "Reused"
+          },
+          "session_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Session Id"
+          },
+          "expectations": {
+            "items": {
+              "$ref": "#/components/schemas/ExpectationView"
+            },
+            "type": "array",
+            "title": "Expectations"
+          },
+          "turns": {
+            "type": "integer",
+            "title": "Turns"
+          },
+          "cost_eur": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cost Eur"
+          }
+        },
+        "type": "object",
+        "required": [
+          "interview",
+          "case_name",
+          "kind",
+          "tier",
+          "trial_index",
+          "status",
+          "passed",
+          "reused",
+          "session_id",
+          "expectations",
+          "turns",
+          "cost_eur"
+        ],
+        "title": "TrialView"
       },
       "Turn": {
         "properties": {

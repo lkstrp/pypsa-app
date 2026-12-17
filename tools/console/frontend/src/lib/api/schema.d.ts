@@ -57,23 +57,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/batches": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** List Batches */
-        get: operations["list_batches_api_batches_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/batches/{batch}/branches": {
         parameters: {
             query?: never;
@@ -139,6 +122,125 @@ export interface paths {
         get: operations["get_settings_api_settings_get"];
         /** Put Settings */
         put: operations["put_settings_api_settings_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/settings/connections": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Connections */
+        get: operations["get_connections_api_settings_connections_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/batches": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Batches */
+        get: operations["list_batches_api_batches_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/batches/{batch}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Batch */
+        get: operations["get_batch_api_batches__batch__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/batches/{batch}/trials": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Batch Trials */
+        get: operations["batch_trials_api_batches__batch__trials_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/batches/{batch}/compare": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Compare Batches */
+        get: operations["compare_batches_api_batches__batch__compare_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cases/{key}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Case */
+        get: operations["get_case_api_cases__key__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/overview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Overview */
+        get: operations["get_overview_api_overview_get"];
+        put?: never;
         post?: never;
         delete?: never;
         options?: never;
@@ -527,6 +629,27 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /**
+         * AASplit
+         * @description Pass rate per half of an A/A batch; `diff` is A minus B.
+         */
+        AASplit: {
+            /** Rate A */
+            rate_a: number;
+            /** Rate B */
+            rate_b: number;
+            /** N A */
+            n_a: number;
+            /** N B */
+            n_b: number;
+            /** Diff */
+            diff: number;
+            /** Interval */
+            interval: [
+                number,
+                number
+            ] | null;
+        };
         /** ApiFailure */
         ApiFailure: {
             /** At */
@@ -560,6 +683,65 @@ export interface components {
             /** Trial Index */
             trial_index: number;
             tree: components["schemas"]["BranchView"];
+        };
+        /** BatchChange */
+        BatchChange: {
+            /** Base */
+            base: string;
+            /** Head */
+            head: string;
+            /** Tiers */
+            tiers: components["schemas"]["TierDelta"][];
+            /** Flips */
+            flips: components["schemas"]["Flip"][];
+        };
+        /** BatchDetail */
+        BatchDetail: {
+            /** Batch */
+            batch: string;
+            /** Schedule Id */
+            schedule_id: number | null;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "queued" | "running" | "finished" | "failed" | "cancelled" | "skipped";
+            /** Reason */
+            reason: string | null;
+            /** Exit Code */
+            exit_code: number | null;
+            /** Stderr Tail */
+            stderr_tail: string | null;
+            /** Aa */
+            aa: boolean;
+            /** Queued At */
+            queued_at: string | null;
+            /**
+             * Started At
+             * Format: date-time
+             */
+            started_at: string;
+            /** Finished At */
+            finished_at: string | null;
+            manifest: components["schemas"]["BatchManifest"] | null;
+            /**
+             * Trigger
+             * @enum {string}
+             */
+            trigger: "schedule" | "manual";
+            /** Schedule Name */
+            schedule_name: string | null;
+            /** App Commit */
+            app_commit: string | null;
+            /** Models */
+            models: {
+                [key: string]: string | null;
+            };
+            numbers: components["schemas"]["BatchNumbers"] | null;
+            change: components["schemas"]["ChangeSummary"] | null;
+            progress: components["schemas"]["Progress"] | null;
+            /** Flips */
+            flips: components["schemas"]["Flip"][];
         };
         /**
          * BatchManifest
@@ -622,10 +804,20 @@ export interface components {
                 [key: string]: components["schemas"]["ModelPrice"];
             };
             commit_drift?: components["schemas"]["CommitDrift"] | null;
+            /** Planned Trials */
+            planned_trials?: number | null;
             /** Gate K */
             gate_k?: number | null;
             /** Gate Threshold */
             gate_threshold?: number | null;
+        };
+        /** BatchNumbers */
+        BatchNumbers: {
+            /** Tiers */
+            tiers: components["schemas"]["TierNumbers"][];
+            gate: components["schemas"]["GateResult"];
+            aa: components["schemas"]["AASplit"] | null;
+            spend: components["schemas"]["Spend"];
         };
         /**
          * BatchRow
@@ -660,6 +852,72 @@ export interface components {
             finished_at: string | null;
             manifest: components["schemas"]["BatchManifest"] | null;
         };
+        /** BatchSummary */
+        BatchSummary: {
+            /** Batch */
+            batch: string;
+            /** Schedule Id */
+            schedule_id: number | null;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "queued" | "running" | "finished" | "failed" | "cancelled" | "skipped";
+            /** Reason */
+            reason: string | null;
+            /** Exit Code */
+            exit_code: number | null;
+            /** Stderr Tail */
+            stderr_tail: string | null;
+            /** Aa */
+            aa: boolean;
+            /** Queued At */
+            queued_at: string | null;
+            /**
+             * Started At
+             * Format: date-time
+             */
+            started_at: string;
+            /** Finished At */
+            finished_at: string | null;
+            manifest: components["schemas"]["BatchManifest"] | null;
+            /**
+             * Trigger
+             * @enum {string}
+             */
+            trigger: "schedule" | "manual";
+            /** Schedule Name */
+            schedule_name: string | null;
+            /** App Commit */
+            app_commit: string | null;
+            /** Models */
+            models: {
+                [key: string]: string | null;
+            };
+            numbers: components["schemas"]["BatchNumbers"] | null;
+            change: components["schemas"]["ChangeSummary"] | null;
+            progress: components["schemas"]["Progress"] | null;
+        };
+        /**
+         * BranchAnswer
+         * @description One user answer a branch tries at its point.
+         */
+        BranchAnswer: {
+            /** Value */
+            value: string;
+            /** Id */
+            id?: string | null;
+            expect?: components["schemas"]["Expect"] | null;
+        };
+        /**
+         * BranchStep
+         * @description One answer taken at one point on a path.
+         */
+        BranchStep: {
+            /** Point */
+            point: string;
+            answer: components["schemas"]["BranchAnswer"];
+        };
         /**
          * BranchView
          * @description One node of a persona's branch tree; a leaf carries its row's result.
@@ -688,6 +946,73 @@ export interface components {
             session_id?: string | null;
             /** Children */
             children?: components["schemas"]["BranchView"][];
+        };
+        /** CacheStats */
+        CacheStats: {
+            /** Input Tokens */
+            input_tokens: number;
+            /** Cache Read Tokens */
+            cache_read_tokens: number;
+            /** Cache Hit Rate */
+            cache_hit_rate: number | null;
+            /** Cost Per Turn */
+            cost_per_turn: number | null;
+        };
+        /** CaseBatch */
+        CaseBatch: {
+            /** Batch */
+            batch: string;
+            /**
+             * Recorded At
+             * Format: date-time
+             */
+            recorded_at: string;
+            /** Passed */
+            passed: number;
+            /** Counted */
+            counted: number;
+            /** Trials */
+            trials?: components["schemas"]["TrialRow"][];
+        };
+        /** CaseTree */
+        CaseTree: {
+            /** Batch */
+            batch: string;
+            /** Trees */
+            trees: components["schemas"]["BatchBranches"][];
+        };
+        /** CaseView */
+        CaseView: {
+            /** Key */
+            key: string;
+            /** Name */
+            name: string | null;
+            /** Kind */
+            kind: string | null;
+            /** Tier */
+            tier: string | null;
+            /** Opener */
+            opener: string | null;
+            /** Expect */
+            expect?: {
+                [key: string]: unknown;
+            };
+            /** Must Not */
+            must_not?: string[];
+            /** History */
+            history: components["schemas"]["CaseBatch"][];
+            tree: components["schemas"]["CaseTree"] | null;
+        };
+        /** ChangeSummary */
+        ChangeSummary: {
+            /** Against */
+            against: string;
+            /** Tiers */
+            tiers: components["schemas"]["TierDelta"][];
+            /** Recovered */
+            recovered: number;
+            /** Now Failing */
+            now_failing: number;
         };
         /**
          * ClientEnvironment
@@ -737,6 +1062,101 @@ export interface components {
             content: string;
         };
         /**
+         * Connections
+         * @description `app_version` and `admin` are None when the app could not answer, with
+         *     the reason in `app_error`.
+         */
+        Connections: {
+            /** App Url */
+            app_url: string;
+            /** App Version */
+            app_version?: string | null;
+            /** Admin */
+            admin?: boolean | null;
+            /** App Error */
+            app_error?: string | null;
+            /** Telemetry */
+            telemetry: components["schemas"]["SourceTelemetry"][];
+            /** Sim Key Set */
+            sim_key_set: boolean;
+            /** Judge Key Set */
+            judge_key_set: boolean;
+            /** Receiver Token Set */
+            receiver_token_set: boolean;
+            /** Untrusted Senders Week */
+            untrusted_senders_week: number;
+        };
+        /**
+         * CostParts
+         * @description An interview's cost by source; None where the source had no price.
+         */
+        CostParts: {
+            /** Assistant */
+            assistant?: number | null;
+            /** Sim */
+            sim?: number | null;
+            /** Judge */
+            judge?: number | null;
+            /** Core Hours */
+            core_hours?: number | null;
+            /** Unpriced */
+            unpriced?: string[];
+        };
+        /**
+         * Expect
+         * @description The checkable outcomes of one interview, read back through the app's API.
+         *
+         *     A case passes when every expectation set here holds; an unset field
+         *     expects nothing. `stage` is the lowest stage the interview must reach.
+         */
+        Expect: {
+            /** Stage */
+            stage?: ("scoping" | "bundle" | "run" | "results") | null;
+            /** Report */
+            report?: boolean | null;
+            /** Charts */
+            charts?: string[];
+            /** Max Charts */
+            max_charts?: number | null;
+            /** Bundle Verdict */
+            bundle_verdict?: ("pass" | "fail") | null;
+            /** Run Submitted */
+            run_submitted?: boolean | null;
+            /** Hidden Asked */
+            hidden_asked?: number | null;
+        };
+        /**
+         * ExpectationResult
+         * @description One graded expectation. `name` is stable (`stage`, `report`, `charts`,
+         *     `max_charts`, `bundle_verdict`, `run_submitted`, `hidden_asked`, `must_not`).
+         */
+        ExpectationResult: {
+            /** Name */
+            name: string;
+            /** Expected */
+            expected: string;
+            /** Observed */
+            observed: string;
+            /**
+             * Result
+             * @enum {string}
+             */
+            result: "pass" | "fail" | "skipped" | "unknown";
+        };
+        /** ExpectationView */
+        ExpectationView: {
+            /** Name */
+            name: string;
+            /** Expected */
+            expected: string;
+            /** Observed */
+            observed: string;
+            /** Result */
+            result: string;
+            /** Reason */
+            reason: string | null;
+        };
+        /**
          * FeedbackContext
          * @description Where a report came from, as the app's client states it.
          */
@@ -761,7 +1181,7 @@ export interface components {
         };
         /**
          * FeedbackDetail
-         * @description A full report; `has_spans` says whether the session link resolves.
+         * @description A full report.
          */
         FeedbackDetail: {
             /** Id */
@@ -793,13 +1213,13 @@ export interface components {
              * @default false
              */
             seen: boolean;
-            context: components["schemas"]["FeedbackContext"];
-            diagnostics: components["schemas"]["FeedbackDiagnostics"];
             /**
              * Has Spans
              * @default false
              */
             has_spans: boolean;
+            context: components["schemas"]["FeedbackContext"];
+            diagnostics: components["schemas"]["FeedbackDiagnostics"];
             /** Image Urls */
             image_urls?: string[];
         };
@@ -851,11 +1271,83 @@ export interface components {
              * @default false
              */
             seen: boolean;
+            /**
+             * Has Spans
+             * @default false
+             */
+            has_spans: boolean;
+        };
+        /** Flip */
+        Flip: {
+            /** Case Name */
+            case_name: string;
+            /** Tier */
+            tier: string;
+            /**
+             * Change
+             * @enum {string}
+             */
+            change: "recovered" | "now_failing";
+            /** Before Passed */
+            before_passed: number;
+            /** Before Counted */
+            before_counted: number;
+            /** After Passed */
+            after_passed: number;
+            /** After Counted */
+            after_counted: number;
+        };
+        /** GateResult */
+        GateResult: {
+            /** Inert */
+            inert: boolean;
+            /** K */
+            k?: number | null;
+            /** Threshold */
+            threshold?: number | null;
+            /**
+             * Passing
+             * @default 0
+             */
+            passing: number;
+            /**
+             * Cases
+             * @default 0
+             */
+            cases: number;
+            /** Short */
+            short?: string[];
+            /**
+             * Failed
+             * @default false
+             */
+            failed: boolean;
         };
         /** HTTPValidationError */
         HTTPValidationError: {
             /** Detail */
             detail?: components["schemas"]["ValidationError"][];
+        };
+        /**
+         * LastAA
+         * @description The newest finished A/A batch's split, shown beside the gate.
+         */
+        LastAA: {
+            /** Batch */
+            batch: string;
+            /** Finished At */
+            finished_at: string | null;
+            /** Rate A */
+            rate_a: number;
+            /** Rate B */
+            rate_b: number;
+            /** Diff */
+            diff: number;
+            /** Interval */
+            interval: [
+                number,
+                number
+            ] | null;
         };
         /** MapLayer */
         MapLayer: {
@@ -916,6 +1408,19 @@ export interface components {
             /** Instructions */
             instructions?: string | null;
         };
+        /** Overview */
+        Overview: {
+            /** Tiers */
+            tiers: components["schemas"]["TierLatest"][];
+            /** Active */
+            active: components["schemas"]["BatchSummary"][];
+            /** New Reports */
+            new_reports: number;
+            /** Unlabelled Reviews */
+            unlabelled_reviews: number | null;
+            /** Sources */
+            sources: components["schemas"]["SourceHealth"][];
+        };
         /**
          * Persona
          * @description One packaged persona, as offered to the console's act-as-user UI.
@@ -937,6 +1442,13 @@ export interface components {
             opener: string;
             /** Has Followup */
             has_followup: boolean;
+        };
+        /** Progress */
+        Progress: {
+            /** Recorded */
+            recorded: number;
+            /** Planned */
+            planned: number | null;
         };
         /**
          * PromptDiff
@@ -1125,6 +1637,17 @@ export interface components {
             input_tokens: number;
             /** Output Tokens */
             output_tokens: number;
+            /**
+             * Cache Read Tokens
+             * @default 0
+             */
+            cache_read_tokens: number;
+            /** Cache Hit Rate */
+            cache_hit_rate?: number | null;
+            /** Cost Eur */
+            cost_eur?: number | null;
+            /** Cost Per Turn */
+            cost_per_turn?: number | null;
             /** Last Span At */
             last_span_at: string | null;
             /** Last Activity */
@@ -1170,7 +1693,8 @@ export interface components {
         };
         /**
          * SettingsOut
-         * @description `Settings` as the console reads it, with the roles each priced model plays.
+         * @description `Settings` as the console reads it, with the roles each priced model plays
+         *     and the last A/A result.
          */
         SettingsOut: {
             /** K */
@@ -1187,6 +1711,7 @@ export interface components {
             price_roles?: {
                 [key: string]: string[];
             };
+            last_aa?: components["schemas"]["LastAA"] | null;
         };
         /**
          * SimReplyRequest
@@ -1195,6 +1720,31 @@ export interface components {
         SimReplyRequest: {
             /** Persona */
             persona: string;
+        };
+        /** SourceHealth */
+        SourceHealth: {
+            /** Source */
+            source: string;
+            /**
+             * Last Span At
+             * Format: date-time
+             */
+            last_span_at: string;
+        };
+        /** SourceTelemetry */
+        SourceTelemetry: {
+            /** Source */
+            source: string;
+            /**
+             * Level
+             * @enum {string}
+             */
+            level: "content" | "metadata";
+            /**
+             * Last Seen
+             * Format: date-time
+             */
+            last_seen: string;
         };
         /**
          * SpanDetail
@@ -1284,6 +1834,19 @@ export interface components {
             /** Children */
             children: components["schemas"]["SpanNode"][];
         };
+        /** Spend */
+        Spend: {
+            tokens: components["schemas"]["TokenTotals"];
+            sim_tokens: components["schemas"]["TokenTotals"];
+            judge_tokens: components["schemas"]["TokenTotals"];
+            /** Cost Eur */
+            cost_eur: number | null;
+            /** Unpriced */
+            unpriced: string[];
+            /** Turns */
+            turns: number;
+            cache: components["schemas"]["CacheStats"];
+        };
         /**
          * StudySnapshot
          * @description The session's `StudyView` at one stage, boiled down to what a reader needs.
@@ -1300,6 +1863,172 @@ export interface components {
              * @default false
              */
             review_current: boolean;
+        };
+        /** TierDelta */
+        TierDelta: {
+            /** Tier */
+            tier: string;
+            /** Before */
+            before: number | null;
+            /** After */
+            after: number | null;
+            /** Diff */
+            diff: number | null;
+        };
+        /** TierLatest */
+        TierLatest: {
+            /** Tier */
+            tier: string;
+            batch: components["schemas"]["BatchSummary"];
+        };
+        /** TierNumbers */
+        TierNumbers: {
+            /** Tier */
+            tier: string;
+            /** Trials */
+            trials: number;
+            /** Counted */
+            counted: number;
+            /** Passed */
+            passed: number;
+            /** Pass Rate */
+            pass_rate: number | null;
+            /** Interval */
+            interval: [
+                number,
+                number
+            ] | null;
+            /** Pass K */
+            pass_k: number | null;
+            /** Pass K Cases */
+            pass_k_cases: number;
+            /** Uncounted */
+            uncounted: {
+                [key: string]: number;
+            };
+        };
+        /**
+         * TokenTotals
+         * @description Token usage for one turn, or a running batch total.
+         *
+         *     `input` already includes the `cache_read` and `cache_write` tokens (the
+         *     pydantic-ai and app span convention); pricing and caps rely on it.
+         */
+        TokenTotals: {
+            /**
+             * Input
+             * @default 0
+             */
+            input: number;
+            /**
+             * Output
+             * @default 0
+             */
+            output: number;
+            /**
+             * Cache Read
+             * @default 0
+             */
+            cache_read: number;
+            /**
+             * Cache Write
+             * @default 0
+             */
+            cache_write: number;
+        };
+        /**
+         * TrialRow
+         * @description One interview of a batch with the trial and outcome it points at.
+         *
+         *     A reused interview carries the original trial's results and `reused=True`;
+         *     its `interview` is its own name in this batch and `origin_batch` the batch
+         *     the trial was run in.
+         */
+        TrialRow: {
+            /** Batch */
+            batch: string;
+            /** Interview */
+            interview: string;
+            /** Case Name */
+            case_name: string;
+            /** Kind */
+            kind: string;
+            /** Tier */
+            tier: string;
+            /** Trial Index */
+            trial_index: number;
+            /** Trial Id */
+            trial_id: string;
+            /** Trial Key */
+            trial_key: string | null;
+            /** Origin Batch */
+            origin_batch: string;
+            /**
+             * Recorded At
+             * Format: date-time
+             */
+            recorded_at: string;
+            /** Branch Path */
+            branch_path?: components["schemas"]["BranchStep"][];
+            /** Status */
+            status: string;
+            /** Passed */
+            passed: boolean | null;
+            /**
+             * Turns Used
+             * @default 0
+             */
+            turns_used: number;
+            /** Expectations */
+            expectations?: components["schemas"]["ExpectationResult"][];
+            /**
+             * Reused
+             * @default false
+             */
+            reused: boolean;
+            /** Cost Eur */
+            cost_eur?: number | null;
+            tokens?: components["schemas"]["TokenTotals"];
+            sim_tokens?: components["schemas"]["TokenTotals"];
+            judge_tokens?: components["schemas"]["TokenTotals"];
+            cost_parts?: components["schemas"]["CostParts"] | null;
+            /** Judges */
+            judges?: {
+                [key: string]: unknown;
+            };
+            /** Error */
+            error?: string | null;
+            /** Session Id */
+            session_id?: string | null;
+            /** Project Id */
+            project_id?: string | null;
+        };
+        /** TrialView */
+        TrialView: {
+            /** Interview */
+            interview: string;
+            /** Case Name */
+            case_name: string;
+            /** Kind */
+            kind: string;
+            /** Tier */
+            tier: string;
+            /** Trial Index */
+            trial_index: number;
+            /** Status */
+            status: string;
+            /** Passed */
+            passed: boolean | null;
+            /** Reused */
+            reused: boolean;
+            /** Session Id */
+            session_id: string | null;
+            /** Expectations */
+            expectations: components["schemas"]["ExpectationView"][];
+            /** Turns */
+            turns: number;
+            /** Cost Eur */
+            cost_eur: number | null;
         };
         /**
          * Turn
@@ -1576,37 +2305,6 @@ export interface operations {
             };
         };
     };
-    list_batches_api_batches_get: {
-        parameters: {
-            query?: {
-                schedule_id?: number | null;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["BatchRow"][];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
     batch_branches_api_batches__batch__branches_get: {
         parameters: {
             query?: never;
@@ -1749,6 +2447,204 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_connections_api_settings_connections_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Connections"];
+                };
+            };
+        };
+    };
+    list_batches_api_batches_get: {
+        parameters: {
+            query?: {
+                schedule_id?: number | null;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BatchSummary"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_batch_api_batches__batch__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                batch: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BatchDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    batch_trials_api_batches__batch__trials_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                batch: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TrialView"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    compare_batches_api_batches__batch__compare_get: {
+        parameters: {
+            query: {
+                against: string;
+            };
+            header?: never;
+            path: {
+                batch: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BatchChange"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_case_api_cases__key__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CaseView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_overview_api_overview_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Overview"];
                 };
             };
         };

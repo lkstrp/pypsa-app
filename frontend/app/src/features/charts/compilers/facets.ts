@@ -14,7 +14,7 @@ import {
 } from "./axes"
 import { barLayout, barPanel } from "./bar"
 import { durationPanel } from "./duration-curve"
-import { axisScale, type AxisScale } from "../format"
+import { axisScale, type AxisScale } from "@/lib/chart-style"
 import { scaleLabel, wrapLabel } from "./labels"
 import { houseLegend } from "./legend"
 import { linePanel } from "./line"
@@ -39,7 +39,7 @@ import type {
   TablePayload,
 } from "./types"
 
-export const FACET_FORMS = [
+const FACET_FORMS = [
   "bar",
   "stacked_bar",
   "stacked",
@@ -57,13 +57,13 @@ const BAR_FORMS: readonly FacetForm[] = ["bar", "stacked_bar", "stacked", "delta
 /** Forms whose value axis must include zero. */
 const ZERO_FORMS: readonly FacetForm[] = ["bar", "stacked_bar", "stacked", "delta", "area"]
 
-export const TITLE_PX = 24
+const TITLE_PX = 24
 /** The second line of a panel title that is too long for its column, in px. */
 const TITLE_LINE_PX = 14
-export const UNIT_PX = 20
-export const PANEL_PX = 200
-export const GAP_PX = 12
-export const CELL_PX = TITLE_PX + UNIT_PX + PANEL_PX + GAP_PX
+const UNIT_PX = 20
+const PANEL_PX = 200
+const GAP_PX = 12
+const CELL_PX = TITLE_PX + UNIT_PX + PANEL_PX + GAP_PX
 const MARGIN_PX = 8
 /** Grid width left empty to the right of each panel, in percent of the chart. */
 const RIGHT_PCT = 3

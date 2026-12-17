@@ -1,8 +1,8 @@
 /** Reference lines on the cartesian table forms, as dashed labelled mark lines. */
 import { mix } from "@/lib/registry/colour"
 import type { ChartTheme } from "@/lib/registry/chart-tokens"
-import type { ChartPalette } from "../palette"
-import { formatQuantity } from "../format"
+import type { ChartPalette } from "@/lib/chart-style"
+import { formatQuantity } from "@/lib/chart-style"
 import { seriesDimension, type Encoding } from "./series"
 import { FONT, INK, textStyle } from "./theme"
 import type { CartesianSeries, ReferenceLine } from "./types"

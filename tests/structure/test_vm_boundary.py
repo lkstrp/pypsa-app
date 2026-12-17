@@ -1,8 +1,8 @@
 """The microVM package rule, checked with `ast` over the source tree.
 
-Only four `src/runner/vm/` modules name the SDK's handle types, one module
+Only four `src/runner/_vm/` modules name the SDK's handle types, one module
 fakes the SDK, and the seven pre-package modules stay deleted. That only
-`src/runner/vm/` imports `microsandbox` is the import-linter contract
+`src/runner/_vm/` imports `microsandbox` is the import-linter contract
 `only-runner-vm-imports-microsandbox`.
 """
 
@@ -15,7 +15,7 @@ from tests.structure.walker import SRC_ROOT as SRC
 from tests.structure.walker import TESTS_ROOT as TESTS
 from tests.structure.walker import parse, py_files, where
 
-VM_DIR = SRC / "runner" / "vm"
+VM_DIR = SRC / "runner" / "_vm"
 
 SDK_TYPES = frozenset({"Sandbox", "SandboxHandle", "ExecHandle", "Image"})
 SDK_TYPE_MODULES = frozenset(

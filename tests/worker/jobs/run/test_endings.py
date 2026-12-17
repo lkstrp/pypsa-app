@@ -23,11 +23,11 @@ from pypsa_app.backend.services.runs.status import (
     REASON_PROCESS_DIED,
     REASON_SUBMIT_FAILED,
 )
-from pypsa_app.worker.jobs import run as run_job
-from pypsa_app.worker.jobs.run import (
-    MonitorResult,
+from pypsa_app.worker.jobs._stopping import WorkerStopping
+from pypsa_app.worker.jobs.run import _outcome as run_job
+from pypsa_app.worker.jobs.run._monitor import MonitorResult
+from pypsa_app.worker.jobs.run._outcome import (
     PreparationError,
-    WorkerStopping,
     _BackendUnreachableError,
     _CancelledBeforeCreateError,
     _Ending,
@@ -35,7 +35,7 @@ from pypsa_app.worker.jobs.run import (
     _Phase,
     _SettledElsewhereError,
 )
-from runner.models import JobStatusResponse
+from runner._models import JobStatusResponse
 
 SETTLE = _Ending.SETTLE
 SKIP_RELEASED = _Ending.SKIP_RELEASED

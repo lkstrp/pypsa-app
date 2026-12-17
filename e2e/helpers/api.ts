@@ -136,3 +136,68 @@ export async function followFileRedirect(
   if (!location) throw new Error(`redirect of ${filePath} has no location header`)
   return location
 }
+
+const JSON_HEADERS = { Accept: "application/json", "Content-Type": "application/json" }
+
+/**
+ * Submit a run of the fixture workflow on the app's `local` backend and return its id.
+ * The project needs its workflow first (`cloneFixtureWorkflow`).
+ */
+export async function submitFixtureRun(
+  request: APIRequestContext,
+  projectId: string,
+  configfile = "config/config.yaml",
+): Promise<string> {
+  // The app registers its own `local` backend whatever compose/backends.yaml declares.
+  const backendsRes = await request.get("/api/v1/runs/backends")
+  expect(backendsRes.ok(), await backendsRes.text()).toBeTruthy()
+  const backends = (await backendsRes.json()) as { id: string; name: string }[]
+  const localBackend = backends.find((b) => b.name === "local")
+  expect(
+    localBackend,
+    `no 'local' backend among ${backends.map((b) => b.name).join(", ")}`,
+  ).toBeTruthy()
+
+  const runRes = await request.post("/api/v1/runs/", {
+    headers: JSON_HEADERS,
+    data: { project_id: projectId, configfile, backend_id: localBackend!.id },
+  })
+  expect(runRes.ok(), await runRes.text()).toBeTruthy()
+  const runId = (await runRes.json()).id as string
+  expect(runId).toBeTruthy()
+  return runId
+}
+
+const TERMINAL_RUN_STATUSES = ["COMPLETED", "FAILED", "CANCELLED", "CRASHED"]
+
+/**
+ * Poll a run until it reaches a terminal status and return that status. The default budget
+ * covers the conda solve of a cold stack, since the fixture workflow ships no pixi.lock.
+ */
+export async function waitForRunSettled(
+  request: APIRequestContext,
+  runId: string,
+  timeoutMs = 10 * 60_000,
+): Promise<string> {
+  let status = ""
+  let httpError = ""
+  await expect
+    .poll(
+      async () => {
+        const res = await request.get(`/api/v1/runs/${runId}`, {
+          headers: { Accept: "application/json" },
+        })
+        if (!res.ok()) {
+          // Stop polling at once, the assertion below reports the response.
+          httpError = `GET /api/v1/runs/${runId} returned ${res.status()}: ${await res.text()}`
+          return true
+        }
+        status = (await res.json()).status as string
+        return TERMINAL_RUN_STATUSES.includes(status)
+      },
+      { timeout: timeoutMs, intervals: [2_000] },
+    )
+    .toBe(true)
+  expect(httpError, httpError).toBe("")
+  return status
+}

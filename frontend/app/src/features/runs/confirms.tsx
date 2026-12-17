@@ -1,6 +1,6 @@
 import { ConfirmDialog } from "@/components/ConfirmDialog"
 import { useCancelRun, useDeleteRun } from "@/lib/api/queries"
-import type { DialogRequest } from "@/stores/dialogs"
+import type { DialogRequest } from "@/lib/stores/dialogs"
 
 type CancelRequest = Extract<DialogRequest, { kind: "cancel-run" }>
 type DeleteRequest = Extract<DialogRequest, { kind: "delete-run" }>

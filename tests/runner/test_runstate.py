@@ -7,8 +7,8 @@ import inspect
 
 import pytest
 
-from runner import runstate
-from runner.runstate import (
+from runner import _runstate as runstate
+from runner._runstate import (
     HEARTBEAT_STALE,
     REASON_NEVER_STARTED,
     REASON_UNREADABLE_EXIT,
@@ -132,4 +132,4 @@ def test_does_not_import_the_transport() -> None:
         if isinstance(node, ast.Import)
         for alias in node.names
     }
-    assert not any(name and name.startswith("runner.transport") for name in imported)
+    assert not any(name and name.startswith("runner._transport") for name in imported)

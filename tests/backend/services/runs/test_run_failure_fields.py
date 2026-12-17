@@ -17,7 +17,7 @@ import pytest
 from pypsa_app.backend.models import Project, Run, RunJobCauseClass, RunStatus
 from pypsa_app.backend.services.runs.job_logs import TAIL_BYTES, enrich_failed_jobs
 from pypsa_app.backend.services.runs.record import apply_events
-from runner.events import JobError, RunEvent, Sacct, Section
+from runner._events import JobError, RunEvent, Sacct, Section
 from tests.support import evidence
 from tests.support.events import TS, job_info, job_started
 
@@ -97,7 +97,7 @@ async def _stored(db: Session, case: Case) -> tuple[object, ...]:
     backend = _Files(case.files)
     for batch in case.batches:
         applied = apply_events(db, run, batch)
-        await enrich_failed_jobs(backend, WORKDIR, applied.failures)  # type: ignore[arg-type]
+        await enrich_failed_jobs(backend, WORKDIR, applied.failures)
         db.commit()
     db.expire_all()
     (job,) = db.get(Run, run.id).jobs

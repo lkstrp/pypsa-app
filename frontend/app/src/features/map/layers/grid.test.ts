@@ -1,24 +1,22 @@
 import { describe, expect, expectTypeOf, it } from "vitest"
 import type { z } from "zod"
-import type { MapPayload } from "@/features/charts"
-import { valueScale } from "@/features/charts/compilers/maps"
-import type { PayloadOf } from "@/features/charts/compilers/types"
-import { compileOptions } from "@/features/charts/compilers/test-fixtures"
+import type { MapPayload } from "@/lib/geo-core"
+import { chartPalette, geoScale, type GridPayload } from "@/lib/chart-style"
 import { parseColor } from "@/lib/registry/colour"
 import type { Schemas } from "@/lib/api/types"
 import { gridType, gridQuery } from "./grid"
-import { payloadOf, payloadOfKind } from "@/features/charts/compilers/map-payloads"
+import { payloadOf, payloadOfKind } from "@/test/fixtures/charts/map-payloads"
 
-const paletteFor = (payload: MapPayload) => compileOptions(payload, false).palette
+const paletteFor = (payload: MapPayload) => chartPalette(payload, false)
 const ctx = { isDark: false, time: null, selection: [], viewBounds: null, frames: [] }
 
-function grid(edit?: (p: PayloadOf<"grid">) => PayloadOf<"grid">) {
+function grid(edit?: (p: GridPayload) => GridPayload) {
   const base = payloadOfKind("grid.cells", "grid")
   const payload = edit ? edit(base) : base
   return { payload, layer: build(payload) }
 }
 
-function build(payload: PayloadOf<"grid">) {
+function build(payload: GridPayload) {
   return gridType.build(payload, gridType.params.parse({ query: payload.definition.query }), ctx)
 }
 
@@ -39,11 +37,9 @@ describe("grid layer", () => {
       bounds: layer.bounds,
       alpha: 0.8,
     })
-    const scale = valueScale({
+    const scale = geoScale({
       values: payload.data.values.flat().filter((v): v is number => v !== null),
       unit: payload.unit,
-      theme: paletteFor(payload).theme,
-      dimension: 2,
     })
     const topLeft = payload.data.values[5]![0]!
     expect(pixel(raster!, 0, 0)).toEqual([...parseColor(scale.colorOf(topLeft)!)!, 255])
@@ -149,35 +145,6 @@ describe("classed grid layer", () => {
   })
 })
 
-describe("Scale.colorOf", () => {
-  const theme = paletteFor(payloadOf("grid.cells")).theme
-  it("matches the continuous ends and clamps", () => {
-    const scale = valueScale({ values: [0, 10], unit: null, theme })
-    expect(scale.colorOf(-5)).toBe(scale.colorOf(0))
-    expect(scale.colorOf(99)).toBe(scale.colorOf(10))
-    expect(scale.colorOf(0)).not.toBe(scale.colorOf(10))
-    expect(scale.legend).toMatchObject({ kind: "ramp", low: 0, high: 10 })
-    expect(valueScale({ values: [3], unit: null, theme }).colorOf(3)).toMatch(/^#/)
-  })
-  it("gives no colour outside a set range", () => {
-    const scale = valueScale({ values: [0, 10], unit: null, theme, range: [2, 8] })
-    expect(scale.colorOf(1)).toBeNull()
-    expect(scale.colorOf(9)).toBeNull()
-    expect(scale.colorOf(2)).toMatch(/^#/)
-    expect(scale.colorOf(8)).toMatch(/^#/)
-  })
-  it("picks the band holding the value", () => {
-    const scale = valueScale({ values: [0, 10], unit: null, theme, bands: [0, 5, 10] })
-    if (scale.legend!.kind !== "bands") throw new Error("expected bands")
-    const [below, first, second, above] = scale.legend!.pieces.map((p) => p.color)
-    expect(scale.colorOf(-1)).toBe(below)
-    expect(scale.colorOf(2)).toBe(first)
-    expect(scale.colorOf(5)).toBe(first)
-    expect(scale.colorOf(5.1)).toBe(second)
-    expect(scale.colorOf(11)).toBe(above)
-  })
-})
-
 describe("grid layer type", () => {
   it("mirrors the backend query type both ways", () => {
     expectTypeOf<z.output<typeof gridQuery>>().toExtend<Schemas["GridQuery"]>()
@@ -211,7 +178,7 @@ describe("grid layer type", () => {
 
   it("refuses a payload of another kind", () => {
     // Deliberately the wrong kind: build must refuse it.
-    const other = payloadOf("geometry.choropleth") as PayloadOf<"grid">
+    const other = payloadOf("geometry.choropleth") as GridPayload
     expect(() => gridType.build(other, gridType.params.parse({}), ctx)).toThrow(
       /grid layer got a geometry payload/,
     )

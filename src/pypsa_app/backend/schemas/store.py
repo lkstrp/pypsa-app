@@ -7,6 +7,8 @@ from typing import Annotated, Literal, Self
 from pydantic import BaseModel, Field, StringConstraints, model_validator
 
 Digest = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
+# The PostgreSQL INTEGER maximum of StoreSnapshot.version.
+MAX_VERSION = 2**31 - 1
 
 
 class StoreFile(BaseModel):
@@ -116,8 +118,8 @@ class SnapshotPublish(BaseModel):
     merges by path ownership, 0 meaning from nothing.
     """
 
-    version: int | None = Field(None, ge=1)
-    base_version: int | None = Field(None, ge=0)
+    version: int | None = Field(None, ge=1, le=MAX_VERSION)
+    base_version: int | None = Field(None, ge=0, le=MAX_VERSION)
     bundle_hash: Digest | None = None
     refs_digest: Digest | None = None
     origin_url: str | None = None

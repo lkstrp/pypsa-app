@@ -11,7 +11,7 @@ import uuid
 from collections.abc import Collection, Sequence
 from datetime import timedelta
 from enum import IntEnum
-from typing import NamedTuple
+from typing import TYPE_CHECKING, Any, NamedTuple, cast
 
 from sqlalchemy import Select, and_, case, delete, exists, or_, select, update
 from sqlalchemy.exc import IntegrityError
@@ -21,6 +21,9 @@ from pypsa_app.backend.database import begin_write, db_now, for_update_skip_lock
 from pypsa_app.backend.jobs.nudge import PENDING_KEY
 from pypsa_app.backend.models import Job
 from pypsa_app.backend.settings import JobKind
+
+if TYPE_CHECKING:
+    from sqlalchemy.engine import CursorResult
 
 LEASE: dict[JobKind, timedelta] = {
     "turn": timedelta(seconds=30),
@@ -136,7 +139,7 @@ def reclaim(
         .execution_options(synchronize_session=False)
     )
     db.commit()
-    return bool(result.rowcount)  # type: ignore[attr-defined]
+    return bool(cast("CursorResult[Any]", result).rowcount)
 
 
 def release(
@@ -163,7 +166,7 @@ def release(
         .execution_options(synchronize_session=False)
     )
     db.commit()
-    return int(result.rowcount)  # type: ignore[attr-defined]
+    return int(cast("CursorResult[Any]", result).rowcount)
 
 
 def _step_aside(
@@ -196,7 +199,7 @@ def _step_aside(
         .execution_options(synchronize_session=False)
     )
     db.commit()
-    return bool(result.rowcount)  # type: ignore[attr-defined]
+    return bool(cast("CursorResult[Any]", result).rowcount)
 
 
 def fail(db: Session, job_id: uuid.UUID, claimed_by: uuid.UUID) -> bool:
@@ -219,7 +222,7 @@ def mark_done(db: Session, kind: JobKind, ref_id: uuid.UUID) -> bool:
         .values(done_at=db_now())
         .execution_options(synchronize_session=False)
     )
-    return bool(result.rowcount)  # type: ignore[attr-defined]
+    return bool(cast("CursorResult[Any]", result).rowcount)
 
 
 def request_cancel(
@@ -254,7 +257,7 @@ def prune(db: Session, older_than: timedelta = JOB_RETENTION) -> int:
         .where(Job.done_at < cutoff)
         .execution_options(synchronize_session=False)
     )
-    return int(result.rowcount)  # type: ignore[attr-defined]
+    return int(cast("CursorResult[Any]", result).rowcount)
 
 
 def _next_job(

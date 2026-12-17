@@ -33,7 +33,7 @@ from pypsa_app.backend.workdir.uploads import (
     partial_upload_path,
     stage_upload,
 )
-from runner.plugin.pypsa_app_snapshot.walk import save_state
+from runner.plugin.pypsa_app_snapshot._walk import save_state
 from runner.sitetier import tier_root
 from tests.support.git import mark_checkout
 from tests.support.networks import (

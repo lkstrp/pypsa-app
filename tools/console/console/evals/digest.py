@@ -29,6 +29,7 @@ _HEADER = "| case | tier | trials | passes | failed expectations | reused |"
 _RULE = "|---|---|---|---|---|---|"
 _COUNTS_ONLY = 2
 _NOT_FAILED = ("pass", "skipped")
+_UNCOUNTED = ("sim-error", "infra", "budget")
 
 
 def pins_of(manifest: BatchManifest) -> Pins:
@@ -86,11 +87,63 @@ def _pct(value: float) -> str:
 _counted = counted
 
 
-def _by_case(rows: list[TrialRow]) -> dict[str, list[TrialRow]]:
+def by_case(rows: list[TrialRow]) -> dict[str, list[TrialRow]]:
     cases: dict[str, list[TrialRow]] = {}
     for row in rows:
         cases.setdefault(row.case_name, []).append(row)
     return cases
+
+
+class TierNumbers(BaseModel):
+    tier: str
+    trials: int
+    counted: int
+    passed: int
+    pass_rate: float | None
+    interval: tuple[float, float] | None
+    pass_k: float | None
+    pass_k_cases: int
+    uncounted: dict[str, int]
+
+
+def tier_numbers(tier: str, rows: list[TrialRow], seed: int) -> TierNumbers:
+    """The counted rate with its bootstrap interval, pass^k and the uncounted
+    trials by status. `budget` covers every other uncounted row."""
+    outcomes = {
+        name: [bool(r.passed) for r in group if counted(r)]
+        for name, group in by_case(rows).items()
+    }
+    groups = [[float(o) for o in group] for group in outcomes.values() if group]
+    n_counted = sum(len(group) for group in groups)
+    passed = sum(sum(group) for group in outcomes.values())
+    repeated = [group for group in outcomes.values() if len(group) > 1]
+    uncounted = dict.fromkeys(_UNCOUNTED, 0)
+    for row in rows:
+        if counted(row):
+            continue
+        key = row.status if row.status in ("sim-error", "infra") else "budget"
+        uncounted[key] += 1
+    return TierNumbers(
+        tier=tier,
+        trials=len(rows),
+        counted=n_counted,
+        passed=int(passed),
+        pass_rate=passed / n_counted if n_counted else None,
+        interval=interval(groups, _rate, seed),
+        pass_k=(sum(all(g) for g in repeated) / len(repeated) if repeated else None),
+        pass_k_cases=len(repeated),
+        uncounted=uncounted,
+    )
+
+
+def unpriced(manifest: BatchManifest, rows: list[TrialRow]) -> list[str]:
+    """The resources without a price: the console's missing sim and judge rates
+    and what the app reported across the batch's rows, reused ones included."""
+    names = set(unpriced_local(pins_of(manifest), manifest.prices))
+    for row in rows:
+        if row.cost_parts is not None:
+            names.update(row.cost_parts.unpriced)
+    return sorted(names)
 
 
 def _walk(node: BranchNode, ids: tuple[str, ...] = ()) -> list[tuple[str, BranchNode]]:
@@ -132,7 +185,7 @@ def _branch_block(
 ) -> list[str]:
     """The `branches:` lines of one tier. `detail` 0 lists every leaf, 1 only
     the leaves that did not pass, 2 only the per-persona counts."""
-    cases = _by_case(rows)
+    cases = by_case(rows)
     keys = sorted({key for key, _, _ in trees})
     lines: list[str] = []
     for key in keys:
@@ -181,37 +234,33 @@ def _tier_section(
     trees: Sequence[tuple[str, int, BranchNode]] = (),
     detail: int = 0,
 ) -> list[str]:
-    counted = [row for row in rows if _counted(row)]
+    numbers = tier_numbers(tier, rows, seed)
     cases = {
         name: [bool(r.passed) for r in group if _counted(r)]
-        for name, group in _by_case(rows).items()
+        for name, group in by_case(rows).items()
     }
-    groups: list[list[float]] = [
-        [float(o) for o in outcomes] for outcomes in cases.values() if outcomes
-    ]
-    passes = [row for row in counted if row.passed]
+    passes = [row for row in rows if _counted(row) and row.passed]
     lines = [f"## {tier}", ""]
-    if counted:
-        rate = len(passes) / len(counted)
-        ivl = interval(groups, _rate, seed)
+    if numbers.pass_rate is not None:
+        ivl = numbers.interval
         span = f" [{_pct(ivl[0])}-{_pct(ivl[1])}]" if ivl else ""
         lines.append(
-            f"pass rate: {_pct(rate)}{span} ({len(passes)}/{len(counted)} counted)"
+            f"pass rate: {_pct(numbers.pass_rate)}{span} "
+            f"({numbers.passed}/{numbers.counted} counted)"
         )
     else:
         lines.append("pass rate: n/a (0 counted)")
-    lines.append(f"sim-error: {sum(r.status == 'sim-error' for r in rows)}")
-    lines.append(f"infra: {sum(r.status == 'infra' for r in rows)}")
+    lines.append(f"sim-error: {numbers.uncounted['sim-error']}")
+    lines.append(f"infra: {numbers.uncounted['infra']}")
     costs = [r.cost_eur for r in passes if r.cost_eur is not None]
     cost = f"{sum(costs) / len(passes):.2f} EUR" if costs and passes else "n/a"
     lines.append(f"cost per pass: {cost}")
-    repeated = {name: o for name, o in cases.items() if len(o) > 1}
-    if repeated:
-        full = sum(all(o) for o in repeated.values())
+    if numbers.pass_k is not None:
         lines.append(
-            f"pass^k: {_pct(full / len(repeated))} of {len(repeated)} cases "
+            f"pass^k: {_pct(numbers.pass_k)} of {numbers.pass_k_cases} cases "
             "with more than one trial"
         )
+        repeated = {name: o for name, o in cases.items() if len(o) > 1}
         lines += [
             f"- {name}: pass^{len(o)} {'yes' if all(o) else 'no'}"
             for name, o in sorted(repeated.items())
@@ -235,7 +284,7 @@ class AASplit(BaseModel):
 
 def _halves(rows: list[TrialRow]) -> list[tuple[list[bool], list[bool]]]:
     cases: dict[str, tuple[list[bool], list[bool]]] = {}
-    for name, group in _by_case(rows).items():
+    for name, group in by_case(rows).items():
         a = [bool(r.passed) for r in group if _counted(r) and r.trial_index % 2 == 1]
         b = [bool(r.passed) for r in group if _counted(r) and r.trial_index % 2 == 0]
         if a or b:
@@ -345,7 +394,7 @@ def _failed_names(rows: list[TrialRow]) -> list[str]:
 
 def _case_lines(rows: list[TrialRow], *, names: bool, passing: bool) -> list[str]:
     lines = []
-    for case, group in sorted(_by_case(rows).items()):
+    for case, group in sorted(by_case(rows).items()):
         counted = [r for r in group if _counted(r)]
         passes = sum(bool(r.passed) for r in counted)
         if not passing and counted and passes == len(counted):
@@ -369,16 +418,6 @@ def _render(head: list[str], table: list[str], cut: int = 0) -> str:
     return "\n".join(lines) + "\n"
 
 
-def _unpriced(manifest: BatchManifest, rows: list[TrialRow]) -> list[str]:
-    """The resources without a price: the console's missing sim and judge rates
-    and what the app reported across the batch's rows, reused ones included."""
-    names = set(unpriced_local(pins_of(manifest), manifest.prices))
-    for row in rows:
-        if row.cost_parts is not None:
-            names.update(row.cost_parts.unpriced)
-    return sorted(names)
-
-
 def build(
     manifest: BatchManifest,
     rows: list[TrialRow],
@@ -397,7 +436,7 @@ def build(
             "",
             "pins: " + " ".join(f"{n}={v}" for n, v in _pins(manifest)),
             f"trials: {len(rows)}",
-            "unpriced: " + (", ".join(_unpriced(manifest, rows)) or "none"),
+            "unpriced: " + (", ".join(unpriced(manifest, rows)) or "none"),
             _gate_line(gate),
         ]
         if manifest.commit_drift is not None:

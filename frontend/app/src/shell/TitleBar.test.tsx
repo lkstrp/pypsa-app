@@ -2,7 +2,7 @@
 import { screen } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { beforeEach, describe, expect, it } from "vitest"
-import { useDialogStore } from "@/stores/dialogs"
+import { useDialogStore } from "@/lib/stores/dialogs"
 import { listPanes, refKey } from "@/workspace/layout/model"
 import { refOf, useLayoutStore } from "@/workspace"
 import { resetLayoutStore } from "@/workspace/layout/test-support"

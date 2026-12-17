@@ -1,7 +1,7 @@
 /**
  * A seam test for the Sessions page over the query harness. Rows render from
  * routed SessionRows, the batch filter re-requests with `?batch=`, and the
- * New session dialog posts project/model/instructions and navigates to the
+ * Start session dialog posts project/model/instructions and navigates to the
  * new session with the opener in router state.
  */
 import { Route, Routes, useLocation, useParams } from "react-router"
@@ -111,7 +111,7 @@ describe("SessionsPage", () => {
     renderPage()
     await screen.findByText(/no sessions yet/i)
 
-    await user.click(screen.getByRole("button", { name: /new session/i }))
+    await user.click(screen.getByRole("button", { name: /start session/i }))
 
     await user.click(screen.getByRole("combobox", { name: "Project" }))
     await user.click(await screen.findByRole("option", { name: "Project One" }))
@@ -170,7 +170,7 @@ describe("SessionsPage", () => {
     renderPage()
     await screen.findByText(/no sessions yet/i)
 
-    await user.click(screen.getByRole("button", { name: /new session/i }))
+    await user.click(screen.getByRole("button", { name: /start session/i }))
 
     expect(await screen.findByText("app unreachable")).toBeInTheDocument()
   })

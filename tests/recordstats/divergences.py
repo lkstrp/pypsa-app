@@ -369,7 +369,7 @@ def _multi_period_queries(metric: str) -> dict[str, dict[str, Any]]:
         members=(SimpleNamespace(network=multi_period_cost_network()),)
     )
     return {
-        case.slug: case.query(stand_in)  # type: ignore[arg-type]
+        case.slug: case.query(stand_in)
         for case in CASES
         if (case.metric, case.fixture) == (metric, "multi_period")
         and case.slug not in _UNWEIGHTED_AGREES
