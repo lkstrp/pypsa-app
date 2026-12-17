@@ -337,16 +337,6 @@ export const mapSnapshotsQuery = (
     staleTime: Infinity,
   })
 
-export function useMapSnapshots(
-  projectId: string | undefined,
-  path: string | undefined,
-  opts?: ReadOptions,
-) {
-  const { ready, version } = useRecordVersion(projectId, path, opts)
-  const query = mapSnapshotsQuery(projectId, path, version)
-  return useQuery({ ...query, ...gated(query, opts, ready) })
-}
-
 type ValuesQuery = NonNullable<
   paths["/api/v1/projects/{project_id}/networks/map/values"]["get"]["parameters"]["query"]
 >

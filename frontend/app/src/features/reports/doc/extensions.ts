@@ -1,5 +1,5 @@
 /**
- * The report schema, StarterKit prose, tables, images, and the six directive nodes, all
+ * The report schema, StarterKit prose, tables, task lists, images, and the six directive nodes, all
  * round-tripped through `@tiptap/markdown` via each node's `markdownTokenName` /
  * `parseMarkdown` / `renderMarkdown` / `markdownTokenizer`. `entityRef` is the odd one out,
  * an inline atom (`:run{id="…"}`) rather than a block leaf/container directive, see
@@ -29,6 +29,7 @@ import { PluginKey } from "@tiptap/pm/state"
 import type { Transaction } from "@tiptap/pm/state"
 import { Markdown } from "@tiptap/markdown"
 import { Placeholder } from "@tiptap/extensions"
+import { TaskItem, TaskList } from "@tiptap/extension-list"
 import { TableKit } from "@tiptap/extension-table"
 import { StarterKit } from "@tiptap/starter-kit"
 import { ReactRenderer } from "@tiptap/react"
@@ -43,6 +44,7 @@ import { SLASH_ITEMS, type SlashItem } from "../slash-items"
 import { CalloutNode } from "./callout"
 import { ReportCodeBlock } from "./code-block"
 import { ENTITY_REF_NAME, EntityRefNode } from "./entity-ref-node"
+import { FootnoteRefNode } from "./footnote-ref-node"
 import { ReportImage } from "./image-node"
 import { ChartDirective } from "./chart-node"
 import { CodeHighlight } from "./highlight"
@@ -79,6 +81,9 @@ export function reportExtensions(
     CodeHighlight,
     ReportHighlight,
     TableKit,
+    TaskList,
+    // The library's node view never sets `data-type` on the `li`, which the CSS and e2e selectors need.
+    TaskItem.configure({ nested: true, HTMLAttributes: { "data-type": "taskItem" } }),
     ReportImage.configure({ projectId: opts.projectId }),
     CalloutNode,
     ChartDirective.configure({
@@ -90,6 +95,7 @@ export function reportExtensions(
     OpaqueBlock,
     EntityRefNode,
     OpaqueInline,
+    FootnoteRefNode,
     Markdown,
     Placeholder.configure({ placeholder: opts.placeholder }),
     ...(opts.slashMenu ? [SlashCommand.configure({ projectId: opts.projectId })] : []),

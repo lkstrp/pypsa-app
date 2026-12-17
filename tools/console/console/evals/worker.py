@@ -84,6 +84,7 @@ def _manifest(
         eur_cap=row.eur_cap,
         aa=row.aa,
         sim_model=config.sim_model,
+        planned_trials=len(chosen) * row.trials * (2 if row.aa else 1),
     )
 
 

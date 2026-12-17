@@ -60,6 +60,7 @@ class TrialRow(BaseModel):
     branch_path: list[BranchStep] = Field(default_factory=list)
     status: str
     passed: bool | None
+    turns_used: int = 0
     expectations: list[ExpectationResult] = Field(default_factory=list)
     reused: bool = False
     cost_eur: float | None = None
@@ -93,6 +94,7 @@ def trial_row(record: TrialRecord) -> TrialRow:
         ),
         status=record.status,
         passed=record.passed,
+        turns_used=record.turns_used,
         expectations=[
             ExpectationResult.model_validate(item)
             for item in json.loads(record.expectations)

@@ -11,6 +11,16 @@ export const OPAQUE_NAME = "opaqueBlock"
 /** A `$$` line, a body with no blank line, and the next `$$` line. An unclosed `$$` does not match. */
 const DISPLAY_MATH = /^\$\$[ \t]*\n(?:(?!\n[ \t]*\n)[\s\S])*?\n\$\$[ \t]*(?:\n|$)/
 
+/** A line that ends a paragraph, so no lazy continuation: blank, ATX heading, list item, fence, blockquote, thematic break, HTML or display math. */
+const INTERRUPT =
+  /[ \t]*\n| {0,3}(?:#{1,6}(?:[ \t]|\n|$)|[-+*][ \t]|1[.)][ \t]|`{3}|~{3}|>|(?:[-*_][ \t]*){3,}(?:\n|$)|<|\$\$)/
+    .source
+
+const FOOTNOTE_DEF = new RegExp(
+  `^\\[\\^[^\\]\\s]+\\]:[^\\n]*(?:\\n(?!${INTERRUPT})[^\\n]*)*` +
+    `(?:\\n(?:[ \\t]*\\n)+(?: {4}|\\t)[^\\n]*(?:\\n(?!${INTERRUPT})[^\\n]*)*)*`,
+)
+
 const HTML_COMMENT = /^<!--[\s\S]*?-->[ \t]*(?:\n|$)/
 
 /** The opaque token for source `raw`, trailing newlines kept off the node's `raw` attr. */
@@ -23,8 +33,8 @@ export const opaqueBlockTokenizer: MarkdownTokenizer = {
   level: "block",
 
   start(src: string) {
-    // marked already passes `src.slice(1)`, so a line start is a `<` after a newline.
-    const match = /(?<=\n)(?:::[A-Za-z]|<|\$\$)/.exec(src)
+    // marked already passes `src.slice(1)`, so a line start is a match after a newline.
+    const match = /(?<=\n)(?:::[A-Za-z]|<|\$\$|\[\^[^\]\s]+\]:)/.exec(src)
     return match ? match.index : -1
   },
 
@@ -36,6 +46,9 @@ export const opaqueBlockTokenizer: MarkdownTokenizer = {
       const math = DISPLAY_MATH.exec(src)
       return math ? opaqueToken(math[0]) : undefined
     }
+
+    const footnote = FOOTNOTE_DEF.exec(src)
+    if (footnote) return opaqueToken(footnote[0])
 
     if (!src.startsWith("<")) return undefined
     const comment = HTML_COMMENT.exec(src)

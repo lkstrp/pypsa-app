@@ -7,10 +7,11 @@ import types
 import typing
 from collections.abc import Mapping
 from dataclasses import dataclass
+from functools import cache
 from types import MappingProxyType
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, SecretStr
+from pydantic import BaseModel, SecretStr, TypeAdapter, ValidationError
 from pydantic.fields import FieldInfo
 
 from pypsa_app.backend.settings.common import (
@@ -39,6 +40,7 @@ __all__ = [
     "field_default",
     "field_label",
     "field_nullable",
+    "field_value_problem",
     "flatten",
     "nest",
     "out_of_scope_fields",
@@ -220,6 +222,24 @@ def field_default(name: str, mode: str) -> Any:
     if per_mode is not None:
         return per_mode[typing.cast("Literal['local', 'server']", mode)]
     return FIELDS[name].info.get_default(call_default_factory=True)
+
+
+@cache
+def _adapter(name: str) -> TypeAdapter[Any]:
+    info = FIELDS[name].info
+    return TypeAdapter(Annotated[info.annotation, info])
+
+
+def field_value_problem(name: str, value: Any) -> str | None:
+    """Why the value fails the field's own type and bounds, None when it passes.
+
+    Checks the field alone: model validators across fields do not run.
+    """
+    try:
+        _adapter(name).validate_python(value)
+    except ValidationError as exc:
+        return exc.errors()[0]["msg"]
+    return None
 
 
 def out_of_scope_fields(mode: Literal["local", "server"]) -> frozenset[str]:

@@ -20,7 +20,11 @@ from pypsa_app.backend.database import db_now, new_session
 from pypsa_app.backend.jobs import queue
 from pypsa_app.backend.jobs.liveness import as_instance
 from pypsa_app.backend.models import OPEN_STATUSES, AgentMessage, Job, MessageStatus
-from pypsa_app.backend.services.assistant.session_log import ZERO_ID, MemorySessionLog
+from pypsa_app.backend.services.assistant.session_log import (
+    ZERO_ID,
+    MemorySessionLog,
+    log_order,
+)
 from pypsa_app.backend.services.assistant.status import reap_stale_turns
 from pypsa_app.backend.services.assistant.turn_sink import TurnSink
 from pypsa_app.worker.loop import Worker
@@ -260,15 +264,20 @@ async def test_an_api_restart_leaves_the_turn_running_and_the_new_api_resumes(
             await asyncio.gather(tail._task, return_exceptions=True)
         assert status_of(message_id) == MessageStatus.STREAMING
 
-        view = (await client_b.get(f"{AGENT_PREFIX}/sessions/{session_id}")).json()
+        # The new api follows the stream contract: attach, then read the view.
         resumed = Tail(client_b, session_id)
         await resumed.started()
+        view = (await client_b.get(f"{AGENT_PREFIX}/sessions/{session_id}")).json()
         frames = await resumed.settled()
         row = await _settled(message_id)
 
     # Every logged frame after the view's seq, once and in order: no gap, no repeat.
     logged = await a.state.session_log.read_after(session_id, view["seq"])
-    after = [seq for seq, _event, _data in frames]
+    after = [
+        seq
+        for seq, _event, _data in frames
+        if seq is not None and log_order(seq) > log_order(view["seq"])
+    ]
     assert after == [f.id for f in logged]
     assert row.status == MessageStatus.COMPLETE
     assert _text(row) == "held"

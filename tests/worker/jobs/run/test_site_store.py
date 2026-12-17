@@ -12,6 +12,7 @@ from pypsa_app.backend.models import Job, Project, Run, RunStatus, StorePublishR
 from pypsa_app.backend.services.projects import publish as hub
 from pypsa_app.backend.services.runs import storage
 from pypsa_app.backend.services.runs.logs import console_text
+from pypsa_app.backend.services.runs.status import REASON_WORKDIR_UNAVAILABLE
 from pypsa_app.backend.services.store.snapshots import current_files
 from pypsa_app.backend.settings import settings
 from pypsa_app.backend.workdir.paths import project_dir
@@ -188,7 +189,7 @@ async def test_a_failed_pre_launch_publish_fails_the_run(world) -> None:
     db.expire_all()
     row = db.get(Run, run.id)
     assert row.status is RunStatus.FAILED
-    assert row.status_reason == run_job.REASON_WORKDIR_UNAVAILABLE
+    assert row.status_reason == REASON_WORKDIR_UNAVAILABLE
     assert fake.created == []
 
 

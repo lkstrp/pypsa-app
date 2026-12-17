@@ -4,6 +4,7 @@ It imports nothing from the app or pydantic-ai.
 """
 
 from contextgraph.errors import GraphError, Refusal, Refused, Rule, Violation
+from contextgraph.facts import FactProvider, Facts
 from contextgraph.graph import Graph, load_graph
 from contextgraph.nodes import (
     Autonomous,
@@ -36,6 +37,8 @@ __all__ = [
     "Branch",
     "Condition",
     "Engine",
+    "FactProvider",
+    "Facts",
     "Fields",
     "Graph",
     "GraphError",

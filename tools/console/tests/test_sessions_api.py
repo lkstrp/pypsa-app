@@ -8,9 +8,12 @@ from typing import TYPE_CHECKING, Any
 from uuid import UUID, uuid4
 
 import httpx
+from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import (
+    ExportTraceServiceRequest,
+)
 
 from console.api.sessions import list_sessions, parse_app_datetime
-from console.client import TokenTotals
+from console.client import AppError, TokenTotals
 from console.evals.outcome import Outcome, RunRecord, StudySnapshot
 from console.evals.records import record as record_outcome
 from console.ingest.otlp import decode_traces
@@ -20,6 +23,7 @@ from console.store.spans import SpanStore
 from tests.helpers.otlp import turn_payload
 
 if TYPE_CHECKING:
+    import pytest
     from fastapi import FastAPI
 
     from tests.fake_app import FakeApp
@@ -412,3 +416,133 @@ async def test_eval_flag_is_set_on_member_sessions_alone(
 
     assert _row(rows, member)["eval"] is True
     assert _row(rows, other)["eval"] is False
+
+
+def _with_usage(
+    payload: bytes, *, input_tokens: int, cache_attr: str, cache: int
+) -> bytes:
+    """The payload with every chat span's input and cache-read tokens overridden."""
+    request = ExportTraceServiceRequest()
+    request.ParseFromString(payload)
+    for resource in request.resource_spans:
+        for scope in resource.scope_spans:
+            for span in scope.spans:
+                attributes = {a.key: a for a in span.attributes}
+                operation = attributes.get("gen_ai.operation.name")
+                if operation is None or operation.value.string_value != "chat":
+                    continue
+                for key, value in (
+                    ("gen_ai.usage.input_tokens", input_tokens),
+                    (cache_attr, cache),
+                ):
+                    attribute = attributes.get(key) or span.attributes.add(key=key)
+                    attribute.value.int_value = value
+    return bytes(request.SerializeToString())
+
+
+async def test_list_shows_cache_tokens_and_hit_rate_from_chat_spans(
+    console_app: tuple[FastAPI, httpx.AsyncClient, FakeApp],
+) -> None:
+    _, http_client, _ = console_app
+    session_id = str(uuid4())
+    payload = await turn_payload(session_id, "m1")
+    await _post(
+        http_client,
+        _with_usage(
+            payload,
+            input_tokens=100,
+            cache_attr="gen_ai.usage.cache_read.input_tokens",
+            cache=40,
+        ),
+    )
+
+    row = _row((await http_client.get("/api/sessions")).json(), session_id)
+
+    chats = row["input_tokens"] // 100
+    assert row["cache_read_tokens"] == 40 * chats
+    assert row["cache_hit_rate"] == 0.4
+    assert row["cost_eur"] is None
+
+
+async def test_cache_read_falls_back_to_the_details_attribute(
+    console_app: tuple[FastAPI, httpx.AsyncClient, FakeApp],
+) -> None:
+    _, http_client, _ = console_app
+    session_id = str(uuid4())
+    payload = await turn_payload(session_id, "m1")
+    await _post(
+        http_client,
+        _with_usage(
+            payload,
+            input_tokens=100,
+            cache_attr="gen_ai.usage.details.cache_read_tokens",
+            cache=25,
+        ),
+    )
+
+    row = _row((await http_client.get("/api/sessions")).json(), session_id)
+
+    assert row["cache_hit_rate"] == 0.25
+
+
+async def test_zero_input_gives_a_none_rate(
+    console_app: tuple[FastAPI, httpx.AsyncClient, FakeApp],
+) -> None:
+    _, http_client, fake = console_app
+    client = console_app[0].state.client
+    session_id = UUID((await client.create_session(uuid4(), "idle"))["id"])
+    assert session_id in fake.session_records
+
+    row = _row((await http_client.get("/api/sessions")).json(), str(session_id))
+
+    assert row["cache_read_tokens"] == 0
+    assert row["cache_hit_rate"] is None
+
+
+async def test_detail_shows_the_ledger_cost_and_cost_per_turn(
+    console_app: tuple[FastAPI, httpx.AsyncClient, FakeApp],
+) -> None:
+    app, http_client, fake = console_app
+    session_id = UUID((await app.state.client.create_session(uuid4(), "paid"))["id"])
+    await _post(http_client, await turn_payload(str(session_id), "m1"))
+    await _post(http_client, await turn_payload(str(session_id), "m2"))
+    fake.set_session_cost(session_id, 3_000_000)
+
+    detail = (await http_client.get(f"/api/sessions/{session_id}")).json()
+
+    assert detail["cost_eur"] == 3.0
+    assert detail["cost_per_turn"] == 1.5
+
+
+async def test_span_only_session_has_cost_none(
+    console_app: tuple[FastAPI, httpx.AsyncClient, FakeApp],
+) -> None:
+    _, http_client, _ = console_app
+    session_id = str(uuid4())
+    await _post(http_client, await turn_payload(session_id, "m1"))
+
+    detail = (await http_client.get(f"/api/sessions/{session_id}")).json()
+
+    assert detail["cost_eur"] is None
+    assert detail["cost_per_turn"] is None
+
+
+async def test_a_failing_cost_lookup_is_logged_and_leaves_cost_none(
+    console_app: tuple[FastAPI, httpx.AsyncClient, FakeApp],
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    app, http_client, _ = console_app
+    session_id = UUID((await app.state.client.create_session(uuid4(), "broken"))["id"])
+    await _post(http_client, await turn_payload(str(session_id), "m1"))
+
+    async def boom(_session_id: UUID) -> None:
+        raise AppError(500, "ledger down")
+
+    monkeypatch.setattr(app.state.client, "session_cost", boom)
+
+    with caplog.at_level("WARNING", logger="console.api.app"):
+        detail = (await http_client.get(f"/api/sessions/{session_id}")).json()
+
+    assert detail["cost_eur"] is None
+    assert any(r.exc_info and "session cost" in r.getMessage() for r in caplog.records)

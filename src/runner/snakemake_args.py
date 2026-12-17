@@ -115,13 +115,20 @@ def _resolve(token: str) -> tuple[str, ...]:
         )
     if not token.startswith("-"):
         return ()
-    flags = []
-    for char in token[1:]:
-        if f"-{char}" in _ALIASES:
-            flags.append(_ALIASES[f"-{char}"])
-        if char not in _SHORT_SWITCHES:
-            break
-    return tuple(flags)
+    switches, rest = _cluster(token)
+    return tuple(
+        _ALIASES[f"-{char}"] for char in switches + rest[:1] if f"-{char}" in _ALIASES
+    )
+
+
+def _cluster(token: str) -> tuple[str, str]:
+    """Split a single-dash `token` into its leading zero-argument switches and
+    the rest, which opens at the first value-taking character."""
+    body = token[1:]
+    end = next(
+        (i for i, char in enumerate(body) if char not in _SHORT_SWITCHES), len(body)
+    )
+    return body[:end], body[end:]
 
 
 def _listed(token: str, tier: Sequence[str]) -> str | None:
@@ -130,24 +137,31 @@ def _listed(token: str, tier: Sequence[str]) -> str | None:
     return next((flag for flag in tier if flag in named), None)
 
 
-def _sticky(arg: str) -> tuple[str, str | None] | None:
-    """Return `(canonical_flag, inline_value)` when `arg` opens a sticky family.
+def _sticky(arg: str) -> tuple[str, str | None, str | None] | None:
+    """Return `(canonical_flag, inline_value, switches)` when `arg` opens a
+    sticky family.
 
     A long arg counts when it names exactly one flag, abbreviations included,
-    as snakemake's argparse reads them. An ambiguous prefix stays opaque.
+    as snakemake's argparse reads them. An ambiguous prefix stays opaque. A
+    short flag may close a cluster such as `-pC`, whose leading switches come
+    back as one `-p` token for the tail.
     """
     if arg.startswith("--"):
         named = _resolve(arg)
         if len(named) != 1 or named[0] not in STICKY_FLAGS:
             return None
         _, sep, inline = arg.partition("=")
-        return named[0], inline if sep else None
-    if arg == "-C":
-        return "--config", None
-    if arg.startswith("-C"):
-        # `-C=v` and argparse's attached short form `-Ck=v` are `--config`.
-        return "--config", arg[3:] if arg.startswith("-C=") else arg[2:]
-    return None
+        return named[0], inline if sep else None, None
+    if not arg.startswith("-"):
+        return None
+    switches, rest = _cluster(arg)
+    flag = _ALIASES.get(f"-{rest[:1]}", "")
+    if flag not in STICKY_FLAGS:
+        return None
+    # `-C=v` and argparse's attached short form `-Ck=v` are `--config`.
+    value = rest[1:]
+    attached = value[1:] if value.startswith("=") else value or None
+    return flag, attached, f"-{switches}" if switches else None
 
 
 def _split(flag: str, value: str) -> tuple[str, str]:
@@ -177,7 +191,9 @@ def parse(args: Sequence[str] | None) -> SnakemakeArgs:
         if hit is None:
             tail.append(arg)
             continue
-        flag, inline = hit
+        flag, inline, switches = hit
+        if switches:
+            tail.append(switches)
         if inline is not None:
             values = [inline]
         else:

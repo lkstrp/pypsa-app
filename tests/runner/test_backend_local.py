@@ -146,6 +146,22 @@ class TestCreate:
         assert "--set-threads a=4 b=3" in script
         assert "--set-thr " not in script
 
+    async def test_run_sh_merges_clustered_short_config_per_key(
+        self, workdir: Path, pixi_dir: Path
+    ) -> None:
+        pixi = write_fake_pixi(pixi_dir)
+        backend = _backend(pixi, default_snakemake_args=["--config", "b=2"])
+
+        await backend.create(
+            JOB_ID,
+            JobCreate(workdir_path=str(workdir), snakemake_args=["-pC", "a=1"]),
+        )
+
+        script = (_control_dir(workdir) / control.RUN_SCRIPT).read_text()
+        assert script.count("--config ") == 1
+        assert "-p --config b=2 a=1" in script
+        assert "-pC" not in script
+
     async def test_git_dirty_becomes_true_after_an_untracked_file(
         self, workdir: Path, pixi_dir: Path
     ) -> None:

@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 
 import pytest
 
-from contextgraph import Graph, GraphError, NodeKind, Rule, load_graph
+from contextgraph import Facts, Graph, GraphError, NodeKind, Rule, load_graph
 
+_NO_FACTS = Facts((), None, "s")
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "contextgraph"
 
 
@@ -37,8 +39,8 @@ def test_valid_graph_answers_edges(graph: Graph) -> None:
     assert home_next[0].when is None
     condition = home_next[1].when
     assert condition is not None
-    assert condition({"study_type": "capacity"}) is True
-    assert condition({}) is False
+    assert condition({"study_type": "capacity"}, _NO_FACTS) is True
+    assert condition({}, _NO_FACTS) is False
 
     assert [(e.target, e.blocking) for e in graph.spawn_edges("home")] == [
         ("investigate", False)
@@ -103,6 +105,9 @@ _BROKEN: list[tuple[str, set[tuple[Rule, str]]]] = [
     ("broken-missing-prose", {(Rule.PROSE_FILE, "home")}),
     ("broken-job-with-prose", {(Rule.PROSE_FILE, "work")}),
     ("broken-orphan-prose", {(Rule.PROSE_FILE, "stray")}),
+    ("broken-model-with-run", {(Rule.NODE_FILE, "home")}),
+    ("broken-malformed-fact", {(Rule.NODE_FILE, "home")}),
+    ("broken-unreported-mapping", {(Rule.REPORT_MAPPING, "home")}),
 ]
 
 
@@ -173,4 +178,56 @@ def test_nonblocking_spawn_catches_an_interactive_grandchild(tmp_path: Path) -> 
         load_graph(folder)
     assert {(v.rule, v.node) for v in caught.value.violations} == {
         (Rule.BLOCKING_SPAWN, "home")
+    }
+
+
+# --- underscore helper modules ------------------------------------------------
+
+
+def test_helper_module_is_no_node_and_its_condition_works() -> None:
+    graph = load_graph(FIXTURES / "revised")
+    assert graph.ids == {"home", "ship", "check", "scan", "wrap"}
+    condition = graph.next_edges("home")[0].when
+    assert condition is not None
+    assert condition({"specs": "settled"}, _NO_FACTS) is True
+    assert condition({}, _NO_FACTS) is False
+
+
+def test_each_folder_gets_its_own_helper(tmp_path: Path) -> None:
+    first = load_graph(FIXTURES / "revised")
+    folder = _write(
+        tmp_path,
+        {
+            "_conditions.py": "def specs_settled(scope, facts):\n    return True\n",
+            "home.py": "from _conditions import specs_settled\n"
+            "from contextgraph import Interactive, Next\n"
+            "node = Interactive(id='home', entry=True,\n"
+            "    next=(Next('home', when=specs_settled),))\n",
+            "home.md": "home\n",
+        },
+    )
+    second = load_graph(folder)
+    first_when = first.next_edges("home")[0].when
+    second_when = second.next_edges("home")[0].when
+    assert first_when is not None
+    assert second_when is not None
+    assert first_when({}, _NO_FACTS) is False
+    assert second_when({}, _NO_FACTS) is True
+    assert "_conditions" not in sys.modules
+
+
+def test_broken_helper_is_a_node_file_violation(tmp_path: Path) -> None:
+    folder = _write(
+        tmp_path,
+        {
+            "_conditions.py": "raise RuntimeError('boom')\n",
+            "home.py": "from contextgraph import Interactive, Next\n"
+            "node = Interactive(id='home', entry=True, next=(Next('home'),))\n",
+            "home.md": "home\n",
+        },
+    )
+    with pytest.raises(GraphError) as caught:
+        load_graph(folder)
+    assert {(v.rule, v.node) for v in caught.value.violations} == {
+        (Rule.NODE_FILE, "_conditions")
     }

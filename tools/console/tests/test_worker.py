@@ -574,6 +574,7 @@ def test_run_concept_persona_records_metrics_and_report_charts() -> None:
     assert outcome.metrics.report_charts == 1
     assert outcome.metrics.must_not_hits == []
     assert _manifest("b5").kinds == ["concept"]
+    assert _manifest("b5").planned_trials == 1
     assert fake.workflow_requested == set()
 
 
@@ -660,6 +661,7 @@ def test_aa_runs_twice_the_trials_and_the_digest_has_the_aa_section() -> None:
     assert "## A/A" in digest
     assert "noise floor" in digest
     assert _manifest("pin").aa is True
+    assert _manifest("pin").planned_trials == 4
     assert _batch_row("pin").aa
 
 

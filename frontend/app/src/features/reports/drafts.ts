@@ -22,12 +22,6 @@ export const stashDraft = (id: string, draft: StashedDraft) => {
 /** Read without consuming — seeding re-reads it on every remount until a save lands. */
 export const peekStash = (id: string): StashedDraft | undefined => stash.get(id)
 
-export const takeStash = (id: string): StashedDraft | undefined => {
-  const found = stash.get(id)
-  stash.delete(id)
-  return found
-}
-
 export const clearStash = (id: string) => {
   stash.delete(id)
 }

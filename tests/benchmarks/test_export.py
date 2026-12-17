@@ -18,12 +18,12 @@ pytestmark = pytest.mark.benchmark
 REPEATS = {"scale": 3, "small": 10}
 
 
-def test_export_nc(record_case: tuple[str, Path]) -> None:
+def test_export_nc(record_case: tuple[str, Path], tmp_path: Path) -> None:
     scale, path = record_case
     written: list[Path] = []
 
     def export() -> None:
-        written.append(export_netcdf(path))
+        written.append(export_netcdf(path, scratch_dir=tmp_path))
 
     try:
         # A built network is a reference cycle: collect the last one before the

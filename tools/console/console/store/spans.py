@@ -266,6 +266,16 @@ class SpanStore:
         latest: int | None = row["latest"]
         return latest
 
+    def last_span_by_source(self) -> dict[str, int]:
+        """Each source's (`service.name`) newest `received_ns`."""
+        with self._lock:
+            raws = self._conn.execute(
+                "SELECT COALESCE(json_extract(resource, '$.\"service.name\"'), "
+                "'unknown') AS source, MAX(received_ns) AS last "
+                "FROM spans GROUP BY source"
+            ).fetchall()
+        return {raw["source"]: raw["last"] for raw in raws}
+
     def delete_older_than(self, cutoff_ns: int) -> list[str]:
         """Delete spans with `end_ns < cutoff_ns`; return the sessions they were in."""
         with self._lock:

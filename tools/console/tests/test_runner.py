@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import collections
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -329,3 +329,13 @@ async def test_tail_survives_a_line_over_the_stream_limit() -> None:
     assert lines[0] == "first"
     assert len(lines[1]) == 200_000
     assert lines[2] == "last"
+
+
+async def test_run_now_is_manual_and_a_tick_is_schedule(rig: Rig) -> None:
+    forced = await rig.runner.enqueue(rig.schedule, now=NOW, force=True)
+    ticked = await rig.runner.enqueue(
+        rig.schedule, now=NOW + timedelta(minutes=1), force=False
+    )
+
+    assert forced.trigger == "manual"
+    assert ticked.trigger == "schedule"

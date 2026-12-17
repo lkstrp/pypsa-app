@@ -8,6 +8,7 @@ import { SchedulesPage } from "./SchedulesPage"
 
 type Schedule = components["schemas"]["Schedule"]
 type BatchRow = components["schemas"]["BatchRow"]
+type BatchSummary = components["schemas"]["BatchSummary"]
 type Settings = components["schemas"]["SettingsOut"]
 
 const SCHEDULE: Schedule = {
@@ -58,6 +59,20 @@ function batch(id: string, state: BatchRow["state"]): BatchRow {
   }
 }
 
+function summary(id: string, state: BatchRow["state"]): BatchSummary {
+  return {
+    ...batch(id, state),
+    started_at: "2026-01-01T00:00:00Z",
+    trigger: "schedule",
+    schedule_name: null,
+    app_commit: null,
+    models: {},
+    numbers: null,
+    change: null,
+    progress: null,
+  }
+}
+
 const SETTINGS: Settings = {
   k: 3,
   threshold: 0.9,
@@ -74,7 +89,7 @@ let http: FetchStub
 beforeEach(() => {
   http = stubFetch()
   http.route("/api/schedules", [SCHEDULE, SCHEDULE_2])
-  http.route("/api/batches", [batch("b-q", "queued"), batch("b-r", "running"), batch("b-f", "finished")])
+  http.route("/api/batches", [summary("b-q", "queued"), summary("b-r", "running"), summary("b-f", "finished")])
   http.route("/api/settings", SETTINGS)
 })
 
@@ -113,7 +128,7 @@ describe("SchedulesPage", () => {
     renderPage()
     const button = await screen.findByRole("button", { name: "Run regression nightly now" })
     // The batch list the post invalidates now includes the new row.
-    http.route("/api/batches", [batch("b-new", "queued")])
+    http.route("/api/batches", [summary("b-new", "queued")])
     await userEvent.click(button)
     await waitFor(() =>
       expect(http.requests.some((r) => r.method === "POST" && r.path === "/api/schedules/1/run")).toBe(true),

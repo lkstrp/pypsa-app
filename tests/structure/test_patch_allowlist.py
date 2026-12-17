@@ -49,6 +49,7 @@ BOUNDARY: frozenset[tuple[str, str]] = frozenset(
         # The process-cached S3 client, swapped for a moto-backed one.
         ("pypsa_app.backend.services.projects.publish", "bucket"),
         ("pypsa_app.backend.services.projects.file_links", "bucket"),
+        ("pypsa_app.backend.services.projects.workdir", "bucket"),
         ("pypsa_app.backend.workdir.paths", "bucket"),
         # The content hash, stubbed to fail where a listing or mint must never hash.
         ("runner.contentstore", "stream_digest"),
@@ -150,10 +151,10 @@ GRANDFATHERED: dict[tuple[str, str], int] = {
     ("pypsa_app.worker.child", "child_entry"): 2,
     ("pypsa_app.worker.jobs.clone", "clone_workflow"): 1,
     ("pypsa_app.worker.jobs.reconcile", "reconcile"): 1,
-    ("pypsa_app.worker.jobs.run", "apply_backend_status"): 1,
-    ("pypsa_app.worker.jobs.run", "ensure_current"): 1,
-    ("pypsa_app.worker.jobs.run", "new_session"): 1,
-    ("pypsa_app.worker.jobs.run", "reconcile"): 2,
+    ("pypsa_app.worker.jobs.run._launch", "apply_backend_status"): 1,
+    ("pypsa_app.worker.jobs.run._supervise", "ensure_current"): 1,
+    ("pypsa_app.worker.jobs.run._launch", "new_session"): 1,
+    ("pypsa_app.worker.jobs.run._finalize", "reconcile"): 2,
     ("pypsa_app.worker.jobs.settle", "settle_study_run"): 1,
     ("pypsa_app.worker.loop", "spawn_service"): 1,
     ("pypsa_app.worker.loop.Worker", "_claim_one"): 1,

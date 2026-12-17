@@ -7,11 +7,7 @@ import {
   useQueryClient,
 } from "@tanstack/react-query"
 import { api, unwrapSchema } from "../client"
-import type { components } from "../schema"
 import type { Board, ScopeKind } from "../types"
-
-type AddEntry = components["schemas"]["AddEntry"]
-type BoardOrder = components["schemas"]["BoardOrder"]
 import { useRecordVersion } from "./networks"
 import { gated, showApiError, type ReadOptions } from "./shared"
 
@@ -104,46 +100,6 @@ export function useRestoreBoardEntry(projectId: string, kind: ScopeKind, scopeId
             path: { project_id: projectId, scope_kind: kind },
             query: { scope_id: scopeId, slug },
           },
-        }),
-      ),
-    onSuccess: (board: Board) =>
-      qc.setQueriesData({ queryKey: boardKeys.scope(projectId, kind, scopeId) }, board),
-    onError: showApiError,
-  })
-}
-
-/** Pin a chart definition on a board. The returned board replaces the cached one. */
-export function useAddBoardEntry(projectId: string, kind: ScopeKind, scopeId: string) {
-  const qc = useQueryClient()
-  return useMutation({
-    mutationFn: async (body: AddEntry) =>
-      unwrapSchema<Board>(
-        await api.POST("/api/v1/projects/{project_id}/boards/{scope_kind}/entries", {
-          params: {
-            path: { project_id: projectId, scope_kind: kind },
-            query: { scope_id: scopeId },
-          },
-          body,
-        }),
-      ),
-    onSuccess: (board: Board) =>
-      qc.setQueriesData({ queryKey: boardKeys.scope(projectId, kind, scopeId) }, board),
-    onError: showApiError,
-  })
-}
-
-/** Set the entry order of a board. The returned board replaces the cached one. */
-export function useReorderBoard(projectId: string, kind: ScopeKind, scopeId: string) {
-  const qc = useQueryClient()
-  return useMutation({
-    mutationFn: async (body: BoardOrder) =>
-      unwrapSchema<Board>(
-        await api.PUT("/api/v1/projects/{project_id}/boards/{scope_kind}/order", {
-          params: {
-            path: { project_id: projectId, scope_kind: kind },
-            query: { scope_id: scopeId },
-          },
-          body,
         }),
       ),
     onSuccess: (board: Board) =>
