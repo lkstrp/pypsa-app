@@ -81,3 +81,11 @@ def test_the_report_listing_and_creating_tools_declare_their_effects() -> None:
     creating = effects.of(toolset.tools["create_report"].tool_def)
     assert set(creating.touches) == {"reports", "project-contents"}
     assert creating.part is ReportRefPart
+
+
+def test_the_stage_tools_declare_the_layout_part() -> None:
+    from pypsa_app.backend.agent.stage_tools import toolset
+    from pypsa_app.backend.schemas.agent import LayoutPart
+
+    for name in ("show_on_stage", "arrange_stage"):
+        assert effects.of(toolset.tools[name].tool_def) == Effects((), LayoutPart)

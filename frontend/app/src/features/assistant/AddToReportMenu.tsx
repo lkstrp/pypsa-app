@@ -20,7 +20,7 @@ import {
   useProjectContents,
 } from "@/lib/api/queries"
 import { canEdit } from "@/lib/roles"
-import { tabHref, viewContext } from "@/workspace"
+import { focusedReportId, openReportIds, tabHref } from "@/workspace"
 
 interface ReportRef {
   id: string
@@ -30,7 +30,6 @@ interface ReportRef {
 
 /** Focused report tab, then open report tabs in tab order, then the rest newest first. */
 function orderReports(reports: ReportRef[], projectId: string): ReportRef[] {
-  const { focused, open } = viewContext(projectId)
   const byId = new Map(reports.map((r) => [r.id, r]))
   const ordered: ReportRef[] = []
   const take = (id: string) => {
@@ -39,7 +38,9 @@ function orderReports(reports: ReportRef[], projectId: string): ReportRef[] {
     byId.delete(id)
     ordered.push(report)
   }
-  for (const ref of [focused, ...(open ?? [])]) if (ref?.kind === "report") take(ref.id)
+  const focused = focusedReportId(projectId)
+  if (focused) take(focused)
+  for (const id of openReportIds(projectId)) take(id)
   const rest = [...byId.values()].sort((a, b) => b.updated_at.localeCompare(a.updated_at))
   return [...ordered, ...rest]
 }

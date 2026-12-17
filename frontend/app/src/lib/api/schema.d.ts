@@ -2482,7 +2482,7 @@ export interface components {
          */
         AgentMessageParts: {
             /** Parts */
-            parts?: (components["schemas"]["TextPart"] | components["schemas"]["ToolCallPart"] | components["schemas"]["RunRefPart"] | components["schemas"]["CloneRefPart"] | components["schemas"]["ChangeCardPart"] | components["schemas"]["ChartPart"] | components["schemas"]["ReportRefPart"] | components["schemas"]["ChartRefPart"] | components["schemas"]["CompactionPart"] | components["schemas"]["AskPart"] | components["schemas"]["AnswerPart"])[];
+            parts?: (components["schemas"]["TextPart"] | components["schemas"]["ToolCallPart"] | components["schemas"]["RunRefPart"] | components["schemas"]["CloneRefPart"] | components["schemas"]["ChangeCardPart"] | components["schemas"]["ChartPart"] | components["schemas"]["ReportRefPart"] | components["schemas"]["ChartRefPart"] | components["schemas"]["CompactionPart"] | components["schemas"]["LayoutPart"] | components["schemas"]["AskPart"] | components["schemas"]["AnswerPart"])[];
             /**
              * Version
              * @default 1
@@ -4560,6 +4560,72 @@ export interface components {
         JsonValue: string | number | boolean | components["schemas"]["JsonValue"][] | {
             [key: string]: components["schemas"]["JsonValue"];
         } | null;
+        /**
+         * LayoutAdd
+         * @description A surface the turn opened in a new pane beside or below an anchor.
+         */
+        LayoutAdd: {
+            anchor?: components["schemas"]["StageSurface"] | null;
+            /**
+             * Edge
+             * @enum {string}
+             */
+            edge: "right" | "bottom";
+            surface: components["schemas"]["StageSurface"];
+        };
+        /** LayoutChild */
+        LayoutChild: {
+            /** Node */
+            node: components["schemas"]["LayoutPane"] | components["schemas"]["LayoutSplit"];
+            /** Size */
+            size: number;
+        };
+        /** LayoutPane */
+        LayoutPane: {
+            /** Active */
+            active: number;
+            continues?: components["schemas"]["StageSurface"] | null;
+            /** Tabs */
+            tabs: components["schemas"]["StageSurface"][];
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "pane";
+        };
+        /**
+         * LayoutPart
+         * @description The stage the assistant wants. `adds` is set while the turn only opened
+         *     panes, so the browser can apply them without touching the user's layout.
+         */
+        LayoutPart: {
+            /** Adds */
+            adds?: components["schemas"]["LayoutAdd"][] | null;
+            /** Layout */
+            layout: components["schemas"]["LayoutPane"] | components["schemas"]["LayoutSplit"];
+            /** Lines */
+            lines: string[];
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "layout";
+        };
+        /** LayoutSplit */
+        LayoutSplit: {
+            /** Children */
+            children: components["schemas"]["LayoutChild"][];
+            /**
+             * Dir
+             * @enum {string}
+             */
+            dir: "h" | "v";
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "split";
+        };
         /** @enum {string} */
         LineRole: "river" | "trunk" | "motorway" | "rail" | "coast" | "stateBorder" | "countryBorder";
         /**
@@ -5039,12 +5105,18 @@ export interface components {
         };
         /**
          * MessageContext
-         * @description What the user had on screen when sending a message.
+         * @description The stage the user had on screen when sending a message.
          */
         MessageContext: {
-            focused?: components["schemas"]["TabRef"] | null;
-            /** Open */
-            open?: components["schemas"]["TabRef"][];
+            /**
+             * Arrange
+             * @default true
+             */
+            arrange: boolean;
+            /** Focused */
+            focused?: number | null;
+            /** Stage */
+            stage?: (components["schemas"]["StagePane"] | components["schemas"]["StageSplit"]) | null;
         };
         /**
          * MessageFailure
@@ -5366,7 +5438,7 @@ export interface components {
              */
             message_id: string;
             /** Part */
-            part: components["schemas"]["TextPart"] | components["schemas"]["ToolCallPart"] | components["schemas"]["RunRefPart"] | components["schemas"]["CloneRefPart"] | components["schemas"]["ChangeCardPart"] | components["schemas"]["ChartPart"] | components["schemas"]["ReportRefPart"] | components["schemas"]["ChartRefPart"] | components["schemas"]["CompactionPart"] | components["schemas"]["AskPart"] | components["schemas"]["AnswerPart"];
+            part: components["schemas"]["TextPart"] | components["schemas"]["ToolCallPart"] | components["schemas"]["RunRefPart"] | components["schemas"]["CloneRefPart"] | components["schemas"]["ChangeCardPart"] | components["schemas"]["ChartPart"] | components["schemas"]["ReportRefPart"] | components["schemas"]["ChartRefPart"] | components["schemas"]["CompactionPart"] | components["schemas"]["LayoutPart"] | components["schemas"]["AskPart"] | components["schemas"]["AnswerPart"];
         };
         /**
          * PasswordChangeRequest
@@ -6884,6 +6956,64 @@ export interface components {
             /** Values */
             values: (number | null)[][];
         };
+        /** StageChild */
+        StageChild: {
+            /** Node */
+            node: components["schemas"]["StagePane"] | components["schemas"]["StageSplit"];
+            /** Size */
+            size: number;
+        };
+        /** StagePane */
+        StagePane: {
+            /** Active */
+            active: number;
+            /** Tabs */
+            tabs: components["schemas"]["StageTab"][];
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "pane";
+        };
+        /** StageSplit */
+        StageSplit: {
+            /** Children */
+            children: components["schemas"]["StageChild"][];
+            /**
+             * Dir
+             * @enum {string}
+             */
+            dir: "h" | "v";
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "split";
+        };
+        /** StageSurface */
+        StageSurface: {
+            /** Id */
+            id: string;
+            /** Kind */
+            kind: string;
+        };
+        /** StageTab */
+        StageTab: {
+            /**
+             * By Assistant
+             * @default false
+             */
+            by_assistant: boolean;
+            /** Id */
+            id: string;
+            /** Kind */
+            kind: string;
+            /**
+             * Pinned
+             * @default false
+             */
+            pinned: boolean;
+        };
         /**
          * StatisticsChart
          * @description Any statistic, drawn as one of six cartesian forms over up to eight networks.
@@ -7062,16 +7192,6 @@ export interface components {
              * @description Where the line sits; a string (a category or timestamp) only on axis `x`.
              */
             value: number | string;
-        };
-        /** TabRef */
-        TabRef: {
-            /** Id */
-            id: string;
-            /**
-             * Kind
-             * @enum {string}
-             */
-            kind: "network" | "report" | "run" | "inputs";
         };
         /**
          * TableChart

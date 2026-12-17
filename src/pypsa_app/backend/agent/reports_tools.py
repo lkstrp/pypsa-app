@@ -96,8 +96,9 @@ async def read_report(
     """Read a report, its markdown and the `updated_at` token save_report needs
     to save over it.
 
-    `report` is a slug from the on-screen line or `list_reports`; leave it out
-    only for the focused report. With none focused and none named, ask the user.
+    `report` is a slug: the part after `report:` of a stage block address, or
+    one from `list_reports`. Leave it out only for the focused report. With
+    none focused and none named, ask the user.
     """
     deps = ctx.deps
     try:
@@ -129,8 +130,9 @@ async def save_report(
 ) -> dict[str, Any]:
     """Save a report's whole markdown, replacing it.
 
-    `report` is a slug from the on-screen line or `list_reports`; leave it out
-    only for the focused report. With none focused and none named, ask the user.
+    `report` is a slug: the part after `report:` of a stage block address, or
+    one from `list_reports`. Leave it out only for the focused report. With
+    none focused and none named, ask the user.
     The report is the user's: leave their prose alone and change only what was
     asked. To change a finding a run changed, offer a revision and edit only
     after a yes. A finding is a `###` headline, a gist of at most two
@@ -184,8 +186,9 @@ async def edit_report(
 ) -> dict[str, Any]:
     """Replace one snippet of a report with another.
 
-    `report` is a slug from the on-screen line or `list_reports`; leave it out
-    only for the focused report. With none focused and none named, ask the user.
+    `report` is a slug: the part after `report:` of a stage block address, or
+    one from `list_reports`. Leave it out only for the focused report. With
+    none focused and none named, ask the user.
     The report is the user's: leave their prose alone and change only what was
     asked. To change a finding a run changed, offer a revision and edit only
     after a yes. A finding is a `###` headline, a gist of at most two

@@ -85,6 +85,22 @@ describe("ChatMessage parts", () => {
     expect(screen.queryByRole("link")).not.toBeInTheDocument()
   })
 
+  it("renders a layout part as its lines", () => {
+    renderTurn(
+      assistantTurn([
+        {
+          type: "layout",
+          layout: { type: "pane", tabs: [], active: 0 },
+          adds: null,
+          lines: ["Opened the run beside the map", "Moved the report below"],
+        } as MessagePart,
+      ]),
+    )
+
+    expect(screen.getByText("Opened the run beside the map")).toBeInTheDocument()
+    expect(screen.getByText("Moved the report below")).toBeInTheDocument()
+  })
+
   it("renders a change-card part with file rows and no link", () => {
     renderTurn(
       assistantTurn([

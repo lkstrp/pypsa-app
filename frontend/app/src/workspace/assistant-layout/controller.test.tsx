@@ -1,0 +1,452 @@
+/** The reply stream's layout parts, from frames to the layout store, through the real hook and store. */
+import { act, waitFor } from "@testing-library/react"
+import type { QueryClient } from "@tanstack/react-query"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import "../kinds"
+import { useSessionView } from "@/lib/api/queries/agent"
+import type {
+  AgentMessageResponse,
+  AgentSessionView,
+  LayoutNode,
+  LayoutPart,
+  WireFrame,
+} from "@/lib/api/types"
+import { renderAppHook, stubFetch, testQueryClient, type FetchStub } from "@/test/query-harness"
+import { ScriptedEventSource } from "@/test/scripted-event-source"
+import { FLUSH_MS } from "@/lib/api/queries/agent"
+import { createHistory } from "../layout/history"
+import { listPanes, refKey, type Layout } from "../layout/model"
+import { useLayoutStore } from "../layout/store"
+import { resetLayoutStore } from "../layout/test-support"
+import { markInteraction } from "../stage/in-use"
+import {
+  LAYOUT_APPLIED_KEY,
+  applyPending,
+  dismissPending,
+  layoutCallbacks,
+  resetController,
+} from "./controller"
+import { usePendingLayout, usePendingStore } from "./pending"
+import { useAssistantPrefs } from "./prefs"
+
+const SESSION = "s1"
+const PROJECT = "p1"
+const VIEW_PATH = `/api/v1/agent/sessions/${SESSION}`
+
+const tab = (id: string, flags: { pinned?: boolean; byAssistant?: boolean } = {}) => ({
+  ref: { kind: "network", id },
+  pinned: flags.pinned ?? false,
+  byAssistant: flags.byAssistant ?? false,
+})
+
+/** The wire pane showing `shows`, carried on from the present pane that shows `from`. */
+const wirePane = (shows: string[], from?: string): LayoutNode => ({
+  type: "pane",
+  active: 0,
+  tabs: shows.map((id) => ({ kind: "network", id })),
+  continues: from ? { kind: "network", id: from } : null,
+})
+const part = (layout: LayoutNode, extra: Partial<LayoutPart> = {}): LayoutPart => ({
+  type: "layout",
+  layout,
+  adds: null,
+  lines: ["Changed the stage"],
+  ...extra,
+})
+const replace = (to: string, from = "a") => part(wirePane([to], from))
+
+const row = (id: string, parts: LayoutPart[], status = "complete"): AgentMessageResponse =>
+  ({
+    id,
+    role: "assistant",
+    parts: { version: 1, parts },
+    parts_seq: "0",
+    active: true,
+    status,
+    created_at: "2026-01-01T00:00:00Z",
+  }) as AgentMessageResponse
+
+const view = (messages: AgentMessageResponse[], seq = "0"): AgentSessionView => ({
+  id: SESSION,
+  project_id: PROJECT,
+  name: "Session",
+  model: "sonnet",
+  created_at: "2026-01-01T00:00:00Z",
+  updated_at: "2026-01-01T00:00:00Z",
+  seq,
+  skills: [],
+  cost: { amount: 0, currency: "EUR", unpriced: [] },
+  monitors: [],
+  messages,
+})
+
+function seedStage(layout: Layout, dirty: Record<string, true> = {}) {
+  resetLayoutStore()
+  useLayoutStore.setState({
+    activeProjectId: PROJECT,
+    projects: {
+      [PROJECT]: {
+        history: createHistory(layout),
+        lastPaneId: "p1",
+        viewState: {},
+        dirty,
+        recent: [],
+      },
+    },
+  })
+}
+const onePane = (tabs = [tab("a")]): Layout => ({
+  root: { type: "pane", id: "p1", active: 0, tabs },
+})
+
+const slice = () => useLayoutStore.getState().projects[PROJECT]
+const shown = () =>
+  listPanes(slice().history.present).map((p) => p.tabs.map((t) => refKey(t.ref)).join(","))
+const undoSteps = () => slice().history.past.length
+
+let http: FetchStub
+let client: QueryClient
+const realSetTimeout = globalThis.setTimeout
+
+function mount(initial: AgentSessionView) {
+  http.route(VIEW_PATH, initial)
+  return renderAppHook(
+    () => ({
+      query: useSessionView(SESSION, PROJECT, layoutCallbacks(PROJECT, SESSION)),
+      pending: usePendingLayout(PROJECT),
+    }),
+    { client, stub: http },
+  )
+}
+
+/** Lets the open's snapshot sync. */
+async function mounted(initial: AgentSessionView) {
+  const hook = mount(initial)
+  await waitFor(() => {
+    expect(hook.result.current.query.isFetching).toBe(false)
+    expect(hook.result.current.query.data).toBeDefined()
+    expect(ScriptedEventSource.instances).toHaveLength(1)
+  })
+  // The open's second fetch is the snapshot.
+  await waitFor(() => expect(http.requests.filter((r) => r.path === VIEW_PATH)).toHaveLength(2))
+  await flush()
+  return hook
+}
+
+/** Waits out the frame batching with a real timer, which tests may have left unfaked. */
+const flush = () =>
+  act(async () => {
+    await new Promise((r) => realSetTimeout(r, FLUSH_MS + 30))
+  })
+
+const source = () => ScriptedEventSource.instances.at(-1)!
+const settle = async (messageId: string, parts: LayoutPart[], status = "complete") => {
+  act(() => source().emit({ event: "message", message: row(messageId, parts, status) }))
+  await flush()
+}
+const recorded = () => JSON.parse(localStorage.getItem(LAYOUT_APPLIED_KEY) ?? "{}")
+
+beforeEach(() => {
+  localStorage.clear()
+  resetController()
+  http = stubFetch()
+  ScriptedEventSource.reset()
+  vi.stubGlobal("EventSource", ScriptedEventSource)
+  client = testQueryClient()
+  useAssistantPrefs.setState({ arrange: true })
+  seedStage(onePane())
+  // Interaction marks outlive a test, so the previous one's touch must not hold this one.
+  markInteraction(PROJECT, "p1", 0)
+  // A session this browser already watched, so the open seeds nothing.
+  localStorage.setItem(LAYOUT_APPLIED_KEY, JSON.stringify({ [SESSION]: "" }))
+})
+
+afterEach(() => {
+  vi.useRealTimers()
+  vi.unstubAllGlobals()
+  resetController()
+  client.clear()
+  resetLayoutStore()
+  useAssistantPrefs.setState({ arrange: true })
+})
+
+describe("a turn's layout part", () => {
+  it("applies nothing while the reply streams", async () => {
+    await mounted(view([row("m1", [], "streaming")]))
+    act(() =>
+      source().emit({
+        event: "part",
+        message_id: "m1",
+        index: 0,
+        part: replace("b"),
+      } as WireFrame),
+    )
+    await flush()
+    expect(shown()).toEqual(["network:a"])
+  })
+
+  it("applies only the last of two parts, once, as one undo step", async () => {
+    await mounted(view([row("m1", [], "streaming")]))
+    const before = undoSteps()
+    await settle("m1", [replace("b"), replace("c")])
+    expect(shown()[0].split(",")).toContain("network:c")
+    expect(shown()[0]).not.toContain("network:b")
+    expect(undoSteps()).toBe(before + 1)
+    expect(recorded()[SESSION]).toBe("m1:1")
+  })
+
+  it.each(["error", "cancelled", "interrupted"])(
+    "applies nothing from a turn that ended %s, and records it",
+    async (status) => {
+      await mounted(view([row("m1", [], "streaming")]))
+      await settle("m1", [replace("b")], status)
+      expect(shown()).toEqual(["network:a"])
+      expect(recorded()[SESSION]).toBe("m1:0")
+    },
+  )
+
+  it("does not apply a redelivered frame twice", async () => {
+    await mounted(view([row("m1", [], "streaming")]))
+    await settle("m1", [replace("b")])
+    act(() => useLayoutStore.getState().undo())
+    await settle("m1", [replace("b")])
+    expect(shown()).toEqual(["network:a"])
+  })
+
+  it("applies nothing when a version switch republishes settled rows", async () => {
+    localStorage.setItem(LAYOUT_APPLIED_KEY, JSON.stringify({ [SESSION]: "m1:0" }))
+    await mounted(
+      view([row("m1", [replace("b")]), { ...row("m2", [replace("c")]), active: false }]),
+    )
+    const steps = undoSteps()
+    act(() => {
+      source().emit({ event: "message", message: { ...row("m1", [replace("b")]), active: false } })
+      source().emit({ event: "message", message: row("m2", [replace("c")]) })
+    })
+    await flush()
+    expect(shown()).toEqual(["network:a"])
+    expect(undoSteps()).toBe(steps)
+    expect(Object.keys(usePendingStore.getState().entries)).toEqual([])
+  })
+
+  it("applies nothing from a settled row that is not the active version", async () => {
+    await mounted(view([row("m1", [], "streaming")]))
+    await settle("m1", [])
+    act(() =>
+      source().emit({ event: "message", message: { ...row("m2", [replace("b")]), active: false } }),
+    )
+    await flush()
+    expect(shown()).toEqual(["network:a"])
+  })
+
+  it("ignores the part while paused, and records it", async () => {
+    useAssistantPrefs.setState({ arrange: false })
+    await mounted(view([row("m1", [], "streaming")]))
+    await settle("m1", [replace("b")])
+    expect(shown()).toEqual(["network:a"])
+    expect(recorded()[SESSION]).toBe("m1:0")
+  })
+
+  it("keeps a pinned tab where it is and opens the replacement beside it", async () => {
+    seedStage(onePane([tab("a", { pinned: true })]))
+    await mounted(view([row("m1", [], "streaming")]))
+    await settle("m1", [replace("b")])
+    expect(shown()).toEqual(["network:a", "network:b"])
+    expect(listPanes(slice().history.present)[0].tabs[0].pinned).toBe(true)
+  })
+
+  it("closes the oldest assistant tab past the cap", async () => {
+    const flagged = (id: string) => tab(id, { byAssistant: true })
+    seedStage(onePane([tab("a"), flagged("e1"), flagged("e2"), flagged("e3"), flagged("e4")]))
+    await mounted(view([row("m1", [], "streaming")]))
+    await settle("m1", [replace("b")])
+    expect(shown()).toEqual(["network:b,network:a,network:e2,network:e3,network:e4"])
+  })
+
+  it("keeps a change made while the view transition was pending", async () => {
+    const pendingChanges: (() => void)[] = []
+    Object.assign(document, { startViewTransition: (cb: () => void) => pendingChanges.push(cb) })
+    try {
+      await mounted(view([row("m1", [], "streaming")]))
+      await settle("m1", [replace("b")])
+      expect(pendingChanges).toHaveLength(1)
+      act(() => useLayoutStore.getState().open({ kind: "network", path: "u", projectId: PROJECT }))
+      act(() => pendingChanges.forEach((run) => run()))
+      expect(shown()[0]).toContain("network:u")
+      expect(shown()[0]).toContain("network:b")
+    } finally {
+      delete (document as { startViewTransition?: unknown }).startViewTransition
+    }
+  })
+
+  it("adds beside through the recorded adds, even if the shown surface is in use", async () => {
+    markInteraction(PROJECT, "p1")
+    await mounted(view([row("m1", [], "streaming")]))
+    const adds = [
+      {
+        surface: { kind: "network", id: "b" },
+        edge: "right" as const,
+        anchor: null,
+      },
+    ]
+    await settle("m1", [part(wirePane(["a"]), { adds })])
+    expect(shown()).toEqual(["network:a", "network:b"])
+  })
+
+  it("opens a background tab beside the surface in use instead of bringing it forward", async () => {
+    seedStage(onePane([tab("a"), tab("b")]))
+    markInteraction(PROJECT, "p1")
+    const hook = await mounted(view([row("m1", [], "streaming")]))
+    const adds = [{ surface: { kind: "network", id: "b" }, edge: "right" as const, anchor: null }]
+    await settle("m1", [part(wirePane(["a", "b"]), { adds })])
+    expect(shown()).toEqual(["network:a", "network:b"])
+    expect(hook.result.current.pending).toBeNull()
+  })
+})
+
+describe("a held layout", () => {
+  it("keeps a dirty assistant tab when Apply trims past the cap", async () => {
+    const flagged = (id: string) => tab(id, { byAssistant: true })
+    seedStage(onePane([tab("a"), flagged("e1"), flagged("e2"), flagged("e3"), flagged("e4")]), {
+      "network:e1": true,
+    })
+    await mounted(view([row("m1", [], "streaming")]))
+    vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] })
+    markInteraction(PROJECT, "p1")
+    await settle("m1", [replace("b")])
+    expect(shown()).toEqual(["network:a,network:e1,network:e2,network:e3,network:e4"])
+    act(() => applyPending(PROJECT))
+    expect(shown()).toEqual(["network:b,network:a,network:e1,network:e3,network:e4"])
+  })
+
+  it("applies on its own once the surface has been idle for 2 s", async () => {
+    await mounted(view([row("m1", [], "streaming")]))
+    vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] })
+    markInteraction(PROJECT, "p1")
+    await settle("m1", [replace("b")])
+    expect(shown()).toEqual(["network:a"])
+    expect(slice()).toBeDefined()
+
+    act(() => vi.advanceTimersByTime(1000))
+    expect(shown()).toEqual(["network:a"])
+    act(() => vi.advanceTimersByTime(1500))
+    expect(shown()[0]).toContain("network:b")
+    expect(recorded()[SESSION]).toBe("m1:0")
+  })
+
+  it("does not apply on its own once arranging is paused", async () => {
+    await mounted(view([row("m1", [], "streaming")]))
+    vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] })
+    markInteraction(PROJECT, "p1")
+    await settle("m1", [replace("b")])
+    useAssistantPrefs.setState({ arrange: false })
+    act(() => vi.advanceTimersByTime(5000))
+    expect(shown()).toEqual(["network:a"])
+  })
+
+  it("stays held on a dirty surface until Apply, and Dismiss keeps the layout", async () => {
+    seedStage(onePane(), { "network:a": true })
+    const hook = await mounted(view([row("m1", [], "streaming")]))
+    vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] })
+    await settle("m1", [replace("b")])
+    expect(hook.result.current.pending).toEqual({ key: "m1:0" })
+
+    act(() => vi.advanceTimersByTime(10_000))
+    expect(shown()).toEqual(["network:a"])
+
+    act(() => applyPending(PROJECT))
+    expect(shown()[0]).toContain("network:b")
+    expect(hook.result.current.pending).toBeNull()
+  })
+
+  it("is dropped by Dismiss, which leaves the layout alone", async () => {
+    seedStage(onePane(), { "network:a": true })
+    const hook = await mounted(view([row("m1", [], "streaming")]))
+    await settle("m1", [replace("b")])
+    expect(hook.result.current.pending).toEqual({ key: "m1:0" })
+    act(() => dismissPending(PROJECT))
+    expect(hook.result.current.pending).toBeNull()
+    expect(shown()).toEqual(["network:a"])
+  })
+
+  it("is replaced by a newer held layout", async () => {
+    seedStage(onePane(), { "network:a": true })
+    const hook = await mounted(view([row("m1", [], "streaming")]))
+    await settle("m1", [replace("b")])
+    await settle("m2", [replace("c")])
+    expect(hook.result.current.pending).toEqual({ key: "m2:0" })
+    act(() => dismissPending(PROJECT))
+  })
+})
+
+describe("reconnect bookkeeping", () => {
+  it("applies only the newest unapplied part from a snapshot", async () => {
+    localStorage.setItem(LAYOUT_APPLIED_KEY, JSON.stringify({ [SESSION]: "m0:0" }))
+    await mounted(view([row("m0", [replace("b")]), row("m1", [replace("c")])]))
+    expect(shown()[0]).toContain("network:c")
+    expect(shown()[0]).not.toContain("network:b")
+    expect(undoSteps()).toBe(1)
+    expect(recorded()[SESSION]).toBe("m1:0")
+  })
+
+  it("does not let replayed frames of older messages undo the snapshot's newest layout", async () => {
+    localStorage.setItem(LAYOUT_APPLIED_KEY, JSON.stringify({ [SESSION]: "m0:0" }))
+    await mounted(view([row("m1", [replace("b")]), row("m2", [replace("c", "b")])], "100-0"))
+    expect(shown()[0]).toContain("network:c")
+    expect(recorded()[SESSION]).toBe("m2:0")
+    act(() => {
+      source().emit({ event: "message", message: row("m1", [replace("b")]) }, "50-0")
+      source().emit({ event: "message", message: row("m2", [replace("c", "b")]) }, "60-0")
+    })
+    await flush()
+    expect(shown()[0]).toContain("network:c")
+    expect(shown()[0]).not.toContain("network:b")
+    expect(recorded()[SESSION]).toBe("m2:0")
+  })
+
+  it("applies nothing for a session it never watched, and seeds the record", async () => {
+    localStorage.clear()
+    await mounted(view([row("m1", [replace("b")])]))
+    expect(shown()).toEqual(["network:a"])
+    expect(recorded()[SESSION]).toBe("m1:0")
+  })
+
+  it("leaves the stage alone when the snapshot's newest layout is of a failed turn", async () => {
+    await mounted(view([row("m1", [], "streaming")]))
+    await settle("m1", [replace("b")])
+    await settle("m2", [replace("c", "b")], "error")
+    expect(recorded()[SESSION]).toBe("m2:0")
+    act(() => useLayoutStore.getState().open({ kind: "network", path: "u", projectId: PROJECT }))
+    const before = shown()
+    const steps = undoSteps()
+    http.route(
+      VIEW_PATH,
+      view([row("m1", [replace("b")]), row("m2", [replace("c", "b")], "error")], "100-0"),
+    )
+    act(() => {
+      source().drop()
+      source().open()
+    })
+    await flush()
+    expect(http.requests.filter((r) => r.path === VIEW_PATH).length).toBeGreaterThan(2)
+    expect(shown()).toEqual(before)
+    expect(undoSteps()).toBe(steps)
+    expect(recorded()[SESSION]).toBe("m2:0")
+    expect(Object.keys(usePendingStore.getState().entries)).toEqual([])
+  })
+
+  it("seeds without applying for a session first seen after a turn failed", async () => {
+    localStorage.clear()
+    await mounted(view([row("m1", [replace("b")]), row("m2", [replace("c", "b")], "error")]))
+    expect(shown()).toEqual(["network:a"])
+    expect(undoSteps()).toBe(0)
+    expect(recorded()[SESSION]).toBe("m2:0")
+    expect(Object.keys(usePendingStore.getState().entries)).toEqual([])
+  })
+
+  it("marks a session with no layout part as seen", async () => {
+    localStorage.clear()
+    await mounted(view([row("m1", [])]))
+    expect(recorded()[SESSION]).toBe("")
+  })
+})

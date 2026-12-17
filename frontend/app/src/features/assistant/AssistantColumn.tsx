@@ -1,6 +1,6 @@
 /** The assistant column of a project workspace, scoped to that project's sessions. */
 import { useNavigate } from "react-router"
-import { History, Settings } from "lucide-react"
+import { History, LayoutDashboard, Settings } from "lucide-react"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import {
@@ -14,6 +14,7 @@ import {
 import { QueryBoundary } from "@/components/QueryBoundary"
 import { IconButton } from "@/components/icon-button"
 import { revealChartRef } from "@/features/boards"
+import { layoutCallbacks, useAssistantPrefs } from "@/workspace"
 import { ChatHistoryPopover } from "./ChatHistoryPopover"
 import { ChatPane } from "./ChatPane"
 import { NewChatComposer } from "./NewChatComposer"
@@ -29,6 +30,22 @@ import { useActiveSessions, useProjectSessions } from "./sessions"
 import { assistantStatus, type AssistantStatus } from "./thread"
 
 const READY: AssistantStatus = { phrase: "ready", busy: false }
+
+/** Toggles the assistant's control of the stage, the same pref as Settings. */
+function ArrangeToggle() {
+  const arrange = useAssistantPrefs((s) => s.arrange)
+  const setArrange = useAssistantPrefs((s) => s.setArrange)
+  return (
+    <IconButton
+      label="Let the assistant arrange the stage"
+      aria-pressed={arrange}
+      variant={arrange ? "default" : "muted"}
+      onClick={() => setArrange(!arrange)}
+    >
+      <LayoutDashboard className="size-4" />
+    </IconButton>
+  )
+}
 
 /** Boundary around the column's reads, so a missing session never reaches the workspace boundary that removes the project. */
 export default function AssistantColumn({ projectId }: { projectId: string }) {
@@ -89,6 +106,7 @@ function ColumnBody({ projectId }: { projectId: string }) {
   // The stream-patched view carries the live reply and monitors without a refetch.
   const { data: view } = useSessionView(activeId ?? undefined, projectId, {
     onChartRef: revealChartRef,
+    ...(activeId ? layoutCallbacks(projectId, activeId) : {}),
   })
 
   if (mode === "loading") return null
@@ -104,19 +122,22 @@ function ColumnBody({ projectId }: { projectId: string }) {
     monitors: view?.monitors ?? [],
     gated: gate.kind === "gate",
   })
-  const history = (
-    <ChatHistoryPopover
-      sessions={sessions ?? []}
-      activeId={active?.id}
-      canEdit={canStartSession}
-      trigger={
-        <IconButton label="History">
-          <History className="size-4" />
-        </IconButton>
-      }
-      onSelect={(id) => setActiveSession(projectId, id)}
-      onNewChat={() => startNewChat(projectId)}
-    />
+  const headerAction = (
+    <>
+      <ArrangeToggle />
+      <ChatHistoryPopover
+        sessions={sessions ?? []}
+        activeId={active?.id}
+        canEdit={canStartSession}
+        trigger={
+          <IconButton label="History">
+            <History className="size-4" />
+          </IconButton>
+        }
+        onSelect={(id) => setActiveSession(projectId, id)}
+        onNewChat={() => startNewChat(projectId)}
+      />
+    </>
   )
 
   // Until the list loads, whether the gate applies is unknown, so neither it nor the history shows.
@@ -132,7 +153,7 @@ function ColumnBody({ projectId }: { projectId: string }) {
     const { model } = gate
     return (
       <div className="flex h-full min-h-0 flex-col">
-        <AssistantHeader status={status} action={history} />
+        <AssistantHeader status={status} action={headerAction} />
         <Empty className="border-0">
           {model && (
             <EmptyHeader>
@@ -178,7 +199,7 @@ function ColumnBody({ projectId }: { projectId: string }) {
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <AssistantHeader status={status} action={history} />
+      <AssistantHeader status={status} action={headerAction} />
       <QueryBoundary resetKey={activeId ?? projectId} className="min-h-0 flex-1">
         {activeId === undefined ? (
           <ColumnLoading />

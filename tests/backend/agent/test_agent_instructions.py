@@ -10,6 +10,7 @@ from pypsa_app.backend.agent import instructions
 from pypsa_app.backend.agent.deps import TurnDeps
 from pypsa_app.backend.agent.primary import FAMILIES
 from pypsa_app.backend.agent.tree import TREE
+from pypsa_app.backend.schemas.agent import StagePane
 from pypsa_app.backend.schemas.turn import (
     ArmedMonitor,
     BackendInfo,
@@ -72,8 +73,12 @@ def maximal_deps(**fields: object) -> TurnDeps:
             notes=["monitor mon-0 on run run-0 was cleared"],
         ),
         "view_line": (
-            "On screen: focused report Scenario notes (scenario-notes); "
-            "also open: report Costs (costs), network results/base.nc."
+            "The user's stage has 2 panes. The last-used pane is pane 1.\n"
+            "pane 1 (left, 50%), last used:\n"
+            '- report "Scenario notes", address report:scenario-notes (shown)\n'
+            '- network "base.nc", address network:results/base.nc\n'
+            "pane 2 (right, 50%):\n"
+            '- map "main", address map:main (shown, placed by the assistant)'
         ),
         "halt": None,
     }
@@ -102,7 +107,7 @@ async def test_charts_text_no_longer_forbids_presentation() -> None:
 
 async def test_rendered_prompt_stays_under_the_line_budget() -> None:
     text = await instructions_text(maximal_deps())
-    assert len(text.splitlines()) < 530
+    assert len(text.splitlines()) < 540
 
 
 def test_every_fragment_is_rendered_exactly_once_in_the_package() -> None:
@@ -122,6 +127,10 @@ _FAMILY_DEPS = {
     "policy": lambda: bare_deps(policy=fixture_policy()),
     "study": lambda: bare_deps(skills={"study"}),
     "backends": lambda: bare_deps(local_mode=True),
+    "stage": lambda: bare_deps(
+        stage=StagePane(type="pane", tabs=[{"kind": "map", "id": "m"}], active=0),
+        arrange=True,
+    ),
 }
 
 
