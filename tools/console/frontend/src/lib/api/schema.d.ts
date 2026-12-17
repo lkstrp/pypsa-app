@@ -129,6 +129,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/settings/connections": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Connections */
+        get: operations["get_connections_api_settings_connections_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/batches": {
         parameters: {
             query?: never;
@@ -1045,6 +1062,31 @@ export interface components {
             content: string;
         };
         /**
+         * Connections
+         * @description `app_version` and `admin` are None when the app could not answer, with
+         *     the reason in `app_error`.
+         */
+        Connections: {
+            /** App Url */
+            app_url: string;
+            /** App Version */
+            app_version?: string | null;
+            /** Admin */
+            admin?: boolean | null;
+            /** App Error */
+            app_error?: string | null;
+            /** Telemetry */
+            telemetry: components["schemas"]["SourceTelemetry"][];
+            /** Sim Key Set */
+            sim_key_set: boolean;
+            /** Judge Key Set */
+            judge_key_set: boolean;
+            /** Receiver Token Set */
+            receiver_token_set: boolean;
+            /** Untrusted Senders Week */
+            untrusted_senders_week: number;
+        };
+        /**
          * CostParts
          * @description An interview's cost by source; None where the source had no price.
          */
@@ -1139,7 +1181,7 @@ export interface components {
         };
         /**
          * FeedbackDetail
-         * @description A full report; `has_spans` says whether the session link resolves.
+         * @description A full report.
          */
         FeedbackDetail: {
             /** Id */
@@ -1171,13 +1213,13 @@ export interface components {
              * @default false
              */
             seen: boolean;
-            context: components["schemas"]["FeedbackContext"];
-            diagnostics: components["schemas"]["FeedbackDiagnostics"];
             /**
              * Has Spans
              * @default false
              */
             has_spans: boolean;
+            context: components["schemas"]["FeedbackContext"];
+            diagnostics: components["schemas"]["FeedbackDiagnostics"];
             /** Image Urls */
             image_urls?: string[];
         };
@@ -1229,6 +1271,11 @@ export interface components {
              * @default false
              */
             seen: boolean;
+            /**
+             * Has Spans
+             * @default false
+             */
+            has_spans: boolean;
         };
         /** Flip */
         Flip: {
@@ -1280,6 +1327,27 @@ export interface components {
         HTTPValidationError: {
             /** Detail */
             detail?: components["schemas"]["ValidationError"][];
+        };
+        /**
+         * LastAA
+         * @description The newest finished A/A batch's split, shown beside the gate.
+         */
+        LastAA: {
+            /** Batch */
+            batch: string;
+            /** Finished At */
+            finished_at: string | null;
+            /** Rate A */
+            rate_a: number;
+            /** Rate B */
+            rate_b: number;
+            /** Diff */
+            diff: number;
+            /** Interval */
+            interval: [
+                number,
+                number
+            ] | null;
         };
         /** MapLayer */
         MapLayer: {
@@ -1625,7 +1693,8 @@ export interface components {
         };
         /**
          * SettingsOut
-         * @description `Settings` as the console reads it, with the roles each priced model plays.
+         * @description `Settings` as the console reads it, with the roles each priced model plays
+         *     and the last A/A result.
          */
         SettingsOut: {
             /** K */
@@ -1642,6 +1711,7 @@ export interface components {
             price_roles?: {
                 [key: string]: string[];
             };
+            last_aa?: components["schemas"]["LastAA"] | null;
         };
         /**
          * SimReplyRequest
@@ -1660,6 +1730,21 @@ export interface components {
              * Format: date-time
              */
             last_span_at: string;
+        };
+        /** SourceTelemetry */
+        SourceTelemetry: {
+            /** Source */
+            source: string;
+            /**
+             * Level
+             * @enum {string}
+             */
+            level: "content" | "metadata";
+            /**
+             * Last Seen
+             * Format: date-time
+             */
+            last_seen: string;
         };
         /**
          * SpanDetail
@@ -2362,6 +2447,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_connections_api_settings_connections_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Connections"];
                 };
             };
         };

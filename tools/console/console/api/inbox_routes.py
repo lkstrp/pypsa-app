@@ -32,6 +32,12 @@ async def list_inbox(
     rows: list[FeedbackRow] = await asyncio.to_thread(
         request.app.state.feedback.list, kind, service_name, trusted
     )
+    linked = await asyncio.to_thread(
+        request.app.state.store.sessions_with_spans,
+        sorted({row.session_id for row in rows if row.session_id is not None}),
+    )
+    for row in rows:
+        row.has_spans = row.session_id in linked
     return rows
 
 
