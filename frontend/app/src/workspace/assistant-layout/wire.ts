@@ -163,8 +163,10 @@ export function fromWireLayout(
     w.tabs.forEach((s, i) => {
       const ref = fromWireSurface(s, projectId)
       if (!ref) return
-      if (i === w.active) active = tabs.length
-      tabs.push({ ref, pinned: false, byAssistant: false })
+      // A surface named twice keeps its first tab, so `active` indexes the kept list.
+      const seen = tabs.findIndex((t) => M.refKey(t.ref) === M.refKey(ref))
+      if (i === w.active) active = seen >= 0 ? seen : tabs.length
+      if (seen < 0) tabs.push({ ref, pinned: false, byAssistant: false })
     })
     const from = w.continues ? fromWireSurface(w.continues, projectId) : null
     if (from) carried.set(id, from)
