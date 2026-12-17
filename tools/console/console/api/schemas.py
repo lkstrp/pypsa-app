@@ -29,6 +29,12 @@ class SessionRow(BaseModel):
     turns: int
     input_tokens: int
     output_tokens: int
+    # Over the turn spans' chat children; the rate is None without input tokens.
+    cache_read_tokens: int = 0
+    cache_hit_rate: float | None = None
+    # The app's ledger cost, filled by the single-session route only.
+    cost_eur: float | None = None
+    cost_per_turn: float | None = None
     last_span_at: datetime | None
     last_activity: datetime | None
     batch: str | None
