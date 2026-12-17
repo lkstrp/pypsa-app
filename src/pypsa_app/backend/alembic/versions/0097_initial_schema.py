@@ -1,8 +1,8 @@
 """initial schema
 
-Revision ID: 0096
+Revision ID: 0097
 Revises:
-Create Date: 2026-12-15 11:16:04.084345
+Create Date: 2026-12-17 11:22:49.405911
 
 """
 
@@ -13,7 +13,7 @@ import sqlalchemy as sa
 
 
 # revision identifiers, used by Alembic.
-revision: str = "0096"
+revision: str = "0097"
 down_revision: str | Sequence[str] | None = None
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
@@ -77,6 +77,36 @@ def upgrade() -> None:
         sa.UniqueConstraint("name"),
     )
     op.create_table(
+        "emails",
+        sa.Column("id", sa.Uuid(), nullable=False),
+        sa.Column(
+            "template",
+            sa.Enum(
+                "verification",
+                "signup_attempt",
+                "new_user_pending",
+                "account_approved",
+                name="emailtemplate",
+                native_enum=False,
+                length=32,
+            ),
+            nullable=False,
+        ),
+        sa.Column("ref_id", sa.Uuid(), nullable=True),
+        sa.Column("recipient", sa.String(length=255), nullable=True),
+        sa.Column(
+            "created_at",
+            sa.TIMESTAMP(),
+            server_default=sa.text("(CURRENT_TIMESTAMP)"),
+            nullable=False,
+        ),
+        sa.Column("sent_at", sa.TIMESTAMP(), nullable=True),
+        sa.Column("failed_at", sa.TIMESTAMP(), nullable=True),
+        sa.Column("last_error", sa.Text(), nullable=True),
+        sa.Column("attempts", sa.Integer(), nullable=False),
+        sa.PrimaryKeyConstraint("id"),
+    )
+    op.create_table(
         "instances",
         sa.Column("id", sa.Uuid(), nullable=False),
         sa.Column("started_at", sa.TIMESTAMP(), nullable=False),
@@ -134,7 +164,7 @@ def upgrade() -> None:
         sa.Column("username", sa.String(length=255), nullable=False),
         sa.Column("email", sa.String(length=255), nullable=False),
         sa.Column("password_hash", sa.String(length=255), nullable=False),
-        sa.Column("token_hash", sa.String(length=64), nullable=False),
+        sa.Column("token_hash", sa.String(length=64), nullable=True),
         sa.Column(
             "created_at",
             sa.TIMESTAMP(),

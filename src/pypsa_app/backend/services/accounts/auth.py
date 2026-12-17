@@ -1,12 +1,8 @@
 """Auth service: setup, register, login, sign-out, and password change."""
 
-import hashlib
 import logging
-import secrets
-from collections.abc import Callable
-from dataclasses import dataclass, field
-from datetime import timedelta
-from typing import Any, Literal
+from dataclasses import dataclass
+from typing import Literal
 
 from sqlalchemy import delete, or_, select
 from sqlalchemy.exc import IntegrityError
@@ -24,6 +20,7 @@ from pypsa_app.backend.errors import (
     UnprocessableError,
 )
 from pypsa_app.backend.models import (
+    EmailTemplate,
     FederatedIdentity,
     PendingSignup,
     User,
@@ -40,18 +37,19 @@ from pypsa_app.backend.schemas.auth import (
     VerifyResponse,
 )
 from pypsa_app.backend.schemas.common import MessageResponse
-from pypsa_app.backend.services.accounts.email import (
-    send_new_user_pending_email,
-    send_signup_attempt_email,
-    send_verification_email,
+from pypsa_app.backend.services.accounts.email_outbox import (
+    queue_admin_notice,
+    queue_email,
+)
+from pypsa_app.backend.services.accounts.tokens import (
+    VERIFICATION_TTL,
+    digest,
 )
 from pypsa_app.backend.settings import (
     current,
     registration_verification_problem,
     settings,
 )
-
-VERIFICATION_TTL = timedelta(hours=24)
 
 logger = logging.getLogger(__name__)
 
@@ -106,21 +104,11 @@ class SignupPasswordMismatchError(UnprocessableError):
         )
 
 
-MailJob = tuple[Callable[..., Any], tuple[Any, ...]]
-
-
-def _admin_mails(admin_emails: list[str], user: User) -> list[MailJob]:
-    if not admin_emails:
-        return []
-    return [(send_new_user_pending_email, (admin_emails, user.username))]
-
-
 @dataclass(frozen=True)
 class Registration:
-    """A newly created user and the admins to notify when it awaits approval."""
+    """A newly created user."""
 
     user: User
-    admin_emails: list[str]
 
     @property
     def response(self) -> VerifyResponse:
@@ -128,20 +116,13 @@ class Registration:
         pending = self.user.status == UserStatus.PENDING
         return VerifyResponse(status="pending" if pending else "active")
 
-    @property
-    def mails(self) -> list[MailJob]:
-        """Admin notification to run in the background, when approval is due."""
-        return _admin_mails(self.admin_emails, self.user)
-
 
 @dataclass(frozen=True)
 class RegisterOutcome:
-    """What register did, plus the mails to run in the background."""
+    """What register did."""
 
     kind: Literal["verify_sent", "pending", "active"]
     user: User | None = None
-    admin_emails: list[str] = field(default_factory=list)
-    mails: list[MailJob] = field(default_factory=list)
 
     @property
     def response(self) -> RegisterResponse:
@@ -157,9 +138,7 @@ class RegisterOutcome:
 
 @dataclass(frozen=True)
 class ResendOutcome:
-    """The mail to queue for a resend, empty when no live signup waits."""
-
-    mails: list[MailJob] = field(default_factory=list)
+    """The answer to a resend, the same whether or not a signup was waiting."""
 
     @property
     def response(self) -> MessageResponse:
@@ -236,26 +215,6 @@ def setup(db: Session, body: SetupRequest) -> User:
     return user
 
 
-def _digest(token: str) -> str:
-    return hashlib.sha256(token.encode()).hexdigest()
-
-
-def _verification_link(token: str) -> str:
-    return f"{settings.public_base_url}/verify?token={token}"
-
-
-def _admin_emails(db: Session) -> list[str]:
-    return [
-        e
-        for e in db.scalars(
-            select(User.email).where(
-                User.role == UserRole.ADMIN, User.email.is_not(None)
-            )
-        )
-        if e is not None
-    ]
-
-
 def _delete_expired_signups(db: Session) -> None:
     db.execute(delete(PendingSignup).where(PendingSignup.expires_at <= utcnow()))
 
@@ -297,36 +256,27 @@ def _register_unverified(db: Session, body: RegisterRequest) -> RegisterOutcome:
     password_hash = hash_password(body.password)
 
     if db.scalar(select(User.id).where(email_matches(body.email))) is not None:
+        queue_email(db, EmailTemplate.SIGNUP_ATTEMPT, recipient=body.email)
         db.commit()
-        return RegisterOutcome(
-            kind="verify_sent",
-            mails=[(send_signup_attempt_email, (body.email,))],
-        )
+        return RegisterOutcome(kind="verify_sent")
 
-    token = secrets.token_urlsafe(32)
     pending = db.scalar(select(PendingSignup).where(PendingSignup.email == body.email))
     if pending is None:
         pending = PendingSignup(email=body.email)
         db.add(pending)
     pending.username = body.username
     pending.password_hash = password_hash
-    pending.token_hash = _digest(token)
+    # The email job mints the token, so a re-signup only kills the old link.
+    pending.token_hash = None
     pending.expires_at = utcnow() + VERIFICATION_TTL
     try:
+        db.flush()
+        queue_email(db, EmailTemplate.VERIFICATION, ref_id=pending.id)
         db.commit()
     except IntegrityError:
-        # A concurrent signup won the insert and sent the mail, so answer as a success.
+        # A concurrent signup won the insert and queued the mail, so this is a success.
         db.rollback()
-        return RegisterOutcome(kind="verify_sent")
-    return RegisterOutcome(
-        kind="verify_sent",
-        mails=[
-            (
-                send_verification_email,
-                (body.email, body.username, _verification_link(token)),
-            )
-        ],
-    )
+    return RegisterOutcome(kind="verify_sent")
 
 
 def _register_direct(db: Session, body: RegisterRequest) -> RegisterOutcome:
@@ -349,6 +299,10 @@ def _register_direct(db: Session, body: RegisterRequest) -> RegisterOutcome:
     )
     db.add(user)
     try:
+        # Nothing to approve once the account is already active.
+        if status == UserStatus.PENDING:
+            db.flush()
+            queue_admin_notice(db, user.id)
         db.commit()
     except IntegrityError as e:
         db.rollback()
@@ -356,15 +310,8 @@ def _register_direct(db: Session, body: RegisterRequest) -> RegisterOutcome:
         raise ConflictError(msg) from e
     db.refresh(user)
 
-    # Nothing to approve once the account is already active.
     if status == UserStatus.PENDING:
-        admin_emails = _admin_emails(db)
-        return RegisterOutcome(
-            kind="pending",
-            user=user,
-            admin_emails=admin_emails,
-            mails=_admin_mails(admin_emails, user),
-        )
+        return RegisterOutcome(kind="pending", user=user)
     return RegisterOutcome(kind="active", user=user)
 
 
@@ -377,7 +324,7 @@ def confirm_signup(db: Session, token: str, password: str) -> Registration:
     """
     _delete_expired_signups(db)
     pending = db.scalar(
-        select(PendingSignup).where(PendingSignup.token_hash == _digest(token))
+        select(PendingSignup).where(PendingSignup.token_hash == digest(token))
     )
     if pending is None:
         db.commit()
@@ -406,18 +353,20 @@ def confirm_signup(db: Session, token: str, password: str) -> Registration:
     db.add(user)
     db.delete(pending)
     try:
+        if status == UserStatus.PENDING:
+            db.flush()
+            queue_admin_notice(db, user.id)
         db.commit()
     except IntegrityError as e:
         db.rollback()
         raise SignupConflictError from e
     db.refresh(user)
 
-    admin_emails = _admin_emails(db) if status == UserStatus.PENDING else []
-    return Registration(user=user, admin_emails=admin_emails)
+    return Registration(user=user)
 
 
 def resend_verification(db: Session, email: str) -> ResendOutcome:
-    """Rotate a live pending signup's token and return its mail, none if absent."""
+    """Queue a fresh verification email for a live pending signup, none if absent."""
     _delete_expired_signups(db)
     pending = db.scalar(
         select(PendingSignup).where(PendingSignup.email == email.lower())
@@ -425,18 +374,9 @@ def resend_verification(db: Session, email: str) -> ResendOutcome:
     if pending is None:
         db.commit()
         return ResendOutcome()
-    token = secrets.token_urlsafe(32)
-    pending.token_hash = _digest(token)
-    pending.expires_at = utcnow() + VERIFICATION_TTL
+    queue_email(db, EmailTemplate.VERIFICATION, ref_id=pending.id)
     db.commit()
-    return ResendOutcome(
-        mails=[
-            (
-                send_verification_email,
-                (pending.email, pending.username, _verification_link(token)),
-            )
-        ]
-    )
+    return ResendOutcome()
 
 
 def login(db: Session, body: LoginRequest) -> User:

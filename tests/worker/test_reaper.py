@@ -23,6 +23,8 @@ from pypsa_app.backend.main import create_app
 from pypsa_app.backend.models import (
     AgentMessage,
     AgentSession,
+    Email,
+    EmailTemplate,
     Instance,
     Job,
     MessageStatus,
@@ -411,3 +413,20 @@ def test_the_pass_prunes_jobs_and_tasks_past_retention(engine_db: Session) -> No
     left = set(engine_db.scalars(select(Job.ref_id)))
     assert left == {done_new, open_job}
     assert reaper.reap().pruned == 0
+
+
+def test_the_pass_prunes_old_sent_emails_and_counts_them(engine_db: Session) -> None:
+    old = Email(
+        template=EmailTemplate.ACCOUNT_APPROVED, sent_at=db_now(-timedelta(days=2))
+    )
+    fresh = Email(template=EmailTemplate.ACCOUNT_APPROVED, sent_at=db_now())
+    engine_db.add_all([old, fresh])
+    engine_db.commit()
+    fresh_id = fresh.id
+
+    result = reaper.reap()
+
+    assert result.outbox == 1
+    assert result.total == 1
+    engine_db.expire_all()
+    assert set(engine_db.scalars(select(Email.id))) == {fresh_id}

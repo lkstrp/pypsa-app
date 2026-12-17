@@ -33,6 +33,7 @@ LEASE: dict[JobKind, timedelta] = {
     "proposal": timedelta(seconds=60),
     "stop": timedelta(seconds=60),
     "meter": timedelta(seconds=60),
+    "email": timedelta(seconds=60),
 }
 """How long a claim or renewal holds a job; a lapsed lease is what marks it stale."""
 BACKOFF_BASE = timedelta(seconds=30)
@@ -41,12 +42,15 @@ BACKOFF: dict[JobKind, tuple[timedelta, timedelta]] = dict.fromkeys(
     LEASE, (BACKOFF_BASE, BACKOFF_CAP)
 )
 """Per kind, the wait after the first failed claim and its cap, doubling between."""
+BACKOFF["email"] = (timedelta(seconds=30), timedelta(hours=5))
 BACKOFF_JITTER = 0.1
 JOB_RETENTION = timedelta(days=1)
 RUN_ATTEMPTS_CAP = 5
 TASK_ATTEMPTS_CAP = 3
 METER_ATTEMPTS_CAP = 10
 """A final sample waits out a backend outage of about an hour at the backoff above."""
+EMAIL_ATTEMPTS_CAP = 12
+"""A final email waits out about 18 hours of SMTP outage at its backoff."""
 
 
 class Outcome(IntEnum):

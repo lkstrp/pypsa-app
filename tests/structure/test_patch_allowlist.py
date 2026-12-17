@@ -51,6 +51,8 @@ BOUNDARY: frozenset[tuple[str, str]] = frozenset(
         ("pypsa_app.backend.services.projects.file_links", "bucket"),
         ("pypsa_app.backend.services.projects.workdir", "bucket"),
         ("pypsa_app.backend.workdir.paths", "bucket"),
+        # The SMTP send, the fake-SMTP seam of `tests/support/mail.py`.
+        ("pypsa_app.backend.services.accounts.email", "_smtp_send"),
         # The content hash, stubbed to fail where a listing or mint must never hash.
         ("runner.contentstore", "stream_digest"),
     }

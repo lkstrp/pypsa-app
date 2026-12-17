@@ -20,6 +20,7 @@ from pypsa_app.backend.listing import (
 )
 from pypsa_app.backend.models import (
     ComputeBackendRow,
+    EmailTemplate,
     LedgerEntry,
     ProjectMember,
     ProjectRole,
@@ -41,6 +42,7 @@ from pypsa_app.backend.schemas.common import (
 )
 from pypsa_app.backend.services.access.audit import audit_backend_event
 from pypsa_app.backend.services.access.policy import is_admin
+from pypsa_app.backend.services.accounts.email_outbox import queue_email
 from pypsa_app.backend.services.metering import balances
 from pypsa_app.backend.services.runs.backends import backend_response
 from pypsa_app.backend.settings import current
@@ -168,6 +170,8 @@ def approve_user(db: Session, user: User, *, actor: User) -> User:
         raise UnprocessableError(msg)
 
     user.status = UserStatus.ACTIVE
+    if user.email:
+        queue_email(db, EmailTemplate.ACCOUNT_APPROVED, ref_id=user.id)
     db.commit()
     db.refresh(user)
 

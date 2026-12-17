@@ -70,7 +70,7 @@ channel `jobs` in server mode and an in-process event in local mode, so the next
 at once. The poll is the source of truth and the nudge a hint: a lost nudge costs at most one
 interval.
 
-The `jobs` table has ten kinds, each with a lease and a carrier (a worker child process, or an
+The `jobs` table has eleven kinds, each with a lease and a carrier (a worker child process, or an
 in-loop task in the worker itself):
 
 | Kind | Lease | Carrier | Cap |
@@ -85,6 +85,7 @@ in-loop task in the worker itself):
 | `stop` | 60 s | child | rides under `io` (`PYPSA_APP_RUNS_WORKER_IO`) |
 | `turn` | 30 s | in-loop | `PYPSA_APP_RUNS_WORKER_TURNS` |
 | `delivery` | 30 s | in-loop | rides under `turn` |
+| `email` | 60 s | in-loop | rides under `io` |
 
 `settle` is a worker child that a terminal `transition()` on a bundle run enqueues; it writes the
 verdict columns of the run's `StudyRun` row. `delivery` is an in-loop job beside `turn`, one per session with an
@@ -96,6 +97,14 @@ and `io` are capacities, not job kinds, and the kinds riding under a capacity ar
 it is. `io` is the lane for short outbound I/O, so a stop never waits behind long `task` children;
 a worker claiming `run` or `task` must include it, while a turns-only
 worker holds no cluster keys and skips it.
+
+`email` delivers one row of the `emails` outbox, written in the transaction of the account change
+that triggers it. The runner renders at send time (a verification job mints a fresh token and
+stores only its hash, so a retry kills the previous link) and sends with one SMTP attempt on a
+thread. A failed attempt is recorded with a scrubbed error and left to the queue's backoff (30 s
+doubling to 5 h); the 12th failed claim marks the row failed and logs a warning. Delivery is
+at-least-once: a crash after the SMTP send and before `sent_at` is stamped sends again, for
+verification with a new link.
 
 The periodic tick (`worker/tick.py`) runs three phases in order, each isolated so one failure never
 skips the next: reap (stale owners, finished jobs), reconcile (stuck runs) and evaluate (settle the

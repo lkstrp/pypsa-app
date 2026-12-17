@@ -36,6 +36,7 @@ from pypsa_app.backend.models.networks import (
     SourceOrigin,
     VerdictKind,
 )
+from pypsa_app.backend.models.outbox import DeliveryState, Email, EmailTemplate
 from pypsa_app.backend.models.projects import (
     Project,
     ProjectMember,
@@ -85,6 +86,9 @@ __all__ = [
     "Base",
     "BoardEntry",
     "ComputeBackendRow",
+    "DeliveryState",
+    "Email",
+    "EmailTemplate",
     "EntryOrigin",
     "FederatedIdentity",
     "HolderKind",

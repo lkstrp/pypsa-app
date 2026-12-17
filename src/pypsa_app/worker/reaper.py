@@ -15,7 +15,8 @@ from pypsa_app.backend.database import (
 )
 from pypsa_app.backend.jobs import queue
 from pypsa_app.backend.jobs.liveness import STALE_AFTER, current_instance_id
-from pypsa_app.backend.models import Instance
+from pypsa_app.backend.jobs.outbox import prune_outbox
+from pypsa_app.backend.models import Email, Instance
 from pypsa_app.backend.services.assistant.status import reap_stale_turns
 
 logger = logging.getLogger(__name__)
@@ -28,10 +29,11 @@ class ReapResult:
     turns: int = 0
     instances: int = 0
     pruned: int = 0
+    outbox: int = 0
 
     @property
     def total(self) -> int:
-        return self.turns + self.instances + self.pruned
+        return self.turns + self.instances + self.pruned + self.outbox
 
 
 def reap() -> ReapResult:
@@ -48,16 +50,19 @@ def reap() -> ReapResult:
             )
         ).rowcount  # type: ignore[attr-defined]
         pruned = queue.prune(db)
+        outbox = prune_outbox(db, Email, "email")
         db.commit()
-    result = ReapResult(turns, instances, pruned)
+    result = ReapResult(turns, instances, pruned, outbox)
     if result.total:
         logger.info(
             "Reaped %d turn(s) of stopped instances, "
             "%d instance row(s), "
-            "%d old job/task row(s)",
+            "%d old job/task row(s), "
+            "%d old outbox row(s)",
             turns,
             instances,
             pruned,
+            outbox,
         )
     return result
 

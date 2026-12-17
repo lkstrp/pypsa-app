@@ -58,8 +58,6 @@ GRANDFATHERED: dict[str, int] = {
     "pypsa_app.backend.agent.loop": 1,  # structural: turn pump
     "pypsa_app.backend.agent.turn_job": 2,  # structural: turn extras and stop watch
     "pypsa_app.backend.api.routes.admin.runs": 1,  # lossy, #1320: callback
-    "pypsa_app.backend.api.routes.admin.users": 2,  # lossy, #1320: email send
-    "pypsa_app.backend.api.routes.auth": 6,  # lossy, #1320: email sends
     "pypsa_app.backend.api.routes.projects": 1,  # lossy, #1320: callback
     "pypsa_app.backend.api.routes.runs": 2,  # lossy, #1320: callback
     "pypsa_app.backend.boot": 3,  # structural: heartbeat, settings watch, worker loop
