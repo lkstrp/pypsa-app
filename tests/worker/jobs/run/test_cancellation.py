@@ -28,7 +28,7 @@ from pypsa_app.worker.jobs import run as run_job
 from pypsa_app.worker.jobs.run import _finalize, _launch
 from pypsa_app.worker.timing import REAL
 from runner.models import JobStatusResponse
-from tests.support.callbacks import record_callbacks
+from tests.support.callbacks import open_callback_jobs, outbox_for
 from tests.support.fakes.compute import (
     FakeComputeBackend,
     install_fake_backend,
@@ -70,11 +70,10 @@ async def test_row_already_cancelled_before_launch_returns_without_callback(
     db.commit()
     fake = FakeComputeBackend([JobStatusResponse(job_id="x", state="queued")])
     install_fake_backend(fake)
-    sender = record_callbacks()
 
     await _execute(run)
 
-    assert sender.sent == []
+    assert outbox_for(db, run.id) == []
     assert fake.created == []
     assert fake.cancelled == []
     db.expire_all()
@@ -102,11 +101,10 @@ async def test_row_cancelled_by_route_mid_monitor_does_not_double_fire(
     )
     fake._console = ["tail-after-cancel\n"]
     install_fake_backend(fake)
-    sender = record_callbacks()
 
     await _execute(run)
 
-    assert sender.sent == []
+    assert outbox_for(db, run.id) == []
     assert fake.cancelled == [str(run.id)]
     db.expire_all()
     row = db.get(Run, run.id)
@@ -125,22 +123,22 @@ async def test_cancel_racing_a_monitor_failed_leaves_the_row_cancelled(
     run = _queued_run(
         db, project, backend_row, callback_url="http://listener.invalid/hook"
     )
-    cancel_callbacks: list = []
     fake = _CancelsThenReports(
         [
             JobStatusResponse(job_id="x", state="running"),
             JobStatusResponse(job_id="x", state="exited", exit_code=143),
         ],
         run.id,
-        cancel_callbacks,
     )
     install_fake_backend(fake)
-    sender = record_callbacks()
 
     await _execute(run)  # would raise WorkflowFailedError had the flow ended FAILED
 
-    assert sender.sent == []
-    assert [c.payload["status"] for c in cancel_callbacks] == ["CANCELLED"]
+    # The cancel service wrote the one row, the worker settling after it adds none.
+    assert [r.payload["data"]["status"] for r in outbox_for(db, run.id)] == [
+        "CANCELLED"
+    ]
+    assert len(open_callback_jobs(db, run.id)) == 1
     db.expire_all()
     row = db.get(Run, run.id)
     assert row.status is RunStatus.CANCELLED
@@ -218,14 +216,13 @@ async def test_duration_timeout_by_another_writer_stops_the_job_and_keeps_its_re
         shares_storage=False,
     )
     install_fake_backend(fake)
-    sender = record_callbacks()
 
     # The row settled FAILED, so the job body raises with it.
     with pytest.raises(run_job.WorkflowFailedError):
         await _execute(run)
 
     assert fake.cancelled == [str(run.id)]
-    assert sender.sent == []
+    assert outbox_for(db, run.id) == []
     assert fake.proposals
     db.expire_all()
     row = db.get(Run, run.id)
@@ -241,9 +238,7 @@ async def test_monitor_gives_up_waiting_for_exit_after_the_settled_timeout(
     backend_row = _backend(db)
     run = _queued_run(db, project, backend_row)
     # Never reports `exited`, even after the stop.
-    fake = _CancelsThenReports(
-        [JobStatusResponse(job_id="x", state="running")], run.id, []
-    )
+    fake = _CancelsThenReports([JobStatusResponse(job_id="x", state="running")], run.id)
     install_fake_backend(fake)
 
     await _execute(run, fast_timing(settled_exit_timeout=0.2, monitor_interval=0.05))
@@ -268,7 +263,6 @@ async def test_monitor_returns_at_the_settled_deadline_despite_transient_errors(
             *([UnavailableError("down")] * 200),
         ],
         run.id,
-        [],
     )
     install_fake_backend(fake)
 
@@ -313,14 +307,13 @@ async def test_row_settled_while_create_is_in_flight_cancels_the_created_job(
         [JobStatusResponse(job_id="x", state="running")], run.id
     )
     install_fake_backend(fake)
-    sender = record_callbacks()
 
     await _execute(run)
 
     assert len(fake.created) == 1
     # Repeat cancels are idempotent by design, so only the job matters.
     assert set(fake.cancelled) == {str(run.id)}
-    assert sender.sent == []
+    assert outbox_for(db, run.id) == []
     db.expire_all()
     assert db.get(Run, run.id).status is RunStatus.CANCELLED
 
@@ -358,22 +351,22 @@ async def test_fresh_terminal_fires_the_callback_exactly_once_after_the_pull(
     install_fake_backend(fake)
     order: list[str] = []
     seen: list[dict[str, object]] = []
-    sender = record_callbacks()
 
     def _on_proposal() -> None:
         order.append("proposal")
-        assert sender.sent == []  # the callback has not gone out yet
+        assert outbox_for(db, run.id) == []  # the callback has not gone out yet
         _row_at_proposal(run.id, seen)
 
     fake.on_proposal = _on_proposal
 
     await _execute(run)
 
-    assert [(p.payload["run_id"], p.payload["status"]) for p in sender.sent] == [
-        (str(run.id), RunStatus.COMPLETED.value)
-    ]
+    assert [
+        (r.payload["data"]["run_id"], r.payload["data"]["status"])
+        for r in outbox_for(db, run.id)
+    ] == [(str(run.id), RunStatus.COMPLETED.value)]
     assert order == ["proposal"]
-    assert len(sender.sent) == 1
+    assert len(outbox_for(db, run.id)) == 1
     assert seen[0]["status"] is RunStatus.RUNNING
     assert seen[0]["completed_at"] is None
     assert seen[0]["job_open"] is True
@@ -453,11 +446,10 @@ async def test_failed_run_is_still_running_during_the_pull_and_calls_back_after(
     install_fake_backend(fake)
     order: list[str] = []
     seen: list[dict[str, object]] = []
-    sender = record_callbacks()
 
     def _on_proposal() -> None:
         order.append("proposal")
-        assert sender.sent == []  # the callback has not gone out yet
+        assert outbox_for(db, run.id) == []  # the callback has not gone out yet
         _row_at_proposal(run.id, seen)
 
     fake.on_proposal = _on_proposal
@@ -466,8 +458,10 @@ async def test_failed_run_is_still_running_during_the_pull_and_calls_back_after(
         await _execute(run)
 
     assert order == ["proposal"]
-    assert len(sender.sent) == 1
-    assert [p.payload["status"] for p in sender.sent] == [RunStatus.FAILED.value]
+    assert len(outbox_for(db, run.id)) == 1
+    assert [r.payload["data"]["status"] for r in outbox_for(db, run.id)] == [
+        RunStatus.FAILED.value
+    ]
     assert seen[0]["status"] is RunStatus.RUNNING
     assert seen[0]["completed_at"] is None
     assert seen[0]["job_open"] is True
@@ -490,11 +484,12 @@ async def test_instant_exit_at_launch_completes_with_started_at_backfilled(
         [JobStatusResponse(job_id="x", state="exited", exit_code=0)]
     )
     install_fake_backend(fake)
-    sender = record_callbacks()
 
     await _execute(run)
 
-    assert [p.payload["status"] for p in sender.sent] == [RunStatus.COMPLETED.value]
+    assert [r.payload["data"]["status"] for r in outbox_for(db, run.id)] == [
+        RunStatus.COMPLETED.value
+    ]
     db.expire_all()
     row = db.get(Run, run.id)
     assert row.status is RunStatus.COMPLETED
@@ -549,15 +544,14 @@ async def test_adoption_of_an_exited_job_pulls_while_running_then_settles_once(
 
     def _on_proposal() -> None:
         order.append("proposal")
-        assert sender.sent == []  # the callback has not gone out yet
+        assert outbox_for(db, run.id) == []  # the callback has not gone out yet
         _row_at_proposal(run.id, seen)
 
     fake.on_proposal = _on_proposal
-    sender = record_callbacks()
     await _adopt(run)
 
     assert order == ["proposal"]
-    assert len(sender.sent) == 1
+    assert len(outbox_for(db, run.id)) == 1
     assert seen[0]["status"] is RunStatus.RUNNING
     db.expire_all()
     assert db.get(Run, run.id).status is RunStatus.COMPLETED
@@ -581,11 +575,10 @@ async def test_row_cancelled_by_route_mid_monitor_still_pulls_and_keeps_cancelle
         shares_storage=False,
     )
     install_fake_backend(fake)
-    sender = record_callbacks()
 
     await _execute(run)
 
     assert len(fake.proposals) == 1
-    assert sender.sent == []
+    assert outbox_for(db, run.id) == []
     db.expire_all()
     assert db.get(Run, run.id).status is RunStatus.CANCELLED

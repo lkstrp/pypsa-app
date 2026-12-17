@@ -1,9 +1,9 @@
 """Run status writes: the guarded ``transition`` and backend status application.
 
 ``transition`` is the one writer of an existing row's status, a guarded conditional
-UPDATE so one writer wins and one callback fires. A terminal status also closes the
-run's open ``jobs`` row and queues a ``settle`` job for a bundle run, unless the caller
-defers it to the job that later brings the run's files to the hub.
+UPDATE so one writer wins and one callback is recorded. A terminal status also closes
+the run's open ``jobs`` row and queues a ``settle`` job for a bundle run, unless the
+caller defers it to the job that later brings the run's files to the hub.
 ``apply_backend_status`` copies the backend's git fields and moves QUEUED to RUNNING
 through it, and never writes a terminal.
 """
@@ -16,10 +16,7 @@ from sqlalchemy.orm import Session
 
 from pypsa_app.backend.jobs import queue
 from pypsa_app.backend.models import Run, RunStatus, utcnow
-from pypsa_app.backend.services.runs.callback import (
-    PendingCallback,
-    pending_callback,
-)
+from pypsa_app.backend.services.runs.callback import record_callback
 from runner.models import JobStatusResponse
 
 if TYPE_CHECKING:
@@ -62,7 +59,7 @@ REASON_LOCAL_BACKEND_OFF = (
 class Transitioned(NamedTuple):
     """The guard matched, so this writer won."""
 
-    callback: PendingCallback | None  # None when the run has no callback_url
+    callback_id: uuid.UUID | None  # None when the run has no callback_url
 
 
 def transition(  # noqa: PLR0913 every terminal writer shares this one guarded write
@@ -88,7 +85,8 @@ def transition(  # noqa: PLR0913 every terminal writer shares this one guarded w
     it alone unless ``backfill_started`` is set, which only a backend report
     does: the job genuinely ran, even if no RUNNING tick saw it.
 
-    A won terminal queues a study run's ``settle`` job unless ``settle`` is False,
+    A won terminal with a ``callback_url`` writes its outbox row in the same
+    transaction, and queues a study run's ``settle`` job unless ``settle`` is False,
     which leaves it to the caller's own job.
     """
     if to is RunStatus.QUEUED:
@@ -124,11 +122,14 @@ def transition(  # noqa: PLR0913 every terminal writer shares this one guarded w
         db.refresh(instance)
     if row is None:
         return None
+    callback_id = None
     if to in TERMINAL_STATUSES:
         queue.mark_done(db, "run", run_id)
         if settle and row[1] is not None:
             queue.enqueue(db, "settle", run_id, group_key=f"run:{run_id}")
-    return Transitioned(pending_callback(run_id, to, row[0]))
+        if row[0]:
+            callback_id = record_callback(db, run_id, to, row[0], now)
+    return Transitioned(callback_id)
 
 
 def apply_backend_status(db: Session, run: Run, status: JobStatusResponse) -> None:

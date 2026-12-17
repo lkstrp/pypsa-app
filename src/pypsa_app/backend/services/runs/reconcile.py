@@ -10,8 +10,9 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from dataclasses import dataclass, field
 from datetime import timedelta
-from typing import TYPE_CHECKING, NamedTuple
+from typing import TYPE_CHECKING
 
 from sqlalchemy import exists, or_, select
 
@@ -19,8 +20,6 @@ if TYPE_CHECKING:
     import uuid
 
     from sqlalchemy.orm import Session
-
-    from pypsa_app.backend.services.runs.callback import PendingCallback
 
 from pypsa_app.backend.database import (
     SweepLock,
@@ -41,16 +40,17 @@ from pypsa_app.backend.settings import settings
 logger = logging.getLogger(__name__)
 
 
-class _Swept(NamedTuple):
+@dataclass
+class _Swept:
     """What one sweep hands back for the post-commit steps."""
 
-    callbacks: list[PendingCallback]
-    to_stop: list[uuid.UUID]
+    settled: int = 0
+    to_stop: list[uuid.UUID] = field(default_factory=list)
 
 
 def _sweep_stuck(db: Session) -> _Swept:
     """Fail queue-aged and over-long rows through ``transition``, one transaction."""
-    out = _Swept([], [])
+    out = _Swept()
 
     candidates: list[tuple[uuid.UUID, RunStatus, str, bool]] = []
     if not live_worker_exists(db, "run"):
@@ -87,8 +87,7 @@ def _sweep_stuck(db: Session) -> _Swept:
         )
         if won is None:
             continue
-        if won.callback is not None:
-            out.callbacks.append(won.callback)
+        out.settled += 1
         if stop:
             out.to_stop.append(run_id)
     return out
@@ -104,17 +103,17 @@ def _sweep_locked() -> _Swept | None:
         return result
 
 
-async def sweep_stuck_runs() -> list[PendingCallback]:
+async def sweep_stuck_runs() -> int:
     """Fail QUEUED rows past the queue age cap and RUNNING rows past the duration cap.
 
     Queue age applies only while no instance serving runs is live, and to rows whose
     open job is unclaimed or holds a lapsed lease. A timed-out run's job is stopped
-    after the commit, best-effort and isolated per run. Returns the callbacks for the
-    caller to send.
+    after the commit, best-effort and isolated per run. Returns how many runs it
+    settled, their callbacks are in the outbox.
     """
     swept = await asyncio.to_thread(_sweep_locked)
     if swept is None:
-        return []
+        return 0
     for run_id in swept.to_stop:
         try:
             await stop_job(run_id)
@@ -124,7 +123,7 @@ async def sweep_stuck_runs() -> list[PendingCallback]:
                 run_id,
                 exc_info=True,
             )
-    return swept.callbacks
+    return swept.settled
 
 
 __all__ = ["sweep_stuck_runs"]

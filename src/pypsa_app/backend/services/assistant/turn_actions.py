@@ -40,7 +40,6 @@ from pypsa_app.backend.services.assistant.run_view import (
 from pypsa_app.backend.services.projects.workflow import clone_project_workflow
 from pypsa_app.backend.services.reports import document
 from pypsa_app.backend.services.runs import control
-from pypsa_app.backend.services.runs.callback import send_async
 from pypsa_app.backend.services.runs.dispatch import (
     RunCreateParams,
     dispatch_run,
@@ -259,15 +258,13 @@ async def cancel_session_run_action(
     """Cancel a run this session dispatched, a 403 for any other run.
 
     A run a worker holds only gets the cancel flag and answers ``cancelling``.
-    A cancel that settles the row sends the callback inline, the ``stop`` job it
-    enqueued stops the backend job.
+    A cancel that settles the row records the callback in the outbox, the ``stop`` job
+    it enqueued stops the backend job.
     """
     require(access, ProjectRole.EDITOR)
     run = get_project_run(db, access.project, run_id)
     outcome = control.cancel_session_run(db, access, run, session.id)
     if outcome is not None:
-        if outcome.settled and outcome.callback is not None:
-            await send_async(outcome.callback)
         message = (
             "Agent run cancelled"
             if outcome.settled

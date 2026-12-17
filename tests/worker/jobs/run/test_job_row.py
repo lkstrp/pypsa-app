@@ -28,7 +28,7 @@ from pypsa_app.worker.jobs import _stopping
 from pypsa_app.worker.jobs import run as run_job
 from pypsa_app.worker.jobs.run import _supervise
 from runner.models import JobStatusResponse
-from tests.support.callbacks import record_callbacks
+from tests.support.callbacks import open_callback_jobs, outbox_for
 from tests.support.fakes.compute import (
     FakeComputeBackend,
     install_fake_backend,
@@ -149,12 +149,13 @@ async def test_cancel_flag_mid_monitor_stops_the_job_pulls_and_settles_cancelled
         shares_storage=False,
     )
     install_fake_backend(fake)
-    sender = record_callbacks()
 
     settled = await _execute(run)
 
     assert settled is RunStatus.CANCELLED
-    assert [p.payload["status"] for p in sender.sent] == ["CANCELLED"]
+    assert [r.payload["data"]["status"] for r in outbox_for(db, run.id)] == [
+        "CANCELLED"
+    ]
     assert fake.cancelled == [str(run.id)]
     assert len(fake.proposals) == 1
     db.expire_all()
@@ -203,13 +204,14 @@ async def test_cancel_flag_between_claim_and_launch_settles_cancelled_creating_n
         [JobStatusResponse(job_id="x", state="exited", exit_code=0)]
     )
     install_fake_backend(fake)
-    sender = record_callbacks()
     _flag_cancel(run.id)
 
     settled = await _execute(run)
 
     assert settled is RunStatus.CANCELLED
-    assert [p.payload["status"] for p in sender.sent] == ["CANCELLED"]
+    assert [r.payload["data"]["status"] for r in outbox_for(db, run.id)] == [
+        "CANCELLED"
+    ]
     assert fake.created == []
     assert fake.cancelled == []
     assert fake.proposals == []
@@ -222,12 +224,11 @@ def _assert_untouched_after_worker_stopping(
     db: Session,
     run: Run,
     fake: FakeComputeBackend,
-    sent: list[object],
     status: RunStatus,
 ) -> None:
     assert fake.cancelled == []
     assert fake.proposals == []
-    assert sent == []
+    assert outbox_for(db, run.id) == []
     db.expire_all()
     row = db.get(Run, run.id)
     assert row.status is status
@@ -252,14 +253,11 @@ async def test_worker_stopping_during_create_leaves_the_row_and_job_untouched(
 
     fake = _StopsOnCreate()
     install_fake_backend(fake)
-    sender = record_callbacks()
 
     with pytest.raises(run_job.WorkerStopping):
         await _execute(run)
 
-    _assert_untouched_after_worker_stopping(
-        db, run, fake, sender.sent, RunStatus.QUEUED
-    )
+    _assert_untouched_after_worker_stopping(db, run, fake, RunStatus.QUEUED)
 
 
 async def test_worker_stopping_during_the_busy_poll_leaves_the_row_and_job_untouched(
@@ -272,7 +270,6 @@ async def test_worker_stopping_during_the_busy_poll_leaves_the_row_and_job_untou
     )
     fake = FakeComputeBackend([BackendBusyError("the exec host has no free slot")])
     install_fake_backend(fake)
-    sender = record_callbacks()
 
     async def _stop(_seconds: float) -> None:
         raise run_job.WorkerStopping
@@ -280,9 +277,7 @@ async def test_worker_stopping_during_the_busy_poll_leaves_the_row_and_job_untou
     with pytest.raises(run_job.WorkerStopping):
         await _execute(run, fast_timing(sleep=_stop))
 
-    _assert_untouched_after_worker_stopping(
-        db, run, fake, sender.sent, RunStatus.QUEUED
-    )
+    _assert_untouched_after_worker_stopping(db, run, fake, RunStatus.QUEUED)
 
 
 async def test_worker_stopping_during_the_proposal_leaves_the_run_running_and_job_live(
@@ -303,14 +298,13 @@ async def test_worker_stopping_during_the_proposal_leaves_the_run_running_and_jo
 
     fake.on_proposal = _stop
     install_fake_backend(fake)
-    sender = record_callbacks()
 
     with pytest.raises(run_job.WorkerStopping):
         await _execute(run)
 
     assert len(fake.proposals) == 1
     assert fake.cancelled == []
-    assert sender.sent == []
+    assert outbox_for(db, run.id) == []
     db.expire_all()
     row = db.get(Run, run.id)
     assert row.status is RunStatus.RUNNING
@@ -362,14 +356,13 @@ async def test_worker_stopping_mid_monitor_writes_nothing_and_leaves_the_job_liv
     )
     fake = _StoppingFake(stop_after=3)
     install_fake_backend(fake)
-    sender = record_callbacks()
 
     with pytest.raises(run_job.WorkerStopping):
         await _execute(run)
 
     assert fake.cancelled == []
     assert fake.proposals == []
-    assert sender.sent == []
+    assert outbox_for(db, run.id) == []
     db.expire_all()
     row = db.get(Run, run.id)
     assert row.status is RunStatus.RUNNING
@@ -402,16 +395,13 @@ async def test_a_stop_cancel_mid_monitor_becomes_worker_stopping_with_no_epilogu
 
     fake = _Cancelled([JobStatusResponse(job_id="x", state="running")])
     install_fake_backend(fake)
-    sender = record_callbacks()
 
     with pytest.raises(run_job.WorkerStopping) as info:
         await _execute(run)
 
     assert isinstance(info.value.__cause__, asyncio.CancelledError)
     assert not _stopping._gate.stopping
-    _assert_untouched_after_worker_stopping(
-        db, run, fake, sender.sent, RunStatus.RUNNING
-    )
+    _assert_untouched_after_worker_stopping(db, run, fake, RunStatus.RUNNING)
 
 
 async def test_a_stop_cancel_during_the_epilogue_proposal_becomes_worker_stopping(
@@ -433,14 +423,13 @@ async def test_a_stop_cancel_during_the_epilogue_proposal_becomes_worker_stoppin
         shares_storage=False,
     )
     install_fake_backend(fake)
-    sender = record_callbacks()
 
     with pytest.raises(run_job.WorkerStopping):
         await _execute(run)
 
     assert not _stopping._gate.stopping
     assert fake.cancelled == []
-    assert sender.sent == []
+    assert outbox_for(db, run.id) == []
     db.expire_all()
     assert db.get(Run, run.id).status is RunStatus.RUNNING
     assert queue.open_job(db, "run", run.id) is not None
@@ -509,7 +498,9 @@ def test_a_workdir_that_cannot_be_restored_fails_the_run_at_entry(
     db: Session, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     project = _project(db)
-    run = _queued_run(db, project, _backend(db))
+    run = _queued_run(
+        db, project, _backend(db), callback_url="http://listener.invalid/hook"
+    )
     monkeypatch.setattr(_supervise, "ensure_current", lambda *_a, **_k: 1 / 0)
 
     assert run_job.entry(run.id) == 0
@@ -519,3 +510,5 @@ def test_a_workdir_that_cannot_be_restored_fails_the_run_at_entry(
     assert row.status is RunStatus.FAILED
     assert row.status_reason == REASON_WORKDIR_UNAVAILABLE
     assert queue.open_job(db, "run", run.id) is None
+    assert [r.payload["data"]["status"] for r in outbox_for(db, run.id)] == ["FAILED"]
+    assert len(open_callback_jobs(db, run.id)) == 1

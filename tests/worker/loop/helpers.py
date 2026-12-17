@@ -98,8 +98,8 @@ class FakeSpawner:
 def _reap_only(reap: Callable[[], None]) -> TickPhases:
     """Phases whose ``reap`` is ``reap`` and whose other phases do nothing."""
 
-    async def sweep() -> list:
-        return []
+    async def sweep() -> int:
+        return 0
 
     async def announce(log: object, session_id: uuid.UUID) -> None:
         del log, session_id

@@ -70,7 +70,7 @@ channel `jobs` in server mode and an in-process event in local mode, so the next
 at once. The poll is the source of truth and the nudge a hint: a lost nudge costs at most one
 interval.
 
-The `jobs` table has ten kinds, each with a lease and a carrier (a worker child process, or an
+The `jobs` table has eleven kinds, each with a lease and a carrier (a worker child process, or an
 in-loop task in the worker itself):
 
 | Kind | Lease | Carrier | Cap |
@@ -85,6 +85,7 @@ in-loop task in the worker itself):
 | `stop` | 60 s | child | rides under `io` (`PYPSA_APP_RUNS_WORKER_IO`) |
 | `turn` | 30 s | in-loop | `PYPSA_APP_RUNS_WORKER_TURNS` |
 | `delivery` | 30 s | in-loop | rides under `turn` |
+| `callback` | 30 s | in-loop | rides under `io` |
 
 `settle` is a worker child that a terminal `transition()` on a bundle run enqueues; it writes the
 verdict columns of the run's `StudyRun` row. `delivery` is an in-loop job beside `turn`, one per session with an
@@ -122,6 +123,30 @@ Work that runs outside a request's response takes one of four mechanisms, descri
 `BackgroundTasks`, `add_task`, `Thread`, `ThreadPoolExecutor` and `run_in_executor` site per
 module. A new site needs a deliberate entry, counts only fall, and a site that loses work on a crash
 belongs on the queue.
+
+## Run callbacks
+
+A run that settles with a `callback_url` leaves a `callbacks` outbox row, and a `callback`
+job on the `io` capacity delivers it. The job POSTs the row's envelope with a 5 s timeout and
+follows no redirects:
+
+```json
+{"type": "run.settled", "timestamp": "<ISO 8601 settle time>", "data": {"run_id": "...", "status": "..."}}
+```
+
+Headers are `webhook-id`, the outbox row id and stable across retries, and `webhook-timestamp`,
+the unix seconds of the attempt. Delivery is at-least-once, as a crash between a 2xx and the
+`sent_at` stamp resends, so receivers deduplicate on `webhook-id`. There is no signing yet.
+
+A 2xx marks the row sent. A 410 is final and marks it failed with no retry. Every other
+status, including 3xx and other 4xx, and every network error fails the attempt and retries
+with a backoff of 30 s doubling to a 5 h cap. A 429 or 503 with `Retry-After` (seconds or an
+HTTP date) sets the next attempt to that time, clamped to the cap. After 12 retries (13 POSTs,
+about 19 h) the row is marked failed, with the last status and an error scrubbed of the URL.
+Callback URLs are never logged in clear.
+
+The prune sweep deletes sent rows a day after sending and failed rows 14 days after failing,
+never a row whose job is open.
 
 ## Snapshot publishing
 

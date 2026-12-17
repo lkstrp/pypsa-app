@@ -1,8 +1,8 @@
 """Two api instances tick one database: no duplicate side effects.
 
 Two simulated instances (``as_instance``) run full tick passes concurrently over
-one DB, sqlite and postgres alike. Job control, the callback sender and the
-the delivery jobs are real rows, so each test counts the side effects the passes
+one DB, sqlite and postgres alike. Job control, the callback outbox and the
+delivery jobs are real rows, so each test counts the side effects the passes
 would have fired.
 """
 
@@ -46,14 +46,12 @@ from pypsa_app.backend.services.runs.status import REASON_TIMED_OUT
 from pypsa_app.worker import tick
 from tests.support.agent import evaluate_monitors
 from tests.support.agent_monitors import add_run, add_session, arm_run
-from tests.support.callbacks import record_callbacks
+from tests.support.callbacks import open_callback_jobs, outbox_for
 from tests.support.settings import settings_override
 from tests.support.users import add_project, add_user
 
 if TYPE_CHECKING:
     from sqlalchemy.orm import Session
-
-    from pypsa_app.backend.services.runs.callback import PendingCallback
 
 _HOOK = "http://listener.invalid/hook"
 
@@ -62,18 +60,12 @@ class _Recorder:
     """Every side effect the passes would have fired."""
 
     def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        self.sender = record_callbacks()
         self.stopped: list[uuid.UUID] = []
-        self.tasks: list[asyncio.Task[Any]] = []
 
         async def _stop(run_id: uuid.UUID) -> None:
             self.stopped.append(run_id)
 
         monkeypatch.setattr(reconcile, "stop_job", _stop)
-
-    @property
-    def callbacks(self) -> list[PendingCallback]:
-        return self.sender.awaited
 
     async def tick(self, instances: tuple[uuid.UUID, ...]) -> list[tick.TickHealth]:
         """One full tick pass per instance, all started together."""
@@ -81,13 +73,11 @@ class _Recorder:
 
         async def _pass(instance_id: uuid.UUID, health: tick.TickHealth) -> None:
             with as_instance(instance_id):
-                await tick.tick_once(health, self.tasks.append, log=MemorySessionLog())
+                await tick.tick_once(health, log=MemorySessionLog())
 
         await asyncio.gather(
             *(_pass(i, h) for i, h in zip(instances, healths, strict=True))
         )
-        await asyncio.gather(*self.tasks)
-        self.tasks.clear()
         return healths
 
 
@@ -189,9 +179,10 @@ def test_the_sweep_fires_each_callback_once_and_each_session_gets_one_delivery(
     healths = asyncio.run(_two_rounds(rec, (instance_a, instance_b)))
 
     assert [h.total_failures for h in healths] == [0, 0]
-    assert Counter(cb.payload["run_id"] for cb in rec.callbacks) == {
-        str(run_id): 1 for run_id in timed_out_ids
-    }
+    engine_db.expire_all()
+    for run_id in timed_out_ids:
+        assert len(outbox_for(engine_db, run_id)) == 1
+        assert len(open_callback_jobs(engine_db, run_id)) == 1
     assert Counter(rec.stopped) == dict.fromkeys(timed_out_ids, 1)
     engine_db.expire_all()
     for run_id in timed_out_ids:
@@ -292,7 +283,7 @@ def test_a_held_reconcile_lock_makes_the_sweep_a_no_op(
     )
     run_id = run.id
 
-    async def _sweeps() -> tuple[list[PendingCallback], list[PendingCallback]]:
+    async def _sweeps() -> tuple[int, int]:
         with new_session() as holder:
             assert try_advisory_xact_lock(holder, SweepLock.RECONCILE)
             blocked = await reconcile.sweep_stuck_runs()
@@ -300,11 +291,12 @@ def test_a_held_reconcile_lock_makes_the_sweep_a_no_op(
 
     blocked, released = asyncio.run(_sweeps())
 
-    assert blocked == []
-    assert [cb.payload["run_id"] for cb in released] == [str(run_id)]
+    assert blocked == 0
+    assert released == 1
     assert rec.stopped == [run_id]
     engine_db.expire_all()
     assert engine_db.get(Run, run_id).status == RunStatus.FAILED
+    assert len(outbox_for(engine_db, run_id)) == 1
 
 
 def test_a_held_monitors_lock_makes_the_evaluate_pass_a_no_op(

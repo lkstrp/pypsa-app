@@ -47,7 +47,10 @@ class RunCreate(BaseModel):
     callback_url: HttpUrl | None = Field(
         default=None,
         description=(
-            "Webhook invoked when the run finishes. "
+            "Webhook POSTed when the run settles, as a Standard Webhooks style "
+            "`run.settled` event with `webhook-id` and `webhook-timestamp` headers. "
+            "Delivery is at-least-once and retried for about 19 hours, so "
+            "deduplicate on `webhook-id`; a 410 stops retries. "
             "Host must match the allowed callback domains setting."
         ),
     )

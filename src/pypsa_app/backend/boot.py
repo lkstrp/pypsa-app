@@ -36,7 +36,6 @@ from pypsa_app.backend.services.runs.backend_sync import (
     fail_orphaned_local_runs,
     load_configured_backends,
 )
-from pypsa_app.backend.services.runs.callback import send_async
 from pypsa_app.backend.services.runs.compute.local import (
     LocalExecutorProbe,
     build_local_exec,
@@ -95,7 +94,7 @@ async def _sync_backends() -> None:
         logger.info("Server-mode runs enabled, executing on the exec host")
 
     db = new_session()
-    orphaned = OrphanedRuns(callbacks=[], stop_ids=[])
+    orphaned = OrphanedRuns(stop_ids=[])
     try:
         any_active = any(row.is_active for row in load_configured_backends(db))
         try:
@@ -107,11 +106,7 @@ async def _sync_backends() -> None:
             )
     finally:
         db.close()
-    # Both never raise. Sent together, so slow endpoints delay readiness by about
-    # one request timeout, not one per run.
-    sends: list[Coroutine[object, object, None]] = [
-        send_async(pending) for pending in orphaned.callbacks
-    ]
+    sends: list[Coroutine[object, object, None]] = []
     if orphaned.stop_ids and not settings.exec_active:
         logger.warning(
             "No exec host to stop %d failed local run(s) on, "

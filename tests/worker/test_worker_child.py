@@ -24,7 +24,6 @@ from pypsa_app.backend.models import (
     RunStatus,
     StudyRun,
 )
-from pypsa_app.backend.services.runs import callback
 from pypsa_app.backend.services.runs.status import REASON_WORKER_LOST
 from pypsa_app.backend.workdir.paths import project_dir
 from pypsa_app.worker import child
@@ -32,15 +31,13 @@ from pypsa_app.worker.jobs import _stopping
 from pypsa_app.worker.jobs import run as run_job
 from pypsa_app.worker.jobs import settle as settle_job
 from runner.models import JobStatusResponse
-from tests.support.callbacks import RecordingSender
+from tests.support.callbacks import open_callback_jobs, outbox_for
 from tests.support.fakes.compute import FakeComputeBackend, install_fake_backend
 from tests.support.git import mark_checkout
 from tests.support.study import study_of
 
 if TYPE_CHECKING:
     from sqlalchemy.orm import Session
-
-    from pypsa_app.backend.services.runs.callback import PendingCallback
 
 WORKFLOW_URL = "https://example.invalid/workflow.git"
 
@@ -133,7 +130,7 @@ def test_a_failed_run_still_exits_zero(
 def test_a_run_past_the_attempts_cap_is_settled_crashed(
     db: Session, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    run = _run(db, RunStatus.RUNNING)
+    run = _run(db, RunStatus.RUNNING, callback_url="http://listener.invalid/hook")
     _set_attempts(db, "run", run.id, RUN_ATTEMPTS_CAP + 1)
     fake = install_fake_backend(_fake_exited())
 
@@ -144,6 +141,8 @@ def test_a_run_past_the_attempts_cap_is_settled_crashed(
     assert row.status_reason == REASON_WORKER_LOST
     assert fake.created == []
     assert queue.open_job(db, "run", run.id) is None
+    assert [r.payload["data"]["status"] for r in outbox_for(db, run.id)] == ["CRASHED"]
+    assert len(open_callback_jobs(db, run.id)) == 1
 
 
 def test_a_run_at_the_attempts_cap_still_runs(
@@ -175,14 +174,6 @@ def test_a_settled_or_missing_run_only_closes_its_job(
     assert queue.open_job(db, "run", gone) is None
     assert fake.created == []
     assert _settled(db, done).status is RunStatus.COMPLETED
-
-
-class _SigtermOnSend(RecordingSender):
-    """Delivers SIGTERM just before each callback is recorded."""
-
-    def send_pending(self, pending: PendingCallback | None) -> None:
-        os.kill(os.getpid(), signal.SIGTERM)
-        super().send_pending(pending)
 
 
 class _StoppingFake(FakeComputeBackend):
@@ -232,18 +223,17 @@ def test_sigterm_outside_the_committed_region_stops_the_run(
     assert queue.open_job(db, "run", run.id) is not None
 
 
-def test_sigterm_inside_the_committed_region_finishes_the_callback(
+def test_a_terminal_run_commits_its_callback_row_and_job_with_the_status(
     db: Session, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     run = _run(db, RunStatus.RUNNING, callback_url="http://listener.invalid/hook")
     install_fake_backend(_fake_exited())
-    sender = _SigtermOnSend()
-    callback.sender.install(sender)
 
     assert child.main(["run", str(run.id)]) == 0
 
-    assert len(sender.sent) == 1
     assert _settled(db, run).status is RunStatus.COMPLETED
+    assert len(outbox_for(db, run.id)) == 1
+    assert len(open_callback_jobs(db, run.id)) == 1
 
 
 def test_sigterm_after_the_terminal_write_does_not_cancel_the_backend_stop(
@@ -253,18 +243,18 @@ def test_sigterm_after_the_terminal_write_does_not_cancel_the_backend_stop(
 
     class _YieldingStop(FakeComputeBackend):
         async def stop(self) -> None:
+            os.kill(os.getpid(), signal.SIGTERM)
             await asyncio.sleep(0)
 
     install_fake_backend(
         _YieldingStop([JobStatusResponse(job_id="x", state="exited", exit_code=0)]),
     )
-    sender = _SigtermOnSend()
-    callback.sender.install(sender)
 
     assert child.main(["run", str(run.id)]) == 0
 
-    assert len(sender.sent) == 1
     assert _settled(db, run).status is RunStatus.COMPLETED
+    assert len(outbox_for(db, run.id)) == 1
+    assert len(open_callback_jobs(db, run.id)) == 1
 
 
 def test_sigterm_during_the_backend_stop_on_a_skip_path_exits_one(
