@@ -169,7 +169,7 @@ describe("AppRoutes", () => {
     expect(location()).toBe("/networks/n1")
   })
 
-  it("mounts the workspace under a project, the column beside the stage", async () => {
+  it("mounts the workspace under a project, Home on the empty stage beside the column", async () => {
     setup("/projects/p1")
     expect(await screen.findByText(/enable a model/i)).toBeInTheDocument()
     expect(location()).toBe("/projects/p1")
@@ -233,16 +233,11 @@ const projectRow = (id: string, name: string) => ({
   updated_at: "2026-01-01T00:00:00Z",
 })
 
-/** The sidebar's own root, mounted only once auth resolves past the loading spinner. */
-const sidebarInner = () =>
-  waitFor(() => {
-    const el = document.querySelector('[data-slot="sidebar-inner"]')
-    if (!el) throw new Error("sidebar not mounted yet")
-    return el as HTMLElement
-  })
+/** The rail, mounted only once auth resolves past the loading spinner. */
+const rail = () => screen.findByRole("navigation", { name: "Rail" })
 
-describe("AppRoutes sidebar", () => {
-  it("shows the switcher naming the project and the two category headings on a network route", async () => {
+describe("AppRoutes rail", () => {
+  it("shows the project group and no entity explorer on a network route", async () => {
     setup("/projects/p1/networks/networks/n1.record", (h) => {
       h.route("/api/v1/projects/p1/networks/detail", {
         effective_role: "owner",
@@ -257,23 +252,24 @@ describe("AppRoutes sidebar", () => {
       })
     })
 
-    const sidebar = await sidebarInner()
-    const trigger = await within(sidebar).findByRole("button", { name: "Switch project" })
-    expect(trigger).toHaveTextContent("Acme")
+    const nav = await rail()
+    for (const name of ["Home", "Library", "Activity"]) {
+      expect(await within(nav).findByRole("button", { name })).toBeInTheDocument()
+    }
     for (const heading of ["Networks", "Reports"]) {
-      expect(within(sidebar).getByRole("button", { name: heading })).toBeInTheDocument()
+      expect(screen.queryByRole("button", { name: heading })).not.toBeInTheDocument()
     }
   })
 
-  it("reads Open a project off a project route, with no category heading", async () => {
+  it("hides the project group and names the page in the title bar off a project route", async () => {
     setup("/projects", (h) => {
       h.route("/api/v1/version/", { ...VERSION, runs_enabled: true })
     })
 
-    const sidebar = await sidebarInner()
-    await within(sidebar).findByRole("button", { name: "Open a project" })
-    for (const heading of ["Networks", "Reports"]) {
-      expect(within(sidebar).queryByRole("button", { name: heading })).not.toBeInTheDocument()
+    const nav = await rail()
+    await screen.findByRole("heading", { name: "All projects" })
+    for (const name of ["Home", "Library", "Activity"]) {
+      expect(within(nav).queryByRole("button", { name })).not.toBeInTheDocument()
     }
   })
 })
@@ -318,10 +314,10 @@ const POPULATED_CONTENTS = {
 }
 
 describe("AppRoutes bare project route", () => {
-  // A preceding suite's project route (e.g. AppRoutes sidebar's own
+  // A preceding suite's project route (e.g. AppRoutes rail's own
   // /projects/p1/networks/... setup) persists an open tab for p1 into the tab
   // store's localStorage-backed slice, which would otherwise make the editor
-  // non-empty here and split the frame these tests want filled. Reset before
+  // non-empty here and hide Home on the empty stage. Reset before
   // and after.
   const resetStores = () => {
     useLayoutStore.setState({
@@ -341,14 +337,11 @@ describe("AppRoutes bare project route", () => {
     })
 
     expect(await screen.findByText(/enable a model/i)).toBeInTheDocument()
-    // The explorer lists the contents with its own "Import network"; wait for it, then check the frame.
-    await screen.findByRole("button", { name: "Import network" })
-    const frame = within(document.querySelector<HTMLElement>('[data-slot="sidebar-inset"]')!)
-    expect(frame.getByRole("heading", { name: "Acme" })).toBeInTheDocument()
+    const frame = within(screen.getByRole("main"))
+    expect(await frame.findByRole("group", { name: /start/i })).toBeVisible()
+    expect(frame.queryByRole("heading", { name: "Acme" })).not.toBeInTheDocument()
     expect(frame.getByTestId("assistant-header")).toBeInTheDocument()
     expect(frame.queryByText("https://github.com/PyPSA/pypsa-eur")).not.toBeInTheDocument()
-    expect(frame.queryByRole("button", { name: "Import network" })).not.toBeInTheDocument()
-    expect(frame.queryByRole("button", { name: "Start chat" })).not.toBeInTheDocument()
   })
 
   it("keeps a half-typed message in the workspace composer across opening and closing Settings", async () => {
@@ -359,10 +352,12 @@ describe("AppRoutes bare project route", () => {
     })
     const { default: userEvent } = await import("@testing-library/user-event")
     const composer = await screen.findByRole("textbox")
-    await userEvent.type(composer, "Half a thought")
+    // jsdom has no layout, so a click would be taken by the split's resize handle; focus the composer instead.
+    composer.focus()
+    await userEvent.type(composer, "Half a thought", { skipClick: true })
 
-    const sidebar = await sidebarInner()
-    await userEvent.click(within(sidebar).getByRole("button", { name: "Settings" }))
+    const nav = await rail()
+    await userEvent.click(within(nav).getByRole("button", { name: "Settings" }))
     await screen.findByRole("dialog", { name: "Settings" })
     await userEvent.keyboard("{Escape}")
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument())
@@ -372,7 +367,7 @@ describe("AppRoutes bare project route", () => {
     expect(location()).toBe("/projects/p1")
   })
 
-  it("lands Create project on the bare project route, chat filling, no dialog", async () => {
+  it("lands Create project on the bare project route, Home and chat showing, no dialog", async () => {
     const NEW_ID = "44444444-4444-4444-4444-444444444444"
     setup("/projects", (h) => {
       h.route(`/api/v1/projects/${NEW_ID}`, {
@@ -409,9 +404,10 @@ describe("AppRoutes bare project route", () => {
       h.route("/api/v1/projects/p1/contents", POPULATED_CONTENTS)
     })
 
-    // The explorer's contents are the load signal; the stage shows only Home, never an overview.
-    await screen.findByRole("button", { name: "Import network" })
-    const frame = within(document.querySelector<HTMLElement>('[data-slot="sidebar-inset"]')!)
+    // The Library's contents are the load signal; the stage shows only Home, never an overview.
+    await screen.findAllByRole("button", { name: "Import network" })
+    const frame = within(screen.getByRole("main"))
+    expect(frame.queryByRole("heading", { name: "Acme" })).not.toBeInTheDocument()
     expect(frame.queryByText("https://github.com/PyPSA/pypsa-eur")).not.toBeInTheDocument()
     expect(location()).toBe("/projects/p1/overview")
   })
@@ -615,7 +611,7 @@ describe("AppRoutes run page", () => {
     expect(screen.queryByRole("navigation", { name: /breadcrumb/i })).not.toBeInTheDocument()
   })
 
-  it("keeps the run page breadcrumb on mobile: Projects and the project name, no Runs crumb", async () => {
+  it("keeps the project switcher reachable on mobile run pages, named after the project", async () => {
     const width = window.innerWidth
     window.innerWidth = 500
     try {
@@ -625,10 +621,10 @@ describe("AppRoutes run page", () => {
         h.route("/api/v1/projects/p1", { ...PROJECT, id: "p1", name: "Acme" })
         h.route("/api/v1/projects/p1/contents", { ...EMPTY_CONTENTS, runs: [runRef()] })
       })
-      const nav = await screen.findByRole("navigation", { name: /breadcrumb/i })
-      expect(within(nav).getByText("Projects")).toBeInTheDocument()
-      expect(await within(nav).findByText("Acme")).toBeInTheDocument()
-      expect(within(nav).queryByText("Runs")).not.toBeInTheDocument()
+      expect(await screen.findByRole("button", { name: "Menu" })).toBeInTheDocument()
+      expect(await screen.findByRole("button", { name: "Switch project" })).toHaveTextContent(
+        "Acme",
+      )
     } finally {
       window.innerWidth = width
     }

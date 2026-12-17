@@ -13,9 +13,12 @@ from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel, ConfigDict
 
+from console.llm import sim_config
+
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
+    from console.config import ConsoleConfig
     from console.evals.branching import BranchStep
     from console.evals.personas import Persona
 
@@ -34,6 +37,15 @@ class Pins(BaseModel):
     sim_model: str
     judge_model: str
     console_version: str
+
+
+class Target(BaseModel):
+    """What a batch would run against; None for a part the target did not report."""
+
+    app_commit: str | None = None
+    assistant_model: str | None = None
+    sim_model: str | None = None
+    judge_model: str | None = None
 
 
 @cache
@@ -67,28 +79,27 @@ def commit_from_version(version: str | None) -> str | None:
     return match.group(1) if match else version
 
 
-def resolve_pins(
-    *,
-    version: dict[str, Any],
-    app_commit_flag: str | None,
-    checkout_sha: str | None,
-    assistant_model_flag: str | None,
-    settings_model: str | None,
-    sim_model: str,
-    judge_model: str | None,
-) -> Pins:
-    """Each pin from its first source: the flag or settings, then the version body."""
+def target_pins(version: dict[str, Any], config: ConsoleConfig) -> Target:
+    """The four comparable pins a batch would run under; None for a part the
+    version body does not report. The sim model resolves through `sim_config`."""
     models = version.get("agent_models") or []
+    sim = sim_config(config).sim_model
+    return Target(
+        app_commit=commit_from_version(version.get("version")),
+        assistant_model=config.assistant_model or (str(models[0]) if models else None),
+        sim_model=sim,
+        judge_model=config.judge_model or sim,
+    )
+
+
+def resolve_pins(version: dict[str, Any], config: ConsoleConfig) -> Pins:
+    """`target_pins` with `unknown` for a gap, plus the console version."""
+    target = target_pins(version, config)
     return Pins(
-        app_commit=app_commit_flag
-        or checkout_sha
-        or commit_from_version(version.get("version"))
-        or UNKNOWN,
-        assistant_model=assistant_model_flag
-        or settings_model
-        or (str(models[0]) if models else UNKNOWN),
-        sim_model=sim_model,
-        judge_model=judge_model or sim_model,
+        app_commit=target.app_commit or UNKNOWN,
+        assistant_model=target.assistant_model or UNKNOWN,
+        sim_model=target.sim_model or UNKNOWN,
+        judge_model=target.judge_model or UNKNOWN,
         console_version=console_version(),
     )
 

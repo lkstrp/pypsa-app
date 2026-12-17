@@ -151,8 +151,8 @@ const ALLOWED_THROW_OPT_OUT = [
   // The session bootstrap decides the app's mode, so it reads the error itself.
   "stores/auth-provider.tsx",
   // Decorative observers: a failed read there must not take the page down.
-  "shell/AppShell.tsx", // breadcrumb name of the current project
   "features/assistant/MonitorCard.tsx", // run status on a monitor card
+  "shell/ProjectSwitcher.tsx", // the project name on the trigger
   "components/references/cards.tsx", // source-run and network cards inside a reference
   "features/networks/BoardWatch.tsx", // attention watcher, renders nothing
   "features/inputs/BoardWatch.tsx", // attention watcher, renders nothing
@@ -236,7 +236,7 @@ describe("layerOf", () => {
     ["components/references/X.tsx", 4],
     ["components/palette-swatch.tsx", 1],
     ["features/networks", 5],
-    ["shell/Sidebar.tsx", 6],
+    ["shell/Rail.tsx", 6],
     ["App.tsx", 7],
     ["main.tsx", 7],
     ["test/setup.ts", null],

@@ -14,10 +14,11 @@ import pytest
 from fastapi.testclient import TestClient
 
 import pypsa_app.backend.settings as settings_module
-from pypsa_app.backend import boot, liveness
+from pypsa_app.backend import boot
 from pypsa_app.backend.boot import WorkerProbe
 from pypsa_app.backend.cache import CacheProbe
 from pypsa_app.backend.database import DatabaseProbe, new_session
+from pypsa_app.backend.jobs import liveness
 from pypsa_app.backend.main import create_app
 from pypsa_app.backend.models import Instance
 from pypsa_app.backend.observability import health as health_module

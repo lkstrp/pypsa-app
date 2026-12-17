@@ -14,10 +14,10 @@ from typing import TYPE_CHECKING
 
 from sqlalchemy import select
 
-from pypsa_app.backend import jobs, jobs_nudge
 from pypsa_app.backend.database import db_now, new_session
-from pypsa_app.backend.jobs_nudge import MemoryJobNudge
-from pypsa_app.backend.liveness import as_instance
+from pypsa_app.backend.jobs import nudge, queue
+from pypsa_app.backend.jobs.liveness import as_instance
+from pypsa_app.backend.jobs.nudge import MemoryJobNudge
 from pypsa_app.backend.models import (
     Job,
 )
@@ -170,7 +170,7 @@ _ORDER = itertools.count()
 def _enqueue(kind: JobKind = "run", *, ref_id: uuid.UUID | None = None) -> uuid.UUID:
     ref = ref_id or uuid.uuid4()
     with new_session() as db:
-        job = jobs.enqueue(db, kind, ref, group_key=None)
+        job = queue.enqueue(db, kind, ref, group_key=None)
         db.flush()
         # The server clock ties within a second on SQLite, so pin the claim order.
         job.created_at = datetime(2030, 1, 1) + timedelta(  # noqa: DTZ001
@@ -191,7 +191,7 @@ def _job(ref_id: uuid.UUID, kind: JobKind = "run") -> Job:
 
 def _mark_done(kind: JobKind, ref_id: uuid.UUID) -> None:
     with new_session() as db:
-        jobs.mark_done(db, kind, ref_id)
+        queue.mark_done(db, kind, ref_id)
         db.commit()
 
 
@@ -228,10 +228,10 @@ async def _parked(worker: Worker) -> None:
 async def _nudge_waiter() -> object:
     """The waiter the loop currently parks on, to tell it from a later one.
     `_sleep` registers it one loop iteration after the pass counter moves."""
-    nudge = jobs_nudge.current()
-    assert isinstance(nudge, MemoryJobNudge)
+    job_nudge = nudge.current()
+    assert isinstance(job_nudge, MemoryJobNudge)
     return await async_wait_for(
-        lambda: nudge._waiter, timeout=5.0, interval=0.01, message="the loop parked"
+        lambda: job_nudge._waiter, timeout=5.0, interval=0.01, message="the loop parked"
     )
 
 
@@ -239,10 +239,10 @@ async def _nudge_seen(before: object) -> None:
     """Wait until the loop has consumed the nudge published after `before` and
     parked again without a claim: only then does `wait` register a fresh waiter.
     On a regression the new waiter appears after the full pass, claim included."""
-    nudge = jobs_nudge.current()
-    assert isinstance(nudge, MemoryJobNudge)
+    job_nudge = nudge.current()
+    assert isinstance(job_nudge, MemoryJobNudge)
     await async_wait_for(
-        lambda: (nudge._waiter is not None and nudge._waiter != before) or None,
+        lambda: (job_nudge._waiter is not None and job_nudge._waiter != before) or None,
         timeout=5.0,
         interval=0.01,
         message="the nudge is consumed",
@@ -324,7 +324,7 @@ class FakeRunner:
             self.cancelled += 1
             raise
         with new_session() as db:
-            jobs.mark_done(db, job.kind, job.ref_id)  # type: ignore[arg-type]
+            queue.mark_done(db, job.kind, job.ref_id)  # type: ignore[arg-type]
             db.commit()
 
 

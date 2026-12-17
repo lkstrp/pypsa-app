@@ -9,7 +9,7 @@ from pydantic_ai.messages import ModelResponse, ToolCallPart
 from pydantic_ai.models.function import FunctionModel
 
 from console.client import TokenTotals
-from console.config import BenchConfig
+from console.config import ConsoleConfig
 from console.evals.fidelity import MODES, FidelityJudge
 from console.evals.outcome import TurnRecord
 from console.evals.personas import Persona
@@ -66,7 +66,7 @@ def _judge(answer: dict[str, Any] | Exception) -> FidelityJudge:
             parts=[ToolCallPart(tool_name=info.output_tools[0].name, args=answer)]
         )
 
-    config = BenchConfig(sim_api_key="k", judge_model="judge-x")
+    config = ConsoleConfig(sim_api_key="k", judge_model="judge-x")
     return FidelityJudge(config, model=FunctionModel(function))
 
 

@@ -2,7 +2,7 @@ import type { QueryClient } from "@tanstack/react-query"
 import type { ComponentType, ReactNode } from "react"
 import type { FieldCodec } from "./field-codecs"
 import type { Renaming } from "./rename"
-import type { FieldName, ScratchSection, TabDescriptor, TabKindId } from "./kinds"
+import type { FieldName, ScratchSection, TabDescriptor } from "./kinds"
 
 /** One URL-carried per-tab value. */
 export interface FieldDef<T = unknown> {
@@ -37,12 +37,6 @@ export interface SectionDef<
 /** Which project an artifact belongs to, as its own endpoint says. A 404 throws to the tab boundary. */
 export interface Owner {
   projectId: string | undefined
-}
-
-/** An edge between two artifacts in the explorer's link index. A network's id is its record path. */
-export interface LinkRef {
-  kind: TabKindId
-  id: string
 }
 
 export interface RowMenuItem {
@@ -89,7 +83,7 @@ export interface ExplorerRowSpec {
   desc: TabDescriptor
   label: string
   icon: ReactNode
-  /** `running` and `queued` count in the category's status marker, `failed` on the newest row turns it red. */
+  /** The status glyph on the row. */
   status?: "running" | "queued" | "failed"
   /** Subtitle of a row that cannot open. */
   note?: string
@@ -100,7 +94,6 @@ export interface ExplorerRowSpec {
   /** Folds under "N more" inside a foldable group. */
   minor?: boolean
   attention?: boolean
-  links: readonly LinkRef[]
   trailing?: ReactNode
 }
 
@@ -119,8 +112,6 @@ export interface ExplorerKind<T, S = undefined> {
     ctx: ExplorerCtx,
   ): ExplorerGroupSpec[] | null
   rowOf(item: T, projectId: string): ExplorerRowSpec
-  /** Words of the category's status marker: the verb for `running` rows and the noun in "Latest <noun> failed". */
-  statusWords?: { running: string; noun: string }
   actions(item: T, ctx: ExplorerCtx): RowMenuItem[]
   categoryActions(ctx: ExplorerCtx): RowMenuItem[]
   /** Commit an inline rename of a row. Present means the row can be renamed. */
@@ -165,8 +156,6 @@ export interface TabKind<
   sections: readonly SectionDef<E>[]
   defaultSection(entity: E): string
   content: ComponentType
-  /** Shown by the sidebar below the explorer while a tab of this kind is focused. */
-  View?: ComponentType<{ desc: D }>
   Icon: ComponentType<{ className?: string }>
   useName(desc: D): string | undefined
   /** The artifact's owning project. Unknown while loading. */

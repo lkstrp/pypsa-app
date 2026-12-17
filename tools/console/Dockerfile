@@ -37,10 +37,9 @@ COPY --from=builder /app /app
 
 ENV PATH="/app/.venv/bin:$PATH" \
     CONSOLE_DATA_DIR=/data \
-    CONSOLE_RESULTS_DIR=/data/results \
     CONSOLE_HOST=0.0.0.0
 
 VOLUME /data
 EXPOSE 4318
 
-CMD ["python", "-m", "console", "serve"]
+CMD ["python", "-m", "console"]

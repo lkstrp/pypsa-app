@@ -11,39 +11,42 @@ from typing import TYPE_CHECKING
 import httpx
 import pytest
 
-from console.batches import BatchStore
+from console.api.runner import BatchRunner, drain_lines
 from console.client import AppError
-from console.config import BenchConfig
+from console.config import ConsoleConfig
+from console.evals.records import start_batch
 from console.evals.report import BatchManifest
-from console.runner import BatchRunner, drain_lines
-from console.triggers import TriggerIn, TriggerStore
+from console.store.batches import BatchRequest, BatchStore
+from console.store.db import open_db
+from console.store.schedules import ScheduleIn, ScheduleStore, Settings
 from tests.helpers.batch_fakes import FakeProcess, FakeStarter, VersionClient, settle
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator
 
-    from console.triggers import Trigger
+    from console.store.schedules import Schedule
 
 NOW = datetime(2026, 3, 2, 12, 0, tzinfo=UTC)
 
 
 class Rig:
     def __init__(self) -> None:
-        self.config = BenchConfig(app_url="http://dev:8000", sim_model="sim-1")
-        self.batches = BatchStore(Path(":memory:"))
-        self.triggers = TriggerStore(Path(":memory:"))
+        self.config = ConsoleConfig(app_url="http://dev:8000", sim_model="sim-1")
+        self.db = open_db(Path(":memory:"))
+        self.batches = BatchStore(self.db)
+        self.schedules = ScheduleStore(self.db)
         self.starter = FakeStarter()
         self.client = VersionClient({"version": "1.0+gabc", "agent_models": ["m"]})
         self.runner = BatchRunner(
             self.batches,
-            self.triggers,
+            self.schedules,
             self.client,  # type: ignore[arg-type]
             self.config,
             self.starter,
             flush_seconds=0.001,
         )
-        self.trigger: Trigger = self.triggers.create(
-            TriggerIn(name="t", schedule="0 2 * * *", tier="regression", enabled=True)
+        self.schedule: Schedule = self.schedules.create(
+            ScheduleIn(name="t", schedule="0 2 * * *", tier="regression", enabled=True)
         )
 
     def state(self, batch: str) -> str:
@@ -52,11 +55,10 @@ class Rig:
         return row.state
 
     def adopt(self, batch: str) -> None:
-        conn = self.batches._conn
-        with conn:
-            conn.execute(
-                "UPDATE batches SET trigger_id = ? WHERE batch = ?",
-                (self.trigger.id, batch),
+        with self.db.conn:
+            self.db.conn.execute(
+                "UPDATE batches SET schedule_id = ? WHERE batch = ?",
+                (self.schedule.id, batch),
             )
 
     def stamp_finished(self, batch: str) -> None:
@@ -68,7 +70,7 @@ class Rig:
             sim_model="sim-1",
             judge_model="sim-1",
         )
-        self.batches.start_batch(manifest)
+        start_batch(self.batches, manifest)
         self.batches.set_state(batch, "running")
         self.batches.finish_batch(batch, NOW)
 
@@ -80,28 +82,27 @@ async def rig() -> AsyncIterator[Rig]:
     yield r
     worker.cancel()
     await asyncio.gather(worker, return_exceptions=True)
-    r.batches.close()
-    r.triggers.close()
+    r.db.close()
 
 
 async def test_run_moves_through_running_to_finished(rig: Rig) -> None:
-    row = await rig.runner.enqueue(rig.trigger, now=NOW, force=True)
+    row = await rig.runner.enqueue(rig.schedule, now=NOW, force=True)
     assert row.state == "queued"
     await settle(lambda: rig.starter.processes)
     assert rig.state(row.batch) == "running"
-    assert "--batch" in rig.starter.processes[0].argv
+    assert rig.starter.processes[0].batch == row.batch
     rig.stamp_finished(row.batch)
     rig.starter.processes[0].exit(1, "gate failed")
-    await settle(lambda: rig.triggers.get(rig.trigger.id).last_state == "finished")  # type: ignore[union-attr]
+    await settle(lambda: rig.schedules.get(rig.schedule.id).last_state == "finished")  # type: ignore[union-attr]
     done = rig.batches.batch_row(row.batch)
     assert done is not None
     assert done.state == "finished"
     assert (done.exit_code, done.stderr_tail) == (1, "gate failed")
-    assert rig.triggers.get(rig.trigger.id).last_state == "finished"  # type: ignore[union-attr]
+    assert rig.schedules.get(rig.schedule.id).last_state == "finished"  # type: ignore[union-attr]
 
 
 async def test_exit_without_finished_at_fails_with_tail(rig: Rig) -> None:
-    row = await rig.runner.enqueue(rig.trigger, now=NOW, force=True)
+    row = await rig.runner.enqueue(rig.schedule, now=NOW, force=True)
     await settle(lambda: rig.starter.processes)
     rig.starter.processes[0].exit(2, "boom")
     await settle(lambda: rig.state(row.batch) == "failed")
@@ -111,7 +112,7 @@ async def test_exit_without_finished_at_fails_with_tail(rig: Rig) -> None:
 
 
 async def test_stderr_tail_is_flushed_while_running(rig: Rig) -> None:
-    row = await rig.runner.enqueue(rig.trigger, now=NOW, force=True)
+    row = await rig.runner.enqueue(rig.schedule, now=NOW, force=True)
     await settle(lambda: rig.starter.processes)
     rig.starter.processes[0].tail = "progress"
 
@@ -127,8 +128,8 @@ async def test_stderr_tail_is_flushed_while_running(rig: Rig) -> None:
 
 
 async def test_batches_run_one_after_the_other(rig: Rig) -> None:
-    first = await rig.runner.enqueue(rig.trigger, now=NOW, force=True)
-    second = await rig.runner.enqueue(rig.trigger, now=NOW, force=True)
+    first = await rig.runner.enqueue(rig.schedule, now=NOW, force=True)
+    second = await rig.runner.enqueue(rig.schedule, now=NOW, force=True)
     assert first.batch != second.batch
     await settle(lambda: rig.starter.processes)
     await asyncio.sleep(0)
@@ -140,8 +141,8 @@ async def test_batches_run_one_after_the_other(rig: Rig) -> None:
 
 
 async def test_cancel_queued_batch_never_starts(rig: Rig) -> None:
-    await rig.runner.enqueue(rig.trigger, now=NOW, force=True)
-    second = await rig.runner.enqueue(rig.trigger, now=NOW, force=True)
+    await rig.runner.enqueue(rig.schedule, now=NOW, force=True)
+    second = await rig.runner.enqueue(rig.schedule, now=NOW, force=True)
     await settle(lambda: rig.starter.processes)
     assert await rig.runner.cancel(second.batch)
     assert rig.state(second.batch) == "cancelled"
@@ -152,13 +153,26 @@ async def test_cancel_queued_batch_never_starts(rig: Rig) -> None:
     assert not await rig.runner.cancel(second.batch)
 
 
+async def test_a_queued_batch_of_a_deleted_schedule_fails(rig: Rig) -> None:
+    await rig.runner.enqueue(rig.schedule, now=NOW, force=True)
+    second = await rig.runner.enqueue(rig.schedule, now=NOW, force=True)
+    await settle(lambda: rig.starter.processes)
+    assert rig.schedules.delete(rig.schedule.id)
+    rig.starter.processes[0].exit(0)
+    await settle(lambda: rig.state(second.batch) != "queued")
+    done = rig.batches.batch_row(second.batch)
+    assert done is not None
+    assert (done.state, done.reason) == ("failed", "schedule deleted")
+    assert len(rig.starter.processes) == 1
+
+
 async def test_cancel_running_batch_terminates(rig: Rig) -> None:
-    row = await rig.runner.enqueue(rig.trigger, now=NOW, force=True)
+    row = await rig.runner.enqueue(rig.schedule, now=NOW, force=True)
     await settle(lambda: rig.starter.processes)
     assert await rig.runner.cancel(row.batch)
     assert rig.starter.processes[0].terminated
     await settle(lambda: rig.state(row.batch) == "cancelled")
-    assert rig.triggers.get(rig.trigger.id).last_state == "cancelled"  # type: ignore[union-attr]
+    assert rig.schedules.get(rig.schedule.id).last_state == "cancelled"  # type: ignore[union-attr]
 
 
 async def test_tick_skips_unchanged_target(rig: Rig) -> None:
@@ -167,16 +181,16 @@ async def test_tick_skips_unchanged_target(rig: Rig) -> None:
     rig.adopt("old")
     later = datetime(2030, 1, 1, tzinfo=UTC)
     await rig.runner.tick(later)
-    rows = [r for r in rig.batches.batch_rows(rig.trigger.id) if r.batch != "old"]
+    rows = [r for r in rig.batches.batch_rows(rig.schedule.id) if r.batch != "old"]
     assert [(r.state, r.reason) for r in rows] == [("skipped", "nothing changed")]
     assert not rig.starter.processes
-    assert rig.triggers.get(rig.trigger.id).last_state == "skipped"  # type: ignore[union-attr]
+    assert rig.schedules.get(rig.schedule.id).last_state == "skipped"  # type: ignore[union-attr]
 
 
 async def test_run_now_skips_the_unchanged_check(rig: Rig) -> None:
     rig.stamp_finished("old")
     rig.adopt("old")
-    row = await rig.runner.enqueue(rig.trigger, now=NOW, force=True)
+    row = await rig.runner.enqueue(rig.schedule, now=NOW, force=True)
     assert row.state == "queued"
     await settle(lambda: rig.starter.processes)
 
@@ -188,38 +202,89 @@ async def test_version_error_never_skips(rig: Rig, error: Exception) -> None:
     rig.stamp_finished("old")
     rig.adopt("old")
     rig.client.value = error
-    row = await rig.runner.enqueue(rig.trigger, now=NOW, force=False)
+    row = await rig.runner.enqueue(rig.schedule, now=NOW, force=False)
     assert row.state == "queued"
+
+
+async def test_enqueue_freezes_the_request_onto_the_row(rig: Rig) -> None:
+    full = rig.schedules.update(
+        rig.schedule.id,
+        ScheduleIn(
+            name="t",
+            schedule="0 2 * * *",
+            tier="regression",
+            kinds="app,study",
+            only_names="a,b",
+            trials=3,
+            until="results",
+            reuse=True,
+            aa=True,
+            token_cap=100,
+            eur_cap=2.5,
+            enabled=True,
+        ),
+    )
+    assert full is not None
+    row = await rig.runner.enqueue(full, now=NOW, force=True)
+    await settle(lambda: rig.starter.processes)
+    rig.schedules.update(
+        rig.schedule.id,
+        ScheduleIn(name="t", schedule="0 2 * * *", tier="capability", trials=1),
+    )
+
+    frozen = rig.batches.batch_row(row.batch)
+    assert frozen is not None
+    assert (frozen.kinds, frozen.tier, frozen.only_names) == (
+        "app,study",
+        "regression",
+        "a,b",
+    )
+    assert (frozen.trials, frozen.until, frozen.reuse, frozen.aa) == (
+        3,
+        "results",
+        True,
+        True,
+    )
+    assert (frozen.token_cap, frozen.eur_cap) == (100, 2.5)
+
+
+async def test_enqueue_resolves_trials_against_the_settings_k(rig: Rig) -> None:
+    rig.schedules.put_settings(Settings(k=4), rig.config.priced_models())
+    row = await rig.runner.enqueue(rig.schedule, now=NOW, force=True)
+
+    assert row.trials == 4
 
 
 async def test_recover_requeues_queued_rows() -> None:
     r = Rig()
-    r.batches.enqueue("b1", r.trigger.id, False, NOW)  # noqa: FBT003
-    r.batches.enqueue("b2", r.trigger.id, False, NOW.replace(minute=5))  # noqa: FBT003
+    r.batches.enqueue("b1", BatchRequest(schedule_id=r.schedule.id), NOW, "{}")
+    r.batches.enqueue(
+        "b2", BatchRequest(schedule_id=r.schedule.id), NOW.replace(minute=5), "{}"
+    )
     r.runner.recover()
     worker = asyncio.create_task(r.runner.work_forever())
     await settle(lambda: r.starter.processes)
-    assert "b1" in r.starter.processes[0].argv
+    assert r.starter.processes[0].batch == "b1"
     r.starter.processes[0].exit(0)
     await settle(lambda: len(r.starter.processes) == 2)
-    assert "b2" in r.starter.processes[1].argv
+    assert r.starter.processes[1].batch == "b2"
     worker.cancel()
     await asyncio.gather(worker, return_exceptions=True)
 
 
-async def test_recover_marks_failed_rows_on_their_trigger() -> None:
+async def test_recover_marks_failed_rows_on_their_schedule() -> None:
     r = Rig()
-    r.batches.enqueue("old", r.trigger.id, False, NOW)  # noqa: FBT003
+    r.batches.enqueue("old", BatchRequest(schedule_id=r.schedule.id), NOW, "{}")
     r.batches.set_state("old", "running")
-    r.triggers.set_last(r.trigger.id, "old", "running")
+    r.schedules.set_last(r.schedule.id, "old", "running")
     r.runner.recover()
-    last = r.triggers.get(r.trigger.id)
+    last = r.schedules.get(r.schedule.id)
     assert last is not None
     assert (last.last_batch, last.last_state) == ("old", "failed")
 
 
 async def test_stderr_flush_keeps_a_finished_state(rig: Rig) -> None:
-    row = await rig.runner.enqueue(rig.trigger, now=NOW, force=True)
+    row = await rig.runner.enqueue(rig.schedule, now=NOW, force=True)
     await settle(lambda: rig.starter.processes)
     rig.stamp_finished(row.batch)
     rig.starter.processes[0].tail = "late"
@@ -237,7 +302,7 @@ async def test_stderr_flush_keeps_a_finished_state(rig: Rig) -> None:
 
 
 class _RaisingStarter:
-    async def start(self, argv: list[str]) -> FakeProcess:
+    async def start(self, batch: str) -> FakeProcess:
         msg = "embedded null byte"
         raise ValueError(msg)
 
@@ -245,10 +310,10 @@ class _RaisingStarter:
 async def test_any_start_error_fails_the_batch() -> None:
     r = Rig()
     r.runner._starter = _RaisingStarter()
-    row = await r.runner.enqueue(r.trigger, now=NOW, force=True)
+    row = await r.runner.enqueue(r.schedule, now=NOW, force=True)
     worker = asyncio.create_task(r.runner.work_forever())
     await settle(lambda: r.state(row.batch) == "failed")
-    current = r.triggers.get(r.trigger.id)
+    current = r.schedules.get(r.schedule.id)
     assert current is not None
     assert current.last_state == "failed"
     worker.cancel()

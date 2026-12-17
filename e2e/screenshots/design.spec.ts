@@ -38,36 +38,58 @@ test("capture design reference screenshots", async ({ page }) => {
   const run = Array.isArray(runs?.data) ? runs.data[0] : undefined
   const runId: string | undefined = run?.id
   const projectId: string | undefined = run?.project_id
+  const shot = (stem: string, scheme: string) =>
+    page.screenshot({ path: path.join(OUTPUT_DIR, `${stem}-${scheme}.png`), fullPage: false })
+  const rail = page.getByRole("navigation", { name: "Rail" })
 
-  const routes: { route: string; stem: string }[] = [{ route: "/projects", stem: "projects" }]
-  if (runId && projectId) {
-    routes.push({ route: `/projects/${projectId}/runs/${runId}`, stem: "runs-runId" })
-  } else {
-    test.info().annotations.push({
-      type: "skip",
-      description: "deploy has no run, so runs-runId was not captured",
-    })
-  }
+  for (const colorScheme of ["light", "dark"] as const) {
+    await page.emulateMedia({ colorScheme })
 
-  for (const { route, stem } of routes) {
-    for (const colorScheme of ["light", "dark"] as const) {
-      await page.emulateMedia({ colorScheme })
-      await page.goto(route)
-      await page.waitForLoadState("networkidle")
-      await page.screenshot({
-        path: path.join(OUTPUT_DIR, `${stem}-${colorScheme}.png`),
-        fullPage: false,
+    await page.goto("/projects")
+    await page.waitForLoadState("networkidle")
+    await shot("projects", colorScheme)
+    // The Settings dialog opens from the rail over the projects list.
+    await rail.getByRole("button", { name: "Settings" }).click()
+    await page.getByRole("dialog", { name: "Settings" }).waitFor()
+    await shot("settings", colorScheme)
+    await page.keyboard.press("Escape")
+
+    await page.goto("/admin/users")
+    await page.waitForLoadState("networkidle")
+    await shot("admin-users", colorScheme)
+
+    if (!projectId) {
+      test.info().annotations.push({
+        type: "skip",
+        description: "deploy has no run, so no project surfaces were captured",
       })
-      // The Settings dialog opens from the sidebar over the projects list.
-      if (stem === "projects") {
-        await page.getByRole("button", { name: "Settings" }).click()
-        await page.getByRole("dialog", { name: "Settings" }).waitFor()
-        await page.screenshot({
-          path: path.join(OUTPUT_DIR, `settings-${colorScheme}.png`),
-          fullPage: false,
-        })
-        await page.keyboard.press("Escape")
-      }
+      continue
     }
+
+    // An empty stage shows Home in its card, under the rail and title bar.
+    await page.goto(`/projects/${projectId}`)
+    await page.waitForLoadState("networkidle")
+    await expect(page.locator("[data-empty-stage]")).toBeVisible()
+    await shot("rail-title-bar-home", colorScheme)
+
+    await rail.getByRole("button", { name: "Library" }).click()
+    await page.getByRole("complementary", { name: "Library flyout" }).waitFor()
+    await shot("flyout-library", colorScheme)
+
+    await rail.getByRole("button", { name: "Activity" }).click()
+    await page.getByRole("complementary", { name: "Activity flyout" }).waitFor()
+    await shot("flyout-activity", colorScheme)
+    await page.keyboard.press("Escape")
+
+    await page.goto(`/projects/${projectId}/runs/${runId}`)
+    await page.waitForLoadState("networkidle")
+    await page.getByRole("button", { name: "On stage" }).click()
+    await shot("on-stage", colorScheme)
+    await page.keyboard.press("Escape")
+    await shot("runs-runId", colorScheme)
+    // The layout persists, so the next pass would find the run still on stage
+    // instead of the empty stage it captures Home from.
+    await page.getByRole("button", { name: "Close tab" }).click()
+    await expect(page.locator("[data-empty-stage]")).toBeVisible()
   }
 })

@@ -64,8 +64,8 @@ export function BatchPage() {
       <Header
         breadcrumb={
           <>
-            <Link to="/triggers" className="text-muted-foreground hover:text-foreground">
-              Triggers
+            <Link to="/schedules" className="text-muted-foreground hover:text-foreground">
+              Schedules
             </Link>
             <span className="text-muted-foreground">/</span>
             <span className="mr-3 min-w-0 truncate font-mono text-xs">{batch}</span>

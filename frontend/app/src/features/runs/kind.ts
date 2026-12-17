@@ -99,7 +99,6 @@ export const RUN_KIND = {
       const { data } = useProjectRuns(projectId, { enabled: runsEnabled })
       return { items: data?.data, unavailable: !runsEnabled }
     },
-    statusWords: { running: "running", noun: "run" },
     rowOf: (r, projectId) => ({
       desc: { kind: "run", runId: r.id, projectId },
       label: runLabel(r.configfile, r.workflow),
@@ -117,7 +116,6 @@ export const RUN_KIND = {
         { className: "text-2xs text-muted-foreground" },
         createElement(DateTime, { value: r.created_at }),
       ),
-      links: [],
     }),
     actions: (r, ctx): RowMenuItem[] => {
       if (!ctx.canEdit) return []

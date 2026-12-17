@@ -22,8 +22,8 @@ if TYPE_CHECKING:
     from sqlalchemy.orm import Session
 
 
-from pypsa_app.backend import jobs as jobs_module
 from pypsa_app.backend.database import new_session
+from pypsa_app.backend.jobs import queue
 from pypsa_app.backend.models import (
     AgentMessage,
     AgentMonitor,
@@ -389,7 +389,7 @@ async def test_a_bundle_run_without_a_verdict_row_stays_armed_until_it_exists(
 
     db.refresh(monitor)
     assert monitor.state == MonitorState.ARMED
-    assert jobs_module.open_job(db, "delivery", session.id) is None
+    assert queue.open_job(db, "delivery", session.id) is None
 
     row = add_study_run(db, session, run)
     await evaluate_monitors(MemorySessionLog())
@@ -507,7 +507,7 @@ async def test_a_rewritten_verdict_fires_a_delivered_monitor_again(
     assert monitor.state == MonitorState.FIRED
     assert monitor.delivered_message_id is None
     assert monitor.outcome["corrected"] is True
-    assert jobs_module.open_job(db, "delivery", session.id) is not None
+    assert queue.open_job(db, "delivery", session.id) is not None
     text = outcomes_module.outcome_text(db, monitor)
     assert text.startswith(f"The bundle verdict of run {monitor.subject_id} changed")
     assert "Bundle verdict: pass" in text
@@ -549,7 +549,7 @@ async def test_an_unchanged_verdict_fires_a_monitor_once(db: Session) -> None:
     db.refresh(monitor)
     assert monitor.state == MonitorState.FIRED
     assert monitor.delivered_message_id is not None
-    assert jobs_module.open_job(db, "delivery", session.id) is None
+    assert queue.open_job(db, "delivery", session.id) is None
 
 
 async def test_a_rewritten_verdict_leaves_the_wake_to_an_armed_twin(
@@ -849,7 +849,7 @@ async def test_evaluate_enqueues_nothing_for_a_session_with_an_open_delivery(
     project = add_project(db, user)
     session = add_session(db, user, project)
     arm_run(db, session, add_run(db, project=project, status=RunStatus.COMPLETED))
-    jobs_module.enqueue(db, "delivery", session.id, group_key=f"session:{session.id}")
+    queue.enqueue(db, "delivery", session.id, group_key=f"session:{session.id}")
     db.commit()
 
     await evaluate_monitors(MemorySessionLog())
@@ -867,7 +867,7 @@ async def test_an_early_wake_enqueues_a_delivery(db: Session) -> None:
 
     await evaluate_monitors(MemorySessionLog())
 
-    assert jobs_module.open_job(db, "delivery", session.id) is not None
+    assert queue.open_job(db, "delivery", session.id) is not None
 
 
 async def test_a_cleared_row_alone_enqueues_no_delivery(db: Session) -> None:
@@ -931,7 +931,7 @@ def test_open_interactive_turn_queues_the_reply_and_its_job(db: Session) -> None
     row = db.get(AgentMessage, spec.message_id)
     assert row is not None
     assert row.status == "queued"
-    assert jobs_module.open_job(db, "turn", spec.message_id) is not None
+    assert queue.open_job(db, "turn", spec.message_id) is not None
 
 
 def test_clear_monitor_settles_to_cleared_with_json_safe_outcome() -> None:

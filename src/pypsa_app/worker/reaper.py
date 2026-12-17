@@ -7,14 +7,14 @@ from dataclasses import dataclass
 
 from sqlalchemy import delete
 
-from pypsa_app.backend import jobs
 from pypsa_app.backend.database import (
     SweepLock,
     db_now,
     new_session,
     try_advisory_xact_lock,
 )
-from pypsa_app.backend.liveness import STALE_AFTER, current_instance_id
+from pypsa_app.backend.jobs import queue
+from pypsa_app.backend.jobs.liveness import STALE_AFTER, current_instance_id
 from pypsa_app.backend.models import Instance
 from pypsa_app.backend.services.assistant.status import reap_stale_turns
 
@@ -47,7 +47,7 @@ def reap() -> ReapResult:
                 Instance.id != current_instance_id(),
             )
         ).rowcount  # type: ignore[attr-defined]
-        pruned = jobs.prune(db)
+        pruned = queue.prune(db)
         db.commit()
     result = ReapResult(turns, instances, pruned)
     if result.total:

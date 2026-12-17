@@ -19,8 +19,8 @@ from typing import TYPE_CHECKING, Any, cast
 
 from sqlalchemy import select, update
 
-from pypsa_app.backend import jobs
 from pypsa_app.backend.database import db_now
+from pypsa_app.backend.jobs import queue
 from pypsa_app.backend.models import (
     OPEN_STATUSES,
     AgentMessage,
@@ -96,5 +96,5 @@ def reap_stale_turns(db: Session) -> int:
     reaped = 0
     for message_id in stale:
         reaped += settle_message(db, message_id, MessageStatus.INTERRUPTED)
-        jobs.mark_done(db, "turn", message_id)
+        queue.mark_done(db, "turn", message_id)
     return reaped

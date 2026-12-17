@@ -8,8 +8,8 @@ import uuid
 from dataclasses import replace
 from typing import TYPE_CHECKING
 
-from pypsa_app.backend import jobs
 from pypsa_app.backend.database import new_session
+from pypsa_app.backend.jobs import queue
 
 if TYPE_CHECKING:
     import pytest
@@ -98,7 +98,7 @@ async def test_the_cancel_flag_reaches_the_runner_within_one_heartbeat(
         signals = runner.calls[0][1]
         assert not signals.cancel.is_set()
         with new_session() as db:
-            jobs.request_cancel(db, "turn", ref)
+            queue.request_cancel(db, "turn", ref)
             db.commit()
         await async_wait_for(
             lambda: signals.cancel.is_set() or None,
@@ -123,7 +123,7 @@ async def test_a_lost_lease_cancels_the_runner_task(engine_db) -> None:
             message="claimed",
         )
         with new_session() as db:
-            job = jobs.open_job(db, "turn", ref)
+            job = queue.open_job(db, "turn", ref)
             assert job is not None
             job.claimed_by = uuid.uuid4()
             db.commit()
@@ -265,7 +265,7 @@ async def test_a_cancel_during_the_drain_grace_reaches_the_runner(
         message="the drain started",
     )
     with new_session() as db:
-        jobs.request_cancel(db, "turn", ref)
+        queue.request_cancel(db, "turn", ref)
         db.commit()
     await async_wait_for(
         lambda: signals.cancel.is_set() or None,

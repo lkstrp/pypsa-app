@@ -13,13 +13,14 @@ from pydantic_ai.exceptions import ModelHTTPError
 from pydantic_ai.messages import ModelResponse, TextPart, UserPromptPart
 from pydantic_ai.models.function import FunctionModel
 
-from console.acting import dialog_from_messages
-from console.api import create_app
+from console.api.acting import dialog_from_messages
+from console.app import create_app
 from console.client import AppClient, iter_sse
-from console.config import BenchConfig
+from console.config import ConsoleConfig
 from console.evals.personas import load_personas
 from console.evals.sim import SimUser
-from console.store import SpanStore
+from console.store.db import open_db
+from console.store.spans import SpanStore
 from tests.fake_app import FakeApp, FakeTurn
 
 if TYPE_CHECKING:
@@ -45,8 +46,9 @@ async def _app_with_sim(
     tmp_path: Path, sim: SimUser | None
 ) -> AsyncIterator[tuple[FastAPI, httpx.AsyncClient, FakeApp]]:
     """A `console_app`-shaped harness with a `SimUser` injected up front."""
-    config = BenchConfig(results_dir=tmp_path)
-    store = SpanStore(Path(":memory:"))
+    config = ConsoleConfig(data_dir=tmp_path)
+    db = open_db(Path(":memory:"))
+    store = SpanStore(db)
     fake = FakeApp()
     async with AppClient(config, transport=fake.transport) as client:
         app = create_app(config, store=store, client=client, sim=sim)
@@ -55,7 +57,7 @@ async def _app_with_sim(
             transport=transport, base_url="http://test"
         ) as http_client:
             yield app, http_client, fake
-    store.close()
+    db.close()
 
 
 def _echoing_sim(seen_prompts: list[str]) -> SimUser:
@@ -69,7 +71,7 @@ def _echoing_sim(seen_prompts: list[str]) -> SimUser:
         seen_prompts.append(str(prompt.content))
         return ModelResponse(parts=[TextPart(content="I have what I need, thanks!")])
 
-    config = BenchConfig(sim_api_key="unused-model-is-injected")
+    config = ConsoleConfig(sim_api_key="unused-model-is-injected")
     return SimUser(config, model=FunctionModel(function))
 
 
@@ -81,7 +83,7 @@ def _failing_sim() -> SimUser:
         del messages, info
         raise ModelHTTPError(status_code=429, model_name="claude-sonnet-4-5")
 
-    config = BenchConfig(sim_api_key="unused-model-is-injected")
+    config = ConsoleConfig(sim_api_key="unused-model-is-injected")
     return SimUser(config, model=FunctionModel(function))
 
 

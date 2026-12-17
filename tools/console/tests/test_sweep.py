@@ -1,29 +1,32 @@
-"""Tests for retention and the app-deletion sweep."""
+"""Tests for the retention sweep."""
 
 from __future__ import annotations
 
 import time
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING
 from uuid import UUID, uuid4
 
-from console.batches import BatchStore
+from console.api.sweep import run_once
 from console.client import AppClient, TokenTotals
-from console.config import BenchConfig
+from console.config import ConsoleConfig
 from console.evals.outcome import Outcome
-from console.evals.report import BatchManifest
-from console.feedback import FeedbackStore
-from console.otlp import SpanRecord
-from console.schemas import FeedbackIn
-from console.store import SpanStore
-from console.sweep import run_evals_once, run_once
+from console.store.batches import BatchStore
+from console.store.db import Database, open_db
+from console.store.feedback import FeedbackStore
+from console.store.reports import FeedbackIn
+from console.store.schedules import ScheduleStore, Settings
+from console.store.spans import SpanRecord, SpanStore
 from tests.fake_app import FakeApp
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Iterator
 
 import pytest
+
+from console.evals.records import record, trial_rows
 
 _DAY_NS = 86_400 * 10**9
 _SERVICE = "pypsa-app-prod"
@@ -63,14 +66,69 @@ def _span(
 
 
 @pytest.fixture
-def store() -> SpanStore:
-    return SpanStore(Path(":memory:"))
+def db() -> Iterator[Database]:
+    database = open_db(Path(":memory:"))
+    yield database
+    database.close()
+
+
+@pytest.fixture
+def store(db: Database) -> SpanStore:
+    return SpanStore(db)
+
+
+@pytest.fixture
+def batches(db: Database) -> BatchStore:
+    return BatchStore(db)
+
+
+@pytest.fixture
+def schedules(db: Database) -> ScheduleStore:
+    return ScheduleStore(db)
+
+
+@dataclass
+class Sweeper:
+    """One sweep pass over the shared stores."""
+
+    store: SpanStore
+    batches: BatchStore
+    schedules: ScheduleStore
+    client: AppClient
+    fake: FakeApp
+    config: ConsoleConfig
+
+    def keep_days(self, days: int | None) -> None:
+        self.schedules.put_settings(
+            Settings(retention_days=days), self.config.priced_models()
+        )
+
+    async def run(self, now: datetime | None = None) -> None:
+        await run_once(
+            self.store,
+            self.batches,
+            self.schedules,
+            self.client,
+            self.config,
+            now=now,
+        )
+
+
+@pytest.fixture
+def sweeper(
+    store: SpanStore,
+    batches: BatchStore,
+    schedules: ScheduleStore,
+    client_and_fake: tuple[AppClient, FakeApp],
+) -> Sweeper:
+    client, fake = client_and_fake
+    return Sweeper(store, batches, schedules, client, fake, ConsoleConfig())
 
 
 @pytest.fixture
 async def client_and_fake() -> AsyncIterator[tuple[AppClient, FakeApp]]:
     fake = FakeApp()
-    async with AppClient(BenchConfig(), transport=fake.transport) as client:
+    async with AppClient(ConsoleConfig(), transport=fake.transport) as client:
         yield client, fake
 
 
@@ -91,146 +149,63 @@ def test_delete_older_than_returns_session_ids_and_keeps_newer(
     assert store.session_ids() == ["s-new"]
 
 
-def test_delete_sessions_removes_unattributed_children_of_their_traces(
-    store: SpanStore,
+async def test_the_stored_retention_days_set_the_span_cutoff(
+    sweeper: Sweeper,
 ) -> None:
-    store.ingest(
-        [
-            _span("child", None, trace_id="t1", name="chat gpt"),
-            _span("turn1", "s1", trace_id="t1"),
-            _span("other", "s2", trace_id="t2"),
-        ]
-    )
-
-    store.delete_sessions(["s1"])
-
-    assert store.span("child") is None
-    assert store.span("turn1") is None
-    assert store.span("other") is not None
-
-
-def test_delete_sessions_with_no_ids_is_a_no_op(store: SpanStore) -> None:
-    store.ingest([_span("a", "s1")])
-
-    store.delete_sessions([])
-
-    assert store.session_ids() == ["s1"]
-
-
-async def test_retention_deletes_old_spans_when_days_set(
-    store: SpanStore, client_and_fake: tuple[AppClient, FakeApp]
-) -> None:
-    client, _fake = client_and_fake
     now = time.time_ns()
-    store.ingest(
+    sweeper.store.ingest(
         [_span("old", "s-old", end_ns=now - 10 * _DAY_NS), _span("new", "s-new")]
     )
+    sweeper.keep_days(5)
 
-    await run_once(store, client, BenchConfig(retention_days=5))
+    await sweeper.run()
 
-    assert store.session_ids() == ["s-new"]
-
-
-async def test_retention_unset_keeps_everything(
-    store: SpanStore, client_and_fake: tuple[AppClient, FakeApp]
-) -> None:
-    client, _fake = client_and_fake
-    store.ingest([_span("old", "s-old", end_ns=time.time_ns() - 400 * _DAY_NS)])
-
-    await run_once(store, client, BenchConfig())
-
-    assert store.session_ids() == ["s-old"]
+    assert sweeper.store.session_ids() == ["s-new"]
 
 
-async def test_sweep_deletes_sessions_missing_from_the_admin_list(
-    store: SpanStore, client_and_fake: tuple[AppClient, FakeApp]
-) -> None:
-    client, fake = client_and_fake
-    kept = fake.add_foreign_session()
-    store.ingest([_span("a", str(kept)), _span("b", "gone-session")])
-
-    await run_once(store, client, BenchConfig(app_service_name=_SERVICE))
-
-    assert store.session_ids() == [str(kept)]
-
-
-async def test_sweep_leaves_other_services_untouched(
-    store: SpanStore, client_and_fake: tuple[AppClient, FakeApp]
-) -> None:
-    client, _fake = client_and_fake
-    store.ingest(
+async def test_the_sweep_reads_the_setting_on_each_pass(sweeper: Sweeper) -> None:
+    now = time.time_ns()
+    sweeper.store.ingest(
         [
-            _span("a", "other-instance", service="another-app"),
-            _span("b", "no-service", service=None),
+            _span("a", "s-12d", end_ns=now - 12 * _DAY_NS),
+            _span("b", "s-3d", end_ns=now - 3 * _DAY_NS),
         ]
     )
 
-    await run_once(store, client, BenchConfig(app_service_name=_SERVICE))
+    sweeper.keep_days(20)
+    await sweeper.run()
+    assert sorted(sweeper.store.session_ids()) == ["s-12d", "s-3d"]
 
-    assert sorted(store.session_ids()) == ["no-service", "other-instance"]
+    sweeper.keep_days(5)
+    await sweeper.run()
+    assert sweeper.store.session_ids() == ["s-3d"]
 
 
-async def test_sweep_without_service_name_deletes_nothing(
-    store: SpanStore, client_and_fake: tuple[AppClient, FakeApp]
+async def test_no_retention_setting_keeps_everything(sweeper: Sweeper) -> None:
+    sweeper.store.ingest([_span("old", "s-old", end_ns=time.time_ns() - 400 * _DAY_NS)])
+    project_id, session_id = _interview(
+        sweeper.batches, sweeper.fake, "old", age_days=400
+    )
+
+    await sweeper.run(now=_NOW)
+
+    assert sweeper.store.session_ids() == ["s-old"]
+    assert project_id in sweeper.fake.projects
+    assert session_id in sweeper.fake.sessions
+
+
+async def test_the_sweep_no_longer_mirrors_sessions_deleted_in_the_app(
+    sweeper: Sweeper,
 ) -> None:
-    client, _fake = client_and_fake
-    store.ingest([_span("a", "gone-session")])
+    sweeper.store.ingest([_span("a", "gone-session")])
+    sweeper.keep_days(30)
 
-    await run_once(store, client, BenchConfig())
+    await sweeper.run()
 
-    assert store.session_ids() == ["gone-session"]
-
-
-async def test_sweep_deletes_nothing_when_the_account_is_no_admin(
-    store: SpanStore, client_and_fake: tuple[AppClient, FakeApp]
-) -> None:
-    client, fake = client_and_fake
-    fake.admin = False
-    store.ingest([_span("a", "gone-session")])
-
-    await run_once(store, client, BenchConfig(app_service_name=_SERVICE))
-
-    assert store.session_ids() == ["gone-session"]
-
-
-async def test_sweep_deletes_nothing_when_the_admin_list_errors(
-    store: SpanStore, client_and_fake: tuple[AppClient, FakeApp]
-) -> None:
-    client, fake = client_and_fake
-    fake.admin_status_override = 500
-    store.ingest([_span("a", "gone-session")])
-
-    await run_once(store, client, BenchConfig(app_service_name=_SERVICE))
-
-    assert store.session_ids() == ["gone-session"]
-
-
-async def test_sweep_keeps_a_session_ingested_while_the_admin_list_loads(
-    store: SpanStore, client_and_fake: tuple[AppClient, FakeApp]
-) -> None:
-    client, _fake = client_and_fake
-    list_admin = client.admin_sessions
-
-    async def list_then_ingest() -> list[dict[str, object]] | None:
-        rows = await list_admin()
-        store.ingest([_span("late", "late-session")])
-        return rows
-
-    client.admin_sessions = list_then_ingest  # type: ignore[method-assign]
-
-    await run_once(store, client, BenchConfig(app_service_name=_SERVICE))
-
-    assert store.session_ids() == ["late-session"]
+    assert sweeper.store.session_ids() == ["gone-session"]
 
 
 _NOW = datetime(2026, 3, 1, tzinfo=UTC)
-
-
-@pytest.fixture
-def batches() -> Iterator[BatchStore]:
-    opened = BatchStore(Path(":memory:"))
-    yield opened
-    opened.close()
 
 
 def _interview(
@@ -264,176 +239,109 @@ def _interview(
             "sim_tokens": TokenTotals(input=1, output=1),
         }
     )
-    batches.record("b1", outcome, name, 0, at=_NOW - timedelta(days=age_days))
+    record(batches, "b1", outcome, name, 0, at=_NOW - timedelta(days=age_days))
     if reused:
-        [row] = [r for r in batches.rows("b1") if r.interview == name]
+        [row] = [r for r in trial_rows(batches, "b1") if r.interview == name]
         batches.record_reused("b2", f"{name}-reuse", row)
     return project_id, session_id
 
 
-async def test_eval_sweep_deletes_expired_interviews_only(
-    batches: BatchStore, client_and_fake: tuple[AppClient, FakeApp]
-) -> None:
-    client, fake = client_and_fake
-    old_p, old_s = _interview(batches, fake, "old", age_days=10)
-    new_p, new_s = _interview(batches, fake, "new", age_days=1)
+async def test_eval_sweep_deletes_expired_interviews_only(sweeper: Sweeper) -> None:
+    fake = sweeper.fake
+    old_p, old_s = _interview(sweeper.batches, fake, "old", age_days=10)
+    new_p, new_s = _interview(sweeper.batches, fake, "new", age_days=1)
     stranger = uuid4()
     fake.projects.add(stranger)
     fake.project_records[stranger] = {"id": str(stranger), "name": "old"}
-    config = BenchConfig(retention_days=5)
+    sweeper.keep_days(5)
 
-    await run_evals_once(batches, client, config, now=_NOW)
+    await sweeper.run(now=_NOW)
 
     assert old_p not in fake.projects
     assert old_s not in fake.sessions
     assert {new_p, stranger} <= fake.projects
     assert new_s in fake.sessions
-    assert [r.interview for r in batches.expired_interviews(_NOW)] == ["new"]
-    [old_row] = [r for r in batches.rows("b1") if r.interview == "old"]
-    assert old_row.status == "complete"
+    assert [r.interview for r in sweeper.batches.expired_interviews(_NOW)] == ["new"]
 
 
-async def test_eval_sweep_keeps_a_supplied_project(
-    batches: BatchStore, client_and_fake: tuple[AppClient, FakeApp]
-) -> None:
-    client, fake = client_and_fake
-    project_id, session_id = _interview(batches, fake, "old", age_days=10)
-    batches.start_batch(
-        BatchManifest(batch="b1", started_at=_NOW, args={"project_id": str(project_id)})
-    )
+async def test_verdict_rows_survive_the_sweep(sweeper: Sweeper) -> None:
+    _interview(sweeper.batches, sweeper.fake, "old", age_days=10)
+    sweeper.keep_days(5)
+    before = trial_rows(sweeper.batches, "b1")
 
-    await run_evals_once(batches, client, BenchConfig(retention_days=5), now=_NOW)
+    await sweeper.run(now=_NOW)
 
-    assert session_id not in fake.sessions
-    assert project_id in fake.projects
-    assert batches.expired_interviews(_NOW) == []
+    assert trial_rows(sweeper.batches, "b1") == before
+    [row] = before
+    assert (row.status, row.passed) == ("complete", True)
+    assert sweeper.batches.expired_interviews(_NOW) == []
 
 
-async def test_eval_sweep_skips_reused_rows(
-    batches: BatchStore, client_and_fake: tuple[AppClient, FakeApp]
-) -> None:
-    client, fake = client_and_fake
-    _interview(batches, fake, "old", age_days=10, reused=True)
+async def test_eval_sweep_skips_reused_rows(sweeper: Sweeper) -> None:
+    _interview(sweeper.batches, sweeper.fake, "old", age_days=10, reused=True)
+    sweeper.keep_days(5)
 
-    await run_evals_once(batches, client, BenchConfig(retention_days=5), now=_NOW)
+    await sweeper.run(now=_NOW)
 
-    deletes = [call for call in fake.calls if call[0] == "DELETE"]
+    deletes = [call for call in sweeper.fake.calls if call[0] == "DELETE"]
     assert len(deletes) == 2
-    assert batches.expired_interviews(_NOW) == []
+    assert sweeper.batches.expired_interviews(_NOW) == []
 
 
-async def test_eval_sweep_does_nothing_without_admin_or_retention(
-    batches: BatchStore, client_and_fake: tuple[AppClient, FakeApp]
-) -> None:
-    client, fake = client_and_fake
-    project_id, session_id = _interview(batches, fake, "old", age_days=10)
+async def test_eval_sweep_does_nothing_without_admin(sweeper: Sweeper) -> None:
+    fake = sweeper.fake
+    project_id, session_id = _interview(sweeper.batches, fake, "old", age_days=10)
+    sweeper.keep_days(5)
 
     fake.admin = False
-    await run_evals_once(batches, client, BenchConfig(retention_days=5), now=_NOW)
-    fake.admin = True
-    await run_evals_once(batches, client, BenchConfig(), now=_NOW)
+    await sweeper.run(now=_NOW)
 
     assert project_id in fake.projects
     assert session_id in fake.sessions
 
 
 async def test_eval_sweep_failure_keeps_the_row_for_next_time(
-    batches: BatchStore, client_and_fake: tuple[AppClient, FakeApp]
+    sweeper: Sweeper,
 ) -> None:
-    client, fake = client_and_fake
-    project_id, session_id = _interview(batches, fake, "old", age_days=10)
+    fake = sweeper.fake
+    project_id, session_id = _interview(sweeper.batches, fake, "old", age_days=10)
     fake.delete_status = 500
-    config = BenchConfig(retention_days=5)
+    sweeper.keep_days(5)
 
-    await run_evals_once(batches, client, config, now=_NOW)
-    assert len(batches.expired_interviews(_NOW)) == 1
+    await sweeper.run(now=_NOW)
+    assert len(sweeper.batches.expired_interviews(_NOW)) == 1
 
     fake.delete_status = None
-    await run_evals_once(batches, client, config, now=_NOW)
-    assert batches.expired_interviews(_NOW) == []
+    await sweeper.run(now=_NOW)
+    assert sweeper.batches.expired_interviews(_NOW) == []
     assert project_id not in fake.projects
     assert session_id not in fake.sessions
 
 
-async def test_eval_sweep_logs_a_cold_client_in_without_a_service_name(
-    batches: BatchStore,
+async def test_eval_sweep_logs_a_cold_client_in(
+    batches: BatchStore, schedules: ScheduleStore, store: SpanStore
 ) -> None:
     fake = FakeApp()
     fake.require_auth = True
     project_id, session_id = _interview(batches, fake, "old", age_days=10)
-    config = BenchConfig(
-        retention_days=5,
-        app_user="alice",
-        app_email="alice@example.com",
-        app_password="secret",
+    config = ConsoleConfig(
+        app_user="alice", app_email="alice@example.com", app_password="secret"
     )
+    schedules.put_settings(Settings(retention_days=5), config.priced_models())
     async with AppClient(config, transport=fake.transport) as client:
-        await run_evals_once(batches, client, config, now=_NOW)
+        await run_once(store, batches, schedules, client, config, now=_NOW)
 
     assert project_id not in fake.projects
     assert session_id not in fake.sessions
     assert batches.expired_interviews(_NOW) == []
-
-
-def _auth_config() -> BenchConfig:
-    return BenchConfig(
-        app_service_name=_SERVICE,
-        app_user="alice",
-        app_email="alice@example.com",
-        app_password="secret",
-    )
-
-
-async def test_sweep_recovers_from_an_expired_app_session(store: SpanStore) -> None:
-    fake = FakeApp()
-    fake.require_auth = True
-    kept = fake.add_foreign_session()
-    store.ingest([_span("a", str(kept)), _span("b", "gone-session")])
-    config = _auth_config()
-    async with AppClient(config, transport=fake.transport) as client:
-        await client.login()
-        fake.expire_session()
-        await run_once(store, client, config)
-
-    assert store.session_ids() == [str(kept)]
-
-
-async def test_sweep_reads_a_persistent_401_as_a_failed_list_not_no_admin(
-    store: SpanStore, caplog: pytest.LogCaptureFixture
-) -> None:
-    fake = FakeApp()
-    fake.require_auth = True
-    fake.admin_status_override = 401
-    store.ingest([_span("a", "gone-session")])
-    config = _auth_config()
-    async with AppClient(config, transport=fake.transport) as client:
-        await run_once(store, client, config)
-
-    assert store.session_ids() == ["gone-session"]
-    assert "admin session list failed" in caplog.text
-    assert "no admin rights" not in caplog.text
-
-
-@pytest.fixture
-def shared_stores(tmp_path: Path) -> Iterator[tuple[SpanStore, FeedbackStore]]:
-    db_path = tmp_path / "shared.sqlite"
-    store = SpanStore(db_path)
-    feedback = FeedbackStore(db_path, tmp_path / "feedback")
-    try:
-        yield store, feedback
-    finally:
-        store.close()
-        feedback.close()
 
 
 async def test_sweep_leaves_feedback_rows_and_images_in_place(
-    client_and_fake: tuple[AppClient, FakeApp],
-    shared_stores: tuple[SpanStore, FeedbackStore],
+    tmp_path: Path, db: Database, sweeper: Sweeper
 ) -> None:
-    client, _fake = client_and_fake
-    store, feedback = shared_stores
+    feedback = FeedbackStore(db, tmp_path / "feedback")
     gone = str(uuid4())
-    store.ingest([_span("a", gone)])
+    sweeper.store.ingest([_span("a", gone, end_ns=time.time_ns() - 400 * _DAY_NS)])
     report = FeedbackIn.model_validate(
         {
             "kind": "bug",
@@ -450,12 +358,11 @@ async def test_sweep_leaves_feedback_rows_and_images_in_place(
         }
     )
     feedback_id = feedback.add(report, trusted=True, decoded_images=[b"png"])
+    sweeper.keep_days(30)
 
-    await run_once(
-        store, client, BenchConfig(app_service_name=_SERVICE, retention_days=0)
-    )
+    await sweeper.run()
 
-    assert store.session_ids() == []
+    assert sweeper.store.session_ids() == []
     assert feedback.get(feedback_id) is not None
     path = feedback.image_path(feedback_id, 0)
     assert path is not None

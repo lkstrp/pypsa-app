@@ -18,9 +18,9 @@ from typing import TYPE_CHECKING
 import pytest
 from sqlalchemy import func, select, update
 
-from pypsa_app.backend import jobs as jobs_module
 from pypsa_app.backend.database import new_session
-from pypsa_app.backend.inloop import JobSignals
+from pypsa_app.backend.jobs import queue
+from pypsa_app.backend.jobs.inloop import JobSignals
 from pypsa_app.backend.models import (
     AgentMessage,
     AgentMonitor,
@@ -99,7 +99,7 @@ def _complete_open_rows(db: Session, session: AgentSession) -> None:
     for row in _session_rows(db, session):
         if row.status == "queued":
             row.status = "complete"
-            jobs_module.mark_done(db, "turn", row.id)
+            queue.mark_done(db, "turn", row.id)
     db.commit()
 
 
@@ -181,7 +181,7 @@ async def test_two_fired_monitors_make_one_event_one_reply_and_one_turn_job(
     for monitor in (monitor_a, monitor_b):
         db.refresh(monitor)
         assert monitor.delivered_message_id == event.id
-    assert jobs_module.open_job(db, "delivery", session.id) is None
+    assert queue.open_job(db, "delivery", session.id) is None
     assert (
         db.scalar(select(func.count()).select_from(Job).where(Job.kind == "turn")) == 1
     )
@@ -331,7 +331,7 @@ async def test_a_queued_reply_makes_deliver_close_the_job_and_the_fold_carry_the
 
     rows = _session_rows(db, session)
     assert [m.role for m in rows] == ["user", "assistant"]
-    assert jobs_module.open_job(db, "delivery", session.id) is None
+    assert queue.open_job(db, "delivery", session.id) is None
     db.refresh(monitor)
     assert monitor.delivered_message_id is None
 
@@ -415,17 +415,17 @@ async def test_a_delivery_after_the_owner_lost_edit_access_drops_the_monitors(
         .where(AgentMonitor.session_id == session.id)
     )
     assert remaining == 0
-    assert jobs_module.open_job(db, "delivery", session.id) is None
+    assert queue.open_job(db, "delivery", session.id) is None
 
 
 def test_a_gone_session_only_closes_the_job(app: FastAPI, db: Session) -> None:
     session_id = uuid.uuid4()
-    jobs_module.enqueue(db, "delivery", session_id, group_key=f"session:{session_id}")
+    queue.enqueue(db, "delivery", session_id, group_key=f"session:{session_id}")
     db.commit()
 
     assert drain_jobs(kinds=("delivery",)) == 1
 
-    assert jobs_module.open_job(db, "delivery", session_id) is None
+    assert queue.open_job(db, "delivery", session_id) is None
     assert db.scalar(select(func.count()).select_from(AgentMessage)) == 0
 
 
@@ -481,7 +481,7 @@ async def test_an_unexpected_failure_rolls_back_and_leaves_the_job_open(
     assert _session_rows(db, session) == []
     db.refresh(monitor_a)
     assert monitor_a.delivered_message_id is None
-    assert jobs_module.open_job(db, "delivery", session.id) is not None
+    assert queue.open_job(db, "delivery", session.id) is not None
 
 
 async def test_a_delivered_monitor_leaves_the_active_list(
@@ -549,7 +549,7 @@ async def test_a_delivery_that_wins_no_wake_only_closes_its_job(
     assert resume_module.deliver(session.id).ids == []
 
     assert _session_rows(db, session) == []
-    assert jobs_module.open_job(db, "delivery", session.id) is None
+    assert queue.open_job(db, "delivery", session.id) is None
     assert (
         db.scalar(select(func.count()).select_from(Job).where(Job.kind == "turn")) == 0
     )
@@ -795,7 +795,7 @@ async def test_a_bundle_monitor_settled_under_a_queued_prompt_is_folded(
     drain_jobs(kinds=("delivery",))
 
     assert [m.role for m in _session_rows(db, session)] == ["user", "assistant"]
-    assert jobs_module.open_job(db, "delivery", session.id) is None
+    assert queue.open_job(db, "delivery", session.id) is None
     opened = opened_turn(db, reply_id)
     assert opened.monitors["notes"][0].startswith("Bundle verdict:")
     db.refresh(monitor)

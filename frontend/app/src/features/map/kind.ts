@@ -52,7 +52,6 @@ export const MAP_KIND = {
   ],
   defaultSection: () => "layers",
   content: lazy(() => import("./MapTab")),
-  View: lazy(() => import("./LayersView")),
   Icon: Layers,
   useName: (desc) => {
     const draftName = useMapDocStore((s) => s.drafts[desc.mapId]?.name)
@@ -90,7 +89,6 @@ export const MAP_KIND = {
       icon: createElement(Layers, {
         className: "size-3.5 shrink-0 text-muted-foreground",
       }),
-      links: [],
     }),
     empty: "No maps yet",
     emptyAction: { label: "Create map", run: newMap },

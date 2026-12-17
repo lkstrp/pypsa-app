@@ -53,12 +53,12 @@ Every run and every workflow clone is a row in the `jobs` table (`kind` `run` or
 in the same transaction as the business row. Its `group_key` is `project:<id>`, so one project
 has at most one live job: a second run, or a clone, on the same project waits QUEUED instead of
 hitting a workdir-busy refusal. A partial unique index on held `group_key`s backs that. A worker
-takes a job with `jobs.claim_job`, one query on both databases (`FOR UPDATE SKIP LOCKED` on
+takes a job with `queue.claim_job`, one query on both databases (`FOR UPDATE SKIP LOCKED` on
 Postgres, `BEGIN IMMEDIATE` on SQLite) that skips groups already held. The claim sets the kind's
 lease (30 s for a turn, 60 s for a run and a clone), and the worker renews held
 leases every 10 s (every 2 s for in-loop turns); a worker that stops renewing loses
-its jobs to the next claim. Lease writes belong to `backend/jobs.py`. A job child reports its
-outcome by exit code (`jobs.Outcome`): 0 settled, 1 failed, 3 snooze. The worker applies it with its
+its jobs to the next claim. Lease writes belong to `backend/jobs/queue.py`. A job child reports its
+outcome by exit code (`queue.Outcome`): 0 settled, 1 failed, 3 snooze. The worker applies it with its
 own instance id. A failed (or crashed) child frees the claim and sets `run_after` to a backoff of
 30 s doubling per attempt up to 10 min, with 10 % jitter; a snoozed child sets `run_after` one lease
 length ahead and gets its attempt back. The claim skips a job until its `run_after`, and a publish request
@@ -94,6 +94,25 @@ monitors and enqueue a `delivery` job for each session with a pending wake).
 
 A claimed run is alive: the reconcile sweep (`services/runs/reconcile.py`) reads it as such, and only the run
 job's own `launch` promotes it to RUNNING.
+
+## Background work
+
+Work that runs outside a request's response takes one of four mechanisms, described in the
+`pypsa_app.backend.jobs` package docstring:
+
+- **Durable queue.** A `jobs` row inserted in the business transaction, run as a worker child
+  (child kinds) or a worker task through `inloop.drive` (in-loop kinds). Use it for any work that
+  must survive a crash or a restart.
+- **Nudge.** A wakeup hint for the claim loop. The poll holds the truth.
+- **Worker tick and paced phases.** Periodic sweeps, for work that is idempotent and safe to skip
+  once.
+- **Structural concurrency.** Server loops, heartbeats, listeners and pumps that live as long as
+  their owner, and `gather`, `TaskGroup` or `to_thread` inside one request or job.
+
+`tests/structure/test_background_allowlist.py` counts every raw `create_task`, `ensure_future`,
+`BackgroundTasks`, `add_task`, `Thread`, `ThreadPoolExecutor` and `run_in_executor` site per
+module. A new site needs a deliberate entry, counts only fall, and a site that loses work on a crash
+belongs on the queue.
 
 ## Snapshot publishing
 

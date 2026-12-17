@@ -6,11 +6,11 @@ import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/
 import { Spinner } from "@/components/ui/spinner"
 import { cn } from "@/lib/utils"
 import { kindOf } from "../kinds"
-import type { SurfaceRef } from "../layout/model"
 import { PlaceholderSurface } from "../PlaceholderSurface"
 import { TabProvider } from "../TabProvider"
 import { regionAt, type Region } from "./fit"
 import type { DragSource, DropTarget } from "./resolve-drop"
+import { isDragSource } from "./use-stage-drop"
 import type { ResolvedSurface } from "./surface"
 
 /** The pane body, doubling as the drop zone for the pane's edges and center. A tint previews the outcome. */
@@ -22,7 +22,7 @@ function BodyDropZone({
   paneId: string
   children: React.ReactNode
   /** Whether dropping the dragged surface on this target changes anything; checked on hover. */
-  allow: (ref: SurfaceRef, target: DropTarget) => boolean
+  allow: (source: DragSource, target: DropTarget) => boolean
 }) {
   const ref = useRef<HTMLDivElement>(null)
   const [region, setRegion] = useState<Region | null>(null)
@@ -34,7 +34,7 @@ function BodyDropZone({
     if (!el) return
     return dropTargetForElements({
       element: el,
-      canDrop: ({ source }) => source.data.type === "pill",
+      canDrop: ({ source }) => isDragSource(source.data),
       getData: ({ input, element }) => {
         const r = regionAt(input.clientX, input.clientY, element.getBoundingClientRect())
         return r === "center" ? { type: "center", paneId } : { type: "edge", paneId, edge: r }
@@ -42,7 +42,7 @@ function BodyDropZone({
       onDrag: ({ self, source }) => {
         const d = self.data as DropTarget
         const next = (d.type === "edge" ? d.edge : "center") as Region
-        setRegion(latest.current((source.data as DragSource).ref, d) ? next : null)
+        setRegion(latest.current(source.data as DragSource, d) ? next : null)
       },
       onDragLeave: () => setRegion(null),
       onDrop: () => setRegion(null),
@@ -139,7 +139,7 @@ export function PaneBody({
   paneId: string
   surface: ResolvedSurface | null
   onClose: () => void
-  allow: (ref: SurfaceRef, target: DropTarget) => boolean
+  allow: (source: DragSource, target: DropTarget) => boolean
 }) {
   return (
     <BodyDropZone paneId={paneId} allow={allow}>

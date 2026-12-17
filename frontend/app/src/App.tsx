@@ -14,9 +14,9 @@ import { queryClient } from "@/lib/api/query-client"
 
 const ProjectsListPage = lazy(() => import("@/features/projects/ProjectsListPage"))
 const WorkspaceShell = lazy(() => import("@/workspace/WorkspaceShell"))
+const HomeSurface = lazy(() => import("@/features/home").then((m) => ({ default: m.HomeSurface })))
 const AssistantColumn = lazy(() => import("@/features/assistant/AssistantColumn"))
 const NewProjectColumn = lazy(() => import("@/features/assistant/NewProjectColumn"))
-const ProjectHome = lazy(() => import("@/features/projects/ProjectHome"))
 const AdminPage = lazy(() => import("@/features/admin/AdminPage"))
 
 /** The projects page beside the assistant column. */
@@ -59,12 +59,7 @@ export function AppRoutes() {
             element={
               <WorkspaceShell
                 assistant={(projectId) => <AssistantColumn projectId={projectId} />}
-                home={(projectId) => (
-                  // Its own boundary, since suspending to the shell's would unmount the workspace's URL sync.
-                  <Suspense fallback={null}>
-                    <ProjectHome projectId={projectId} />
-                  </Suspense>
-                )}
+                home={(projectId) => <HomeSurface projectId={projectId} />}
               />
             }
           />

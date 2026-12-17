@@ -10,7 +10,6 @@ flight at the moment the ledger notices.
 
 from __future__ import annotations
 
-import json
 import time
 from typing import TYPE_CHECKING
 from uuid import UUID  # noqa: TC003 - pydantic needs it for the fields below
@@ -20,8 +19,6 @@ from pydantic import BaseModel, Field
 from console.client import AppError
 
 if TYPE_CHECKING:
-    from pathlib import Path
-
     from console.client import AppClient, AppCost
 
 
@@ -107,9 +104,6 @@ class Budget:
     def run_spend(self, run_id: UUID) -> RunSpend | None:
         return self._runs.get(run_id)
 
-    def write(self, dir: Path) -> None:  # noqa: A002 - interface-fixed name
-        (dir / "budget.json").write_text(self.spend().model_dump_json(indent=2) + "\n")
-
 
 class BudgetWatch:
     """What an interview passes as `wait_for_resume`'s `on_poll`: refreshes
@@ -146,10 +140,3 @@ class BudgetWatch:
 
 def _now() -> str:
     return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
-
-
-def read_budget(dir: Path) -> Spend | None:  # noqa: A002 - interface-fixed name
-    path = dir / "budget.json"
-    if not path.is_file():
-        return None
-    return Spend.model_validate(json.loads(path.read_text()))

@@ -6,7 +6,7 @@ import uuid
 from collections.abc import Callable, Sequence
 
 from pypsa_app.backend.database import new_session
-from pypsa_app.backend.jobs import claim_job
+from pypsa_app.backend.jobs.queue import claim_job
 from pypsa_app.backend.models import Project, Run, RunStatus
 from pypsa_app.backend.services.assistant.resume import deliver
 from pypsa_app.backend.services.projects.workflow import clone_workflow

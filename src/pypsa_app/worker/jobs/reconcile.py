@@ -5,9 +5,9 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING
 
-from pypsa_app.backend import jobs
 from pypsa_app.backend.database import new_session
-from pypsa_app.backend.jobs import TASK_ATTEMPTS_CAP
+from pypsa_app.backend.jobs import queue
+from pypsa_app.backend.jobs.queue import TASK_ATTEMPTS_CAP
 from pypsa_app.backend.models import Project
 from pypsa_app.backend.services.networks.reconcile import (
     CONVERSION_RETRY_DELAYS,
@@ -33,10 +33,10 @@ def entry(
     with new_session() as db:
         project = db.get(Project, project_id)
         if project is None:
-            jobs.mark_done(db, "reconcile", project_id)
+            queue.mark_done(db, "reconcile", project_id)
             db.commit()
             return 0
-        job = jobs.open_job(db, "reconcile", project_id)
+        job = queue.open_job(db, "reconcile", project_id)
         attempts = 0 if job is None else job.attempts
         if attempts > TASK_ATTEMPTS_CAP:
             logger.warning(
@@ -44,13 +44,13 @@ def entry(
                 attempts,
                 extra={"project_id": str(project_id)},
             )
-            jobs.mark_done(db, "reconcile", project_id)
+            queue.mark_done(db, "reconcile", project_id)
             db.commit()
             return 0
         db.expunge(project)
     seen = reconcile(project, retry_delays=retry_delays)
     with new_session() as db:
-        jobs.mark_done(db, "reconcile", project_id)
+        queue.mark_done(db, "reconcile", project_id)
         db.commit()
         if seen is not None:
             _enqueue_unseen(db, project, seen)

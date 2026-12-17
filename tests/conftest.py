@@ -123,15 +123,16 @@ def _process_state() -> Iterator[None]:
         yield
         return
     import pypsa_app.backend.settings as settings_module
-    from pypsa_app.backend import jobs_nudge, process_state
-    from pypsa_app.backend.jobs_nudge import MemoryJobNudge
+    from pypsa_app.backend import process_state
+    from pypsa_app.backend.jobs import nudge
+    from pypsa_app.backend.jobs.nudge import MemoryJobNudge
 
     instance = settings_module.current()
     settings_module.install_overrides(app={"knowledge_dir": None})
     yield
     settings_module.install(instance)
     process_state.reset()
-    jobs_nudge.install(MemoryJobNudge())
+    nudge.install(MemoryJobNudge())
 
 
 @pytest.fixture(autouse=True)

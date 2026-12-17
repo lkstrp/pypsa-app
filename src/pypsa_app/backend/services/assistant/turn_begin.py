@@ -12,9 +12,9 @@ from typing import TYPE_CHECKING, Any, cast
 
 from sqlalchemy import update
 
-from pypsa_app.backend import jobs
 from pypsa_app.backend.database import new_session
 from pypsa_app.backend.errors import BudgetExhaustedError, DomainError
+from pypsa_app.backend.jobs import queue
 from pypsa_app.backend.models import (
     OPEN_STATUSES,
     AgentMessage,
@@ -65,7 +65,7 @@ def _refuse(
         MessageStatus.ERROR,
         failure=MessageFailure(kind=kind, message=detail).model_dump(mode="json"),
     )
-    jobs.mark_done(db, "turn", message_id)
+    queue.mark_done(db, "turn", message_id)
     db.commit()
     return TurnRefused(detail, session_id)
 
@@ -80,7 +80,7 @@ def begin_turn(message_id: uuid.UUID) -> TurnInput | TurnRefused | None:
     with new_session() as db:
         row = db.get(AgentMessage, message_id)
         if row is None or row.status not in OPEN_STATUSES:
-            jobs.mark_done(db, "turn", message_id)
+            queue.mark_done(db, "turn", message_id)
             db.commit()
             return None
         if row.status == MessageStatus.STREAMING:

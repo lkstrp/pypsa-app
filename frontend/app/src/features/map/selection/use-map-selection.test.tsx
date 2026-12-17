@@ -68,14 +68,29 @@ describe("useMapSelection", () => {
     expect(result.current.search.hits).toEqual([])
   })
 
-  it("Escape clears the selection", () => {
+  it("Escape clears the selection and claims the key", () => {
     const { result } = setup({ active: "a", keys: ["a:x"] })
+    const preventDefault = vi.fn()
     act(() =>
       result.current.onSurfaceKeyDown({
         key: "Escape",
-      } as React.KeyboardEvent<HTMLDivElement>),
+        preventDefault,
+      } as unknown as React.KeyboardEvent<HTMLDivElement>),
     )
     expect(result.current.selection).toEqual({ active: "a", keys: [] })
+    expect(preventDefault).toHaveBeenCalled()
+  })
+
+  it("leaves an Escape alone when nothing is selected", () => {
+    const { result } = setup({ active: "a", keys: [] })
+    const preventDefault = vi.fn()
+    act(() =>
+      result.current.onSurfaceKeyDown({
+        key: "Escape",
+        preventDefault,
+      } as unknown as React.KeyboardEvent<HTMLDivElement>),
+    )
+    expect(preventDefault).not.toHaveBeenCalled()
   })
 
   it("setActive switches the owner and drops keys", () => {

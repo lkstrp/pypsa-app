@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING
 
 from sqlalchemy import func, select
 
-from pypsa_app.backend import jobs
+from pypsa_app.backend.jobs import queue
 from pypsa_app.backend.models import (
     AgentMessage,
     AgentMonitor,
@@ -116,11 +116,11 @@ async def test_delete_leaves_no_orphan_and_flags_the_live_turn(
         kind=VerdictKind.FAILED,
         origin=SourceOrigin.UPLOAD,
     )
-    clone_job = jobs.enqueue(db, "clone", pid, group_key=f"project:{pid}")
-    held_job = jobs.enqueue(db, "turn", streaming.id, group_key=None)
+    clone_job = queue.enqueue(db, "clone", pid, group_key=f"project:{pid}")
+    held_job = queue.enqueue(db, "turn", streaming.id, group_key=None)
     held_job.claimed_by = uuid.uuid4()
     held_job.lease_until = utcnow() + dt.timedelta(hours=1)
-    unheld_job = jobs.enqueue(db, "turn", queued.id, group_key=None)
+    unheld_job = queue.enqueue(db, "turn", queued.id, group_key=None)
     db.add_all([study_run, verdict])
     db.commit()
     held_id, unheld_id = held_job.id, unheld_job.id
@@ -195,14 +195,14 @@ async def test_delete_queues_one_callback_per_active_run(
     db.add_all(runs.values())
     db.commit()
     active_ids = {str(runs[RunStatus.QUEUED].id), str(runs[RunStatus.RUNNING].id)}
-    queue = TaskQueue()
+    tasks = TaskQueue()
 
     await delete.delete_project(
         db,
         editor_access(project, owner, ProjectRole.OWNER),
-        add_task=queue.add_task,
+        add_task=tasks.add_task,
     )
-    await queue.run()
+    await tasks.run()
 
     assert sorted(pending.payload["run_id"] for pending in recorder.sent) == sorted(
         active_ids

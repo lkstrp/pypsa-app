@@ -54,11 +54,11 @@ defines or exemplifies it.
 
 ## 2. Layout and hierarchy
 
-- Shell: `DevBanner` > `SidebarProvider` > `Sidebar` + `SidebarInset bg-editor`. On `md` and up a
-  project workspace has no header row: the tab strip is the top row. Outside workspaces and on mobile
-  (where the header carries the stage/assistant toggle) a header row (`h-11 border-b
-  border-chrome-border`) carries the breadcrumbs (`shell/AppShell.tsx`). Pages render in `Outlet` and own
-  their scroll (`h-full overflow-y-auto`). `body` never scrolls.
+- Shell: `DevBanner` > the `Rail` beside a column of title bar slot and routed page. The rail, the title bar, the stage background and the assistant column sit on `bg-ground`, a step darker than `bg-editor`. Each pane is a `bg-editor` card with `rounded-(--stage-radius)`; the transparent gaps between panes are the resize handles, `--stage-gap` wide, with a primary line on hover, drag and drop-over (`workspace/stage/Stage.tsx`). Below `md` the stage shows only the default target pane; below `md` the rail gives way to a top-left `MobileMenu`. Every page
+  has the title bar row (`h-11 border-b border-chrome-border`, `shell/TitleBar.tsx`): the project switcher,
+  command bar, undo, redo and On stage on a project, the page title on a global page. On `md` and up the
+  assistant column is always there; below `md` the title bar carries the stage/assistant toggle.
+  Pages render in `Outlet` and own their scroll (`h-full overflow-y-auto`). `body` never scrolls.
 - List page: `div.h-full.overflow-y-auto` > `div.mx-auto.flex.max-w-5xl.flex-col.gap-8.px-6.py-10`.
   Header row `flex flex-wrap items-end gap-4`: `h1.text-2xl.font-semibold.tracking-tight` + one-line
   `p.text-sm.text-muted-foreground` left, actions right (`ProjectsListPage.tsx`). Admin `max-w-6xl`.
@@ -112,7 +112,7 @@ defines or exemplifies it.
   - Count: a plain number of items is muted `tabular-nums` text, never a pill.
   - Live state (in progress, changing without the user acting): the glyph from `components/run-status.tsx`
     in its status colour, optionally followed by a muted count, with a `Tooltip` saying it in words. It
-    clears when the state ends, not when the user opens something (`shell/SidebarExplorer.tsx`).
+    clears when the state ends, not when the user opens something (`features/library/LibraryRow.tsx`).
   - Not yet seen: `UnseenDot` only, and it clears when the user opens the item.
   - Filled Badge: always carries a word (a category, a role, a status with glyph and label). A bare number
     in a filled pill reads as "unread", so it is never used.
@@ -196,7 +196,7 @@ defines or exemplifies it.
 ## 6. Copy
 
 - Sentence case everywhere. No ALL CAPS, no `uppercase tracking-wide` section labels; use
-  `text-xs font-medium text-muted-foreground` (`shell/SidebarExplorer.tsx`).
+  `text-xs font-medium text-muted-foreground` (`features/library/LibraryRow.tsx`).
 - CTAs are verb + noun with one concrete verb per action app-wide: Create (project, user, report, map,
   account), Import (network), Open (folder, project, run, report, chat), Start (chat), Delete, Save,
   Rename, Cancel run, Copy, Download, Edit, Stop, Send, Browse, Reload, Retry, Confirm, Sign in, Log out,
@@ -268,7 +268,7 @@ New screens must match one of these (routes in `src/App.tsx`):
 
 - `/projects` list page: `features/projects/ProjectsListPage.tsx`
 - run tab, inside a project workspace (`/projects/:projectId/*`, `workspace/kinds.ts`): `features/runs/RunPage.tsx`
-- settings dialog: `features/settings/SettingsDialog.tsx`, opened only through `openSettings` (the sidebar's Settings button); `/settings` renders NotFound
+- settings dialog: `features/settings/SettingsDialog.tsx`, opened only through `openSettings` (the rail's Settings button); `/settings` renders NotFound
 
 The repo-root `e2e/screenshots/design.spec.ts` captures these screens on demand into `frontend/screenshots/`
 and commits nothing.

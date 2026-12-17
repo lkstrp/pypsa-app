@@ -9,8 +9,9 @@ import httpx
 import pytest
 from pydantic import SecretStr
 
-from console.otlp import OtlpDecodeError, decode_traces
-from console.store import SpanStore
+from console.ingest.otlp import OtlpDecodeError, decode_traces
+from console.store.db import open_db
+from console.store.spans import SpanStore
 from tests.helpers.otlp import turn_payload, turn_payload_split
 
 if TYPE_CHECKING:
@@ -86,7 +87,8 @@ async def test_split_payload_rows_unattributed_until_turn_arrives(
 
 
 async def test_ingest_returns_every_row_attributed_by_the_call() -> None:
-    store = SpanStore(Path(":memory:"))
+    db = open_db(Path(":memory:"))
+    store = SpanStore(db)
     children_payload, turn_payload_bytes = await turn_payload_split("s1", "m1")
     children = decode_traces(children_payload)
     turn = decode_traces(turn_payload_bytes)
@@ -101,7 +103,7 @@ async def test_ingest_returns_every_row_attributed_by_the_call() -> None:
     for record in second:
         assert record.session_id == "s1"
         assert record.message_id == "m1"
-    store.close()
+    db.close()
 
 
 async def test_duplicate_post_leaves_row_count_unchanged(
@@ -173,18 +175,20 @@ def test_decode_traces_raises_on_malformed_payload() -> None:
 
 
 async def test_spans_for_message_ordered_by_start_ns() -> None:
-    store = SpanStore(Path(":memory:"))
+    db = open_db(Path(":memory:"))
+    store = SpanStore(db)
     payload = await turn_payload("s5", "m5")
     store.ingest(decode_traces(payload))
 
     rows = store.spans_for_message("s5", "m5")
 
     assert [row.start_ns for row in rows] == sorted(row.start_ns for row in rows)
-    store.close()
+    db.close()
 
 
 async def test_turn_spans_lists_turns_across_sessions_ordered_by_start() -> None:
-    store = SpanStore(Path(":memory:"))
+    db = open_db(Path(":memory:"))
+    store = SpanStore(db)
     store.ingest(decode_traces(await turn_payload("s6", "m6")))
     store.ingest(decode_traces(await turn_payload("s7", "m7")))
 
@@ -197,7 +201,7 @@ async def test_turn_spans_lists_turns_across_sessions_ordered_by_start() -> None
     scoped = store.turn_spans(session_id="s6")
     assert len(scoped) == 1
     assert scoped[0].session_id == "s6"
-    store.close()
+    db.close()
 
 
 # receiver token

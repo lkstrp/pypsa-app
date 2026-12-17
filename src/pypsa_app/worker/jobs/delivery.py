@@ -13,7 +13,7 @@ from pypsa_app.backend.services.assistant.announce import (
 from pypsa_app.backend.services.assistant.resume import deliver
 
 if TYPE_CHECKING:
-    from pypsa_app.backend.inloop import InLoopRunner, JobRef, JobSignals
+    from pypsa_app.backend.jobs.inloop import InLoopRunner, JobRef, JobSignals
     from pypsa_app.backend.services.assistant.session_log import SessionLog
     from pypsa_app.worker.jobs import Runtime
 

@@ -1,8 +1,7 @@
-"""Tests for the evidence an interview saves."""
+"""Tests for the evidence an interview collects."""
 
 from __future__ import annotations
 
-import json
 import random
 from typing import TYPE_CHECKING
 from uuid import UUID, uuid4
@@ -15,9 +14,7 @@ from tests.fake_app import FakeApp, FakeTurn, chart_part, chart_ref_part
 from tests.test_interview import _config, _scripted_sim
 
 if TYPE_CHECKING:
-    from pathlib import Path
-
-    from console.evals.outcome import Outcome
+    from console.evals.outcome import Evidence, Outcome
 
 
 def _persona() -> Persona:
@@ -34,8 +31,8 @@ def _persona() -> Persona:
 
 
 async def _interviewed(
-    fake: FakeApp, turns: list[FakeTurn], tmp_path: Path
-) -> tuple[Interview, Outcome, UUID]:
+    fake: FakeApp, turns: list[FakeTurn]
+) -> tuple[Evidence, Outcome, UUID]:
     config = _config(max_turns=len(turns))
     session_id = uuid4()
     fake.queue_session_id(session_id)
@@ -51,8 +48,7 @@ async def _interviewed(
         log=lambda _msg: None,
     )
     outcome = await interview.run()
-    await interview.save_evidence(tmp_path)
-    return interview, outcome, session_id
+    return await interview.collect_evidence(), outcome, session_id
 
 
 def _report(fake: FakeApp, name: str, markdown: str) -> str:
@@ -61,51 +57,40 @@ def _report(fake: FakeApp, name: str, markdown: str) -> str:
     return str(report_id)
 
 
-async def test_linked_reports_are_joined_in_first_seen_order(tmp_path: Path) -> None:
+async def test_linked_reports_are_joined_in_first_seen_order() -> None:
     fake = FakeApp()
     first, second = _report(fake, "Alpha", "a body"), _report(fake, "Beta", "b body")
     turns = [
         FakeTurn(text="t1", report_ids=[first]),
         FakeTurn(text="t2", report_ids=[second, first]),
     ]
-    _, outcome, _ = await _interviewed(fake, turns, tmp_path)
+    evidence, outcome, _ = await _interviewed(fake, turns)
     assert outcome.report_ids == [first, second]
-    assert (tmp_path / "project_report.md").read_text() == (
-        "## Alpha\n\na body\n\n## Beta\n\nb body\n"
-    )
+    assert evidence.report == "## Alpha\n\na body\n\n## Beta\n\nb body\n"
 
 
-async def test_no_linked_report_writes_no_file_and_observes_no_report(
-    tmp_path: Path,
-) -> None:
+async def test_no_linked_report_leaves_no_report_and_observes_none() -> None:
     fake = FakeApp()
-    _, outcome, _ = await _interviewed(fake, [FakeTurn(text="t1")], tmp_path)
+    evidence, outcome, _ = await _interviewed(fake, [FakeTurn(text="t1")])
     assert outcome.report_ids == []
-    assert not (tmp_path / "project_report.md").exists()
-    assert observe(outcome, tmp_path, None).report is False
+    assert evidence.report is None
+    assert observe(outcome, evidence, None).report is False
 
 
-async def test_a_chart_part_lands_as_a_figure_whose_kind_grading_reads(
-    tmp_path: Path,
-) -> None:
+async def test_a_chart_part_becomes_evidence_whose_kind_grading_reads() -> None:
     fake = FakeApp()
     turns = [FakeTurn(text="t1", charts=[chart_part(title="Dispatch")])]
-    _, outcome, _ = await _interviewed(fake, turns, tmp_path)
-    figure = tmp_path / "figures" / "chart-0"
-    assert json.loads((figure / "meta.json").read_text()) == {
-        "kind": "dispatch",
-        "title": "Dispatch",
-    }
-    assert json.loads((figure / "figure.json").read_text())["source"] == "dispatch"
-    observed = observe(outcome, tmp_path, None)
+    evidence, outcome, _ = await _interviewed(fake, turns)
+    assert [(c.kind, c.title) for c in evidence.charts] == [("dispatch", "Dispatch")]
+    observed = observe(outcome, evidence, None)
     assert observed.chart_kinds == ["dispatch"]
     assert observed.charts == 1
     assert outcome.charts == 1
 
 
-async def test_a_chart_ref_resolves_from_its_board_and_an_unknown_one_is_skipped(
-    tmp_path: Path,
-) -> None:
+async def test_a_chart_ref_resolves_from_its_board_and_an_unknown_one_is_skipped() -> (
+    None
+):
     fake = FakeApp()
     turns = [
         FakeTurn(
@@ -114,30 +99,5 @@ async def test_a_chart_ref_resolves_from_its_board_and_an_unknown_one_is_skipped
         )
     ]
     fake.set_board("network", "network.nc", [("e1", "capacity_map", "Map")])
-    await _interviewed(fake, turns, tmp_path)
-    meta = json.loads((tmp_path / "figures" / "e1" / "meta.json").read_text())
-    assert meta == {"kind": "capacity_map", "title": "Map"}
-    assert not (tmp_path / "figures" / "gone").exists()
-
-
-async def test_a_study_writes_specs_and_bundle_artifacts(tmp_path: Path) -> None:
-    fake = FakeApp()
-    config = _config(max_turns=1)
-    session_id = uuid4()
-    fake.queue_session_id(session_id)
-    fake.script(session_id, [FakeTurn(text="t1")])
-    fake.studies[session_id] = {"stage": "pre-bundle", "specs": {"topic": "x"}}
-    interview = Interview(
-        _persona(),
-        AppClient(config, transport=fake.transport),
-        _scripted_sim(config, ["hello"]),
-        config,
-        batch="batch",
-        rng=random.Random(0),
-        until="results",
-        log=lambda _msg: None,
-    )
-    await interview.run()
-    await interview.save_evidence(tmp_path)
-    assert (tmp_path / "artifacts" / "specs.yaml").read_text() == "topic: x\n"
-    assert not (tmp_path / "artifacts" / "bundle.yaml").exists()
+    evidence, _, _ = await _interviewed(fake, turns)
+    assert [(c.kind, c.title) for c in evidence.charts] == [("capacity_map", "Map")]

@@ -1,4 +1,4 @@
-/** The map kind's sidebar view: its layers top-first, with "+" to add one. */
+/** The map's layers list, top-first, with a plus button to add one. */
 import { useEffect, useRef } from "react"
 import { monitorForElements } from "@atlaskit/pragmatic-drag-and-drop/element/adapter"
 import { extractClosestEdge } from "@atlaskit/pragmatic-drag-and-drop-hitbox/closest-edge"

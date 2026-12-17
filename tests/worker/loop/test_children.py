@@ -17,9 +17,9 @@ from typing import TYPE_CHECKING
 import pytest
 from sqlalchemy import select, update
 
-from pypsa_app.backend import jobs
 from pypsa_app.backend import settings as settings_module
 from pypsa_app.backend.database import db_now, new_session
+from pypsa_app.backend.jobs import queue
 from pypsa_app.backend.models import (
     BackendType,
     ComputeBackendRow,
@@ -253,7 +253,7 @@ def _wait_bounds(job: Job, since: datetime) -> tuple[float, float]:
 
 
 async def test_a_failed_child_backs_off_instead_of_being_reclaimed(engine_db) -> None:
-    ref, spawner, exited_at = await _claimed_then_exits(jobs.Outcome.FAILED)
+    ref, spawner, exited_at = await _claimed_then_exits(queue.Outcome.FAILED)
 
     job = _job(ref)
     assert (job.claimed_by, job.attempts, job.done_at) == (None, 1, None)
@@ -275,23 +275,23 @@ async def test_a_crashed_child_backs_off_like_a_failed_one(engine_db) -> None:
 async def test_a_snoozed_child_waits_one_lease_and_gets_its_attempt_back(
     engine_db,
 ) -> None:
-    ref, spawner, _ = await _claimed_then_exits(jobs.Outcome.SNOOZE)
+    ref, spawner, _ = await _claimed_then_exits(queue.Outcome.SNOOZE)
 
     job = _job(ref)
     assert (job.claimed_by, job.attempts) == (None, 0)
-    lease = jobs.LEASE["run"].total_seconds()
+    lease = queue.LEASE["run"].total_seconds()
     assert lease - 3 <= _due_in(job) <= lease
     assert len(spawner.children) == 1
 
 
 async def test_a_backed_off_job_is_claimed_again_once_woken(engine_db) -> None:
-    ref, spawner, _ = await _claimed_then_exits(jobs.Outcome.FAILED)
+    ref, spawner, _ = await _claimed_then_exits(queue.Outcome.FAILED)
     assert len(spawner.children) == 1
     worker = _worker(spawner, caps={"run": 1, "task": 0})
 
     async with _running(worker):
         with new_session() as db:
-            jobs.enqueue(db, "run", ref, group_key=None, wake=True)
+            queue.enqueue(db, "run", ref, group_key=None, wake=True)
             db.commit()
         await async_wait_for(
             lambda: len(spawner.children) == 2 or None,
@@ -342,7 +342,7 @@ async def test_a_lease_reclaimed_elsewhere_terminates_the_child(engine_db) -> No
         )
         child = spawner.children[0]
         with new_session() as db:
-            job = jobs.open_job(db, "run", ref)
+            job = queue.open_job(db, "run", ref)
             assert job is not None
             job.claimed_by = uuid.uuid4()
             db.commit()
@@ -515,13 +515,13 @@ async def test_a_slow_tick_does_not_delay_renewals(
 ) -> None:
     _enqueue("run")
     renewals: list[None] = []
-    real = jobs.renew
+    real = queue.renew
 
     def spy(db, job_id, claimed_by, *args, **kwargs):
         renewals.append(None)
         return real(db, job_id, claimed_by, *args, **kwargs)
 
-    monkeypatch.setattr(jobs, "renew", spy)
+    monkeypatch.setattr(queue, "renew", spy)
     blocked = threading.Event()
     release = threading.Event()
     returned = threading.Event()
@@ -569,7 +569,7 @@ async def test_a_worker_on_a_fake_clock_renews_as_the_clock_advances(
 ) -> None:
     _enqueue("run")
     renewals: list[float] = []
-    real = jobs.renew
+    real = queue.renew
 
     sleeps_at_renewal: list[int] = []
 
@@ -578,7 +578,7 @@ async def test_a_worker_on_a_fake_clock_renews_as_the_clock_advances(
         sleeps_at_renewal.append(len(sleeps))
         return real(db, job_id, claimed_by, *args, **kwargs)
 
-    monkeypatch.setattr(jobs, "renew", spy)
+    monkeypatch.setattr(queue, "renew", spy)
     clock = FakeClock()
     timing = fast_timing(clock, heartbeat_interval=10.0, inloop_heartbeat_interval=10.0)
     spawner = FakeSpawner()
@@ -659,7 +659,7 @@ async def test_a_job_finishing_between_the_owner_read_and_reclaim_is_left(
     spawner = FakeSpawner()
     worker = _worker(spawner, caps={"run": 1, "task": 0})
     me = uuid.uuid4()
-    real = jobs.reclaim
+    real = queue.reclaim
 
     def finishing(db, job_id, claimed_by, *args, **kwargs):
         _mark_done("run", ref)
@@ -673,7 +673,7 @@ async def test_a_job_finishing_between_the_owner_read_and_reclaim_is_left(
             message="claimed",
         )
         child = spawner.children[0]
-        monkeypatch.setattr(jobs, "reclaim", finishing)
+        monkeypatch.setattr(queue, "reclaim", finishing)
         _expire_lease(_job(ref).id)
         await async_wait_for(
             lambda: _job(ref).done_at is not None or None,
@@ -727,7 +727,7 @@ async def test_a_cancel_flag_on_a_run_child_is_left_to_the_child(engine_db) -> N
             message="claimed",
         )
         with new_session() as db:
-            jobs.request_cancel(db, "run", ref)
+            queue.request_cancel(db, "run", ref)
             db.commit()
         await _passes(worker, 10)
         assert not spawner.children[0].terminated
@@ -773,13 +773,13 @@ async def test_a_child_that_exited_during_stop_is_released_once(
     _enqueue("run")
     spawner = FakeSpawner()
     released: list[list[uuid.UUID]] = []
-    real = jobs.release
+    real = queue.release
 
     def spy(db, job_ids, claimed_by, **kwargs):
         released.append(list(job_ids))
         return real(db, job_ids, claimed_by, **kwargs)
 
-    monkeypatch.setattr(jobs, "release", spy)
+    monkeypatch.setattr(queue, "release", spy)
     worker = _worker(spawner)
     task = asyncio.create_task(worker.run())
     await async_wait_for(
@@ -855,7 +855,7 @@ def _running_run() -> uuid.UUID:
             status=RunStatus.RUNNING,
         )
         db.add(run)
-        jobs.enqueue(db, "run", run.id, group_key=f"project:{project.id}")
+        queue.enqueue(db, "run", run.id, group_key=f"project:{project.id}")
         db.commit()
         return run.id
 
@@ -1022,7 +1022,7 @@ async def test_a_child_exiting_zero_with_its_job_open_is_released_for_reclaim(
             interval=0.02,
             message="claimed",
         )
-        spawner.children[0].finish(jobs.Outcome.SETTLED)
+        spawner.children[0].finish(queue.Outcome.SETTLED)
         await async_wait_for(
             lambda: len(spawner.children) == 2 or None,
             timeout=5.0,
@@ -1067,13 +1067,13 @@ def test_the_publish_child_exits_snooze_for_a_live_run_and_failed_on_a_raise(
     not_a_directory = tmp_path / "store-is-a-file"
     not_a_directory.write_text("")
 
-    assert _child_exit_code("publish", project.id) == jobs.Outcome.SNOOZE
-    assert _child_exit_code("publish", uuid.uuid4()) == jobs.Outcome.SETTLED
+    assert _child_exit_code("publish", project.id) == queue.Outcome.SNOOZE
+    assert _child_exit_code("publish", uuid.uuid4()) == queue.Outcome.SETTLED
     assert (
         _child_exit_code(
             "publish", idle.id, {"PYPSA_APP_STORE_LOCAL_DIR": str(not_a_directory)}
         )
-        == jobs.Outcome.FAILED
+        == queue.Outcome.FAILED
     )
 
 
@@ -1092,7 +1092,7 @@ async def test_stop_applies_the_outcome_of_a_child_that_exited_unreaped(
     )
 
     exited_at = _db_now()
-    spawner.children[0].finish(jobs.Outcome.FAILED)
+    spawner.children[0].finish(queue.Outcome.FAILED)
     worker.request_stop()
     await asyncio.wait_for(task, timeout=5)
 

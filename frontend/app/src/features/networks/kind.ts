@@ -172,7 +172,6 @@ export const NETWORK_KIND = {
       return { items, groupSource }
     },
     groupsOf: networkGroups,
-    statusWords: { running: "converting", noun: "network" },
     rowOf: (n, projectId) => ({
       desc: { kind: "network", path: n.path, projectId },
       label: n.name,
@@ -193,7 +192,6 @@ export const NETWORK_KIND = {
           : n.state === "failed"
             ? (n.error ?? "Conversion failed")
             : undefined,
-      links: n.run_id ? [{ kind: "run", id: n.run_id }] : [],
     }),
     actions: (n, ctx): RowMenuItem[] =>
       ctx.canEdit && n.origin === "upload"

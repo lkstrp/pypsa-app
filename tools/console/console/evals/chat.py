@@ -16,8 +16,8 @@ from typing import TYPE_CHECKING
 
 from console.client import TokenTotals
 from console.evals.base import BaseInterview, elapsed, over_budget
+from console.evals.networks import fetch_network, load_pins
 from console.evals.sim import build_persona, is_done
-from console.networks import fetch_network, load_pins
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -25,7 +25,7 @@ if TYPE_CHECKING:
     from uuid import UUID
 
     from console.client import AppClient
-    from console.config import BenchConfig
+    from console.config import ConsoleConfig
     from console.evals.outcome import Outcome, Status
     from console.evals.personas import Persona
     from console.evals.sim import SimUser
@@ -39,7 +39,7 @@ class ChatInterview(BaseInterview):
         persona: Persona,
         client: AppClient,
         sim: SimUser,
-        config: BenchConfig,
+        config: ConsoleConfig,
         *,
         batch: str,
         project_id: UUID | None = None,

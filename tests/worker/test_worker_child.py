@@ -14,8 +14,8 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from pypsa_app.backend import jobs
-from pypsa_app.backend.jobs import RUN_ATTEMPTS_CAP, TASK_ATTEMPTS_CAP
+from pypsa_app.backend.jobs import queue
+from pypsa_app.backend.jobs.queue import RUN_ATTEMPTS_CAP, TASK_ATTEMPTS_CAP
 from pypsa_app.backend.models import (
     BackendType,
     ComputeBackendRow,
@@ -61,13 +61,13 @@ def _run(db: Session, status: RunStatus, **fields: object) -> Run:
         **fields,
     )
     db.add(run)
-    jobs.enqueue(db, "run", run.id, group_key=f"project:{project.id}")
+    queue.enqueue(db, "run", run.id, group_key=f"project:{project.id}")
     db.commit()
     return run
 
 
 def _set_attempts(db: Session, kind: str, ref_id: uuid.UUID, attempts: int) -> None:
-    job = jobs.open_job(db, kind, ref_id)  # type: ignore[arg-type]
+    job = queue.open_job(db, kind, ref_id)  # type: ignore[arg-type]
     assert job is not None
     job.attempts = attempts
     db.commit()
@@ -94,7 +94,7 @@ def test_adopts_a_running_row(db: Session) -> None:
 
     assert fake.created == []
     assert _settled(db, run).status is RunStatus.COMPLETED
-    assert jobs.open_job(db, "run", run.id) is None
+    assert queue.open_job(db, "run", run.id) is None
 
 
 def test_starts_a_queued_row(db: Session) -> None:
@@ -142,7 +142,7 @@ def test_a_run_past_the_attempts_cap_is_settled_crashed(
     assert row.status is RunStatus.CRASHED
     assert row.status_reason == REASON_WORKER_LOST
     assert fake.created == []
-    assert jobs.open_job(db, "run", run.id) is None
+    assert queue.open_job(db, "run", run.id) is None
 
 
 def test_a_run_at_the_attempts_cap_still_runs(
@@ -162,7 +162,7 @@ def test_a_settled_or_missing_run_only_closes_its_job(
 ) -> None:
     done = _run(db, RunStatus.COMPLETED)
     gone = uuid.uuid4()
-    jobs.enqueue(db, "run", gone, group_key=None)
+    queue.enqueue(db, "run", gone, group_key=None)
     db.commit()
     fake = install_fake_backend(_fake_exited())
 
@@ -170,8 +170,8 @@ def test_a_settled_or_missing_run_only_closes_its_job(
     assert child.main(["run", str(gone)]) == 0
 
     db.expire_all()
-    assert jobs.open_job(db, "run", done.id) is None
-    assert jobs.open_job(db, "run", gone) is None
+    assert queue.open_job(db, "run", done.id) is None
+    assert queue.open_job(db, "run", gone) is None
     assert fake.created == []
     assert _settled(db, done).status is RunStatus.COMPLETED
 
@@ -212,7 +212,7 @@ def test_worker_stopping_exits_one_and_leaves_the_row_running(
     row = _settled(db, run)
     assert row.status is RunStatus.RUNNING
     assert row.completed_at is None
-    assert jobs.open_job(db, "run", run.id) is not None
+    assert queue.open_job(db, "run", run.id) is not None
 
 
 def test_sigterm_outside_the_committed_region_stops_the_run(
@@ -228,7 +228,7 @@ def test_sigterm_outside_the_committed_region_stops_the_run(
 
     assert signal.getsignal(signal.SIGTERM) is before
     assert _settled(db, run).status is RunStatus.RUNNING
-    assert jobs.open_job(db, "run", run.id) is not None
+    assert queue.open_job(db, "run", run.id) is not None
 
 
 def test_sigterm_inside_the_committed_region_finishes_the_callback(
@@ -285,7 +285,7 @@ def test_sigterm_during_the_backend_stop_on_a_skip_path_exits_one(
     assert child.main(["run", str(run.id)]) == 1
 
     assert _settled(db, run).status is RunStatus.RUNNING
-    assert jobs.open_job(db, "run", run.id) is not None
+    assert queue.open_job(db, "run", run.id) is not None
 
 
 async def test_request_stop_ignores_a_settled_run() -> None:
@@ -376,20 +376,20 @@ def _bundle_run(db: Session, status: RunStatus = RunStatus.FAILED) -> Run:
         configfile="x",
     )
     db.add(run)
-    jobs.enqueue(db, "settle", run.id, group_key=f"run:{run.id}")
+    queue.enqueue(db, "settle", run.id, group_key=f"run:{run.id}")
     db.commit()
     return run
 
 
 def test_a_settle_job_of_a_missing_run_only_closes_its_job(db: Session) -> None:
     run_id = uuid.uuid4()
-    jobs.enqueue(db, "settle", run_id, group_key=f"run:{run_id}")
+    queue.enqueue(db, "settle", run_id, group_key=f"run:{run_id}")
     db.commit()
 
     assert child.main(["settle", str(run_id)]) == 0
 
     db.expire_all()
-    assert jobs.open_job(db, "settle", run_id) is None
+    assert queue.open_job(db, "settle", run_id) is None
     assert db.get(StudyRun, run_id) is None
 
 
@@ -403,7 +403,7 @@ def test_a_settle_job_writes_the_verdict_row(db: Session) -> None:
     assert row is not None
     assert row.verdict == "infra-error"
     assert row.findings[0]["code"] == "study-run-unlinked"
-    assert jobs.open_job(db, "settle", run.id) is None
+    assert queue.open_job(db, "settle", run.id) is None
 
 
 def test_a_settle_job_past_the_attempts_cap_writes_the_give_up_row(
@@ -427,7 +427,7 @@ def test_a_settle_job_past_the_attempts_cap_writes_the_give_up_row(
             "msg": f"settlement gave up after {TASK_ATTEMPTS_CAP + 1} attempts",
         }
     ]
-    assert jobs.open_job(db, "settle", run.id) is None
+    assert queue.open_job(db, "settle", run.id) is None
 
 
 @pytest.mark.parametrize(

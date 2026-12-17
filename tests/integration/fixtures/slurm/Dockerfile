@@ -8,7 +8,7 @@ FROM ubuntu:24.04@sha256:008173c23f95b170204355c12626cb5a965d779a7e1283b09e9cffb
 # slurmdbd/mariadb-server: snakemake-executor-plugin-slurm polls job status
 # exclusively via `sacct`, which needs a real accounting storage backend
 # (see slurmdbd.conf and slurm.conf's AccountingStorageType).
-RUN apt-get update && apt-get install -y --no-install-recommends \
+RUN apt-get -o Acquire::Retries=5 update && apt-get -o Acquire::Retries=5 install -y --no-install-recommends \
     slurmctld \
     slurmd \
     slurm-client \

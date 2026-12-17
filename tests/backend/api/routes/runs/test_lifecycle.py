@@ -10,9 +10,9 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from pypsa_app.backend import jobs
 from pypsa_app.backend.database import new_session
-from pypsa_app.backend.jobs import claim_job
+from pypsa_app.backend.jobs import queue
+from pypsa_app.backend.jobs.queue import claim_job
 from pypsa_app.backend.models import (
     Meter,
     Project,
@@ -270,7 +270,7 @@ def add_non_terminal_local_run(app: FastAPI, db: Session, project: Project) -> R
         status=RunStatus.RUNNING,
     )
     db.add(run)
-    jobs.enqueue(db, "run", run.id, group_key=f"project:{project.id}")
+    queue.enqueue(db, "run", run.id, group_key=f"project:{project.id}")
     db.commit()
     return run
 
@@ -332,7 +332,7 @@ def test_local_run_delete_of_a_non_terminal_run_closes_its_job(
     assert res.status_code == 200
     with new_session() as session:
         assert session.get(Run, run_id) is None
-        assert jobs.open_job(session, "run", run_id) is None
+        assert queue.open_job(session, "run", run_id) is None
 
 
 def test_cancel_calls_the_compute_backend_and_fires_the_callback_once(

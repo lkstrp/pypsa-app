@@ -5,10 +5,10 @@
     "version": "0.1.0"
   },
   "paths": {
-    "/api/triggers": {
+    "/api/schedules": {
       "get": {
-        "summary": "List Triggers",
-        "operationId": "list_triggers_api_triggers_get",
+        "summary": "List Schedules",
+        "operationId": "list_schedules_api_schedules_get",
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -16,10 +16,10 @@
               "application/json": {
                 "schema": {
                   "items": {
-                    "$ref": "#/components/schemas/Trigger"
+                    "$ref": "#/components/schemas/Schedule"
                   },
                   "type": "array",
-                  "title": "Response List Triggers Api Triggers Get"
+                  "title": "Response List Schedules Api Schedules Get"
                 }
               }
             }
@@ -27,13 +27,13 @@
         }
       },
       "post": {
-        "summary": "Create Trigger",
-        "operationId": "create_trigger_api_triggers_post",
+        "summary": "Create Schedule",
+        "operationId": "create_schedule_api_schedules_post",
         "requestBody": {
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/TriggerIn"
+                "$ref": "#/components/schemas/ScheduleIn"
               }
             }
           },
@@ -45,7 +45,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Trigger"
+                  "$ref": "#/components/schemas/Schedule"
                 }
               }
             }
@@ -63,18 +63,18 @@
         }
       }
     },
-    "/api/triggers/{trigger_id}": {
+    "/api/schedules/{schedule_id}": {
       "put": {
-        "summary": "Update Trigger",
-        "operationId": "update_trigger_api_triggers__trigger_id__put",
+        "summary": "Update Schedule",
+        "operationId": "update_schedule_api_schedules__schedule_id__put",
         "parameters": [
           {
-            "name": "trigger_id",
+            "name": "schedule_id",
             "in": "path",
             "required": true,
             "schema": {
               "type": "integer",
-              "title": "Trigger Id"
+              "title": "Schedule Id"
             }
           }
         ],
@@ -83,7 +83,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/TriggerIn"
+                "$ref": "#/components/schemas/ScheduleIn"
               }
             }
           }
@@ -94,7 +94,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Trigger"
+                  "$ref": "#/components/schemas/Schedule"
                 }
               }
             }
@@ -112,16 +112,16 @@
         }
       },
       "delete": {
-        "summary": "Delete Trigger",
-        "operationId": "delete_trigger_api_triggers__trigger_id__delete",
+        "summary": "Delete Schedule",
+        "operationId": "delete_schedule_api_schedules__schedule_id__delete",
         "parameters": [
           {
-            "name": "trigger_id",
+            "name": "schedule_id",
             "in": "path",
             "required": true,
             "schema": {
               "type": "integer",
-              "title": "Trigger Id"
+              "title": "Schedule Id"
             }
           }
         ],
@@ -142,18 +142,18 @@
         }
       }
     },
-    "/api/triggers/{trigger_id}/run": {
+    "/api/schedules/{schedule_id}/run": {
       "post": {
-        "summary": "Run Trigger",
-        "operationId": "run_trigger_api_triggers__trigger_id__run_post",
+        "summary": "Run Schedule",
+        "operationId": "run_schedule_api_schedules__schedule_id__run_post",
         "parameters": [
           {
-            "name": "trigger_id",
+            "name": "schedule_id",
             "in": "path",
             "required": true,
             "schema": {
               "type": "integer",
-              "title": "Trigger Id"
+              "title": "Schedule Id"
             }
           }
         ],
@@ -187,7 +187,7 @@
         "operationId": "list_batches_api_batches_get",
         "parameters": [
           {
-            "name": "trigger_id",
+            "name": "schedule_id",
             "in": "query",
             "required": false,
             "schema": {
@@ -199,7 +199,7 @@
                   "type": "null"
                 }
               ],
-              "title": "Trigger Id"
+              "title": "Schedule Id"
             }
           }
         ],
@@ -257,6 +257,46 @@
                     "$ref": "#/components/schemas/BatchBranches"
                   },
                   "title": "Response Batch Branches Api Batches  Batch  Branches Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/batches/{batch}/digest": {
+      "get": {
+        "summary": "Batch Digest",
+        "description": "The batch's markdown digest, built from its stored rows.",
+        "operationId": "batch_digest_api_batches__batch__digest_get",
+        "parameters": [
+          {
+            "name": "batch",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Batch"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
                 }
               }
             }
@@ -1665,6 +1705,28 @@
                 "type": "null"
               }
             ]
+          },
+          "gate_k": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gate K"
+          },
+          "gate_threshold": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gate Threshold"
           }
         },
         "type": "object",
@@ -1681,7 +1743,7 @@
             "type": "string",
             "title": "Batch"
           },
-          "trigger_id": {
+          "schedule_id": {
             "anyOf": [
               {
                 "type": "integer"
@@ -1690,7 +1752,7 @@
                 "type": "null"
               }
             ],
-            "title": "Trigger Id"
+            "title": "Schedule Id"
           },
           "state": {
             "type": "string",
@@ -1784,7 +1846,7 @@
         "type": "object",
         "required": [
           "batch",
-          "trigger_id",
+          "schedule_id",
           "state",
           "reason",
           "exit_code",
@@ -2637,6 +2699,268 @@
         "title": "PromptDocument",
         "description": "The turn's first model request, reconstructed as a deterministic document."
       },
+      "Schedule": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Name"
+          },
+          "schedule": {
+            "type": "string",
+            "title": "Schedule"
+          },
+          "kinds": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kinds"
+          },
+          "tier": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tier"
+          },
+          "only_names": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Only Names"
+          },
+          "trials": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trials"
+          },
+          "until": {
+            "type": "string",
+            "enum": [
+              "bundle",
+              "results"
+            ],
+            "title": "Until",
+            "default": "bundle"
+          },
+          "reuse": {
+            "type": "boolean",
+            "title": "Reuse",
+            "default": true
+          },
+          "aa": {
+            "type": "boolean",
+            "title": "Aa",
+            "default": false
+          },
+          "token_cap": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Token Cap"
+          },
+          "eur_cap": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Eur Cap"
+          },
+          "enabled": {
+            "type": "boolean",
+            "title": "Enabled",
+            "default": false
+          },
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "last_batch": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Batch"
+          },
+          "last_state": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last State"
+          },
+          "created_at": {
+            "type": "string",
+            "title": "Created At"
+          },
+          "updated_at": {
+            "type": "string",
+            "title": "Updated At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "schedule",
+          "id",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "Schedule"
+      },
+      "ScheduleIn": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Name"
+          },
+          "schedule": {
+            "type": "string",
+            "title": "Schedule"
+          },
+          "kinds": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kinds"
+          },
+          "tier": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tier"
+          },
+          "only_names": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Only Names"
+          },
+          "trials": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trials"
+          },
+          "until": {
+            "type": "string",
+            "enum": [
+              "bundle",
+              "results"
+            ],
+            "title": "Until",
+            "default": "bundle"
+          },
+          "reuse": {
+            "type": "boolean",
+            "title": "Reuse",
+            "default": true
+          },
+          "aa": {
+            "type": "boolean",
+            "title": "Aa",
+            "default": false
+          },
+          "token_cap": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Token Cap"
+          },
+          "eur_cap": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Eur Cap"
+          },
+          "enabled": {
+            "type": "boolean",
+            "title": "Enabled",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "schedule"
+        ],
+        "title": "ScheduleIn",
+        "description": "The editable fields of a schedule.\n\n`kinds` and `only_names` are comma-separated. A null `trials` means \"k from\nsettings when the batch is enqueued, else 1\"."
+      },
       "SeenIn": {
         "properties": {
           "seen": {
@@ -2957,6 +3281,18 @@
             ],
             "title": "Threshold"
           },
+          "retention_days": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Retention Days"
+          },
           "prices": {
             "additionalProperties": {
               "anyOf": [
@@ -3001,6 +3337,18 @@
               }
             ],
             "title": "Threshold"
+          },
+          "retention_days": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Retention Days"
           },
           "prices": {
             "additionalProperties": {
@@ -3410,292 +3758,6 @@
         ],
         "title": "StudySnapshot",
         "description": "The session's `StudyView` at one stage, boiled down to what a reader needs."
-      },
-      "Trigger": {
-        "properties": {
-          "name": {
-            "type": "string",
-            "minLength": 1,
-            "title": "Name"
-          },
-          "kind": {
-            "type": "string",
-            "const": "schedule",
-            "title": "Kind",
-            "default": "schedule"
-          },
-          "schedule": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Schedule"
-          },
-          "kinds": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Kinds"
-          },
-          "tier": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Tier"
-          },
-          "only_names": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Only Names"
-          },
-          "trials": {
-            "anyOf": [
-              {
-                "type": "integer",
-                "minimum": 1.0
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Trials"
-          },
-          "until": {
-            "type": "string",
-            "enum": [
-              "bundle",
-              "results"
-            ],
-            "title": "Until",
-            "default": "bundle"
-          },
-          "reuse": {
-            "type": "boolean",
-            "title": "Reuse",
-            "default": true
-          },
-          "aa": {
-            "type": "boolean",
-            "title": "Aa",
-            "default": false
-          },
-          "token_cap": {
-            "anyOf": [
-              {
-                "type": "integer",
-                "minimum": 1.0
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Token Cap"
-          },
-          "eur_cap": {
-            "anyOf": [
-              {
-                "type": "number",
-                "minimum": 0.0
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Eur Cap"
-          },
-          "enabled": {
-            "type": "boolean",
-            "title": "Enabled",
-            "default": false
-          },
-          "id": {
-            "type": "integer",
-            "title": "Id"
-          },
-          "last_batch": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Last Batch"
-          },
-          "last_state": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Last State"
-          },
-          "created_at": {
-            "type": "string",
-            "title": "Created At"
-          },
-          "updated_at": {
-            "type": "string",
-            "title": "Updated At"
-          }
-        },
-        "type": "object",
-        "required": [
-          "name",
-          "id",
-          "created_at",
-          "updated_at"
-        ],
-        "title": "Trigger"
-      },
-      "TriggerIn": {
-        "properties": {
-          "name": {
-            "type": "string",
-            "minLength": 1,
-            "title": "Name"
-          },
-          "kind": {
-            "type": "string",
-            "const": "schedule",
-            "title": "Kind",
-            "default": "schedule"
-          },
-          "schedule": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Schedule"
-          },
-          "kinds": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Kinds"
-          },
-          "tier": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Tier"
-          },
-          "only_names": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Only Names"
-          },
-          "trials": {
-            "anyOf": [
-              {
-                "type": "integer",
-                "minimum": 1.0
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Trials"
-          },
-          "until": {
-            "type": "string",
-            "enum": [
-              "bundle",
-              "results"
-            ],
-            "title": "Until",
-            "default": "bundle"
-          },
-          "reuse": {
-            "type": "boolean",
-            "title": "Reuse",
-            "default": true
-          },
-          "aa": {
-            "type": "boolean",
-            "title": "Aa",
-            "default": false
-          },
-          "token_cap": {
-            "anyOf": [
-              {
-                "type": "integer",
-                "minimum": 1.0
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Token Cap"
-          },
-          "eur_cap": {
-            "anyOf": [
-              {
-                "type": "number",
-                "minimum": 0.0
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Eur Cap"
-          },
-          "enabled": {
-            "type": "boolean",
-            "title": "Enabled",
-            "default": false
-          }
-        },
-        "type": "object",
-        "required": [
-          "name"
-        ],
-        "title": "TriggerIn",
-        "description": "The editable fields of a trigger.\n\n`kinds` and `only_names` are comma-separated. A null `trials` means \"k from\nsettings at start, else 1\"."
       },
       "Turn": {
         "properties": {
