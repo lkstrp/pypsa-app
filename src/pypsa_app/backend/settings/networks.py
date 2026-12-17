@@ -10,6 +10,7 @@ class NetworksSettings(BaseModel):
 
     max_upload_size_mb: int = Field(
         default=2000,
+        ge=1,
         description="Maximum network file upload size in megabytes",
         json_schema_extra={
             "scope": "server",
