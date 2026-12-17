@@ -222,7 +222,9 @@ export function replayAdds(
       const tab = home.tabs.find((t) => sameRef(t.ref, add.surface))
       // A surface already on the stage moves beside the anchor; a pinned one stays in its pane.
       if (anchor && !tab?.pinned && panes.length < M.MAX_PANES) {
-        const moving = sameRef(s, add.surface) && home.id !== anchor.id
+        // Splitting it out of its own pane moves it too, unless it is that pane's only tab.
+        const alone = home.id === anchor.id && home.tabs.length === 1
+        const moving = sameRef(s, add.surface) && !alone
         if (moving && guard.inUse(add.surface)) return { held: [add.surface] }
         out = M.splitAt(out, add.surface, anchor.id, add.edge)
         continue
