@@ -1,8 +1,7 @@
 # The assistant
 
 A per-project chat that reads the project's networks, runs analyses as code in the sandbox,
-starts and watches runs, and writes reports and charts. Contributors: see
-[dev/agent.md](dev/agent.md) for how it is built.
+starts and watches runs, and writes reports and charts.
 
 ## What it can do
 

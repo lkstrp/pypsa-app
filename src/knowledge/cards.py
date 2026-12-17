@@ -406,7 +406,8 @@ class MethodScript(_Card):
     `text` is the file as shipped. The three others are the constants the file
     defines: `inputs` maps a topic's user-input key to what it sets, `quantities`
     are the quantity tables it reads, and `outputs` maps each file it writes to
-    that file's columns.
+    that file's columns. The script imports only numpy and the standard
+    library, and is typed like the rest of `src/knowledge`.
     """
 
     file: str

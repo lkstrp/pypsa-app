@@ -39,7 +39,12 @@ def tool[F: Callable[..., Any]](
     name: str | None = None,
     prepare: ToolPrepareFunc[Any] | None = None,
 ) -> Callable[[F], F]:
-    """Register a function on `toolset`, declaring its effects into tool metadata."""
+    """Register a function on `toolset`, declaring its effects into tool metadata.
+
+    A per-tool `prepare` serves a stage inside a family or a per-turn description;
+    family-wide visibility is the family's `available(deps)`. A subagent-only tool may
+    gate itself with `prepare` (the bundle reviewer's knowledge reads).
+    """
 
     def register(fn: F) -> F:
         kwargs: dict[str, Any] = {}

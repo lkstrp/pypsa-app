@@ -359,7 +359,10 @@ class Session:
         return self._change(change)
 
     def write(self, step_id: str, key: str, value: JsonValue) -> None:
-        """Write a scope key the node declares, into the step's own branch."""
+        """Write a scope key the node declares, into the step's own branch.
+
+        Write None to clear a key; keys cannot be deleted.
+        """
 
         def change(state: SessionState) -> tuple[SessionState, None]:
             step = state.steps[step_id]
@@ -394,7 +397,11 @@ class Session:
         fields: Mapping[str, object] | None = None,
         note: str | None = None,
     ) -> str:
-        """End the step's branch with a report. Return the step it landed on."""
+        """End the step's branch with a report. Return the step it landed on.
+
+        A report does not enter any scope. A condition sees its fields only after
+        the caller copies them in with `write`.
+        """
 
         def change(state: SessionState) -> tuple[SessionState, str]:
             step = self._require_active(state, step_id)
@@ -499,6 +506,7 @@ class Session:
         state = self.state
         step = _current_step(state, state.branches[MAIN])
         held = step.id
+        # Latest by branch number, so a store that reorders JSON keys cannot move it.
         while children := _open_blocking_children(state, step.id):
             step = _current_step(state, children[-1])
             if self._graph.kind(step.node_id) is NodeKind.INTERACTIVE:

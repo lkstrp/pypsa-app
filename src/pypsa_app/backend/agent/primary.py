@@ -144,6 +144,8 @@ async def offer_ask(
     return [t for t in tool_defs if t.name != "ask"]
 
 
+# Family `available(deps)` gates the primary agent. Subagent toolsets are filtered
+# by their `requires` instead (see `subagents.define`).
 agent: Agent[TurnDeps, str | AskPart] = Agent(
     deps_type=TurnDeps,
     instructions=INSTRUCTIONS,

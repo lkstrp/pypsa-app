@@ -90,6 +90,8 @@ def transition(  # noqa: PLR0913 every terminal writer shares this one guarded w
 
     A won terminal queues a study run's ``settle`` job unless ``settle`` is False,
     which leaves it to the caller's own job.
+
+    The QUEUED insert in `dispatch.py` is the only status write outside this one.
     """
     if to is RunStatus.QUEUED:
         msg = "transition() never moves a run to QUEUED"
