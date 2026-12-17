@@ -5,7 +5,7 @@
 import { screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import { type DialogRequest, useDialogStore } from "@/stores/dialogs"
+import { type DialogRequest, useDialogStore } from "@/lib/stores/dialogs"
 import { renderApp, stubFetch } from "@/test/query-harness"
 import { AppDialogs } from "./AppDialogs"
 

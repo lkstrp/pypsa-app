@@ -335,7 +335,7 @@ def test_local_run_delete_of_a_non_terminal_run_closes_its_job(
         assert queue.open_job(session, "run", run_id) is None
 
 
-def test_cancel_calls_the_compute_backend_and_fires_the_callback_once(
+def test_cancel_enqueues_the_backend_stop_and_fires_the_callback_once(
     app: FastAPI, db: Session, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from pypsa_app.backend.services.runs import callback as callback_module
@@ -366,7 +366,11 @@ def test_cancel_calls_the_compute_backend_and_fires_the_callback_once(
     db.refresh(run)
     assert run.status == RunStatus.CANCELLED
     assert run.completed_at is not None
-    assert fake.cancelled == [str(run.id)]
+    # The worker's `stop` job cancels the backend job, not the response.
+    assert fake.cancelled == []
+    stop = queue.open_job(db, "stop", run.id)
+    assert stop is not None
+    assert stop.group_key == f"run:{run.id}"
     assert len(calls) == 1
     assert calls[0][1]["status"] == "CANCELLED"
 

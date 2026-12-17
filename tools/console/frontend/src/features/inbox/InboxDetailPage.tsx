@@ -1,8 +1,10 @@
 /** One feedback report, linking to its session when it has spans, else showing the snapshot inline. */
 import { Trash2 } from "lucide-react"
 import { useState, type ReactNode } from "react"
-import { Link, useNavigate, useParams } from "react-router"
+import { Link, useNavigate } from "react-router"
 import { Header } from "@/components/shell/Header"
+import { ErrorState, LoadingState, NotFound } from "@/components/states"
+import { useSegmentParam } from "@/lib/segment"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
@@ -184,7 +186,6 @@ function Report({ report }: { report: FeedbackDetail }) {
         <label className="ml-auto flex items-center gap-2 text-sm">
           Seen
           <Switch
-            aria-label="Seen"
             checked={report.seen}
             disabled={setSeen.isPending}
             onCheckedChange={(seen) => setSeen.mutate(seen)}
@@ -205,7 +206,7 @@ function Report({ report }: { report: FeedbackDetail }) {
         {report.contact && <p className="text-sm text-muted-foreground">Contact: <span className="text-foreground">{report.contact}</span></p>}
       </Section>
       {report.has_spans && report.session_id && (
-        <Link to={`/sessions/${report.session_id}`} className="w-fit text-sm underline">
+        <Link to={`/sessions/${encodeURIComponent(report.session_id)}`} className="w-fit text-sm underline">
           Open session {report.session_id}
         </Link>
       )}
@@ -286,8 +287,13 @@ function Report({ report }: { report: FeedbackDetail }) {
 }
 
 export function InboxDetailPage() {
-  const { id = "" } = useParams()
-  const { data: report, error } = useReport(id)
+  const id = useSegmentParam("id")
+  if (id === null) return <NotFound />
+  return <InboxDetail id={id} />
+}
+
+function InboxDetail({ id }: { id: string }) {
+  const { data: report, error, isError, refetch } = useReport(id)
 
   return (
     <div className="flex h-full flex-col">
@@ -305,8 +311,10 @@ export function InboxDetailPage() {
       <div className="flex-1 overflow-auto">
         {report ? (
           <Report report={report} />
+        ) : isError ? (
+          <ErrorState error={error} refetch={refetch} />
         ) : (
-          <p className="p-4 text-sm text-muted-foreground">{error ? errorText(error) : "Loading report…"}</p>
+          <LoadingState label="Loading report…" />
         )}
       </div>
     </div>

@@ -3,7 +3,7 @@
  * only in memory. Every in-app close on the stage goes through here, and so do
  * undo, redo and layout links, which can take tabs off the stage too.
  */
-import { showDialog } from "@/stores/dialogs"
+import { showDialog } from "@/lib/stores/dialogs"
 import { isDirtyKey } from "../close"
 import type { TabDescriptor } from "../kinds"
 import { listPanes, refKey, type Layout, type SurfaceRef } from "../layout/model"

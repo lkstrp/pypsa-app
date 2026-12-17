@@ -14,7 +14,7 @@ import {
   tableFixture,
   xAxesOf,
   yAxesOf,
-} from "./test-fixtures"
+} from "@/test/fixtures/charts/test-fixtures"
 import type { Encoding, TablePayload } from "./types"
 
 /** A time table of `points` snapshots with a series per name, on the attribute line fixture's frame. */

@@ -9,7 +9,7 @@ import type { ListColumn } from "@/components/list-controls"
 import { ListPage } from "@/components/list-page"
 import { IconButton } from "@/components/icon-button"
 import { DateTime } from "@/components/date-time"
-import { showDialog } from "@/stores/dialogs"
+import { showDialog } from "@/lib/stores/dialogs"
 import type { AgentSessionAdminResponse } from "@/lib/api/types"
 import { adminSessionsQuery } from "@/lib/api/queries"
 

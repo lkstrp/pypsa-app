@@ -62,7 +62,7 @@ KINDS: dict[JobKind, Kind] = {
     "clone": Kind(carrier="task", child="clone"),
     "publish": Kind(carrier="task", child="publish"),
     "proposal": Kind(carrier="task", child="proposal"),
-    "stop": Kind(carrier="task", child="stop"),
+    "stop": Kind(carrier="io", child="stop"),
     "meter": Kind(carrier="task", child="meter"),
     "turn": Kind(carrier="turn", inloop="turn"),
     "delivery": Kind(carrier="turn", inloop="delivery"),

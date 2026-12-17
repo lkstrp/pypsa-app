@@ -6,7 +6,7 @@
  * nothing, so one flaky list still leaves the other two usable.
  */
 import { useCallback } from "react"
-import type { RefKind } from "@/components/references/kinds"
+import type { RefKind } from "@/workspace/references/kinds"
 import type { RunStatus } from "@/lib/api/types"
 import { useProjectNetworks, useProjectReports, useProjectRuns } from "@/lib/api/queries"
 import { formatRelative } from "@/lib/format"

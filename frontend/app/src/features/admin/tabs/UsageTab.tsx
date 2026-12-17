@@ -29,9 +29,9 @@ import {
   totalsFromDaily,
 } from "@/features/usage"
 import { useAdminUsage } from "@/lib/api/queries"
-import { useMoney } from "@/stores/auth"
+import { useMoney } from "@/lib/stores/auth"
 import { cn } from "@/lib/utils"
-import { showDialog } from "@/stores/dialogs"
+import { showDialog } from "@/lib/stores/dialogs"
 import { useState } from "react"
 
 function Metric({ label, value }: { label: string; value: string }) {

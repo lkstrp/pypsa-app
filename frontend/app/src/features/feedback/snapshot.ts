@@ -1,7 +1,7 @@
 /** The transcript attached to a local-mode report, built from the open session's view. */
 import type { AgentSessionView } from "@/lib/api/types"
 
-export const STRING_MAX = 2000
+const STRING_MAX = 2000
 export const SNAPSHOT_MAX_BYTES = 256 * 1024
 
 export interface Snapshot {

@@ -11,7 +11,7 @@ import { AuthLayout } from "./AuthLayout"
 import { ResendForm } from "./ResendForm"
 import { useRegister } from "@/lib/api/queries"
 import { useDocumentTitle } from "@/lib/document-title"
-import { useAuth } from "@/stores/auth"
+import { useAuth } from "@/lib/stores/auth"
 
 export default function RegisterPage() {
   const { mode, setupRequired, registrationEnabled, version } = useAuth()

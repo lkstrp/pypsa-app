@@ -25,7 +25,7 @@ import {
   useRemoveMember,
 } from "@/lib/api/queries"
 import { canOwn, ROLE_LABEL, type ProjectRole } from "@/lib/roles"
-import { useAuth } from "@/stores/auth"
+import { useAuth } from "@/lib/stores/auth"
 import { MemberPicker } from "./MemberPicker"
 
 const ROLES: ProjectRole[] = ["viewer", "editor", "owner"]

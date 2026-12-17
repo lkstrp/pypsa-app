@@ -55,6 +55,7 @@ from pypsa_app.backend.services.access.policy import Access, effective_role
 from pypsa_app.backend.services.assistant import (
     chart_readback,
     monitors,
+    stage,
     turn_actions,
     turn_open,
     versions,
@@ -524,6 +525,9 @@ READS: dict[str, Call] = {
         s.session.id,
         s.report.id,
         ReportChartRef(surface="report", report=s.report.slug, chart=1),
+    ),
+    "stage.resolve_surface": lambda s, a: stage.resolve_surface(
+        s.db, a, f"report:{s.report.slug}"
     ),
 }
 

@@ -21,7 +21,7 @@ export type ChannelResolution =
   | { state: "off" }
   | { state: "active"; ref: SourceRef; entry: SourceEntry }
 
-export interface PickerItem {
+interface PickerItem {
   ref: SourceRef
   label: string
   unit: string | null

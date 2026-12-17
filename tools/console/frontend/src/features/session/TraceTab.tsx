@@ -3,6 +3,7 @@
  * with a duration bar positioned relative to the turn span's window, and the
  * selected span's detail on the right.
  */
+import { ErrorState } from "@/components/states"
 import { useSpanDetail, useSpans } from "@/lib/api/queries"
 import type { SpanNode } from "@/lib/api/client"
 import { cn } from "@/lib/utils"
@@ -38,12 +39,13 @@ function flatten(nodes: SpanNode[], depth = 0): FlatRow[] {
 }
 
 export function TraceTab({ sessionId, messageId, selectedSpanId, onSelectSpan }: TraceTabProps) {
-  const { data: tree, isPending } = useSpans(sessionId, messageId)
+  const { data: tree, isPending, error, refetch } = useSpans(sessionId, messageId)
   const { data: detail } = useSpanDetail(selectedSpanId)
 
   if (!messageId) {
     return <p className="p-4 text-sm text-muted-foreground">No turns yet.</p>
   }
+  if (error && !tree) return <ErrorState error={error} refetch={refetch} />
   if (isPending) {
     return <p className="p-4 text-sm text-muted-foreground">Loading trace…</p>
   }

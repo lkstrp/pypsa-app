@@ -2,8 +2,8 @@
 import { useEffect, useRef, useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog"
-import type { DialogProps } from "@/stores/dialogs"
-import { useAuth } from "@/stores/auth"
+import type { DialogProps } from "@/lib/stores/dialogs"
+import { useAuth } from "@/lib/stores/auth"
 import { resolveSection, SETTINGS_SECTIONS, useLastSettingsSection } from "./sections"
 
 export function SettingsDialog({ request, onOpenChange }: DialogProps<"settings">) {

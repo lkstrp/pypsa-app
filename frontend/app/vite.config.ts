@@ -3,7 +3,7 @@ import { configDefaults, defineConfig } from "vitest/config"
 import react from "@vitejs/plugin-react"
 import tailwindcss from "@tailwindcss/vite"
 
-const GALLERY_TESTS = "src/features/charts/gallery/**/*.test.ts"
+const GALLERY_TESTS = "tools/chart-gallery/**/*.test.ts"
 
 // https://vite.dev/config/
 export default defineConfig({
@@ -13,6 +13,9 @@ export default defineConfig({
       "@": path.resolve(__dirname, "./src"),
       // Hand-written cases shared with the backend's pytest.
       "@fixtures": path.resolve(__dirname, "../../tests/fixtures"),
+      // The chart gallery's committed payloads, shared with the backend pytest.
+      "@gallery-fixtures": path.resolve(__dirname, "./tools/chart-gallery/fixtures"),
+      "@chart-gallery": path.resolve(__dirname, "./tools/chart-gallery"),
       // The allowlist the backend validates echarts patches against.
       "@backend-schemas": path.resolve(__dirname, "../../src/pypsa_app/backend/schemas"),
     },

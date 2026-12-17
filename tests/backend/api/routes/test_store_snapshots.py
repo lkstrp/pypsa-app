@@ -660,6 +660,34 @@ def test_both_version_and_base_version_is_422(
     assert res.status_code == 422
 
 
+@pytest.mark.parametrize("version", ["99999999999999999999", str(2**31), "-1", "0"])
+def test_an_out_of_range_version_read_is_422(
+    app: FastAPI,
+    bkt: Bucket,
+    project: Project,
+    editor: dict[str, str],
+    version: str,
+) -> None:
+    client = TestClient(app, raise_server_exceptions=False)
+
+    res = client.get(_url(project, f"/{version}"), headers=editor)
+
+    assert res.status_code == 422
+
+
+@pytest.mark.parametrize("field", ["version", "base_version"])
+def test_an_oversized_publish_version_is_422(
+    app: FastAPI, bkt: Bucket, project: Project, editor: dict[str, str], field: str
+) -> None:
+    client = TestClient(app, raise_server_exceptions=False)
+    body = _body(1, [])
+    del body["version"]
+
+    res = client.post(_url(project), json={**body, field: 2**70}, headers=editor)
+
+    assert res.status_code == 422
+
+
 def test_a_proposal_does_not_flag_a_run_of_another_project(
     db: Session, bkt: Bucket, project: Project
 ) -> None:

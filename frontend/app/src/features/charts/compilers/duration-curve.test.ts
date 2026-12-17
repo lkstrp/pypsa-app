@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest"
 import { compileChart } from "./index"
-import { compileOptions, fixture, legendLabels, legendOf, one, seriesOf } from "./test-fixtures"
+import {
+  compileOptions,
+  fixture,
+  legendLabels,
+  legendOf,
+  one,
+  seriesOf,
+} from "@/test/fixtures/charts/test-fixtures"
 
 const pairs = (data: unknown): [number, number][] => {
   if (!Array.isArray(data)) throw new Error("expected data pairs")

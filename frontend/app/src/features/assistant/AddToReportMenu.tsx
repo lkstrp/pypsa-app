@@ -19,27 +19,23 @@ import {
   useProject,
   useProjectContents,
 } from "@/lib/api/queries"
+import type { ProjectReportRef } from "@/lib/api/types"
 import { canEdit } from "@/lib/roles"
-import { tabHref, viewContext } from "@/workspace"
-
-interface ReportRef {
-  id: string
-  name: string
-  updated_at: string
-}
+import { focusedReportId, openReportIds, tabHref } from "@/workspace"
 
 /** Focused report tab, then open report tabs in tab order, then the rest newest first. */
-function orderReports(reports: ReportRef[], projectId: string): ReportRef[] {
-  const { focused, open } = viewContext(projectId)
+function orderReports(reports: ProjectReportRef[], projectId: string): ProjectReportRef[] {
   const byId = new Map(reports.map((r) => [r.id, r]))
-  const ordered: ReportRef[] = []
+  const ordered: ProjectReportRef[] = []
   const take = (id: string) => {
     const report = byId.get(id)
     if (!report) return
     byId.delete(id)
     ordered.push(report)
   }
-  for (const ref of [focused, ...(open ?? [])]) if (ref?.kind === "report") take(ref.id)
+  const focused = focusedReportId(projectId)
+  if (focused) take(focused)
+  for (const id of openReportIds(projectId)) take(id)
   const rest = [...byId.values()].sort((a, b) => b.updated_at.localeCompare(a.updated_at))
   return [...ordered, ...rest]
 }
@@ -52,7 +48,7 @@ function ReportItems({
   onNew,
 }: {
   projectId: string
-  reports: ReportRef[]
+  reports: ProjectReportRef[]
   onPick: (reportId: string) => void
   onNew: () => void
 }) {

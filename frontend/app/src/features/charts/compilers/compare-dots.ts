@@ -2,7 +2,7 @@
 import type { MarkLineComponentOption, ScatterSeriesOption } from "echarts"
 import { categoryAxis, clampHeight, grid, valueAxis } from "./axes"
 import { CHANGE, memberIds, NETWORK, type CompareKnobs } from "./compare"
-import { axisScale } from "../format"
+import { axisScale } from "@/lib/chart-style"
 import { houseLegend } from "./legend"
 import { columnIndex, distinct, finite, label, ordered, TOTAL, VALUE } from "./series"
 import { applyTheme, INK, markLineStyle } from "./theme"

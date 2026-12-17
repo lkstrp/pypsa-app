@@ -57,7 +57,7 @@ ECharts draws the inline figure and the map engine (`components/map`, deck.gl ov
 Every geo kind has both: `grid`, `geometry` and `geo` each have a compiler (`compilers/grid.ts`,
 `geometry.ts`, `capacity-map.ts`) and a layer type under `features/map/layers/` (`LAYER_TYPES` in
 `registry.ts`). Both read their value
-scale, radii and colours from `features/charts/geo-style.ts`, which imports no renderer, so the figure and
+scale, radii and colours from `lib/chart-style/geo-style.ts`, which imports no renderer, so the figure and
 the map style a payload the same way.
 
 The server attaches a map's OpenStreetMap context in one place: `registry.render_definition` runs every
@@ -71,7 +71,7 @@ the render cache does not keep that payload; an empty or `none` setting makes no
 `frameMap` (`compilers/maps.ts`) picks the map from the payload: the ground when there is one (land, water and
 land cover as one registered map styled through `geo.regions`, lines and towns as silent series, the credit as
 a graphic), else the context features when the payload has them, else the bundled `europe_countries` basemap
-(`features/charts/basemaps`) when the data lies inside its extent, else an empty frame. Its colours are the
+(`components/map/basemaps`) when the data lies inside its extent, else an empty frame. Its colours are the
 `map` block of `chart-tokens.json`. The engine's
 basemap is the user's `light`, `dark` or `none` preference (`components/map/basemap.ts`).
 
@@ -111,9 +111,9 @@ re-sends the whole definition.
 ## Gallery
 
 One case per `(source, form)` in `tests/backend/services/charts/gallery_cases.py` renders to a committed payload fixture
-under `features/charts/gallery/fixtures/`. `test_gallery.py` fails on a diff against the fixture and checks every
+under `frontend/app/tools/chart-gallery/fixtures/`. `test_gallery.py` fails on a diff against the fixture and checks every
 form of `CHART_VARIANTS` has a case. `gallery.test.ts` compiles every fixture in light and dark, SSR-renders it
-and holds it to the house invariants in `gallery/invariants.ts`, and a typed table keeps the declared forms
+and holds it to the house invariants in `tools/chart-gallery/invariants.ts`, and a typed table keeps the declared forms
 and the fixtures in step. `make chart-gallery` rewrites the fixtures and renders them to SVGs under
 `data/chart-gallery/`.
 

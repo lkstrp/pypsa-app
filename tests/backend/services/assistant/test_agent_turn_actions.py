@@ -156,12 +156,9 @@ def test_run_view_of_another_project_is_not_found(
 
 
 @pytest.fixture
-def followups(monkeypatch: pytest.MonkeyPatch) -> list[str]:
-    """The inline stop and callback the action runs, recorded."""
+def followups() -> list[str]:
+    """The callbacks the action sends inline, recorded."""
     calls: list[str] = []
-
-    async def _stop(run_id: uuid.UUID) -> None:
-        calls.append(f"stop {run_id}")
 
     class _OrderedSender(RecordingSender):
         async def send_async(self, pending: PendingCallback) -> None:
@@ -169,7 +166,6 @@ def followups(monkeypatch: pytest.MonkeyPatch) -> list[str]:
             await super().send_async(pending)
 
     callback.sender.install(_OrderedSender())
-    monkeypatch.setattr(turn_actions.control, "stop_job", _stop)
     return calls
 
 
@@ -180,7 +176,7 @@ def _own_run(db: Session, turn: _Turn, status: RunStatus = RunStatus.QUEUED) -> 
     return run
 
 
-async def test_cancel_settles_an_unheld_run_and_runs_the_followup_inline(
+async def test_cancel_settles_an_unheld_run_and_leaves_the_stop_to_the_job(
     engine_db: Session, turn: _Turn, followups: list[str]
 ) -> None:
     run = _own_run(engine_db, turn)
@@ -193,7 +189,8 @@ async def test_cancel_settles_an_unheld_run_and_runs_the_followup_inline(
 
     assert (result.cancelled, result.cancelling) == (True, False)
     assert result.status == RunStatus.CANCELLED
-    assert followups == [f"stop {run.id}", "callback"]
+    assert followups == ["callback"]
+    assert queue.open_job(engine_db, "stop", run.id) is not None
 
 
 async def test_cancel_only_flags_a_run_a_worker_holds(

@@ -12,6 +12,7 @@ import {
   TURN,
   stubEventSource,
   stubFetch,
+  refetchAll,
   testQueryClient,
   wrapper,
   type EventSourceStub,
@@ -180,8 +181,8 @@ beforeEach(() => {
   sse = stubEventSource()
 })
 
-function renderPage() {
-  const Wrapper = wrapper(testQueryClient(), ["/sessions/s1"])
+function renderPage(client = testQueryClient()) {
+  const Wrapper = wrapper(client, ["/sessions/s1"])
   render(
     <Wrapper>
       <Routes>
@@ -452,5 +453,121 @@ describe("SessionPage", () => {
 
     expect(await screen.findByText("validation run")).toBeInTheDocument()
     expect(screen.getByText("Running")).toBeInTheDocument()
+  })
+
+  it("keeps the loaded view when a live refetch of turns or session fails", async () => {
+    routeSession()
+    renderPage()
+    await screen.findByText("hello")
+    sse.last()?.emit("open")
+    http.route("/api/sessions/s1/turns", { detail: "turns unavailable" }, 500)
+    http.route("/api/sessions/s1", { detail: "session unavailable" }, 500)
+    const before = http.requests.length
+    sse.last()?.emit("span", { name: "turn" })
+    await waitFor(() => {
+      const after = http.requests.slice(before).map((r) => r.path)
+      expect(after).toContain("/api/sessions/s1/turns")
+      expect(after).toContain("/api/sessions/s1")
+    })
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(screen.queryByText(/unavailable/)).not.toBeInTheDocument()
+    expect(screen.getByText("hello")).toBeInTheDocument()
+  })
+
+  it.each([
+    ["Chat", "/api/sessions/s1/messages", "a kept message"],
+    ["Artifacts", "/api/sessions/s1/artifacts", "the specs body"],
+    ["Runs", "/api/sessions/s1/runs", "validation run"],
+    ["Runs", "/api/sessions/s1/figures", "validation run"],
+  ])("keeps the loaded %s tab when a refetch of %s fails", async (tab, path, text) => {
+    const user = userEvent.setup()
+    routeSession()
+    http.route("/api/sessions/s1/messages", [
+      {
+        id: "msg-1",
+        role: "user",
+        status: "complete",
+        created_at: "2026-01-01T00:00:00Z",
+        parts: { version: 1, parts: [{ type: "text", text: "a kept message" }] },
+      },
+    ])
+    http.route("/api/sessions/s1/runs", [
+      { run_id: "r1", name: "validation run", message_id: "m1", status: "RUNNING" },
+    ])
+    http.route("/api/sessions/s1/figures", [])
+    const client = testQueryClient()
+    renderPage(client)
+    await screen.findByText("hello")
+    await user.click(screen.getByRole("tab", { name: new RegExp(`^${tab}`, "i") }))
+    expect(await screen.findByText(text)).toBeInTheDocument()
+
+    http.route(path, { detail: "tab unavailable" }, 500)
+    await refetchAll(client)
+
+    expect(screen.queryByText("tab unavailable")).not.toBeInTheDocument()
+    expect(screen.getByText(text)).toBeInTheDocument()
+  })
+
+  it("shows an ErrorState with Retry when the turns query fails", async () => {
+    const user = userEvent.setup()
+    routeSession()
+    http.route("/api/sessions/s1/turns", { detail: "turns unavailable" }, 500)
+
+    renderPage()
+
+    expect(await screen.findByText("turns unavailable")).toBeInTheDocument()
+    http.route("/api/sessions/s1/turns", [TURN])
+    await user.click(screen.getByRole("button", { name: "Retry" }))
+    expect(await screen.findByText("hello")).toBeInTheDocument()
+  })
+
+  it("shows an ErrorState when the chat messages query fails", async () => {
+    const user = userEvent.setup()
+    routeSession()
+    http.route("/api/sessions/s1/messages", { detail: "chat unavailable" }, 500)
+
+    renderPage()
+    await screen.findByText("hello")
+    await user.click(screen.getByRole("tab", { name: "Chat" }))
+
+    expect(await screen.findByText("chat unavailable")).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument()
+  })
+
+  it("shows an ErrorState when the spans query fails", async () => {
+    routeSession()
+    http.route("/api/sessions/s1/turns/m1/spans", { detail: "spans unavailable" }, 500)
+
+    renderPage()
+
+    expect(await screen.findByText("spans unavailable")).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument()
+  })
+
+  it("shows an ErrorState when the runs query fails", async () => {
+    const user = userEvent.setup()
+    routeSession()
+    http.route("/api/sessions/s1/runs", { detail: "runs unavailable" }, 500)
+    http.route("/api/sessions/s1/figures", [])
+
+    renderPage()
+    await screen.findByText("hello")
+    await user.click(screen.getByRole("tab", { name: /runs/i }))
+
+    expect(await screen.findByText("runs unavailable")).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument()
+  })
+
+  it("shows an ErrorState when the figures query fails", async () => {
+    const user = userEvent.setup()
+    routeSession()
+    http.route("/api/sessions/s1/runs", [])
+    http.route("/api/sessions/s1/figures", { detail: "figures unavailable" }, 500)
+
+    renderPage()
+    await screen.findByText("hello")
+    await user.click(screen.getByRole("tab", { name: /runs/i }))
+
+    expect(await screen.findByText("figures unavailable")).toBeInTheDocument()
   })
 })

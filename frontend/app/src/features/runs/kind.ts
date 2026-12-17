@@ -2,17 +2,15 @@ import { createElement, lazy } from "react"
 import { Ban, Play, Trash2 } from "lucide-react"
 import { DateTime } from "@/components/date-time"
 import { RunStatusDot } from "@/components/run-status"
-import type { RunListResponse, RunResponse } from "@/lib/api/types"
+import type { RunResponse, RunSummary } from "@/lib/api/types"
 import { isTerminalRun, useProjectRuns, useRun } from "@/lib/api/queries"
-import { useAuth } from "@/stores/auth"
+import { useAuth } from "@/lib/stores/auth"
 import { runLabel } from "@/lib/run-label"
-import { showDialog } from "@/stores/dialogs"
+import { showDialog } from "@/lib/stores/dialogs"
 import type { RowMenuItem, TabKind } from "@/workspace"
 import { JOB_FIELDS, RUN_FIELDS } from "./fields"
 import { RunStatusGlyph } from "./RunStatusGlyph"
 import { CONFIG_SCRATCH, EXECUTION_SCRATCH } from "./scratch"
-
-type RunListItem = RunListResponse["data"][number]
 
 export type RunDescriptor = { kind: "run"; runId: string; projectId: string }
 
@@ -140,4 +138,4 @@ export const RUN_KIND = {
     },
     categoryActions: () => [],
   },
-} as const satisfies TabKind<RunDescriptor, RunResponse, RunListItem>
+} as const satisfies TabKind<RunDescriptor, RunResponse, RunSummary>

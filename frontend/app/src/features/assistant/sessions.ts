@@ -5,7 +5,7 @@ import { persist } from "zustand/middleware"
 import { projectFilterQ, useAgentSessions } from "@/lib/api/queries"
 import type { AgentSessionSummary } from "@/lib/api/types"
 import { isRecord, persisted } from "@/lib/persisted"
-import { useAuth } from "@/stores/auth"
+import { useAuth } from "@/lib/stores/auth"
 import { showChat } from "@/workspace/actions"
 
 export interface ActiveSessionsState {

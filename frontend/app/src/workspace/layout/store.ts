@@ -69,6 +69,11 @@ interface LayoutStore {
   pin: (ref: M.SurfaceRef, pinned: boolean) => void
   /** Replace the whole layout, as a link does. The previous layout lands on the undo stack. Returns false when refused. */
   applyLink: (next: M.Layout) => boolean
+  /**
+   * Replace the whole layout with one the assistant reconciled: one undo step, no dirty
+   * check. The tabs' active state is part of the layout, so focus undoes with it.
+   */
+  applyAssistant: (next: M.Layout) => void
   undo: () => void
   redo: () => void
   /** Make a pane the default target. */
@@ -399,6 +404,7 @@ export const useLayoutStore = create<LayoutStore>()(
         run(() => applied)
         return true
       },
+      applyAssistant: (next) => run(() => M.normalize(next)),
       undo: () => onActive((slice) => settle({ ...slice, history: H.undo(slice.history) })),
       redo: () => onActive((slice) => settle({ ...slice, history: H.redo(slice.history) })),
       touchPane: (paneId) =>

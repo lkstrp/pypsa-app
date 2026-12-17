@@ -3,7 +3,7 @@
  * barrel exports the kind and the engine pieces the network tab's preview composes. The stage and
  * the scene stay out of it so maplibre stays out of the eager chunks.
  */
-export { MAP_KIND, type MapDescriptor } from "./kind"
+
 export { useMapDocStore } from "./doc"
 
 // The network tab's preview runs one network layer on the engine.

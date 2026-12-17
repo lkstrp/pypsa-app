@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest"
-import { MAX_RADIUS_PX, MAX_WIDTH_PX, type Bounds } from "@/components/map"
+import type { Bounds } from "@/components/map"
+import { MAX_RADIUS_PX, MAX_WIDTH_PX } from "@/lib/chart-style"
 import type { ChannelResolution } from "./model"
 import type { BusGlyph, MapGlyphs } from "./glyphs"
 import { buildLegend, type LegendInput } from "./legend"

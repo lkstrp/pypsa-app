@@ -13,7 +13,7 @@ import type { TimeWindow } from "@/lib/api/queries"
 export type { Step }
 
 /** The steps with server-computed bucket starts, the keys of `MapSnapshotsResponse.steps`. */
-export type CalendarStep = Extract<Step, "M" | "W" | "D">
+type CalendarStep = Extract<Step, "M" | "W" | "D">
 
 export const STEP_LABEL: Record<Step, string> = {
   all: "All",

@@ -26,12 +26,7 @@ export const boardKeys = {
   ],
 }
 
-export const boardQuery = (
-  projectId: string,
-  kind: ScopeKind,
-  scopeId: string,
-  version: string | null,
-) =>
+const boardQuery = (projectId: string, kind: ScopeKind, scopeId: string, version: string | null) =>
   queryOptions({
     queryKey: boardKeys.board(projectId, kind, scopeId, version),
     // The client turns focus refetching off, but a board is where new figures show up.

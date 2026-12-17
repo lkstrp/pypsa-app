@@ -6,7 +6,7 @@
  */
 import type { SankeySeriesOption } from "echarts"
 import { clampHeight } from "./axes"
-import { formatQuantity } from "../format"
+import { formatQuantity } from "@/lib/chart-style"
 import { stackedAmountLabel, wrapLabel } from "./labels"
 import { SANKEY_SERIES_ID, sankeyReturnsHook } from "./sankey-returns"
 import { applyTheme, FONT, INK, textStyle } from "./theme"
@@ -34,7 +34,7 @@ const LANE_ROOM = 22
 const NAME_CHARS = 28
 
 /** A long name cut with an ellipsis, so the amount after it always shows. */
-export const clipName = (name: string): string =>
+const clipName = (name: string): string =>
   name.length > NAME_CHARS ? `${name.slice(0, NAME_CHARS - 1)}…` : name
 
 type Link = { source: string; target: string }

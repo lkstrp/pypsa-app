@@ -2,6 +2,7 @@
 export const SETTINGS_SECTION_IDS = [
   "general",
   "instance",
+  "assistant",
   "assistant-model",
   "account",
   "usage",

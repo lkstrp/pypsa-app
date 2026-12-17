@@ -13,9 +13,9 @@ import json
 import logging
 import shutil
 import uuid
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, get_args
+from typing import TYPE_CHECKING, Any, Literal, get_args
 
 from sqlalchemy import and_, or_, select, text, true, update
 
@@ -566,6 +566,52 @@ def sync_to_snapshot(
     return done, held
 
 
+@dataclass(frozen=True)
+class SyncPlan:
+    """What a workdir sync does: skip, fill only the tier, or materialise."""
+
+    action: Literal["skip", "fill_tier", "materialise"]
+    # A hold left the workdir below the snapshot.
+    held: bool
+    # A registered project keeps its local files and git state and gets no link.
+    copies_only: bool = False
+    # Retrieved rows may stay absent or dangling.
+    retrieved_optional: bool = False
+    # Retrieved rows become links, and small other rows are copied.
+    retrieved_lazy: bool = False
+
+
+def plan_sync(  # noqa: PLR0913 keyword-only facts of one pure decision
+    *,
+    marker: int | None,
+    version: int,
+    eager: bool,
+    busy: bool,
+    pending: bool,
+    workdir_exists: bool,
+    registered: bool,
+    bucket_enabled: bool,
+) -> SyncPlan:
+    """Decide a workdir sync, `busy` being another live run and `pending` an open
+    publish request."""
+    if marker is not None and (marker > version or (marker == version and not eager)):
+        return SyncPlan("skip", held=False)
+    hold = busy or (pending and workdir_exists)
+    held = hold and (marker is None or marker < version)
+    if hold and not eager:
+        return SyncPlan("skip", held=held)
+    if hold or marker == version:
+        return SyncPlan("fill_tier", held=held, retrieved_optional=not bucket_enabled)
+    cluster_delivers = not bucket_enabled and not registered
+    return SyncPlan(
+        "materialise",
+        held=False,
+        copies_only=registered,
+        retrieved_optional=cluster_delivers,
+        retrieved_lazy=cluster_delivers,
+    )
+
+
 def _materialise_locked(
     project_id: uuid.UUID,
     tier: BlobTier,
@@ -587,10 +633,6 @@ def _materialise_locked(
         registered = project.path is not None
         retrieved = retrieved_rows(project)
         marker = _marker_version(workdir)
-        if marker is not None and (
-            marker > version or (marker == version and not eager)
-        ):
-            return None, False
         if started_only:
             busy = _started_run(db, project_id, own_run) is not None
         else:
@@ -601,12 +643,20 @@ def _materialise_locked(
             .where(StorePublishRequest.project_id == project_id)
             .limit(1)
         )
-    hold = busy or (pending is not None and workdir.is_dir())
-    held = hold and (marker is None or marker < version)
-    if hold and not eager:
-        return None, held
+    plan = plan_sync(
+        marker=marker,
+        version=version,
+        eager=eager,
+        busy=busy,
+        pending=pending is not None,
+        workdir_exists=workdir.is_dir(),
+        registered=registered,
+        bucket_enabled=settings.store_bucket_enabled,
+    )
+    if plan.action == "skip":
+        return None, plan.held
     store = HubStore(new_session, tier, project_id)
-    if hold or marker == version:
+    if plan.action == "fill_tier":
         # The tree must not be relinked, so only the tier is filled: a current tree
         # may hold an unpublished edit, and its links resolve once their blobs land.
         # Without a bucket a retrieved row may stay dangling, any other miss raises.
@@ -614,18 +664,20 @@ def _materialise_locked(
             workdir,
             Path(tier_root(str(store_dir()))),
             store,
-            optional=None
-            if settings.store_bucket_enabled
-            else lambda path: _under(path, retrieved),
+            optional=(lambda path: _under(path, retrieved))
+            if plan.retrieved_optional
+            else None,
         )
-        return (Materialised(0, 0, fetched) if fetched else None), held
+        return (Materialised(0, 0, fetched) if fetched else None), plan.held
     snap = store.snapshot(version)
     if snap is None:
         return None, False
     objects = Path(tier_root(str(store_dir())))
     min_bytes = settings.store.lazy_min_bytes
+    lazy: Callable[[FileRow], bool] | None
+    copy_if: Callable[[FileRow], bool] | None
     optional: Callable[[FileRow], bool] | None
-    if registered:
+    if plan.copies_only:
         # A registered folder holds copies only, and never a link or a file for a
         # retrieved row whose blob the cluster has not delivered.
         # Its git state is the user's: the bundle is never restored over it.
@@ -640,18 +692,13 @@ def _materialise_locked(
                 )
             ],
         )
-        lazy = None
-        copy_if: Callable[[FileRow], bool] | None = _always
-        optional = None
+        lazy, copy_if, optional = None, _always, None
     else:
-        dangling = () if settings.store_bucket_enabled else retrieved
-        lazy = _lazy(dangling, min_bytes, eager=eager)
-        copy_if = (
-            None if settings.store_bucket_enabled else _copy_small(retrieved, min_bytes)
-        )
+        lazy = _lazy(retrieved if plan.retrieved_lazy else (), min_bytes, eager=eager)
+        copy_if = _copy_small(retrieved, min_bytes) if plan.retrieved_lazy else None
         # A retrieved row the cluster never delivered stays absent, an executable one
         # included: it is copied, so its missing blob would otherwise fail the fetch.
-        optional = None if settings.store_bucket_enabled else _retrieved_rows(retrieved)
+        optional = _retrieved_rows(retrieved) if plan.retrieved_optional else None
     done = materialise(
         snap,
         workdir,
@@ -661,8 +708,8 @@ def _materialise_locked(
         lazy=lazy,
         copy_if=copy_if,
         optional=optional,
-        prune="none" if registered else "all",
-        keep_local=registered,
+        prune="none" if plan.copies_only else "all",
+        keep_local=plan.copies_only,
     )
     # The rest of the snapshot is in place, so the marker moves on, naming the refused
     # paths for the publish to hold instead of reading them as deleted.

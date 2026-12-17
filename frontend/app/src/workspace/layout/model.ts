@@ -270,15 +270,21 @@ export function moveTab(layout: Layout, ref: SurfaceRef, paneId: string, index: 
   )
 }
 
-/** Splits `paneId` and puts the tab in the new pane on `edge`. The ref may be new to the stage. */
-export function splitAt(layout: Layout, ref: SurfaceRef, paneId: string, edge: Edge): Layout {
+/** Splits `paneId` and puts the tab in the new pane on `edge`. The ref may be new to the stage; `flags` apply only then. */
+export function splitAt(
+  layout: Layout,
+  ref: SurfaceRef,
+  paneId: string,
+  edge: Edge,
+  flags?: TabFlags,
+): Layout {
   const target = findPane(layout, paneId)
   if (!target) return layout
   if (target.tabs.length === 1 && refKey(target.tabs[0].ref) === refKey(ref)) return layout
   const fresh: Pane = {
     type: "pane",
     id: freshId(layout, "p"),
-    tabs: [findTab(layout, ref) ?? newTab(ref)],
+    tabs: [findTab(layout, ref) ?? newTab(ref, flags)],
     active: 0,
   }
   const splitId = freshId(layout, "s")
@@ -298,12 +304,13 @@ export function insertAtGap(
   ref: SurfaceRef,
   splitId: string,
   index: number,
+  flags?: TabFlags,
 ): Layout {
   if (!findSplit(layout, splitId)) return layout
   const fresh: Pane = {
     type: "pane",
     id: freshId(layout, "p"),
-    tabs: [findTab(layout, ref) ?? newTab(ref)],
+    tabs: [findTab(layout, ref) ?? newTab(ref, flags)],
     active: 0,
   }
   const placed = mapNodes(withoutTab(layout, ref), (n) => {

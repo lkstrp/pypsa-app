@@ -506,9 +506,9 @@ def test_local_lifespan_registers_the_worker_kinds(engine_db) -> None:
             assert row is not None
             kinds = sorted(app.state.worker.capped)
             assert row.kinds == "," + "".join(f"{k}," for k in kinds)
-            for kind in ("run", "task", "turn"):
+            for kind in ("run", "task", "turn", "io"):
                 assert liveness.live_worker_exists(db, kind)
-            assert kinds == ["run", "task", "turn"]
+            assert kinds == ["io", "run", "task", "turn"]
 
 
 def test_local_lifespan_builds_a_fresh_worker_per_entry(engine_db) -> None:

@@ -31,7 +31,7 @@ export const reportKeys = {
   detail: (reportId: string | undefined) => ["report", reportId] as const,
 }
 
-export const projectReportsQuery = (projectId: string | undefined) =>
+const projectReportsQuery = (projectId: string | undefined) =>
   queryOptions({
     queryKey: reportKeys.list(projectId),
     queryFn: async ({ signal }) =>
@@ -50,7 +50,7 @@ export function useProjectReports(projectId: string | undefined, opts?: ReadOpti
   return useQuery({ ...query, ...gated(query, opts) })
 }
 
-export const reportQuery = (reportId: string | undefined) =>
+const reportQuery = (reportId: string | undefined) =>
   queryOptions({
     queryKey: reportKeys.detail(reportId),
     queryFn: async ({ signal }) =>

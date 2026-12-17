@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest"
 
 // DESIGN.md §8: the focus ring holds 3:1 against every surface it can sit on.
 const CSS = readFileSync(
-  join(dirname(fileURLToPath(import.meta.url)), "..", "..", "index.css"),
+  join(dirname(fileURLToPath(import.meta.url)), "..", "..", "tokens.css"),
   "utf8",
 )
 const SURFACES = ["background", "card", "popover", "muted", "accent", "sidebar", "ground", "chrome"]
@@ -54,7 +54,7 @@ function composite(fg: Rgb, bg: Rgb, alpha: number): Rgb {
 
 function block(scheme: keyof typeof SCHEMES): string {
   const m = SCHEMES[scheme].exec(CSS)
-  if (!m) throw new Error(`${scheme} block missing from index.css`)
+  if (!m) throw new Error(`${scheme} block missing from tokens.css`)
   return m[1]
 }
 

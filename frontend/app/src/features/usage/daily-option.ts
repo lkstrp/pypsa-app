@@ -1,10 +1,6 @@
 import type { EChartsOption } from "@/components/chart"
-import {
-  categoryAxisChrome,
-  tooltipCard,
-  valueAxisChrome,
-  type ChartPalette,
-} from "@/features/charts"
+import { categoryAxisChrome, tooltipCard, valueAxisChrome } from "@/features/charts"
+import type { ChartPalette } from "@/lib/chart-style"
 import type { DailyUsage } from "@/lib/api/types"
 import { formatMoney } from "@/lib/format"
 import { METERS, meterColor, meterLabel } from "./meters"
