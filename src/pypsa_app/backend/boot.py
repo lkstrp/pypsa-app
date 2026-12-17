@@ -18,7 +18,10 @@ from pypsa_app.backend.auth.authenticate import ensure_system_user
 from pypsa_app.backend.cache import CacheProbe, get_cache_service
 from pypsa_app.backend.database import DatabaseProbe, get_engine, new_session
 from pypsa_app.backend.filehost.listener import start_file_host
-from pypsa_app.backend.infrastructure import check_server_infrastructure
+from pypsa_app.backend.infrastructure import (
+    check_server_infrastructure,
+    warn_dropped_feedback_bearer_fallback,
+)
 from pypsa_app.backend.jobs import liveness, nudge
 from pypsa_app.backend.jobs.nudge import build_job_nudge
 from pypsa_app.backend.migrations import prepare_database
@@ -337,6 +340,7 @@ def make_lifespan() -> Callable[[FastAPI], AbstractAsyncContextManager[None]]:
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         check_server_infrastructure(settings)
+        warn_dropped_feedback_bearer_fallback(settings)
         logger.info(
             "Starting PyPSA Web App API %s against %s",
             __version__,

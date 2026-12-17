@@ -1,11 +1,13 @@
 """Settings validation: auth, workers, execution, OIDC, telemetry and feedback."""
 
+import logging
 from pathlib import Path
 from typing import Any
 
 import pytest
 from pydantic import ValidationError
 
+from pypsa_app.backend import infrastructure
 from pypsa_app.backend.boot import check_server_infrastructure
 from pypsa_app.backend.settings import (
     FEEDBACK_SINK_LOCAL_DEFAULT,
@@ -573,16 +575,25 @@ def test_feedback_sink_bearer_is_none_without_token_or_header(
     assert Settings().feedback_sink_bearer is None
 
 
-def test_feedback_sink_bearer_parses_the_otlp_header(
+def test_explicit_sink_never_gets_the_otlp_header(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """The OTLP bearer is for the collector, whatever sink is configured."""
     monkeypatch.setenv(
         "OTEL_EXPORTER_OTLP_HEADERS", "X-Other=1,Authorization=Bearer%20abc123"
     )
     monkeypatch.setenv(
         "PYPSA_APP_INFRA_FEEDBACK_SINK", "https://console.example/api/feedback"
     )
-    assert Settings().feedback_sink_bearer == "abc123"
+    assert Settings().feedback_sink_bearer is None
+
+
+def test_feedback_sink_bearer_is_the_token(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("OTEL_EXPORTER_OTLP_HEADERS", raising=False)
+    s = Settings(infra={"feedback_sink_token": "tok"})
+    assert s.feedback_sink_bearer == "tok"
 
 
 def test_default_sink_never_gets_the_otlp_header(
@@ -602,3 +613,56 @@ def test_feedback_sink_token_wins_over_the_otlp_header(
     monkeypatch.setenv("OTEL_EXPORTER_OTLP_HEADERS", "Authorization=Bearer%20abc123")
     s = Settings(infra={"feedback_sink_token": "tok"})
     assert s.feedback_sink_bearer == "tok"
+
+
+SINK = "https://console.example/api/feedback"
+
+
+def _fallback_warnings(
+    caplog: pytest.LogCaptureFixture, settings: Settings
+) -> list[str]:
+    with caplog.at_level(logging.WARNING, logger=infrastructure.__name__):
+        infrastructure.warn_dropped_feedback_bearer_fallback(settings)
+    return [r.getMessage() for r in caplog.records]
+
+
+def test_dropped_fallback_warns_for_explicit_sink_with_otlp_bearer(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setenv(
+        "OTEL_EXPORTER_OTLP_HEADERS", "Authorization=Bearer%20collector-secret"
+    )
+    monkeypatch.setenv("PYPSA_APP_INFRA_FEEDBACK_SINK", SINK)
+    (message,) = _fallback_warnings(caplog, Settings(mode="local"))
+    assert "PYPSA_APP_INFRA_FEEDBACK_SINK_TOKEN" in message
+    assert "collector-secret" not in message
+
+
+@pytest.mark.parametrize(
+    ("header", "sink", "token"),
+    [
+        ("Authorization=Bearer%20collector-secret", SINK, "tok"),
+        ("Authorization=Bearer%20collector-secret", None, None),
+        (None, SINK, None),
+        ("Authorization=Basic%20abc", SINK, None),
+        ("Authorization=Bearer%20collector-secret", "", None),
+    ],
+    ids=["token-set", "default-sink", "no-header", "basic-auth", "feedback-off"],
+)
+def test_dropped_fallback_stays_quiet(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    header: str | None,
+    sink: str | None,
+    token: str | None,
+) -> None:
+    for name, value in (
+        ("OTEL_EXPORTER_OTLP_HEADERS", header),
+        ("PYPSA_APP_INFRA_FEEDBACK_SINK", sink),
+        ("PYPSA_APP_INFRA_FEEDBACK_SINK_TOKEN", token),
+    ):
+        if value is None:
+            monkeypatch.delenv(name, raising=False)
+        else:
+            monkeypatch.setenv(name, value)
+    assert _fallback_warnings(caplog, Settings(mode="local")) == []
