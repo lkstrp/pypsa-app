@@ -9,24 +9,39 @@
 import type { JSONContent } from "@tiptap/core"
 import { OPAQUE_INLINE_NAME, opensEquals, opensMath } from "./opaque-inline"
 
+/** `next` is a cheap test on the following char, so most delimiters skip the full check. */
 const ESCAPES: Record<
   string,
-  { sentinel: string; escaped: string; opens: (src: string) => boolean }
+  { escaped: string; next: (c: string | undefined) => boolean; opens: (src: string) => boolean }
 > = {
-  $: { sentinel: "\uE000", escaped: "\\$", opens: opensMath },
-  "=": { sentinel: "\uE001", escaped: "\\=", opens: opensEquals },
+  $: { escaped: "\\$", next: (c) => c !== undefined && !/\s/.test(c), opens: opensMath },
+  "=": { escaped: "\\=", next: (c) => c === "=", opens: opensEquals },
 }
 
-const isCode = (node: JSONContent) => (node.marks ?? []).some((m) => m.type === "code")
+type Sentinels = Record<string, string>
+
+// ponytail: how far an opener check looks ahead, so a long line saves in linear time. A typed
+// span longer than this stays unescaped and reloads as a chip or highlight with the same source.
+const LOOKAHEAD = 512
+
+const hasMark = (node: JSONContent, type: string) => (node.marks ?? []).some((m) => m.type === type)
+const isCode = (node: JSONContent) => hasMark(node, "code")
 
 /**
  * The inline row as the serializer writes it, near enough for the dollar and `==` rules: text
  * with its backslashes doubled, chips as their raw source, a hard break as a newline. `free`
- * marks a text `$` or `=` that may still be escaped. Mark delimiters are left out.
+ * marks a text `$` or `=` that may still be escaped. `forced` holds each highlighted `=` that
+ * would end the highlight early, one next to another `=` or at the text's edge. Mark
+ * delimiters are left out.
  */
-function inlineModel(nodes: JSONContent[]): { chars: string[]; free: boolean[] } {
+function inlineModel(nodes: JSONContent[]): {
+  chars: string[]
+  free: boolean[]
+  forced: number[]
+} {
   const chars: string[] = []
   const free: boolean[] = []
+  const forced: number[] = []
   const push = (s: string, isFree: boolean) => {
     for (const c of s) {
       chars.push(c)
@@ -37,24 +52,34 @@ function inlineModel(nodes: JSONContent[]): { chars: string[]; free: boolean[] }
     if (node.type === "text") {
       const text = node.text ?? ""
       if (isCode(node)) push(text, false)
-      else for (const c of text) push(c === "\\" ? "\\\\" : c, true)
+      else {
+        const cs = [...text]
+        const lit = hasMark(node, "highlight")
+        cs.forEach((c, k) => {
+          const edge = k === 0 || k === cs.length - 1 || cs[k - 1] === "=" || cs[k + 1] === "="
+          if (lit && c === "=" && edge) forced.push(chars.length)
+          push(c === "\\" ? "\\\\" : c, true)
+        })
+      }
     } else if (node.type === OPAQUE_INLINE_NAME) push((node.attrs?.raw ?? "") as string, false)
     else if (node.type === "hardBreak") push("\n", false)
     else push("x", false)
   }
-  return { chars, free }
+  return { chars, free, forced }
 }
 
 /**
- * Swaps for its sentinel each text `$` or `=` that opens a span. Right to left, so each check
- * sees the escapes already decided after it.
+ * Swaps for its sentinel each text `$` or `=` that opens a span, and each forced `=`. Right to
+ * left, so each check sees the escapes already decided after it.
  */
-function escapeOpeners(nodes: JSONContent[]): JSONContent[] {
-  const { chars, free } = inlineModel(nodes)
-  const escaped = new Set<number>()
+function escapeOpeners(nodes: JSONContent[], sentinels: Sentinels): JSONContent[] {
+  const { chars, free, forced } = inlineModel(nodes)
+  const escaped = new Set(forced)
+  for (const i of forced) chars[i] = ESCAPES["="].escaped
   for (let i = chars.length - 1; i >= 0; i--) {
     const escape = free[i] ? ESCAPES[chars[i]] : undefined
-    if (!escape || !escape.opens(chars.slice(i).join(""))) continue
+    if (!escape?.next(chars[i + 1]?.[0])) continue
+    if (!escape.opens(chars.slice(i, i + LOOKAHEAD).join(""))) continue
     chars[i] = escape.escaped
     escaped.add(i)
   }
@@ -68,7 +93,7 @@ function escapeOpeners(nodes: JSONContent[]): JSONContent[] {
     }
     let text = ""
     for (const c of node.text ?? "") {
-      text += escaped.has(pos) ? ESCAPES[c].sentinel : c
+      text += escaped.has(pos) ? sentinels[c] : c
       pos += !isCode(node) && c === "\\" ? 2 : 1
     }
     return { ...node, text }
@@ -96,14 +121,14 @@ function loosenMarksAtAtoms(nodes: JSONContent[]): JSONContent[] {
   })
 }
 
-function prepare(node: JSONContent): JSONContent {
+function prepare(node: JSONContent, sentinels: Sentinels): JSONContent {
   if (!node.content) return node
   if (node.type === "codeBlock") return node
-  const content = node.content.map(prepare)
+  const content = node.content.map((child) => prepare(child, sentinels))
   const inline = content.some((child) => child.type === "text")
   return {
     ...node,
-    content: inline ? escapeOpeners(loosenMarksAtAtoms(content)) : content,
+    content: inline ? escapeOpeners(loosenMarksAtAtoms(content), sentinels) : content,
   }
 }
 
@@ -112,9 +137,17 @@ export function serializeForSave(
   doc: JSONContent,
   serialize: (doc: JSONContent) => string,
 ): string {
-  let markdown = serialize(prepare(doc))
-  for (const { sentinel, escaped } of Object.values(ESCAPES)) {
-    markdown = markdown.replaceAll(sentinel, escaped)
+  // Private-use chars the doc does not hold, so only the sentinels placed here get replaced.
+  const taken = JSON.stringify(doc)
+  const sentinels: Sentinels = {}
+  let code = 0xe000
+  for (const c of Object.keys(ESCAPES)) {
+    while (taken.includes(String.fromCharCode(code))) code++
+    sentinels[c] = String.fromCharCode(code++)
+  }
+  let markdown = serialize(prepare(doc, sentinels))
+  for (const [c, sentinel] of Object.entries(sentinels)) {
+    markdown = markdown.replaceAll(sentinel, ESCAPES[c].escaped)
   }
   return markdown
 }

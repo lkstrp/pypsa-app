@@ -9,7 +9,7 @@ import { OpaqueBlockView } from "../OpaqueBlockView"
 export const OPAQUE_NAME = "opaqueBlock"
 
 /** A `$$` line, a body with no blank line, and the next `$$` line. An unclosed `$$` does not match. */
-const DISPLAY_MATH = /^\$\$[ \t]*\n(?:(?!\n[ \t]*\n)[\s\S])*?\n\$\$[ \t]*(?:\n|$)/
+const DISPLAY_MATH = /^\$\$[ \t]*\n(?![ \t]*\n)(?:(?!\n[ \t]*\n)[\s\S])*?\n\$\$[ \t]*(?:\n|$)/
 
 /** A line that ends a paragraph, so no lazy continuation: blank, ATX heading, list item, fence, blockquote, thematic break, HTML or display math. */
 const INTERRUPT =

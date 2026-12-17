@@ -130,6 +130,20 @@ describe("opaque inline", () => {
       editor.destroy()
     },
   )
+
+  it.each(["Let $x_i$ be.", "Press <kbd>K</kbd> now."])(
+    "copies the source of %s as plain text",
+    (md) => {
+      const editor = newReportEditor({ content: md, editable: true })
+      expect(editor.getText()).toBe(md)
+      const div = document.createElement("div")
+      div.appendChild(
+        DOMSerializer.fromSchema(editor.schema).serializeFragment(editor.state.doc.content),
+      )
+      expect(div.textContent).toBe(md)
+      editor.destroy()
+    },
+  )
 })
 
 describe("dollar in typed text", () => {
@@ -161,6 +175,18 @@ describe("dollar in typed text", () => {
 
   it("leaves a dollar that opens no math unescaped", () => {
     expect(saveText("$5 and $10")).toBe("$5 and $10")
+  })
+
+  it("keeps private-use characters the text already holds", () => {
+    const text = "a \uE000 \uE001 $x$ b"
+    expect(saveText(text)).toBe("a \uE000 \uE001 \\$x$ b")
+  })
+
+  it("saves a long line of dollars and equals in bounded time", () => {
+    const start = performance.now()
+    saveText("$a ==b ".repeat(6000))
+    // Copying the rest of the line per delimiter, this took several seconds.
+    expect(performance.now() - start).toBeLessThan(1000)
   })
 })
 
@@ -207,6 +233,25 @@ describe("inline HTML cost", () => {
       src = src.slice(token?.raw?.length || 1)
     }
     // Unbounded, this scan took about 5 s.
+    expect(performance.now() - start).toBeLessThan(1000)
+  })
+
+  it("tokenizes a long line of unclosed == in bounded time", () => {
+    let src = "==a ".repeat(32000)
+    const start = performance.now()
+    while (src) {
+      const token = opaqueInlineTokenizer.tokenize(src, [], {} as never)
+      src = src.slice(token?.raw?.length || 1)
+    }
+    expect(performance.now() - start).toBeLessThan(1000)
+  })
+
+  it("parses deeply nested marks in bounded time", () => {
+    let md = "x"
+    for (let i = 0; i < 22; i++) md = i % 2 ? `**a ${md} b**` : `~~a ${md} b~~`
+    const start = performance.now()
+    expect(countInline(md)).toBe(0)
+    // Parsing each mark's children twice, this was 2^22 parses.
     expect(performance.now() - start).toBeLessThan(1000)
   })
 

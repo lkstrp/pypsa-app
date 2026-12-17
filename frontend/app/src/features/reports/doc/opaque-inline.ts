@@ -80,14 +80,15 @@ function claimHtml(src: string): string | undefined {
  * The strict highlight rule: a single `=` inside is text, a `==` run is not. The `==` claim
  * below takes what it rejects.
  */
-export const STRICT_HIGHLIGHT = /^==(?=[^\s=])((?:[^=\n]|=(?!=))*[^\s=])?==/
+export const STRICT_HIGHLIGHT = /^==(?=[^\s=])((?:\\.|[^\\=\n]|=(?!=))*(?:\\.|[^\s=\\]))?==/
 
 // `==…==` on one line, a char other than space or `=` just inside each delimiter, holding a `==` the mark cannot take.
 const EQUALS_SPAN = /^==(?=[^\s=])[^\n]*?(?<=[^\s=])==/
 
 function claimEquals(src: string): string | undefined {
   if (STRICT_HIGHLIGHT.test(src)) return undefined
-  const raw = EQUALS_SPAN.exec(src)?.[0]
+  // Capped like `claimHtml`, as each `==` on a line runs this scan.
+  const raw = src.slice(0, MAX_SCAN_CHARS).match(EQUALS_SPAN)?.[0]
   return raw?.slice(2, -2).includes("=") ? raw : undefined
 }
 
@@ -140,9 +141,15 @@ export const OpaqueInline = Node.create({
     return [{ tag: `span[data-type="${OPAQUE_INLINE_NAME}"]` }]
   },
 
-  renderHTML({ HTMLAttributes }) {
-    return ["span", mergeAttributes(HTMLAttributes, { "data-type": OPAQUE_INLINE_NAME })]
+  renderHTML({ node, HTMLAttributes }) {
+    return [
+      "span",
+      mergeAttributes(HTMLAttributes, { "data-type": OPAQUE_INLINE_NAME }),
+      (node.attrs.raw ?? "") as string,
+    ]
   },
+
+  renderText: ({ node }) => (node.attrs.raw ?? "") as string,
 
   addNodeView() {
     return ReactNodeViewRenderer(OpaqueInlineView, { as: "span" })
@@ -168,11 +175,17 @@ export const OpaqueInline = Node.create({
 export function keepMarkedOpaqueWhole(mark: Mark): Mark {
   return mark.extend({
     parseMarkdown(token, helpers) {
-      const content = helpers.parseInline(token.tokens ?? [])
+      const tokens = token.tokens ?? []
+      const content = helpers.parseInline(tokens)
       if (content.some((node) => node.type === OPAQUE_INLINE_NAME)) {
         return helpers.createNode(OPAQUE_INLINE_NAME, { raw: token.raw })
       }
-      return this.parent?.(token, helpers) ?? []
+      // The parent gets the children parsed above, so nested marks parse once.
+      const parsed = {
+        ...helpers,
+        parseInline: (t: MarkdownToken[]) => (t === tokens ? content : helpers.parseInline(t)),
+      }
+      return this.parent?.(token, parsed) ?? []
     },
   })
 }

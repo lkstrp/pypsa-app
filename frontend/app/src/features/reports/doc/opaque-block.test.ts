@@ -59,6 +59,15 @@ describe("opaque block", () => {
     editor.destroy()
   })
 
+  it("does not claim a $$ block whose body opens with a blank line", () => {
+    const md = "$$\n\n# Heading\n$$"
+    const editor = newReportEditor({ content: md, editable: true })
+    const types = editor.getJSON().content?.map((n) => n.type)
+    editor.destroy()
+    expect(types).not.toContain(OPAQUE_NAME)
+    expect(types).toContain("heading")
+  })
+
   it("does not run a $$ block across a blank line to a later $$", () => {
     const md = "$$\nx_i\n\nSome text.\n\n$$\ny\n$$"
     const editor = newReportEditor({ content: md, editable: true })

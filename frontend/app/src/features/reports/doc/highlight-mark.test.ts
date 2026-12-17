@@ -112,3 +112,22 @@ describe("== in typed text", () => {
     expect(saveText("a == b == c")).toBe("a == b == c")
   })
 })
+
+describe("== inside a highlight the editor applied", () => {
+  it.each(["a==b", "a = b", "=a=", "x===y"])("reloads a highlight over %s whole", (text) => {
+    const editor = newReportEditor({ content: "", editable: true })
+    editor.commands.setContent({
+      type: "doc",
+      content: [
+        { type: "paragraph", content: [{ type: "text", text, marks: [{ type: "highlight" }] }] },
+      ],
+    })
+    const md = editorMarkdown(editor)
+    editor.destroy()
+    const reloaded = newReportEditor({ content: md, editable: true })
+    const nodes = reloaded.getJSON().content?.[0].content ?? []
+    reloaded.destroy()
+    expect(nodes).toEqual([{ type: "text", text, marks: [{ type: "highlight" }] }])
+    expect(roundtrip(md)).toBe(md)
+  })
+})
