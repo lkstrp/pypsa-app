@@ -1,5 +1,6 @@
 import { create } from "zustand"
 import { setViewUsageAction } from "@/lib/api/queries"
+import type { FeedbackAssistantContext, FeedbackReport } from "@/lib/api/types"
 import type { SettingsSectionId } from "@/lib/settings-sections"
 import type { TabDescriptor } from "@/workspace"
 
@@ -47,9 +48,18 @@ export type DialogRequest =
    */
   | { kind: "edit-project"; projectId: string; tab?: "general" | "members" }
   | { kind: "delete-project"; projectId: string }
-  | { kind: "feedback" }
+  | { kind: "feedback"; prefill?: FeedbackPrefill }
   /** Omitted, `section` reopens the last one used this session, General at first. */
   | { kind: "settings"; section?: SettingsSectionId }
+
+/** A drafted report the feedback dialog opens with; `draftId` keys the card's sent state. */
+export interface FeedbackPrefill {
+  draftId: string
+  kind: FeedbackReport["kind"]
+  comment: string
+  origin: "assistant"
+  assistant: FeedbackAssistantContext
+}
 
 /** What a hosted dialog receives from `AppDialogs`: its request and the close handler. */
 export type DialogProps<K extends DialogRequest["kind"]> = {

@@ -144,11 +144,18 @@ export function InboxPage() {
                   className="cursor-pointer"
                   onClick={() => navigate(`/inbox/${encodeURIComponent(report.id)}`)}
                 >
-                  <TableCell>{!report.seen && <Badge>new</Badge>}</TableCell>
+                  <TableCell>
+                    {!report.seen && <Badge>new</Badge>}
+                  </TableCell>
                   <TableCell>
                     <Badge variant="outline">{report.kind}</Badge>
                   </TableCell>
-                  <TableCell className="font-mono text-xs">{report.service_name}</TableCell>
+                  <TableCell>
+                    <span className="flex items-center gap-1">
+                      <span className="font-mono text-xs">{report.service_name}</span>
+                      {report.origin === "assistant" && <Badge variant="outline">assistant</Badge>}
+                    </span>
+                  </TableCell>
                   <TableCell>
                     <Badge variant={report.trusted ? "secondary" : "outline"}>
                       {report.trusted ? "trusted" : "untrusted"}

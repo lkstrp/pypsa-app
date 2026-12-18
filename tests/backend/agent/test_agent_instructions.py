@@ -55,6 +55,7 @@ def maximal_deps(**fields: object) -> TurnDeps:
         "policy": fixture_policy(),
         "local_mode": True,
         "skills": {"study"},
+        "feedback_enabled": True,
         "backends": [
             BackendInfo(name="local", type="local", default=True),
             BackendInfo(name="zecm", type="slurm-ssh", default=False),
@@ -127,6 +128,7 @@ _FAMILY_DEPS = {
     "policy": lambda: bare_deps(policy=fixture_policy()),
     "study": lambda: bare_deps(skills={"study"}),
     "backends": lambda: bare_deps(local_mode=True),
+    "feedback": lambda: bare_deps(feedback_enabled=True),
     "stage": lambda: bare_deps(
         stage=StagePane(type="pane", tabs=[{"kind": "map", "id": "m"}], active=0),
         view_line="The user's stage has 1 pane.",

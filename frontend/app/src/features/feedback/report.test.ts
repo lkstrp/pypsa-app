@@ -37,10 +37,32 @@ const base = {
   images: [image],
 }
 
+const assistant = {
+  message_id: "11111111-2222-4333-8444-555555555555",
+  tool_calls: [{ name: "run", args: "{}", error: "boom" }],
+}
+
 describe("buildReport", () => {
+  it("stamps the assistant origin and context from a draft", () => {
+    const report = buildReport({ ...base, draft: { origin: "assistant", assistant } })
+    expect(report.origin).toBe("assistant")
+    expect(report.diagnostics?.assistant).toEqual(assistant)
+  })
+
+  it("leaves the assistant context out with diagnostics off but keeps the origin", () => {
+    const report = buildReport({
+      ...base,
+      diagnostics: false,
+      draft: { origin: "assistant", assistant },
+    })
+    expect(report.origin).toBe("assistant")
+    expect(report.diagnostics).not.toHaveProperty("assistant")
+  })
+
   it("trims, keeps context and evidence, and drops the thumbnail", () => {
     expect(buildReport(base)).toEqual({
       kind: "bug",
+      origin: "dialog",
       comment: "hello",
       contact: "me@example.org",
       context: { route: "/p", user_agent: "UA", session_id: "s1" },

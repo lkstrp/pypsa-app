@@ -74,6 +74,21 @@ class ClientEnvironment(BaseModel):
     )
 
 
+class AssistantToolCall(BaseModel):
+    """One assistant tool call; `args` and `error` are serialized JSON or text."""
+
+    name: str
+    args: str
+    error: str | None = None
+
+
+class AssistantContext(BaseModel):
+    """The assistant message a report was drafted from and its tool calls."""
+
+    message_id: UUID
+    tool_calls: list[AssistantToolCall] = Field(default_factory=list)
+
+
 class FeedbackDiagnostics(BaseModel):
     client_errors: list[ClientError] = Field(default_factory=list, max_length=50)
     client_warnings: Annotated[
@@ -82,6 +97,7 @@ class FeedbackDiagnostics(BaseModel):
     environment: ClientEnvironment | None = None
     api_failures: list[ApiFailure] = Field(default_factory=list, max_length=50)
     snapshot: dict[str, Any] | None = None
+    assistant: AssistantContext | None = None
 
 
 class FeedbackImage(BaseModel):
@@ -98,6 +114,7 @@ class FeedbackIn(BaseModel):
     kind: Literal["bug", "idea", "other"]
     comment: str = Field(min_length=1, max_length=4000)
     contact: str | None = Field(default=None, max_length=128)
+    origin: Literal["dialog", "assistant"] | None = None
     context: FeedbackContext
     diagnostics: FeedbackDiagnostics = Field(default_factory=FeedbackDiagnostics)
     images: list[FeedbackImage] = Field(default_factory=list, max_length=3)

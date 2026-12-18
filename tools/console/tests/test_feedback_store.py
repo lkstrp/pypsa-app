@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
 import pytest
@@ -25,10 +25,12 @@ def _report(
     service: str = "svc",
     session_id: str | None = None,
     images: int = 0,
+    extra: dict[str, Any] | None = None,
     reporter: str | None = None,
 ) -> FeedbackIn:
     return FeedbackIn.model_validate(
         {
+            **(extra or {}),
             "kind": kind,
             "comment": "it broke",
             "context": {
@@ -202,3 +204,43 @@ def test_unseen_count_ignores_seen_reports(store: FeedbackStore) -> None:
 
 def test_image_url_quotes_the_id() -> None:
     assert _image_url("a/b c", 2) == "/api/inbox/a%2Fb%20c/images/2"
+
+
+ASSISTANT = {
+    "message_id": "6f0c1c2e-8a43-4f0e-9d53-0a1b2c3d4e5f",
+    "tool_calls": [
+        {"name": "run_query", "args": '{"q": 1}', "error": None},
+        {"name": "open_map", "args": "{}", "error": "boom"},
+    ],
+}
+
+
+def test_origin_and_assistant_context_persist_in_list_and_detail(
+    store: FeedbackStore,
+) -> None:
+    report = _report(
+        extra={"origin": "assistant", "diagnostics": {"assistant": ASSISTANT}}
+    )
+    new_id = store.add(report, trusted=True, decoded_images=[])
+
+    detail = store.get(new_id)
+    [listed] = store.list()
+
+    assert detail is not None
+    assert detail.origin == "assistant"
+    assert listed.origin == "assistant"
+    assert detail.diagnostics.assistant is not None
+    assert str(detail.diagnostics.assistant.message_id) == ASSISTANT["message_id"]
+    assert [c.model_dump() for c in detail.diagnostics.assistant.tool_calls] == (
+        ASSISTANT["tool_calls"]
+    )
+
+
+def test_a_report_without_origin_or_assistant_still_works(store: FeedbackStore) -> None:
+    new_id = store.add(_report(), trusted=True, decoded_images=[])
+
+    detail = store.get(new_id)
+
+    assert detail is not None
+    assert detail.origin is None
+    assert detail.diagnostics.assistant is None

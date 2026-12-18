@@ -2499,7 +2499,7 @@ export interface components {
          */
         AgentMessageParts: {
             /** Parts */
-            parts?: (components["schemas"]["TextPart"] | components["schemas"]["ToolCallPart"] | components["schemas"]["RunRefPart"] | components["schemas"]["CloneRefPart"] | components["schemas"]["ChangeCardPart"] | components["schemas"]["ChartPart"] | components["schemas"]["ReportRefPart"] | components["schemas"]["ChartRefPart"] | components["schemas"]["CompactionPart"] | components["schemas"]["LayoutPart"] | components["schemas"]["AskPart"] | components["schemas"]["AnswerPart"])[];
+            parts?: (components["schemas"]["TextPart"] | components["schemas"]["ToolCallPart"] | components["schemas"]["RunRefPart"] | components["schemas"]["CloneRefPart"] | components["schemas"]["ChangeCardPart"] | components["schemas"]["ChartPart"] | components["schemas"]["ReportRefPart"] | components["schemas"]["ChartRefPart"] | components["schemas"]["CompactionPart"] | components["schemas"]["LayoutPart"] | components["schemas"]["AskPart"] | components["schemas"]["AnswerPart"] | components["schemas"]["FeedbackDraftPart"])[];
             /**
              * Version
              * @default 1
@@ -3910,10 +3910,24 @@ export interface components {
         };
         /** @enum {string} */
         FailureKind: "budget" | "provider" | "timeout" | "refused" | "workdir";
+        /**
+         * FeedbackAssistantContext
+         * @description The assistant message a report was drafted from and the tool calls behind it.
+         */
+        FeedbackAssistantContext: {
+            /**
+             * Message Id
+             * Format: uuid
+             */
+            message_id: string;
+            /** Tool Calls */
+            tool_calls: components["schemas"]["FeedbackToolCall"][];
+        };
         /** FeedbackDiagnostics */
         FeedbackDiagnostics: {
             /** Api Failures */
             api_failures?: components["schemas"]["ApiFailure"][];
+            assistant?: components["schemas"]["FeedbackAssistantContext"] | null;
             /** Client Errors */
             client_errors?: components["schemas"]["ClientError"][];
             /** Client Warnings */
@@ -3923,6 +3937,29 @@ export interface components {
             snapshot?: {
                 [key: string]: unknown;
             } | null;
+        };
+        /**
+         * FeedbackDraftPart
+         * @description A report the assistant drafted. Only the user's click sends it.
+         *
+         *     `id` is the card's identity, since parts carry none of their own.
+         */
+        FeedbackDraftPart: {
+            /** Comment */
+            comment: string;
+            context: components["schemas"]["FeedbackAssistantContext"];
+            /** Id */
+            id: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "bug" | "idea" | "other";
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "feedback-draft";
         };
         /** FeedbackEnvironment */
         FeedbackEnvironment: {
@@ -3998,6 +4035,8 @@ export interface components {
              * @enum {string}
              */
             kind: "bug" | "idea" | "other";
+            /** Origin */
+            origin?: ("dialog" | "assistant") | null;
         };
         /**
          * FeedbackReportContext
@@ -4010,6 +4049,18 @@ export interface components {
             session_id?: string | null;
             /** User Agent */
             user_agent: string;
+        };
+        /**
+         * FeedbackToolCall
+         * @description One assistant tool call; `args` and `error` are serialized JSON or text.
+         */
+        FeedbackToolCall: {
+            /** Args */
+            args: string;
+            /** Error */
+            error?: string | null;
+            /** Name */
+            name: string;
         };
         /** FeedbackViewport */
         FeedbackViewport: {
@@ -5460,7 +5511,7 @@ export interface components {
              */
             message_id: string;
             /** Part */
-            part: components["schemas"]["TextPart"] | components["schemas"]["ToolCallPart"] | components["schemas"]["RunRefPart"] | components["schemas"]["CloneRefPart"] | components["schemas"]["ChangeCardPart"] | components["schemas"]["ChartPart"] | components["schemas"]["ReportRefPart"] | components["schemas"]["ChartRefPart"] | components["schemas"]["CompactionPart"] | components["schemas"]["LayoutPart"] | components["schemas"]["AskPart"] | components["schemas"]["AnswerPart"];
+            part: components["schemas"]["TextPart"] | components["schemas"]["ToolCallPart"] | components["schemas"]["RunRefPart"] | components["schemas"]["CloneRefPart"] | components["schemas"]["ChangeCardPart"] | components["schemas"]["ChartPart"] | components["schemas"]["ReportRefPart"] | components["schemas"]["ChartRefPart"] | components["schemas"]["CompactionPart"] | components["schemas"]["LayoutPart"] | components["schemas"]["AskPart"] | components["schemas"]["AnswerPart"] | components["schemas"]["FeedbackDraftPart"];
         };
         /**
          * PasswordChangeRequest

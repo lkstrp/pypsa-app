@@ -87,9 +87,11 @@ CREATE TABLE branch_trees (
   tree TEXT NOT NULL, PRIMARY KEY (batch, case_name, trial_index));
 """
 
+_SCHEMA_2 = "ALTER TABLE feedback ADD COLUMN origin TEXT;"
+
 type Migration = tuple[int, str]
 
-MIGRATIONS: list[Migration] = [(1, _SCHEMA_1)]
+MIGRATIONS: list[Migration] = [(1, _SCHEMA_1), (2, _SCHEMA_2)]
 
 
 class StoreError(Exception):

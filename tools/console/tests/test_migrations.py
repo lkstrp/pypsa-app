@@ -109,6 +109,33 @@ def test_migrate_twice_changes_nothing(conn: sqlite3.Connection) -> None:
     assert conn.execute("SELECT * FROM schema_migrations").fetchall() == first
 
 
+def test_migration_2_adds_feedback_origin_to_a_v1_store(
+    conn: sqlite3.Connection,
+) -> None:
+    import console.store.migrations as m
+
+    v1 = [x for x in MIGRATIONS if x[0] == 1]
+    original = m.MIGRATIONS
+    m.MIGRATIONS = v1
+    try:
+        migrate(conn)
+    finally:
+        m.MIGRATIONS = original
+    conn.execute(
+        "INSERT INTO feedback (id, received_at, service_name, trusted, kind, comment, "
+        "context, diagnostics, images) "
+        "VALUES ('a', 't', 's', 1, 'bug', 'c', '{}', '{}', '[]')"
+    )
+    conn.commit()
+
+    migrate(conn)
+
+    assert conn.execute("SELECT origin FROM feedback").fetchall() == [(None,)]
+    assert [r[0] for r in conn.execute("SELECT version FROM schema_migrations")] == [
+        v for v, _ in MIGRATIONS
+    ]
+
+
 def test_feedback_status_defaults_to_untriaged_and_rejects_unknown_values(
     conn: sqlite3.Connection,
 ) -> None:

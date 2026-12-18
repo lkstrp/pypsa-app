@@ -38,6 +38,7 @@ class FeedbackRow(BaseModel):
     session_id: str | None = None
     image_count: int = 0
     seen: bool = False
+    origin: Literal["dialog", "assistant"] | None = None
     reporter: str | None = None
     status: Literal["untriaged", "filed", "dismissed"] = "untriaged"
     issue: int | None = None
@@ -73,6 +74,7 @@ def _summary(raw: sqlite3.Row) -> dict[str, Any]:
         "session_id": raw["session_id"],
         "image_count": len(json.loads(raw["images"])),
         "seen": bool(raw["seen"]),
+        "origin": raw["origin"],
         "reporter": raw["reporter"],
         "status": raw["status"],
         "issue": raw["issue"],
@@ -122,7 +124,8 @@ class FeedbackStore:
                 self._conn.execute(
                     "INSERT INTO feedback (id, received_at, service_name, trusted, "
                     "kind, comment, contact, context, diagnostics, session_id, "
-                    "images, reporter) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    "images, origin, reporter) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     (
                         feedback_id,
                         datetime.now(UTC).isoformat(),
@@ -137,6 +140,7 @@ class FeedbackStore:
                         if report.context.session_id is None
                         else str(report.context.session_id),
                         json.dumps(names),
+                        report.origin,
                         report.context.reporter,
                     ),
                 )

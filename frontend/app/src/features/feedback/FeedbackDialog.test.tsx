@@ -3,7 +3,7 @@
  * switch gating what leaves, the local-only transcript snapshot, and a failed
  * send keeping the draft.
  */
-import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react"
+import { cleanup, fireEvent, renderHook, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { agentKeys } from "@/lib/api/queries"
@@ -31,7 +31,9 @@ import {
   toasts,
   type FetchStub,
 } from "@/test/query-harness"
+import type { FeedbackPrefill } from "@/lib/stores/dialogs"
 import { FeedbackDialog } from "./FeedbackDialog"
+import { useDraftSent } from "./sent-drafts"
 import { capturePage } from "./capture"
 
 vi.mock("./capture", async (orig) => ({
@@ -75,22 +77,26 @@ function renderDialog(
   path = "/projects/p1/networks/n1",
   onOpenChange: (open: boolean) => void = () => {},
   me?: { email?: string | null } | null,
+  prefill?: FeedbackPrefill,
 ) {
   // Most sinks answer 204 with no body.
   http.route("/api/v1/feedback", null, 204)
-  return renderApp(<FeedbackDialog request={{ kind: "feedback" }} onOpenChange={onOpenChange} />, {
-    stub: http,
-    route: path,
-    auth: {
-      ...(me === undefined ? {} : { me: me && { ...ME, ...me } }),
-      version: {
-        version: "2026.9.0",
-        pypsa_version: "0.35",
-        mode,
-        feedback_enabled: true,
+  return renderApp(
+    <FeedbackDialog request={{ kind: "feedback", prefill }} onOpenChange={onOpenChange} />,
+    {
+      stub: http,
+      route: path,
+      auth: {
+        ...(me === undefined ? {} : { me: me && { ...ME, ...me } }),
+        version: {
+          version: "2026.9.0",
+          pypsa_version: "0.35",
+          mode,
+          feedback_enabled: true,
+        },
       },
     },
-  })
+  )
 }
 
 const VIEW: AgentSessionView = {
@@ -263,6 +269,74 @@ describe("FeedbackDialog", { timeout: 15_000 }, () => {
         route: "/projects/p1/networks/n1",
         user_agent: expect.any(String),
       },
+    })
+  })
+
+  it("an unprefilled open sends origin dialog and no assistant block", async () => {
+    const user = userEvent.setup()
+    renderDialog()
+    await comment(user, "plain")
+    await user.click(screen.getByRole("button", { name: "Send feedback" }))
+    const body = await postedBody()
+    expect(body.origin).toBe("dialog")
+    expect(body.diagnostics).not.toHaveProperty("assistant")
+  })
+
+  describe("prefilled from an assistant draft", () => {
+    const PREFILL: FeedbackPrefill = {
+      draftId: "draft-1",
+      kind: "idea",
+      comment: "Drafted comment",
+      origin: "assistant",
+      assistant: {
+        message_id: "99999999-2222-4333-8444-555555555555",
+        tool_calls: [
+          { name: "run_model", args: '{"config": "base.yaml"}', error: "solver exploded" },
+        ],
+      },
+    }
+
+    it("starts from the draft, sends origin and context, and marks the draft sent", async () => {
+      localStorage.removeItem("pypsa-feedback-draft-sent:draft-1")
+      const user = userEvent.setup()
+      renderDialog("server", undefined, undefined, undefined, PREFILL)
+      expect(await screen.findByLabelText(/What would help/, {}, SLOW_FIND)).toHaveValue(
+        "Drafted comment",
+      )
+      expect(screen.getByRole("button", { name: "Idea" })).toHaveAttribute("aria-pressed", "true")
+      const sent = renderHook(() => useDraftSent("draft-1"))
+      expect(sent.result.current).toBe(false)
+
+      await user.click(screen.getByRole("button", { name: "Send feedback" }))
+      const body = await postedBody()
+      expect(body).toMatchObject({
+        kind: "idea",
+        comment: "Drafted comment",
+        origin: "assistant",
+        diagnostics: { assistant: PREFILL.assistant },
+      })
+      await waitFor(() => expect(sent.result.current).toBe(true))
+    })
+
+    it("What's sent shows Origin, Turn and Tool calls with the error", async () => {
+      const user = userEvent.setup()
+      renderDialog("server", undefined, undefined, undefined, PREFILL)
+      await openWhatsSent(user)
+      expect(screen.getByText("Origin")).toBeInTheDocument()
+      expect(screen.getByText(PREFILL.assistant.message_id)).toBeInTheDocument()
+      expect(screen.getByText("run_model")).toBeInTheDocument()
+      expect(screen.getByText('{"config": "base.yaml"}')).toBeInTheDocument()
+      expect(screen.getByText("solver exploded")).toBeInTheDocument()
+    })
+
+    it("What's sent shows Origin with diagnostics off", async () => {
+      const user = userEvent.setup()
+      renderDialog("server", undefined, undefined, undefined, PREFILL)
+      await screen.findByLabelText(/What would help/, {}, SLOW_FIND)
+      await user.click(screen.getByRole("switch", { name: /Include diagnostics/ }))
+      await openWhatsSent(user)
+      expect(screen.getByText("Origin")).toBeInTheDocument()
+      expect(screen.queryByText("run_model")).not.toBeInTheDocument()
     })
   })
 

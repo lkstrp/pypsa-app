@@ -482,3 +482,77 @@ def test_a_map_without_a_camera_is_forwarded(
     forwarded = stub_sink.requests[0].body["diagnostics"]["environment"]["map"]
     assert forwarded["center"] is None
     assert forwarded["zoom"] is None
+
+
+def _assistant_report(**assistant: object) -> dict[str, object]:
+    block = {
+        "message_id": "7a1c1c3e-6c0a-4a43-9d3e-0d7d3e0f9a22",
+        "tool_calls": [
+            {"name": "show_on_stage", "args": '{"a": 1}', "error": None},
+            {"name": "query", "args": "{}", "error": "boom"},
+        ],
+        **assistant,
+    }
+    diagnostics = {**REPORT["diagnostics"], "assistant": block}
+    return {**REPORT, "origin": "assistant", "diagnostics": diagnostics}
+
+
+def test_an_assistant_report_reaches_the_sink_unchanged(
+    client: TestClient,
+    stub_sink: StubSink,
+) -> None:
+    report = _assistant_report()
+
+    assert client.post(PATH, json=report).status_code == 201
+
+    body = stub_sink.requests[0].body
+    assert body["origin"] == "assistant"
+    assert body["diagnostics"]["assistant"] == report["diagnostics"]["assistant"]
+
+
+def test_a_report_without_origin_forwards_null(
+    client: TestClient,
+    stub_sink: StubSink,
+) -> None:
+    client.post(PATH, json=REPORT)
+
+    body = stub_sink.requests[0].body
+    assert body["origin"] is None
+    assert body["diagnostics"]["assistant"] is None
+
+
+def test_oversized_tool_text_is_cut_not_refused(
+    client: TestClient,
+    stub_sink: StubSink,
+) -> None:
+    call = {"name": "q", "args": "a" * 5000, "error": "e" * 5000}
+    report = _assistant_report(tool_calls=[call])
+
+    assert client.post(PATH, json=report).status_code == 201
+
+    (sent,) = stub_sink.requests[0].body["diagnostics"]["assistant"]["tool_calls"]
+    assert sent["args"] == "a" * 2000
+    assert sent["error"] == "e" * 2000
+
+
+def test_eleven_tool_calls_are_422(client: TestClient) -> None:
+    call = {"name": "q", "args": "{}", "error": None}
+
+    response = client.post(PATH, json=_assistant_report(tool_calls=[call] * 11))
+
+    assert response.status_code == 422
+
+
+def test_an_unknown_key_in_the_assistant_block_is_422(client: TestClient) -> None:
+    assert client.post(PATH, json=_assistant_report(extra=1)).status_code == 422
+
+
+def test_server_mode_hashes_and_drops_the_snapshot_for_an_assistant_report(
+    client: TestClient,
+    stub_sink: StubSink,
+) -> None:
+    client.post(PATH, json=_assistant_report())
+
+    body = stub_sink.requests[0].body
+    assert re.fullmatch(r"[0-9a-f]{32}", body["context"]["user_hash"])
+    assert body["diagnostics"]["snapshot"] is None

@@ -95,6 +95,7 @@ def make_turn(**fields: Any) -> TurnInput:
         "policy": None,
         "backends": [],
         "local_mode": False,
+        "feedback_enabled": False,
         "timeout": 300.0,
         "title": None,
         "parts": (),

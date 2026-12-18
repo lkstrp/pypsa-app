@@ -83,7 +83,7 @@ export interface paths {
         };
         /**
          * Batch Digest
-         * @description The batch's markdown digest, built from its stored rows.
+         * @description Return the batch's markdown digest, built from its stored rows.
          */
         get: operations["batch_digest_api_batches__batch__digest_get"];
         put?: never;
@@ -691,6 +691,31 @@ export interface components {
             snapshots: components["schemas"]["StudySnapshot"][];
         };
         /**
+         * AssistantContext
+         * @description The assistant message a report was drafted from and its tool calls.
+         */
+        AssistantContext: {
+            /**
+             * Message Id
+             * Format: uuid
+             */
+            message_id: string;
+            /** Tool Calls */
+            tool_calls?: components["schemas"]["AssistantToolCall"][];
+        };
+        /**
+         * AssistantToolCall
+         * @description One assistant tool call; `args` and `error` are serialized JSON or text.
+         */
+        AssistantToolCall: {
+            /** Name */
+            name: string;
+            /** Args */
+            args: string;
+            /** Error */
+            error?: string | null;
+        };
+        /**
          * BatchBranches
          * @description The branch tree of one persona's trial in a batch.
          */
@@ -1080,7 +1105,9 @@ export interface components {
         };
         /**
          * Connections
-         * @description `app_version` and `admin` are None when the app could not answer, with
+         * @description Reachability of the app and its sources.
+         *
+         *     `app_version` and `admin` are None when the app could not answer, with
          *     the reason in `app_error`.
          */
         Connections: {
@@ -1144,8 +1171,10 @@ export interface components {
         };
         /**
          * ExpectationResult
-         * @description One graded expectation. `name` is stable (`stage`, `report`, `charts`,
-         *     `max_charts`, `bundle_verdict`, `run_submitted`, `hidden_asked`, `must_not`).
+         * @description One graded expectation.
+         *
+         *     `name` is stable (`stage`, `report`, `charts`, `max_charts`,
+         *     `bundle_verdict`, `run_submitted`, `hidden_asked`, `must_not`).
          */
         ExpectationResult: {
             /** Name */
@@ -1232,6 +1261,8 @@ export interface components {
              * @default false
              */
             seen: boolean;
+            /** Origin */
+            origin?: ("dialog" | "assistant") | null;
             /** Reporter */
             reporter?: string | null;
             /**
@@ -1267,6 +1298,7 @@ export interface components {
             snapshot?: {
                 [key: string]: unknown;
             } | null;
+            assistant?: components["schemas"]["AssistantContext"] | null;
         };
         /**
          * FeedbackRow
@@ -1302,6 +1334,8 @@ export interface components {
              * @default false
              */
             seen: boolean;
+            /** Origin */
+            origin?: ("dialog" | "assistant") | null;
             /** Reporter */
             reporter?: string | null;
             /**
@@ -1736,8 +1770,9 @@ export interface components {
         };
         /**
          * SettingsOut
-         * @description `Settings` as the console reads it, with the roles each priced model plays
-         *     and the last A/A result.
+         * @description `Settings` as the console reads it.
+         *
+         *     Adds the roles each priced model plays and the last A/A result.
          */
         SettingsOut: {
             /** K */
@@ -2198,6 +2233,11 @@ export interface components {
              * @default null
              */
             contact: string | null;
+            /**
+             * Origin
+             * @default null
+             */
+            origin: ("dialog" | "assistant") | null;
             context: components["schemas"]["FeedbackContext"];
             diagnostics?: components["schemas"]["FeedbackDiagnostics"];
             /** Images */
