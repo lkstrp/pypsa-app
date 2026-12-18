@@ -9,7 +9,7 @@ VERIFICATION_TTL = timedelta(hours=24)
 
 
 def digest(token: str) -> str:
-    """The sha256 hex of a token, the only form stored."""
+    """Return the sha256 hex of a token, the only form stored."""
     return hashlib.sha256(token.encode()).hexdigest()
 
 

@@ -26,13 +26,13 @@ def _back_off(email_id: uuid.UUID) -> None:
 
 
 async def run_email(job: JobRef, signals: JobSignals) -> None:
-    """The in-loop runner of a claimed ``email`` job."""
+    """Deliver the email of a claimed ``email`` job, in-loop."""
     del signals
     if await asyncio.to_thread(deliver_email, job.ref_id):
         await asyncio.to_thread(_back_off, job.ref_id)
 
 
 def entry(runtime: Runtime) -> InLoopRunner:
-    """The `email` runner."""
+    """Return the `email` runner."""
     del runtime
     return run_email

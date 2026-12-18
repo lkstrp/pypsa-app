@@ -85,7 +85,7 @@ def queue_verification(db: Session, pending_id: uuid.UUID) -> None:
 
 
 def admin_addresses(db: Session) -> list[str]:
-    """The email address of every admin that has one."""
+    """Return the email address of every admin that has one."""
     return [
         e
         for e in db.scalars(
@@ -157,7 +157,7 @@ def _admin_notice(db: Session, user: User, to: str | None) -> _Prepared:
 
 
 def _recipients_and_mail(db: Session, row: Email) -> _Prepared:
-    """What to send and to whom, or the reason there is nothing to send."""
+    """Return what to send and to whom, or the reason there is nothing to send."""
     if row.template is EmailTemplate.SIGNUP_ATTEMPT:
         if row.recipient is None:
             return "no recipient"
