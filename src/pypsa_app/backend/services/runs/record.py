@@ -136,6 +136,7 @@ class _EventProjector:
     def __init__(self, db: Session, run: Run) -> None:
         self._db = db
         self._run = run
+        self._kind = run.backend.type if run.backend is not None else None
         self._rows: dict[int, RunJob] = {
             job.snakemake_job_id: job
             for job in db.scalars(select(RunJob).where(RunJob.run_id == run.id))
@@ -263,6 +264,7 @@ class _EventProjector:
                 traceback=None,
                 tails=[],
                 verdict=None,
+                kind=self._kind,
             ),
         )
         paths = list(dict.fromkeys(event.log))
@@ -315,6 +317,7 @@ class _EventProjector:
                 traceback=event.traceback,
                 tails=[section.tail for section in event.sections],
                 verdict=verdict,
+                kind=self._kind,
             ),
         )
         self._failed.pop(row.snakemake_job_id, None)

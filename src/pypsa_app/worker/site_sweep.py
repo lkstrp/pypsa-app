@@ -7,12 +7,11 @@ workdir: the hub's workdirs are the user's project trees.
 
 from __future__ import annotations
 
-import asyncio
 import logging
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import select
 
@@ -21,17 +20,13 @@ from pypsa_app.backend.models import (
     OPEN_STATUSES,
     AgentMessage,
     AgentSession,
-    BackendType,
     ComputeBackendRow,
     Project,
     Run,
     StorePublishRequest,
 )
-from pypsa_app.backend.services.runs.backends_file import (
-    SlurmSshBackendSpec,
-    load_backends_file,
-)
-from pypsa_app.backend.services.runs.compute import slurm_transport
+from pypsa_app.backend.services.runs.backends_file import load_backends_file
+from pypsa_app.backend.services.runs.compute.kinds.registry import kind_for
 from pypsa_app.backend.services.runs.status import TERMINAL_STATUSES
 from pypsa_app.backend.settings import current
 from pypsa_app.backend.workdir.paths import (
@@ -57,18 +52,12 @@ from runner.sitetier import tier_root
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from pypsa_app.backend.services.runs.compute import SlurmSshTransport
-
-    TransportFor = Callable[[SlurmSshBackendSpec], SlurmSshTransport]
+    from pypsa_app.backend.services.runs.compute.kinds.base import BackendKind
 
 logger = logging.getLogger(__name__)
 
 # A run whose work is not settled or whose snapshot is not yet published.
 LIVE_RUN = Run.status.not_in(TERMINAL_STATUSES) | Run.published.is_(False)
-
-# Seconds one backend's z3 sweep may run over ssh.
-Z3_SWEEP_BUDGET = 300.0
-MIB = 1024 * 1024
 
 
 @dataclass(frozen=True)
@@ -179,62 +168,48 @@ def _live_workdirs(backend_id: object) -> list[Path]:
         return [project_dir(p) for p in projects]
 
 
-def _z3_backends() -> list[tuple[object, SlurmSshBackendSpec]]:
-    """Each active slurm-ssh backend row with its spec from the backends file."""
-    specs = {
-        s.name: s
-        for s in load_backends_file(current().backends_file_path)
-        if isinstance(s, SlurmSshBackendSpec)
-    }
+def _remote_cache_backends() -> list[tuple[object, BackendKind, Any]]:
+    """Each active row whose kind has a remote cache, with its kind and file spec.
+
+    A row of an unknown kind or without a spec is skipped.
+    """
+    specs = {s.name: s for s in load_backends_file(current().backends_file_path)}
+    selected: list[tuple[object, BackendKind, Any]] = []
     with new_session() as db:
         rows = db.scalars(
-            select(ComputeBackendRow).where(
-                ComputeBackendRow.type == BackendType.SLURM_SSH,
-                ComputeBackendRow.is_active.is_(True),
-            )
+            select(ComputeBackendRow).where(ComputeBackendRow.is_active.is_(True))
         )
-        return [(r.id, specs[r.name]) for r in rows if r.name in specs]
+        for row in rows:
+            kind = kind_for(row.type)
+            if kind is None:
+                logger.warning(
+                    "Site sweep: backend %s has unknown kind %s", row.name, row.type
+                )
+                continue
+            spec = specs.get(row.name)
+            if kind.caps.remote_cache and isinstance(spec, kind.spec):
+                selected.append((row.id, kind, spec))
+    return selected
 
 
-async def _sweep_z3(
-    transport: SlurmSshTransport,
-    spec: SlurmSshBackendSpec,
-    workdirs: list[Path],
-    plan: SitePlan,
-    now: int | None = None,
-) -> tuple[int, str | None]:
-    """One backend's sweep: items deleted and the reason it did not run, if any."""
-    mirrors = [await transport.mirror(str(w)) for w in workdirs]
-    cap = spec.cache_cap_mib * MIB if spec.cache_cap_mib else None
-    keep = None if plan.env_keep is None else sorted(plan.env_keep)
-    report = await transport.sweep(
-        mirrors, keep, Z3_SWEEP_BUDGET, cap_bytes=cap, idle_days=spec.idle_days, now=now
-    )
-    return report.objects + report.mirrors + report.envs, report.skip_reason
+def _sweep_backends(plan: SitePlan, clock: Callable[[], float] = time.time) -> int:
+    """Sweep each active remote-cache backend, a failure logged per backend.
 
+    Every backend protects the live workdirs of all remote-cache backends, as two of
+    them on one cluster share a cache. The clock is read before the live workdirs, so
+    a run that links a blob after that read stamps later than the sweep's start.
 
-def _sweep_backends(
-    plan: SitePlan, transport_for: TransportFor, clock: Callable[[], float] = time.time
-) -> int:
-    """Sweep each active slurm-ssh backend's login node, a failure logged per backend.
-
-    Every backend protects the live workdirs of all slurm-ssh backends, as two of them
-    on one cluster share a cache. The clock is read before the live workdirs, so a run
-    that links a blob after that read stamps later than the sweep's start.
-
-    Returns the number of objects, mirrors and envs deleted.
+    Returns the number of items deleted.
     """
     total = 0
-    backends = _z3_backends()
-    for _backend_id, spec in backends:
+    backends = _remote_cache_backends()
+    for _backend_id, kind, spec in backends:
         try:
             now = int(clock())
             live: dict[Path, None] = {}
-            for other_id, _other in backends:
+            for other_id, _other_kind, _other in backends:
                 live.update(dict.fromkeys(_live_workdirs(other_id)))
-            deleted, skipped = asyncio.run(
-                _sweep_z3(transport_for(spec), spec, list(live), plan, now)
-            )
+            deleted, skipped = kind.sweep(spec, list(live), plan, now)
         except Exception:
             logger.warning("Site sweep: backend %s failed", spec.name, exc_info=True)
             continue
@@ -255,14 +230,12 @@ def mark_hub_dirs() -> None:
     mark_hub_owned(store_dir())
 
 
-def site_sweep(
-    now: float | None = None, transport_for: TransportFor = slurm_transport
-) -> SiteSweepResult:
+def site_sweep(now: float | None = None) -> SiteSweepResult:
     """Run one pass at most every ``store.sweep_interval_seconds``.
 
-    Each active slurm-ssh backend's login node is swept after the hub's own disk,
-    over the transport `transport_for` opens. `now` is the clock the hub's idle
-    limits are read against, the current time when None.
+    Each active remote-cache backend is swept after the hub's own disk, through its
+    kind. `now` is the clock the hub's idle limits are read against, the current
+    time when None.
 
     Marks the projects root and store dir as the hub's, so an exec host sharing the
     volumes leaves them to this sweep.
@@ -281,7 +254,7 @@ def site_sweep(
         plan = plan_sweep()
         objects = _sweep_tier(plan, now, started)
         envs = _prune_envs(plan, now)
-        z3 = _sweep_backends(plan, transport_for)
+        z3 = _sweep_backends(plan)
     logger.info(
         "Site sweep: %d object(s) demoted, %d env(s) removed, %d z3 item(s) removed",
         objects,

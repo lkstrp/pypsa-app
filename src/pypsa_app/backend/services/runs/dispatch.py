@@ -30,7 +30,7 @@ from pypsa_app.backend.models import (
     RunStatus,
 )
 from pypsa_app.backend.services.access.policy import require
-from pypsa_app.backend.services.metering import admit, run_meter
+from pypsa_app.backend.services.metering import admit, meter_spec
 from pypsa_app.backend.services.projects.publish import ensure_current
 from pypsa_app.backend.services.runs.backends import (
     get_user_backends,
@@ -193,7 +193,7 @@ async def dispatch_run(
     """Insert the run row and its job for ``backend`` in one commit."""
     require(access, ProjectRole.EDITOR)
     user, project = access.user, access.project
-    await run_in_threadpool(admit, db, user, run_meter(backend))
+    await run_in_threadpool(admit, db, user, meter_spec(backend).meter)
     # Before any other side effect, so a malformed flag refuses cleanly.
     try:
         parse_client_args(params.snakemake_args)

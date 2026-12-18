@@ -38,7 +38,6 @@ from pypsa_app.backend.api.routes.runs import router as runs_router
 from pypsa_app.backend.database import get_engine
 from pypsa_app.backend.errors import DomainError, ForbiddenError
 from pypsa_app.backend.models import (
-    BackendType,
     ComputeBackendRow,
     Project,
     ProjectRole,
@@ -144,7 +143,7 @@ class Setup:
         )
         assert map_document is not None
         self.map = map_document
-        backend = ComputeBackendRow(name="stored", type=BackendType.SLURM_SSH)
+        backend = ComputeBackendRow(name="stored", type="slurm-ssh")
         db.add(backend)
         db.flush()
         stored = add_run(db, project=self.project)
@@ -163,7 +162,7 @@ class Setup:
 
 
 def _remote_backend() -> ComputeBackendRow:
-    return ComputeBackendRow(name="remote", type=BackendType.SLURM_SSH)
+    return ComputeBackendRow(name="remote", type="slurm-ssh")
 
 
 Call = Callable[[Setup, Access], Any]

@@ -2,6 +2,7 @@
 
 from decimal import Decimal
 
+from pypsa_app.backend.models import Meter
 from pypsa_app.backend.settings import LlmPrice, current
 
 _SECONDS_PER_HOUR = Decimal(3600)
@@ -33,6 +34,13 @@ def exec_unit_price() -> Decimal:
 def backend_unit_price(name: str) -> Decimal:
     """Micro-units per core-second on a compute backend, zero when unpriced."""
     return _per_core_second(current().billing.backend_core_hour_rates.get(name, 0))
+
+
+def unit_price(meter: Meter, resource: str) -> Decimal:
+    """Micro-units per core-second of `resource` on `meter`."""
+    if meter is Meter.COMPUTE:
+        return backend_unit_price(resource)
+    return exec_unit_price()
 
 
 def any_priced() -> bool:

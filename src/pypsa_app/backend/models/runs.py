@@ -54,18 +54,6 @@ backend_allowlist = Table(
 )
 
 
-class BackendType(enum.StrEnum):
-    """A compute backend's dispatch kind, deciding which adapter runs it.
-
-    LOCAL is the single in-process sentinel row, running the worker's own
-    `PYPSA_APP_RUNS_EXEC_RUNTIME`. SLURM_SSH is a cluster reached over SSH,
-    declared in the backends file.
-    """
-
-    LOCAL = "local"
-    SLURM_SSH = "slurm-ssh"
-
-
 class ComputeBackendRow(Base):
     """A registered compute backend (`local` or `slurm-ssh`).
 
@@ -77,8 +65,8 @@ class ComputeBackendRow(Base):
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
     name: Mapped[str] = mapped_column(String(255), unique=True)
-    # Dispatch kind. sync_backends coerces every spec through BackendType.
-    type: Mapped[BackendType] = mapped_column(str_enum(BackendType))
+    # Dispatch kind, a name registered in the backend-kind registry.
+    type: Mapped[str] = mapped_column(String(32))
     is_active: Mapped[bool] = mapped_column(default=True)
     # The backends file's `default: true`, the one a nameless run lands on.
     is_default: Mapped[bool] = mapped_column(default=False)

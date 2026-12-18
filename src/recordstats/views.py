@@ -322,16 +322,15 @@ class RecordViews:
 
     @cached_property
     def snapshot_is_timestamp(self) -> bool:
-        """Whether the snapshot axis holds timestamps, not an Int64 positional index."""
-        dimensions = self._record.schema.dimensions
-        axis = "timestep" if self.multi_period else "snapshot"
-        return str(dimensions[axis].dtype) == "datetime"
+        """Whether the snapshot's `timestep` holds timestamps, not an Int64 index."""
+        schema = self._record.schema
+        axis = schema.over("snapshot")["timestep"]
+        return str(schema.dimensions[axis].dtype) == "datetime"
 
     @cached_property
     def multi_period(self) -> bool:
-        """Whether the snapshot dimension is declared over `period`."""
-        over = self._record.schema.dimensions["snapshot"].over
-        return "period" in (over or {})
+        """Whether the snapshot struct carries a `period` field."""
+        return "period" in self._record.schema.over("snapshot")
 
     @cached_property
     def _stochastic(self) -> bool:
@@ -499,8 +498,8 @@ class RecordViews:
         return view
 
     def _timestep_sql(self) -> str:
-        """Return the `snapshot` column of the axis, unpacked when multi-period."""
-        return "snapshot.timestep AS snapshot" if self.multi_period else "snapshot"
+        """Return the `snapshot` column of the axis, unpacked from the struct."""
+        return "snapshot.timestep AS snapshot"
 
     @property
     def snapshot_weightings(self) -> str:
@@ -522,7 +521,6 @@ class RecordViews:
                     if self.multi_period
                     else "NULL::BIGINT"
                 )
-                timestep = "a.snapshot.timestep" if self.multi_period else "a.snapshot"
                 joins, weights = [], []
                 for column in _WEIGHTINGS:
                     attribute = f"snapshot_weighting_{column}"
@@ -543,9 +541,8 @@ class RecordViews:
                         f"CAST(COALESCE({column}.value, {_literal(fallback)}) "
                         f"AS DOUBLE) AS {column}"
                     )
-                snapshot = (
-                    f"CAST({timestep} AS {self._null_types['snapshot']}) AS snapshot"
-                )
+                kind = self._null_types["snapshot"]
+                snapshot = f"CAST(a.snapshot.timestep AS {kind}) AS snapshot"
                 self._create(
                     view,
                     f"SELECT {period} AS period, {snapshot}, {', '.join(weights)} "  # noqa: S608
@@ -1038,9 +1035,13 @@ class RecordViews:
                 return f"CAST(t.{source} AS {nulls[target]}) AS {target}"
             return f"CAST(NULL AS {nulls[target]}) AS {target}"
 
-        if self.multi_period and "snapshot" in present:
+        if "snapshot" in present:
             snapshot = f"CAST(t.snapshot.timestep AS {nulls['snapshot']}) AS snapshot"
-            period = "CAST(t.snapshot.period AS BIGINT) AS period"
+            period = (
+                "CAST(t.snapshot.period AS BIGINT) AS period"
+                if self.multi_period
+                else column("period", "period")
+            )
         else:
             snapshot = column("snapshot", "snapshot")
             period = column("period", "period")

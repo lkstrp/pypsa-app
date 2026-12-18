@@ -39,6 +39,5 @@ def backends_payload(db: Session, user_id: uuid.UUID) -> list[dict[str, Any]]:
     available = get_user_backends(user, db)
     fallback = default_backend(available)
     return [
-        {"name": b.name, "type": str(b.type), "default": b is fallback}
-        for b in available
+        {"name": b.name, "type": b.type, "default": b is fallback} for b in available
     ]

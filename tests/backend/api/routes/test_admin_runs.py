@@ -16,7 +16,6 @@ from sqlalchemy.orm import Session
 from pypsa_app.backend.api.routes.admin import router as admin_router
 from pypsa_app.backend.database import new_session
 from pypsa_app.backend.models import (
-    BackendType,
     ComputeBackendRow,
     LedgerEntry,
     LedgerKind,
@@ -46,7 +45,7 @@ def routers() -> tuple[tuple[APIRouter, str], ...]:
 def _add_hpc_backend(db: Session) -> ComputeBackendRow:
     b = ComputeBackendRow(
         name=f"hpc-{uuid.uuid4().hex[:6]}",
-        type=BackendType.SLURM_SSH,
+        type="slurm-ssh",
         is_active=True,
     )
     db.add(b)

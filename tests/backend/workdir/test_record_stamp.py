@@ -10,7 +10,8 @@ import pypsa
 import pytest
 
 from pypsa_app.backend.errors import UnprocessableError
-from pypsa_app.backend.services.networks.scan import display_name
+from pypsa_app.backend.services.networks.scan import _is_stale_record, display_name
+from pypsa_app.backend.workdir.networks import ScannedRecord, ScannedSource
 from pypsa_app.backend.workdir.record import (
     RECORD_FORMAT,
     ConversionStamp,
@@ -108,7 +109,7 @@ def test_the_stamp_lands_in_the_manifest_meta_beside_the_a3_schema(
     record = _convert(tmp_path, "EUR")
     manifest = json.loads((record / "manifest.json").read_text())
     assert manifest["meta"]["pypsa_app"] == read_stamp(record).model_dump()
-    assert manifest["meta"]["pypsa_app"]["format"] == RECORD_FORMAT == 2
+    assert manifest["meta"]["pypsa_app"]["format"] == RECORD_FORMAT == 3
     assert manifest["schema"]["meta"]["format"] == "pypsa-parquet"
     assert is_record_dir(record)
 
@@ -191,3 +192,19 @@ def test_write_leaves_a_custom_column_whose_joined_name_is_an_attribute(
     with pytest.raises(UnprocessableError, match="is not a name"):
         write_network_record(n, tmp_path / "out.record")
     assert "p " in n.buses.columns
+
+
+def test_a_record_stamped_with_format_2_reads_as_stale() -> None:
+    source = ScannedSource(path="net.nc", size=10, mtime_ns=20, record="net.record")
+    stamp = ConversionStamp(
+        format=2,
+        name="net",
+        origin="converted",
+        source_path="net.nc",
+        source_size=10,
+        source_mtime_ns=20,
+    )
+    record = ScannedRecord(path="net.record", stamp=stamp, version="")
+    assert _is_stale_record(source, record)
+    current = stamp.model_copy(update={"format": RECORD_FORMAT})
+    assert not _is_stale_record(source, ScannedRecord("net.record", current, ""))

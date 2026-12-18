@@ -171,7 +171,7 @@ def write_network_record(
 
 # Bumped when the record a conversion writes changes shape, so older records convert
 # again.
-RECORD_FORMAT: int = 2
+RECORD_FORMAT: int = 3
 
 PYPSA_DEFAULT_NAME = "Unnamed Network"
 """The name PyPSA gives a network that was never named."""

@@ -90,18 +90,24 @@ def decide_failure(
     traceback: str | None,
     tails: Sequence[str],
     verdict: SchedulerVerdict | None,
+    kind: str | None,
 ) -> FailureFields:
     """Return a failed job's stored fields.
 
     ``parts`` are the rendered evidence sections, ``traceback`` the plugin's
     raw traceback and ``tails`` the raw log tails. The cause, when there is
-    one, heads the bare ``message``.
+    one, heads the bare ``message``. ``kind`` is the run backend's kind, None
+    when the backend is gone.
     """
     classification = (
         None
         if exception is None and not parts and verdict is None
         else classify(
-            exception=exception, traceback=traceback, tails=tails, verdict=verdict
+            exception=exception,
+            traceback=traceback,
+            tails=tails,
+            verdict=verdict,
+            kind=kind,
         )
     )
     cause = classification.cause if classification else None

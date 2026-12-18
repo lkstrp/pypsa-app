@@ -16,7 +16,6 @@ from pypsa_app.backend.models import (
     AgentMessage,
     AgentModel,
     AgentSession,
-    BackendType,
     ComputeBackendRow,
     MessageStatus,
     MonitorKind,
@@ -272,7 +271,7 @@ def test_build_turn_input_networks_lists_ready_records_keyed_by_path(
 
 
 def _add_backend_row(
-    db: Session, name: str, type_: BackendType = BackendType.SLURM_SSH
+    db: Session, name: str, type_: str = "slurm-ssh"
 ) -> ComputeBackendRow:
     backend = ComputeBackendRow(name=name, type=type_, is_active=True)
     db.add(backend)
@@ -283,7 +282,7 @@ def _add_backend_row(
 def test_build_turn_input_backends_flag_the_local_sentinel_default(db: Session) -> None:
     _ready_model(db)
     admin = admin_user(db)
-    _add_backend_row(db, "local", BackendType.LOCAL)
+    _add_backend_row(db, "local", "local")
     _add_backend_row(db, "zecm")
 
     request = _build(db, seed_turn(db, user=admin))
@@ -300,7 +299,7 @@ def test_build_turn_input_backends_omit_one_allowlisted_to_someone_else(
     _ready_model(db)
     member = add_user(db)
     other = add_user(db)
-    _add_backend_row(db, "local", BackendType.LOCAL)
+    _add_backend_row(db, "local", "local")
     restricted = _add_backend_row(db, "zecm")
     restricted.allowlist_users.append(other)
     db.commit()

@@ -1,7 +1,7 @@
 """Usage metering, the ledger, its queries and the unit prices."""
 
 from pypsa_app.backend.services.metering import prices
-from pypsa_app.backend.services.metering.compute import run_meter
+from pypsa_app.backend.services.metering.compute import meter_spec
 from pypsa_app.backend.services.metering.ledger import (
     Cost,
     UsageTotal,
@@ -55,6 +55,7 @@ __all__ = [
     "grant",
     "grant_credit",
     "message_costs",
+    "meter_spec",
     "month_bounds",
     "overdraft",
     "patch_wallet",
@@ -65,7 +66,6 @@ __all__ = [
     "run_core_seconds",
     "run_cost",
     "run_costs",
-    "run_meter",
     "session_cost",
     "top_up",
     "top_up_due",
