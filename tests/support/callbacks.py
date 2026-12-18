@@ -1,45 +1,33 @@
-"""A recording callback sender and background-task queue for tests."""
+"""Outbox helpers for tests: the callback rows and jobs a settle wrote."""
 
-import inspect
-from collections.abc import Callable
+import uuid
 
-from pypsa_app.backend.services.runs import callback
-from pypsa_app.backend.services.runs.callback import PendingCallback
+from sqlalchemy import select
+from sqlalchemy.orm import Session
 
-
-class RecordingSender:
-    """Records callbacks instead of sending them."""
-
-    def __init__(self) -> None:
-        self.sent: list[PendingCallback] = []
-        self.awaited: list[PendingCallback] = []
-
-    def send_pending(self, pending: PendingCallback | None) -> None:
-        if pending is not None:
-            self.sent.append(pending)
-
-    async def send_async(self, pending: PendingCallback) -> None:
-        self.awaited.append(pending)
+from pypsa_app.backend.models import CallbackOutbox, Job
 
 
-def record_callbacks() -> RecordingSender:
-    """Install a recording sender for the test and return it."""
-    recorder = RecordingSender()
-    callback.sender.install(recorder)
-    return recorder
+def outbox_for(db: Session, run_id: uuid.UUID) -> list[CallbackOutbox]:
+    """Every callback outbox row written for the run, oldest first."""
+    return list(
+        db.scalars(
+            select(CallbackOutbox)
+            .where(CallbackOutbox.run_id == run_id)
+            .order_by(CallbackOutbox.created_at)
+        )
+    )
 
 
-class TaskQueue:
-    """A recording ``add_task`` whose queued calls run on demand."""
-
-    def __init__(self) -> None:
-        self.tasks: list[tuple[Callable[..., object], tuple[object, ...]]] = []
-
-    def add_task(self, func: Callable[..., object], *args: object) -> None:
-        self.tasks.append((func, args))
-
-    async def run(self) -> None:
-        for func, args in self.tasks:
-            result = func(*args)
-            if inspect.isawaitable(result):
-                await result
+def open_callback_jobs(db: Session, run_id: uuid.UUID) -> list[Job]:
+    """The open ``callback`` jobs of the run's outbox rows."""
+    ids = [row.id for row in outbox_for(db, run_id)]
+    if not ids:
+        return []
+    return list(
+        db.scalars(
+            select(Job).where(
+                Job.kind == "callback", Job.ref_id.in_(ids), Job.done_at.is_(None)
+            )
+        )
+    )

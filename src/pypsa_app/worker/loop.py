@@ -2,7 +2,7 @@
 keeps the leases alive.
 
 ``run``, ``clone``, ``settle`` and ``reconcile`` jobs run in a child process.
-``turn`` and ``delivery`` jobs (``INLOOP_KINDS``) run as an asyncio task
+``turn``, ``delivery`` and ``callback`` jobs (``INLOOP_KINDS``) run as an asyncio task
 of a ``runners`` entry. A worker without a runner for an in-loop kind never claims it,
 and a runner that raises leaves its job row to the reaper.
 
@@ -155,7 +155,6 @@ class Worker:
         self._nudge = nudge or current_nudge()
         self._held: dict[uuid.UUID, _Held | _TaskHeld] = {}
         self._stopping = asyncio.Event()
-        self._background: set[asyncio.Task[object]] = set()
         # Tasks that outlived their cancel; referenced so they are not collected.
         self._abandoned: list[asyncio.Task[None]] = []
         self._tick_task: asyncio.Task[None] | None = None
@@ -241,13 +240,8 @@ class Worker:
             logger.warning("Paced phases failed", exc_info=True)
 
     async def _tick_once(self) -> None:
-        def track(task: asyncio.Task[object]) -> None:
-            self._background.add(task)
-            task.add_done_callback(self._background.discard)
-
         await tick_once(
             self.tick_health,
-            track,
             log=self._log,
             reconcile=self._reconcile,
             phases=self._phases,
@@ -557,9 +551,3 @@ class Worker:
         for task in pending:
             task.cancel()
         await asyncio.gather(*pending, return_exceptions=True)
-        if self._background:
-            with contextlib.suppress(TimeoutError):
-                await asyncio.wait_for(
-                    asyncio.gather(*self._background, return_exceptions=True),
-                    timeout=self._timing.background_grace,
-                )

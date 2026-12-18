@@ -37,15 +37,19 @@ LEASE: dict[JobKind, timedelta] = {
     "stop": timedelta(seconds=60),
     "meter": timedelta(seconds=60),
     "email": timedelta(seconds=60),
+    "callback": timedelta(seconds=30),
 }
 """How long a claim or renewal holds a job; a lapsed lease is what marks it stale."""
 BACKOFF_BASE = timedelta(seconds=30)
 BACKOFF_CAP = timedelta(minutes=10)
-BACKOFF: dict[JobKind, tuple[timedelta, timedelta]] = dict.fromkeys(
-    LEASE, (BACKOFF_BASE, BACKOFF_CAP)
-)
+BACKOFF: dict[JobKind, tuple[timedelta, timedelta]] = {
+    **dict.fromkeys(LEASE, (BACKOFF_BASE, BACKOFF_CAP)),
+    "email": (timedelta(seconds=30), timedelta(hours=5)),
+    "callback": (timedelta(seconds=30), timedelta(hours=5)),
+}
 """Per kind, the wait after the first failed claim and its cap, doubling between."""
-BACKOFF["email"] = (timedelta(seconds=30), timedelta(hours=5))
+CALLBACK_RETRIES = 12
+"""Retries after a callback's first POST, 13 POSTs in all, about 19 h at its backoff."""
 BACKOFF_JITTER = 0.1
 JOB_RETENTION = timedelta(days=1)
 RUN_ATTEMPTS_CAP = 5
@@ -174,7 +178,12 @@ def release(
 
 
 def _step_aside(
-    db: Session, job_id: uuid.UUID, claimed_by: uuid.UUID, *, snooze: bool
+    db: Session,
+    job_id: uuid.UUID,
+    claimed_by: uuid.UUID,
+    *,
+    snooze: bool,
+    wait: timedelta | None = None,
 ) -> bool:
     row = db.execute(
         select(Job.kind, Job.attempts).where(
@@ -191,7 +200,13 @@ def _step_aside(
         # A run_after set during the claim is a wake, which the step aside keeps.
         "run_after": case(
             (Job.run_after.is_not(None), Job.run_after),
-            else_=db_now(LEASE[kind] if snooze else backoff(kind, attempts)),
+            else_=db_now(
+                wait
+                if wait is not None
+                else LEASE[kind]
+                if snooze
+                else backoff(kind, attempts)
+            ),
         ),
     }
     if snooze:
@@ -206,10 +221,16 @@ def _step_aside(
     return bool(cast("CursorResult[Any]", result).rowcount)
 
 
-def fail(db: Session, job_id: uuid.UUID, claimed_by: uuid.UUID) -> bool:
-    """Free ``claimed_by``'s claim on a failed job and hold it back by its backoff.
-    Committed."""
-    return _step_aside(db, job_id, claimed_by, snooze=False)
+def fail(
+    db: Session,
+    job_id: uuid.UUID,
+    claimed_by: uuid.UUID,
+    *,
+    wait: timedelta | None = None,
+) -> bool:
+    """Free ``claimed_by``'s claim on a failed job and hold it back by its backoff, or
+    by ``wait`` when given. Committed."""
+    return _step_aside(db, job_id, claimed_by, snooze=False, wait=wait)
 
 
 def snooze(db: Session, job_id: uuid.UUID, claimed_by: uuid.UUID) -> bool:

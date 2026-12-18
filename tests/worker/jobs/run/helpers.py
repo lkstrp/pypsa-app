@@ -112,11 +112,9 @@ class _CancelsThenReports(FakeComputeBackend):
         self,
         statuses: list[JobStatusResponse | Exception],
         run_id: uuid.UUID,
-        callbacks: list,
     ) -> None:
         super().__init__(statuses)
         self._run_id = run_id
-        self._callbacks = callbacks
         self._done = False
 
     async def status(self, job_id: str, workdir: str) -> JobStatusResponse:
@@ -124,8 +122,7 @@ class _CancelsThenReports(FakeComputeBackend):
             self._done = True
             with new_session() as other:
                 run = other.get(Run, self._run_id)
-                outcome = control.cancel_run(other, editor_access(run.project), run)
-            self._callbacks.append(outcome.callback)
+                control.cancel_run(other, editor_access(run.project), run)
         return await super().status(job_id, workdir)
 
 

@@ -45,6 +45,7 @@ JobKind = Literal[
     "stop",
     "meter",
     "email",
+    "callback",
 ]
 JOB_KINDS: tuple[JobKind, ...] = (
     "run",
@@ -58,6 +59,7 @@ JOB_KINDS: tuple[JobKind, ...] = (
     "stop",
     "meter",
     "email",
+    "callback",
 )
 # The lanes an operator names in PYPSA_APP_RUNS_WORKER_KINDS and caps, each job
 # kind counts under one. `io` is the lane for short outbound I/O, so a stop does

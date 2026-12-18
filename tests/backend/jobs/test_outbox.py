@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 from pypsa_app.backend.database import db_now
 from pypsa_app.backend.jobs import queue
 from pypsa_app.backend.jobs.outbox import FAILED_RETENTION, SENT_RETENTION, prune_outbox
-from pypsa_app.backend.models import Email, EmailTemplate, Job
+from pypsa_app.backend.models import CallbackOutbox, Email, EmailTemplate, Job
 
 
 def _email(db: Session, **stamps: object) -> Email:
@@ -77,3 +77,23 @@ def test_email_backoff_starts_at_30s_and_stops_at_5h() -> None:
     )
     assert queue.EMAIL_ATTEMPTS_CAP == 12
     assert queue.LEASE["email"] == timedelta(seconds=60)
+
+
+def test_prune_keys_callback_rows_on_the_callback_kind(engine_db: Session) -> None:
+    old = db_now(-SENT_RETENTION - timedelta(hours=1))
+    kept = CallbackOutbox(
+        run_id=uuid.uuid4(), url="https://example.test/hook", payload={}, sent_at=old
+    )
+    gone = CallbackOutbox(
+        run_id=uuid.uuid4(), url="https://example.test/hook", payload={}, sent_at=old
+    )
+    engine_db.add_all([kept, gone])
+    engine_db.commit()
+    queue.enqueue(engine_db, "callback", kept.id, group_key=None)
+    engine_db.commit()
+
+    assert prune_outbox(engine_db, CallbackOutbox, "callback") == 1
+    engine_db.commit()
+
+    engine_db.expire_all()
+    assert set(engine_db.scalars(select(CallbackOutbox.id))) == {kept.id}

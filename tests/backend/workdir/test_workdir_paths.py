@@ -273,7 +273,6 @@ async def test_cascade_delete_removes_the_workdir(nc_workdir_env) -> None:
     await delete_project(
         db,
         editor_access(project, role=ProjectRole.OWNER),
-        add_task=lambda *_a, **_k: None,
     )
 
     assert not workdir.exists()
@@ -308,7 +307,6 @@ async def test_cascade_delete_keeps_a_registered_directory(
     await delete_project(
         db,
         editor_access(project, role=ProjectRole.OWNER),
-        add_task=lambda *_a, **_k: None,
     )
 
     assert owned.is_dir()  # noqa: ASYNC240 single cheap local-FS stat

@@ -32,6 +32,7 @@ from tests.backend.api.routes.runs.helpers import (
     add_run,
     captured_statements,
 )
+from tests.support.callbacks import open_callback_jobs, outbox_for
 from tests.support.fakes.compute import FakeComputeBackend, install_fake_backend
 from tests.support.log_polls import LogPolls
 from tests.support.users import (
@@ -335,15 +336,9 @@ def test_local_run_delete_of_a_non_terminal_run_closes_its_job(
         assert queue.open_job(session, "run", run_id) is None
 
 
-def test_cancel_enqueues_the_backend_stop_and_fires_the_callback_once(
+def test_cancel_enqueues_the_backend_stop_and_records_the_callback_once(
     app: FastAPI, db: Session, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from pypsa_app.backend.services.runs import callback as callback_module
-
-    calls: list[tuple[str, dict]] = []
-    monkeypatch.setattr(
-        callback_module, "_post", lambda url, payload: calls.append((url, payload))
-    )
     project = add_project(db, admin_user(db))
     b = _add_hpc_backend(db)
     fake = install_fake_backend(
@@ -371,19 +366,14 @@ def test_cancel_enqueues_the_backend_stop_and_fires_the_callback_once(
     stop = queue.open_job(db, "stop", run.id)
     assert stop is not None
     assert stop.group_key == f"run:{run.id}"
-    assert len(calls) == 1
-    assert calls[0][1]["status"] == "CANCELLED"
+    rows = outbox_for(db, run.id)
+    assert [row.payload["data"]["status"] for row in rows] == ["CANCELLED"]
+    assert len(open_callback_jobs(db, run.id)) == 1
 
 
-def test_delete_of_an_active_run_fires_the_callback_once(
+def test_delete_of_an_active_run_records_the_callback_once(
     app: FastAPI, db: Session, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from pypsa_app.backend.services.runs import callback as callback_module
-
-    calls: list[tuple[str, dict]] = []
-    monkeypatch.setattr(
-        callback_module, "_post", lambda url, payload: calls.append((url, payload))
-    )
     project = add_project(db, admin_user(db))
     b = _add_hpc_backend(db)
     install_fake_backend(FakeComputeBackend())
@@ -402,12 +392,14 @@ def test_delete_of_an_active_run_fires_the_callback_once(
     res = TestClient(app).delete(f"/runs/{run_id}")
 
     assert res.status_code == 200
-    assert calls == [
+    rows = outbox_for(db, run_id)
+    assert [(row.url, row.payload["data"]) for row in rows] == [
         (
             "https://example.invalid/hook",
             {"run_id": str(run_id), "status": "CANCELLED"},
         )
     ]
+    assert len(open_callback_jobs(db, run_id)) == 1
 
 
 def test_delete_calls_the_backend_removes_job_rows_and_storage(

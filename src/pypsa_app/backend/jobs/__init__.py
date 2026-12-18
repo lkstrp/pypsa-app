@@ -11,7 +11,7 @@ Each kind counts under one capacity, the lanes a worker claims and caps. ``run``
 ``task`` and ``turn`` carry runs, long children such as clones and settles, and
 assistant turns. ``io`` is the lane for short outbound I/O, so a stop, callback or
 email never waits behind long ``task`` children. It carries ``stop`` and the in-loop
-``email``, and the ``callback`` kind will follow.
+``email`` and ``callback`` kinds.
 
 Nudge (``nudge``), a wakeup hint published on commit. The poll holds the truth, so a
 lost nudge costs one claim interval.

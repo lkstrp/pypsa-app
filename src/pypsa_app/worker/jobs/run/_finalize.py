@@ -12,7 +12,6 @@ from pypsa_app.backend.jobs import queue
 from pypsa_app.backend.models import Run, RunStatus, StudyRun
 from pypsa_app.backend.services.networks.reconcile import reconcile, settle_run_version
 from pypsa_app.backend.services.projects.publish import request_publish, store_run_log
-from pypsa_app.backend.services.runs.callback import send_pending
 from pypsa_app.backend.services.runs.status import transition
 from pypsa_app.backend.services.store.verify_evidence import Evidence, workdir_evidence
 from pypsa_app.backend.settings import settings
@@ -110,13 +109,13 @@ async def _deliver_proposal(
 async def finalize(
     spec: RunSpec, backend: ComputeBackend, outcome: _Outcome
 ) -> RunStatus | None:
-    """Settle the run's outputs, then write the terminal and fire the callback.
+    """Settle the run's outputs, then write the terminal and its callback.
 
     The one terminal writer of the run body, through a guarded `transition` so only the
-    winner's callback fires. Returns the row's settled status, None if it vanished.
+    winner records a callback. Returns the row's settled status, None if it vanished.
 
     Whenever `outcome.settle_outputs` is set the run stays RUNNING while its outputs
-    settle: a store-mode run delivers its site's proposal, any other converts the
+    settle. A store-mode run delivers its site's proposal, any other converts the
     networks in the hub workdir and, as a completed study run, records the verify
     evidence it left there.
     """
@@ -143,7 +142,7 @@ async def finalize(
                 and (study_run := db.get(StudyRun, spec.run_id)) is not None
             ):
                 study_run.verify_evidence = evidence
-            won = transition(
+            transition(
                 db,
                 spec.run_id,
                 outcome.status,
@@ -159,8 +158,8 @@ async def finalize(
                 and run.status is not RunStatus.CANCELLED
             ):
                 run.telemetry_missing = outcome.telemetry_missing
-            # In the terminal's transaction, also when `won` is None as the workdir
-            # changed all the same.
+            # In the terminal's transaction, also when the transition lost, as the
+            # workdir changed all the same.
             if not spec.store_mode:
                 request_publish(db, run.project_id, cause="run", run_id=spec.run_id)
             elif proposal in ("pending", "held"):
@@ -175,8 +174,6 @@ async def finalize(
                 )
             db.commit()
             settled = run.status
-            pending = won.callback if won else None
-        send_pending(pending)
         _gate.settled = True
     if settings.store_bucket_enabled:
         await _store_log(spec)

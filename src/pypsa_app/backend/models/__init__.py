@@ -47,6 +47,7 @@ from pypsa_app.backend.models.reports import (
 )
 from pypsa_app.backend.models.runs import (
     BackendType,
+    CallbackOutbox,
     ComputeBackendRow,
     Run,
     RunJob,
@@ -85,6 +86,7 @@ __all__ = [
     "BackendType",
     "Base",
     "BoardEntry",
+    "CallbackOutbox",
     "ComputeBackendRow",
     "DeliveryState",
     "Email",

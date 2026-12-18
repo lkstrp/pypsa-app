@@ -11,7 +11,6 @@ from pypsa_app.backend.jobs import queue
 from pypsa_app.backend.models import Meter, Run
 from pypsa_app.backend.services.metering.compute import record_run_samples, run_meter
 from pypsa_app.backend.services.runs.budget import SoftWarning, enforce_wallet
-from pypsa_app.backend.services.runs.callback import send_pending
 from pypsa_app.backend.services.runs.control import stop_job
 from pypsa_app.backend.settings import settings
 from pypsa_app.worker.jobs._stopping import _stamp_stop
@@ -94,8 +93,6 @@ async def _enforce_wallet(db: Session, run: Run, warning: SoftWarning) -> None:
     if settings.billing.enabled and run.user_id is not None:
         for settled in enforce_wallet(db, run.user_id, warning):
             await stop_job(settled.run_id)
-            if settled.callback is not None:
-                send_pending(settled.callback)
 
 
 async def _record_usage(
