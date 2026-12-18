@@ -11,7 +11,6 @@
   --card: oklch(1 0 0);
   --card-foreground: oklch(0.145 0 0);
   --surface-low: oklch(0.965 0 0);
-  --tab-active: oklch(0% 0 0 / 0.08);
   --popover: oklch(1 0 0);
   --popover-foreground: oklch(0.145 0 0);
   --primary: oklch(0.53 0.127 158);
@@ -48,7 +47,6 @@
   /* Workbench chrome, the editor is the lightest surface and everything around it is one step down. */
   --editor: var(--background);
   --ground: oklch(0.945 0 0);
-  --stage-radius: 0.75rem;
   --stage-gap: 6px;
   --chrome: oklch(0.973 0 0);
   --chrome-border: oklch(0.905 0 0);
@@ -58,6 +56,9 @@
   --ground-muted: oklch(0.45 0 0);
 
   --radius: 0.625rem;
+  --radius-control: 8px;
+  --radius-surface: 12px;
+  --radius-dialog: 16px;
 
   --shadow-xs: 0 1px 2px 0 oklch(0.2 0 0 / 0.04);
   --shadow-sm: 0 1px 2px 0 oklch(0.2 0 0 / 0.07), 0 1px 3px 0 oklch(0.2 0 0 / 0.04);
@@ -69,29 +70,27 @@
 
   /* The hairline ring is part of the shadow so it reads in both themes. */
   --scrim: oklch(0 0 0 / 0.28);
-  --shadow-overlay:
-    0 24px 48px -12px oklch(0.2 0 0 / 0.14), 0 4px 10px -4px oklch(0.2 0 0 / 0.06),
-    0 0 0 1px oklch(0.145 0 0 / 0.06);
+  --pane-shadow: 0 1px 2px rgb(0 0 0 / 0.05), 0 0 0 1px oklch(0.9 0 0);
+  --pop-shadow: 0 12px 40px rgb(0 0 0 / 0.22), var(--pane-shadow);
 }
 
 .dark {
   color-scheme: dark;
-  --background: oklch(0.175 0 0);
+  --background: oklch(0.205 0 0);
   --canvas: var(--background);
   --foreground: oklch(0.945 0 0);
-  --card: oklch(0.215 0 0);
+  --card: oklch(0.235 0 0);
   --card-foreground: oklch(0.945 0 0);
   --surface-low: oklch(0.15 0 0);
-  --tab-active: oklch(100% 0 0 / 0.1);
-  --popover: oklch(0.215 0 0);
+  --popover: oklch(0.235 0 0);
   --popover-foreground: oklch(0.945 0 0);
   --primary: oklch(0.74 0.11 158);
   --primary-foreground: oklch(0.145 0 0);
   --secondary: oklch(0.27 0 0);
   --secondary-foreground: oklch(0.93 0 0);
   --muted: oklch(0.27 0 0);
-  --muted-foreground: oklch(0.78 0 0);
-  --accent: oklch(0.29 0 0);
+  --muted-foreground: oklch(0.74 0 0);
+  --accent: oklch(0.285 0 0);
   --accent-foreground: oklch(0.95 0 0);
   --destructive: oklch(0.68 0.19 18);
   --destructive-foreground: oklch(0.145 0 0);
@@ -101,7 +100,7 @@
   --info-foreground: oklch(0.145 0 0);
   --warning: oklch(0.8 0.14 84);
   --warning-foreground: oklch(0.145 0 0);
-  --border: oklch(1 0 0 / 10%);
+  --border: oklch(1 0 0 / 9%);
   --input: oklch(1 0 0 / 15%);
   --ring: oklch(0.74 0.11 158);
   --chart-1: oklch(0.6 0.13 158);
@@ -110,16 +109,16 @@
   --chart-4: oklch(0.55 0.18 10);
   --chart-5: oklch(0.62 0.12 290);
   --sidebar: oklch(0.215 0 0);
-  --sidebar-border: oklch(1 0 0 / 10%);
+  --sidebar-border: oklch(1 0 0 / 9%);
   --list-item-hover: oklch(0.27 0 0);
 
   --editor: var(--background);
-  --ground: oklch(0.13 0 0);
+  --ground: oklch(0.14 0 0);
   --chrome: oklch(0.215 0 0);
-  --chrome-border: oklch(1 0 0 / 10%);
+  --chrome-border: oklch(1 0 0 / 9%);
   /* Same pairs as in :root. */
   --ground-foreground: oklch(0.945 0 0);
-  --ground-muted: oklch(0.78 0 0);
+  --ground-muted: oklch(0.74 0 0);
 
   --shadow-xs: 0 1px 2px 0 oklch(0 0 0 / 0.17);
   --shadow-sm: 0 1px 2px 0 oklch(0 0 0 / 0.35), 0 1px 3px 0 oklch(0 0 0 / 0.17);
@@ -130,7 +129,8 @@
   --shadow-2xl: 0 24px 48px -12px oklch(0 0 0 / 0.45);
 
   --scrim: oklch(0 0 0 / 0.5);
-  --shadow-overlay: 0 24px 48px -12px oklch(0 0 0 / 0.5), 0 0 0 1px oklch(1 0 0 / 0.1);
+  --pane-shadow: 0 0 0 1px oklch(1 0 0 / 0.07);
+  --pop-shadow: 0 12px 40px rgb(0 0 0 / 0.22), var(--pane-shadow);
 }
 
 @theme inline {
@@ -140,7 +140,6 @@
   --color-card: var(--card);
   --color-card-foreground: var(--card-foreground);
   --color-surface-low: var(--surface-low);
-  --color-tab-active: var(--tab-active);
   --color-popover: var(--popover);
   --color-popover-foreground: var(--popover-foreground);
   --color-primary: var(--primary);
@@ -187,6 +186,19 @@
   --text-caption: 12.5px;
   --text-panel: 13px;
   --text-panel--line-height: 20px;
+  --text-title: 20px;
+  --text-title--line-height: 28px;
+  --text-title--font-weight: 600;
+  --text-title--letter-spacing: -0.01em;
+  --text-dialog: 16px;
+  --text-dialog--line-height: 24px;
+  --text-thread: 13.5px;
+  --text-thread--line-height: 1.5;
+  --text-section: 14px;
+  --text-section--line-height: 20px;
+  --text-section--font-weight: 600;
+  --shadow-pane: var(--pane-shadow);
+  --shadow-pop: var(--pop-shadow);
   --radius-sm: calc(var(--radius) - 4px);
   --radius-md: calc(var(--radius) - 2px);
   --radius-lg: var(--radius);

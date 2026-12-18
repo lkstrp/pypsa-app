@@ -131,7 +131,7 @@ export function Pill({
               "group relative flex h-7 min-w-0 max-w-52 cursor-pointer select-none items-center gap-1.5 rounded-full px-3 text-panel focus-visible:-outline-offset-2",
               hidden && "invisible absolute",
               active
-                ? "bg-tab-active text-foreground"
+                ? "bg-accent text-foreground"
                 : "text-muted-foreground hover:bg-chrome hover:text-foreground",
               dragging && "opacity-40",
             )}

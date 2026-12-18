@@ -136,6 +136,23 @@ def drop_record_rows(
     scratch.replace(file)
 
 
+def drop_record_attributes(record: Path, names: list[str]) -> None:
+    """Delete every row of the attributes `names` from `record`, owner map included.
+
+    The owner map lists the attributes holding rows, so a record whose attribute
+    files lose their rows but whose map keeps them is one no writer produces.
+    Touches the manifest, since the record cache keys a record by its stamp.
+    """
+    for name in names:
+        file = record / "attributes" / f"{name}.parquet"
+        if file.exists():
+            drop_record_rows(file, "true")
+    drop_record_rows(
+        record / "owner_map_rows.parquet", "list_contains(?, attribute)", [names]
+    )
+    (record / "manifest.json").touch()
+
+
 def unconvertible_network() -> pypsa.Network:
     """A valid network the record format refuses: a Load and a Store share a name."""
     n = pypsa.Network()

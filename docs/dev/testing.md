@@ -133,3 +133,8 @@ peaks near 46 GB of memory. A full run takes 70 to 90 minutes.
 Every run merges its cases into `.pytest_cache/d/benchmarks/results.json`; `make bench` clears the
 file first. Budgets are literals in `tests/benchmarks/budgets.py`; a case without one is measured
 and never fails.
+
+Budgets are never lowered, with one exception (#1560): the first datarecord pin bump that cuts
+cold-open time re-records `open.first_views.small` and `open.first_views.scale` downwards on the
+Apple M1 Pro, under the usual `max(0.02, 3 x p95)` rule in `budgets.py`, because those budgets
+include datarecord's owner-map fold on the first attribute read, about 0.3 s on a cold small open.

@@ -48,7 +48,7 @@ export function ListShell({
       <div className="mx-auto flex max-w-5xl flex-col gap-8 px-6 py-10">
         <div className="flex flex-wrap items-end gap-4">
           <div className="min-w-48 flex-1">
-            <h1 className="text-2xl font-semibold tracking-tight">{title}</h1>
+            <h1 className="text-title">{title}</h1>
             {description && <p className="text-sm text-muted-foreground">{description}</p>}
           </div>
           {actions && (

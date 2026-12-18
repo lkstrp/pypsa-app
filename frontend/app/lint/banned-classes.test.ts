@@ -19,6 +19,7 @@ const SAMPLES: Record<BanName, [hit: string, nearMiss: string]> = {
   "rounded-bare": ["rounded", "rounded-t-xl"],
   breakpoint: ["xl:flex", "md:flex"],
   "z-index": ["z-10", "z-raised"],
+  "radius-token": ["rounded-(--radius-surface)", "rounded-(--other)"],
 }
 
 const perBan = Object.entries(SAMPLES) as [BanName, [string, string]][]

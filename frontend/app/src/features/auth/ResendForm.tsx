@@ -32,6 +32,7 @@ export function ResendForm({
         <Field>
           <FieldLabel htmlFor="resend-email">Email</FieldLabel>
           <Input
+            size="lg"
             id="resend-email"
             type="email"
             autoComplete="email"
@@ -42,7 +43,7 @@ export function ResendForm({
         </Field>
         {error && <FieldError>{error}</FieldError>}
         <Field>
-          <Button type="submit" disabled={pending || !email.trim()}>
+          <Button type="submit" size="lg" disabled={pending || !email.trim()}>
             {pending && <Loader2 className="size-4 animate-spin" />}
             Send a new link
           </Button>
