@@ -49,6 +49,10 @@ _SOLVER = re.compile(
     r"|Solver status|solver .* not (found|available)",
     re.IGNORECASE,
 )
+# Environment setup failures, on any kind of backend.
+_ENV_INFRA = re.compile(
+    r"Lmod has detected|module: command not found|Unable to locate a modulefile"
+)
 
 
 @dataclass(frozen=True)
@@ -119,7 +123,11 @@ def _cause_class(
         return RunJobCauseClass.EXTERNAL_TRANSIENT
     if any(_SOLVER.search(t) for t in texts):
         return RunJobCauseClass.SOLVER
-    return kind_cause.fallback or RunJobCauseClass.UNKNOWN
+    if kind_cause.fallback is not None:
+        return kind_cause.fallback
+    if any(_ENV_INFRA.search(t) for t in texts):
+        return RunJobCauseClass.SCHEDULER_INFRA
+    return RunJobCauseClass.UNKNOWN
 
 
 def classify(

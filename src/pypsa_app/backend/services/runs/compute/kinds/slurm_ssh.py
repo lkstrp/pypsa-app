@@ -42,10 +42,7 @@ _KILL = re.compile(
     r"oom[-_ ]?kill|out of memory|due to time limit|cancelled at .* due to",
     re.IGNORECASE,
 )
-_INFRA = re.compile(
-    r"slurmstepd: error:|srun: error:|sbatch: error:|Lmod has detected"
-    r"|module: command not found|Unable to locate a modulefile"
-)
+_INFRA = re.compile(r"slurmstepd: error:|srun: error:|sbatch: error:")
 _KILL_STATES = {"OUT_OF_MEMORY", "TIMEOUT"}
 _INFRA_STATES = {
     "NODE_FAIL",
