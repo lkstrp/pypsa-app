@@ -1,3 +1,5 @@
+from _reports import Approval, Summary
+
 from contextgraph import Fields, Interactive, Next, Spawn
 
 
@@ -9,5 +11,8 @@ node = Interactive(
     id="plan",
     accepts=Accepts,
     next=(Next("home"),),
-    spawn=(Spawn("run", blocking=True), Spawn("confirm", blocking=True)),
+    spawn=(
+        Spawn("run", blocking=True, report=Summary),
+        Spawn("confirm", blocking=True, report=Approval),
+    ),
 )

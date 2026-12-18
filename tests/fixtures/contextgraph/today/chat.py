@@ -1,15 +1,35 @@
-from collections.abc import Mapping
+from _reports import AdhocResult, Checkout, Diagnosis, StudyResult
 
-from contextgraph import Facts, Interactive, Next, Spawn
+from contextgraph import (
+    CallStatus,
+    Facts,
+    Fields,
+    Handle,
+    Interactive,
+    Next,
+    Spawn,
+    StepView,
+)
 
 
-def run_failed(scope: Mapping[str, object], facts: Facts) -> bool:
-    return scope.get("run_status") == "failed"
+class ChatIn(Fields):
+    run: Handle[AdhocResult] | None = None
+    clone: Handle[Checkout] | None = None
 
 
-def run_config(scope: Mapping[str, object], configfile: str) -> str:
-    """Refuse until the workflow clone has put its checkout into scope."""
-    if "checkout" not in scope:
+def run_failed(view: StepView, facts: Facts) -> bool:
+    call = view.calls.get("adhoc_run")
+    if call is None:
+        return False
+    return call.status is CallStatus.FAILED or (
+        call.status is CallStatus.DONE and call.fields.get("status") == "failed"
+    )
+
+
+def run_config(view: StepView, configfile: str) -> str:
+    """Refuse until the workflow clone has delivered its checkout."""
+    clone = view.calls.get("workflow_clone")
+    if clone is None or clone.status is not CallStatus.DONE:
         return "refused: the workflow is not cloned yet"
     return f"running {configfile}"
 
@@ -17,17 +37,13 @@ def run_config(scope: Mapping[str, object], configfile: str) -> str:
 node = Interactive(
     id="chat",
     entry=True,
-    reads=("run_status",),
+    accepts=ChatIn,
     tools=(run_config,),
     next=(Next("chat"),),
     spawn=(
-        Spawn(
-            "scoping",
-            blocking=True,
-            into={"verdict": "study_verdict", "run_id": "study_run_id"},
-        ),
-        Spawn("adhoc_run", blocking=False, into={"status": "run_status"}),
-        Spawn("workflow_clone", blocking=False, into={"path": "checkout"}),
-        Spawn("diagnosis", blocking=True, when=run_failed),
+        Spawn("scoping", blocking=True, report=StudyResult),
+        Spawn("adhoc_run", blocking=False, report=AdhocResult),
+        Spawn("workflow_clone", blocking=False, report=Checkout),
+        Spawn("diagnosis", blocking=True, report=Diagnosis, when=run_failed),
     ),
 )

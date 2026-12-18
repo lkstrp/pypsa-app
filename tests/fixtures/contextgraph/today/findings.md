@@ -1,1 +1,1 @@
-Placeholder prose of the findings stage, which reads the verdict.
+Placeholder prose of the findings stage, which acts on the verdict.

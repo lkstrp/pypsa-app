@@ -1,19 +1,19 @@
-from collections.abc import Mapping
+from _reports import Found
 
-from contextgraph import Facts, Job, Next, Spawn
-
-
-def failed(scope: Mapping[str, object], facts: Facts) -> bool:
-    return scope.get("result") == "failed"
+from contextgraph import Facts, Job, Next, Spawn, StepView
 
 
-def ok(scope: Mapping[str, object], facts: Facts) -> bool:
-    return scope.get("result") == "ok"
+def failed(view: StepView, facts: Facts) -> bool:
+    return view.values.get("result") == "failed"
+
+
+def ok(view: StepView, facts: Facts) -> bool:
+    return view.values.get("result") == "ok"
 
 
 node = Job(
     id="run",
     writes=("result",),
     next=(Next("run", when=failed), Next("summarise", when=ok)),
-    spawn=(Spawn("lookup", blocking=False),),
+    spawn=(Spawn("lookup", blocking=False, report=Found),),
 )

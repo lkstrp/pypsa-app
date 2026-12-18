@@ -16,7 +16,7 @@ from pydantic import BaseModel, ConfigDict, JsonValue, ValidationError
 
 from contextgraph.errors import Refusal, Refused
 from contextgraph.facts import Facts
-from contextgraph.nodes import NodeKind
+from contextgraph.nodes import NodeKind, handle_fields
 from contextgraph.state import (
     Branch,
     Outcome,
@@ -28,6 +28,7 @@ from contextgraph.state import (
     Via,
     WaitFor,
 )
+from contextgraph.view import CallStatus, CallView, StepView
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
@@ -83,6 +84,25 @@ def _open_blocking_children(state: SessionState, step_id: str) -> list[Branch]:
     return sorted(children, key=_created)
 
 
+def _held_open(state: SessionState, step_id: str) -> list[Branch]:
+    """Return the open branches whose report lands on the step, oldest first."""
+    held = (
+        b
+        for b in state.branches.values()
+        if b.holder_id == step_id and b.report is None
+    )
+    return sorted(held, key=_created)
+
+
+def _refuse_handles(
+    model: type[Fields] | None, fields: dict[str, JsonValue], what: str
+) -> None:
+    for name in handle_fields(model):
+        if fields.get(name) is not None:
+            msg = f"{what} cannot pass handle {name!r}, only a next handover does"
+            raise Refused(Refusal.HANDLE_MISMATCH, msg)
+
+
 def _open_children(state: SessionState, branch_id: str) -> list[Branch]:
     """Return the open branches under the branch, oldest first."""
     children = (
@@ -91,6 +111,34 @@ def _open_children(state: SessionState, branch_id: str) -> list[Branch]:
         if b.parent_id == branch_id and b.report is None
     )
     return sorted(children, key=_created)
+
+
+def _view(state: SessionState, step_id: str) -> StepView:
+    """Build the step's view from deep copies, so a reader cannot change the state."""
+    step = state.steps[step_id]
+    calls: dict[str, CallView] = {}
+    mine = (
+        b
+        for b in state.branches.values()
+        if step_id in (b.spawning_step_id, b.holder_id)
+    )
+    for branch in sorted(mine, key=_created):  # the newest call to a callee wins
+        report = branch.report
+        status = (
+            CallStatus.PENDING if report is None else CallStatus(report.outcome.value)
+        )
+        fields = report.fields if report and report.outcome is Outcome.DONE else {}
+        callee = state.steps[branch.step_ids[0]].node_id
+        calls[callee] = CallView(
+            handle=branch.id,
+            status=status,
+            fields=MappingProxyType(copy.deepcopy(fields)),
+        )
+    return StepView(
+        received=MappingProxyType(copy.deepcopy(step.received.fields)),
+        values=MappingProxyType(copy.deepcopy(step.values)),
+        calls=MappingProxyType(calls),
+    )
 
 
 def _open_step(
@@ -107,6 +155,7 @@ def _open_step(
         thread=(),
         events=(),
         reports=(),
+        values={},
     )
     state = _with_step(state, step)
     branch = state.branches[branch_id]
@@ -121,13 +170,10 @@ def _close_step(state: SessionState, step_id: str) -> SessionState:
     return _with_step(state, step)
 
 
-def _deliver_report(state: SessionState, branch: Branch) -> str:
-    """Return the id of the open step a branch's report lands on."""
-    if branch.blocking:
-        assert branch.spawning_step_id is not None  # noqa: S101 - only main has none
-        return branch.spawning_step_id
-    assert branch.parent_id is not None  # noqa: S101 - only main has none
-    return _current_step(state, state.branches[branch.parent_id]).id
+def _deliver_report(branch: Branch) -> str:
+    """Return the id of the step a branch's report lands on, its holder."""
+    assert branch.holder_id is not None  # noqa: S101 - only main has none
+    return branch.holder_id
 
 
 def close_branch(
@@ -139,7 +185,8 @@ def close_branch(
 ) -> tuple[SessionState, str]:
     """End a branch, cancelling open descendants first, and return the reported step id.
 
-    A blocking report lands on the spawning step, else on the parent's current step.
+    The report lands on the branch's holder: the spawning step, or for a non-blocking
+    call the step it was last handed on to.
     """
     *descendants, _ = _open_subtree_post_order(state, branch_id)
     for child_id in descendants:
@@ -184,7 +231,7 @@ def _end_branch(
     )
     state = _close_step(state, step.id)
     state = _with_branch(state, branch.model_copy(update={"report": report}))
-    target_id = _deliver_report(state, branch)
+    target_id = _deliver_report(branch)
     target = state.steps[target_id]
     update: dict[str, object] = {"reports": (*target.reports, report)}
     if target.status is StepStatus.WAITING and target.wait is WaitFor.BRANCH:
@@ -217,7 +264,7 @@ def _check_fields(
         validated = model.model_validate(given)
     except ValidationError as exc:
         raise Refused(Refusal.FIELDS_MISMATCH, f"{what}: {exc}") from exc
-    # The JSON dump turns infinities into null, so check before it.
+    # The JSON dump turns infinities to null, so check before it.
     _require_finite(validated.model_dump(), what)
     return validated.model_dump(mode="json")
 
@@ -261,10 +308,9 @@ class Session:
     def _node(self, state: SessionState, step_id: str) -> Node:
         return self._graph.node(state.steps[step_id].node_id)
 
-    def _scope(self, state: SessionState, step_id: str) -> Mapping[str, object]:
-        # A deep copy, so a condition cannot change a state the store aliases.
-        scope = state.branches[state.steps[step_id].branch_id].scope
-        return MappingProxyType(copy.deepcopy(dict(scope)))
+    def view(self, step_id: str) -> StepView:
+        """Return a read-only copy of what the step sees, or `KeyError` if unknown."""
+        return _view(self.state, step_id)
 
     def _require_active(self, state: SessionState, step_id: str) -> Step:
         step = state.steps[step_id]
@@ -283,7 +329,7 @@ class Session:
         if edge.when is None:
             return True
         facts = Facts(self._node(state, step_id).facts, self._facts, self._id)
-        return edge.when(self._scope(state, step_id), facts)
+        return edge.when(_view(state, step_id), facts)
 
     def _usable(self, state: SessionState, step_id: str, edge: Next | Spawn) -> None:
         if not self._holds(state, step_id, edge):
@@ -332,12 +378,64 @@ class Session:
             self._require_unblocked(state, step_id)
             node = self._node(state, step_id)
             self._edge(state, step_id, node.next, target)
-            handover = _check_fields(self._graph.node(target).accepts, fields, target)
+            accepts = self._graph.node(target).accepts
+            handover = _check_fields(accepts, fields, target)
+            passed = self._passed_handles(state, step_id, accepts, handover)
+            for branch in _held_open(state, step_id):
+                if branch.id not in passed:
+                    state, _ = close_branch(
+                        state, branch.id, Outcome.CANCELLED, {}, None
+                    )
             state = _close_step(state, step_id)
             received = Received(via=Via.NEXT, fields=handover, note=note)
-            return _open_step(state, step.branch_id, target, received)
+            state, new_id = _open_step(state, step.branch_id, target, received)
+            for branch_id in passed:
+                moved = state.branches[branch_id].model_copy(
+                    update={"holder_id": new_id}
+                )
+                state = _with_branch(state, moved)
+            return state, new_id
 
         return self._change(change)
+
+    def _passed_handles(
+        self,
+        state: SessionState,
+        step_id: str,
+        accepts: type[Fields] | None,
+        handover: dict[str, JsonValue],
+    ) -> list[str]:
+        """Return the branch ids the handover passes, refusing any that is not held."""
+        passed: list[str] = []
+        for name, shape in handle_fields(accepts).items():
+            value = handover.get(name)
+            if value is None:
+                continue
+            assert isinstance(value, str)  # noqa: S101 - the fields validated as str
+            branch = state.branches.get(value)
+            if branch is None:
+                reason = "is unknown"
+            elif branch.blocking:
+                reason = "is a blocking call, which has no handle"
+            elif branch.holder_id != step_id:
+                reason = f"is not held by step {step_id}"
+            elif self._spawn_edge(state, branch).report is not shape:
+                reason = f"does not report {shape.__name__}"
+            elif value in passed:
+                reason = "is passed twice"
+            else:
+                passed.append(value)
+                continue
+            msg = f"handle {value!r} in {name!r} {reason}"
+            raise Refused(Refusal.HANDLE_MISMATCH, msg)
+        return passed
+
+    def _spawn_edge(self, state: SessionState, branch: Branch) -> Spawn:
+        """Return the spawn edge that opened the branch."""
+        assert branch.spawning_step_id is not None  # noqa: S101 - only main has none
+        spawner = state.steps[branch.spawning_step_id].node_id
+        first = state.steps[branch.step_ids[0]].node_id
+        return next(e for e in self._graph.node(spawner).spawn if e.target == first)
 
     def spawn(
         self,
@@ -352,14 +450,16 @@ class Session:
             self._require_active(state, step_id)
             node = self._node(state, step_id)
             edge = self._edge(state, step_id, node.spawn, target)
-            brief = _check_fields(self._graph.node(target).accepts, fields, target)
+            accepts = self._graph.node(target).accepts
+            brief = _check_fields(accepts, fields, target)
+            _refuse_handles(accepts, brief, "a spawn")
             branch_id, state = state.issue_branch_id()
             branch = Branch(
                 id=branch_id,
                 parent_id=state.steps[step_id].branch_id,
                 spawning_step_id=step_id,
+                holder_id=step_id,
                 blocking=edge.blocking,
-                scope={},
                 step_ids=(),
                 report=None,
             )
@@ -371,7 +471,7 @@ class Session:
         return self._change(change)
 
     def write(self, step_id: str, key: str, value: JsonValue) -> None:
-        """Write a scope key the node declares, into the step's own branch."""
+        """Record a value under a key the node declares in `writes`, on the step."""
 
         def change(state: SessionState) -> tuple[SessionState, None]:
             step = state.steps[step_id]
@@ -379,27 +479,10 @@ class Session:
                 raise Refused(Refusal.STEP_CLOSED, f"step {step_id} is closed")
             if key not in self._node(state, step_id).writes:
                 msg = f"{step.node_id} does not declare {key!r} in `writes`"
-                raise Refused(Refusal.SCOPE_KEY_UNDECLARED, msg)
-            _require_finite(value, f"scope key {key!r}")
-            branch = state.branches[step.branch_id]
-            scope = {**branch.scope, key: value}
-            return _with_branch(state, branch.model_copy(update={"scope": scope})), None
-
-        self._change(change)
-
-    def unset(self, step_id: str, key: str) -> None:
-        """Remove a scope key the node declares from the step's own branch."""
-
-        def change(state: SessionState) -> tuple[SessionState, None]:
-            step = state.steps[step_id]
-            if step.status is StepStatus.CLOSED:
-                raise Refused(Refusal.STEP_CLOSED, f"step {step_id} is closed")
-            if key not in self._node(state, step_id).writes:
-                msg = f"{step.node_id} does not declare {key!r} in `writes`"
-                raise Refused(Refusal.SCOPE_KEY_UNDECLARED, msg)
-            branch = state.branches[step.branch_id]
-            scope = {k: v for k, v in branch.scope.items() if k != key}
-            return _with_branch(state, branch.model_copy(update={"scope": scope})), None
+                raise Refused(Refusal.WRITE_UNDECLARED, msg)
+            _require_finite(value, f"value {key!r}")
+            values = {**step.values, key: value}
+            return _with_step(state, step.model_copy(update={"values": values})), None
 
         self._change(change)
 
@@ -422,11 +505,7 @@ class Session:
         fields: Mapping[str, object] | None = None,
         note: str | None = None,
     ) -> str:
-        """End the step's branch with a report. Return the step it landed on.
-
-        Only a `done` report enters a scope: the fields its spawn edge maps `into`
-        land in the parent branch's scope, bypassing `writes`, after the branch closes.
-        """
+        """End the step's branch with a report. Return the step it landed on."""
 
         def change(state: SessionState) -> tuple[SessionState, str]:
             step = self._require_active(state, step_id)
@@ -438,34 +517,9 @@ class Session:
                 raise Refused(Refusal.NOT_REPORTABLE, msg)
             self._require_unblocked(state, step_id)
             checked = _check_fields(model, fields, f"{step.node_id} report")
-            state, landed = close_branch(
-                state, step.branch_id, Outcome.DONE, checked, note
-            )
-            return self._copy_report(state, step.branch_id, checked), landed
+            return close_branch(state, step.branch_id, Outcome.DONE, checked, note)
 
         return self._change(change)
-
-    def _copy_report(
-        self, state: SessionState, branch_id: str, fields: dict[str, JsonValue]
-    ) -> SessionState:
-        """Copy the mapped fields of a done report into the parent branch's scope.
-
-        A mapped field the report lacks removes its key, so no stale value stays.
-        """
-        branch = state.branches[branch_id]
-        assert branch.spawning_step_id is not None  # noqa: S101 - only main has none
-        assert branch.parent_id is not None  # noqa: S101 - only main has none
-        spawner = state.steps[branch.spawning_step_id].node_id
-        first = state.steps[branch.step_ids[0]].node_id
-        edge = next(e for e in self._graph.node(spawner).spawn if e.target == first)
-        parent = state.branches[branch.parent_id]
-        scope = {**parent.scope}
-        for field, key in edge.into.items():
-            if field in fields:
-                scope[key] = fields[field]
-            else:
-                scope.pop(key, None)
-        return _with_branch(state, parent.model_copy(update={"scope": scope}))
 
     def _open_branch(self, state: SessionState, branch_id: str) -> Branch:
         branch = state.branches[branch_id]
@@ -478,16 +532,16 @@ class Session:
     def cancel(self, branch_id: str, by: str | None = None) -> str:
         """Cancel an open branch and its open descendants. Return the step reported to.
 
-        `by` is the spawning step's id, or None for the user.
+        `by` is the holding step's id, or None for the user.
         """
 
         def change(state: SessionState) -> tuple[SessionState, str]:
             branch = self._open_branch(state, branch_id)
             if by is not None and state.steps[by].status is StepStatus.CLOSED:
                 raise Refused(Refusal.STEP_CLOSED, f"step {by} is closed")
-            if by is not None and by != branch.spawning_step_id:
-                msg = f"step {by} did not spawn branch {branch_id}"
-                raise Refused(Refusal.NOT_SPAWNER, msg)
+            if by is not None and by != branch.holder_id:
+                msg = f"step {by} does not hold branch {branch_id}"
+                raise Refused(Refusal.NOT_HOLDER, msg)
             return close_branch(state, branch_id, Outcome.CANCELLED, {}, None)
 
         return self._change(change)
@@ -507,7 +561,7 @@ class Session:
         def change(state: SessionState) -> tuple[SessionState, None]:
             step = self._require_active(state, step_id)
             if on is WaitFor.BRANCH and not any(
-                b.spawning_step_id == step_id and b.report is None
+                b.holder_id == step_id and b.report is None
                 for b in state.branches.values()
             ):
                 msg = f"step {step_id} has no open branch to wait for"
@@ -591,7 +645,9 @@ class Engine:
         """Start a session at an entry node, under `session_id` or a fresh uuid."""
         if entry not in self._graph.ids or not self._graph.node(entry).entry:
             raise Refused(Refusal.NOT_ENTRY, f"{entry} is not an entry node")
-        handover = _check_fields(self._graph.node(entry).accepts, fields, entry)
+        accepts = self._graph.node(entry).accepts
+        handover = _check_fields(accepts, fields, entry)
+        _refuse_handles(accepts, handover, "start")
         state = SessionState(
             session_id=session_id or uuid.uuid4().hex,
             branches={},
@@ -604,8 +660,8 @@ class Engine:
                 id=branch_id,
                 parent_id=None,
                 spawning_step_id=None,
+                holder_id=None,
                 blocking=True,
-                scope={},
                 step_ids=(),
                 report=None,
             ),

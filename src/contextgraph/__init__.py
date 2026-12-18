@@ -6,28 +6,35 @@ Terms.
 
 Graph. Every node and edge of the app, one node per Python file in a folder. A
   `_*.py` file is a helper, not a node, importable by its bare stem from node files.
-Node. A base context (instructions, tools, scope keys read and written). Kind is
-  interactive (model with the user), autonomous (model alone) or job (code, no model;
-  `run` is an opaque reference to its code the engine never calls).
+Node. A base context that works like a function. It `accepts` fields, may `write`
+  keys its tools record, and has an optional `report` shape, which marks that it may
+  end a side branch. Kind is interactive (model with the user), autonomous (model
+  alone) or job (code, no model, `run` is an opaque reference to its code the engine
+  never calls).
 Entry. A node mark. A session starts at an entry the caller names.
-Edge. Declared on the source by target id. `next` hands the work over. `spawn`
-  starts a side branch, is blocking or not, and may map report fields `into` scope
-  keys of the spawning branch. A condition is a function `(scope, facts)` over the
-  branch scope and the node's declared facts; the edge is available only while it holds.
-Step. A node plus the context passed to it, with its own thread. The same node can
-  get several steps. Steps are never reopened.
+Edge. Declared on the source by target id. `next` is a handover: the step closes and
+  the next node gets exactly the fields it accepts, nothing comes back. `spawn` is a
+  call: the step stays open, the callee gets its brief and the caller gets one report
+  of the shape the edge declares, from whichever node ends the called branch. A call
+  is blocking (the caller's `next` waits) or not. A condition is a function
+  `(StepView, Facts)`, and the edge is available only while it holds.
+Step. A node plus the context passed to it, with its own thread. It knows what it
+  received, the values its own tools recorded under its node's `writes` keys, and
+  its calls: per callee node id, the newest call's outcome (pending, done, failed or
+  cancelled) and, when done, the report fields. The same node can get several steps.
+  Steps are never reopened, and a loop starts a fresh step with only its handover.
 Branch. A chain of steps joined by `next`. The main branch only visits interactive
   nodes and never finishes. A side branch starts at a spawn, has no depth limit (it
   can spawn more) and ends with exactly one report.
-Scope. Keyed values only a branch's own steps write. The session scope is the main
-  branch's. There is no project scope: conditions read project facts through the
-  engine's fact provider, fresh on every access.
-Handover crosses a `next` edge, brief a `spawn` edge, and report is what a side branch
-  returns (outcome done, failed or cancelled). Nothing else crosses between steps.
+Handle. A non-blocking call returns one. A handover can pass it on in a field typed
+  `Handle[R]`, `R` the report shape it delivers, and the report then lands on the
+  step that holds it. A blocking call's report lands on the spawning step. When a step
+  closes and a handle it holds was not passed on, the call is cancelled.
+There is no state shared between steps and no project state: conditions read project
+facts through the engine's fact provider, fresh on every access.
 
 Known deviations, revisited when state gets tables: `Node.tools` and `Job.run` accept
-arbitrary objects, the frozen state models hold dicts only the engine mutates, and
-`Spawn.into` is a dict.
+arbitrary objects, and the frozen state models hold dicts only the engine mutates.
 """
 
 from contextgraph.errors import GraphError, Refusal, Refused, Rule, Violation
@@ -37,6 +44,7 @@ from contextgraph.nodes import (
     Autonomous,
     Condition,
     Fields,
+    Handle,
     Interactive,
     Job,
     Next,
@@ -57,11 +65,14 @@ from contextgraph.state import (
     WaitFor,
 )
 from contextgraph.store import InMemoryStore, SessionStore
+from contextgraph.view import CallStatus, CallView, StepView
 
 __all__ = [
     "Autonomous",
     "Available",
     "Branch",
+    "CallStatus",
+    "CallView",
     "Condition",
     "Engine",
     "FactProvider",
@@ -69,6 +80,7 @@ __all__ = [
     "Fields",
     "Graph",
     "GraphError",
+    "Handle",
     "InMemoryStore",
     "Interactive",
     "Job",
@@ -87,6 +99,7 @@ __all__ = [
     "Spawn",
     "Step",
     "StepStatus",
+    "StepView",
     "Via",
     "Violation",
     "WaitFor",

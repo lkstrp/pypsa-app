@@ -1,8 +1,5 @@
-from contextgraph import Autonomous, Fields
+from _reports import RunReport
 
+from contextgraph import Autonomous
 
-class Report(Fields):
-    summary: str
-
-
-node = Autonomous(id="summarise", report=Report)
+node = Autonomous(id="summarise", report=RunReport)

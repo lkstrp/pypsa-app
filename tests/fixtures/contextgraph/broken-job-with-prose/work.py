@@ -1,8 +1,5 @@
-from contextgraph import Fields, Job
+from _reports import Done
 
-
-class Done(Fields):
-    ok: bool
-
+from contextgraph import Job
 
 node = Job(id="work", report=Done)

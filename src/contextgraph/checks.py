@@ -157,47 +157,25 @@ def _blocking_spawn(collected: Collected) -> list[Violation]:
     return violations
 
 
-def _scope_keys(collected: Collected) -> list[Violation]:
-    written = {key for _, node in collected.nodes for key in node.writes} | {
-        key
-        for _, node in collected.nodes
-        for edge in node.spawn
-        for key in edge.into.values()
-    }
-    return [
-        Violation(
-            rule=Rule.SCOPE_KEY,
-            node=node.id,
-            detail=f"reads {key!r}, which no node writes",
-        )
-        for _, node in collected.nodes
-        for key in node.reads
-        if key not in written
-    ]
-
-
-def _report_mapping(collected: Collected) -> list[Violation]:
+def _report_shape(collected: Collected) -> list[Violation]:
     by_id = collected.by_id
     violations: list[Violation] = []
     for node_id, node in by_id.items():
         for edge in node.spawn:
-            if not edge.into or edge.target not in by_id:
+            if edge.target not in by_id:
                 continue
-            reported: set[str] = set()
-            for reached in _reach(by_id, [edge.target], spawn=False):
-                model = by_id[reached].report
-                if model is not None:
-                    reported.update(model.model_fields)
-            violations.extend(
-                Violation(
-                    rule=Rule.REPORT_MAPPING,
-                    node=node_id,
-                    detail=f"maps field {field!r}, which no report reachable "
-                    f"from {edge.target!r} through `next` has",
-                )
-                for field in edge.into
-                if field not in reported
-            )
+            for reporter in _reach(by_id, [edge.target], spawn=False):
+                model = by_id[reporter].report
+                if model is not None and model is not edge.report:
+                    violations.append(
+                        Violation(
+                            rule=Rule.REPORT_SHAPE,
+                            node=node_id,
+                            detail=f"spawn of {edge.target!r} expects "
+                            f"{edge.report.__name__}, but {reporter!r} reports "
+                            f"{model.__name__}",
+                        )
+                    )
     return violations
 
 
@@ -231,8 +209,7 @@ _CHECKS: tuple[Callable[[Collected], list[Violation]], ...] = (
     _main_branch,
     _reaches_report,
     _blocking_spawn,
-    _scope_keys,
-    _report_mapping,
+    _report_shape,
     _prose_files,
 )
 

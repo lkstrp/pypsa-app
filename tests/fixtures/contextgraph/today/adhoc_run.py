@@ -1,3 +1,5 @@
+from _reports import AdhocResult
+
 from contextgraph import Fields, Job
 
 
@@ -5,12 +7,7 @@ class Accepts(Fields):
     configfile: str
 
 
-class Report(Fields):
-    run_id: str
-    status: str
-
-
 def dispatch_adhoc_run(configfile: str) -> None: ...
 
 
-node = Job(id="adhoc_run", accepts=Accepts, report=Report, run=dispatch_adhoc_run)
+node = Job(id="adhoc_run", accepts=Accepts, report=AdhocResult, run=dispatch_adhoc_run)

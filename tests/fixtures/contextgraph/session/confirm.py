@@ -1,8 +1,5 @@
-from contextgraph import Fields, Interactive
+from _reports import Approval
 
+from contextgraph import Interactive
 
-class Report(Fields):
-    approved: bool
-
-
-node = Interactive(id="confirm", report=Report)
+node = Interactive(id="confirm", report=Approval)
