@@ -46,7 +46,6 @@ from pypsa_app.backend.models.reports import (
     Report,
 )
 from pypsa_app.backend.models.runs import (
-    BackendType,
     CallbackOutbox,
     ComputeBackendRow,
     Run,
@@ -83,7 +82,6 @@ __all__ = [
     "AgentMonitor",
     "AgentRun",
     "AgentSession",
-    "BackendType",
     "Base",
     "BoardEntry",
     "CallbackOutbox",

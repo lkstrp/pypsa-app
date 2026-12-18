@@ -17,7 +17,6 @@ import pytest
 from pypsa_app.backend.jobs import queue
 from pypsa_app.backend.jobs.queue import RUN_ATTEMPTS_CAP, TASK_ATTEMPTS_CAP
 from pypsa_app.backend.models import (
-    BackendType,
     ComputeBackendRow,
     Project,
     Run,
@@ -45,7 +44,7 @@ WORKFLOW_URL = "https://example.invalid/workflow.git"
 def _run(db: Session, status: RunStatus, **fields: object) -> Run:
     project = Project(name=f"p-{uuid.uuid4().hex[:8]}")
     backend = ComputeBackendRow(
-        name=f"b-{uuid.uuid4().hex[:6]}", type=BackendType.SLURM_SSH, is_active=True
+        name=f"b-{uuid.uuid4().hex[:6]}", type="slurm-ssh", is_active=True
     )
     db.add_all([project, backend])
     db.flush()

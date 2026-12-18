@@ -18,7 +18,6 @@ from pypsa_app.backend.errors import NotFoundError, UnavailableError
 from pypsa_app.backend.jobs import queue
 from pypsa_app.backend.jobs.queue import claim_job
 from pypsa_app.backend.models import (
-    BackendType,
     BoardEntry,
     ComputeBackendRow,
     Job,
@@ -47,7 +46,7 @@ def _local_run(db: Session, status: RunStatus = RunStatus.RUNNING) -> Run:
     db.add(project)
     db.commit()
 
-    backend = ComputeBackendRow(name="local", type=BackendType.LOCAL)
+    backend = ComputeBackendRow(name="local", type="local")
     db.add(backend)
     db.commit()
 
@@ -558,6 +557,19 @@ async def test_stop_job_on_an_inactive_backend_row_is_a_logged_no_op(
 
     assert fake.cancelled == []
     assert "Backend cancel failed" in caplog.text
+
+
+async def test_stop_job_retired_reaches_the_backend_of_an_inactive_row(
+    db: Session,
+) -> None:
+    run = _local_run(db)
+    run.backend.is_active = False
+    db.commit()
+    fake = install_fake_backend(FakeComputeBackend())
+
+    await control.stop_job(run.id, retired=True)
+
+    assert fake.cancelled == [str(run.id)]
 
 
 async def test_delete_run_deletes_its_board_rows_and_only_its_own(

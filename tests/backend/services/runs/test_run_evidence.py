@@ -182,6 +182,7 @@ def test_decide_failure(inputs: dict, expected: FailureFields) -> None:
         "traceback": None,
         "tails": [],
         "verdict": None,
+        "kind": "slurm-ssh",
     }
     assert decide_failure(message=_BARE, **{**defaults, **inputs}) == expected
 

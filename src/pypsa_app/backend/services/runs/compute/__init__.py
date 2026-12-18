@@ -18,7 +18,7 @@ import asyncio
 import logging
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path, PurePath
-from typing import Any, Protocol
+from typing import TYPE_CHECKING, Any, Protocol
 
 from pypsa_app.backend.database import new_session
 from pypsa_app.backend.errors import (
@@ -28,10 +28,6 @@ from pypsa_app.backend.errors import (
     UnprocessableError,
 )
 from pypsa_app.backend.models import Project
-from pypsa_app.backend.services.runs.backends_file import (
-    SlurmSshBackendSpec,
-    load_backends_file,
-)
 from pypsa_app.backend.services.store import read_snapshot
 from pypsa_app.backend.settings import settings
 from pypsa_app.backend.workdir.paths import local_store, read_project_identity
@@ -49,6 +45,11 @@ from runner import (
 )
 from runner import validate_job_id as _validate_job_id_format
 from runner.plugin.pypsa_app_snapshot import tier_object
+
+if TYPE_CHECKING:
+    from pypsa_app.backend.services.runs.compute.kinds.slurm_ssh import (
+        SlurmSshBackendSpec,
+    )
 
 __all__ = [
     "BackendBusyError",
@@ -222,6 +223,10 @@ def slurm_transport(spec: SlurmSshBackendSpec) -> SlurmSshTransport:
 
 async def _fetch_from_each(digest: str) -> tuple[bool, bool]:
     """Ask each ssh backend in turn: (one delivered it, one was unreachable)."""
+    from pypsa_app.backend.services.runs.backends_file import (  # noqa: PLC0415 cycle
+        load_backends_file,
+    )
+
     unreachable = False
     for spec in load_backends_file(settings.backends_file_path):
         transport = slurm_transport(spec)

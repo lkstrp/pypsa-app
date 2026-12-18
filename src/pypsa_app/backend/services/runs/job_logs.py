@@ -38,7 +38,10 @@ def _capped(paths: list[str]) -> list[str]:
 
 
 async def enrich_failed_jobs(
-    backend: ComputeBackend, workdir: str, failures: Sequence[FailedJobLogs]
+    backend: ComputeBackend,
+    workdir: str,
+    failures: Sequence[FailedJobLogs],
+    kind: str | None,
 ) -> None:
     """Write each failed job's fields from its log tails, best-effort.
 
@@ -94,6 +97,7 @@ async def enrich_failed_jobs(
                     traceback=None,
                     tails=tails,
                     verdict=None,
+                    kind=kind,
                 ),
             )
         if out_of_time:

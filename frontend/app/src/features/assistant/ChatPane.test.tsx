@@ -16,6 +16,26 @@ import {
 installChatPaneLifecycle()
 
 describe("ChatPane", () => {
+  it("shows every exchange of a multi-turn thread in full, with no collapse control", async () => {
+    const reply = (id: string, text: string) =>
+      assistantMessage({ id, parts: { version: 1, parts: [{ type: "text", text }] } })
+    setup({
+      messages: [
+        userMessage("First question", { id: "u1" }),
+        reply("a1", "First answer\n\nFirst detail"),
+        userMessage("Second question", { id: "u2" }),
+        reply("a2", "Second answer"),
+      ],
+    })
+
+    expect(await screen.findByText("Second answer")).toBeTruthy()
+    for (const text of ["First question", "First answer", "First detail", "Second question"]) {
+      expect(screen.getByText(text)).toBeTruthy()
+    }
+    expect(screen.queryByRole("button", { name: /collapse|expand/i })).toBeNull()
+    expect(screen.queryByRole("button", { expanded: false })).toBeNull()
+  })
+
   it("shows the composer for the session it was given", async () => {
     setup()
     expect(await screen.findByPlaceholderText(/ask/i)).toBeTruthy()

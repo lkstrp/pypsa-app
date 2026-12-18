@@ -8,18 +8,19 @@ import os
 import time
 import uuid
 from pathlib import Path
-from typing import TYPE_CHECKING, ClassVar
+from typing import TYPE_CHECKING, ClassVar, Literal
 
 import pytest
-from pydantic import ValidationError
+from pydantic import BaseModel, ConfigDict, ValidationError
 from sqlalchemy import select
 
 from pypsa_app.backend.models import (
     AgentMessage,
     AgentSession,
-    BackendType,
     ComputeBackendRow,
+    LedgerEntry,
     MessageStatus,
+    Meter,
     Project,
     Run,
     RunStatus,
@@ -28,7 +29,18 @@ from pypsa_app.backend.models import (
     StorePublishRequest,
     User,
 )
+from pypsa_app.backend.services.metering.compute import record_run_samples
 from pypsa_app.backend.services.projects import publish as hub
+from pypsa_app.backend.services.runs.compute.kinds.base import (
+    BackendKind,
+    Caps,
+    MeterSpec,
+    UsageSource,
+)
+from pypsa_app.backend.services.runs.compute.kinds.local import LocalKind
+from pypsa_app.backend.services.runs.compute.kinds.registry import kinds
+from pypsa_app.backend.services.runs.compute.kinds.slurm_ssh import SlurmSshKind
+from pypsa_app.backend.services.runs.compute.resolve import resolve_backend
 from pypsa_app.backend.workdir.paths import (
     pixi_store_dir,
     project_dir,
@@ -38,12 +50,14 @@ from pypsa_app.backend.workdir.paths import (
 from pypsa_app.backend.workdir.tree import open_workdir_file
 from pypsa_app.worker import site_sweep
 from runner._errors import TransportError
+from runner._models import UsageSample
 from runner._sitesweep import DAY_S
 from runner._transports.site_sweep import SweepReport
 from runner.contentstore import DirectoryStore
 from runner.pixi import ENV_READY_FILE, PixiLayout, lock_hash
 from runner.plugin.pypsa_app_snapshot._uses import touch_use
 from runner.sitetier import tier_root
+from tests.support.fakes.compute import FakeComputeBackend
 from tests.support.hubstore import hub_bucket
 from tests.support.settings import settings_override
 from tests.support.workdir import add_live_run, link_cached_output
@@ -352,13 +366,22 @@ def z3(hub_world, tmp_path: Path):
     )
     settings_override(runs={"backends_file": str(backends)})
     rows = {
-        name: ComputeBackendRow(name=name, type=BackendType.SLURM_SSH, is_active=True)
+        name: ComputeBackendRow(name=name, type="slurm-ssh", is_active=True)
         for name in ("z3", "other")
     }
     db.add_all(rows.values())
     db.commit()
     _FakeTransport.calls = []
     _FakeTransport.fail = False
+    kinds.install(
+        {
+            kind.name: kind
+            for kind in (
+                LocalKind(),
+                SlurmSshKind(transport_for=lambda _: _FakeTransport()),
+            )
+        }
+    )
     return db, project, rows
 
 
@@ -381,7 +404,7 @@ def test_each_backend_gets_its_live_mirrors_env_keep_set_and_limits(z3) -> None:
     (project_dir(project) / "pixi.lock").write_text("version: 6\n")
     keep = lock_hash(project_dir(project))
 
-    result = _hub_sweep(transport_for=lambda _spec: _FakeTransport())
+    result = _hub_sweep()
 
     by_cap = {c["cap_bytes"]: c for c in _FakeTransport.calls}
     z3_call = by_cap[2 * 1024 * 1024]
@@ -404,7 +427,7 @@ def test_a_backend_protects_the_live_workdirs_of_every_backend(z3) -> None:
     add_live_run(db, project, RunStatus.RUNNING, backend=rows["z3"])
     add_live_run(db, elsewhere, RunStatus.RUNNING, backend=rows["other"])
 
-    _hub_sweep(transport_for=lambda _spec: _FakeTransport())
+    _hub_sweep()
 
     everything = sorted(f"/remote/{project_dir(p).name}" for p in (project, elsewhere))
     assert [c["mirrors"] for c in _FakeTransport.calls] == [everything, everything]
@@ -428,9 +451,7 @@ def test_the_clock_is_read_before_the_live_workdirs(
 
     monkeypatch.setattr(site_sweep, "_live_workdirs", live)
 
-    site_sweep._sweep_backends(
-        site_sweep.plan_sweep(), lambda _spec: _FakeTransport(), clock
-    )
+    site_sweep._sweep_backends(site_sweep.plan_sweep(), clock)
 
     assert events[0] == "clock"
     assert events.index("clock") < events.index("live")
@@ -442,8 +463,67 @@ def test_a_failing_backend_is_logged_and_does_not_fail_the_phase(
 ) -> None:
     _FakeTransport.fail = True
 
-    result = _hub_sweep(transport_for=lambda _spec: _FakeTransport())
+    result = _hub_sweep()
 
     assert result.ran is True
     assert "backend z3 failed" in caplog.text
     assert "backend other failed" in caplog.text
+
+
+class _FakeSettings(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str
+    type: Literal["fake"]
+    default: bool = False
+
+
+class _FakeKind(BackendKind):
+    """A kind added through the holder alone: no other module names it."""
+
+    name: ClassVar[str] = "fake"
+    spec: ClassVar[type[BaseModel]] = _FakeSettings
+    caps: ClassVar[Caps] = Caps(remote_cache=True, file_configured=True)
+
+    def __init__(self, backend: FakeComputeBackend) -> None:
+        self.backend = backend
+        self.swept: list[tuple[str, list[Path], float | None]] = []
+
+    def build(self, row: ComputeBackendRow, spec: _FakeSettings) -> FakeComputeBackend:
+        return self.backend
+
+    def meter(self, row: ComputeBackendRow) -> MeterSpec:
+        return MeterSpec(Meter.COMPUTE, "fake-resource", UsageSource.BACKEND)
+
+    def sweep(self, spec, workdirs, plan, now) -> tuple[int, str | None]:
+        self.swept.append((spec.name, list(workdirs), now))
+        return 3, None
+
+
+def test_a_kind_added_through_the_holder_is_resolved_metered_and_swept(
+    hub_world, tmp_path: Path
+) -> None:
+    db, project = hub_world
+    backends = tmp_path / "backends.yaml"
+    backends.write_text("backends:\n  - {name: lab, type: fake}\n")
+    settings_override(runs={"backends_file": str(backends)})
+    kind = _FakeKind(FakeComputeBackend())
+    kinds.install({"fake": kind})
+    row = ComputeBackendRow(name="lab", type="fake", is_active=True)
+    db.add(row)
+    db.commit()
+    run = add_live_run(db, project, RunStatus.RUNNING, backend=row)
+    run.user_id = db.scalars(select(User.id)).first()
+    db.commit()
+
+    assert resolve_backend(row) is kind.backend
+
+    sample = UsageSample(job_id="j1", unit="core_second", quantity=5, watermark=5)
+    assert record_run_samples(db, run, [sample]) == 1
+    entry = db.scalars(select(LedgerEntry)).one()
+    assert (entry.meter, entry.resource) == (Meter.COMPUTE, "fake-resource")
+
+    result = _hub_sweep()
+
+    assert result.z3_deleted == 3
+    assert [(n, w) for n, w, _now in kind.swept] == [("lab", [project_dir(project)])]

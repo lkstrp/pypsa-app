@@ -21,7 +21,6 @@ from pypsa_app.backend import settings as settings_module
 from pypsa_app.backend.database import db_now, new_session
 from pypsa_app.backend.jobs import queue
 from pypsa_app.backend.models import (
-    BackendType,
     ComputeBackendRow,
     Job,
     Project,
@@ -843,7 +842,7 @@ def _running_run() -> uuid.UUID:
     with new_session() as db:
         project = Project(name=f"p-{uuid.uuid4().hex[:8]}")
         backend = ComputeBackendRow(
-            name=f"b-{uuid.uuid4().hex[:6]}", type=BackendType.SLURM_SSH, is_active=True
+            name=f"b-{uuid.uuid4().hex[:6]}", type="slurm-ssh", is_active=True
         )
         db.add_all([project, backend])
         db.flush()

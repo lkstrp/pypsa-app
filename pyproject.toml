@@ -37,9 +37,8 @@ dependencies = [
     # Keep in step with docker/guest/tools/pixi.toml.
     "pypsa[excel,hdf5]==1.4.0",
     # Keep in step with docker/guest/tools/pixi.toml.
-    "datarecord==0.1.0a3",
-    # datarecord pins duckdb exactly, and recordstats.views builds its SQL
-    # views on it.
+    "datarecord==0.1.0a4",
+    # datarecord pins a narrow duckdb range that recordstats.views builds on.
     "duckdb>=2.0,<3",
     # recordstats/reader.py and services/networks/tables.py import it; it
     # no longer arrives except through plotly.
@@ -164,8 +163,9 @@ version_scheme = "no-guess-dev"
 exclude-newer = "3 days"
 # microsandbox 0.7.11 (uploaded 2026-10-24T23:30Z) is newer than the 3-day
 # cutoff; drop this line after 2026-10-28.
+# datarecord 0.1.0a4 is newer than the cutoff, drop its entry after 2026-12-18.
 # ty 1.5.0 is newer than the 3-day cutoff, drop the ty entry after 2026-12-20.
-exclude-newer-package = { microsandbox = "2026-10-25T00:00:00Z", ty = "2026-12-17T10:21:00Z" }
+exclude-newer-package = { microsandbox = "2026-10-25T00:00:00Z", datarecord = "2026-12-15T00:00:00Z", ty = "2026-12-17T10:21:00Z" }
 
 [tool.check-wheel-contents]
 # W002: the general and model card trees repeat file names on purpose.

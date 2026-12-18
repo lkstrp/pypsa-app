@@ -16,6 +16,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from runner._local import LocalExec
+    from runner._models import Runtime
     from runner._protocols import JobSurface
     from runner.pixi import PixiLayout
 
@@ -30,6 +31,7 @@ class LocalSpec:
     site_tier: str
     pixi: PixiLayout
     local: LocalExec | None = None
+    runtime: Runtime = "unsafe-process"
 
 
 @dataclass(frozen=True, slots=True)
@@ -41,13 +43,14 @@ class SlurmSpec:
     profile: str
     snakemake_args: tuple[str, ...] = ()
     pixi_cache_dir: str | None = None
+    runtime: Runtime = "slurm"
 
 
 def build_job_surface(spec: LocalSpec | SlurmSpec) -> JobSurface:
     """The `JobSurface` for `spec`."""
     if isinstance(spec, LocalSpec):
         config = RunnerConfig(
-            local_runtime="unsafe-process",
+            local_runtime=spec.runtime,
             pixi_path=spec.pixi_path,
             # Client args come after these, so an explicit --cores wins.
             default_snakemake_args=DEFAULT_SNAKEMAKE_ARGS,
@@ -56,7 +59,7 @@ def build_job_surface(spec: LocalSpec | SlurmSpec) -> JobSurface:
         )
         return build_backend(config, local=spec.local)
     config = RunnerConfig(
-        local_runtime="slurm",
+        local_runtime=spec.runtime,
         pixi_path=f"{spec.remote_root}/.pixi/bin/pixi",
         site_tier=f"{spec.remote_root}/.cache",
         # Client args come after these, so an explicit --cores wins.

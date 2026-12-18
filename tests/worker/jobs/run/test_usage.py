@@ -16,7 +16,6 @@ from pypsa_app.backend.database import new_session
 from pypsa_app.backend.errors import UnavailableError
 from pypsa_app.backend.jobs import queue
 from pypsa_app.backend.models import (
-    BackendType,
     LedgerEntry,
     Meter,
     Project,
@@ -74,7 +73,7 @@ def _rows(db: Session) -> list[LedgerEntry]:
     return list(db.scalars(select(LedgerEntry).order_by(LedgerEntry.created_at)))
 
 
-def _run(db: Session, *, backend_type: BackendType = BackendType.SLURM_SSH) -> Run:
+def _run(db: Session, *, backend_type: str = "slurm-ssh") -> Run:
     project = _project(db)
     _make_clone_dir(project)
     backend = _backend(db)
@@ -113,7 +112,7 @@ async def test_samples_become_priced_rows_for_the_dispatcher(db: Session) -> Non
 
 async def test_the_local_backend_writes_exec_rows(db: Session) -> None:
     settings_override(billing={"exec_cpu_hour_rate": 3.6})
-    run = _run(db, backend_type=BackendType.LOCAL)
+    run = _run(db, backend_type="local")
 
     with new_session() as session:
         row = session.get(Run, run.id)
@@ -199,7 +198,7 @@ async def test_the_final_sample_is_taken_on_cancel(db: Session) -> None:
 
 
 async def test_a_microvm_run_never_asks_the_backend_for_usage(db: Session) -> None:
-    run = _run(db, backend_type=BackendType.LOCAL)
+    run = _run(db, backend_type="local")
     fake = FakeComputeBackend(
         [_created(4), RUNNING, EXITED], usage_samples=[[_sample(1)]]
     )
@@ -351,7 +350,7 @@ async def test_a_slurm_backend_meters_on_the_slurm_interval(db: Session) -> None
             clock,
             monitor_interval=10.0,
             usage_interval=5.0,
-            slurm_usage_interval=25.0,
+            slow_usage_interval=25.0,
         ),
     )
 
@@ -363,7 +362,7 @@ def _adopted_run(db: Session) -> Run:
     project = _project(db)
     _make_clone_dir(project)
     backend = _backend(db)
-    backend.type = BackendType.LOCAL
+    backend.type = "local"
     run = _running_run(db, project, backend, user_id=add_user(db).id)
     db.commit()
     return run
@@ -381,7 +380,7 @@ def _reload(db: Session, run: Run) -> Run:
 async def test_launch_stamps_the_span_and_usage_is_cpus_times_elapsed(
     db: Session,
 ) -> None:
-    run = _run(db, backend_type=BackendType.LOCAL)
+    run = _run(db, backend_type="local")
     clock = FakeClock()
     start = clock.wall
     install_fake_backend(FakeComputeBackend([_created(4), RUNNING, RUNNING, EXITED]))
@@ -396,7 +395,7 @@ async def test_launch_stamps_the_span_and_usage_is_cpus_times_elapsed(
 
 
 async def test_the_launch_stamp_is_read_before_create_returns(db: Session) -> None:
-    run = _run(db, backend_type=BackendType.LOCAL)
+    run = _run(db, backend_type="local")
     clock = FakeClock()
     fake = FakeComputeBackend([_created(2), EXITED])
     real_create = fake.create
@@ -416,7 +415,7 @@ async def test_the_launch_stamp_is_read_before_create_returns(db: Session) -> No
 
 
 async def test_a_lost_create_reply_keeps_the_first_launch_stamp(db: Session) -> None:
-    run = _run(db, backend_type=BackendType.LOCAL)
+    run = _run(db, backend_type="local")
     clock = FakeClock()
     start = clock.wall
     install_fake_backend(
@@ -431,7 +430,7 @@ async def test_a_lost_create_reply_keeps_the_first_launch_stamp(db: Session) -> 
 async def test_a_busy_host_does_not_move_the_launch_stamp_earlier(
     db: Session,
 ) -> None:
-    run = _run(db, backend_type=BackendType.LOCAL)
+    run = _run(db, backend_type="local")
     clock = FakeClock()
     start = clock.wall
     install_fake_backend(
@@ -444,7 +443,7 @@ async def test_a_busy_host_does_not_move_the_launch_stamp_earlier(
 
 
 async def test_env_preparation_is_not_billed(db: Session) -> None:
-    run = _run(db, backend_type=BackendType.LOCAL)
+    run = _run(db, backend_type="local")
     clock = FakeClock()
     start = clock.wall
     shell = FakeComputeBackend([_created(4), EXITED])
@@ -463,7 +462,7 @@ async def test_env_preparation_is_not_billed(db: Session) -> None:
 
 
 async def test_the_first_stop_wins_and_fixes_the_usage(db: Session) -> None:
-    run = _run(db, backend_type=BackendType.LOCAL)
+    run = _run(db, backend_type="local")
     clock = FakeClock()
     start = clock.wall
     fake = FakeComputeBackend([_created(2), RUNNING, EXITED], shares_storage=False)
@@ -488,7 +487,7 @@ def _forge_control_dir(ctl: Path) -> None:
 
 
 async def test_a_guest_rewrite_of_the_control_dir_changes_nothing(db: Session) -> None:
-    run = _run(db, backend_type=BackendType.LOCAL)
+    run = _run(db, backend_type="local")
     project = db.get(Project, run.project_id)
     clock = FakeClock()
     fake = FakeComputeBackend([_created(4), RUNNING, EXITED])
@@ -545,7 +544,7 @@ async def test_a_microvm_hard_wallet_overdraw_cancels_within_an_interval(
             "exec_cpu_hour_rate": 3.6,
         },
     )
-    run = _run(db, backend_type=BackendType.LOCAL)
+    run = _run(db, backend_type="local")
     update_wallet(db, run.user_id, {"hard_limit": True})
     clock = FakeClock()
     install_fake_backend(
@@ -560,7 +559,7 @@ async def test_a_microvm_hard_wallet_overdraw_cancels_within_an_interval(
 
 
 async def test_a_failed_cancel_does_not_freeze_the_bill(db: Session) -> None:
-    run = _run(db, backend_type=BackendType.LOCAL)
+    run = _run(db, backend_type="local")
     clock = FakeClock()
     fake = _RouteCancelsAfterFirstTick(
         [_created(4), RUNNING], run.id, shares_storage=False
@@ -591,7 +590,7 @@ async def test_a_failed_cancel_does_not_freeze_the_bill(db: Session) -> None:
 async def test_a_drain_failure_after_exit_keeps_the_first_exit_stamp(
     db: Session,
 ) -> None:
-    run = _run(db, backend_type=BackendType.LOCAL)
+    run = _run(db, backend_type="local")
     clock = FakeClock()
     start = clock.wall
     fake = FakeComputeBackend(
@@ -608,7 +607,7 @@ async def test_a_drain_failure_after_exit_keeps_the_first_exit_stamp(
 
 
 async def test_a_confirmed_cancel_fixes_the_cutoff(db: Session) -> None:
-    run = _run(db, backend_type=BackendType.LOCAL)
+    run = _run(db, backend_type="local")
     clock = FakeClock()
     unavailable = UnavailableError("exec host unreachable")
     fake = _RouteCancelsAfterFirstTick(
@@ -649,7 +648,7 @@ def _unreachable_monitor_fake(run: Run) -> tuple[FakeComputeBackend, list[object
 
 
 async def test_an_unreachable_backend_does_not_freeze_the_bill(db: Session) -> None:
-    run = _run(db, backend_type=BackendType.LOCAL)
+    run = _run(db, backend_type="local")
     clock = FakeClock()
     fake, seen = _unreachable_monitor_fake(run)
 
@@ -669,7 +668,7 @@ async def test_an_unreachable_backend_does_not_freeze_the_bill(db: Session) -> N
 
 
 async def test_a_recovered_backend_confirms_the_stop_at_proposal(db: Session) -> None:
-    run = _run(db, backend_type=BackendType.LOCAL)
+    run = _run(db, backend_type="local")
     clock = FakeClock()
     _, seen = _unreachable_monitor_fake(run)
 
@@ -684,7 +683,7 @@ async def test_a_recovered_backend_confirms_the_stop_at_proposal(db: Session) ->
 
 
 async def test_an_unconfirmed_cancel_hands_the_job_to_a_stop_job(db: Session) -> None:
-    run = _run(db, backend_type=BackendType.LOCAL)
+    run = _run(db, backend_type="local")
     clock = FakeClock()
     fake = _RouteCancelsAfterFirstTick([RUNNING], run.id)
 
@@ -741,7 +740,7 @@ async def test_the_stop_job_opens_with_the_final_sample_not_before(
 
 
 async def test_a_confirmed_cancel_opens_no_stop_job(db: Session) -> None:
-    run = _run(db, backend_type=BackendType.LOCAL)
+    run = _run(db, backend_type="local")
     clock = FakeClock()
     fake = _RouteCancelsAfterFirstTick([RUNNING], run.id)
     install_fake_backend(fake)
@@ -825,7 +824,7 @@ async def test_a_direct_worker_stopping_in_the_final_sample_keeps_the_handover(
 async def test_a_timed_out_create_bills_its_request_time_and_the_retry_sleep(
     db: Session,
 ) -> None:
-    run = _run(db, backend_type=BackendType.LOCAL)
+    run = _run(db, backend_type="local")
     clock = FakeClock()
     start = clock.wall
     read_timeout, retry = 30.0, 5.0

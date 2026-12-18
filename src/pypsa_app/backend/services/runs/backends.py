@@ -19,7 +19,7 @@ from pypsa_app.backend.errors import (
 from pypsa_app.backend.models import ComputeBackendRow, User, backend_allowlist
 from pypsa_app.backend.schemas.backend import BackendPublicResponse, BackendResponse
 from pypsa_app.backend.services.access.policy import is_admin
-from pypsa_app.backend.services.runs.backend_sync import is_local_backend
+from pypsa_app.backend.services.runs.compute.kinds.registry import kind_for
 
 if TYPE_CHECKING:
     import uuid
@@ -92,15 +92,20 @@ def default_backend(
     """The backend a run lands on when the request names none.
 
     The one the backends file marks `default: true` when the user may run on
-    it, else the only one when there is one, else the local sentinel. A
-    choice among several non-local backends has no default.
+    it, else the only one when there is one, else the implicit-default kind
+    (the local sentinel). A choice among several other backends has no default.
     """
     flagged = next((b for b in available if b.is_default), None)
     if flagged is not None:
         return flagged
     if len(available) == 1:
         return available[0]
-    return next((b for b in available if is_local_backend(b)), None)
+    return next((b for b in available if _implicit_default(b)), None)
+
+
+def _implicit_default(row: ComputeBackendRow) -> bool:
+    kind = kind_for(row.type)
+    return kind is not None and kind.caps.implicit_default
 
 
 def select_backend(

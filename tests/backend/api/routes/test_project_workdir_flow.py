@@ -22,7 +22,6 @@ from pypsa_app.backend.database import new_session
 from pypsa_app.backend.errors import ErrorCode, ForbiddenError
 from pypsa_app.backend.main import create_app
 from pypsa_app.backend.models import (
-    BackendType,
     ComputeBackendRow,
     Project,
     ProjectRole,
@@ -82,7 +81,7 @@ def routers() -> tuple[tuple[APIRouter, str], ...]:
 
 
 def add_backend(app: FastAPI, db: Session) -> ComputeBackendRow:
-    b = ComputeBackendRow(name="local", type=BackendType.LOCAL)
+    b = ComputeBackendRow(name="local", type="local")
     db.add(b)
     db.commit()
     return b

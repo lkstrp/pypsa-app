@@ -1,9 +1,7 @@
 /**
  * Regression guard for issue #179. The workbench is a fixed-height shell whose
  * panes scroll internally, so a conversation taller than the viewport must
- * scroll inside the assistant column, never the document. Earlier exchanges collapse
- * into rows, so the long thread is the current exchange: one user message answered
- * by many assistant ones.
+ * scroll inside the assistant column, never the document.
  *
  * The stack has no LLM key, so the assistant data is stubbed at the network layer
  * and the session stream stays real.
@@ -40,7 +38,6 @@ const LAST_MESSAGE_MARKER = "final-stub-message-e2e-179"
 function stubMessages(): StubMessage[] {
   return Array.from({ length: 20 }, (_, i) => ({
     id: randomUUID(),
-    // One user message opens the only (current) exchange, so nothing collapses.
     role: i === 0 ? ("user" as const) : ("assistant" as const),
     parts: {
       version: 1 as const,

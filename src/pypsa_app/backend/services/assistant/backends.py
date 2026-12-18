@@ -10,6 +10,7 @@ import re
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING, cast
 
 import yaml
 from pydantic import ValidationError
@@ -24,19 +25,20 @@ from pypsa_app.backend.errors import (
 from pypsa_app.backend.models import ProjectRole
 from pypsa_app.backend.services.access.policy import Access, require
 from pypsa_app.backend.services.runs.backend_sync import load_configured_backends
-from pypsa_app.backend.services.runs.backends_file import (
-    DEFAULT_REMOTE_ROOT,
-    RESERVED_LOCAL_NAME,
-    SlurmSshBackendSpec,
-    load_backends_file,
-)
+from pypsa_app.backend.services.runs.backends_file import load_backends_file
 from pypsa_app.backend.services.runs.compute import (
     ProfileError,
     resolve_profile,
     slurm_transport,
 )
 from pypsa_app.backend.services.runs.compute.adapter import slurm_backend
+from pypsa_app.backend.services.runs.compute.kinds.local import RESERVED_LOCAL_NAME
+from pypsa_app.backend.services.runs.compute.kinds.registry import require_kind
+from pypsa_app.backend.services.runs.compute.kinds.slurm_ssh import DEFAULT_REMOTE_ROOT
 from pypsa_app.backend.settings import settings
+
+if TYPE_CHECKING:
+    from pypsa_app.backend.services.runs.compute.kinds.slurm_ssh import SlurmSshKind
 
 __all__ = ["AddBackendResult", "add_backend"]
 
@@ -75,10 +77,11 @@ async def add_backend(
         )
         raise ForbiddenError(msg)
 
+    kind = cast("SlurmSshKind", require_kind("slurm-ssh"))
     name = name or alias
     remote_root = remote_root or None
     try:
-        spec = SlurmSshBackendSpec(
+        spec = kind.spec(
             name=name,
             type="slurm-ssh",
             host=alias,
@@ -101,7 +104,7 @@ async def add_backend(
         raise ConflictError(msg)
 
     transport = slurm_transport(spec)
-    backend = slurm_backend(transport, spec)
+    backend = slurm_backend(transport, spec, kind.runtime)
     health = await backend.health()
     if health.status != "ok":
         # The transport's probe answers one detail for ssh and for sinfo alike.
@@ -114,7 +117,7 @@ async def add_backend(
     except ProfileError as exc:
         profile_hint = str(exc)
 
-    entry: dict[str, str] = {"name": name, "type": "slurm-ssh", "host": alias}
+    entry: dict[str, str] = {"name": name, "type": kind.name, "host": alias}
     if remote_root is not None:
         entry["remote_root"] = remote_root
     line = (

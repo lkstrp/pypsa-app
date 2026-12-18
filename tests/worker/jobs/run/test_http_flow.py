@@ -18,7 +18,6 @@ from pypsa_app.backend.api.routes.runs import router as runs_router
 from pypsa_app.backend.database import new_session
 from pypsa_app.backend.jobs import queue
 from pypsa_app.backend.models import (
-    BackendType,
     ComputeBackendRow,
     Project,
     ProjectRole,
@@ -62,7 +61,7 @@ def add_pinned_project(db: Session, owner: User, workflow_url: str) -> Project:
 
 
 def add_local_backend(app: FastAPI, db: Session) -> ComputeBackendRow:
-    b = ComputeBackendRow(name="local", type=BackendType.LOCAL, is_active=True)
+    b = ComputeBackendRow(name="local", type="local", is_active=True)
     db.add(b)
     db.commit()
     return b
@@ -109,7 +108,7 @@ def test_local_run_creation_returns_queued_and_a_worker_settles_it(
 
 def add_hpc_backend(app: FastAPI, db: Session, name: str = "hpc") -> ComputeBackendRow:
     """Inserts the row only, a fake resolver must already be installed."""
-    b = ComputeBackendRow(name=name, type=BackendType.SLURM_SSH, is_active=True)
+    b = ComputeBackendRow(name=name, type="slurm-ssh", is_active=True)
     db.add(b)
     db.commit()
     return b
@@ -186,7 +185,7 @@ def registered_project(db: Session, owner: User, path: Path) -> Project:
 
 def remote_backend(app: FastAPI, db: Session) -> ComputeBackendRow:
     """Inserts the row only, a caller must already have installed a fake resolver."""
-    b = ComputeBackendRow(name="cluster", type=BackendType.SLURM_SSH)
+    b = ComputeBackendRow(name="cluster", type="slurm-ssh")
     db.add(b)
     db.commit()
     return b
