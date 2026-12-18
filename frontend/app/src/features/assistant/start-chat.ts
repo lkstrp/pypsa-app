@@ -7,7 +7,7 @@ import {
   useCreateProject,
   type OutgoingMessage,
 } from "@/lib/api/queries"
-import { showChat, viewContext } from "@/workspace"
+import { showChat, viewContext, watchSession } from "@/workspace"
 import { sessionDraftKey, stashChatDraft } from "./drafts"
 import { useActiveSessions } from "./sessions"
 
@@ -33,6 +33,8 @@ export function useStartChat(projectId?: string) {
         createdProjectId.current = resolvedProjectId
       }
       const session = await createAgentSession(qc, resolvedProjectId, model, topic)
+      // A failed send, such as a 409, still leaves the session watched.
+      watchSession(session.id)
       try {
         await sendAgentMessage(session.id, {
           ...message,

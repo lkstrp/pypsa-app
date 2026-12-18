@@ -94,7 +94,9 @@ async def test_beside_emits_a_layout_part_with_an_add_anchor_and_line(
             anchor=StageSurface(kind="library", id="library"),
         )
     ]
-    assert part.lines == ["Opened report Q3 beside pane 1 (left)."]
+    assert part.lines == [
+        "Requested report Q3 beside pane 1 (left), applies when the reply ends."
+    ]
     assert part.layout.type == "split"
     assert len(part.layout.children) == 3
 
@@ -114,6 +116,8 @@ async def test_a_second_call_in_the_turn_carries_both_changes(
         ("asia", "bottom"),
     ]
     assert len(part.lines) == 2
+    assert part.lines[1].startswith("Requested map asia below pane ")
+    assert part.lines[1].endswith(", applies when the reply ends.")
     assert len(part.layout.children) == 3
     nested = part.layout.children[2].node
     assert nested.type == "split"
@@ -138,7 +142,9 @@ async def test_an_empty_stage_opens_the_surface_as_its_only_pane(
         "continues": None,
     }
     assert [(a.surface, a.anchor) for a in part.adds or []] == [(europe, None)]
-    assert part.lines == ["Opened map europe on the empty stage."]
+    assert part.lines == [
+        "Requested map europe on the empty stage, applies when the reply ends."
+    ]
 
 
 async def test_an_empty_stage_has_no_pane_to_address(
@@ -182,7 +188,9 @@ async def test_a_tab_for_a_surface_on_the_stage_focuses_it_where_it_is(
     first = part.layout.children[0].node
     assert first.type == "pane"
     assert (first.active, len(first.tabs)) == (1, 2)
-    assert part.lines == ["Showed home home in pane 1."]
+    assert part.lines == [
+        "Requested home home as the front tab of pane 1, applies when the reply ends."
+    ]
 
 
 async def test_a_kind_without_an_id_is_addressed_by_its_kind(
@@ -204,7 +212,9 @@ async def test_a_kind_without_an_id_is_addressed_by_its_kind(
     result = await show_on_stage(ctx, surface="library:", place="tab", of="home:")
 
     (part,) = _parts("show_on_stage", result)
-    assert part.lines == ["Showed library in pane 1."]
+    assert part.lines == [
+        "Requested library as the front tab of pane 1, applies when the reply ends."
+    ]
 
 
 async def test_arrange_keeps_a_pane_by_position_and_names_what_it_continues(
@@ -223,6 +233,7 @@ async def test_arrange_keeps_a_pane_by_position_and_names_what_it_continues(
 
     (part,) = _parts("arrange_stage", result)
     assert part.adds is None
+    assert part.lines == ["Requested a stage of 2 panes, applies when the reply ends."]
     assert part.layout.type == "split"
     assert part.layout.dir == "v"
     kept, fresh = part.layout.children

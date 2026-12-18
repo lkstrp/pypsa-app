@@ -15,6 +15,7 @@ import {
   installChatPaneLifecycle,
   userMessage,
 } from "./chat-pane.test.fixtures"
+import { LAYOUT_APPLIED_KEY } from "@/workspace/assistant-layout/controller"
 
 installChatPaneLifecycle()
 
@@ -77,6 +78,27 @@ describe("ChatPane regenerate and versions", () => {
 
     act(() => source().emit({ event: "text-delta", message_id: "a3", delta: "Third answer" }))
     expect(await screen.findByText("Third answer")).toBeTruthy()
+  })
+
+  it("marks the session watched before a regenerate posts", async () => {
+    let watchedAtPost: string | null = null
+    http.route(
+      REGENERATE,
+      () => {
+        watchedAtPost = localStorage.getItem(LAYOUT_APPLIED_KEY)
+        return { message_id: "a3" }
+      },
+      200,
+    )
+    setup({ messages: thread({ version_index: 2, version_count: 2 }) })
+    await settled()
+
+    await userEvent.click(await screen.findByRole("button", { name: "Regenerate" }))
+
+    await waitFor(() =>
+      expect(http.requests.some((r) => r.method === "POST" && r.path === REGENERATE)).toBe(true),
+    )
+    expect(JSON.parse(watchedAtPost ?? "null")).toEqual({ s1: [] })
   })
 
   it("hides Regenerate, disables the arrows and locks the composer while a regenerate is in flight", async () => {

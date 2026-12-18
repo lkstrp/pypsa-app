@@ -7,7 +7,7 @@ import type { LayoutPart } from "@/lib/api/types"
 import { isRecord } from "@/lib/persisted"
 import { readJson, writeJson } from "@/lib/storage"
 import { replayAdds, reconcile, type Adds } from "../layout/assistant"
-import { refKey, type Layout, type SurfaceRef } from "../layout/model"
+import { listPanes, refKey, type Layout, type SurfaceRef } from "../layout/model"
 import { useLayoutStore } from "../layout/store"
 import { fromWireLayout, fromWireSurface } from "./wire"
 
@@ -23,12 +23,22 @@ const isRecordOfKeys = (v: unknown): v is Record<string, string[]> =>
 const readRecord = (): Record<string, string[]> =>
   readJson(LAYOUT_APPLIED_KEY, isRecordOfKeys) ?? {}
 
+/** Reports a layout that was not applied, for the feedback evidence. */
+function warnDropped(key: string, reason: string) {
+  console.warn(`Assistant layout ${key} was not applied: ${reason}`)
+}
+
 /** Marks the session seen and, given one, the key handled. */
 function record(sessionId: string, key: string | null) {
   const all = readRecord()
   const keys = all[sessionId] ?? []
   const next = key && !keys.includes(key) ? [...keys, key].slice(-KEYS_PER_SESSION) : keys
   writeJson(LAYOUT_APPLIED_KEY, { ...all, [sessionId]: next })
+}
+
+/** Marks a session as watched by this browser, so its snapshots deliver layouts. */
+export function watchSession(sessionId: string) {
+  if (readRecord()[sessionId] === undefined) record(sessionId, null)
 }
 
 const handled = (sessionId: string, key: string) => !!readRecord()[sessionId]?.includes(key)
@@ -43,11 +53,18 @@ function animated(change: () => void) {
   else change()
 }
 
-function addsOf(part: LayoutPart, projectId: string): Adds | null {
+function addsOf(
+  part: LayoutPart,
+  projectId: string,
+  onUnmappable?: (kind: string) => void,
+): Adds | null {
   if (!part.adds) return null
   return part.adds.flatMap((a) => {
     const surface = fromWireSurface(a.surface, projectId)
-    if (!surface) return []
+    if (!surface) {
+      onUnmappable?.(a.surface.kind)
+      return []
+    }
     const anchor = a.anchor ? fromWireSurface(a.anchor, projectId) : null
     return [{ surface, edge: a.edge, anchor }]
   })
@@ -63,7 +80,11 @@ const newest = new Map<string, string>()
 const writing = new Set<string>()
 
 /** The stage after the entry, from the store's current state, or `inactive` when the project is not on screen. */
-function compute(projectId: string, entry: Entry): { layout: Layout } | "inactive" {
+function compute(
+  projectId: string,
+  entry: Entry,
+  onUnmappable?: (kind: string) => void,
+): { layout: Layout } | "inactive" {
   const state = useLayoutStore.getState()
   const slice = state.projects[projectId]
   if (state.activeProjectId !== projectId || !slice) return "inactive"
@@ -72,10 +93,20 @@ function compute(projectId: string, entry: Entry): { layout: Layout } | "inactiv
     isDirty: (ref: SurfaceRef) => !!slice.dirty[refKey(ref)],
     lastPaneId: slice.lastPaneId,
   }
-  const adds = addsOf(entry.part, projectId)
+  const adds = addsOf(entry.part, projectId, onUnmappable)
   return adds
     ? replayAdds(present, adds, guard)
-    : reconcile(present, fromWireLayout(entry.part.layout, projectId), guard)
+    : reconcile(present, fromWireLayout(entry.part.layout, projectId, onUnmappable), guard)
+}
+
+/** Every surface the part names that maps to one: its adds, or else the tabs of its layout. */
+function namedSurfaces(part: LayoutPart, projectId: string): SurfaceRef[] {
+  if (part.adds) {
+    return part.adds.flatMap((a) => fromWireSurface(a.surface, projectId) ?? [])
+  }
+  return listPanes(fromWireLayout(part.layout, projectId).layout).flatMap((p) =>
+    p.tabs.map((t) => t.ref),
+  )
 }
 
 /** Schedules the entry's write, or says the project is not on screen. */
@@ -95,15 +126,24 @@ function commit(projectId: string, entry: Entry) {
   // A newer turn's layout arrived while this write waited, and replaces it.
   const latest = newest.get(projectId)
   if (latest !== undefined && latest !== entry.key) {
+    warnDropped(entry.key, "replaced-pending")
     record(entry.sessionId, entry.key)
     return
   }
-  const now = compute(projectId, entry)
+  const unmappable = new Set<string>()
+  const now = compute(projectId, entry, (kind) => unmappable.add(kind))
   if (now === "inactive") {
     deferred.set(projectId, entry)
     return
   }
   useLayoutStore.getState().applyAssistant(now.layout)
+  if (unmappable.size) warnDropped(entry.key, `unmappable-surface:${[...unmappable].join(",")}`)
+  const slice = useLayoutStore.getState().projects[projectId]
+  const onStage = new Set(
+    slice ? listPanes(slice.history.present).flatMap((p) => p.tabs.map((t) => refKey(t.ref))) : [],
+  )
+  if (namedSurfaces(entry.part, projectId).some((r) => !onStage.has(refKey(r))))
+    warnDropped(entry.key, "not-placed")
   record(entry.sessionId, entry.key)
   if (deferred.get(projectId)?.key === entry.key) deferred.delete(projectId)
 }
@@ -146,10 +186,7 @@ function skipLayout(sessionId: string, key: string) {
   record(sessionId, key)
 }
 
-/**
- * The newest part of a snapshot. A session never watched here is only marked
- * seen, so opening an old conversation leaves the stage alone.
- */
+/** The newest part of a snapshot, only marked seen when the session was never watched. */
 function receiveSnapshot(
   projectId: string,
   sessionId: string,
@@ -157,6 +194,7 @@ function receiveSnapshot(
 ) {
   if (readRecord()[sessionId] === undefined) {
     record(sessionId, newest?.key ?? null)
+    if (newest?.complete) warnDropped(newest.key, "unwatched-session")
     return
   }
   if (!newest) return

@@ -223,6 +223,17 @@ def test_family_instructions_return_the_file_text_while_the_gate_holds(
     assert module.instructions(run_context(deps)) == expected
 
 
+def test_stage_instructions_say_to_trust_the_stage_block(
+    project: ProjectDirInfo,
+) -> None:
+    text = stage_tools.instructions(run_context(_on_deps("stage", project)))
+
+    assert text is not None
+    assert "trust the stage block and say the earlier layout did not apply" in " ".join(
+        text.split()
+    )
+
+
 @pytest.mark.parametrize(
     "family", ["knowledge", "policy", "study", "backends", "subagents", "stage"]
 )

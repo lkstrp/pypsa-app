@@ -2,19 +2,24 @@
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
 from pydantic import ValidationError
 
+from pypsa_app.backend.errors import UnprocessableError
 from pypsa_app.backend.models import Report
 from pypsa_app.backend.schemas.agent import MessageContext
 from pypsa_app.backend.services.assistant.stage import (
+    STAGE_SURFACE_KINDS,
     describe_stage,
     pane_positions,
     placement,
+    resolve_surface,
 )
-from tests.support.users import add_project, add_user
+from tests.support.users import add_project, add_user, editor_access
 
 if TYPE_CHECKING:
     from sqlalchemy.orm import Session
@@ -212,3 +217,18 @@ def test_fifty_one_tabs_are_rejected() -> None:
 def test_a_report_tab_needs_a_uuid() -> None:
     with pytest.raises(ValidationError):
         _context(_pane(_tab("report", "not-a-uuid")))
+
+
+def test_the_client_fixture_covers_exactly_the_server_surface_kinds() -> None:
+    fixture = Path(__file__).parents[3] / "fixtures" / "stage_surface_kinds.json"
+
+    assert set(json.loads(fixture.read_text())) == STAGE_SURFACE_KINDS
+
+
+def test_an_unknown_surface_kind_is_refused_with_the_valid_kinds(db: Session) -> None:
+    access = editor_access(add_project(db, add_user(db)))
+
+    with pytest.raises(UnprocessableError, match="chart") as e:
+        resolve_surface(db, access, "chart:x")
+
+    assert all(kind in str(e.value) for kind in STAGE_SURFACE_KINDS)

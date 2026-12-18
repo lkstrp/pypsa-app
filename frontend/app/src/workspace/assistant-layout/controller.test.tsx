@@ -1,7 +1,7 @@
 /** The reply stream's layout parts, from frames to the layout store, through the real hook and store. */
 import { act, waitFor } from "@testing-library/react"
 import type { QueryClient } from "@tanstack/react-query"
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest"
 import "../kinds"
 import { useSessionView } from "@/lib/api/queries/agent"
 import type {
@@ -18,7 +18,7 @@ import { createHistory } from "../layout/history"
 import { listPanes, refKey, type Layout } from "../layout/model"
 import { useLayoutStore } from "../layout/store"
 import { resetLayoutStore } from "../layout/test-support"
-import { LAYOUT_APPLIED_KEY, layoutCallbacks, resetController } from "./controller"
+import { LAYOUT_APPLIED_KEY, layoutCallbacks, resetController, watchSession } from "./controller"
 
 const SESSION = "s1"
 const PROJECT = "p1"
@@ -365,5 +365,105 @@ describe("reconnect bookkeeping", () => {
     localStorage.clear()
     await mounted(view([row("m1", [])]))
     expect(recorded()[SESSION]).toEqual([])
+  })
+})
+
+describe("dropped layouts", () => {
+  let warn: MockInstance<typeof console.warn>
+  const warnings = () => warn.mock.calls.map((c) => String(c[0]))
+  beforeEach(() => {
+    warn = vi.spyOn(console, "warn").mockImplementation(() => {})
+  })
+  afterEach(() => warn.mockRestore())
+
+  it("applies a complete layout that arrives only in a snapshot for a watched session", async () => {
+    localStorage.clear()
+    watchSession(SESSION)
+    await mounted(view([row("m1", [replace("b")])]))
+    expect(shown()[0]).toContain("network:b")
+    expect(warnings()).toEqual([])
+  })
+
+  it("keeps the record of a session that already has one", () => {
+    localStorage.setItem(LAYOUT_APPLIED_KEY, JSON.stringify({ [SESSION]: ["m0:0"] }))
+    watchSession(SESSION)
+    expect(recorded()[SESSION]).toEqual(["m0:0"])
+  })
+
+  it("applies nothing and stays silent for an unwatched snapshot with no layout", async () => {
+    localStorage.clear()
+    await mounted(view([row("m1", [])]))
+    expect(shown()).toEqual(["network:a"])
+    expect(warnings()).toEqual([])
+  })
+
+  it("warns unwatched-session for an unwatched snapshot with a complete layout", async () => {
+    localStorage.clear()
+    await mounted(view([row("m1", [replace("b")])]))
+    expect(shown()).toEqual(["network:a"])
+    expect(warnings()).toEqual(["Assistant layout m1:0 was not applied: unwatched-session"])
+  })
+
+  it("stays silent for an unwatched snapshot of an incomplete turn", async () => {
+    localStorage.clear()
+    await mounted(view([row("m1", [replace("b")], "error")]))
+    expect(warnings()).toEqual([])
+  })
+
+  it("warns with the kind of an add it cannot map, once per layout", async () => {
+    await mounted(view([row("m1", [], "streaming")]))
+    const adds = [
+      { surface: { kind: "bogus", id: "x" }, edge: "right" as const, anchor: null },
+      { surface: { kind: "bogus", id: "y" }, edge: "right" as const, anchor: null },
+      { surface: { kind: "weird", id: "z" }, edge: "right" as const, anchor: null },
+      { surface: { kind: "network", id: "b" }, edge: "right" as const, anchor: null },
+    ]
+    await settle("m1", [part(wirePane(["a", "b"]), { adds })])
+    expect(shown()).toEqual(["network:a", "network:b"])
+    expect(warnings()).toEqual([
+      "Assistant layout m1:0 was not applied: unmappable-surface:bogus,weird",
+    ])
+  })
+
+  it("warns with the kind of a tab it cannot map", async () => {
+    await mounted(view([row("m1", [], "streaming")]))
+    const layout: LayoutNode = {
+      type: "pane",
+      active: 0,
+      tabs: [
+        { kind: "network", id: "b" },
+        { kind: "bogus", id: "x" },
+      ],
+      continues: { kind: "network", id: "a" },
+    }
+    await settle("m1", [part(layout)])
+    expect(warnings()).toEqual(["Assistant layout m1:0 was not applied: unmappable-surface:bogus"])
+  })
+
+  it("warns replaced-pending when a newer key replaces a write waiting on its transition", async () => {
+    const pendingChanges: (() => void)[] = []
+    Object.assign(document, { startViewTransition: (cb: () => void) => pendingChanges.push(cb) })
+    try {
+      await mounted(view([row("m1", [], "streaming")]))
+      await settle("m1", [replace("b")])
+      await settle("m2", [replace("c", "b")])
+      act(() => pendingChanges.forEach((run) => run()))
+      expect(warnings()).toEqual(["Assistant layout m1:0 was not applied: replaced-pending"])
+    } finally {
+      delete (document as { startViewTransition?: unknown }).startViewTransition
+    }
+  })
+
+  it("stays silent for an applied layout, a handled key, an incomplete turn and a version switch", async () => {
+    await mounted(view([row("m1", [], "streaming")]))
+    await settle("m1", [replace("b")])
+    await settle("m1", [replace("b")])
+    await settle("m2", [replace("c", "b")], "error")
+    act(() => {
+      source().emit({ event: "message", message: { ...row("m1", [replace("b")]), active: false } })
+      source().emit({ event: "message", message: row("m3", [replace("b")]) })
+    })
+    await flush()
+    expect(warnings()).toEqual([])
   })
 })
