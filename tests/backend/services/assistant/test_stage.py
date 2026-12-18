@@ -125,7 +125,6 @@ def test_the_block_lists_every_pane_and_every_kind(db: Session) -> None:
     ]
     assert view.line == "\n".join(expected)
     assert view.stage == context.stage
-    assert view.arrange is True
 
 
 def test_a_kind_without_an_id_is_named_by_its_kind(db: Session) -> None:
@@ -179,17 +178,6 @@ def test_a_context_without_a_stage_says_the_stage_is_empty(db: Session) -> None:
 
     assert view.line == "The user's stage is empty."
     assert view.stage is None
-    assert view.arrange is True
-
-
-def test_arrange_off_travels_with_the_view(db: Session) -> None:
-    project = add_project(db, add_user(db))
-
-    view = describe_stage(
-        db, project.id, _context(_pane(_tab("map", "m")), arrange=False)
-    )
-
-    assert view.arrange is False
 
 
 def test_a_focused_tab_ref_is_rejected() -> None:

@@ -2,7 +2,6 @@ import { beforeEach, describe, expect, it } from "vitest"
 import "../kinds"
 import { useDialogStore } from "@/lib/stores/dialogs"
 import { markDirty } from "../close"
-import { isInUse, markInteraction } from "../stage/in-use"
 import { PANE_TAB_CAP, reconcile, replayAdds, trimAssistantTabs, type Desired } from "./assistant"
 import {
   listPanes,
@@ -41,12 +40,9 @@ const row = (id: string, ...nodes: Node[]): Layout =>
 const one = (p: Pane): Layout => ({ root: p })
 const ids = (p: Pane) => p.tabs.map((t) => t.ref.id)
 const shown = (p: Pane) => p.tabs[p.active]?.ref.id
-const idle = { inUse: () => false, lastPaneId: null }
+const idle = { isDirty: () => false, lastPaneId: null }
 
-function ok(r: ReturnType<typeof reconcile>): Layout {
-  if (!("layout" in r)) throw new Error("expected a layout, got held")
-  return r.layout
-}
+const ok = (r: ReturnType<typeof reconcile>): Layout => r.layout
 
 describe("reconcile", () => {
   it("applies a replace of an idle shown surface and keeps the old one as a background tab", () => {
@@ -57,34 +53,14 @@ describe("reconcile", () => {
     expect(ids(p).sort()).toEqual(["a", "b", "c"])
   })
 
-  it("holds the same replace while the shown surface is in use", () => {
-    const present = one(pane("p1", ["a", "b"]))
+  it("keeps a dirty surface whose pane the desired layout drops, still shown", () => {
+    const present = row("s1", pane("p1", ["a"]), pane("p2", ["b"]))
     const desired: Desired = { layout: one(pane("p1", ["c"])), continues: { p1: ref("a") } }
-    markInteraction("pr", "p1", 5_000)
-    const guard = { inUse: (r: SurfaceRef) => isInUse("pr", r, present, 5_500), lastPaneId: null }
-    expect(reconcile(present, desired, guard)).toEqual({ held: [ref("a")] })
-  })
-
-  it("holds a replace of a dirty surface at any age", () => {
-    useLayoutStore.setState(useLayoutStore.getInitialState(), true)
-    useLayoutStore.getState().setActiveProject("pr")
-    const a = { kind: "network" as const, path: "a", projectId: "pr" }
-    useLayoutStore.getState().open(a)
-    markDirty(a)
-    const present = one(pane("p1", [{ ...tab("a"), ref: refOf(a) }]))
-    const desired: Desired = { layout: one(pane("p1", ["c"])), continues: { p1: refOf(a) } }
-    const guard = { inUse: (r: SurfaceRef) => isInUse("pr", r, present, 1e12), lastPaneId: null }
-    expect(reconcile(present, desired, guard)).toEqual({ held: [refOf(a)] })
-  })
-
-  it("lets an in-use surface stay shown while the rest changes", () => {
-    const present = one(pane("p1", ["a", "b"]))
-    const desired: Desired = {
-      layout: row("s1", pane("p1", ["a", "b"]), pane("p2", ["c"])),
-      continues: { p1: ref("a") },
-    }
-    const guard = { inUse: (r: SurfaceRef) => r.id === "a", lastPaneId: null }
-    expect(listPanes(ok(reconcile(present, desired, guard)))).toHaveLength(2)
+    const guard = { isDirty: (r: SurfaceRef) => r.id === "b", lastPaneId: null }
+    const panes = listPanes(ok(reconcile(present, desired, guard)))
+    const home = panes.find((p) => ids(p).includes("b"))!
+    expect(shown(home)).toBe("b")
+    expect(home.tabs[0].pinned).toBe(false)
   })
 
   it("opens a replace aimed at a pinned tab beside it", () => {
@@ -131,7 +107,7 @@ describe("reconcile", () => {
       layout: row("s1", pane("p1", ["x"]), pane("p2", ["b"]), pane("p3", ["c"]), pane("p4", ["d"])),
       continues: { p1: ref("a"), p2: ref("b"), p3: ref("c"), p4: ref("d") },
     }
-    const layout = ok(reconcile(present, desired, { inUse: () => false, lastPaneId: "p3" }))
+    const layout = ok(reconcile(present, desired, { isDirty: () => false, lastPaneId: "p3" }))
     const panes = listPanes(layout)
     expect(panes.map(shown)).toEqual(["a", "b", "c", "d"])
     expect(ids(panes[2])).toEqual(["c", "x"])
@@ -181,12 +157,8 @@ describe("trimAssistantTabs", () => {
 describe("replayAdds", () => {
   const four = () =>
     row("s1", pane("p1", ["a"]), pane("p2", ["b", "b2"]), pane("p3", ["c"]), pane("p4", ["d"]))
-  const idle = (lastPaneId: string | null = null) => ({ inUse: () => false, lastPaneId })
-  const replayed = (...args: Parameters<typeof replayAdds>) => {
-    const out = replayAdds(...args)
-    if (!("layout" in out)) throw new Error("held")
-    return out.layout
-  }
+  const idle = (lastPaneId: string | null = null) => ({ isDirty: () => false, lastPaneId })
+  const replayed = (...args: Parameters<typeof replayAdds>) => replayAdds(...args).layout
 
   it("splits beside the anchor pane below four panes, flagged", () => {
     const present = row("s1", pane("p1", ["a"]), pane("p2", ["b"]))
@@ -247,7 +219,7 @@ describe("replayAdds", () => {
   it("opens a background tab beside its pane, leaving the pinned tab shown", () => {
     const present = one(pane("p1", [tab("r", { pinned: true }), tab("n")]))
     const out = replayed(present, [{ surface: ref("n"), edge: "right", anchor: ref("r") }], {
-      inUse: (r) => r.id === "r",
+      isDirty: (r) => r.id === "r",
       lastPaneId: null,
     })
     const panes = listPanes(out)
@@ -265,21 +237,14 @@ describe("replayAdds", () => {
     expect(listPanes(out).map(ids)).toEqual([["a"], ["b2"], ["b"]])
   })
 
-  it("holds moving a shown surface in use out of its pane", () => {
+  it("leaves a dirty surface named in an add in its pane", () => {
     const present = row("s1", pane("p1", ["a"]), pane("p2", ["b", "b2"], 1))
-    const out = replayAdds(present, [{ surface: ref("b2"), edge: "right", anchor: ref("a") }], {
-      inUse: (r) => r.id === "b2",
+    const out = replayed(present, [{ surface: ref("b2"), edge: "right", anchor: ref("a") }], {
+      isDirty: (r) => r.id === "b2",
       lastPaneId: null,
     })
-    expect(out).toEqual({ held: [ref("b2")] })
-  })
-
-  it("holds an add that would bring a tab forward over a surface in use", () => {
-    const out = replayAdds(four(), [{ surface: ref("b2"), edge: "right", anchor: null }], {
-      inUse: (r) => r.id === "b",
-      lastPaneId: null,
-    })
-    expect(out).toEqual({ held: [ref("b")] })
+    expect(listPanes(out).map(ids)).toEqual([["a"], ["b", "b2"]])
+    expect(shown(listPanes(out)[1])).toBe("b2")
   })
 })
 

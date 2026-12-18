@@ -5,10 +5,7 @@ import { createHistory } from "../layout/history"
 import { listPanes, refKey } from "../layout/model"
 import { useLayoutStore } from "../layout/store"
 import { resetLayoutStore } from "../layout/test-support"
-import { markInteraction } from "../stage/in-use"
 import { LAYOUT_APPLIED_KEY, layoutCallbacks, resetController } from "./controller"
-import { getPending } from "./pending"
-import { useAssistantPrefs } from "./prefs"
 
 const tab = (id: string) => ({
   ref: { kind: "network" as const, id },
@@ -35,7 +32,6 @@ beforeEach(() => {
   localStorage.clear()
   resetController()
   resetLayoutStore()
-  useAssistantPrefs.setState({ arrange: true })
   useLayoutStore.setState({
     activeProjectId: "p1",
     projects: {
@@ -48,7 +44,6 @@ beforeEach(() => {
       },
     },
   })
-  markInteraction("p1", "p1", 0)
 })
 afterEach(() => {
   vi.useRealTimers()
@@ -57,7 +52,16 @@ afterEach(() => {
   delete (document as { startViewTransition?: unknown }).startViewTransition
 })
 
-it("keeps a layout pending when the deferred write finds the project switched", () => {
+it("applies a layout for an inactive project when it is switched to", () => {
+  localStorage.setItem(LAYOUT_APPLIED_KEY, JSON.stringify({ s1: [] }))
+  useLayoutStore.setState({ activeProjectId: "other" })
+  layoutCallbacks("p1", "s1").onLayout(replace("b", "c"), "k1:0")
+  expect(shown()).toEqual(["network:c"])
+  useLayoutStore.getState().setActiveProject("p1")
+  expect(shown()).toEqual(["network:b"])
+})
+
+it("applies on return when the project was switched away mid-transition", () => {
   localStorage.setItem(LAYOUT_APPLIED_KEY, JSON.stringify({ s1: [] }))
   let deferred: (() => void) | null = null
   Object.assign(document, {
@@ -68,7 +72,8 @@ it("keeps a layout pending when the deferred write finds the project switched", 
   layoutCallbacks("p1", "s1").onLayout(replace("b", "c"), "k1:0")
   useLayoutStore.setState({ activeProjectId: "other" })
   deferred!()
-  useLayoutStore.setState({ activeProjectId: "p1" })
   expect(shown()).toEqual(["network:c"])
-  expect(getPending("p1")?.key).toBe("k1:0")
+  delete (document as { startViewTransition?: unknown }).startViewTransition
+  useLayoutStore.getState().setActiveProject("p1")
+  expect(shown()).toEqual(["network:b"])
 })

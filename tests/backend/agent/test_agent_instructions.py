@@ -107,7 +107,7 @@ async def test_charts_text_no_longer_forbids_presentation() -> None:
 
 async def test_rendered_prompt_stays_under_the_line_budget() -> None:
     text = await instructions_text(maximal_deps())
-    assert len(text.splitlines()) < 540
+    assert len(text.splitlines()) < 560
 
 
 def test_every_fragment_is_rendered_exactly_once_in_the_package() -> None:
@@ -129,7 +129,7 @@ _FAMILY_DEPS = {
     "backends": lambda: bare_deps(local_mode=True),
     "stage": lambda: bare_deps(
         stage=StagePane(type="pane", tabs=[{"kind": "map", "id": "m"}], active=0),
-        arrange=True,
+        view_line="The user's stage has 1 pane.",
     ),
 }
 

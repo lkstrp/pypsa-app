@@ -9,9 +9,7 @@ import { resetLayoutStore } from "@/workspace/layout/test-support"
 import type { Layout, Pane, SurfaceRef, Tab } from "@/workspace/layout/model"
 import type { StripMetrics } from "@/workspace/stage/use-strip-metrics"
 import { Stage } from "@/workspace/stage/Stage"
-import { resetController } from "@/workspace/assistant-layout/controller"
-import { setPending } from "@/workspace/assistant-layout/pending"
-import { isInUse } from "@/workspace/stage/in-use"
+import { layoutCallbacks, resetController } from "@/workspace/assistant-layout/controller"
 
 vi.mock("@/features/reports/ReportTab", () => ({
   default: () => <p>report pane</p>,
@@ -192,18 +190,6 @@ describe("plus and pane interaction", () => {
     const body = (await screen.findAllByRole("tab"))[1]
     fireEvent.pointerDown(body)
     expect(activeSlice(useLayoutStore.getState())!.lastPaneId).toBe("p2")
-  })
-})
-
-describe("in use", () => {
-  it("counts the tab a press switches to as in use", async () => {
-    stage({ root: pane("p1", [tab(report("r1")), tab(report("r2"))]) })
-    renderStage()
-    const pills = await screen.findAllByRole("tab")
-    fireEvent.pointerDown(pills[1])
-    fireEvent.click(pills[1])
-    expect((present().root as Pane).active).toBe(1)
-    expect(isInUse("A", report("r2"), present())).toBe(true)
   })
 })
 
@@ -400,23 +386,7 @@ describe("picking light", () => {
   })
 })
 
-describe("New layout ready chip", () => {
-  const held = () =>
-    setPending("A", {
-      key: "k1",
-      sessionId: "s1",
-      part: {
-        type: "layout",
-        layout: {
-          type: "pane",
-          active: 0,
-          tabs: [{ kind: "report", id: "r2" }],
-          continues: { kind: "report", id: "r1" },
-        },
-        adds: null,
-        lines: ["Swapped the report"],
-      },
-    })
+describe("an assistant layout", () => {
   const tabNames = () => {
     const root = present()?.root
     return root?.type === "pane" ? root.tabs.map((t) => t.ref.id) : []
@@ -425,35 +395,30 @@ describe("New layout ready chip", () => {
   beforeEach(() => {
     resetController()
     localStorage.clear()
+    localStorage.setItem("pypsa-assistant-layout", JSON.stringify({ s1: [] }))
     stage({ root: pane("p1", [tab(report("r1"))]) })
   })
 
-  it("is absent until a layout is held, then announces politely", async () => {
+  it("is in place after a turn, with no New layout ready prompt", async () => {
     renderStage()
     await screen.findAllByRole("tab")
+    act(() =>
+      layoutCallbacks("A", "s1").onLayout(
+        {
+          type: "layout",
+          layout: {
+            type: "pane",
+            active: 0,
+            tabs: [{ kind: "report", id: "r2" }],
+            continues: { kind: "report", id: "r1" },
+          },
+          adds: null,
+          lines: ["Swapped the report"],
+        },
+        "k1:0",
+      ),
+    )
     expect(screen.queryByText("New layout ready")).toBeNull()
-    act(() => held())
-    const chip = screen.getByText("New layout ready").closest("[aria-live]")
-    expect(chip).toHaveAttribute("aria-live", "polite")
-    expect(within(chip as HTMLElement).getByRole("button", { name: "Apply" })).toBeVisible()
-    expect(within(chip as HTMLElement).getByRole("button", { name: "Dismiss" })).toBeVisible()
-  })
-
-  it("Apply puts the held layout on the stage and the chip goes", async () => {
-    renderStage()
-    await screen.findAllByRole("tab")
-    act(() => held())
-    await userEvent.click(screen.getByRole("button", { name: "Apply" }))
     expect(tabNames()).toContain("r2")
-    expect(screen.queryByText("New layout ready")).toBeNull()
-  })
-
-  it("Dismiss hides the chip and leaves the layout as it was", async () => {
-    renderStage()
-    await screen.findAllByRole("tab")
-    act(() => held())
-    await userEvent.click(screen.getByRole("button", { name: "Dismiss" }))
-    expect(tabNames()).toEqual(["r1"])
-    expect(screen.queryByText("New layout ready")).toBeNull()
   })
 })

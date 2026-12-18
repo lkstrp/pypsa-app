@@ -136,7 +136,7 @@ def _full_request(skills: list[str] | None = None) -> TurnInput:
         ),
         knowledge=fixture_knowledge(),
         policy=fixture_policy(),
-        view=TurnView(stage=_ONE_PANE, arrange=True),
+        view=TurnView(stage=_ONE_PANE, line="The user's stage has 1 pane."),
     )
 
 
@@ -206,7 +206,7 @@ def _on_deps(family: str, project: ProjectDirInfo) -> TurnDeps:
         skills={"study"} if family == "study" else set(),
         local_mode=family == "backends",
         stage=_ONE_PANE if family == "stage" else None,
-        arrange=family == "stage",
+        view_line="The user's stage has 1 pane." if family == "stage" else None,
     )
 
 
@@ -975,13 +975,14 @@ async def test_instructions_with_exec_config_keep_exec_lines(tmp_path: Path) -> 
 STAGE_TOOLS = {"show_on_stage", "arrange_stage"}
 
 
-async def test_the_stage_tools_show_with_control_on_even_on_an_empty_stage() -> None:
-    assert STAGE_TOOLS <= await tool_names(bare_deps(stage=_ONE_PANE, arrange=True))
-    assert STAGE_TOOLS <= await tool_names(bare_deps(arrange=True))
+async def test_the_stage_tools_show_with_a_view_even_on_an_empty_stage() -> None:
+    assert STAGE_TOOLS <= await tool_names(
+        bare_deps(stage=_ONE_PANE, view_line="The user's stage has 1 pane.")
+    )
+    assert STAGE_TOOLS <= await tool_names(
+        bare_deps(view_line="The user's stage is empty.")
+    )
 
 
-async def test_the_stage_tools_are_gone_when_control_is_off_or_no_browser_sent() -> (
-    None
-):
+async def test_the_stage_tools_are_gone_without_a_view() -> None:
     assert not STAGE_TOOLS & await tool_names(bare_deps())
-    assert not STAGE_TOOLS & await tool_names(bare_deps(stage=_ONE_PANE, arrange=False))

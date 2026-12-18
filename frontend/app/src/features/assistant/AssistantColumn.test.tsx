@@ -11,7 +11,6 @@ import { beforeEach, afterEach, describe, expect, it, vi } from "vitest"
 import { QueryBoundary } from "@/components/QueryBoundary"
 import { AppDialogs } from "@/shell"
 import { openSettings, useDialogStore } from "@/lib/stores/dialogs"
-import { useAssistantPrefs } from "@/workspace"
 import {
   DEFAULT_FRAME,
   focusedRef,
@@ -256,9 +255,7 @@ const openRowMenu = async (name: string) =>
   userEvent.click(await screen.findByRole("button", { name: `Actions for ${name}` }))
 
 describe("AssistantColumn", () => {
-  it("toggles stage arranging from the header, in step with the Settings switch", async () => {
-    useAssistantPrefs.setState({ arrange: true })
-    localStorage.clear()
+  it("has no stage-arranging toggle in the header or Settings", async () => {
     routes({ sessions: [session("s1", "Grid capacity", ALPHA)] })
     http.route("/api/v1/settings/instance", { categories: [], fields: [] })
     http.route("/api/v1/settings/agent-models", {
@@ -267,23 +264,15 @@ describe("AssistantColumn", () => {
       models: [],
     })
     renderUi(<AssistantColumn projectId={ALPHA} />)
-    const toggle = await screen.findByRole("button", {
-      name: "Let the assistant arrange the stage",
-    })
-    expect(toggle).toHaveAttribute("aria-pressed", "true")
-    await userEvent.click(toggle)
-    expect(toggle).toHaveAttribute("aria-pressed", "false")
-    expect(useAssistantPrefs.getState().arrange).toBe(false)
-    expect(localStorage.getItem("pypsa-assistant-prefs")).toContain('"arrange":false')
-
-    act(() => openSettings("assistant"))
+    await screen.findByTestId("assistant-header")
+    expect(
+      screen.queryByRole("button", { name: "Let the assistant arrange the stage" }),
+    ).not.toBeInTheDocument()
+    act(() => openSettings())
     const dialog = await screen.findByRole("dialog", { name: "Settings" })
-    const sw = within(dialog).getByRole("switch", {
-      name: "Let the assistant arrange the stage",
-    })
-    expect(sw).not.toBeChecked()
-    await userEvent.click(sw)
-    expect(toggle).toHaveAttribute("aria-pressed", "true")
+    expect(
+      within(dialog).queryByRole("switch", { name: "Let the assistant arrange the stage" }),
+    ).not.toBeInTheDocument()
   })
 
   it("throws a failing session view to the boundary with the server's detail, and retry refetches it", async () => {
@@ -371,7 +360,7 @@ describe("AssistantColumn", () => {
         )?.body,
       ).toEqual({
         content: "Into the new one",
-        context: { focused: null, stage: null, arrange: true },
+        context: { focused: null, stage: null },
       }),
     )
     expect(
