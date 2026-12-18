@@ -26,6 +26,7 @@ from recordstats import AttributeNotFoundError, RecordStatsError, StatisticsQuer
 from tests.backend.services.charts.helpers import render_payload
 from tests.support.networks import (
     dispatch_network,
+    drop_record_attributes,
     drop_record_rows,
     solved,
     with_weightings,
@@ -519,18 +520,9 @@ def test_an_unknown_component_or_attribute_is_a_domain_error(
 
 def test_an_output_attribute_of_an_unsolved_record_is_refused(tmp_path: Path) -> None:
     path = record(solve(_sparse_output_network()), tmp_path)
-    for attribute in (
-        "p",
-        "p_internal",
-        "p_nom_opt",
-        "s_nom_opt",
-        "e_nom_opt",
-    ):
-        file = path / "attributes" / f"{attribute}.parquet"
-        if file.exists():
-            drop_record_rows(file, "true")
-    # The cache keys a record by its manifest stamp, which a rewrite moves.
-    (path / "manifest.json").touch()
+    drop_record_attributes(
+        path, ["p", "p_internal", "p_nom_opt", "s_nom_opt", "e_nom_opt"]
+    )
 
     with pytest.raises(UnprocessableError, match="optimization result"):
         render(path, component="Link", attribute="mu_upper")

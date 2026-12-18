@@ -73,6 +73,14 @@ describe("PasswordField", () => {
     expect(screen.getByLabelText("Password")).toHaveAttribute("aria-invalid", "true")
   })
 
+  it("passes the lg size to its input group", () => {
+    render(<PasswordField id="pw" label="Password" value="" onChange={() => {}} size="lg" />)
+    expect(screen.getByLabelText("Password").closest('[data-slot="input-group"]')).toHaveAttribute(
+      "data-variant",
+      "lg",
+    )
+  })
+
   it("isValidPassword needs 8 characters", () => {
     expect(isValidPassword("1234567")).toBe(false)
     expect(isValidPassword("12345678")).toBe(true)

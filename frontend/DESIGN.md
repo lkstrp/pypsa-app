@@ -1,15 +1,26 @@
 # frontend/DESIGN.md
 
 Rules for anyone touching `frontend/`. Paths are relative to `frontend/app/`. Each rule cites the file that
-defines or exemplifies it.
+defines or exemplifies it. The reference is the design canvas, <https://scratch.home.lkstrp.de/pypsa-app/design/>;
+the boards named below are its screens.
+
+Three tiers, each built only from the one before:
+
+1. Tokens: every colour, shadow, radius and type size, in `src/tokens.css` and `src/index.css`.
+2. `ui/` variants: every look a board needs is a named `cva` variant in `src/components/ui/`.
+3. Screens compose variants and own layout only (spacing, flex, grid, width). They do not restyle surfaces.
 
 ## 1. Tokens
 
 - Fonts: `--font-sans` system stack, `--font-mono` JetBrains Mono Variable (`src/tokens.css` `@theme inline`).
   No other font in chrome; chart text is IBM Plex Sans (`features/charts/compilers/theme.ts`).
-- Type scale, app chrome: 11 (`text-2xs`, panel caption), 12 (`text-xs`, caption), 13 (`text-panel`, panel body),
-  14 (`text-sm`, body), 24 (`text-2xl`, page title). 11 and 13 are named `--text-*` tokens in `src/tokens.css`,
-  never `text-[13px]` (`src/components/list-rows.tsx`). No `text-base`, `text-lg`, `text-xl` in chrome.
+- Type scale, app chrome, named `--text-*` tokens in `src/tokens.css`, never `text-[13px]`: 11 (`text-2xs`), 12
+  (`text-xs`), 12.5 (`text-caption`, pill and table), 13 (`text-panel`, body), 13.5 (`text-thread`, assistant
+  text, line-height 1.5), 14 (`text-section`, h2 at 600; `text-sm` stays the plain body size), 16
+  (`text-dialog`, dialog heading), 20 (`text-title`, page h1: 600, -.01em). 24 / 700 (`text-2xl font-bold`) is
+  the auth h1 only. No `text-base`, `text-lg`, `text-xl` in chrome. A new token is also registered in `cn`
+  (`src/lib/utils.ts`: `FONT_SIZE_TOKENS`, `SHADOW_TOKENS`), or tailwind-merge reads `text-<name>` as a
+  colour and drops the wrong class.
 - Type scale, report document only: 32px title, 20px H2, 16px H3, 15px body at 1.6 line-height,
   set directly in CSS rather than the Tailwind scale above (`.report-title`,
   `.report-doc .ProseMirror h2`/`h3`/`p` in `src/index.css`).
@@ -18,12 +29,15 @@ defines or exemplifies it.
 - Spacing: Tailwind 4px grid only. No arbitrary `[Npx]` sizes; `h-[22px]` is `h-6`, `[35px]` is `h-9`.
   Page container `px-6 py-10 gap-8` (`features/projects/ProjectsListPage.tsx`), sections `gap-8`, inside a
   block `gap-2` to `gap-4`, toolbars `px-3 py-1.5` (`workspace/Toolbar.tsx`).
-- Radius: tokens `--radius` and `--radius-*` in `src/tokens.css`. Nesting rule: outer = inner + padding.
-  Sanctioned pairs: `p-1` + `rounded-sm` in `rounded-lg`, `p-2` + `rounded-sm` in `rounded-xl`, `p-4` +
-  `rounded-md` in `rounded-2xl` (cards). Stock `ui/` internals are accepted as shipped.
-- Shadows: tokens `--shadow-*` in `src/tokens.css`. Only floating layers (popover, dropdown, dialog) cast
-  shadows, all of them `--shadow-overlay` over `--scrim` (see §3 Overlays). Cards use
-  `ring-1 ring-foreground/10` (`ui/card.tsx`).
+- Radius: tokens in `src/tokens.css`: `--radius-control` 8px (button, pill, input), `--radius-surface` 12px
+  (pane, dock, popover), `--radius-dialog` 16px (settings dialog, composer), `--radius` 10px (base of the `rounded-*` scale). The
+  default Card is `rounded-2xl` (24px); `surface` and `pop` cards take `--radius-surface`. Badge and
+  skeleton 6px, `kbd` 5px, chip 999px (plain values, not tokens). Only `ui/` uses the named tokens (`rounded-(--radius-*)`); the
+  `radius-token` design-lint rule rejects them elsewhere. Nesting rule: outer = inner + padding.
+- Shadows, tokens in `src/tokens.css`: `--pane-shadow` is the shared edge of pane, dock and command bar (a 1px
+  ring plus a faint drop in light mode, the ring alone in dark). `--pop-shadow` is one shadow for popover, menu,
+  dialog and palette, over `--scrim` (see §3 Overlays). Utilities `shadow-pane`, `shadow-pop`; the composer's
+  `shadow-composer` composes with its ring (`src/index.css`).
 - Tab strip rules are inset, casting nothing: `shadow-tab-active` (primary top rule) and `shadow-tab-unseen` (warning top rule plus inset glow, outranks the active rule; the flagged tab keeps its
   normal text colour), defined in `src/index.css`.
 - Z-index: one named scale outside `ui/`, utilities in `src/index.css`, merged by `cn()` (`z` group in
@@ -44,6 +58,8 @@ defines or exemplifies it.
   `workspace/stage/PaneBody.tsx`).
 - Palette: semantic tokens only, no primitive layer (`:root` and `.dark` in `src/tokens.css`). `primary` (brand
   green) is the one saturated UI colour; status colours are `success`, `info`, `warning`, `destructive`.
+  Dark steps, lightest last: `--ground` .14, `--background` (pane, dock, command bar) .205, `--card` and
+  `--popover` .235. The active pill is `--accent`.
 - Run status maps onto Badge variants: QUEUED `secondary`, RUNNING `info`, COMPLETED `success`, FAILED
   and CRASHED `destructive`, CANCELLED `muted` (`components/run-status.tsx`).
 - Dark mode: `.dark` class (`@custom-variant dark`, `src/lib/theme.ts`). Every surface is a lighter
@@ -54,16 +70,15 @@ defines or exemplifies it.
 
 ## 2. Layout and hierarchy
 
-- Shell: `DevBanner` > the `Rail` beside a column of title bar slot and routed page. The rail, the title bar, the stage background and the assistant column sit on `bg-ground`, a step darker than `bg-editor`. Each pane is a `bg-editor` card with `rounded-(--stage-radius)`; the transparent gaps between panes are the resize handles, `--stage-gap` wide, with a primary line on hover, drag and drop-over (`workspace/stage/Stage.tsx`). Below `md` the stage shows only the default target pane; below `md` the rail gives way to a top-left `MobileMenu`. Every page
-  has the title bar row (`h-11 border-b border-chrome-border`, `shell/TitleBar.tsx`): the project switcher,
+- Shell: `DevBanner` > the `Rail` beside a column of title bar slot and routed page. The rail, the title bar, the stage background and the assistant column sit on `bg-ground`, a step darker than `bg-editor`. Each pane is a `bg-editor` card with `--radius-surface`; the transparent gaps between panes are the resize handles, `--stage-gap` wide, with a primary line on hover, drag and drop-over (`workspace/stage/Stage.tsx`). Below `md` the stage shows only the default target pane; below `md` the rail gives way to a top-left `MobileMenu`. Every page
+  has the title bar row (`shell/TitleBar.tsx`): the project switcher,
   command bar, undo, redo and On stage on a project, the page title on a global page. On `md` and up the
   assistant column is always there; below `md` the title bar carries the stage/assistant toggle.
   Pages render in `Outlet` and own their scroll (`h-full overflow-y-auto`). `body` never scrolls.
 - List page: `div.h-full.overflow-y-auto` > `div.mx-auto.flex.max-w-5xl.flex-col.gap-8.px-6.py-10`.
-  Header row `flex flex-wrap items-end gap-4`: `h1.text-2xl.font-semibold.tracking-tight` + one-line
+  Header row `flex flex-wrap items-end gap-4`: `h1.text-title` + one-line
   `p.text-sm.text-muted-foreground` left, actions right (`ProjectsListPage.tsx`). Admin `max-w-6xl`.
-- Tab pane: `flex h-full flex-col` > `SectionBar` (`workspace/SectionBar.tsx`, `h-8`, `text-panel`, hairline
-  below, scrolls sideways with a trailing fade, rendered only when a kind has more than one section) >
+- Tab pane: `flex h-full flex-col` > `SectionBar` (`workspace/SectionBar.tsx`, `h-8`, `text-panel`, scrolls sideways with a trailing fade, rendered only when a kind has more than one section) >
   the active section's `Toolbar` (`workspace/Toolbar.tsx`, left and right clusters, `px-3 py-1.5`) > body,
   assembled by `workspace/TabPage.tsx` from the kind's descriptor. A section has its own toolbar, body and
   the `section` URL field; anything that switches rendering inside a section is a toolbar control
@@ -97,16 +112,44 @@ defines or exemplifies it.
 - No new primitives in `ui/`, no hand-written ones. Add via the shadcn registry. Never edit `ui/` files
   beyond authoring variants (`*-variants.ts` plus the prop pass-through in the component); override
   structural primitives with `className` or `[data-slot]` rules in `src/index.css` (input-fill block at its end).
+- Variants, one per look. Each has an example board on the canvas (board id in brackets). Add a look as a
+  variant here, never as classes on a screen:
+
+  | Component | Variant | Look (example board) |
+  |---|---|---|
+  | Card | `surface` | `--background`, `--pane-shadow`, `--radius-surface`, overflow hidden. A global page is one filling the stage (`shell-layout`) |
+  | Card | `pop` | `--card`, `--pop-shadow`, `--radius-surface`. Popover-like content slots share its `--pop-shadow` and `--radius-surface` through the `[data-slot]` block in `src/index.css`; dialog radii are in §3 Overlays (`over-switcher`) |
+  | Tabs | `pill` | 26px, `0 9px`, `--radius-control`, 12.5px. Inactive muted, active on `--accent`. `data-preview` is italic; `data-more` is the 11px "N more" pill, radius 999, on `--accent` (`shell-tabs`, `global-admin-users`) |
+  | Tabs | `nav` (vertical) | 30px. Active on `--background` with `--pane-shadow`; the list sits on `--ground` (`over-settings-general`) |
+  | Button | `dock` | 28x28, `--radius-control`. Hover foreground 8%; current is primary 14% with primary text (`shell-home`) |
+  | Button | `command` | 380x28, `--radius-control`, `--background`, `--pane-shadow`, `0 9px`, muted placeholder, `Kbd` on the right (`shell-home`) |
+  | InputGroup | `composer` | `--radius-dialog`, `12px 10px 8px 14px`, `--card`, `shadow-composer`. Disabled: `--pane-shadow` at opacity .45 (`asst-idle`, `asst-gate`) |
+  | Item | `bubble` | `--muted`, radius 16, `7px 12px` (`asst-working`) |
+  | Item | `row` | `6px 12px`, gap 9, `--accent` when current (`over-switcher`) |
+  | ToggleGroup | `segmented` | `--ground`, radius 10, padding 2. Active on `--background` with `--pane-shadow` (`over-account`) |
+  | Toggle | `chip` (`shape="pill"`) | radius 999, 12px, on state on `--accent` (`asst-idle`, `shell-activity`) |
+  | Badge | `success`, `destructive`, `warning`, `outline` | radius 6px, 11px text (`global-admin-runs`) |
+
+  Button sizes: `default` 28px (`0 11px`, `--radius-control`), `sm` 24px (`0 8px`, 12px), `lg` 36px (auth and
+  full-width buttons); icon sizes follow. Stat tile, skeleton, `Kbd`, `Empty` and `Table` take token changes
+  only.
+- Structure rule: surface styling (background, border, shadow, ring and radius classes) lives in `ui/`.
+  `src/test/structure/surfaces.test.ts` fails on it in any other source file outside `lib/` and `test/`, unless the file is listed in
+  `SURFACE_DEBT`. The list is debt: phase 2 (shell, workspace, stage), phase 3 (assistant) and phase 4 (global
+  pages, shared non-`ui` components) each empty their entries, and an entry whose file is clean fails as stale.
+  Renderer contents (map, charts, reports) wait on their own issues. The two files with a radius debt, `Stage`
+  and `Pane`, carry an `.oxlintrc.json` override of `radius-token` until phase 2. A new screen never adds an
+  entry.
 - Button, IconButton, Badge, Tabs and Toggle take their look from variants only: `no-restyle` denies
   color, typography, shape, effects and motion classes on them, leaving spacing and layout.
 - Button variants beyond shadcn's: `muted` (ghost with muted text), `inverse` (hover for icons on a
   `primary` fill), `danger` (solid red, the action of a destructive confirm only; row actions keep the
-  tinted `destructive`), `shape="pill"` (`rounded-full` at any size). `outline` pins `text-foreground`, so it
+  tinted `destructive`), `shape="pill"` (`rounded-full` at any size; the Toggle chip uses it too). `outline` pins `text-foreground`, so it
   never inherits a parent's color. Compact text is `size="xs"`, not `text-xs` (`ui/button-variants.ts`).
 - Toggle takes the same `shape="pill"` (`ui/toggle-variants.ts`). A form choice of two or three short
   options is a `ToggleGroup variant="segmented"` at its natural width, never stretched
   (`features/admin/dialogs.tsx`); more options take a Select.
-- Badge: `size` `sm`, `default`, `lg` (chips); status tones `info`, `success`, `warning`, `muted`
+- Badge: `size` `sm`, `default`, `lg`; status tones `info`, `success`, `warning`, `muted`
   (`ui/badge-variants.ts`).
 - Status, attention, counts are drawn apart, so none reads as another:
   - Count: a plain number of items is muted `tabular-nums` text, never a pill.
@@ -139,7 +182,7 @@ defines or exemplifies it.
   with partial failure (the map, a chart, the config tab) opt out too and render their own inline error.
 - Dialogs: requested via `showDialog({ kind })` (`src/stores/dialogs.ts`), hosted once in
   `shell/AppDialogs.tsx`. Confirms go through `ConfirmDialog.tsx`.
-- Overlays: dialogs, sheets, popovers and menus share one surface, 12px radius, `--shadow-overlay` and
+- Overlays: dialogs, sheets, popovers and menus share one surface (`--pop-shadow`; 12px radius, dialogs 16px) and
   the `--scrim` backdrop, set by the `[data-slot]` block in `src/index.css`. Dialogs have 24px padding and
   no footer band. Width comes from `DialogContent size`: `sm` 384 (default, short forms and confirms),
   `md` 480, `lg` 640, `xl` 896 (fixed 80vh height), `full` 85vw (viewers), never a `max-w-*` class. A body that can outgrow the viewport
@@ -242,11 +285,11 @@ defines or exemplifies it.
 The lint rules `design/banned-classes`, `design/cta-copy`, `design/focus-pairing`, `shadcn/no-raw-colors`,
 `shadcn/no-arbitrary-values` and `shadcn/no-restyle` (`.oxlintrc.json`, `lint/`) already reject raw palette
 colors, arbitrary values, bare `z-N`, `shadow-md` and up, `font-bold`, `text-3xl` and up, `uppercase`,
-radii above `rounded-lg`, "New X" and bare "OK" copy, and restyled Button, Badge, Tabs and Toggle. What
+`rounded-xl` and up (named radius tokens outside `ui/`), "New X" and bare "OK" copy, and restyled Button, Badge, Tabs and Toggle. What
 they cannot see:
 
 - Gradients, hero sections, heading-over-three-cards, marketing layouts. Exempt: `features/auth/*Page.tsx` keep the shadcn login split (brand panel
-  `lg:block`, `text-2xl font-bold` title, centered intro); the section bar's trailing fade
+  `lg:block`, `text-2xl font-bold` h1, centered intro); the section bar's trailing fade
   (`[data-section-bar]::after` in `src/index.css`), masking its scrollable cut edge.
 - Decorative icons, decorative badges, sparkline squiggles, emoji.
 - `text-white`, `bg-white`, `bg-black`: the raw-colour rule lets them through, use a token.

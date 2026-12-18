@@ -11,7 +11,7 @@ export const BANS = {
   },
   shadow: {
     pattern: /\bshadow-(md|lg|xl|2xl)\b/g,
-    reason: "only floating layers cast shadows, through --shadow-overlay",
+    reason: "only floating layers cast shadows, through --pane-shadow and --pop-shadow",
   },
   "font-bold": {
     pattern: /\bfont-bold\b/g,
@@ -23,7 +23,7 @@ export const BANS = {
   },
   "text-display": {
     pattern: /\btext-[3-9]xl\b/g,
-    reason: "no display sizes, text-2xl is the largest",
+    reason: "no display sizes, text-title and text-2xl are the largest chrome sizes",
   },
   "rounded-size": {
     pattern: /\brounded-(xl|[2-9]xl)\b/g,
@@ -32,6 +32,10 @@ export const BANS = {
   "rounded-bare": {
     pattern: /(^|\s)rounded(?=\s|$)/g,
     reason: "name the radius, such as rounded-md",
+  },
+  "radius-token": {
+    pattern: /\brounded(?:-[a-z]{1,2})?-\(--radius-(?:control|surface|dialog)\)/g,
+    reason: "the named radius tokens belong to ui/, compose a ui/ component instead",
   },
   breakpoint: {
     pattern: /\b(sm|xl|2xl):[a-z-]\S*/g,

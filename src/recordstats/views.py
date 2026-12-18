@@ -301,18 +301,50 @@ class RecordViews:
 
     @cached_property
     def outputs(self) -> frozenset[str]:
-        """The pypsa output attributes the record holds rows for."""
+        """The pypsa output attributes the record holds.
+
+        A type's attribute counts when the type holds rows of it and, for a per-port
+        attribute, has that port in the connection table. Read off datarecord's owner
+        map rather than probing each type, attribute and port.
+        """
         with self.lock:
+            ports = self._ports_by_type()
+            own: set[str] | None = None
             found: set[str] = set()
             for ctype, columns in self._columns.items():
-                for col in columns:
-                    if (
-                        col.output
-                        and self._holds(ctype, col.record)
-                        and self._has_rows(col.record, col.port, [ctype])
-                    ):
-                        found.add(col.pypsa)
+                if ctype in _OWN_DIMENSION:
+                    # `flags(ctype=...)` refuses labels outside the entity dimension,
+                    # and `_holds` keeps these to the type's own dimension.
+                    if own is None:
+                        with corrupt("its attributes"):
+                            own = set(self._record.flags())
+                    held = own
+                else:
+                    with corrupt(f"the {ctype} attributes"):
+                        held = set(self._record.flags(ctype=ctype))
+                found.update(
+                    col.pypsa
+                    for col in columns
+                    if col.output
+                    and col.record in held
+                    and self._holds(ctype, col.record)
+                    and (col.port is None or col.port in ports.get(ctype, ()))
+                )
             return frozenset(found)
+
+    def _ports_by_type(self) -> dict[str, set[int]]:
+        """Map each entity type to the connection ports it has."""
+        with corrupt("its connections"):
+            rows = self.con.execute(
+                "SELECT DISTINCT e.ctype, c.connection.port "  # noqa: S608
+                f"FROM {self._connections()} c "
+                f"JOIN {self._entities()} e ON e.entity = c.connection.entity"
+            ).fetchall()
+        ports: dict[str, set[int]] = {}
+        for ctype, port in rows:
+            if port is not None:
+                ports.setdefault(str(ctype), set()).add(int(port))
+        return ports
 
     @cached_property
     def snapshot_count(self) -> int:
@@ -970,12 +1002,6 @@ class RecordViews:
             for (record, port), types in addresses.items()
         ] or [self._empty_long(attribute)]
         self._create(view, " UNION ALL ".join(parts))
-
-    def _has_rows(self, record: str, port: int | None, types: list[str]) -> bool:
-        """Whether attribute `record` has a row at `port` for any of `types`."""
-        part = self._long_part(record, record, port, types)
-        with corrupt(f"the {record} frame"):
-            return bool(self.con.execute(f"SELECT 1 FROM ({part}) LIMIT 1").fetchall())  # noqa: S608
 
     @property
     def _null_types(self) -> dict[str, str]:

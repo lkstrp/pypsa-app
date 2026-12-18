@@ -33,7 +33,7 @@ from tests.recordstats.networks import (
     with_weightings,
     write_record_dir,
 )
-from tests.support.networks import drop_record_rows
+from tests.support.networks import drop_record_attributes, drop_record_rows
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -720,10 +720,9 @@ def test_has_results_is_false_once_the_outputs_are_dropped(tmp_path: Path) -> No
     with open_record(path) as reader:
         assert reader.has_results
 
-    for name in ("p_nom_opt", "s_nom_opt", "e_nom_opt", "p", "p_internal"):
-        drop_record_rows(path / "attributes" / f"{name}.parquet", "true")
-    # The cache keys a record by its manifest stamp, which a rewrite moves.
-    (path / "manifest.json").touch()
+    drop_record_attributes(
+        path, ["p_nom_opt", "s_nom_opt", "e_nom_opt", "p", "p_internal"]
+    )
 
     with open_record(path) as reader:
         assert not reader.has_results

@@ -22,6 +22,7 @@ interface PasswordInputProps {
   onKeyDown?: (event: React.KeyboardEvent<HTMLInputElement>) => void
   "aria-label"?: string
   "aria-invalid"?: boolean
+  size?: "default" | "lg"
 }
 
 export function PasswordInput({
@@ -36,11 +37,12 @@ export function PasswordInput({
   onKeyDown,
   "aria-label": ariaLabel,
   "aria-invalid": ariaInvalid,
+  size = "default",
 }: PasswordInputProps) {
   const [visible, setVisible] = useState(false)
 
   return (
-    <InputGroup>
+    <InputGroup variant={size === "lg" ? "lg" : "default"}>
       <InputGroupInput
         id={id}
         type={visible ? "text" : "password"}
@@ -77,6 +79,7 @@ interface PasswordFieldProps {
   autoComplete?: string
   autoFocus?: boolean
   error?: string | null
+  size?: PasswordInputProps["size"]
 }
 
 /** A labelled password input that states the length rule, turning it into an error once the value falls short. */
@@ -88,6 +91,7 @@ export function PasswordField({
   autoComplete,
   autoFocus,
   error,
+  size,
 }: PasswordFieldProps) {
   const tooShort = value.length > 0 && !isValidPassword(value)
   const hint = `At least ${MIN_PASSWORD} characters.`
@@ -101,6 +105,7 @@ export function PasswordField({
         autoComplete={autoComplete}
         autoFocus={autoFocus}
         aria-invalid={tooShort || !!error}
+        size={size}
       />
       {tooShort ? (
         <FieldError>{hint}</FieldError>

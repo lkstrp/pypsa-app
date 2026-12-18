@@ -15,3 +15,14 @@ describe("Button shape", () => {
     expect(button.className).not.toMatch(/(^|\s)rounded-(\[|md|lg)/)
   })
 })
+
+describe("Button dock variant", () => {
+  it("forwards aria-current to the element", () => {
+    render(
+      <Button variant="dock" aria-current="page">
+        home
+      </Button>,
+    )
+    expect(screen.getByRole("button", { name: "home" })).toHaveAttribute("aria-current", "page")
+  })
+})
