@@ -19,7 +19,7 @@ export function AssistantHeader({
       data-testid="assistant-header"
       className="flex h-9.5 shrink-0 items-center gap-2 pr-1.5 pl-3 text-ground-foreground [&_[data-slot=logo]]:size-4 [&_[data-slot=thinking-logo]]:size-4"
     >
-      {status.busy ? <ThinkingLogo thinking captioned={false} /> : <StillLogo thinking={false} />}
+      {status.busy ? <ThinkingLogo captioned={false} /> : <StillLogo thinking={false} />}
       <span className="text-panel font-semibold">Assistant</span>
       <span className="flex min-w-0 flex-1 items-center justify-end gap-1.25 pr-1.5 text-xs text-ground-muted">
         {statusSlot ?? (

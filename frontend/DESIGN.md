@@ -273,7 +273,7 @@ Three tiers, each built only from the one before:
 - Overlays keep the shadcn `tw-animate-css` defaults (`@import "tw-animate-css"` in `src/index.css`).
 - Transitions only on color, opacity, transform, 120 to 200 ms (`transition-colors`,
   `transition-opacity` in `features/assistant/ChatMessage.tsx`). `animate-spin` for spinners, `animate-pulse` for skeletons.
-- Exempt: the reply logo's thinking pulse and closing spin (`features/assistant/ThinkingLogo.tsx`),
+- Exempt: the reply logo's thinking pulse (`features/assistant/ThinkingLogo.tsx`),
   replaced by the static logo and a muted `Thinking…` under `prefers-reduced-motion`.
 
 ## 8. Accessibility and responsive

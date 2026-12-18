@@ -118,7 +118,7 @@ export const ChatMessage = memo(function ChatMessage({
   return (
     <Message from="assistant">
       <MessageContent className="group relative flex flex-col gap-2">
-        {thinking && <ThinkingLogo thinking />}
+        {thinking && <ThinkingLogo />}
         {view.parts.map((part, i) => {
           if (part.type === "tool-call") return null
           return (

@@ -1,58 +1,37 @@
-import { useState } from "react"
 import { useReducedMotion } from "@/lib/hooks/use-reduced-motion"
-import { cn } from "@/lib/utils"
 import { Logo, StillLogo } from "./Logo"
 import { DOTS, DOT_R } from "./logo-shapes"
 
-type Phase = "pulse" | "spin" | "rest"
-
-/** The reply logo, its dots pulsing in turn clockwise while `thinking`, like a
- * typing indicator, turning once as the answer starts. */
+/** The reply logo while thinking, its dots pulsing in turn clockwise like a typing indicator. */
 function ThinkingLogo({
-  thinking,
   captioned = true,
 }: {
-  thinking: boolean
   /** Whether the reduced-motion fallback names the state in words. */
   captioned?: boolean
 }) {
   const reducedMotion = useReducedMotion()
-  const [phase, setPhase] = useState<Phase>(thinking ? "pulse" : "rest")
-  if (thinking && phase !== "pulse") setPhase("pulse")
-  // Under reduced motion there is no span to end the spin's animation, so rest directly.
-  if (!thinking && phase === "pulse") setPhase(reducedMotion ? "rest" : "spin")
-
-  if (reducedMotion) return <StillLogo thinking={thinking} captioned={captioned} />
+  if (reducedMotion) return <StillLogo thinking captioned={captioned} />
 
   return (
     <span
       data-slot="thinking-logo"
-      className={cn("block size-5 shrink-0", phase === "spin" && "animate-logo-spin")}
-      onAnimationEnd={(e) => e.target === e.currentTarget && setPhase("rest")}
-      {...(thinking ? { role: "status", "aria-label": "Thinking" } : {})}
+      className="block size-5 shrink-0"
+      role="status"
+      aria-label="Thinking"
     >
       <Logo className="size-5">
-        {phase !== "rest" && (
-          // Fades out under the spin, settling a dot caught mid-pulse.
-          <g
-            data-slot="thinking-pulse"
-            className={cn(
-              "transition-opacity duration-200",
-              phase === "pulse" ? "opacity-100" : "opacity-0",
-            )}
-          >
-            {DOTS.map(({ cx, cy, fill }) => (
-              <circle
-                key={fill}
-                cx={cx}
-                cy={cy}
-                r={DOT_R}
-                fill={fill}
-                className="animate-thinking-pulse"
-              />
-            ))}
-          </g>
-        )}
+        <g data-slot="thinking-pulse">
+          {DOTS.map(({ cx, cy, fill }) => (
+            <circle
+              key={fill}
+              cx={cx}
+              cy={cy}
+              r={DOT_R}
+              fill={fill}
+              className="animate-thinking-pulse"
+            />
+          ))}
+        </g>
       </Logo>
     </span>
   )
