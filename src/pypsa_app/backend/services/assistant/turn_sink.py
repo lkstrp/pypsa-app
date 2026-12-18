@@ -372,7 +372,11 @@ class _Landed:
 
 
 class TurnSink:
-    """The one fold over a turn's message, publishing frames and keeping the parts."""
+    """The one fold over a turn's message, publishing frames and keeping the parts.
+
+    It is the only publisher of the turn's frames, but the routes, claim and refusal
+    publish through `announce.py`.
+    """
 
     def __init__(
         self,

@@ -3,7 +3,7 @@
 import logging
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, BackgroundTasks, Depends, Query, Request
+from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import PlainTextResponse, Response, StreamingResponse
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
@@ -216,7 +216,6 @@ async def stream_run_logs(
 
 @router.post("/{run_id}/cancel")
 def cancel_run(
-    background_tasks: BackgroundTasks,
     auth: Annotated[Authorized[Run], Depends(require_run)],
     db: Annotated[Session, Depends(get_db)],
 ) -> MessageResponse:
@@ -226,9 +225,7 @@ def cancel_run(
     worker settles it.
     """
     run = auth.model
-    response = control.cancel_and_follow_up(
-        db, auth.access, run, add_task=background_tasks.add_task
-    )
+    response = control.cancel_and_follow_up(db, auth.access, run)
 
     logger.info(
         "Run cancelled",
@@ -243,22 +240,19 @@ def cancel_run(
 
 @router.delete("/{run_id}")
 async def delete_run(
-    background_tasks: BackgroundTasks,
     auth: Annotated[Authorized[Run], Depends(require_run)],
     db: Annotated[Session, Depends(get_db)],
 ) -> MessageResponse:
     """Delete a run: settle it CANCELLED if still active, then remove the row.
 
-    A run settled here sends its completion callback (status ``CANCELLED``) after the
-    response, so the row may already be gone when the listener receives it. A 503
+    A run settled here records its completion callback (status ``CANCELLED``) in the
+    outbox, so the row may already be gone when the listener receives it. A 503
     leaves the row in place when the backend could not remove the job, so the
     delete can be retried.
     """
     run = auth.model
     run_id = str(run.id)
-    response = await control.delete_run(
-        db, auth.access, run, add_task=background_tasks.add_task
-    )
+    response = await control.delete_run(db, auth.access, run)
 
     logger.info(
         "Run removed",

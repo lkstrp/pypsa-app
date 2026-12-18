@@ -2,6 +2,11 @@
 
 `verify_registry` refuses to boot when config and registry disagree, or a subagent
 holds a delegating tool.
+
+A subagent is an investigator (bounded read loop, typed result) or a reviewer (fresh
+context before an irreversible step), nothing else. It is not for separating roles,
+hiding prompts or enforcing citations. Typed tools and the study checks do those.
+The diagnostician's config fix is the one child write.
 """
 
 import logging

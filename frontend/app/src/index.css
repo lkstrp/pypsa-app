@@ -676,6 +676,13 @@ html:not(.dark) [data-slot="input-group"] [data-slot="input-group-control"] {
   border: none;
   border-top: 1px solid var(--border);
 }
+.report-doc .ProseMirror mark {
+  /* A warning tint under the foreground text, so it reads in both schemes. */
+  background: color-mix(in oklab, var(--warning) 35%, var(--background));
+  color: var(--foreground);
+  border-radius: var(--radius-sm);
+  padding: 0 0.15em;
+}
 .report-doc .ProseMirror code {
   font-family: var(--font-mono);
   font-size: 0.9em;

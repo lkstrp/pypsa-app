@@ -27,6 +27,7 @@ class MountPolicy(BaseModel):
 
     readonly_paths: tuple[str, ...] = ()
     # A run is live, so the workdir is read-only apart from `LIVE_WRITABLE_DIRS`.
+    # `unsafe-process` cannot enforce that, so its executor refuses the call instead.
     workdir_readonly: bool = False
 
     @field_validator("readonly_paths")

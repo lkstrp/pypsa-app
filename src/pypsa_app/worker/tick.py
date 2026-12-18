@@ -2,9 +2,9 @@
 
 Each ``Worker`` (``worker/loop.py``) runs one tick per interval, runs enabled or not.
 Four phases run in order, each isolated in its own try/except so one failure never
-skips the next. Phase 0 runs the reaper. Phase 1 runs ``sweep_stuck_runs`` and fires its
-callbacks, skipped when runs are disabled. Phase 2 runs ``evaluate_armed``, which
-also enqueues the ``delivery`` jobs the worker serves. Phase 3 tops up wallets whose
+skips the next. Phase 0 runs the reaper. Phase 1 runs ``sweep_stuck_runs``, skipped
+when runs are disabled. Phase 2 runs ``evaluate_armed``, which also enqueues the
+``delivery`` jobs the worker serves. Phase 3 tops up wallets whose
 month is behind, when billing is on. ``TickHealth``'s counter moves at most once per
 tick however many of the four tries raised. ``store_gc`` and ``site_sweep`` run in
 ``run_paced`` in a task of their own, outside the tick and ``TickHealth``.
@@ -19,7 +19,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 from pypsa_app.backend.database import new_session
 from pypsa_app.backend.models import utcnow
@@ -27,7 +27,6 @@ from pypsa_app.backend.observability.health import Check, healthy, unhealthy
 from pypsa_app.backend.services.assistant.announce import announce_monitors
 from pypsa_app.backend.services.assistant.monitors import evaluate_armed
 from pypsa_app.backend.services.metering import top_up_due
-from pypsa_app.backend.services.runs.callback import send_async
 from pypsa_app.backend.services.runs.reconcile import sweep_stuck_runs
 from pypsa_app.backend.settings import current
 from pypsa_app.worker.reaper import reap
@@ -40,10 +39,6 @@ if TYPE_CHECKING:
     from datetime import datetime
 
     from pypsa_app.backend.services.assistant.session_log import SessionLog
-    from pypsa_app.backend.services.runs.callback import PendingCallback
-
-    # How the phases hand a fire-and-forget task to the worker, which keeps it alive.
-    _Track = Callable[[asyncio.Task[Any]], None]
 
 logger = logging.getLogger(__name__)
 
@@ -98,7 +93,7 @@ class TickPhases:
     """The functions one tick runs, handed to ``tick_once`` so tests pass their own."""
 
     reap: Callable[[], object]
-    sweep_stuck_runs: Callable[[], Awaitable[list[PendingCallback]]]
+    sweep_stuck_runs: Callable[[], Awaitable[int]]
     evaluate_armed: Callable[[], Iterable[uuid.UUID]]
     announce_monitors: Callable[[SessionLog, uuid.UUID], Awaitable[None]]
     top_up_wallets: Callable[[], object]
@@ -134,12 +129,10 @@ async def _reap_phase(phases: TickPhases) -> Exception | None:
     return None
 
 
-async def _reconcile_phase(phases: TickPhases, track: _Track) -> Exception | None:
-    """Phase 1: sweep stuck runs, fire their callbacks."""
+async def _reconcile_phase(phases: TickPhases) -> Exception | None:
+    """Phase 1: sweep stuck runs, their callbacks go out through the outbox."""
     try:
-        callbacks = await phases.sweep_stuck_runs()
-        for cb in callbacks:
-            track(asyncio.create_task(send_async(cb)))
+        await phases.sweep_stuck_runs()
     except Exception as exc:  # noqa: BLE001 fault isolation, result read by the caller
         return exc
     return None
@@ -212,7 +205,6 @@ def _record_tick(health: TickHealth, last_exc: Exception | None) -> None:
 
 async def tick_once(
     health: TickHealth,
-    track: _Track,
     *,
     log: SessionLog,
     reconcile: bool = True,
@@ -220,7 +212,7 @@ async def tick_once(
 ) -> None:
     """One full pass of the phases, folded into ``health`` as one tick."""
     reap_exc = await _reap_phase(phases)
-    reconcile_exc = await _reconcile_phase(phases, track) if reconcile else None
+    reconcile_exc = await _reconcile_phase(phases) if reconcile else None
     evaluate_exc = await _evaluate_phase(phases, log)
     top_up_exc = await _top_up_phase(phases)
 

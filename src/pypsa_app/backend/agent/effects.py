@@ -47,6 +47,10 @@ def tool[F: Callable[..., Any]](
 ) -> Callable[[F], F]:
     """Register a function on `toolset`, declaring its effects into tool metadata.
 
+    A per-tool `prepare` serves a stage inside a family or a per-turn description;
+    family-wide visibility is the family's `available(deps)`. A subagent-only tool may
+    gate itself with `prepare` (the bundle reviewer's knowledge reads).
+
     `sequential` makes the tool a barrier that runs alone, so its result lands
     after those of the calls before it and before those after it.
     """

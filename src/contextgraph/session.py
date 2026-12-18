@@ -422,7 +422,11 @@ class Session:
         fields: Mapping[str, object] | None = None,
         note: str | None = None,
     ) -> str:
-        """End the step's branch with a report. Return the step it landed on."""
+        """End the step's branch with a report. Return the step it landed on.
+
+        Only a `done` report enters a scope: the fields its spawn edge maps `into`
+        land in the parent branch's scope, bypassing `writes`, after the branch closes.
+        """
 
         def change(state: SessionState) -> tuple[SessionState, str]:
             step = self._require_active(state, step_id)
@@ -555,6 +559,7 @@ class Session:
         state = self.state
         step = _current_step(state, state.branches[MAIN])
         held = step.id
+        # Latest by branch number, so a store that reorders JSON keys cannot move it.
         while children := _open_blocking_children(state, step.id):
             step = _current_step(state, children[-1])
             if self._graph.kind(step.node_id) is NodeKind.INTERACTIVE:

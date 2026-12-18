@@ -153,6 +153,9 @@ def parse_entity_ref_offsets(text: str) -> list[tuple[int, EntityRef]]:
 
 # Chart directive
 
+# A new top-level definition field also goes into `chart_directive` and
+# `definition_from_attrs` here and `CHART_ATTRS` in `features/charts/attrs.ts`;
+# `test_directive_fixtures.py` only covers the cases in `directives.json`.
 _FRAME_ATTRS = ("title", "subtitle", "caption", "credit", "width")
 
 

@@ -18,7 +18,6 @@ from pypsa_app.backend.services.runs.backends_file import (
     LocalBackendSpec,
     load_backends_file,
 )
-from pypsa_app.backend.services.runs.callback import PendingCallback
 from pypsa_app.backend.services.runs.status import (
     REASON_LOCAL_BACKEND_OFF,
     transition,
@@ -80,9 +79,8 @@ def load_configured_backends(db: Session) -> list[ComputeBackendRow]:
 
 
 class OrphanedRuns(NamedTuple):
-    """What `fail_orphaned_local_runs` leaves for the caller to send after commit."""
+    """What `fail_orphaned_local_runs` leaves for the caller to stop after commit."""
 
-    callbacks: list[PendingCallback]
     # Every failed run: a QUEUED one may have a job too, its worker died between
     # creating the job and recording RUNNING.
     stop_ids: list[uuid.UUID]
@@ -103,13 +101,11 @@ def fail_orphaned_local_runs(db: Session) -> OrphanedRuns:
             Run.status.in_((RunStatus.QUEUED, RunStatus.RUNNING)),
         )
     ).all()
-    outcome = OrphanedRuns(callbacks=[], stop_ids=[])
+    outcome = OrphanedRuns(stop_ids=[])
     for (run_id,) in orphans:
         won = transition(db, run_id, RunStatus.FAILED, reason=REASON_LOCAL_BACKEND_OFF)
         if won is None:
             continue
-        if won.callback is not None:
-            outcome.callbacks.append(won.callback)
         outcome.stop_ids.append(run_id)
     db.commit()
     if orphans:
