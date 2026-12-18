@@ -308,8 +308,9 @@ function TurnActions({
         isLast
           ? "-mt-1.5"
           : // Older turns reveal their actions over the gap below, so they add no height. The 24px row
-            // starts 4px up, which keeps its 16px of icons and text inside the 16px gap.
-            "pointer-events-none absolute top-full left-0 -translate-y-1 z-raised opacity-0 transition-opacity group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100",
+            // starts 4px up, which keeps its 16px of icons and text inside the 16px gap. No z-index, so
+            // the next turn paints over the row's last 4px and keeps the clicks there.
+            "pointer-events-none absolute top-full left-0 -translate-y-1 opacity-0 transition-opacity group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100",
       )}
     >
       {text && (

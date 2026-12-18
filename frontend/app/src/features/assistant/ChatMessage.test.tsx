@@ -545,6 +545,15 @@ describe("turn actions", () => {
     await waitFor(() => expect(screen.queryByRole("button")).not.toBeInTheDocument())
     expect(document.querySelector('[data-slot="ai-turn-actions"]')).toBeNull()
   })
+
+  it("stacks an older turn's revealed actions under the next turn", async () => {
+    renderTurn(assistantTurn([{ type: "text", text: "The answer" }]))
+
+    await screen.findByText("The answer")
+    const row = document.querySelector('[data-slot="ai-turn-actions"]')
+    expect(row).toHaveClass("absolute")
+    expect(row?.className).not.toMatch(/(^|\s)z-/)
+  })
 })
 
 describe("ChatMessage cost", () => {
