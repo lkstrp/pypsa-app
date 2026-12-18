@@ -57,7 +57,7 @@ function SessionGone({ projectId }: { projectId: string }) {
       <Empty className="border-0">
         <EmptyHeader>
           <EmptyMedia variant="round">
-            <MessageSquare className="size-4 text-muted-foreground" />
+            <MessageSquare />
           </EmptyMedia>
           <EmptyTitle className="font-semibold">This chat is no longer available</EmptyTitle>
           <EmptyDescription>It may have been deleted.</EmptyDescription>
@@ -155,7 +155,7 @@ function ColumnBody({ projectId }: { projectId: string }) {
           {model && (
             <EmptyHeader>
               <EmptyMedia variant="round">
-                <Settings className="size-4 text-muted-foreground" />
+                <Settings />
               </EmptyMedia>
               <EmptyTitle className="font-semibold">{model.title}</EmptyTitle>
               <EmptyDescription>{model.description}</EmptyDescription>

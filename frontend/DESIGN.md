@@ -131,7 +131,7 @@ Three tiers, each built only from the one before:
   | ItemMedia | `tile` | 28x28, radius 8, `--muted` fill, muted-foreground `size-4` glyph; a card's leading icon (`asst-thread-parts` chart reference) |
   | Item | `row` | `6px 12px`, gap 9, `--accent` when current (`over-switcher`) |
   | Skeleton | `ground` | `--foreground` at 9%, radius 6, for bars on the ground (`asst-loading`) |
-  | EmptyMedia | `round` | 36px, `rounded-full`, `--foreground` at 7%, the icon of a column empty state (`asst-gone`, `asst-gate`) |
+  | EmptyMedia | `round` | 36px, `rounded-full`, `--foreground` at 7%, muted-foreground `size-4` glyph; the icon of a column empty state (`asst-gone`, `asst-gate`) |
   | ToggleGroup | `segmented` | `--ground`, radius 10, padding 2. Active on `--background` with `--pane-shadow` (`over-account`) |
   | ChoiceMark | (component) | 14px `aria-hidden` radio (round) or checkbox (rounded square) of an ask row. Checked: primary fill with a check. Unchecked: `--muted-foreground` border (`asst-ask-inline`) |
   | Toggle | `chip` (`shape="pill"`) | radius 999, 12px, on state on `--accent` (`asst-idle`, `shell-activity`) |
