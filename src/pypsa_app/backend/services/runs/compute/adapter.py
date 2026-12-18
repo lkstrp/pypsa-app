@@ -60,16 +60,19 @@ from runner.sitetier import tier_root
 if TYPE_CHECKING:
     from collections.abc import Generator
 
-    from pypsa_app.backend.services.runs.backends_file import SlurmSshBackendSpec
     from pypsa_app.backend.services.runs.compute import (
         ComputeBackend,
         Mirror,
         ProposalState,
     )
+    from pypsa_app.backend.services.runs.compute.kinds.slurm_ssh import (
+        SlurmSshBackendSpec,
+    )
     from runner import (
         JobCreate,
         JobStatusResponse,
         JobSurface,
+        Runtime,
         SlurmSshTransport,
         Stream,
         TailResponse,
@@ -86,7 +89,7 @@ logger = logging.getLogger(__name__)
 
 
 def slurm_backend(
-    transport: SlurmSshTransport, spec: SlurmSshBackendSpec
+    transport: SlurmSshTransport, spec: SlurmSshBackendSpec, local_runtime: Runtime
 ) -> ComputeBackend:
     """The `ComputeBackend` for a `slurm-ssh` spec, the transport also its `Mirror`."""
     surface = build_job_surface(
@@ -96,6 +99,7 @@ def slurm_backend(
             profile=spec.profile,
             snakemake_args=tuple(spec.snakemake_args),
             pixi_cache_dir=spec.pixi_cache_dir,
+            runtime=local_runtime,
         )
     )
     return ComputeAdapter(surface, mirror=transport)
@@ -184,7 +188,7 @@ class ComputeAdapter:
         self._started = False
 
     @classmethod
-    def from_settings(cls) -> ComputeAdapter:
+    def from_settings(cls, *, local_runtime: Runtime) -> ComputeAdapter:
         """Build over the exec host if `runs.exec_host_url` is set, else in process."""
         if settings.runs.exec_host_url:
             secret = settings.runs.exec_host_secret
@@ -203,6 +207,7 @@ class ComputeAdapter:
                     site_tier=tier_root(str(store_dir())),
                     pixi=PixiLayout.from_root(str(pixi_store_dir())),
                     local=build_local_exec(settings),
+                    runtime=local_runtime,
                 )
             )
         )

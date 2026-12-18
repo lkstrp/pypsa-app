@@ -12,7 +12,7 @@ from pypsa_app.backend.database import new_session
 from pypsa_app.backend.errors import UnavailableError
 from pypsa_app.backend.jobs import queue
 from pypsa_app.backend.jobs.queue import METER_ATTEMPTS_CAP, Outcome
-from pypsa_app.backend.models import BackendType, LedgerEntry, Run, RunStatus
+from pypsa_app.backend.models import LedgerEntry, Run, RunStatus
 from pypsa_app.worker.jobs import meter as job
 from runner._models import UsageSample
 from tests.support.fakes.compute import FakeComputeBackend, install_fake_backend
@@ -39,7 +39,7 @@ def _handed_over(db: Session) -> Run:
     project = _project(db)
     _make_clone_dir(project)
     backend = _backend(db)
-    backend.type = BackendType.SLURM_SSH
+    backend.type = "slurm-ssh"
     user = add_user(db)
     run = _queued_run(db, project, backend, user_id=user.id)
     run.status = RunStatus.COMPLETED

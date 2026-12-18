@@ -13,7 +13,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
 from pypsa_app.backend.api.routes.admin import router as admin_router
-from pypsa_app.backend.models import BackendType, ComputeBackendRow
+from pypsa_app.backend.models import ComputeBackendRow
 from pypsa_app.backend.services.access.audit import AUDIT_LOGGER
 from tests.support.users import add_user
 
@@ -24,7 +24,7 @@ def routers() -> tuple[tuple[APIRouter, str], ...]:
 
 
 def add_backend(db: Session, name: str = "local") -> ComputeBackendRow:
-    b = ComputeBackendRow(name=name, type=BackendType.SLURM_SSH)
+    b = ComputeBackendRow(name=name, type="slurm-ssh")
     db.add(b)
     db.commit()
     return b

@@ -76,7 +76,8 @@ async def _apply_event_text(
     """Apply a drained events chunk, returning (parsed count, schema mismatch)."""
     events = parse_events(text)
     applied = apply_events(db, run, events)
-    await enrich_failed_jobs(backend, str(spec.workdir), applied.failures)
+    kind = run.backend.type if run.backend is not None else None
+    await enrich_failed_jobs(backend, str(spec.workdir), applied.failures, kind)
     if applied.schema_mismatch is None:
         return len(events), False
     logger.warning(

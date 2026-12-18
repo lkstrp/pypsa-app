@@ -17,7 +17,6 @@ from sqlalchemy.orm import Session
 
 from pypsa_app.backend.api.routes.runs import router as runs_router
 from pypsa_app.backend.models import (
-    BackendType,
     ComputeBackendRow,
     Project,
     Run,
@@ -133,7 +132,7 @@ def _backend(db: Session) -> ComputeBackendRow:
     existing = db.scalar(select(ComputeBackendRow))
     if existing:
         return existing
-    b = ComputeBackendRow(name="local", type=BackendType.SLURM_SSH)
+    b = ComputeBackendRow(name="local", type="slurm-ssh")
     db.add(b)
     db.commit()
     return b
@@ -235,15 +234,24 @@ def test_a_non_utf8_workdir_config_records_no_remote_copy(tmp_path: Path) -> Non
 
 
 @respx.mock
-def test_an_unreadable_workdir_config_records_no_remote_copy(tmp_path: Path) -> None:
+def test_an_unreadable_workdir_config_records_no_remote_copy(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     project = Project(name="p", path=str(tmp_path))
-    (tmp_path / CONFIGFILE).parent.mkdir(parents=True)
-    (tmp_path / CONFIGFILE).write_text("a: 1\n")
-    (tmp_path / CONFIGFILE).chmod(0)
+    unreadable = tmp_path / CONFIGFILE
+    unreadable.parent.mkdir(parents=True)
+    unreadable.write_text("a: 1\n")
     respx.get(RAW_URL).mock(return_value=httpx.Response(200, text=CONFIG_BODY))
 
+    # chmod(0) does not stop root, so the denied read is raised directly.
+    read_text = Path.read_text
+
+    def denied(self: Path, *args: object, **kwargs: object) -> str:
+        if self.resolve() == unreadable.resolve():
+            raise PermissionError(13, "Permission denied", str(self))
+        return read_text(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", denied)
+
     # Only a missing file falls back to the remote copy.
-    try:
-        assert capture_config_snapshot(project, WORKFLOW, CONFIGFILE, None) is None
-    finally:
-        (tmp_path / CONFIGFILE).chmod(0o644)
+    assert capture_config_snapshot(project, WORKFLOW, CONFIGFILE, None) is None

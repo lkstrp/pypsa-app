@@ -16,7 +16,6 @@ from fastapi.testclient import TestClient
 from pypsa_app.backend.api.routes.admin import router as admin_router
 from pypsa_app.backend.database import new_session
 from pypsa_app.backend.models import (
-    BackendType,
     ComputeBackendRow,
     User,
     UserRole,
@@ -113,7 +112,7 @@ def test_admin_backend_is_403_for_a_member_on_a_real_and_an_invented_id(
     app: FastAPI,
 ) -> None:
     with new_session() as db:
-        backend = ComputeBackendRow(name="probe", type=BackendType.LOCAL)
+        backend = ComputeBackendRow(name="probe", type="local")
         db.add(backend)
         db.commit()
         real_id = backend.id

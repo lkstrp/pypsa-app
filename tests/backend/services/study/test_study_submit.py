@@ -322,7 +322,7 @@ async def test_a_study_lands_on_the_named_cluster(
 ) -> None:
     user, project, session, _ = _study(db, tmp_path)
     add_backend(db)
-    cluster = add_backend(db, name="remote", local=False)
+    cluster = add_backend(db, name="remote", kind="slurm-ssh")
     install_fake_backend(FakeComputeBackend())
 
     submitted = await submit_bundle(
@@ -341,7 +341,7 @@ async def test_an_inactive_named_backend_leaves_nothing_behind(
 ) -> None:
     user, project, session, _ = _study(db, tmp_path)
     add_backend(db)
-    add_backend(db, name="remote", local=False).is_active = False
+    add_backend(db, name="remote", kind="slurm-ssh").is_active = False
     db.commit()
 
     with pytest.raises(ForbiddenError, match="access to the requested backend"):
@@ -740,7 +740,7 @@ async def test_session_submit_on_a_cluster_only_install_lands_on_the_cluster(
     db: Session, tmp_path: Path, pixi: None
 ) -> None:
     user, project, session, _ = _study(db, tmp_path)
-    cluster = add_backend(db, name="remote", local=False)
+    cluster = add_backend(db, name="remote", kind="slurm-ssh")
     install_fake_backend(FakeComputeBackend())
 
     body = await submit_session_bundle(
@@ -759,7 +759,7 @@ async def test_session_submit_beside_a_cluster_lands_on_local(
 ) -> None:
     user, project, session, _ = _study(db, tmp_path)
     local = add_backend(db)
-    add_backend(db, name="zecm", local=False)
+    add_backend(db, name="zecm", kind="slurm-ssh")
     install_fake_backend(FakeComputeBackend())
 
     body = await submit_session_bundle(
@@ -778,7 +778,7 @@ async def test_session_submit_naming_a_cluster_lands_on_it(
 ) -> None:
     user, project, session, _ = _study(db, tmp_path)
     add_backend(db)
-    cluster = add_backend(db, name="zecm", local=False)
+    cluster = add_backend(db, name="zecm", kind="slurm-ssh")
     install_fake_backend(FakeComputeBackend())
 
     body = await submit_session_bundle(

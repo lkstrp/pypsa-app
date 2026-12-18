@@ -25,7 +25,6 @@ from pypsa_app.backend.errors import UnavailableError
 from pypsa_app.backend.jobs import queue
 from pypsa_app.backend.main import create_app
 from pypsa_app.backend.models import (
-    BackendType,
     CallbackOutbox,
     ComputeBackendRow,
     Instance,
@@ -435,7 +434,7 @@ def test_lifespan_server_boot_with_a_backends_file_syncs_the_slurm_ssh_backend(
         row = db.scalars(
             select(ComputeBackendRow).where(ComputeBackendRow.name == "cluster")
         ).one()
-        assert row.type == BackendType.SLURM_SSH
+        assert row.type == "slurm-ssh"
         assert row.is_active is True
 
 
@@ -454,7 +453,7 @@ def test_lifespan_server_boot_with_no_backends_file_deactivates_stale_rows(
     )
     assert settings_module.settings.runs_enabled is False
     with new_session() as db:
-        db.add(ComputeBackendRow(name="stale", type=BackendType.SLURM_SSH))
+        db.add(ComputeBackendRow(name="stale", type="slurm-ssh"))
         db.commit()
     cache_module.service.install(SimpleNamespace(ping=lambda: True))
 
@@ -493,7 +492,7 @@ def test_lifespan_server_boot_with_exec_runtime_syncs_the_local_sentinel(
                 ComputeBackendRow.name == LOCAL_BACKEND_NAME
             )
         ).one()
-        assert row.type == BackendType.LOCAL
+        assert row.type == "local"
         assert row.is_active is True
 
 
@@ -551,7 +550,7 @@ def test_lifespan_server_boot_with_local_off_fails_a_queued_local_run(
     )
     cache_module.service.install(SimpleNamespace(ping=lambda: True))
     run_id = _run(engine_db, status=RunStatus.QUEUED)
-    local = ComputeBackendRow(name=LOCAL_BACKEND_NAME, type=BackendType.LOCAL)
+    local = ComputeBackendRow(name=LOCAL_BACKEND_NAME, type="local")
     engine_db.add(local)
     engine_db.flush()
     engine_db.get(Run, run_id).backend_id = local.id
@@ -676,7 +675,7 @@ def test_lifespan_server_boot_with_local_off_stops_a_running_local_run(
     # The fake even bypasses the inactive-row refusal, so any stop attempt lands.
     fake = install_fake_backend(FakeComputeBackend())
     run_id = _run(engine_db, status=RunStatus.RUNNING)
-    local = ComputeBackendRow(name=LOCAL_BACKEND_NAME, type=BackendType.LOCAL)
+    local = ComputeBackendRow(name=LOCAL_BACKEND_NAME, type="local")
     engine_db.add(local)
     engine_db.flush()
     engine_db.get(Run, run_id).backend_id = local.id

@@ -26,7 +26,7 @@ from pypsa_app.backend.api.routes.runs import router as runs_router
 from pypsa_app.backend.database import new_session
 from pypsa_app.backend.errors import ConflictError, ErrorCode
 from pypsa_app.backend.main import create_app
-from pypsa_app.backend.models import BackendType, ComputeBackendRow, Project
+from pypsa_app.backend.models import ComputeBackendRow, Project
 from pypsa_app.backend.services.projects.workflow import clone_workflow
 from pypsa_app.backend.workdir import git as workdir_git
 from pypsa_app.backend.workdir.paths import project_dir
@@ -69,7 +69,7 @@ def routers() -> tuple[tuple[APIRouter, str], ...]:
 
 
 def add_backend(app: FastAPI, db) -> ComputeBackendRow:
-    b = ComputeBackendRow(name="local", type=BackendType.LOCAL)
+    b = ComputeBackendRow(name="local", type="local")
     db.add(b)
     db.commit()
     return b

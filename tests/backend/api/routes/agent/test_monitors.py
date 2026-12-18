@@ -12,7 +12,6 @@ from pypsa_app.backend.models import (
     AgentMessage,
     AgentMonitor,
     AgentSession,
-    BackendType,
     ComputeBackendRow,
     MonitorKind,
     MonitorState,
@@ -287,7 +286,7 @@ def test_agent_session_view_explicit_monitors_kwarg_survives_validation() -> Non
 
 
 def _add_backend(app: FastAPI, db: Session, name: str = "local") -> ComputeBackendRow:
-    b = ComputeBackendRow(name=name, type=BackendType.SLURM_SSH)
+    b = ComputeBackendRow(name=name, type="slurm-ssh")
     db.add(b)
     db.commit()
     return b

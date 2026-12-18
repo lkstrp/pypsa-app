@@ -11,7 +11,6 @@ from sqlalchemy.orm import Session
 
 from pypsa_app.backend.database import get_engine
 from pypsa_app.backend.models import (
-    BackendType,
     ComputeBackendRow,
     Project,
     Run,
@@ -53,7 +52,7 @@ def backend(db: Session) -> ComputeBackendRow:
     existing = db.scalar(select(ComputeBackendRow))
     if existing:
         return existing
-    b = ComputeBackendRow(name="local", type=BackendType.SLURM_SSH)
+    b = ComputeBackendRow(name="local", type="slurm-ssh")
     db.add(b)
     db.commit()
     return b
@@ -82,7 +81,7 @@ def add_run(
 def _add_hpc_backend(db: Session) -> ComputeBackendRow:
     b = ComputeBackendRow(
         name=f"hpc-{uuid.uuid4().hex[:6]}",
-        type=BackendType.SLURM_SSH,
+        type="slurm-ssh",
         is_active=True,
     )
     db.add(b)
@@ -105,7 +104,7 @@ def add_pinned_project(db: Session, owner: User, workflow_url: str) -> Project:
 
 
 def add_local_backend(app: FastAPI, db: Session) -> ComputeBackendRow:
-    b = ComputeBackendRow(name="local", type=BackendType.LOCAL, is_active=True)
+    b = ComputeBackendRow(name="local", type="local", is_active=True)
     db.add(b)
     db.commit()
     return b

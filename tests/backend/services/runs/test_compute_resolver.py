@@ -2,14 +2,17 @@
 
 from __future__ import annotations
 
+import pytest
+
 from pypsa_app.backend import process_state
-from pypsa_app.backend.models import BackendType, ComputeBackendRow
+from pypsa_app.backend.errors import UnavailableError
+from pypsa_app.backend.models import ComputeBackendRow
 from pypsa_app.backend.services.runs.compute import resolve
 from tests.support.fakes.compute import FakeComputeBackend, install_fake_backend
 
 
 def _row() -> ComputeBackendRow:
-    return ComputeBackendRow(name="x", type=BackendType.LOCAL, is_active=False)
+    return ComputeBackendRow(name="x", type="local", is_active=True)
 
 
 def test_resolve_backend_returns_the_installed_fake_for_any_row() -> None:
@@ -24,3 +27,12 @@ def test_reset_restores_compute_backend_for() -> None:
     process_state.reset()
 
     assert resolve.resolver.current() is resolve.compute_backend_for
+
+
+def test_resolve_backend_refuses_an_inactive_row_unless_asked() -> None:
+    fake = install_fake_backend(FakeComputeBackend())
+    row = ComputeBackendRow(name="x", type="local", is_active=False)
+
+    with pytest.raises(UnavailableError, match="inactive"):
+        resolve.resolve_backend(row)
+    assert resolve.resolve_backend(row, include_inactive=True) is fake

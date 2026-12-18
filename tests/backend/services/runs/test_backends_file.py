@@ -8,10 +8,10 @@ from pathlib import Path
 import pytest
 
 from pypsa_app.backend.errors import UnavailableError
-from pypsa_app.backend.services.runs.backends_file import (
+from pypsa_app.backend.services.runs.backends_file import load_backends_file
+from pypsa_app.backend.services.runs.compute.kinds.slurm_ssh import (
     DEFAULT_REMOTE_ROOT,
     SlurmSshBackendSpec,
-    load_backends_file,
 )
 from pypsa_app.backend.settings import Settings
 
