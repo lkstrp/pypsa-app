@@ -14,6 +14,9 @@ class SessionStore(Protocol):
     `ValueError` when the session id already exists. `load` should return a state
     detached from the stored one; the engine copies the scope it hands to
     conditions, so an aliasing store does not let them change stored state.
+
+    Moving a session between stores is stop, copy, resume. The source must take no
+    writes once copied. The engine cannot enforce it, as a store has no owner.
     """
 
     def create(self, state: SessionState) -> None: ...
