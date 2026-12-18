@@ -7,10 +7,10 @@ from pypsa_app.backend.agent.deps import TurnDeps
 from pypsa_app.backend.agent.loop import turn_deps
 from pypsa_app.backend.errors import UnprocessableError
 from pypsa_app.backend.services.assistant.backends import AddBackendResult
-from runner.calls.executor import LocalExecutor
-from runner.calls.locks import WorkdirLocks
-from runner.calls.runtime import CallSurface
-from runner.envstore import DisabledEnvs
+from runner.calls._envstore import DisabledEnvs
+from runner.calls._executor import LocalExecutor
+from runner.calls._locks import WorkdirLocks
+from runner.calls._runtime import CallSurface
 from tests.support.agent import bare_deps, deps_for, make_turn, run_context, tool_names
 from tests.support.agent_services import stub_service
 

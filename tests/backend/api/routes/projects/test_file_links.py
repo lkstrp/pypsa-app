@@ -39,7 +39,7 @@ from pypsa_app.backend.services.projects.file_links import mint_url
 from pypsa_app.backend.settings import FileHostKey, current
 from pypsa_app.backend.workdir import tree
 from pypsa_app.backend.workdir.paths import content_store, project_dir, store_dir
-from runner.plugin.pypsa_app_snapshot.walk import save_state
+from runner.plugin.pypsa_app_snapshot._walk import save_state
 from runner.sitetier import tier_root
 from tests.backend.api.routes.projects.helpers import add_run
 from tests.support.door import add_pypsa_eur_run
@@ -125,7 +125,7 @@ def test_a_file_written_after_the_last_publish_is_a_workdir_ref_without_hashing(
         raise AssertionError("mint must not hash")
 
     monkeypatch.setattr(
-        sys.modules["runner.plugin.pypsa_app_snapshot.walk"], "hash_file", boom
+        sys.modules["runner.plugin.pypsa_app_snapshot._walk"], "hash_file", boom
     )
     monkeypatch.setattr("runner.contentstore.stream_digest", boom)
 
@@ -543,7 +543,7 @@ def test_the_redirect_refuses_a_bad_at(local) -> None:
 
 
 async def _mint(db, project, now, path="a.txt", as_="download"):
-    auth = Authorized(model=project, user=None, access=None)  # type: ignore[arg-type]
+    auth = Authorized(model=project, user=None, access=None)
     return await mint_url(db, auth, path, at="", as_=as_, origin=ORIGIN, now=now)
 
 

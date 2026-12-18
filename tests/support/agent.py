@@ -56,10 +56,10 @@ from pypsa_app.backend.services.assistant.versions import prompt_text
 from pypsa_app.backend.services.networks.scan import ready_networks
 from pypsa_app.backend.workdir.paths import create_session_dir
 from pypsa_app.worker.tick import REAL_PHASES, _evaluate_phase
-from runner.calls.executor import Executor, LocalExecutor
-from runner.calls.locks import WorkdirLocks
-from runner.calls.runtime import CallSurface
-from runner.envstore import DisabledEnvs
+from runner.calls._envstore import DisabledEnvs
+from runner.calls._executor import Executor, LocalExecutor
+from runner.calls._locks import WorkdirLocks
+from runner.calls._runtime import CallSurface
 from tests.support.agent_llm import patch_build_model
 from tests.support.agent_monitors import add_session
 from tests.support.users import add_project, add_user
@@ -69,7 +69,7 @@ if TYPE_CHECKING:
     from sqlalchemy.orm import Session
 
     from pypsa_app.backend.models import User
-    from runner.envstore import EnvSurface
+    from runner.calls._envstore import EnvSurface
 
 
 # The connection a helper-built `TurnDeps` and `TurnInput` carry, never dialled.
@@ -514,7 +514,7 @@ class OpenedTurns(Sequence[OpenedTurn]):
     def __eq__(self, other: object) -> bool:
         return isinstance(other, list) and self._all() == other
 
-    __hash__ = None  # type: ignore[assignment]
+    __hash__ = None
 
 
 def capture_opened_turns(monkeypatch: pytest.MonkeyPatch) -> OpenedTurns:

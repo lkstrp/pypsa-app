@@ -7,7 +7,7 @@ returned Verdict, never raised past this module.
 """
 
 from collections.abc import Mapping, Sequence
-from typing import Any, Protocol
+from typing import Any, Protocol, TypeIs
 
 from knowledge import (
     CARRIER_BOOKS,
@@ -97,16 +97,21 @@ def _check_specs_citation(
         verdict.ok("specs-citation", f"{addr}: cites specs key '{card}'")
 
 
+def _is_carrier_book(book: str) -> TypeIs[CarrierBook]:
+    return book in CARRIER_BOOKS
+
+
 def _check_carrier_citation(
     addr: str,
     change: ConfigChange,
+    book: CarrierBook,
     cards: CardResolver,
     workflow_sha: str | None,
     verdict: Verdict,
 ) -> None:
     jb = change.justified_by
     try:
-        _, section = cards.carrier(jb.card, jb.book)  # type: ignore[arg-type]
+        _, section = cards.carrier(jb.card, book)
     except KnowledgeError as e:
         verdict.fail("citation-unresolvable", f"{addr}: {e}")
         return
@@ -173,8 +178,8 @@ def check_citations(
             )
         elif jb.book == SPECS_BOOK:
             _check_specs_citation(addr, jb.card, settled, verdict)
-        elif jb.book in CARRIER_BOOKS:
-            _check_carrier_citation(addr, change, cards, workflow_sha, verdict)
+        elif _is_carrier_book(jb.book):
+            _check_carrier_citation(addr, change, jb.book, cards, workflow_sha, verdict)
         else:
             verdict.fail(
                 "book-not-citable",

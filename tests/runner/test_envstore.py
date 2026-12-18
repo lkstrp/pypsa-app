@@ -11,12 +11,12 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from runner import envstore
-from runner.calls.call import ExecResult
-from runner.calls.executor import LocalExecutor
-from runner.calls.locks import WorkdirLocks
-from runner.envstore import DisabledEnvs, EnvStore
-from runner.errors import EnvBusyError, EnvInstallError, ExecutorError, NoLockfileError
+from runner._errors import EnvBusyError, EnvInstallError, ExecutorError, NoLockfileError
+from runner.calls import _envstore as envstore
+from runner.calls._call import ExecResult
+from runner.calls._envstore import DisabledEnvs, EnvStore
+from runner.calls._executor import LocalExecutor
+from runner.calls._locks import WorkdirLocks
 from runner.pixi import ENV_READY_FILE, REASON_NO_LOCKFILE, PixiLayout, lock_hash
 from tests.support.fakes.executor import RecordingExecutor
 from tests.support.pixi import write_fake_pixi

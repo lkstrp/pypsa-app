@@ -10,6 +10,7 @@ from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING
 
 import httpx
+from pydantic import TypeAdapter
 
 from console.client import AppClient, AppError, TokenTotals
 from console.evals.branch_driver import run_tree
@@ -23,6 +24,7 @@ from console.evals.interview import Interview
 from console.evals.metrics import compute_metrics
 from console.evals.outcome import (
     Outcome,
+    Status,
 )
 from console.evals.personas import (
     draw_variant,
@@ -59,6 +61,9 @@ if TYPE_CHECKING:
 
 _BATCH_FORMAT = "%Y%m%d-%H%M%S"
 _CONFIG_ERROR = 2
+
+
+_STATUS = TypeAdapter(Status)
 
 
 @dataclass
@@ -256,7 +261,7 @@ def _outcome_of(found: TrialRow, name: str, batch: str, trial: _Trial) -> Outcom
         assistant_model=None,
         session_id=None,
         project_id=None,
-        status=found.status,
+        status=_STATUS.validate_python(found.status),
         passed=found.passed,
         expectations=found.expectations,
         error=None,

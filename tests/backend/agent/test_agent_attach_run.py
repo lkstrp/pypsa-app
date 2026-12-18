@@ -113,7 +113,7 @@ def test_input_patterns_read_a_window_file_only_from_a_mapping(window: object) -
     file = SimpleNamespace(path="resources/{run}/base.csv", query={"window": window})
     knowledge = SimpleNamespace(input_files=lambda: [file])
 
-    patterns = exec_tools._input_patterns(knowledge, "r1")  # type: ignore[arg-type]
+    patterns = exec_tools._input_patterns(knowledge, "r1")
 
     extra = ["data/w_r1.csv"] if isinstance(window, dict) else []
     assert patterns == ["resources/r1/base.csv", *extra]

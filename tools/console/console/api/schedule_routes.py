@@ -3,14 +3,15 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from typing import TYPE_CHECKING
 
 from fastapi import APIRouter, HTTPException, Request, Response
 from fastapi.responses import PlainTextResponse
 
 from console.api.branch_view import branch_view
 from console.api.cron import next_fire, parse_cron
-from console.api.results_routes import manifest_of, record_of
-from console.api.schedules import SettingsOut, price_roles
+from console.api.results_routes import _numbers, _rows, manifest_of, record_of
+from console.api.schedules import LastAA, SettingsOut, price_roles
 from console.api.schemas import BatchBranches, BatchRow, batch_row
 from console.evals.digest import build as build_digest
 from console.evals.gate import regression_gate
@@ -23,8 +24,13 @@ from console.evals.records import (
 from console.store.schedules import (  # noqa: TC001 - FastAPI reads annotations
     Schedule,
     ScheduleIn,
+    ScheduleStore,
     Settings,
 )
+
+if TYPE_CHECKING:
+    from console.evals.digest import AASplit
+    from console.store.batches import BatchRecord
 
 _NOT_FOUND = 404
 _CONFLICT = 409
@@ -40,23 +46,29 @@ def _validate(data: ScheduleIn) -> None:
         raise HTTPException(_UNPROCESSABLE, f"bad cron: {exc}") from exc
 
 
+def _store(request: Request) -> ScheduleStore:
+    store: ScheduleStore = request.app.state.schedules
+    return store
+
+
 def _schedule(request: Request, schedule_id: int) -> Schedule:
-    found = request.app.state.schedules.get(schedule_id)
+    found = _store(request).get(schedule_id)
     if found is None:
         raise HTTPException(_NOT_FOUND, "unknown schedule")
-    return found  # type: ignore[no-any-return]
+    return found
 
 
 @router.get("/api/schedules")
 async def list_schedules(request: Request) -> list[Schedule]:
-    request.app.state.schedules.seed_defaults()
-    return request.app.state.schedules.list()  # type: ignore[no-any-return]
+    store = _store(request)
+    store.seed_defaults()
+    return store.list()
 
 
 @router.post("/api/schedules", status_code=201)
 async def create_schedule(request: Request, data: ScheduleIn) -> Schedule:
     _validate(data)
-    return request.app.state.schedules.create(data)  # type: ignore[no-any-return]
+    return _store(request).create(data)
 
 
 @router.put("/api/schedules/{schedule_id}")
@@ -64,10 +76,10 @@ async def update_schedule(
     request: Request, schedule_id: int, data: ScheduleIn
 ) -> Schedule:
     _validate(data)
-    updated = request.app.state.schedules.update(schedule_id, data)
+    updated = _store(request).update(schedule_id, data)
     if updated is None:
         raise HTTPException(_NOT_FOUND, "unknown schedule")
-    return updated  # type: ignore[no-any-return]
+    return updated
 
 
 @router.delete("/api/schedules/{schedule_id}", status_code=204)
@@ -122,10 +134,36 @@ async def cancel_batch(request: Request, batch: str) -> BatchRow:
     return batch_row(request.app.state.batches.batch_row(batch))
 
 
+def _last_aa(request: Request) -> LastAA | None:
+    """The newest finished A/A batch with a split; one without a counted trial
+    in both halves is skipped."""
+    for record in request.app.state.batches.finished_aa():
+        # Read through the batch-numbers cache: a finished batch never changes.
+        split = _numbers(request, record, _rows(request, record)).aa
+        if split is not None:
+            return _to_last_aa(record, split)
+    return None
+
+
+def _to_last_aa(record: BatchRecord, split: AASplit) -> LastAA:
+    return LastAA(
+        batch=record.batch,
+        finished_at=record.finished_at,
+        rate_a=split.rate_a,
+        rate_b=split.rate_b,
+        diff=split.diff,
+        interval=split.interval,
+    )
+
+
 def _settings_out(request: Request) -> SettingsOut:
     config = request.app.state.config
     settings = request.app.state.schedules.settings(config.priced_models())
-    return SettingsOut(**settings.model_dump(), price_roles=price_roles(config))
+    return SettingsOut(
+        **settings.model_dump(),
+        price_roles=price_roles(config),
+        last_aa=_last_aa(request),
+    )
 
 
 @router.get("/api/settings")

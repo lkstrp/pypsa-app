@@ -27,7 +27,7 @@ from pypsa_app.backend.workdir.record import read_stamp
 from pypsa_app.worker.jobs import run as run_job
 from pypsa_app.worker.jobs.run import _finalize, _launch
 from pypsa_app.worker.timing import REAL
-from runner.models import JobStatusResponse
+from runner._models import JobStatusResponse
 from tests.support.callbacks import record_callbacks
 from tests.support.fakes.compute import (
     FakeComputeBackend,
@@ -291,7 +291,7 @@ class _SettlesDuringCreate(FakeComputeBackend):
         self._run_id = run_id
 
     async def create(self, job_id: str, spec: object) -> tuple[JobStatusResponse, bool]:
-        result = await super().create(job_id, spec)  # type: ignore[arg-type]
+        result = await super().create(job_id, spec)
         with new_session() as other:
             row = other.get(Run, self._run_id)
             row.status = RunStatus.CANCELLED

@@ -4,10 +4,10 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from runner import control
-from runner.errors import RunnerBusyError, TransportError, VmBusyError, VmStartError
-from runner.exechost.wire import ERROR_STATUS, ErrorBody, error_body, exception_for
-from runner.transport import CommandResult
+from runner import _control as control
+from runner._errors import RunnerBusyError, TransportError, VmBusyError, VmStartError
+from runner._transport import CommandResult
+from runner.exechost._wire import ERROR_STATUS, ErrorBody, error_body, exception_for
 from tests.runner.exechost.helpers import (
     backend,
     workdir,
@@ -18,7 +18,7 @@ from tests.support.fakes.transport import FakeTransport
 if TYPE_CHECKING:
     from pathlib import Path
 
-    from runner.models import JobCreate
+    from runner._models import JobCreate
 
 
 def _git_ready(transport: FakeTransport) -> None:
@@ -113,7 +113,7 @@ async def test_runner_busy_is_503(tmp_path: Path) -> None:
         async def start(self) -> None: ...
         async def stop(self) -> None: ...
 
-    async with exec_host_http(Busy(), projects_root=tmp_path) as http:  # type: ignore[arg-type]
+    async with exec_host_http(Busy(), projects_root=tmp_path) as http:
         response = await http.put("/jobs/job-1", json={"workdir_path": wd})
 
     assert response.status_code == 503

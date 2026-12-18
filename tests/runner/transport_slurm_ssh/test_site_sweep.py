@@ -11,13 +11,13 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from runner.transports import slurm_ssh
-from runner.transports.site_sweep import parse_report, plan_text, sweep_command
+from runner._transports import slurm_ssh
+from runner._transports.site_sweep import parse_report, plan_text, sweep_command
 from tests.support.sweep import sha, tier_blob
 from tests.support.waiting import fs_clock_past
 
 if TYPE_CHECKING:
-    from runner.transports.site_sweep import SweepReport
+    from runner._transports.site_sweep import SweepReport
 
 
 def _find_has_printf() -> bool:

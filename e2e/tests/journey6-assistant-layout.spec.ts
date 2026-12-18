@@ -11,6 +11,7 @@ import { randomUUID } from "node:crypto"
 import { expect, test, type Page } from "@playwright/test"
 
 import { importFixtureNetwork } from "../helpers/api"
+import { stubAssistantReply } from "../helpers/assistant"
 
 const CHANGE_LINE = "Opened the network beside the map"
 
@@ -44,90 +45,37 @@ test("a turn rearranges the stage, undo restores it, a reload applies nothing", 
   expect(created.status(), await created.text()).toBeLessThan(300)
   const { id: mapId } = (await created.json()) as { id: string }
 
-  const sessionId = randomUUID()
-  const now = new Date().toISOString()
-  const session = {
-    id: sessionId,
-    name: "Layout journey session",
-    model: null,
-    project_id: projectId,
-    created_at: now,
-    updated_at: now,
-  }
-  const user = {
-    id: randomUUID(),
-    role: "user",
-    parts: { version: 1, parts: [{ type: "text", text: "Show the network next to the map" }] },
-    parts_seq: "0",
-    active: true,
-    status: "complete",
-    created_at: now,
-    input_tokens: null,
-    output_tokens: null,
-    cache_read_tokens: null,
-    cache_write_tokens: null,
-  }
-  const reply = {
-    ...user,
-    id: randomUUID(),
-    role: "assistant",
-    parts: {
-      version: 1,
-      parts: [
-        {
-          type: "layout",
-          layout: {
-            type: "split",
-            dir: "h",
-            children: [
-              {
-                size: 1,
-                node: { type: "pane", active: 0, tabs: [{ kind: "network", id: network.path }] },
-              },
-              {
-                size: 1,
-                node: {
-                  type: "pane",
-                  active: 0,
-                  tabs: [{ kind: "map", id: mapId }],
-                  continues: { kind: "map", id: mapId },
-                },
-              },
-            ],
-          },
-          adds: null,
-          lines: [CHANGE_LINE],
-        },
-      ],
-    },
-  }
-  const frame = (name: string, id: string, data: object) =>
-    `id: ${id}\nevent: ${name}\ndata: ${JSON.stringify(data)}\n\n`
-
-  // The panel only asks for sessions once the version endpoint says the agent is ready.
-  await page.route(/\/api\/v1\/version\/$/, async (route) => {
-    const response = await route.fetch()
-    const body = (await response.json()) as Record<string, unknown>
-    await route.fulfill({ response, json: { ...body, agent: "ready" } })
-  })
-  await page.route(/\/api\/v1\/agent\/sessions\/(\?.*)?$/, (route) =>
-    route.fulfill({ json: [session] }),
-  )
-  await page.route(new RegExp(`/api/v1/agent/sessions/${sessionId}$`), (route) =>
-    route.fulfill({ json: { ...session, messages: [user], monitors: [], seq: "1-0" } }),
-  )
   // Held until the map is open, so the turn settles onto a stage with something to rearrange.
-  let release!: () => void
-  const mapOpen = new Promise<void>((resolve) => (release = resolve))
-  // The settling frame comes after the snapshot's seq. A long retry keeps the browser from
-  // reconnecting when the finite body ends.
-  await page.route(new RegExp(`/api/v1/agent/sessions/${sessionId}/stream`), async (route) => {
-    await mapOpen
-    await route.fulfill({
-      status: 200,
-      headers: { "content-type": "text/event-stream", "cache-control": "no-cache" },
-      body: `retry: 600000\n\n${frame("message", "2-0", { event: "message", message: reply })}`,
-    })
+  const release = await stubAssistantReply(page, {
+    projectId,
+    name: "Layout journey session",
+    prompt: "Show the network next to the map",
+    parts: [
+      {
+        type: "layout",
+        layout: {
+          type: "split",
+          dir: "h",
+          children: [
+            {
+              size: 1,
+              node: { type: "pane", active: 0, tabs: [{ kind: "network", id: network.path }] },
+            },
+            {
+              size: 1,
+              node: {
+                type: "pane",
+                active: 0,
+                tabs: [{ kind: "map", id: mapId }],
+                continues: { kind: "map", id: mapId },
+              },
+            },
+          ],
+        },
+        adds: null,
+        lines: [CHANGE_LINE],
+      },
+    ],
   })
 
   await page.goto(`/projects/${projectId}`)

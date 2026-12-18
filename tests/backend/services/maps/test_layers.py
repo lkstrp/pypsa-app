@@ -28,7 +28,7 @@ def test_grid_accepts_a_colormap_style() -> None:
         "style": {"colormap": "magma"},
     }
 
-    assert definition_of(layer(params=params)).style.colormap == "magma"  # type: ignore[union-attr]
+    assert definition_of(layer(params=params)).style.colormap == "magma"
 
 
 def test_grid_refuses_an_unknown_colormap() -> None:
@@ -104,7 +104,7 @@ def _network(params: dict[str, Any]) -> MapLayer:
 
 def test_a_network_layer_validates_its_params_by_the_frontend_keys() -> None:
     params = {"carrier": "AC", "busColor": "s:market_price", "hiddenCarriers": ["gas"]}
-    spec = MapSpec(version=1, layers=[_network(params), _network({})])  # type: ignore[call-arg]
+    spec = MapSpec(version=1, layers=[_network(params), _network({})])
     spec.layers[1].id = "l2"
 
     validate_spec(spec)
@@ -123,7 +123,7 @@ def test_a_network_layer_validates_its_params_by_the_frontend_keys() -> None:
     ],
 )
 def test_a_bad_network_layer_is_unprocessable(bad: MapLayer) -> None:
-    spec = MapSpec(version=1, layers=[bad])  # type: ignore[call-arg]
+    spec = MapSpec(version=1, layers=[bad])
 
     with pytest.raises(UnprocessableError):
         validate_spec(spec)

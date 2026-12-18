@@ -568,7 +568,7 @@ async def test_place_charts_returns_the_placed_entries_and_one_part_each(
     declared = effects.of(charts_tools.toolset.tools["place_charts"].tool_def)
     parts = ref_parts(declared, result)
     assert [type(p.part) for p in parts] == [ChartRefPart, ChartRefPart]
-    assert [p.part.entry_id for p in parts] == ["e0", "e1"]  # type: ignore[union-attr]
+    assert [p.part.entry_id for p in parts] == ["e0", "e1"]
 
 
 async def test_place_charts_refusal_is_an_error_with_no_part(
@@ -615,8 +615,8 @@ async def test_place_charts_on_a_run_carries_the_run_scope(
     assert result["placed"][0]["scope_id"] == run_id
     declared = effects.of(charts_tools.toolset.tools["place_charts"].tool_def)
     (part,) = ref_parts(declared, result)
-    assert part.part.scope_kind == "run"  # type: ignore[union-attr]
-    assert part.part.scope_id == run_id  # type: ignore[union-attr]
+    assert part.part.scope_kind == "run"
+    assert part.part.scope_id == run_id
 
 
 async def test_place_charts_on_a_compare_carries_the_compare_scope(
@@ -640,8 +640,8 @@ async def test_place_charts_on_a_compare_carries_the_compare_scope(
     assert result["placed"][0]["scope_kind"] == "compare"
     declared = effects.of(charts_tools.toolset.tools["place_charts"].tool_def)
     (part,) = ref_parts(declared, result)
-    assert part.part.scope_kind == "compare"  # type: ignore[union-attr]
-    assert part.part.scope_id == run_id  # type: ignore[union-attr]
+    assert part.part.scope_kind == "compare"
+    assert part.part.scope_id == run_id
 
 
 async def test_place_charts_refuses_a_statistics_definition_on_compare(

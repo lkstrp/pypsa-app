@@ -50,7 +50,7 @@ from pypsa_app.backend.services.networks import scan as scan_module
 from pypsa_app.backend.services.runs import storage
 from pypsa_app.backend.services.runs.record import apply_events
 from pypsa_app.backend.workdir.paths import project_dir
-from runner.events import parse_events
+from runner._events import parse_events
 from runner.plugin.snakemake_logger_plugin_pypsa_app import (
     LogHandler,
     LogHandlerSettings,
@@ -242,14 +242,14 @@ def test_run_outcome_text_leads_with_the_plugins_paired_exception(
 
     def _record(event: str, msg: str, **extra: object) -> logging.LogRecord:
         record = logging.LogRecord("snakemake", logging.ERROR, "", 0, msg, (), None)
-        record.event = event  # type: ignore[attr-defined]
+        record.event = event
         for key, value in extra.items():
             setattr(record, key, value)
         return record
 
     events_path = tmp_path / "events.jsonl"
     handler = LogHandler(
-        common_settings=object(),  # type: ignore[arg-type]
+        common_settings=object(),
         settings=LogHandlerSettings(events=str(events_path)),
     )
     handler.emit(_record("job_info", "", jobid=4, rule_name="base_network"))

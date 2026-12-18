@@ -41,7 +41,7 @@ def world(
 
 def _unpublished(db: Session, project: Project, state: object, **kwargs: object):
     fake = install_fake_backend(FakeComputeBackend(shares_storage=False))
-    fake.proposal_state = state  # type: ignore[assignment]
+    fake.proposal_state = state
     run = _queued_run(db, project, _backend(db), **kwargs)
     run.published = False
     db.commit()
@@ -107,7 +107,7 @@ def test_closing_the_job_queues_the_deferred_study_settlement(
     assert job.entry(run.id) == Outcome.FAILED
     assert _open_settles(db, run) == 0
 
-    fake.proposal_state = state  # type: ignore[assignment]
+    fake.proposal_state = state
     assert job.entry(run.id) == Outcome.SETTLED
     assert _open_settles(db, run) == 1
 
@@ -298,7 +298,7 @@ def test_a_held_sync_defers_the_study_settlement_until_it_frees(world) -> None:
 
 def _pulled(db: Session, project: Project, *, mark_fails: bool = False):
     """A run whose cluster holds a one-file proposal, its blob in the hub tier."""
-    from runner.plugin.pypsa_app_snapshot.walk import tier_object
+    from runner.plugin.pypsa_app_snapshot._walk import tier_object
     from tests.support.fakes.compute import FakePullMirror
 
     data = b"1,2\n"

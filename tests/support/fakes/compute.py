@@ -18,17 +18,17 @@ from pypsa_app.backend.services.runs.compute import (
 from pypsa_app.backend.services.runs.compute.adapter import ComputeAdapter
 from pypsa_app.backend.services.runs.compute.mirror import HubMirror
 from pypsa_app.backend.services.runs.compute.resolve import resolver
-from runner.backend import ShellBackend
-from runner.config import RunnerConfig
-from runner.errors import TransportError
-from runner.models import HealthResponse, JobStatusResponse, TailResponse
+from runner._backend import ShellBackend
+from runner._config import RunnerConfig
+from runner._errors import TransportError
+from runner._models import HealthResponse, JobStatusResponse, TailResponse
 from tests.support.fakes.transport import FakeTransport
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from runner.control import Stream
-    from runner.models import JobCreate, UsageSample
+    from runner._control import Stream
+    from runner._models import JobCreate, UsageSample
 
 __all__ = [
     "FakeComputeBackend",
@@ -114,13 +114,13 @@ class FakeComputeBackend:
 
     def __init__(
         self,
-        statuses: list[JobStatusResponse | Exception] = (),  # type: ignore[assignment]
-        console: list[str | Exception] = (),  # type: ignore[assignment]
-        events: list[str | Exception] = (),  # type: ignore[assignment]
+        statuses: list[JobStatusResponse | Exception] = (),
+        console: list[str | Exception] = (),
+        events: list[str | Exception] = (),
         health_response: HealthResponse | None = _DEFAULT_HEALTH,
         *,
         shares_storage: bool = True,
-        usage_samples: list[list[UsageSample] | Exception] = (),  # type: ignore[assignment]
+        usage_samples: list[list[UsageSample] | Exception] = (),
     ) -> None:
         self._shares_storage = shares_storage
         self.usage_samples = list(usage_samples)

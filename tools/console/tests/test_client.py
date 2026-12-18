@@ -805,7 +805,7 @@ async def test_a_persistent_401_raises_after_one_relogin() -> None:
         fake.expire_session()
         return response
 
-    fake._login = login_then_expire  # type: ignore[method-assign]
+    fake._login = login_then_expire
     async with AppClient(_auth_config(), transport=fake.transport) as client:
         with pytest.raises(AppError) as excinfo:
             await client.list_sessions()
@@ -902,7 +902,7 @@ async def test_has_admin_raises_on_a_wrong_password_instead_of_reading_no_admin(
     fake = FakeApp()
     fake.require_auth = True
     fake.setup_done = True
-    fake._login = lambda: httpx.Response(401, json={"detail": "Bad credentials"})  # type: ignore[method-assign]
+    fake._login = lambda: httpx.Response(401, json={"detail": "Bad credentials"})
     async with AppClient(_auth_config(), transport=fake.transport) as client:
         with pytest.raises(AppError) as excinfo:
             await client.has_admin()

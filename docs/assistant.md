@@ -1,8 +1,7 @@
 # The assistant
 
 A per-project chat that reads the project's networks, runs analyses as code in the sandbox,
-starts and watches runs, and writes reports and charts. Contributors: see
-[dev/agent.md](dev/agent.md) for how it is built.
+starts and watches runs, and writes reports and charts.
 
 ## What it can do
 
@@ -139,9 +138,9 @@ machine until the user presses Send. Local mode defaults `PYPSA_APP_INFRA_FEEDBA
 endpoint at `https://feedback.pypsa.org/api/feedback`. Server mode has no default and sends nothing until an
 operator sets it. An empty value turns feedback off in either mode and hides the rail item.
 
-The relay sends `PYPSA_APP_INFRA_FEEDBACK_SINK_TOKEN` as the bearer token, or the `Authorization` entry of
-`OTEL_EXPORTER_OTLP_HEADERS` when no token is set and `PYPSA_APP_INFRA_FEEDBACK_SINK` is set explicitly; the default
-public feedback endpoint never gets the OTLP bearer. Every report carries the service name, mode and
+The relay sends `PYPSA_APP_INFRA_FEEDBACK_SINK_TOKEN` as the bearer token when it is set, and no bearer otherwise.
+It never reuses the `Authorization` entry of `OTEL_EXPORTER_OTLP_HEADERS`, so a console that takes both traces and
+feedback needs its `CONSOLE_RECEIVER_TOKEN` in both places. Every report carries the service name, mode and
 app version. The dialog's **Include diagnostics** switch gates the rest. The **What's sent** view
 shows the whole report before it leaves.
 

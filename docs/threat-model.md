@@ -155,6 +155,13 @@ app's own origin, so the request origin is not tainted and carries `Origin: <app
 the file host's CORS header allows (it sets no `Access-Control-Allow-Credentials`). No previewer
 depends on it yet.
 
+## Outbound credentials
+
+Rule: the app sends each configured credential only to the endpoint it was configured for, and derives no
+credential from another. The OTLP collector's bearer in `OTEL_EXPORTER_OTLP_HEADERS` goes to the collector,
+never to the feedback sink. The sink gets `PYPSA_APP_INFRA_FEEDBACK_SINK_TOKEN` as its bearer, and a sink
+without its own token gets no bearer.
+
 ## Server egress for chart maps
 
 The api process fetches vector tiles from `osm_tiles_url` (OpenFreeMap by default) to draw the context

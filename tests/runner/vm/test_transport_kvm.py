@@ -22,20 +22,19 @@ from typing import TYPE_CHECKING
 import pytest
 from microsandbox import Sandbox
 
-from runner import control
-from runner.backend import ShellBackend
-from runner.calls.executor import LocalExecutor
-from runner.calls.locks import WorkdirLocks
-from runner.config import RunnerConfig
-from runner.envstore import EnvStore
-from runner.errors import JobNotFoundError, LaunchError, RunnerBusyError
-from runner.exechost.settings import VmSettings
-from runner.models import JobCreate
+from runner import _control as control
+from runner._backend import ShellBackend
+from runner._config import RunnerConfig
+from runner._errors import JobNotFoundError, LaunchError, RunnerBusyError
+from runner._models import JobCreate
+from runner._runstate import HEARTBEAT_STALE
+from runner._vm import MicroVMTransport, VmCap, VmHost, VmSettings
+from runner._vm.host import LABEL_KIND
+from runner._vm.transport import vm_name
+from runner.calls._envstore import EnvStore
+from runner.calls._executor import LocalExecutor
+from runner.calls._locks import WorkdirLocks
 from runner.pixi import PixiLayout
-from runner.runstate import HEARTBEAT_STALE
-from runner.vm import MicroVMTransport, VmCap, VmHost
-from runner.vm.host import LABEL_KIND
-from runner.vm.transport import vm_name
 from tests.support.git import git
 from tests.support.pixi import write_fake_pixi
 from tests.support.runner import wait_for_exit, wait_for_state
@@ -45,7 +44,7 @@ from tests.support.waiting import async_wait_for
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
-    from runner.models import JobStatusResponse, TailResponse
+    from runner._models import JobStatusResponse, TailResponse
 
 pytestmark = pytest.mark.kvm
 
@@ -102,7 +101,7 @@ async def _backend(
         image=guest_image,
         pixi_dir=str(pixi_dir),
         store_dir=str(tmp_path / "store"),
-        **vm_overrides,  # type: ignore[arg-type]
+        **vm_overrides,
     )
     config = RunnerConfig(
         local_runtime="microvm",

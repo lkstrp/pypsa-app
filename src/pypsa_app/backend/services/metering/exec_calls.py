@@ -12,7 +12,7 @@ from pypsa_app.backend.services.metering.llm import (
     UsageContext,
     current_usage_context,
 )
-from runner.calls.call import ExecResult
+from runner.calls import ExecResult
 
 logger = logging.getLogger(__name__)
 

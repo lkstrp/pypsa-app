@@ -27,7 +27,7 @@ from tests.support.settings import settings_override
 def _store_over(fake: Any) -> SessionStore:
     """A real SessionStore wired to the given redis client."""
     store = SessionStore.__new__(SessionStore)
-    store.redis_client = fake  # type: ignore[assignment]
+    store.redis_client = fake
     return store
 
 

@@ -15,20 +15,20 @@ from microsandbox import (
     Network,
 )
 
-from runner.calls.call import Call, ExecResult, collect
-from runner.calls.policy import MountPolicy
-from runner.control import APP_DIR
-from runner.errors import VmStartError
-from runner.vm import MicroVMRuntime, VmCap, VmHost, mounts
-from runner.vm.executor import MicroVMExecutor
-from runner.vm.host import KIND_CALL, LABEL_KIND
-from runner.vm.spec import public_network
+from runner._control import APP_DIR
+from runner._errors import VmStartError
+from runner._vm import MicroVMRuntime, VmCap, VmHost, mounts
+from runner._vm.executor import MicroVMExecutor
+from runner._vm.host import KIND_CALL, LABEL_KIND
+from runner._vm.spec import public_network
+from runner.calls._call import Call, ExecResult, collect
+from runner.calls._policy import MountPolicy
 from tests.support.fakes.sdk import FakeExecEvent, FakeSandbox, FakeSandboxSDK
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from runner.exechost.settings import VmSettings
+    from runner._vm import VmSettings
 
 OK_EVENTS = [
     FakeExecEvent(ExecEventType.STDOUT, data=b"ok\n"),
@@ -47,7 +47,7 @@ def created(fake_sdk: FakeSandboxSDK) -> list[FakeSandbox]:
         sandboxes.append(sandbox)
         return sandbox
 
-    fake_sdk.create = _create  # type: ignore[method-assign]
+    fake_sdk.create = _create
     return sandboxes
 
 
@@ -99,7 +99,7 @@ async def test_health_carries_the_hosts_digest(
     started_host: VmHost,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr("runner.vm.host.host_memory_mib", lambda: 16384)
+    monkeypatch.setattr("runner._vm.host.host_memory_mib", lambda: 16384)
     health = runtime.health()
 
     assert health.runtime == "microvm"
@@ -128,8 +128,8 @@ async def test_surface_is_cached_and_installs_through_an_executor_over_the_same_
     assert runtime.surface() is surface
     assert isinstance(surface.executor, MicroVMExecutor)
     assert surface.executor._host is started_host
-    assert envs._executor._host is started_host  # type: ignore[attr-defined]
-    assert envs._executor._locks is surface.executor._locks  # type: ignore[attr-defined]
+    assert envs._executor._host is started_host
+    assert envs._executor._locks is surface.executor._locks
 
     layout = started_host.pixi
     env_dir = layout.envs_dir
@@ -433,7 +433,7 @@ async def test_a_destroy_failure_is_swallowed_and_still_frees_the_slot(
         sandbox.destroy_error = MicrosandboxError("stuck")
         return sandbox
 
-    fake_sdk.create = _create  # type: ignore[method-assign]
+    fake_sdk.create = _create
 
     result = await collect(
         runtime.surface().executor,
@@ -448,7 +448,7 @@ def test_each_runtime_has_its_own_lock_table(started_host: VmHost) -> None:
     first = MicroVMRuntime(started_host).surface().executor
     second = MicroVMRuntime(started_host).surface().executor
 
-    assert first._locks is not second._locks  # type: ignore[attr-defined]
+    assert first._locks is not second._locks
 
 
 @pytest.fixture
@@ -469,10 +469,10 @@ def stdin_at_exec(
             seen.append((cmd, args, stdin.read_text() if stdin.exists() else ""))
             return await real_exec(cmd, args, **kw)
 
-        sandbox.exec_stream = exec_stream  # type: ignore[method-assign]
+        sandbox.exec_stream = exec_stream
         return sandbox
 
-    fake_sdk.create = _create  # type: ignore[method-assign]
+    fake_sdk.create = _create
     return seen
 
 

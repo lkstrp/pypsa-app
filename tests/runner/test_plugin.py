@@ -12,8 +12,8 @@ import pytest
 from snakemake_interface_logger_plugins import common
 from snakemake_interface_logger_plugins.registry.plugin import Plugin
 
-from runner import control
-from runner.events import (
+from runner import _control as control
+from runner._events import (
     SCHEMA_VERSION,
     Benchmark,
     Error,
@@ -27,6 +27,7 @@ from runner.events import (
     WorkflowStarted,
     parse_events,
 )
+from runner._wrapper import PLUGIN_MODULE
 from runner.plugin import LOGGER_PACKAGE, STORAGE_PACKAGE, plugin_files
 from runner.plugin import snakemake_logger_plugin_pypsa_app as plugin
 from runner.plugin.snakemake_logger_plugin_pypsa_app import (
@@ -35,7 +36,6 @@ from runner.plugin.snakemake_logger_plugin_pypsa_app import (
     LogHandler,
     LogHandlerSettings,
 )
-from runner.wrapper import PLUGIN_MODULE
 from tests.support import evidence
 from tests.support.events import TS
 from tests.support.waiting import fs_clock_past
@@ -53,7 +53,7 @@ def _record(event: str | None, **extra: object) -> logging.LogRecord:
     )
     record.created = TS.timestamp()
     if event is not None:
-        record.event = event  # type: ignore[attr-defined]
+        record.event = event
     for key, value in extra.items():
         setattr(record, key, value)
     return record
@@ -63,7 +63,7 @@ def _handler(path, cache_root: Path | None = None) -> LogHandler:
     settings = LogHandlerSettings(
         events=str(path), cache_root=str(cache_root) if cache_root else None
     )
-    return LogHandler(common_settings=object(), settings=settings)  # type: ignore[arg-type]
+    return LogHandler(common_settings=object(), settings=settings)
 
 
 def _lines(path):

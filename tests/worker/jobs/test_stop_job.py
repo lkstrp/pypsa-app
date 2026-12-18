@@ -13,7 +13,7 @@ from pypsa_app.backend.jobs import queue
 from pypsa_app.backend.jobs.queue import Outcome
 from pypsa_app.backend.models import LedgerEntry, Run, RunStatus
 from pypsa_app.worker.jobs import stop as job
-from runner.models import JobStatusResponse, UsageSample
+from runner._models import JobStatusResponse, UsageSample
 from tests.support.fakes.compute import FakeComputeBackend, install_fake_backend
 from tests.support.users import add_user
 from tests.worker.jobs.run.helpers import (
@@ -50,7 +50,7 @@ def _failing(fake: FakeComputeBackend, exc: Exception) -> None:
         fake.cancelled.append(job_id)
         raise exc
 
-    fake.cancel = cancel  # type: ignore[method-assign]
+    fake.cancel = cancel
 
 
 def _open(run: Run) -> bool:
@@ -74,7 +74,7 @@ def test_the_job_meters_and_retries_until_the_cancel_lands(db: Session) -> None:
     assert _open(run)
     assert _billed(db) == Decimal(5)
 
-    fake.cancel = real_cancel  # type: ignore[method-assign]
+    fake.cancel = real_cancel
     assert job.entry(run.id) == Outcome.SETTLED
 
     assert not _open(run)
@@ -115,7 +115,7 @@ def test_a_failed_final_sample_keeps_the_job_open(db: Session) -> None:
         raise UnavailableError("accounting unreachable")
 
     calls: list[bool] = []
-    fake.usage = failing_usage  # type: ignore[method-assign]
+    fake.usage = failing_usage
 
     # The cancel landed, but the job stays open and retries after its backoff.
     assert job.entry(run.id) == Outcome.FAILED

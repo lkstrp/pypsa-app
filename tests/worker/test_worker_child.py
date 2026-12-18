@@ -31,7 +31,7 @@ from pypsa_app.worker import child
 from pypsa_app.worker.jobs import _stopping
 from pypsa_app.worker.jobs import run as run_job
 from pypsa_app.worker.jobs import settle as settle_job
-from runner.models import JobStatusResponse
+from runner._models import JobStatusResponse
 from tests.support.callbacks import RecordingSender
 from tests.support.fakes.compute import FakeComputeBackend, install_fake_backend
 from tests.support.git import mark_checkout
@@ -68,7 +68,7 @@ def _run(db: Session, status: RunStatus, **fields: object) -> Run:
 
 
 def _set_attempts(db: Session, kind: str, ref_id: uuid.UUID, attempts: int) -> None:
-    job = queue.open_job(db, kind, ref_id)  # type: ignore[arg-type]
+    job = queue.open_job(db, kind, ref_id)
     assert job is not None
     job.attempts = attempts
     db.commit()

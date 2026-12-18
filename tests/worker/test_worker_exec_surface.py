@@ -4,7 +4,7 @@ import pytest
 from sqlalchemy.orm import Session
 
 from pypsa_app.worker import __main__ as worker_main
-from runner.errors import RuntimeUnavailableError, TransportError
+from runner._errors import RuntimeUnavailableError, TransportError
 from runner.exechost.client import ExecHostClient
 from tests.support.settings import settings_override
 

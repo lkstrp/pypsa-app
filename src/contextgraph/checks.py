@@ -87,6 +87,11 @@ def _entry(collected: Collected) -> list[Violation]:
 
 
 def _main_branch(collected: Collected) -> list[Violation]:
+    """Main-branch nodes are interactive and declare `next`.
+
+    That is a declared way out, not an available one. A step whose `next`
+    conditions are all false stays where it is.
+    """
     by_id = collected.by_id
     entries = [node.id for _, node in collected.nodes if node.entry]
     violations = []

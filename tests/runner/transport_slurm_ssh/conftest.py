@@ -8,11 +8,11 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from runner.transports.slurm_envs import RemoteEnvStore
-from runner.transports.slurm_ssh import (
+from runner._transports.slurm_envs import RemoteEnvStore
+from runner._transports.slurm_ssh import (
     SlurmSshTransport,
 )
-from runner.transports.ssh import SshSession, SshTarget
+from runner._transports.ssh import SshSession, SshTarget
 from tests.support.git import git
 from tests.support.slurm_shim import write_slurm_profile, write_slurm_shims
 
@@ -59,13 +59,13 @@ def make_transport(
         target = overrides.pop("target", None) or SshTarget(
             name="cluster", host="cluster", user="u"
         )
-        session = SshSession(target, tmp_path / "ssh")  # type: ignore[arg-type]
+        session = SshSession(target, tmp_path / "ssh")
         kwargs: dict[str, object] = {
             "remote_root": str(remote_root),
             "profile": "slurm",
         }
         kwargs.update(overrides)
-        return SlurmSshTransport(session, **kwargs)  # type: ignore[arg-type]
+        return SlurmSshTransport(session, **kwargs)
 
     return _make
 

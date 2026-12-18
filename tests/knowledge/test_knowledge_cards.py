@@ -322,7 +322,7 @@ def test_carrier_rejects_traversal_in_slug_and_book():
     with pytest.raises(KnowledgeError):
         fixture_knowledge().carrier("../topics/alpha")
     with pytest.raises(KnowledgeError):
-        fixture_knowledge().carrier("wind", "../carriers/generation_conversion")  # type: ignore[arg-type]
+        fixture_knowledge().carrier("wind", "../carriers/generation_conversion")
 
 
 def test_a_model_carrier_without_a_twin_is_uncovered_not_missing(tree: Path):
@@ -507,7 +507,7 @@ def test_cards_are_reread_on_every_call(tree: Path):
 def test_card_models_are_frozen():
     topic, _ = fixture_knowledge().topic("alpha")
     with pytest.raises(ValueError, match="frozen"):
-        topic.title = "x"  # type: ignore[misc]
+        topic.title = "x"
     assert knowledge.CARRIER_BOOKS == ("generation_conversion", "demand")
 
 

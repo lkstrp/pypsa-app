@@ -59,9 +59,7 @@ class RecordReader:
     def query(self, sql: str, params: dict[str, object] | None = None) -> pd.DataFrame:
         """Run `sql` on this reader's cursor, the record's views included."""
         try:
-            return cast(
-                "pd.DataFrame", self._cursor.execute(sql, params or {}).fetchdf()
-            )
+            return self._cursor.execute(sql, params or {}).fetchdf()
         except Exception as exc:
             msg = "the record could not be queried"
             raise RecordReadError(msg) from exc

@@ -15,6 +15,9 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Literal
 
+# The event stream is mandatory: a header with another version stops telemetry and
+# flags the run `telemetry_missing`, it is never read as "no edges". Bump it when
+# `job_info` fields change.
 SCHEMA_VERSION = 2
 
 # What `scheduler_job_id` can hold: a Slurm job id or an array task `N_M`.

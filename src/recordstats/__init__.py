@@ -169,8 +169,8 @@ __all__ = [
 ]
 
 
-# Hidden from the checker, since mypy would type any unknown name as `Any` through a
-# module `__getattr__`.
+# Hidden from the checker, since the type checker would type any unknown name as `Any`
+# through a module `__getattr__`.
 if not TYPE_CHECKING:
 
     def __getattr__(name: str) -> Any:

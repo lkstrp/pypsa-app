@@ -13,10 +13,10 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from runner import control
-from runner.errors import TransportError
-from runner.models import JobCreate, JobStatusResponse
-from runner.transports.slurm_ssh import (
+from runner import _control as control
+from runner._errors import TransportError
+from runner._models import JobCreate, JobStatusResponse
+from runner._transports.slurm_ssh import (
     REASON_PROFILE_INVALID,
     REASON_PROFILE_MISSING,
     ProfileError,
@@ -24,7 +24,7 @@ from runner.transports.slurm_ssh import (
     SlurmSshTransport,
     parse_profile_resources,
 )
-from runner.transports.ssh import SshTarget
+from runner._transports.ssh import SshTarget
 from tests.runner.transport_slurm_ssh.helpers import JOB_ID, _rctl
 from tests.support.slurm_shim import write_slurm_profile
 
@@ -322,7 +322,7 @@ async def test_probe_carries_the_timeout_text(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     (shim_dir / "ssh").write_text("#!/bin/bash\nsleep 5\n")
-    monkeypatch.setattr("runner.transports.slurm_ssh.PROBE_TIMEOUT", 0.2)
+    monkeypatch.setattr("runner._transports.slurm_ssh.PROBE_TIMEOUT", 0.2)
 
     detail = await make_transport().probe()
 
@@ -368,7 +368,7 @@ async def test_resolve_profile_falls_back_to_the_system_root(
     system = tmp_path / "system"
     write_slurm_profile(system, partition="sys")
     monkeypatch.setattr(
-        "runner.transports.slurm_ssh.SYSTEM_PROFILE_ROOT", str(system / "snakemake")
+        "runner._transports.slurm_ssh.SYSTEM_PROFILE_ROOT", str(system / "snakemake")
     )
 
     resolved = await make_transport().resolve_profile()
@@ -458,9 +458,9 @@ async def test_soft_terminate_stays_within_the_cancel_budget(
 
 
 def _running_shell(transport: SlurmSshTransport) -> object:
-    from runner.backend import ShellBackend
-    from runner.config import RunnerConfig
-    from runner.models import JobStatusResponse
+    from runner._backend import ShellBackend
+    from runner._config import RunnerConfig
+    from runner._models import JobStatusResponse
 
     shell = ShellBackend(transport, RunnerConfig(local_runtime="slurm"))
 

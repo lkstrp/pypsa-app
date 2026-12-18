@@ -1,7 +1,7 @@
 /** `[^label]`, an inline atom for a footnote reference. */
 import { Node } from "@tiptap/core"
 import type { MarkdownToken, MarkdownTokenizer } from "@tiptap/core"
-import { deleteAtomBefore } from "./entity-ref-node"
+import { backspaceDeletesAtom } from "./inline-atom"
 
 const FOOTNOTE_REF_NAME = "footnoteRef"
 
@@ -53,7 +53,7 @@ export const FootnoteRefNode = Node.create({
 
   addKeyboardShortcuts() {
     return {
-      Backspace: () => deleteAtomBefore(this.editor, FOOTNOTE_REF_NAME),
+      Backspace: () => backspaceDeletesAtom(this.editor, FOOTNOTE_REF_NAME),
     }
   },
 

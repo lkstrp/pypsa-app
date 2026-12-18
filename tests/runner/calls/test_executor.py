@@ -12,20 +12,20 @@ from typing import Any
 
 import pytest
 
-from runner.calls.call import Call, ExecResult, collect
-from runner.calls.executor import (
-    STREAM_LINE_CAP,
-    LocalExecutor,
-    decode_capped,
-)
-from runner.calls.locks import WorkdirLocks
-from runner.calls.policy import MountPolicy
-from runner.errors import (
+from runner._errors import (
     ExecutorError,
     VmBusyError,
     VmStartError,
     WorkdirReadonlyError,
 )
+from runner.calls._call import Call, ExecResult, collect
+from runner.calls._executor import (
+    STREAM_LINE_CAP,
+    LocalExecutor,
+    decode_capped,
+)
+from runner.calls._locks import WorkdirLocks
+from runner.calls._policy import MountPolicy
 from tests.support.procs import pid_alive
 from tests.support.waiting import async_wait_for, wait_for
 

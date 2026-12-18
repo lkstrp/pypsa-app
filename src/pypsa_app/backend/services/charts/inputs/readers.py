@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING
 import geopandas as gpd
 import pandas as pd
 import rasterio
-import rasterio.crs
+import rasterio.crs  # ty: ignore[import-not-found]
 import rasterio.errors
 import shapely
 import xarray as xr
@@ -18,7 +18,7 @@ from pypsa_app.backend.errors import UnprocessableError
 from pypsa_app.backend.utils.hdf5 import HDF5_LOCK
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator, Mapping
+    from collections.abc import Generator, Mapping
 
     from pypsa_app.backend.schemas.chart_inputs import Filters, Reduction
 
@@ -53,7 +53,7 @@ def local_path(locals_: Mapping[str, Path], file: str) -> Path:
 
 
 @contextmanager
-def open_dataset(path: Path, name: str | None = None) -> Iterator[xr.Dataset]:
+def open_dataset(path: Path, name: str | None = None) -> Generator[xr.Dataset]:
     """The NetCDF file at `path`, opened lazily under the HDF5 lock.
 
     `name` is the workdir path a failure names, as `path` may be a store copy
@@ -73,7 +73,7 @@ def open_dataset(path: Path, name: str | None = None) -> Iterator[xr.Dataset]:
 @contextmanager
 def open_raster(
     path: Path, name: str | None = None
-) -> Iterator[rasterio.DatasetReader]:
+) -> Generator[rasterio.DatasetReader]:
     """The GeoTIFF at `path`, open for the block; `name` as for `open_dataset`.
 
     The driver is pinned to GTiff so a file cannot pull in other files, as a VRT

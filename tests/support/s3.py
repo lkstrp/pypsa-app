@@ -93,11 +93,11 @@ def drop_bucket(bucket: Bucket) -> None:
 
 def _bucket_on(name: str, store: dict[str, object]) -> Bucket:
     return Bucket(
-        endpoint=store["bucket_endpoint"],  # type: ignore[arg-type]
+        endpoint=store["bucket_endpoint"],
         name=name,
-        access_key_id=store["bucket_access_key_id"],  # type: ignore[arg-type]
-        secret_access_key=store["bucket_secret_access_key"],  # type: ignore[arg-type]
-        region=store["bucket_region"],  # type: ignore[arg-type]
+        access_key_id=store["bucket_access_key_id"],
+        secret_access_key=store["bucket_secret_access_key"],
+        region=store["bucket_region"],
         presign_seconds=_PRESIGN_SECONDS,
     )
 

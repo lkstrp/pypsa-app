@@ -162,7 +162,8 @@ class _LiveStreamResponse(StreamingResponse):
         # deterministically.
         self._frames = body_iterator
 
-    async def __call__(self, _scope: Scope, _receive: Receive, send: Send) -> None:
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        del scope, receive  # the response owns its frames
         await send(
             {
                 "type": "http.response.start",

@@ -68,7 +68,7 @@ def drain_jobs(*, kinds: Sequence[JobKind] = ("clone",)) -> int:
         if claimed is None:
             return ran
         kind, ref_id = claimed
-        _EXECUTORS[kind](ref_id)  # type: ignore[index]
+        _EXECUTORS[kind](ref_id)
         ran += 1
 
 

@@ -7,8 +7,8 @@ import asyncio
 import uuid
 from typing import TYPE_CHECKING, Any
 
-from runner.calls.call import Call, ExecResult
-from runner.errors import VmBusyError
+from runner._errors import VmBusyError
+from runner.calls._call import Call, ExecResult
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Callable, Sequence

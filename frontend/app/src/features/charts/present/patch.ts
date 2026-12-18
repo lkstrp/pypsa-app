@@ -139,7 +139,10 @@ export function cloneOption<T>(option: T): T {
   return option
 }
 
-/** The option with the allowlisted part of `patch` merged over a clone of it. */
+/**
+ * The option with the allowlisted part of `patch` merged over a clone of it. The server
+ * raises on paths outside the allowlist (`check_patch`); this drops them.
+ */
 export function applyPatch(
   option: EChartsOption,
   patch: Record<string, unknown> | null | undefined,

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from runner.envstore import EnvRef
+from runner.calls._envstore import EnvRef
 
 MANIFEST = "/store/envs/abc/pixi.toml"
 

@@ -75,7 +75,7 @@ def _open_job(
     db: Session, kind: str, ref_id: uuid.UUID, group_key: str, lease_left: timedelta
 ) -> None:
     """An open job whose lease has ``lease_left`` to run."""
-    job = queue.enqueue(db, kind, ref_id, group_key=group_key)  # type: ignore[arg-type]
+    job = queue.enqueue(db, kind, ref_id, group_key=group_key)
     job.lease_until = db_now(lease_left)
 
 

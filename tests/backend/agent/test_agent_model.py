@@ -32,8 +32,8 @@ def test_the_request_timeout_bounds_a_stalled_provider() -> None:
 async def test_models_share_one_client_per_event_loop_carrying_the_timeout() -> None:
     config = ModelConfig(model="llama3", base_url="http://localhost:11434/v1")
 
-    first = build_model(config).client  # type: ignore[attr-defined]
-    second = build_model(config).client  # type: ignore[attr-defined]
+    first = build_model(config).client
+    second = build_model(config).client
 
     client = agent_model._http_client()
     assert client.timeout == LLM_REQUEST_TIMEOUT

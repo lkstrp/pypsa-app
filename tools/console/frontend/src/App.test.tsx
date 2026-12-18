@@ -2,7 +2,7 @@
 import { render, screen, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { beforeEach, describe, expect, it } from "vitest"
-import { stubEventSource, stubFetch, testQueryClient, wrapper, type FetchStub } from "@/test/query-harness"
+import { CONNECTIONS, stubEventSource, stubFetch, testQueryClient, wrapper, type FetchStub } from "@/test/query-harness"
 import { AppRoutes } from "./App"
 
 let http: FetchStub
@@ -93,6 +93,7 @@ describe("AppRoutes", () => {
   ])("renders an error state at %s when %s fails", async (path, api) => {
     http.route(api, { detail: "boom" }, 500)
     http.route("/api/sessions/s1/turns", [])
+    http.route("/api/settings/connections", CONNECTIONS)
     mount(path)
     expect(await screen.findByText("boom")).toBeInTheDocument()
     expect(screen.getByRole("button", { name: /retry/i })).toBeInTheDocument()

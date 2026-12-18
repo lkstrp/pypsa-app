@@ -268,13 +268,13 @@ class _StubReader:
 
 def test_a_negative_default_alone_marks_a_static_source_signed() -> None:
     """The default alone marks a source signed when every held value is non-negative."""
-    entry = _attribute_entry(_StubReader(-1.0, 5.0), "Bus", "x")  # type: ignore[arg-type]
+    entry = _attribute_entry(_StubReader(-1.0, 5.0), "Bus", "x")
 
     assert entry.signed is True
 
 
 def test_a_non_negative_default_and_value_leaves_a_static_source_unsigned() -> None:
-    entry = _attribute_entry(_StubReader(0.0, 5.0), "Bus", "x")  # type: ignore[arg-type]
+    entry = _attribute_entry(_StubReader(0.0, 5.0), "Bus", "x")
 
     assert entry.signed is False
 

@@ -15,20 +15,20 @@ from pathlib import Path
 
 import pytest
 
-from runner import control
-from runner.backend import ShellBackend
-from runner.calls.executor import LocalExecutor
-from runner.calls.locks import WorkdirLocks
-from runner.config import RunnerConfig
-from runner.envstore import EnvStore
-from runner.errors import LaunchError, WorkdirBusyError
-from runner.events import JobStarted, WorkflowStarted, parse_events
-from runner.models import JobCreate, JobStatusResponse, SiteStore
+from runner import _control as control
+from runner._backend import ShellBackend
+from runner._config import RunnerConfig
+from runner._errors import LaunchError, WorkdirBusyError
+from runner._events import JobStarted, WorkflowStarted, parse_events
+from runner._models import JobCreate, JobStatusResponse, SiteStore
+from runner._runstate import REASON_NEVER_STARTED
+from runner._transports.process import ProcessTransport
+from runner._wrapper import REASON_LOGGER_UNAVAILABLE
+from runner.calls._envstore import EnvStore
+from runner.calls._executor import LocalExecutor
+from runner.calls._locks import WorkdirLocks
 from runner.pixi import PixiLayout
 from runner.plugin import LOGGER_PACKAGE, STORAGE_PACKAGE, plugin_files
-from runner.runstate import REASON_NEVER_STARTED
-from runner.transports.process import ProcessTransport
-from runner.wrapper import REASON_LOGGER_UNAVAILABLE
 from tests.support.events import job_started, workflow_started
 from tests.support.git import git
 from tests.support.pixi import write_fake_pixi
@@ -54,7 +54,7 @@ def _control_dir(workdir: Path) -> Path:
 
 def _backend(pixi_path: Path, **overrides: object) -> ShellBackend:
     overrides.setdefault("local_runtime", "unsafe-process")
-    config = RunnerConfig(pixi_path=str(pixi_path), launch_timeout=5.0, **overrides)  # type: ignore[arg-type]
+    config = RunnerConfig(pixi_path=str(pixi_path), launch_timeout=5.0, **overrides)
     return ShellBackend(ProcessTransport(10.0), config)
 
 
@@ -478,7 +478,7 @@ class TestStatusAndTail:
     async def test_missing_job_raises_not_found(
         self, workdir: Path, pixi_dir: Path
     ) -> None:
-        from runner.errors import JobNotFoundError
+        from runner._errors import JobNotFoundError
 
         pixi = write_fake_pixi(pixi_dir)
         backend = _backend(pixi)
@@ -813,9 +813,9 @@ class TestCreateWithEnvStore:
 
 class TestLocalSeam:
     async def test_build_backend_uses_the_seams_env(self, tmp_path: Path) -> None:
-        from runner.backend import build_backend
-        from runner.calls.budget import TurnBudget
-        from runner.local import LocalExec
+        from runner._backend import build_backend
+        from runner._local import LocalExec
+        from runner.calls._budget import TurnBudget
 
         seam = LocalExec(env={"ONLY_VAR": "seam"}, budget=TurnBudget(1, 1, 1, 1))
         config = RunnerConfig(local_runtime="unsafe-process", launch_timeout=5.0)

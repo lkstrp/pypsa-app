@@ -1,4 +1,4 @@
-"""Unit tests for `runner.vm.image`, over the fake SDK."""
+"""Unit tests for `runner._vm.image`, over the fake SDK."""
 
 from __future__ import annotations
 
@@ -7,9 +7,9 @@ from typing import TYPE_CHECKING
 import pytest
 from microsandbox import MicrosandboxError, Network, PullPolicy, RootDisk
 
-from runner.errors import VmImageError
-from runner.vm import image as vmimage
-from runner.vm.image import (
+from runner._errors import VmImageError
+from runner._vm import image as vmimage
+from runner._vm.image import (
     PROBE_CPUS,
     PROBE_MEMORY_MIB,
     PreparedImage,
@@ -17,7 +17,7 @@ from runner.vm.image import (
     prepare_guest,
     prepare_image,
 )
-from runner.vm.mounts import STOP_TIMEOUT
+from runner._vm.mounts import STOP_TIMEOUT
 from tests.support.fakes.sdk import FakeImage, FakeSandboxSDK, fake_prepared_image
 
 if TYPE_CHECKING:
@@ -157,7 +157,7 @@ async def test_boot_probe_destroys_with_force_and_the_stop_timeout(
         seen.append(handle.destroy_kwargs)
         return handle
 
-    fake_sdk.create = create  # type: ignore[method-assign]
+    fake_sdk.create = create
 
     await boot_probe(fake_prepared_image(), rootfs_mib=4096)
 

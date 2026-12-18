@@ -9,17 +9,17 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 
-from runner import control
-from runner.errors import TransportError
-from runner.models import JobCreate, SiteStore
-from runner.transports.slurm_ssh import PulledProposal
+from runner import _control as control
+from runner._errors import TransportError
+from runner._models import JobCreate, SiteStore
+from runner._transports.slurm_ssh import PulledProposal
 from tests.runner.transport_slurm_ssh.helpers import JOB_ID, _rctl
 
 if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
-    from runner.transports.slurm_ssh import SlurmSshTransport
+    from runner._transports.slurm_ssh import SlurmSshTransport
 
 pytestmark = pytest.mark.skipif(
     shutil.which("rsync") is None, reason="rsync is not installed"
