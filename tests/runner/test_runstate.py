@@ -32,6 +32,14 @@ STALE = HEARTBEAT_STALE + 1
         (Facts(exit_text=None, cancelled=False), "heartbeat"),
         (Facts(exit_text=None, cancelled=False, heartbeat_age=STALE), "alive"),
         (Facts(exit_text=None, cancelled=False, heartbeat_age=None), "alive"),
+        (
+            Facts(exit_text=None, cancelled=False, heartbeat_age=STALE, alive=False),
+            "exit_after",
+        ),
+        (
+            Facts(exit_text=None, cancelled=False, heartbeat_age=None, alive=False),
+            "exit_after",
+        ),
     ],
     ids=[
         "nothing",
@@ -41,6 +49,8 @@ STALE = HEARTBEAT_STALE + 1
         "not-cancelled",
         "stale-heartbeat",
         "no-heartbeat",
+        "stale-dead",
+        "no-heartbeat-dead",
     ],
 )
 def test_partial_facts_need_the_next_probe(facts: Facts, need: str) -> None:
@@ -67,12 +77,64 @@ def test_partial_facts_need_the_next_probe(facts: Facts, need: str) -> None:
             Verdict("queued"),
         ),
         (
-            Facts(exit_text=None, cancelled=False, heartbeat_age=STALE, alive=False),
+            Facts(
+                exit_text=None,
+                cancelled=False,
+                heartbeat_age=STALE,
+                alive=False,
+                exit_after_text=None,
+            ),
             Verdict("exited"),
         ),
         (
-            Facts(exit_text=None, cancelled=False, heartbeat_age=None, alive=False),
+            Facts(
+                exit_text=None,
+                cancelled=False,
+                heartbeat_age=None,
+                alive=False,
+                exit_after_text=None,
+            ),
             Verdict("exited", never_started=True),
+        ),
+        (
+            Facts(
+                exit_text=None,
+                cancelled=False,
+                heartbeat_age=None,
+                alive=False,
+                exit_after_text="1\n",
+            ),
+            Verdict("exited", exit_code=1),
+        ),
+        (
+            Facts(
+                exit_text=None,
+                cancelled=False,
+                heartbeat_age=None,
+                alive=False,
+                exit_after_text="",
+            ),
+            Verdict("exited", never_started=True),
+        ),
+        (
+            Facts(
+                exit_text=None,
+                cancelled=False,
+                heartbeat_age=STALE,
+                alive=False,
+                exit_after_text="1",
+            ),
+            Verdict("exited", exit_code=1),
+        ),
+        (
+            Facts(
+                exit_text=None,
+                cancelled=False,
+                heartbeat_age=None,
+                alive=False,
+                exit_after_text="garbage",
+            ),
+            Verdict("exited", unreadable_exit=True),
         ),
     ],
     ids=[
@@ -85,6 +147,10 @@ def test_partial_facts_need_the_next_probe(facts: Facts, need: str) -> None:
         "no-heartbeat-alive",
         "stale-dead",
         "never-started",
+        "exit-after-dead",
+        "exit-after-blank",
+        "exit-after-stale",
+        "exit-after-garbage",
     ],
 )
 def test_full_facts_give_a_verdict(facts: Facts, verdict: Verdict) -> None:

@@ -453,6 +453,9 @@ class ShellBackend:
                 case "alive":
                     alive = await self._transport.is_alive(job_id, workdir)
                     facts = replace(facts, alive=alive)
+                case "exit_after":
+                    exit_text = await self._read_text(ctl(control.EXIT_FILE))
+                    facts = replace(facts, exit_after_text=exit_text)
         verdict = need
         if verdict.unreadable_exit:
             logger.warning(

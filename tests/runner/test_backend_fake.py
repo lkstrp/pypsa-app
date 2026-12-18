@@ -1298,8 +1298,28 @@ class TestStatusProbeOrder:
             ("file_size", _cancelled_path()),
             ("age", _heartbeat_path()),
             ("is_alive", JOB_ID),
+            ("read_range", _exit_path()),
             *self._tail_exited(),
         ]
+
+    async def test_exit_file_written_before_liveness_is_read_again(self) -> None:
+        # The wrapper wrote its exit file and exited between the first exit
+        # read and the liveness check.
+        class _ExitsDuringProbe(_Recording):
+            async def is_alive(self, job_id: str, workdir: str) -> bool:
+                self.files[_exit_path()] = b"1"
+                return await super().is_alive(job_id, workdir)
+
+        transport = _ExitsDuringProbe()
+        transport.files[_marker()] = b"#!/bin/bash\n"
+        transport.files[_reason_path()] = b"logger unavailable"
+
+        status = await ShellBackend(transport, _config()).status(JOB_ID, WORKDIR)
+
+        assert status.state == "exited"
+        assert status.exit_code == 1
+        assert status.reason == "logger unavailable"
+        assert status.reason != REASON_NEVER_STARTED
 
 
 _EURO = "€".encode()  # 3 bytes
