@@ -84,8 +84,10 @@ class SitePlan:
 
 
 def plan_sweep() -> SitePlan:
-    """The hub's project workdirs, the ones a live run or turn holds, and the envs
-    their locks name."""
+    """Return the hub's project workdirs and the envs their locks name.
+
+    The workdirs are the ones a live run or turn holds.
+    """
     with new_session() as db:
         projects = list(db.scalars(select(Project)))
         live_ids = set(db.scalars(select(Run.project_id).where(LIVE_RUN).distinct()))
@@ -114,9 +116,11 @@ def plan_sweep() -> SitePlan:
 
 
 def _sweep_tier(plan: SitePlan, now: float | None, started: float) -> int:
-    """Delete idle or over-cap objects from the hub tier, none a live workdir links or
-    an undelivered proposal names. Without a bucket nothing refills an object, so
-    none is deleted."""
+    """Delete idle or over-cap objects from the hub tier.
+
+    None a live workdir links or an undelivered proposal names is deleted. Without
+    a bucket nothing refills an object, so none is deleted.
+    """
     settings = current()
     if not settings.store_bucket_enabled:
         return 0
@@ -147,8 +151,10 @@ def _prune_envs(plan: SitePlan, now: float | None) -> int:
 
 
 def _live_workdirs(backend_id: object) -> list[Path]:
-    """Project workdirs with a run on the backend that is not settled or not yet
-    published."""
+    """Return project workdirs with a run on the backend.
+
+    The run is not settled or not yet published.
+    """
     with new_session() as db:
         projects = db.scalars(
             select(Project)
@@ -215,8 +221,11 @@ def _sweep_backends(plan: SitePlan, clock: Callable[[], float] = time.time) -> i
 
 
 def mark_hub_dirs() -> None:
-    """Mark the projects root and store dir as the hub's, so an exec host sharing
-    the volumes leaves them to the hub sweep. Boot calls it ahead of any sweep."""
+    """Mark the projects root and store dir as the hub's.
+
+    So an exec host sharing the volumes leaves them to the hub sweep. Boot calls
+    it ahead of any sweep.
+    """
     mark_hub_owned(projects_dir())
     mark_hub_owned(store_dir())
 

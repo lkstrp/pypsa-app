@@ -23,18 +23,20 @@ _CONSOLE_LOG_NAME = "stdout.log"
 
 
 def run_dir(run_id: uuid.UUID) -> Path:
-    """The directory holding one run's app-side storage."""
+    """Return the directory holding one run's app-side storage."""
     return settings.runs_path / str(run_id)
 
 
 def console_log_path(run_id: uuid.UUID) -> Path:
-    """The run's console log file, whether or not it exists yet."""
+    """Return the run's console log file, whether or not it exists yet."""
     return run_dir(run_id) / _CONSOLE_LOG_NAME
 
 
 def append_console(run_id: uuid.UUID, text: str) -> int:
-    """Append ``text`` to the run's console log, creating its directory on
-    first write. Returns the file's new size in bytes."""
+    """Append ``text`` to the run's console log.
+
+    Its directory is created on first write. Returns the file's new size in bytes.
+    """
     path = console_log_path(run_id)
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("ab") as f:
@@ -43,7 +45,7 @@ def append_console(run_id: uuid.UUID, text: str) -> int:
 
 
 def console_size(run_id: uuid.UUID) -> int:
-    """The console log's current size in bytes, 0 when it does not exist yet."""
+    """Return the console log's current size in bytes, 0 when it does not exist yet."""
     path = console_log_path(run_id)
     if not path.is_file():
         return 0
@@ -65,7 +67,7 @@ def read_console(run_id: uuid.UUID, offset: int, limit: int) -> bytes:
 
 
 def read_console_tail(run_id: uuid.UUID, max_bytes: int) -> str:
-    """The last ``max_bytes`` of the console log, decoded leniently.
+    """Return the last ``max_bytes`` of the console log, decoded leniently.
 
     Reading from an arbitrary byte offset near the end of the file can start
     mid-line; when it does, the leading partial line is dropped so the

@@ -31,15 +31,15 @@ class ChartSource[DefinitionT](Protocol):
         ...
 
     def render(self, definition: DefinitionT, bound: Bound) -> ChartPayload:
-        """The payload of the validated `definition` over `bound`."""
+        """Return the payload of the validated `definition` over `bound`."""
         ...
 
     def title(self, definition: DefinitionT) -> str:
-        """The default title of `definition`."""
+        """Return the default title of `definition`."""
         ...
 
     def lint(self, definition: DefinitionT, payload: ChartPayload) -> ChartLint:
-        """What `payload` draws, so the agent can check it before citing it."""
+        """Return what `payload` draws, so the agent can check it before citing it."""
         ...
 
     def check(self, definition: DefinitionT) -> None:

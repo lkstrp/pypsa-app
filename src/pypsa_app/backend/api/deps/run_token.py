@@ -25,7 +25,7 @@ from pypsa_app.backend.services.runs.tokens import RunGrant, resolve_run_token
 def require_run_token(
     request: Request, db: Annotated[Session, Depends(get_db)]
 ) -> RunGrant:
-    """The grant of the run whose bearer token the request carries.
+    """Return the grant of the run whose bearer token the request carries.
 
     Raises 401 on a missing, unknown or expired token.
     """
@@ -62,7 +62,7 @@ def require_run_token_or_session(
     db: Annotated[Session, Depends(get_db)],
     user: Annotated[User | None, Depends(get_current_user_optional)],
 ) -> StoreCaller:
-    """A run token resolved against the path's project, else a session.
+    """Resolve a run token against the path's project, else a session.
 
     A token for another project is 403. A session needs viewer on the path's
     project to read and editor to write.

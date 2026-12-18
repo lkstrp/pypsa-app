@@ -31,8 +31,10 @@ def git(
 
 
 def refs_digest(workdir: Path) -> str | None:
-    """The sha256 of the bundled refs (HEAD, its branch, `refs/pypsa-app/*`), None
-    without a repository or commit."""
+    """Return the sha256 of the bundled refs (HEAD, its branch, `refs/pypsa-app/*`).
+
+    The result is None without a repository or commit.
+    """
     if not (workdir / ".git").exists():
         return None
     head = git(workdir, "rev-parse", "-q", "--verify", "HEAD", check=False)
@@ -128,7 +130,7 @@ _LINK_MODE = "120000"
 
 
 def tracked_links(workdir: Path) -> dict[str, str]:
-    """The symlinks the index tracks, by path, with their target text."""
+    """Return the symlinks the index tracks, by path, with their target text."""
     links: dict[str, str] = {}
     for line in git(workdir, "ls-files", "-s", "-z").stdout.split("\0"):
         meta, _, path = line.partition("\t")

@@ -207,7 +207,10 @@ class ScheduleStore:
         return True
 
     def settings(self, models: tuple[str, ...]) -> Settings:
-        """The settings with `prices` holding exactly `models`, None when unset."""
+        """Return the settings with `prices` holding exactly `models`.
+
+        A model without a stored price maps to None.
+        """
         with self._lock:
             raws = self._conn.execute("SELECT key, value FROM settings").fetchall()
         stored = {raw["key"]: raw["value"] for raw in raws}

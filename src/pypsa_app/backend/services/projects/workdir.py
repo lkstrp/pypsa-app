@@ -43,13 +43,15 @@ def _entry_response(entry: WorkdirEntry) -> WorkdirEntryResponse:
 
 
 def _refuse_escape(project: Project, path: str) -> None:
-    """Raise `ForbiddenError` for a path that leaves the workdir, which the door would
-    answer as `missing`, turning a 403 into a 404."""
+    """Raise `ForbiddenError` for a path that leaves the workdir.
+
+    The door would answer it as `missing`, turning a 403 into a 404.
+    """
     resolve_visible(project, path, must_exist=False)
 
 
 async def workdir_file(db: Session, project: Project, path: str) -> Path:
-    """The workdir file at `path`, a lazy link fetched into the hub tier first.
+    """Return the workdir file at `path`, a lazy link fetched into the hub tier first.
 
     Goes through the door for every path: a file already on the hub is served as is,
     also while a run is live. Raises a `FileStateError` for a file the hub cannot

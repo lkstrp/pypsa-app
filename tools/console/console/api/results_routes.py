@@ -44,8 +44,11 @@ def manifest_of(record: BatchRecord) -> BatchManifest:
 def _numbers(
     request: Request, record: BatchRecord, rows: list[TrialRow]
 ) -> BatchNumbers:
-    """Batch numbers from the cache, judged by the gate frozen on the manifest
-    so they agree with the batch's digest and exit code."""
+    """Return batch numbers from the cache, judged by the manifest's frozen gate.
+
+    Judging by that gate keeps them in agreement with the batch's digest and
+    exit code.
+    """
 
     def build() -> BatchNumbers:
         manifest = manifest_of(record)
@@ -59,7 +62,7 @@ def _numbers(
 def _change(
     request: Request, record: BatchRecord, rows: list[TrialRow]
 ) -> BatchChange | None:
-    """The change against the previous batch of the same schedule or tier."""
+    """Return the change against the previous batch of the same schedule or tier."""
     if not rows:
         return None
     store = request.app.state.batches
@@ -78,7 +81,7 @@ def _change(
 
 
 def _rows(request: Request, record: BatchRecord) -> list[TrialRow]:
-    """The batch's rows from the cache, reloaded when its interview count moves."""
+    """Return the batch's rows, reloaded when its interview count moves."""
     store = request.app.state.batches
     count = store.recorded_count(record.batch)
     found: list[TrialRow] = request.app.state.results.rows(

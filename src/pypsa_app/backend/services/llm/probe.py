@@ -35,7 +35,7 @@ class ProbeResult:
 
 
 def refusal_text(raw: str) -> str:
-    """The provider's own sentence from a JSON body, else the trimmed text."""
+    """Return the provider's own sentence from a JSON body, else the trimmed text."""
     try:
         data = json.loads(raw)
     except ValueError:
@@ -58,8 +58,10 @@ def _redact(message: str | None, api_key: str | None) -> str | None:
 def list_endpoint_models(
     connection: Connection,
 ) -> tuple[list[FetchedModel] | None, str | None, int | None]:
-    """One `GET {base_url}/models`, returning (models, error label, HTTP status), the
-    status None on a transport error."""
+    """Run one `GET {base_url}/models`, returning (models, error label, HTTP status).
+
+    The status is None on a transport error.
+    """
     url = connection.base_url.rstrip("/") + "/models"
     headers = (
         {"Authorization": f"Bearer {connection.api_key}"} if connection.api_key else {}
@@ -124,7 +126,7 @@ def connection_test_result(
     status: int | None,
     api_key: str | None,
 ) -> AgentConnectionTestResult:
-    """The test-button outcome for one `list_endpoint_models` result."""
+    """Return the test-button outcome for one `list_endpoint_models` result."""
     if fetched is not None:
         return AgentConnectionTestResult(
             outcome="ok", model_count=len(fetched), status_code=None, message=None
@@ -141,7 +143,9 @@ def connection_test_result(
 
 
 def test_connection(connection: Connection) -> AgentConnectionTestResult:
-    """List the endpoint's models without writing anything. `ok` means reachable, not
-    that the key was accepted."""
+    """List the endpoint's models without writing anything.
+
+    `ok` means reachable, not that the key was accepted.
+    """
     fetched, label, status = list_endpoint_models(connection)
     return connection_test_result(fetched, label, status, connection.api_key)

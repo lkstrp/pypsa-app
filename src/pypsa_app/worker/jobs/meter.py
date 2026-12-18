@@ -84,8 +84,9 @@ def _outcome(run_id: uuid.UUID) -> int:
 
 
 def entry(run_id: uuid.UUID) -> int:
-    """Retry the run's final usage sample and close the job once it is recorded,
-    returning settled or failed.
+    """Retry the run's final usage sample and close the job once it is recorded.
+
+    Returns settled or failed.
     """
     try:
         return _outcome(run_id)

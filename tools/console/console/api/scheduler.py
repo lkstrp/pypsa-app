@@ -1,5 +1,8 @@
-"""Scheduling decisions as pure functions: due-ness, the unchanged check, batch
-ids and the trials a schedule resolves to."""
+"""Scheduling decisions as pure functions.
+
+They cover due-ness, the unchanged check, batch ids and the trials a schedule
+resolves to.
+"""
 
 from __future__ import annotations
 
@@ -19,8 +22,11 @@ def _utc(moment: datetime) -> datetime:
 
 
 def is_due(schedule: Schedule, last_queued: datetime | None, now: datetime) -> bool:
-    """An enabled schedule is due once the first slot after its last
-    start, or after its last edit if that is later, has passed."""
+    """Return whether an enabled schedule is due.
+
+    It is due once the first slot after its last start, or after its last edit
+    if that is later, has passed.
+    """
     if not schedule.enabled:
         return False
     baseline = _utc(datetime.fromisoformat(schedule.updated_at))
@@ -33,7 +39,7 @@ def is_due(schedule: Schedule, last_queued: datetime | None, now: datetime) -> b
 
 
 def unchanged(target: Target, last: BatchManifest | None) -> bool:
-    """True when the target matches the last finished batch on all four pins."""
+    """Return True when the target matches the last finished batch on all four pins."""
     if last is None:
         return False
     pairs = (
@@ -50,5 +56,5 @@ def batch_id(schedule: Schedule, now: datetime) -> str:
 
 
 def trials_for(schedule: Schedule, settings: Settings) -> int:
-    """The schedule's trials, else `k` from settings, else 1."""
+    """Return the schedule's trials, else `k` from settings, else 1."""
     return schedule.trials or settings.k or 1

@@ -25,7 +25,10 @@ def resolve_bus_carrier(names: Sequence[str], requested: str | None) -> str:
 
 
 def resolve_carrier(reader: RecordReader, requested: str | None) -> str | None:
-    """The requested or default bus carrier, `None` for a record with no bus carrier."""
+    """Return the requested or default bus carrier.
+
+    `None` for a record with no bus carrier.
+    """
     if "Bus" not in reader.components:
         return None
     names = reader.carriers()
@@ -35,7 +38,10 @@ def resolve_carrier(reader: RecordReader, requested: str | None) -> str | None:
 
 
 def transmission_carriers(reader: RecordReader, resolved: str) -> list[str]:
-    """The own carriers of `resolved`'s transmission branches, unset ones skipped."""
+    """Return the own carriers of `resolved`'s transmission branches.
+
+    Unset ones are skipped.
+    """
     branches = reader.transmission_branches(resolved)
     has_carrier = {
         c: "carrier" in reader.static_columns(c) for c in branches["component"].unique()

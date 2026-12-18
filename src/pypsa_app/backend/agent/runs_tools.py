@@ -22,7 +22,7 @@ toolset: FunctionToolset[TurnDeps] = FunctionToolset(id="runs")
 
 
 def available(deps: TurnDeps) -> bool:
-    """The run tools show on every turn."""
+    """Show the run tools on every turn."""
     del deps
     return True
 

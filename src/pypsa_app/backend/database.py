@@ -60,7 +60,7 @@ engine: Holder[Engine] = Holder(
 
 
 def get_engine() -> Engine:
-    """The process's engine."""
+    """Return the process's engine."""
     return engine.current()
 
 
@@ -71,7 +71,7 @@ def _publish_pending(session: Session) -> None:
 
 
 def _drop_pending(session: Session, _previous_transaction: object) -> None:
-    """A rolled-back enqueue nudges nobody."""
+    """Nudge nobody for a rolled-back enqueue."""
     session.info.pop(nudge.PENDING_KEY, None)
 
 

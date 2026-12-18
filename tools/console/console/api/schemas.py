@@ -254,7 +254,7 @@ class BatchRow(BaseModel):
 
 
 def batch_row(record: BatchRecord) -> BatchRow:
-    """The response shape of a stored batch."""
+    """Return the response shape of a stored batch."""
     return BatchRow(
         **record.model_dump(exclude={"manifest"}),
         manifest=BatchManifest.model_validate_json(record.manifest),

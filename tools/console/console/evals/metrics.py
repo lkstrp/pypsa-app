@@ -17,7 +17,7 @@ if TYPE_CHECKING:
     from console.evals.personas import Persona
 
 _TOOL_RULE = re.compile(r"^tool:(?P<name>[A-Za-z0-9_]+)(?::(?P<args>.+))?$")
-_CHART_LINE = re.compile(r"^\s*::chart\{", re.M)
+_CHART_LINE = re.compile(r"^\s*::chart\{", re.MULTILINE)
 _ERROR_SUMMARY = re.compile(r'^\s*\{\s*"error"')
 
 

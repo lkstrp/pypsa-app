@@ -85,7 +85,10 @@ def _cached(record: Path, version: str) -> RecordProfile:  # noqa: ARG001
 
 
 def record_profile(record: Path) -> RecordProfile:
-    """The profile of the record at `record`, cached by path and record version."""
+    """Return the profile of the record at `record`.
+
+    It is cached by path and record version.
+    """
     return _cached(record.resolve(), record_version(record))
 
 
@@ -101,7 +104,10 @@ def _has_prices(record: Path, version: str, params_json: str) -> bool:  # noqa: 
 
 
 def network_catalogue(record: Path, network: str) -> NetworkCatalogue:
-    """The profile of `record` and every catalogue entry over it, for `network`."""
+    """Return the profile of `record` and every catalogue entry over it.
+
+    This is for `network`.
+    """
     profile = record_profile(record)
     entries = catalogue(profile, network)
     for entry in entries:

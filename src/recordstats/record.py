@@ -54,7 +54,7 @@ def _as_dict(value: object) -> dict[str, Any]:
 
 
 def open_datarecord(path: Path) -> Record:
-    """The record at `path`. No file is scanned until a frame is looked up.
+    """Return the record at `path`. No file is scanned until a frame is looked up.
 
     Raises `CorruptRecordError` for a record without PyPSA's `schema.meta.attributes`.
     The raw manifest is read first, so that case is told apart from a schema error.
@@ -162,14 +162,20 @@ _INTERNAL_COLUMNS = {attr: name for name, attr in _INTERNAL_RESULTS.items()}
 
 
 def pypsa_name(ctype: str, attribute: str, port: int | None = None) -> str:
-    """The pypsa column of record `attribute` at `port`; names match otherwise."""
+    """Return the pypsa column of record `attribute` at `port`.
+
+    Names match otherwise.
+    """
     if port is None:
         return _INTERNAL_COLUMNS.get(attribute, attribute)
     return _tables()[ctype].column(attribute, port)
 
 
 def record_name(ctype: str, column: str) -> tuple[str, int | None]:
-    """The record attribute and port of pypsa `column`; `(column, None)` if no port."""
+    """Return the record attribute and port of pypsa `column`.
+
+    The result is `(column, None)` if no port.
+    """
     table = _tables()[ctype]
     stems = _per_port_stems()
     if table.one_port and column in stems:

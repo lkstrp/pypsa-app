@@ -24,7 +24,7 @@ if TYPE_CHECKING:
 
 
 def study_stage(db: Session, study: Study, profile: WorkflowProfile | None) -> Stage:
-    """The stage `study` is in."""
+    """Return the stage `study` is in."""
     settled = db.scalar(
         select(StudyRun.run_id)
         .where(StudyRun.study_id == study.id, StudyRun.verdict.is_not(None))
@@ -38,7 +38,7 @@ def study_stage(db: Session, study: Study, profile: WorkflowProfile | None) -> S
 
 
 def session_stage(db: Session, session: AgentSession) -> Stage:
-    """The stage of the session's open study, scoping when it has none."""
+    """Return the stage of the session's open study, scoping when it has none."""
     study = open_study_of(db, session.id)
     if study is None:
         return "scoping"

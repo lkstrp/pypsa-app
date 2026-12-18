@@ -106,7 +106,7 @@ PROPOSAL_TIMEOUT = 900
 def _site_args(
     site_store: SiteStore, *, site_tier: str, store_host: str, workdir: str, job_id: str
 ) -> dict[str, str]:
-    """The quoted flag strings of the site step's commands, by command."""
+    """Return the quoted flag strings of the site step's commands, by command."""
     q = shlex.quote
     common = f"--tier {q(site_tier)}"
     token = f'--token-file "$CTL/{STORE_TOKEN_FILE}"'

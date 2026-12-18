@@ -34,7 +34,7 @@ if TYPE_CHECKING:
 
 
 def session_summaries(sessions: Sequence[AgentSession]) -> list[AgentSessionSummary]:
-    """The sessions as a listing shows them."""
+    """Return the sessions as a listing shows them."""
     return [AgentSessionSummary.model_validate(s) for s in sessions]
 
 
@@ -77,18 +77,21 @@ def _view_fields(db: Session, session: AgentSession) -> dict[str, Any]:
 async def session_view(
     log: SessionLog, db: Session, session: AgentSession
 ) -> AgentSessionView:
-    """One session in full. The log head is read before the rows, and the session
-    row is refreshed with them, so every frame at or below ``seq`` is already in
-    the view, except the live ones (``text-delta``, ``part``, ``tool-result``): the
-    turn sink publishes those before it saves the row, so clients gate them on the
-    row's ``parts_seq``. Later frames may repeat, idempotently."""
+    """Return one session in full.
+
+    The log head is read before the rows, and the session row is refreshed with them,
+    so every frame at or below ``seq`` is already in the view, except the live ones
+    (``text-delta``, ``part``, ``tool-result``): the turn sink publishes those before
+    it saves the row, so clients gate them on the row's ``parts_seq``. Later frames
+    may repeat, idempotently.
+    """
     seq = await log.head(session.id)
     fields = await run_in_threadpool(_view_fields, db, session)
     return AgentSessionView(**fields, seq=seq)
 
 
 def message_responses(db: Session, session: AgentSession) -> list[AgentMessageResponse]:
-    """The session's messages, with cost and version fields."""
+    """Return the session's messages, with cost and version fields."""
     versions = version_fields(session)
     rows = active_messages(session)
     costs = message_costs(db, [m.id for m in rows]) if prices.any_priced() else {}
@@ -103,7 +106,10 @@ def message_responses(db: Session, session: AgentSession) -> list[AgentMessageRe
 
 
 def message_frame(db: Session, row: AgentMessage) -> MessageFrame:
-    """The row as a ``message`` frame: unrated, with its version fields and cost."""
+    """Return the row as a ``message`` frame.
+
+    The frame is unrated, with its version fields and cost.
+    """
     response = AgentMessageResponse.model_validate(row)
     if prices.any_priced():
         response.cost = message_costs(db, [row.id]).get(row.id)
@@ -114,5 +120,5 @@ def message_frame(db: Session, row: AgentMessage) -> MessageFrame:
 
 
 def session_frame(session: AgentSession) -> SessionFrame:
-    """The session's own fields as a ``session`` frame."""
+    """Return the session's own fields as a ``session`` frame."""
     return SessionFrame.model_validate(session, from_attributes=True)

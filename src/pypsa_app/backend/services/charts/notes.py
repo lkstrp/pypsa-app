@@ -14,10 +14,10 @@ _REF = re.compile(r"\{(?:carrier|bus_carrier):([^{}]*)\}")
 def carrier_ref(
     name: str, dimension: Literal["carrier", "bus_carrier"] = "carrier"
 ) -> str:
-    """The token for carrier `name` in a note, which the client labels."""
+    """Return the token for carrier `name` in a note, which the client labels."""
     return f"{{{dimension}:{name}}}"
 
 
 def plain_notes(notes: Sequence[str]) -> list[str]:
-    """`notes` with each `carrier_ref` token replaced by its raw id."""
+    """Return `notes` with each `carrier_ref` token replaced by its raw id."""
     return [_REF.sub(r"\1", note) for note in notes]

@@ -29,8 +29,10 @@ def fingerprint(definition: ChartDefinition) -> str:
 
 
 def hidden_by_default(entries: list[CatalogueEntry]) -> set[str]:
-    """The slots a board starts without: with a drawable first-look entry, the
-    other drawable ones; else none."""
+    """Return the slots a board starts without.
+
+    With a drawable first-look entry, the other drawable ones; else none.
+    """
     drawn = [e for e in entries if e.definition is not None]
     if not any(e.first_look for e in drawn):
         return set()

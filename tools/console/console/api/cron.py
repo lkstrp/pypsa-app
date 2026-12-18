@@ -63,7 +63,10 @@ def _field(text: str, name: str, low: int, high: int) -> frozenset[int]:
 
 
 def parse_cron(expr: str) -> Cron:
-    """Raises ValueError for anything but a valid 5-field expression."""
+    """Parse a cron expression.
+
+    Raises ValueError for anything but a valid 5-field expression.
+    """
     parts = expr.split()
     if len(parts) != 5:  # noqa: PLR2004
         msg = f"cron needs 5 fields, got {len(parts)}"
@@ -95,7 +98,10 @@ def _day_matches(cron: Cron, day: datetime) -> bool:
 
 
 def next_fire(cron: Cron, after: datetime) -> datetime:
-    """The first fire time strictly after `after`, skipping whole days and hours."""
+    """Return the first fire time strictly after `after`.
+
+    Whole days and hours are skipped.
+    """
     after = after.astimezone(UTC) if after.tzinfo else after.replace(tzinfo=UTC)
     start = after.replace(second=0, microsecond=0) + timedelta(minutes=1)
     day = start.replace(hour=0, minute=0)

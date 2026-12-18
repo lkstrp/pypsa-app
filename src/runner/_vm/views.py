@@ -36,7 +36,10 @@ class ViewRoot:
 
 
 def view_key(cwd: Path) -> str:
-    """The first 16 hex characters of the SHA-256 of the resolved workdir path."""
+    """Return the first 16 hex characters of the SHA-256 of the resolved path.
+
+    The path is the workdir's.
+    """
     return hashlib.sha256(str(cwd.resolve()).encode()).hexdigest()[:16]
 
 

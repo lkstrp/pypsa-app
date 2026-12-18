@@ -105,7 +105,7 @@ policy = ["policy-registry @ git+https://github.com/lkstrp/policy-registry@v0.1.
 dev = [
     "snakemake-interface-storage-plugins>=4.4,<5",
     # The one ruff and ty pin, shared by `make check`, the hooks and CI.
-    "ruff==0.16.7",
+    "ruff==0.17.7",
     "ty==1.5.0",
     "moto[s3]>=5,<6",
     "pytest>=9.1.1,<10",
@@ -494,6 +494,7 @@ extend-exclude = ["workflows"]
 [tool.ruff.lint]
 select = [
     'F',        # pyflakes
+    'FURB',     # refurb
     'E',        # pycodestyle: Error
     'W',        # pycodestyle: Warning
     'I',        # isort
@@ -536,11 +537,15 @@ select = [
     'ARG',      # flake8-unused-arguments
     'FBT',      # flake8-boolean-trap
     'FAST',     # fastapi
+    'D',        # pydocstyle
+    'D401',     # imperative summary, which the google convention turns off
 ]
 
 ignore = [
     'ANN401',   # Dynamically typed expressions are forbidden
     'B008',     # function call in default argument value
+    'D1',       # missing docstrings, a docstring stays optional
+    'D417',     # an Args: section may list only the parameters that need it
 ]
 
 [tool.ruff.lint.per-file-ignores]
@@ -569,6 +574,7 @@ ignore = [
     'TRY',      # tryceratops
     'ANN',      # flake8-annotations
     'SLF001',   # private-member-access, tests legitimately reach into internals
+    'D',        # pydocstyle
 ]
 "src/pypsa_app/backend/api/error_handlers.py" = ['TID251'] # lifts the HTTPException ban, the API layer speaks HTTP
 # Relative imports are the only form that resolves both in-repo and deployed.
@@ -577,6 +583,9 @@ ignore = [
 "src/runner/plugin/pypsa_app_snapshot/*.py" = ['TID252'] # standalone, imports itself relatively
 "src/pypsa_app/backend/workdir/git.py" = ['TID251'] # lifts the run_git ban
 "tests/**" = ['TID251'] # lifts both bans, tests exercise the doors
+
+[tool.ruff.lint.pydocstyle]
+convention = "google"
 
 [tool.ruff.lint.pylint]
 max-args = 7

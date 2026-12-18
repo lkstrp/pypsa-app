@@ -66,7 +66,7 @@ class Registry:
         return manifests[id]
 
     def knowledge(self, model_id: str | None) -> Knowledge:
-        """The handle for one model, or a general-only one without an id.
+        """Return the handle for one model, or a general-only one without an id.
 
         Raises `KnowledgeError` for an unknown id or a model card with no
         general twin.

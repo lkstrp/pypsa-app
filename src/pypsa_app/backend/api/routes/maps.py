@@ -41,7 +41,7 @@ def list_maps(
     db: Annotated[Session, Depends(get_db)],
     user: Annotated[User, Depends(get_active_user)],
 ) -> list[MapListItem]:
-    """The project's maps, newest first."""
+    """Return the project's maps, newest first."""
     access = resolve_body_project(db, user, project_id, request=request)
     return document.list_maps(db, access)
 
@@ -65,7 +65,7 @@ def list_sources(
     db: Annotated[Session, Depends(get_db)],
     user: Annotated[User, Depends(get_active_user)],
 ) -> MapSources:
-    """The ready networks and the grid or geometry files a layer can read."""
+    """Return the ready networks and the grid or geometry files a layer can read."""
     access = resolve_body_project(db, user, project_id, request=request)
     return map_sources(db, access.project)
 

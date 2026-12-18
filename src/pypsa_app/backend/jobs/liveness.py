@@ -36,7 +36,7 @@ _override: contextvars.ContextVar[uuid.UUID | None] = contextvars.ContextVar(
 
 
 def current_instance_id() -> uuid.UUID:
-    """This work's instance id: the context override, else the process's own."""
+    """Return this work's instance id: the context override, else the process's own."""
     return _override.get() or _process_instance_id
 
 
@@ -124,7 +124,7 @@ def live_instance_ids() -> Select[tuple[uuid.UUID]]:
 
 
 def live_worker_exists(db: Session, kind: str) -> bool:
-    """True when a fresh instance serves ``kind``."""
+    """Return True when a fresh instance serves ``kind``."""
     return bool(
         db.scalar(
             select(

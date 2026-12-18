@@ -1,5 +1,7 @@
-"""Layer validation: each chart layer becomes a chart definition, the Python
-mirror of the frontend ``definitionOf`` in ``features/map/layers/chart-query.ts``.
+"""Layer validation: each chart layer becomes a chart definition.
+
+It is the Python mirror of the frontend ``definitionOf`` in
+``features/map/layers/chart-query.ts``.
 
 Chart layer types carry chart params, so the chart schema is the validator. A
 ``network`` layer is drawn in the browser and never rendered here; its params
@@ -31,8 +33,10 @@ NETWORK_TYPE = "network"
 
 
 class NetworkLayerParams(BaseModel):
-    """The mirror of the frontend ``networkParams`` in
-    ``features/map/layers/network/params.ts``, by its camelCase keys."""
+    """Mirror the frontend ``networkParams``, by its camelCase keys.
+
+    See ``features/map/layers/network/params.ts``.
+    """
 
     model_config = ConfigDict(extra="forbid", strict=True)
 
@@ -114,8 +118,11 @@ def _check_network(layer: MapLayer) -> None:
 
 
 def definition_of(layer: MapLayer) -> ChartDefinition:
-    """The chart definition ``layer`` renders; `UnprocessableError` when invalid
-    or when the layer is a network layer, which only the browser draws."""
+    """Return the chart definition ``layer`` renders.
+
+    `UnprocessableError` when invalid or when the layer is a network layer, which
+    only the browser draws.
+    """
     if layer.type == NETWORK_TYPE:
         raise _refuse(layer, "a network layer is drawn in the browser, not rendered")
     spec = LAYER_TYPES.get(layer.type)

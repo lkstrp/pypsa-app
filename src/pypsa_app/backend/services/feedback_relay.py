@@ -45,7 +45,7 @@ def build_body(
     report: FeedbackReport,
     user: User,
 ) -> dict[str, Any]:
-    """The console body: the report plus the server-side context."""
+    """Return the console body: the report plus the server-side context."""
     pseudonymized = settings.feedback_pseudonymized
     salt = settings.infra.telemetry_salt
     user_hash = (

@@ -1,5 +1,6 @@
-"""Sync the configured backends (the backends file and the local sentinel)
-into `ComputeBackendRow`s.
+"""Sync the configured backends into `ComputeBackendRow`s.
+
+The backends are the backends file and the local sentinel.
 """
 
 import logging

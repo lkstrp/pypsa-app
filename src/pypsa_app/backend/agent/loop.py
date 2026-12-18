@@ -54,7 +54,10 @@ HTTP_TOO_MANY_REQUESTS = 429
 
 
 def failure_message(e: Exception) -> str:
-    """The user-facing sentence for a failed turn, built where the cause is known."""
+    """Return the user-facing sentence for a failed turn.
+
+    Built where the cause is known.
+    """
     logger.error("Turn failed", exc_info=e)
     if not isinstance(e, ModelHTTPError):
         return GENERIC_FAILURE
@@ -74,7 +77,7 @@ def failure_message(e: Exception) -> str:
 
 
 def to_history(entries: list[HistoryEntry]) -> list[ModelMessage]:
-    """The model messages a request's history entries replay as."""
+    """Return the model messages a request's history entries replay as."""
     history: list[ModelMessage] = []
     for entry in entries:
         if isinstance(entry, TextEntry):
@@ -93,7 +96,7 @@ def to_history(entries: list[HistoryEntry]) -> list[ModelMessage]:
 
 
 def strip_instructions(messages: list[ModelMessage]) -> list[ModelMessage]:
-    """The messages with every request's `instructions` cleared."""
+    """Return the messages with every request's `instructions` cleared."""
     return [
         dataclasses.replace(message, instructions=None)
         if isinstance(message, ModelRequest)
@@ -103,7 +106,7 @@ def strip_instructions(messages: list[ModelMessage]) -> list[ModelMessage]:
 
 
 def _loaded_skills(turn: TurnInput) -> set[str]:
-    """The turn's skills the tree still carries, warning on each dropped one."""
+    """Return the turn's skills the tree still carries, warning on each dropped one."""
     skills = set()
     for name in turn.skills:
         if name in TREE.skill_names:
@@ -120,7 +123,7 @@ def turn_deps(
     turn: TurnInput,
     exec: CallSurface | None,  # noqa: A002 the runner kwarg, a call surface
 ) -> TurnDeps:
-    """The `TurnDeps` a turn runs with."""
+    """Return the `TurnDeps` a turn runs with."""
     skills = _loaded_skills(turn)
     surface = exec.for_turn() if exec is not None else None
     return TurnDeps(

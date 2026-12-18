@@ -46,7 +46,7 @@ Name = Annotated[str, PathParam(max_length=255)]
 
 @router.get("/pointers/{name}")
 def get_pointer(name: Name, db: Annotated[Session, Depends(get_db)]) -> PointerResponse:
-    """The files a store name points at."""
+    """Return the files a store name points at."""
     return store.lookup_pointer(db, name)
 
 
@@ -155,7 +155,7 @@ def get_current_snapshot(
     db: Annotated[Session, Depends(get_db)],
     caller: Annotated[StoreCaller, Depends(require_run_token_or_session)],  # noqa: ARG001 the gate
 ) -> SnapshotResponse:
-    """The project's current snapshot."""
+    """Return the project's current snapshot."""
     return store.read_snapshot(db, project_id, None)
 
 

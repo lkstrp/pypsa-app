@@ -82,7 +82,7 @@ def request_upload(
 def request_part_urls(
     db: Session, req: UploadParts, run_id: uuid.UUID | None = None
 ) -> UploadPartUrls:
-    """A presigned PUT for each part the bucket does not hold yet.
+    """Return a presigned PUT for each part the bucket does not hold yet.
 
     A run caller gets a pending row for the blob and each part, signed or present.
     """

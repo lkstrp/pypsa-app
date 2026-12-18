@@ -23,7 +23,7 @@ if TYPE_CHECKING:
 
 
 def load_project_for_access(db: Session, project_id: UUID) -> Project | None:
-    """A project by id, with its membership rows loaded for the ladder."""
+    """Return a project by id, with its membership rows loaded for the ladder."""
     return db.scalars(
         select(Project)
         .options(selectinload(Project.members))
@@ -39,7 +39,7 @@ def resolve_access(
     action: str,
     write: bool,
 ) -> Access:
-    """The role ``user`` holds on ``project``, or a refusal.
+    """Return the role ``user`` holds on ``project``, or a refusal.
 
     Raises 404 for a missing project and for one the user holds no role on, so
     the two look alike. An admin who got in only through the admin role is

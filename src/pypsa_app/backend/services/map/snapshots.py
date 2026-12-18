@@ -23,7 +23,10 @@ CALENDAR_HOURS: dict[CalendarStep, int] = {"M": 720, "W": 168, "D": 24}
 
 
 def median_spacing_hours(snapshots: pd.Index) -> float:
-    """The median gap between consecutive snapshots in hours, 1 with fewer than two."""
+    """Return the median gap between consecutive snapshots in hours.
+
+    1 with fewer than two.
+    """
     if len(snapshots) < 2:  # noqa: PLR2004
         return 1.0
     gaps = pd.DatetimeIndex(snapshots).to_series().diff().dropna()
@@ -42,8 +45,9 @@ def offered_steps(snapshots: pd.Index, *, is_datetime: bool) -> list[Step]:
 
 
 def network_map_snapshots(record_path: Path) -> MapSnapshotsResponse:
-    """The record's whole snapshot axis, ascending, as ISO strings on a timestamp axis
-    and the raw index values otherwise.
+    """Return the record's whole snapshot axis, ascending.
+
+    It is ISO strings on a timestamp axis and the raw index values otherwise.
     """
     with open_record(record_path) as reader:
         reader.require_flat()

@@ -108,7 +108,10 @@ class CompareSource:
         )
 
     def title(self, definition: CompareChart) -> str:
-        """The scorecard's "Headline indicators", the lines' curve, else generic."""
+        """Return the title.
+
+        That is the scorecard's "Headline indicators", the lines' curve, else generic.
+        """
         if definition.form == "scorecard":
             return "Headline indicators"
         if definition.form == "lines":
@@ -119,7 +122,7 @@ class CompareSource:
         return default_title(definition)
 
     def lint(self, definition: CompareChart, payload: ChartPayload) -> ChartLint:
-        """The table's counts, with the members, reference and refused forms."""
+        """Return the table's counts, with the members, reference and refused forms."""
         refused = ", ".join(
             f"{form} ({why})" for form, why in compare_refusals(definition).items()
         )
@@ -140,14 +143,17 @@ def _reference(definition: CompareChart, network_ids: Sequence[str]) -> str:
 
 
 def _unit(members: Sequence[Member], measured: Sequence[Measured]) -> str | None:
-    """The one unit the members that were measured state, 422 when they differ."""
+    """Return the one unit the members that were measured state.
+
+    422 when they differ.
+    """
     units = {m.id: x.unit for m, x in zip(members, measured, strict=True) if x.ran}
     require_same_unit(units, {m.id: m.record for m in members})
     return next(iter(units.values()), None)
 
 
 def _notes(measured: Sequence[Measured]) -> list[str]:
-    """What each member says of itself, then the engine's notes once."""
+    """Return what each member says of itself, then the engine's notes once."""
     own = (n for x in measured for n in x.notes)
     engine = (n for x in measured for n in x.engine_notes)
     return list(dict.fromkeys([*own, *engine]))
@@ -302,7 +308,7 @@ def _bridge(changes: pd.DataFrame, notes: list[str]) -> None:
 def _group_rank(
     frame: pd.DataFrame, group: str | None, key: str, *, by_sector: bool
 ) -> dict[str, int]:
-    """Groups in `SECTORS` order for sectors, else by peak value, `Other` last."""
+    """Group in `SECTORS` order for sectors, else by peak value, `Other` last."""
     if group is None or frame.empty:
         return {}
     names = list(dict.fromkeys(frame[group]))
@@ -364,7 +370,7 @@ def _dots_rank(
     relative: str,
     ids: Sequence[str],
 ) -> dict[str, int]:
-    """Groups by the reference's value, or the first drawn member's change."""
+    """Group by the reference's value, or the first drawn member's change."""
     names = list(dict.fromkeys(frame[group]))
     if relative in CHANGE_MODES:
         first = next(m for m in ids if m != reference)

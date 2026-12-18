@@ -41,8 +41,10 @@ STOP_TIMEOUT = 30.0
 
 
 def guest_env() -> dict[str, str]:
-    """The whole guest environment for a pixi-backed VM, nothing inherited from the
-    host."""
+    """Return the whole guest environment for a pixi-backed VM.
+
+    Nothing is inherited from the host.
+    """
     return {
         "HOME": GUEST_HOME,
         "PATH": "/usr/local/bin:/usr/bin:/bin",
@@ -52,7 +54,10 @@ def guest_env() -> dict[str, str]:
 
 
 def tool_env() -> dict[str, str]:
-    """The tool-call VM's whole guest environment, `TOOLS_BIN` ahead of the PATH."""
+    """Return the tool-call VM's whole guest environment.
+
+    It has `TOOLS_BIN` ahead of the PATH.
+    """
     return {
         "HOME": "/tmp",  # noqa: S108 guest-side path, not a host tempfile
         "LANG": "C.UTF-8",
@@ -65,7 +70,10 @@ def tool_env() -> dict[str, str]:
 def workdir_mount(
     host_path: str, quota_mib: int, *, readonly: bool = False
 ) -> MountConfig:
-    """A bind of `host_path` onto itself in the guest, read-write unless `readonly`."""
+    """Return a bind of `host_path` onto itself in the guest.
+
+    Read-write unless `readonly`.
+    """
     return MountConfig(
         kind=MountKind.BIND,
         bind=os.path.realpath(host_path),
@@ -76,8 +84,10 @@ def workdir_mount(
 
 
 def app_dir_shadow_mount(shadow_dir: Path) -> MountConfig:
-    """A read-write, non-executable bind of a scratch dir over the app-owned state
-    directory."""
+    """Return a read-write, non-executable bind of a scratch dir over the app state.
+
+    The state is the app-owned state directory.
+    """
     return MountConfig(
         kind=MountKind.BIND,
         bind=os.path.realpath(shadow_dir),
@@ -90,7 +100,10 @@ def app_dir_shadow_mount(shadow_dir: Path) -> MountConfig:
 
 
 def readonly_mount(host_path: str) -> MountConfig:
-    """A read-only, non-executable bind of `host_path` onto itself in the guest."""
+    """Return a read-only, non-executable bind of `host_path` onto itself.
+
+    The bind is in the guest.
+    """
     return MountConfig(
         kind=MountKind.BIND,
         bind=os.path.realpath(host_path),
@@ -105,11 +118,10 @@ def readonly_mount(host_path: str) -> MountConfig:
 def cache_mount(
     host_path: str, quota_mib: int, *, readonly: bool = False
 ) -> MountConfig:
-    """A quota'd bind of a shared cache directory onto itself, `readonly` for a cache
-    this VM only reads.
+    """Return a quota'd bind of a shared cache directory onto itself.
 
-    Creates `host_path` if missing, since microsandbox refuses a bind whose source does
-    not exist.
+    It is `readonly` for a cache this VM only reads. Creates `host_path` if missing,
+    since microsandbox refuses a bind whose source does not exist.
     """
     Path(host_path).mkdir(parents=True, exist_ok=True)
     return MountConfig(
@@ -122,7 +134,7 @@ def cache_mount(
 
 
 def env_store_mounts(envs_dir: str, quota_mib: int) -> dict[str, MountConfig]:
-    """The shared env store bound read-only, with exec for the envs' binaries."""
+    """Return the shared env store bound read-only, with exec for the envs' binaries."""
     return {envs_dir: cache_mount(envs_dir, quota_mib, readonly=True)}
 
 
@@ -134,8 +146,10 @@ def isolated_workdir_mounts(
     *,
     readonly: bool = False,
 ) -> dict[str, MountConfig]:
-    """The workdir with `.pypsa-app` shadowed and `.git` read-only, so the guest cannot
-    plant a git hook."""
+    """Return the workdir with `.pypsa-app` shadowed and `.git` read-only.
+
+    The guest then cannot plant a git hook.
+    """
     return {
         workdir: workdir_mount(workdir, quota_mib, readonly=readonly),
         f"{workdir}/{APP_DIR}": app_dir_shadow_mount(shadow_dir),
@@ -146,7 +160,7 @@ def isolated_workdir_mounts(
 def download_cache_mounts(
     download_cache_dir: str | None, quota_mib: int
 ) -> dict[str, MountConfig]:
-    """The shared download cache mount, empty when the cache is unset."""
+    """Return the shared download cache mount, empty when the cache is unset."""
     if download_cache_dir is None:
         return {}
     return {
@@ -159,8 +173,10 @@ _CONTROL_DIR_QUOTA_MIB = 4096
 
 
 def run_env(settings: VmSettings) -> dict[str, str]:
-    """The run VM's whole guest environment, `settings.run_env` under the guest's own
-    keys."""
+    """Return the run VM's whole guest environment.
+
+    It is `settings.run_env` under the guest's own keys.
+    """
     return {**settings.run_env, **guest_env()}
 
 
@@ -180,7 +196,7 @@ def run_volumes(
     site_tier: str | None,
     shadow_root: Path,
 ) -> dict[str, MountConfig]:
-    """The run VM's mount table, guest path to host bind."""
+    """Return the run VM's mount table, guest path to host bind."""
     ctl_dir = str(control.control_dir(workdir, job_id))
     volumes = isolated_workdir_mounts(
         workdir,
@@ -218,13 +234,13 @@ def tool_volumes(
     policy: MountPolicy = MountPolicy(),
     views: dict[Path, Path] | None = None,
 ) -> dict[str, MountConfig]:
-    """The tool-call VM's mount table for one call, creating the scratch dirs it binds.
+    """Return the tool-call VM's mount table for one call.
 
-    `.git` is mounted read-only so the model cannot plant a hook the api
-    process would run, and a workdir with no checkout yet gets an empty
-    read-only shadow so the guest cannot pre-plant one for a later clone. A
-    read-only workdir has its `.pypsa-app` and `.git` mountpoints created
-    host-side, since the guest cannot create them.
+    It creates the scratch dirs it binds. `.git` is mounted read-only so the model
+    cannot plant a hook the api process would run, and a workdir with no checkout
+    yet gets an empty read-only shadow so the guest cannot pre-plant one for a
+    later clone. A read-only workdir has its `.pypsa-app` and `.git` mountpoints
+    created host-side, since the guest cannot create them.
     """
     quota = settings.workdir_quota_mib
     app_dir_shadow = make_app_dir_shadow(shadow_root)
@@ -269,8 +285,9 @@ def dryrun_volumes(
     settings: VmSettings,
     policy: MountPolicy = MountPolicy(),
 ) -> dict[str, MountConfig]:
-    """The dry-run VM's mount table, `tool_volumes` plus the download cache and the
-    store's objects.
+    """Return the dry-run VM's mount table.
+
+    It is `tool_volumes` plus the download cache and the store's objects.
 
     The objects are bound read-only, since a dry-run that could not see them
     would dangle on the symlinks the run VM leaves in the workdir.
@@ -291,7 +308,10 @@ def dryrun_volumes(
 def install_volumes(
     *, pixi: PixiLayout, settings: VmSettings
 ) -> dict[str, MountConfig]:
-    """The install VM's mount table, the pixi root read-write and nothing else."""
+    """Return the install VM's mount table.
+
+    It has the pixi root read-write and nothing else.
+    """
     return {pixi.root: cache_mount(pixi.root, settings.cache_quota_mib)}
 
 
@@ -305,7 +325,10 @@ def call_volumes(
     policy: MountPolicy,
     views: dict[Path, Path] | None = None,
 ) -> dict[str, MountConfig]:
-    """The mount table of the call seam's job class, `views` only for a tool call."""
+    """Return the mount table of the call seam's job class.
+
+    It includes `views` only for a tool call.
+    """
     if job == "install":
         return install_volumes(pixi=pixi, settings=settings)
     if job == "dryrun":

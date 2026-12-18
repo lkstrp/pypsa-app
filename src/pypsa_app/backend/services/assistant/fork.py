@@ -58,7 +58,7 @@ class ForkResult:
 async def fork_response(
     log: SessionLog, db: Session, user: User, result: ForkResult
 ) -> AgentSessionForkResponse:
-    """The branch in full, its project, and the queued reply if any."""
+    """Return the branch in full, its project, and the queued reply if any."""
     return AgentSessionForkResponse(
         session=await session_view(log, db, result.session),
         project=owner_project_response(result.project, user),
@@ -81,8 +81,11 @@ def _find_target(session: AgentSession, message_id: uuid.UUID) -> AgentMessage:
 
 
 def _thread_to(session: AgentSession, target: AgentMessage) -> list[AgentMessage]:
-    """The rows the branch keeps: each earlier prompt with its active reply, then
-    the target (an assistant target's prompt first)."""
+    """Return the rows the branch keeps.
+
+    Each earlier prompt comes with its active reply, then the target (an assistant
+    target's prompt first).
+    """
     replies = {m.prompt_id: m for m in session.messages if m.active and m.prompt_id}
     prompt_id = target.prompt_id if target.role == "assistant" else target.id
     kept: list[AgentMessage] = []

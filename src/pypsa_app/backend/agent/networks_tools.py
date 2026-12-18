@@ -24,7 +24,7 @@ toolset: FunctionToolset[TurnDeps] = FunctionToolset(id="networks")
 
 
 def available(deps: TurnDeps) -> bool:
-    """The network listing shows on every turn."""
+    """Show the network listing on every turn."""
     del deps
     return True
 

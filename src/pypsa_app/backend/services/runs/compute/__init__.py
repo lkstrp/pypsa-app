@@ -167,7 +167,7 @@ def require_valid_job_id(job_id: str) -> None:
 
 
 def retrieved_roots(workdir: str) -> tuple[str, ...]:
-    """The root-anchored dirs the cluster owns, from the project's model profile.
+    """Return the root-anchored dirs the cluster owns, from the project's model profile.
 
     The workdir's identity stamp names the project. Needs no git listing, so the
     pull works whatever the hub's git state.
@@ -182,7 +182,7 @@ def retrieved_roots(workdir: str) -> tuple[str, ...]:
 
 
 def current_rows(workdir: str) -> bytes | None:
-    """The workdir's project's current snapshot as the store API's JSON.
+    """Return the workdir's project's current snapshot as the store API's JSON.
 
     None while the project has no version.
     """
@@ -198,7 +198,7 @@ def current_rows(workdir: str) -> bytes | None:
 
 
 def slurm_transport(spec: SlurmSshBackendSpec) -> SlurmSshTransport:
-    """A `SlurmSshTransport` over a fresh `SshSession` for `spec`.
+    """Return a `SlurmSshTransport` over a fresh `SshSession` for `spec`.
 
     Sockets sit under `ssh_control_root()`, as a shared `/data` can refuse `link()`.
     A refused control root is an `UnavailableError`.

@@ -80,7 +80,7 @@ class BackendKind(ABC):
 
     @abstractmethod
     def build(self, row: ComputeBackendRow, spec: Any) -> ComputeBackend:
-        """The `ComputeBackend` for `row`, configured by `spec`."""
+        """Return the `ComputeBackend` for `row`, configured by `spec`."""
 
     def meter(self, row: ComputeBackendRow) -> MeterSpec:
         """How a run on `row` is metered. The default bills exec time."""
@@ -103,9 +103,9 @@ class BackendKind(ABC):
         return None
 
     def builtin_spec(self) -> BackendSpec | None:
-        """The sentinel spec of a kind outside the backends file, None when off."""
+        """Return the sentinel spec of a non-file kind, None when off."""
         return None
 
     def classify_failure(self, log: str, exit_info: Any) -> KindCause:
-        """The kind's reading of a failed run's log. No-op."""
+        """Return the kind's reading of a failed run's log. No-op."""
         return KindCause()

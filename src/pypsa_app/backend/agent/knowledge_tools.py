@@ -1,5 +1,6 @@
-"""Retrieval tools over the assistant's knowledge base, one card per call,
-and the card index that closes the stable instruction prefix.
+"""Retrieval tools over the assistant's knowledge base, one card per call.
+
+They come with the card index that closes the stable instruction prefix.
 
 Each tool reads the turn's bound `Knowledge` handle. A handle without a model
 is general-only: every card is listed and uncovered. The card tools return the
@@ -58,7 +59,7 @@ _SENTENCE_END = re.compile(r"(?<=[.!?])\s+(?=[A-Z0-9(])")
 
 
 def available(deps: TurnDeps) -> bool:
-    """The retrieval tools show once the turn has a knowledge handle.
+    """Show the retrieval tools once the turn has a knowledge handle.
 
     A project without a model carries the general-only handle, so this holds.
     """
@@ -69,7 +70,10 @@ instructions = family.instructions(toolset, available)
 
 
 def _trigger(text: str, cap: int = 160) -> str:
-    """The first sentence of `text`, cut at a word boundary past `cap` characters."""
+    """Return the first sentence of `text`.
+
+    It is cut at a word boundary past `cap` characters.
+    """
     sentence = _SENTENCE_END.split(" ".join(text.split()), maxsplit=1)[0]
     if len(sentence) <= cap:
         return sentence
@@ -80,7 +84,7 @@ def _trigger(text: str, cap: int = 160) -> str:
 
 
 def _what(method: Method) -> str:
-    """What a method does: the model's `What`, else the general concept."""
+    """Return what a method does: the model's `What`, else the general concept."""
     return method.prose.get("What") or method.concept or ""
 
 
@@ -131,7 +135,7 @@ def card_index(knowledge: Knowledge) -> str:
 
 
 def index_instructions(ctx: RunContext[TurnDeps]) -> str | None:
-    """The card index, built once per turn since every model request asks again.
+    """Return the card index, built once per turn since every model request asks again.
 
     A card that fails to parse drops the index with a warning; the tools still
     surface the error when the model opens that card.
@@ -149,14 +153,20 @@ def index_instructions(ctx: RunContext[TurnDeps]) -> str | None:
 
 
 def _handle(deps: TurnDeps) -> Knowledge:
-    """The turn's handle, which the gate guarantees whenever a tool is offered."""
+    """Return the turn's handle.
+
+    The gate guarantees it whenever a tool is offered.
+    """
     knowledge = deps.knowledge
     assert knowledge is not None  # noqa: S101 - the toolset hides without a handle
     return knowledge
 
 
 def _need_model(deps: TurnDeps, what: str) -> Knowledge:
-    """The handle, or a tool error when the turn has no model: `what` is per model."""
+    """Return the handle, or a tool error when the turn has no model.
+
+    `what` is per model.
+    """
     knowledge = _handle(deps)
     if knowledge.model is None:
         msg = f"No model is bound, so there are no {what}. Say so to the user."
@@ -185,7 +195,10 @@ async def list_topics(ctx: RunContext[TurnDeps]) -> list[dict[str, str | bool]]:
 
 
 def _uncovered(knowledge: Knowledge, text: str) -> dict[str, Any]:
-    """The concept of a card the bound model has no section for, with the note."""
+    """Return the concept of a card the bound model has no section for.
+
+    It comes with the note.
+    """
     if knowledge.model is None:
         note = (
             "No model is bound, so this card has no model section; answer from "
@@ -203,7 +216,7 @@ TYPICAL = "typical"
 
 
 def _deliverable(item: Deliverable) -> dict[str, Any] | None:
-    """A deliverable as the chart or table the assistant produces from it.
+    """Return a deliverable as the chart or table the assistant produces from it.
 
     A preset figure carries the preset's definition, a file figure a ready
     table chart `definition`, a table its `file` and `columns`. A figure whose
@@ -241,7 +254,7 @@ def _deliverable(item: Deliverable) -> dict[str, Any] | None:
 
 
 def ask_draft(item: UserInput) -> QuestionDraft:
-    """A topic's user input as the question card that asks it.
+    """Return a topic's user input as the question card that asks it.
 
     The source joins the hint. A number's default is the preset the card opens
     with: its one preset, tagged typical, or among several the one equal to it,
@@ -291,7 +304,7 @@ _TOP_KEY = re.compile(r"^([A-Za-z_][\w-]*):")
 
 
 def _card_text(text: str) -> str:
-    """A general topic card without the frontmatter blocks returned as data."""
+    """Return a general topic card without the frontmatter blocks returned as data."""
     lines = text.splitlines(keepends=True)
     if not lines or lines[0].strip() != "---":
         return text
@@ -320,7 +333,7 @@ def _no_section(knowledge: Knowledge) -> str:
 
 
 async def get_topic_card_impl(deps: TurnDeps, topic_id: str) -> dict[str, Any]:
-    """The body of `get_topic_card`."""
+    """Return the body of `get_topic_card`."""
     knowledge = _handle(deps)
     with family.model_facing():
         topic, section = knowledge.topic(topic_id, strict=False)
@@ -362,7 +375,7 @@ async def get_topic_card(ctx: RunContext[TurnDeps], topic_id: str) -> dict[str, 
 
 
 async def get_topic_approach_impl(deps: TurnDeps, topic_id: str) -> dict[str, Any]:
-    """The body of `get_topic_approach`, shared with the bundle reviewer."""
+    """Return the body of `get_topic_approach`, shared with the bundle reviewer."""
     knowledge = _handle(deps)
     with family.model_facing():
         topic, section = knowledge.topic(topic_id, strict=False)
@@ -537,7 +550,7 @@ async def list_carriers(
 async def get_carrier_impl(
     deps: TurnDeps, carrier_id: str, book: CarrierBook | None = None
 ) -> dict[str, Any]:
-    """The body of `get_carrier`, shared with the bundle reviewer."""
+    """Return the body of `get_carrier`, shared with the bundle reviewer."""
     knowledge = _handle(deps)
     with family.model_facing():
         carrier, section = knowledge.carrier(carrier_id, book, strict=False)
@@ -568,7 +581,7 @@ async def get_carrier(
 
 
 async def get_method_impl(deps: TurnDeps, method_id: str) -> dict[str, Any]:
-    """The body of `get_method`, shared with the bundle reviewer."""
+    """Return the body of `get_method`, shared with the bundle reviewer."""
     knowledge = _handle(deps)
     with family.model_facing():
         method, section = knowledge.method(method_id, strict=False)

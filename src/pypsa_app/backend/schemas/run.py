@@ -1,4 +1,4 @@
-"""Run response schemas"""
+"""Run response schemas."""
 
 import uuid
 from datetime import datetime

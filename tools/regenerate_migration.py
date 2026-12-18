@@ -59,7 +59,7 @@ def _revision_files(versions_dir: Path) -> list[Path]:
 
 
 def _next_revision_id(existing: list[Path]) -> str:
-    """The next four-digit id: one past the highest current revision, or 0001."""
+    """Return the next four-digit id: one past the highest current revision, or 0001."""
     highest = 0
     for path in existing:
         match = _REVISION_RE.search(path.read_text())

@@ -74,7 +74,7 @@ def _cache_read(attributes: dict[str, Any]) -> int:
 def _span_stats(
     store: SpanStore, session_id: str
 ) -> tuple[int, int, int, TokenTotals, datetime | None]:
-    """Turns, input, output, chat-span cache totals and last span time of a session.
+    """Return turns, input, output, chat-span cache totals and last span time.
 
     Input and output tokens are summed over every span of every turn's trace
     (the plotter's chat spans included), not just the `turn` row itself. The
@@ -102,7 +102,7 @@ def _span_stats(
 
 
 def _latest_hashes(store: SpanStore, session_id: str) -> tuple[str | None, str | None]:
-    """The owner and project hashes of the session's latest turn span."""
+    """Return the owner and project hashes of the session's latest turn span."""
     turn_rows = store.turn_spans(session_id)
     if not turn_rows:
         return None, None
@@ -116,7 +116,7 @@ def _latest_hashes(store: SpanStore, session_id: str) -> tuple[str | None, str |
 
 
 async def _app_sessions(client: AppClient) -> dict[str, dict[str, Any]]:
-    """The app's sessions keyed by id, or empty when the app can't be reached.
+    """Return the app's sessions keyed by id, or empty when it is unreachable.
 
     The admin list is used when the account may read it, else the account's
     own.
@@ -152,7 +152,7 @@ async def list_sessions(
     batch: str | None = None,
     status: str | None = None,
 ) -> list[SessionRow]:
-    """The union of the store's and the app's sessions, one row each.
+    """Return the union of the store's and the app's sessions, one row each.
 
     App fields apply when the app knows the session (`known_to_app`
     accordingly); `turns`, token totals and `last_span_at` come from the
@@ -219,8 +219,10 @@ async def get_session(
     batches: BatchStore,
     session_id: str,
 ) -> SessionRow | None:
-    """One `SessionRow` for `session_id`, or `None` when neither the store's
-    spans nor the app know it."""
+    """Return one `SessionRow` for `session_id`.
+
+    Returns `None` when neither the store's spans nor the app know it.
+    """
     for row in await list_sessions(store, client, batches):
         if row.id == session_id:
             return row

@@ -26,17 +26,17 @@ kinds: Holder[Mapping[str, BackendKind]] = Holder(
 
 
 def kind_for(name: str) -> BackendKind | None:
-    """The kind registered as `name`, None when there is none."""
+    """Return the kind registered as `name`, None when there is none."""
     return kinds.current().get(name)
 
 
 def file_kinds() -> list[BackendKind]:
-    """The registered kinds a backends-file entry can name."""
+    """Return the registered kinds a backends-file entry can name."""
     return [kind for kind in kinds.current().values() if kind.caps.file_configured]
 
 
 def require_kind(name: str) -> BackendKind:
-    """The kind registered as `name`, `UnavailableError` when there is none."""
+    """Return the kind registered as `name`, `UnavailableError` when there is none."""
     kind = kind_for(name)
     if kind is None:
         msg = f"backend kind {name!r} is not registered"

@@ -60,7 +60,7 @@ class Graph:
         return self.node(node_id).spawn
 
     def prose(self, node_id: str) -> str | None:
-        """The node's markdown, None for a job node."""
+        """Return the node's markdown, None for a job node."""
         self.node(node_id)
         return self._prose.get(node_id)
 
@@ -170,7 +170,7 @@ def collect(folder: Path) -> Collected:
 
 
 def load_graph(folder: Path) -> Graph:
-    """The graph in `folder`, or a `GraphError` naming every broken rule."""
+    """Return the graph in `folder`, or a `GraphError` naming every broken rule."""
     collected = collect(folder)
     violations = run_checks(collected)
     if violations:

@@ -374,8 +374,11 @@ class Persona(BaseModel):
 
     @property
     def has_agenda(self) -> bool:
-        """True for an opinionated user: one with a deliverable, a stance or
-        pushes (the sim gets the assertive rules then)."""
+        """Return True for an opinionated user.
+
+        That is one with a deliverable, a stance or pushes (the sim gets the
+        assertive rules then).
+        """
         return bool(self.deliverable or self.stance or self.pushes)
 
     @property
@@ -488,18 +491,23 @@ SEED_TILE: dict[Kind, str | None] = {
 
 
 def seed_tile(persona: Persona) -> str | None:
-    """The landing tile whose seed sentence a seeded persona's opener quotes:
-    a study's topic, the playground for a concept, the import tile for a
-    network, none for an app persona."""
+    """Return the landing tile whose seed sentence a seeded persona's opener quotes.
+
+    That is a study's topic, the playground for a concept, the import tile for a
+    network, none for an app persona.
+    """
     if persona.kind == "study":
         return persona.topic
     return SEED_TILE[persona.kind]
 
 
 def seed_opener(persona: Persona, seeds: Mapping[str, str]) -> Persona:
-    """The persona with its opener prefixed by its tile's seed sentence when
-    `seeded` (`seeds` maps tile id to sentence, read from the frontend's
-    registry); unchanged otherwise, or when the tile has no sentence."""
+    """Return the persona with its opener prefixed by its tile's seed sentence.
+
+    The prefix applies when `seeded` (`seeds` maps tile id to sentence, read from
+    the frontend's registry); the persona is unchanged otherwise, or when the
+    tile has no sentence.
+    """
     tile = seed_tile(persona) if persona.seeded else None
     sentence = seeds.get(tile, "") if tile else ""
     if not sentence:
@@ -543,9 +551,10 @@ def pick(
     kinds: list[str] | None = None,
     tiers: list[str] | None = None,
 ) -> list[Persona]:
-    """Filter by kind, tier, then by key, topic or name, then cap at n -
-    keeping the pool's file order. An unknown kind, tier or `only` entry
-    raises."""
+    """Filter by kind, tier, then by key, topic or name, then cap at n.
+
+    The pool's file order is kept. An unknown kind, tier or `only` entry raises.
+    """
     selected = personas
     if tiers:
         for tier in tiers:

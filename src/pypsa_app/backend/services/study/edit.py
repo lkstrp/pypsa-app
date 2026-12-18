@@ -36,7 +36,7 @@ if TYPE_CHECKING:
 
 
 def _result(db: Session, study: Study, profile: WorkflowProfile | None) -> SpecsResult:
-    """The study's specs and their verdict at the stage the write left it in."""
+    """Return the study's specs and their verdict at the stage the write left it in."""
     specs = study.specs or {}
     stage = study_stage(db, study, profile)
     return SpecsResult(

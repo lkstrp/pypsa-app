@@ -98,7 +98,7 @@ def _netcdf(local: Path, shown: str) -> NetcdfDescription:
 
 
 def _raster_values(src: rasterio.DatasetReader) -> tuple[list[RasterValue], bool]:
-    """The most frequent values of band 1 from a read of about 1M pixels."""
+    """Return the most frequent values of band 1 from a read of about 1M pixels."""
     scale = max(1.0, (src.width * src.height / RASTER_SAMPLE_PIXELS) ** 0.5)
     shape = (max(1, int(src.height / scale)), max(1, int(src.width / scale)))
     band = src.read(1, out_shape=shape, masked=True, resampling=Resampling.nearest)
@@ -160,7 +160,7 @@ def _csv(local: Path, shown: str) -> CsvDescription:
 def describe_path(
     local: Path, suffix: str | None = None, name: str | None = None
 ) -> FileDescription:
-    """The description of the file at `local`, its kind following the suffix.
+    """Return the description of the file at `local`, its kind following the suffix.
 
     `name` is the workdir path a failure names, `local`'s name by default.
     """
@@ -178,7 +178,7 @@ def describe_path(
 
 
 async def describe_input(db: Session, project: Project, path: str) -> FileDescription:
-    """The kind, structure and extent of the project file at `path`.
+    """Return the kind, structure and extent of the project file at `path`.
 
     The kind follows the suffix. Raises the door's `FileStateError` for a file the
     hub cannot serve.

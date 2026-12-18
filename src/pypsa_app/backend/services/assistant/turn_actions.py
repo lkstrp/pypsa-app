@@ -88,7 +88,7 @@ class NoReportTargetError(UnprocessableError):
 def target_report(
     db: Session, access: Access, slug: str | None, focused: uuid.UUID | None
 ) -> Report:
-    """The report a tool call addresses: the named slug, else the focused report.
+    """Return the report a tool call addresses: the named slug, else the focused report.
 
     A focused report that is gone from the project counts as none focused.
     """
@@ -105,7 +105,7 @@ _ATX_HEADING = re.compile(r"^ {0,3}#{1,6}[ \t]+(.*?)(?:[ \t]+#+)?[ \t]*$")
 
 
 def _first_heading(markdown: str) -> str | None:
-    """The text of the first ATX heading of any level outside a code fence."""
+    """Return the text of the first ATX heading of any level outside a code fence."""
     fence = False
     for line in markdown.splitlines():
         if line.lstrip().startswith(("```", "~~~")):
@@ -116,7 +116,7 @@ def _first_heading(markdown: str) -> str | None:
 
 
 def list_reports_action(db: Session, access: Access) -> AgentReportList:
-    """The project's reports, newest first, each with its first heading."""
+    """Return the project's reports, newest first, each with its first heading."""
     return AgentReportList(
         reports=[
             AgentReportListItem(
@@ -139,8 +139,10 @@ def create_report_action(db: Session, access: Access, name: str) -> AgentReportS
 def read_report_action(
     db: Session, access: Access, slug: str | None, focused: uuid.UUID | None
 ) -> AgentReportResponse:
-    """The addressed report, markdown plus the ``updated_at`` token a save must
-    echo back. Project visibility is all it needs.
+    """Return the addressed report.
+
+    It is the markdown plus the ``updated_at`` token a save must echo back. Project
+    visibility is all it needs.
     """
     report = target_report(db, access, slug, focused)
     return AgentReportResponse.from_report(document.report_response(report, access))
@@ -199,8 +201,10 @@ async def start_session_run(
     snakemake_args: list[str] | None,
     backend: str | None,
 ) -> AgentRunCreatedResponse:
-    """Dispatch a run in the session's project workdir, in place for a registered
-    project, and arm the session's monitor over it.
+    """Dispatch a run in the session's project workdir.
+
+    The run is in place for a registered project, and the session's monitor is armed
+    over it.
     """
     require(access, ProjectRole.EDITOR)
     _check_text("configfile", configfile, shortest=1, longest=CONFIGFILE_MAX)
@@ -350,8 +354,9 @@ def arm_session_monitor(
     subject_id: uuid.UUID,
     timeout: int | None,
 ) -> MonitorResponse:
-    """Arm a watch over a project run the session did not start, or a task the
-    caller queued in an earlier turn. ``timeout`` is in seconds.
+    """Arm a watch over a project run the session did not start.
+
+    A task the caller queued in an earlier turn works too. ``timeout`` is in seconds.
     """
     require(access, ProjectRole.EDITOR)
     if timeout is not None and not 1 <= timeout <= MONITOR_TIMEOUT_MAX:
@@ -368,7 +373,7 @@ def arm_session_monitor(
 
 
 def session_live_run(db: Session, session: AgentSession) -> AgentLiveRunResponse:
-    """The run blocking workdir writes on the session's project, if any."""
+    """Return the run blocking workdir writes on the session's project, if any."""
     run = live_run(db, session.project)
     if run is None:
         return AgentLiveRunResponse(

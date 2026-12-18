@@ -158,7 +158,7 @@ def _cmp_key(r: _Row) -> tuple[object, ...]:
 
 
 def _content(r: _Row | None) -> _ContentKey | None:
-    """What a row holds, without its mtime."""
+    """Return what a row holds, without its mtime."""
     if r is None:
         return None
     if isinstance(r, SnapshotFile):
@@ -300,8 +300,9 @@ def lock_project(db: Session, project_id: uuid.UUID) -> Project:
 def publish_snapshot(
     db: Session, tier: BlobTier, project_id: uuid.UUID, body: SnapshotPublish
 ) -> SnapshotPublished:
-    """Record ``body`` as the project's next snapshot, first writer wins, a replay
-    answers ``written=False``.
+    """Record ``body`` as the project's next snapshot.
+
+    First writer wins, a replay answers ``written=False``.
 
     ``body.run_id`` only attributes the snapshot: an exact-version publish never
     flags a run published, only a proposal its deliverer commits does.
@@ -362,9 +363,11 @@ def _write_snapshot(  # noqa: PLR0913 one writer for both commit paths
     site_held: Mapping[str, int] = {},
     conflicts: list[str] | None = None,
 ) -> None:
-    """Insert ``version`` with ``files`` and ``entries``, point the project at it,
-    flag ``delivery`` published and write the index. An ``IntegrityError`` means
-    the version was taken."""
+    """Insert ``version`` with ``files`` and ``entries``.
+
+    Point the project at it, flag ``delivery`` published and write the index. An
+    ``IntegrityError`` means the version was taken.
+    """
     _check_blobs(db, tier, files, git.bundle_hash, site_held)
     snapshot = StoreSnapshot(
         project_id=project.id,
@@ -428,8 +431,10 @@ def _mark_published(
     run_id: uuid.UUID | None,
     conflicts: list[str],
 ) -> None:
-    """Flag ``run_id`` published and keep its ``conflicts``, only when it belongs
-    to ``project_id``."""
+    """Flag ``run_id`` published and keep its ``conflicts``.
+
+    Only when it belongs to ``project_id``.
+    """
     if run_id is None:
         return
     db.execute(
@@ -500,8 +505,10 @@ def _hold(
     base: dict[str, _Row],
     held: list[str],
 ) -> tuple[dict[str, _Row], dict[str, _Row]]:
-    """`proposal` with the base's rows at and under each held path in place of its
-    own, so the merge reads those paths as unchanged by the run, and those rows.
+    """Return `proposal` with the base's rows at and under each held path.
+
+    The rows stand in place of its own, so the merge reads those paths as unchanged by
+    the run, and those rows.
 
     A proposed file or link above a held row yields to it, as the held subtree is
     the hub's, and the composed tree is checked again.
@@ -529,8 +536,10 @@ def _hold(
 
 
 def _kept_blobs(rows: dict[str, _Row], earlier: dict[str, _Row]) -> dict[str, int]:
-    """The blobs of the `earlier` rows that `rows` keeps at their path: an earlier
-    snapshot committed them, so their blobs were checked then."""
+    """Return the blobs of the `earlier` rows that `rows` keeps at their path.
+
+    An earlier snapshot committed them, so their blobs were checked then.
+    """
     return {
         f.hash: f.size
         for path, f in rows.items()
@@ -648,8 +657,7 @@ def _write_merged(  # noqa: PLR0913 one writer for both commit paths
     site_held: Mapping[str, int] = {},
     conflicts: list[str],
 ) -> int:
-    """Insert the next version with ``rows``, flag ``delivery`` and write the
-    index."""
+    """Insert the next version with ``rows``, flag ``delivery`` and write the index."""
     version = (project.snapshot_version or 0) + 1
     _write_snapshot(
         db,
@@ -671,8 +679,10 @@ def _write_merged(  # noqa: PLR0913 one writer for both commit paths
 def _check_run_may_propose(
     db: Session, run_id: uuid.UUID, project_id: uuid.UUID
 ) -> None:
-    """Refuse a run of another project, and one that is neither live nor waiting
-    on its proposal."""
+    """Refuse a run of another project.
+
+    Also refuse one that is neither live nor waiting on its proposal.
+    """
     run = db.get(Run, run_id)
     if run is None or not (
         run.status in (RunStatus.QUEUED, RunStatus.RUNNING) or run.published is False
@@ -705,8 +715,9 @@ def _replay(
     current_version: int,
     delivery: uuid.UUID | None,
 ) -> SnapshotPublished | None:
-    """Answer a proposal the run already settled: by its version, or, when it
-    wrote none, by the conflicts kept on the run row.
+    """Answer a proposal the run already settled.
+
+    Answer by its version, or, when it wrote none, by the conflicts kept on the run row.
 
     A replay that wrote none answers ``merged`` when the hub moved past its base:
     the original answer while the hub stands still, and a merge once it has moved,
@@ -780,8 +791,9 @@ def commit_proposal(
     acknowledge: bool,
     site_held: Mapping[str, int] = {},
 ) -> SnapshotPublished:
-    """Merge a site's proposal into the project's current snapshot by path
-    ownership and commit the result as the next version.
+    """Merge a site's proposal into the project's current snapshot by path ownership.
+
+    Commit the result as the next version.
 
     A replay of a run id that already has a version, and a merge that changes
     nothing, answer ``written=False``. ``body.run_id`` attributes the snapshot,
@@ -898,7 +910,7 @@ def commit_proposal(
 def read_snapshot(
     db: Session, project_id: uuid.UUID, version: int | None
 ) -> SnapshotResponse:
-    """A snapshot with its files, the current one when ``version`` is None."""
+    """Return a snapshot with its files, the current one when ``version`` is None."""
     if version is None:
         version = db.scalar(
             select(Project.snapshot_version).where(Project.id == project_id)
@@ -931,7 +943,7 @@ def snapshot_by_version(
 
 
 def run_snapshot(db: Session, run: Run) -> StoreSnapshot | None:
-    """The newest snapshot the run produced, None when it has none."""
+    """Return the newest snapshot the run produced, None when it has none."""
     return db.scalar(
         select(StoreSnapshot)
         .where(StoreSnapshot.run_id == run.id)
@@ -956,7 +968,7 @@ def snapshot_file(
 def snapshot_files_under(
     db: Session, snapshot_id: uuid.UUID, prefix: str
 ) -> list[StorePointer]:
-    """The file rows of a snapshot beneath a directory, `""` for all, by path."""
+    """Return the file rows of a snapshot beneath a directory, `""` for all, by path."""
     query = select(StorePointer).where(
         StorePointer.namespace == StoreNamespace.SNAPSHOT,
         StorePointer.snapshot_id == snapshot_id,
@@ -967,7 +979,7 @@ def snapshot_files_under(
 
 
 def current_files(db: Session, project_id: uuid.UUID) -> dict[str, SnapshotFile]:
-    """The files of the current snapshot by path, empty before the first."""
+    """Return the files of the current snapshot by path, empty before the first."""
     try:
         files = read_snapshot(db, project_id, None).files
     except NotFoundError:

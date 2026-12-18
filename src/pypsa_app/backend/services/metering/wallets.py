@@ -43,7 +43,10 @@ def _month_start(now: datetime) -> date:
 
 
 def wallet_for(db: Session, user_id: uuid.UUID) -> Wallet:
-    """The user's wallet, created with the default monthly credit on first need."""
+    """Return the user's wallet.
+
+    It is created with the default monthly credit on first need.
+    """
     wallet = db.scalar(select(Wallet).where(Wallet.user_id == user_id))
     if wallet is not None:
         return wallet
@@ -133,7 +136,7 @@ def update_wallet(db: Session, user_id: uuid.UUID, fields: Mapping[str, Any]) ->
 
 
 def wallet_response(db: Session, user_id: uuid.UUID) -> WalletResponse:
-    """The user's wallet and balance, created on first need and committed."""
+    """Return the user's wallet and balance, created on first need and committed."""
     wallet = wallet_for(db, user_id)
     db.commit()
     return WalletResponse(

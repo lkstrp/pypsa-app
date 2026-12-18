@@ -16,7 +16,7 @@ _UNSAFE_FILENAME_CHARS = re.compile(r'[^\x20-\x7e]|["\\/]')
 
 
 def export_filename(record_rel: str) -> str:
-    """The record's stem, made ASCII- and header-safe, plus ``.nc``.
+    """Return the record's stem, made ASCII- and header-safe, plus ``.nc``.
 
     Falls back to ``network`` when nothing survives the strip, so the header
     is never empty, malformed, or unencodable.
@@ -46,7 +46,7 @@ def export_netcdf(record_dir: Path, *, scratch_dir: Path) -> Path:
 
 
 def export_response(record_dir: Path, path: str, *, scratch_dir: Path) -> FileResponse:
-    """The record at `path` built fresh and returned as a netCDF download."""
+    """Return the record at `path` built fresh as a netCDF download."""
     tmp_path = export_netcdf(record_dir, scratch_dir=scratch_dir)
     disposition = f'attachment; filename="{export_filename(path)}"'
     try:

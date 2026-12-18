@@ -18,7 +18,7 @@ toolset: FunctionToolset[TurnDeps] = FunctionToolset(id="reports")
 
 
 def available(deps: TurnDeps) -> bool:
-    """The report tools show on every turn."""
+    """Show the report tools on every turn."""
     del deps
     return True
 
@@ -27,7 +27,7 @@ instructions = family.instructions(toolset, available)
 
 
 def _parse_timestamp(value: str | None) -> datetime | None:
-    """A model-supplied ISO `updated_at` token, the refusal a bad one earned."""
+    """Return a model-supplied ISO `updated_at` token, the refusal a bad one earned."""
     if value is None:
         return None
     try:
@@ -40,7 +40,10 @@ def _parse_timestamp(value: str | None) -> datetime | None:
 
 
 async def _refusal_result(deps: TurnDeps, e: CallRefusal) -> dict[str, Any]:
-    """The error result of a refusal, listing the reports a missing target had."""
+    """Return the error result of a refusal.
+
+    It lists the reports a missing target had.
+    """
     candidates = e.body.get("candidates")
     if candidates is not None:
         return {"error": e.detail, "reports": candidates}
@@ -49,8 +52,10 @@ async def _refusal_result(deps: TurnDeps, e: CallRefusal) -> dict[str, Any]:
 
 @effects.tool(toolset, touches=frozenset())
 async def list_reports(ctx: RunContext[TurnDeps]) -> dict[str, Any]:
-    """List the project's reports, newest first, as slug, name, updated_at and
-    heading (the text of the report's first markdown heading, or null).
+    """List the project's reports, newest first.
+
+    Each comes as slug, name, updated_at and heading (the text of the report's first
+    markdown heading, or null).
 
     A slug from this list is what the other report tools take as `report`.
     """
@@ -73,9 +78,10 @@ async def list_reports(ctx: RunContext[TurnDeps]) -> dict[str, Any]:
     part=ReportRefPart,
 )
 async def create_report(ctx: RunContext[TurnDeps], name: str) -> dict[str, Any]:
-    """Create an empty report named `name`, when the user asks for a new report
-    or agrees to one. Returns its slug, ref and `updated_at`; fill it with
-    `edit_report` using that slug as `report`.
+    """Create an empty report named `name`.
+
+    Create it when the user asks for a new report or agrees to one. Returns its slug,
+    ref and `updated_at`; fill it with `edit_report` using that slug as `report`.
     """
     deps = ctx.deps
     try:
@@ -93,8 +99,9 @@ async def create_report(ctx: RunContext[TurnDeps], name: str) -> dict[str, Any]:
 async def read_report(
     ctx: RunContext[TurnDeps], report: str | None = None
 ) -> dict[str, Any]:
-    """Read a report, its markdown and the `updated_at` token save_report needs
-    to save over it.
+    """Read a report.
+
+    Gives its markdown and the `updated_at` token save_report needs to save over it.
 
     `report` is a slug: the part after `report:` of a stage block address, or
     one from `list_reports`. Leave it out only for the focused report. With

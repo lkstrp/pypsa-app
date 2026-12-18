@@ -22,9 +22,7 @@ logger = logging.getLogger(__name__)
 
 
 def install_exception_handlers(app: FastAPI) -> None:
-    """Register the DomainError, RecordStatsError, validation and catch-all
-    handlers.
-    """
+    """Register the DomainError, RecordStatsError, validation and catch-all handlers."""
 
     @app.exception_handler(RequestValidationError)
     async def validation_error_handler(

@@ -25,8 +25,10 @@ CONTEXT_TOLERANCE = 0.01  # degrees
 
 @dataclass(frozen=True)
 class Frame:
-    """Where a figure looks: its bbox, the shape cells outside which are null, and
-    the context features drawn behind the data.
+    """Where a figure looks.
+
+    It holds its bbox, the shape cells outside which are null, and the context
+    features drawn behind the data.
     """
 
     bbox: Bbox
@@ -37,8 +39,10 @@ class Frame:
 def resolve_window(
     window: Window | None, locals_: Mapping[str, Path], default_bbox: Bbox
 ) -> Frame:
-    """The frame of `window`: a bbox as given, a file's selected shapes, else the
-    data's own `default_bbox`.
+    """Return the frame of `window`.
+
+    That is a bbox as given, a file's selected shapes, else the data's own
+    `default_bbox`.
     """
     if window is None:
         return Frame(default_bbox)

@@ -29,8 +29,10 @@ _MAX_ENTRIES = 256
 
 
 def cache_key(definition_dump: Mapping[str, Any], version: str) -> str:
-    """A stable key over the engine salt, the definition, the bound version and
-    the tile build a map's ground is read from."""
+    """Return a stable key over the engine salt, definition, bound version and tiles.
+
+    The tiles are the tile build a map's ground is read from.
+    """
     payload = [ENGINE_SALT, definition_dump, version, settings.app.osm_tiles_url]
     digest = hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
     return f"chart:{digest}"
@@ -68,7 +70,7 @@ def cached_payload(
     compute: Callable[[], ChartPayload],
     keep: Callable[[ChartPayload], bool] = lambda _: True,
 ) -> ChartPayload:
-    """`compute()`'s payload, cached by `cache_key` when `keep` allows it."""
+    """Return `compute()`'s payload, cached by `cache_key` when `keep` allows it."""
     key = cache_key(definition_dump, version)
     local = lru.current()
 

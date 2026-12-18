@@ -157,7 +157,7 @@ def digest_pending_live(db: Session, digest: str, now: datetime) -> bool:
 
 
 def pending_upload_live(db: Session, now: datetime) -> set[str]:
-    """The digests the collector must keep, deleting the expired rows.
+    """Return the digests the collector must keep, deleting the expired rows.
 
     A row is live while its run has an unpublished snapshot, is not terminal, or
     completed within ``runs.token_grace`` seconds (the token rule).

@@ -44,8 +44,9 @@ def pair_frame(  # noqa: PLR0913 one query's knobs, all keyword-only past the ke
     allow_empty: bool = False,
     limit_rows: bool = True,
 ) -> tuple[pd.DataFrame, str | None]:
-    """`[keys[0], keys[1], value]` and the unit of `metric`, summed over time and
-    components.
+    """Return `[keys[0], keys[1], value]` and the unit of `metric`.
+
+    The value is summed over time and components.
 
     Several periods or scenarios are refused, and an empty result unless `allow_empty`.
     Callers doing further aggregation can defer the chart cap with `limit_rows=False`.

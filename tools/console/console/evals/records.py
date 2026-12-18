@@ -82,7 +82,7 @@ class TrialRow(BaseModel):
 
 
 def trial_row(record: TrialRecord) -> TrialRow:
-    """The typed view of a stored trial."""
+    """Return the typed view of a stored trial."""
     return TrialRow(
         batch=record.batch,
         interview=record.interview,
@@ -133,7 +133,7 @@ def outcome_to_record(
     judge_tokens: TokenTotals | None = None,
     cost_parts: CostParts | None = None,
 ) -> OutcomeRecord:
-    """The store's record of one finished interview."""
+    """Return the store's record of one finished interview."""
     return OutcomeRecord(
         interview=outcome.name,
         case_name=case_name(outcome.key, outcome.branch_path),
@@ -177,7 +177,7 @@ def outcome_to_record(
 
 
 def record_to_outcome(record: TrialRecord) -> Outcome:
-    """The outcome a stored interview recorded."""
+    """Return the outcome a stored interview recorded."""
     return Outcome(
         name=record.interview,
         batch=record.batch,

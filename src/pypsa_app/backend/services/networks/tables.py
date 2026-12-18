@@ -146,7 +146,7 @@ def _search_expr(columns: list[str], search: str) -> nw.Expr:
 
 
 def _dtype_name(dtype: object) -> str:
-    """A frame dtype as the pandas-style string the table client reads.
+    """Return a frame dtype as the pandas-style string the table client reads.
 
     Parameterised dtypes (`Datetime(time_unit='us', ...)`) drop their parameters.
     """

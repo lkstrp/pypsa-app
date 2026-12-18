@@ -102,7 +102,7 @@ def with_feedback_schemas(schema: dict[str, Any]) -> dict[str, Any]:
 
 
 def _trusted(request: Request) -> bool:
-    """True for the right bearer, False for none, and any other bearer is a 401."""
+    """Return True for the right bearer, False for none; any other bearer is a 401."""
     header = request.headers.get("authorization")
     if header is None:
         return False

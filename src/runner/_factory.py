@@ -47,7 +47,7 @@ class SlurmSpec:
 
 
 def build_job_surface(spec: LocalSpec | SlurmSpec) -> JobSurface:
-    """The `JobSurface` for `spec`."""
+    """Return the `JobSurface` for `spec`."""
     if isinstance(spec, LocalSpec):
         config = RunnerConfig(
             local_runtime=spec.runtime,
@@ -83,7 +83,7 @@ def open_slurm_site(  # noqa: PLR0913 every knob is a distinct deployment settin
     site_tier: str | None,
     current_rows: Callable[[str], bytes | None] | None,
 ) -> SlurmSshTransport:
-    """A `SlurmSshTransport` over a fresh `SshSession`."""
+    """Return a `SlurmSshTransport` over a fresh `SshSession`."""
     target = SshTarget(
         name=name, host=host, user=user, key_path=key_path, known_hosts=known_hosts
     )

@@ -1,5 +1,7 @@
-"""Build a PydanticAI model from the per-turn config, over the OpenAI chat completions
-protocol."""
+"""Build a PydanticAI model from the per-turn config.
+
+It speaks the OpenAI chat completions protocol.
+"""
 
 import asyncio
 import weakref

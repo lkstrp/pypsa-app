@@ -38,7 +38,7 @@ class CallSurface:
     turn_budget: TurnBudget | None = None
 
     def for_turn(self) -> "CallSurface":
-        """This surface, or a copy whose executor spends a fresh turn budget."""
+        """Return this surface, or a copy whose executor spends a fresh turn budget."""
         if self.turn_budget is None:
             return self
         return replace(self, executor=BudgetedExecutor(self.executor, self.turn_budget))

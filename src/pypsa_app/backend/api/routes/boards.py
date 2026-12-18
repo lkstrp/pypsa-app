@@ -22,7 +22,10 @@ def get_board(
     scope_kind: ScopeKind,
     scope_id: ScopeId,
 ) -> Board:
-    """The board of a network or a run: figures, hidden slots and skipped entries."""
+    """Return the board of a network or a run.
+
+    It holds figures, hidden slots and skipped entries.
+    """
     return boards.board(db, auth.access, scope_kind, scope_id)
 
 

@@ -18,7 +18,7 @@ if TYPE_CHECKING:
 
 
 def max_upload_bytes() -> int:
-    """The configured upload size limit in bytes."""
+    """Return the configured upload size limit in bytes."""
     return settings.networks.max_upload_size_mb * 1024 * 1024
 
 

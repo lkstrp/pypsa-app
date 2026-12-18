@@ -71,7 +71,7 @@ def test_a_tile_lands_in_lon_lat_inside_the_window_and_roles_merge() -> None:
     assert context.zoom == 9
     assert context.bbox == SH.bbox
     assert context.credit == CREDIT
-    assert sorted(store.asked)[0] == (9, 266, 160)
+    assert min(store.asked) == (9, 266, 160)
     assert set(context.areas) == {"water", "forest", "builtUp"}
     for role, geometry in context.areas.items():
         assert geometry["type"] in {"Polygon", "MultiPolygon"}, role

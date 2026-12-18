@@ -78,7 +78,7 @@ class Measured:
 def members_of(
     records: Sequence[Path], network_ids: Sequence[str], period: int | None
 ) -> list[Member]:
-    """The members in the order given, each at `period` or its last one."""
+    """Return the members in the order given, each at `period` or its last one."""
     members = []
     for record, network_id in zip(records, network_ids, strict=True):
         profile = record_profile(record)
@@ -118,7 +118,7 @@ def _horizon(record: Path, period: int | None) -> int | None:
 
 
 def ordinal(members: Sequence[Member]) -> bool:
-    """True when every horizon is set and they rise strictly in member order."""
+    """Return True when every horizon is set and they rise strictly in member order."""
     horizons = [m.horizon for m in members]
     if any(h is None for h in horizons):
         return False
@@ -127,7 +127,7 @@ def ordinal(members: Sequence[Member]) -> bool:
 
 
 def require_same_unit(units: dict[str, str | None], records: dict[str, Path]) -> None:
-    """The one unit every member states, 422 naming two that differ."""
+    """Return the one unit every member states, 422 naming two that differ."""
     lettered = {
         member: letter_currency(unit, [records[member]])
         for member, unit in units.items()
@@ -253,7 +253,7 @@ def _call(
     window: SnapshotWindow | None,
     time: Time,
 ) -> tuple[pd.DataFrame, str | None, list[str]]:
-    """The engine's frame for one member, summed over components."""
+    """Return the engine's frame for one member, summed over components."""
     options: dict[str, Any] = {}
     if time == "snapshot":
         options["groupby_time"] = "none"
@@ -284,7 +284,7 @@ def _call(
 
 
 def _tidy(data: pd.DataFrame, metric: str, time: Time, bus: str | None) -> pd.DataFrame:
-    """The engine frame in tidy columns, a per-bus price taking carrier `bus`."""
+    """Return the engine frame in tidy columns, a per-bus price taking carrier `bus`."""
     time_col = {"total": None, "snapshot": "snapshot", "month": "step"}[time]
     data = data.copy()
     if "bus_carrier" not in data.columns:

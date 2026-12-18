@@ -23,7 +23,7 @@ if TYPE_CHECKING:
 
 
 def read_verdicts(db: Session, project: Project) -> dict[str, NetworkSourceVerdict]:
-    """The project's verdicts keyed by source path."""
+    """Return the project's verdicts keyed by source path."""
     rows = db.scalars(
         select(NetworkSourceVerdict).where(
             NetworkSourceVerdict.project_id == project.id
@@ -37,7 +37,7 @@ def read_verdicts(db: Session, project: Project) -> dict[str, NetworkSourceVerdi
 
 
 def db_clock(db: Session) -> datetime:
-    """The database clock, the one a verdict's `retry_at` is compared against."""
+    """Return the database clock, the one a verdict's `retry_at` is compared against."""
     return db.execute(select(db_now())).scalar_one()
 
 
@@ -49,8 +49,10 @@ def set_verdict(
     *,
     only_if: Callable[[NetworkSourceVerdict | None], bool] | None = None,
 ) -> None:
-    """Record, or with `None` clear, the verdict on source `path`, skipped unless
-    `only_if` holds under the lock."""
+    """Record, or with `None` clear, the verdict on source `path`.
+
+    Skipped unless `only_if` holds under the lock.
+    """
     stored = db.scalars(
         select(NetworkSourceVerdict)
         .where(

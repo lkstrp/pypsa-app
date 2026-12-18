@@ -91,8 +91,11 @@ class BatchRequest(BaseModel):
 
 
 class BatchTotals(BaseModel):
-    """What a finished batch spent: the run-cost ledger, the caps ledger and
-    the commit drift (JSON text) it saw."""
+    """What a finished batch spent.
+
+    That is the run-cost ledger, the caps ledger and the commit drift (JSON text)
+    it saw.
+    """
 
     cost_eur: float | None = None
     cap_eur: float | None = None
@@ -178,7 +181,7 @@ class TrialRecord(OutcomeRecord):
 
 
 def _stamp(moment: datetime) -> str:
-    """A fixed-width UTC string, so text comparison orders like time."""
+    """Return a fixed-width UTC string, so text comparison orders like time."""
     return moment.astimezone(UTC).strftime(_TIME_FORMAT)
 
 
@@ -280,7 +283,9 @@ class BatchStore:
         self, batch: str, manifest: str, started_at: datetime, *, aa: bool = False
     ) -> None:
         """Record the batch with its manifest JSON (replacing an earlier start).
-        A batch started without being enqueued first counts as manual."""
+
+        A batch started without being enqueued first counts as manual.
+        """
         with self._lock, self._conn:
             self._conn.execute(
                 "INSERT INTO batches (batch, manifest, started_at, aa, trigger) "
@@ -410,7 +415,7 @@ class BatchStore:
             )
 
     def trees(self, batch: str) -> list[tuple[str, int, str]]:
-        """The batch's branch trees as `(case_name, trial_index, tree JSON)`."""
+        """Return the batch's branch trees as `(case_name, trial_index, tree JSON)`."""
         with self._lock:
             raws = self._conn.execute(
                 "SELECT case_name, trial_index, tree FROM branch_trees "
@@ -420,7 +425,7 @@ class BatchStore:
         return [(raw["case_name"], raw["trial_index"], raw["tree"]) for raw in raws]
 
     def record_reused(self, batch: str, interview: str, trial: TrialRecord) -> None:
-        """An interview of `batch` that ran nothing and points at `trial`."""
+        """Record an interview of `batch` that ran nothing and points at `trial`."""
         with self._lock, self._conn:
             own = self._conn.execute(
                 "SELECT 1 FROM interviews "
@@ -461,7 +466,7 @@ class BatchStore:
             self._conn.execute("DELETE FROM trials WHERE trial_id = ?", (trial_id,))
 
     def find_trial(self, trial_key: str, since: datetime) -> TrialRecord | None:
-        """The newest `trial_key` trial at or after `since` that actually ran.
+        """Return the newest `trial_key` trial at or after `since` that actually ran.
 
         `infra` and cap-skipped `budget` trials are not reusable.
 
@@ -504,8 +509,11 @@ class BatchStore:
     def enqueue(
         self, batch: str, request: BatchRequest, at: datetime, manifest: str
     ) -> None:
-        """A `queued` row carrying the frozen request and a placeholder manifest
-        the worker later replaces."""
+        """Enqueue a `queued` row.
+
+        It carries the frozen request and a placeholder manifest the worker later
+        replaces.
+        """
         with self._lock, self._conn:
             self._conn.execute(
                 "INSERT INTO batches (batch, manifest, started_at, state, "
@@ -603,8 +611,11 @@ class BatchStore:
         return None if raw is None else _to_batch_record(raw)
 
     def previous_batch(self, batch: str) -> BatchRecord | None:
-        """The newest finished batch that started before `batch`, of its
-        schedule or else its tier, None for a skipped or queued `batch`."""
+        """Return the newest finished batch of the same schedule started before `batch`.
+
+        Falls back to the same tier without a schedule; None for a skipped or
+        queued `batch`.
+        """
         source = self.batch_row(batch)
         if source is None or source.state in ("queued", "skipped"):
             return None
@@ -623,7 +634,7 @@ class BatchStore:
         return None if raw is None else _to_batch_record(raw)
 
     def active(self) -> list[BatchRecord]:
-        """The running batch first, then the queued ones in queue order."""
+        """Return the running batch first, then the queued ones in queue order."""
         with self._lock:
             raws = self._conn.execute(
                 "SELECT * FROM batches WHERE state IN ('running', 'queued') "
@@ -640,7 +651,7 @@ class BatchStore:
         return int(raw[0])
 
     def last_finished_with_tier(self, tier: str) -> BatchRecord | None:
-        """The newest finished batch with an interview whose trial has `tier`."""
+        """Return the newest finished batch with an interview whose trial has `tier`."""
         with self._lock:
             raw = self._conn.execute(
                 "SELECT b.* FROM batches b WHERE b.state = 'finished' AND EXISTS ("
@@ -661,9 +672,11 @@ class BatchStore:
         return [_to_batch_record(raw) for raw in raws]
 
     def case_rows(self, case_key: str, batches: int = 50) -> list[TrialRecord]:
-        """Interviews of a case and its branch leaves (`key+...`) in its newest
-        `batches` batches, newest batch first. Limiting by batch keeps every
-        returned batch whole."""
+        """Return a case's interviews and branch leaves (`key+...`) in recent batches.
+
+        The newest `batches` batches come newest first. Limiting by batch keeps every
+        returned batch whole.
+        """
         prefix = f"{case_key}+"
         match = "(t.case_name = ? OR substr(t.case_name, 1, length(?)) = ?)"
         with self._lock:
@@ -681,8 +694,10 @@ class BatchStore:
         return [_to_record(raw) for raw in raws]
 
     def latest_trees(self, case_key: str) -> tuple[str, list[tuple[int, str]]] | None:
-        """The newest batch's branch trees of `case_key`, as
-        `(batch, [(trial_index, tree JSON)])`."""
+        """Return the newest batch's branch trees of `case_key`.
+
+        The shape is `(batch, [(trial_index, tree JSON)])`.
+        """
         with self._lock:
             head = self._conn.execute(
                 "SELECT bt.batch FROM branch_trees bt "
@@ -700,7 +715,7 @@ class BatchStore:
         return head[0], [(raw["trial_index"], raw["tree"]) for raw in raws]
 
     def last_finished_manifest(self, schedule_id: int) -> str | None:
-        """The manifest JSON of the schedule's latest finished batch."""
+        """Return the manifest JSON of the schedule's latest finished batch."""
         with self._lock:
             raw = self._conn.execute(
                 "SELECT manifest FROM batches WHERE schedule_id = ? "

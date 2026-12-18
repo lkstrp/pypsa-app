@@ -80,7 +80,7 @@ _SAFE_SUM = (
 
 
 def dimension_columns(ctx: Computation, time_col: str | None = None) -> list[str]:
-    """The frame's dimension columns, in frame order, `value` excluded."""
+    """Return the frame's dimension columns, in frame order, `value` excluded."""
     meta = ctx.reader.meta
     cols = ["component"]
     if meta.multi_period:
@@ -94,7 +94,7 @@ def dimension_columns(ctx: Computation, time_col: str | None = None) -> list[str
 
 
 def group_sql(ctx: Computation, relation: str, time_col: str | None = None) -> str:
-    """SQL grouping and summing `relation`'s per-port values.
+    """Return SQL grouping and summing `relation`'s per-port values.
 
     `relation` carries `PORT_COLUMNS` (and `time_col` when the time axis is
     kept) plus `value`. The result's columns are `dimension_columns` then
@@ -122,7 +122,7 @@ def group_sql(ctx: Computation, relation: str, time_col: str | None = None) -> s
 def group_ports(
     ctx: Computation, relation: str, time_col: str | None = None
 ) -> pd.DataFrame:
-    """The grouped frame of `relation`, fetched."""
+    """Return the grouped frame of `relation`, fetched."""
     return ctx.reader.query(group_sql(ctx, relation, time_col))
 
 
@@ -208,7 +208,7 @@ def weight_time_ports(
 
 
 def empty_values(ctx: Computation) -> str:
-    """An empty values relation, for a query with nothing to count."""
+    """Return an empty values relation, for a query with nothing to count."""
     snapshot = "TIMESTAMP" if ctx.reader.snapshot_is_timestamp else "BIGINT"
     return (
         "SELECT NULL::VARCHAR AS component, NULL::VARCHAR AS scenario, "
@@ -222,7 +222,7 @@ def empty_values(ctx: Computation) -> str:
 def bucketed_weightings(
     ctx: Computation, step: Step | None, window: SnapshotWindow | None
 ) -> str:
-    """SQL of the snapshot weightings inside `window`, with each row's `bucket`.
+    """Return SQL of the snapshot weightings inside `window`, with each row's `bucket`.
 
     A bucket is the first snapshot (per period) of the row's calendar step, the
     snapshot itself for `snapshot`, and the constant `0` without a step. An
@@ -253,7 +253,7 @@ def window_is_set(window: SnapshotWindow | None) -> bool:
 
 
 def window_sql(ctx: Computation, window: SnapshotWindow | None) -> str:
-    """A `WHERE` clause over `snapshot`, start inclusive and end exclusive."""
+    """Return a `WHERE` clause over `snapshot`, start inclusive and end exclusive."""
     if window is None or not window_is_set(window):
         return ""
     if not ctx.reader.snapshot_is_timestamp:
@@ -274,7 +274,7 @@ def first_buckets(
     step: Step | None,
     window: SnapshotWindow | None,
 ) -> str:
-    """SQL `(period, step)`: each period's first bucket of the windowed axis."""
+    """Return SQL `(period, step)`: each period's first bucket of the windowed axis."""
     return (
         "SELECT period, MIN(bucket) AS step "  # noqa: S608
         f"FROM ({bucketed_weightings(ctx, step, window)}) GROUP BY period"

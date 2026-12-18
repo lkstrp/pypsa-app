@@ -46,7 +46,10 @@ _COUNTRY_CODE_LEN = 2
 
 
 def registry_root() -> Path | None:
-    """The installed `policy-registry` data directory, or None without the extra."""
+    """Return the installed `policy-registry` data directory.
+
+    The result is None without the extra.
+    """
     try:
         import policy_registry  # noqa: PLC0415
     except ImportError:
@@ -55,13 +58,13 @@ def registry_root() -> Path | None:
 
 
 def _resolve_technology(root: Path, token: str) -> str | None:
-    """The canonical technology token for an alias, or None when unknown."""
+    """Return the canonical technology token for an alias, or None when unknown."""
     amap = _alias_map(_load(root, "technology_taxonomy"))
     return amap.get(token.strip().lower())
 
 
 def _coverage(root: Path, country: str) -> dict[Table, Coverage]:
-    """The '*' roll-up coverage verdict per table for a country.
+    """Return the '*' roll-up coverage verdict per table for a country.
 
     A table with no roll-up row for the country is `missing`, a statement
     rather than a fallthrough.
@@ -142,7 +145,7 @@ def _alias_map(taxonomy: tuple[dict[str, str], ...]) -> dict[str, str]:
 
 
 def _blocs_for(root: Path, country: str) -> dict[str, str]:
-    """The bloc codes whose rows apply to `country`, mapped to their bloc name.
+    """Return the bloc codes whose rows apply to `country`, mapped to their bloc name.
 
     Empty for a country in no bloc. `EU` and `EU27` are both used as country
     codes on union-level rows, so an `EU27` membership also unlocks `EU` rows.
@@ -161,7 +164,7 @@ def _blocs_for(root: Path, country: str) -> dict[str, str]:
 def _country_filter(
     root: Path, rows: tuple[dict[str, str], ...], country: str
 ) -> list[dict[str, str]]:
-    """The country's own rows, plus the rows of every bloc it belongs to.
+    """Return the country's own rows, plus the rows of every bloc it belongs to.
 
     Inherited rows are tagged `_via` with the bloc name, so a query never
     mistakes a bloc-level row for a national one.
@@ -190,8 +193,10 @@ def _to_int(value: str) -> int | None:
 def _select_targets(
     rows: list[dict[str, str]], year: int | None, scenario: str | None
 ) -> list[dict[str, str]]:
-    """Per group, the requested scenario (or best-ranked), then the exact
-    year, else the bracketing rows.
+    """Select the target rows of each group.
+
+    Per group, the requested scenario (or best-ranked), then the exact year, else
+    the bracketing rows.
     """
     if scenario:
         rows = [r for r in rows if r["scenario"].lower() == scenario.lower()]
@@ -270,13 +275,13 @@ class Policy:
 
     @classmethod
     def open(cls, root: Path | None) -> Self | None:
-        """A handle, or None without a `root` directory holding the CSVs."""
+        """Return a handle, or None without a `root` directory holding the CSVs."""
         if root is None or not root.is_dir():
             return None
         return cls(root)
 
     def coverage(self, country: str) -> dict[Table, Coverage]:
-        """The '*' roll-up coverage verdict per table for a country."""
+        """Return the '*' roll-up coverage verdict per table for a country."""
         return _coverage(self.root, country)
 
     def query(
@@ -299,5 +304,5 @@ class Policy:
         )
 
     def resolve_technology(self, token: str) -> str | None:
-        """The canonical technology token for an alias, or None when unknown."""
+        """Return the canonical technology token for an alias, or None when unknown."""
         return _resolve_technology(self.root, token)

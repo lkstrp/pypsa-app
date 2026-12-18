@@ -1,4 +1,4 @@
-"""Version information endpoints"""
+"""Version information endpoints."""
 
 from typing import Annotated
 
@@ -18,5 +18,5 @@ def get_version(
     db: Annotated[Session, Depends(get_db)],
     user: Annotated[User | None, Depends(get_current_user_optional)],
 ) -> VersionResponse:
-    """The single bootstrap payload the frontend branches on."""
+    """Return the single bootstrap payload the frontend branches on."""
     return version_response(db, user)

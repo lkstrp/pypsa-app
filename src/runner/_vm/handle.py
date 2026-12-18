@@ -93,8 +93,10 @@ class Vm:
 
     @property
     def status(self) -> SandboxStatus:
-        """`RUNNING` for a created VM until its own stop, kill or destroy, else the
-        handle's."""
+        """Return `RUNNING` for a created VM until its own stop, kill or destroy.
+
+        After that, or for any other VM, it is the handle's.
+        """
         if self._status is not None:
             return self._status
         return cast("SandboxHandle", self._handle).status
@@ -149,8 +151,10 @@ class Vm:
         await self._sandbox().fs.mkdir(path)
 
     async def detach(self) -> None:
-        """Let the VM outlive this process, releasing its slot since `live_vm_names` now
-        counts it."""
+        """Let the VM outlive this process.
+
+        Its slot is released, since `live_vm_names` now counts it.
+        """
         await self._sandbox().detach()
         self._release_slot()
 
@@ -165,8 +169,10 @@ class Vm:
         self._status = SandboxStatus.STOPPED
 
     async def destroy(self, *, force: bool) -> None:
-        """Destroy the VM, then release its slot and remove its shadow root even if the
-        SDK call raised."""
+        """Destroy the VM, then release its slot and remove its shadow root.
+
+        Both happen even if the SDK call raised.
+        """
         try:
             await self._handle.destroy(force=force, timeout=STOP_TIMEOUT)
             self._status = SandboxStatus.STOPPED

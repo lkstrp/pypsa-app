@@ -81,7 +81,7 @@ def _statistic(
     window: SnapshotWindow | None,
     time: Literal["none", "sum"],
 ) -> pd.DataFrame:
-    """The `metric` rows of `components`, grouped by carrier, as a frame."""
+    """Return the `metric` rows of `components`, grouped by carrier, as a frame."""
     query = StatisticsQuery(
         metric=metric,  # ty: ignore[invalid-argument-type]
         networks=["n"],
@@ -126,8 +126,9 @@ def _capacity_of(
     *,
     storage: bool = False,
 ) -> tuple[float | None, str | None]:
-    """The optimal capacity of `carrier` over `components` and its unit, `None` at
-    or below zero.
+    """Return the optimal capacity of `carrier` over `components` and its unit.
+
+    `None` at or below zero.
     """
     query = StatisticsQuery(
         metric="optimal_capacity",
@@ -148,8 +149,9 @@ def _pick_carrier(
     form: Form,
     window: SnapshotWindow | None,
 ) -> str:
-    """The candidate that supplies most (generators) or cycles most (storage),
-    ties fall to the larger capacity.
+    """Return the candidate that supplies most (generators) or cycles most (storage).
+
+    Ties fall to the larger capacity.
     """
     components = GENERATOR_COMPONENTS if form == "generator" else STORAGE_COMPONENTS
 
@@ -226,7 +228,7 @@ def _state_of_charge(
     snapshots: list[pd.Timestamp],
     window: SnapshotWindow | None,
 ) -> list[float | None]:
-    """The state of charge of the carrier's members, summed into one series."""
+    """Return the state of charge of the carrier's members, summed into one series."""
     start: datetime | None = window.start if window else None
     end: datetime | None = window.end if window else None
     total = pd.Series(float("nan"), index=pd.Index(snapshots))
@@ -268,7 +270,7 @@ def _step_hours(snapshots: list[pd.Timestamp]) -> float | None:
 
 
 def _span_note(snapshots: list[pd.Timestamp]) -> tuple[str, str] | None:
-    """The shipped window as `("365", "3-hourly")`."""
+    """Return the shipped window as `("365", "3-hourly")`."""
     hours = _step_hours(snapshots)
     if hours is None:
         return None
@@ -312,7 +314,7 @@ def _table(
     energy: tuple[float | None, str | None],
     layout: str | None,
 ) -> TableData:
-    """The long-form table, its series specs and its capacity lines."""
+    """Return the long-form table, its series specs and its capacity lines."""
     power_capacity, power_unit = power
     energy_capacity, energy_unit = energy
     discharge, charge, output, soc = (
@@ -393,7 +395,10 @@ def _table(
 def _generation_step(
     reader: RecordReader, window: SnapshotWindow | None
 ) -> tuple[Literal["D", "W", "M", "snapshot"], str | None]:
-    """The finest step that keeps the window within `MAX_AREA_POINTS`, and its name."""
+    """Return the finest step that keeps the window within `MAX_AREA_POINTS`.
+
+    Its name comes with it.
+    """
     if not reader.snapshot_is_timestamp:
         return "snapshot", None
     stamps = pd.DatetimeIndex(reader.weightings()["snapshot"])
@@ -416,7 +421,7 @@ def _generation_payload(
     step: tuple[Literal["D", "W", "M", "snapshot"], str | None],
     window: SnapshotWindow | None,
 ) -> ChartPayload:
-    """What feeds the power buses, by technology, as bands over time.
+    """Return what feeds the power buses, by technology, as bands over time.
 
     The balance of every power bus carrier is summed per carrier, so what the
     sector passes around inside itself (grids, batteries and their losses)
@@ -616,7 +621,7 @@ class DispatchSource:
         return default_title(definition, suffix="dispatch" if carrier else None)
 
     def lint(self, definition: DispatchChart, payload: ChartPayload) -> ChartLint:  # noqa: ARG002
-        """What the payload draws, counted as its kind."""
+        """Return what the payload draws, counted as its kind."""
         return table_lint(payload, named=True)
 
     def check(self, definition: DispatchChart) -> None:

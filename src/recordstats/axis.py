@@ -48,13 +48,13 @@ class StepAxis:
 
 
 def axis(reader: RecordReader) -> pd.DataFrame:
-    """The whole snapshot axis, one `snapshot` column, distinct and ascending."""
+    """Return the whole snapshot axis, one `snapshot` column, distinct and ascending."""
     view = reader.snapshot_axis
     return reader.query(f"SELECT DISTINCT snapshot FROM {view} ORDER BY snapshot")  # noqa: S608
 
 
 def horizon(frame: pd.DataFrame, *, is_datetime: bool) -> Horizon | None:
-    """The horizon of the axis `frame`, `None` when it is empty."""
+    """Return the horizon of the axis `frame`, `None` when it is empty."""
     if frame.empty:
         return None
     count = len(frame)
@@ -102,7 +102,7 @@ def bucketed_axis(reader: RecordReader, window: Window) -> pd.DataFrame:
 
 
 def horizon_weight(reader: RecordReader) -> float:
-    """The sum of the `generators` weighting over the whole axis."""
+    """Return the sum of the `generators` weighting over the whole axis."""
     view = reader.snapshot_weightings
     frame = reader.query(f"SELECT COALESCE(SUM(generators), 0.0) AS weight FROM {view}")  # noqa: S608
     return float(frame["weight"].iloc[0])
@@ -118,7 +118,7 @@ def _native(value: object, *, is_datetime: bool) -> object:
 def steps_metadata(
     bucketed: pd.DataFrame, window: Window
 ) -> tuple[StepAxis, dict[object, str]]:
-    """The step axis plus a `step_start -> step label` mapping, steps ascending.
+    """Return the step axis plus a `step_start -> step label` mapping, steps ascending.
 
     The mapping key is the `step_start` value a grouped query groups by (the truncated
     bucket, the raw snapshot for `step="snapshot"`, `0` for `step="all"`), so results
@@ -178,7 +178,7 @@ def bucket(
     start: datetime | None,
     end: datetime | None,
 ) -> tuple[Window, StepAxis, dict[object, str]]:
-    """The window `step`, `start` and `end` name, with its buckets and labels."""
+    """Return the window `step`, `start` and `end` name, with its buckets and labels."""
     is_datetime = reader.snapshot_is_timestamp
     window = Window(
         is_datetime=is_datetime,

@@ -88,8 +88,9 @@ def run_migrations(script_location: Path = _ALEMBIC_DIR) -> None:
 
 
 def _reset_schema(engine: Engine, stamped: str | None, reason: str) -> None:
-    """Drop everything so the upgrade rebuilds from scratch, behind
-    ``db_reset_on_drift`` for disposable stacks.
+    """Drop everything so the upgrade rebuilds from scratch.
+
+    Runs behind ``db_reset_on_drift`` for disposable stacks.
 
     Postgres drops and recreates ``public``, SQLite drops every table the live
     database holds (the alembic stamp and tables an older chain retired
@@ -122,7 +123,7 @@ def _reset_schema(engine: Engine, stamped: str | None, reason: str) -> None:
 
 
 def _difference_target(entry: tuple[Any, ...]) -> str:
-    """The subject of one compare_metadata difference, for the message."""
+    """Return the subject of one compare_metadata difference, for the message."""
     kind = entry[0]
     if kind in ("add_table", "remove_table"):
         return str(entry[1].name)
@@ -291,7 +292,7 @@ def _schema_matches(engine: Engine) -> bool:
 
 
 def _read_stamp(engine: Engine) -> str | None:
-    """The stamped revision, None when there is none or it is malformed.
+    """Return the stamped revision, None when there is none or it is malformed.
 
     A malformed stamp (an ``alembic_version`` without ``version_num``) reads as
     None so the reset drops it too. Any other read failure, a lost connection

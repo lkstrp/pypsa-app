@@ -1,6 +1,8 @@
-"""The one owner of snakemake CLI semantics: parse, merge and render the
-sticky last-flag-wins flag family, refuse the denied flags everywhere and the
-app-owned reserved flags at the client boundary."""
+"""The one owner of snakemake CLI semantics.
+
+Parse, merge and render the sticky last-flag-wins flag family, refuse the denied
+flags everywhere and the app-owned reserved flags at the client boundary.
+"""
 
 from __future__ import annotations
 
@@ -104,8 +106,10 @@ class ReservedFlagError(SnakemakeArgsError):
 
 @dataclass(frozen=True)
 class SnakemakeArgs:
-    """Sticky families as `flag -> key -> value`, the opaque tail in order,
-    and whatever followed `--`."""
+    """Sticky families as `flag -> key -> value`.
+
+    Also the opaque tail in order, and whatever followed `--`.
+    """
 
     sticky: Mapping[str, Mapping[str, str]] = field(default_factory=dict)
     tail: tuple[str, ...] = ()
@@ -136,8 +140,10 @@ def _resolve(token: str) -> tuple[str, ...]:
 
 
 def _cluster(token: str) -> tuple[str, str]:
-    """Split a single-dash `token` into its leading zero-argument switches and
-    the rest, which opens at the first value-taking character."""
+    """Split a single-dash `token` into its leading zero-argument switches and the rest.
+
+    The rest opens at the first value-taking character.
+    """
     body = token[1:]
     end = next(
         (i for i, char in enumerate(body) if char not in _SHORT_SWITCHES), len(body)
@@ -152,8 +158,7 @@ def _listed(token: str, tier: Sequence[str]) -> str | None:
 
 
 def _sticky(arg: str) -> tuple[str, str | None, str | None] | None:
-    """Return `(canonical_flag, inline_value, switches)` when `arg` opens a
-    sticky family.
+    """Return `(flag, inline_value, switches)` when `arg` opens a sticky family.
 
     A long arg counts when it names exactly one flag, abbreviations included,
     as snakemake's argparse reads them. An ambiguous prefix stays opaque. A
@@ -225,8 +230,10 @@ def parse(args: Sequence[str] | None) -> SnakemakeArgs:
 
 
 def parse_client_args(args: Sequence[str] | None) -> SnakemakeArgs:
-    """Parse args a client (a run request or the assistant) passed, also
-    refusing the reserved flags the app or backend composes itself."""
+    """Parse args a client (a run request or the assistant) passed.
+
+    Also refuses the reserved flags the app or backend composes itself.
+    """
     parsed = parse(args)
     for arg in args or ():
         if arg == "--":
@@ -238,8 +245,10 @@ def parse_client_args(args: Sequence[str] | None) -> SnakemakeArgs:
 
 
 def merge(*layers: SnakemakeArgs) -> SnakemakeArgs:
-    """Fold layers, least specific first: later keys replace earlier ones,
-    tails and positionals concatenate."""
+    """Fold layers, least specific first.
+
+    Later keys replace earlier ones, tails and positionals concatenate.
+    """
     sticky: dict[str, dict[str, str]] = {}
     tail: list[str] = []
     positionals: list[str] = []

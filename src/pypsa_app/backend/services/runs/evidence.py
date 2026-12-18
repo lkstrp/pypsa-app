@@ -31,7 +31,7 @@ def render_tail(
     scheduler_log: bool = False,
     scheduler_job_id: str | None = None,
 ) -> str:
-    """A log-tail section, sized by the encoded tail when ``size`` is known."""
+    """Return a log-tail section, sized by the encoded tail when ``size`` is known."""
     scheduler = f"scheduler job {scheduler_job_id}, " if scheduler_log else ""
     length = (
         f"last {budget} bytes"
@@ -42,7 +42,7 @@ def render_tail(
 
 
 def render_verdict(verdict: SchedulerVerdict) -> str:
-    """The scheduler verdict section, from `sacct`."""
+    """Return the scheduler verdict section, from `sacct`."""
     return (
         f"{VERDICT_HEADER}(sacct job {verdict.job_id}) ==\n"
         f"State: {verdict.state}\n"
@@ -52,7 +52,10 @@ def render_verdict(verdict: SchedulerVerdict) -> str:
 
 
 def join_evidence(parts: Sequence[str]) -> str | None:
-    """The stored text of rendered ``parts`` in order, None when there are none."""
+    """Return the stored text of rendered ``parts`` in order.
+
+    None when there are none.
+    """
     return "\n".join(parts) if parts else None
 
 
@@ -68,8 +71,11 @@ def starts_with_evidence(text: str | None) -> bool:
 
 @dataclass(frozen=True)
 class FailureFields:
-    """What a failed job row stores. A None ``classification`` means there was
-    nothing to classify, so `cause` and `cause_class` stay as they are."""
+    """What a failed job row stores.
+
+    A None ``classification`` means there was nothing to classify, so `cause` and
+    `cause_class` stay as they are.
+    """
 
     traceback: str | None
     error_message: str
@@ -86,7 +92,7 @@ def decide_failure(
     verdict: SchedulerVerdict | None,
     kind: str | None,
 ) -> FailureFields:
-    """A failed job's stored fields.
+    """Return a failed job's stored fields.
 
     ``parts`` are the rendered evidence sections, ``traceback`` the plugin's
     raw traceback and ``tails`` the raw log tails. The cause, when there is

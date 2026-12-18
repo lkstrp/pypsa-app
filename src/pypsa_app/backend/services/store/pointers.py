@@ -105,7 +105,7 @@ def _touch(db: Session, rows: list[StorePointer]) -> None:
 
 
 def lookup_pointer(db: Session, name: str) -> PointerResponse:
-    """The files a name points at, 404 when it has no pointer."""
+    """Return the files a name points at, 404 when it has no pointer."""
     _check_name(name)
     rows = _rows(db, name)
     if not rows:

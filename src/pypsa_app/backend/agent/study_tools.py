@@ -22,7 +22,7 @@ toolset: FunctionToolset[TurnDeps] = FunctionToolset(id="study")
 
 
 def available(deps: TurnDeps) -> bool:
-    """The study tools show only once the study skill is loaded."""
+    """Show the study tools only once the study skill is loaded."""
     return STUDY_SKILL in deps.skills
 
 
@@ -81,8 +81,10 @@ async def settle_spec(
 
 @effects.tool(toolset, touches=frozenset({"study"}))
 async def drop_spec(ctx: RunContext[TurnDeps], key: str) -> dict[str, Any]:
-    """Retract a settled specs key the user takes back. Refused for a key that
-    is not settled. Returns the same result as settle_spec."""
+    """Retract a settled specs key the user takes back.
+
+    Refused for a key that is not settled. Returns the same result as settle_spec.
+    """
     return await calls.result(
         ctx.deps,
         calls.call(
@@ -178,11 +180,10 @@ async def submit_bundle(
 
 @effects.tool(toolset, touches=frozenset({"session", "study"}), prepare=_post_oracle)
 async def close_study(ctx: RunContext[TurnDeps], run_id: str) -> dict[str, Any]:
-    """End the study over a run that settled pass, once its solved network is
-    a ready record.
+    """End the study over a run that settled pass, once its solved network is ready.
 
-    A refusal names what is missing: fix it and call again. Once closed, the
-    study skill no longer applies to the session.
+    The network must be a ready record. A refusal names what is missing: fix it
+    and call again. Once closed, the study skill no longer applies to the session.
     """
     try:
         await calls.call(

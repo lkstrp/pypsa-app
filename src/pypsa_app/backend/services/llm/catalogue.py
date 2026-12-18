@@ -107,8 +107,10 @@ def reset_for_base_url(db: Session, old: str | None, new: str | None) -> None:
 def _bootstrap(
     db: Session, connection: Connection, fetched: list[FetchedModel] | None
 ) -> None:
-    """Seed the first fetched id as the default if it probes ok, only while the table is
-    empty."""
+    """Seed the first fetched id as the default if it probes ok.
+
+    It does so only while the table is empty.
+    """
     if not fetched:
         return
     if db.query(AgentModel).first() is not None:
@@ -176,8 +178,10 @@ def _entry(
 def list_models(
     db: Session, connection: Connection | None, *, refresh: bool
 ) -> AgentModelsResponse:
-    """The curated rows, merged with the endpoint's list on `refresh`, with no network
-    call otherwise."""
+    """Return the curated rows, merged with the endpoint's list on `refresh`.
+
+    There is no network call otherwise.
+    """
     fetched: list[FetchedModel] | None = None
     error: str | None = None
     if refresh:
@@ -266,12 +270,11 @@ def update_model(
             db.add(new_row)
             db.commit()
         # Already enabled, a no-op.
-    elif enabled is False:
-        if row is not None:
-            if row.is_default:
-                raise UnprocessableError(still_default_msg)
-            db.delete(row)
-            db.commit()
+    elif enabled is False and row is not None:
+        if row.is_default:
+            raise UnprocessableError(still_default_msg)
+        db.delete(row)
+        db.commit()
     # default=False alone moves nothing, the default
     # only ever changes by starring another model.
 

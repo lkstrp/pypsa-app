@@ -147,7 +147,7 @@ class FeedbackStore:
         service_name: str | None = None,
         trusted: bool | None = None,  # noqa: FBT001 - a filter, as `kind` is
     ) -> builtins.list[FeedbackRow]:
-        """Reports newest first, narrowed by the filters given."""
+        """Return reports newest first, narrowed by the filters given."""
         clauses: list[str] = []
         params: list[object] = []
         for column, value in (
@@ -185,7 +185,10 @@ class FeedbackStore:
         return raw
 
     def get(self, feedback_id: str) -> FeedbackDetail | None:
-        """The full report; `has_spans` is left False for the route to fill in."""
+        """Return the full report.
+
+        `has_spans` is left False for the route to fill in.
+        """
         raw = self._raw(feedback_id)
         return None if raw is None else _detail(raw)
 

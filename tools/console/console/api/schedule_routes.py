@@ -116,7 +116,7 @@ async def batch_branches(request: Request, batch: str) -> list[BatchBranches]:
 
 @router.get("/api/batches/{batch}/digest", response_class=PlainTextResponse)
 async def batch_digest(request: Request, batch: str) -> PlainTextResponse:
-    """The batch's markdown digest, built from its stored rows."""
+    """Return the batch's markdown digest, built from its stored rows."""
     store = request.app.state.batches
     manifest = manifest_of(record_of(request, batch))
     rows = trial_rows(store, batch)
@@ -135,8 +135,10 @@ async def cancel_batch(request: Request, batch: str) -> BatchRow:
 
 
 def _last_aa(request: Request) -> LastAA | None:
-    """The newest finished A/A batch with a split; one without a counted trial
-    in both halves is skipped."""
+    """Return the newest finished A/A batch with a split.
+
+    One without a counted trial in both halves is skipped.
+    """
     for record in request.app.state.batches.finished_aa():
         # Read through the batch-numbers cache: a finished batch never changes.
         split = _numbers(request, record, _rows(request, record)).aa

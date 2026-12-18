@@ -35,7 +35,7 @@ _HTTP_ERROR = 400
 
 
 def _error_for(response: httpx.Response) -> Exception:
-    """The exception a non-2xx `response` stands for."""
+    """Return the exception a non-2xx `response` stands for."""
     try:
         return exception_for(ErrorBody.model_validate_json(response.content))
     except ValidationError:
@@ -44,7 +44,7 @@ def _error_for(response: httpx.Response) -> Exception:
 
 
 def _parse_line(raw: str) -> str | ExecResult | Exception:
-    """The item one NDJSON line of a call stream stands for.
+    """Parse the item one NDJSON line of a call stream stands for.
 
     An `error` line comes back as the exception to raise, a malformed line as a
     `TransportError`.
@@ -120,8 +120,10 @@ class ExecHostClient:
         return response
 
     def _refusal(self, response: httpx.Response) -> Exception:
-        """The exception for a non-2xx `response`, dropping the runtime check
-        when the host refused the runtime."""
+        """Return the exception for a non-2xx `response`.
+
+        The runtime check is dropped when the host refused the runtime.
+        """
         exc = _error_for(response)
         if isinstance(exc, RuntimeUnavailableError):
             self._verified = False

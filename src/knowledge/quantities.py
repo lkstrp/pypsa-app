@@ -1,5 +1,6 @@
-"""Quantities: the model-free vocabulary of what an answer needs, and per model the
-recipe that reads each one from its solved files.
+"""Quantities: the model-free vocabulary of what an answer needs.
+
+Per model, a recipe reads each one from its solved files.
 
     general/quantities.yaml      QuantityFile: id, title, unit, columns, definition
     models/<id>/quantities.yaml  RecipeFile: the `driver` program and one recipe per
@@ -94,7 +95,7 @@ class RecipeFile(_Card):
 def extraction_script(
     driver: str, recipes: list[Recipe], quantities: list[Quantity]
 ) -> str:
-    """The driver with each quantity's table columns and the recipes' code.
+    """Return the driver with each quantity's table columns and the recipes' code.
 
     `recipes` and `quantities` pair up by id; a recipe's `requires` must be in
     `recipes` too.

@@ -130,7 +130,10 @@ def _validate_checkout(path: Path) -> None:
 
 
 def _reattach(db: Session, path: Path, user: User) -> Project | None:
-    """The project this directory already belongs to, repointed at ``path``, or None."""
+    """Return the project this directory already belongs to, repointed at ``path``.
+
+    Or None.
+    """
     project_id = read_project_identity(path)
     project = db.get(Project, project_id) if project_id is not None else None
     if project is not None:

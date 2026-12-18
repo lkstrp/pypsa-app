@@ -256,7 +256,7 @@ def _log_worker_exit(task: asyncio.Task[None]) -> None:
 
 
 def build_worker(app: FastAPI) -> "Worker | None":
-    """The in-process worker local mode runs, None on a server.
+    """Return the in-process worker local mode runs, None on a server.
 
     Imported here, so a server-mode api never loads the agent or the worker loop.
     """

@@ -1,4 +1,4 @@
-"""Authentication request and response schemas"""
+"""Authentication request and response schemas."""
 
 from datetime import datetime
 from typing import Annotated, Literal
@@ -20,7 +20,7 @@ NewPassword = Annotated[str, Field(min_length=MIN_PASSWORD_LENGTH, max_length=12
 
 
 class UserPublicResponse(BaseModel):
-    """Minimal public user info for embedding in other responses"""
+    """Minimal public user info for embedding in other responses."""
 
     id: UUID
     username: str
@@ -30,7 +30,7 @@ class UserPublicResponse(BaseModel):
 
 
 class UserResponse(UserPublicResponse):
-    """Full user information response"""
+    """Full user information response."""
 
     email: str | None = None
     role: str
@@ -42,14 +42,14 @@ class UserResponse(UserPublicResponse):
 
 
 class UserListResponse(BaseModel):
-    """Paginated list of users"""
+    """Paginated list of users."""
 
     data: list[UserResponse]
     meta: ListMeta
 
 
 class UserRoleUpdate(BaseModel):
-    """Request body for role update"""
+    """Request body for role update."""
 
     role: UserRole
 

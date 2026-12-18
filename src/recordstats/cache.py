@@ -47,7 +47,10 @@ class RecordCache:
         self.misses = 0
 
     def open(self, path: Path) -> RecordReader:
-        """A reader on the record at `path`, its views shared with other readers."""
+        """Return a reader on the record at `path`.
+
+        Its views are shared with other readers.
+        """
         # Deferred so sizing the cache at startup never loads the engine.
         from recordstats.reader import RecordReader  # noqa: PLC0415
         from recordstats.record import open_datarecord  # noqa: PLC0415
@@ -106,7 +109,7 @@ _CACHE = RecordCache()
 
 
 def open_record(path: Path) -> RecordReader:
-    """A reader on the record at `path`, through the process cache."""
+    """Return a reader on the record at `path`, through the process cache."""
     return _CACHE.open(path)
 
 

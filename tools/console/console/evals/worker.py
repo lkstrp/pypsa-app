@@ -89,7 +89,7 @@ def _manifest(
 
 
 def _claim(config: ConsoleConfig, batch: str) -> BatchRecord | str:
-    """The batch's row, or why it cannot run."""
+    """Return the batch's row, or why it cannot run."""
     db = open_db(config.db_path)
     try:
         row = BatchStore(db).batch_row(batch)
@@ -109,8 +109,10 @@ def run_batch(
     client: AppClient | None = None,
     sim: SimUser | None = None,
 ) -> int:
-    """Run `batch`, write its pins, outcomes and finish onto the store, and
-    return 1 when the regression gate fails, else 0 (2 when it cannot run)."""
+    """Run `batch`, write its pins, outcomes and finish onto the store.
+
+    Returns 1 when the regression gate fails, else 0 (2 when it cannot run).
+    """
     try:
         claimed = _claim(config, batch)
     except StoreError as exc:

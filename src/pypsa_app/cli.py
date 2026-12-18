@@ -271,8 +271,10 @@ def manage() -> None:
 
 
 def _prepare_db() -> None:
-    """Create the data dir, upgrade to head, refuse a drifted schema and install the
-    stored overrides."""
+    """Create the data dir, upgrade to head and refuse a drifted schema.
+
+    It also installs the stored overrides.
+    """
     from pypsa_app.backend.database import new_session  # noqa: PLC0415
     from pypsa_app.backend.migrations import prepare_database  # noqa: PLC0415
     from pypsa_app.backend.observability.bootstrap import bootstrap  # noqa: PLC0415

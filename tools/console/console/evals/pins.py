@@ -50,7 +50,7 @@ class Target(BaseModel):
 
 @cache
 def console_version() -> str:
-    """The commit that last touched the console, else the package version."""
+    """Return the commit that last touched the console, else the package version."""
     try:
         done = subprocess.run(
             ["git", "log", "-1", "--format=%H", "--", "."],  # noqa: S607
@@ -72,7 +72,7 @@ def console_version() -> str:
 
 
 def commit_from_version(version: str | None) -> str | None:
-    """The `+g<sha>` local part of the app's version string, else the string."""
+    """Return the `+g<sha>` local part of the app's version string, else the string."""
     if not version:
         return None
     match = _LOCAL_SHA.search(version)
@@ -80,8 +80,11 @@ def commit_from_version(version: str | None) -> str | None:
 
 
 def target_pins(version: dict[str, Any], config: ConsoleConfig) -> Target:
-    """The four comparable pins a batch would run under; None for a part the
-    version body does not report. The sim model resolves through `sim_config`."""
+    """Return the four comparable pins a batch would run under.
+
+    A part the version body does not report is None. The sim model resolves
+    through `sim_config`.
+    """
     models = version.get("agent_models") or []
     sim = sim_config(config).sim_model
     return Target(

@@ -32,7 +32,7 @@ OUTPUT_CACHE_ENV = "SNAKEMAKE_OUTPUT_CACHE"
 
 
 def output_cache_url(host: str) -> str:
-    """The `pypsa-app` storage plugin's query prefix for the store at `host`.
+    """Return the `pypsa-app` storage plugin's query prefix for the store at `host`.
 
     The plugin appends `/<key><ext>`. An empty `host` keeps the bare scheme.
     """
@@ -40,22 +40,28 @@ def output_cache_url(host: str) -> str:
 
 
 def tier_root(store_dir: str) -> str:
-    """The tier root inside `store_dir`, one directory so a run VM binds it whole."""
+    """Return the tier root inside `store_dir`.
+
+    It is one directory so a run VM binds it whole.
+    """
     return str(PurePosixPath(store_dir) / TIER_DIRNAME)
 
 
 def objects_path(root: str) -> str:
-    """The local tier's blob directory under `root`, shared by every run."""
+    """Return the local tier's blob directory under `root`, shared by every run."""
     return str(PurePosixPath(root) / OBJECTS_SUBDIR)
 
 
 def storage_prefix_path(site_tier: str, job_id: str) -> str:
-    """The local-storage-prefix directory for one run, keyed by `job_id`."""
+    """Return the local-storage-prefix directory for one run, keyed by `job_id`."""
     return str(PurePosixPath(site_tier) / STORAGE_SUBDIR / job_id)
 
 
 def tier_args(root: str, job_id: str) -> list[str]:
-    """The snakemake CLI flags that bind the output cache to the tier at `root`."""
+    """Return the snakemake CLI flags that bind the output cache to the tier.
+
+    The tier is at `root`.
+    """
     return [
         "--cache",
         "--local-storage-prefix",

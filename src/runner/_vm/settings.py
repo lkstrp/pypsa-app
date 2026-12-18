@@ -199,8 +199,10 @@ class VmSettings(BaseSettings):
         return max(1, host_cpu_count() - 1)
 
     def resolved_run_memory_mib(self, max_vms: int) -> int:
-        """`run_memory_mib`, or the host's memory minus headroom for
-        `max_vms` concurrent run VMs when unset."""
+        """Return `run_memory_mib`, or the host's memory minus headroom when unset.
+
+        The headroom is for `max_vms` concurrent run VMs.
+        """
         if self.run_memory_mib is not None:
             return self.run_memory_mib
         return max(1024, host_memory_mib() - vm_headroom_mib(max_vms))

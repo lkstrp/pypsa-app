@@ -32,12 +32,12 @@ _LOGIN_PATH = "/login"
 
 
 def _safe_next_path(next_path: str | None) -> str:
-    """A relative path starting with `/` and not `//`, `/` otherwise.
+    r"""Return a relative path starting with `/` and not `//`, `/` otherwise.
 
     Rejects absolute and protocol-relative targets, so a crafted `next` can
     never send a signed-in browser off the app's own origin. A backslash is
-    rejected too, since browsers normalize a leading `/\\` the same as `//`,
-    so `/\\evil.com` is protocol-relative in practice even though it passes
+    rejected too, since browsers normalize a leading `/\` the same as `//`,
+    so `/\evil.com` is protocol-relative in practice even though it passes
     the plain `//` check.
     """
     if (

@@ -65,11 +65,11 @@ class LocalExec:
         self._surface: CallSurface | None = None
 
     def transport(self, launch_timeout: float) -> ProcessTransport:
-        """A `ProcessTransport` whose runs get this seam's env."""
+        """Return a `ProcessTransport` whose runs get this seam's env."""
         return ProcessTransport(launch_timeout, env=self.env)
 
     def surface(self) -> CallSurface:
-        """The cached `CallSurface`, carrying this seam's turn budget."""
+        """Return the cached `CallSurface`, carrying this seam's turn budget."""
         if self._surface is None:
             envs: EnvSurface = (
                 DisabledEnvs()

@@ -1,5 +1,7 @@
-"""Energy and operation metrics: balance, supply, withdrawal, transmission,
-curtailment and capacity factor.
+"""Energy and operation metrics.
+
+The metrics are balance, supply, withdrawal, transmission, curtailment and
+capacity factor.
 
 Mirrors pypsa's `n.statistics` of the same names. All of them weigh a snapshot
 by `generators`, Store and StorageUnit included, and read a port's dispatch from
@@ -80,7 +82,7 @@ _CLIP = {
 
 
 def transmission_components(query: StatisticsQuery) -> tuple[str, ...]:
-    """The branch types asked for, any other type having no transmission."""
+    """Return the branch types asked for, any other type having no transmission."""
     requested = query.filters.components
     return tuple(
         c
@@ -128,7 +130,7 @@ def grouped(
 
 
 def dispatch_variable(c: str, port: int) -> str:
-    """The output attribute holding component `c`'s dispatch at `port`."""
+    """Return the output attribute holding component `c`'s dispatch at `port`."""
     return "p" if c in ONE_PORT_COMPONENTS else f"p{port}"
 
 
@@ -172,12 +174,12 @@ def energy_balance(ctx: Computation) -> pd.DataFrame:
 
 
 def supply(ctx: Computation) -> pd.DataFrame:
-    """The positive part of the energy balance."""
+    """Return the positive part of the energy balance."""
     return _balance(ctx, "supply")
 
 
 def withdrawal(ctx: Computation) -> pd.DataFrame:
-    """The negative part of the energy balance, as a positive magnitude."""
+    """Return the negative part of the energy balance, as a positive magnitude."""
     return _balance(ctx, "withdrawal")
 
 
@@ -197,7 +199,7 @@ def balance_pieces(ctx: Computation, direction: Direction) -> list[str]:
 
 
 def energy_unit(ctx: Computation) -> str | None:
-    """The bus carriers' unit when the filter names carriers of one unit."""
+    """Return the bus carriers' unit when the filter names carriers of one unit."""
     bus_carrier = ctx.query.filters.bus_carrier
     if bus_carrier is None:
         return None
@@ -337,7 +339,7 @@ def _p_unstored(ctx: Computation, c: str) -> bool:
 
 
 def operation_variable(ctx: Computation, c: str) -> str:
-    """pypsa's `get_operation`: the reference dispatch attribute of `c`."""
+    """PyPSA's `get_operation`: the reference dispatch attribute of `c`."""
     if c in {"Line", "Transformer"}:
         return "p0"
     if c == "Store":

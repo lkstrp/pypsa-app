@@ -52,7 +52,7 @@ class Gated:
 def _load_default_config(
     model_root: Path, layout: ConfigLayout, *, profiled: bool, verdict: Verdict
 ) -> dict[str, Any] | None:
-    """The workflow's key-existence source: the first present default config.
+    """Return the workflow's key-existence source: the first present default config.
 
     Without a profile, the first present installed config stands in when no
     default exists.
@@ -88,8 +88,9 @@ def _load_default_config(
 def _load_default_schema(
     model_root: Path, layout: ConfigLayout, verdict: Verdict
 ) -> dict[str, Any] | None:
-    """The workflow's config JSON schema, None when none is declared, absent
-    or unreadable.
+    """Return the workflow's config JSON schema, None when none is declared.
+
+    It is also None when absent or unreadable.
 
     An absent declared one records `schema-skip`, an unreadable one fails
     `schema-unparseable`.
@@ -117,7 +118,7 @@ def _load_default_schema(
 
 
 def _parse(draft: Any) -> tuple[Bundle | None, Verdict]:
-    """The draft as a `Bundle`, else the verdict saying why not."""
+    """Return the draft as a `Bundle`, else the verdict saying why not."""
     verdict = Verdict(checker="bundle")
     if draft is None:
         verdict.fail("bundle-missing", "no bundle written yet: call write_bundle")

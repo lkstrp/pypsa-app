@@ -20,14 +20,17 @@ _WORD: Final = re.compile(rf"\b{PLACEHOLDER}\b")
 
 
 def letter_currency(unit: str | None, records: Sequence[Path]) -> str | None:
-    """`unit` with `currency` swapped for the code all stamps name, else unchanged."""
+    """Return `unit` with `currency` swapped for the code all stamps name.
+
+    Else `unit` is unchanged.
+    """
     if unit is None or PLACEHOLDER not in unit:
         return unit
     return _WORD.sub(_code(records) or PLACEHOLDER, unit)
 
 
 def letter_notes(notes: Sequence[str], records: Sequence[Path]) -> list[str]:
-    """`notes` with the whole word `currency` lettered like `letter_currency`."""
+    """Return `notes` with the whole word `currency` lettered like `letter_currency`."""
     if not any(PLACEHOLDER in note for note in notes):
         return list(notes)
     code = _code(records) or PLACEHOLDER
@@ -35,7 +38,7 @@ def letter_notes(notes: Sequence[str], records: Sequence[Path]) -> list[str]:
 
 
 def _code(records: Sequence[Path]) -> str | None:
-    """The one code every stamp names, else None."""
+    """Return the one code every stamp names, else None."""
     codes: set[str | None] = set()
     for record in records:
         stamp = read_stamp(record)

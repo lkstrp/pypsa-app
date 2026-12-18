@@ -39,7 +39,7 @@ def _is_valid(value: str) -> bool:
 
 
 def current_context() -> dict[str, str]:
-    """The correlation ids currently bound, keyed by name. Unset ones omitted."""
+    """Return the correlation ids currently bound, keyed by name. Unset ones omitted."""
     values = {
         "request_id": request_id_var.get(),
         "run_id": run_id_var.get(),

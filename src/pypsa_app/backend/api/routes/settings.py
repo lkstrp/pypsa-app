@@ -34,7 +34,7 @@ def get_agent_llm_settings(
     db: Annotated[Session, Depends(get_db)],
     admin: Annotated[User, Depends(require_admin)],  # noqa: ARG001 auth dependency gates the route
 ) -> AgentLLMSettingsResponse:
-    """The resolved connection. Never returns a key, only whether one is set."""
+    """Return the resolved connection. Never returns a key, only whether one is set."""
     return llm.llm_settings(db)
 
 
@@ -70,7 +70,7 @@ def get_agent_models(
     *,
     refresh: bool = False,
 ) -> AgentModelsResponse:
-    """The endpoint's catalogue merged with the curated rows."""
+    """Return the endpoint's catalogue merged with the curated rows."""
     return llm.agent_models(db, refresh=refresh)
 
 

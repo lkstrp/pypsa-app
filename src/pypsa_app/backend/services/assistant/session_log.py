@@ -23,7 +23,7 @@ LOG_MAXLEN = 10_000
 
 
 def log_order(entry_id: str) -> tuple[int, int]:
-    """The sort key of a log id; compare ids through this, never as strings."""
+    """Return the sort key of a log id; compare ids through this, never as strings."""
     first, second = entry_id.split("-", 1)
     return int(first), int(second)
 
@@ -47,7 +47,7 @@ class SessionLog(Protocol):
         ...
 
     async def head(self, session_id: uuid.UUID) -> str:
-        """The last id, `ZERO_ID` when the session has no frames."""
+        """Return the last id, `ZERO_ID` when the session has no frames."""
         ...
 
     async def read_after(self, session_id: uuid.UUID, after: str) -> list[LogFrame]:

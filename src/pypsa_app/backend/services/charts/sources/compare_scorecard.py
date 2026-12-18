@@ -44,7 +44,10 @@ INDICATORS: Final[tuple[tuple[str, str, str], ...]] = (
 
 
 def renewable_carriers(record: Path, emission_factors: dict[str, float]) -> set[str]:
-    """Generator carriers with no emission factor and a time-varying `p_max_pu`."""
+    """Return generator carriers with no emission factor.
+
+    They also have a time-varying `p_max_pu`.
+    """
     with open_record(record) as reader:
         generators = reader.static("Generator", ["carrier"])
         names = reader.varying_members("Generator", "p_max_pu")
@@ -167,7 +170,10 @@ _READERS: Final[dict[str, Callable[[Member], _Reading]]] = {
 
 
 def scorecard(members: Sequence[Member], reference: str) -> ChartPayload:
-    """The indicators as a tidy table, `change` in percent against `reference`."""
+    """Return the indicators as a tidy table.
+
+    `change` is in percent against `reference`.
+    """
     records = {m.id: m.record for m in members}
     rows: list[dict[str, object]] = []
     notes: list[str] = []

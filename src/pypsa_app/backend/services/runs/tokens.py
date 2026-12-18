@@ -39,7 +39,7 @@ def mint_run_token(db: Session, run_id: uuid.UUID) -> str:
 
 
 def resolve_run_token(db: Session, token: str, *, now: datetime) -> RunGrant | None:
-    """The grant for a token, or None when it is unknown or expired.
+    """Return the grant for a token, or None when it is unknown or expired.
 
     A token lives while its run is not terminal and for ``runs.token_grace``
     seconds after the run completes. A run whose snapshot is still unpublished

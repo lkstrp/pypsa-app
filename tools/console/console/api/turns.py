@@ -64,7 +64,7 @@ def _duration_ms(span: SpanRecord) -> float:
 
 
 def _row_text(row: dict[str, Any]) -> str:
-    """A message row's text parts, joined with a newline, in order."""
+    """Join a message row's text parts with a newline, in order."""
     parts: list[dict[str, Any]] = row.get("parts", {}).get("parts", [])
     return "\n".join(str(p.get("text", "")) for p in parts if p.get("type") == "text")
 
@@ -72,7 +72,7 @@ def _row_text(row: dict[str, Any]) -> str:
 def _kind_and_user_text(
     preceding: dict[str, Any] | None,
 ) -> tuple[Literal["user", "resume", "unknown"], str | None]:
-    """The assistant row's `kind` and `user_text`, from the row before it.
+    """Return the assistant row's `kind` and `user_text`, from the row before it.
 
     `user` for a preceding user row, `resume` for a preceding event row (the
     text of that event), `unknown` with no user text when there is no
@@ -147,7 +147,7 @@ class _TurnIdentity:
 def _turn_from_span(
     identity: _TurnIdentity, turn_span: SpanRecord, trace_spans: list[SpanRecord]
 ) -> Turn:
-    """A `Turn` joined to its trace: wall time, usage, tool stats from `trace_spans`."""
+    """Join a `Turn` to its trace: wall time, usage, tool stats from `trace_spans`."""
     usage, tool_names, bundle_submitted = _trace_stats(trace_spans)
     return Turn(
         session_id=identity.session_id,
@@ -169,7 +169,7 @@ def _turn_from_span(
 
 
 def _turn_without_span(identity: _TurnIdentity) -> Turn:
-    """A `Turn` for an app row whose message id no span has claimed yet."""
+    """Return a `Turn` for an app row whose message id no span has claimed yet."""
     return Turn(
         session_id=identity.session_id,
         message_id=identity.message_id,
@@ -217,7 +217,7 @@ def _build_app_turn(
 def _build_unknown_turn(
     span: SpanRecord, spans_by_message: Callable[[str], list[SpanRecord]]
 ) -> Turn:
-    """A `turn` span the app never listed: still a `Turn`, `kind="unknown"`."""
+    """Turn a `turn` span the app never listed into a `Turn`, `kind="unknown"`."""
     message_id = span.message_id or ""
     identity = _TurnIdentity(
         session_id=span.session_id or "",

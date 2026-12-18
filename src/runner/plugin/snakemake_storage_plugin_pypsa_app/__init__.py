@@ -1,4 +1,4 @@
-"""Standalone Snakemake storage plugin serving the output cache from a shared store.
+r"""Standalone Snakemake storage plugin serving the output cache from a shared store.
 
 This module is copied into a run's control directory and imported by Snakemake
 itself, running under the workflow's pixi environment, so it must stay
@@ -13,7 +13,7 @@ With a host in the query (`pypsa-app://<host>/<key><ext>`) a local miss falls
 back to the shared store over HTTP (see `remote.py`) and a store publishes to
 it when a run token is set. Under `root` the layout matches the
 cluster dedup pass: blobs at `objects/<aa>/<sha256>` (0444), a pointer per key
-at `index/<key><ext>` holding `<sha256> <size>\\n`, a pointer tree
+at `index/<key><ext>` holding `<sha256> <size>\n`, a pointer tree
 `index/<key><ext>/<relpath>` for a directory output, scratch in `tmp/`. An
 output is a symlink straight to the blob.
 """
@@ -152,7 +152,7 @@ def _symlink_stamped(target: Path, link: Path) -> None:
 
 
 def _token(settings: StorageProviderSettingsBase | None) -> str | None:
-    """The run bearer token of the plugin's own settings, None without any."""
+    """Return the run bearer token of the plugin's own settings, None without any."""
     return settings.token if isinstance(settings, StorageProviderSettings) else None
 
 
@@ -172,7 +172,7 @@ class StorageProvider(StorageProviderBase):
         self.offline = False
 
     def online_client(self, host: str) -> StoreClient | None:
-        """The store client for `host`, None for no host or once offline."""
+        """Return the store client for `host`, None for no host or once offline."""
         if not host or self.offline:
             return None
         if self.client is None or self.client.host != host:

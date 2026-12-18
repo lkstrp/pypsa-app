@@ -75,7 +75,7 @@ def _clean(value: Any) -> float | None:
 
 
 def _crumb_threshold(weight: float | pd.Series) -> float | pd.Series:
-    """The leftover below which a `weight - covered` remainder is rounding."""
+    """Return the leftover below which a `weight - covered` remainder is rounding."""
     if isinstance(weight, pd.Series):
         return weight.clip(lower=1.0) * _WEIGHT_TOLERANCE
     return max(1.0, weight) * _WEIGHT_TOLERANCE
@@ -154,7 +154,7 @@ def numeric_registry_outputs(component: str) -> dict[str, SourceSpec]:
 
 
 def output_specs(reader: RecordReader, component: str) -> dict[str, SourceSpec]:
-    """The numeric registry Output attributes of `component` the record holds."""
+    """Return the numeric registry Output attributes of `component` the record holds."""
     if component not in reader.components:
         msg = f"Component '{component}' not found"
         raise ComponentNotFoundError(msg)
@@ -257,7 +257,7 @@ def member_rows(
     resolved: ResolvedAttribute,
     member_names: list[str],
 ) -> list[dict[str, object]]:
-    """The member row set backing every long-view CTE, scanned once per read.
+    """Return the member row set backing every long-view CTE, scanned once per read.
 
     Keyed by each member's canonical port bus when `resolved.connection` is
     set, by `member_names` alone otherwise.
@@ -271,7 +271,7 @@ def member_rows(
 def _member_rows_cte(
     rows: list[dict[str, object]], *, connection: bool
 ) -> tuple[str, dict[str, object]]:
-    """A `members` CTE and its bind params, from an already-computed row set."""
+    """Return a `members` CTE and its bind params, from an already-computed row set."""
     select = "r.name AS name, r.bus AS bus" if connection else "r.name AS name"
     cte = f"WITH members AS (SELECT {select} FROM (SELECT UNNEST($rows) AS r))"  # noqa: S608
     return cte, {"rows": rows}

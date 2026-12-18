@@ -33,7 +33,7 @@ from pypsa_app.backend.settings import current
 
 
 def parse_month(value: str | None, now: datetime) -> date:
-    """The first of the `YYYY-MM` month, the one of `now` when absent."""
+    """Return the first of the `YYYY-MM` month, the one of `now` when absent."""
     if value is None:
         return date(now.year, now.month, 1)
     year, month = value.split("-")
@@ -56,7 +56,7 @@ def _label(month: date) -> str:
 
 
 def me_wallet(db: Session, user: User) -> MeWalletResponse:
-    """The user's wallet, created on first read, when gating is on."""
+    """Return the user's wallet, created on first read, when gating is on."""
     settings = current()
     if not settings.billing.enabled:
         return MeWalletResponse(currency=settings.billing.currency, gating=False)
@@ -141,7 +141,7 @@ def _daily(db: Session, month: date, user_id: uuid.UUID | None) -> list[DailyUsa
 
 
 def me_usage(db: Session, user: User, month: date) -> MeUsageResponse:
-    """The user's spend in one month by meter, resource, project and day."""
+    """Return the user's spend in one month by meter, resource, project and day."""
     meters = _meters(db, user.id, month)
     first = first_usage_month(db, user_id=user.id)
     return MeUsageResponse(

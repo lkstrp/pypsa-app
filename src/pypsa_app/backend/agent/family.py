@@ -16,7 +16,7 @@ from pypsa_app.backend.agent.tree import TREE, TreeError
 def instructions(
     toolset: FunctionToolset[Any], available: Gate, **values: str
 ) -> Callable[[RunContext[TurnDeps]], str | None]:
-    """The family's instruction callable, gated like its tools.
+    """Build the family's instruction callable, gated like its tools.
 
     Returns the family's text while `available` holds for the turn, else its
     off text, which is `None` for every family without one. With `values`,

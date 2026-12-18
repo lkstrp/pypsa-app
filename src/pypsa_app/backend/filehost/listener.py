@@ -78,7 +78,7 @@ def _bind_with_fallback(settings: Settings) -> socket.socket:
 
 
 def configured_origin(settings: Settings, port: int | None = None) -> str:
-    """The public base links are minted against."""
+    """Return the public base links are minted against."""
     if settings.store.file_host_url:
         return settings.store.file_host_url.rstrip("/")
     return f"http://localhost:{port or settings.store.file_host_port}"

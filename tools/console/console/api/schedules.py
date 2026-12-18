@@ -25,8 +25,10 @@ class LastAA(BaseModel):
 
 
 class SettingsOut(Settings):
-    """`Settings` as the console reads it, with the roles each priced model plays
-    and the last A/A result."""
+    """`Settings` as the console reads it.
+
+    Adds the roles each priced model plays and the last A/A result.
+    """
 
     price_roles: dict[str, list[str]] = Field(default_factory=dict)
     last_aa: LastAA | None = None

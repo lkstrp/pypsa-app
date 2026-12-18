@@ -46,12 +46,12 @@ SOURCES: dict[str, ChartSource[Any]] = {source.name: source for source in _BUILT
 
 
 def binding_of(definition: ChartDefinition) -> Binds:
-    """What the definition's source binds: network records or run files."""
+    """Return what the definition's source binds: network records or run files."""
     return SOURCES[definition.source].binds
 
 
 def title_of(definition: ChartDefinition) -> str:
-    """The default title of `definition`, as its source words it."""
+    """Return the default title of `definition`, as its source words it."""
     return SOURCES[definition.source].title(definition)
 
 
@@ -61,8 +61,9 @@ def check_definition(definition: ChartDefinition) -> None:
 
 
 def lint_of(definition: ChartDefinition, payload: ChartPayload) -> ChartLint:
-    """What `payload` draws, as the source of `definition` counts it, its notes
-    with carrier tokens as raw ids, since the agent reads them unlabelled.
+    """Return what `payload` draws, as the source of `definition` counts it.
+
+    Its notes carry carrier tokens as raw ids, since the agent reads them unlabelled.
     """
     lint = SOURCES[definition.source].lint(definition, payload)
     return lint.model_copy(update={"notes": plain_notes(lint.notes)})

@@ -43,7 +43,7 @@ class CardResolver(Protocol):
     def carrier(
         self, slug: str, book: CarrierBook | None = None
     ) -> tuple[Carrier, CarrierSection]:
-        """The carrier card and the model's section, raising `KnowledgeError`."""
+        """Return the carrier card and the model's section, raising `KnowledgeError`."""
         ...
 
 
@@ -61,8 +61,11 @@ def lever_covers(levers: list[Lever], key: str) -> str | None:
 
 
 def _key_matches(pattern: str, key: str) -> bool:
-    """A dotted entry key against a change key: a `<...>` segment matches any
-    one segment, and a prefix relation in either direction counts."""
+    """Match a dotted entry key against a change key.
+
+    A `<...>` segment matches any one segment, and a prefix relation in either
+    direction counts.
+    """
     want, have = pattern.split("."), key.split(".")
     return all(
         w == h or (w.startswith("<") and w.endswith(">"))
@@ -71,7 +74,10 @@ def _key_matches(pattern: str, key: str) -> bool:
 
 
 def entry_covers(boundary: Sequence[BoundaryRung], key: str) -> str | None:
-    """The variant of the first ladder entry whose `config` names `key`, or None."""
+    """Return the variant of the first ladder entry whose `config` names `key`.
+
+    The result is None when there is none.
+    """
     for rung in boundary:
         for pattern in rung.config or {}:
             if _key_matches(pattern, key):

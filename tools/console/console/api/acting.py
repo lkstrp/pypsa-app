@@ -37,7 +37,7 @@ def _label(kind: str, key: str, country: str | None) -> str:
 
 
 def personas() -> list[Persona]:
-    """The packaged persona pool, in the pool files' order."""
+    """Return the packaged persona pool, in the pool files' order."""
     return [
         Persona(
             key=cand.key,
@@ -54,7 +54,7 @@ def personas() -> list[Persona]:
 
 
 def persona_instructions(key: str) -> str:
-    """The persona instructions for `key`'s persona, `satisfied` closure.
+    """Return the persona instructions for `key`'s persona, `satisfied` closure.
 
     An interactive hand-off has no batch closure policy to draw a rerun or
     explore variant from, so this always builds the plain `satisfied` one.
@@ -98,7 +98,7 @@ _OPEN_STATUSES = frozenset({"queued", "streaming"})
 
 
 def _frame_message_id(event: str, data: dict[str, Any]) -> str | None:
-    """The message a `WireFrame` is about, None for a session-wide frame."""
+    """Return the message a `WireFrame` is about, None for a session-wide frame."""
     if event == "message":
         return str(data.get("message", {}).get("id"))
     if event in _TURN_FRAMES_WITH_MESSAGE_ID:

@@ -49,7 +49,7 @@ def _entry(module: str) -> Callable[..., Any]:
 
 
 def child_entry(kind: JobKind) -> Callable[[uuid.UUID], int]:
-    """The subprocess entry of a child kind, imported on first use."""
+    """Return the subprocess entry of a child kind, imported on first use."""
     module = KINDS[kind].child
     assert module is not None  # noqa: S101 callers pass only CHILD_KINDS
     return _entry(module)
@@ -74,5 +74,5 @@ CARRIER: dict[JobKind, Capacity] = {k: v.carrier for k, v in KINDS.items()}
 
 
 def runners(runtime: Runtime) -> dict[JobKind, InLoopRunner]:
-    """The in-loop runner of every in-loop kind, bound to ``runtime``."""
+    """Return the in-loop runner of every in-loop kind, bound to ``runtime``."""
     return {k: _entry(v.inloop)(runtime) for k, v in KINDS.items() if v.inloop}
