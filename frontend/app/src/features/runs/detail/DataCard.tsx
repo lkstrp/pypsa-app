@@ -13,6 +13,7 @@ import {
 import { Link } from "react-router"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
+import { Card } from "@/components/ui/card"
 import { Spinner } from "@/components/ui/spinner"
 import { GoneFileNotice } from "@/workspace/references/file-link"
 import { fileHref } from "@/lib/api/project-files"
@@ -52,9 +53,12 @@ function Slot({ file }: { file: DataFile }) {
       break
   }
   return (
-    <div className="flex aspect-2/1 items-center justify-center rounded-t-md bg-muted/40 text-2xs text-muted-foreground">
+    <Card
+      variant="slot"
+      className="aspect-2/1 flex-row items-center justify-center text-2xs text-muted-foreground"
+    >
       {body}
-    </div>
+    </Card>
   )
 }
 
@@ -78,13 +82,14 @@ export function DataCard({
   const title = <span className="block truncate font-mono text-xs font-medium">{name}</span>
 
   return (
-    <div
+    <Card
+      variant="tile"
       data-run-id={runId}
       data-testid="data-card"
-      className="group/card relative isolate flex flex-col overflow-hidden rounded-md border bg-card"
+      className="group/data relative isolate overflow-hidden"
     >
       {!ready && <Slot file={file} />}
-      {ready && <div className="aspect-2/1 rounded-t-md bg-muted/40" />}
+      {ready && <Card variant="slot" className="aspect-2/1" />}
       <div className="flex flex-col gap-1 p-2.5">
         <div className="flex items-center gap-2">
           <Icon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
@@ -138,7 +143,7 @@ export function DataCard({
         <GoneFileNotice projectId={projectId} path={file.path} className={NOTICE_CLASS} />
       )}
       {ready && (
-        <div className="absolute top-1.5 right-1.5 z-raised flex gap-1 opacity-0 transition-opacity group-focus-within/card:opacity-100 group-hover/card:opacity-100">
+        <div className="absolute top-1.5 right-1.5 z-raised flex gap-1 opacity-0 transition-opacity group-focus-within/data:opacity-100 group-hover/data:opacity-100">
           <Button
             size="sm"
             variant="secondary"
@@ -158,6 +163,6 @@ export function DataCard({
           </Button>
         </div>
       )}
-    </div>
+    </Card>
   )
 }

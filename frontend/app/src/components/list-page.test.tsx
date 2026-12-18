@@ -176,13 +176,28 @@ describe("ListPage", () => {
     expect(await screen.findByText("Nothing yet")).toBeInTheDocument()
   })
 
-  it("shows skeleton rows while pending", async () => {
+  it("shows bars for the headers and no footer or Columns menu while pending", async () => {
     routeItems(1, [item(1)])
     const { container } = renderApp(page(), { stub: http })
 
-    expect(container.querySelectorAll("tbody tr")).toHaveLength(5)
+    expect(screen.queryByRole("button", { name: "Name" })).not.toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: "Columns" })).not.toBeInTheDocument()
+    expect(screen.queryByText("1 item")).not.toBeInTheDocument()
+    expect(container.querySelectorAll("tbody tr")).toHaveLength(6)
     await screen.findByText("item-1")
     expect(container.querySelectorAll("tbody tr")).toHaveLength(1)
+    expect(screen.getByRole("columnheader", { name: "Name" })).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: "Columns" })).toBeInTheDocument()
+    expect(screen.getByText("1 item")).toBeInTheDocument()
+  })
+
+  it("keeps the search but hides Columns when an admin list is empty", async () => {
+    routeItems(0, [])
+    renderApp(page({ toolbarWhenEmpty: true }), { stub: http })
+
+    await screen.findByText("Nothing yet")
+    expect(screen.getByPlaceholderText("Search items…")).toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: "Columns" })).not.toBeInTheDocument()
   })
 
   it("resets the offset when the search changes", async () => {

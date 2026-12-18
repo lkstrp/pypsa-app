@@ -3,9 +3,17 @@ import { screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { beforeEach, describe, expect, it } from "vitest"
 import { apiRequests, renderApp, routeAuth, stubFetch, type FetchStub } from "@/test/query-harness"
+import { AdminActionSlot } from "../action-slot"
 import { UsersTab } from "./UsersTab"
 
 let http: FetchStub
+
+/** The tab as AdminPage mounts it, inside the header action slot. */
+const usersTab = (
+  <AdminActionSlot>
+    <UsersTab />
+  </AdminActionSlot>
+)
 
 beforeEach(() => {
   http = stubFetch()
@@ -36,7 +44,7 @@ const setup = (
     data: [row],
     meta: { count: 1, limit: 200, offset: 0, total: 1 },
   })
-  renderApp(<UsersTab />, { stub: http })
+  renderApp(usersTab, { stub: http })
 }
 
 const openMenu = async () => {
@@ -150,7 +158,7 @@ describe("UsersTab", () => {
       data: [],
       meta: { count: 0, limit: 25, offset: 0, total: 0 },
     })
-    renderApp(<UsersTab />, { stub: http, route: "/?q=zzz" })
+    renderApp(usersTab, { stub: http, route: "/?q=zzz" })
     expect(await screen.findByText("No users match this filter.")).toBeInTheDocument()
     expect(screen.getByRole("button", { name: "Clear filters" })).toBeInTheDocument()
   })

@@ -104,6 +104,7 @@ describe("UsageSection", () => {
     expect(line.textContent).toMatch(/Monthly credit 50\.00 EUR/)
     expect(line.textContent).toMatch(/next top-up 1 Jan/)
     expect(line.textContent).toMatch(/hard limit/)
+    expect(screen.getAllByText("12.34 EUR").length).toBeGreaterThan(0)
     expect(screen.getByTestId("usage-chart")).toBeInTheDocument()
     expect(screen.getByText("Compute", { selector: "td *, td" })).toBeInTheDocument()
     expect(screen.queryByText("gpt-5")).not.toBeInTheDocument()

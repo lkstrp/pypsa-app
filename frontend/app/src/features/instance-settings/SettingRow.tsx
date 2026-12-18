@@ -104,7 +104,7 @@ export function SettingRow({ field }: { field: SettingField }) {
       </div>
       <p className="text-sm text-muted-foreground">{field.description}</p>
       <div className="flex items-center gap-2">
-        <div className="min-w-0 max-w-sm flex-1">
+        <div className="min-w-0 flex-1">
           <SettingControl
             field={field}
             draft={draft}
@@ -118,7 +118,11 @@ export function SettingRow({ field }: { field: SettingField }) {
             invalid={error !== null}
           />
         </div>
-        {disabled ? <LockedHint field={field} /> : <span aria-hidden className="size-4 shrink-0" />}
+        {disabled ? (
+          <LockedHint field={field} />
+        ) : (
+          <span aria-hidden className="size-3.5 shrink-0" />
+        )}
       </div>
       {error && <p className="text-xs text-destructive">{error}</p>}
       <p className="flex flex-wrap items-center gap-x-1.5 text-xs text-muted-foreground">

@@ -28,6 +28,7 @@ import {
   InputGroupButton,
   InputGroupInput,
 } from "@/components/ui/input-group"
+import { Surface } from "@/components/ui/surface"
 import { Switch } from "@/components/ui/switch"
 import { Textarea } from "@/components/ui/textarea"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
@@ -313,10 +314,13 @@ export function FeedbackDialog({ request, onOpenChange }: DialogProps<"feedback"
           onDrop={onDrop}
         >
           {dragDepth > 0 && takesDrop && (
-            <div className="pointer-events-none absolute inset-2 z-raised flex flex-col items-center justify-center gap-2 rounded-sm border-2 border-dashed bg-popover text-sm font-medium text-muted-foreground">
+            <Surface
+              variant="drop"
+              className="pointer-events-none absolute inset-2 z-raised flex flex-col items-center justify-center gap-2 text-sm font-medium text-muted-foreground"
+            >
               <ImageDown className="size-6" />
               Drop to attach
-            </div>
+            </Surface>
           )}
           {screen === "review" && frozen ? (
             <WhatsSent
@@ -407,34 +411,38 @@ export function FeedbackDialog({ request, onOpenChange }: DialogProps<"feedback"
                       <ul className="flex flex-wrap gap-3">
                         {images.map((image, i) => (
                           <li key={`${image.name}-${i}`} className="relative">
-                            <img
-                              src={image.preview}
-                              alt={image.name}
-                              className="size-16 rounded-sm border object-cover"
+                            <Surface
+                              variant="thumb"
+                              render={<img src={image.preview} alt={image.name} />}
+                              className="size-16"
                             />
-                            <button
+                            <Button
                               type="button"
+                              variant="knob"
+                              size="icon-xs"
+                              shape="pill"
                               aria-label={`Remove ${image.name}`}
-                              className="absolute -top-1.5 -right-1.5 flex size-6 items-center justify-center rounded-full bg-popover text-foreground ring-1 ring-border transition-colors after:absolute after:-inset-2.5 hover:bg-muted disabled:pointer-events-none disabled:opacity-50"
                               disabled={sending}
                               onClick={() => removeImage(i)}
+                              className="absolute -top-1.5 -right-1.5 after:absolute after:-inset-2.5"
                             >
                               <X className="size-3" />
-                            </button>
+                            </Button>
                           </li>
                         ))}
                         {!atLimit && (
                           <li>
-                            <button
+                            <Button
                               type="button"
+                              variant="tile"
                               aria-label="Capture part of the page"
                               disabled={sending}
                               onClick={() => setPhase("selecting")}
-                              className="flex size-16 flex-col items-center justify-center gap-0.5 rounded-sm border border-dashed text-xs text-muted-foreground transition-colors hover:bg-muted disabled:pointer-events-none disabled:opacity-50"
+                              className="size-16 flex-col gap-0.5"
                             >
                               <Plus className="size-4" />
                               Capture
-                            </button>
+                            </Button>
                           </li>
                         )}
                       </ul>

@@ -58,7 +58,7 @@ export function SettingControl({
           <SelectTrigger
             aria-label={label}
             aria-invalid={invalid}
-            className="h-9 w-full rounded-md data-[size=default]:h-9 disabled:bg-input/50 dark:disabled:bg-input/80"
+            className="w-full font-mono text-xs disabled:bg-input/50 dark:disabled:bg-input/80"
           >
             <SelectValue />
           </SelectTrigger>
@@ -76,7 +76,7 @@ export function SettingControl({
         <Textarea
           aria-label={label}
           aria-invalid={invalid}
-          className="max-w-xl font-mono text-xs"
+          className="font-mono text-xs"
           value={draft}
           disabled={disabled}
           onChange={(e) => onDraft(e.target.value)}
@@ -85,7 +85,7 @@ export function SettingControl({
       )
     case "secret":
       return (
-        <div className="max-w-sm">
+        <div>
           <PasswordInput
             aria-label={label}
             aria-invalid={invalid}
@@ -104,7 +104,7 @@ export function SettingControl({
         <Input
           aria-label={label}
           aria-invalid={invalid}
-          className="max-w-sm"
+          className="truncate font-mono md:text-xs"
           type={field.control === "integer" || field.control === "number" ? "number" : "text"}
           value={draft}
           disabled={disabled}

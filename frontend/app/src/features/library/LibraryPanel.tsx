@@ -4,6 +4,7 @@ import { Fragment, useMemo, useState } from "react"
 import { QueryBoundary } from "@/components/QueryBoundary"
 import { SearchInput } from "@/components/list-controls"
 import { EmptyList } from "@/components/list-rows"
+import { Item } from "@/components/ui/item"
 import { Toggle } from "@/components/ui/toggle"
 import {
   ContextMenu,
@@ -50,12 +51,13 @@ function GroupHeader({
   onToggle: () => void
 }) {
   const button = (
-    <button
-      type="button"
-      aria-expanded={!folded}
-      title={group.title}
-      onClick={onToggle}
-      className="flex h-6 w-full min-w-0 items-center gap-1 px-3 pt-1 text-left text-xs font-medium text-muted-foreground hover:bg-list-item-hover hover:text-foreground"
+    <Item
+      variant="row"
+      size="xs"
+      render={
+        <button type="button" aria-expanded={!folded} title={group.title} onClick={onToggle} />
+      }
+      className="h-6 min-w-0 flex-nowrap gap-1 border-0 px-3 pt-1 pb-0 text-left text-xs font-medium text-muted-foreground hover:text-foreground"
     >
       {group.icon}
       <span className="truncate">{group.label}</span>
@@ -65,7 +67,7 @@ function GroupHeader({
       ) : (
         <ChevronDown className="ml-auto size-3 shrink-0" />
       )}
-    </button>
+    </Item>
   )
   if (group.menu.length === 0) return button
   return (

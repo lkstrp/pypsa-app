@@ -14,7 +14,6 @@ const day = (d: string, meter: DailyUsage["meter"], amount: number): DailyUsage 
 const parts = (o: ReturnType<typeof dailyUsageOption>) => ({
   x: (o.xAxis as { data: string[] }).data,
   series: o.series as { name: string; stack: string; data: number[] }[],
-  y: o.yAxis as { axisLabel: { formatter: (v: number) => string } },
 })
 
 describe("dailyUsageOption", () => {
@@ -66,8 +65,10 @@ describe("dailyUsageOption", () => {
     expect(noLlm[0][1]).toBe(palette.theme.categorical[1])
   })
 
-  it("formats the value axis as money", () => {
-    const { y } = parts(dailyUsageOption([], "2026-12", "EUR", palette))
-    expect(y.axisLabel.formatter(2_500_000)).toBe("2.50 EUR")
+  it("draws bars only, with no value axis, and formats the tooltip as money", () => {
+    const o = dailyUsageOption([], "2026-12", "EUR", palette)
+    expect((o.yAxis as { show: boolean }).show).toBe(false)
+    const tip = o.tooltip as { valueFormatter: (v: number) => string }
+    expect(tip.valueFormatter(2_500_000)).toBe("2.50 EUR")
   })
 })

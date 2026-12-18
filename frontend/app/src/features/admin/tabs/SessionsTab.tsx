@@ -1,4 +1,4 @@
-import { MoreHorizontal, Trash2 } from "lucide-react"
+import { MessageSquare, MoreHorizontal, Trash2 } from "lucide-react"
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -31,7 +31,7 @@ const SESSION_COLUMNS: ListColumn<AgentSessionAdminResponse>[] = [
     value: "updated",
     label: "Updated",
     sortField: "updated_at",
-    cellClassName: "text-sm text-muted-foreground",
+    cellClassName: "text-muted-foreground",
     cell: (s) => <DateTime value={s.updated_at} />,
   },
 ]
@@ -72,10 +72,12 @@ export function SessionsTab() {
         </DropdownMenu>
       )}
       empty={{
+        icon: MessageSquare,
         title: "No assistant sessions",
         description: "Sessions appear once someone starts a chat in a project.",
       }}
       filteredEmpty="No sessions match this filter."
+      toolbarWhenEmpty
     />
   )
 }

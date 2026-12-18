@@ -2,6 +2,7 @@ import { useMemo } from "react"
 import { ArrowRight, X } from "lucide-react"
 import { RunStatusBadge } from "@/components/run-status"
 import { Button } from "@/components/ui/button"
+import { Card } from "@/components/ui/card"
 import type { RunJob } from "@/lib/api/types"
 import { formatMb, formatSeconds } from "@/lib/format"
 import { DataCard } from "./DataCard"
@@ -78,7 +79,7 @@ export function JobPeek({
   ]
 
   return (
-    <div data-testid="job-peek" className="flex h-64 flex-col overflow-hidden border-y bg-muted/20">
+    <Card variant="band" data-testid="job-peek" className="h-64">
       <div className="flex shrink-0 items-center gap-2 px-3 py-1.5 text-xs">
         <RunStatusBadge status={job.status} />
         <span className="font-mono font-medium">{job.rule}</span>
@@ -127,6 +128,6 @@ export function JobPeek({
           projectId={projectId}
         />
       </div>
-    </div>
+    </Card>
   )
 }

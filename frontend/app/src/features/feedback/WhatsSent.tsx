@@ -4,6 +4,8 @@ import { ArrowLeft, Loader2 } from "lucide-react"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
+import { Card } from "@/components/ui/card"
+import { Surface } from "@/components/ui/surface"
 import type { FeedbackReport } from "@/lib/api/types"
 import { DialogBody } from "@/components/DialogBody"
 import { formatBytes, humanize } from "@/lib/format"
@@ -56,9 +58,9 @@ function List({ title, empty, children }: { title: string; empty: boolean; child
   return (
     <div className="flex flex-col gap-1">
       <h4 className="text-sm text-muted-foreground">{title}</h4>
-      <ul className="max-h-40 overflow-y-auto rounded-md bg-muted px-3 py-2 font-mono text-xs">
-        {children}
-      </ul>
+      <Card variant="well">
+        <ul className="max-h-40 overflow-y-auto px-3 py-2 font-mono text-xs">{children}</ul>
+      </Card>
     </div>
   )
 }
@@ -172,10 +174,10 @@ export function WhatsSent({
                 <ul className="flex flex-col gap-2">
                   {images.map((image, i) => (
                     <li key={`${image.name}-${i}`} className="flex items-center gap-3 text-sm">
-                      <img
-                        src={image.preview}
-                        alt=""
-                        className="size-12 rounded-sm border object-cover"
+                      <Surface
+                        variant="thumb"
+                        render={<img src={image.preview} alt="" />}
+                        className="size-12"
                       />
                       <span className="min-w-0 flex-1 truncate">{image.name}</span>
                       <span className="text-muted-foreground">

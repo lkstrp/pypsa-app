@@ -57,7 +57,12 @@ describe("ProjectsTab", () => {
     expect(await screen.findByText("Nordics 2040")).toBeInTheDocument()
     expect(screen.getByText("maggie")).toBeInTheDocument()
     expect(screen.getByText("3")).toBeInTheDocument()
-    expect(screen.getByText("5 runs · 1 reports · 4 chats")).toBeInTheDocument()
+    expect(screen.getByText("5 runs · 1 report · 4 chats")).toBeInTheDocument()
+  })
+
+  it("drops zero counts and singularises one from the contents", async () => {
+    setup([{ ...project, run_count: 1, report_count: 0, session_count: 2 }])
+    expect(await screen.findByText("1 run · 2 chats")).toBeInTheDocument()
   })
 
   it("joins multiple owners with a comma", async () => {

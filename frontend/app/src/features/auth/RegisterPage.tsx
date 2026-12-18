@@ -1,6 +1,5 @@
 import { useState, type FormEvent } from "react"
 import { Link, Navigate } from "react-router"
-import { UserPlus } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Field, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
@@ -55,7 +54,7 @@ export default function RegisterPage() {
         description={resent ?? `We sent a link to ${email}. It expires in 24 hours`}
       >
         {!resent && <ResendForm initialEmail={email} onSent={setResent} />}
-        <Button variant="outline" render={<Link to="/login" />}>
+        <Button variant="outline" size="lg" className="w-full" render={<Link to="/login" />}>
           Sign in
         </Button>
       </AuthLayout>
@@ -69,10 +68,10 @@ export default function RegisterPage() {
         description={
           done === "pending"
             ? "Your account was created and is awaiting approval by an administrator. You will be able to sign in once it is approved"
-            : "Your account was created. You can log in now"
+            : "Your account was created. You can sign in now"
         }
       >
-        <Button variant="outline" render={<Link to="/login" />}>
+        <Button variant="outline" size="lg" className="w-full" render={<Link to="/login" />}>
           Sign in
         </Button>
       </AuthLayout>
@@ -90,8 +89,8 @@ export default function RegisterPage() {
             : "You can sign in right away"
       }
     >
-      <form onSubmit={onSubmit} className="flex flex-col gap-6">
-        <FieldGroup>
+      <form onSubmit={onSubmit} className="flex flex-col gap-4">
+        <FieldGroup className="gap-3">
           <Field>
             <FieldLabel htmlFor="username">Username</FieldLabel>
             <Input
@@ -125,18 +124,19 @@ export default function RegisterPage() {
           />
           {error && <FieldError>{error}</FieldError>}
           <Field>
-            <Button type="submit" size="lg" disabled={pending || register.isSuccess || !valid}>
-              <UserPlus className="size-4" />
+            <Button
+              type="submit"
+              size="lg"
+              className="w-full"
+              disabled={pending || register.isSuccess || !valid}
+            >
               Create account
             </Button>
           </Field>
         </FieldGroup>
         <div className="text-center text-sm text-muted-foreground">
           Already have an account?{" "}
-          <Link
-            to="/login"
-            className="font-medium text-foreground underline-offset-4 hover:underline"
-          >
+          <Link to="/login" className="text-foreground underline underline-offset-2">
             Sign in
           </Link>
         </div>

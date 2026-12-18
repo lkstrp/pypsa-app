@@ -12,6 +12,8 @@ import {
 } from "@/components/ui/alert-dialog"
 import { Field, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
+import { Kbd } from "@/components/ui/kbd"
+import { Card } from "@/components/ui/card"
 
 /**
  * The one confirm step in this app. It mounts open, because the dialog store
@@ -98,11 +100,7 @@ export function ConfirmDialog({
         {confirmPhrase && (
           <Field>
             <FieldLabel htmlFor={inputId}>
-              Type{" "}
-              <span className="rounded-sm bg-muted px-1 font-mono text-xs font-medium">
-                {confirmPhrase}
-              </span>{" "}
-              to confirm
+              Type <Kbd variant="code">{confirmPhrase}</Kbd> to confirm
             </FieldLabel>
             <Input
               id={inputId}
@@ -146,34 +144,37 @@ export interface ConsequenceGroup {
 
 export function ConsequenceList({ groups }: { groups: ConsequenceGroup[] }) {
   return (
-    <ul className="grid grid-cols-fields divide-y rounded-lg border px-3">
-      {groups.map((g) => {
-        const rest = g.items.length - LIST_NAMES
-        const unnamed = g.unnamed?.count ? `${g.unnamed.count} ${g.unnamed.label}` : null
-        const shown = g.items.slice(0, LIST_NAMES).join(", ") + (rest > 0 ? `, +${rest} more` : "")
-        const total = g.items.length + (g.unnamed?.count ?? 0)
-        return (
-          <li key={g.label} className="col-span-2 grid grid-cols-subgrid gap-3 py-2 text-sm">
-            <span className="font-medium">
-              {total} {g.label}
-              {total === 1 ? "" : "s"}
-            </span>
-            {/* Only the names truncate, so a narrow dialog still shows the unnamed count. */}
-            <span
-              className="flex min-w-0 gap-1 text-muted-foreground"
-              title={[...g.items, unnamed].filter(Boolean).join(", ")}
-            >
-              {shown && (
-                <span className="min-w-0 truncate">
-                  {shown}
-                  {unnamed && ","}
-                </span>
-              )}
-              {unnamed && <span className="shrink-0">{unnamed}</span>}
-            </span>
-          </li>
-        )
-      })}
-    </ul>
+    <Card variant="outline" className="px-3">
+      <ul className="grid grid-cols-fields divide-y">
+        {groups.map((g) => {
+          const rest = g.items.length - LIST_NAMES
+          const unnamed = g.unnamed?.count ? `${g.unnamed.count} ${g.unnamed.label}` : null
+          const shown =
+            g.items.slice(0, LIST_NAMES).join(", ") + (rest > 0 ? `, +${rest} more` : "")
+          const total = g.items.length + (g.unnamed?.count ?? 0)
+          return (
+            <li key={g.label} className="col-span-2 grid grid-cols-subgrid gap-3 py-2 text-sm">
+              <span className="font-medium">
+                {total} {g.label}
+                {total === 1 ? "" : "s"}
+              </span>
+              {/* Only the names truncate, so a narrow dialog still shows the unnamed count. */}
+              <span
+                className="flex min-w-0 gap-1 text-muted-foreground"
+                title={[...g.items, unnamed].filter(Boolean).join(", ")}
+              >
+                {shown && (
+                  <span className="min-w-0 truncate">
+                    {shown}
+                    {unnamed && ","}
+                  </span>
+                )}
+                {unnamed && <span className="shrink-0">{unnamed}</span>}
+              </span>
+            </li>
+          )
+        })}
+      </ul>
+    </Card>
   )
 }

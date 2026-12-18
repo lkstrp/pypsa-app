@@ -8,10 +8,13 @@ import {
   ShieldCheck,
   Trash2,
   User as UserIcon,
+  Users,
   Wallet,
   X,
 } from "lucide-react"
+import { Avatar, AvatarFallback } from "@/components/ui/avatar"
 import { Button } from "@/components/ui/button"
+import { AdminAction } from "../action-slot"
 import { Badge } from "@/components/ui/badge"
 import type { BadgeVariant } from "@/components/ui/badge-variants"
 import {
@@ -50,7 +53,7 @@ const STATUS_VARIANT: Record<UserStatus, BadgeVariant> = {
 const BALANCE_COLUMN: ListColumn<UserResponse> = {
   value: "balance",
   label: "Balance",
-  className: "text-right",
+  numeric: true,
   cell: (u) => <UserBalance balance={u.balance ?? null} />,
 }
 
@@ -91,7 +94,7 @@ const USER_COLUMNS: ListColumn<UserResponse>[] = [
     value: "last_login",
     label: "Last login",
     className: "hidden md:table-cell",
-    cellClassName: "text-sm text-muted-foreground",
+    cellClassName: "text-muted-foreground",
     sortField: "last_login",
     cell: (u) => <DateTime value={u.last_login} />,
   },
@@ -105,102 +108,116 @@ export function UsersTab() {
   const billing = useAuth().version?.billing ?? false
 
   return (
-    <ListPage
-      storageKey="admin:users"
-      query={adminUsersQuery}
-      columns={billing ? [...USER_COLUMNS, BALANCE_COLUMN] : USER_COLUMNS}
-      sort={{ by: "created_at", dir: "desc" }}
-      noun="user"
-      searchPlaceholder="Search users…"
-      primary={{
-        header: "User",
-        sortField: "username",
-        cell: (u) => <span className="font-medium">{u.username}</span>,
-      }}
-      rowKey={(u) => u.id}
-      toolbar={
-        <Button size="sm" onClick={() => showDialog({ kind: "create-user" })}>
-          <Plus className="size-4" />
+    <>
+      <AdminAction>
+        <Button onClick={() => showDialog({ kind: "create-user" })}>
+          <Plus />
           Create user
         </Button>
-      }
-      rowMenu={(u) => (
-        <div className="flex justify-end">
-          <DropdownMenu>
-            <DropdownMenuTrigger
-              render={<IconButton label="User actions" size="icon" className="size-7" />}
-            >
-              <MoreHorizontal className="size-4" />
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
-              <DropdownMenuItem
-                onClick={() =>
-                  setUserRole.mutate({
-                    userId: u.id,
-                    role: u.role === "admin" ? "member" : "admin",
-                  })
-                }
+      </AdminAction>
+      <ListPage
+        storageKey="admin:users"
+        query={adminUsersQuery}
+        columns={billing ? [...USER_COLUMNS, BALANCE_COLUMN] : USER_COLUMNS}
+        sort={{ by: "created_at", dir: "desc" }}
+        noun="user"
+        searchPlaceholder="Search users…"
+        primary={{
+          header: "User",
+          sortField: "username",
+          cell: (u) => (
+            <span className="flex items-center gap-2 font-medium">
+              <Avatar className="size-5.5">
+                <AvatarFallback className="text-2xs">
+                  {u.username.slice(0, 2).toUpperCase()}
+                </AvatarFallback>
+              </Avatar>
+              {u.username}
+            </span>
+          ),
+        }}
+        rowKey={(u) => u.id}
+        rowMenu={(u) => (
+          <div className="flex justify-end">
+            <DropdownMenu>
+              <DropdownMenuTrigger
+                render={<IconButton label="User actions" size="icon" className="size-7" />}
               >
-                {u.role === "admin" ? (
-                  <UserIcon className="size-4" />
-                ) : (
-                  <ShieldCheck className="size-4" />
-                )}
-                {u.role === "admin" ? "Make member" : "Make admin"}
-              </DropdownMenuItem>
-              <DropdownMenuSeparator />
-              {u.status === "pending" && (
-                <>
-                  <DropdownMenuItem onClick={() => approveUser.mutate(u.id)}>
-                    <Check className="size-4" />
-                    Approve
-                  </DropdownMenuItem>
-                  <DropdownMenuItem onClick={() => disableUser.mutate(u.id)}>
-                    <X className="size-4" />
-                    Reject
-                  </DropdownMenuItem>
-                </>
-              )}
-              {u.status === "active" && (
-                <DropdownMenuItem onClick={() => disableUser.mutate(u.id)}>
-                  <Ban className="size-4" />
-                  Disable
-                </DropdownMenuItem>
-              )}
-              {u.status === "disabled" && (
-                <DropdownMenuItem onClick={() => enableUser.mutate(u.id)}>
-                  <RotateCcw className="size-4" />
-                  Enable
-                </DropdownMenuItem>
-              )}
-              <DropdownMenuSeparator />
-              {billing && (
+                <MoreHorizontal className="size-4" />
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
                 <DropdownMenuItem
-                  onClick={() => showDialog({ kind: "user-wallet", id: u.id, label: u.username })}
+                  onClick={() =>
+                    setUserRole.mutate({
+                      userId: u.id,
+                      role: u.role === "admin" ? "member" : "admin",
+                    })
+                  }
                 >
-                  <Wallet className="size-4" />
-                  Wallet
+                  {u.role === "admin" ? (
+                    <UserIcon className="size-4" />
+                  ) : (
+                    <ShieldCheck className="size-4" />
+                  )}
+                  {u.role === "admin" ? "Make member" : "Make admin"}
                 </DropdownMenuItem>
-              )}
-              <DropdownMenuItem
-                onClick={() => showDialog({ kind: "reset-password", id: u.id, label: u.username })}
-              >
-                <KeyRound className="size-4" />
-                Reset password
-              </DropdownMenuItem>
-              <DropdownMenuItem
-                variant="destructive"
-                onClick={() => showDialog({ kind: "delete-user", id: u.id, label: u.username })}
-              >
-                <Trash2 className="size-4" />
-                Delete user
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
-        </div>
-      )}
-      empty={{ title: "No users." }}
-      filteredEmpty="No users match this filter."
-    />
+                <DropdownMenuSeparator />
+                {u.status === "pending" && (
+                  <>
+                    <DropdownMenuItem onClick={() => approveUser.mutate(u.id)}>
+                      <Check className="size-4" />
+                      Approve
+                    </DropdownMenuItem>
+                    <DropdownMenuItem onClick={() => disableUser.mutate(u.id)}>
+                      <X className="size-4" />
+                      Reject
+                    </DropdownMenuItem>
+                  </>
+                )}
+                {u.status === "active" && (
+                  <DropdownMenuItem onClick={() => disableUser.mutate(u.id)}>
+                    <Ban className="size-4" />
+                    Disable
+                  </DropdownMenuItem>
+                )}
+                {u.status === "disabled" && (
+                  <DropdownMenuItem onClick={() => enableUser.mutate(u.id)}>
+                    <RotateCcw className="size-4" />
+                    Enable
+                  </DropdownMenuItem>
+                )}
+                <DropdownMenuSeparator />
+                {billing && (
+                  <DropdownMenuItem
+                    onClick={() => showDialog({ kind: "user-wallet", id: u.id, label: u.username })}
+                  >
+                    <Wallet className="size-4" />
+                    Wallet
+                  </DropdownMenuItem>
+                )}
+                <DropdownMenuItem
+                  onClick={() =>
+                    showDialog({ kind: "reset-password", id: u.id, label: u.username })
+                  }
+                >
+                  <KeyRound className="size-4" />
+                  Reset password
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  variant="destructive"
+                  onClick={() => showDialog({ kind: "delete-user", id: u.id, label: u.username })}
+                >
+                  <Trash2 className="size-4" />
+                  Delete user
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </div>
+        )}
+        empty={{ icon: Users, title: "No users." }}
+        filteredEmpty="No users match this filter."
+        toolbarWhenEmpty
+      />
+    </>
   )
 }

@@ -38,7 +38,7 @@ export default function VerifyPage() {
             : "Your account now awaits administrator approval. You will be able to sign in once it is approved"
         }
       >
-        <Button variant="outline" render={<Link to="/login" />}>
+        <Button variant="outline" size="lg" className="w-full" render={<Link to="/login" />}>
           Sign in
         </Button>
       </AuthLayout>
@@ -52,7 +52,7 @@ export default function VerifyPage() {
         description={sent ?? "Enter your email address to get a new link"}
       >
         {!sent && <ResendForm onSent={setSent} />}
-        <Button variant="outline" render={<Link to="/login" />}>
+        <Button variant="outline" size="lg" className="w-full" render={<Link to="/login" />}>
           Sign in
         </Button>
       </AuthLayout>
@@ -62,7 +62,7 @@ export default function VerifyPage() {
   if (conflict) {
     return (
       <AuthLayout title="Could not confirm" description={error ?? ""}>
-        <Button variant="outline" render={<Link to="/register" />}>
+        <Button variant="outline" size="lg" className="w-full" render={<Link to="/register" />}>
           Create account
         </Button>
       </AuthLayout>
@@ -77,8 +77,8 @@ export default function VerifyPage() {
 
   return (
     <AuthLayout title="Confirm your email" description="Enter your sign-up password">
-      <form onSubmit={onSubmit} className="flex flex-col gap-6">
-        <FieldGroup>
+      <form onSubmit={onSubmit} className="flex flex-col gap-4">
+        <FieldGroup className="gap-3">
           <Field>
             <FieldLabel htmlFor="verify-password">Password</FieldLabel>
             <PasswordInput
@@ -91,7 +91,7 @@ export default function VerifyPage() {
           </Field>
           {error && <FieldError>{error}</FieldError>}
           <Field>
-            <Button type="submit" size="lg" disabled={pending || !password}>
+            <Button type="submit" size="lg" className="w-full" disabled={pending || !password}>
               {pending && <Loader2 className="size-4 animate-spin" />}
               Confirm email
             </Button>

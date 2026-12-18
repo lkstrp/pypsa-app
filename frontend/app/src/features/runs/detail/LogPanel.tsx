@@ -1,6 +1,8 @@
 import { useEffect, useRef } from "react"
 import { ArrowDownToLine, Copy, XIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
+import { Card } from "@/components/ui/card"
+import { Separator } from "@/components/ui/separator"
 import { copyToClipboard } from "@/lib/clipboard"
 import { cn } from "@/lib/utils"
 import type { TaggedLine } from "./timeline-model"
@@ -61,8 +63,8 @@ export function LogPanel({
   }, [lines, live])
 
   return (
-    <div className="flex h-full min-h-0 flex-col border-t bg-surface-low">
-      <div className="flex shrink-0 items-center gap-3 border-b px-3 py-1 text-xs">
+    <Card variant="log" className="h-full min-h-0">
+      <div className="flex shrink-0 items-center gap-3 px-3 py-1 text-xs">
         <span className="min-w-0 max-w-3/5 shrink-0 truncate font-medium">{title}</span>
         <span className="min-w-0 truncate whitespace-nowrap text-muted-foreground">
           {streamLabel && `${streamLabel} · `}
@@ -104,6 +106,7 @@ export function LogPanel({
           </Button>
         </div>
       </div>
+      <Separator />
       <div
         ref={scrollRef}
         onScroll={onScroll}
@@ -111,10 +114,13 @@ export function LogPanel({
       >
         {dropped > 0 && (
           // The head of a Snakemake log is where the failure usually is.
-          <div className="mb-2 whitespace-normal border-b pb-2 text-muted-foreground">
-            {dropped.toLocaleString()} earlier lines dropped from this view — download the log for
-            the full output.
-          </div>
+          <>
+            <div className="whitespace-normal text-muted-foreground">
+              {dropped.toLocaleString()} earlier lines dropped from this view — download the log for
+              the full output.
+            </div>
+            <Separator className="my-2" />
+          </>
         )}
         {lines.length === 0 ? (
           <div className="text-muted-foreground">
@@ -140,6 +146,6 @@ export function LogPanel({
           })
         )}
       </div>
-    </div>
+    </Card>
   )
 }

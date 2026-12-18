@@ -7,11 +7,14 @@ import {
 } from "@tanstack/react-query"
 import { Loader2, X } from "lucide-react"
 import { Button } from "@/components/ui/button"
+import { cn } from "@/lib/utils"
+import { GlobalPageHeader } from "@/components/global-page"
 import {
   Empty,
   EmptyContent,
   EmptyDescription,
   EmptyHeader,
+  EmptyMedia,
   EmptyTitle,
 } from "@/components/ui/empty"
 import {
@@ -26,10 +29,8 @@ import {
 import { useListState, useOffsetGuard, type ListState } from "@/components/use-list-state"
 
 /**
- * The list surface every resource list shares. `ListShell` is the page chrome
- * (scroll container, max-width, header with its actions row). `ListPage` is the
- * whole list: URL state, the query, the offset guard, toolbar, table and footer.
- * A page declares its columns, query, row menu and empty copy, nothing else.
+ * The list surface every resource list shares: `ListShell` is the page chrome,
+ * `ListPage` the whole list with URL state, query, toolbar, table and footer.
  */
 
 export function ListShell({
@@ -44,22 +45,10 @@ export function ListShell({
   children: ReactNode
 }) {
   return (
-    <div className="h-full overflow-y-auto">
-      <div className="mx-auto flex max-w-5xl flex-col gap-8 px-6 py-10">
-        <div className="flex flex-wrap items-end gap-4">
-          <div className="min-w-48 flex-1">
-            <h1 className="text-title">{title}</h1>
-            {description && <p className="text-sm text-muted-foreground">{description}</p>}
-          </div>
-          {actions && (
-            <div className="flex flex-wrap items-center justify-start gap-2 md:justify-end">
-              {actions}
-            </div>
-          )}
-        </div>
-        {children}
-      </div>
-    </div>
+    <>
+      <GlobalPageHeader title={title} description={description} actions={actions} />
+      <div className="flex flex-col gap-8">{children}</div>
+    </>
   )
 }
 
@@ -79,6 +68,7 @@ function ListBody<N extends string>({
   searchPlaceholder,
   facets,
   trailing,
+  hideFooter,
   children,
 }: {
   list: ListState<N>
@@ -92,22 +82,24 @@ function ListBody<N extends string>({
   searchPlaceholder?: string
   facets?: ReactNode
   trailing?: ReactNode
+  /** Drops the count and pager, for a list with nothing to count. */
+  hideFooter?: boolean
   children: ReactNode
 }) {
   return (
-    <div className="flex flex-col gap-3">
-      <div className="flex flex-wrap items-center gap-2">
+    <div className="flex flex-col">
+      <div className="mb-2 flex flex-wrap items-center gap-2">
+        {facets && <div className="flex flex-wrap items-center gap-1.5">{facets}</div>}
         <div className="ml-auto flex flex-wrap items-center gap-2">
           {searchPlaceholder && (
             <SearchInput
-              className="w-56"
-              inputClassName="h-8"
+              className="w-55"
+              inputClassName="h-7"
               placeholder={searchPlaceholder}
               value={list.search}
               onChange={(v) => setList({ search: v, offset: 0 } as Partial<ListState<N>>)}
             />
           )}
-          {facets}
           {filtered && (
             <Button variant="ghost" size="sm" onClick={clearFilters}>
               <X />
@@ -120,18 +112,20 @@ function ListBody<N extends string>({
 
       {children}
 
-      <div className="flex items-center justify-between text-sm text-muted-foreground">
-        <span>
-          {total} {noun}
-          {total === 1 ? "" : "s"}
-        </span>
-        <Pager
-          offset={list.offset}
-          pageSize={PAGE_SIZE}
-          total={total}
-          onOffset={(o) => setList({ offset: o } as Partial<ListState<N>>)}
-        />
-      </div>
+      {!hideFooter && (
+        <div className="mt-2.5 flex items-center justify-between text-xs text-muted-foreground">
+          <span>
+            {total} {noun}
+            {total === 1 ? "" : "s"}
+          </span>
+          <Pager
+            offset={list.offset}
+            pageSize={PAGE_SIZE}
+            total={total}
+            onOffset={(o) => setList({ offset: o } as Partial<ListState<N>>)}
+          />
+        </div>
+      )}
     </div>
   )
 }
@@ -149,7 +143,6 @@ export type ListResult<T> = { data: T[]; meta: { total: number } }
 export type FacetDef<N extends string> = {
   name: N
   title: string
-  icon?: ComponentType<{ className?: string }>
   options: FacetOption[]
 }
 
@@ -171,6 +164,7 @@ export function ListPage<T, R extends ListResult<T>, N extends string, K extends
   empty,
   filteredEmpty,
   toolbar,
+  toolbarWhenEmpty,
 }: {
   storageKey: string
   query: (params: ListParams) => UseQueryOptions<R, Error, R, K>
@@ -179,13 +173,20 @@ export function ListPage<T, R extends ListResult<T>, N extends string, K extends
   facets?: FacetDef<N>[]
   noun: string
   searchPlaceholder?: string
-  primary: { header: string; sortField: string; hint?: string; cell: (row: T) => ReactNode }
+  primary: {
+    header: string
+    sortField: string
+    hint?: string
+    cell: (row: T) => ReactNode
+  }
   rowKey: (row: T) => string
   rowMenu?: (row: T) => ReactNode
   onRowClick?: (row: T) => void
-  empty: { title: string; description?: string; action?: ReactNode }
+  empty: { icon?: ComponentType; title: string; description?: string; action?: ReactNode }
   filteredEmpty: string
   toolbar?: ReactNode
+  /** An empty list keeps its search and facets above the block (admin sections), at 80px padding. */
+  toolbarWhenEmpty?: boolean
 }) {
   const { list, setList, params, visibleColumns, toggleSort, filtered, clearFilters } =
     useListState<N, ListColumn<T>>(storageKey, columns, {
@@ -202,6 +203,26 @@ export function ListPage<T, R extends ListResult<T>, N extends string, K extends
   const total = data?.meta.total ?? 0
   useOffsetGuard(list.offset, total, isPending, setList as (patch: { offset: number }) => void)
 
+  const isEmpty = !isPending && total === 0 && !filtered
+  const Icon = empty.icon
+  const emptyBlock = (
+    <Empty className={cn("border-0", toolbarWhenEmpty ? "py-20" : "py-17.5")}>
+      <EmptyHeader>
+        {Icon && (
+          <EmptyMedia variant="icon">
+            <Icon />
+          </EmptyMedia>
+        )}
+        <EmptyTitle>{empty.title}</EmptyTitle>
+        {empty.description && <EmptyDescription>{empty.description}</EmptyDescription>}
+      </EmptyHeader>
+      {empty.action && <EmptyContent>{empty.action}</EmptyContent>}
+    </Empty>
+  )
+
+  // A list with nothing in it and no filter to blame shows the empty block, not an empty table.
+  if (isEmpty && !toolbarWhenEmpty) return emptyBlock
+
   return (
     <ListBody
       list={list}
@@ -211,11 +232,11 @@ export function ListPage<T, R extends ListResult<T>, N extends string, K extends
       total={total}
       noun={noun}
       searchPlaceholder={searchPlaceholder}
+      hideFooter={isEmpty || isPending}
       facets={facets?.map((f) => (
         <FacetFilter
           key={f.name}
           title={f.title}
-          icon={f.icon}
           options={f.options}
           selected={list[f.name]}
           onChange={(v) => setList({ [f.name]: v, offset: 0 } as Partial<ListState<N>>)}
@@ -223,54 +244,54 @@ export function ListPage<T, R extends ListResult<T>, N extends string, K extends
       ))}
       trailing={
         <>
-          {isFetching && <Loader2 className="size-3.5 animate-spin text-muted-foreground" />}
-          <ColumnsMenu
-            columns={columns}
-            hidden={list.hiddenCols}
-            onChange={(v) => setList({ hiddenCols: v } as Partial<ListState<N>>)}
-          />
+          {!isPending && isFetching && (
+            <Loader2 className="size-3.5 animate-spin text-muted-foreground" />
+          )}
+          {!isPending && !isEmpty && (
+            <ColumnsMenu
+              columns={columns}
+              hidden={list.hiddenCols}
+              onChange={(v) => setList({ hiddenCols: v } as Partial<ListState<N>>)}
+            />
+          )}
           {toolbar}
         </>
       }
     >
-      <ListTable
-        columns={visibleColumns}
-        rows={data?.data}
-        isLoading={isPending}
-        primaryHeader={primary.header}
-        primaryHint={primary.hint}
-        primarySortField={primary.sortField}
-        sortBy={list.sortBy}
-        sortDir={list.sortDir}
-        onSort={toggleSort}
-        rowKey={rowKey}
-        renderPrimaryCell={primary.cell}
-        rowMenu={rowMenu}
-        onRowClick={onRowClick}
-        empty={
-          <Empty className="border-0 py-0">
-            <EmptyHeader>
-              <EmptyTitle>{empty.title}</EmptyTitle>
-              {empty.description && <EmptyDescription>{empty.description}</EmptyDescription>}
-            </EmptyHeader>
-            {empty.action && <EmptyContent>{empty.action}</EmptyContent>}
-          </Empty>
-        }
-        filteredEmpty={
-          filtered ? (
-            <Empty className="border-0 py-0">
-              <EmptyHeader>
-                <EmptyTitle>{filteredEmpty}</EmptyTitle>
-              </EmptyHeader>
-              <EmptyContent>
-                <Button variant="outline" size="sm" onClick={clearFilters}>
-                  Clear filters
-                </Button>
-              </EmptyContent>
-            </Empty>
-          ) : undefined
-        }
-      />
+      {isEmpty ? (
+        emptyBlock
+      ) : (
+        <ListTable
+          columns={visibleColumns}
+          rows={data?.data}
+          isLoading={isPending}
+          primaryHeader={primary.header}
+          primaryHint={primary.hint}
+          primarySortField={primary.sortField}
+          sortBy={list.sortBy}
+          sortDir={list.sortDir}
+          onSort={toggleSort}
+          rowKey={rowKey}
+          renderPrimaryCell={primary.cell}
+          rowMenu={rowMenu}
+          onRowClick={onRowClick}
+          empty={emptyBlock}
+          filteredEmpty={
+            filtered ? (
+              <Empty className="border-0 py-0">
+                <EmptyHeader>
+                  <EmptyTitle>{filteredEmpty}</EmptyTitle>
+                </EmptyHeader>
+                <EmptyContent>
+                  <Button variant="outline" size="sm" onClick={clearFilters}>
+                    Clear filters
+                  </Button>
+                </EmptyContent>
+              </Empty>
+            ) : undefined
+          }
+        />
+      )}
     </ListBody>
   )
 }

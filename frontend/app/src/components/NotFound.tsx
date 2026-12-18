@@ -10,23 +10,25 @@ import {
   EmptyTitle,
 } from "@/components/ui/empty"
 import { useDocumentTitle } from "@/lib/document-title"
+import { GlobalPage } from "@/components/global-page"
 import { cn } from "@/lib/utils"
 
 /**
- * A stale or mistyped link should say so rather than silently landing somewhere
- * else. Used both as the router's catch-all page and for a tab whose content no
- * longer resolves, which differ only in button variant and background.
+ * Says a stale or mistyped link did not resolve, as the router's catch-all or for a tab whose content is gone.
  */
 export function NotFound({
   variant = "outline",
   className,
+  framed = false,
 }: {
   variant?: "outline" | "link"
   className?: string
+  /** Wrap in the global page card, for the router's catch-all. */
+  framed?: boolean
 }) {
   const { pathname } = useLocation()
   useDocumentTitle("Not found")
-  return (
+  const block = (
     <Empty className={cn("h-full border-0", className)}>
       <EmptyHeader>
         <EmptyMedia variant="icon">
@@ -44,4 +46,5 @@ export function NotFound({
       </EmptyContent>
     </Empty>
   )
+  return framed ? <GlobalPage width="center">{block}</GlobalPage> : block
 }

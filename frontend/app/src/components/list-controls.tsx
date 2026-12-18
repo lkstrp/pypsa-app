@@ -1,7 +1,15 @@
-import { Fragment, type ComponentType, type ReactNode } from "react"
-import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, Columns3, Search } from "lucide-react"
+import { Fragment, type ReactNode } from "react"
+import {
+  ArrowDown,
+  ArrowUp,
+  ArrowUpDown,
+  ChevronLeft,
+  ChevronRight,
+  Columns3,
+  Plus,
+  Search,
+} from "lucide-react"
 import { Button } from "@/components/ui/button"
-import { Card } from "@/components/ui/card"
 import {
   DropdownMenu,
   DropdownMenuCheckboxItem,
@@ -15,6 +23,7 @@ import {
 import { Input } from "@/components/ui/input"
 import { Pagination, PaginationContent, PaginationItem } from "@/components/ui/pagination"
 import {
+  PINNED_CELL_CANVAS,
   Table,
   TableBody,
   TableCell,
@@ -24,6 +33,7 @@ import {
 } from "@/components/ui/table"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { IconButton } from "@/components/icon-button"
+import { Skeleton } from "@/components/ui/skeleton"
 import { SkeletonRows } from "@/components/skeletons"
 import { cn } from "@/lib/utils"
 
@@ -60,6 +70,8 @@ export interface ListColumn<T> {
   /** Responsive visibility, applied to header and cells together. */
   className?: string
   cellClassName?: string
+  /** A number or date: right-aligned in header and cells, with tabular figures. */
+  numeric?: boolean
   /** API field, when the header sorts. */
   sortField?: string
   cell: (row: T) => ReactNode
@@ -98,28 +110,21 @@ export function SearchInput({
 }
 
 /**
- * One dropdown per facet, so the options are one click away instead of buried
- * behind a generic filter label. `labelClassName` lets narrow panels drop the text
- * and keep the icon plus count badge.
+ * One rounded "+ Title" chip per facet, so the options are one click away instead of buried
+ * behind a generic filter label.
  */
 export function FacetFilter({
   title,
-  icon: Icon,
   options,
   selected,
   onChange,
-  size = "sm",
   className,
-  labelClassName,
 }: {
   title: string
-  icon?: ComponentType<{ className?: string }>
   options: FacetOption[]
   selected: string[]
   onChange: (values: string[]) => void
-  size?: Density
   className?: string
-  labelClassName?: string
 }) {
   if (!options.length) return null
 
@@ -128,9 +133,11 @@ export function FacetFilter({
 
   return (
     <DropdownMenu>
-      <DropdownMenuTrigger render={<Button variant="outline" size={size} className={className} />}>
-        {Icon && <Icon />}
-        <span className={labelClassName}>{title}</span>
+      <DropdownMenuTrigger
+        render={<Button variant="chip" size="xs" shape="pill" className={className} />}
+      >
+        <Plus />
+        <span>{title}</span>
         {selected.length > 0 && (
           <span className="text-muted-foreground tabular-nums">{selected.length}</span>
         )}
@@ -230,11 +237,17 @@ export function SortButton({
   return (
     <button
       className={cn("flex items-center gap-1 focus-visible:-outline-offset-2", className)}
+      data-sort={sortBy !== field ? "none" : sortDir}
       onClick={() => onSort(field)}
     >
       {children}
-      {sortBy === field &&
-        (sortDir === "asc" ? <ArrowUp className="size-3" /> : <ArrowDown className="size-3" />)}
+      {sortBy !== field ? (
+        <ArrowUpDown aria-hidden className="size-3 text-muted-foreground" />
+      ) : sortDir === "asc" ? (
+        <ArrowUp className="size-3" />
+      ) : (
+        <ArrowDown className="size-3" />
+      )}
     </button>
   )
 }
@@ -252,9 +265,10 @@ function HeaderHint({ hint, children }: { hint?: string; children: ReactNode }):
   )
 }
 
-// A pinned cell paints over its neighbours, so it carries its own opaque
-// background, plus the row hover tint the row can no longer show through it.
-export const PINNED_CELL = "sticky left-0 z-raised bg-card group-hover/row:bg-row-hover"
+/** A header cell while the list loads: a 9px bar in place of the label. */
+function HeaderBar({ align = "start" }: { align?: "start" | "end" }) {
+  return <Skeleton className={cn("h-2.25 w-14", align === "end" && "ml-auto")} />
+}
 
 /**
  * The table shell every list surface draws: sortable header, loading skeletons,
@@ -305,101 +319,106 @@ export function ListTable<T>({
   const sort = onSort && { by: sortBy, dir: sortDir, on: onSort }
 
   return (
-    <Card className="gap-0 py-0">
-      <Table>
-        <TableHeader>
-          <TableRow className="group/row">
-            <TableHead className={cn("px-4 py-3", PINNED_CELL)}>
-              <HeaderHint hint={primaryHint}>
-                {sort && primarySortField ? (
+    <Table>
+      <TableHeader>
+        <TableRow variant="canvas">
+          <TableHead className={PINNED_CELL_CANVAS}>
+            <HeaderHint hint={primaryHint}>
+              {isLoading ? (
+                <HeaderBar />
+              ) : sort && primarySortField ? (
+                <SortButton
+                  field={primarySortField}
+                  sortBy={sort.by}
+                  sortDir={sort.dir}
+                  onSort={sort.on}
+                >
+                  {primaryHeader}
+                </SortButton>
+              ) : (
+                primaryHeader
+              )}
+            </HeaderHint>
+          </TableHead>
+          {columns.map((col) => (
+            <TableHead
+              key={col.value}
+              className={cn(col.className, col.numeric && "text-right tabular-nums")}
+            >
+              <HeaderHint hint={col.hint}>
+                {isLoading ? (
+                  <HeaderBar align={col.numeric ? "end" : "start"} />
+                ) : sort && col.sortField ? (
                   <SortButton
-                    field={primarySortField}
+                    field={col.sortField}
                     sortBy={sort.by}
                     sortDir={sort.dir}
                     onSort={sort.on}
+                    className={col.numeric ? "ml-auto" : undefined}
                   >
-                    {primaryHeader}
+                    {col.label}
                   </SortButton>
                 ) : (
-                  primaryHeader
+                  col.label
                 )}
               </HeaderHint>
             </TableHead>
-            {columns.map((col) => (
-              <TableHead key={col.value} className={cn("px-4 py-3", col.className)}>
-                <HeaderHint hint={col.hint}>
-                  {sort && col.sortField ? (
-                    <SortButton
-                      field={col.sortField}
-                      sortBy={sort.by}
-                      sortDir={sort.dir}
-                      onSort={sort.on}
-                    >
-                      {col.label}
-                    </SortButton>
-                  ) : (
-                    col.label
-                  )}
-                </HeaderHint>
-              </TableHead>
-            ))}
-            {rowMenu && <TableHead className="w-10 px-4 py-3" />}
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          {isLoading && <SkeletonRows rows={5} columns={span} />}
-          {!isLoading && rows?.length === 0 && (
-            <TableRow className="hover:bg-transparent">
-              <TableCell colSpan={span} className="px-4 py-12">
-                {filteredEmpty ?? empty}
-              </TableCell>
-            </TableRow>
-          )}
-          {rows?.map((row) => (
-            <TableRow
-              key={rowKey(row)}
-              className={cn(
-                "group/row focus-visible:-outline-offset-2",
-                onRowClick && "cursor-pointer",
-              )}
-              // Opening a row was mouse-only; the row menu never carried "open".
-              tabIndex={onRowClick ? 0 : undefined}
-              role={onRowClick ? "button" : undefined}
-              onClick={onRowClick && (() => onRowClick(row))}
-              onKeyDown={
-                onRowClick &&
-                ((e) => {
-                  if (e.target !== e.currentTarget) return
-                  if (e.key !== "Enter" && e.key !== " ") return
-                  e.preventDefault()
-                  onRowClick(row)
-                })
-              }
-            >
-              <TableCell className={cn("px-4 py-3", PINNED_CELL)}>
-                {renderPrimaryCell(row)}
-              </TableCell>
-              {columns.map((col) => (
-                <TableCell
-                  key={col.value}
-                  className={cn("px-4 py-3", col.className, col.cellClassName)}
-                >
-                  {col.cell(row)}
-                </TableCell>
-              ))}
-              {rowMenu && (
-                <TableCell
-                  className="w-10 shrink-0 whitespace-nowrap px-4 py-2"
-                  onClick={(e) => e.stopPropagation()}
-                >
-                  {rowMenu(row)}
-                </TableCell>
-              )}
-            </TableRow>
           ))}
-        </TableBody>
-      </Table>
-    </Card>
+          {rowMenu && <TableHead className="w-7" />}
+        </TableRow>
+      </TableHeader>
+      <TableBody>
+        {isLoading && <SkeletonRows rows={6} columns={columns.length + 1} />}
+        {!isLoading && rows?.length === 0 && (
+          <TableRow className="hover:bg-transparent">
+            <TableCell colSpan={span} className="py-12">
+              {filteredEmpty ?? empty}
+            </TableCell>
+          </TableRow>
+        )}
+        {rows?.map((row) => (
+          <TableRow
+            key={rowKey(row)}
+            variant="canvas"
+            className={cn("focus-visible:-outline-offset-2", onRowClick && "cursor-pointer")}
+            tabIndex={onRowClick ? 0 : undefined}
+            role={onRowClick ? "button" : undefined}
+            onClick={onRowClick && (() => onRowClick(row))}
+            onKeyDown={
+              onRowClick &&
+              ((e) => {
+                if (e.target !== e.currentTarget) return
+                if (e.key !== "Enter" && e.key !== " ") return
+                e.preventDefault()
+                onRowClick(row)
+              })
+            }
+          >
+            <TableCell className={cn("py-2.25 font-medium", PINNED_CELL_CANVAS)}>
+              {renderPrimaryCell(row)}
+            </TableCell>
+            {columns.map((col) => (
+              <TableCell
+                key={col.value}
+                className={cn(
+                  "text-caption",
+                  col.className,
+                  col.numeric && "text-right tabular-nums",
+                  col.cellClassName,
+                )}
+              >
+                {col.cell(row)}
+              </TableCell>
+            ))}
+            {rowMenu && (
+              <TableCell className="w-7 shrink-0" onClick={(e) => e.stopPropagation()}>
+                {rowMenu(row)}
+              </TableCell>
+            )}
+          </TableRow>
+        ))}
+      </TableBody>
+    </Table>
   )
 }
 
@@ -422,11 +441,11 @@ export function Pager({
   // Native buttons keep the disabled affordance the Pagination links (anchors) cannot carry.
   return (
     <Pagination className={cn("mx-0 w-auto justify-start", className)}>
-      <PaginationContent className="gap-2">
+      <PaginationContent className="gap-0.5">
         <PaginationItem>
           <IconButton
             label="Previous page"
-            variant="outline"
+            variant="ghost"
             size="icon-xs"
             disabled={offset === 0}
             onClick={() => onOffset(Math.max(0, offset - pageSize))}
@@ -435,12 +454,12 @@ export function Pager({
           </IconButton>
         </PaginationItem>
         <PaginationItem className="whitespace-nowrap px-1 text-xs tabular-nums text-muted-foreground">
-          {page} / {pages}
+          {page} of {pages}
         </PaginationItem>
         <PaginationItem>
           <IconButton
             label="Next page"
-            variant="outline"
+            variant="ghost"
             size="icon-xs"
             disabled={offset + pageSize >= total}
             onClick={() => onOffset(offset + pageSize)}

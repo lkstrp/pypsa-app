@@ -56,6 +56,7 @@ Three tiers, each built only from the one before:
   A component using more than one named level puts `isolate` on its root, and the pane wrapper is isolated,
   so a level only competes with its siblings (`features/networks/tables/TablesView.tsx`,
   `workspace/stage/PaneBody.tsx`).
+
 - Palette: semantic tokens only, no primitive layer (`:root` and `.dark` in `src/tokens.css`). `primary` (brand
   green) is the one saturated UI colour; status colours are `success`, `info`, `warning`, `destructive`.
   Dark steps, lightest last: `--ground` .14, `--background` (pane, dock, command bar) .205, `--card` and
@@ -75,7 +76,7 @@ Three tiers, each built only from the one before:
   command bar, undo, redo and On stage on a project, the page title on a global page. On `md` and up the
   assistant column is always there; below `md` the title bar carries the stage/assistant toggle.
   Pages render in `Outlet` and own their scroll (`h-full overflow-y-auto`). `body` never scrolls.
-- List page: `div.h-full.overflow-y-auto` > `div.mx-auto.flex.max-w-5xl.flex-col.gap-8.px-6.py-10`.
+- Global page: `GlobalPage` (`components/global-page.tsx`), a `surface` card filling the stage on the ground. Its body scrolls and is centred with `18px 22px` padding, capped at 920px with 28px top (`projects`) or 1152px with 10px top (`admin`); `center` centres one block both ways (404, access denied). `GlobalPageHeader` is the h1 (`text-title`), a muted description 3px below and the right-aligned actions. `ListShell` is that header over the list. A tab's `NotFound` renders without the card; the catch-all route passes `framed`.
   Header row `flex flex-wrap items-end gap-4`: `h1.text-title` + one-line
   `p.text-sm.text-muted-foreground` left, actions right (`ProjectsListPage.tsx`). Admin `max-w-6xl`.
 - Tab pane: `flex h-full flex-col` > `SectionBar` (`workspace/SectionBar.tsx`, `h-8`, `text-panel`, scrolls sideways with a trailing fade, rendered only when a kind has more than one section) >
@@ -109,30 +110,64 @@ Three tiers, each built only from the one before:
   The inventory is the directory itself.
 - Shared widgets live in `src/components/` (list controls and rows, skeletons, `ConfirmDialog.tsx`) and
   `src/workspace/` (`SectionBar.tsx`, `Toolbar.tsx`, `TabPage.tsx`). Look there before building one.
-- No new primitives in `ui/`, no hand-written ones. Add via the shadcn registry. Never edit `ui/` files
+- A new `ui/` primitive only when no variant of an existing component fits (`Surface`, `Swatch`, `AuthPanel`). Otherwise add via the shadcn registry. Never edit `ui/` files
   beyond authoring variants (`*-variants.ts` plus the prop pass-through in the component); override
   structural primitives with `className` or `[data-slot]` rules in `src/index.css` (input-fill block at its end).
 - Variants, one per look. Each has an example board on the canvas (board id in brackets). Add a look as a
   variant here, never as classes on a screen:
 
-  | Component | Variant | Look (example board) |
-  |---|---|---|
-  | Card | `surface` | `--background`, `--pane-shadow`, `--radius-surface`, overflow hidden. A global page is one filling the stage (`shell-layout`) |
-  | Card | `pop` | `--card`, `--pop-shadow`, `--radius-surface`. Popover-like content slots share its `--pop-shadow` and `--radius-surface` through the `[data-slot]` block in `src/index.css`; dialog radii are in §3 Overlays (`over-switcher`) |
-  | Tabs | `pill` | 26px, `0 9px`, `--radius-control`, 12.5px. Inactive muted, active on `--accent`. `data-preview` is italic; `data-more` is the 11px "N more" pill, radius 999, on `--accent` (`shell-tabs`, `global-admin-users`) |
-  | Tabs | `nav` (vertical) | 30px. Active on `--background` with `--pane-shadow`; the list sits on `--ground` (`over-settings-general`) |
-  | Button | `dock` | 28x28, `--radius-control`. Hover foreground 8%; current is primary 14% with primary text (`shell-home`) |
-  | Button | `command` | 380x28, `--radius-control`, `--background`, `--pane-shadow`, `0 9px`, muted placeholder, `Kbd` on the right (`shell-home`) |
-  | InputGroup | `composer` | `--radius-dialog`, `12px 10px 8px 14px`, `--card`, `shadow-composer`. Disabled: `--pane-shadow` at opacity .45 (`asst-idle`, `asst-gate`) |
-  | Item | `bubble` | `--muted`, radius 16, `7px 12px` (`asst-working`) |
-  | Item | `row` | `6px 12px`, gap 9, `--accent` when current (`over-switcher`) |
-  | ToggleGroup | `segmented` | `--ground`, radius 10, padding 2. Active on `--background` with `--pane-shadow` (`over-account`) |
-  | Toggle | `chip` (`shape="pill"`) | radius 999, 12px, on state on `--accent` (`asst-idle`, `shell-activity`) |
-  | Badge | `success`, `destructive`, `warning`, `outline` | radius 6px, 11px text (`global-admin-runs`) |
+  | Component   | Variant                                        | Look (example board)                                                                                                                                                                                                           |
+  | ----------- | ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+  | Card        | `surface`                                      | `--background`, `--pane-shadow`, `--radius-surface`, overflow hidden. A global page is one filling the stage (`shell-layout`)                                                                                                  |
+  | Card        | `pop`                                          | `--card`, `--pop-shadow`, `--radius-surface`. Popover-like content slots share its `--pop-shadow` and `--radius-surface` through the `[data-slot]` block in `src/index.css`; dialog radii are in §3 Overlays (`over-switcher`) |
+  | AuthPanel   | (one)                                          | `--muted` right half of the signed-out pages, hidden below `lg`; the large logo inset 96px, `object-contain` (`auth-login`)                                                                                                    |
+  | AuthForm    | (one)                                          | Form column of the signed-out pages: 5px label gap, 10px input indent, page-coloured dark fills, `text-xs` hints (`auth-login`) |
+  | Tabs        | `pill`                                         | 26px, `0 9px`, `--radius-control`, 12.5px. Inactive muted, active on `--accent`. `data-preview` is italic; `data-more` is the 11px "N more" pill, radius 999, on `--accent` (`shell-tabs`, `global-admin-users`)               |
+  | Tabs        | `nav` (vertical)                               | 30px. Active on `--background` with `--pane-shadow`; the list sits on `--ground` (`over-settings-general`)                                                                                                                     |
+  | Button      | `dock`                                         | 28x28, `--radius-control`. Hover foreground 8%; current is primary 14% with primary text (`shell-home`)                                                                                                                        |
+  | Button      | `command`                                      | 380x28, `--radius-control`, `--background`, `--pane-shadow`, `0 9px`, muted placeholder, `Kbd` on the right (`shell-home`)                                                                                                     |
+  | InputGroup  | `composer`                                     | `--radius-dialog`, `12px 10px 8px 14px`, `--card`, `shadow-composer`. Disabled: `--pane-shadow` at opacity .45 (`asst-idle`, `asst-gate`)                                                                                      |
+  | Item        | `bubble`                                       | `--muted`, radius 16, `7px 12px` (`asst-working`)                                                                                                                                                                              |
+  | Item        | `row`                                          | `6px 12px`, gap 9, `--accent` when current (`over-switcher`)                                                                                                                                                                   |
+  | ToggleGroup | `segmented`                                    | `--ground`, radius 10, padding 2. Active on `--background` with `--pane-shadow` (`over-account`)                                                                                                                               |
+  | Toggle      | `chip` (`shape="pill"`)                        | radius 999, 12px, on state on `--accent` (`asst-idle`, `shell-activity`)                                                                                                                                                       |
+  | Badge       | `success`, `destructive`, `warning`, `outline` | radius 6px, 11px text (`global-admin-runs`)                                                                                                                                                                                    |
+
+  `Swatch` (`ui/swatch.tsx`) is the 7px, radius-2 legend square; the colour comes from `chartPalette`
+  (`global-admin-usage`).
+
+  `Kbd` `code` (`ui/kbd.tsx`) is a typed phrase: mono, radius 4, `--muted`, selectable. `Swatch`
+  `carrier` is the 10px square with a hairline `foreground` 10% border, for carrier identity.
+
+  Looks of files without a board sit on existing parts, one variant per look:
+  - `Card` `outline`: radius 8, 1px border, no padding or gap. `embed`: the same on `--card` with `--border`
+    (chat cards). `well`: radius 6 on `--muted` (a mono list).
+  - `Badge` `chip`: border, `--card`, `--accent` on hover (monitor and run chips; link, button or span through
+    `render`). `tag`: `--foreground` fill, `--background` text (capture labels).
+  - `Button` `tile`: dashed border, `--muted` hover, radius 4 at `default` size (the add-tile). `knob`:
+    `--popover`, 1px `--border` ring, `--muted` hover, used as `shape="pill"` `icon-xs` (remove on a thumbnail).
+  - `Card` `tile`: radius 6, 1px border on `--card` (the data card). `slot`: top radius 6 on `--muted` 40% (its figure
+    slot). `code`: radius 6, 1px border on `--surface-low` (a log or shell command). `log`: top hairline on
+    `--surface-low`, no radius (the log panel). `band`: top and bottom hairlines on `--muted` 20%, overflow hidden
+    (the job peek). `fault`: radius 6 on `--destructive` 5% (a job error message).
+  - `Item` `option`: radius 4, `4px 6px`, gap 8, `--muted` on hover (a checkbox row in a popover).
+  - `Table`: `TableHeader` `sticky` pins at the top on `--card` over `shadow-header-rule`; `TableRow` `canvas` is a
+    row on the page background, `--accent` while `aria-current`, with `PINNED_CELL_CANVAS` for its pinned column.
+  - Hairlines are `Separator`; a library group header is an `Item` `row`.
+
+  `Surface` (`ui/surface.tsx`, any element through `render`) holds the looks nothing else carries:
+  `round` (radius 8), `edges` (top and bottom hairlines, transparent until `data-overflow`, the dialog body),
+  `thumb` (radius 4, border, `object-cover`), `drop` (radius 4, 2px dashed border on `--popover`) and `capture`
+  (radius 4 with `shadow-capture-dim`, the screen-capture cut-out).
+
+  `Timeline` (`ui/timeline.tsx`) draws the run timeline: `TimelineLabel` (hover and pressed `--muted`),
+  `TimelineBar` (status fill, outline when `cached`, ring when `selected`), `TimelineHeader` and `TimelinePeek`
+  (on `--background`), `TimelineTrack` (left hairline) and `TimelineLine` (`tick` or dashed `failure`).
 
   Button sizes: `default` 28px (`0 11px`, `--radius-control`), `sm` 24px (`0 8px`, 12px), `lg` 36px (auth and
   full-width buttons); icon sizes follow. Stat tile, skeleton, `Kbd`, `Empty` and `Table` take token changes
   only.
+
 - Structure rule: surface styling (background, border, shadow, ring and radius classes) lives in `ui/`.
   `src/test/structure/surfaces.test.ts` fails on it in any other source file outside `lib/` and `test/`, unless the file is listed in
   `SURFACE_DEBT`. The list is debt: phase 2 (shell, workspace, stage), phase 3 (assistant) and phase 4 (global
@@ -168,7 +203,7 @@ Three tiers, each built only from the one before:
   in the tooltip (`shell/CommandPalette.tsx`).
 - Loading: `PageSkeleton`, `TableSkeleton`, `DetailSkeleton` match the shape they replace
   (`components/skeletons.tsx`). `Spinner` renders after a 150 ms delay (`ui/spinner.tsx` `delay` prop).
-- Empty: `Empty` + `EmptyHeader` + `EmptyTitle` + one `EmptyDescription` sentence of at most
+- Empty: a 36px round `EmptyMedia variant="icon"`, a 600 title and muted text; `Empty` + `EmptyHeader` + `EmptyTitle` + one `EmptyDescription` sentence of at most
   40 characters (one line at 375px at `text-sm`) + at most one CTA in `EmptyContent`, present only when an
   action from here ends the empty state; `border-0 py-0` inside a table (`ProjectsListPage.tsx`,
   `components/NotFound.tsx`); inside a tab or board, `border-0` and top-aligned in the section's flow
@@ -195,17 +230,23 @@ Three tiers, each built only from the one before:
 
 ## 4. Tables
 
-- List pages: shadcn `Table` inside one `Card gap-0 py-0` via `ListTable` (`list-controls.tsx`). Cells
-  `px-4 py-3`. Primary column sticky left. Header labels short, abstract ones get a `Tooltip`.
+- List pages: shadcn `Table` via `ListTable` (`list-controls.tsx`), straight on the global page card with
+  no `Card` of its own. Text is `text-caption` (12.5px), headers 12px muted. Cells `px-2 py-1.25`; the
+  primary cell is 500 weight at `py-2.25`. Primary column sticky left (`PINNED_CELL_CANVAS`). Header labels short,
+  abstract ones get a `Tooltip`. Sortable headers show a muted `ArrowUpDown` icon until sorted. Rows use
+  `TableRow variant="canvas"` for the hover fill.
 - Rows: click target via `role="button"`, `tabIndex`, Enter/Space handler (`list-controls.tsx`). Last
   column is one `size-7` ghost icon `DropdownMenu` with `aria-label`; never multiple inline action buttons.
 - Panel rows: 24px lists built on `Row` (`list-rows.tsx`) get their row menu from `Row`'s `menu` prop,
   which renders the `icon-xs` trigger. `reveal` puts it on the row-owned hover wrapper. A list renders
   no trigger of its own.
-- Toolbar right-aligned: `SearchInput w-56 h-8`, `FacetFilter`, ghost sm `Reset` when filtered,
-  `ColumnsMenu`. Footer: `text-sm text-muted-foreground` count + `Pager` (`ProjectsListPage.tsx`).
-- States: `TableSkeleton` while loading, `empty` and `filteredEmpty` with a
-  clear-filters button (`ProjectsListPage.tsx`).
+- Toolbar 8px above the table (`ListBody` in `list-page.tsx`): `FacetFilter`s on the left; right-aligned
+  `SearchInput w-55 h-7` (220 by 28), ghost sm `Reset` when filtered, `ColumnsMenu`. Footer 10px below: `text-xs text-muted-foreground` count, and a
+  `Pager` of two 24px ghost buttons around "N of M" (`ProjectsListPage.tsx`).
+- States: loading keeps the header and search and fills the body with 6 `SkeletonRows` (9px header bars,
+  10px bars in `py-2.75` cells, first column 150/190/120/170/140/180px, others 86px; `Skeleton` owns its
+  `shape`). An empty list with no filter is the empty block alone, `py-17.5`, with an optional icon;
+  `filteredEmpty` keeps the table with a clear-filters button (`ProjectsListPage.tsx`).
 - Data grids (`components/list-controls.tsx` ListTable, `features/networks/tables/`): dense `p-2` cells, `tabular-nums`, key
   columns from the registry visible by default, sticky first column, column tooltips.
 - Checkboxes only when bulk actions exist.

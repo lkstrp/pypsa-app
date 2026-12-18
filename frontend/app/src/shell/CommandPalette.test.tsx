@@ -400,14 +400,16 @@ describe("Command bar", () => {
   }
   const openBar = async () => {
     const user = userEvent.setup()
-    await user.click(screen.getByRole("button", { name: /find and open/i }))
+    await user.click(screen.getByRole("button", { name: /type a command or search/i }))
     await screen.findByPlaceholderText(/search commands/i)
     return user
   }
 
   it("shows the field with its shortcut hint and opens the list on a click", async () => {
     setupScoped()
-    expect(screen.getByRole("button", { name: /find and open…/i })).toHaveTextContent(/k/i)
+    expect(screen.getByRole("button", { name: /type a command or search/i })).toHaveTextContent(
+      /k/i,
+    )
     await openBar()
     expect(screen.getByRole("option", { name: "Settings" })).toBeInTheDocument()
   })
@@ -437,7 +439,9 @@ describe("Command bar", () => {
   it("brings the stage back over the mobile chat when On stage picks a surface", async () => {
     setupScoped()
     seedTabs([home])
-    useLayoutStore.setState((s) => ({ frame: { ...s.frame, mobileView: "chat" } }))
+    useLayoutStore.setState((s) => ({
+      frame: { ...s.frame, mobileView: "chat" },
+    }))
     const user = await openBar()
     await screen.findByRole("option", { name: "Settings" })
     const stage = document.querySelector<HTMLElement>("[data-slot=command-group]")!

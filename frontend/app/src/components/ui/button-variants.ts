@@ -6,11 +6,11 @@ export const buttonVariants = cva(
     variants: {
       variant: {
         default:
-          "bg-primary text-primary-foreground hover:bg-primary/80 focus-visible:ring-offset-2 focus-visible:ring-offset-background",
+          "bg-clip-border bg-primary text-primary-foreground hover:bg-primary/80 focus-visible:ring-offset-2 focus-visible:ring-offset-background",
         outline:
           "border-border bg-background text-foreground hover:bg-muted hover:text-foreground aria-expanded:bg-muted aria-expanded:text-foreground dark:border-input dark:bg-input/30 dark:hover:bg-input/50",
         secondary:
-          "bg-secondary text-secondary-foreground hover:bg-[color-mix(in_oklch,var(--secondary),var(--foreground)_5%)] aria-expanded:bg-secondary aria-expanded:text-secondary-foreground",
+          "bg-clip-border bg-secondary text-secondary-foreground hover:bg-[color-mix(in_oklch,var(--secondary),var(--foreground)_5%)] aria-expanded:bg-secondary aria-expanded:text-secondary-foreground",
         ghost:
           "hover:bg-muted hover:text-foreground aria-expanded:bg-muted aria-expanded:text-foreground dark:hover:bg-muted/50",
         muted:
@@ -18,10 +18,13 @@ export const buttonVariants = cva(
         inverse:
           "hover:bg-primary-foreground/20 hover:text-primary-foreground dark:hover:bg-primary-foreground/20",
         destructive:
-          "bg-destructive/10 text-destructive hover:bg-destructive/20 dark:bg-destructive/20 dark:hover:bg-destructive/30",
+          "bg-clip-border bg-destructive/10 text-destructive hover:bg-destructive/20 dark:bg-destructive/20 dark:hover:bg-destructive/30",
         danger: "bg-destructive text-destructive-foreground hover:bg-destructive/85",
         link: "text-primary underline-offset-4 hover:underline",
         dock: "size-7 rounded-(--radius-control) p-0 hover:bg-foreground/8 aria-[current]:bg-primary/14 aria-[current]:text-primary aria-pressed:bg-primary/14 aria-pressed:text-primary data-active:bg-primary/14 data-active:text-primary",
+        tile: "border-border border-dashed text-xs font-normal text-muted-foreground hover:bg-muted",
+        chip: "border-border bg-background text-muted-foreground hover:bg-muted hover:text-foreground aria-expanded:bg-muted aria-expanded:text-foreground dark:border-input dark:bg-input/30",
+        knob: "bg-popover text-foreground ring-1 ring-border hover:bg-muted",
         command:
           "h-7 w-[380px] justify-start gap-2 rounded-(--radius-control) bg-background px-[9px] text-muted-foreground shadow-pane [&>[data-slot=kbd]]:ml-auto",
       },
@@ -45,6 +48,7 @@ export const buttonVariants = cva(
     },
     compoundVariants: [
       { variant: "dock", size: "default", className: "p-0" },
+      { variant: "tile", size: "default", className: "rounded-sm" },
       { variant: "command", size: "default", className: "px-[9px]" },
     ],
     defaultVariants: {

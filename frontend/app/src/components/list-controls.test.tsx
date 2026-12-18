@@ -118,19 +118,22 @@ describe("SortButton", () => {
   })
 
   it("shows a direction arrow only on the column being sorted", () => {
-    const { container, rerender } = render(
+    const { rerender } = render(
       <SortButton field="name" sortBy="created" sortDir="desc" onSort={vi.fn()}>
         Name
       </SortButton>,
     )
-    expect(container.querySelector("svg")).toBeNull()
+    const button = screen.getByRole("button", { name: /name/i })
+    // The idle glyph is an icon, never a text character (emoji-rendered in Chrome).
+    expect(button).toHaveTextContent(/^Name$/)
+    expect(button).toHaveAttribute("data-sort", "none")
 
     rerender(
       <SortButton field="name" sortBy="name" sortDir="asc" onSort={vi.fn()}>
         Name
       </SortButton>,
     )
-    expect(container.querySelector("svg")).not.toBeNull()
+    expect(button).toHaveAttribute("data-sort", "asc")
   })
 })
 
@@ -147,12 +150,12 @@ describe("Pager", () => {
 
   it("counts pages from one", () => {
     setup(0, 60)
-    expect(screen.getByText("1 / 3")).toBeInTheDocument()
+    expect(screen.getByText("1 of 3")).toBeInTheDocument()
   })
 
   it("shows one page for an empty result set rather than zero", () => {
     setup(0, 0)
-    expect(screen.getByText("1 / 1")).toBeInTheDocument()
+    expect(screen.getByText("1 of 1")).toBeInTheDocument()
   })
 
   it("cannot go back from the first page", () => {

@@ -8,6 +8,7 @@ import {
   BreadcrumbSeparator,
 } from "@/components/ui/breadcrumb"
 import { Input } from "@/components/ui/input"
+import { Separator } from "@/components/ui/separator"
 
 export function PathBar({
   path,
@@ -60,36 +61,45 @@ export function PathBar({
   const segments = path.split("/").filter(Boolean)
 
   return (
-    <Breadcrumb className="min-w-0 shrink-0 border-b px-2 py-1">
-      <BreadcrumbList className="flex-nowrap gap-1 text-xs">
-        <BreadcrumbItem>
-          <BreadcrumbLink role="link" onClick={() => onNavigate("/")} className="cursor-pointer">
-            /
-          </BreadcrumbLink>
-        </BreadcrumbItem>
-        {segments.map((segment, i) => (
-          <Fragment key={i}>
-            <BreadcrumbSeparator />
+    <div className="shrink-0">
+      <div className="px-2 py-1">
+        <Breadcrumb className="min-w-0">
+          <BreadcrumbList className="flex-nowrap gap-1 text-xs">
             <BreadcrumbItem>
               <BreadcrumbLink
                 role="link"
-                onClick={() => onNavigate("/" + segments.slice(0, i + 1).join("/"))}
+                onClick={() => onNavigate("/")}
                 className="cursor-pointer"
               >
-                {segment}
+                /
               </BreadcrumbLink>
             </BreadcrumbItem>
-          </Fragment>
-        ))}
-        <li
-          data-testid="path-trailing"
-          className="min-w-4 flex-1 self-stretch"
-          onClick={() => {
-            setValue(path)
-            setEditing(true)
-          }}
-        />
-      </BreadcrumbList>
-    </Breadcrumb>
+            {segments.map((segment, i) => (
+              <Fragment key={i}>
+                <BreadcrumbSeparator />
+                <BreadcrumbItem>
+                  <BreadcrumbLink
+                    role="link"
+                    onClick={() => onNavigate("/" + segments.slice(0, i + 1).join("/"))}
+                    className="cursor-pointer"
+                  >
+                    {segment}
+                  </BreadcrumbLink>
+                </BreadcrumbItem>
+              </Fragment>
+            ))}
+            <li
+              data-testid="path-trailing"
+              className="min-w-4 flex-1 self-stretch"
+              onClick={() => {
+                setValue(path)
+                setEditing(true)
+              }}
+            />
+          </BreadcrumbList>
+        </Breadcrumb>
+      </div>
+      <Separator />
+    </div>
   )
 }

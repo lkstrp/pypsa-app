@@ -2,6 +2,8 @@ import { useEffect, useMemo, useState, type ReactNode } from "react"
 import { Copy } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
+import { Card } from "@/components/ui/card"
+import { Separator } from "@/components/ui/separator"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import { DateTime } from "@/components/date-time"
 import { RunStatusBadge } from "@/components/run-status"
@@ -127,9 +129,9 @@ function Summary({ job, now }: { job: RunJob; now: number }) {
         <div className="flex flex-col gap-2 text-sm">
           <span className="text-xs font-medium text-muted-foreground">Error</span>
           {job.error_message && (
-            <p className="rounded-md bg-destructive/5 px-3 py-2 font-mono text-xs text-destructive">
+            <Card variant="fault" className="px-3 py-2 font-mono text-xs text-destructive">
               {job.error_message}
-            </p>
+            </Card>
           )}
           {job.traceback && (
             <FoldedText trigger={`Show traceback (${tracebackLines} lines)`} text={job.traceback} />
@@ -247,7 +249,10 @@ function LogTab({
           Copy
         </Button>
       </div>
-      <div className="scrollbar-slim min-h-0 flex-1 overflow-auto whitespace-pre rounded-md border bg-surface-low p-2 font-mono text-xs leading-5">
+      <Card
+        variant="code"
+        className="scrollbar-slim min-h-0 flex-1 overflow-auto whitespace-pre p-2 font-mono text-xs leading-5"
+      >
         {own.length === 0 ? (
           <span className="text-muted-foreground">
             {loading ? "Loading log…" : "No log lines for this job."}
@@ -259,7 +264,7 @@ function LogTab({
             </div>
           ))
         )}
-      </div>
+      </Card>
     </div>
   )
 }
@@ -309,7 +314,7 @@ export function JobSheet({
       }}
     >
       <SheetContent className="gap-0 data-[side=right]:md:max-w-xl">
-        <SheetHeader className="border-b pr-12">
+        <SheetHeader className="pr-12">
           <SheetTitle className="font-mono">{shown.rule}</SheetTitle>
           <SheetDescription className="flex flex-wrap items-center gap-x-2 gap-y-1">
             {wildcards && <span className="font-mono">{wildcards}</span>}
@@ -318,6 +323,7 @@ export function JobSheet({
             <span className="font-mono">#{shown.snakemake_job_id}</span>
           </SheetDescription>
         </SheetHeader>
+        <Separator />
         <Tabs
           value={tab}
           onValueChange={(value) => onTab(value as SheetTab)}
@@ -347,9 +353,9 @@ export function JobSheet({
             </TabsContent>
             <TabsContent value="command">
               {shown.shellcmd ? (
-                <pre className="overflow-auto whitespace-pre-wrap break-words rounded-md border bg-surface-low p-3 font-mono text-xs">
-                  {shown.shellcmd}
-                </pre>
+                <Card variant="code" className="overflow-auto p-3 font-mono text-xs">
+                  <pre className="whitespace-pre-wrap break-words">{shown.shellcmd}</pre>
+                </Card>
               ) : (
                 <p className="text-sm text-muted-foreground">No shell command recorded.</p>
               )}

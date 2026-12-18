@@ -1,15 +1,10 @@
 import { Check, X } from "lucide-react"
 import { formatNumber } from "@/lib/format"
-import { cn } from "@/lib/utils"
+import { Swatch } from "@/components/ui/swatch"
 
 /** Carrier identity swatch, shared by table, inspector and map legend. */
 export function CarrierSwatch({ color, className }: { color: string; className?: string }) {
-  return (
-    <span
-      className={cn("size-2.5 shrink-0 border border-foreground/10", className)}
-      style={{ backgroundColor: color }}
-    />
-  )
+  return <Swatch variant="carrier" color={color} className={className} />
 }
 
 /** One component field rendered by dtype: dash, check, carrier swatch or number. */

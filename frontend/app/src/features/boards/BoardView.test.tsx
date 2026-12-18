@@ -209,7 +209,7 @@ describe("BoardView", () => {
     act(() => requestBoardFocus(SCOPE, "e1"))
     await waitFor(() => expect(scrollIntoView).toHaveBeenCalledTimes(1))
     const el = document.getElementById("board-e1")!
-    expect(el.className).toContain("ring-2")
+    expect(el).toHaveAttribute("data-ringed")
   })
 
   it("refetches once when the focused entry is missing, then focuses it", async () => {

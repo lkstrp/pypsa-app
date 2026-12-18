@@ -102,16 +102,16 @@ describe("ListTable header hints", () => {
 })
 
 describe("ListTable loading", () => {
-  it("draws skeleton rows under the real column headers", () => {
+  it("draws skeleton bars for the headers and rows with no menu column", () => {
     const { container } = setup({ rows: undefined, isLoading: true, columns: COLUMNS })
 
-    expect(screen.getByRole("columnheader", { name: "Name" })).toBeInTheDocument()
-    expect(screen.getByRole("columnheader", { name: "Snapshots" })).toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: "Name" })).not.toBeInTheDocument()
+    expect(screen.queryByText("Snapshots")).not.toBeInTheDocument()
 
     const bodyRows = container.querySelectorAll("tbody tr")
-    expect(bodyRows).toHaveLength(5)
-    // Primary column + the optional one + the row-menu column.
-    for (const row of bodyRows) expect(row.querySelectorAll("td")).toHaveLength(3)
+    expect(bodyRows).toHaveLength(6)
+    // Primary column + the optional one; the row menu gets no bar.
+    for (const row of bodyRows) expect(row.querySelectorAll("td")).toHaveLength(2)
   })
 })
 

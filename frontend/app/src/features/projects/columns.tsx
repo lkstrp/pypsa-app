@@ -11,7 +11,8 @@ export function createdColumn<T extends { created_at: string }>(opts?: {
     label: opts?.label ?? "Created",
     className: opts?.className,
     sortField: "created_at",
-    cellClassName: "min-w-0 truncate text-sm text-muted-foreground",
+    numeric: true,
+    cellClassName: "min-w-0 truncate text-muted-foreground",
     cell: (row) => <DateTime value={row.created_at} />,
   }
 }

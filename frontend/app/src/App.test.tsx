@@ -30,7 +30,7 @@ import { resetEvidenceForTests, snapshotEvidence } from "@/lib/evidence"
 import { AppRoutes } from "./App"
 // Warm the lazy page chunks. A redirect only commits once its target chunk has
 // loaded, and vitest's on-demand transform would blow the waitFor budget.
-import "@/features/projects/ProjectsListPage"
+import "@/features/projects/ProjectsPage"
 import "@/workspace/WorkspaceShell"
 import "@/features/runs/RunPage"
 import "@/features/runs/sections"
@@ -213,6 +213,31 @@ describe("AppRoutes", () => {
   })
 })
 
+describe("AppRoutes global pages", () => {
+  it("renders the projects list, its header actions and the assistant column", async () => {
+    setup("/projects")
+    expect(await screen.findByRole("heading", { name: "Projects" })).toBeInTheDocument()
+    expect(await screen.findByRole("button", { name: /create project/i })).toBeInTheDocument()
+    expect(await screen.findByText(/no projects yet/i)).toBeInTheDocument()
+    expect(await screen.findByRole("complementary")).toBeInTheDocument()
+  })
+
+  it("shows the command bar in the title bar of /projects", async () => {
+    setup("/projects")
+    expect(await screen.findByText("Type a command or search…")).toBeInTheDocument()
+  })
+
+  it("renders the 404 with the path and a way back", async () => {
+    setup("/nonsense")
+    expect(await screen.findByText("Page not found")).toBeInTheDocument()
+    expect(within(screen.getByRole("main")).getByText("/nonsense")).toBeInTheDocument()
+    expect(screen.getByRole("link", { name: "Go to projects" })).toHaveAttribute(
+      "href",
+      "/projects",
+    )
+  })
+})
+
 describe("AppRoutes settings paths", () => {
   it.each(["/settings", "/settings/about"])("renders NotFound at %s", async (path) => {
     setup(path)
@@ -346,7 +371,11 @@ describe("AppRoutes bare project route", () => {
 
   it("keeps a half-typed message in the workspace composer across opening and closing Settings", async () => {
     setup("/projects/p1", (h) => {
-      h.route("/api/v1/version/", { ...VERSION, agent: "ready", agent_models: ["model-a"] })
+      h.route("/api/v1/version/", {
+        ...VERSION,
+        agent: "ready",
+        agent_models: ["model-a"],
+      })
       h.route("/api/v1/projects/p1", POPULATED_PROJECT)
       h.route("/api/v1/agent/sessions/", [])
     })
@@ -380,7 +409,9 @@ describe("AppRoutes bare project route", () => {
       h.route(`/api/v1/projects/${NEW_ID}/networks`, { data: [] })
     })
     const { default: userEvent } = await import("@testing-library/user-event")
-    const [launcher] = await screen.findAllByRole("button", { name: /^create project$/i })
+    const [launcher] = await screen.findAllByRole("button", {
+      name: /^create project$/i,
+    })
     http.reply({
       ...POPULATED_PROJECT,
       id: NEW_ID,
@@ -507,7 +538,10 @@ describe("AppRoutes run page", () => {
   it("renders the run inside an editor group, its tab labelled by the config basename", async () => {
     setup(`/projects/p1/runs/${RUN_ID}`, (h) => {
       h.route("/api/v1/version/", { ...VERSION, runs_enabled: true })
-      h.route(`/api/v1/runs/${RUN_ID}`, { ...RUN, configfile: "config/test/config.validator.yaml" })
+      h.route(`/api/v1/runs/${RUN_ID}`, {
+        ...RUN,
+        configfile: "config/test/config.validator.yaml",
+      })
       h.route("/api/v1/projects/p1/contents", {
         ...EMPTY_CONTENTS,
         runs: [runRef({ configfile: "config/test/config.validator.yaml" })],
@@ -535,7 +569,10 @@ describe("AppRoutes run page", () => {
       h.route(`/api/v1/runs/${RUN_ID}`, RUN)
       h.route(`/api/v1/runs/${RUN_ID}/config`, { detail: "No config snapshot" }, 404)
       h.route(`/api/v1/runs/${RUN_ID}/config/deviations`, { detail: "none" }, 404)
-      h.route("/api/v1/projects/p1/contents", { ...EMPTY_CONTENTS, runs: [runRef()] })
+      h.route("/api/v1/projects/p1/contents", {
+        ...EMPTY_CONTENTS,
+        runs: [runRef()],
+      })
     })
 
     expect(await screen.findByRole("tab", { name: /config/i })).toHaveAttribute(
@@ -604,7 +641,10 @@ describe("AppRoutes run page", () => {
         created_at: "2026-01-01T00:00:00Z",
         updated_at: "2026-01-01T00:00:00Z",
       })
-      h.route("/api/v1/projects/p1/contents", { ...EMPTY_CONTENTS, runs: [runRef()] })
+      h.route("/api/v1/projects/p1/contents", {
+        ...EMPTY_CONTENTS,
+        runs: [runRef()],
+      })
     })
 
     await screen.findByRole("tab", { name: /overview/i })
@@ -619,7 +659,10 @@ describe("AppRoutes run page", () => {
         h.route("/api/v1/version/", { ...VERSION, runs_enabled: true })
         h.route(`/api/v1/runs/${RUN_ID}`, RUN)
         h.route("/api/v1/projects/p1", { ...PROJECT, id: "p1", name: "Acme" })
-        h.route("/api/v1/projects/p1/contents", { ...EMPTY_CONTENTS, runs: [runRef()] })
+        h.route("/api/v1/projects/p1/contents", {
+          ...EMPTY_CONTENTS,
+          runs: [runRef()],
+        })
       })
       expect(await screen.findByRole("button", { name: "Menu" })).toBeInTheDocument()
       expect(await screen.findByRole("button", { name: "Switch project" })).toHaveTextContent(
@@ -633,7 +676,10 @@ describe("AppRoutes run page", () => {
   it("titles the tab from the run's config basename", async () => {
     setup(`/projects/p1/runs/${RUN_ID}`, (h) => {
       h.route("/api/v1/version/", { ...VERSION, runs_enabled: true })
-      h.route(`/api/v1/runs/${RUN_ID}`, { ...RUN, configfile: "config/test/config.validator.yaml" })
+      h.route(`/api/v1/runs/${RUN_ID}`, {
+        ...RUN,
+        configfile: "config/test/config.validator.yaml",
+      })
       h.route("/api/v1/projects/p1", {
         id: "p1",
         name: "Acme",

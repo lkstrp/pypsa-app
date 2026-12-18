@@ -1,5 +1,5 @@
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
-import { formatDate, formatRelative, formatRelativeDetailed } from "@/lib/format"
+import { formatDate, formatDay, formatRelative, formatRelativeDetailed } from "@/lib/format"
 
 /** Timestamp with a tooltip pairing the detailed age with the absolute date. */
 export function DateTime({
@@ -7,10 +7,15 @@ export function DateTime({
   variant = "relative",
 }: {
   value: string | null | undefined
-  variant?: "relative" | "absolute"
+  variant?: "relative" | "absolute" | "day"
 }) {
   if (!value) return <span>—</span>
-  const label = variant === "absolute" ? formatDate(value) : formatRelative(value)
+  const label =
+    variant === "absolute"
+      ? formatDate(value)
+      : variant === "day"
+        ? formatDay(value)
+        : formatRelative(value)
   return (
     <Tooltip>
       <TooltipTrigger render={<time dateTime={value}>{label}</time>} />

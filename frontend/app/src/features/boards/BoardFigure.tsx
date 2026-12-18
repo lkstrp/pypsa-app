@@ -3,7 +3,7 @@ import { useState, type ReactNode } from "react"
 import type { ECharts } from "@/components/chart"
 import { CHART_PILL_HOVER_REVEAL_CLASSES, ChartPill, ChartView } from "@/features/charts"
 import type { BoardFigure as Figure, ChartRenderResponse } from "@/lib/api/types"
-import { cn } from "@/lib/utils"
+import { Surface } from "@/components/ui/surface"
 
 /** A figure the board draws by default says nothing about where it came from. */
 const ORIGIN_LABEL: Partial<Record<Figure["origin"], string>> = {
@@ -36,12 +36,12 @@ export function BoardFigure({
   const [payload, setPayload] = useState<ChartRenderResponse | null>(null)
 
   return (
-    <section
+    <Surface
+      variant="round"
+      render={<section />}
       id={`board-${figure.entry_id}`}
-      className={cn(
-        "scroll-mt-4 rounded-lg p-2 transition-shadow",
-        ringed && "ring-2 ring-primary",
-      )}
+      data-ringed={ringed || undefined}
+      className="scroll-mt-4 p-2"
     >
       <header className="mb-2 flex items-start justify-between gap-3">
         <div className="min-w-0">
@@ -77,6 +77,6 @@ export function BoardFigure({
           }}
         />
       </div>
-    </section>
+    </Surface>
   )
 }

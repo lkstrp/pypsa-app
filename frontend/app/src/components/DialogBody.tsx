@@ -4,6 +4,7 @@
  */
 import { type ReactNode, useLayoutEffect, useRef, useState } from "react"
 import { cn } from "@/lib/utils"
+import { Surface } from "@/components/ui/surface"
 
 export function DialogBody({ className, children }: { className?: string; children: ReactNode }) {
   const outer = useRef<HTMLDivElement>(null)
@@ -22,18 +23,16 @@ export function DialogBody({ className, children }: { className?: string; childr
   }, [])
 
   return (
-    <div
+    <Surface
+      variant="edges"
       ref={outer}
       data-slot="dialog-body"
       data-overflow={overflow || undefined}
-      className={cn(
-        "-mx-6 -my-2 min-h-0 flex-1 overflow-y-auto border-y border-transparent px-6 py-3 data-overflow:border-border",
-        className,
-      )}
+      className={cn("-mx-6 -my-2 min-h-0 flex-1 overflow-y-auto px-6 py-3", className)}
     >
       <div ref={inner} className="flex flex-col gap-4">
         {children}
       </div>
-    </div>
+    </Surface>
   )
 }

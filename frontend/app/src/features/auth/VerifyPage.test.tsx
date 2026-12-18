@@ -73,6 +73,7 @@ describe("VerifyPage", () => {
     await confirm()
     expect(await screen.findByText("Link invalid or expired")).toBeInTheDocument()
     expect(screen.getByRole("link", { name: "Sign in" })).toHaveAttribute("href", "/login")
+    expect(screen.getByLabelText("Email")).toHaveAttribute("placeholder", "you@example.org")
     await userEvent.type(screen.getByLabelText("Email"), "ada@example.org")
     await userEvent.click(screen.getByRole("button", { name: "Send a new link" }))
     expect(

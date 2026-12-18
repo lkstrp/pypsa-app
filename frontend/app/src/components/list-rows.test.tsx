@@ -68,9 +68,9 @@ describe("Row", () => {
 
   it("marks the active row differently from an inactive one", () => {
     const { rerender } = render(<Row label="Bus" />)
-    const inactive = screen.getByRole("button").className
+    expect(screen.getByRole("button")).not.toHaveAttribute("aria-current")
     rerender(<Row label="Bus" active />)
-    expect(screen.getByRole("button").className).not.toBe(inactive)
+    expect(screen.getByRole("button")).toHaveAttribute("aria-current", "true")
   })
 })
 
