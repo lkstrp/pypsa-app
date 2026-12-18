@@ -62,12 +62,8 @@ export function ModelPicker({
 
   if (agentModels.length < 2) {
     return (
-      <span
-        title={value}
-        className={cn("flex items-center gap-0.5 px-2 text-xs text-muted-foreground", className)}
-      >
+      <span title={value} className={cn("px-2 text-xs text-muted-foreground", className)}>
         {label}
-        <ChevronsUpDown className="size-3" aria-hidden="true" />
       </span>
     )
   }
