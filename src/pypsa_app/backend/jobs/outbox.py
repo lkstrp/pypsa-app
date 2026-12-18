@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from datetime import timedelta
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, cast
 
 from sqlalchemy import delete, exists, or_
 
@@ -11,6 +11,7 @@ from pypsa_app.backend.database import db_now
 from pypsa_app.backend.models import CallbackOutbox, Job
 
 if TYPE_CHECKING:
+    from sqlalchemy.engine import CursorResult
     from sqlalchemy.orm import Session
 
 CALLBACK_SENT_RETENTION = timedelta(days=1)
@@ -38,4 +39,4 @@ def prune_callbacks(db: Session) -> int:
         )
         .execution_options(synchronize_session=False)
     )
-    return int(result.rowcount)  # type: ignore[attr-defined]
+    return int(cast("CursorResult[Any]", result).rowcount)
