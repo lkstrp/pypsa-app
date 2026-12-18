@@ -19,6 +19,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from runner._checkpoint import checkpoint
 from runner._control import (
     APP_DIR,
     DELIVERED_FILE,
@@ -114,6 +115,7 @@ def _objects(tier_root: Path) -> list[_Object]:
 
 
 def _delete(tier_root: Path, obj: _Object, started: float) -> bool:
+    checkpoint("runner.sitesweep.object_rechecking")
     if _fill_held(obj.path.with_name(f"{obj.digest}.partial")):
         return False
     # A run or turn that used the object since the pass began keeps it. A use inside
@@ -324,12 +326,14 @@ def prune_envs(
         age = _ready_age(env, now)
         if age is None or age <= cutoff:
             continue
+        checkpoint("runner.sitesweep.env_locking")
         lock = EnvStore._try_lock(envs_dir / f"{env.name}.lock")  # noqa: SLF001
         if lock is None:
             continue
         try:
             # A launch may have reused or removed the env since the read above.
             age = _ready_age(env, now)
+            checkpoint("runner.sitesweep.env_age_rechecked")
             if age is None or age <= cutoff:
                 continue
             trash = envs_dir / f"{TRASH_PREFIX}{env.name}"
@@ -403,6 +407,7 @@ def _remove_if_unchanged(
     try:
         if _controls_now(path) != controls or has_live_run(path):
             return False
+        checkpoint("runner.sitesweep.workdir_rechecking")
         if _workdir_stats(path, stamped)[0] > newest:
             return False
         return _remove_tree(path)
@@ -446,6 +451,7 @@ def prune_workdirs(
         if controls is None:
             continue
         newest, size = _workdir_stats(entry)
+        checkpoint("runner.sitesweep.workdir_measured")
         rows.append((newest, size, entry, controls))
     # A nested candidate is never newer than one enclosing it, so on a tie the
     # deeper one goes first and the enclosing one discounts its removal.

@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from runner._checkpoint import checkpoint
 from runner._errors import EnvInstallError
 from runner._sitesweep import (
     control_dirs,
@@ -130,6 +131,7 @@ def sweep_host(
         controls = [c for w in survivors for c in undelivered(control_dirs(w))]
         protected_dirs = [w for w in survivors if has_live_run(w)]
         protect = live_digests(protected_dirs, controls)
+        checkpoint("runner.exechost.sweep.scanned")
         tier = Path(config.site_tier) if config.site_tier else None
         cap = settings.cache_quota_mib * MIB if settings.cache_quota_mib else None
         if tier is not None and not hub_owned(tier.parent):

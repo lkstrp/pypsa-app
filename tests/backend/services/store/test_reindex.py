@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import builtins
 import json
 import uuid
 from datetime import timedelta
@@ -15,6 +14,7 @@ from sqlalchemy.exc import IntegrityError
 
 from pypsa_app.backend.bucket import client as bucket_client
 from pypsa_app.backend.bucket.client import ChunkList, Part
+from pypsa_app.backend.database import SweepLock, new_session, try_advisory_xact_lock
 from pypsa_app.backend.errors import ConflictError
 from pypsa_app.backend.models import (
     Project,
@@ -29,7 +29,6 @@ from pypsa_app.backend.models import (
 )
 from pypsa_app.backend.models.base import utcnow
 from pypsa_app.backend.services.store import index
-from pypsa_app.backend.services.store import reindex as reindex_mod
 from pypsa_app.backend.services.store.reindex import reindex
 from pypsa_app.cli import main
 from tests.support import s3
@@ -510,13 +509,12 @@ def test_reindex_skips_an_index_whose_bundle_is_gone(world) -> None:
     assert len([k for k in report.incomplete if k.startswith("projects/")]) == 2
 
 
-def test_reindex_does_not_roll_back_a_concurrent_publish(world, monkeypatch) -> None:
+def test_reindex_does_not_roll_back_a_concurrent_publish(world, at_checkpoint) -> None:
     db, bkt, project = world
     _wipe(db)
     pid = project.id
 
-    def max_then_publish(it, default=None):
-        newest = builtins.max(it, default=default)
+    def publish() -> None:
         db.add(
             StoreSnapshot(
                 project_id=pid,
@@ -529,9 +527,8 @@ def test_reindex_does_not_roll_back_a_concurrent_publish(world, monkeypatch) -> 
         )
         db.execute(update(Project).where(Project.id == pid).values(snapshot_version=3))
         db.flush()
-        return newest
 
-    monkeypatch.setattr(reindex_mod, "max", max_then_publish, raising=False)
+    at_checkpoint("store.reindex.newest_read", publish)
     reindex(db, bkt)
 
     version = db.scalar(select(Project.snapshot_version).where(Project.id == pid))
@@ -595,7 +592,7 @@ def test_a_snapshot_whose_chunk_is_gone_is_incomplete(db, bkt) -> None:
 
 
 def test_a_name_committed_during_recovery_does_not_stop_it(
-    engine_db, bkt, monkeypatch
+    engine_db, bkt, at_checkpoint
 ) -> None:
     db = engine_db
     project = _project(db)
@@ -604,17 +601,13 @@ def test_a_name_committed_during_recovery_does_not_stop_it(
     index.write_pointer_index(
         bkt, "public", "late", [{"path": "", "hash": H, "size": 3}], None, utcnow()
     )
-    known = reindex_mod._known_runs
 
-    def _publisher_commits(session, run_ids):
-        if session.scalar(select(StoreName).where(StoreName.name == "late")):
-            return known(session, run_ids)
-        session.add(StoreName(tier=StoreTier.PUBLIC, name="late"))
-        session.add(StorePointer(tier=StoreTier.PUBLIC, key="late", hash=H, size=3))
-        session.commit()
-        return known(session, run_ids)
+    def publisher_commits() -> None:
+        db.add(StoreName(tier=StoreTier.PUBLIC, name="late"))
+        db.add(StorePointer(tier=StoreTier.PUBLIC, key="late", hash=H, size=3))
+        db.commit()
 
-    monkeypatch.setattr(reindex_mod, "_known_runs", _publisher_commits)
+    at_checkpoint("store.reindex.pointer_checked", publisher_commits)
 
     report = reindex(db, bkt)
 
@@ -647,13 +640,16 @@ def test_a_snapshot_committed_during_recovery_does_not_stop_it(
     assert report.snapshots == 1  # the clashing version is skipped, the next restored
 
 
-def test_reindex_refuses_while_the_collector_lock_is_held(world, monkeypatch) -> None:
+def test_reindex_refuses_while_the_collector_lock_is_held(world) -> None:
     db, bkt, _ = world
+    if db.get_bind().dialect.name != "postgresql":
+        pytest.skip("advisory locks need postgres")
     _wipe(db)
-    monkeypatch.setattr(reindex_mod, "try_advisory_xact_lock", lambda *_a: False)
 
-    with pytest.raises(ConflictError):
-        reindex(db, bkt)
+    with new_session() as holder:
+        assert try_advisory_xact_lock(holder, SweepLock.STORE_GC)
+        with pytest.raises(ConflictError):
+            reindex(db, bkt)
 
     assert _state(db)[0] == []
 
@@ -669,10 +665,14 @@ def test_the_command_prints_incomplete_indexes(world) -> None:
     assert "incomplete (blobs missing)" in result.output
 
 
-def test_the_command_says_when_the_collector_is_running(world, monkeypatch) -> None:
-    monkeypatch.setattr(reindex_mod, "try_advisory_xact_lock", lambda *_a: False)
+def test_the_command_says_when_the_collector_is_running(world) -> None:
+    db, _, _ = world
+    if db.get_bind().dialect.name != "postgresql":
+        pytest.skip("advisory locks need postgres")
 
-    result = CliRunner().invoke(main, ["manage", "reindex"])
+    with new_session() as holder:
+        assert try_advisory_xact_lock(holder, SweepLock.STORE_GC)
+        result = CliRunner().invoke(main, ["manage", "reindex"])
 
     assert result.exit_code != 0
     assert "garbage collector" in result.output

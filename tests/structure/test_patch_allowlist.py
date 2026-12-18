@@ -58,8 +58,7 @@ BOUNDARY: frozenset[tuple[str, str]] = frozenset(
     }
 )
 
-# GRANDFATHERED: owned by issue 27d, which migrates these targets onto seams and
-# deletes the entries. Exact counts, the table only shrinks.
+# Owned by #1331, which deletes these entries as it migrates the targets onto seams.
 GRANDFATHERED: dict[tuple[str, str], int] = {
     ("pypsa_app.backend.agent.calls", "workflow_not_ready"): 1,
     ("pypsa_app.backend.agent.calls", "workflow_status"): 2,
@@ -122,7 +121,6 @@ GRANDFATHERED: dict[tuple[str, str], int] = {
     ("pypsa_app.backend.services.projects.publish", "ensure_current"): 1,
     ("pypsa_app.backend.services.projects.publish", "publish"): 1,
     ("pypsa_app.backend.services.projects.publish", "publish_project"): 1,
-    ("pypsa_app.backend.services.projects.publish", "upload_blob"): 1,
     ("pypsa_app.backend.services.projects.workflow", "clone_state"): 1,
     ("pypsa_app.backend.services.projects.workflow", "resolve_clone"): 1,
     ("pypsa_app.backend.services.runs.dispatch", "ensure_current"): 3,
@@ -132,13 +130,6 @@ GRANDFATHERED: dict[tuple[str, str], int] = {
     ("pypsa_app.backend.services.runs.logs", "_row_terminal"): 1,
     ("pypsa_app.backend.services.runs.reconcile", "stop_job"): 5,
     ("pypsa_app.backend.services.runs.reconcile", "transition"): 1,
-    ("pypsa_app.backend.services.runs.storage", "console_log_path"): 1,
-    ("pypsa_app.backend.services.store.gc", "_lock_candidates"): 1,
-    ("pypsa_app.backend.services.store.gc", "_named"): 1,
-    ("pypsa_app.backend.services.store.gc", "timedelta"): 1,
-    ("pypsa_app.backend.services.store.reindex", "_known_runs"): 1,
-    ("pypsa_app.backend.services.store.reindex", "max"): 1,
-    ("pypsa_app.backend.services.store.reindex", "try_advisory_xact_lock"): 2,
     ("pypsa_app.backend.services.store.snapshots", "MAX_SNAPSHOT_FILES"): 1,
     ("pypsa_app.backend.services.study.settle", "_compute"): 1,
     ("pypsa_app.backend.workdir.git", "clone_repo"): 7,
@@ -159,9 +150,6 @@ GRANDFATHERED: dict[tuple[str, str], int] = {
     ("pypsa_app.worker.loop", "spawn_service"): 1,
     ("pypsa_app.worker.loop.Worker", "_claim_one"): 1,
     ("pypsa_app.worker.loop.Worker", "_shutdown"): 1,
-    ("pypsa_app.worker.site_sweep", "_live_workdirs"): 1,
-    ("pypsa_app.worker.site_sweep", "_sweep_tier"): 1,
-    ("pypsa_app.worker.site_sweep", "plan_sweep"): 1,
     ("recordstats.RecordReader", "query"): 1,
     ("recordstats.assets", "prepare"): 1,
     ("recordstats.engine", "METRICS"): 1,
@@ -169,26 +157,21 @@ GRANDFATHERED: dict[tuple[str, str], int] = {
     ("recordstats.record", "Workspace"): 1,
     ("runner.calls._envstore", "DEADLINE_GRACE"): 1,
     ("runner.calls._envstore", "POLL_INTERVAL"): 1,
-    ("runner.calls._envstore", "_touch_ready"): 1,
     ("runner.exechost._app", "build_surfaces"): 2,
     ("runner.exechost.client.ExecHostClient", "start"): 2,
     ("runner._vm.settings", "host_cpu_count"): 4,
     ("runner._vm.settings", "host_memory_mib"): 3,
-    ("runner.exechost._sweep", "live_digests"): 1,
+    # Bundle bytes are not a valid git bundle, so this asserts the touch only.
     ("runner.plugin.pypsa_app_snapshot._gitbundle", "restore"): 1,
+    # Fakes xattr and PermissionError stats a real chmod cannot make as root in CI.
     ("runner.plugin.pypsa_app_snapshot._guest_stat", "read_guest_stat_strict"): 3,
     ("runner.plugin.snakemake_logger_plugin_pypsa_app", "EVIDENCE_TIMEOUT_SECONDS"): 1,
     ("runner.plugin.snakemake_logger_plugin_pypsa_app", "SACCT_TIMEOUT_SECONDS"): 1,
-    ("runner._sitesweep", "_fill_held"): 1,
-    ("runner._sitesweep", "_ready_age"): 1,
-    ("runner._sitesweep", "_workdir_stats"): 3,
-    ("runner._sitesweep.EnvStore", "_try_lock"): 2,
     ("runner._transports.process.ProcessTransport", "spawn_detached"): 1,
     ("runner._transports.slurm_envs", "DEADLINE_GRACE"): 3,
     ("runner._transports.slurm_envs", "POLL_INTERVAL"): 4,
     ("runner._transports.slurm_ssh", "PROBE_TIMEOUT"): 1,
     ("runner._transports.slurm_ssh", "SYSTEM_PROFILE_ROOT"): 1,
-    ("runner._transports.slurm_ssh", "sweep_command"): 1,
     ("runner._transports.slurm_ssh.SlurmSshTransport", "resolve_profile"): 1,
     ("runner._vm.host", "Image"): 1,
     ("runner._vm.host", "Sandbox"): 2,

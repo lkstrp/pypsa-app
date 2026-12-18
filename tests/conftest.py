@@ -187,3 +187,12 @@ def _keep_caplog_handler(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
         "pypsa_app.backend.observability.bootstrap.configure_logging", lambda *_: None
     )
+
+
+@pytest.fixture
+def at_checkpoint() -> Iterator[Any]:
+    """Arm `at_checkpoint(name, fn)`, fires once, fails the test if never hit."""
+    from tests.support.checkpoints import checkpoints
+
+    with checkpoints() as arm:
+        yield arm

@@ -12,6 +12,7 @@ from typing import IO, Protocol
 
 from pydantic import BaseModel, ConfigDict
 
+from runner._checkpoint import checkpoint
 from runner._errors import EnvBusyError, EnvInstallError, ExecutorError, NoLockfileError
 from runner.calls._call import Call, collect
 from runner.calls._executor import Executor
@@ -117,6 +118,7 @@ class EnvStore:
             if not await asyncio.to_thread(ready.exists):
                 return False
             await asyncio.to_thread(_touch_ready, ready)
+            checkpoint("runner.envstore.ready_touched")
             return await asyncio.to_thread(ready.exists)
 
         if await reuse():

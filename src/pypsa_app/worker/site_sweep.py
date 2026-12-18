@@ -38,6 +38,7 @@ from pypsa_app.backend.workdir.paths import (
 from pypsa_app.worker.pacing import SITE_SWEEP_STATE, paced_pass
 from runner import (
     EnvInstallError,
+    checkpoint,
     control_dirs,
     live_digests,
     mark_hub_owned,
@@ -252,6 +253,7 @@ def site_sweep(now: float | None = None) -> SiteSweepResult:
         # throttled because its record is under an hour old.
         started = time.time() if now is None else now
         plan = plan_sweep()
+        checkpoint("worker.site_sweep.planned")
         objects = _sweep_tier(plan, now, started)
         envs = _prune_envs(plan, now)
         z3 = _sweep_backends(plan)

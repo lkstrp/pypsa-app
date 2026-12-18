@@ -11,7 +11,6 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from runner._transports import slurm_ssh
 from runner._transports.site_sweep import parse_report, plan_text, sweep_command
 from tests.support.sweep import sha, tier_blob
 from tests.support.waiting import fs_clock_past
@@ -312,23 +311,19 @@ async def test_the_transport_sweep_writes_the_plan_and_reports(
 
 
 async def test_the_transport_sweep_runs_the_script_at_the_clock_it_is_given(
-    make_transport, remote_root: Path, monkeypatch: pytest.MonkeyPatch
+    make_transport, remote_root: Path
 ) -> None:
-    seen: list[int] = []
-    real = slurm_ssh.sweep_command
-
-    def spy(*args, **kwargs) -> str:
-        seen.append(kwargs["now"])
-        return real(*args, **kwargs)
-
-    monkeypatch.setattr(slurm_ssh, "sweep_command", spy)
+    mirror = remote_root / "old-aaaaaaaa"
+    mirror.mkdir(parents=True)
     transport = make_transport()
 
-    await transport.sweep([], [], 30, idle_days=1, now=1234)
     await transport.sweep([], [], 30, idle_days=1)
+    assert mirror.is_dir(), "fresh at the default clock"
 
-    assert seen[0] == 1234
-    assert seen[1] > 1234
+    # The script judges idleness by the newest mtime or ctime, which a test cannot
+    # age, so the clock it is given moves past the cutoff instead.
+    await transport.sweep([], [], 30, idle_days=1, now=int(time.time()) + 2 * 86400)
+    assert not mirror.exists(), "idle at the given clock"
 
 
 def test_a_deleted_blob_drops_its_whole_directory_cache_entry(root: Path) -> None:

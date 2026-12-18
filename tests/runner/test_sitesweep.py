@@ -299,18 +299,17 @@ def test_control_dirs_is_empty_without_a_runs_dir(tmp_path):
     assert not has_undelivered_proposal(tmp_path / "absent")
 
 
-def test_a_use_during_the_pass_inside_the_throttle_keeps_the_object(store, monkeypatch):
+def test_a_use_during_the_pass_inside_the_throttle_keeps_the_object(
+    store, at_checkpoint
+):
     digest = _blob(store, b"blob")
     started = NOW
     # Used a minute before the pass, so the next stamp is throttled.
     touch_use(store.root, digest, now=started - 60)
-    real_held = sitesweep._fill_held
-
-    def use_during_pass(marker):
-        touch_use(store.root, digest, now=started + 1)
-        return real_held(marker)
-
-    monkeypatch.setattr(sitesweep, "_fill_held", use_during_pass)
+    at_checkpoint(
+        "runner.sitesweep.object_rechecking",
+        lambda: touch_use(store.root, digest, now=started + 1),
+    )
 
     result = sweep(store.root, cap_bytes=0, idle_days=None, protect=set(), now=started)
 
@@ -430,21 +429,15 @@ def test_failed_env_removal_leaves_no_ready_file(tmp_path, monkeypatch):
 
 
 def test_env_taken_after_the_locked_check_is_restored_not_removed(
-    tmp_path, monkeypatch
+    tmp_path, at_checkpoint
 ):
     envs = tmp_path / "envs"
     idle = _env(envs, "b", 90)
-    real = sitesweep._ready_age
-    calls = []
-
-    def age_then_launch(env, now):
-        age = real(env, now)
-        calls.append(env)
-        if len(calls) == 2:  # a launch reuses the env right after the locked stat
-            os.utime(env / "ready", (now, now))
-        return age
-
-    monkeypatch.setattr(sitesweep, "_ready_age", age_then_launch)
+    ready = envs / idle / "ready"
+    # A launch reuses the env right after the locked stat.
+    at_checkpoint(
+        "runner.sitesweep.env_age_rechecked", lambda: os.utime(ready, (NOW, NOW))
+    )
 
     assert prune_envs(envs, set(), 30, NOW) == []
     assert (envs / idle / "ready").exists()
@@ -505,33 +498,21 @@ def test_a_trashed_env_never_regains_a_ready_file(tmp_path, monkeypatch):
     assert (envs / f".gone-{idle}" / "ready").exists()
 
 
-def test_env_reused_before_the_lock_survives(tmp_path, monkeypatch):
+def test_env_reused_before_the_lock_survives(tmp_path, at_checkpoint):
     envs = tmp_path / "envs"
     idle = _env(envs, "b", 90)
     ready = envs / idle / "ready"
-    try_lock = EnvStore._try_lock
-
-    def launch_then_lock(lock):
-        # A launch touches the env after the sweep judged it idle, before the lock.
-        os.utime(ready, (NOW, NOW))
-        return try_lock(lock)
-
-    monkeypatch.setattr(sitesweep.EnvStore, "_try_lock", staticmethod(launch_then_lock))
+    # A launch touches the env after the sweep judged it idle, before the lock.
+    at_checkpoint("runner.sitesweep.env_locking", lambda: os.utime(ready, (NOW, NOW)))
 
     assert prune_envs(envs, set(), 30, NOW) == []
     assert ready.exists()
 
 
-def test_env_whose_ready_vanished_before_the_lock_is_skipped(tmp_path, monkeypatch):
+def test_env_whose_ready_vanished_before_the_lock_is_skipped(tmp_path, at_checkpoint):
     envs = tmp_path / "envs"
     idle = _env(envs, "b", 90)
-    try_lock = EnvStore._try_lock
-
-    def remove_then_lock(lock):
-        (envs / idle / "ready").unlink()
-        return try_lock(lock)
-
-    monkeypatch.setattr(sitesweep.EnvStore, "_try_lock", staticmethod(remove_then_lock))
+    at_checkpoint("runner.sitesweep.env_locking", (envs / idle / "ready").unlink)
 
     assert prune_envs(envs, set(), 30, NOW) == []
     assert (envs / idle).exists()
@@ -621,26 +602,20 @@ def test_prune_workdirs_removes_an_idle_candidate_with_an_idle_nested_one(tmp_pa
 
 
 def test_prune_workdirs_keeps_an_enclosing_candidate_written_after_measuring(
-    tmp_path, monkeypatch
+    tmp_path, at_checkpoint
 ):
     root = tmp_path / "wds"
     team = _workdir(root, "team", 10, 60)
     inner = _workdir(team, "inner", 10, 90)
     os.utime(team, (NOW - 60 * DAY, NOW - 60 * DAY))
-    real = sitesweep._workdir_stats
-    calls = []
 
-    def write_after_the_scan(path, stamped=None):
-        # Two calls measure the candidates; the next one is after the scan.
-        calls.append(path)
-        if len(calls) == 3:
-            # A coarse filesystem clock would stamp the write with the measured time.
-            measured_ns = math.ceil(real(team)[0] * 1e9) + 1000
-            fs_clock_past(measured_ns, tmp_path / "probe")
-            (team / "data").write_text("fresh")
-        return real(path, stamped)
+    def write_after_the_scan() -> None:
+        # A coarse filesystem clock would stamp the write with the measured time.
+        measured_ns = math.ceil(sitesweep._workdir_stats(team)[0] * 1e9) + 1000
+        fs_clock_past(measured_ns, tmp_path / "probe")
+        (team / "data").write_text("fresh")
 
-    monkeypatch.setattr(sitesweep, "_workdir_stats", write_after_the_scan)
+    at_checkpoint("runner.sitesweep.workdir_rechecking", write_after_the_scan)
 
     removed = prune_workdirs(
         root, [], 30, None, NOW + 100 * DAY, candidates=[team, inner]
@@ -736,21 +711,18 @@ def test_a_call_waits_for_a_removal_in_progress(tmp_path):
     assert asyncio.run(run()) == (True, True)
 
 
-def test_job_started_after_the_scan_keeps_its_workdir(tmp_path, monkeypatch):
+def test_job_started_after_the_scan_keeps_its_workdir(tmp_path, at_checkpoint):
     root = tmp_path / "projects"
     wd = root / "proj"
     wd.mkdir(parents=True)
     (wd / "data").write_bytes(b"x")
-    stats = sitesweep._workdir_stats
 
-    def stats_then_launch(path, stamped=None):
-        result = stats(path, stamped)
-        ctl = path / ".pypsa-app" / "runs" / "job-1"
+    def launch() -> None:
+        ctl = wd / ".pypsa-app" / "runs" / "job-1"
         ctl.mkdir(parents=True)
         (ctl / "run.sh").write_text("#!/bin/sh\n")
-        return result
 
-    monkeypatch.setattr(sitesweep, "_workdir_stats", stats_then_launch)
+    at_checkpoint("runner.sitesweep.workdir_measured", launch)
     removed = prune_workdirs(root, [], 30, None, time.time() + 90 * DAY)
 
     assert (wd / ".pypsa-app" / "runs" / "job-1" / "run.sh").exists(), removed

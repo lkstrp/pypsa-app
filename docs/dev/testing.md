@@ -122,6 +122,18 @@ stack is already up.
 **Re-runnable.** Both stack suites run against a stack that is never reset: unique names
 everywhere, no assertions on list length or emptiness.
 
+## Race tests and patches
+
+Monkeypatch only `BOUNDARY` stubs at the process edge. To test a race, put
+`checkpoint("<area>.<moment>")` in production code at the moment the competing action
+must land. Name the moment, not the function. In the test, `at_checkpoint(name, fn)`
+runs `fn` on the first hit and fails the test if the checkpoint is never hit.
+
+A callback that needs the database opens its own `new_session()`. Fault injection
+raises from the callback. Assert on outcomes (the blob survives, the head is not
+lowered), not on which private functions ran. The `GRANDFATHERED` table in
+`tests/structure/test_patch_allowlist.py` only shrinks.
+
 ## Benchmarks
 
 `make bench` runs the `benchmark`-marked read-path cases in `tests/benchmarks`, each module serially

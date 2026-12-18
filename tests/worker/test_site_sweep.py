@@ -241,22 +241,21 @@ def test_an_unreadable_proposal_skips_the_object_sweep(hub_world) -> None:
     assert _object(digest).exists()
 
 
-def test_a_run_admitted_after_the_plan_keeps_its_links(hub_world, monkeypatch) -> None:
+def test_a_run_admitted_after_the_plan_keeps_its_links(
+    hub_world, at_checkpoint
+) -> None:
     db, project = hub_world
     # A tier over its cap, so the least recently used object goes.
     settings_override(store={"site_cap_bytes": 0})
     digest = _linked(project, "results/net.nc", b"input")
     now = time.time() + 2 * DAY_S
-    real_plan = site_sweep.plan_sweep
 
-    def plan_then_admit():
-        plan = real_plan()
+    def admit() -> None:
         # A run is admitted and its workdir restored before `sweep()` reads its clock.
         add_live_run(db, project, RunStatus.RUNNING)
         touch_use(_tier(), digest, now=now - 1)
-        return plan
 
-    monkeypatch.setattr(site_sweep, "plan_sweep", plan_then_admit)
+    at_checkpoint("worker.site_sweep.planned", admit)
 
     site_sweep.site_sweep(now=now)
 
@@ -317,7 +316,9 @@ def test_an_env_named_by_a_workdir_lock_survives(hub_world) -> None:
     assert not other.exists()
 
 
-def test_the_phase_is_paced_and_stamps_after_a_failure(hub_world, monkeypatch) -> None:
+def test_the_phase_is_paced_and_stamps_after_a_failure(
+    hub_world, at_checkpoint
+) -> None:
     db, _project = hub_world
     settings_override(store={"sweep_interval_seconds": 3600})
     assert _hub_sweep().ran is True
@@ -326,10 +327,10 @@ def test_the_phase_is_paced_and_stamps_after_a_failure(hub_world, monkeypatch) -
     db.query(StoreGcState).filter_by(id=2).delete()
     db.commit()
 
-    def fail(*_args, **_kwargs):
+    def fail() -> None:
         raise RuntimeError
 
-    monkeypatch.setattr(site_sweep, "_sweep_tier", fail)
+    at_checkpoint("worker.site_sweep.planned", fail)
     with pytest.raises(RuntimeError):
         _hub_sweep()
     assert _hub_sweep().ran is False
@@ -433,28 +434,24 @@ def test_a_backend_protects_the_live_workdirs_of_every_backend(z3) -> None:
     assert [c["mirrors"] for c in _FakeTransport.calls] == [everything, everything]
 
 
-def test_the_clock_is_read_before_the_live_workdirs(
-    z3, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    db, project, rows = z3
-    add_live_run(db, project, RunStatus.RUNNING, backend=rows["z3"])
-    events: list[str] = []
-    real = site_sweep._live_workdirs
-
-    def live(backend_id):
-        events.append("live")
-        return real(backend_id)
+def test_a_run_admitted_at_the_clock_read_is_protected(z3) -> None:
+    db, _project, rows = z3
+    late = Project(name="late")
+    db.add(late)
+    db.flush()
+    project_dir(late).mkdir(parents=True, exist_ok=True)
 
     def clock() -> float:
-        events.append("clock")
+        # A run admitted as the clock is read stamps later than the sweep's start,
+        # so the live workdirs read after the clock must include it.
+        if not _FakeTransport.calls:
+            add_live_run(db, late, RunStatus.RUNNING, backend=rows["z3"])
         return 1234.0
-
-    monkeypatch.setattr(site_sweep, "_live_workdirs", live)
 
     site_sweep._sweep_backends(site_sweep.plan_sweep(), clock)
 
-    assert events[0] == "clock"
-    assert events.index("clock") < events.index("live")
+    late_mirror = f"/remote/{project_dir(late).name}"
+    assert all(late_mirror in c["mirrors"] for c in _FakeTransport.calls)
     assert {c["now"] for c in _FakeTransport.calls} == {1234}
 
 

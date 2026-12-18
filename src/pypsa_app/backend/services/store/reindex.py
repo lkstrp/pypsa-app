@@ -33,6 +33,7 @@ from pypsa_app.backend.models import (
     StoreTier,
 )
 from pypsa_app.backend.services.store import index, snapshots
+from runner import checkpoint
 
 _POINTERS = "index/pointers/"
 _SNAPSHOT_KEY = re.compile(
@@ -97,6 +98,7 @@ def _restore_pointers(db: Session, bucket: Bucket, report: ReindexReport) -> Non
         ) or not _parts_present(bucket, {f.hash for f in doc.files}):
             report.incomplete.append(obj.key)
             continue
+        checkpoint("store.reindex.pointer_checked")
         runs = _known_runs(db, {doc.run_id} if doc.run_id else set())
         try:
             # A publisher may commit the same name meanwhile, its row stands.
@@ -248,6 +250,7 @@ def _restore_snapshots(db: Session, bucket: Bucket, report: ReindexReport) -> No
             ),
             default=None,
         )
+        checkpoint("store.reindex.newest_read")
         db.refresh(project)  # a publisher's head, read again before comparing
         head = project.snapshot_version
         if newest is not None and (head is None or newest > head):

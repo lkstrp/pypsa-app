@@ -59,6 +59,7 @@ from pypsa_app.backend.workdir.paths import (
     workdir_locks_dir,
 )
 from pypsa_app.backend.workflows.profile import retrieved_rows
+from runner import checkpoint
 from runner.plugin.pypsa_app_snapshot import (
     EntryRow,
     FileRow,
@@ -328,6 +329,7 @@ def store_run_log(run_id: uuid.UUID) -> str | None:
     store = HubStore(new_session, shared, uuid.UUID(int=0))
     for _ in range(_LOG_CLAIM_TRIES):
         upload_blob(store, digest, size, path)
+        checkpoint("projects.publish.run_log_uploaded")
         with new_session() as db:
             # Claim and log_hash share a transaction, so the collector deleted
             # the blob before it or finds it named.

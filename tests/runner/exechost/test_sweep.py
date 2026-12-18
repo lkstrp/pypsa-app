@@ -12,14 +12,12 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from runner import _sitesweep as sitesweep
 from runner._config import RunnerConfig
 from runner._sitesweep import HUB_OWNED_MARKER
 from runner.calls._call import Call, ExecResult
 from runner.calls._executor import LocalExecutor
 from runner.calls._locks import WorkdirLocks
 from runner.contentstore import DirectoryStore
-from runner.exechost import _sweep as host_sweep
 from runner.exechost._sweep import sweep_host
 from runner.pixi import ENV_READY_FILE, PixiLayout
 from runner.plugin.pypsa_app_snapshot._uses import touch_use
@@ -227,9 +225,7 @@ def test_an_undelivered_proposal_keeps_its_workdir_and_blobs(tmp_path: Path) -> 
     assert result.workdirs_removed == 0
 
 
-def test_a_blob_linked_after_the_scan_survives(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_a_blob_linked_after_the_scan_survives(tmp_path: Path, at_checkpoint) -> None:
     settings, config = _setup(tmp_path, cache_quota_mib=1)
     root = tmp_path / "projects"
     tier_dir = tmp_path / "store" / "tier"
@@ -238,19 +234,16 @@ def test_a_blob_linked_after_the_scan_survives(
     digest = DirectoryStore(tier_dir).put(src)
     blob = tier_dir / "objects" / digest[:2] / digest
     now = time.time() + 60
-    real_scan = host_sweep.live_digests
 
-    def scan_then_run_starts(workdirs, controls):
-        protect = real_scan(workdirs, controls)
+    def run_starts() -> None:
         # A run starts between the scan and the sweep: it links the blob and
         # stamps its use before `sweep()` reads its clock.
         wd = root / "fresh"
         (wd / ".pypsa-app/runs/job1").mkdir(parents=True)
         touch_use(tier_dir, digest, now=now - 1)
         (wd / "in.nc").symlink_to(blob)
-        return protect
 
-    monkeypatch.setattr(host_sweep, "live_digests", scan_then_run_starts)
+    at_checkpoint("runner.exechost.sweep.scanned", run_starts)
 
     sweep_host(settings, config, now)
 
@@ -341,20 +334,17 @@ def test_an_active_call_keeps_its_workdir(tmp_path: Path) -> None:
 
 
 def test_a_run_control_created_after_the_scan_keeps_the_workdir(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, at_checkpoint
 ) -> None:
     settings, config = _setup(tmp_path)
     wd = _workdir(tmp_path / "projects", "old", exit_code="0")
-    stats = sitesweep._workdir_stats
 
-    def stats_then_launch(path: Path, stamped=None) -> tuple[float, int]:
-        result = stats(path, stamped)
-        ctl = path / ".pypsa-app" / "runs" / "job2"
+    def launch() -> None:
+        ctl = wd / ".pypsa-app" / "runs" / "job2"
         ctl.mkdir(parents=True)
         (ctl / "run.sh").write_text("#!/bin/sh\n")
-        return result
 
-    monkeypatch.setattr(sitesweep, "_workdir_stats", stats_then_launch)
+    at_checkpoint("runner.sitesweep.workdir_measured", launch)
 
     result = sweep_host(settings, config, LATER)
 

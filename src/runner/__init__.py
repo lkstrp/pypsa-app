@@ -17,6 +17,7 @@ from __future__ import annotations
 import importlib
 from typing import TYPE_CHECKING
 
+from runner._checkpoint import checkpoint
 from runner._control import APP_DIR, Stream, contained_path, validate_job_id
 from runner._errors import (
     EnvBusyError,
@@ -195,6 +196,7 @@ __all__ = [
     "WorkdirBusyError",
     "WorkflowStarted",
     "build_job_surface",
+    "checkpoint",
     "contained_path",
     "control_dirs",
     "exception_line",

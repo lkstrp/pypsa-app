@@ -39,6 +39,7 @@ from pypsa_app.backend.services.store.pending import (
     pending_upload_live,
 )
 from pypsa_app.backend.settings import settings
+from runner import checkpoint
 
 if TYPE_CHECKING:
     import uuid
@@ -95,6 +96,7 @@ def apply_retention(db: Session, now: datetime) -> RetentionResult:
             StoreSnapshot.created_at,
         ).order_by(StoreSnapshot.project_id, StoreSnapshot.version.desc())
     ).all()
+    checkpoint("store.gc.retention_rows_read")
     # Rows before heads, as a publish writes both in one transaction.
     current: dict[uuid.UUID, int | None] = dict(  # ty: ignore[no-matching-overload]
         db.execute(select(Project.id, Project.snapshot_version)).all()
@@ -382,6 +384,7 @@ def _delete_due(
             and not parts_named.named_by_others(digest, p.hash)
             and objects.get(p.hash, horizon) < horizon
         ]
+        checkpoint("store.gc.digest_before_lock")
         locked = _lock_candidates(db, [digest, *part_digests])
         if digest not in locked:
             db.rollback()  # a commit claimed it, or an earlier digest deleted it

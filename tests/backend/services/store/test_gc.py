@@ -46,19 +46,19 @@ from pypsa_app.backend.services.store import (
     index,
     lookup_pointer,
 )
-from pypsa_app.backend.services.store import gc as gc_mod
-from pypsa_app.backend.services.store.pending import record_pending
+from pypsa_app.backend.services.store.pending import claim_digests, record_pending
 from pypsa_app.backend.services.store.pointers import write_pointer
 from pypsa_app.backend.services.store.uploads import (
     request_part_urls,
     request_upload,
 )
 from tests.support import s3
+from tests.support.hubstore import hub_bucket
 from tests.support.settings import settings_override
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
-    from pathlib import Path
+    from typing import Any
 
     from sqlalchemy.orm import Session
 
@@ -782,31 +782,26 @@ def test_a_failed_parts_delete_leaves_the_parts_for_their_own_pass(
 
 
 def test_retention_keeps_a_version_published_between_its_reads(
-    db: Session, bkt: Bucket, monkeypatch: pytest.MonkeyPatch
+    db: Session, bkt: Bucket, at_checkpoint: Any
 ) -> None:
     settings_override(mode="server", store={"retention_runs": 0, "retention_days": 0})
     project = _project(db, 1)
     _snapshot(db, project, 1, cause=SnapshotCause.RUN)
-    real = gc_mod.timedelta
-    fired: list[int] = []
 
-    def _publish_then(*a: object, **kw: object) -> timedelta:
-        if not fired:
-            fired.append(1)
-            with new_session() as other:
-                other.add(
-                    StoreSnapshot(
-                        project_id=project.id,
-                        version=2,
-                        base_version=1,
-                        cause=SnapshotCause.RUN,
-                    )
+    def _publish() -> None:
+        with new_session() as other:
+            other.add(
+                StoreSnapshot(
+                    project_id=project.id,
+                    version=2,
+                    base_version=1,
+                    cause=SnapshotCause.RUN,
                 )
-                other.get(Project, project.id).snapshot_version = 2
-                other.commit()
-        return real(*a, **kw)
+            )
+            other.get(Project, project.id).snapshot_version = 2
+            other.commit()
 
-    monkeypatch.setattr(gc_mod, "timedelta", _publish_then)
+    at_checkpoint("store.gc.retention_rows_read", _publish)
     apply_retention(db, utcnow())
 
     db.expire_all()
@@ -912,22 +907,19 @@ def _candidates(db: Session) -> set[str]:
 
 
 def test_a_commit_that_claims_first_stops_the_collector_deleting_its_blob(
-    db: Session, bkt: Bucket, monkeypatch: pytest.MonkeyPatch
+    db: Session, bkt: Bucket, at_checkpoint: Any
 ) -> None:
     project = _project(db)
-    run = _run(db, project)
-    data = b"claimed before the collector locks"
-    digest = _blob(bkt, data)
+    _run(db, project)
+    digest = _blob(bkt, b"claimed before the collector locks")
     collect(db, bkt, utcnow())
-    # The commit's rows are not yet visible to the collector's reads.
-    monkeypatch.setattr(gc_mod, "_named", lambda *_a, **_k: False)
-    real = gc_mod._lock_candidates
 
-    def _commit_then_lock(*args: object) -> list[str]:
-        request_upload(db, UploadRequest(hash=digest, size=len(data)), run.id)
-        return real(*args)
+    def _claim() -> None:
+        with new_session() as other:
+            claim_digests(other, bkt, [digest])
+            other.commit()
 
-    monkeypatch.setattr(gc_mod, "_lock_candidates", _commit_then_lock)
+    at_checkpoint("store.gc.digest_before_lock", _claim)
 
     result = collect(db, bkt, utcnow() + LATER)
 
@@ -1004,29 +996,23 @@ def test_a_pointer_commit_removes_the_blobs_candidate_row(
 
 
 def test_a_run_log_the_collector_deleted_before_the_claim_is_uploaded_again(
-    db: Session, bkt: Bucket, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    db: Session,
+    monkeypatch: pytest.MonkeyPatch,
+    at_checkpoint: Any,
 ) -> None:
-    project = _project(db)
-    run = _run(db, project)
-    log = tmp_path / "stdout.log"
-    log.write_bytes(b"console output\n")
-    digest = hashlib.sha256(b"console output\n").hexdigest()
-    monkeypatch.setattr(publish_mod, "bucket", lambda: bkt)
-    monkeypatch.setattr(runs_storage, "console_log_path", lambda _id: log)
-    calls: list[int] = []
+    for hub in hub_bucket(monkeypatch):
+        project = _project(db)
+        run = _run(db, project)
+        runs_storage.append_console(run.id, "console output\n")
+        digest = hashlib.sha256(b"console output\n").hexdigest()
+        # The collector wins the race once, after the upload and before the claim.
+        at_checkpoint(
+            "projects.publish.run_log_uploaded",
+            lambda: hub.delete_keys([f"objects/{digest}"]),
+        )
 
-    def _upload_then_collect(_store: object, d: str, _size: int, src: Path) -> bool:
-        bkt.put_bytes(f"objects/{d}", src.read_bytes())
-        calls.append(1)
-        if len(calls) == 1:
-            bkt.delete_keys([f"objects/{digest}"])  # the collector wins the race
-        return True
+        assert publish_mod.store_run_log(run.id) == digest
 
-    monkeypatch.setattr(publish_mod, "upload_blob", _upload_then_collect)
-
-    assert publish_mod.store_run_log(run.id) == digest
-
-    assert len(calls) == 2
-    assert _exists(bkt, digest)
-    db.expire_all()
-    assert db.get(Run, run.id).log_hash == digest
+        assert _exists(hub, digest)
+        db.expire_all()
+        assert db.get(Run, run.id).log_hash == digest
