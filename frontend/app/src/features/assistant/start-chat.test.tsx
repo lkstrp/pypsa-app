@@ -9,6 +9,7 @@ import {
   type FetchStub,
 } from "@/test/query-harness"
 import { useLayoutStore } from "@/workspace"
+import { LAYOUT_APPLIED_KEY } from "@/workspace/assistant-layout/controller"
 import { useActiveSessions } from "./sessions"
 import { peekChatDraft, sessionDraftKey } from "./drafts"
 import { useStartChat } from "./start-chat"
@@ -113,5 +114,22 @@ describe("useStartChat", () => {
     })
     expect(landed).toBe("p1")
     expect(peekChatDraft(sessionDraftKey("s9"))).toBe("Lost text")
+  })
+
+  it("marks the session watched before the message post resolves", async () => {
+    let watchedAtPost: string | null = null
+    http.route(
+      "/api/v1/agent/sessions/s9/messages",
+      () => {
+        watchedAtPost = localStorage.getItem(LAYOUT_APPLIED_KEY)
+        return { message_id: "m9" }
+      },
+      200,
+    )
+    const probe = mount("p1")
+    await act(async () => {
+      await probe.current.start({ content: "Hi" }, null, null)
+    })
+    expect(JSON.parse(watchedAtPost ?? "null")).toEqual({ s9: [] })
   })
 })

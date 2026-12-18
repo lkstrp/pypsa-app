@@ -140,11 +140,13 @@ export function toWireStage(
 
 /**
  * A desired wire layout as a layout model with fresh ids. `continues` maps a
- * pane id to the surface of the context pane it carries on.
+ * pane id to the surface of the context pane it carries on. `onUnmappable`
+ * hears the kind of each tab dropped for mapping to no surface.
  */
 export function fromWireLayout(
   node: LayoutNode,
   projectId: string,
+  onUnmappable?: (kind: string) => void,
 ): { layout: M.Layout; continues: Record<string, M.SurfaceRef> } {
   // Each pane gets a provisional unique id, so its `continues` survives `normalize`.
   const carried = new Map<string, M.SurfaceRef>()
@@ -162,7 +164,10 @@ export function fromWireLayout(
     let active = 0
     w.tabs.forEach((s, i) => {
       const ref = fromWireSurface(s, projectId)
-      if (!ref) return
+      if (!ref) {
+        onUnmappable?.(s.kind)
+        return
+      }
       // A surface named twice keeps its first tab, so `active` indexes the kept list.
       const seen = tabs.findIndex((t) => M.refKey(t.ref) === M.refKey(ref))
       if (i === w.active) active = seen >= 0 ? seen : tabs.length

@@ -18,7 +18,7 @@ import {
   type OutgoingMessage,
 } from "@/lib/api/queries"
 import { useAuth } from "@/lib/stores/auth"
-import { viewContext } from "@/workspace"
+import { viewContext, watchSession } from "@/workspace"
 import { ChatProjectContext } from "./chat-project"
 import {
   AskContext,
@@ -94,6 +94,7 @@ export function ChatPane({
    * hands back a fresh result object every render, so wrapping this in
    * `useCallback` would buy no stable identity anyway. */
   const startTurn = (message: OutgoingMessage, onSent?: () => void, onFailed?: () => void) => {
+    watchSession(sessionId)
     // mutateAsync, not mutate: per-call callbacks are dropped once the pane unmounts.
     send.mutateAsync(message).then(
       () => onSent?.(),
@@ -144,10 +145,15 @@ export function ChatPane({
   regenerateRef.current = regenerate
   const setVersionRef = useRef(setVersion)
   setVersionRef.current = setVersion
-  const onRegenerate = useCallback((id: string) => {
-    const { isPending, mutate } = regenerateRef.current
-    if (!isPending) mutate(id)
-  }, [])
+  const onRegenerate = useCallback(
+    (id: string) => {
+      const { isPending, mutate } = regenerateRef.current
+      if (isPending) return
+      watchSession(sessionId)
+      mutate(id)
+    },
+    [sessionId],
+  )
   // `index` is the 1-based target version.
   const onSetVersion = useCallback(
     (id: string, index: number) => setVersionRef.current.mutate({ messageId: id, index }),

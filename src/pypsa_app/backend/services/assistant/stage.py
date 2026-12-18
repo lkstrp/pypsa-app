@@ -229,16 +229,26 @@ def _short(surface: StageSurface) -> str:
     return f"{surface.kind} {ident}" if ident else surface.kind
 
 
+# Kinds the client's ``descriptorOf`` maps, any other kind is dropped there.
+STAGE_SURFACE_KINDS = frozenset(
+    {"report", "run", "network", "inputs", "map", "home", "library", "activity"}
+)
+
+
 def resolve_surface(db: Session, access: Access, text: str) -> tuple[StageSurface, str]:
     """Parse a ``kind:id`` string as a surface with the id the browser uses, and a name.
 
     A report may be named by slug or UUID and must be the project's; a run must
-    exist in the project. Other kinds pass through, one without an id such as
-    ``library:`` too.
+    exist in the project. Any other kind in ``STAGE_SURFACE_KINDS`` passes
+    through, one without an id such as ``library:`` too; unknown kinds are refused.
     """
     kind, sep, ident = text.partition(":")
     if not sep:
         msg = f"{text!r} is not a surface; write it as kind:id, such as report:<slug>"
+        raise UnprocessableError(msg)
+    if kind not in STAGE_SURFACE_KINDS:
+        valid = ", ".join(sorted(STAGE_SURFACE_KINDS))
+        msg = f"{kind!r} is not a surface kind; use one of: {valid}"
         raise UnprocessableError(msg)
     name = None
     if kind == "report":
@@ -296,6 +306,9 @@ def _with_shown(
     if show not in tabs:
         tabs = [*tabs, show]
     return tabs, tabs.index(show)
+
+
+_WHEN = "applies when the reply ends"
 
 
 class StagePlan:
@@ -419,7 +432,9 @@ class StagePlan:
             self.adds.append(LayoutAdd(surface=surface, edge=edge, anchor=anchor_tab))
         word = "beside" if edge == "right" else "below"
         spot = "" if where == "whole stage" else f" ({where})"
-        self.lines.append(f"Opened {label or _short(surface)} {word} pane {n}{spot}.")
+        self.lines.append(
+            f"Requested {label or _short(surface)} {word} pane {n}{spot}, {_WHEN}."
+        )
 
     def _take_out(self, pane: LayoutPane, surface: StageSurface) -> None:
         """Remove ``surface`` from ``pane``, dropping the pane if that empties it."""
@@ -456,7 +471,8 @@ class StagePlan:
         pane.active = pane.tabs.index(surface)
         self.adds = None
         self.lines.append(
-            f"Showed {label or _short(surface)} in pane {self.position(pane)}."
+            f"Requested {label or _short(surface)} as the front tab of pane "
+            f"{self.position(pane)}, {_WHEN}."
         )
 
     def _open_alone(
@@ -469,7 +485,9 @@ class StagePlan:
         self.root = LayoutPane(type="pane", tabs=[surface], active=0)
         if self.adds is not None:
             self.adds.append(LayoutAdd(surface=surface, edge=edge))
-        self.lines.append(f"Opened {label or _short(surface)} on the empty stage.")
+        self.lines.append(
+            f"Requested {label or _short(surface)} on the empty stage, {_WHEN}."
+        )
 
     def arrange(self, spec: Spec, surfaces: Mapping[str, StageSurface]) -> None:
         """Replace the layout with ``spec``; ``surfaces`` resolves its strings.
@@ -522,7 +540,7 @@ class StagePlan:
         self.root = root
         self.adds = None
         self.lines.append(
-            f"Arranged the stage into {count} pane{'s' if count != 1 else ''}."
+            f"Requested a stage of {count} pane{'s' if count != 1 else ''}, {_WHEN}."
         )
 
     @staticmethod
@@ -573,6 +591,7 @@ class StagePlan:
 
 
 __all__ = [
+    "STAGE_SURFACE_KINDS",
     "PaneSpec",
     "SplitSpec",
     "StageError",

@@ -18,6 +18,7 @@ import {
   installChatPaneLifecycle,
   userMessage,
 } from "./chat-pane.test.fixtures"
+import { LAYOUT_APPLIED_KEY } from "@/workspace/assistant-layout/controller"
 import { requestChatMessage } from "./sessions"
 
 installChatPaneLifecycle()
@@ -92,6 +93,25 @@ describe("ChatPane composer", () => {
       ).toBe(true),
     )
   }, 30_000)
+
+  it("marks the session watched before a follow-up message posts", async () => {
+    setup({ messages: [] })
+    await settled()
+    let watchedAtPost: string | null = null
+    http.route(
+      MESSAGES_PATH,
+      () => {
+        watchedAtPost = localStorage.getItem(LAYOUT_APPLIED_KEY)
+        return { message_id: "m9" }
+      },
+      200,
+    )
+    await userEvent.type(screen.getByPlaceholderText(/ask/i), "Follow up")
+    await userEvent.click(screen.getByRole("button", { name: "Send" }))
+
+    await waitFor(() => expect(http.requests.some(isSend)).toBe(true))
+    expect(JSON.parse(watchedAtPost ?? "null")).toEqual({ s1: [] })
+  })
 
   it("clears on a send that lands and keeps the text on one that does not", async () => {
     setup({ messages: [] })
