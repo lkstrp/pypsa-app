@@ -32,6 +32,7 @@ already standard. `expected.json` lists, per example, the entity refs
 | Entity refs | `:run{id="..."}`, `:network{id="..."}`, `:report{id="..."}` |
 | Highlight | `==text==`; a typed `==` that would open a highlight or a chip is saved as `\==` |
 | Math | `$x_i$`, `$$x_i$$` inline, and a `$$` block on its own lines |
+| Footnotes | `Term[^1]` reference, `[^1]: text` definition (lazy and indented continuation), kept as written |
 
 Math is kept exactly as written and shown as its raw source. It is not
 rendered yet. The dollar rule: the opening `$` is not followed by whitespace,
@@ -46,13 +47,18 @@ paragraphs (`definition-list.md`).
 
 ## Verbatim fallbacks
 
-Anything else is kept as written and never rendered:
+Anything else is kept by a verbatim node, which saves its source byte for
+byte, whatever its kind. Each kind may have its own safe look and defaults to
+a mono chip showing the source. Inline HTML always shows as its source and is
+never rendered.
 
 - `OpaqueBlock` for blocks: an unknown `:::` container, an unknown `::` leaf,
-  an HTML block, an HTML comment, and a `$$` display-math block.
+  an HTML block, an HTML comment, a `$$` display-math block, and a footnote
+  definition (`[^1]: text` with its continuation lines).
 - `OpaqueInline` for inline: math, inline HTML (`<kbd>Ctrl</kbd>`,
   `<sup>`, `<span style>`, `<br>`, an unmatched open or close tag) and
-  `==...==` whose content contains `==`. A highlight whose content holds
+  `==...==` whose content contains `==`, and a footnote reference (`[^1]`,
+  shown as a superscript of its label only). A highlight whose content holds
   another inline chip, such as `==$x_i$==`, is kept as one verbatim chip too.
 
 The editor reads an entity ref inside a chip as chip text, not as a ref, so

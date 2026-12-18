@@ -2,7 +2,7 @@ import type { JSONContent } from "@tiptap/core"
 import { DOMSerializer } from "@tiptap/pm/model"
 import { describe, expect, it } from "vitest"
 import { editorMarkdown, newReportEditor } from "./editor"
-import { OPAQUE_INLINE_NAME, opaqueInlineTokenizer } from "./opaque-inline"
+import { inlineKind, OPAQUE_INLINE_NAME, opaqueInlineTokenizer } from "./opaque-inline"
 
 function roundtrip(md: string): string {
   const editor = newReportEditor({ content: md, editable: true })
@@ -260,5 +260,19 @@ describe("inline HTML cost", () => {
     ["an element longer than the scan", `<span>${"x".repeat(3000)}</span>`],
   ])("round trips %s byte-identical", (_label, md) => {
     expect(roundtrip(md)).toBe(md)
+  })
+})
+
+describe("inline kind", () => {
+  it.each([
+    ["$x_i$", "math"],
+    ["$$x$$", "math"],
+    ["<kbd>Ctrl</kbd>", "html"],
+    ["==a == b==", "equals"],
+    ["[^note]", "footnoteRef"],
+    ["**Term[^1]**", undefined],
+    ["==$x$==", undefined],
+  ])("%s is %s", (raw, kind) => {
+    expect(inlineKind(raw)).toBe(kind)
   })
 })

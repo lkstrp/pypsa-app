@@ -642,7 +642,7 @@ describe("footnote references", () => {
 
   it("keeps a code span with a reference as a code span", () => {
     const editor = newReportEditor({ content: "`a [^1] b`", editable: true })
-    expect(editor.view.dom.querySelector('sup[data-type="footnoteRef"]')).toBeNull()
+    expect(editor.view.dom.querySelector('[data-type="opaqueInline"]')).toBeNull()
     expect(editor.view.dom.querySelector("code")).not.toBeNull()
     expect(editorMarkdown(editor)).toBe("`a [^1] b`")
     editor.destroy()
@@ -651,7 +651,7 @@ describe("footnote references", () => {
   it("keeps a fenced block with a reference as a code block", () => {
     const md = "```\n[^1]\n```"
     const editor = newReportEditor({ content: md, editable: true })
-    expect(editor.view.dom.querySelector('sup[data-type="footnoteRef"]')).toBeNull()
+    expect(editor.view.dom.querySelector('[data-type="opaqueInline"]')).toBeNull()
     expect(editor.view.dom.querySelector("pre")).not.toBeNull()
     expect(editorMarkdown(editor)).toBe(md)
     editor.destroy()
@@ -659,26 +659,26 @@ describe("footnote references", () => {
 
   it.each(["[^]", "[^a b]"])("%s stays literal text", (md) => {
     const editor = newReportEditor({ content: md, editable: true })
-    expect(editor.view.dom.querySelector('sup[data-type="footnoteRef"]')).toBeNull()
+    expect(editor.view.dom.querySelector('[data-type="opaqueInline"]')).toBeNull()
     editor.destroy()
     expect(roundtrip(md)).toBe(md.replace(/[[\]]/g, "\\$&"))
   })
 
-  it("renders a superscript chip with the label", () => {
-    const editor = newReportEditor({ content: "Term[^1]", editable: true })
-    const sup = editor.view.dom.querySelector('sup[data-type="footnoteRef"]')
-    expect(sup?.textContent).toBe("1")
-    editor.destroy()
-  })
-
-  it("keeps the reference when its rendered HTML is pasted back", () => {
-    const source = newReportEditor({ content: "Term[^1] x", editable: true })
+  it.each([
+    ["a footnote reference", "Term[^1] x"],
+    ["an inline HTML chip", "a <kbd>Ctrl</kbd> b"],
+  ])("keeps %s exact when its rendered HTML is pasted back", (_name, md) => {
+    const source = newReportEditor({ content: md, editable: true })
     const html = source.getHTML()
     source.destroy()
     const target = newReportEditor({ content: "", editable: true })
     target.commands.insertContent(html, { parseOptions: { preserveWhitespace: false } })
-    expect(editorMarkdown(target)).toContain("Term[^1] x")
+    expect(editorMarkdown(target)).toBe(md)
     target.destroy()
+  })
+
+  it("keeps a bold span holding a reference byte-identical", () => {
+    expect(roundtrip("**Term[^1]**")).toBe("**Term[^1]**")
   })
 })
 
